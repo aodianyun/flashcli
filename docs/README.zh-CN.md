@@ -41,6 +41,7 @@
 | [plans/flashserver_gateway_scheduler_plan.zh-CN.md](plans/flashserver_gateway_scheduler_plan.zh-CN.md) | 维护者 | 网关/调度交付计划与强制遵守规则 |
 | [architecture.zh-CN.md](architecture.zh-CN.md) | 贡献者 | 运行时流程、本地服务栈、host 与 bundle、缓存、目录布局 |
 | [module_layers.zh-CN.md](module_layers.zh-CN.md) | 贡献者 | host / infer / protocol 归属与 Go 包地图 |
+| [plans/flashhub-download-reliability.zh-CN.md](plans/flashhub-download-reliability.zh-CN.md) | 贡献者 | FlashHub Bundle 校验、重试、临时文件清理及其限制 |
 | [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md) | 维护者 | bundle 构建、多 CUDA 矩阵发布、FlashHub 上传 |
 | [runtime-matrix.zh-CN.md](runtime-matrix.zh-CN.md) | 维护者 | SM × CUDA × Python 发布矩阵 |
 | [archive/bundle_manifest_v3.zh-CN.md](archive/bundle_manifest_v3.zh-CN.md) | 历史 | 已归档的 v3 manifest 参考（非当前规范） |
@@ -71,6 +72,7 @@
   [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md)。
 - **维护者 / 贡献者** —— [architecture.zh-CN.md](architecture.zh-CN.md) →
   [module_layers.zh-CN.md](module_layers.zh-CN.md) →
+  [FlashHub 下载可靠性](plans/flashhub-download-reliability.zh-CN.md) →
   [testing_standard.zh-CN.md](testing_standard.zh-CN.md) →
   [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md) →
   [../CONTRIBUTING.md](../CONTRIBUTING.md)。
