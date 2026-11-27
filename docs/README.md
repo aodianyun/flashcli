@@ -42,6 +42,7 @@ every file to its audience and content.
 | [plans/flashserver_gateway_scheduler_plan.md](plans/flashserver_gateway_scheduler_plan.md) | maintainers | Delivery plan and mandatory compliance rules for the gateway/scheduler |
 | [architecture.md](architecture.md) | contributors | Runtime flow, local service stack, host vs bundle, caches, directory layout |
 | [module_layers.md](module_layers.md) | contributors | Host / infer / protocol ownership and the Go package map |
+| [plans/flashhub-download-reliability.md](plans/flashhub-download-reliability.md) | contributors | FlashHub Bundle validation, retries, temporary-file cleanup, and limitations |
 | [bundle_builder_guide.md](bundle_builder_guide.md) | maintainers | Bundle build, multi-CUDA matrix release, FlashHub upload |
 | [runtime-matrix.md](runtime-matrix.md) | maintainers | SM × CUDA × Python release matrix |
 
@@ -72,6 +73,8 @@ Delivery plans live in [`plans/`](plans/); Chinese mirrors use the same name plu
   [video erase](bundle_video_erase_standard.md)) when applicable →
   [bundle_builder_guide.md](bundle_builder_guide.md).
 - **Maintainer / contributor** — [architecture.md](architecture.md) →
-  [module_layers.md](module_layers.md) → [testing_standard.md](testing_standard.md) →
+  [module_layers.md](module_layers.md) →
+  [FlashHub download reliability](plans/flashhub-download-reliability.md) →
+  [testing_standard.md](testing_standard.md) →
   [development_verification_standard.md](development_verification_standard.md) →
   [../CONTRIBUTING.md](../CONTRIBUTING.md).
