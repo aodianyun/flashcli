@@ -110,64 +110,35 @@ Architecture rule: [docs/architecture.md](docs/architecture.md) → Shared host 
 
 | Branch | Purpose |
 |--------|---------|
-| `main` | Stable / release branch (default). Only validated changes land here. |
-| `dev` | Integration + validation branch. Day-to-day work and testing land here; synced to `main` after validation. |
+| `main` | Release line (default). Only advances by fast-forward to a validated `dev` commit. |
+| `dev` | Integration + validation branch. Day-to-day work lands here as PRs; the release gate runs on its tip. |
 | `feat/<topic>`, `fix/<topic>` | Short-lived work branches off `dev`; PR back into `dev`. |
 
 Rules:
 
-- Branch work off `dev`; open PRs **into `dev`**. `main` is updated from `dev` only after validation.
-- Sync `dev` → `main` (**squash-and-record**). **Do not run this sync or push
-  `main` without explicit maintainer approval.** Prepare the squash locally,
-  show the pending features/commits and the proposed subject/body, and wait for
-  confirmation. **Every release sync commit must carry a detailed body** — a
-  bare `chore(sync)` subject is never acceptable. The body is the permanent
-  audit trail for `main`; use these sections (omit an empty one):
-  - `Features:` capabilities that did not exist in the previous release.
-  - `Fixes:` behavior that was broken in the previous release.
-  - `Docs:` changed standards or user-facing documentation.
-  - `Verification:` the tiers/targets actually run with their results, plus the
-    published installer name/SHA256 once it is built.
-
-  ```bash
-  # main: collapse dev into a single commit (keeps main linear)
-  git switch main && git pull origin main
-  git merge --squash dev
-  git commit -F - <<'MSG'
-  chore(sync): desktop navigation + app categories (1.0.9.20261120)
-
-  Features:
-  - desktop: sidebar order is Applications, Models, Status, Logs, Settings
-  - desktop: application category chips use a fixed order
-
-  Fixes:
-  - desktop: category chips no longer follow the FlashHub list order
-
-  Verification:
-  - Tier 1 and the Tier 3 gate are green on this commit
-  MSG
-  # Gate on the local squash commit BEFORE pushing main: release evidence
-  # (dist/e2e-pass.json) is bound to the exact commit being published.
-  bash scripts/verify_e2e.sh --heavy --network
-  git push origin main
-
-  # dev: record the squash so future syncs don't replay changes / re-conflict
-  git switch dev
-  git merge -s ours main -m "chore: record squash merge from main (ours)"
-  git push origin dev
-  ```
-
-  - `main` gains exactly **one** commit per sync and stays linear; `dev` keeps its granular history.
-  - The **subject** must contain a short user-visible summary (GitHub/Gitee list
-    views show only the subject); put the detailed Features/Fixes in the body.
-    Do not use a bare `chore(sync): merge dev into main`.
-  - The commit body is the audit trail for `main`: group the user-visible
-    Features/Fixes since the previous sync (release notes are a good source);
-    never list raw commit hashes or internal refactors.
-  - `dev` individual commit messages are **not** carried into `main` (they remain on `dev`) — this is the accepted trade-off of the squash flow, which is why the body is required.
-  - Always do the `-s ours` record step on `dev` after squashing; otherwise the next `main`→`dev` merge replays squashed changes and conflicts.
+- Branch work off `dev`; open PRs **into `dev`**. Do not open PRs against `main`.
 - **Never rewrite pushed history** — no force-push to `main`/`dev`; fix forward with new commits.
 - Rebase your branch on `dev` before merging; resolve conflicts locally (do not merge `main` into a feature branch just to update it).
+- `main` advances only by **fast-forward** to a `dev` commit that passed the full gate:
+
+  ```bash
+  # on dev, with the release bump committed and the gate green
+  bash scripts/verify_e2e.sh --heavy --network   # writes dist/e2e-pass.json for dev HEAD
+  git switch main && git pull --ff-only origin main
+  git merge --ff-only dev
+  git push origin main
+  git tag -a "v<version>" -F <release-notes.md>
+  git push origin "v<version>"
+  ```
+
+  Never squash into `main`, never create a merge commit on `main`, and never push
+  `main` without explicit maintainer approval. If a hotfix lands on `main`, bring
+  it back into `dev` (merge `main` into `dev` or cherry-pick) before the next
+  fast-forward so the two branches never diverge.
+
+- Because `main` fast-forwards, the history on `dev` is the published history:
+  keep it attributable. Rebase merges preserve the original author; squash
+  merges must add `Co-authored-by: Name <email>`.
 
 ### Commit messages (Conventional Commits)
 
@@ -200,46 +171,41 @@ refactor(weights): share cache-key resolution between pull and run
 
 ### Merging
 
-- PRs target `dev` and must pass `go test ./...`, `pytest tests/` (protocol/infer + conformance), and `gofmt -w .` clean.
+- PRs target `dev` and must pass `go test ./...`, `pytest tests/` (protocol/infer + conformance), and be `gofmt` clean.
 - Feature branch → `dev`: choose by commit quality.
-  - **Rebase (default)** when the branch is already a series of logical Conventional Commits: `git rebase dev` on the branch, then fast-forward `dev` (or GitHub "Rebase and merge"). Authorship and messages are preserved, history stays linear, and the branch can be deleted afterwards without losing anything.
-  - **Squash** when the branch is exploratory (WIP/fixup commits, repeated rewrites of the same code): `dev` then gets one commit that summarizes the change.
-  - Do **not** create `--no-ff` merge commits on `dev` (no merge bubbles). Rebase the feature branch onto `dev` instead of merging `dev` into it, and re-push with `--force-with-lease`.
+  - **Rebase and merge (default)** when the branch is already a series of logical Conventional Commits: GitHub "Rebase and merge", or `git rebase dev` + fast-forward. Authorship and messages are preserved and history stays linear, so the original author stays visible after `main` fast-forwards.
+  - **Squash** only for exploratory branches (WIP/fixup commits, repeated rewrites). Keep the author visible with `Co-authored-by: Name <email>` in the squash message.
+  - Do **not** create `--no-ff` merge commits on `dev` (no merge bubbles).
   - Do not force-push `dev` once it is shared; replace a commit you just pushed by mistake only with `--force-with-lease`.
-- `dev` → `main`: **squash-and-record** (see above) — `main` gets one linear squash commit per sync, and `dev` records it with `git merge -s ours main`. Do not `--no-ff` merge or rely on fast-forward, and do not push directly to `main` for routine work.
-- Squash commit summary: `chore(sync): squash merge dev into main` (or a concise `type(scope): …` describing the release).
+- `dev` → `main`: **fast-forward only** (see Branches). No squash, no `-s ours` record, no merge commit.
 
 ### Releases
 
-Releases are cut from **`main`** (stable) only. **Never publish an intermediate release
-from `dev`.** Validate host changes by building from `dev` locally — `bash install.sh
---from-source --branch dev`, or `bash scripts/build_go.sh` + install the binary. Note
-`install.sh --branch dev` **without** `--from-source` still installs the latest
-*published* release, so it does **not** exercise dev host code.
+Releases are cut from **`main`**, and `main` only ever points at a `dev` commit that passed the full gate. Do not publish from `dev`, and do not move `main` to an unvalidated commit.
 
-Host releases are **incremental**: keep every published release and tag; remove only
-unpublished test/draft releases.
+Validate host changes on `dev` by building from source — `bash install.sh --from-source --branch dev`, or `bash scripts/build_go.sh` + install the binary. Note `install.sh --branch dev` **without** `--from-source` still installs the latest *published* release, so it does **not** exercise dev host code.
+
+Host releases are **incremental**: keep every published release and tag; remove only unpublished test/draft releases.
 
 **Host (Go) release checklist:**
 
 1. Bump **both** `[project].version` in `pyproject.toml` and `version` in `desktop/Cargo.toml` on `dev` (desktop uses the three-part prefix, e.g. `1.0.9`); commit (`chore(release): bump version to X`). Packaging fails if they diverge. The host version is `X.Y.Z.YYYYMMDD` (no dots in the date); the release tag is `v<version>` (e.g. `v1.0.9.20261120`).
-2. Prepare the sync on `main` **locally and do not push yet**: `git switch main && git pull origin main && git merge --squash dev`, then create the squash commit (subject/body as above). At this point `main` is one commit ahead of `origin/main`. Also check the live FlashHub index layout (index JSON only, a few KiB): `FLASHCLI_FLASHHUB_LIVE=1 pytest tests/test_flashhub_index_contract.py`.
-3. **Gate before push.** Run the full acceptance gate on that local `main` commit: `bash scripts/verify_e2e.sh --heavy --network`. It must be green and `dist/e2e-pass.json` must record this exact commit. Only then `git push origin main`, followed by the `-s ours` record and `git push origin dev` (see Git workflow). Never push `main` first and test afterwards: `main` must never be left red, and the release evidence must describe the exact commit being published. If the gate fails, fix on `dev`, re-squash, and repeat — never force-push `main`.
-4. On Windows from `main`, build the installer:
+2. Check the live FlashHub index layout on `dev` (index JSON only, a few KiB): `FLASHCLI_FLASHHUB_LIVE=1 pytest tests/test_flashhub_index_contract.py`.
+3. **Gate on the `dev` tip.** Run `bash scripts/verify_e2e.sh --heavy --network`; it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit that will become `main`. If it fails, fix on `dev` and repeat — `main` must never point at an unvalidated commit.
+4. **Fast-forward `main`** to that commit: `git switch main && git pull --ff-only origin main && git merge --ff-only dev && git push origin main`. Create an **annotated tag** carrying the release notes and push it: `git tag -a v<version> -F <notes.md> && git push origin v<version>`. Never squash or merge-commit into `main`.
+5. On Windows from `main`, build the installer:
    `powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1`
    (client + Go assets + `flashcli-desktop-setup-windows-amd64-v<version>.exe`; use `-GoBin` if `go` is not on PATH).
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
-5. Write release notes per the standard below on **both** platforms. `--notes-file` uses the same body for GitHub and Gitee; if omitted, the script uses a minimal generated note.
-6. On Linux/macOS (or Windows Git Bash) from `main`, publish both hosts in one command:
+6. Write release notes per the standard below on **both** platforms. The annotated tag body and the GitHub/Gitee release body use the same text.
+7. On Linux/macOS (or Windows Git Bash) from `main`, publish both hosts in one command:
    `bash scripts/release_go.sh --upload --notes-file <notes.md> --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe`
    The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus the Windows installer, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
    The Linux assets are reproducible; the Inno Setup installer is **not** byte-reproducible, so build it once and do not rebuild it after uploading — GitHub/Gitee display the uploaded asset SHA256.
-7. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.
-8. Sanity-check the published Windows installer name/SHA256 and that `flashcli-linux-{amd64,arm64}` + `flashserver-*` assets are present on both hosts.
-9. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
-
-- **Bundles**: follow the maintainer checklist below and [docs/bundle_builder_guide.md](docs/bundle_builder_guide.md).
+8. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.
+9. Sanity-check the published Windows installer name/SHA256 and that `flashcli-linux-{amd64,arm64}` + `flashserver-*` assets are present on both hosts.
+10. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
 
 #### Release notes standard
 
