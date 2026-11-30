@@ -30,7 +30,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 | 风格 | OpenAI 兼容 REST API，含本地运行扩展 |
 | 执行方式 | 仅同步 |
 | 输入 | `wav`、`mp3` —— 文件上传、URL 或服务端本地路径 |
-| 输出 | `wav`、`mp3`，写入服务端本地目录 |
+| 输出 | `wav`、`mp3`，直接写入请求指定的服务端本地目录 |
 | 结果 | JSON，返回音轨的服务端本地路径 |
 
 - 一个 bundle 代表**一个分离模型**，调用方不在请求体中选择模型。鼓、贝斯、吉他、钢琴等乐器级分离不属于本版本范围。
@@ -99,7 +99,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 | `stems` | array[string] | 否 | `["voice","ambience"]` | 需要生成的音轨类型 |
 | `prompt` | string | 否 | `""` | 文本提示，仅对支持提示分离的模型生效 |
 | `output_format` | string | 否 | `wav` | 输出编码：`wav` 或 `mp3` |
-| `output_directory` | string | 是 | — | 服务端本地输出目录 |
+| `output_directory` | string | 是 | — | 服务端本地输出目录；音轨直接写入该目录 |
 
 `prompt` 规则：
 
@@ -107,6 +107,13 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 - 支持提示分离的模型 SHOULD 按提示执行（例如指定保留或去除哪类声音）。
 - 不支持提示的模型 MUST 忽略 `prompt`，且 MUST NOT 因传入该参数而报错。
 - `prompt` 不改变 §3 的音轨语义；`stems` 始终是权威定义。
+
+`output_directory` 规则：
+
+- 音轨文件**直接**写入该目录，例如命名为 `<stem>.<ext>`（`voice.wav`）。
+- 服务 MUST NOT 在 `output_directory` 下创建任何子目录，包括按请求或按任务划分的目录。
+- 目录层级由调用方控制：需要按任务隔离时，调用方把子目录路径显式作为 `output_directory` 传入，服务不得自行推断。
+- 该目录不存在时可以自动创建，包括必要的父目录。
 
 multipart 请求中除文件外的字段都是字符串：`stems` 为 JSON 数组字符串（例如 `["voice","ambience"]`），`output_format` / `output_directory` 为普通字符串。
 
@@ -298,7 +305,7 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 | `input.duration` | number | 音频时长，单位秒 |
 | `output` | object | 输出信息 |
 | `output.format` | string | 输出音频格式 |
-| `output.directory` | string | 输出目录 |
+| `output.directory` | string | 输出目录，与请求值一致；音轨路径均为其直接子项 |
 | `output.stems` | array | 已生成的音轨列表 |
 | `output.stems[].type` | string | `voice` 或 `ambience` |
 | `output.stems[].format` | string | 音轨文件格式 |
@@ -359,14 +366,14 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 5. 执行分离。
 6. 获取 `voice` 与 `ambience` 对应的 PCM 波形。
 7. 将波形编码为请求的格式（`wav` 或 `mp3`）。
-8. 将音轨文件写入 `output_directory`。
+8. 将音轨文件直接写入 `output_directory`（不创建子目录）。
 9. 返回包含生成路径的 JSON 结果。
 
 其他要求：
 
-- `output_directory` 不存在时可以自动创建。
+- `output_directory` 不存在时可以自动创建（仅限该目录及其父目录）；服务 MUST NOT 在其下创建任何目录。
 - 同步请求 MUST 等待所有请求的音轨写入完成后再返回成功。
-- 不同请求的输出文件 MUST NOT 相互覆盖；建议为每个请求使用唯一子目录。
+- 响应中的每个音轨路径 MUST 是 `output_directory` 的直接子项（`<output_directory>/<stem>.<ext>`）。服务 MUST NOT 自行创建按请求或按任务的子目录；需要隔离的调用方为每个任务传入独立的 `output_directory`，并避免对同一目录发起并发请求。目标文件已存在时允许覆盖。
 - 音频分离受 GPU 约束：bundle SHOULD 在单设备上一次只执行一个推理。自定义路由不在宿主推理闸门内，因此串行化由 bundle 负责。
 - `voice` MUST NOT 包含演唱或和声；`ambience` MUST 包含其余全部声音，且不做乐器级分类。
 - 模型无法满足“对话语音与演唱”区分要求时，必须报告 `unsupported_separation_capability`；不得静默降级并返回语义错误的音轨。
@@ -379,7 +386,7 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 - **本地路径。** `audio_path` 只能访问服务已授权的可读目录。`output_directory` 必须是可写的服务端本地目录；实现 SHOULD 将二者分别限制在配置的输入根与输出根内。
 - **URL。** 下载 MUST 仅允许 `http`/`https`，限制目标端口，默认阻断回环/私有/链路本地地址，限制重定向次数并对每一跳重新校验。以此防止访问内网服务（SSRF）。
 - **大小与时长。** 实现 MUST 限制上传大小、解码后的音频时长与处理时间；超过限制时 MUST 按 §7 结构返回客户端错误（v1 不为该场景固定专用 `code`）。
-- **输出冲突。** MUST 使用按请求划分的子目录（或等效的唯一命名），避免并发请求互相覆盖音轨。
+- **输出冲突。** 服务 MUST 将音轨直接写入 `output_directory`，MUST NOT 创建子目录；隔离由调用方通过不同的 `output_directory` 控制。目标路径是该目录的直接子项，已存在的同名文件可能被覆盖。
 - **路径穿越。** 处理音轨路径与 `output_directory` 时 MUST NOT 允许逃逸出授权根目录。
 - 服务 SHOULD 避免记录音频内容；请求日志由宿主负责（见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)），且不得附加负载转储。
 
@@ -419,7 +426,7 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 - [ ] 模型不具备所需区分能力时返回 `400 unsupported_separation_capability`，而不是错误的音轨。
 - [ ] 模型不支持 `prompt` 时忽略且不报错；`prompt` 不改变音轨语义。
 - [ ] `output_format` 支持 `wav` 与 `mp3`，默认 `wav`，并与 `output.format` / 音轨 `format` 一致。
-- [ ] 正确使用 `output_directory`，可按需创建，并发请求不会互相覆盖。
+- [ ] 正确使用 `output_directory`，可按需创建，音轨文件直接写入其中且不创建子目录；隔离由调用方通过不同目录控制。
 - [ ] 成功响应与 §6 完全一致，只包含已生成的音轨，并使用服务端本地路径。
 - [ ] 错误符合 §7：HTTP 状态码、`code`、`param` 与 `type`。
 - [ ] 执行是同步的：没有流式、没有异步任务 ID，成功返回前等待全部请求音轨。
