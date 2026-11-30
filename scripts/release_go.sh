@@ -192,8 +192,13 @@ ensure_tag() {
     local_head="$(git -C "$ROOT" rev-parse "refs/tags/$TAG^{}")"
     [ "$local_head" = "$head" ] || die "tag $TAG points to $local_head, not HEAD $head"
   else
-    git -C "$ROOT" tag "$TAG" "$head"
-    echo "[i] created local tag $TAG"
+    if [ -n "$NOTES_FILE" ]; then
+      [ -f "$NOTES_FILE" ] || die "notes file not found: $NOTES_FILE"
+      git -C "$ROOT" tag -a "$TAG" "$head" -F "$NOTES_FILE"
+    else
+      git -C "$ROOT" tag -a "$TAG" "$head" -m "flashcli $VERSION"
+    fi
+    echo "[i] created local annotated tag $TAG"
   fi
 
   if git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG" 2>/dev/null | grep -q "refs/tags/$TAG$"; then
