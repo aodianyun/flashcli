@@ -72,7 +72,7 @@ ModelScope：
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `FLASHCLI_BUNDLE_PIP_SPEC` | — | 装进 bundle venv 的 `flashcli-bundle[infer]` pip spec（如本地 `…/flashcli-bundle[infer]`）。优先级最高。 |
-| `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | 来自 `~/.flashcli/install.env` | 发布安装时 `flashcli-bundle[infer]` 的 git 回退来源；发布安装会把 ref 固定到发布 tag（`v<version>`），`flashcli upgrade` 会重新固定；源码构建改写 `FLASHCLI_BUNDLE_PIP_SPEC`。 |
+| `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | 来自 `~/.flashcli/install.env` | 发布安装时 `flashcli-bundle[infer]` 的 git 回退来源；发布安装会把 ref 固定到发布 tag（`v<version>`），升级后任意 `flashcli` 命令都会重新固定；源码构建改写 `FLASHCLI_BUNDLE_PIP_SPEC`。 |
 | `FLASHCLI_INSTALL_COMMIT` | 来自 `~/.flashcli/install.env` | 源码构建 commit（诊断用，不参与解析）。 |
 | `FLASHCLI_BASE_PYTHON` | 自动 | bundle venv 的基础解释器。 |
 | `FLASHCLI_PYTHON` | 自动 | `bundle validate` 的 serve 静态 AST 检查使用的解释器；回退 `python3` / `python` / `py`。 |

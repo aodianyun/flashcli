@@ -56,6 +56,17 @@ func TestPinInstallRefAppendsWhenMissing(t *testing.T) {
 	}
 }
 
+func TestPinInstallRefLeavesPinnedFileUntouched(t *testing.T) {
+	body := "FLASHCLI_INSTALL_REPO=https://gitee.com/aodiansoft/flashcli.git\nFLASHCLI_INSTALL_REF=v1.0.12.20261130\n"
+	home := writeInstallEnv(t, body)
+	if err := PinInstallRef("1.0.12.20261130"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readInstallEnv(t, home); got != body {
+		t.Fatalf("pinned install.env rewritten: %q", got)
+	}
+}
+
 func TestPinInstallRefLeavesSourceInstall(t *testing.T) {
 	body := "FLASHCLI_BUNDLE_PIP_SPEC=/opt/flashcli/flashcli-bundle[infer]\nFLASHCLI_INSTALL_REPO=https://gitee.com/aodiansoft/flashcli.git\nFLASHCLI_INSTALL_REF=main\n"
 	home := writeInstallEnv(t, body)

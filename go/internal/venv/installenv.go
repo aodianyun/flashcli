@@ -29,7 +29,8 @@ func PinInstallRef(releaseVersion string) error {
 		return err
 	}
 	lines := strings.Split(string(blob), "\n")
-	hasSpec, hasRepo, hasRef := false, false, false
+	hasSpec, hasRepo, hasRef, changed := false, false, false, false
+	want := "FLASHCLI_INSTALL_REF=v" + v
 	for i, line := range lines {
 		switch {
 		case strings.HasPrefix(strings.TrimSpace(line), "FLASHCLI_BUNDLE_PIP_SPEC="):
@@ -37,8 +38,11 @@ func PinInstallRef(releaseVersion string) error {
 		case strings.HasPrefix(strings.TrimSpace(line), "FLASHCLI_INSTALL_REPO="):
 			hasRepo = true
 		case strings.HasPrefix(strings.TrimSpace(line), "FLASHCLI_INSTALL_REF="):
-			lines[i] = "FLASHCLI_INSTALL_REF=v" + v
 			hasRef = true
+			if strings.TrimSpace(line) != want {
+				lines[i] = want
+				changed = true
+			}
 		}
 	}
 	if hasSpec || !hasRepo {
@@ -46,10 +50,14 @@ func PinInstallRef(releaseVersion string) error {
 	}
 	if !hasRef {
 		if n := len(lines); n > 0 && lines[n-1] == "" {
-			lines = append(lines[:n-1], "FLASHCLI_INSTALL_REF=v"+v, "")
+			lines = append(lines[:n-1], want, "")
 		} else {
-			lines = append(lines, "FLASHCLI_INSTALL_REF=v"+v)
+			lines = append(lines, want)
 		}
+		changed = true
+	}
+	if !changed {
+		return nil
 	}
 	tmp := file + ".tmp"
 	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")), 0o644); err != nil {

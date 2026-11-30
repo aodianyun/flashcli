@@ -199,8 +199,9 @@ func weightsPullCmd() *cobra.Command {
 
 // Main runs the CLI and returns a process exit code.
 func Main(args []string) int {
-	venv.LoadInstallEnv() // apply ~/.flashcli/install.env (bundle source)
-	mirror.Apply()        // apply ~/.flashcli/mirror.env + mirror defaults
+	venv.LoadInstallEnv()                   // apply ~/.flashcli/install.env (bundle source)
+	_ = venv.PinInstallRef(version.Version) // keep a release install pinned to its tag
+	mirror.Apply()                          // apply ~/.flashcli/mirror.env + mirror defaults
 	progress.SetQuiet(envBool("FLASHCLI_QUIET"))
 	root := New()
 	root.SetArgs(normalizeVersionAlias(args))
