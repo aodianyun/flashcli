@@ -24,7 +24,8 @@ import (
 // v3: resolve the variant weights_dir from the raw block (scalar weights_dir).
 // v4: script mode strips host-only flags (--checkpoint/--no-auto-install) from argv.
 // v5: do not resolve the venv python symlink when querying the torch stack.
-const RequiredCacheSchema = 5
+// v6: dependency probes accept distributions whose only import root is private.
+const RequiredCacheSchema = 6
 
 // EnsureProtocolCacheSchema probes flashcli_bundle.CACHE_SCHEMA_VERSION in the
 // venv and, when stale or unavailable, reinstalls only flashcli-bundle.

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from flashcli_bundle.runtime.requirements_spec import (
     import_name_for_requirement,
+    import_names_for_requirement,
     requirement_import_failure_reason,
     requirement_import_satisfied,
 )
@@ -126,6 +127,72 @@ def test_requirement_satisfied_when_module_init_would_fail_at_runtime(
     )
     (dist / "top_level.txt").write_text("brokenpkg\n", encoding="utf-8")
     assert requirement_import_satisfied("brokenpkg==1.0.0", python=py)
+
+
+def test_requirement_satisfied_when_only_import_root_is_private(
+    tmp_path: Path,
+) -> None:
+    """top_level.txt may list only private modules (ROCm `_rocm_sdk_libraries`)."""
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    py = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    site = Path(
+        subprocess.check_output(
+            [str(py), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+            text=True,
+        ).strip()
+    )
+    pkg = site / "_rocm_sdk_libraries"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    dist = site / "rocm_sdk_device_gfx1151-10.2.0.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: rocm-sdk-device-gfx1151\nVersion: 10.2.0\n",
+        encoding="utf-8",
+    )
+    (dist / "top_level.txt").write_text("_rocm_sdk_libraries\n", encoding="utf-8")
+
+    # The heuristic name (`rocm_sdk_device_gfx1151`) does not exist; only the
+    # private top-level module does, and it must still satisfy the requirement.
+    assert import_names_for_requirement("rocm-sdk-device-gfx1151") == [
+        "rocm_sdk_device_gfx1151"
+    ]
+    assert requirement_import_satisfied(
+        "rocm-sdk-device-gfx1151==10.2.0", python=py
+    )
+    assert (
+        requirement_import_failure_reason(
+            "rocm-sdk-device-gfx1151==10.2.0", python=py
+        )
+        is None
+    )
+
+
+def test_requirement_unsatisfied_when_private_top_level_module_missing(
+    tmp_path: Path,
+) -> None:
+    """Declaring a private module does not excuse a missing install."""
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    py = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    site = Path(
+        subprocess.check_output(
+            [str(py), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+            text=True,
+        ).strip()
+    )
+    dist = site / "rocm_sdk_device_gfx1151-10.2.0.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: rocm-sdk-device-gfx1151\nVersion: 10.2.0\n",
+        encoding="utf-8",
+    )
+    (dist / "top_level.txt").write_text("_rocm_sdk_libraries\n", encoding="utf-8")
+
+    assert not requirement_import_satisfied(
+        "rocm-sdk-device-gfx1151==10.2.0", python=py
+    )
 
 
 def test_requirement_failure_reason_reports_missing_distribution(tmp_path: Path) -> None:

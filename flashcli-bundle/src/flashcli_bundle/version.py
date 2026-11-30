@@ -13,7 +13,12 @@ PROTOCOL_VERSION = 1
 #       under ``weights_dir`` (docs/bundle_publish_standard.md §4.4.1).
 #   v3: resolve the variant ``weights_dir`` from the raw block (scalar), not the
 #       dict-only ``variant_section`` helper.
-CACHE_SCHEMA_VERSION = 5
+#   v4: script mode strips host-only flags (--checkpoint/--no-auto-install) from
+#       argv.
+#   v5: do not resolve the venv python symlink when querying the torch stack.
+#   v6: dependency probes accept a distribution whose only import root is
+#       private (AMD ROCm ``_rocm_sdk_libraries``) instead of reinstalling it.
+CACHE_SCHEMA_VERSION = 6
 
 # Native model-runtime face (`frt_model_runtime_v1`). Mirrors
 # FRT_MODEL_RUNTIME_ABI_VERSION in FlashRT's runtime/include/flashrt/model_runtime.h.

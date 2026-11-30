@@ -30,7 +30,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 | Style | OpenAI-compatible REST API with local-execution extensions |
 | Execution | Synchronous only |
 | Input | `wav`, `mp3` — upload, URL, or server-local path |
-| Output | `wav`, `mp3`, written to a server-local directory |
+| Output | `wav`, `mp3`, written directly into the requested server-local directory |
 | Result | JSON with server-local stem file paths |
 
 - One bundle represents **one separation model**; callers do not choose a model inside the payload. Instrument-level separation (drums, bass, guitar, piano) is outside this version's scope.
@@ -99,7 +99,7 @@ Exactly two stem types are defined. Do not subdivide instruments.
 | `stems` | array[string] | No | `["voice","ambience"]` | Stem types to produce |
 | `prompt` | string | No | `""` | Text hint for models that support prompt-guided separation |
 | `output_format` | string | No | `wav` | Output encoding: `wav` or `mp3` |
-| `output_directory` | string | Yes | — | Server-local output directory |
+| `output_directory` | string | Yes | — | Server-local output directory; stems are written directly into it |
 
 `prompt` rules:
 
@@ -107,6 +107,13 @@ Exactly two stem types are defined. Do not subdivide instruments.
 - Models with prompt-guided separation SHOULD honor the hint (for example, which sound to keep or remove).
 - Models without prompt support MUST ignore `prompt` and MUST NOT return a parameter error because it was provided.
 - `prompt` never overrides the stem semantics in §3; the requested `stems` remain authoritative.
+
+`output_directory` rules:
+
+- Stem files are written **directly** into this directory, for example as `<stem>.<ext>` (`voice.wav`).
+- The service MUST NOT create any subdirectory under `output_directory`, including per-request or per-job directories.
+- Directory nesting is the caller's choice: a caller that wants per-job isolation passes that path explicitly as `output_directory`. The service never derives one.
+- The directory itself may be created when missing, including its parent directories.
 
 In multipart requests all non-file fields are strings: `stems` is a JSON array string (for example `["voice","ambience"]`), and `output_format` / `output_directory` are plain strings.
 
@@ -298,7 +305,7 @@ Successful requests return `200 OK` and `application/json`.
 | `input.duration` | number | Audio duration in seconds |
 | `output` | object | Output information |
 | `output.format` | string | Output audio format |
-| `output.directory` | string | Output directory |
+| `output.directory` | string | Output directory, exactly as requested; stem paths are its direct children |
 | `output.stems` | array | Produced stems |
 | `output.stems[].type` | string | `voice` or `ambience` |
 | `output.stems[].format` | string | Stem file format |
@@ -359,14 +366,14 @@ Execution order:
 5. Run separation.
 6. Obtain the PCM waveforms for `voice` and `ambience`.
 7. Encode the waveforms to the requested format (`wav` or `mp3`).
-8. Write the stem files into `output_directory`.
+8. Write the stem files directly into `output_directory` (no subdirectory).
 9. Return the JSON result with the generated paths.
 
 Additional requirements:
 
-- `output_directory` may be created automatically when missing.
+- `output_directory` may be created automatically when missing (the directory and its parents only); the service MUST NOT create any directory beneath it.
 - A synchronous request MUST wait until every requested stem is written before returning success.
-- Output files from different requests MUST NOT overwrite each other; a unique per-request subdirectory is recommended.
+- Every returned stem path MUST be a direct child of `output_directory` (`<output_directory>/<stem>.<ext>`). The service MUST NOT synthesize per-request or per-job subdirectories; callers that need isolation pass a distinct `output_directory` for each job and avoid concurrent requests against the same directory. An existing target file may be overwritten.
 - Audio separation is GPU-bound: the bundle SHOULD run one inference at a time per device. The custom route is outside the host inference gate, so serialization is the bundle's responsibility.
 - `voice` MUST NOT contain singing or harmonies; `ambience` MUST contain all remaining sound without instrument-level classification.
 - If the model cannot meet the speech-versus-singing requirement, report `unsupported_separation_capability`; never silently downgrade and return a semantically wrong stem.
@@ -379,7 +386,7 @@ Additional requirements:
 - **Local paths.** `audio_path` may only access directories the service is authorized to read. `output_directory` must be a writable server-local directory; implementations SHOULD confine both to configured roots (for example an input root and an output root).
 - **URLs.** Downloads MUST restrict the scheme to `http`/`https`, restrict destination ports, block loopback/private/link-local addresses by default, bound the redirect chain, and re-validate every hop. This prevents access to internal services (SSRF).
 - **Size and duration.** Implementations MUST cap upload size, decoded audio duration, and processing time, and MUST return a client error in the §7 shape when a cap is exceeded (v1 does not fix a dedicated `code` for this case).
-- **Output collisions.** Per-request subdirectories (or equivalent unique naming) MUST be used so concurrent requests cannot clobber each other's stems.
+- **Output collisions.** The service MUST write stems directly into `output_directory` and MUST NOT create subdirectories; isolation is caller-controlled through distinct `output_directory` values. Target paths are direct children of that directory, so an existing file at the chosen name may be replaced.
 - **Path traversal.** Stem paths and `output_directory` handling MUST NOT allow escaping the authorized roots.
 - The service SHOULD avoid logging audio content; request logging is host-owned (see [bundle_serve_protocols.md](bundle_serve_protocols.md)) and must not add payload dumps.
 
@@ -419,7 +426,7 @@ Additional requirements:
 - [ ] Models without the required discrimination return `400 unsupported_separation_capability` instead of mislabeled output.
 - [ ] `prompt` is ignored without error when unsupported and never changes stem semantics.
 - [ ] `output_format` supports `wav` and `mp3`, defaults to `wav`, and matches `output.format` / stem `format`.
-- [ ] `output_directory` is respected, may be created, and concurrent requests cannot overwrite each other.
+- [ ] `output_directory` is respected, may be created, and stem files are written directly into it with no subdirectories; isolation is caller-controlled through distinct directories.
 - [ ] The success response matches §6 exactly, contains only produced stems, and uses server-local paths.
 - [ ] Errors match §7: HTTP status, `code`, `param`, and `type`.
 - [ ] Execution is synchronous: no streaming, no async job id, and success waits for all requested stems.

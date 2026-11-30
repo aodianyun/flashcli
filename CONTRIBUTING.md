@@ -120,9 +120,14 @@ Rules:
 - Sync `dev` → `main` (**squash-and-record**). **Do not run this sync or push
   `main` without explicit maintainer approval.** Prepare the squash locally,
   show the pending features/commits and the proposed subject/body, and wait for
-  confirmation. The squash commit **must carry a body summarizing the
-  user-visible changes since the previous sync**; do not leave only a
-  `chore(sync)` subject:
+  confirmation. **Every release sync commit must carry a detailed body** — a
+  bare `chore(sync)` subject is never acceptable. The body is the permanent
+  audit trail for `main`; use these sections (omit an empty one):
+  - `Features:` capabilities that did not exist in the previous release.
+  - `Fixes:` behavior that was broken in the previous release.
+  - `Docs:` changed standards or user-facing documentation.
+  - `Verification:` the tiers/targets actually run with their results, plus the
+    published installer name/SHA256 once it is built.
 
   ```bash
   # main: collapse dev into a single commit (keeps main linear)
@@ -137,7 +142,13 @@ Rules:
 
   Fixes:
   - desktop: category chips no longer follow the FlashHub list order
+
+  Verification:
+  - Tier 1 and the Tier 3 gate are green on this commit
   MSG
+  # Gate on the local squash commit BEFORE pushing main: release evidence
+  # (dist/e2e-pass.json) is bound to the exact commit being published.
+  bash scripts/verify_e2e.sh --heavy --network
   git push origin main
 
   # dev: record the squash so future syncs don't replay changes / re-conflict
@@ -212,20 +223,21 @@ unpublished test/draft releases.
 **Host (Go) release checklist:**
 
 1. Bump **both** `[project].version` in `pyproject.toml` and `version` in `desktop/Cargo.toml` on `dev` (desktop uses the three-part prefix, e.g. `1.0.9`); commit (`chore(release): bump version to X`). Packaging fails if they diverge. The host version is `X.Y.Z.YYYYMMDD` (no dots in the date); the release tag is `v<version>` (e.g. `v1.0.9.20261120`).
-2. Sync `dev` → `main` (squash-and-record, above) so `main` carries the validated commit. Before tagging, also check the live FlashHub index layout (index JSON only, a few KiB): `FLASHCLI_FLASHHUB_LIVE=1 pytest tests/test_flashhub_index_contract.py`.
-3. On Windows from `main`, build the installer:
+2. Prepare the sync on `main` **locally and do not push yet**: `git switch main && git pull origin main && git merge --squash dev`, then create the squash commit (subject/body as above). At this point `main` is one commit ahead of `origin/main`. Also check the live FlashHub index layout (index JSON only, a few KiB): `FLASHCLI_FLASHHUB_LIVE=1 pytest tests/test_flashhub_index_contract.py`.
+3. **Gate before push.** Run the full acceptance gate on that local `main` commit: `bash scripts/verify_e2e.sh --heavy --network`. It must be green and `dist/e2e-pass.json` must record this exact commit. Only then `git push origin main`, followed by the `-s ours` record and `git push origin dev` (see Git workflow). Never push `main` first and test afterwards: `main` must never be left red, and the release evidence must describe the exact commit being published. If the gate fails, fix on `dev`, re-squash, and repeat — never force-push `main`.
+4. On Windows from `main`, build the installer:
    `powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1`
    (client + Go assets + `flashcli-desktop-setup-windows-amd64-v<version>.exe`; use `-GoBin` if `go` is not on PATH).
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
-4. On Linux/macOS (or Windows Git Bash) from `main`, publish both hosts in one command:
+5. Write release notes per the standard below on **both** platforms. `--notes-file` uses the same body for GitHub and Gitee; if omitted, the script uses a minimal generated note.
+6. On Linux/macOS (or Windows Git Bash) from `main`, publish both hosts in one command:
    `bash scripts/release_go.sh --upload --notes-file <notes.md> --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe`
    The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus the Windows installer, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
    The Linux assets are reproducible; the Inno Setup installer is **not** byte-reproducible, so build it once and do not rebuild it after uploading — GitHub/Gitee display the uploaded asset SHA256.
-5. Write release notes per the standard below on **both** platforms. `--notes-file` uses the same body for GitHub and Gitee; if omitted, the script uses a minimal generated note.
-6. **Gate:** before step 4 (publishing), run the full acceptance gate on `main`: `bash scripts/verify_e2e.sh --heavy --network`. It must be all green; `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`. Then verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee).
-7. Sanity-check the published Windows installer name/SHA256 and that `flashcli-linux-{amd64,arm64}` + `flashserver-*` assets are present on both hosts.
-8. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
+7. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.
+8. Sanity-check the published Windows installer name/SHA256 and that `flashcli-linux-{amd64,arm64}` + `flashserver-*` assets are present on both hosts.
+9. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
 
 - **Bundles**: follow the maintainer checklist below and [docs/bundle_builder_guide.md](docs/bundle_builder_guide.md).
 
