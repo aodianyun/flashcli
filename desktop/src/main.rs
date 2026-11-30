@@ -18,9 +18,10 @@ static API_BASE: OnceLock<String> = OnceLock::new();
 const STATE_DIR_NAME: &str = "flashcli-desktop";
 const LEGACY_STATE_DIR_NAME: &str = "FlashServer";
 
-/// Per-user Windows-side client state (settings, the WSL distro marker and the
-/// setup API URL). The legacy `FlashServer` directory is renamed on first use
-/// so an upgrade keeps its settings and the distro marker.
+/// Per-user client state (settings, the WSL distro marker and the setup API
+/// URL): `%LOCALAPPDATA%\flashcli-desktop` on Windows,
+/// `~/.config/flashcli-desktop` elsewhere. The legacy `FlashServer` directory
+/// is renamed on first use so an upgrade keeps its settings and distro marker.
 fn state_dir() -> Option<PathBuf> {
     if let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
         let dir = base.join(STATE_DIR_NAME);
@@ -511,6 +512,7 @@ enum Pending {
     DisableAutostart,
     Unload(String),
     Clean(Vec<String>),
+    #[allow(dead_code)]
     ApplyWsl,
     Quit,
 }
@@ -557,6 +559,9 @@ enum InstallerKind {
     Msi,
     Dmg,
     Pkg,
+    AppImage,
+    Deb,
+    Rpm,
     /// A plain download page: opened in the browser, never fetched.
     Page,
 }
@@ -572,6 +577,12 @@ fn installer_kind(url: &str) -> InstallerKind {
         InstallerKind::Dmg
     } else if path.ends_with(".pkg") {
         InstallerKind::Pkg
+    } else if path.ends_with(".appimage") {
+        InstallerKind::AppImage
+    } else if path.ends_with(".deb") {
+        InstallerKind::Deb
+    } else if path.ends_with(".rpm") {
+        InstallerKind::Rpm
     } else {
         InstallerKind::Page
     }
@@ -590,6 +601,9 @@ fn installer_file_name(url: &str, kind: InstallerKind) -> String {
             InstallerKind::Msi => "installer.msi".to_string(),
             InstallerKind::Dmg => "installer.dmg".to_string(),
             InstallerKind::Pkg => "installer.pkg".to_string(),
+            InstallerKind::AppImage => "installer.AppImage".to_string(),
+            InstallerKind::Deb => "installer.deb".to_string(),
+            InstallerKind::Rpm => "installer.rpm".to_string(),
             _ => "installer.exe".to_string(),
         }
     } else {
@@ -599,10 +613,7 @@ fn installer_file_name(url: &str, kind: InstallerKind) -> String {
 
 /// True when this kind is downloaded and executed (not just opened).
 fn installer_is_runnable(kind: InstallerKind) -> bool {
-    matches!(
-        kind,
-        InstallerKind::Exe | InstallerKind::Msi | InstallerKind::Dmg | InstallerKind::Pkg
-    )
+    !matches!(kind, InstallerKind::Page)
 }
 
 /// One client-side setup script from the app manifest.
@@ -3862,6 +3873,7 @@ impl App {
             return;
         };
         let dark = ctx.style().visuals.dark_mode;
+        #[cfg(windows)]
         let mirrored = self.wsl.mirrored;
         let mut close = false;
         let mut save = false;
@@ -3938,6 +3950,7 @@ impl App {
                         .small(),
                 );
                 if dlg.host.trim() == "0.0.0.0" {
+                    #[cfg(windows)]
                     if mirrored {
                         ui.label(
                             egui::RichText::new(
@@ -3955,6 +3968,12 @@ impl App {
                             .small(),
                         );
                     }
+                    #[cfg(not(windows))]
+                    ui.label(
+                        egui::RichText::new("0.0.0.0 = 所有网卡，局域网可通过本机 IP 访问；公网还需防火墙/路由器放行。")
+                            .weak()
+                            .small(),
+                    );
                 }
                 if dlg.restart_required {
                     ui.label(
@@ -4332,7 +4351,7 @@ impl App {
                             if danger_button(ui, "停止服务").clicked() {
                                 self.dialog = Some(DialogState {
                                     title: "停止服务".into(),
-                                    message: if self.stop_wsl {
+                                    message: if cfg!(windows) && self.stop_wsl {
                                         "停止后正在启动/运行的模型会中断，并关闭 WSL 发行版。\n确定停止？".into()
                                     } else {
                                         "停止后正在启动/运行的模型会中断，已启动模型将不可用。\n确定停止？".into()
@@ -4356,6 +4375,7 @@ impl App {
                             spawn_action(self.tx.clone(), ui.ctx().clone(), Action::EnableAutostart);
                         }
                     });
+                    #[cfg(windows)]
                     if ui
                         .checkbox(&mut self.stop_wsl, "停止服务时同时关闭 WSL 发行版")
                         .changed()
@@ -4368,138 +4388,141 @@ impl App {
                     }
                 });
 
-                ui.add_space(10.0);
-                let wsl_now = self
-                    .system
-                    .as_ref()
-                    .map(|sys| {
-                        let cpu = &sys["cpu"];
-                        format!(
-                            "当前 WSL：{} 线程 / {} 内存",
-                            cpu["threads"].as_i64().unwrap_or(0),
-                            fmt_bytes(cpu["mem_total_bytes"].as_f64().unwrap_or(0.0))
-                        )
-                    })
-                    .unwrap_or_else(|| "服务未运行，无法读取当前 WSL 资源。".to_string());
-                let wsl_path = wslconfig_path()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
-                let service_running = self.system.is_some();
-                let mut apply_wsl = false;
-                panel(ui, "WSL 资源", |ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "全局配置 {}（影响所有 WSL2 发行版）",
-                            wsl_path
-                        ))
-                        .weak()
-                        .small(),
-                    );
-                    ui.add_space(4.0);
-                    egui::Grid::new("wsl_resource_rows")
-                        .num_columns(2)
-                        .spacing([14.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("内存上限");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wsl.memory)
-                                    .hint_text("默认：物理内存 50%（如 16GB）")
-                                    .desired_width(220.0),
-                            );
-                            ui.end_row();
-                            ui.label("CPU 核心");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wsl.processors)
-                                    .hint_text("默认：全部逻辑处理器")
-                                    .desired_width(220.0),
-                            );
-                            ui.end_row();
-                            ui.label("Swap");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wsl.swap)
-                                    .hint_text("默认：内存的 25%（0 关闭）")
-                                    .desired_width(220.0),
-                            );
-                            ui.end_row();
-                            ui.label("自动回收内存");
-                            ui.checkbox(
-                                &mut self.wsl.auto_memory_reclaim,
-                                "autoMemoryReclaim=gradual（空闲时把缓存还给 Windows）",
-                            );
-                            ui.end_row();
-                            ui.label("防火墙端口");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wsl_ports)
-                                    .hint_text("留空 = 所有 TCP 端口；如 18000-18999")
-                                    .desired_width(220.0),
-                            );
-                            ui.end_row();
-                        });
-                    ui.add_space(4.0);
-                    ui.checkbox(
-                        &mut self.wsl.mirrored,
-                        "局域网访问（WSL 镜像网络，host=0.0.0.0 可通过本机 IP 访问）",
-                    );
-                    ui.label(
-                        egui::RichText::new(if !self.wsl.mirrored {
-                            "默认 NAT：模型只在 Windows 本机 localhost 可达；局域网访问请勾选上面的选项（公网还需 Public 规则和路由器映射）。"
-                        } else if self.wsl_ports.trim().is_empty() {
-                            "未设置端口范围：应用时会放行所有 TCP 端口（Private/Domain），仅建议在受信网络使用。"
-                        } else {
-                            "应用时会放行输入的 TCP 端口范围（Private/Domain）。"
+                #[cfg(windows)]
+                {
+                    ui.add_space(10.0);
+                    let wsl_now = self
+                        .system
+                        .as_ref()
+                        .map(|sys| {
+                            let cpu = &sys["cpu"];
+                            format!(
+                                "当前 WSL：{} 线程 / {} 内存",
+                                cpu["threads"].as_i64().unwrap_or(0),
+                                fmt_bytes(cpu["mem_total_bytes"].as_f64().unwrap_or(0.0))
+                            )
                         })
-                        .weak()
-                        .small(),
-                    );
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("应用并重启 WSL").clicked() {
-                            apply_wsl = true;
-                        }
-                        ui.label(egui::RichText::new(&wsl_now).weak().small());
-                    });
-                    ui.label(
-                        egui::RichText::new(
-                            "修改后需要重启 WSL 才生效；正在运行的模型会中断。留空表示使用 WSL 默认值。",
-                        )
-                        .weak()
-                        .small(),
-                    );
-                });
-                if apply_wsl {
-                    if !valid_wsl_size(&self.wsl.memory)
-                        || !valid_wsl_size(&self.wsl.swap)
-                        || !valid_processors(&self.wsl.processors)
-                        || !valid_firewall_ports(&self.wsl_ports)
-                    {
-                        self.op_note = Some((
-                            "WSL 资源格式无效：内存/Swap 用 16GB / 8GB / 0，CPU 核心为 1-256，防火墙端口用 18000-18999 / 8000,8001".into(),
-                            false,
-                            Instant::now(),
-                        ));
-                    } else {
-                        save_settings(&Settings {
-                            dark: self.dark,
-                            wsl_ports: self.wsl_ports.clone(),
-                            stop_wsl: self.stop_wsl,
-                        });
-                        if service_running {
-                            self.wsl_pending = Some(self.wsl.clone());
-                            self.wsl_pending_ports = self.wsl_ports.trim().to_string();
-                            self.dialog = Some(DialogState {
-                                title: "重启 WSL".into(),
-                                message: "应用 WSL 资源/网络设置需要重启 WSL，正在运行的模型会中断。\n完成后 FlashServer 会自动启动。\n确定继续？".into(),
-                                action: Pending::ApplyWsl,
+                        .unwrap_or_else(|| "服务未运行，无法读取当前 WSL 资源。".to_string());
+                    let wsl_path = wslconfig_path()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                    let service_running = self.system.is_some();
+                    let mut apply_wsl = false;
+                    panel(ui, "WSL 资源", |ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "全局配置 {}（影响所有 WSL2 发行版）",
+                                wsl_path
+                            ))
+                            .weak()
+                            .small(),
+                        );
+                        ui.add_space(4.0);
+                        egui::Grid::new("wsl_resource_rows")
+                            .num_columns(2)
+                            .spacing([14.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("内存上限");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wsl.memory)
+                                        .hint_text("默认：物理内存 50%（如 16GB）")
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
+                                ui.label("CPU 核心");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wsl.processors)
+                                        .hint_text("默认：全部逻辑处理器")
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
+                                ui.label("Swap");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wsl.swap)
+                                        .hint_text("默认：内存的 25%（0 关闭）")
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
+                                ui.label("自动回收内存");
+                                ui.checkbox(
+                                    &mut self.wsl.auto_memory_reclaim,
+                                    "autoMemoryReclaim=gradual（空闲时把缓存还给 Windows）",
+                                );
+                                ui.end_row();
+                                ui.label("防火墙端口");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wsl_ports)
+                                        .hint_text("留空 = 所有 TCP 端口；如 18000-18999")
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
                             });
-                        } else {
-                            self.op_busy = Some("正在应用 WSL 配置…".into());
-                            spawn_apply_wsl(
-                                self.tx.clone(),
-                                ui.ctx().clone(),
-                                self.wsl.clone(),
+                        ui.add_space(4.0);
+                        ui.checkbox(
+                            &mut self.wsl.mirrored,
+                            "局域网访问（WSL 镜像网络，host=0.0.0.0 可通过本机 IP 访问）",
+                        );
+                        ui.label(
+                            egui::RichText::new(if !self.wsl.mirrored {
+                                "默认 NAT：模型只在 Windows 本机 localhost 可达；局域网访问请勾选上面的选项（公网还需 Public 规则和路由器映射）。"
+                            } else if self.wsl_ports.trim().is_empty() {
+                                "未设置端口范围：应用时会放行所有 TCP 端口（Private/Domain），仅建议在受信网络使用。"
+                            } else {
+                                "应用时会放行输入的 TCP 端口范围（Private/Domain）。"
+                            })
+                            .weak()
+                            .small(),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("应用并重启 WSL").clicked() {
+                                apply_wsl = true;
+                            }
+                            ui.label(egui::RichText::new(&wsl_now).weak().small());
+                        });
+                        ui.label(
+                            egui::RichText::new(
+                                "修改后需要重启 WSL 才生效；正在运行的模型会中断。留空表示使用 WSL 默认值。",
+                            )
+                            .weak()
+                            .small(),
+                        );
+                    });
+                    if apply_wsl {
+                        if !valid_wsl_size(&self.wsl.memory)
+                            || !valid_wsl_size(&self.wsl.swap)
+                            || !valid_processors(&self.wsl.processors)
+                            || !valid_firewall_ports(&self.wsl_ports)
+                        {
+                            self.op_note = Some((
+                                "WSL 资源格式无效：内存/Swap 用 16GB / 8GB / 0，CPU 核心为 1-256，防火墙端口用 18000-18999 / 8000,8001".into(),
                                 false,
-                                self.wsl_ports.trim().to_string(),
-                            );
+                                Instant::now(),
+                            ));
+                        } else {
+                            save_settings(&Settings {
+                                dark: self.dark,
+                                wsl_ports: self.wsl_ports.clone(),
+                                stop_wsl: self.stop_wsl,
+                            });
+                            if service_running {
+                                self.wsl_pending = Some(self.wsl.clone());
+                                self.wsl_pending_ports = self.wsl_ports.trim().to_string();
+                                self.dialog = Some(DialogState {
+                                    title: "重启 WSL".into(),
+                                    message: "应用 WSL 资源/网络设置需要重启 WSL，正在运行的模型会中断。\n完成后 FlashServer 会自动启动。\n确定继续？".into(),
+                                    action: Pending::ApplyWsl,
+                                });
+                            } else {
+                                self.op_busy = Some("正在应用 WSL 配置…".into());
+                                spawn_apply_wsl(
+                                    self.tx.clone(),
+                                    ui.ctx().clone(),
+                                    self.wsl.clone(),
+                                    false,
+                                    self.wsl_ports.trim().to_string(),
+                                );
+                            }
                         }
                     }
                 }
@@ -5111,7 +5134,11 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(if runnable {
-                            "将下载安装程序并以当前用户权限运行（可能弹出 UAC）。\n只在信任该应用来源时继续；也可以跳过，仅安装并准备模型（不启动）。"
+                            if cfg!(windows) {
+                                "将下载安装程序并以当前用户权限运行（可能弹出 UAC）。\n只在信任该应用来源时继续；也可以跳过，仅安装并准备模型（不启动）。"
+                            } else {
+                                "将下载安装程序并在本机运行（AppImage 直接运行；deb/rpm 会请求管理员授权）。\n只在信任该应用来源时继续；也可以跳过，仅安装并准备模型（不启动）。"
+                            }
                         } else {
                             "将在浏览器中打开下载页；flashcli 不会自动下载。\n也可以跳过，仅安装并准备模型（不启动）。"
                         })
@@ -7860,6 +7887,8 @@ fn download_and_run_installer(
         ));
     }
 
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     let status = match kind {
         InstallerKind::Exe => {
             if !cfg!(windows) {
@@ -7879,10 +7908,53 @@ fn download_and_run_installer(
                 .status()
                 .map_err(|e| format!("无法运行 msiexec: {e}"))?
         }
-        InstallerKind::Dmg | InstallerKind::Pkg => std::process::Command::new("open")
-            .arg(&dest)
-            .status()
-            .map_err(|e| format!("无法打开安装包: {e}"))?,
+        InstallerKind::Dmg | InstallerKind::Pkg => {
+            if !cfg!(target_os = "macos") {
+                return Err("该安装包只能在 macOS 上运行".to_string());
+            }
+            std::process::Command::new("open")
+                .arg(&dest)
+                .status()
+                .map_err(|e| format!("无法打开安装包: {e}"))?
+        }
+        InstallerKind::AppImage => {
+            if !cfg!(unix) {
+                return Err("AppImage 只能在 Linux 上运行".to_string());
+            }
+            #[cfg(unix)]
+            {
+                let mut perms = std::fs::metadata(&dest)
+                    .map_err(|e| format!("无法读取安装程序: {e}"))?
+                    .permissions();
+                perms.set_mode(perms.mode() | 0o111);
+                std::fs::set_permissions(&dest, perms)
+                    .map_err(|e| format!("无法设置可执行权限: {e}"))?;
+            }
+            std::process::Command::new(&dest)
+                .status()
+                .map_err(|e| format!("无法运行安装程序: {e}"))?
+        }
+        InstallerKind::Deb => {
+            if !cfg!(target_os = "linux") {
+                return Err("该安装包只能在 Linux 上运行".to_string());
+            }
+            let path = dest.to_string_lossy();
+            let script = format!("apt-get install -y '{}'", path.replace('\'', "'\\''"));
+            std::process::Command::new("pkexec")
+                .args(["sh", "-c", &script])
+                .status()
+                .map_err(|e| format!("无法运行 pkexec（请安装 polkit）: {e}"))?
+        }
+        InstallerKind::Rpm => {
+            if !cfg!(target_os = "linux") {
+                return Err("该安装包只能在 Linux 上运行".to_string());
+            }
+            std::process::Command::new("pkexec")
+                .args(["rpm", "-Uvh"])
+                .arg(&dest)
+                .status()
+                .map_err(|e| format!("无法运行 pkexec（请安装 polkit）: {e}"))?
+        }
         InstallerKind::Page => return Err("不是安装程序".to_string()),
     };
     if !status.success() {
@@ -8676,6 +8748,13 @@ fn wsl_distro() -> String {
     "Ubuntu".to_string()
 }
 
+/// WSL is Windows-only; the native Linux build never uses a distro name.
+#[cfg(not(windows))]
+fn wsl_distro() -> String {
+    "Ubuntu".to_string()
+}
+
+#[cfg(windows)]
 fn run_wsl(args: &[&str]) -> Result<(), String> {
     let distro = wsl_distro();
     let mut cmd = std::process::Command::new("wsl.exe");
@@ -8704,25 +8783,7 @@ fn hide(cmd: &mut std::process::Command) {
     cmd.creation_flags(0x08000000);
 }
 
-#[cfg(not(windows))]
-fn run_wsl(args: &[&str]) -> Result<(), String> {
-    let (program, rest) = args
-        .split_first()
-        .ok_or_else(|| "empty command".to_string())?;
-    let out = std::process::Command::new(program)
-        .args(rest)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
-}
-
-#[cfg(not(windows))]
-fn spawn_keepalive() {}
-
+#[cfg(windows)]
 fn start_service() -> Result<String, String> {
     // 1) Bring the distro up. `wsl --terminate` leaves it stopped; this call
     // starts it and waits for init. Retry because WSL can still be shutting
@@ -8793,6 +8854,21 @@ fn start_service() -> Result<String, String> {
     Err("FlashServer 已启动，但 API 不可达；请检查 WSL 网络/端口或运行 flashserver-setup --start-service".into())
 }
 
+/// Start the native systemd service (Linux, no WSL).
+#[cfg(not(windows))]
+fn start_service() -> Result<String, String> {
+    systemctl_root(&["start", "flashserver"])
+        .map_err(|e| format!("启动 FlashServer 失败：{e}"))?;
+    for _ in 0..10 {
+        if api_healthy() {
+            return Ok("服务已启动".into());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Err("FlashServer 服务已启动，但 API 不可达；请检查 systemctl status flashserver 或端口占用".into())
+}
+
+#[cfg(windows)]
 fn stop_service(stop_wsl: bool) -> Result<String, String> {
     run_wsl(&["systemctl", "stop", "flashserver"])?;
     let _ = run_wsl(&["pkill", "-f", "sleep infinity"]);
@@ -8805,6 +8881,14 @@ fn stop_service(stop_wsl: bool) -> Result<String, String> {
     } else {
         Ok("服务已停止".into())
     }
+}
+
+/// Stop the native systemd service (Linux, no WSL).
+#[cfg(not(windows))]
+fn stop_service(_stop_wsl: bool) -> Result<String, String> {
+    systemctl_root(&["stop", "flashserver"])
+        .map_err(|e| format!("停止 FlashServer 失败：{e}"))?;
+    Ok("服务已停止".into())
 }
 
 fn set_autostart(enabled: bool) -> Result<String, String> {
@@ -8844,18 +8928,74 @@ fn set_autostart(enabled: bool) -> Result<String, String> {
     #[cfg(not(windows))]
     {
         let action = if enabled { "enable" } else { "disable" };
-        let out = std::process::Command::new("systemctl")
-            .args([action, "flashserver"])
-            .output()
-            .map_err(|e| e.to_string())?;
-        if out.status.success() {
-            Ok("已更新开机启动".into())
+        let marker = if enabled { "enabled" } else { "disabled" };
+        let script = format!(
+            "systemctl {action} flashserver && mkdir -p /etc/flashserver && printf '%s\\n' {marker} > /etc/flashserver/autostart"
+        );
+        privileged_shell(&script).map_err(|e| format!("更新开机启动失败：{e}"))?;
+        Ok(if enabled {
+            "已启用开机启动"
         } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            "已禁用开机启动"
         }
+        .into())
     }
 }
 
+/// Run a systemctl action that needs root: try directly, then fall back to
+/// `pkexec` so the desktop can control the system service with a polkit prompt.
+#[cfg(not(windows))]
+fn systemctl_root(args: &[&str]) -> Result<(), String> {
+    if let Ok(out) = std::process::Command::new("systemctl").args(args).output() {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+    match std::process::Command::new("pkexec")
+        .arg("systemctl")
+        .args(args)
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if err.is_empty() {
+                Err("操作被取消或权限不足".into())
+            } else {
+                Err(err)
+            }
+        }
+        Err(_) => Err("权限不足：请安装 polkit（pkexec）或在终端用 sudo 执行".into()),
+    }
+}
+
+/// Run a root shell snippet (used for combined service + autostart marker
+/// updates) directly when possible, otherwise through `pkexec`.
+#[cfg(not(windows))]
+fn privileged_shell(script: &str) -> Result<(), String> {
+    if let Ok(out) = std::process::Command::new("sh").args(["-c", script]).output() {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+    match std::process::Command::new("pkexec")
+        .args(["sh", "-c", script])
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if err.is_empty() {
+                Err("操作被取消或权限不足".into())
+            } else {
+                Err(err)
+            }
+        }
+        Err(_) => Err("权限不足：请安装 polkit（pkexec）或在终端用 sudo 执行".into()),
+    }
+}
+
+#[cfg(windows)]
 fn setup_bin() -> Option<String> {
     if let Ok(v) = std::env::var("FLASHSERVER_SETUP_BIN") {
         if !v.is_empty() {
@@ -8932,6 +9072,7 @@ fn parse_wslconfig(text: &str) -> WslConfig {
     cfg
 }
 
+#[cfg(any(windows, test))]
 fn valid_wsl_size(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() {
@@ -8948,6 +9089,7 @@ fn valid_wsl_size(value: &str) -> bool {
     matches!(unit.as_str(), "" | "B" | "KB" | "MB" | "GB" | "TB")
 }
 
+#[cfg(any(windows, test))]
 fn valid_processors(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() {
@@ -8959,6 +9101,7 @@ fn valid_processors(value: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(any(windows, test))]
 fn valid_firewall_ports(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() {
@@ -9090,10 +9233,20 @@ fn api_healthy() -> bool {
     get_json_timeout("/health", 2).is_some()
 }
 
+#[cfg(windows)]
 fn service_active() -> bool {
     let distro = wsl_distro();
     hidden_command("wsl.exe")
         .args(["-d", distro.as_str(), "-u", "root", "systemctl", "is-active", "flashserver"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "active")
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn service_active() -> bool {
+    std::process::Command::new("systemctl")
+        .args(["is-active", "flashserver"])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "active")
         .unwrap_or(false)
