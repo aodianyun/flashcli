@@ -435,7 +435,9 @@ def _module_candidates_for_spec(spec: str) -> list[str]:
         if top:
             for line in top.splitlines():
                 name = line.strip()
-                if name and not name.startswith("_") and name not in candidates:
+                # Private modules are legitimate import roots (for example
+                # ROCm's `_rocm_sdk_libraries`); only skip the cache dir.
+                if name and name != "__pycache__" and name not in candidates:
                     candidates.append(name)
     except (ImportError, OSError, TypeError, AttributeError):
         pass
@@ -483,7 +485,9 @@ try:
     if top:
         for line in top.splitlines():
             name = line.strip()
-            if name and not name.startswith("_") and name not in candidates:
+            # Private modules are legitimate import roots (for example ROCm's
+            # `_rocm_sdk_libraries`); only skip the cache dir.
+            if name and name != "__pycache__" and name not in candidates:
                 candidates.append(name)
 except (OSError, TypeError, AttributeError):
     pass
