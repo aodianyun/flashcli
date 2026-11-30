@@ -120,9 +120,14 @@ Rules:
 - Sync `dev` → `main` (**squash-and-record**). **Do not run this sync or push
   `main` without explicit maintainer approval.** Prepare the squash locally,
   show the pending features/commits and the proposed subject/body, and wait for
-  confirmation. The squash commit **must carry a body summarizing the
-  user-visible changes since the previous sync**; do not leave only a
-  `chore(sync)` subject:
+  confirmation. **Every release sync commit must carry a detailed body** — a
+  bare `chore(sync)` subject is never acceptable. The body is the permanent
+  audit trail for `main`; use these sections (omit an empty one):
+  - `Features:` capabilities that did not exist in the previous release.
+  - `Fixes:` behavior that was broken in the previous release.
+  - `Docs:` changed standards or user-facing documentation.
+  - `Verification:` the tiers/targets actually run with their results, plus the
+    published installer name/SHA256 once it is built.
 
   ```bash
   # main: collapse dev into a single commit (keeps main linear)
@@ -137,6 +142,9 @@ Rules:
 
   Fixes:
   - desktop: category chips no longer follow the FlashHub list order
+
+  Verification:
+  - Tier 1 and the Tier 3 gate are green on this commit
   MSG
   # Gate on the local squash commit BEFORE pushing main: release evidence
   # (dist/e2e-pass.json) is bound to the exact commit being published.
