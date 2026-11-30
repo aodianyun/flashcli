@@ -13,6 +13,7 @@ import (
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/selfupdate"
+	"github.com/aodianyun/flashcli/go/internal/venv"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
@@ -76,8 +77,8 @@ func upgradeCmd() *cobra.Command {
 			asset := ""
 			want := strings.TrimSpace(sha256Hex)
 			url := downloadURL
+			ver := targetVersion
 			if url == "" {
-				ver := targetVersion
 				if ver == "" {
 					var err error
 					ver, err = selfupdate.LatestVersion(context.Background(), client, api)
@@ -114,7 +115,14 @@ func upgradeCmd() *cobra.Command {
 			if err := selfupdate.Replace(target, data); err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "[ok] upgraded %s -> %s\n", target, firstNonEmpty(targetVersion, "latest"))
+			if url == "" {
+				// Keep the bundle protocol pinned to the release we just installed
+				// instead of a moving branch.
+				if err := venv.PinInstallRef(ver); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warn: update install.env: %v\n", err)
+				}
+			}
+			fmt.Fprintf(out, "[ok] upgraded %s -> %s\n", target, firstNonEmpty(ver, "latest"))
 			return nil
 		},
 	}

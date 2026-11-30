@@ -76,7 +76,7 @@ ModelScope:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FLASHCLI_BUNDLE_PIP_SPEC` | — | Pip spec for `flashcli-bundle[infer]` installed into bundle venvs (e.g. a local `…/flashcli-bundle[infer]`). Highest precedence. |
-| `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | from `~/.flashcli/install.env` | Release-install fallback for `flashcli-bundle[infer]`; source builds write `FLASHCLI_BUNDLE_PIP_SPEC` instead. |
+| `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | from `~/.flashcli/install.env` | Release-install fallback for `flashcli-bundle[infer]`; release installs pin the ref to the release tag (`v<version>`), `flashcli upgrade` re-pins it, and source builds write `FLASHCLI_BUNDLE_PIP_SPEC` instead. |
 | `FLASHCLI_INSTALL_COMMIT` | from `~/.flashcli/install.env` | Source-build commit (diagnostics; not used for resolution). |
 | `FLASHCLI_BASE_PYTHON` | auto | Base interpreter for the bundle venv. |
 | `FLASHCLI_PYTHON` | auto | Interpreter used by `bundle validate`'s best-effort serve AST check; falls back to `python3` / `python` / `py`. |

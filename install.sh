@@ -372,7 +372,13 @@ mkdir -p "$home" 2>/dev/null || true
     fi
   else
     echo "FLASHCLI_INSTALL_REPO=$REPO"
-    echo "FLASHCLI_INSTALL_REF=$REF"
+    # Pin the bundle protocol to the published tag, not a moving branch, so a
+    # released host never installs unreleased flashcli-bundle code into its venv.
+    if [ -n "${VERSION:-}" ]; then
+      echo "FLASHCLI_INSTALL_REF=v${VERSION}"
+    else
+      echo "FLASHCLI_INSTALL_REF=$REF"
+    fi
   fi
 } > "$home/install.env"
 info "Wrote $home/install.env"
