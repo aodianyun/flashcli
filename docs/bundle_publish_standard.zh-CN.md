@@ -207,6 +207,7 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
 | `defaults` | 是 | 所有环境共享的模型配置 |
 | `environments` | 是 | 非空 env key → 平台覆盖；native entry 必须有 `runtime`，纯 Python/CPU 环境可省略 |
 | `build` | 生成 | FlashRT/构建溯源；由 pack 写入 `dist/` |
+| `system` | 可选 | bundle 运行所需的宿主能力（见 §3.4.1） |
 | `resources` | 可选 | flashserver 调度使用的实测显存占用（见 §3.4.2） |
 | `runtime_abi_version` | 条件 | `native-abi` 必填，固定 **1** |
 | `exec_protocol_version` | 条件 | `native-exec` 必填，固定 **1** |
