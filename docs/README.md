@@ -24,6 +24,7 @@ every file to its audience and content.
 | [application_install_plan.md](application_install_plan.md) | maintainers | `flashcli app` install flow, state machine, rollback, commands, milestones |
 | [bundle_execution_abi.md](bundle_execution_abi.md) | bundle authors | `entry.kind` backends, native process / `.so` contracts, conformance |
 | [bundle_serve_protocols.md](bundle_serve_protocols.md) | bundle authors | **Authoritative** OpenAI/Anthropic serve integration: capabilities, `ServeEngine`, endpoint I/O |
+| [llm_bundle_standard.md](llm_bundle_standard.md) | bundle authors | LLM category supplement: OpenAI + Anthropic endpoints, shared protocol layer, model glue, acceptance |
 | [bundle_asr_standard.md](bundle_asr_standard.md) | bundle authors | ASR category supplement: OpenAI-shaped transcription, capability declarations, diarization, limits |
 | [bundle_tts_standard.md](bundle_tts_standard.md) | bundle authors | TTS category supplement: `ServeEngine.speech`, reference-audio extras, audio encoding |
 | [bundle_ocr_standard.md](bundle_ocr_standard.md) | bundle authors | OCR category supplement: `ocr_serve`, multi-image/batch, `/v1/ocr*` routes |
@@ -51,7 +52,8 @@ Chinese mirrors use the same names with a `.zh-CN.md` suffix.
 - **Bundle author** — [bundle_publish_standard.md](bundle_publish_standard.md) →
   [bundle_execution_abi.md](bundle_execution_abi.md) →
   [bundle_serve_protocols.md](bundle_serve_protocols.md) (LLM/audio/image/video serve) →
-  the matching category standard ([ASR](bundle_asr_standard.md),
+  the matching category standard ([LLM](llm_bundle_standard.md),
+  [ASR](bundle_asr_standard.md),
   [TTS](bundle_tts_standard.md), [OCR](bundle_ocr_standard.md),
   [audio separation](bundle_audio_separation_standard.md),
   [video erase](bundle_video_erase_standard.md)) when applicable →

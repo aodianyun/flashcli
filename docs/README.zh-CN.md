@@ -20,6 +20,7 @@
 | [application_install_plan.zh-CN.md](application_install_plan.zh-CN.md) | 维护者 | `flashcli app` 安装流程、状态机、回滚、命令、里程碑 |
 | [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) | bundle 作者 | `entry.kind` 后端、原生进程/`.so` 契约、conformance |
 | [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) | bundle 作者 | **权威** OpenAI/Anthropic serve 对接：能力、`ServeEngine`、端点输入输出 |
+| [llm_bundle_standard.zh-CN.md](llm_bundle_standard.zh-CN.md) | bundle 作者 | LLM 分类补充：OpenAI + Anthropic 接口、统一协议层、模型胶水、验收 |
 | [bundle_asr_standard.zh-CN.md](bundle_asr_standard.zh-CN.md) | bundle 作者 | ASR 分类补充：OpenAI 形状转写、能力声明、说话人分离、限制 |
 | [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md) | bundle 作者 | TTS 分类补充：`ServeEngine.speech`、参考音频扩展、音频编码 |
 | [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md) | bundle 作者 | OCR 分类补充：`ocr_serve`、多图/批量、`/v1/ocr*` 路由 |
@@ -45,7 +46,8 @@
 - **bundle 作者** —— [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) →
   [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) →
   [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（LLM/音频/图像/视频 serve）→
-  适用时阅读对应分类规范（[ASR](bundle_asr_standard.zh-CN.md)、
+  适用时阅读对应分类规范（[LLM](llm_bundle_standard.zh-CN.md)、
+  [ASR](bundle_asr_standard.zh-CN.md)、
   [TTS](bundle_tts_standard.zh-CN.md)、[OCR](bundle_ocr_standard.zh-CN.md)、
   [音频分离](bundle_audio_separation_standard.zh-CN.md)、
   [视频擦除](bundle_video_erase_standard.zh-CN.md)）→

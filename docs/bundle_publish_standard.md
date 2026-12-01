@@ -38,6 +38,7 @@ Some model categories have additional serving and packaging rules. A bundle in o
 
 | Category | FlashHub tag | Standard | Typical integration |
 |---|---|---|---|
+| LLM | `LLM` | [llm_bundle_standard.md](llm_bundle_standard.md) | engine + `register_routes` (shared protocol layer) |
 | ASR | `ASR` | [bundle_asr_standard.md](bundle_asr_standard.md) | engine (`ServeEngine.transcribe`) or script |
 | TTS | `TTS` | [bundle_tts_standard.md](bundle_tts_standard.md) | engine (`ServeEngine.speech`) |
 | OCR | `VLM` (OCR) | [bundle_ocr_standard.md](bundle_ocr_standard.md) | engine + `register_routes` |
