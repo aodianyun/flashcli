@@ -38,6 +38,7 @@
 
 | 分类 | FlashHub tag | 规范 | 常见集成方式 |
 |---|---|---|---|
+| LLM | `LLM` | [llm_bundle_standard.zh-CN.md](llm_bundle_standard.zh-CN.md) | engine + `register_routes`（统一协议层） |
 | ASR | `ASR` | [bundle_asr_standard.zh-CN.md](bundle_asr_standard.zh-CN.md) | engine（`ServeEngine.transcribe`）或 script |
 | TTS | `TTS` | [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md) | engine（`ServeEngine.speech`） |
 | OCR | `VLM`（OCR） | [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md) | engine + `register_routes` |
