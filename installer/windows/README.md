@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows_installer.ps1
 UI installer (admin)
   → install payload under %ProgramFiles%\flashcli-desktop\payload
   → flashserver-setup.exe --backend wsl --bin-dir ... --progress-file ...
-  → [1/8] reuse or prepare WSL runtime (supported online install options or the older CLI compatibility path)
+  → [1/8] reuse or prepare WSL runtime (verified Store/WinGet route, then the supported CLI compatibility path)
   → [2/8] register the flashcli-desktop WSL distro (new: import as `flashserver_ubuntu`; legacy `Ubuntu` with config reused)
   → [3/8] enable systemd
   → [4/8] copy flashcli/flashserver into WSL
@@ -66,34 +66,41 @@ UI installer (admin)
 
 The progress page streams the setup engine's recent lines (current step, a
 heartbeat during long WSL waits, and Ubuntu rootfs download progress) and has a
-Cancel button. Cancelling or closing the wizard signals the setup engine through
-its per-run cancel file and waits for the current WSL operation to return before
-the engine exits; it does not use `taskkill` to cancel setup.
+Cancel button. Cancelling signals the setup engine through its per-run cancel
+file. Ubuntu import is allowed to finish before setup exits; a running Store
+operation is left running when its completion is uncertain, and its state is
+saved so a second WSL package installer is not started. If the engine does not
+acknowledge cancellation within five minutes, the wizard leaves it running and
+asks the user to inspect the log before retrying. It does not use `taskkill`.
 
 The WSL runtime check accepts either a successful `wsl --status` or a successful
-`wsl --list --quiet`; an empty distribution list is still a usable runtime. If
-the runtime is not ready, setup parses the CLI option list even when `wsl --help`
-exits with code 1. It uses `wsl --install --no-distribution` only when both
-options are advertised. After a failed attempt it checks runtime state again,
-then tries `--web-download` at most once when that option is also advertised.
-Permission failures, pending restarts, timeouts, and unsupported options stop
-the fallback. The error preserves each attempted command result.
+`wsl --list --quiet`; an empty distribution list is still a usable runtime. A
+ready runtime is reused without installing or upgrading the package. If no
+runtime or healthy WSL Store package is found, setup verifies the interactive
+target SID, the current user's Microsoft App Installer identity, the
+`winget.exe` Microsoft signature, and the required WinGet options before using
+the `msstore` source and the official WSL product ID. `--no-upgrade` is added
+only when the installed WinGet version advertises it. After WinGet starts, a
+timeout, nonzero exit, or uncertain package/runtime check is recorded as
+unresolved; setup does not start another WSL installer.
 
-An older CLI that does not advertise `--no-distribution` follows a separate
-path. Setup enables only Windows features confirmed disabled by a read-only
-query, then requests a restart. If both features are enabled and the CLI
-advertises `--update`, setup runs that command and rechecks the runtime. If
-the feature state or a safe command cannot be confirmed, setup stops with a
-specific compatibility error. It never runs bare `wsl --install`, which could
-add the default Ubuntu distribution.
+If WinGet cannot be safely started, setup rechecks WSL state before entering
+the CLI compatibility path. It parses WSL options even when `wsl --help` exits
+with code 1. When `--no-distribution` is advertised, it tries the default
+install once, rechecks runtime state, then tries `--web-download` at most once
+when advertised. On older CLIs it enables only Windows features confirmed
+disabled and requests a restart; it does not automatically run `wsl --update`
+because older versions can prompt interactively, and it never runs bare
+`wsl --install`, which could add the default Ubuntu distribution.
 
-Setup invokes DISM only when a read-only query identifies the specific Windows
-feature as disabled. Unknown or pending states do not trigger a DISM change.
-DISM exit code 3010 requests a Windows restart; setup never restarts Windows.
-The installer error dialog identifies
-`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log` and shows recent output. It
-does not open a browser or direct users to a manual WSL MSI download. Setup
-never downloads or installs an MSI automatically.
+Windows feature queries run one component at a time with bounded PowerShell
+timeouts and retries. If PowerShell cannot confirm a state, setup uses a
+read-only DISM query; conflicting or unknown results stop installation. DISM
+enables only confirmed disabled features. Exit code 3010 requests a Windows
+restart; setup never restarts Windows. The error dialog points to the full
+`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`; per-run Store diagnostics are
+saved as `wsl-store-*.log` in the same directory. Setup does not open a browser
+or download/install an MSI.
 
 The API port defaults to `8790`. If Windows has that port in a Hyper-V/WinNAT
 excluded range (bind fails with access denied), setup tries `18790`, `28790`,
@@ -187,25 +194,30 @@ nested virtualization enabled. Keep separate VM snapshots for a machine without
 WSL and a machine with a ready WSL runtime but no registered distributions.
 
 1. On the no-WSL snapshot, verify both `wsl.exe --status` and
-   `wsl.exe --list --quiet` fail. Run Setup. If the CLI advertises
-   `--no-distribution`, the default WSL install is tried once and the supported
-   `--web-download` fallback runs at most once after the runtime recheck. For
-   older CLI help, verify that only confirmed disabled Windows features are
-   enabled and that bare `wsl --install` is never run. Restart when Setup
-   requests it, then verify any advertised `wsl --update` and runtime recheck.
+   `wsl.exe --list --quiet` fail. Run Setup under the interactive target user
+   with elevation. Verify the Microsoft Store package is installed through the
+   signed current-user WinGet executable, and verify package identity and the
+   target SID before continuing. When optional features need enabling, restart
+   when requested and run Setup again. A timeout or uncertain postcheck must
+   preserve the transaction and must not start another installer.
 2. On the ready-runtime snapshot, verify `wsl.exe --status` or
    `wsl.exe --list --quiet` succeeds while no Linux distribution is registered.
-   Setup should reuse the runtime and must not invoke either WSL runtime install
-   command; it should proceed to create the FlashServer-owned distribution.
-3. With a disposable second distribution running, request a WSL data-directory
+   Setup should reuse the runtime without installing or upgrading WSL and must
+   proceed to create the FlashServer-owned distribution.
+3. On a separate snapshot where WinGet is unavailable, verify setup rechecks
+   runtime/package state before entering the WSL CLI compatibility path. Test a
+   modern CLI and an older CLI; the latter must not run bare `wsl --install` or
+   automatically run an interactive `wsl --update`.
+4. With a disposable second distribution running, request a WSL data-directory
    move. Setup may move only the FlashServer target while the other distro runs. Without the explicit all-WSL shutdown checkbox it must not invoke global `wsl --shutdown`; a failed move must stop setup.
-4. Check `logs\setup-run-*.log` and `logs\setup.log`: the former retains one
+5. Check `logs\setup-run-*.log`, `logs\wsl-store-*.log`, and `logs\setup.log`:
+   the run-specific logs retain one
    file per run, while the latter shows the current run for the Inno UI when
    the compatibility file can be safely updated. If not, Setup preserves the
    old file and reports the per-run log path. Start a second installer during
    a run and confirm it exits without changing the first run's logs or progress
    file.
-5. Verify independently (the installer may have selected a port other than 8790):
+6. Verify independently (the installer may have selected a port other than 8790):
    ```powershell
    $distro = (Get-Content "$env:LOCALAPPDATA\flashcli-desktop\distro.txt").Trim()
    wsl.exe -l -v
@@ -213,7 +225,7 @@ WSL and a machine with a ready WSL runtime but no registered distributions.
    $url = (Get-Content "$env:LOCALAPPDATA\flashcli-desktop\api-url.txt").Trim()
    (Invoke-WebRequest -UseBasicParsing "$url/health").StatusCode  # 200
    ```
-6. Confirm the client opens, the overview shows the service running, and
+7. Confirm the client opens, the overview shows the service running, and
    auto-start is enabled. Re-run the installer to cover the repair path.
 
 ## Notes

@@ -27,13 +27,16 @@ type fakeWSLReply struct {
 	output string
 	err    error
 	block  bool
+	delay  time.Duration
 }
 
 type fakeWSLRunner struct {
-	t       *testing.T
-	replies map[string][]fakeWSLReply
-	calls   [][]string
-	onCall  func(string, []string)
+	t                *testing.T
+	replies          map[string][]fakeWSLReply
+	calls            [][]string
+	onCall           func(string, []string)
+	lastFeatureReply *fakeWSLReply
+	featureBatchOpen bool
 }
 
 func (f *fakeWSLRunner) run(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -43,15 +46,75 @@ func (f *fakeWSLRunner) run(ctx context.Context, name string, args ...string) ([
 	if f.onCall != nil {
 		f.onCall(key, args)
 	}
-	queue := f.replies[key]
-	if len(queue) == 0 {
+	feature := fakeWSLFeatureName(name, args)
+	queueKey := key
+	useCachedFeature := false
+	startFeatureBatch := false
+	finishFeatureBatch := false
+	if feature != "" {
+		specializedKey := "feature-query:" + feature
+		if len(f.replies[specializedKey]) > 0 {
+			queueKey = specializedKey
+		} else if strings.EqualFold(feature, wslFeatures[0]) {
+			if f.featureBatchOpen && f.lastFeatureReply != nil {
+				useCachedFeature = true
+			} else if len(f.replies["features"]) > 0 {
+				queueKey = "features"
+				startFeatureBatch = true
+			} else if f.lastFeatureReply != nil {
+				useCachedFeature = true
+				startFeatureBatch = true
+			}
+		} else if strings.EqualFold(feature, wslFeatures[1]) && f.featureBatchOpen && f.lastFeatureReply != nil {
+			useCachedFeature = true
+			finishFeatureBatch = true
+		} else {
+			queueKey = "features"
+		}
+	}
+	queue := f.replies[queueKey]
+	if len(queue) == 0 && feature != "" && f.lastFeatureReply != nil && !useCachedFeature {
+		useCachedFeature = true
+	}
+	if len(queue) == 0 && !useCachedFeature {
+		if key == "wsl-appx" {
+			return []byte("[]"), nil
+		}
 		return nil, fmt.Errorf("unexpected fake command: %s", key)
 	}
-	reply := queue[0]
-	f.replies[key] = queue[1:]
+	var reply fakeWSLReply
+	if useCachedFeature {
+		reply = *f.lastFeatureReply
+	} else {
+		reply = queue[0]
+		f.replies[queueKey] = queue[1:]
+		if feature != "" && queueKey == "features" && strings.EqualFold(feature, wslFeatures[0]) {
+			batch := reply
+			f.lastFeatureReply = &batch
+			f.featureBatchOpen = true
+		}
+	}
+	if startFeatureBatch {
+		f.featureBatchOpen = true
+	}
+	if finishFeatureBatch {
+		f.featureBatchOpen = false
+	}
+	if feature != "" {
+		reply.output = projectFakeFeatureReply(reply.output, feature)
+	}
 	if reply.block {
 		<-ctx.Done()
 		return []byte(reply.output), ctx.Err()
+	}
+	if reply.delay > 0 {
+		timer := time.NewTimer(reply.delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return []byte(reply.output), ctx.Err()
+		case <-timer.C:
+		}
 	}
 	return []byte(reply.output), reply.err
 }
@@ -59,12 +122,55 @@ func (f *fakeWSLRunner) run(ctx context.Context, name string, args ...string) ([
 func fakeWSLCommandKey(name string, args []string) string {
 	base := strings.ToLower(filepath.Base(name))
 	if base == "powershell.exe" {
-		return "features"
+		joined := strings.ToLower(strings.Join(args, " "))
+		switch {
+		case strings.Contains(joined, "get-windowsoptionalfeature"):
+			return "features"
+		case strings.Contains(joined, "select-object distributionname,basepath"):
+			return "features"
+		case strings.Contains(joined, "get-childitem 'hkcu:\\software\\microsoft\\windows\\currentversion\\lxss'"):
+			return "features"
+		case strings.Contains(joined, "microsoft.desktopappinstaller"):
+			return "winget-entry"
+		case strings.Contains(joined, "microsoftcorporationii.windows-subsystem-for-linux") || strings.Contains(joined, "microsoftcorporationii.windowssubsystemforlinux"):
+			return "wsl-appx"
+		default:
+			return "powershell " + joined
+		}
 	}
 	if base == "dism.exe" {
 		return "dism " + strings.Join(args, " ")
 	}
+	if base == "winget.exe" || base == "winget" {
+		return "winget " + strings.Join(args, " ")
+	}
 	return "wsl " + strings.Join(args, " ")
+}
+
+func fakeWSLFeatureName(name string, args []string) string {
+	if !strings.EqualFold(filepath.Base(name), "powershell.exe") {
+		return ""
+	}
+	joined := strings.ToLower(strings.Join(args, " "))
+	if !strings.Contains(joined, "get-windowsoptionalfeature") {
+		return ""
+	}
+	for _, feature := range wslFeatures {
+		if strings.Contains(joined, strings.ToLower(feature)) {
+			return feature
+		}
+	}
+	return ""
+}
+
+func projectFakeFeatureReply(output, feature string) string {
+	for _, line := range strings.Split(output, "\n") {
+		name, _, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.EqualFold(strings.TrimSpace(name), feature) {
+			return line + "\n"
+		}
+	}
+	return output
 }
 
 func (f *fakeWSLRunner) add(key string, replies ...fakeWSLReply) {
@@ -98,37 +204,405 @@ func utf16LEHelp(text string) string {
 
 func testWSLPolicy() wslPolicy {
 	return wslPolicy{
-		commandTimeout: time.Second,
-		installTimeout: time.Second,
-		verifyTimeout:  0,
-		pollInterval:   time.Millisecond,
-		featureTimeout: time.Second,
+		commandTimeout:        time.Second,
+		componentQueryTimeout: time.Second,
+		componentQueryRetries: 1,
+		installTimeout:        time.Second,
+		wingetTimeout:         time.Second,
+		verifyTimeout:         0,
+		pollInterval:          time.Millisecond,
+		featureTimeout:        time.Second,
 	}
 }
 
 func newFakeInstaller(t *testing.T, runner *fakeWSLRunner) *installer {
 	t.Helper()
+	appData := os.Getenv("LOCALAPPDATA")
+	profile := os.Getenv("USERPROFILE")
+	if profile == "" {
+		profile, _ = os.UserHomeDir()
+	}
+	defaultAppData := filepath.Join(profile, "AppData", "Local")
+	if appData == "" || strings.EqualFold(filepath.Clean(appData), filepath.Clean(defaultAppData)) {
+		t.Setenv("LOCALAPPDATA", filepath.Join(t.TempDir(), "LocalAppData"))
+	}
 	previous := diag
 	diag = io.Discard
 	t.Cleanup(func() { diag = previous })
+	var machineGuard wslInstallGuard
+	var hasMachineGuard bool
 	return &installer{
 		env:    Env{OS: "windows", Arch: "amd64"},
 		opts:   Options{},
 		out:    io.Discard,
 		runner: runner.run,
+		identity: func() (string, string, error) {
+			return "S-1-5-21-100", "S-1-5-21-100", nil
+		},
+		processActivity: func(int, int64) (processActivityState, error) { return processActivityInactive, nil },
+		readMachineGuard: func() (wslInstallGuard, bool, error) {
+			return machineGuard, hasMachineGuard, nil
+		},
+		writeMachineGuard: func(guard wslInstallGuard) error {
+			machineGuard = guard
+			hasMachineGuard = true
+			return nil
+		},
+	}
+}
+
+func TestExistingProductDistroReuseCannotBypassMachineWSLGuard(t *testing.T) {
+	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{
+		"wsl --status":       {{output: "Default Version: 2"}},
+		"wsl --list --quiet": {{output: "flashserver_ubuntu\n"}},
+	}}
+	i := newFakeInstaller(t, runner)
+	i.targetSID = testTargetSID
+	i.readMachineGuard = func() (wslInstallGuard, bool, error) {
+		return wslInstallGuard{Version: wslInstallGuardVersion, RunID: "other-user", TargetSID: "S-1-5-21-200", Stage: "unknown"}, true, nil
+	}
+	reused, err := checkExistingProductDistroAfterHistory(context.Background(), Options{Distro: "flashserver_ubuntu"}, i, testWSLPolicy())
+	if !errors.Is(err, ErrWSLUnknown) || reused {
+		t.Fatalf("reused=%v error=%v; want the machine transaction to block reuse", reused, err)
+	}
+	if len(runner.calls) != 1 || !strings.Contains(fakeWSLCommandKey(runner.calls[0][0], runner.calls[0][1:]), "wsl --status") {
+		t.Fatalf("machine guard did not run before distro registration or Guest probes: %v", runner.calls)
 	}
 }
 
 func TestEnsureWSLReusesRuntimeWithoutDistribution(t *testing.T) {
 	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{
 		"wsl --status": {{output: "Default Version: 2"}},
+		"features":     {featureReply("Enabled", "Enabled")},
 	}}
 	i := newFakeInstaller(t, runner)
 	if err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy()); err != nil {
 		t.Fatalf("ensureWSL: %v", err)
 	}
-	if len(runner.calls) != 1 {
-		t.Fatalf("commands=%v, want only read-only runtime probe", runner.calls)
+	if len(runner.calls) != 3 || !strings.Contains(fakeWSLCommandKey(runner.calls[1][0], runner.calls[1][1:]), "features") || !strings.Contains(fakeWSLCommandKey(runner.calls[2][0], runner.calls[2][1:]), "features") {
+		t.Fatalf("commands=%v, want the runtime probe followed by one query per WSL2 component", runner.calls)
+	}
+}
+
+func TestLegacyKeepaliveSelectsAndMigratesPreMarkerUbuntu(t *testing.T) {
+	localAppData := t.TempDir()
+	t.Setenv("LOCALAPPDATA", localAppData)
+	legacyDir := filepath.Join(localAppData, legacyWindowsStateDirName)
+	if err := os.MkdirAll(legacyDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	script := "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
+		"sh.Run \"wsl.exe -d Ubuntu -u root systemctl start flashserver\", 0, True\r\n" +
+		"sh.Run \"wsl.exe -d Ubuntu -u root -e sleep infinity\", 0, False\r\n"
+	if err := os.WriteFile(filepath.Join(legacyDir, "wsl-keepalive.vbs"), []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resolved := resolveDistro(context.Background(), Env{OS: "windows", Arch: "amd64"}, Options{})
+	if resolved.Distro != "Ubuntu" {
+		t.Fatalf("resolved distro=%q, want pre-marker legacy Ubuntu", resolved.Distro)
+	}
+	if readDistroMarker() != "" {
+		t.Fatal("legacy ownership lookup wrote a marker before registration checks")
+	}
+	if err := writeDistroMarker("Ubuntu"); err != nil {
+		t.Fatalf("migrate the proven legacy owner marker: %v", err)
+	}
+	if !strings.EqualFold(readDistroMarker(), "Ubuntu") {
+		t.Fatal("legacy marker was not migrated")
+	}
+}
+
+func importRecoveryFixture(t *testing.T, actualPath string) (*installer, *fakeWSLRunner, wslImportIntent) {
+	t.Helper()
+	t.Setenv("LOCALAPPDATA", filepath.Join(t.TempDir(), "LocalAppData"))
+	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{
+		"features":             {{output: fmt.Sprintf(`{"DistributionName":"flashserver_ubuntu","BasePath":%q}`, actualPath)}},
+		"wsl --list --verbose": {{output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2\n"}},
+		"wsl --list --quiet":   {{output: "flashserver_ubuntu\n"}},
+		"wsl -d flashserver_ubuntu -u root -- true": {{}},
+	}}
+	i := newFakeInstaller(t, runner)
+	i.targetSID = testTargetSID
+	intent, err := newWSLImportIntent(testTargetSID, "flashserver_ubuntu", actualPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.Stage = "import-finished"
+	if err := writeWSLImportIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	return i, runner, intent
+}
+
+func TestInterruptedUbuntuImportRecoversOnlyMatchingRegisteredPath(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	i, _, intent := importRecoveryFixture(t, target)
+	recovered, err := recoverInterruptedDistroImport(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if err != nil || !recovered {
+		t.Fatalf("recover interrupted import: recovered=%v err=%v", recovered, err)
+	}
+	if !strings.EqualFold(readDistroMarker(), "flashserver_ubuntu") {
+		t.Fatal("recovery did not write the distro ownership marker")
+	}
+	if _, ok, err := readWSLImportIntent(); err != nil || ok {
+		t.Fatalf("completed import intent remains: ok=%v err=%v", ok, err)
+	}
+	if _, err := os.Stat(wslImportIntentPath()); !os.IsNotExist(err) {
+		t.Fatalf("expected intent %s to be cleared after marker commit, err=%v run=%s", wslImportIntentPath(), err, intent.RunID)
+	}
+}
+
+func TestPreparedImportDoesNotAdoptAnAlreadyRegisteredDistro(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	i, _, intent := importRecoveryFixture(t, target)
+	intent.Stage = "prepared"
+	if err := writeWSLImportIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := recoverInterruptedDistroImport(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if err == nil || recovered {
+		t.Fatalf("recovered=%v err=%v; a distro registered before import start must not be adopted", recovered, err)
+	}
+	if readDistroMarker() != "" {
+		t.Fatal("prepared import state assigned ownership to a pre-existing distro")
+	}
+	if _, ok, readErr := readWSLImportIntent(); readErr != nil || !ok {
+		t.Fatalf("contradictory import record was not preserved: ok=%v err=%v", ok, readErr)
+	}
+}
+
+func TestImportMarkerFailurePreservesRecoveryRecord(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	i, _, intent := importRecoveryFixture(t, target)
+	i.writeDistroMarker = func(string) error { return errors.New("injected marker write failure") }
+	recovered, err := recoverInterruptedDistroImport(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if err == nil || recovered {
+		t.Fatalf("recovery=%v err=%v, want marker failure", recovered, err)
+	}
+	got, ok, readErr := readWSLImportIntent()
+	if readErr != nil || !ok || got.RunID != intent.RunID {
+		t.Fatalf("failed marker write lost recovery record: got=%+v ok=%v err=%v", got, ok, readErr)
+	}
+}
+
+func TestImportedDistroMarkerFailureLeavesMachineAndUserRecoveryState(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	i, runner, intent := importRecoveryFixture(t, target)
+	runner.replies["wsl --list --quiet"] = []fakeWSLReply{{output: "flashserver_ubuntu\n"}}
+	i.writeDistroMarker = func(string) error { return errors.New("injected marker write failure") }
+	if err := beginUbuntuImportGuard(i, intent); err != nil {
+		t.Fatal(err)
+	}
+	err := markAndVerifyOwnedWSLGuest(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if err == nil {
+		t.Fatal("marker failure was not reported")
+	}
+	got, ok, readErr := readWSLImportIntent()
+	if readErr != nil || !ok || got.RunID != intent.RunID {
+		t.Fatalf("import record was not preserved after marker failure: got=%+v ok=%v err=%v", got, ok, readErr)
+	}
+	guard, hasGuard, err := readMachineWSLGuard(i)
+	if err != nil || !hasGuard || guard.Stage != "ubuntu-import-finished" {
+		t.Fatalf("machine import guard=%+v exists=%v err=%v; want unresolved guard", guard, hasGuard, err)
+	}
+}
+
+func TestImportPreparationFailureDoesNotPersistImportIntent(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", filepath.Join(t.TempDir(), "LocalAppData"))
+	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{"wsl --list --quiet": {{output: ""}}}}
+	i := newFakeInstaller(t, runner)
+	i.prepareLocation = func(string) error { return errors.New("injected preparation failure") }
+	rootfs := filepath.Join(t.TempDir(), "rootfs.tar.xz")
+	if err := os.WriteFile(rootfs, []byte("test rootfs"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := importDistroRootfs(context.Background(), Options{Distro: "flashserver_ubuntu", WSLDir: filepath.Join(t.TempDir(), "target"), DistroRootfs: rootfs}, i)
+	if err == nil {
+		t.Fatal("expected import preparation error")
+	}
+	if _, ok, readErr := readWSLImportIntent(); readErr != nil || ok {
+		t.Fatalf("pre-import failure persisted import intent: ok=%v err=%v", ok, readErr)
+	}
+	if containsWSLCall(runner.calls, "--import") {
+		t.Fatalf("preparation failure started WSL import: %v", runner.calls)
+	}
+}
+
+func TestMismatchedImportedBasePathIsNotAdopted(t *testing.T) {
+	expected := filepath.Join(t.TempDir(), "expected-target")
+	actual := filepath.Join(t.TempDir(), "other-target")
+	i, runner, _ := importRecoveryFixture(t, expected)
+	runner.replies["features"] = []fakeWSLReply{{output: fmt.Sprintf(`{"DistributionName":"flashserver_ubuntu","BasePath":%q}`, actual)}}
+	recovered, err := recoverInterruptedDistroImport(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if err == nil || recovered {
+		t.Fatalf("recovery=%v err=%v, want mismatched BasePath to remain unknown", recovered, err)
+	}
+	if readDistroMarker() != "" {
+		t.Fatal("mismatched existing distro was assigned to FlashServer")
+	}
+}
+
+func TestPendingUnregisteredImportBlocksSecondImport(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", filepath.Join(t.TempDir(), "LocalAppData"))
+	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{"wsl --list --quiet": {{output: ""}}}}
+	i := newFakeInstaller(t, runner)
+	i.targetSID = testTargetSID
+	intent, err := newWSLImportIntent(testTargetSID, "flashserver_ubuntu", filepath.Join(t.TempDir(), "wsl-target"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWSLImportIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	intent.Stage = "import-starting"
+	if err := writeWSLImportIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	err = ensureDistro(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if !errors.Is(err, ErrWSLUnknown) {
+		t.Fatalf("ensureDistro error=%v, want unresolved import to block retry", err)
+	}
+	if containsWSLCall(runner.calls, "--import") {
+		t.Fatalf("pending import triggered a second import: %v", runner.calls)
+	}
+}
+
+func TestPreparedUnregisteredImportWithEmptyTargetCanBeRetried(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", filepath.Join(t.TempDir(), "LocalAppData"))
+	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{"wsl --list --quiet": {{output: ""}}}}
+	i := newFakeInstaller(t, runner)
+	i.targetSID = testTargetSID
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	if err := os.Mkdir(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := newWSLImportIntent(testTargetSID, "flashserver_ubuntu", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWSLImportIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := beginUbuntuImportGuard(i, intent); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := recoverInterruptedDistroImport(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if err != nil || recovered {
+		t.Fatalf("recovered=%v err=%v; empty prepared target should be cleared for safe retry", recovered, err)
+	}
+	if _, ok, err := readWSLImportIntent(); err != nil || ok {
+		t.Fatalf("safe prepared record remains: ok=%v err=%v", ok, err)
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("target changed during safe recovery: entries=%v err=%v", entries, err)
+	}
+}
+
+func TestPreparedMachineGuardProvesImportCommandWasNotStarted(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", filepath.Join(t.TempDir(), "LocalAppData"))
+	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{"wsl --list --quiet": {{output: ""}}}}
+	i := newFakeInstaller(t, runner)
+	i.targetSID = testTargetSID
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	intent, err := newWSLImportIntent(testTargetSID, "flashserver_ubuntu", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWSLImportIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := beginUbuntuImportGuard(i, intent); err != nil {
+		t.Fatal(err)
+	}
+	intent.Stage = "import-starting"
+	if err := writeWSLImportIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	err = checkMachineWSLHistory(context.Background(), Options{Distro: "flashserver_ubuntu"}, i, testWSLPolicy(), testTargetSID, wslProbeResult{})
+	if err != nil {
+		t.Fatalf("reconcile start intent against prepared guard: %v", err)
+	}
+	if _, ok, err := readWSLImportIntent(); err != nil || ok {
+		t.Fatalf("proven unstarted import record remains: ok=%v err=%v", ok, err)
+	}
+	guard, ok, err := readMachineWSLGuard(i)
+	if err != nil || !ok || guard.Stage != "wsl-runtime-ready" {
+		t.Fatalf("guard=%+v ok=%v err=%v; expected runtime-ready after no-effect recovery", guard, ok, err)
+	}
+	if containsWSLCall(runner.calls, "--import") {
+		t.Fatalf("recovery started an import: %v", runner.calls)
+	}
+}
+
+func TestPreparedUnregisteredImportWithDataRemainsUnknown(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", filepath.Join(t.TempDir(), "LocalAppData"))
+	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{"wsl --list --quiet": {{output: ""}}}}
+	i := newFakeInstaller(t, runner)
+	i.targetSID = testTargetSID
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	if err := os.Mkdir(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(target, "do-not-delete")
+	if err := os.WriteFile(sentinel, []byte("user data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := newWSLImportIntent(testTargetSID, "flashserver_ubuntu", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWSLImportIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := recoverInterruptedDistroImport(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if err == nil || recovered {
+		t.Fatalf("recovered=%v err=%v; non-empty unregistered target must remain Unknown", recovered, err)
+	}
+	if data, readErr := os.ReadFile(sentinel); readErr != nil || string(data) != "user data" {
+		t.Fatalf("recovery changed target data: data=%q err=%v", data, readErr)
+	}
+	if _, ok, readErr := readWSLImportIntent(); readErr != nil || !ok {
+		t.Fatalf("unresolved import record was removed: ok=%v err=%v", ok, readErr)
+	}
+}
+
+func TestGuestProbeFailurePreservesImportRecoveryRecord(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	i, runner, intent := importRecoveryFixture(t, target)
+	runner.replies["wsl -d flashserver_ubuntu -u root -- true"] = []fakeWSLReply{{err: errors.New("injected guest failure")}}
+	recovered, err := recoverInterruptedDistroImport(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if err == nil || recovered {
+		t.Fatalf("recovered=%v err=%v; Guest failure must block ownership", recovered, err)
+	}
+	if readDistroMarker() != "" {
+		t.Fatal("Guest failure wrote an ownership marker")
+	}
+	got, ok, readErr := readWSLImportIntent()
+	if readErr != nil || !ok || got.RunID != intent.RunID {
+		t.Fatalf("Guest failure did not preserve import record: got=%+v ok=%v err=%v", got, ok, readErr)
+	}
+}
+
+func TestMarkedDistroRecoversMachineGuardAfterImportIntentWasCleared(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	i, _, intent := importRecoveryFixture(t, target)
+	if err := beginUbuntuImportGuard(i, intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDistroMarker("flashserver_ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	if err := clearWSLImportIntent(intent.RunID); err != nil {
+		t.Fatal(err)
+	}
+	err := checkMachineWSLHistory(context.Background(), Options{Distro: "flashserver_ubuntu"}, i, testWSLPolicy(), testTargetSID, wslProbeResult{ready: true})
+	if err != nil {
+		t.Fatalf("recover machine guard from verified marked distro: %v", err)
+	}
+	guard, ok, err := readMachineWSLGuard(i)
+	if err != nil || !ok || guard.Stage != "ubuntu-ready" {
+		t.Fatalf("guard=%+v ok=%v err=%v; expected ubuntu-ready", guard, ok, err)
 	}
 }
 
@@ -147,20 +621,21 @@ func TestLocalPayloadContinuesToWSLPreparationWhenRuntimeMissing(t *testing.T) {
 		t.Fatalf("check local payload: %v", err)
 	}
 
-	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
-		"wsl --status":                    append(failedProbe(), fakeWSLReply{output: "ready"}),
-		"wsl --list --quiet":              failedProbe(),
-		"wsl --help":                      {standardHelp(true)},
-		"features":                        {featureReply("Enabled", "Enabled")},
-		"wsl --install --no-distribution": {{output: "installation started"}},
-	}}
-	i := newFakeInstaller(t, runner)
+	i, runner, _ := newWingetFixture(t)
+	runner.replies["wsl --status"] = []fakeWSLReply{failedProbe()[0], {output: "ready"}, {output: "ready"}}
+	runner.replies["wsl --list --quiet"] = failedProbe()
+	runner.replies["wsl --help"] = []fakeWSLReply{standardHelp(true)}
+	runner.replies["features"] = []fakeWSLReply{featureReply("Disabled", "Enabled"), featureReply("Disabled", "Enabled"), featureReply("Disabled", "Enabled")}
+	runner.replies["wsl-appx"] = []fakeWSLReply{{output: "[]"}, healthyWSLAppxReply(testTargetSID), healthyWSLAppxReply(testTargetSID)}
+	i.wingetRun = func(context.Context, string, []string, string) childProcessResult {
+		return childProcessResult{started: true, finished: true, exitCode: 0, pid: 320, processCreated: 450, startedAt: time.Now()}
+	}
 	i.opts = opts
 	if err := ensureWSLWithPolicy(context.Background(), opts, i, testWSLPolicy()); err != nil {
 		t.Fatalf("prepare WSL after validating local payload: %v", err)
 	}
-	if countWSLCall(runner.calls, "--install --no-distribution") != 1 {
-		t.Fatalf("WSL default preparation was not reached exactly once: %v", runner.calls)
+	if containsWSLCall(runner.calls, "wsl --install") {
+		t.Fatalf("the Store package was already installed, but the official package installer ran: %v", runner.calls)
 	}
 }
 
@@ -168,13 +643,142 @@ func TestEnsureWSLUsesEmptyListAsRuntimeReady(t *testing.T) {
 	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
 		"wsl --status":       failedProbe(),
 		"wsl --list --quiet": {{output: ""}},
+		"features":           {featureReply("Enabled", "Enabled")},
 	}}
 	i := newFakeInstaller(t, runner)
 	if err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy()); err != nil {
 		t.Fatalf("ensureWSL: %v", err)
 	}
-	if len(runner.calls) != 2 {
-		t.Fatalf("commands=%v, want status and list probes only", runner.calls)
+	if len(runner.calls) != 4 {
+		t.Fatalf("commands=%v, want status, list, and WSL2 component probes", runner.calls)
+	}
+}
+
+func TestWSLDryRunDoesNotProbeOrPersistState(t *testing.T) {
+	i, runner, _ := newWingetFixture(t)
+	if err := ensureWSLWithPolicy(context.Background(), Options{DryRun: true}, i, testWSLPolicy()); err != nil {
+		t.Fatalf("dry-run WSL plan: %v", err)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("dry-run invoked external commands: %v", runner.calls)
+	}
+	if _, ok, err := readWSLInstallRecord(); err != nil || ok {
+		t.Fatalf("dry-run wrote an install record: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestRunDryRunDoesNotResolveOrWriteDistroState(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("LOCALAPPDATA", base)
+	err := Run(context.Background(), Env{OS: "windows", Arch: "amd64"}, Options{Backend: "wsl", DryRun: true}, io.Discard)
+	if err != nil {
+		t.Fatalf("dry-run setup: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, windowsStateDirName)); !os.IsNotExist(err) {
+		t.Fatalf("dry-run created WSL state directory: stat err=%v", err)
+	}
+}
+
+func TestEnsureDistroRefusesUnownedRegisteredDistribution(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"wsl --list --quiet": {{output: "Ubuntu\n"}},
+	}}
+	i := newFakeInstaller(t, runner)
+	err := ensureDistro(context.Background(), Options{Distro: "Ubuntu"}, i)
+	if !errors.Is(err, ErrWSLUnknown) {
+		t.Fatalf("error=%v, want an ownership conflict", err)
+	}
+	for _, call := range runner.calls {
+		joined := strings.ToLower(strings.Join(call, " "))
+		if strings.Contains(joined, "--terminate") || strings.Contains(joined, "--unregister") || strings.Contains(joined, "--import") || strings.Contains(joined, "-d ubuntu") {
+			t.Fatalf("unowned distribution was started or modified: %v", runner.calls)
+		}
+	}
+}
+
+func TestExistingProductDistroWithUnavailableRegistrationListStops(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	if err := writeDistroMarker("flashserver_ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{"wsl --list --quiet": failedProbe()}}
+	i := newFakeInstaller(t, runner)
+	reused, err := checkExistingProductDistro(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if !errors.Is(err, ErrWSLUnknown) || reused {
+		t.Fatalf("reused=%v error=%v, want unknown without touching the recorded target", reused, err)
+	}
+	if len(runner.calls) != 1 {
+		t.Fatalf("registration query failure started another WSL command: %v", runner.calls)
+	}
+}
+
+func TestOwnedDistributionGuestRequiresExactNameWSL2AndProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		list       string
+		guestErr   error
+		want       error
+		guestProbe bool
+	}{
+		{name: "wsl1", list: "NAME STATE VERSION\nflashserver_ubuntu Stopped 1\n", want: ErrWSLUnsupported},
+		{name: "prefix collision", list: "NAME STATE VERSION\nUbuntu-22.04 Stopped 2\n", want: ErrWSLUnknown},
+		{name: "guest unavailable", list: "NAME STATE VERSION\nflashserver_ubuntu Stopped 2\n", guestErr: fakeProcessExit{code: 1}, want: ErrWSLUnknown, guestProbe: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			if err := writeDistroMarker("flashserver_ubuntu"); err != nil {
+				t.Fatal(err)
+			}
+			runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+				"wsl --list --verbose":                      {{output: tc.list}},
+				"wsl -d flashserver_ubuntu -u root -- true": {{err: tc.guestErr}},
+			}}
+			i := newFakeInstaller(t, runner)
+			err := verifyOwnedWSLGuest(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("verifyOwnedWSLGuest error=%v, want %v", err, tc.want)
+			}
+			if containsWSLCall(runner.calls, "-u root -- true") != tc.guestProbe {
+				t.Fatalf("guest probe calls=%v, want probe=%v", runner.calls, tc.guestProbe)
+			}
+		})
+	}
+}
+
+func TestDistroMarkerConflictDoesNotReplaceExistingOwner(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("LOCALAPPDATA", base)
+	if err := writeDistroMarker("Ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDistroMarker("flashserver_ubuntu"); err == nil {
+		t.Fatal("conflicting ownership marker was overwritten")
+	}
+	data, err := os.ReadFile(filepath.Join(base, windowsStateDirName, "distro.txt"))
+	if err != nil || string(data) != "Ubuntu\n" {
+		t.Fatalf("existing ownership marker changed: data=%q err=%v", data, err)
+	}
+}
+
+func TestEnsureDistroDoesNotCreateSecondTargetUnderSingleOwnershipMarker(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("LOCALAPPDATA", base)
+	if err := writeDistroMarker("Ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{"wsl --list --quiet": {{output: ""}}}}
+	i := newFakeInstaller(t, runner)
+	err := ensureDistro(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if !errors.Is(err, ErrWSLUnknown) {
+		t.Fatalf("error=%v, want conflicting product target to stop", err)
+	}
+	if len(runner.calls) != 1 {
+		t.Fatalf("second target invoked WSL installation commands: %v", runner.calls)
+	}
+	data, err := os.ReadFile(filepath.Join(base, windowsStateDirName, "distro.txt"))
+	if err != nil || string(data) != "Ubuntu\n" {
+		t.Fatalf("original ownership record changed: data=%q err=%v", data, err)
 	}
 }
 
@@ -192,22 +796,302 @@ func TestHelpExitOneStillParsesChineseUTF16Help(t *testing.T) {
 	}
 }
 
-func TestHelpExitOneWithModernOptionsUsesDistributionFreeInstall(t *testing.T) {
+func TestStoreChannelDoesNotDependOnWSLHelpCapabilities(t *testing.T) {
+	i, runner, _ := newWingetFixture(t)
+	runner.replies["wsl --status"] = []fakeWSLReply{failedProbe()[0], {output: "Default Version: 2"}, {output: "Default Version: 2"}}
+	runner.replies["wsl --list --quiet"] = failedProbe()
+	runner.replies["wsl --help"] = []fakeWSLReply{legacyVMwareHelpReply()}
+	runner.replies["features"] = []fakeWSLReply{featureReply("Disabled", "Enabled"), featureReply("Disabled", "Enabled"), featureReply("Disabled", "Enabled")}
+	runner.replies["wsl-appx"] = []fakeWSLReply{{output: "[]"}, healthyWSLAppxReply(testTargetSID), healthyWSLAppxReply(testTargetSID)}
+	var installCalls int
+	i.wingetRun = func(context.Context, string, []string, string) childProcessResult {
+		installCalls++
+		return childProcessResult{started: true, finished: true, exitCode: 0, pid: 321, processCreated: 451, startedAt: time.Now()}
+	}
+	if err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy()); err != nil {
+		t.Fatalf("Store channel must proceed independently of old WSL help: %v", err)
+	}
+	if installCalls != 1 || containsWSLCall(runner.calls, "wsl --install") {
+		t.Fatalf("modern CLI did not use the Store package channel exactly once: installCalls=%d calls=%v", installCalls, runner.calls)
+	}
+	if containsWSLCall(runner.calls, "wsl --help") {
+		t.Fatalf("Store path queried unrelated WSL help capabilities: %v", runner.calls)
+	}
+}
+
+func legacyVMwareHelpReply() fakeWSLReply {
+	return fakeWSLReply{
+		output: "--install\n--update\n--status\n--help\n",
+		err:    fakeProcessExit{code: 1},
+	}
+}
+
+func repeatedFeatureReply(wslState, vmState string, count int) []fakeWSLReply {
+	replies := make([]fakeWSLReply, count)
+	for n := range replies {
+		replies[n] = featureReply(wslState, vmState)
+	}
+	return replies
+}
+
+func recordRouteEvents(runner *fakeWSLRunner) *[]string {
+	events := make([]string, 0, 32)
+	runner.onCall = func(key string, _ []string) { events = append(events, key) }
+	return &events
+}
+
+func eventPosition(events []string, want string) int {
+	for n, event := range events {
+		if event == want {
+			return n
+		}
+	}
+	return -1
+}
+
+func eventPositionAfter(events []string, want string, after int) int {
+	for n := after + 1; n < len(events); n++ {
+		if events[n] == want {
+			return n
+		}
+	}
+	return -1
+}
+
+func TestEnsureWSLPrioritizesStoreWithLegacyHelp(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		wslFeature    string
+		vmFeature     string
+		featureReads  int
+		statusReplies []fakeWSLReply
+		listReplies   []fakeWSLReply
+		wantReboot    bool
+	}{
+		{
+			name:          "both components disabled",
+			wslFeature:    "Disabled",
+			vmFeature:     "Disabled",
+			featureReads:  4,
+			statusReplies: []fakeWSLReply{failedProbe()[0], failedProbe()[0], failedProbe()[0]},
+			listReplies:   []fakeWSLReply{failedProbe()[0], failedProbe()[0], failedProbe()[0]},
+			wantReboot:    true,
+		},
+		{
+			name:          "both components enabled and list probe succeeds",
+			wslFeature:    "Enabled",
+			vmFeature:     "Enabled",
+			featureReads:  3,
+			statusReplies: []fakeWSLReply{failedProbe()[0], {err: context.DeadlineExceeded}, {err: context.DeadlineExceeded}},
+			listReplies:   []fakeWSLReply{failedProbe()[0], {output: "CLI is ready"}, {output: "CLI is ready"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			i, runner, _ := newWingetFixture(t)
+			runner.replies["wsl --help"] = []fakeWSLReply{legacyVMwareHelpReply()}
+			runner.replies["features"] = repeatedFeatureReply(tc.wslFeature, tc.vmFeature, tc.featureReads)
+			runner.replies["wsl-appx"] = []fakeWSLReply{{output: "[]"}, emptyUserInfoWSLAppxReply(testTargetSID), emptyUserInfoWSLAppxReply(testTargetSID)}
+			runner.replies["wsl --status"] = tc.statusReplies
+			runner.replies["wsl --list --quiet"] = tc.listReplies
+			if tc.wantReboot {
+				runner.replies["dism /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart"] = []fakeWSLReply{{}}
+			}
+			events := recordRouteEvents(runner)
+			var wingetStarts int
+			i.wingetRun = func(context.Context, string, []string, string) childProcessResult {
+				wingetStarts++
+				*events = append(*events, "winget-store-install")
+				return childProcessResult{started: true, finished: true, exitCode: 0, pid: 610, processCreated: 700, startedAt: time.Now()}
+			}
+
+			err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
+			if tc.wantReboot {
+				if !errors.Is(err, ErrRebootRequired) {
+					t.Fatalf("error=%v, want component preparation and restart after Store success", err)
+				}
+			} else if err != nil {
+				t.Fatalf("ensureWSLWithPolicy: %v", err)
+			}
+			wingetPos := eventPosition(*events, "winget-store-install")
+			if wingetStarts != 1 || wingetPos < 0 {
+				t.Fatalf("WinGet install calls=%d events=%v, want exactly one Store install", wingetStarts, *events)
+			}
+			if postcheckPos := eventPositionAfter(*events, "wsl-appx", wingetPos); postcheckPos < 0 {
+				t.Fatalf("target-user package verification did not follow the WinGet process: events=%v", *events)
+			}
+			if helpPos := eventPosition(*events, "wsl --help"); helpPos >= 0 {
+				t.Fatalf("WSL help capability gated the Store channel: events=%v", *events)
+			}
+			if tc.wantReboot {
+				dismPos := eventPosition(*events, "dism /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart")
+				if dismPos <= wingetPos {
+					t.Fatalf("component preparation happened before WinGet succeeded: events=%v", *events)
+				}
+			} else if containsWSLCall(runner.calls, "dism.exe") {
+				t.Fatalf("enabled components were modified: events=%v", *events)
+			}
+			if containsWSLCall(runner.calls, "--update") || containsWSLCall(runner.calls, "wsl --install") {
+				t.Fatalf("legacy WSL installer ran despite successful Store routing: events=%v", *events)
+			}
+			assertNoBareWSLInstall(t, runner.calls)
+		})
+	}
+}
+
+func TestEnsureWSLAllowsOfficialFallbackOnlyWhenWinGetCannotStart(t *testing.T) {
 	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
-		"wsl --status":                    append(failedProbe(), fakeWSLReply{output: "ready"}),
-		"wsl --list --quiet":              failedProbe(),
-		"wsl --help":                      {{output: "--install\n--no-distribution\n--help\n", err: fakeProcessExit{code: 1}}},
-		"features":                        {featureReply("Enabled", "Enabled")},
-		"wsl --install --no-distribution": {{}},
+		"wsl --status":       append(failedProbe(), failedProbe()...),
+		"wsl --list --quiet": append(failedProbe(), failedProbe()...),
+		"wsl --help":         {legacyVMwareHelpReply()},
+		"features":           repeatedFeatureReply("Disabled", "Enabled", 2),
 	}}
 	i := newFakeInstaller(t, runner)
-	if err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy()); err != nil {
-		t.Fatalf("distribution-free install: %v", err)
+	events := recordRouteEvents(runner)
+	var wingetStarts int
+	i.wingetRun = func(context.Context, string, []string, string) childProcessResult {
+		wingetStarts++
+		return childProcessResult{}
 	}
-	if countWSLCall(runner.calls, "--install --no-distribution") != 1 {
-		t.Fatalf("distribution-free install was not called exactly once: %v", runner.calls)
+	runner.replies["dism /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart"] = []fakeWSLReply{{}}
+
+	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
+	if !errors.Is(err, ErrRebootRequired) {
+		t.Fatalf("error=%v, want safe official fallback to prepare the disabled feature", err)
+	}
+	if wingetStarts != 0 {
+		t.Fatalf("WinGet was reported started despite failed trusted-entry preflight: events=%v", *events)
+	}
+	wingetProbePos := eventPosition(*events, "winget-entry")
+	helpPos := eventPosition(*events, "wsl --help")
+	dismPos := eventPosition(*events, "dism /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart")
+	if wingetProbePos < 0 || helpPos <= wingetProbePos || dismPos <= helpPos {
+		t.Fatalf("official compatibility capability check did not precede its component change: events=%v", *events)
 	}
 	assertNoBareWSLInstall(t, runner.calls)
+	if containsWSLCall(runner.calls, "--update") {
+		t.Fatalf("compatibility path started interactive update: events=%v", *events)
+	}
+}
+
+func TestEnsureWSLStartedWinGetNeverStartsSecondInstaller(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		want       error
+		configure  func(context.Context, context.CancelFunc) childProcessResult
+		postcheck  bool
+		shortLimit bool
+	}{
+		{
+			name: "timeout",
+			want: ErrWSLTimeout,
+			configure: func(ctx context.Context, _ context.CancelFunc) childProcessResult {
+				<-ctx.Done()
+				return childProcessResult{started: true, pid: 621, processCreated: 701, startedAt: time.Now()}
+			},
+			shortLimit: true,
+		},
+		{
+			name: "nonzero exit",
+			want: ErrWSLUnknown,
+			configure: func(context.Context, context.CancelFunc) childProcessResult {
+				return childProcessResult{started: true, finished: true, exitCode: 19, exitErr: fakeProcessExit{code: 19}, pid: 622, processCreated: 702, startedAt: time.Now()}
+			},
+		},
+		{
+			name: "user cancellation",
+			want: context.Canceled,
+			configure: func(_ context.Context, cancel context.CancelFunc) childProcessResult {
+				cancel()
+				return childProcessResult{started: true, pid: 623, processCreated: 703, startedAt: time.Now()}
+			},
+		},
+		{
+			name: "exit zero but postcheck unknown",
+			want: ErrWSLUnknown,
+			configure: func(context.Context, context.CancelFunc) childProcessResult {
+				return childProcessResult{started: true, finished: true, exitCode: 0, pid: 624, processCreated: 704, startedAt: time.Now()}
+			},
+			postcheck: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			i, runner, _ := newWingetFixture(t)
+			runner.replies["wsl --help"] = []fakeWSLReply{legacyVMwareHelpReply()}
+			runner.replies["features"] = []fakeWSLReply{featureReply("Disabled", "Enabled"), featureReply("Enabled", "Enabled")}
+			events := recordRouteEvents(runner)
+			if tc.postcheck {
+				runner.replies["wsl-appx"] = []fakeWSLReply{{output: "[]"}, {output: "[]"}}
+				runner.replies["wsl --status"] = append(failedProbe(), failedProbe()...)
+				runner.replies["wsl --list --quiet"] = append(failedProbe(), failedProbe()...)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var starts int
+			i.wingetRun = func(procCtx context.Context, _ string, _ []string, _ string) childProcessResult {
+				starts++
+				*events = append(*events, "winget-store-install")
+				return tc.configure(procCtx, cancel)
+			}
+			policy := testWSLPolicy()
+			if tc.shortLimit {
+				policy.wingetTimeout = 5 * time.Millisecond
+			}
+
+			err := ensureWSLWithPolicy(ctx, Options{}, i, policy)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("error=%v, want %v; events=%v", err, tc.want, *events)
+			}
+			if starts != 1 || eventPosition(*events, "winget-store-install") < 0 {
+				t.Fatalf("WinGet starts=%d events=%v, want one started process", starts, *events)
+			}
+			if containsWSLCall(runner.calls, "dism.exe") || containsWSLCall(runner.calls, "--update") || containsWSLCall(runner.calls, "wsl --install") || eventPosition(*events, "wsl --help") >= 0 {
+				t.Fatalf("a second installer or compatibility route started after WinGet: events=%v", *events)
+			}
+			assertNoBareWSLInstall(t, runner.calls)
+		})
+	}
+}
+
+func TestEnsureWSLRetriesWinGetForExplicitPreflightFailedHistory(t *testing.T) {
+	i, runner, _ := newWingetFixture(t)
+	runner.replies["wsl --help"] = []fakeWSLReply{legacyVMwareHelpReply()}
+	runner.replies["features"] = repeatedFeatureReply("Enabled", "Enabled", 3)
+	runner.replies["wsl-appx"] = []fakeWSLReply{{output: "[]"}, emptyUserInfoWSLAppxReply(testTargetSID), emptyUserInfoWSLAppxReply(testTargetSID)}
+	runner.replies["wsl --status"] = []fakeWSLReply{failedProbe()[0], {output: "WSL CLI ready"}, {output: "WSL CLI ready"}}
+	runner.replies["wsl --list --quiet"] = []fakeWSLReply{failedProbe()[0]}
+	events := recordRouteEvents(runner)
+	var guard wslInstallGuard
+	guard, _ = machineGuardForTest(testTargetSID, "preflight-failed")
+	i.readMachineGuard = func() (wslInstallGuard, bool, error) { return guard, true, nil }
+	i.writeMachineGuard = func(next wslInstallGuard) error { guard = next; return nil }
+	record, err := newWSLInstallRecord(testTargetSID, "preflight-failed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Detail = "prior trusted WinGet preflight failed before process start"
+	if err := writeWSLInstallRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	var starts int
+	i.wingetRun = func(context.Context, string, []string, string) childProcessResult {
+		starts++
+		*events = append(*events, "winget-store-install")
+		return childProcessResult{started: true, finished: true, exitCode: 0, pid: 625, processCreated: 705, startedAt: time.Now()}
+	}
+
+	if err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy()); err != nil {
+		t.Fatalf("retry after explicit preflight-failed state: %v; events=%v", err, *events)
+	}
+	if starts != 1 || eventPosition(*events, "winget-store-install") < 0 {
+		t.Fatalf("current trusted WinGet was not rechecked: starts=%d events=%v", starts, *events)
+	}
+	if eventPosition(*events, "wsl --help") >= 0 || containsWSLCall(runner.calls, "--update") || containsWSLCall(runner.calls, "wsl --install") {
+		t.Fatalf("preflight history incorrectly forced the compatibility installer: events=%v", *events)
+	}
+}
+
+func machineGuardForTest(targetSID, stage string) (wslInstallGuard, bool) {
+	return wslInstallGuard{Version: wslInstallGuardVersion, RunID: "prior-run", TargetSID: targetSID, Stage: stage, UpdatedAt: time.Now().UTC()}, true
 }
 
 func TestLegacyHelpEnablesOnlyDisabledWindowsFeatures(t *testing.T) {
@@ -215,7 +1099,7 @@ func TestLegacyHelpEnablesOnlyDisabledWindowsFeatures(t *testing.T) {
 		"wsl --status":       failedProbe(),
 		"wsl --list --quiet": failedProbe(),
 		"wsl --help":         {{output: utf16LEHelp("适用命令:\n  --install  安装 WSL\n"), err: fakeProcessExit{code: 1}}},
-		"features":           {featureReply("Disabled", "Enabled")},
+		"features":           repeatedFeatureReply("Disabled", "Enabled", 2),
 		"dism /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart": {{}},
 	}}
 	i := newFakeInstaller(t, runner)
@@ -229,20 +1113,20 @@ func TestLegacyHelpEnablesOnlyDisabledWindowsFeatures(t *testing.T) {
 	assertNoBareWSLInstall(t, runner.calls)
 }
 
-func TestLegacyHelpWithEnabledFeaturesUsesAdvertisedUpdate(t *testing.T) {
+func TestLegacyHelpWithEnabledFeaturesDoesNotStartPotentiallyInteractiveUpdate(t *testing.T) {
 	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
-		"wsl --status":       append(failedProbe(), fakeWSLReply{output: "ready"}),
-		"wsl --list --quiet": failedProbe(),
-		"wsl --help":         {{output: "--install\n--update\n--status\n--help\n", err: fakeProcessExit{code: 1}}},
-		"features":           {featureReply("Enabled", "Enabled")},
-		"wsl --update":       {{}},
+		"wsl --status":       []fakeWSLReply{failedProbe()[0], failedProbe()[0]},
+		"wsl --list --quiet": []fakeWSLReply{failedProbe()[0], failedProbe()[0]},
+		"wsl --help":         {legacyVMwareHelpReply()},
+		"features":           repeatedFeatureReply("Enabled", "Enabled", 2),
 	}}
 	i := newFakeInstaller(t, runner)
-	if err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy()); err != nil {
-		t.Fatalf("legacy update: %v", err)
+	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
+	if !errors.Is(err, ErrWSLUnsupported) || !strings.Contains(err.Error(), "run `wsl.exe --update` manually") {
+		t.Fatalf("error=%v, want manual update guidance without automatic execution", err)
 	}
-	if countWSLCall(runner.calls, "--update") != 1 {
-		t.Fatalf("update was not called exactly once: %v", runner.calls)
+	if countWSLCall(runner.calls, "--update") != 0 {
+		t.Fatalf("Setup started a potentially interactive update: %v", runner.calls)
 	}
 	assertNoBareWSLInstall(t, runner.calls)
 }
@@ -252,7 +1136,7 @@ func TestLegacyHelpWithoutSafeUpdateStops(t *testing.T) {
 		"wsl --status":       failedProbe(),
 		"wsl --list --quiet": failedProbe(),
 		"wsl --help":         {{output: "--install\n--web-download\n--help\n"}},
-		"features":           {featureReply("Enabled", "Enabled")},
+		"features":           repeatedFeatureReply("Enabled", "Enabled", 2),
 	}}
 	i := newFakeInstaller(t, runner)
 	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
@@ -267,7 +1151,7 @@ func TestLegacyHelpEnablesBothMissingFeaturesBeforeReboot(t *testing.T) {
 		"wsl --status":       failedProbe(),
 		"wsl --list --quiet": failedProbe(),
 		"wsl --help":         {{output: "--install\n--help\n"}},
-		"features":           {featureReply("Disabled", "Disabled")},
+		"features":           repeatedFeatureReply("Disabled", "Disabled", 2),
 		"dism /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart": {{err: fakeProcessExit{code: 3010}}},
 		"dism /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart":            {{}},
 	}}
@@ -294,8 +1178,8 @@ func TestLegacyHelpWithUnknownFeatureStateStopsWithoutChanges(t *testing.T) {
 	if !errors.Is(err, ErrWSLUnknown) || !strings.Contains(err.Error(), "feature state") {
 		t.Fatalf("error=%v, want unknown feature state", err)
 	}
-	if containsWSLCall(runner.calls, "dism.exe") || containsWSLCall(runner.calls, "--update") {
-		t.Fatalf("changed WSL without confirmed feature state: %v", runner.calls)
+	if countWSLCall(runner.calls, "/Get-FeatureInfo") == 0 || containsWSLCall(runner.calls, "/enable-feature") || containsWSLCall(runner.calls, "--update") || containsWSLCall(runner.calls, "winget") {
+		t.Fatalf("unconfirmed component state did not stop safely after read-only DISM fallback: %v", runner.calls)
 	}
 	assertNoBareWSLInstall(t, runner.calls)
 }
@@ -320,9 +1204,10 @@ func TestLegacyHelpWithPendingFeatureStopsForReboot(t *testing.T) {
 
 func TestHelpFailureWithoutUsableOutputStops(t *testing.T) {
 	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
-		"wsl --status":       failedProbe(),
-		"wsl --list --quiet": failedProbe(),
+		"wsl --status":       []fakeWSLReply{failedProbe()[0], failedProbe()[0]},
+		"wsl --list --quiet": []fakeWSLReply{failedProbe()[0], failedProbe()[0]},
 		"wsl --help":         {{output: "无法读取命令 --install", err: fakeProcessExit{code: 1}}},
+		"features":           repeatedFeatureReply("Enabled", "Enabled", 2),
 	}}
 	i := newFakeInstaller(t, runner)
 	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
@@ -335,52 +1220,24 @@ func TestHelpFailureWithoutUsableOutputStops(t *testing.T) {
 	assertNoBareWSLInstall(t, runner.calls)
 }
 
-func TestLegacyUpdateTimeoutDoesNotStartAnotherInstaller(t *testing.T) {
+func TestLegacyUpdateAdvertisedButInteractiveStopsWithoutTimeoutOrInstall(t *testing.T) {
 	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
 		"wsl --status":       {failedProbe()[0], failedProbe()[0]},
 		"wsl --list --quiet": {failedProbe()[0], failedProbe()[0]},
-		"wsl --help":         {{output: "--install\n--update\n--help\n"}},
-		"features":           {featureReply("Enabled", "Enabled")},
-		"wsl --update":       {{block: true}},
+		"wsl --help":         {legacyVMwareHelpReply()},
+		"features":           repeatedFeatureReply("Enabled", "Enabled", 2),
 	}}
 	i := newFakeInstaller(t, runner)
 	policy := testWSLPolicy()
 	policy.installTimeout = 5 * time.Millisecond
 	err := ensureWSLWithPolicy(context.Background(), Options{}, i, policy)
-	if !errors.Is(err, ErrWSLTimeout) || !strings.Contains(err.Error(), "wsl --update") {
-		t.Fatalf("error=%v, want update timeout", err)
+	if !errors.Is(err, ErrWSLUnsupported) || !strings.Contains(err.Error(), "run `wsl.exe --update` manually") {
+		t.Fatalf("error=%v, want clear manual update guidance", err)
 	}
-	if countWSLCall(runner.calls, "--update") != 1 {
-		t.Fatalf("retried an uncertain update: %v", runner.calls)
+	if countWSLCall(runner.calls, "--update") != 0 {
+		t.Fatalf("Setup launched an interactive update instead of stopping: %v", runner.calls)
 	}
 	assertNoBareWSLInstall(t, runner.calls)
-}
-
-func TestLegacyUpdatePermissionAndFailure(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		code int
-		want error
-	}{
-		{name: "permission", code: 740, want: ErrWSLPermission},
-		{name: "failure", code: 31, want: ErrWSLInstallFailed},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
-				"wsl --status":       {failedProbe()[0], failedProbe()[0]},
-				"wsl --list --quiet": {failedProbe()[0], failedProbe()[0]},
-				"wsl --help":         {{output: "--install\n--update\n--help\n"}},
-				"features":           {featureReply("Enabled", "Enabled")},
-				"wsl --update":       {{err: fakeProcessExit{code: tc.code}}},
-			}}
-			i := newFakeInstaller(t, runner)
-			err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
-			if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), "wsl --update") {
-				t.Fatalf("error=%v, want %v with update details", err, tc.want)
-			}
-			assertNoBareWSLInstall(t, runner.calls)
-		})
-	}
 }
 
 func TestHelpCancellationStopsWithoutInstall(t *testing.T) {
@@ -390,6 +1247,7 @@ func TestHelpCancellationStopsWithoutInstall(t *testing.T) {
 		"wsl --status":       failedProbe(),
 		"wsl --list --quiet": failedProbe(),
 		"wsl --help":         {{block: true}},
+		"features":           {featureReply("Enabled", "Enabled")},
 	}}
 	runner.onCall = func(key string, _ []string) {
 		if key == "wsl --help" {
@@ -409,6 +1267,7 @@ func TestHelpTimeoutStopsWithoutInstall(t *testing.T) {
 		"wsl --status":       failedProbe(),
 		"wsl --list --quiet": failedProbe(),
 		"wsl --help":         {{block: true}},
+		"features":           {featureReply("Enabled", "Enabled")},
 	}}
 	i := newFakeInstaller(t, runner)
 	policy := testWSLPolicy()
@@ -422,16 +1281,15 @@ func TestHelpTimeoutStopsWithoutInstall(t *testing.T) {
 
 func TestDefaultInstallTimeoutButRuntimeReadyDoesNotFallback(t *testing.T) {
 	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
-		"wsl --status":                    append(failedProbe(), fakeWSLReply{output: "ready"}),
-		"wsl --list --quiet":              failedProbe(),
+		"wsl --status":                    {{output: "ready"}},
 		"wsl --help":                      {standardHelp(true)},
-		"features":                        {featureReply("Enabled", "Enabled")},
+		"features":                        {featureReply("Enabled", "Enabled"), featureReply("Enabled", "Enabled")},
 		"wsl --install --no-distribution": {{block: true}},
 	}}
 	i := newFakeInstaller(t, runner)
 	policy := testWSLPolicy()
 	policy.installTimeout = 5 * time.Millisecond
-	if err := ensureWSLWithPolicy(context.Background(), Options{}, i, policy); err != nil {
+	if err := ensureWSLOfficial(context.Background(), i, policy); err != nil {
 		t.Fatalf("ensureWSL after timed out command: %v", err)
 	}
 	if containsWSLCall(runner.calls, "--web-download") {
@@ -450,7 +1308,7 @@ func TestDefaultInstallTimeoutWithoutReadyRuntimeDoesNotStartSecondInstaller(t *
 	i := newFakeInstaller(t, runner)
 	policy := testWSLPolicy()
 	policy.installTimeout = 5 * time.Millisecond
-	err := ensureWSLWithPolicy(context.Background(), Options{}, i, policy)
+	err := ensureWSLOfficial(context.Background(), i, policy)
 	if !strings.Contains(err.Error(), "wsl --install --no-distribution") || !strings.Contains(err.Error(), "setup.log") {
 		t.Fatalf("timeout error omitted command details or log reference: %v", err)
 	}
@@ -464,18 +1322,15 @@ func TestDefaultInstallTimeoutWithoutReadyRuntimeDoesNotStartSecondInstaller(t *
 
 func TestWebDownloadFallbackRunsOnceAndSucceeds(t *testing.T) {
 	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
-		"wsl --status":                    append(failedProbe(), failedProbe()...),
-		"wsl --list --quiet":              append(failedProbe(), failedProbe()...),
+		"wsl --status":                    append(failedProbe(), fakeWSLReply{output: "ready"}),
+		"wsl --list --quiet":              failedProbe(),
 		"wsl --help":                      {standardHelp(true)},
-		"features":                        {featureReply("Enabled", "Enabled"), featureReply("Enabled", "Enabled")},
+		"features":                        {featureReply("Enabled", "Enabled"), featureReply("Enabled", "Enabled"), featureReply("Enabled", "Enabled")},
 		"wsl --install --no-distribution": {{err: fakeProcessExit{code: 1}}},
 		"wsl --install --web-download --no-distribution": {{output: "downloaded"}},
 	}}
-	// Add the successful status result after the initial probe, default postcheck,
-	// and the web fallback postcheck.
-	runner.replies["wsl --status"] = append(runner.replies["wsl --status"], fakeWSLReply{output: "ready"})
 	i := newFakeInstaller(t, runner)
-	if err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy()); err != nil {
+	if err := ensureWSLOfficial(context.Background(), i, testWSLPolicy()); err != nil {
 		t.Fatalf("ensureWSL fallback: %v", err)
 	}
 	if countWSLCall(runner.calls, "--install --web-download --no-distribution") != 1 {
@@ -492,7 +1347,7 @@ func TestWebDownloadUnsupportedPreservesInstallFailure(t *testing.T) {
 		"wsl --install --no-distribution": {{err: fakeProcessExit{code: 1}}},
 	}}
 	i := newFakeInstaller(t, runner)
-	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
+	err := ensureWSLOfficial(context.Background(), i, testWSLPolicy())
 	if !errors.Is(err, ErrWSLInstallFailed) {
 		t.Fatalf("error=%v, want ErrWSLInstallFailed", err)
 	}
@@ -516,7 +1371,7 @@ func TestBothOnlinePathsFailPreservesBothAttemptResults(t *testing.T) {
 		"wsl --install --web-download --no-distribution": {{err: fakeProcessExit{code: 42}}},
 	}}
 	i := newFakeInstaller(t, runner)
-	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
+	err := ensureWSLOfficial(context.Background(), i, testWSLPolicy())
 	if !errors.Is(err, ErrWSLInstallFailed) {
 		t.Fatalf("error=%v, want ErrWSLInstallFailed", err)
 	}
@@ -541,11 +1396,11 @@ func TestUnknownFeatureStateSkipsAutomaticDISM(t *testing.T) {
 	}}
 	i := newFakeInstaller(t, runner)
 	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
-	if !errors.Is(err, ErrWSLInstallFailed) {
-		t.Fatalf("error=%v, want ErrWSLInstallFailed", err)
+	if !errors.Is(err, ErrWSLUnknown) {
+		t.Fatalf("error=%v, want ErrWSLUnknown when the component state cannot be confirmed", err)
 	}
-	if containsWSLCall(runner.calls, "dism.exe") {
-		t.Fatalf("DISM ran without a reliable feature-state query: %v", runner.calls)
+	if countWSLCall(runner.calls, "/Get-FeatureInfo") == 0 || containsWSLCall(runner.calls, "/enable-feature") || containsWSLCall(runner.calls, "--install") || containsWSLCall(runner.calls, "winget") {
+		t.Fatalf("the feature query did not stop safely after read-only DISM fallback: %v", runner.calls)
 	}
 }
 
@@ -554,11 +1409,12 @@ func TestUnsupportedInstallOptionsStopBeforeDownloads(t *testing.T) {
 		"wsl --status":       failedProbe(),
 		"wsl --list --quiet": failedProbe(),
 		"wsl --help":         {{output: "Usage: wsl.exe --list --verbose"}},
+		"features":           {featureReply("Enabled", "Enabled")},
 	}}
 	i := newFakeInstaller(t, runner)
 	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
 	if !errors.Is(err, ErrWSLUnsupported) {
-		t.Fatalf("error=%v, want ErrWSLUnsupported", err)
+		t.Fatalf("error=%v, want ErrWSLUnsupported when wsl --help omits --install", err)
 	}
 	if containsWSLCall(runner.calls, "--install") || containsWSLCall(runner.calls, "--web-download") {
 		t.Fatalf("unsupported install options were invoked: %v", runner.calls)
@@ -574,7 +1430,7 @@ func TestPermissionFailureDoesNotRunWebFallback(t *testing.T) {
 		"wsl --install --no-distribution": {{err: fakeProcessExit{code: 740}}},
 	}}
 	i := newFakeInstaller(t, runner)
-	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
+	err := ensureWSLOfficial(context.Background(), i, testWSLPolicy())
 	if !errors.Is(err, ErrWSLPermission) {
 		t.Fatalf("error=%v, want ErrWSLPermission", err)
 	}
@@ -592,7 +1448,7 @@ func TestWSLInstall3010StopsForRebootWithoutFallback(t *testing.T) {
 		"wsl --install --no-distribution": {{err: fakeProcessExit{code: 3010}}},
 	}}
 	i := newFakeInstaller(t, runner)
-	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
+	err := ensureWSLOfficial(context.Background(), i, testWSLPolicy())
 	if !errors.Is(err, ErrRebootRequired) {
 		t.Fatalf("error=%v, want ErrRebootRequired", err)
 	}
@@ -627,7 +1483,7 @@ func TestFeatureBecomingPendingAfterDefaultInstallStopsWebFallback(t *testing.T)
 		"wsl --install --no-distribution": {{err: fakeProcessExit{code: 1}}},
 	}}
 	i := newFakeInstaller(t, runner)
-	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
+	err := ensureWSLOfficial(context.Background(), i, testWSLPolicy())
 	if !errors.Is(err, ErrRebootRequired) {
 		t.Fatalf("error=%v, want ErrRebootRequired", err)
 	}
@@ -647,7 +1503,7 @@ func TestDism3010StopsForRebootAndOnlyEnablesMissingFeature(t *testing.T) {
 		"dism /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart": {{err: fakeProcessExit{code: 3010}}},
 	}}
 	i := newFakeInstaller(t, runner)
-	err := ensureWSLWithPolicy(context.Background(), Options{}, i, testWSLPolicy())
+	err := ensureWSLOfficial(context.Background(), i, testWSLPolicy())
 	if !errors.Is(err, ErrRebootRequired) {
 		t.Fatalf("error=%v, want ErrRebootRequired", err)
 	}
@@ -861,6 +1717,37 @@ func TestCancelledInstallDoesNotProbeOrFallback(t *testing.T) {
 	err := stopWSLAfterBlock(attempt.blockingError(ctx), attempt.name, attempt.summary(), "not attempted")
 	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrWSLTimeout) || !strings.Contains(err.Error(), "user cancelled") {
 		t.Fatal(err)
+	}
+}
+
+func TestWaitForWSLRuntimeWritesRepeatedProbeOutputOnce(t *testing.T) {
+	repeated := make([]fakeWSLReply, 64)
+	for n := range repeated {
+		repeated[n] = fakeWSLReply{output: "WSL runtime is not installed\r\n", err: fakeProcessExit{code: 1}}
+	}
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"wsl --status":       append([]fakeWSLReply(nil), repeated...),
+		"wsl --list --quiet": append([]fakeWSLReply(nil), repeated...),
+	}}
+	i := newFakeInstaller(t, runner)
+	var output bytes.Buffer
+	diag = &output
+	policy := testWSLPolicy()
+	policy.verifyTimeout = 20 * time.Millisecond
+	policy.pollInterval = time.Millisecond
+
+	ready, err := waitForWSLRuntime(context.Background(), i, policy)
+	if ready || err == nil {
+		t.Fatalf("ready=%v err=%v, want a failed probe result", ready, err)
+	}
+	if len(runner.calls) < 4 {
+		t.Fatalf("probe did not retry during the configured verification window: %v", runner.calls)
+	}
+	if got := strings.Count(output.String(), "WSL runtime is not installed"); got != 1 {
+		t.Fatalf("identical probe diagnostics repeated %d times in the log: %q", got, output.String())
+	}
+	if !strings.Contains(output.String(), "WSL runtime is not installed") {
+		t.Fatalf("the underlying WSL failure evidence was lost: %q", output.String())
 	}
 }
 

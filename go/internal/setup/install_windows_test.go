@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"unicode/utf16"
 
@@ -100,6 +101,30 @@ func TestShellQuote(t *testing.T) {
 	}
 }
 
+func TestStartupTaskAccountComesFromProcessToken(t *testing.T) {
+	t.Setenv("USERNAME", "untrusted-environment-user")
+	t.Setenv("USERDOMAIN", "untrusted-environment-domain")
+	process, err := syscall.GetCurrentProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, err := tokenSID(process)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := qualifiedAccountForSID(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := currentUserQualified()
+	if err != nil {
+		t.Fatalf("resolve current token account: %v", err)
+	}
+	if got != want || strings.Contains(strings.ToLower(got), "untrusted-environment") {
+		t.Fatalf("qualified account=%q, want token account %q", got, want)
+	}
+}
+
 func TestClientAPIURLRoundtrip(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LOCALAPPDATA", dir)
@@ -125,7 +150,9 @@ func TestDistroMarkerAndKeepaliveScript(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LOCALAPPDATA", dir)
 
-	writeDistroMarker("flashserver_ubuntu")
+	if err := writeDistroMarker("flashserver_ubuntu"); err != nil {
+		t.Fatalf("writeDistroMarker: %v", err)
+	}
 	blob, err := os.ReadFile(filepath.Join(dir, windowsStateDirName, "distro.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +299,7 @@ func TestWriteUTF16LE(t *testing.T) {
 }
 
 func TestResolveDistroKeepsExplicitName(t *testing.T) {
-	got := resolveDistro(context.Background(), Env{}, Options{Distro: "Ubuntu"})
+	got := resolveDistro(context.Background(), Env{}, Options{Distro: "Ubuntu", DistroExplicit: true})
 	if got.Distro != "Ubuntu" {
 		t.Fatalf("distro = %q", got.Distro)
 	}
