@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"net/http"
@@ -18,7 +19,7 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
-//go:embed web/*
+//go:embed web
 var webFS embed.FS
 
 //go:embed openapi.yaml
@@ -34,7 +35,22 @@ func (s *Server) apiDocs(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) openapi(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(openapiDoc)
+	_, _ = w.Write(openAPIBytes())
+}
+
+// openAPIBytes returns the embedded contract with the running host version.
+// The YAML keeps the contract itself; the daemon version is injected so
+// /docs, Swagger UI, and CI clients never show a stale release number.
+func openAPIBytes() []byte {
+	blob := append([]byte(nil), openapiDoc...)
+	needle := []byte("\n  version: ")
+	if i := bytes.Index(blob, needle); i >= 0 {
+		start := i + len(needle)
+		if end := bytes.IndexByte(blob[start:], '\n'); end >= 0 {
+			blob = append(append(append([]byte(nil), blob[:start]...), version.Version...), blob[start+end:]...)
+		}
+	}
+	return blob
 }
 
 func (s *Server) system(w http.ResponseWriter, r *http.Request) {

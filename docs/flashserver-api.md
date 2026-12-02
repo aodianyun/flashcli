@@ -13,8 +13,9 @@ Two namespaces share the port:
   applications, telemetry, logs, and the management WebSocket.
 
 [openapi.yaml](../go/internal/server/openapi.yaml) is the **authoritative** contract and is also served
-at `/openapi.yaml`; an HTML reference is at `/docs`. Gateway and scheduler
-behavior is specified in
+at `/openapi.yaml`; `/docs` renders it with the embedded Swagger UI. The
+served `info.version` always matches the running flashserver version. Gateway
+and scheduler behavior is specified in
 [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md).
 
 Authentication is off by default. With a token, every path except `/health`, `/`,

@@ -10,8 +10,8 @@
 - `/api/v1/*` — **管理 API**：缓存模型、磁盘 preload/unload、任务、应用、遥测、日志
   和管理 WebSocket。
 
-[openapi.yaml](../go/internal/server/openapi.yaml) 是**权威契约**，服务也在 `/openapi.yaml` 提供；HTML 参考页在
-`/docs`。网关与调度行为以
+[openapi.yaml](../go/internal/server/openapi.yaml) 是**权威契约**，服务也在 `/openapi.yaml` 提供；`/docs` 使用内嵌 Swagger UI 渲染该
+契约，服务返回的 `info.version` 始终等于当前 flashserver 版本。网关与调度行为以
 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)
 为准。
 

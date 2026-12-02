@@ -83,8 +83,9 @@ Rules:
   HTTP contract. It is embedded in the daemon and served at `/openapi.yaml`.
   Do not keep a second copy under `docs/`.
 - An endpoint or schema change also updates `docs/flashserver-api.md` +
-  `.zh-CN.md` and the embedded console reference
-  `go/internal/server/web/docs.html`. These are not generated from OpenAPI.
+  `.zh-CN.md`. `/docs` serves the embedded Swagger UI
+  (`go/internal/server/web/swagger/`), which renders `/openapi.yaml`
+  directly; there is no second route list or schema copy to maintain.
 - When removing or renaming an endpoint, search the repository for the old path,
   add an acceptance check that it is gone, and confirm it returns 404.
 - Mention the user-visible change in the authoritative spec, not only in the

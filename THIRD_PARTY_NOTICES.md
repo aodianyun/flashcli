@@ -38,3 +38,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Swagger UI (embedded API reference)
+
+- Upstream: https://github.com/swagger-api/swagger-ui
+- Version: `5.36.0` (built files from the `swagger-ui-dist` package)
+- Licence: Apache-2.0
+- How flashcli uses it: `swagger-ui.css` and `swagger-ui-bundle.js` are vendored
+  unmodified under `go/internal/server/web/swagger/`, embedded in the
+  flashserver binary, and served at `/ui/swagger/*`; `/docs` loads them to
+  render `/openapi.yaml`. The upstream `LICENSE` and
+  `swagger-ui-bundle.js.LICENSE.txt` are kept next to the files.

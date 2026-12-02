@@ -14,9 +14,11 @@
 
 ## 2. 版本号
 
-- 在 `dev` 同时修改 `pyproject.toml` 的 `[project].version` 和
-  `desktop/Cargo.toml` 的 `version`。桌面端使用三段前缀（例如 `1.0.9`）；不一致会
-  导致打包失败。
+- 在 `dev` 修改 `pyproject.toml` 的 `[project].version`（唯一来源）、
+  `desktop/Cargo.toml` 的 `version`（三段前缀，例如 `1.0.9`）和
+  `go/internal/server/openapi.yaml` 的 `info.version`。桌面前缀不一致会导致打包
+  失败；OpenAPI 版本不一致会让 `tests/unit/server/test_version_sync.py` 失败。
+  服务会在 `/openapi.yaml` 中注入当前运行版本，`/docs` 不会显示过期版本。
 - host 版本：`X.Y.Z.YYYYMMDD`（日期不带点）。
 - tag：`v<version>`（例如 `v1.0.9.20261120`）。
 - 提交信息：`chore(release): bump version to X`。
