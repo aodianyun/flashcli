@@ -73,8 +73,10 @@ type instance struct {
 	capabilities []string
 }
 
-// ownerModel marks an instance loaded from the model page, which stays until
-// the user unloads it explicitly.
+// ownerModel marks a legacy admin/model-page instance. The daemon no longer
+// exposes a start route and the model page does not start processes; the
+// scheduler is the only production owner. Kept for in-process tests and the
+// CLI manager surface.
 const ownerModel = "model"
 
 // ownerScheduler marks a demand-driven resident owned by the scheduler. It is
@@ -115,8 +117,9 @@ func (m *Manager) LoadWithProgress(ctx context.Context, refStr string, progress 
 	return m.loadOwnedMode(ctx, refStr, progress, loadMode{owner: ownerModel})
 }
 
-// LoadFor loads ref on behalf of one application. The application is recorded
-// as an owner; the returned process must be released instead of force-unloaded.
+// LoadFor is the legacy in-process owner API (tests/CLI). The daemon's
+// production residents are scheduler-owned via LoadScheduled; apps only prepare
+// disk assets.
 func (m *Manager) LoadFor(ctx context.Context, refStr, owner string) (*InstanceInfo, error) {
 	return m.loadOwnedMode(ctx, refStr, nil, loadMode{owner: owner})
 }

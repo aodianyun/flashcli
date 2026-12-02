@@ -605,6 +605,31 @@ func TestInspectBundleVRAM(t *testing.T) {
 	}
 }
 
+func TestBuildSchedulerAppliesIdleOverride(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	s := &Server{}
+	s.buildScheduler()
+	if got := s.Scheduler.IdleStopSeconds(); got != 600 {
+		t.Fatalf("default idle stop = %d, want 600", got)
+	}
+	thirty := 30
+	if err := saveSettingsOverride(settingsOverride{IdleStopSeconds: &thirty}); err != nil {
+		t.Fatal(err)
+	}
+	s.buildScheduler()
+	if got := s.Scheduler.IdleStopSeconds(); got != 30 {
+		t.Fatalf("override idle stop = %d, want 30", got)
+	}
+	zero := 0
+	if err := saveSettingsOverride(settingsOverride{IdleStopSeconds: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	s.buildScheduler()
+	if got := s.Scheduler.IdleStopSeconds(); got != 0 {
+		t.Fatalf("disabled idle stop = %d, want 0", got)
+	}
+}
+
 func TestSettingsAPI(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	s := &Server{Addr: "127.0.0.1:8790"}
@@ -646,5 +671,28 @@ func TestSettingsAPI(t *testing.T) {
 	}
 	if rec := call(http.MethodPatch, `{"scheduler":{"max_loaded":2}}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("PATCH read-only scheduler status = %d, want 400", rec.Code)
+	}
+
+	if rec := call(http.MethodPatch, `{"scheduler":{"idle_stop_seconds":30}}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH idle status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(call(http.MethodGet, "").Body.String(), `"idle_stop_seconds":30`) {
+		t.Fatalf("GET after idle stop = %s", call(http.MethodGet, "").Body.String())
+	}
+	if s.IdleStopSeconds != 30 {
+		t.Fatalf("IdleStopSeconds = %d, want 30", s.IdleStopSeconds)
+	}
+	rec = call(http.MethodPatch, `{"scheduler":{"idle_stop_seconds":0}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH idle disable status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"idle_stop_seconds":0`) {
+		t.Fatalf("disabled idle payload = %s", rec.Body.String())
+	}
+	if rec := call(http.MethodPatch, `{"scheduler":{"idle_stop_seconds":-1}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH negative idle status = %d, want 400", rec.Code)
+	}
+	if override, ok := loadSettingsOverride(); !ok || override.IdleStopSeconds == nil || *override.IdleStopSeconds != 0 {
+		t.Fatalf("persisted idle override = %+v ok=%v", override, ok)
 	}
 }

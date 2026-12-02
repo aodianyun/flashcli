@@ -104,6 +104,7 @@ func applyRuntimeConfig(s *Server, cfg Config) {
 	if cfg.IdleStopSeconds > 0 {
 		s.IdleStopSeconds = cfg.IdleStopSeconds
 	}
+
 	if cfg.ResidentStartWaitSeconds > 0 {
 		s.ResidentStartWaitSeconds = cfg.ResidentStartWaitSeconds
 	}

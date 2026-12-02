@@ -75,6 +75,18 @@ func (s *Server) deviceQueryID(ctx context.Context) string {
 	return s.ensureDeviceIdentity(ctx).ID
 }
 
+// reportModel is the value sent as FlashHub's `gpu_model`. GPU hosts report
+// their runtime key (for example sm89-cu130-linux-x86_64); CPU-only hosts report
+// the CPU runtime key (cpu-linux-x86_64) instead of a CPU marketing name so
+// FlashHub can classify the device consistently. The device_id derivation still
+// uses the normalized CPU model, so this does not change an existing identity.
+func reportModel(identity deviceIdentity) string {
+	if identity.GPUModel != "" {
+		return identity.GPUModel
+	}
+	return preflight.HostEnvKeyFor("", "", "")
+}
+
 // reportDevice publishes this host's binding facts to FlashHub. The id is
 // idempotent; failures are logged and never block the gateway.
 func (s *Server) reportDevice(ctx context.Context) {
@@ -86,10 +98,7 @@ func (s *Server) reportDevice(ctx context.Context) {
 		return
 	}
 	hostname, _ := os.Hostname()
-	gpuModel := identity.GPUModel
-	if gpuModel == "" {
-		gpuModel = identity.CPUModel
-	}
+	gpuModel := reportModel(identity)
 	if err := s.Catalog.PutDevice(ctx, identity.ID, gpuModel, hostname, version.Version); err != nil {
 		log.Printf("device report failed: %v", err)
 		return

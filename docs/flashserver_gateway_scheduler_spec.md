@@ -428,9 +428,10 @@ Optional:
 7. No candidate: `503 no_placement` (`no_compatible_runtime` or
    `resource_exhausted`).
 8. Idle LRU eviction stops residents with no leases; it never deletes assets and
-   never evicts a busy model. Eviction/idle stop releases only the **scheduler's**
-   claim: a resident also owned by an app or by the model page keeps running
-   until that owner releases it.
+   never evicts a busy model. All production residents are **scheduler-owned**:
+   apps only prepare disk assets and the model page does not start processes, so
+   idle stop applies to every resident without a lease. There is no app/model
+   owner that keeps a resident alive.
 
 Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
 
@@ -459,6 +460,10 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   triggers CPU fallback.
 - Auto-pull returns the standard 503 immediately with `Retry-After`; the
   gateway does not block on a preload.
+- `idle_stop_seconds` defaults to 600 and is also writable at runtime through
+  `PATCH /api/v1/settings` (`scheduler.idle_stop_seconds`; 0 disables). The
+  override lives in `$FLASHCLI_HOME/flashserver/settings.json` and wins over
+  the config, without a restart or root.
 - Values are validated at startup; invalid values fail fast.
 
 ## 10. Application and desktop contract

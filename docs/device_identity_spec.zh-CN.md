@@ -71,7 +71,7 @@ ID 为 36 字符（`flc_` + 32 hex），满足 FlashHub 的 `^[A-Za-z0-9_-]{8,64
 
 ## 5. 仅 CPU
 
-`gpu_model` 与 `gpu_uuids` 为空。`device_uuid` 和 `cpu_model` 必填。没有稳定 device UUID 时返回不可用，不生成随机 ID，也不用 hostname/MAC 兜底。
+派生子哈希时 `gpu_model` 与 `gpu_uuids` 为空。上报 FlashHub 时仍发送 `gpu_model`，值为 CPU 运行时 key `cpu-<os>-<arch>`（例如 `cpu-linux-x86_64`），而不是 CPU 商品名。`device_uuid` 与 `cpu_model` 参与哈希；上报值不影响派生出的 device_id。没有稳定 device UUID 时返回不可用，不生成随机 ID，也不用 hostname/MAC 兜底。
 
 ## 6. Windows 管理 WSL
 
@@ -97,7 +97,7 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 
 ## 8. 出站行为
 
-- 启动：异步 `PUT /api/v1/devices/{device_id}`，上报规范化 `gpu_model`、`device_name`、`cli_version`。
+- 启动：异步 `PUT /api/v1/devices/{device_id}`，上报运行时 key（`gpu_model`：GPU 运行时 key，纯 CPU 为 `cpu-<os>-<arch>`）、`device_name`、`cli_version`。
 - 目录：`GET /api/v1/models?device_id=<id>`；无 ID 时调用不带参数的 `GET /api/v1/models`。
   FlashHub 返回设备未绑定（`organization_id: 0`）时返回空模型列表，不回退到公共目录。
 - 上报失败不阻塞网关。

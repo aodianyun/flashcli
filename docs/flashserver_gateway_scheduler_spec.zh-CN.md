@@ -388,8 +388,8 @@ GPU runtime 必填：
 6. **有 GPU runtime 但显存暂时不足时，不降级 CPU**；先淘汰空闲 resident、排队或 503。
 7. 无候选：`503 no_placement`（`no_compatible_runtime` 或 `resource_exhausted`）。
 8. 空闲 LRU 只停止无 lease 的 resident；不删资产，不驱逐 busy 模型。
-   淘汰/空闲停止只解除**调度器**的占用：同时被应用或模型页持有的 resident
-   会继续运行，直到该持有方释放。
+   生产环境的 resident 统一归**调度器**所有：应用只准备磁盘资产，模型页不启动进程，
+   因此空闲停止适用于所有无 lease 的 resident，不存在应用/模型页持有而长期不退出的情况。
 
 设备与调度状态通过 `/api/v1/devices`、`/api/v1/scheduler` 暴露。
 
@@ -415,6 +415,9 @@ GPU runtime 必填：
   `FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留。
 - `cpu_fallback` 默认 `no-gpu-runtime`，或 `disabled`；容量不足永不触发 CPU 回退。
 - auto-pull 立即返回标准 503 + `Retry-After`；网关不会阻塞等待 preload。
+- `idle_stop_seconds` 默认 600，也可通过 `PATCH /api/v1/settings`
+  （`scheduler.idle_stop_seconds`，0 关闭）在运行时修改；覆盖值保存在
+  `$FLASHCLI_HOME/flashserver/settings.json`，优先于配置文件，无需重启或 root。
 - 启动时校验配置，非法值直接失败。
 
 ## 10. 应用与桌面契约

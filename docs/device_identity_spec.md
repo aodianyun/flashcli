@@ -78,9 +78,12 @@ the identity is the GPU set of the host.
 
 ## 5. CPU-only
 
-`gpu_model` and `gpu_uuids` are empty. `device_uuid` and `cpu_model` are
-required. If no stable device UUID is available, device identity is unavailable;
-flashserver does not invent a random id or use hostname/MAC.
+`gpu_model` and `gpu_uuids` are empty for derivation. The FlashHub report still
+sends a `gpu_model` value: the host CPU runtime key `cpu-<os>-<arch>` (for
+example `cpu-linux-x86_64`), not a CPU marketing name. `device_uuid` and
+`cpu_model` are required for the hash; the reported key does not change the
+derived id. If no stable device UUID is available, device identity is
+unavailable; flashserver does not invent a random id or use hostname/MAC.
 
 ## 6. Windows-managed WSL
 
@@ -112,8 +115,9 @@ the direct-WSL path.
 
 ## 8. Outbound behavior
 
-- Start: asynchronous `PUT /api/v1/devices/{device_id}` with normalized
-  `gpu_model`, `device_name`, and `cli_version`.
+- Start: asynchronous `PUT /api/v1/devices/{device_id}` with the runtime key
+  (`gpu_model`: GPU cell key, or `cpu-<os>-<arch>` on CPU-only hosts),
+  `device_name`, and `cli_version`.
 - Catalog: `GET /api/v1/models?device_id=<id>`; without an id, call
   `GET /api/v1/models` without the parameter. When FlashHub reports the device
   as unbound (`organization_id: 0`), the result is an empty model list; there

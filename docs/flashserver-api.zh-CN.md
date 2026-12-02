@@ -66,7 +66,7 @@
 | 系统 | `GET /api/v1/system`、`GET /api/v1/gpu`、`GET /api/v1/gpu/history`、`GET /api/v1/system/history`、`GET /api/v1/resources`、`GET /api/v1/devices`、`GET /api/v1/scheduler`、`GET /api/v1/storage` | 遥测、设备盘点与 placement 结果 |
 | 日志 | `GET /api/v1/logs`、`GET /api/v1/logs/download` | `?kind=server\|model&ref=…&lines=N`；服务日志保留 API 调用和每个任务阶段一行，不记录下载/安装进度 |
 | 目录 | `GET /api/v1/catalog`、`GET /api/v1/catalog/tags`、`GET /api/v1/catalog/{namespace}/{model}` | FlashHub 代理；flashserver 内部应用设备过滤，设备未绑定时回退公共目录 |
-| 设置 | `GET /api/v1/settings`、`PATCH /api/v1/settings` | 类型化全局设置；`writable` 列出可写字段（`mirror.enabled`） |
+| 设置 | `GET /api/v1/settings`、`PATCH /api/v1/settings` | 类型化全局设置；`writable` 列出可写字段（`mirror.enabled`、`scheduler.idle_stop_seconds`） |
 | 应用 | `GET /api/v1/apps`、`GET /api/v1/apps/installed`、`GET /api/v1/apps/{org}/{name}`、`GET .../status`、`POST .../install`、`POST .../prepare`、`POST .../setup`、`DELETE /api/v1/apps/{org}/{name}` | 安装/准备/配置应用；推理一律走 `/v1`；没有应用级启停 |
 | 实时 / 界面 | `GET /api/v1/ws`、`GET /`、`GET /docs`、`GET /openapi.yaml` | WebSocket 状态与内置控制台；其中 `models` 快照与 `GET /api/v1/models` 使用同一视图，包含 `preload`、`resident`、`active_requests` |
 
@@ -77,9 +77,11 @@ serve 条目的路由（script/native 或未知）；`[]` 表示显式关闭 hos
 `loaded` 字段列出 resident 实例。
 
 `GET /api/v1/settings` 是唯一的类型化全局设置文档。`mirror`、`scheduler`、`server`、
-`paths` 均为生效值；只有 `writable` 列出的字段可用 `PATCH` 修改（当前为
-`mirror.enabled`）。调度器和服务器字段为只读，需要修改 daemon 配置并重启。每模型的
-host/port/serve options 仍放在 `/models/options`。
+`paths` 均为生效值；`PATCH` 可写 `mirror.enabled` 和 `scheduler.idle_stop_seconds`
+（0 表示关闭空闲停止，默认 600 秒）。空闲设置保存在
+`$FLASHCLI_HOME/flashserver/settings.json`，不需要 root 或修改 daemon 配置。其他
+调度器/服务字段为只读，需要修改 daemon 配置并重启。每模型的 host/port/serve options
+仍放在 `/models/options`。
 
 ## 设备与 placement
 

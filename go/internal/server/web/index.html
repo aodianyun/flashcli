@@ -132,6 +132,16 @@
         <div id="sched-queue" class="kv"></div>
       </article>
       <article class="card">
+        <h3 data-i18n="sc.settings">调度设置</h3>
+        <div class="row">
+          <label class="inline"><span data-i18n="sc.idle">空闲停止（秒）</span>
+            <input id="idle-stop" type="number" min="0" step="30" style="width:110px">
+          </label>
+          <button class="primary" id="btn-save-idle" data-i18n="sc.save">保存</button>
+          <span class="muted small" data-i18n="sc.idleHint">0 = 不自动停止；默认 600 秒。</span>
+        </div>
+      </article>
+      <article class="card">
         <h3 data-i18n="sc.reqs">资源需求</h3>
         <div class="table-wrap">
           <table>

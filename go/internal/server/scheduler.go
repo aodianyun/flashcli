@@ -131,6 +131,24 @@ func NewScheduler(manager *Manager, opts SchedulerOptions) *Scheduler {
 	}
 }
 
+// IdleStopSeconds returns the effective idle timeout (0 = disabled).
+func (s *Scheduler) IdleStopSeconds() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.opts.IdleStopSeconds
+}
+
+// SetIdleStopSeconds changes the idle timeout at runtime. Zero or negative
+// disables idle stop; the settings API uses 0 for that.
+func (s *Scheduler) SetIdleStopSeconds(seconds int) {
+	if seconds < 0 {
+		seconds = 0
+	}
+	s.mu.Lock()
+	s.opts.IdleStopSeconds = seconds
+	s.mu.Unlock()
+}
+
 // Start runs the idle reaper until ctx is cancelled.
 func (s *Scheduler) Start(ctx context.Context) {
 	go func() {
@@ -527,10 +545,10 @@ func (s *Scheduler) stopResident(refStr string) {
 	s.emit("resident_stopped", map[string]any{"ref": refStr})
 }
 
-// releaseManager drops only the scheduler's claim on a resident. A process that
-// is also owned by an app or by the model page keeps running; the Manager stops
-// it when the last owner releases it. Scheduler-initiated idle stop and
-// eviction must never kill an admin- or app-owned process.
+// releaseManager drops the scheduler's claim on a resident. Production
+// residents have no other owner (apps only prepare disk assets; the model page
+// does not start processes), so the process stops. The legacy Manager owner API
+// is still honored for in-process tests and must not be killed by idle stop.
 func (s *Scheduler) releaseManager(refStr string) {
 	if s.manager == nil {
 		return
@@ -706,12 +724,13 @@ func (s *Scheduler) emit(event string, data map[string]any) {
 
 // reap stops idle residents after idle_stop_seconds.
 func (s *Scheduler) reap() {
+	s.mu.Lock()
 	idle := s.opts.IdleStopSeconds
 	if idle <= 0 {
+		s.mu.Unlock()
 		return
 	}
 	cutoff := time.Now().Add(-time.Duration(idle) * time.Second)
-	s.mu.Lock()
 	s.reconcileLocked()
 	var refs []string
 	for ref, r := range s.residents {

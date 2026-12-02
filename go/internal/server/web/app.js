@@ -6,6 +6,7 @@
     sys: null,
     models: [],
     scheduler: null,
+    settings: null,
     storage: [],
     gpuProcs: [],
     history: [],
@@ -35,6 +36,8 @@
       "sc.slots": "槽位", "sc.resident": "resident", "sc.leases": "活动租约",
       "sc.waiters": "等待者", "sc.headroom": "显存余量", "sc.empty": "当前没有 resident 模型。推理请求会按需启动。",
       "sc.cpu": "CPU", "sc.gpu": "GPU", "sc.none": "不可用",
+      "sc.settings": "调度设置", "sc.idle": "空闲停止（秒）", "sc.save": "保存",
+      "sc.idleHint": "0 = 不自动停止；默认 600 秒。", "sc.idleSaved": "调度设置已保存",
       "chat.title": "对话测试", "chat.send": "发送", "chat.maxTokens": "最大 tokens", "chat.temp": "温度",
       "chat.placeholder": "输入消息，Enter 发送，Shift+Enter 换行",
       "chat.none": "没有可对话的 serve 模型",
@@ -79,6 +82,8 @@
       "sc.slots": "Slots", "sc.resident": "resident", "sc.leases": "Active leases",
       "sc.waiters": "Waiters", "sc.headroom": "VRAM headroom", "sc.empty": "No resident model. Inference requests start one on demand.",
       "sc.cpu": "CPU", "sc.gpu": "GPU", "sc.none": "unavailable",
+      "sc.settings": "Scheduler settings", "sc.idle": "Idle stop (seconds)", "sc.save": "Save",
+      "sc.idleHint": "0 disables idle stop; default 600 s.", "sc.idleSaved": "Scheduler settings saved",
       "chat.title": "Chat test", "chat.send": "Send", "chat.maxTokens": "Max tokens", "chat.temp": "Temperature",
       "chat.placeholder": "Type a message. Enter to send, Shift+Enter for newline.",
       "chat.none": "No serve-capable chat model",
@@ -159,10 +164,11 @@
 
   async function refresh() {
     try {
-      const [sys, models, scheduler, storage, gpu, hist] = await Promise.all([
+      const [sys, models, scheduler, settings, storage, gpu, hist] = await Promise.all([
         api("/api/v1/system").then((r) => r.json()),
         api("/api/v1/models").then((r) => r.json()),
         api("/api/v1/scheduler").then((r) => r.json()).catch(() => null),
+        api("/api/v1/settings").then((r) => r.json()).catch(() => null),
         api("/api/v1/storage").then((r) => r.json()),
         api("/api/v1/gpu").then((r) => r.json()).catch(() => ({ devices: [], processes: [] })),
         api("/api/v1/system/history?seconds=300").then((r) => r.json()).catch(() => ({ samples: [] })),
@@ -170,6 +176,7 @@
       state.sys = sys;
       state.models = models.models || [];
       state.scheduler = scheduler;
+      state.settings = settings;
       state.storage = storage.areas || [];
       state.gpuProcs = gpu.processes || [];
       state.history = hist.samples || [];
@@ -443,6 +450,12 @@
       [t("sc.headroom"), `${sc.vram_headroom_mib || 0} MiB`],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
 
+    const idle = state.settings && state.settings.scheduler
+      ? state.settings.scheduler.idle_stop_seconds
+      : 600;
+    const input = $("#idle-stop");
+    if (input && document.activeElement !== input) input.value = idle;
+
     const reqs = sc.requirements || [];
     const body = $("#sched-body");
     body.innerHTML = reqs.length
@@ -641,6 +654,27 @@
     }
   }
 
+  async function saveIdleStop() {
+    const value = Number($("#idle-stop").value);
+    if (!Number.isInteger(value) || value < 0) {
+      toast(t("sc.idleHint"), "err");
+      return;
+    }
+    try {
+      const res = await api("/api/v1/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ scheduler: { idle_stop_seconds: value } }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const settings = await res.json();
+      state.settings = settings;
+      toast(t("sc.idleSaved"), "ok");
+      await refresh();
+    } catch (err) {
+      toast(t("toast.failed") + ": " + err.message, "err");
+    }
+  }
+
   let logTimer = null;
   async function refreshLogs() {
     if (state.tab !== "logs") return;
@@ -682,6 +716,7 @@
       refreshLogs();
     });
     $("#log-ref").addEventListener("change", refreshLogs);
+    $("#btn-save-idle").addEventListener("click", saveIdleStop);
     logTimer = setInterval(() => {
       if ($("#log-auto").checked) refreshLogs();
     }, 2000);

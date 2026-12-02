@@ -62,6 +62,7 @@ type Server struct {
 
 	// Demand-driven scheduler tuning and gateway behavior.
 	IdleStopSeconds          int
+	idleStopOverride         bool
 	ResidentStartWaitSeconds int
 	QueueTimeoutSeconds      int
 	QueueMax                 int
@@ -145,6 +146,13 @@ func New(addr string) *Server {
 // buildScheduler (re)builds the resident scheduler from the current Manager and
 // configuration. NewFromConfig calls it after replacing the Manager.
 func (s *Server) buildScheduler() {
+	// A settings-page override wins over the daemon config (including 0 =
+	// disabled). It lives outside the installed config so it is writable
+	// without root; both New and NewFromConfig go through here.
+	if override, ok := loadSettingsOverride(); ok && override.IdleStopSeconds != nil {
+		s.IdleStopSeconds = *override.IdleStopSeconds
+		s.idleStopOverride = true
+	}
 	maxLoaded := 0
 	if s.Manager != nil {
 		_, maxLoaded = s.Manager.Slots()
@@ -160,6 +168,11 @@ func (s *Server) buildScheduler() {
 		Inspect:             inspectBundle,
 		Notify:              s.residentEvent,
 	})
+	if s.idleStopOverride {
+		// NewScheduler maps the zero value to the 600 s default; a stored 0
+		// override means "disabled", so apply it after construction.
+		s.Scheduler.SetIdleStopSeconds(s.IdleStopSeconds)
+	}
 }
 
 func (s *Server) residentEvent(event string, data map[string]any) {
