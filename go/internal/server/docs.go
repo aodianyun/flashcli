@@ -16,22 +16,18 @@ const docsPage = `<!DOCTYPE html>
 <title>FlashServer API</title>
 <link rel="stylesheet" href="/ui/swagger/swagger-ui.css">
 <style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; background: #fafafa; }
+  :root { color-scheme: light; }
+  html, body { margin: 0; background: #fff; color: #202124; }
   .flashcli-bar {
     display: flex; gap: 16px; align-items: center; padding: 10px 16px;
-    border-bottom: 1px solid rgba(0, 0, 0, .08);
+    border-bottom: 1px solid #e3e5e8; background: #fff;
     font: 13px/1.4 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
   }
   .flashcli-bar strong { font-size: 14px; }
   .flashcli-bar .spacer { flex: 1; }
   .flashcli-bar a { color: #1a73e8; text-decoration: none; }
   .flashcli-bar a:hover { text-decoration: underline; }
-  @media (prefers-color-scheme: dark) {
-    body { background: #1b1b1b; }
-    .flashcli-bar { border-color: rgba(255, 255, 255, .12); color: #ddd; }
-    .flashcli-bar a { color: #6cb6ff; }
-  }
+  .swagger-ui { background: #fff; }
 </style>
 </head>
 <body>
