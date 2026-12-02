@@ -3,8 +3,8 @@
 <p align="right"><a href="flashserver-desktop.md">English</a> · <strong>简体中文</strong></p>
 
 Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 WebView，无控制台窗口）。
-实时状态走 `/v1/ws`，命令走 HTTP。安装与自行构建见
-[../desktop/README.md](../desktop/README.md)。
+实时状态走 `/api/v1/ws`，命令走 HTTP。每个 Windows 会话只运行一个实例：再次启动会唤醒
+已有窗口并退出。安装与自行构建见 [../desktop/README.md](../desktop/README.md)。
 
 ## 功能
 
@@ -12,76 +12,157 @@ Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 Web
 
 - **状态** —— GPU/显存/CPU/内存卡片与 5 分钟曲线、服务与磁盘卡片、当前 API 地址。
 - **模型** —— 本地缓存 + FlashHub 搜索；分开展示 Bundle / 运行时 / 权重大小；
-  加载、启动、停止；run/serve 冒烟测试带实时日志；多选清理。已缓存且未运行的模型
+  磁盘预加载/卸载、磁盘 preload 状态、调度器 resident 状态（`starting`、`ready`、`busy`、`stopping`）
+  与活动请求数；多选清理。本地行以 `weights_repo` 显示模型名，bundle ref
+  （`namespace/name:version`）作为次要文本；查看信息展示 Bundle ref、上游模型/来源/revision
+  的映射关系。已缓存模型
   还提供 **更多 → 重新同步**，强制重新下载 bundle 树/权重
-  （`/v1/pull {"force":true}`）；仅作为可变 revision 的修复手段，正常更新应发布新的
-  bundle 版本。
+  （`/api/v1/models/preload {"force":true}`）；仅作为可变 revision 的修复手段，正常更新应发布新的
+  bundle 版本。使用 → **请求测试** 会立即打开 **请求日志** 窗口：先显示 POST URL/请求体、
+  实时耗时和“请求已发送”状态，请求结束后追加响应或错误体与最终耗时。窗口一直保留到手动关闭
+  （复制/关闭/×）；状态栏只保留一行摘要。推理由网关提供，resident 由调度器按需启动；
+  桌面不提供应用级模型启停。FlashHub 搜索按**模型**展示：行内显示 `model_name`（如
+  `ibm-granite/granite-4.0-h-350m`）、发布方、分类和版本数；bundle 仓库作为次要文本。
+  点击行展开版本面板；未指定版本时由 FlashHub 选择最新版本，面板会标注默认最新（并显示
+  版本总数）。设备未绑定组织（`organization_id=0`）时，页面显示空列表；不回退到
+  公共目录。需要设备过滤请在 FlashHub 绑定设备/组织。
 - **应用** —— 左侧独立菜单页：封面卡片网格（上方封面按原图比例完整显示，下方名称、
   版本 · domain、简介；搜索与 domain 过滤各占一行；分类顺序固定为
   全部、通用Agent、专用Agent、音视频制作，其余 domain 按字母序追加）+ 详情区展示能拿到的信息
   （组织/下载量/状态、简介、supported OS/arch、各平台安装命令、依赖模型与
-  serve options、本地状态与模型、接入地址），并支持安装/启动/停止/卸载；数据全部来自
-  `flashserver` 的 `/v1/apps`。应用列表和 manifest 每次请求都从 FlashHub 实时获取
+  serve options、本地状态与模型、网关接入地址），并支持安装/配置/卸载；数据全部来自
+  `flashserver` 的 `/api/v1/apps`。应用列表和 manifest 每次请求都从 FlashHub 实时获取
   （本地不缓存 manifest）；桌面端在内存中保留当前列表/详情，修改 manifest 后请点
   「刷新」或重新选择应用。应用版本不可变，应发布新版本而不是原地修改。点「安装」会先展示
   manifest 的安装步骤：脚本在
   **客户端 OS 本地执行**（Windows 应用装在 Windows，不在 WSL；其他系统用 `sh -c`），
   安装包 URL（.exe/.msi/.dmg/.pkg）在确认后**下载并运行**，普通页面链接在浏览器打开；
   只有选择「运行脚本并安装 / 下载并安装」才会执行，「跳过」则只准备模型。安装只负责
-  安装应用并**准备**模型 bundle，**不会启动**模型；「启动」是单独操作，也是执行
-  `setup.scripts` 的时机。守护进程收到缺少 `install_command`（`client`/`run`/`skip`）
-  的安装请求会拒绝执行。平台校验与命令选择使用客户端 OS/arch
-  （`client_os`/`client_arch`）。若 manifest 声明 `setup.scripts`，手动启动时会
-  弹出确认框选择要执行的脚本；模型就绪后按顺序执行，先校验 `sha256`，并把客户端 home
-  映射到 WSL 写入应用配置。确认的脚本定义、key 与客户端 home 会被保存；daemon 重启恢复
-  应用后会自动执行同一组脚本（无需重新拉取 manifest），使用新接入地址。某个脚本失败会
-  记录日志、显示在应用上并停止后续脚本；已就绪的应用还提供「应用配置」按钮，可只重跑
-  脚本而不重启模型。最近一次启动输出会保存在应用上（`last_log`），恢复后的应用
-  仍能看到最近日志和「完整日志」。安装进度直接显示在详情区；同一时间只安装一个应用：
+  安装应用并**准备**模型 bundle，**不会启动**模型；「应用配置」是单独操作，写入 flashserver
+  网关连接（`http://<host>:8790/v1`）并执行 `setup.scripts`，同样不会启动模型。守护进程
+  收到缺少 `install_command`（`client`/`run`/`skip`）的安装请求会拒绝执行。平台校验与
+  命令选择使用客户端 OS/arch（`client_os`/`client_arch`）。若 manifest 声明
+  `setup.scripts`，应用配置时会弹出确认框选择要执行的脚本；按顺序执行，先校验 `sha256`，
+  并把客户端 home 映射到 WSL 写入应用配置。确认的脚本定义、key 与客户端 home 会被保存。
+  某个脚本失败会记录日志、显示在应用上并停止后续脚本；已安装的应用还提供「应用配置」
+  按钮，可重跑脚本。最近一次配置输出会保存在应用上（`last_log`）。
+  安装进度直接显示在详情区；同一时间只安装一个应用：
   安装中的卡片显示「安装中 · 阶段 xx%」与进度条，页面顶部显示安装横幅，其他应用的操作被禁用。
   domain 分类取自接口返回，不再写死。
-  卸载会停止该应用启动的模型并删除安装记录；勾选「同时删除模型缓存」会额外删除该应用的
+  卸载会删除安装记录；勾选「同时删除模型缓存」会额外删除该应用的
   bundle/权重缓存（重新安装需重新下载），但不会卸载应用自身安装的程序与数据。
   日志分三类：应用安装/准备日志（详情区显示最近 8 行，点「查看完整日志」看全部、可复制）、
   模型 serve 日志（模型页 → 更多 → 查看日志，可另存为）、服务日志（左侧「日志」页）。
 - **日志** —— 服务日志（左侧「日志」页，可清空/另存为）与模型 serve 日志
   （模型页 → 更多 → 查看日志）。服务日志包含 API 调用（方法/路径/状态/耗时，敏感字段
-  脱敏）、后台任务步骤（应用安装/启动/停止、模型加载/pull/冒烟）、setup 脚本输出、
+  脱敏）、后台任务步骤（应用安装/配置、模型预加载/重新同步）、setup 脚本输出、
   清理/卸载，并持久化到 `~/.flashcli/logs/flashserver.log`（4 MiB 轮转，保留 `.1`），
-  重启后仍可查看。页面首次加载后通过 `/v1/ws` 实时追加新日志；成功的状态/日志轮询请求
-  不会写入日志。应用详情另有最近启动日志与「查看完整日志」。
+  重启后仍可查看。页面首次加载后通过 `/api/v1/ws` 实时追加新日志；成功的状态/日志轮询请求
+  不会写入日志。应用详情另有最近配置日志与「查看完整日志」。
 - **设置** —— 服务启停、开机启动、国内镜像、共享缓存清理、WSL 资源与防火墙端口、
   主题（`Ctrl+T`）、API 文档。
 
-破坏性操作（停止服务、关闭开机启动、停止模型、退出）都会二次确认；耗时操作显示进度
+破坏性操作（停止服务、关闭开机启动、卸载模型、退出）都会二次确认；耗时操作显示进度
 遮罩并弹出结果提示。
 
 ## 模型生命周期
 
-**加载**准备 Bundle、Python 运行时/venv 和权重；**启动**运行 serve 进程（只有就绪后
-可用）；**停止**结束该进程。
+**预加载**下载 Bundle/权重并准备运行时/venv，不启动 serve；**卸载**确认后提供两种方式：
+最多等待 30 秒让进行中的请求结束，或立即强制停止（会中断请求并取消进行中的 preload）。
+两种方式都会删除磁盘资产。resident 启停由 flashserver 调度器负责；桌面只展示状态，推理走网关。
 
-- 下载串行执行：有任务进行中时禁用加载/下载/启动，重复 `POST /v1/pull` 返回 HTTP 409。
-- 进度（Bundle 同步、运行时、权重、serve/健康检查）显示 bundle ref、阶段、字节数和
-  百分比；校验失败的下载会自动重试。
+- 下载串行执行：有任务进行中时禁用加载/下载。对 resident 模型发起强制预加载返回
+  HTTP 409，需先卸载。
+- 进度（Bundle 同步、运行时、权重）显示 bundle ref、阶段、字节数和百分比；校验失败的
+  下载会自动重试。
 - 模型大小 = Bundle + 该模型运行时 + 权重。权重按 `source/repo@revision` 跨版本共享
   （合计按权重 key 去重）；每个 bundle 版本有独立的运行时目录。
-- 设置中只清理共享缓存（下载缓存、基础 Python、uv）；Bundle/权重/运行时在模型页清理。
+- 设置中通过 `PATCH /api/v1/settings {"mirror":{"enabled":true}}` 切换国内镜像，
+  并只清理共享缓存（下载缓存、基础 Python、uv）；Bundle/权重/运行时在模型页清理。
+
+## Windows UI 验收测试
+
+`tests/e2e/desktop/verify_desktop_ui.ps1` 通过 Windows UI Automation（AccessKit）驱动真实桌面
+窗口，连接正在运行的 `flashserver`，不使用 mock API；脚本使用临时
+`LOCALAPPDATA`，不会改动正常桌面连接状态。
+
+前置条件：release 版 `desktop/target/release/flashcli-desktop.exe`、健康的
+`flashserver`（可见 NVIDIA GPU），以及**三个**已缓存的可 serve 模型：前两个用于
+调度/UI，第三个用于卸载流程的一次性模型。第一个模型在开始时必须不是 resident
+（重启服务或使用新服务）。推荐通过 `desktop` profile 执行：
+
+```powershell
+$env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
+$env:FLASHCLI_DESKTOP_MODELS = "xym/ernie45_0p3b_rtx:1.0.0,xym/hunyuan_05b_instruct_rtx:1.0.0,xym/granite-4.0-h-350m:1.0.0"
+bash scripts/test.sh desktop
+```
+
+每个流程是独立桌面进程，并有独立超时（`FLASHCLI_DESKTOP_FLOW_TIMEOUT`，默认
+240 秒）：超时的流程会被终止并报告失败，其余流程继续执行。默认顺序：
+
+```text
+preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler
+```
+
+- `preload` 和 `unload` 最先执行，也是唯一修改缓存的流程：preload 修复/重新同步
+  第一个模型；unload 删除第三个（一次性）模型。
+- `models`（参数）、`request`、`app`、`ui` 不删除模型缓存；`ui` 的卸载对话框始终取消。
+- `hub` 为可选项（`FLASHCLI_DESKTOP_HUB=1`），删除的文件会恢复。
+- `scheduler` 是多模型 resident/LRU/淘汰流程，最后执行并带 `-NoUnload`，不删除缓存；
+  它可能留下 resident，由下一次运行前手动重启服务清理。
+- `FLASHCLI_DESKTOP_MULTI=0` 跳过 scheduler/unload（以及第三个模型要求），只跑 UI。
+
+单独调试时也可以直接调用：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests/e2e/desktop/verify_desktop_ui.ps1 `
+  -ApiUrl http://127.0.0.1:8793 `
+  -ModelRef xym/hunyuan_05b_instruct_rtx:1.0.0
+```
+
+默认 `-UnloadMode Cancel` 只打开并取消卸载对话框。对**隔离的缓存副本**使用
+`-UnloadMode Graceful` 或 `-UnloadMode Force` 可验证真实停止/删除路径
+（`Graceful` 最多等待 30 秒；`Force` 中断进行中的请求）。
+
+`desktop` profile 按场景分别启动独立桌面进程（`-Flow`）：
+
+| 流程 | 验证内容 |
+|------|----------|
+| `models` | 未运行模型：详情 → 参数（`恢复默认`/`保存`/关闭）、重新同步（强制 preload）、真实修复拉取（删除一个权重文件后点击详情「加载」）、按引用手动加载。 |
+| `app` | 真实应用生命周期：列表 → 选择 → 安装（daemon 任务；外部 npm 安装脚本走产品自带的「跳过脚本」路径）→ 配置（首次）→ 配置（重跑）→ 卸载 → 重装 → 配置 → 再卸载。完整日志、配置、卸载对话框都会被真实点击。 |
+| `ui`（默认） | 五个标签页、状态页卡片与布局、应用列表/搜索/刷新、使用/信息/模型日志对话框、resident 清理排除、卸载的等待/强制选项、FlashHub 控件、服务日志与清空、设置控件、主题切换、缓存对话框、退出对话框、返回状态页。 |
+| `hub` | 真实 FlashHub 搜索/下载，以及多连接下载路径。较重，且需要设备已绑定目录（未绑定设备列表为空）；使用 `FLASHCLI_DESKTOP_HUB=1` 开启。 |
+
+应用流程使用 `xym/openhands`（其默认模型需已缓存）。设置
+`FLASHCLI_DESKTOP_APPS=0` 可跳过。原生另存为对话框、服务停止/开机启动/防火墙
+修改仍需手工验证，因为它们会修改宿主或打开原生对话框。
+
+多模型 resident/淘汰/调度流程默认包含在 `desktop` profile 中，最后执行并带
+`-NoUnload`。它通过真实的「使用 → 请求测试」分别请求两个模型，校验响应与
+resident 状态（一张 8 GiB 卡放不下两个时，校验资源驱动的 LRU 淘汰），**不删除**
+缓存；卸载由独立的 unload 流程负责：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests/e2e/desktop/verify_desktop_multi_model.ps1 `
+  -ApiUrl http://127.0.0.1:8793 `
+  -ModelRefs xym/ernie45_0p3b_rtx:1.0.0,xym/hunyuan_05b_instruct_rtx:1.0.0 `
+  -NoUnload
+```
 
 ## 启动参数与局域网访问
 
 每个模型的启动参数来自 bundle 的 `serve_options`（`flashcli-bundle.json`，含 v4 环境
-overlay），再加上监听地址和端口：
+overlay），再加上端口：
 
-- `host`：`0.0.0.0` 监听所有网卡，`127.0.0.1` 仅本机。
+- child serve 始终绑定 loopback（`127.0.0.1`）；保存的 LAN 地址会被忽略，因为 child
+  endpoint 只在网关内部使用。
 - `port`：`0` 用任意空闲端口；固定端口会先检查占用。
 - 参数留空表示用 bundle 默认值；非空值以 `--flag value` 追加到 `flashcli serve`。
   `serve_options` 里的 host/ip/port 由上面的字段表示，不会重复追加。
 - 保存在 `$FLASHCLI_HOME/flashserver/serve-options.json`（CLI、API、桌面共用）；
-  模型运行中保存，需要停止再启动才生效。
+  下次 resident 启动时生效。
 
-Windows 的 localhost 转发让 `host=0.0.0.0` 在 Windows 上可通过
-`http://localhost:<port>` 访问。局域网/公网访问需要镜像网络：
+只有 flashserver 网关（`addr`、`public_host`、可选 `token`）是对外访问面。其他设备访问：
 
 1. 设置 → WSL 资源 → 局域网访问 会向 `%USERPROFILE%\.wslconfig` 写入
    `networkingMode=mirrored`。
