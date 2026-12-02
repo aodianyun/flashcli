@@ -17,8 +17,7 @@ flowchart LR
   P -- 否 --> S["结束"]
   P -- 是 --> I["执行安装命令"]
   I --> B["准备默认 bundle"]
-  B --> R["启动模型"]
-  R --> D["就绪"]
+  B --> D["就绪（模型由网关按需启动）"]
 ```
 
 ## 格式与版本
@@ -80,8 +79,8 @@ flowchart LR
 - host 逐个**串行**准备**所有** `default: true` 的 bundle（bundle 树、venv、权重）；
   `--bundle` 可覆盖选择，若没有任何 default 则使用第一个。安装到此为止，
   **不会启动**模型
-- `flashcli app start`（或桌面「启动」）再用自动分配的端口把准备好的模型作为一组启动，
-  并逐个健康检查
+- 推理由 flashserver 网关按需启动，resident start/stop 由调度器负责。应用没有模型端口、
+  child endpoint，也没有 `app start` 命令
 - `serve.options` 以 `--flag value` 形式转发；选项名与默认值仍由 bundle 的
   `serve_options` 决定
 
@@ -147,12 +146,12 @@ bundle 版本是**不可变**的：cache key、marker 和权重 store 都由版�
 - 占位符仅 `{base_url}`、`{model}`、`{api_key}`（已安装应用的连接信息）；未知占位符非法
 - `args` 每一项替换后追加；可以包含空格，替换后按空格拆成 argv token
   （v1 中值不能含空格）。写成 `"--api-key {api_key}"`，不要写 `"--api-key={api_key}"`
-- 脚本在**客户端 home 上下文**中、模型就绪后执行；桌面端负责确认，flashserver 在
-  WSL 中运行时会把 `HOME` 映射到客户端 home，从而写入应用的真实配置。端口会变，
-  脚本必须可重复执行；daemon 重启恢复时会自动重跑已勾选的脚本
-- 每次手动启动时确认选择（桌面端确认框；CLI 对每个脚本提示）。确认的脚本定义
-  （URL/`sha256`/args）、key 和客户端 home 都会持久化，daemon 重启恢复应用后会在模型
-  就绪时自动执行同一组脚本（无需重新拉取 manifest；脚本仍会拿到新的
+- 脚本在**客户端 home 上下文**中、应用模型准备完成后执行；桌面端负责确认，flashserver
+  在 WSL 中运行时会把 `HOME` 映射到客户端 home，从而写入应用的真实配置。网关连接地址稳定，
+  daemon 重启恢复时会重放已保存的脚本，因此脚本必须可重复执行
+- 在 setup/配置时确认选择（桌面端确认框；CLI 对每个脚本提示）。确认的脚本定义
+  （URL/`sha256`/args）、key 和客户端 home 都会持久化，daemon 重启恢复应用后会在激活后
+  重放同一组脚本（无需重新拉取 manifest；脚本仍会拿到当前
   `{base_url}`/`{model}`/`{api_key}`）。全部不选则清空保存的选择。
 - 脚本按 manifest 顺序执行；第一个失败会停止后续脚本并写入应用日志，运行中的应用
   保持 `ready`
@@ -166,10 +165,11 @@ bundle 版本是**不可变**的：cache key、marker 和权重 store 都由版�
 
 manifest 刻意**不**定义：
 
-- **端口** —— host 自动分配、记录，空闲时复用
-- **健康检查** —— host 探测 `/health`（native 后端同时接受 `/healthz`）
-- **服务生命周期** —— 有常驻 `flashserver` 时复用；否则 `flashcli app` 自行监管
-  `flashcli serve` 进程
+- **模型端口/端点** —— 应用没有模型端口、PID 或 child endpoint；调度器在内部启动
+  resident，并通过网关转发流量
+- **健康检查** —— 调度器探测 resident 的 `/health`（native 后端同时接受 `/healthz`）
+- **服务生命周期** —— resident start/stop 由常驻 `flashserver` 调度器负责；应用不监管、
+  也不启动模型进程
 - **配置文件** —— `config[]` 在 v1 不涉及；`setup.scripts` 是客户端钩子
   （host 提供连接信息并校验脚本）
 - **系统能力** —— 由模型 bundle 预检

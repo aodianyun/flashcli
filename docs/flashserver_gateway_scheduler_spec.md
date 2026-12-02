@@ -185,9 +185,11 @@ WS     /v1/realtime
 
 - `GET /v1/models` and `GET /v1/models/{id}` are host-owned. The list is the
   FlashHub `/models` catalog filtered by flashserver's internal device id, plus
-  locally cached bundle refs. An unbound device (`organization_id: 0`) gets an
-  empty model list; there is no public-catalog fallback. `device_id` is never
-  exposed. The Anthropic shape is returned when `anthropic-version` is present.
+  locally preloaded or resident bundle refs. An unbound device
+  (`organization_id: 0`) gets no catalog entries, but local preloaded/resident
+  refs are still listed; there is no public-catalog fallback. `device_id` is
+  never exposed. The Anthropic shape is returned when `anthropic-version` is
+  present.
 - Standard routes are available only when the model declares the corresponding
   capability. Unsupported standard routes return the gateway's capability error;
   they are never silently forwarded.
@@ -321,8 +323,8 @@ scheduler key, not a display name.
 Rules:
 
 - The value may be a FlashHub `namespace/model` or a legacy full bundle ref.
-  Upstream ids are resolved through `/api/v1/models/{namespace}/{model}`; bundle
-  refs pass through.
+  Upstream ids are resolved through the FlashHub catalog
+  (`GET /api/v1/catalog/{namespace}/{model}`); bundle refs pass through.
 - Body/form and query selectors may both be present only if they are identical;
   a mismatch returns `400 model_conflict`.
 - The `model` query is stripped before forwarding; the path and body are

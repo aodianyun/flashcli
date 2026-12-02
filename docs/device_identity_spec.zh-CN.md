@@ -110,7 +110,7 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 | 请求 `model` | 行为 |
 |---|---|
 | `owner/name:version` | 旧 bundle ref，直接使用 |
-| `namespace/model` | 通过 `GET /api/v1/models/{namespace}/{model}` 解析 |
+| `namespace/model` | 通过 FlashHub catalog（`GET /api/v1/catalog/{namespace}/{model}`）解析 |
 | 多发布 | 使用选中/最新发布；可用 `X-Flashcli-Repo` / `X-Flashcli-Version` 显式指定 |
 | 不存在 | `404 model_not_found` |
 | 无法解析/非 bundle | `422 model_not_resolvable` |

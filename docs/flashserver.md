@@ -50,7 +50,7 @@ Check the service:
 curl -s http://127.0.0.1:8790/health
 ```
 
-Preload a model (desktop: Models → Load); the scheduler starts it on demand:
+Preload a model (desktop: Models → 预加载); the scheduler starts it on demand:
 
 ```bash
 curl -H 'Content-Type: application/json' \

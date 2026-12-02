@@ -132,7 +132,7 @@ Requests may use:
 | Request `model` | Behavior |
 |---|---|
 | `owner/name:version` | legacy bundle ref; use directly |
-| `namespace/model` | resolve via `GET /api/v1/models/{namespace}/{model}` |
+| `namespace/model` | resolve via the FlashHub catalog (`GET /api/v1/catalog/{namespace}/{model}`) |
 | upstream id with multiple publishes | use selected/republished version; explicit repo/version via `X-Flashcli-Repo` / `X-Flashcli-Version` |
 | unknown | `404 model_not_found` |
 | unresolved/non-bundle | `422 model_not_resolvable` |

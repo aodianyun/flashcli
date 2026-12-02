@@ -11,6 +11,9 @@
 - `main` 必须干净且等于 `origin/main`；发布脚本会强制检查。
 - host 发布是**增量**的：保留所有已发布版本和 tag；只删除未发布的测试/草稿版本。
 - 发布门禁必须针对**即将发布的同一个 commit** 通过。
+- 被发布的 `dev` 提交必须来自已 review 的 PR（rebase-and-merge），或
+  [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow) 中维护者明确要求的本地未推送维护；
+  直接推送不会因为发布而变成已 review。
 
 ## 2. 版本号
 
@@ -57,15 +60,17 @@ payload 的哈希。
 ## 4. 发布顺序
 
 1. **在 `dev` 升版本**（§2）并提交。
-2. **同步 `dev` → `main`**（squash-and-record）。需要维护者明确批准；未批准不得推送
-   `main`。
-3. **检查实时 FlashHub index 契约**（只读 index JSON，几 KiB）：
+2. **在 `dev` 检查实时 FlashHub index 契约**（只读 index JSON，几 KiB）：
 
    ```bash
    bash scripts/test.sh flashhub
    ```
 
-4. **在 `main` 跑完整门禁**（§3）。门禁未绿不得打 tag 或发布。
+3. **在 `dev` tip 跑完整门禁**（§3），标记必须对应该 commit。门禁未绿不得移动
+   `main`、打 tag 或发布。
+4. **将 `main` fast-forward 到已验证的 `dev` 提交**
+   （`git switch main && git merge --ff-only dev`）。需要维护者明确批准；
+   不要 squash，不要生成 merge commit，未批准不得推送 `main`。
 5. **在 `main` 构建并验证 Windows 安装包**（Windows 主机）：
 
    ```bash
@@ -73,15 +78,16 @@ payload 的哈希。
    ```
 
    该 profile 构建真实桌面客户端与 Inno Setup 安装包，并校验文件名、PE/版本元数据
-   与内嵌输入校验和。它需要第 4 步生成的 `dist/go`、`cargo` 和 Inno Setup 6。
-   在管理员 shell 中运行
+   与内嵌输入校验和。它需要 `dist/go`、`cargo` 和 Inno Setup 6。如果门禁是在独立的
+   `dev` worktree 中跑的，先在 `main` 上执行 `bash scripts/build_go.sh`，让本 worktree
+   也有 `dist/go`；`release_go.sh` 最终仍会从源码重建发布资产。在管理员 shell 中运行
    `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -InstallSmoke`
    会真实安装、比对 payload 哈希并记录 `install_smoke`。产物与
    `dist/windows-package.json` 证据才是上传对象；`release_go.sh --upload` 会拒绝
    缺失、过期或未做安装验证的证据。
 
    产物为 `dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe`，就是
-   第 7 步传给 `release_go.sh` 的文件。若手工重建，必须重跑 `release-windows`，
+   第 8 步传给 `release_go.sh` 的文件。若手工重建，必须重跑 `release-windows`，
    确保证据与新哈希一致（`FLASHCLI_WINDOWS_EVIDENCE` 可覆盖证据路径）。
 6. **准备 release notes**（§5），以上一个已发布版本为基准。
 7. **从 `main` 发布：**

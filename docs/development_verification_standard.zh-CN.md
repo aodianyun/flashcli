@@ -22,7 +22,8 @@ skip；不在 profile 中的测试**不收集**。
 - 默认从 `dev` 拉 `feat/<topic>` 或 `fix/<topic>` 分支，PR 回 `dev`。
 - 维护者明确要求的**本地、未推送**维护工作可以直接提交在 `dev`；在确认正常
   review/验证路径前不要推送。
-- 绝不直接提交 `main`。`dev` → `main` 由维护者批准并 squash-and-record；见
+- 绝不直接提交 `main`。`dev` → `main` 由维护者批准并**只做 fast-forward**，
+  不 squash、不生成 merge commit；见
   [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow)。
 - 一个提交只做一个逻辑变更，不要把无关代码、重构和文档混在一起。
 
@@ -98,6 +99,7 @@ Go 测试保留在对应 package 下（`go/internal/*`）。聚焦 profile 使�
 | `runtime` | runtime 矩阵 | root、C 编译器 | 安装/runtime 改动 |
 | `flashrt` | FlashRT ABI echo | FlashRT 头文件 | native ABI 改动 |
 | `desktop` | 真实 Windows UI Automation，拆分为 preload/unload、UI、scheduler 流程（每流程超时） | Windows、已构建 exe、GPU、三个已缓存 serve 模型 | 桌面端改动 |
+| `release-windows` | 真实桌面 release 构建 + Inno Setup 安装包 | Windows、cargo、Inno Setup 6 | Windows 打包门禁 |
 | `release` | unit、contract、integration、gateway、bundle、flashhub、release；检测到 GPU 时自动加入调度矩阵 | 网络 + Linux；GPU 可选 | 发布门禁 |
 | `release-gpu` | `release` 且**强制要求** GPU 调度矩阵 | GPU | GPU 机器上的发布门禁；无 GPU 直接失败 |
 | `bench` | benchmark 辅助 | — | 手动性能工作 |

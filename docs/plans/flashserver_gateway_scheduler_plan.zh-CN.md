@@ -5,15 +5,9 @@
 契约见 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)。本文是执行计划；
 出现行为分歧时以规范为准。
 
-## 0. 状态（2026-11-30）
+## 0. 状态（2026-12-02）
 
-M0–M7 已在 `feat/flashserver-scheduler` 上实现，并有单元、集成和真实 GPU 验收覆盖。FlashHub 上游 model id 与内部设备身份在 M7 之后加入，权威说明见 [../device_identity_spec.zh-CN.md](../device_identity_spec.zh-CN.md) 与 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)；下面的里程碑文字保留为交付记录。剩余工作只与发布有关：
-
-- 将分支合入 `dev`，并在合并后的提交上运行 `bash scripts/test.sh release`；
-- 发布一个真实分类 bundle，端到端验证自定义 `/v1/*` 路由（当前自定义路径验收使用真实 `ServeEngine` fixture）；
-- 从 `main` 切出 host 版本，补齐 release notes 和安装包。
-
-下面的章节仍是交付记录，也是后续改动必须遵守的规则。
+M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 验收覆盖。FlashHub 上游 model id 与内部设备身份见 [../device_identity_spec.zh-CN.md](../device_identity_spec.zh-CN.md) 与 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)。唯一剩余的交付项是发布一个真实分类 bundle，端到端验证自定义 `/v1/*` 路由（当前自定义路径验收使用真实 `ServeEngine` fixture）。下面的章节仍是交付记录，也是后续改动必须遵守的规则。
 
 ## 1. 目标
 
