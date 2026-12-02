@@ -14,6 +14,7 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/doctor"
 	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/host"
+	"github.com/aodianyun/flashcli/go/internal/m314dl"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/native"
@@ -72,6 +73,7 @@ func doctorCmd() *cobra.Command {
 				fmt.Fprintln(out, line)
 			}
 			fmt.Fprintln(out, uvStatusLine())
+			fmt.Fprintln(out, m314dlStatusLine())
 			if failed {
 				return ErrFailed
 			}
@@ -81,9 +83,10 @@ func doctorCmd() *cobra.Command {
 }
 
 type validateResult struct {
-	OK     bool     `json:"ok"`
-	Bundle string   `json:"bundle"`
-	Errors []string `json:"errors"`
+	OK       bool     `json:"ok"`
+	Bundle   string   `json:"bundle"`
+	Errors   []string `json:"errors"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func bundleCmd() *cobra.Command {
@@ -110,13 +113,16 @@ func bundleValidateCmd() *cobra.Command {
 				path = args[0]
 			}
 			var errs []string
+			var warnings []string
 			m, err := manifest.Load(path)
 			if err != nil {
 				errs = []string{err.Error()}
 			} else if executionOnly {
 				errs = manifest.ValidateExecution(m)
+				warnings = manifest.ValidateWarnings(m)
 			} else {
 				errs = manifest.Validate(m)
+				warnings = manifest.ValidateWarnings(m)
 				if !skipStaticServe {
 					errs = append(errs, manifest.ValidateServeMethods(m)...)
 				}
@@ -137,13 +143,19 @@ func bundleValidateCmd() *cobra.Command {
 			}
 			ok := len(errs) == 0
 			if asJSON {
-				blob, _ := json.MarshalIndent(validateResult{OK: ok, Bundle: path, Errors: errs}, "", "  ")
+				blob, _ := json.MarshalIndent(validateResult{OK: ok, Bundle: path, Errors: errs, Warnings: warnings}, "", "  ")
 				fmt.Fprintln(cmd.OutOrStdout(), string(blob))
 			} else if ok {
 				fmt.Fprintf(cmd.OutOrStdout(), "[ok] bundle: %s\n", path)
+				for _, w := range warnings {
+					fmt.Fprintf(cmd.OutOrStderr(), "[!] %s\n", w)
+				}
 			} else {
 				for _, e := range errs {
 					fmt.Fprintf(cmd.OutOrStderr(), "[!] %s\n", e)
+				}
+				for _, w := range warnings {
+					fmt.Fprintf(cmd.OutOrStderr(), "[!] %s\n", w)
 				}
 			}
 			if !ok {
@@ -249,6 +261,15 @@ func uvStatusLine() string {
 	}
 	v, _ := uv.Version(context.Background(), bin)
 	return fmt.Sprintf("[ok] uv        %s  %s", v, bin)
+}
+
+func m314dlStatusLine() string {
+	bin, err := m314dl.Ensure(context.Background(), true, false)
+	if err != nil {
+		return "[i] m314dl     not found (optional download accelerator; built-in downloader is used)"
+	}
+	v, _ := m314dl.Version(context.Background(), bin)
+	return fmt.Sprintf("[ok] m314dl     %s  %s", v, bin)
 }
 
 func cacheCmd() *cobra.Command {

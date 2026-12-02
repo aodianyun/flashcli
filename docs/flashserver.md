@@ -8,7 +8,7 @@ local console and HTTP API. Inference runs in `flashcli serve` child processes.
 
 ```mermaid
 flowchart LR
-  UI["Desktop client / browser"] -- "HTTP + /v1/ws" --> SRV["flashserver :8790"]
+  UI["Desktop client / browser"] -- "HTTP + /api/v1/ws" --> SRV["flashserver :8790"]
   SRV -- "prepare + spawn" --> CLI["flashcli serve"]
   CLI --> MODEL[(loaded model)]
   SETUP["flashserver-setup"] -- "systemd unit / WSL2 distro" --> SRV
@@ -20,8 +20,10 @@ flowchart LR
 
 - **One service, many models** — loads and unloads cached bundles on demand;
   admission is bounded by free VRAM and an optional slot limit.
+- **OpenAI/Anthropic gateway** — standard routes are capability-gated; bundles
+  can also expose custom `/v1/*` routes through `register_routes`.
 - **Local console + HTTP API** — embedded UI at `http://localhost:8790/`, API
-  reference at `/docs`, contract at `/openapi.yaml`, live state over `/v1/ws`.
+  reference at `/docs`, contract at `/openapi.yaml`, live state over `/api/v1/ws`.
 - **Desktop client** — Windows package with overview, model management, logs, and
   settings.
 - **Linux and Windows** — a systemd unit on Linux; a dedicated
@@ -46,12 +48,16 @@ Check the service:
 curl -s http://127.0.0.1:8790/health
 ```
 
-Load a model (desktop: Models → Load → Start):
+Preload a model (desktop: Models → Load); the scheduler starts it on demand:
 
 ```bash
 curl -H 'Content-Type: application/json' \
   -d '{"ref":"flashcli-bundle/<name>:<version>"}' \
-  http://127.0.0.1:8790/v1/models/load
+  http://127.0.0.1:8790/api/v1/models/preload
+
+curl -H 'Content-Type: application/json' \
+  -d '{"model":"flashcli-bundle/<name>:<version>","messages":[{"role":"user","content":"Hello"}]}' \
+  http://127.0.0.1:8790/v1/chat/completions
 ```
 
 ## Documentation
@@ -60,6 +66,6 @@ curl -H 'Content-Type: application/json' \
 |---|---|
 | Install, config, ports, disk, lifecycle, uninstall, troubleshooting | [flashserver-install.md](flashserver-install.md) |
 | Desktop client and per-model startup parameters | [flashserver-desktop.md](flashserver-desktop.md) |
-| HTTP API index and examples | [flashserver-api.md](flashserver-api.md) · [openapi.yaml](openapi.yaml) |
+| HTTP API index and examples | [flashserver-api.md](flashserver-api.md) · [openapi.yaml](../go/internal/server/openapi.yaml) |
 | Internals (process model, shared host layer) | [architecture.md](architecture.md#local-service-stack-desktop-flashserver-flashserver-setup) |
 | Installer acceptance on a clean VM | [installer/windows/README.md](../installer/windows/README.md) |

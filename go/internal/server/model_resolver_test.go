@@ -1,0 +1,210 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/flashhub"
+)
+
+type resolverCatalog struct {
+	calls  int
+	err    error
+	detail flashhub.Repository
+	list   []flashhub.Repository
+}
+
+func (c *resolverCatalog) ListModels(context.Context, string, string, int, string, int, int) ([]flashhub.Repository, int, int, error) {
+	if c.list != nil {
+		return c.list, len(c.list), 7, nil
+	}
+	return nil, 0, 0, nil
+}
+func (c *resolverCatalog) GetModel(context.Context, string, string, string, string) (flashhub.Repository, error) {
+	c.calls++
+	if c.err != nil {
+		return flashhub.Repository{}, c.err
+	}
+	return c.detail, nil
+}
+func (c *resolverCatalog) ListTags(context.Context) ([]flashhub.Tag, error) { return nil, nil }
+func (c *resolverCatalog) PutDevice(context.Context, string, string, string, string) error {
+	return nil
+}
+
+func TestResolveModelBundleRefAndUpstream(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	catalog := &resolverCatalog{detail: flashhub.Repository{
+		Name: "qwen3", Version: "1.0.0",
+		Organization: struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		}{Name: "xym"},
+	}}
+	s := &Server{Catalog: catalog, DeviceID: "flc_test"}
+
+	ref, fail := s.resolveModel(context.Background(), "xym/qwen3:1.0.0", "", "")
+	if fail != nil || ref.Ref != "xym/qwen3:1.0.0" || ref.Source != "bundle-ref" {
+		t.Fatalf("bundle ref = %+v fail=%+v", ref, fail)
+	}
+	if catalog.calls != 0 {
+		t.Fatalf("bundle ref called catalog %d times", catalog.calls)
+	}
+
+	got, fail := s.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", "")
+	if fail != nil || got.Ref != "xym/qwen3:1.0.0" || got.Requested != "Qwen/Qwen3-8B" || got.Source != "flashhub" {
+		t.Fatalf("upstream = %+v fail=%+v", got, fail)
+	}
+	if catalog.calls != 1 {
+		t.Fatalf("catalog calls = %d", catalog.calls)
+	}
+
+	cached, fail := s.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", "")
+	if fail != nil || cached.Ref != got.Ref || cached.Source != "cache" {
+		t.Fatalf("cached = %+v fail=%+v", cached, fail)
+	}
+	if catalog.calls != 1 {
+		t.Fatalf("cache missed: calls=%d", catalog.calls)
+	}
+}
+
+func TestResolveModelErrorsAndStaleCache(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	catalog := &resolverCatalog{detail: flashhub.Repository{
+		Name: "qwen3", Version: "1.0.0",
+		Organization: struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		}{Name: "xym"},
+	}}
+	s := &Server{Catalog: catalog, DeviceID: "flc_test"}
+	if _, fail := s.resolveModel(context.Background(), "bad", "", ""); fail == nil || fail.Code != "invalid_model" {
+		t.Fatalf("invalid = %+v", fail)
+	}
+	if _, fail := s.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", ""); fail != nil {
+		t.Fatal(fail)
+	}
+
+	catalog.err = errors.New("FlashHub https://x: HTTP 500")
+	if got, fail := s.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", ""); fail != nil || got.Source != "cache" {
+		t.Fatalf("stale fallback = %+v fail=%+v", got, fail)
+	}
+
+	catalog.err = errors.New("FlashHub https://x: HTTP 404")
+	if _, fail := s.resolveModel(context.Background(), "Qwen/Unknown", "", ""); fail == nil || fail.Status != http.StatusNotFound {
+		t.Fatalf("404 = %+v", fail)
+	}
+}
+
+func TestModelAliasCacheDoesNotStoreDeviceID(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	catalog := &resolverCatalog{detail: flashhub.Repository{
+		Name: "qwen3", Version: "1.0.0",
+		Organization: struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		}{Name: "xym"},
+	}}
+	s := &Server{Catalog: catalog, DeviceID: "flc_secret_device"}
+	if _, fail := s.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", ""); fail != nil {
+		t.Fatal(fail)
+	}
+	blob, err := os.ReadFile(modelCachePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(blob), "flc_secret_device") {
+		t.Fatalf("alias cache persisted the device id:\n%s", blob)
+	}
+	if !strings.Contains(string(blob), "device_tag") {
+		t.Fatalf("alias cache is missing the invalidation tag:\n%s", blob)
+	}
+}
+
+func TestModelAliasCacheInvalidatesOnDeviceChange(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	catalog := &resolverCatalog{detail: flashhub.Repository{
+		Name: "qwen3", Version: "1.0.0",
+		Organization: struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		}{Name: "xym"},
+	}}
+	first := &Server{Catalog: catalog, DeviceID: "flc_first"}
+	if _, fail := first.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", ""); fail != nil {
+		t.Fatal(fail)
+	}
+	firstBlob, err := os.ReadFile(modelCachePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second := &Server{Catalog: catalog, DeviceID: "flc_second"}
+	if _, fail := second.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", ""); fail != nil {
+		t.Fatal(fail)
+	}
+	if catalog.calls != 2 {
+		t.Fatalf("device change did not invalidate the alias cache: calls=%d", catalog.calls)
+	}
+	secondBlob, err := os.ReadFile(modelCachePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstFile, secondFile modelCacheFile
+	if err := json.Unmarshal(firstBlob, &firstFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(secondBlob, &secondFile); err != nil {
+		t.Fatal(err)
+	}
+	if firstFile.DeviceTag == "" || firstFile.DeviceTag == secondFile.DeviceTag {
+		t.Fatalf("device tag did not change: %q -> %q", firstFile.DeviceTag, secondFile.DeviceTag)
+	}
+}
+
+func TestResolveManagementModelForms(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	catalog := &resolverCatalog{detail: flashhub.Repository{
+		Name: "qwen3", Version: "1.0.0",
+		Organization: struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		}{Name: "xym"},
+	}}
+	s := &Server{Catalog: catalog, DeviceID: "flc_test"}
+	for _, tc := range []struct {
+		requested string
+		ref       string
+		source    string
+	}{
+		{"xym/qwen3:1.0.0", "xym/qwen3:1.0.0", "bundle-ref"},
+		{"qwen3:1.0.0", "qwen3:1.0.0", "bundle-ref"},
+		{"/tmp/bundles/qwen3", "/tmp/bundles/qwen3", "local-bundle"},
+		{"Qwen/Qwen3-8B", "xym/qwen3:1.0.0", "flashhub"},
+	} {
+		got, fail := s.resolveManagementModel(context.Background(), httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", nil), tc.requested)
+		if fail != nil {
+			t.Fatalf("%s: %+v", tc.requested, fail)
+		}
+		if got.Ref != tc.ref || got.Source != tc.source || got.Requested != tc.requested {
+			t.Fatalf("%s = %+v", tc.requested, got)
+		}
+	}
+}
+
+func TestResolveModelMissingVersion(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	catalog := &resolverCatalog{detail: flashhub.Repository{Name: "qwen3"}}
+	s := &Server{Catalog: catalog, DeviceID: "flc_test"}
+	if _, fail := s.resolveModel(context.Background(), "Qwen/Qwen3", "", ""); fail == nil || fail.Code != "model_not_resolvable" {
+		t.Fatalf("missing version = %+v", fail)
+	}
+}

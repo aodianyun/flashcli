@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +26,7 @@ with open(os.path.join(os.environ["HOME"], "setup.json"), "w", encoding="utf-8")
 
 func TestRunSetupScriptUsesExplicitArgs(t *testing.T) {
 	if _, err := setupPython(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
@@ -69,9 +68,54 @@ func TestRunSetupScriptUsesExplicitArgs(t *testing.T) {
 	}
 }
 
+func TestRunSetupScriptPrefersFullModelRef(t *testing.T) {
+	if _, err := setupPython(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(setupScriptBody))
+	}))
+	defer srv.Close()
+	sum := sha256.Sum256([]byte(setupScriptBody))
+	home := t.TempDir()
+	svc := &Service{Out: os.Stdout}
+	conn := Connection{
+		BaseURL:   "http://127.0.0.1:4567/v1",
+		APIKey:    "local",
+		Models:    []string{"hunyuan_05b_instruct_rtx"},
+		ModelRefs: []string{"xym/hunyuan_05b_instruct_rtx:1.0.0"},
+	}
+	script := SetupScript{
+		Key: "workbuddy", Kind: "python", URL: srv.URL,
+		SHA256: hex.EncodeToString(sum[:]),
+		Args:   []string{"{base_url}", "{model}", "--api-key {api_key}"},
+	}
+	if err := svc.runSetupScript(context.Background(), script, conn, home); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := os.ReadFile(filepath.Join(home, "setup.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Args []string `json:"args"`
+	}
+	if err := json.Unmarshal(blob, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"http://127.0.0.1:4567/v1",
+		"xym/hunyuan_05b_instruct_rtx:1.0.0",
+		"--api-key", "local",
+	}
+	if strings.Join(got.Args, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("args = %#v, want %#v", got.Args, want)
+	}
+}
+
 func TestRunSetupScriptRejectsHashMismatch(t *testing.T) {
 	if _, err := setupPython(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
@@ -93,9 +137,9 @@ func TestRunSetupScriptRejectsHashMismatch(t *testing.T) {
 	}
 }
 
-func TestStartRunsConfirmedSetupScripts(t *testing.T) {
+func TestSetupRunsConfirmedSetupScripts(t *testing.T) {
 	if _, err := setupPython(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
@@ -119,7 +163,7 @@ func TestStartRunsConfirmedSetupScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	started, err := svc.StartWithSetup(context.Background(), "xym/workbuddy:1.0.0", false, SetupOptions{
+	started, err := svc.SetupWithSetup(context.Background(), "xym/workbuddy:1.0.0", SetupOptions{
 		Scripts:    []string{"workbuddy"},
 		ClientHome: home,
 		Provided:   true,
@@ -168,7 +212,7 @@ sys.exit(3)
 
 func TestSetupScriptsRunInOrderAndStopOnFailure(t *testing.T) {
 	if _, err := setupPython(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	one := []byte(appendScriptBody)
 	two := []byte(appendScriptBody)
@@ -222,7 +266,7 @@ func TestSetupScriptsRunInOrderAndStopOnFailure(t *testing.T) {
 
 func TestInstallDoesNotRunSetupScripts(t *testing.T) {
 	if _, err := setupPython(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
@@ -263,11 +307,11 @@ func TestInstallDoesNotRunSetupScripts(t *testing.T) {
 	}
 }
 
-// A daemon restart restores the app with a new connection; Start (no explicit
-// selection) must replay the scripts the user confirmed on the previous start.
-func TestRestoreReplaysSavedSetupScripts(t *testing.T) {
+// Activation with no explicit selection must replay the scripts the user
+// confirmed previously (pinned definitions, no manifest fetch).
+func TestSetupReplaysSavedSetupScripts(t *testing.T) {
 	if _, err := setupPython(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
@@ -313,7 +357,7 @@ func TestRestoreReplaysSavedSetupScripts(t *testing.T) {
 	svc.Fetch = func(context.Context, flashhub.AppRef) ([]byte, error) {
 		return nil, fmt.Errorf("offline: manifest fetch must not be needed on restore")
 	}
-	started, err := svc.Start(context.Background(), "xym/workbuddy:1.0.0", false)
+	started, err := svc.Setup(context.Background(), "xym/workbuddy:1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,27 +366,6 @@ func TestRestoreReplaysSavedSetupScripts(t *testing.T) {
 	}
 	if len(started.SetupScripts) != 1 || started.SetupScripts[0] != "workbuddy" {
 		t.Fatalf("setup_scripts = %#v", started.SetupScripts)
-	}
-}
-
-// A start interrupted by shutdown keeps its intent so the next daemon start
-// retries it instead of showing "failed: context canceled".
-func TestStartCanceledKeepsIntent(t *testing.T) {
-	launcher := &fakeLauncher{failRef: "a/one:1"}
-	svc, _ := newTestService(t, manifestJSON("a/one:1"), launcher)
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{
-		Yes: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := svc.Start(ctx, "xym/demo:1.0.0", false); err == nil {
-		t.Fatal("expected a start error")
-	}
-	st, _, _ := svc.Registry.Get("xym/demo:1.0.0")
-	if st.State != StateStarting || st.Error != "" {
-		t.Fatalf("interrupted start = state %q error %q", st.State, st.Error)
 	}
 }
 
@@ -358,7 +381,7 @@ func TestSetupFailureIgnoresInterruptedContext(t *testing.T) {
 }
 
 // A failure from an earlier run is cleared as soon as the app starts again.
-func TestStartClearsStaleSetupError(t *testing.T) {
+func TestSetupClearsStaleSetupError(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
 	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{
 		Yes: true,
@@ -376,7 +399,7 @@ func TestStartClearsStaleSetupError(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Start(context.Background(), "xym/demo:1.0.0", false); err != nil {
+	if _, err := svc.Setup(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	st, _, _ := svc.Registry.Get("xym/demo:1.0.0")
@@ -416,7 +439,7 @@ func TestExplicitEmptySetupSelectionClearsSavedPlan(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.StartWithSetup(context.Background(), "xym/workbuddy:1.0.0", false, SetupOptions{
+	if _, err := svc.SetupWithSetup(context.Background(), "xym/workbuddy:1.0.0", SetupOptions{
 		Provided: true,
 	}); err != nil {
 		t.Fatal(err)
@@ -429,7 +452,7 @@ func TestExplicitEmptySetupSelectionClearsSavedPlan(t *testing.T) {
 
 func TestSetupScriptUsesVerifiedCache(t *testing.T) {
 	if _, err := setupPython(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	var mu sync.Mutex
 	body := []byte(setupScriptBody)
@@ -476,7 +499,7 @@ func TestSetupScriptUsesVerifiedCache(t *testing.T) {
 
 func TestSetupScriptRetriesTransientMismatch(t *testing.T) {
 	if _, err := setupPython(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	var mu sync.Mutex
 	hits := 0
@@ -512,7 +535,7 @@ func TestSetupScriptRetriesTransientMismatch(t *testing.T) {
 
 func TestSetupScriptMismatchIsNotCached(t *testing.T) {
 	if _, err := setupPython(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("unexpected body\n"))
@@ -533,21 +556,5 @@ func TestSetupScriptMismatchIsNotCached(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(svc.Home, "setup-cache", hash+".py")); !os.IsNotExist(statErr) {
 		t.Fatal("a mismatched script was cached")
-	}
-}
-
-func TestSetupEnvMapsWindowsHome(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows path is used as-is there")
-	}
-	env := setupEnv(`C:\Users\Demo`)
-	found := ""
-	for _, item := range env {
-		if strings.HasPrefix(item, "HOME=") {
-			found = strings.TrimPrefix(item, "HOME=")
-		}
-	}
-	if found != "/mnt/c/Users/Demo" {
-		t.Fatalf("HOME = %q", found)
 	}
 }

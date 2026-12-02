@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,9 +77,22 @@ type instance struct {
 // the user unloads it explicitly.
 const ownerModel = "model"
 
-// NewManager creates a manager with a conservative single-model default.
+// ownerScheduler marks a demand-driven resident owned by the scheduler. It is
+// never persisted and keeps the process alive across requests until idle stop
+// or eviction.
+const ownerScheduler = "scheduler"
+
+// loadMode distinguishes admin/model-page loads from scheduler placements.
+type loadMode struct {
+	owner        string
+	env          []string
+	skipCapacity bool
+}
+
+// NewManager creates a manager with the default admission policy: no slot
+// limit, so placement is driven by GPU/CPU resources (max_loaded=0).
 func NewManager(l Launcher) *Manager {
-	return NewManagerWithOptions(l, ManagerOptions{MaxLoaded: 1})
+	return NewManagerWithOptions(l, ManagerOptions{})
 }
 
 // NewManagerWithOptions creates a manager with explicit admission policy.
@@ -95,26 +107,34 @@ func NewManagerWithOptions(l Launcher, opts ManagerOptions) *Manager {
 
 // Load starts a serve process for ref if it is not already resident.
 func (m *Manager) Load(ctx context.Context, refStr string) (*InstanceInfo, error) {
-	return m.loadOwned(ctx, refStr, ownerModel, nil)
+	return m.loadOwnedMode(ctx, refStr, nil, loadMode{owner: ownerModel})
 }
 
 // LoadWithProgress is Load with coarse progress events (bundle/weights/venv).
 func (m *Manager) LoadWithProgress(ctx context.Context, refStr string, progress func(phase, message string)) (*InstanceInfo, error) {
-	return m.loadOwned(ctx, refStr, ownerModel, progress)
+	return m.loadOwnedMode(ctx, refStr, progress, loadMode{owner: ownerModel})
 }
 
 // LoadFor loads ref on behalf of one application. The application is recorded
 // as an owner; the returned process must be released instead of force-unloaded.
 func (m *Manager) LoadFor(ctx context.Context, refStr, owner string) (*InstanceInfo, error) {
-	return m.loadOwned(ctx, refStr, owner, nil)
+	return m.loadOwnedMode(ctx, refStr, nil, loadMode{owner: owner})
 }
 
 // LoadForWithProgress is LoadFor with coarse progress events.
 func (m *Manager) LoadForWithProgress(ctx context.Context, refStr, owner string, progress func(phase, message string)) (*InstanceInfo, error) {
-	return m.loadOwned(ctx, refStr, owner, progress)
+	return m.loadOwnedMode(ctx, refStr, progress, loadMode{owner: owner})
 }
 
-func (m *Manager) loadOwned(ctx context.Context, refStr, owner string, progress func(phase, message string)) (*InstanceInfo, error) {
+// LoadScheduled starts (or joins) a demand-driven resident. The scheduler has
+// already admitted the placement, so the admin slot/VRAM check is skipped and
+// the ref is never persisted as model-page intent.
+func (m *Manager) LoadScheduled(ctx context.Context, refStr string, env []string) (*InstanceInfo, error) {
+	return m.loadOwnedMode(ctx, refStr, nil, loadMode{owner: ownerScheduler, env: env, skipCapacity: true})
+}
+
+func (m *Manager) loadOwnedMode(ctx context.Context, refStr string, progress func(phase, message string), mode loadMode) (*InstanceInfo, error) {
+	owner := mode.owner
 	for {
 		m.mu.Lock()
 		if inst, ok := m.instances[refStr]; ok {
@@ -147,7 +167,7 @@ func (m *Manager) loadOwned(ctx context.Context, refStr, owner string, progress 
 		m.loading[refStr] = wait
 		m.mu.Unlock()
 
-		info, err := m.load(ctx, refStr, progress)
+		info, err := m.load(ctx, refStr, progress, mode)
 		m.mu.Lock()
 		delete(m.loading, refStr)
 		close(wait)
@@ -178,7 +198,7 @@ func addOwnerLocked(inst *instance, owner string) {
 	inst.owners[owner] = struct{}{}
 }
 
-func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, message string)) (InstanceInfo, error) {
+func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, message string), mode loadMode) (InstanceInfo, error) {
 	if m.launcher == nil {
 		return InstanceInfo{}, errors.New("serve launcher is not configured")
 	}
@@ -201,9 +221,11 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 		return InstanceInfo{}, fmt.Errorf("bundle %q is run-only (no serve entry); use `flashcli run %s`", name, refStr)
 	}
 	m.mu.Lock()
-	if err := m.checkCapacityLocked(ctx, bundle); err != nil {
-		m.mu.Unlock()
-		return InstanceInfo{}, err
+	if !mode.skipCapacity {
+		if err := m.checkCapacityLocked(ctx, bundle); err != nil {
+			m.mu.Unlock()
+			return InstanceInfo{}, err
+		}
 	}
 	m.pending++
 	m.mu.Unlock()
@@ -217,6 +239,13 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 		settings = m.opts.ServeSettings.Get(refStr)
 	}
 	host := strings.TrimSpace(settings.Host)
+	// Child serve endpoints are internal; always bind loopback even if a saved
+	// option asks for a LAN address.
+	switch host {
+	case "", "127.0.0.1", "localhost", "::1":
+	default:
+		host = "127.0.0.1"
+	}
 	port := settings.Port
 	if port > 0 {
 		if !modelrun.PortAvailable(port) {
@@ -235,7 +264,7 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 	}
 	var proc ServeProcess
 	if ol, ok := m.launcher.(OptionLauncher); ok {
-		proc, err = ol.StartWithOptions(ctx, refStr, LoadOptions{Host: host, Port: port, Flags: flags})
+		proc, err = ol.StartWithOptions(ctx, refStr, LoadOptions{Host: host, Port: port, Flags: flags, Env: mode.env})
 	} else {
 		proc, err = m.launcher.Start(ctx, refStr, port)
 	}
@@ -250,7 +279,13 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 		}
 	})
 	if err != nil {
+		logTail := strings.TrimSpace(proc.LastLog())
 		_ = proc.Stop(context.Background())
+		if bundle.MinVRAMMiB <= 0 && looksLikeOOM(err.Error()+" "+logTail) {
+			return InstanceInfo{}, fmt.Errorf(
+				"serve process for %s failed: %w (the bundle does not declare resources.min_vram_mib; set it to the measured peak VRAM so flashserver can place it safely)",
+				refStr, err)
+		}
 		return InstanceInfo{}, fmt.Errorf("serve process for %s: %w", refStr, err)
 	}
 	inst := &instance{
@@ -518,16 +553,18 @@ func (m *Manager) checkCapacityLocked(ctx context.Context, b BundleInfo) error {
 	if err != nil {
 		return fmt.Errorf("%w: cannot inspect GPU memory: %v", ErrResourceExhausted, err)
 	}
-	var free int64
+	var total int64
 	for _, d := range devices {
-		if d.MemoryFree > free {
-			free = d.MemoryFree
+		if d.MemoryTotal > total {
+			total = d.MemoryTotal
 		}
 	}
-	// Only the bundle declares its requirement; there is no global margin.
+	// The explicit management load is a capability/feasibility check: it only
+	// verifies that the largest GPU can ever hold the declared requirement.
+	// Free-VRAM admission and placement belong to the scheduler.
 	need := b.MinVRAMMiB * 1024 * 1024
-	if free < need {
-		return fmt.Errorf("%w: need %d MiB free VRAM, have %d MiB", ErrResourceExhausted, b.MinVRAMMiB, free/(1024*1024))
+	if total < need {
+		return fmt.Errorf("%w: need %d MiB VRAM, largest GPU has %d MiB total", ErrResourceExhausted, b.MinVRAMMiB, total/(1024*1024))
 	}
 	return nil
 }
@@ -537,8 +574,12 @@ type BundleInfo struct {
 	Name         string
 	RunOnly      bool
 	MinVRAMMiB   int64
+	MinRAMMiB    int64
+	GPUCount     int
 	ServeOptions []serveopts.Spec
 	Capabilities []string
+	// Manifest is the raw parsed manifest, used by scheduler placement.
+	Manifest *manifest.Manifest
 }
 
 func inspectBundle(refStr string) (BundleInfo, error) {
@@ -565,37 +606,38 @@ func inspectBundle(refStr string) (BundleInfo, error) {
 	if err != nil {
 		return BundleInfo{}, err
 	}
+	resourceNeeds := m.Resources()
 	return BundleInfo{
 		Name:         m.Name,
 		RunOnly:      m.EntryFor("serve", variant) == nil,
-		MinVRAMMiB:   minVRAMMiB(m),
+		MinVRAMMiB:   resourceNeeds.MinVRAMMiB,
+		MinRAMMiB:    resourceNeeds.MinRAMMiB,
+		GPUCount:     resourceNeeds.GPUCount,
 		ServeOptions: serveopts.FromManifest(m, variant),
 		Capabilities: m.ServeCapabilities(),
+		Manifest:     m,
 	}, nil
 }
 
-func minVRAMMiB(m *manifest.Manifest) int64 {
-	block, _ := m.Raw["resources"].(map[string]any)
-	for _, key := range []string{"min_vram_mib", "vram_mib", "min_memory_mib"} {
-		if v, ok := numberFromAny(block[key]); ok {
-			return v
+func looksLikeOOM(text string) bool {
+	lower := strings.ToLower(text)
+	for _, marker := range []string{
+		"out of memory",
+		"outofmemory",
+		"cuda_error_out_of_memory",
+		"cublas_status_alloc_failed",
+		"hip error: out of memory",
+		"hiperroroutofmemory",
+		"std::bad_alloc",
+		"cannot allocate memory",
+		"memory allocation failed",
+		"failed to allocate",
+		"oom-kill",
+		"killed process",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
 		}
 	}
-	return 0
-}
-
-func numberFromAny(v any) (int64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return int64(n), true
-	case int64:
-		return n, true
-	case int:
-		return int64(n), true
-	case string:
-		i, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64)
-		return i, err == nil
-	default:
-		return 0, false
-	}
+	return false
 }

@@ -19,11 +19,17 @@ type modelOptionsRequest struct {
 
 // getModelOptions returns the manifest serve options plus the saved values.
 func (s *Server) getModelOptions(w http.ResponseWriter, r *http.Request) {
-	refStr := strings.TrimSpace(r.URL.Query().Get("ref"))
-	if refStr == "" {
+	requested := strings.TrimSpace(r.URL.Query().Get("ref"))
+	if requested == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
 		return
 	}
+	resolved, fail := s.resolveManagementModel(r.Context(), r, requested)
+	if fail != nil {
+		fail.write(w)
+		return
+	}
+	refStr := resolved.Ref
 	bundle, err := inspectBundle(refStr)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -66,6 +72,7 @@ func (s *Server) getModelOptions(w http.ResponseWriter, r *http.Request) {
 	restart := s.Manager != nil && s.Manager.Busy(refStr)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ref":              refStr,
+		"requested_model":  resolved.Requested,
 		"host":             host,
 		"default_host":     defaultHost,
 		"public_host":      s.PublicHost,
@@ -83,7 +90,12 @@ func (s *Server) putModelOptions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
 		return
 	}
-	refStr := strings.TrimSpace(req.Ref)
+	resolved, fail := s.resolveManagementModel(r.Context(), r, req.Ref)
+	if fail != nil {
+		fail.write(w)
+		return
+	}
+	refStr := resolved.Ref
 	bundle, err := inspectBundle(refStr)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -115,6 +127,7 @@ func (s *Server) putModelOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ref":              refStr,
+		"requested_model":  resolved.Requested,
 		"host":             host,
 		"port":             req.Port,
 		"options":          values,
@@ -123,18 +136,24 @@ func (s *Server) putModelOptions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteModelOptions(w http.ResponseWriter, r *http.Request) {
-	refStr := strings.TrimSpace(r.URL.Query().Get("ref"))
-	if refStr == "" {
+	requested := strings.TrimSpace(r.URL.Query().Get("ref"))
+	if requested == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
 		return
 	}
+	resolved, fail := s.resolveManagementModel(r.Context(), r, requested)
+	if fail != nil {
+		fail.write(w)
+		return
+	}
+	refStr := resolved.Ref
 	if s.ServeSettings != nil {
 		if err := s.ServeSettings.Delete(refStr); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ref": refStr, "state": "defaults"})
+	writeJSON(w, http.StatusOK, map[string]any{"ref": refStr, "requested_model": resolved.Requested, "state": "defaults"})
 }
 
 func validServeHost(host string) bool {

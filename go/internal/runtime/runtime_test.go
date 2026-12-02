@@ -16,7 +16,7 @@ func TestIDFromPathResolvesSymlinks(t *testing.T) {
 	}
 	link := filepath.Join(dir, "link")
 	if err := os.Symlink(real, link); err != nil {
-		t.Skipf("symlink unsupported: %v", err)
+		t.Fatalf("symlink unsupported: %v", err)
 	}
 	if IDFromPath(link, "b") != IDFromPath(real, "b") {
 		t.Fatalf("symlink id %q != real id %q", IDFromPath(link, "b"), IDFromPath(real, "b"))

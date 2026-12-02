@@ -49,7 +49,7 @@ const staticAsyncAliases = staticBase + `    async def chat_async(self, request)
 
 func TestValidateServeMethodsMissing(t *testing.T) {
 	if _, _, ok := staticPython(); !ok {
-		t.Skip("python interpreter not available")
+		t.Fatal("dev/pr profile requires a python interpreter")
 	}
 	m, _ := staticTestManifest(t, staticBase, []string{"openai.embeddings"}, true)
 	errs := ValidateServeMethods(m)
@@ -70,7 +70,7 @@ func TestValidateServeMethodsMissing(t *testing.T) {
 
 func TestValidateServeMethodsSkipsInheritedAndImported(t *testing.T) {
 	if _, _, ok := staticPython(); !ok {
-		t.Skip("python interpreter not available")
+		t.Fatal("dev/pr profile requires a python interpreter")
 	}
 	inherited := "class Base: pass\n" + strings.ReplaceAll(staticBase, "class ServeEngine:", "class ServeEngine(Base):")
 	m, _ := staticTestManifest(t, inherited, []string{"openai.embeddings"}, true)
@@ -91,7 +91,7 @@ func TestValidateServeMethodsSkipsInheritedAndImported(t *testing.T) {
 
 func TestValidateServeMethodsExplicitEmptyAndLegacy(t *testing.T) {
 	if _, _, ok := staticPython(); !ok {
-		t.Skip("python interpreter not available")
+		t.Fatal("dev/pr profile requires a python interpreter")
 	}
 	m, _ := staticTestManifest(t, staticBase, []string{}, true)
 	if errs := ValidateServeMethods(m); len(errs) != 0 {
@@ -107,7 +107,7 @@ func TestValidateServeMethodsExplicitEmptyAndLegacy(t *testing.T) {
 
 func TestValidateServeMethodsSyntaxError(t *testing.T) {
 	if _, _, ok := staticPython(); !ok {
-		t.Skip("python interpreter not available")
+		t.Fatal("dev/pr profile requires a python interpreter")
 	}
 	m, _ := staticTestManifest(t, "class ServeEngine(:\n", []string{}, true)
 	errs := ValidateServeMethods(m)
@@ -118,7 +118,7 @@ func TestValidateServeMethodsSyntaxError(t *testing.T) {
 
 func TestValidateServeMethodsConcurrency(t *testing.T) {
 	if _, _, ok := staticPython(); !ok {
-		t.Skip("python interpreter not available")
+		t.Fatal("dev/pr profile requires a python interpreter")
 	}
 	cases := []struct {
 		name    string

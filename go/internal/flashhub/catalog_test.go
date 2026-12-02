@@ -2,27 +2,52 @@ package flashhub
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
-func TestCatalogListAndVersions(t *testing.T) {
+func TestListModelsAndGetModel(t *testing.T) {
+	var deviceBody map[string]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/tags":
 			fmt.Fprint(w, `{"code":0,"data":[{"id":1,"name":"VLA","name_cn":"VLA"}]}`)
-		case "/repositories":
+		case "/models":
+			if got := r.URL.Query().Get("device_id"); got != "flc_test" {
+				t.Errorf("device_id = %q", got)
+			}
 			if got := r.URL.Query().Get("search"); got != "pi05" {
 				t.Errorf("search = %q", got)
 			}
 			if got := r.URL.Query().Get("tag_id"); got != "1" {
 				t.Errorf("tag_id = %q", got)
 			}
-			fmt.Fprint(w, `{"code":0,"data":{"total":1,"page":1,"page_size":20,"list":[{"id":5,"name":"pi05_libero","model_name":"lerobot/pi05","version_count":4,"downloads":9,"organization":{"name":"flashcli-bundle"}}]}}`)
-		case "/repositories/5/versions":
-			fmt.Fprint(w, `{"code":0,"data":{"total":2,"list":[{"id":26,"version":"1.0.4","size":471834099,"file_count":52,"release_status":"released"},{"id":10,"version":"1.0.3","size":471830588,"file_count":51,"release_status":"released"}]}}`)
+			if got := r.URL.Query().Get("sort"); got != "updated" {
+				t.Errorf("sort = %q", got)
+			}
+			fmt.Fprint(w, `{"code":0,"data":{"total":1,"page":1,"page_size":20,"organization_id":7,"list":[{"id":5,"name":"pi05_libero","model_name":"lerobot/pi05","version":"1.0.4","version_count":4,"downloads":9,"organization":{"name":"flashcli-bundle"}}]}}`)
+		case "/models/Qwen/Qwen2.5-7B":
+			if got := r.URL.Query().Get("version"); got != "1.0.5" {
+				t.Errorf("version = %q", got)
+			}
+			if got := r.URL.Query().Get("repo"); got != "xym/qwen" {
+				t.Errorf("repo = %q", got)
+			}
+			fmt.Fprint(w, `{"code":0,"data":{"id":9,"name":"qwen3_asr","model_name":"Qwen/Qwen2.5-7B","version":"1.0.5","version_id":11,"version_count":2,"size":12,"file_count":2,"organization":{"name":"xym"},"publishes":[{"owner":"xym","name":"qwen3_asr"}],"files":[{"file_path":"flashcli-bundle.json","file_size":12,"download_url":"http://cdn/x"}]}}`)
+		case "/devices/flc_test":
+			if r.Method != http.MethodPut {
+				t.Errorf("method = %s", r.Method)
+			}
+			blob, _ := io.ReadAll(r.Body)
+			if err := json.Unmarshal(blob, &deviceBody); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprint(w, `{"code":0,"data":{"device_id":"flc_test","organization_id":7,"bind_source":"gpu"}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -36,26 +61,40 @@ func TestCatalogListAndVersions(t *testing.T) {
 	if err != nil || len(tags) != 1 || tags[0].Name != "VLA" {
 		t.Fatalf("tags=%+v err=%v", tags, err)
 	}
-	repos, total, err := c.ListRepositories(ctx, "pi05", 1, "updated", 1, 20)
+	repos, total, orgID, err := c.ListModels(ctx, "flc_test", "pi05", 1, "updated", 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 1 || len(repos) != 1 {
-		t.Fatalf("repos=%+v total=%d", repos, total)
+	if total != 1 || len(repos) != 1 || orgID != 7 {
+		t.Fatalf("repos=%+v total=%d org=%d", repos, total, orgID)
 	}
-	if repos[0].Namespace != "flashcli-bundle" || repos[0].Name != "pi05_libero" {
+	if repos[0].Namespace != "flashcli-bundle" || repos[0].Name != "pi05_libero" || repos[0].LatestVersion != "1.0.4" {
 		t.Fatalf("repo = %+v", repos[0])
 	}
-	versions, vtotal, err := c.ListVersions(ctx, 5, 1, 20)
-	if err != nil || vtotal != 2 || versions[0].Version != "1.0.4" {
-		t.Fatalf("versions=%+v total=%d err=%v", versions, vtotal, err)
+
+	repo, err := c.GetModel(ctx, "Qwen", "Qwen2.5-7B", "1.0.5", "xym/qwen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo.Version != "1.0.5" || repo.Organization.Name != "xym" || len(repo.Publishes) != 1 || len(repo.Files) != 1 {
+		t.Fatalf("detail = %+v", repo)
+	}
+
+	if err := c.PutDevice(ctx, "flc_test", "sm89-cu130-linux-x86_64", "host", "1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	if deviceBody["gpu_model"] != "sm89-cu130-linux-x86_64" || deviceBody["device_name"] != "host" || deviceBody["cli_version"] != "1.2.3" {
+		t.Fatalf("device body = %+v", deviceBody)
 	}
 }
 
-func TestCatalogEmptyListIsNotAnError(t *testing.T) {
+func TestListModelsEmptyAndNoDevice(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repositories":
+		case "/models":
+			if got := r.URL.Query().Get("device_id"); got != "" {
+				t.Errorf("device_id should be absent, got %q", got)
+			}
 			fmt.Fprint(w, `{"code":0,"message":"success","data":{"list":null,"total":0,"page":1,"page_size":20}}`)
 		case "/tags":
 			fmt.Fprint(w, `{"code":0,"data":null}`)
@@ -68,19 +107,44 @@ func TestCatalogEmptyListIsNotAnError(t *testing.T) {
 
 	ctx := context.Background()
 	c := NewClient()
-	repos, total, err := c.ListRepositories(ctx, "spark_x26_1p7b", 1, "updated", 1, 20)
+	repos, total, orgID, err := c.ListModels(ctx, "", "spark_x26_1p7b", 1, "updated", 1, 20)
 	if err != nil {
 		t.Fatalf("empty result must not be an error: %v", err)
 	}
 	if repos == nil {
 		t.Fatal("empty result must be an empty slice, not nil (JSON null)")
 	}
-	if total != 0 || len(repos) != 0 {
-		t.Fatalf("repos=%d total=%d", len(repos), total)
+	if total != 0 || len(repos) != 0 || orgID != 0 {
+		t.Fatalf("repos=%d total=%d org=%d", len(repos), total, orgID)
 	}
 	tags, err := c.ListTags(ctx)
 	if err != nil || tags == nil {
 		t.Fatalf("tags=%v err=%v", tags, err)
+	}
+}
+
+func TestListModelsDoesNotFallBackForUnboundDevice(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		calls = append(calls, r.URL.RawQuery)
+		fmt.Fprint(w, `{"code":0,"data":{"total":0,"page":1,"page_size":20,"organization_id":0,"list":[]}}`)
+	}))
+	defer srv.Close()
+	t.Setenv("FLASHCLI_FLASHHUB_WEB_API", srv.URL)
+
+	repos, total, orgID, err := NewClient().ListModels(context.Background(), "flc_unbound", "", 0, "", 1, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || !strings.Contains(calls[0], "device_id=flc_unbound") {
+		t.Fatalf("calls = %v", calls)
+	}
+	if total != 0 || orgID != 0 || len(repos) != 0 {
+		t.Fatalf("repos=%+v total=%d org=%d", repos, total, orgID)
 	}
 }
 
@@ -90,7 +154,13 @@ func TestCatalogAPIError(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv("FLASHCLI_FLASHHUB_WEB_API", srv.URL)
-	if _, _, err := NewClient().ListRepositories(context.Background(), "", 0, "", 1, 5); err == nil {
+	if _, _, _, err := NewClient().ListModels(context.Background(), "", "", 0, "", 1, 5); err == nil {
 		t.Fatal("expected error")
+	}
+	if _, err := NewClient().GetModel(context.Background(), "a", "b", "", ""); err == nil {
+		t.Fatal("expected detail error")
+	}
+	if err := NewClient().PutDevice(context.Background(), "flc_test", "sm89", "host", "1"); err == nil {
+		t.Fatal("expected device error")
 	}
 }

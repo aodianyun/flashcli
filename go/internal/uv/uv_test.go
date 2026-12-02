@@ -6,7 +6,6 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -108,26 +107,6 @@ func TestFirstSHA256(t *testing.T) {
 	}
 	if got := firstSHA256("no hash here"); got != "" {
 		t.Fatalf("got %q want empty", got)
-	}
-}
-
-func TestGithubArch(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("linux only")
-	}
-	got, err := githubArch()
-	if err != nil {
-		t.Fatal(err)
-	}
-	switch runtime.GOARCH {
-	case "amd64":
-		if got != "x86_64" {
-			t.Fatalf("got %q", got)
-		}
-	case "arm64":
-		if got != "aarch64" {
-			t.Fatalf("got %q", got)
-		}
 	}
 }
 

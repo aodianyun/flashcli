@@ -67,30 +67,46 @@ checks `/health`.
   "public_host": "127.0.0.1",
   "serve_host": "127.0.0.1",
   "log_dir": "/home/me/.flashcli/logs/serve",
-  "max_loaded": 0
+  "max_loaded": 0,
+  "vram_headroom_mib": 512,
+  "idle_stop_seconds": 600,
+  "resident_start_wait_seconds": 10,
+  "queue_timeout_seconds": 30,
+  "queue_max": 16,
+  "auto_pull": true,
+  "cpu_fallback": "no-gpu-runtime"
 }
 ```
 
-- `max_loaded=0` means no slot limit. VRAM admission uses only each bundle's
-  `resources.min_vram_mib`: a start is admitted when free VRAM on the largest
-  card is at least that value, otherwise `load` returns `409 RESOURCE_EXHAUSTED`.
-  Bundles without the field are always admitted by VRAM; the slot limit still
-  counts starting models. Models started by installed applications use the same
-  admission as the 模型 page.
-- WSL defaults: `addr=0.0.0.0:8790`, `public_host=localhost`,
-  `serve_host=0.0.0.0` (Windows reaches the service through localhost forwarding).
+- `max_loaded=0` (the default) means no slot limit: admission is driven by GPU
+  and CPU resources. A start is admitted when a compatible GPU has
+  `resources.min_vram_mib` plus `vram_headroom_mib` (default 512,
+  override with `FLASHCLI_VRAM_HEADROOM_MIB`) free. Bundles with a `resources`
+  block must declare `min_vram_mib` for a GPU runtime; legacy bundles without a
+  declaration reserve a conservative 6144 MiB instead
+  (`FLASHCLI_VRAM_HEADROOM_MIB=0` disables the reservation). The slot limit,
+  when configured, still counts starting models. Applications call the gateway
+  and share the same scheduler.
+- `idle_stop_seconds` (default 600) stops residents with no leases;
+  `queue_timeout_seconds`/`queue_max` bound waiting; `auto_pull` (default true)
+  preloads an absent model in the background; `cpu_fallback` is
+  `no-gpu-runtime` (default) or `disabled`.
+- WSL defaults: `addr=0.0.0.0:8790`, `public_host=localhost`. `serve_host` is
+  legacy and ignored: child serve processes always bind loopback and are reached
+  only by the gateway. Windows reaches the service through localhost forwarding.
 - `token` is optional. When set, every path except `/health`, `/`, `/docs`,
   `/ui/*`, and `/openapi.yaml` requires `Authorization: Bearer <token>` or
-  `X-Flashcli-Token`.
-- Mirrors: `POST /v1/mirror {"enabled":true}` (or the desktop toggle) writes
+  `X-Flashcli-Token`. The gateway strips the client token before forwarding.
+- Mirrors: `PATCH /api/v1/settings {"mirror":{"enabled":true}}` (or the desktop toggle) writes
   `~/.flashcli/mirror.env` (Aliyun pip, hf-mirror, gh-proxy, Gitee, SJTU torch)
   and applies to new downloads without restarting the service.
 
 ## Service lifecycle
 
-On load, `flashserver` starts
-`flashcli serve <ref> --host <serve_host> --port <allocated>` and waits for
-`/health` before reporting `ready`; unload/shutdown stops the child.
+On load, `flashserver` starts `flashcli serve <ref> --port <allocated>` on
+loopback (`--host` is always `127.0.0.1`; a saved LAN host is never used for the
+child) and waits for `/health` before reporting `ready`; unload/shutdown stops
+the child.
 
 Linux uses a systemd unit. WSL uses systemd plus the `flashserver-wsl` logon task,
 which starts the distro and keeps it alive with a hidden `sleep infinity` session
@@ -104,7 +120,7 @@ flashserver-setup.exe --start-service       # enable auto-start and start
 ```
 
 Service state and auto-start are independent: stopping never disables auto-start,
-and toggling auto-start never starts or stops the service. `/v1/system` reports
+and toggling auto-start never starts or stops the service. `/api/v1/system` reports
 the current auto-start state (`enabled`, `disabled`, `unknown`).
 
 ### Restart behavior
@@ -114,8 +130,9 @@ On service start, `flashserver` resumes the previous session:
 - models loaded from the 模型 page are reloaded (the set is recorded in
   `~/.flashcli/flashserver/models.json`; a model that fails now stays in the
   file and is retried on the next start);
-- applications whose stored state is `ready` with recorded models are started
-  again, through the same slot/VRAM admission and owner tracking.
+- applications keep their stored setup state; they never start models on
+  restart. The scheduler starts residents on demand when a `/v1` request uses
+  their bundle ref.
 
 Restores run in the background and sequentially, so a slow model does not block
 the HTTP API; an app restore failure is logged and marks the app `failed`.

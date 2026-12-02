@@ -3,13 +3,38 @@
 package setup
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/device"
 )
+
+func TestWindowsDeviceIDMatchesHostFacts(t *testing.T) {
+	ctx := context.Background()
+	host := device.ResolveHostUUID(ctx)
+	if host.Value == "" {
+		if id := windowsDeviceID(ctx, "amd64"); id != "" {
+			t.Fatalf("device id = %q without a host uuid", id)
+		}
+		return
+	}
+	id := windowsDeviceID(ctx, "amd64")
+	if !device.ValidID(id) {
+		t.Fatalf("device id = %q (host source %s)", id, host.Source)
+	}
+	if again := windowsDeviceID(ctx, "amd64"); again != id {
+		t.Fatalf("device id is not idempotent: %q != %q", again, id)
+	}
+	t.Setenv("FLASHCLI_DEVICE_ID", "flc_custom_override")
+	if got := windowsDeviceID(ctx, "amd64"); got != "flc_custom_override" {
+		t.Fatalf("override device id = %q", got)
+	}
+}
 
 func TestSelectAddrKeepsFreePort(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

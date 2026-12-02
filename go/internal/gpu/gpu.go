@@ -31,9 +31,12 @@ type Device struct {
 	PersistenceMode   string   `json:"persistence_mode,omitempty"`
 	ComputeMode       string   `json:"compute_mode,omitempty"`
 	ComputeCap        string   `json:"compute_cap,omitempty"`
+	// UUID is the physical GPU UUID used for internal device identity. It is
+	// deliberately not exposed by the management API.
+	UUID string `json:"-"`
 }
 
-const queryFields = "index,name,memory.total,memory.used,memory.free,utilization.gpu,utilization.memory,temperature.gpu,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,driver_version,persistence_mode,compute_mode,compute_cap"
+const queryFields = "index,name,memory.total,memory.used,memory.free,utilization.gpu,utilization.memory,temperature.gpu,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,driver_version,persistence_mode,compute_mode,compute_cap,uuid"
 
 // Probe queries nvidia-smi. It works on Linux, WSL2, and Windows hosts that
 // expose nvidia-smi in PATH.
@@ -199,6 +202,9 @@ func Parse(out string) ([]Device, error) {
 		}
 		if len(fields) >= 17 {
 			dev.ComputeCap = optString(fields[16])
+		}
+		if len(fields) >= 18 {
+			dev.UUID = optString(fields[17])
 		}
 		devices = append(devices, dev)
 	}

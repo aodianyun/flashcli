@@ -51,7 +51,7 @@ func writeServeValidateBundle(t *testing.T, root, serve string, caps []string, c
 func TestBundleValidateServeMethods(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		if _, err := exec.LookPath("python"); err != nil {
-			t.Skip("python interpreter not available")
+			t.Fatal("dev/pr profile requires a python interpreter")
 		}
 	}
 	cases := []struct {

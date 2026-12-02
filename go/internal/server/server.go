@@ -5,13 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/apps"
@@ -54,7 +56,44 @@ type Server struct {
 	// AppService returns the shared application service (nil = default).
 	AppService func() *apps.Service
 
-	pullBusy atomic.Bool
+	// VRAMHeadroomMiB is reserved on top of a bundle's min_vram_mib when
+	// choosing a device. Zero uses the 512 MiB default.
+	VRAMHeadroomMiB int
+
+	// Demand-driven scheduler tuning and gateway behavior.
+	IdleStopSeconds          int
+	ResidentStartWaitSeconds int
+	QueueTimeoutSeconds      int
+	QueueMax                 int
+	AutoPull                 bool
+	CPUFallback              string
+	// MaxUploadBytes bounds multipart inference uploads. Zero uses 256 MiB.
+	MaxUploadBytes int64
+
+	// Scheduler owns demand-driven resident lifecycle and leases.
+	Scheduler *Scheduler
+	// Inspect optionally overrides bundle admission metadata (tests).
+	Inspect func(string) (BundleInfo, error)
+
+	// Preload persists explicit disk-preload intent across restarts.
+	Preload *preloadStore
+
+	// DeviceID optionally overrides the derived internal FlashHub device id.
+	// It is never exposed by the public API.
+	DeviceID       string
+	deviceOnce     sync.Once
+	deviceID       string
+	deviceIDSource string
+	deviceKind     string
+	deviceGPUModel string
+	deviceCPUModel string
+
+	modelCacheMu       sync.Mutex
+	modelCache         map[string]modelCacheEntry
+	modelCacheLoaded   bool
+	modelCacheDeviceID string
+
+	preloadMu sync.Mutex
 
 	histMu   sync.Mutex
 	history  []GpuSample
@@ -67,6 +106,7 @@ type Server struct {
 
 	wsMu      sync.Mutex
 	wsClients map[*wsClient]struct{}
+	wsSnap    wsSnapshotCache
 }
 
 // New creates a server with the default local configuration.
@@ -77,65 +117,136 @@ func New(addr string) *Server {
 	gpuProbe := gpu.Probe
 	store := newServeSettingsStore("")
 	logDir := filepath.Join(paths.Home(), "logs", "serve")
-	return &Server{
-		Addr:          addr,
-		Source:        defaultSource{},
-		Puller:        hostPuller{},
-		Catalog:       flashhub.NewClient(),
-		Jobs:          NewJobManager(),
-		Manager:       NewManagerWithOptions(modelrun.FlashcliLauncher{LogDir: logDir}, ManagerOptions{GPU: gpuProbe, ServeSettings: store}),
-		GPU:           gpuProbe,
-		Started:       time.Now(),
-		LogDir:        logDir,
-		ServeSettings: store,
+	s := &Server{
+		Addr:            addr,
+		Source:          defaultSource{},
+		Puller:          hostPuller{},
+		Catalog:         flashhub.NewClient(),
+		Jobs:            NewJobManager(),
+		Manager:         NewManagerWithOptions(modelrun.FlashcliLauncher{LogDir: logDir}, ManagerOptions{GPU: gpuProbe, ServeSettings: store}),
+		GPU:             gpuProbe,
+		Started:         time.Now(),
+		LogDir:          logDir,
+		ServeSettings:   store,
+		Preload:         newPreloadStore(filepath.Join(paths.Home(), "flashserver", "preload.json")),
+		VRAMHeadroomMiB: 0,
+
+		IdleStopSeconds:          600,
+		ResidentStartWaitSeconds: 10,
+		QueueTimeoutSeconds:      30,
+		QueueMax:                 16,
+		AutoPull:                 true,
+		CPUFallback:              "no-gpu-runtime",
 	}
+	s.buildScheduler()
+	return s
+}
+
+// buildScheduler (re)builds the resident scheduler from the current Manager and
+// configuration. NewFromConfig calls it after replacing the Manager.
+func (s *Server) buildScheduler() {
+	maxLoaded := 0
+	if s.Manager != nil {
+		_, maxLoaded = s.Manager.Slots()
+	}
+	s.Scheduler = NewScheduler(s.Manager, SchedulerOptions{
+		MaxLoaded:           maxLoaded,
+		VRAMHeadroomMiB:     s.vramHeadroomMiB(),
+		IdleStopSeconds:     s.IdleStopSeconds,
+		QueueTimeoutSeconds: s.QueueTimeoutSeconds,
+		QueueMax:            s.QueueMax,
+		CPUDisabled:         s.CPUFallback == "disabled",
+		Inventory:           s.inventory,
+		Inspect:             inspectBundle,
+		Notify:              s.residentEvent,
+	})
+}
+
+func (s *Server) residentEvent(event string, data map[string]any) {
+	if event == "" {
+		return
+	}
+	fmt.Fprintf(LogSink(), "resident %s %v\n", event, data)
+	s.invalidateWSSnapshots()
+	s.broadcastWS(map[string]any{"type": "resident", "event": event, "data": data})
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	// Unauthenticated service endpoints.
 	mux.HandleFunc("GET /health", s.health)
-	mux.HandleFunc("GET /v1/system", s.system)
-	mux.HandleFunc("GET /v1/logs", s.logs)
-	mux.HandleFunc("GET /v1/logs/download", s.downloadLogs)
-	mux.HandleFunc("GET /openapi.yaml", s.openapi)
 	mux.HandleFunc("GET /docs", s.apiDocs)
-	mux.HandleFunc("GET /v1/version", s.version)
-	mux.HandleFunc("GET /v1/models", s.models)
-	mux.HandleFunc("GET /v1/models/loaded", s.loadedModels)
-	mux.HandleFunc("GET /v1/catalog", s.catalogRepos)
-	mux.HandleFunc("GET /v1/catalog/tags", s.catalogTags)
-	mux.HandleFunc("GET /v1/catalog/{id}", s.catalogRepo)
-	mux.HandleFunc("GET /v1/storage", s.storage)
-	mux.HandleFunc("GET /v1/mirror", s.mirrorStatus)
-	mux.HandleFunc("POST /v1/mirror", s.setMirror)
-	mux.HandleFunc("GET /v1/resources", s.resources)
-	mux.HandleFunc("GET /v1/gpu", s.gpuStatus)
-	mux.HandleFunc("GET /v1/gpu/history", s.gpuHistory)
-	mux.HandleFunc("GET /v1/system/history", s.gpuHistory)
-	mux.HandleFunc("GET /v1/ws", s.ws)
-	mux.HandleFunc("POST /v1/pull", s.pull)
-	mux.HandleFunc("GET /v1/jobs/{id}", s.job)
-	mux.HandleFunc("GET /v1/jobs/{id}/events", s.jobEvents)
-	mux.HandleFunc("POST /v1/jobs/{id}/cancel", s.cancelJob)
-	mux.HandleFunc("POST /v1/models/load", s.loadModel)
-	mux.HandleFunc("POST /v1/models/unload", s.unloadModel)
-	mux.HandleFunc("GET /v1/models/options", s.getModelOptions)
-	mux.HandleFunc("PUT /v1/models/options", s.putModelOptions)
-	mux.HandleFunc("DELETE /v1/models/options", s.deleteModelOptions)
-	mux.HandleFunc("POST /v1/models/smoke", s.smokeModel)
-	mux.HandleFunc("POST /v1/models/clean", s.cleanModels)
-	mux.HandleFunc("POST /v1/storage/clean", s.cleanStorage)
-	mux.HandleFunc("GET /v1/apps", s.appList)
-	mux.HandleFunc("GET /v1/apps/installed", s.appInstalled)
-	mux.HandleFunc("GET /v1/apps/{org}/{name}", s.appManifest)
-	mux.HandleFunc("GET /v1/apps/{org}/{name}/status", s.appStatus)
-	mux.HandleFunc("POST /v1/apps/{org}/{name}/install", s.appInstall)
-	mux.HandleFunc("POST /v1/apps/{org}/{name}/prepare", s.appPrepare)
-	mux.HandleFunc("POST /v1/apps/{org}/{name}/start", s.appStart)
-	mux.HandleFunc("POST /v1/apps/{org}/{name}/stop", s.appStop)
-	mux.HandleFunc("DELETE /v1/apps/{org}/{name}", s.appUninstall)
-	mux.HandleFunc("POST /v1/ui/chat", s.uiChat)
-	mux.HandleFunc("GET /", s.ui)
+	mux.HandleFunc("GET /openapi.yaml", s.openapi)
+
+	// Data plane: OpenAI-compatible gateway. Applications and the desktop use
+	// only these routes for inference; they never see child serve endpoints.
+	mux.HandleFunc("GET /v1/models", s.gatewayModels)
+	mux.HandleFunc("GET /v1/models/{id...}", s.gatewayModel)
+	for path, route := range gatewayJSONRoutes {
+		mux.HandleFunc("POST "+path, s.gatewayJSONHandler(route.Capability, route.Upstream))
+	}
+	for path, route := range gatewayMultipartRoutes {
+		mux.HandleFunc("POST "+path, s.gatewayMultipartHandler(route.Capability, route.Upstream))
+	}
+	mux.HandleFunc("GET /v1/realtime", s.serveRealtime)
+	// Standard response job routes, selected with ?model= like video jobs.
+	mux.HandleFunc("GET /v1/responses/{id}", s.gatewayResponse)
+	mux.HandleFunc("DELETE /v1/responses/{id}", s.gatewayResponse)
+	mux.HandleFunc("POST /v1/responses/{id}/cancel", s.gatewayResponseCancel)
+	// Standard video job routes. The model that owns the job is selected with
+	// ?model=<full-ref> because these requests have no JSON body.
+	mux.HandleFunc("GET /v1/videos", s.gatewayVideoList)
+	mux.HandleFunc("GET /v1/videos/{id}", s.gatewayVideo)
+	mux.HandleFunc("DELETE /v1/videos/{id}", s.gatewayVideo)
+	mux.HandleFunc("GET /v1/videos/{id}/content", s.gatewayVideoContent)
+	// Custom bundle-owned routes. ServeMux prefers the more specific host
+	// routes above; only undefined /v1/* paths reach this handler.
+	mux.HandleFunc("/v1/", s.gatewayCustom)
+
+	// Control plane: management API. Resident start/stop stays internal; these
+	// routes configure disk state, applications, telemetry, and jobs.
+	mux.HandleFunc("GET /api/v1/version", s.version)
+	mux.HandleFunc("GET /api/v1/system", s.system)
+	mux.HandleFunc("GET /api/v1/logs", s.logs)
+	mux.HandleFunc("GET /api/v1/logs/download", s.downloadLogs)
+	mux.HandleFunc("GET /api/v1/models", s.models)
+	mux.HandleFunc("GET /api/v1/catalog", s.catalogRepos)
+	mux.HandleFunc("GET /api/v1/catalog/tags", s.catalogTags)
+	mux.HandleFunc("GET /api/v1/catalog/{namespace}/{model...}", s.catalogModel)
+	mux.HandleFunc("GET /api/v1/storage", s.storage)
+	mux.HandleFunc("GET /api/v1/settings", s.getSettings)
+	mux.HandleFunc("PATCH /api/v1/settings", s.patchSettings)
+	mux.HandleFunc("GET /api/v1/resources", s.resources)
+	mux.HandleFunc("GET /api/v1/devices", s.devices)
+	mux.HandleFunc("GET /api/v1/scheduler", s.scheduler)
+	mux.HandleFunc("GET /api/v1/gpu", s.gpuStatus)
+	mux.HandleFunc("GET /api/v1/gpu/history", s.gpuHistory)
+	mux.HandleFunc("GET /api/v1/system/history", s.gpuHistory)
+	mux.HandleFunc("GET /api/v1/ws", s.ws)
+	mux.HandleFunc("GET /api/v1/jobs/{id}", s.job)
+	mux.HandleFunc("GET /api/v1/jobs/{id}/events", s.jobEvents)
+	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.cancelJob)
+	mux.HandleFunc("POST /api/v1/models/preload", s.preloadModel)
+	mux.HandleFunc("POST /api/v1/models/unload", s.unloadModel)
+	mux.HandleFunc("GET /api/v1/models/options", s.getModelOptions)
+	mux.HandleFunc("PUT /api/v1/models/options", s.putModelOptions)
+	mux.HandleFunc("DELETE /api/v1/models/options", s.deleteModelOptions)
+	mux.HandleFunc("POST /api/v1/models/clean", s.cleanModels)
+	mux.HandleFunc("POST /api/v1/storage/clean", s.cleanStorage)
+	mux.HandleFunc("GET /api/v1/apps", s.appList)
+	mux.HandleFunc("GET /api/v1/apps/installed", s.appInstalled)
+	mux.HandleFunc("GET /api/v1/apps/{org}/{name}", s.appManifest)
+	mux.HandleFunc("GET /api/v1/apps/{org}/{name}/status", s.appStatus)
+	mux.HandleFunc("POST /api/v1/apps/{org}/{name}/install", s.appInstall)
+	mux.HandleFunc("POST /api/v1/apps/{org}/{name}/prepare", s.appPrepare)
+	mux.HandleFunc("POST /api/v1/apps/{org}/{name}/setup", s.appSetup)
+	mux.HandleFunc("DELETE /api/v1/apps/{org}/{name}", s.appUninstall)
+
+	// Local console assets.
+	mux.HandleFunc("GET /ui/", s.ui)
+	// Exact root only: a bare "GET /" is a subtree pattern and would swallow
+	// unknown paths (turning POST typos into 405 instead of 404).
+	mux.HandleFunc("GET /{$}", s.ui)
 	return s.logRequests(s.authorize(mux))
 }
 
@@ -154,7 +265,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 		// Browser WebSocket clients cannot set headers; allow a query token.
-		if r.URL.Path == "/v1/ws" && r.URL.Query().Get("token") == s.Token {
+		if r.URL.Path == "/api/v1/ws" && r.URL.Query().Get("token") == s.Token {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -166,7 +277,17 @@ func (s *Server) Run(ctx context.Context) error {
 	// Persist the service log (API calls, job steps, scripts) so a restart
 	// still shows earlier activity.
 	InitLogFile(filepath.Join(paths.Home(), "logs", "flashserver.log"))
+	// Keep standard-library logs (device identity, manager persistence, panics
+	// recovered by handlers) in the same persisted file the console shows.
+	log.SetOutput(io.MultiWriter(os.Stderr, LogSink()))
+	log.SetFlags(log.LstdFlags)
 	s.startGPUHistory(ctx)
+	s.reconcilePreloads(ctx)
+	s.ensureDeviceIdentity(ctx)
+	go s.reportDevice(ctx)
+	if s.Scheduler != nil {
+		s.Scheduler.Start(ctx)
+	}
 	go s.forwardJobs(ctx)
 	// Go treats the IPv4 wildcard 0.0.0.0 as a wildcard and may bind a
 	// dual-stack socket. Windows' WSL localhost relay then exposes only ::1,
@@ -194,11 +315,13 @@ func (s *Server) Run(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
+		if s.Scheduler != nil {
+			s.Scheduler.Shutdown(shutdownCtx)
+		}
 		if s.Manager != nil {
 			s.Manager.Close(shutdownCtx)
 		}
 	}()
-	s.restoreOnStart(ctx)
 	log.Printf("flashserver %s listening on http://%s", version.Version, ln.Addr())
 	err = srv.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) {
@@ -216,16 +339,19 @@ func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) models(w http.ResponseWriter, r *http.Request) {
-	models, err := s.Source.Models(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+	var models []host.Model
+	if s.Source != nil {
+		var err error
+		models, err = s.Source.Models(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": models, "loaded": s.loaded()})
-}
-
-func (s *Server) loadedModels(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"models": s.loaded()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models": s.modelViews(r.Context(), models),
+		"loaded": s.loaded(),
+	})
 }
 
 func (s *Server) loaded() []InstanceInfo {

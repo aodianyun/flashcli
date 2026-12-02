@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 )
@@ -17,19 +19,30 @@ type Event struct {
 
 // Job is a local pull or load job.
 type Job struct {
-	ID     string  `json:"id"`
-	Type   string  `json:"type"`
-	Ref    string  `json:"ref"`
-	State  string  `json:"state"`
-	Error  string  `json:"error,omitempty"`
-	Events []Event `json:"events"`
+	ID        string    `json:"id"`
+	Type      string    `json:"type"`
+	Ref       string    `json:"ref"`
+	State     string    `json:"state"`
+	Error     string    `json:"error,omitempty"`
+	StartedAt time.Time `json:"started_at,omitempty"`
+	Events    []Event   `json:"events"`
 
-	mu      sync.Mutex
-	done    chan struct{}
-	subs    map[chan Event]struct{}
-	closed  bool
-	cancel  context.CancelFunc
-	onEvent func(state string, ev Event)
+	mu        sync.Mutex
+	done      chan struct{}
+	subs      map[chan Event]struct{}
+	closed    bool
+	cancel    context.CancelFunc
+	onEvent   func(state string, ev Event)
+	lastPhase string
+}
+
+// state returns the current job state under the job lock. Handlers must use
+// this instead of reading State directly: the job goroutine can finish while
+// the install request is still writing its 202 response.
+func (j *Job) state() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.State
 }
 
 func (j *Job) emit(phase, message string) {
@@ -43,13 +56,38 @@ func (j *Job) emit(phase, message string) {
 		}
 	}
 	state := j.State
+	logPhase := phase != j.lastPhase
+	j.lastPhase = phase
 	j.mu.Unlock()
-	// Mirror job progress into the service log so the 日志 page shows model,
-	// app, pull and smoke activity, not only daemon startup lines.
-	fmt.Fprintf(LogSink(), "%s %s [%s] %s\n", j.Type, j.Ref, phase, message)
+	// Persist one line per phase, not every download/install progress event.
+	// The full event stream stays available to jobs/SSE/WebSocket clients.
+	if logPhase {
+		detail := message
+		if looksLikeProgress(detail) {
+			detail = ""
+		}
+		if detail == "" {
+			fmt.Fprintf(LogSink(), "%s %s [%s]\n", j.Type, j.Ref, phase)
+		} else {
+			fmt.Fprintf(LogSink(), "%s %s [%s] %s\n", j.Type, j.Ref, phase, detail)
+		}
+	}
 	if j.onEvent != nil {
 		j.onEvent(state, ev)
 	}
+}
+
+func looksLikeProgress(message string) bool {
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return false
+	}
+	return strings.Contains(message, "%") ||
+		strings.Contains(message, "MiB") ||
+		strings.Contains(message, "GiB") ||
+		strings.Contains(message, "files") ||
+		strings.Contains(message, "Preparing packages") ||
+		strings.HasPrefix(message, "+ ")
 }
 
 func (j *Job) finish(err error) {
@@ -147,24 +185,32 @@ func (m *JobManager) Start(ctx context.Context, typ, ref string, run func(contex
 	m.mu.Lock()
 	m.seq++
 	j := &Job{
-		ID:    fmt.Sprintf("%s-%d", typ, m.seq),
-		Type:  typ,
-		Ref:   ref,
-		State: "running",
-		done:  make(chan struct{}),
-		subs:  map[chan Event]struct{}{},
+		ID:        fmt.Sprintf("%s-%d", typ, m.seq),
+		Type:      typ,
+		Ref:       ref,
+		State:     "running",
+		StartedAt: time.Now().UTC(),
+		done:      make(chan struct{}),
+		subs:      map[chan Event]struct{}{},
 	}
 	j.onEvent = func(state string, ev Event) {
 		m.publish(JobUpdate{ID: j.ID, Type: j.Type, Ref: j.Ref, State: state, Event: ev})
 	}
 	m.jobs[j.ID] = j
 	m.mu.Unlock()
+	fmt.Fprintf(LogSink(), "%s %s [start]\n", typ, ref)
 
 	go func() {
 		runCtx, cancel := context.WithCancel(ctx)
 		j.mu.Lock()
 		j.cancel = cancel
 		j.mu.Unlock()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				cancel()
+				j.finish(fmt.Errorf("panic: %v\n%s", recovered, debug.Stack()))
+			}
+		}()
 		err := run(runCtx, j.emit)
 		cancel()
 		j.finish(err)

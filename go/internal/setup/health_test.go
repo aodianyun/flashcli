@@ -67,19 +67,6 @@ func TestMirrorEnvContent(t *testing.T) {
 	}
 }
 
-func TestDetect(t *testing.T) {
-	env := Detect(context.Background())
-	if env.OS == "" || env.Arch == "" {
-		t.Fatalf("env = %+v", env)
-	}
-	if env.OS != "linux" {
-		t.Skipf("host is %s; Linux assertions do not apply", env.OS)
-	}
-	if env.WSL {
-		t.Fatal("WSL should not be reported on a native Linux host")
-	}
-}
-
 func TestNormalizeDiagnostic(t *testing.T) {
 	plain := []byte("wsl --status\nok\n")
 	if got := normalizeDiagnostic(plain); string(got) != string(plain) {
