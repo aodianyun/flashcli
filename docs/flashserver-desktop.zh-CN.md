@@ -14,8 +14,8 @@ Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 Web
 - **模型** —— 本地缓存 + FlashHub 搜索；分开展示 Bundle / 运行时 / 权重大小；
   磁盘预加载/卸载、磁盘 preload 状态、调度器 resident 状态（`starting`、`ready`、`busy`、`stopping`）
   与活动请求数；多选清理。本地行以 `weights_repo` 显示模型名，bundle ref
-  （`namespace/name:version`）作为次要文本；查看信息展示 Bundle ref、上游模型/来源/revision
-  的映射关系。加载输入框接受 FlashHub 模型 ID（`namespace/model`）或本地模型名称，本地名称解析为对应缓存 bundle ref，未知值交给服务端按 FlashHub 模型解析。已缓存模型
+  （`namespace/name:version`）作为次要文本；详情展示 Bundle ref、上游模型/来源/revision
+  的映射关系、能力、owned_by、大小、变体和缓存路径。加载输入框接受 FlashHub 模型 ID（`namespace/model`）或本地模型名称，本地名称解析为对应缓存 bundle ref，未知值交给服务端按 FlashHub 模型解析。已缓存模型
   还提供 **更多 → 重新同步**，点击后弹出确认框：默认勾选「重新从 FlashHub 获取该模型的 bundle ref」，
   会跳过缓存别名重新解析模型 ID（别名默认一直保留，只有这里显式刷新），存在新的默认版本时下载新版本（旧版本缓存保留）；
   不勾选则强制重新下载当前固定 ref，仅用于可变 revision 的修复。模型运行中时不可用，正常更新应发布新的
@@ -61,7 +61,7 @@ Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 Web
   重启后仍可查看。页面首次加载后通过 `/api/v1/ws` 实时追加新日志；成功的状态/日志轮询请求
   不会写入日志。应用详情另有最近配置日志与「查看完整日志」。
 - **设置** —— 服务启停、开机启动、国内镜像、共享缓存清理、WSL 资源与防火墙端口、
-  主题（`Ctrl+T`）、API 文档。
+  主题（`Ctrl+T`）、关于（API 文档、本地控制台）。
 
 破坏性操作（停止服务、关闭开机启动、卸载模型、退出）都会二次确认；耗时操作显示进度
 遮罩并弹出结果提示。

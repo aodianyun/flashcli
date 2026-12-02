@@ -112,6 +112,79 @@ fn resync_hub_reference_needs_a_published_model() {
 }
 
 #[test]
+fn usage_example_only_shows_the_inference_request() {
+    let v = serde_json::json!({
+        "models": [
+            {
+                "ref": "xym/chat:1.0.0",
+                "weights_repo": "org/chat",
+                "bundle_cached": true,
+                "weights_cached": true,
+                "serve": true,
+                "capabilities": ["openai.chat"],
+                "owned_by": "flashcli",
+                "variant": "sm89",
+                "cache_key": "chat/1.0.0",
+                "directory": "bundles/chat/1.0.0",
+                "last_used": "2026-12-02T00:00:00Z",
+            },
+            {
+                "ref": "xym/embed:1.0.0",
+                "weights_repo": "org/embed",
+                "bundle_cached": true,
+                "weights_cached": true,
+                "serve": true,
+                "capabilities": ["openai.embeddings"],
+            },
+            {
+                "ref": "xym/run:1.0.0",
+                "weights_repo": "org/run",
+                "bundle_cached": true,
+                "weights_cached": true,
+                "serve": false,
+                "capabilities": [],
+            }
+        ]
+    });
+    let rows = parse_models(&v, None);
+    let chat = usage_example(&rows[0], "http://127.0.0.1:8790/v1");
+    assert!(chat.contains("/v1/chat/completions"));
+    assert!(chat.contains("\"model\":\"xym/chat:1.0.0\""));
+    assert!(!chat.contains("/v1/models"));
+    let embed = usage_example(&rows[1], "http://127.0.0.1:8790/v1");
+    assert!(embed.contains("/v1/embeddings"));
+    assert!(!embed.contains("/v1/models"));
+    let run = usage_example(&rows[2], "http://127.0.0.1:8790/v1");
+    assert!(!run.contains("curl"));
+    assert!(run.contains("does not declare openai.chat"));
+
+    assert_eq!(rows[0].owned_by, "flashcli");
+    assert_eq!(rows[0].variant, "sm89");
+    assert_eq!(rows[0].cache_key, "chat/1.0.0");
+    assert_eq!(rows[0].directory, "bundles/chat/1.0.0");
+    assert_eq!(rows[0].last_used, "2026-12-02T00:00:00Z");
+}
+
+#[test]
+fn clean_result_reports_real_skip_reasons() {
+    let v = serde_json::json!({
+        "freed_bytes": 1024.0,
+        "results": [
+            { "ref": "xym/a:1", "removed": true },
+            { "ref": "xym/b:1", "skipped": "loaded" },
+            { "ref": "xym/c:1", "skipped": "busy" },
+            { "ref": "xym/d:1", "skipped": "model is not cached" }
+        ]
+    });
+    let note = format_clean_result(&v);
+    assert!(note.contains("已清理 1 个模型"), "{note}");
+    assert!(note.contains("xym/b:1: 已启动"), "{note}");
+    assert!(note.contains("xym/c:1: 推理中"), "{note}");
+    assert!(note.contains("xym/d:1: model is not cached"), "{note}");
+    assert!(!note.contains("已加载/占用中"), "{note}");
+}
+
+#[test]
 fn catalog_rows_use_model_name_and_publisher() {
     let v = serde_json::json!({
         "total": 1,
