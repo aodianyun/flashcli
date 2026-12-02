@@ -134,7 +134,7 @@ disk primitives; see
 ```bash
 # preload disk assets without starting the model
 curl -H 'Content-Type: application/json' \
-  -d '{"ref":"flashcli-bundle/qwen3_8b_nvfp4:1.0.0"}' \
+  -d '{"ref":"xym/granite-4.0-h-350m"}' \
   http://127.0.0.1:8790/api/v1/models/preload
 
 # read settings / toggle domestic mirrors (the only writable field today)

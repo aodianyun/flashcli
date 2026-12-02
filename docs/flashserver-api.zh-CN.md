@@ -114,7 +114,7 @@ host/port/serve options 仍放在 `/models/options`。
 ```bash
 # 预加载磁盘资产，不启动模型
 curl -H 'Content-Type: application/json' \
-  -d '{"ref":"flashcli-bundle/qwen3_8b_nvfp4:1.0.0"}' \
+  -d '{"ref":"xym/granite-4.0-h-350m"}' \
   http://127.0.0.1:8790/api/v1/models/preload
 
 # 读取设置 / 切换国内镜像（当前唯一可写字段）
