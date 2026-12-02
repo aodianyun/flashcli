@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flashcli"
-version = "1.0.12.20261130"
+version = "1.0.13.20261202"
 description = "FlashRT distribution CLI — Go host (bundles, sync, runtime)."
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -15,5 +15,16 @@ requires-python = ">=3.10"
 dependencies = []
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = ["--ignore=tests/bench"]
+testpaths = ["tests/unit"]
+# Profiles (scripts/test.sh) pass explicit paths. A bare `pytest` runs the fast
+# unit suite only; it never silently deselects or skips a gate.
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+markers = [
+  "network: real network/PyPI access",
+  "live: real external service",
+  "gpu: requires an NVIDIA GPU",
+  "flashrt: requires FlashRT headers",
+  "release: release-only build checks",
+  "heavy: creates bundle venvs",
+  "requires: capability required by the selected profile",
+]
