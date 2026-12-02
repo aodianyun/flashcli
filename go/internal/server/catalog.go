@@ -4,16 +4,17 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
 )
 
-// CatalogSource is the public FlashHub catalog used by /v1/catalog.
+// CatalogSource is the public FlashHub catalog used by /api/v1/catalog.
 type CatalogSource interface {
-	ListRepositories(context.Context, string, int, string, int, int) ([]flashhub.Repository, int, error)
-	GetRepository(context.Context, int) (flashhub.Repository, error)
-	ListVersions(context.Context, int, int, int) ([]flashhub.Version, int, error)
+	ListModels(context.Context, string, string, int, string, int, int) ([]flashhub.Repository, int, int, error)
+	GetModel(context.Context, string, string, string, string) (flashhub.Repository, error)
 	ListTags(context.Context) ([]flashhub.Tag, error)
+	PutDevice(context.Context, string, string, string, string) error
 }
 
 func (s *Server) catalogRepos(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +32,8 @@ func (s *Server) catalogRepos(w http.ResponseWriter, r *http.Request) {
 		pageSize = 20
 	}
 	tagID, _ := strconv.Atoi(q.Get("tag"))
-	repos, total, err := s.Catalog.ListRepositories(r.Context(), q.Get("q"), tagID, q.Get("sort"), page, pageSize)
+	repos, total, orgID, err := s.Catalog.ListModels(r.Context(), s.deviceQueryID(r.Context()),
+		q.Get("q"), tagID, q.Get("sort"), page, pageSize)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
@@ -42,10 +44,11 @@ func (s *Server) catalogRepos(w http.ResponseWriter, r *http.Request) {
 		repos = []flashhub.Repository{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"repos":     repos,
-		"total":     total,
-		"page":      page,
-		"page_size": pageSize,
+		"repos":           repos,
+		"total":           total,
+		"page":            page,
+		"page_size":       pageSize,
+		"organization_id": orgID,
 	})
 }
 
@@ -65,32 +68,33 @@ func (s *Server) catalogTags(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tags": tags})
 }
 
-func (s *Server) catalogRepo(w http.ResponseWriter, r *http.Request) {
+func (s *Server) catalogModel(w http.ResponseWriter, r *http.Request) {
 	if s.Catalog == nil {
 		http.Error(w, "catalog is not configured", http.StatusNotImplemented)
 		return
 	}
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid repository id"})
+	namespace := strings.TrimSpace(r.PathValue("namespace"))
+	model := strings.TrimSpace(r.PathValue("model"))
+	if namespace == "" || model == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid model identifier"})
 		return
 	}
-	repo, err := s.Catalog.GetRepository(r.Context(), id)
+	q := r.URL.Query()
+	repo, err := s.Catalog.GetModel(r.Context(), namespace, model, q.Get("version"), q.Get("repo"))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	versions, total, err := s.Catalog.ListVersions(r.Context(), id, 1, 100)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err)
-		return
-	}
-	if len(versions) > 0 {
-		repo.LatestVersion = versions[0].Version
+	versions := []flashhub.Version{}
+	if repo.Version != "" {
+		versions = append(versions, flashhub.Version{
+			ID: repo.VersionID, Version: repo.Version, Size: repo.Size,
+			FileCount: repo.FileCount, Status: "public",
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"repo":     repo,
 		"versions": versions,
-		"total":    total,
+		"total":    len(versions),
 	})
 }

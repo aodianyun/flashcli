@@ -1,12 +1,15 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -20,9 +23,10 @@ const (
 // of the response body without changing the handler behavior.
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
-	bytes  int
-	body   bytes.Buffer
+	status   int
+	bytes    int
+	body     bytes.Buffer
+	hijacked bool
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
@@ -48,7 +52,7 @@ func (r *statusRecorder) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Flush keeps SSE endpoints (`/v1/jobs/{id}/events`, `/v1/ui/chat`) working
+// Flush keeps SSE endpoints (`/v1/jobs/{id}/events`, gateway SSE) working
 // through the logging wrapper.
 func (r *statusRecorder) Flush() {
 	if f, ok := r.ResponseWriter.(http.Flusher); ok {
@@ -58,19 +62,36 @@ func (r *statusRecorder) Flush() {
 
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
+// Hijack preserves WebSocket upgrades through the logging wrapper.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := r.ResponseWriter.(http.Hijacker); ok {
+		r.hijacked = true
+		return h.Hijack()
+	}
+	return nil, nil, http.ErrNotSupported
+}
+
 // logRequests writes every API call (except the high-frequency health check,
 // WebSocket stream and static UI assets) into the service log, together with
 // the status, duration and a redacted request body. Error responses include a
 // truncated body. Job events add the intermediate operation steps.
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w}
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				fmt.Fprintf(LogSink(), "panic %s %s: %v\n%s\n", r.Method, r.URL.Path, recovered, debug.Stack())
+				if rec.status == 0 && !rec.hijacked {
+					http.Error(rec, "internal server error", http.StatusInternalServerError)
+				}
+			}
+		}()
 		if skipRequestLog(r.URL.Path) {
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(rec, r)
 			return
 		}
 		start := time.Now()
 		request := readRequestSummary(r)
-		rec := &statusRecorder{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
 		status := rec.status
 		if status == 0 {
@@ -102,7 +123,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 
 func skipRequestLog(path string) bool {
 	switch path {
-	case "/health", "/v1/ws", "/", "/docs", "/openapi.yaml":
+	case "/health", "/api/v1/ws", "/", "/docs", "/openapi.yaml":
 		return true
 	}
 	return strings.HasPrefix(path, "/ui/")

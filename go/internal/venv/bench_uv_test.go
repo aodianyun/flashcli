@@ -1,3 +1,5 @@
+//go:build bench
+
 package venv
 
 import (
@@ -18,13 +20,10 @@ import (
 
 type benchBundle struct{ name, path string }
 
-// Opt-in real benchmark: FLASHCLI_UV_BENCH=1 go test ./internal/venv -run TestUVBundleBench -v
+// Real benchmark: go test -tags=bench ./internal/venv -run TestUVBundleBench -v
 // Creates one uv venv per bundle under the real FLASHCLI_HOME (removed after),
 // keeping the uv cache so later bundles reuse the heavy torch/CUDA layer.
 func TestUVBundleBench(t *testing.T) {
-	if os.Getenv("FLASHCLI_UV_BENCH") != "1" {
-		t.Skip("set FLASHCLI_UV_BENCH=1 to run the uv venv benchmark")
-	}
 	os.Setenv("FLASHCLI_VENV_BACKEND", "uv")
 	os.Setenv("FLASHCLI_USE_MIRROR", "1")
 	os.Setenv("PIP_INDEX_URL", "https://mirrors.aliyun.com/pypi/simple/")

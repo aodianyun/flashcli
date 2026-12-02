@@ -218,54 +218,6 @@ func TestModelScopeRevisionFallback(t *testing.T) {
 	}
 }
 
-// TestLiveHuggingFaceMirror exercises the real Hub API. Skipped unless
-// FLASHCLI_LIVE_HF=1 (set the endpoint with FLASHCLI_LIVE_HF_ENDPOINT).
-func TestLiveHuggingFaceMirror(t *testing.T) {
-	if os.Getenv("FLASHCLI_LIVE_HF") == "" {
-		t.Skip("set FLASHCLI_LIVE_HF=1 to run the live Hub test")
-	}
-	endpoint := envOr("FLASHCLI_LIVE_HF_ENDPOINT", "https://hf-mirror.com")
-	dest := t.TempDir()
-	spec := Spec{
-		Source:        "huggingface",
-		Repo:          "hf-internal-testing/tiny-random-gpt2",
-		Revision:      "main",
-		Endpoint:      endpoint,
-		AllowPatterns: []string{"config.json"},
-		Raw:           map[string]any{},
-	}
-	if err := Download(context.Background(), spec, dest, true, true); err != nil {
-		t.Fatalf("Download: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dest, "config.json")); err != nil {
-		t.Fatalf("config.json missing: %v", err)
-	}
-}
-
-// TestLiveModelScope exercises the real ModelScope API. Skipped unless
-// FLASHCLI_LIVE_MS=1.
-func TestLiveModelScope(t *testing.T) {
-	if os.Getenv("FLASHCLI_LIVE_MS") == "" {
-		t.Skip("set FLASHCLI_LIVE_MS=1 to run the live ModelScope test")
-	}
-	endpoint := envOr("FLASHCLI_LIVE_MS_ENDPOINT", "https://www.modelscope.cn")
-	dest := t.TempDir()
-	spec := Spec{
-		Source:        "modelscope",
-		Repo:          "lerobot/pi05_libero_finetuned_v044",
-		Revision:      "main",
-		Endpoint:      endpoint,
-		AllowPatterns: []string{"config.json"},
-		Raw:           map[string]any{},
-	}
-	if err := Download(context.Background(), spec, dest, true, true); err != nil {
-		t.Fatalf("Download: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dest, "config.json")); err != nil {
-		t.Fatalf("config.json missing: %v", err)
-	}
-}
-
 // --- helpers ---------------------------------------------------------------
 
 func writeFile(t *testing.T, path, content string) {

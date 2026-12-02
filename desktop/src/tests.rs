@@ -3,6 +3,391 @@
 use super::*;
 
 #[test]
+fn export_log_path_honors_the_test_directory() {
+    let dir = std::env::temp_dir().join(format!("flashcli-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("FLASHCLI_DESKTOP_TEST_EXPORT_DIR", &dir);
+    let path = export_log_path("flashserver.log").unwrap();
+    std::env::remove_var("FLASHCLI_DESKTOP_TEST_EXPORT_DIR");
+    assert_eq!(path, dir.join("flashserver.log"));
+}
+
+#[test]
+fn model_rows_keep_model_name_and_bundle_ref() {
+    let v = serde_json::json!({
+        "models": [{
+            "ref": "xym/granite-4.0-h-350m:1.0.0",
+            "weights_repo": "ibm-granite/granite-4.0-h-350m",
+            "weights_source": "modelscope",
+            "weights_revision": "8bd056d",
+            "bundle_cached": true,
+            "weights_cached": true,
+            "serve": true,
+            "bundle_bytes": 1.0,
+            "runtime_bytes": 2.0,
+            "weights_bytes": 3.0,
+            "weights_key": "store/modelscope/ibm-granite__granite-4.0-h-350m@x",
+            "preload": "preloaded",
+            "resident": "stopped"
+        }]
+    });
+    let rows = parse_models(&v, None);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.name, "xym/granite-4.0-h-350m:1.0.0");
+    assert_eq!(row.model_name, "ibm-granite/granite-4.0-h-350m");
+    assert_eq!(row.weights_source, "modelscope");
+    assert_eq!(row.weights_revision, "8bd056d");
+}
+
+#[test]
+fn manual_load_accepts_model_name_and_bundle_ref() {
+    let v = serde_json::json!({
+        "models": [{
+            "ref": "xym/granite-4.0-h-350m:1.0.0",
+            "weights_repo": "ibm-granite/granite-4.0-h-350m",
+            "bundle_cached": true,
+            "weights_cached": true,
+            "serve": true,
+        }]
+    });
+    let rows = parse_models(&v, None);
+    assert_eq!(
+        manual_load_ref("ibm-granite/granite-4.0-h-350m", &rows),
+        "xym/granite-4.0-h-350m:1.0.0"
+    );
+    assert_eq!(
+        manual_load_ref("  IBM-Granite/granite-4.0-h-350m ", &rows),
+        "xym/granite-4.0-h-350m:1.0.0"
+    );
+    assert_eq!(
+        manual_load_ref("xym/LightOnOCR-2-1B", &rows),
+        "xym/LightOnOCR-2-1B"
+    );
+    assert_eq!(manual_load_ref("   ", &rows), "");
+}
+
+#[test]
+fn resync_hub_reference_needs_a_published_model() {
+    let v = serde_json::json!({
+        "models": [
+            {
+                "ref": "xym/granite-4.0-h-350m:1.0.0",
+                "weights_repo": "ibm-granite/granite-4.0-h-350m",
+                "bundle_cached": true,
+                "weights_cached": true,
+                "serve": true,
+            },
+            {
+                "ref": "demo:1",
+                "weights_repo": "",
+                "bundle_cached": true,
+                "weights_cached": true,
+            },
+            {
+                "ref": "C:/bundles/demo",
+                "weights_repo": "demo/model",
+                "bundle_cached": true,
+                "weights_cached": true,
+            },
+            {
+                "ref": "xym/noweights:1.0.0",
+                "weights_repo": "",
+                "bundle_cached": true,
+                "weights_cached": true,
+            }
+        ]
+    });
+    let rows = parse_models(&v, None);
+    assert_eq!(
+        hub_model_reference(&rows[0]),
+        Some((
+            "ibm-granite/granite-4.0-h-350m".to_string(),
+            "xym/granite-4.0-h-350m".to_string()
+        ))
+    );
+    assert_eq!(hub_model_reference(&rows[1]), None);
+    assert_eq!(hub_model_reference(&rows[2]), None);
+    assert_eq!(hub_model_reference(&rows[3]), None);
+}
+
+#[test]
+fn usage_example_only_shows_the_inference_request() {
+    let v = serde_json::json!({
+        "models": [
+            {
+                "ref": "xym/chat:1.0.0",
+                "weights_repo": "org/chat",
+                "bundle_cached": true,
+                "weights_cached": true,
+                "serve": true,
+                "capabilities": ["openai.chat"],
+                "owned_by": "flashcli",
+                "variant": "sm89",
+                "cache_key": "chat/1.0.0",
+                "directory": "bundles/chat/1.0.0",
+                "last_used": "2026-12-02T00:00:00Z",
+            },
+            {
+                "ref": "xym/embed:1.0.0",
+                "weights_repo": "org/embed",
+                "bundle_cached": true,
+                "weights_cached": true,
+                "serve": true,
+                "capabilities": ["openai.embeddings"],
+            },
+            {
+                "ref": "xym/run:1.0.0",
+                "weights_repo": "org/run",
+                "bundle_cached": true,
+                "weights_cached": true,
+                "serve": false,
+                "capabilities": [],
+            }
+        ]
+    });
+    let rows = parse_models(&v, None);
+    let chat = usage_example(&rows[0], "http://127.0.0.1:8790/v1");
+    assert!(chat.contains("/v1/chat/completions"));
+    assert!(chat.contains("\"model\":\"org/chat\""));
+    assert!(!chat.contains("xym/chat:1.0.0"));
+    assert!(!chat.contains("/v1/models"));
+    let embed = usage_example(&rows[1], "http://127.0.0.1:8790/v1");
+    assert!(embed.contains("/v1/embeddings"));
+    assert!(!embed.contains("/v1/models"));
+    let run = usage_example(&rows[2], "http://127.0.0.1:8790/v1");
+    assert!(!run.contains("curl"));
+    assert!(run.contains("does not declare openai.chat"));
+
+    assert_eq!(rows[0].owned_by, "flashcli");
+    assert_eq!(rows[0].variant, "sm89");
+    assert_eq!(rows[0].cache_key, "chat/1.0.0");
+    assert_eq!(rows[0].directory, "bundles/chat/1.0.0");
+    assert_eq!(rows[0].last_used, "2026-12-02T00:00:00Z");
+}
+
+#[test]
+fn settings_idle_stop_defaults_and_zero() {
+    assert_eq!(parse_idle_stop(&serde_json::json!({})), "600");
+    assert_eq!(
+        parse_idle_stop(&serde_json::json!({"scheduler": {"idle_stop_seconds": 0}})),
+        "0"
+    );
+    assert_eq!(
+        parse_idle_stop(&serde_json::json!({"scheduler": {"idle_stop_seconds": 120}})),
+        "120"
+    );
+}
+
+#[test]
+fn clean_result_reports_real_skip_reasons() {
+    let v = serde_json::json!({
+        "freed_bytes": 1024.0,
+        "results": [
+            { "ref": "xym/a:1", "removed": true },
+            { "ref": "xym/b:1", "skipped": "loaded" },
+            { "ref": "xym/c:1", "skipped": "busy" },
+            { "ref": "xym/d:1", "skipped": "model is not cached" }
+        ]
+    });
+    let note = format_clean_result(&v);
+    assert!(note.contains("已清理 1 个模型"), "{note}");
+    assert!(note.contains("xym/b:1: 已启动"), "{note}");
+    assert!(note.contains("xym/c:1: 推理中"), "{note}");
+    assert!(note.contains("xym/d:1: model is not cached"), "{note}");
+    assert!(!note.contains("已加载/占用中"), "{note}");
+}
+
+#[test]
+fn catalog_rows_use_model_name_and_publisher() {
+    let v = serde_json::json!({
+        "total": 1,
+        "organization_id": 0,
+        "repos": [{
+            "id": 7,
+            "name": "granite-4.0-h-350m",
+            "model_name": "ibm-granite/granite-4.0-h-350m",
+            "namespace": "xym",
+            "organization": { "name": "xym", "display_name": "Xym" },
+            "version": "1.0.0",
+            "version_count": 2,
+            "downloads": 3,
+            "updated_at": "2026-12-02T16:29:29.349+08:00",
+            "model_name_count": 2,
+            "platform": { "name": "modelscope", "display_name": "ModelScope" },
+            "gpu_models": [{ "name": "sm86-cu130-linux-x86_64-py312" }],
+            "tags": [{ "name": "文本" }]
+        }]
+    });
+    let (repos, total, org) = parse_catalog(&v);
+    assert_eq!(total, 1);
+    assert_eq!(org, 0);
+    assert_eq!(repos.len(), 1);
+    let r = &repos[0];
+    assert_eq!(r.model_name, "ibm-granite/granite-4.0-h-350m");
+    assert_eq!(r.publisher, "Xym");
+    assert_eq!(r.namespace, "xym");
+    assert_eq!(r.name, "granite-4.0-h-350m");
+    assert_eq!(r.version, "1.0.0");
+    assert_eq!(r.versions, 2);
+    assert_eq!(r.platform, "ModelScope");
+    assert_eq!(r.updated, "2026-12-02");
+    assert_eq!(r.model_repos, 2);
+    assert_eq!(r.hardware, vec!["sm86-cu130-linux-x86_64-py312"]);
+}
+
+#[test]
+fn hub_detail_target_uses_the_model_id_but_pins_the_repo() {
+    let row = HubRepo {
+        namespace: "xym".into(),
+        name: "granite-4.0-h-350m".into(),
+        model_name: "ibm-granite/granite-4.0-h-350m".into(),
+        publisher: String::new(),
+        platform: String::new(),
+        tags: Vec::new(),
+        version: String::new(),
+        versions: 0,
+        downloads: 0,
+        updated: String::new(),
+        hardware: Vec::new(),
+        model_repos: 0,
+    };
+    assert_eq!(
+        hub_detail_target(&row),
+        (
+            "xym/granite-4.0-h-350m".to_string(),
+            "ibm-granite/granite-4.0-h-350m".to_string()
+        )
+    );
+    let single = HubRepo {
+        model_name: "pp-ocrv6".into(),
+        namespace: "AMD".into(),
+        name: "pp-ocrv6".into(),
+        ..row
+    };
+    assert_eq!(
+        hub_detail_target(&single),
+        ("AMD/pp-ocrv6".to_string(), "AMD/pp-ocrv6".to_string())
+    );
+}
+
+#[test]
+fn short_date_keeps_short_or_unparseable_values() {
+    assert_eq!(short_date("2026-12-02T16:29:29.349+08:00"), "2026-12-02");
+    assert_eq!(short_date(""), "");
+    assert_eq!(short_date("3 天前"), "3 天前");
+}
+
+#[test]
+fn probe_log_contains_request_response_and_timing() {
+    let body = serde_json::json!({
+        "model": "demo/model:1.0.0",
+        "messages": [{ "role": "user", "content": "ping" }],
+        "max_tokens": 8,
+    });
+    let ok = serde_json::json!({ "choices": [{ "message": { "content": "pong" } }] });
+    let (is_ok, log) = format_probe_log(
+        "http://127.0.0.1:18790",
+        "demo/model:1.0.0",
+        &body,
+        &Ok(ok),
+        Duration::from_millis(1234),
+    );
+    assert!(is_ok);
+    assert!(log.contains("POST http://127.0.0.1:18790/v1/chat/completions"));
+    assert!(log.contains("\"model\": \"demo/model:1.0.0\""));
+    assert!(log.contains("响应: HTTP 200"));
+    assert!(log.contains("\"content\": \"pong\""));
+    assert!(log.contains("耗时: 1.23s"));
+
+    let (is_ok, log) = format_probe_log(
+        "http://127.0.0.1:18790",
+        "demo/model:1.0.0",
+        &body,
+        &Err("HTTP 503 no_placement resource_exhausted".to_string()),
+        Duration::from_millis(250),
+    );
+    assert!(!is_ok);
+    assert!(log.contains("响应: 失败"));
+    assert!(log.contains("no_placement"));
+    assert!(log.contains("显存不足"));
+}
+
+#[test]
+fn open_external_records_links_in_test_mode() {
+    let path = std::env::temp_dir().join(format!("flashcli-links-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    std::env::set_var("FLASHCLI_DESKTOP_TEST_LINKS", &path);
+    open_external("http://127.0.0.1:1/docs").unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::env::remove_var("FLASHCLI_DESKTOP_TEST_LINKS");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(text.trim(), "http://127.0.0.1:1/docs");
+}
+
+#[cfg(windows)]
+#[test]
+fn single_instance_scopes_get_distinct_names() {
+    let a = single_instance::instance_name_for_test(r"C:\Users\a\AppData\Local\flashcli-desktop");
+    let b = single_instance::instance_name_for_test(r"C:\Users\a\AppData\Local\flashcli-desktop-test");
+    assert!(a.starts_with("Local\\flashcli-desktop-single-instance-"));
+    assert_ne!(a, b);
+}
+
+#[cfg(windows)]
+#[test]
+fn single_instance_guard_detects_a_second_owner() {
+    let name = format!("Local\\flashcli-desktop-test-{}", std::process::id());
+    assert!(!single_instance::acquire_for_test(&name));
+    assert!(single_instance::acquire_for_test(&name));
+}
+
+#[test]
+fn hub_preload_request_pins_the_listed_version() {
+    let v = serde_json::json!({
+        "total": 2,
+        "organization_id": 7,
+        "repos": [
+            {
+                "id": 7,
+                "name": "granite-4.0-h-350m",
+                "model_name": "ibm-granite/granite-4.0-h-350m",
+                "namespace": "xym",
+                "organization": { "name": "xym", "display_name": "Xym" },
+                "version": "1.0.0",
+                "version_count": 2,
+                "downloads": 3,
+                "tags": []
+            },
+            {
+                "id": 8,
+                "name": "light",
+                "model_name": "lightonai/LightOnOCR-2-1B",
+                "namespace": "xym",
+                "organization": { "name": "xym", "display_name": "Xym" },
+                "version": "",
+                "version_count": 1,
+                "downloads": 0,
+                "tags": []
+            }
+        ]
+    });
+    let (repos, _, _) = parse_catalog(&v);
+    assert_eq!(repos[0].version, "1.0.0");
+    assert_eq!(
+        hub_preload_request(&repos[0]),
+        Some(("xym/granite-4.0-h-350m:1.0.0".to_string(), None))
+    );
+    assert_eq!(
+        hub_preload_request(&repos[1]),
+        Some((
+            "lightonai/LightOnOCR-2-1B".to_string(),
+            Some("xym/light".to_string())
+        ))
+    );
+}
+
+#[test]
 fn firewall_ports_accept_ports_and_ranges() {
     assert!(valid_firewall_ports(""));
     assert!(valid_firewall_ports("   "));
@@ -501,4 +886,66 @@ fn capabilities_gate_chat_example() {
     assert!(capabilities_allow_chat(Some(&["openai.chat".to_string()])));
     assert!(!capabilities_allow_chat(Some(&[])));
     assert!(!capabilities_allow_chat(Some(&["openai.embeddings".to_string()])));
+}
+
+#[test]
+fn unload_body_offers_graceful_and_forced_modes() {
+    let graceful = unload_body("flashcli-bundle/demo:1.0.0", false);
+    assert_eq!(graceful["ref"], "flashcli-bundle/demo:1.0.0");
+    assert_eq!(graceful["wait_seconds"], 30);
+    assert!(graceful.get("force").is_none());
+
+    let forced = unload_body("flashcli-bundle/demo:1.0.0", true);
+    assert_eq!(forced["force"], true);
+    assert!(forced.get("wait_seconds").is_none());
+}
+
+#[test]
+fn model_status_uses_scheduler_and_preload_state() {
+    let payload = serde_json::json!({
+        "models": [
+            {
+                "ref": "flashcli-bundle/busy:1.0.0",
+                "bundle_cached": true, "weights_cached": true, "serve": true,
+                "preload": "preloaded", "resident": "busy", "active_requests": 2
+            },
+            {
+                "ref": "flashcli-bundle/preloading:1.0.0",
+                "bundle_cached": true, "weights_cached": false, "serve": true,
+                "preload": "preloading", "resident": "stopped"
+            },
+            {
+                "ref": "flashcli-bundle/ready:1.0.0",
+                "bundle_cached": true, "weights_cached": true, "serve": true,
+                "preload": "preloaded", "resident": "stopped"
+            },
+            {
+                "ref": "flashcli-bundle/starting:1.0.0",
+                "bundle_cached": true, "weights_cached": true, "serve": true,
+                "preload": "preloaded", "resident": "starting"
+            },
+            {
+                "ref": "flashcli-bundle/stopping:1.0.0",
+                "bundle_cached": true, "weights_cached": true, "serve": true,
+                "preload": "preloaded", "resident": "stopping"
+            }
+        ]
+    });
+    let rows = parse_models(&payload, None);
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0].status(), "推理中");
+    assert_eq!(rows[0].active_requests, 2);
+    assert!(rows[0].active());
+    assert!(rows[0].loaded);
+    assert_eq!(rows[1].status(), "准备中");
+    assert!(rows[1].preload_in_progress());
+    assert_eq!(rows[2].status(), "就绪");
+    assert!(!rows[2].active());
+    assert_eq!(rows[3].status(), "启动中");
+    assert!(rows[3].active());
+    assert_eq!(rows[4].status(), "停止中");
+    assert!(rows[4].active());
+    assert_eq!(state_label("busy"), "推理中");
+    assert_eq!(state_label("stopping"), "停止中");
+    assert_eq!(state_label("custom"), "custom");
 }

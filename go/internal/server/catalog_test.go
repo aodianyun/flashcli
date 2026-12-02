@@ -13,48 +13,47 @@ import (
 
 type fakeCatalog struct{}
 
-func (fakeCatalog) ListRepositories(context.Context, string, int, string, int, int) ([]flashhub.Repository, int, error) {
+func (fakeCatalog) ListModels(context.Context, string, string, int, string, int, int) ([]flashhub.Repository, int, int, error) {
 	return []flashhub.Repository{{
 		ID: 5, Name: "pi05_libero", Namespace: "flashcli-bundle", ModelName: "lerobot/pi05",
-		VersionCount: 4, Tags: []flashhub.Tag{{ID: 1, Name: "VLA"}},
-	}}, 1, nil
+		VersionCount: 4, LatestVersion: "1.0.4", Tags: []flashhub.Tag{{ID: 1, Name: "VLA"}},
+	}}, 1, 7, nil
 }
 
-func (fakeCatalog) GetRepository(context.Context, int) (flashhub.Repository, error) {
-	return flashhub.Repository{ID: 5, Name: "pi05_libero", Namespace: "flashcli-bundle"}, nil
-}
-
-func (fakeCatalog) ListVersions(context.Context, int, int, int) ([]flashhub.Version, int, error) {
-	return []flashhub.Version{{ID: 26, Version: "1.0.4", Size: 471834099}}, 1, nil
+func (fakeCatalog) GetModel(context.Context, string, string, string, string) (flashhub.Repository, error) {
+	return flashhub.Repository{
+		ID: 5, Name: "pi05_libero", Namespace: "flashcli-bundle", ModelName: "lerobot/pi05",
+		Version: "1.0.4", VersionID: 26, Size: 471834099, FileCount: 52,
+	}, nil
 }
 
 func (fakeCatalog) ListTags(context.Context) ([]flashhub.Tag, error) {
 	return []flashhub.Tag{{ID: 1, Name: "VLA", NameCN: "VLA"}}, nil
 }
 
+func (fakeCatalog) PutDevice(context.Context, string, string, string, string) error { return nil }
+
 type emptyCatalog struct{}
 
-func (emptyCatalog) ListRepositories(context.Context, string, int, string, int, int) ([]flashhub.Repository, int, error) {
-	return nil, 0, nil
+func (emptyCatalog) ListModels(context.Context, string, string, int, string, int, int) ([]flashhub.Repository, int, int, error) {
+	return nil, 0, 0, nil
 }
 
-func (emptyCatalog) GetRepository(context.Context, int) (flashhub.Repository, error) {
+func (emptyCatalog) GetModel(context.Context, string, string, string, string) (flashhub.Repository, error) {
 	return flashhub.Repository{}, nil
-}
-
-func (emptyCatalog) ListVersions(context.Context, int, int, int) ([]flashhub.Version, int, error) {
-	return nil, 0, nil
 }
 
 func (emptyCatalog) ListTags(context.Context) ([]flashhub.Tag, error) {
 	return nil, nil
 }
 
+func (emptyCatalog) PutDevice(context.Context, string, string, string, string) error { return nil }
+
 func TestCatalogEmptyResultIsAnArray(t *testing.T) {
-	s := &Server{Catalog: emptyCatalog{}}
+	s := &Server{Catalog: emptyCatalog{}, DeviceID: "flc_test"}
 	h := s.Handler()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/catalog?q=spark_x26_1p7b&tag=1", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/catalog?q=spark_x26_1p7b&tag=1", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -73,7 +72,7 @@ func TestCatalogEmptyResultIsAnArray(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/catalog/tags", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/catalog/tags", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("tags status = %d", rec.Code)
 	}
@@ -83,9 +82,13 @@ func TestCatalogEmptyResultIsAnArray(t *testing.T) {
 }
 
 func TestCatalogEndpoints(t *testing.T) {
-	s := &Server{Catalog: fakeCatalog{}}
+	s := &Server{Catalog: fakeCatalog{}, DeviceID: "flc_test"}
 	h := s.Handler()
-	for _, path := range []string{"/v1/catalog?q=pi05", "/v1/catalog/tags", "/v1/catalog/5"} {
+	for _, path := range []string{
+		"/api/v1/catalog?q=pi05",
+		"/api/v1/catalog/tags",
+		"/api/v1/catalog/lerobot/pi05",
+	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK {

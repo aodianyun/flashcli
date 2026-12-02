@@ -181,6 +181,37 @@ func HostEnvKey(gpu *GpuInfo, pythonABI string) string {
 	}.Name()
 }
 
+// HostEnvKeyFor builds a host env key for one explicit GPU compute capability
+// (for example "89"), so flashserver can ask which runtime cell fits a
+// particular device. An empty sm returns the CPU key.
+func HostEnvKeyFor(sm, cudaTag, pythonABI string) string {
+	return HostEnvKeyForOS(sm, cudaTag, runtime.GOOS, runtime.GOARCH, pythonABI)
+}
+
+// HostEnvKeyForOS is HostEnvKeyFor with an explicit target OS/arch. The Windows
+// installer uses it to describe the WSL (linux) cell the host will run.
+func HostEnvKeyForOS(sm, cudaTag, osName, goarch, pythonABI string) string {
+	sm = strings.TrimSpace(sm)
+	osName = strings.ToLower(strings.TrimSpace(osName))
+	arch := normalizeArch(goarch)
+	if sm == "" {
+		return EnvKey{
+			PlatformTail: "cpu",
+			OSName:       osName,
+			Arch:         arch,
+			PythonMinor:  pythonABI,
+		}.Name()
+	}
+	return EnvKey{
+		PlatformTail: "sm" + sm + "-cu" + strings.TrimSpace(cudaTag),
+		OSName:       osName,
+		Arch:         arch,
+		PythonMinor:  pythonABI,
+		SM:           sm,
+		CudaTag:      strings.TrimSpace(cudaTag),
+	}.Name()
+}
+
 // ResolveEnvironment resolves a v4 environment by exact key, then by explicit
 // fallback match entries. Fallback entries with the same specificity that can
 // match the same host are rejected during manifest validation.

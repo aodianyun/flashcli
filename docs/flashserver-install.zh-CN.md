@@ -62,26 +62,40 @@ sudo flashserver-setup
   "public_host": "127.0.0.1",
   "serve_host": "127.0.0.1",
   "log_dir": "/home/me/.flashcli/logs/serve",
-  "max_loaded": 0
+  "max_loaded": 0,
+  "vram_headroom_mib": 512,
+  "idle_stop_seconds": 600,
+  "resident_start_wait_seconds": 10,
+  "queue_timeout_seconds": 30,
+  "queue_max": 16,
+  "auto_pull": true,
+  "cpu_fallback": "no-gpu-runtime"
 }
 ```
 
-- `max_loaded=0` 表示不限制槽位。显存准入只看每个 bundle 的
-  `resources.min_vram_mib`：最大一张卡的空闲显存不低于该值时准入，否则 `load`
-  返回 `409 RESOURCE_EXHAUSTED`。未声明该字段的 bundle 不做显存准入；槽位上限
-  仍把正在启动的模型计入。应用启动的模型与模型页使用同一准入。
-- WSL 默认：`addr=0.0.0.0:8790`、`public_host=localhost`、`serve_host=0.0.0.0`
-  （Windows 通过 localhost 转发访问服务）。
+- `max_loaded=0`（默认）表示不限制槽位：准入由 GPU/CPU 资源决定。某张兼容 GPU 的空闲
+  显存达到 `resources.min_vram_mib` 加 `vram_headroom_mib`（默认 512，可用
+  `FLASHCLI_VRAM_HEADROOM_MIB` 覆盖）时准入。声明了 `resources` 块的 bundle 若为 GPU
+  runtime 必须声明 `min_vram_mib`；没有该块的 legacy bundle 改为预留保守的 6144 MiB
+  （`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留）。若配置了槽位上限，正在启动的模型仍
+  计入。应用调用网关，与模型页共享同一调度器。
+- `idle_stop_seconds`（默认 600）停止无 lease 的 resident；
+  `queue_timeout_seconds`/`queue_max` 限制排队；`auto_pull`（默认 true）在后台准备
+  缺失模型；`cpu_fallback` 为 `no-gpu-runtime`（默认）或 `disabled`。
+- WSL 默认：`addr=0.0.0.0:8790`、`public_host=localhost`。`serve_host` 为遗留字段，
+  已忽略：child serve 始终绑定 loopback，只由网关访问。Windows 通过 localhost 转发
+  访问服务。
 - `token` 可选。设置后除 `/health`、`/`、`/docs`、`/ui/*`、`/openapi.yaml` 外的所有
-  路径都需要 `Authorization: Bearer <token>` 或 `X-Flashcli-Token`。
-- 镜像：`POST /v1/mirror {"enabled":true}`（或桌面开关）会写
+  路径都需要 `Authorization: Bearer <token>` 或 `X-Flashcli-Token`。网关转发前会移除
+  客户端 token。
+- 镜像：`PATCH /api/v1/settings {"mirror":{"enabled":true}}`（或桌面开关）会写
   `~/.flashcli/mirror.env`（阿里云 pip、hf-mirror、gh-proxy、Gitee、SJTU torch），
   对新下载立即生效，不需要重启服务。
 
 ## 服务生命周期
 
-`load` 时 `flashserver` 启动
-`flashcli serve <ref> --host <serve_host> --port <allocated>`，等 `/health` 通过后才
+`load` 时 `flashserver` 在回环地址启动
+`flashcli serve <ref> --port <allocated>`（`--host` 固定为 `127.0.0.1`，保存的 LAN host 不会用于 child），等 `/health` 通过后才
 报告 `ready`；`unload`/退出会停止该子进程。
 
 Linux 使用 systemd 单元。WSL 使用 systemd 加 `flashserver-wsl` 登录任务：任务启动
@@ -96,7 +110,7 @@ flashserver-setup.exe --start-service       # 开启开机启动并启动服务
 ```
 
 服务状态与开机启动相互独立：停止不会关闭开机启动，开自启也不会启停服务。
-`/v1/system` 报告当前自启状态（`enabled`、`disabled`、`unknown`）。
+`/api/v1/system` 报告当前自启状态（`enabled`、`disabled`、`unknown`）。
 
 ### 重启后的恢复
 
@@ -105,11 +119,10 @@ flashserver-setup.exe --start-service       # 开启开机启动并启动服务
 - 模型页加载过的模型会重新加载（集合记录在
   `~/.flashcli/flashserver/models.json`；本次加载失败的模型会保留在文件中，下次启动
   继续重试）；
-- 状态为 `ready` 且记录了模型的已安装应用会重新启动，仍走同一套槽位/显存准入与
-  owner 机制。
+- 应用保留已记录的配置状态，重启时**不会**代其启动模型；调度器在 `/v1` 请求使用
+  对应 bundle ref 时按需启动 resident。
 
-恢复在后台按顺序执行，不会阻塞 HTTP API；应用恢复失败会写入日志并把状态置为
-`failed`。开机启动只决定服务本身是否随系统启动——客户端应用本体（WorkBuddy、
+模型恢复在后台按顺序执行，不会阻塞 HTTP API。开机启动只决定服务本身是否随系统启动——客户端应用本体（WorkBuddy、
 Grok CLI 等）仍由它自己的开机启动设置决定。
 
 ## 卸载

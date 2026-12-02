@@ -42,6 +42,17 @@ func TestParseTelemetry(t *testing.T) {
 	}
 }
 
+func TestParseGPUUUID(t *testing.T) {
+	line := "0, RTX 4060, 8188, 1000, 7188, N/A, N/A, N/A, N/A, N/A, N/A, N/A, N/A, 591.86, N/A, N/A, 8.9, GPU-abc\n"
+	devices, err := Parse(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devices) != 1 || devices[0].UUID != "GPU-abc" {
+		t.Fatalf("uuid = %+v", devices)
+	}
+}
+
 func TestParseTelemetryUnavailable(t *testing.T) {
 	line := "0, RTX 4060, 8188, 1000, 7188, N/A, N/A, N/A, [N/A], [N/A], [N/A], N/A, N/A, 591.86, N/A, N/A\n"
 	devices, err := Parse(line)

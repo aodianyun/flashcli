@@ -1,0 +1,900 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/aodianyun/flashcli/go/internal/ref"
+)
+
+// OpenAIModel is one entry in an OpenAI `GET /v1/models` response.
+type OpenAIModel struct {
+	ID           string   `json:"id"`
+	Object       string   `json:"object"`
+	Created      int64    `json:"created"`
+	OwnedBy      string   `json:"owned_by"`
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+// modelOwner is the OpenAI `owned_by` value for models served by this host.
+const modelOwner = "flashcli"
+
+const (
+	// gatewayMaxBody bounds JSON request/response bodies.
+	gatewayMaxBody = 32 << 20
+	// defaultGatewayMaxUpload bounds multipart audio/image/video uploads.
+	defaultGatewayMaxUpload = 256 << 20
+)
+
+// gatewayRoute describes one public gateway route.
+type gatewayRoute struct {
+	Capability string
+	Upstream   string
+}
+
+// gatewayJSONRoutes accept JSON bodies (some return binary media).
+var gatewayJSONRoutes = map[string]gatewayRoute{
+	"/v1/chat/completions":      {"openai.chat", "/v1/chat/completions"},
+	"/v1/completions":           {"openai.completions", "/v1/completions"},
+	"/v1/responses":             {"openai.responses", "/v1/responses"},
+	"/v1/embeddings":            {"openai.embeddings", "/v1/embeddings"},
+	"/v1/moderations":           {"openai.moderations", "/v1/moderations"},
+	"/v1/audio/speech":          {"openai.audio.speech", "/v1/audio/speech"},
+	"/v1/images/generations":    {"openai.images.generations", "/v1/images/generations"},
+	"/v1/messages":              {"anthropic.messages", "/v1/messages"},
+	"/v1/messages/count_tokens": {"anthropic.count_tokens", "/v1/messages/count_tokens"},
+}
+
+// gatewayMultipartRoutes accept multipart/form-data (model + media parts).
+var gatewayMultipartRoutes = map[string]gatewayRoute{
+	"/v1/audio/transcriptions": {"openai.audio.transcriptions", "/v1/audio/transcriptions"},
+	"/v1/audio/translations":   {"openai.audio.translations", "/v1/audio/translations"},
+	"/v1/images/edits":         {"openai.images.edits", "/v1/images/edits"},
+	"/v1/images/variations":    {"openai.images.variations", "/v1/images/variations"},
+	"/v1/videos":               {"openai.videos", "/v1/videos"},
+}
+
+// gatewayJSONHandler builds the handler for one JSON gateway route.
+func (s *Server) gatewayJSONHandler(capability, upstream string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.serveGateway(w, r, capability, upstream)
+	}
+}
+
+// gatewayMultipartHandler builds the handler for one multipart gateway route.
+// /v1/videos also accepts JSON and delegates to the JSON path.
+func (s *Server) gatewayMultipartHandler(capability, upstream string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if mediaType == "application/json" {
+			s.serveGateway(w, r, capability, upstream)
+			return
+		}
+		s.serveMultipart(w, r, capability, upstream)
+	}
+}
+
+// gatewayModels serves GET /v1/models for the OpenAI gateway. It lists the
+// models whose assets are locally available (preloaded or resident), using the
+// OpenAI list shape. FlashHub catalog browsing stays on the management API
+// (/api/v1/catalog). An Anthropic client (anthropic-version header) gets the
+// Anthropic list shape instead.
+func (s *Server) gatewayModels(w http.ResponseWriter, r *http.Request) {
+	entries := s.gatewayModelEntries(r.Context())
+	if r.Header.Get("anthropic-version") != "" {
+		writeAnthropicModelList(w, r, entries)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": entries})
+}
+
+// gatewayModel serves GET /v1/models/{id} from the same registry as the list
+// endpoint. Ids contain slashes, so the route uses a trailing wildcard. A valid
+// upstream model id that is not listed yet is resolved through the catalog.
+func (s *Server) gatewayModel(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	for _, m := range s.gatewayModelEntries(r.Context()) {
+		if m.ID != id {
+			continue
+		}
+		if r.Header.Get("anthropic-version") != "" {
+			writeJSON(w, http.StatusOK, anthropicModel(m))
+			return
+		}
+		writeJSON(w, http.StatusOK, m)
+		return
+	}
+	// A valid upstream model id may not be in the cached list yet. A missing
+	// bundle ref is still a 404: it must not be resolved through the catalog.
+	if !ref.IsFlashHub(id) {
+		if _, fail := s.resolveModel(r.Context(), id, r.Header.Get("X-Flashcli-Repo"), r.Header.Get("X-Flashcli-Version")); fail == nil {
+			m := OpenAIModel{ID: id, Object: "model", Created: time.Now().Unix(), OwnedBy: modelOwner}
+			if r.Header.Get("anthropic-version") != "" {
+				writeJSON(w, http.StatusOK, anthropicModel(m))
+				return
+			}
+			writeJSON(w, http.StatusOK, m)
+			return
+		} else if fail.Code != "model_not_found" && fail.Code != "invalid_model" {
+			fail.write(w)
+			return
+		}
+	}
+	if r.Header.Get("anthropic-version") != "" {
+		writeAnthropicError(w, http.StatusNotFound, "not_found_error", "model not found")
+		return
+	}
+	writeGatewayError(w, http.StatusNotFound, "model_not_found", "invalid_request_error", "model not found", id, "", 0)
+}
+
+// gatewayModelEntries builds the local model list shared by the list and detail
+// endpoints.
+func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
+	now := time.Now().Unix()
+	seen := map[string]bool{}
+	data := make([]OpenAIModel, 0)
+	add := func(id string, created int64, capabilities []string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		if created == 0 {
+			created = now
+		}
+		data = append(data, OpenAIModel{
+			ID: id, Object: "model", Created: created, OwnedBy: modelOwner,
+			Capabilities: append([]string(nil), capabilities...),
+		})
+	}
+
+	if s.Manager != nil {
+		for _, inst := range s.Manager.List() {
+			add(inst.Ref, inst.LoadedAt.Unix(), inst.Capabilities)
+		}
+	}
+	states := s.preloads().snapshot()
+	if s.Source != nil {
+		if models, err := s.Source.Models(ctx); err == nil {
+			for _, m := range models {
+				state := ""
+				if e, ok := states[m.Ref]; ok {
+					state = e.State
+				}
+				if !preloadedAssets(m) && state != preloadReady {
+					continue
+				}
+				add(m.Ref, 0, m.Capabilities)
+			}
+		}
+	}
+	// An explicit preload can succeed before the cache walker sees the marker
+	// (and tests use a fake puller); report the recorded intent too.
+	for refStr, e := range states {
+		if e.State == preloadReady {
+			add(refStr, 0, nil)
+		}
+	}
+	// The public catalog is the primary model list. Bundle refs that only exist
+	// locally are kept above for backwards compatibility.
+	if s.Catalog != nil {
+		deviceID := s.deviceQueryID(ctx)
+		for page := 1; page <= 20; page++ {
+			models, total, _, err := s.Catalog.ListModels(ctx, deviceID, "", 0, "", page, 100)
+			if err != nil {
+				break
+			}
+			for _, model := range models {
+				id := strings.TrimSpace(model.ModelName)
+				if id == "" && model.Organization.Name != "" && model.Name != "" {
+					id = model.Organization.Name + "/" + model.Name
+				}
+				add(id, 0, nil)
+			}
+			if len(models) < 100 || page*100 >= total {
+				break
+			}
+		}
+	}
+	sort.Slice(data, func(i, j int) bool { return data[i].ID < data[j].ID })
+	return data
+}
+
+func anthropicModel(m OpenAIModel) map[string]any {
+	created := m.Created
+	if created == 0 {
+		created = time.Now().Unix()
+	}
+	return map[string]any{
+		"type": "model", "id": m.ID, "display_name": m.ID,
+		"created_at": time.Unix(created, 0).UTC().Format(time.RFC3339),
+	}
+}
+
+// writeAnthropicModelList implements the Anthropic list shape and cursor
+// pagination. The gateway registry is small, so an unknown cursor returns an
+// empty page instead of an error.
+func writeAnthropicModelList(w http.ResponseWriter, r *http.Request, entries []OpenAIModel) {
+	limit := 20
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 1000 {
+			writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error",
+				"limit must be an integer between 1 and 1000")
+			return
+		}
+		limit = n
+	}
+
+	start, end := 0, len(entries)
+	before := false
+	switch {
+	case r.URL.Query().Get("after_id") != "":
+		if idx := modelIndex(entries, r.URL.Query().Get("after_id")); idx >= 0 {
+			start = idx + 1
+		} else {
+			start, end = 0, 0
+		}
+	case r.URL.Query().Get("before_id") != "":
+		before = true
+		if idx := modelIndex(entries, r.URL.Query().Get("before_id")); idx >= 0 {
+			end = idx
+		} else {
+			start, end = 0, 0
+		}
+	}
+
+	if end > start && end-start > limit {
+		if before {
+			start = end - limit
+		} else {
+			end = start + limit
+		}
+	}
+	page := entries[start:end]
+	data := make([]any, 0, len(page))
+	for _, m := range page {
+		data = append(data, anthropicModel(m))
+	}
+	first, last := "", ""
+	if len(page) > 0 {
+		first, last = page[0].ID, page[len(page)-1].ID
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": data, "has_more": end < len(entries),
+		"first_id": first, "last_id": last,
+	})
+}
+
+func modelIndex(entries []OpenAIModel, id string) int {
+	for i, m := range entries {
+		if m.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func writeAnthropicError(w http.ResponseWriter, status int, typ, message string) {
+	writeJSON(w, status, map[string]any{
+		"type":  "error",
+		"error": map[string]any{"type": typ, "message": message},
+	})
+}
+
+// inspectRef resolves bundle admission metadata through the scheduler's
+// injectable inspector (tests) or the real host inspector.
+func (s *Server) inspectRef(refStr string) (BundleInfo, error) {
+	if s.Inspect != nil {
+		return s.Inspect(refStr)
+	}
+	if s.Scheduler != nil && s.Scheduler.opts.Inspect != nil {
+		return s.Scheduler.opts.Inspect(refStr)
+	}
+	return inspectBundle(refStr)
+}
+
+// serveGateway validates and proxies one JSON inference request.
+func (s *Server) serveGateway(w http.ResponseWriter, r *http.Request, capability, upstreamPath string) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, gatewayMaxBody+1))
+	if err != nil {
+		writeGatewayError(w, http.StatusBadRequest, "invalid_request_error", "invalid_request_error", "cannot read request body", "", "", 0)
+		return
+	}
+	if len(body) > gatewayMaxBody {
+		writeGatewayError(w, http.StatusRequestEntityTooLarge, "request_too_large", "invalid_request_error", "request body is too large", "", "", 0)
+		return
+	}
+	var parsed struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		writeGatewayError(w, http.StatusBadRequest, "invalid_json", "invalid_request_error", "request body must be valid JSON", "", "", 0)
+		return
+	}
+	requested, fail := selectGatewayModel(parsed.Model, "")
+	if fail != nil {
+		fail.write(w)
+		return
+	}
+	resolved, fail := s.resolveRequestModel(r.Context(), r, requested)
+	if fail != nil {
+		fail.write(w)
+		return
+	}
+	if r.Header.Get("Content-Type") == "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	s.serveModelRequest(w, r, capability, upstreamPath, stripGatewayModelQuery(r.URL.RawQuery), resolved, bytes.NewReader(body), int64(len(body)))
+}
+
+// serveModelRequest runs the shared preload/resident/lease/proxy pipeline for
+// a request whose model has already been selected.
+func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capability, upstreamPath, rawQuery string, resolved ResolvedModel, body io.Reader, contentLength int64) {
+	refStr := resolved.Ref
+	if fail := s.prepareGateway(r.Context(), refStr, capability); fail != nil {
+		fail.write(w)
+		return
+	}
+	lease, gerr := s.acquireForRequest(r.Context(), refStr)
+	if gerr != nil {
+		gerr.write(w)
+		return
+	}
+	defer lease.Release()
+
+	endpoint, ok := s.Manager.Endpoint(refStr)
+	if !ok {
+		writeGatewayError(w, http.StatusServiceUnavailable, "model_starting", "server_busy",
+			"model endpoint is not ready", refStr, "", 2)
+		return
+	}
+	responseModel := resolved.Requested
+	if responseModel == "" {
+		responseModel = refStr
+	}
+	s.proxyGateway(w, r, endpoint, r.Method, upstreamPath, rawQuery, refStr, responseModel, body, contentLength)
+}
+
+// prepareGateway applies the auto-pull, serve and capability gates shared by
+// JSON, multipart, and WebSocket routes.
+func (s *Server) prepareGateway(ctx context.Context, refStr, capability string) *gatewayFailure {
+	if !s.assetsReady(ctx, refStr) && s.preloads().state(refStr) != preloadReady && !s.AutoPull {
+		return &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
+			Message: "model is not preloaded and auto_pull is disabled", Ref: refStr}
+	}
+	ready, jobID, err := s.ensurePreload(ctx, refStr, false)
+	if err != nil {
+		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_preparing", Type: "server_busy",
+			Message: err.Error(), Ref: refStr, Retry: 5}
+	}
+	if !ready {
+		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_preparing", Type: "server_busy",
+			Message: "model is being preloaded", Ref: refStr, JobID: jobID, Retry: s.preloadRetryAfter(jobID)}
+	}
+	info, err := s.inspectRef(refStr)
+	if err != nil {
+		return &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
+			Message: "model is not available: " + err.Error(), Ref: refStr}
+	}
+	if info.RunOnly {
+		return &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
+			Message: "bundle has no serve entry", Ref: refStr}
+	}
+	if capability != "" && !hasCapability(info.Capabilities, capability) {
+		return &gatewayFailure{Status: http.StatusBadRequest, Code: "unsupported_capability", Type: "invalid_request_error",
+			Message: fmt.Sprintf("model does not declare %s", capability), Ref: refStr}
+	}
+	if s.Scheduler == nil {
+		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
+			Message: "scheduler is not configured", Ref: refStr}
+	}
+	fmt.Fprintf(LogSink(), "gateway ready model=%s capability=%s\n", refStr, capability)
+	return nil
+}
+
+// gatewayFailure is a mapped gateway error.
+type gatewayFailure struct {
+	Status  int
+	Code    string
+	Type    string
+	Message string
+	Ref     string
+	JobID   string
+	Retry   int
+}
+
+func (e *gatewayFailure) write(w http.ResponseWriter) {
+	writeGatewayError(w, e.Status, e.Code, e.Type, e.Message, e.Ref, e.JobID, e.Retry)
+}
+
+// acquireForRequest waits for a resident according to resident_start_wait and
+// the queue timeout, then maps scheduler failures to OpenAI-style errors.
+func (s *Server) acquireForRequest(ctx context.Context, refStr string) (*Lease, *gatewayFailure) {
+	startWait := s.ResidentStartWaitSeconds
+	if startWait <= 0 {
+		startWait = 10
+	}
+	queueWait := s.QueueTimeoutSeconds
+	if queueWait < 0 {
+		queueWait = 0
+	}
+	wait := time.Duration(startWait+queueWait+1) * time.Second
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+
+	lease, err := s.Scheduler.Acquire(waitCtx, refStr)
+	if err == nil {
+		return lease, nil
+	}
+	if ctx.Err() != nil {
+		return nil, &gatewayFailure{Status: 499, Code: "client_closed", Type: "invalid_request_error", Message: "client closed the request"}
+	}
+	var pe *PlacementError
+	if errors.As(err, &pe) {
+		switch pe.Code {
+		case "queue_full":
+			return nil, &gatewayFailure{Status: http.StatusTooManyRequests, Code: "queue_full", Type: "server_busy",
+				Message: "the model queue is full", Ref: refStr, Retry: 5}
+		default:
+			retry := 0
+			if pe.Reason == reasonResourceExhausted {
+				retry = 5
+			}
+			msg := "no placement is currently available"
+			if pe.Reason != "" {
+				msg += ": " + pe.Reason
+			}
+			return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
+				Message: msg, Ref: refStr, Retry: retry}
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		if s.Scheduler.Resident(refStr) {
+			return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_starting", Type: "server_busy",
+				Message: "model is starting", Ref: refStr, Retry: 2}
+		}
+		return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
+			Message: "model is waiting for resources", Ref: refStr, Retry: 5}
+	}
+	return nil, &gatewayFailure{Status: http.StatusBadGateway, Code: "model_start_failed", Type: "server_error",
+		Message: err.Error(), Ref: refStr}
+}
+
+// proxyGateway forwards the request to the child serve endpoint and streams the
+// response. The child endpoint is never exposed to the caller. The method,
+// upstream path, and query are preserved so bundle-owned custom routes work
+// unchanged.
+func (s *Server) proxyGateway(w http.ResponseWriter, r *http.Request, endpoint, method, upstreamPath, rawQuery, refStr, responseModel string, body io.Reader, contentLength int64) {
+	target := strings.TrimRight(endpoint, "/") + upstreamPath
+	if rawQuery != "" {
+		target += "?" + rawQuery
+	}
+	// r.Context() is canceled when the client disconnects, so the derived
+	// context already propagates cancellation. The deprecated CloseNotifier
+	// path panics if CloseNotify is called after ServeHTTP returns.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	up, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		writeGatewayError(w, http.StatusInternalServerError, "proxy_error", "server_error", err.Error(), responseModel, "", 0)
+		return
+	}
+	if contentLength >= 0 {
+		up.ContentLength = contentLength
+	}
+	copyGatewayRequestHeaders(up.Header, r.Header)
+	client := &http.Client{}
+	resp, err := client.Do(up)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		writeGatewayError(w, http.StatusBadGateway, "proxy_error", "server_error", err.Error(), responseModel, "", 0)
+		return
+	}
+	defer resp.Body.Close()
+	copyGatewayHeaders(w.Header(), resp.Header)
+	if refStr != "" {
+		w.Header().Set("X-Flashcli-Bundle-Ref", refStr)
+	}
+	w.WriteHeader(resp.StatusCode)
+
+	contentType := resp.Header.Get("Content-Type")
+	flusher, _ := w.(http.Flusher)
+	hintOOM := false
+	if resp.StatusCode >= http.StatusBadRequest {
+		hintOOM = s.legacyNoVRAM(refStr)
+	}
+	switch {
+	case strings.Contains(contentType, "text/event-stream"):
+		rewriteSSEModel(resp.Body, w, responseModel, flusher, hintOOM)
+	case strings.Contains(contentType, "application/json"):
+		rewriteJSONModel(resp.Body, w, responseModel, hintOOM, resp.ContentLength)
+	default:
+		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+// copyGatewayRequestHeaders forwards the client request surface to the child
+// while stripping hop-by-hop headers, the gateway credentials, cookies, and
+// Accept-Encoding (so the Go client negotiates and decompresses the response).
+func copyGatewayRequestHeaders(dst, src http.Header) {
+	for name, values := range src {
+		switch strings.ToLower(name) {
+		case "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+			"te", "trailer", "transfer-encoding", "upgrade", "content-length", "accept-encoding",
+			"authorization", "x-flashcli-token", "x-flashcli-repo", "x-flashcli-version", "cookie":
+			continue
+		}
+		for _, v := range values {
+			dst.Add(name, v)
+		}
+	}
+}
+
+// legacyNoVRAM reports whether ref has no declared VRAM requirement. It is only
+// called for error responses, so the extra manifest read is rare.
+func (s *Server) legacyNoVRAM(refStr string) bool {
+	info, err := s.inspectRef(refStr)
+	return err == nil && info.MinVRAMMiB <= 0
+}
+
+func (s *Server) preloadRetryAfter(jobID string) int {
+	if s.Jobs == nil || jobID == "" {
+		return 5
+	}
+	j, ok := s.Jobs.Get(jobID)
+	if !ok {
+		return 5
+	}
+	j.mu.Lock()
+	started := j.StartedAt
+	state := j.State
+	events := append([]Event(nil), j.Events...)
+	j.mu.Unlock()
+	if state == "failed" {
+		return 0
+	}
+	age := time.Since(started)
+	if age < 0 {
+		age = 0
+	}
+	if pct, ok := lastProgressPercent(events); ok && pct > 0 && pct < 100 {
+		eta := age.Seconds() * (100 - pct) / pct
+		return clampInt(int(math.Ceil(eta)), 5, 60)
+	}
+	switch {
+	case age < time.Minute:
+		return 5
+	case age < 5*time.Minute:
+		return 15
+	case age < 15*time.Minute:
+		return 30
+	default:
+		return 60
+	}
+}
+
+func lastProgressPercent(events []Event) (float64, bool) {
+	for i := len(events) - 1; i >= 0; i-- {
+		msg := events[i].Message
+		idx := strings.LastIndex(msg, "%")
+		if idx <= 0 {
+			continue
+		}
+		start := idx - 1
+		for start >= 0 && (msg[start] >= '0' && msg[start] <= '9' || msg[start] == '.') {
+			start--
+		}
+		v, err := strconv.ParseFloat(msg[start+1:idx], 64)
+		if err == nil {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func hasCapability(capabilities []string, want string) bool {
+	for _, cap := range capabilities {
+		if cap == want {
+			return true
+		}
+	}
+	return false
+}
+
+func writeGatewayError(w http.ResponseWriter, status int, code, typ, message, model, jobID string, retry int) {
+	if retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+	}
+	if jobID != "" {
+		w.Header().Set("X-Flashcli-Preload-Job", jobID)
+	}
+	fmt.Fprintf(LogSink(), "gateway error %d %s model=%s %s\n", status, code, model, message)
+	errObj := map[string]any{"message": message, "type": typ, "code": code}
+	if model != "" {
+		errObj["model"] = model
+	}
+	if jobID != "" {
+		errObj["job_id"] = jobID
+	}
+	writeJSON(w, status, map[string]any{"error": errObj})
+}
+
+func copyGatewayHeaders(dst, src http.Header) {
+	for name, values := range src {
+		switch strings.ToLower(name) {
+		case "connection", "transfer-encoding", "content-length", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade":
+			continue
+		}
+		for _, v := range values {
+			dst.Add(name, v)
+		}
+	}
+}
+
+// rewriteJSONModel rewrites the top-level `model` field when the payload is
+// small enough to buffer. Larger payloads are streamed unchanged so a custom
+// route's JSON result is never truncated.
+func rewriteJSONModel(src io.Reader, w io.Writer, refStr string, hintOOM bool, contentLength int64) {
+	const limit = gatewayMaxBody
+	if contentLength > limit {
+		_, _ = io.Copy(w, src)
+		return
+	}
+	var buf bytes.Buffer
+	n, err := io.CopyN(&buf, src, limit+1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		_, _ = w.Write(buf.Bytes())
+		return
+	}
+	if n > limit {
+		_, _ = w.Write(buf.Bytes())
+		_, _ = io.Copy(w, src)
+		return
+	}
+	blob := buf.Bytes()
+	if hintOOM && looksLikeOOM(string(blob)) {
+		blob = addOOMHint(blob)
+	}
+	if out, ok := rewriteModelBlob(blob, refStr); ok {
+		_, _ = w.Write(out)
+		return
+	}
+	_, _ = w.Write(blob)
+}
+
+// addOOMHint appends actionable guidance to an error payload from a legacy
+// bundle that does not declare resources.min_vram_mib.
+func addOOMHint(blob []byte) []byte {
+	const hint = "the bundle does not declare resources.min_vram_mib; set it to its measured peak VRAM so flashserver can place it safely"
+	var v map[string]any
+	if err := json.Unmarshal(blob, &v); err != nil {
+		return blob
+	}
+	switch errValue := v["error"].(type) {
+	case map[string]any:
+		if msg, ok := errValue["message"].(string); ok && msg != "" {
+			errValue["message"] = msg + " (" + hint + ")"
+		} else {
+			errValue["hint"] = hint
+		}
+	case string:
+		v["error"] = errValue + " (" + hint + ")"
+	default:
+		v["hint"] = hint
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return blob
+	}
+	return out
+}
+
+func rewriteModelBlob(blob []byte, refStr string) ([]byte, bool) {
+	var v map[string]any
+	if err := json.Unmarshal(blob, &v); err != nil {
+		return nil, false
+	}
+	// Only rewrite a string model id. Custom routes may use `model` for a
+	// structured object; leaving it untouched avoids corrupting their payload.
+	if _, ok := v["model"].(string); !ok {
+		return nil, false
+	}
+	v["model"] = refStr
+	out, err := json.Marshal(v)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func rewriteSSEModel(src io.Reader, w io.Writer, refStr string, flusher http.Flusher, hintOOM bool) {
+	scanner := bufio.NewScanner(src)
+	scanner.Buffer(make([]byte, 64*1024), gatewayMaxBody)
+	for scanner.Scan() {
+		line := strings.TrimSuffix(scanner.Text(), "\r")
+		if strings.HasPrefix(line, "data:") {
+			payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if payload != "" && payload != "[DONE]" {
+				updated := payload
+				if hintOOM && looksLikeOOM(payload) {
+					updated = string(addOOMHint([]byte(payload)))
+				}
+				if out, ok := rewriteModelBlob([]byte(updated), refStr); ok {
+					line = "data: " + string(out)
+				} else if updated != payload {
+					line = "data: " + updated
+				}
+			}
+		}
+		if _, err := io.WriteString(w, line+"\n"); err != nil {
+			return
+		}
+		if line == "" && flusher != nil {
+			flusher.Flush()
+		}
+	}
+}
+
+// serveMultipart buffers a bounded multipart body, extracts `model`, and
+// forwards the exact body to the child.
+func (s *Server) serveMultipart(w http.ResponseWriter, r *http.Request, capability, upstreamPath string) {
+	requested, body, fail := s.readMultipartModel(w, r)
+	if fail != nil {
+		fail.write(w)
+		return
+	}
+	requested, fail = selectGatewayModel(requested, "")
+	if fail != nil {
+		fail.write(w)
+		return
+	}
+	resolved, fail := s.resolveRequestModel(r.Context(), r, requested)
+	if fail != nil {
+		fail.write(w)
+		return
+	}
+	s.serveModelRequest(w, r, capability, upstreamPath, stripGatewayModelQuery(r.URL.RawQuery), resolved, bytes.NewReader(body), int64(len(body)))
+}
+
+// readMultipartModel buffers the multipart body (up to the upload limit) and
+// extracts the `model` part without consuming the body the child must receive.
+func (s *Server) readMultipartModel(w http.ResponseWriter, r *http.Request) (string, []byte, *gatewayFailure) {
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
+		return "", nil, &gatewayFailure{Status: http.StatusBadRequest, Code: "invalid_multipart", Type: "invalid_request_error",
+			Message: "expected multipart/form-data with a boundary"}
+	}
+	limit := s.maxUploadBytes()
+	var buf bytes.Buffer
+	reader := multipart.NewReader(io.TeeReader(http.MaxBytesReader(w, r.Body, limit), &buf), params["boundary"])
+	refStr := ""
+	for {
+		part, perr := reader.NextPart()
+		if perr == io.EOF {
+			break
+		}
+		if perr != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(perr, &maxErr) {
+				return "", nil, &gatewayFailure{Status: http.StatusRequestEntityTooLarge, Code: "request_too_large", Type: "invalid_request_error",
+					Message: "multipart body is too large"}
+			}
+			return "", nil, &gatewayFailure{Status: http.StatusBadRequest, Code: "invalid_multipart", Type: "invalid_request_error",
+				Message: "cannot parse multipart body: " + perr.Error()}
+		}
+		if part.FormName() == "model" {
+			value, _ := io.ReadAll(io.LimitReader(part, 512))
+			refStr = strings.TrimSpace(string(value))
+		} else {
+			_, _ = io.Copy(io.Discard, part)
+		}
+		_ = part.Close()
+	}
+	return refStr, buf.Bytes(), nil
+}
+
+func (s *Server) maxUploadBytes() int64 {
+	if s.MaxUploadBytes > 0 {
+		return s.MaxUploadBytes
+	}
+	return defaultGatewayMaxUpload
+}
+
+// serveRealtime proxies WS /v1/realtime. The model is a FlashHub namespace/model
+// or a bundle ref in the query string; it is validated, preloaded and leased
+// before the upgrade.
+func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
+	requested := strings.TrimSpace(r.URL.Query().Get("model"))
+	if requested == "" {
+		writeGatewayError(w, http.StatusBadRequest, "model_required", "invalid_request_error", "model is required", "", "", 0)
+		return
+	}
+	resolved, fail := s.resolveRequestModel(r.Context(), r, requested)
+	if fail != nil {
+		fail.write(w)
+		return
+	}
+	refStr := resolved.Ref
+	if fail := s.prepareGateway(r.Context(), refStr, "openai.realtime"); fail != nil {
+		fail.write(w)
+		return
+	}
+	lease, gerr := s.acquireForRequest(r.Context(), refStr)
+	if gerr != nil {
+		gerr.write(w)
+		return
+	}
+	defer lease.Release()
+	endpoint, ok := s.Manager.Endpoint(refStr)
+	if !ok {
+		writeGatewayError(w, http.StatusServiceUnavailable, "model_starting", "server_busy",
+			"model endpoint is not ready", refStr, "", 2)
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	wsURL := strings.Replace(strings.TrimRight(endpoint, "/"), "http", "ws", 1) + "/v1/realtime"
+	if r.URL.RawQuery != "" {
+		wsURL += "?" + r.URL.RawQuery
+	}
+	target, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		writeGatewayError(w, http.StatusBadGateway, "proxy_error", "server_error",
+			"cannot reach the model realtime endpoint", refStr, "", 0)
+		return
+	}
+	defer target.Close(websocket.StatusNormalClosure, "")
+	w.Header().Set("X-Flashcli-Bundle-Ref", refStr)
+	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	defer client.Close(websocket.StatusNormalClosure, "")
+
+	errc := make(chan error, 2)
+	go pipeWebSocket(ctx, client, target, errc)
+	go pipeWebSocket(ctx, target, client, errc)
+	<-errc
+	cancel()
+}
+
+func pipeWebSocket(ctx context.Context, src, dst *websocket.Conn, errc chan<- error) {
+	for {
+		typ, data, err := src.Read(ctx)
+		if err != nil {
+			errc <- err
+			return
+		}
+		if err := dst.Write(ctx, typ, data); err != nil {
+			errc <- err
+			return
+		}
+	}
+}

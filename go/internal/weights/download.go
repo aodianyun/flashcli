@@ -7,6 +7,7 @@ package weights
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -16,10 +17,47 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
 // HTTPClient is used for all downloads; replaceable in tests.
-var HTTPClient = &http.Client{}
+//
+// Downloads deliberately use HTTP/1.1: XetHub-style CDNs throttle a single
+// HTTP/2 connection, so multiplexing all ranges over one connection defeats
+// the multi-connection downloader. HTTP/1.1 gives each range its own TCP
+// connection.
+var HTTPClient = &http.Client{Transport: newDownloadTransport(), CheckRedirect: noDownloadReferer}
+
+// downloadUserAgent is a browser UA. Some CDNs throttle or reject Go's default
+// "Go-http-client" UA much more aggressively than a browser UA.
+const downloadUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+func noDownloadReferer(req *http.Request, _ []*http.Request) error {
+	// Go adds a Referer header on redirects. It is unnecessary for signed CDN
+	// URLs and some edges treat it as a hotlink.
+	req.Header.Del("Referer")
+	return nil
+}
+
+func setDownloadUserAgent(req *http.Request) {
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", downloadUserAgent)
+	}
+}
+
+func newDownloadTransport() *http.Transport {
+	base, _ := http.DefaultTransport.(*http.Transport)
+	tr := base.Clone()
+	tr.ForceAttemptHTTP2 = false
+	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	tr.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}}
+	tr.MaxIdleConns = 512
+	tr.MaxIdleConnsPerHost = 256
+	tr.IdleConnTimeout = 90 * time.Second
+	tr.DialContext = newDownloadDialer().DialContext
+	return tr
+}
 
 type remoteFile struct {
 	Path string
@@ -272,7 +310,12 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 	start := int64(0)
 	if info, err := os.Stat(tmp); err == nil {
 		start = info.Size()
-		if size > 0 && start >= size {
+		// Chunked downloads keep part files next to a full-size .incomplete
+		// file. A full size alone does not mean the file is complete.
+		if _, err := os.Stat(chunkPath(destPath, 0)); err == nil {
+			start = 0
+		}
+		if start > 0 && size > 0 && start >= size {
 			if start == size {
 				return os.Rename(tmp, destPath)
 			}
@@ -281,7 +324,65 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	// Optional accelerator (m314dl). Any failure falls back to the built-in
+	// downloader; the file is left in .incomplete so the fallback resumes.
+	var accelerated int64
+	if acceleratorEligible(destPath, start, size) {
+		reported, aerr := downloadWithM314DL(ctx, url, destPath, size, headers, onBytes)
+		if aerr == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		accelerated = reported
+		if !errors.Is(aerr, errAcceleratorUnavailable) {
+			progress.Warn("weights: download accelerator failed (%v); using the built-in downloader", aerr)
+		}
+		// A stale m314dl checkpoint would make a later run truncate the bytes
+		// the built-in downloader appended, so drop it before falling back.
+		clearAcceleratorState(destPath)
+		if info, err := os.Stat(tmp); err == nil {
+			start = info.Size()
+		} else {
+			start = 0
+		}
+		if size > 0 && start > 0 && start >= size {
+			if start == size {
+				return os.Rename(tmp, destPath)
+			}
+			_ = os.Remove(tmp)
+			start = 0
+		}
+	}
+
+	// Large files: fetch ranges over several connections, resuming from an
+	// existing contiguous .incomplete prefix. Servers without Range support
+	// fall back to one stream below.
+	prefixReported := false
+	if size >= parallelMinBytes() && start < size {
+		if start > 0 && onBytes != nil {
+			if extra := start - accelerated; extra > 0 {
+				onBytes(int(extra))
+			}
+			prefixReported = true
+		}
+		watch := newStallWatch()
+		err := downloadFileParallel(ctx, url, destPath, size, start, headers, onBytes, watch)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, errRangeUnsupported) {
+			return err
+		}
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	watch := newStallWatch()
+	go watch.run(runCtx, cancel)
+
+	req, err := http.NewRequestWithContext(runCtx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
@@ -290,6 +391,7 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 			req.Header.Add(k, v)
 		}
 	}
+	setDownloadUserAgent(req)
 	if start > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", start))
 	}
@@ -323,13 +425,18 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 	if err != nil {
 		return err
 	}
-	if start > 0 && onBytes != nil {
-		onBytes(int(start))
+	// Report the resumed prefix unless the parallel path already did (and the
+	// accelerator may have reported some of these bytes).
+	if !prefixReported {
+		if extra := start - accelerated; extra > 0 && onBytes != nil {
+			onBytes(int(extra))
+		}
 	}
 	buf := make([]byte, 1<<20)
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
+			watch.touch()
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				out.Close()
 				return werr
@@ -343,6 +450,9 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 		}
 		if rerr != nil {
 			out.Close()
+			if watch.expired() {
+				return watch.error(url)
+			}
 			return rerr
 		}
 	}
