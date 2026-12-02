@@ -32,7 +32,7 @@ Native desktop client for `flashserver`, built with Rust + [egui/eframe](https:/
 - Destructive actions (stop service, disable auto-start, unload model, quit) require confirmation.
 - Live data: WebSocket `/api/v1/ws` streams system, model, storage, mirror and job state; HTTP is used for commands and on-demand queries only (no polling).
 - Load progress shows the bundle ref, current phase (bundle sync, Python runtime/venv, weights), file/byte counts and percentage. Checksum-mismatched downloads are retried. A completed load banner disappears after a few seconds.
-- Downloads are serialized; load/download actions are disabled while a job is active and the current row shows "加载中…/下载中…".
+- Downloads are serialized; load/preload actions are disabled while a job is active; the local row shows "加载中…" and the Hub row shows "预加载中…".
 - Model size is Bundle + per-model runtime + weights. Weights are shared by `source/repo@revision` and may be repeated across rows, while model totals de-dupe by weights key. Runtime directories are per bundle/version. Settings shows the grouped shared cache (downloads + base Python + uv); model bundles/weights/runtimes are cleaned from the Models page.
 
 ## Build (Windows)

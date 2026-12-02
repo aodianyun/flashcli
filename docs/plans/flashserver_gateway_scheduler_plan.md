@@ -5,24 +5,17 @@
 The contract is [../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md). This
 document is the execution plan; the spec wins on every behavior question.
 
-## 0. Status (2026-11-30)
+## 0. Status (2026-12-02)
 
-M0–M7 are implemented on `feat/flashserver-scheduler` and covered by unit,
-integration, and real-GPU acceptance tests. Upstream FlashHub model ids and the
-internal device identity landed after M7: see
+M0–M7 shipped in **v1.0.13.20261202** and are covered by unit, integration, and
+real-GPU acceptance tests. Upstream FlashHub model ids and the internal device
+identity are specified in
 [../device_identity_spec.md](../device_identity_spec.md) and
-[../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md);
-the milestone text below remains the delivery record. Remaining work is
-release-only:
-
-- merge the branch into `dev` and run `bash scripts/test.sh release` on the
-  merged commit;
-- publish a real category bundle that exercises a custom `/v1/*` route end to
-  end (today the custom-path acceptance uses a real `ServeEngine` fixture);
-- cut the host release from `main` with release notes and installers.
-
-The sections below remain the delivery record and the rules new changes must
-keep following.
+[../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md).
+The only remaining delivery item is a real category bundle that exercises a
+custom `/v1/*` route end to end; the custom-path acceptance currently uses a
+real `ServeEngine` fixture. The milestone text below remains the delivery
+record and the rules new changes must keep following.
 
 ## 1. Goal
 

@@ -30,16 +30,18 @@ Native-only bundles have no Python entry at all (see §5).
 
 ## 2. Recommended environment (mirrors)
 
-**Hardware**
+### Hardware
 
 | Bundle | GPU | CUDA userland | Notes |
 |--------|-----|---------------|-------|
 | `pi05_libero` | SM120 (Blackwell) | **cu130 only** | per-environment root (`sm120-cu130-linux-x86_64-py312/`) |
 | `higgs_audio` | SM120 (Blackwell) | **cu130 only** | Python 3.10 |
 
-**Software:** Linux x86_64 · Docker + NVIDIA Container Toolkit (matrix releases run in containers) · Go ≥ 1.24 (host) · bundle venvs pin their own `python_abi`.
+### Software
 
-**Restricted network (recommended):**
+Linux x86_64 · Docker + NVIDIA Container Toolkit (matrix releases run in containers) · Go ≥ 1.24 (host) · bundle venvs pin their own `python_abi`.
+
+### Restricted network (mirrors)
 
 ```bash
 # install flashcli (Gitee + mirrors)
@@ -152,7 +154,7 @@ Full field reference: [bundle_publish_standard.md](bundle_publish_standard.md).
 
 **Goal:** build one env's native libs on the host GPU and iterate on the entry.
 
-**A — build native**
+### Step A — build native
 
 ```bash
 cd flashcli
@@ -163,14 +165,14 @@ bash bundles/pi05_libero/build.sh --repo-root "$FLASHRT_REPO" -j "$(nproc)"
 Python bundles stage FlashRT pybind extensions and `flash_rt/` into the declared environment runtime directory.
 Native bundles build the Python-free C libraries (e.g. FA2 raw → `flashrt_exec`/producer → Nexus) and stage them under `runtime/<runtime-dir>/substrate/`.
 
-**B — validate manifest + layout**
+### Step B — validate manifest + layout
 
 ```bash
 export BUNDLE="$(pwd)/bundles/pi05_libero"
 flashcli bundle validate "$BUNDLE"
 ```
 
-**C — pull weights + smoke**
+### Step C — pull weights + smoke
 
 ```bash
 export HF_ENDPOINT=https://hf-mirror.com
@@ -200,6 +202,8 @@ bash scripts/release_bundle.sh --bundle pi05_libero --clean
 
 Equivalent to `cd bundles/<name> && bash release.sh --clean`. It runs the bundle's `build.sh`, then packs only the staged, manifest-declared runtime directory. Pass `--matrix` for the full Docker/multi-CUDA matrix release.
 
+### Script stages
+
 | Stage | Action | Output |
 |-------|--------|--------|
 | 1. Read `release-matrix.env` | SM, CUDA tags, Python ABI, Docker images, pack files | matrix dims |
@@ -217,11 +221,24 @@ bash scripts/release_bundle.sh --bundle pi05_libero --matrix --clean
 
 `--clean` removes `lib/`, `dist/`, `.build*` to avoid stale caches. `pack.sh` also accepts `--all-envs` / `--verify-matrix` for a full matrix pack. Matrix verification follows the runtime paths declared in the manifest, so both the conventional root `runtime/<env-key>/` layout and per-environment roots are verified.
 
-Background run + logs:
+### Background run + logs
 
 ```bash
 bash scripts/run_bg.sh --name release-pi05 -- bash scripts/release_bundle.sh --bundle pi05_libero --clean
 bash scripts/run_bg.sh --name release-pi05 --tail
+```
+
+### Output directory
+
+```text
+bundles/pi05_libero/dist/
+├── flashcli-bundle.json
+└── sm120-cu130-linux-x86_64-py312/
+    ├── run.py
+    ├── _pi05_compat.py
+    ├── flash_rt/
+    ├── flash_rt_kernels-...so
+    └── flash_rt_fa2-...so
 ```
 
 **Keep `dist/` minimal.** Do not ship `build.sh`, `.build*/`, tests, refs, caches, or unused FlashRT models/frontends. Build scripts must stage a minimal publish tree (including `flash_rt/` when present); `pack` copies only `RELEASE_PACK_FILES` + the selected runtime cell.

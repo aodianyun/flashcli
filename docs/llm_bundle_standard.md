@@ -2,8 +2,8 @@
 
 <p align="right"><strong>English</strong> · <a href="llm_bundle_standard.zh-CN.md">简体中文</a></p>
 
-> **Archived.** This page is kept for historical reference only and is not part
-> of the doc index. The authoritative spec is
+> **Archived.** This page is kept for historical reference and is listed as
+> archived in the [documentation index](README.md). The authoritative spec is
 > [bundle_serve_protocols.md](bundle_serve_protocols.md).
 
 Applies to model bundles served by `flashcli serve` that expose OpenAI and/or

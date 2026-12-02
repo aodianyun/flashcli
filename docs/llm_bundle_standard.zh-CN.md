@@ -2,8 +2,8 @@
 
 <p align="right"><a href="llm_bundle_standard.md">English</a> · <strong>简体中文</strong></p>
 
-> **已归档。** 本页仅保留作历史参考，不在文档索引中。权威规范见
-> [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。
+> **已归档。** 本页仅保留作历史参考，并在[文档索引](README.zh-CN.md)中列为归档；
+> 权威规范见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。
 
 适用于通过 `flashcli serve` 对外提供 OpenAI 和/或 Anthropic API 的模型 bundle：
 文本 LLM、embedding、moderation、音频、图像、视频和 realtime。通用打包规则

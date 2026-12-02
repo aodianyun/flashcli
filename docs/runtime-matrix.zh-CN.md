@@ -63,13 +63,15 @@ dist/
 https://flashhub-api.aodianyun.com/api/v1/repos/flashcli-bundle/pi05_libero:1.0.6
 ```
 
-### FA2（pi05_libero）
+## pi05_libero
 
-**SM120**；manifest 含 `sm120-cu130` runtime 档。
+**GPU**：SM120（Blackwell）。**CUDA**：仅 cu130。
 
-| CUDA 线 | FA2 / 内核策略 |
-|---------|----------------|
-| **cu130**（SM120） | FA2/kernels 为 sm120 构建；per-environment 根目录 |
+Host key：`sm120-cu130-linux-x86_64-py312`。检查：`flashcli models show flashcli-bundle/pi05_libero:1.0.6`。
+
+上传 `dist/` 到 FlashHub；用户固定 `flashcli-bundle/pi05_libero:<version>`。
+
+FA2/kernels 按 sm120 构建，使用 per-environment 根目录。
 
 ## 矩阵构建（通用脚本）
 

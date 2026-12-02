@@ -46,7 +46,7 @@ sudo flashserver-setup
 curl -s http://127.0.0.1:8790/health
 ```
 
-预加载模型（桌面：模型 → 加载）；resident 由调度器按需启动：
+预加载模型（桌面：模型 → 预加载）；resident 由调度器按需启动：
 
 ```bash
 curl -H 'Content-Type: application/json' \

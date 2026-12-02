@@ -104,6 +104,7 @@ required capabilities and the paths or modules it selects.
 | `runtime` | runtime matrix | root, C compiler | Install/runtime changes |
 | `flashrt` | FlashRT ABI echo | FlashRT headers | Native ABI changes |
 | `desktop` | real Windows UI Automation with separate preload/unload, UI, and scheduler flows (per-flow timeout) | Windows, built exe, GPU, three cached serve models | Desktop changes |
+| `release-windows` | real desktop release build + Inno Setup installer | Windows, cargo, Inno Setup 6 | Windows packaging gate |
 | `release` | unit, contract, integration, gateway, bundle, flashhub, release, plus the GPU scheduler matrix when a GPU is visible | Network + Linux; GPU optional | Publish gate |
 | `release-gpu` | `release` with the GPU scheduler matrix **required** | GPU | Publish gate on a GPU host; fails without a GPU |
 | `bench` | benchmark helpers | — | Manual performance work |

@@ -244,6 +244,25 @@ sequenceDiagram
 清单存在但**不完整时绝不接受**，即使宽松的 bundle 就绪判定会通过；中断的下载可凭已记录的
 预期集续传。
 
+## 权重下载传输（内置 + m314dl 加速器）
+
+`go/internal/weights` 负责传输层；Hub 协议（列表、解析 URL、token、allow_patterns、manifest）保持不变。
+
+- **内置下载器（始终可用）。** 大文件按 4 MiB 分片，通过 HTTP/1.1、最多 64 个连接、浏览器
+  User-Agent、单次重定向解析、每个分片的 part 文件支持续传，并带 stall watchdog。小文件或
+  不支持 Range 的服务器使用单流。
+- **m314dl 加速器（可选）。** `host` 按 `FLASHCLI_M314DL_BIN` → `PATH` →
+  `~/.flashcli/tools/m314dl/<version>/` → 按需从 Gitee 镜像、再到上游 GitHub release 的顺序
+  解析。压缩包用 `go/internal/m314dl/m314dl.go` 中固定的 SHA-256 表校验。它以
+  `m314dl -rpc` 在 loopback 上运行，带随机 token；每个文件是一个 RPC job（`POST /add`、
+  `GET /jobs`、`GET /jobs/{id}` 获取完整日志、`POST /jobs/{id}/stop`）。
+- **回退契约。** 任何失败（不可用、校验和、job 错误、stall）都对该文件回退到内置下载器。
+  文件仍走正常 `.incomplete` 路径，因此取消的加速器任务可用 m314dl 续传，失败的任务可用
+  内置下载器续传。每个进程只尝试解析一次；多分片模型不会逐文件重试镜像。
+- **镜像。** `scripts/mirror_m314dl.sh` 把固定 release 镜像到 Gitee `aodiansoft/flashcli`
+  仓库的 `tools-m314dl-v<version>` 下（assets + `checksums.txt` + MIT `LICENSE` +
+  `index.json`）。host 先试该镜像，再试上游 GitHub；镜像缺失不致命。
+
 ## Bundle venv 安装器（uv）
 
 bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv **不随 flashcli 发布**：`uv.Ensure` 依次解析 `FLASHCLI_UV_BIN` → `PATH` 上的 `uv` → 已供给的副本；否则从配置的 PyPI 索引（国内镜像）按需下载并校验 sha256，安装到 `~/.flashcli/tools/uv/<version>/`。
