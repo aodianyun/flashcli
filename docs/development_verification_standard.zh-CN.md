@@ -161,7 +161,7 @@ heavy/network 标志，以及 `dist/e2e-pass.json` 中的 `strict=true` 与 `ski
 
 | 变更 | 必须处理 |
 |---|---|
-| HTTP API（`/v1/*`、`/api/v1/*`） | 更新 `go/internal/server/openapi.yaml`（**唯一**契约，嵌入并通过 `/openapi.yaml` 提供）；更新 `docs/flashserver-api.md` + `.zh-CN.md`、`go/internal/server/web/docs.html`、桌面调用方和验收/单元测试；grep 旧路径并确认返回 404。 |
+| HTTP API（`/v1/*`、`/api/v1/*`） | 更新 `go/internal/server/openapi.yaml`（**唯一**契约，嵌入并通过 `/openapi.yaml` 提供）；更新 `docs/flashserver-api.md` + `.zh-CN.md`（`/docs` 会自动渲染契约）、桌面调用方和验收/单元测试；grep 旧路径并确认返回 404。 |
 | CLI 命令/参数 | 命令帮助 + CLI 测试；命令面变化时更新 `tests/contract/conformance/test_command_parity.py`。 |
 | 桌面行为 | `desktop/README.md`、`docs/flashserver-desktop.md` + `.zh-CN.md`、`cargo test`；UI 变化运行 `desktop` profile。 |
 | Bundle manifest / 执行 ABI | 权威 spec + `.zh-CN.md`、bundle `README`/`BUILD`、`flashcli bundle validate`、conformance fixtures。 |

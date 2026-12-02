@@ -73,8 +73,9 @@
 
 - `go/internal/server/openapi.yaml` 是 HTTP 契约的**唯一**来源，嵌入 daemon 并通过
   `/openapi.yaml` 提供。不要在 `docs/` 下再存一份。
-- 端点或 schema 变更还要更新 `docs/flashserver-api.md` + `.zh-CN.md`，以及内嵌控制台
-  参考页 `go/internal/server/web/docs.html`。它们不会从 OpenAPI 自动生成。
+- 端点或 schema 变更还要更新 `docs/flashserver-api.md` + `.zh-CN.md`。`/docs` 使用
+  内嵌 Swagger UI（`go/internal/server/web/swagger/`）直接渲染 `/openapi.yaml`，
+  不再维护第二份路由表或 schema 副本。
 - 删除或重命名端点时，全仓搜索旧路径，增加验收测试确认已不可用，并确认返回 404。
 - 用户可见变更要写入权威 spec，不能只改 API 参考。
 

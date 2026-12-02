@@ -1,49 +1,57 @@
 package server
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
-var (
-	openapiPathRe = regexp.MustCompile(`(?m)^  (/[^:\n]+):\s*$`)
-	pathVarRe     = regexp.MustCompile(`\{[^}]+\}`)
-)
+var openapiPathRe = regexp.MustCompile(`(?m)^  (/[^:\n]+):\s*$`)
 
-func normalizeDocPath(path string) string {
-	return pathVarRe.ReplaceAllString(strings.TrimSpace(path), "{x}")
+// TestDocsPageUsesOpenAPI guarantees that /docs renders the embedded Swagger
+// UI against the authoritative /openapi.yaml. There is no second hand-written
+// route list, parameter table, or schema copy to drift.
+func TestDocsPageUsesOpenAPI(t *testing.T) {
+	docs := renderOpenAPIDocs()
+	for _, want := range []string{
+		"/ui/swagger/swagger-ui.css",
+		"/ui/swagger/swagger-ui-bundle.js",
+		`url: "/openapi.yaml"`,
+		"FlashServer API",
+	} {
+		if !strings.Contains(docs, want) {
+			t.Errorf("docs page is missing %q", want)
+		}
+	}
+	for _, name := range []string{
+		"swagger/swagger-ui.css",
+		"swagger/swagger-ui-bundle.js",
+		"swagger/LICENSE",
+	} {
+		blob, err := readWeb(name)
+		if err != nil || len(blob) == 0 {
+			t.Fatalf("embedded docs asset %s: %v (%d bytes)", name, err, len(blob))
+		}
+	}
+
+	paths := openapiPathRe.FindAllStringSubmatch(string(openapiDoc), -1)
+	if len(paths) < 30 {
+		t.Fatalf("parsed only %d OpenAPI paths", len(paths))
+	}
+	if strings.Contains(string(openapiDoc), "$REPLACE") {
+		t.Fatal("openapi.yaml contains a placeholder")
+	}
 }
 
-// TestGeneratedDocsCoverOpenAPI guarantees that /docs is rendered from the
-// authoritative openapi.yaml and includes every path in it. There is no second
-// hand-written route list to drift.
-func TestGeneratedDocsCoverOpenAPI(t *testing.T) {
-	openapi := map[string]bool{}
-	var rawPaths []string
-	for _, match := range openapiPathRe.FindAllStringSubmatch(string(openapiDoc), -1) {
-		openapi[normalizeDocPath(match[1])] = true
-		rawPaths = append(rawPaths, strings.TrimSpace(match[1]))
+func TestOpenAPIServesRunningVersion(t *testing.T) {
+	blob := openAPIBytes()
+	if !bytes.Contains(blob, []byte("  version: "+version.Version+"\n")) {
+		t.Fatalf("openapi.yaml does not serve the running version %s", version.Version)
 	}
-	if len(openapi) < 30 {
-		t.Fatalf("parsed only %d OpenAPI paths", len(openapi))
-	}
-	docs := renderOpenAPIDocs()
-	for _, path := range rawPaths {
-		if !strings.Contains(docs, path) {
-			t.Errorf("generated docs is missing OpenAPI path %s", path)
-		}
-	}
-	for _, required := range []string{
-		"/v1/models", "/v1/chat/completions", "/api/v1/models",
-		"/api/v1/models/preload", "/api/v1/models/unload", "/api/v1/models/clean",
-		"/api/v1/catalog", "/api/v1/ws", "/api/v1/system", "/api/v1/settings",
-	} {
-		if !strings.Contains(docs, required) {
-			t.Errorf("generated docs is missing required route %s", required)
-		}
-	}
-	if strings.Contains(docs, "1.0.6.2026.11.06") || strings.Contains(docs, "1 Hz") {
-		t.Fatal("generated docs contains stale boilerplate")
+	if bytes.Contains(blob, []byte("  version: 1.0.12.20261130")) {
+		t.Fatal("openapi.yaml still serves the previous release version")
 	}
 }

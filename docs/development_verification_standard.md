@@ -171,7 +171,7 @@ environment. A release gate checks the commit, heavy/network flags,
 
 | Change | Required work |
 |---|---|
-| HTTP API (`/v1/*`, `/api/v1/*`) | Update `go/internal/server/openapi.yaml` (the **single** contract; embedded and served at `/openapi.yaml`). Update `docs/flashserver-api.md` + `.zh-CN.md`, `go/internal/server/web/docs.html`, the desktop caller, and an acceptance/unit test. Grep the old path and confirm it returns 404. |
+| HTTP API (`/v1/*`, `/api/v1/*`) | Update `go/internal/server/openapi.yaml` (the **single** contract; embedded and served at `/openapi.yaml`). Update `docs/flashserver-api.md` + `.zh-CN.md` (`/docs` renders the contract automatically), the desktop caller, and an acceptance/unit test. Grep the old path and confirm it returns 404. |
 | CLI command/flag | Command help + CLI tests; `tests/contract/conformance/test_command_parity.py` if the command surface changed. |
 | Desktop behavior | `desktop/README.md`, `docs/flashserver-desktop.md` + `.zh-CN.md`, `cargo test`; run the `desktop` profile for UI changes. |
 | Bundle manifest / execution ABI | Authoritative spec + `.zh-CN.md`, bundle `README`/`BUILD`, `flashcli bundle validate`, conformance fixtures. |

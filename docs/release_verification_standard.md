@@ -18,9 +18,12 @@ release**. Development checks before merge are separate: see
 
 ## 2. Versioning
 
-- Bump **both** `[project].version` in `pyproject.toml` and `version` in
-  `desktop/Cargo.toml` on `dev`. The desktop value is the three-part prefix
-  (for example `1.0.9`); packaging fails if they diverge.
+- Bump `[project].version` in `pyproject.toml` (the single source), `version`
+  in `desktop/Cargo.toml` (three-part prefix, for example `1.0.9`), and
+  `info.version` in `go/internal/server/openapi.yaml` on `dev`. Packaging
+  fails if the desktop prefix diverges; `tests/unit/server/test_version_sync.py`
+  fails if the OpenAPI version does. The daemon injects its running version
+  into the served `/openapi.yaml`, so `/docs` cannot show a stale release.
 - Host version: `X.Y.Z.YYYYMMDD` (no dots in the date).
 - Tag: `v<version>` (for example `v1.0.9.20261120`).
 - Commit message: `chore(release): bump version to X`.
