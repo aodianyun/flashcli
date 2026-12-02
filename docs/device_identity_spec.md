@@ -144,4 +144,7 @@ The resolver keeps an in-memory cache and a versioned alias cache under
 `$FLASHCLI_HOME/flashserver/model-aliases.json`. The alias cache is not device
 identity state and can be deleted safely. It stores a non-reversible device tag,
 never the device id. Cache entries are keyed by requested model plus explicit
-repo/version and invalidated when `device_id` changes.
+repo/version and invalidated when `device_id` changes. Aliases persist across
+restarts; a `namespace/model` keeps resolving to its stored bundle ref until
+an explicit preload with `refresh=true` (the desktop resync option), a device
+change, or removal of the alias file.

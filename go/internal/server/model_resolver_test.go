@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
 )
@@ -99,6 +100,62 @@ func TestResolveModelErrorsAndStaleCache(t *testing.T) {
 	catalog.err = errors.New("FlashHub https://x: HTTP 404")
 	if _, fail := s.resolveModel(context.Background(), "Qwen/Unknown", "", ""); fail == nil || fail.Status != http.StatusNotFound {
 		t.Fatalf("404 = %+v", fail)
+	}
+}
+
+func TestModelAliasCachePersistsUntilRefresh(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	catalog := &resolverCatalog{detail: flashhub.Repository{
+		Name: "qwen3", Version: "1.0.0",
+		Organization: struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		}{Name: "xym"},
+	}}
+	first := &Server{Catalog: catalog, DeviceID: "flc_test"}
+	if got, fail := first.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", ""); fail != nil || got.Ref != "xym/qwen3:1.0.0" {
+		t.Fatalf("first resolve = %+v fail=%+v", got, fail)
+	}
+
+	// Age the persisted alias: it must still be authoritative across daemon
+	// restarts until an explicit refresh.
+	blob, err := os.ReadFile(modelCachePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file modelCacheFile
+	if err := json.Unmarshal(blob, &file); err != nil {
+		t.Fatal(err)
+	}
+	for key, entry := range file.Models {
+		entry.ResolvedAt = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+		file.Models[key] = entry
+	}
+	oldBlob, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(modelCachePath(), oldBlob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	catalog.detail.Version = "1.0.1"
+	second := &Server{Catalog: catalog, DeviceID: "flc_test"}
+	cached, fail := second.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", "")
+	if fail != nil || cached.Ref != "xym/qwen3:1.0.0" || cached.Source != "cache" {
+		t.Fatalf("persisted alias = %+v fail=%+v", cached, fail)
+	}
+	if catalog.calls != 1 {
+		t.Fatalf("persisted alias called catalog: %d", catalog.calls)
+	}
+
+	fresh, fail := second.resolveModelWith(context.Background(), "Qwen/Qwen3-8B", "", "", true)
+	if fail != nil || fresh.Ref != "xym/qwen3:1.0.1" {
+		t.Fatalf("fresh resolve = %+v fail=%+v", fresh, fail)
+	}
+	if catalog.calls != 2 {
+		t.Fatalf("fresh resolve calls = %d", catalog.calls)
 	}
 }
 

@@ -1178,7 +1178,8 @@ paths:
         "resync" repair action); the model must not be resident. `ref` accepts
         a FlashHub `namespace/model`; the response `ref` is the resolved bundle
         ref and `requested_model` is the caller value. `refresh=true` resolves
-        a `namespace/model` against FlashHub without the 30-minute alias cache
+        a `namespace/model` against FlashHub without the cached alias (which otherwise persists until
+        an explicit refresh)
         (the desktop resync confirmation option), so a new default version is
         pulled; `repo` pins the bundle repository when the model has several.
       requestBody:

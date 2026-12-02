@@ -16,8 +16,6 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/ref"
 )
 
-const modelAliasTTL = 30 * time.Minute
-
 type modelCacheEntry struct {
 	Requested  string    `json:"requested"`
 	Ref        string    `json:"ref"`
@@ -122,9 +120,10 @@ func (s *Server) resolveModel(ctx context.Context, requested, repo, version stri
 	return s.resolveModelWith(ctx, requested, repo, version, false)
 }
 
-// resolveModelWith is resolveModel with an alias-cache bypass. A fresh
-// resolution always asks FlashHub, so an explicit "re-fetch the bundle ref"
-// sees the model's current default version instead of a cached alias.
+// resolveModelWith is resolveModel with an alias-cache bypass. Aliases persist
+// until an explicit fresh resolution (the desktop resync option), a device
+// change, or removal of the alias file; a fresh resolution always asks
+// FlashHub so it sees the model's current default version.
 func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version string, fresh bool) (ResolvedModel, *gatewayFailure) {
 	requested = strings.TrimSpace(requested)
 	if requested == "" {
@@ -150,7 +149,7 @@ func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version 
 	cached, hasCache := s.modelCache[key]
 	s.modelCacheMu.Unlock()
 
-	if !fresh && hasCache && time.Since(cached.ResolvedAt) < modelAliasTTL {
+	if !fresh && hasCache {
 		return ResolvedModel{Requested: requested, Ref: cached.Ref, Owner: cached.Owner, Name: cached.Name,
 			Version: cached.Version, Repo: cached.Repo, Source: "cache"}, nil
 	}
