@@ -28,7 +28,7 @@
 **允许在 protocol 的「共享编排」**（host/infer 各注入依赖，不 duplicate）：
 
 - `activate_core.py` — pip/venv 通过回调注入
-- `cache.py` / `weights.py` — resolve 共享；HF **下载实现**与 `extra_weights` 按文件拉取在 host（`models/pull.py`）
+- `cache.py` / `weights.py` — resolve 共享；HF **下载实现**与 `extra_weights` 按文件拉取在 Go host（`go/internal/weights`）
 - `post_pull.py` — run/pull 后 host 与 infer 都可能触发
 
 **Re-export 不是放 protocol 的理由：** host/infer 的薄 re-export 仅为稳定 import 路径；若逻辑只在一层使用，应直接放在该层。
@@ -84,14 +84,16 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | 包 | 职责 |
 |----|------|
 | `host` | **CLI 与 flashserver 共用的缓存/运行时服务层**：marker、bundle 可用性/serve 能力、权重 key/就绪、每 bundle 运行时路径/大小、磁盘统计、ref 路径解析、清理 |
+| `apps` | CLI 与 flashserver 共用的应用安装/准备/setup/激活与状态判断 |
 | `cli` | 面向用户的命令（`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`） |
 | `ref`、`flashhub` | ref 解析、FlashHub index + 树同步 |
-| `weights` | HF/ModelScope 下载、缓存、`post_pull`、`extra_pull` |
+| `weights` | HF/ModelScope 下载、缓存、`post_pull`、`extra_pull`；内置分片下载器与可选的 m314dl 加速/RPC 后端 |
+| `m314dl` | 解析/按需下载固定版本的 m314dl 加速器（Gitee 镜像，再到 GitHub，SHA-256 校验）及其本地 RPC 客户端 |
 | `preflight`、`native`、`hostabi`、`cuda` | env-key 匹配、native cell 校验、宿主 ABI、CUDA userland |
 | `venv`、`pythonprovision` | bundle venv 创建 + 基础 Python 供应 |
 | `inferexec`、`nativeexec`、`nativeabi` | 执行后端（`entry.kind`） |
 | `manifest` | manifest 解析 + 校验 |
-| `server` | `flashserver` HTTP API（`docs/openapi.yaml`）+ `/v1/ws` 状态流、模型生命周期/任务、内嵌控制台（`go/internal/server/web`） |
+| `server` | `flashserver` HTTP API（`go/internal/server/openapi.yaml`）+ `/api/v1/ws` 状态流、模型生命周期/任务、内嵌控制台（`go/internal/server/web`） |
 | `setup` | `flashserver-setup`：Linux systemd 单元、Windows `flashserver_ubuntu` WSL2 发行版 + 登录任务 + 防火墙规则、卸载/清理 |
 | `serveopts`、`gpu`、`system`、`progress`、`mirror` | 已保存的每模型 serve 参数、nvidia-smi 遥测、宿主能力探测、任务进度、镜像环境 |
 | `paths`、`runtime`、`selfupdate`、`postpull`、`version`、`errs` | 支撑 |
@@ -119,7 +121,7 @@ bundle venv 入口：`python -m flashcli_bundle.infer run|serve`。
 ## Enforcement
 
 - **Protocol** `flashcli-bundle/pyproject.toml` 保持 `dependencies = []`；infer extra 含 serve 栈、不含 `huggingface_hub`。
-- **执行 ABI / host 对等**由 `tests/conformance/` 强制（命令面对等、Py↔Go execution ABI 一致、re-exec/原生 backend）。
+- **执行 ABI / host 对等**由 `tests/contract/conformance/` 强制（命令面对等、Py↔Go execution ABI 一致、re-exec/原生 backend）。
 - **Go host** 由 `go test ./...` 覆盖。
 - **共享 host 逻辑**由 `go/internal/host` 测试 + `go/internal/cli` 的 `du`/`models list`/`bundle clean` 测试强制，这些测试走 flashserver 同一套 host 函数。禁止在 `cli`/`server` 再写 marker 遍历、权重就绪判断、大小遍历或清理路径解析；新逻辑放进 `host` 并同时覆盖两个前端。
 - Python host（`src/flashcli/`）已移除；不要重新把 host 专有代码放回 `flashcli_bundle/`。

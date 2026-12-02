@@ -32,6 +32,7 @@ func downloadManifestPath(dest string) string {
 func isDownloadMetadata(name string) bool {
 	return name == downloadManifestName ||
 		name == incompleteMarker ||
+		isDownloadPartFile(name) ||
 		strings.HasPrefix(name, downloadManifestName+".tmp-")
 }
 
