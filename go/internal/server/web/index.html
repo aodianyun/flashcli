@@ -18,6 +18,7 @@
     </div>
     <div class="topbar-right">
       <span class="pill" id="status-pill"><span class="dot"></span><span data-i18n="status.checking">检查中</span></span>
+      <a class="ghost" href="/docs" target="_blank" data-i18n="nav.docs">API 文档</a>
       <button class="ghost" id="btn-lang" title="Language">EN</button>
       <button class="ghost" id="btn-refresh" title="Refresh">⟳</button>
     </div>
@@ -26,7 +27,7 @@
   <nav class="tabs" id="tabs">
     <button class="tab active" data-tab="overview" data-i18n="tab.overview">概览</button>
     <button class="tab" data-tab="models" data-i18n="tab.models">模型</button>
-    <button class="tab" data-tab="loaded" data-i18n="tab.loaded">已加载</button>
+    <button class="tab" data-tab="scheduler" data-i18n="tab.scheduler">调度</button>
     <button class="tab" data-tab="chat" data-i18n="tab.chat">对话测试</button>
     <button class="tab" data-tab="logs" data-i18n="tab.logs">日志</button>
     <button class="tab" data-tab="about" data-i18n="tab.about">关于</button>
@@ -76,6 +77,10 @@
             <dl class="kv" id="service-info"></dl>
           </article>
           <article class="card">
+            <h3 data-i18n="ov.sched">调度状态</h3>
+            <div id="sched-summary" class="kv"></div>
+          </article>
+          <article class="card">
             <h3 data-i18n="ov.storage">磁盘占用</h3>
             <div id="storage-list"></div>
           </article>
@@ -90,19 +95,21 @@
           <span class="muted" id="models-hint"></span>
         </div>
         <div class="loadbar">
-          <input id="load-ref" placeholder="flashcli-bundle/<name>:<version>" spellcheck="false">
-          <button class="primary" id="btn-load" data-i18n="md.load">加载模型</button>
+          <input id="load-ref" placeholder="namespace/model" spellcheck="false">
+          <button class="primary" id="btn-load" data-i18n="md.load">预加载</button>
         </div>
+        <p class="muted small" data-i18n="md.note">预加载只准备磁盘资产（Bundle/运行时/权重），不会启动模型；推理请求进入网关后由调度器启动。</p>
         <div id="load-job" class="job hidden"></div>
         <div class="table-wrap">
           <table>
             <thead>
             <tr>
-              <th data-i18n="md.ref">引用</th>
+              <th data-i18n="md.model">模型</th>
+              <th data-i18n="md.status">状态</th>
               <th data-i18n="md.bundle">Bundle</th>
               <th data-i18n="md.weights">权重</th>
               <th data-i18n="md.size">大小</th>
-              <th data-i18n="md.source">来源</th>
+              <th data-i18n="md.caps">能力</th>
               <th></th>
             </tr>
             </thead>
@@ -112,14 +119,32 @@
       </div>
     </section>
 
-    <section class="panel" id="panel-loaded">
+    <section class="panel" id="panel-scheduler">
       <div class="card">
         <div class="card-head">
-          <h3 data-i18n="ld.title">已加载模型</h3>
-          <span class="muted" id="loaded-hint"></span>
+          <h3 data-i18n="sc.title">调度器</h3>
+          <span class="muted" id="sched-hint"></span>
         </div>
-        <div id="loaded-list" class="loaded-list"></div>
+        <div id="sched-resident" class="loaded-list"></div>
       </div>
+      <article class="card">
+        <h3 data-i18n="sc.queue">队列与预留</h3>
+        <div id="sched-queue" class="kv"></div>
+      </article>
+      <article class="card">
+        <h3 data-i18n="sc.reqs">资源需求</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th data-i18n="md.model">模型</th>
+              <th data-i18n="sc.gpuCount">GPU 数</th>
+              <th data-i18n="sc.minVram">最低显存</th>
+              <th data-i18n="sc.placement">放置</th>
+            </tr></thead>
+            <tbody id="sched-body"></tbody>
+          </table>
+        </div>
+      </article>
     </section>
 
     <section class="panel" id="panel-chat">
@@ -128,6 +153,7 @@
           <h3 data-i18n="chat.title">对话测试</h3>
           <select id="chat-model"></select>
         </div>
+        <p class="muted small" data-i18n="chat.note">测试用途：请求直接使用 Bundle ref（正式调用请使用模型 ID namespace/model）。</p>
         <div id="chat-log" class="chat-log"></div>
         <div class="chat-input">
           <textarea id="chat-text" rows="2" placeholder="Say hello..."></textarea>
@@ -161,9 +187,26 @@
       <div class="card">
         <h3 data-i18n="ab.title">系统信息</h3>
         <dl class="kv" id="about-info"></dl>
-        <p class="muted" data-i18n="ab.api">API 文档：/api/v1/* 接口为本地 HTTP API，健康检查 /health。</p>
-        <p><a class="link" href="/openapi.yaml" target="_blank">OpenAPI 3.1</a> · <a class="link" href="/health" target="_blank">/health</a></p>
       </div>
+      <article class="card">
+        <h3 data-i18n="ab.links">接口入口</h3>
+        <p class="muted" data-i18n="ab.api">/v1/* 是 OpenAI 兼容推理网关；/api/v1/* 是管理 API。模型预加载/卸载是磁盘操作，resident 启停由调度器负责。</p>
+        <p>
+          <a class="link" href="/docs" target="_blank" data-i18n="nav.docs">API 文档</a> ·
+          <a class="link" href="/openapi.yaml" target="_blank">OpenAPI 3.1</a> ·
+          <a class="link" href="/health" target="_blank">/health</a> ·
+          <a class="link" href="/v1/models" target="_blank">/v1/models</a> ·
+          <a class="link" href="/api/v1/models" target="_blank">/api/v1/models</a>
+        </p>
+      </article>
+      <article class="card">
+        <h3 data-i18n="ab.notes">说明</h3>
+        <ul class="muted small">
+          <li data-i18n="ab.device">device_id 仅用于 FlashHub 出站请求，不会通过公共 API 暴露；设备身份变化会使模型别名缓存失效。</li>
+          <li data-i18n="ab.alias">namespace/model 会一直解析到已缓存的 bundle ref；只有「重新同步」勾选从 FlashHub 重新解析才会更新。</li>
+          <li data-i18n="ab.authNote">默认关闭鉴权；配置 token 后，除 /health、/、/docs、/ui/*、/openapi.yaml 外都需要 X-Flashcli-Token 或 Bearer。</li>
+        </ul>
+      </article>
     </section>
   </main>
 

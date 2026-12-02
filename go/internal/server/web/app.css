@@ -112,9 +112,14 @@ th { text-align: left; color: var(--muted); font-weight: 500; padding: 8px 10px;
 td { padding: 10px; border-bottom: 1px solid #20252f; vertical-align: middle; }
 tr:last-child td { border-bottom: 0; }
 .ref { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
-.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid #2c3547; color: var(--muted); }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid #2c3547; color: var(--muted); white-space: nowrap; }
 .badge.ok { color: #7ef0c8; border-color: #1f5c4c; background: #10261f; }
 .badge.bad { color: #ff9aa5; border-color: #5c232c; background: #261316; }
+.badge.warn { color: #ffd479; border-color: #5c4a1f; background: #261f10; }
+.mono { font-family: ui-monospace, Consolas, monospace; }
+.small { font-size: 12px; }
+.topbar-right a.ghost { text-decoration: none; display: inline-flex; align-items: center; }
+.panel > .card + .card, .panel > article.card + article.card { margin-top: 16px; }
 .job {
   margin: 0 0 14px; padding: 10px 12px; border: 1px solid #2c3444; border-radius: 10px;
   background: #121620; font-size: 13px;
