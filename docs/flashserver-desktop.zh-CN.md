@@ -16,8 +16,9 @@ Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 Web
   与活动请求数；多选清理。本地行以 `weights_repo` 显示模型名，bundle ref
   （`namespace/name:version`）作为次要文本；查看信息展示 Bundle ref、上游模型/来源/revision
   的映射关系。加载输入框接受 FlashHub 模型 ID（`namespace/model`）或本地模型名称，本地名称解析为对应缓存 bundle ref，未知值交给服务端按 FlashHub 模型解析。已缓存模型
-  还提供 **更多 → 重新同步**，强制重新下载 bundle 树/权重
-  （`/api/v1/models/preload {"force":true}`）；仅作为可变 revision 的修复手段，正常更新应发布新的
+  还提供 **更多 → 重新同步**，点击后弹出确认框：默认勾选「重新从 FlashHub 获取该模型的 bundle ref」，
+  会跳过 30 分钟别名缓存重新解析模型 ID，存在新的默认版本时下载新版本（旧版本缓存保留）；
+  不勾选则强制重新下载当前固定 ref，仅用于可变 revision 的修复。模型运行中时不可用，正常更新应发布新的
   bundle 版本。使用 → **请求测试** 会立即打开 **请求日志** 窗口：先显示 POST URL/请求体、
   实时耗时和“请求已发送”状态，请求结束后追加响应或错误体与最终耗时。窗口一直保留到手动关闭
   （复制/关闭/×）；状态栏只保留一行摘要。推理由网关提供，resident 由调度器按需启动；
@@ -128,7 +129,9 @@ powershell -ExecutionPolicy Bypass -File tests/e2e/desktop/verify_desktop_ui.ps1
 
 | 流程 | 验证内容 |
 |------|----------|
-| `models` | 未运行模型：详情 → 参数（`恢复默认`/`保存`/关闭）、重新同步（强制 preload）、真实修复拉取（删除一个权重文件后点击详情「加载」）、按模型名称手动加载。 |
+| `preload` | 重新同步确认框（强制 preload；默认从 FlashHub 重新解析 bundle ref）、真实修复拉取（删除一个权重文件后点击详情「加载」）、按模型名称手动加载。 |
+| `models` | 未运行模型：详情 → 参数（`恢复默认`/`保存`/关闭）。 |
+| `unload` | resident 的一次性模型：卸载对话框取消；非取消模式走真实停止/删除。 |
 | `app` | 真实应用生命周期：列表 → 选择 → 安装（daemon 任务；外部 npm 安装脚本走产品自带的「跳过脚本」路径）→ 配置（首次）→ 配置（重跑）→ 卸载 → 重装 → 配置 → 再卸载。完整日志、配置、卸载对话框都会被真实点击。 |
 | `ui`（默认） | 五个标签页、状态页卡片与布局、应用列表/搜索/刷新、使用/信息/模型日志对话框、resident 清理排除、卸载的等待/强制选项、FlashHub 控件、服务日志与清空、设置控件、主题切换、缓存对话框、退出对话框、返回状态页。 |
 | `hub` | 真实 FlashHub 搜索/下载，以及多连接下载路径。较重，且需要设备已绑定目录（未绑定设备列表为空）；使用 `FLASHCLI_DESKTOP_HUB=1` 开启。 |

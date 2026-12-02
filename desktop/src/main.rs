@@ -251,6 +251,23 @@ fn manual_load_ref(input: &str, models: &[ModelRow]) -> String {
         .unwrap_or_else(|| text.to_string())
 }
 
+/// FlashHub model ids are the upstream model names; the bundle repo pins this
+/// organization's bundle when a model has more than one. Published bundles are
+/// `org/name:version`, so local paths and short `name:version` refs cannot be
+/// re-resolved.
+fn hub_model_reference(row: &ModelRow) -> Option<(String, String)> {
+    let (repo, version) = row.name.rsplit_once(':')?;
+    let parts: Vec<&str> = repo.split('/').collect();
+    if parts.len() != 2 || parts.iter().any(|p| p.is_empty()) || version.is_empty() {
+        return None;
+    }
+    let model = row.model_name.trim();
+    if model.is_empty() {
+        return None;
+    }
+    Some((model.to_string(), repo.to_string()))
+}
+
 /// Sum bundle and per-model runtime bytes, counting each shared weights key
 /// once. Two bundle versions using the same source/repo@revision share one
 /// weights directory; runtime directories are per bundle/version.
@@ -428,6 +445,15 @@ struct DialogState {
     title: String,
     message: String,
     action: Pending,
+}
+
+/// Confirmation for 重新同步. `refresh_hub` re-resolves the FlashHub model id to
+/// its current default bundle ref instead of re-pulling the pinned ref.
+struct ResyncDialog {
+    model: ModelRow,
+    /// (FlashHub model id, bundle repo) when the row is a published bundle.
+    hub: Option<(String, String)>,
+    refresh_hub: bool,
 }
 
 /// State of one 请求测试, shown in a live modal log window.
@@ -644,6 +670,7 @@ pub struct App {
     job_ref: String,
     job_verb: String,
     dialog: Option<DialogState>,
+    resync_dialog: Option<ResyncDialog>,
     options_dialog: Option<OptionsDialog>,
     wsl: WslConfig,
     wsl_ports: String,
@@ -741,6 +768,7 @@ impl App {
             job_ref: String::new(),
             job_verb: String::new(),
             dialog: None,
+            resync_dialog: None,
             options_dialog: None,
             wsl,
             wsl_ports,
@@ -1112,6 +1140,8 @@ impl App {
         ref_str: String,
         force: bool,
         verb: &'static str,
+        repo: Option<String>,
+        refresh: bool,
     ) {
         self.job_ref = ref_str.clone();
         self.job_verb = verb.to_string();
@@ -1120,7 +1150,15 @@ impl App {
         self.load_status_at = None;
         self.load_message.clear();
         self.load_pct = None;
-        spawn_job(self.tx.clone(), ctx.clone(), ref_str, force, verb);
+        spawn_job(
+            self.tx.clone(),
+            ctx.clone(),
+            ref_str,
+            force,
+            verb,
+            repo,
+            refresh,
+        );
     }
 
     fn apply_job(&mut self, job: JobEvent) {
@@ -1656,6 +1694,7 @@ impl App {
             ModelTab::Hub => self.hub_models(ui),
         }
         self.show_model_detail(ui.ctx());
+        self.show_resync_dialog(ui.ctx());
     }
 
     fn load_progress(&mut self, ui: &mut egui::Ui) {
@@ -2577,7 +2616,7 @@ impl App {
             if load_clicked {
                 let ref_str = manual_load_ref(&self.load_ref, &self.models);
                 if !ref_str.is_empty() {
-                    self.spawn_job_ui(ui.ctx(), ref_str, false, "加载");
+                    self.spawn_job_ui(ui.ctx(), ref_str, false, "加载", None, false);
                 }
             }
         });
@@ -2599,7 +2638,7 @@ impl App {
         let mut toggle_all: Option<bool> = None;
         let mut detail_request = None;
         let mut pull_request = None;
-        let mut resync_request = None;
+        let mut resync_request: Option<ModelRow> = None;
         let mut unload_request = None;
         let mut logs_request = None;
         let mut use_request: Option<ModelRow> = None;
@@ -2739,8 +2778,8 @@ impl App {
                                     logs_request = Some(m.name.clone());
                                     ui.close_menu();
                                 }
-                                if m.ready() && !m.loaded && ui.button("重新同步").on_hover_text("重新下载当前版本的 bundle/权重（模型未运行时可用）").clicked() {
-                                    resync_request = Some(m.name.clone());
+                                if m.ready() && !m.loaded && ui.button("重新同步").on_hover_text("确认后重新下载当前版本；可选择先从 FlashHub 重新获取 bundle ref（模型未运行时可用）").clicked() {
+                                    resync_request = Some(m.clone());
                                     ui.close_menu();
                                 }
                                 if m.loaded && ui.button("卸载").clicked() {
@@ -2802,10 +2841,15 @@ impl App {
             });
         }
         if let Some(name) = pull_request {
-            self.spawn_job_ui(ui.ctx(), name, false, "加载");
+            self.spawn_job_ui(ui.ctx(), name, false, "加载", None, false);
         }
-        if let Some(name) = resync_request {
-            self.spawn_job_ui(ui.ctx(), name, true, "重新同步");
+        if let Some(model) = resync_request {
+            let hub = hub_model_reference(&model);
+            self.resync_dialog = Some(ResyncDialog {
+                model,
+                refresh_hub: hub.is_some(),
+                hub,
+            });
         }
         if let Some(name) = unload_request {
             self.dialog = Some(DialogState {
@@ -3083,7 +3127,7 @@ impl App {
             self.hub_detail = None;
         }
         if let Some(reference) = load_ref {
-            self.spawn_job_ui(ui.ctx(), reference, false, "下载");
+            self.spawn_job_ui(ui.ctx(), reference, false, "下载", None, false);
         }
     }
 
@@ -3327,8 +3371,111 @@ impl App {
         }
         if pull {
             self.model_detail = None;
-            self.spawn_job_ui(ctx, model.name.clone(), false, "加载");
+            self.spawn_job_ui(ctx, model.name.clone(), false, "加载", None, false);
         }
+    }
+
+    fn show_resync_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dlg) = self.resync_dialog.take() else {
+            return;
+        };
+        let dark = ctx.style().visuals.dark_mode;
+        let mut close = false;
+        let mut confirm = false;
+        modal_backdrop(ctx, dark, &mut close);
+        egui::Window::new("resync_dialog")
+            .title_bar(false)
+            .order(egui::Order::Foreground)
+            .frame(dialog_frame(dark))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_width(480.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("重新同步").size(16.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("×").size(18.0))
+                                    .min_size(egui::vec2(28.0, 24.0)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(12.0);
+                let title = if dlg.model.model_name.is_empty() {
+                    dlg.model.name.clone()
+                } else {
+                    dlg.model.model_name.clone()
+                };
+                ui.label(egui::RichText::new(title).monospace());
+                ui.label(
+                    egui::RichText::new(format!("当前 Bundle：{}", dlg.model.name))
+                        .weak()
+                        .small(),
+                );
+                ui.add_space(8.0);
+                ui.label("将强制重新下载当前版本的 Bundle/权重，并补齐缺失的运行时；模型运行中时不可用。");
+                ui.add_space(8.0);
+                if let Some((model_id, repo)) = &dlg.hub {
+                    ui.checkbox(
+                        &mut dlg.refresh_hub,
+                        "重新从 FlashHub 获取该模型的 bundle ref",
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("模型 ID：{model_id} · 仓库：{repo}"))
+                            .weak()
+                            .small(),
+                    );
+                    if dlg.refresh_hub {
+                        ui.label(
+                            egui::RichText::new(
+                                "如 FlashHub 有新的默认版本，将下载新版本；旧版本缓存会保留，可在列表中清理。",
+                            )
+                            .small(),
+                        );
+                    }
+                } else {
+                    ui.label(
+                        egui::RichText::new("该模型没有 FlashHub 模型 ID，只能重新拉取当前版本。")
+                            .weak()
+                            .small(),
+                    );
+                }
+                ui.add_space(16.0);
+                ui.separator();
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if button(ui, "取消").clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if primary_button(ui, "开始重新同步").clicked() {
+                            confirm = true;
+                        }
+                    });
+                });
+            });
+        if close {
+            return;
+        }
+        if confirm {
+            let model = dlg.model;
+            match (dlg.refresh_hub, dlg.hub) {
+                (true, Some((model_id, repo))) => {
+                    self.spawn_job_ui(ctx, model_id, true, "重新同步", Some(repo), true)
+                }
+                _ => self.spawn_job_ui(ctx, model.name, true, "重新同步", None, false),
+            }
+            return;
+        }
+        self.resync_dialog = Some(dlg);
     }
 
     fn show_options_dialog(&mut self, ctx: &egui::Context) {
@@ -6035,6 +6182,8 @@ fn spawn_job(
     ref_str: String,
     force: bool,
     verb: &'static str,
+    repo: Option<String>,
+    refresh: bool,
 ) {
     std::thread::spawn(move || {
         let event_ref = ref_str.clone();
@@ -6046,12 +6195,26 @@ fn spawn_job(
             reference: event_ref.clone(),
             authoritative: true,
         }));
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "ref": ref_str,
             "force": force,
         });
+        if refresh {
+            body["refresh"] = serde_json::json!(true);
+        }
+        if let Some(repo) = repo {
+            body["repo"] = serde_json::json!(repo);
+        }
         match post_json("/api/v1/models/preload", &body) {
             Ok(v) => {
+                // A refreshed model id resolves to a bundle ref; follow the
+                // resolved ref so the UI highlights the pulled model.
+                let resolved = v["ref"].as_str().unwrap_or("").trim().to_string();
+                let event_ref = if resolved.is_empty() {
+                    event_ref
+                } else {
+                    resolved
+                };
                 let job = v["job_id"].as_str().unwrap_or("");
                 if job.is_empty() {
                     let _ = tx.send(Event::Job(JobEvent {

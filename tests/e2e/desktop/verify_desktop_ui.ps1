@@ -385,6 +385,25 @@ function Wait-ServiceIdle {
     return $false
 }
 
+function Get-LogLines {
+    try {
+        return @((Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/logs?lines=200") -TimeoutSec 20).lines)
+    } catch {
+        return @()
+    }
+}
+
+function Wait-NewLogLine {
+    param([string]$Text, [int]$Seen = 0, [int]$TimeoutSec = 30)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        $count = @((Get-LogLines) | Where-Object { $_ -and $_.Contains($Text) }).Count
+        if ($count -gt $Seen) { return $true }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    return $false
+}
+
 function Wait-ModelRemoved {
     param([string]$Ref, [int]$TimeoutSec = 60)
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
@@ -635,6 +654,8 @@ $script:T = @{
     versions = U "7248 672C"
     bundleSize = U "0042 0075 006E 0064 006C 0065 0020 5927 5C0F"
     resync = U "91CD 65B0 540C 6B65"
+    resyncStart = U "5F00 59CB 91CD 65B0 540C 6B65"
+    resyncHub = U "91CD 65B0 4ECE 0020 0046 006C 0061 0073 0068 0048 0075 0062 0020 83B7 53D6 8BE5 6A21 578B 7684 0020 0062 0075 006E 0064 006C 0065 0020 0072 0065 0066"
     params = U "53C2 6570"
     modelDetail = U "6A21 578B 8BE6 60C5"
     runStatus = U "8FD0 884C 72B6 6001"
@@ -1068,9 +1089,35 @@ try {
 
             # Resync (ready, unloaded) performs a real forced preload and
             # refreshes the cached bundle tree.
+            # Resync asks for confirmation. The FlashHub option is checked by
+            # default, so this run re-resolves the model's bundle ref and
+            # pulls the (unchanged) current version.
             Click-RowButton $ModelRef $script:T.more 5
             Start-Sleep -Milliseconds 300
             Click-Name $script:T.resync 5
+            Check "resync dialog opens" (Wait-ForName $script:T.resyncStart 10)
+            Assert-Control $script:T.resyncHub "resync FlashHub ref option"
+            Click-Name $script:T.x 5
+            Check "resync dialog closes with the title-bar button" (Wait-NameGone $script:T.resyncStart 5)
+
+            Click-RowButton $ModelRef $script:T.more 5
+            Start-Sleep -Milliseconds 300
+            Click-Name $script:T.resync 5
+            Check "resync dialog reopens" (Wait-ForName $script:T.resyncStart 10)
+            Click-Name $script:T.cancel 5
+            Check "resync dialog cancelled" (Wait-NameGone $script:T.resyncStart 5)
+
+            Click-RowButton $ModelRef $script:T.more 5
+            Start-Sleep -Milliseconds 300
+            Click-Name $script:T.resync 5
+            Check "resync dialog confirm available" (Wait-ForName $script:T.resyncStart 10)
+            $refreshLines = @((Get-LogLines) | Where-Object { $_ -and $_.Contains('"refresh":true') }).Count
+            Click-Name $script:T.resyncStart 5
+            # The click returns before the request thread posts, and the model
+            # stays "preloaded" until the job starts, so a state check alone
+            # can pass immediately. A new request log line proves the job was
+            # sent, and Wait-ModelPreloaded then waits for it to finish.
+            Check "resync refresh request sent" (Wait-NewLogLine '"refresh":true' $refreshLines 30)
             Check "resync finishes" (Wait-ModelPreloaded $ModelRef 600)
             Check "service is idle after resync" (Wait-ServiceIdle 120)
             Click-Tab $script:T.overview
