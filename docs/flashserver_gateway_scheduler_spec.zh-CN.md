@@ -228,7 +228,7 @@ POST /api/v1/models/preload
 - 同一 ref 的并发 preload 共享一个 job。
 - `force=true` 重新列取/下载已缓存的 bundle 树和权重（缓存修复）；模型 resident 时
   返回 `409`。
-- `refresh=true` 配合 FlashHub `namespace/model` 时跳过别名缓存、通过目录重新解析
+- `refresh=true` 配合 FlashHub `namespace/model` 时跳过缓存别名、通过目录重新解析（别名默认一直保留）
   bundle ref（桌面重新同步选项）；模型有多个发布时用 `repo` 固定 bundle 仓库。
   响应中的 `ref` 始终是解析后的 bundle ref。
 - 失败保留 job 错误和可续传的下载状态。

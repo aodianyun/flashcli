@@ -242,7 +242,8 @@ POST /api/v1/models/preload
 - `force=true` re-lists/re-downloads the cached bundle tree and weights (cache
   repair). It is rejected with `409` while the model is resident.
 - `refresh=true` with a FlashHub `namespace/model` re-resolves the bundle ref
-  through the catalog without the alias cache (the desktop resync option);
+  through the catalog without the cached alias (the desktop resync option;
+  aliases otherwise persist);
   `repo` pins the bundle repository when the model has several publishes. The
   response `ref` is always the resolved bundle ref.
 - Failure leaves the job failed and keeps resumable download state.

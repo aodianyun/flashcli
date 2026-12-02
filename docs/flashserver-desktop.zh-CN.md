@@ -17,7 +17,7 @@ Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 Web
   （`namespace/name:version`）作为次要文本；查看信息展示 Bundle ref、上游模型/来源/revision
   的映射关系。加载输入框接受 FlashHub 模型 ID（`namespace/model`）或本地模型名称，本地名称解析为对应缓存 bundle ref，未知值交给服务端按 FlashHub 模型解析。已缓存模型
   还提供 **更多 → 重新同步**，点击后弹出确认框：默认勾选「重新从 FlashHub 获取该模型的 bundle ref」，
-  会跳过 30 分钟别名缓存重新解析模型 ID，存在新的默认版本时下载新版本（旧版本缓存保留）；
+  会跳过缓存别名重新解析模型 ID（别名默认一直保留，只有这里显式刷新），存在新的默认版本时下载新版本（旧版本缓存保留）；
   不勾选则强制重新下载当前固定 ref，仅用于可变 revision 的修复。模型运行中时不可用，正常更新应发布新的
   bundle 版本。使用 → **请求测试** 会立即打开 **请求日志** 窗口：先显示 POST URL/请求体、
   实时耗时和“请求已发送”状态，请求结束后追加响应或错误体与最终耗时。窗口一直保留到手动关闭

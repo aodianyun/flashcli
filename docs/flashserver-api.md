@@ -116,7 +116,9 @@ restart. Per-model host/port/serve options stay under `/models/options`.
   (the desktop **重新同步** repair action) and is rejected with 409 while the
   model is resident. `refresh=true` re-resolves a `namespace/model` through
   FlashHub without the alias cache (the desktop resync option); `repo` pins
-  the bundle repository when the model has several publishes.
+  the bundle repository when the model has several publishes. Resolved
+  aliases persist across restarts; only `refresh=true` (or a device change)
+  re-resolves them.
 - `POST /api/v1/models/unload` stops the resident process and deletes bundle,
   weights, runtime, and cache records. It returns `409 model_busy` while the
   model is resident, has active requests, or is still preloading; `wait_seconds`

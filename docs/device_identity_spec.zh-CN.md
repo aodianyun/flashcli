@@ -120,4 +120,5 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 
 ## 10. 缓存
 
-解析器使用内存缓存和版本化 alias 缓存：`$FLASHCLI_HOME/flashserver/model-aliases.json`。alias 缓存不是设备身份，可安全删除；它只存不可逆的 device tag，不存 device_id。缓存 key 包含请求 model 与显式 repo/version；device_id 变化时失效。
+解析器使用内存缓存和版本化 alias 缓存：`$FLASHCLI_HOME/flashserver/model-aliases.json`。alias 缓存不是设备身份，可安全删除；它只存不可逆的 device tag，不存 device_id。缓存 key 包含请求 model 与显式 repo/version；device_id 变化时失效。别名会跨重启保留；`namespace/model` 会一直解析到已存储的
+bundle ref，直到显式 `refresh=true`（桌面重新同步选项）、device_id 变化或删除别名文件。

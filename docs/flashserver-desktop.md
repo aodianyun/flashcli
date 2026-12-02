@@ -23,7 +23,8 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   revision mapping. A cached
   model also offers **更多 → 重新同步**. It asks for confirmation: the
   default-checked **重新从 FlashHub 获取该模型的 bundle ref** option re-resolves
-  the FlashHub model id (bypassing the 30-minute alias cache) and pulls a new
+  the FlashHub model id (bypassing the cached alias, which otherwise persists)
+  and pulls a new
   default version when one exists; the old version stays cached. Without it,
   the pinned ref is force-re-downloaded as a repair for a mutable revision,
   not as a version update. The **加载** field in
