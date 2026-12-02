@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "description": "Every user-visible desktop button is listed with the test that proves it works. Scope: ui = real click in Windows UI Automation, dialog = real click opens the dialog and cancels, external = real click with the browser/file side effect recorded, system = real click opens a confirm dialog that is cancelled, backend = server-side app lifecycle test, not-reachable = needs a state this acceptance host cannot produce (with reason).",
+  "source": "desktop/src/main.rs",
+  "scanner": "tests/e2e/desktop/button_coverage.py",
+  "buttons": [
+    {"site": "apps_page#刷新", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "apps refresh keeps the page rendered"},
+    {"site": "apps_page#搜索", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "apps refresh keeps the page rendered"},
+
+    {"site": "hub_models#关闭", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub detail closes"},
+    {"site": "hub_models#搜索", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "FlashHub search re-runs the catalog query"},
+
+    {"site": "load_progress#关闭提示", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_request_test.ps1", "check": "failure notice can be dismissed"},
+
+    {"site": "local_models#使用", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog"},
+    {"site": "local_models#加载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "manual load by reference finishes"},
+    {"site": "local_models#卸载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "unload dialog has graceful and forced choices"},
+    {"site": "local_models#更多", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "unload dialog has graceful and forced choices"},
+    {"site": "local_models#查看信息", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "model info dialog"},
+    {"site": "local_models#查看日志", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "model log page"},
+    {"site": "local_models#清理所选", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "model cleanup action is present"},
+    {"site": "local_models#重新同步", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "resync finishes"},
+
+    {"site": "logs_page#另存为…", "scope": "external", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "logs save-as writes flashserver.log"},
+    {"site": "logs_page#最新 300 行", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "logs latest 300 resets the note"},
+    {"site": "logs_page#清空", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "logs clear shows the new-lines note"},
+    {"site": "logs_page#返回服务日志", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "logs page"},
+
+    {"site": "render_app_detail#卸载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "uninstall completes"},
+    {"site": "render_app_detail#复制", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "app detail copy identifier writes clipboard"},
+    {"site": "render_app_detail#复制安装命令", "scope": "unit", "covered_by": "desktop/src/tests.rs", "check": "app_install_commands_lists_every_platform"},
+    {"site": "render_app_detail#完整日志", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "app log copy writes the real install log"},
+    {"site": "render_app_detail#应用配置", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "configure (first run) reaches ready"},
+
+    {"site": "settings_page#API 文档", "scope": "external", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings API docs opens the link"},
+    {"site": "settings_page#停止服务", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings stop-service confirmation"},
+    {"site": "settings_page#启动服务", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings stop-service confirmation", "reason": "the same confirmation path; the stopped branch is asserted when the service is not running"},
+    {"site": "settings_page#启用开机启动", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings autostart control"},
+    {"site": "settings_page#应用并重启 WSL", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings WSL restart confirmation"},
+    {"site": "settings_page#清理缓存…", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings cache dialog"},
+    {"site": "settings_page#禁用开机启动", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings autostart control"},
+    {"site": "settings_page#退出客户端", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "quit confirmation dialog"},
+    {"site": "settings_page#深色", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings survived theme switch", "dynamic": true},
+    {"site": "settings_page#浅色", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings survived theme switch", "dynamic": true},
+
+    {"site": "show_app_install_dialog#×", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "app install dialog close control"},
+    {"site": "show_app_install_dialog#取消", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "app install dialog cancelled"},
+    {"site": "show_app_log_dialog#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "app log dialog closes with the title-bar button"},
+    {"site": "show_app_log_dialog#关闭", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "app log dialog closes"},
+    {"site": "show_app_log_dialog#复制", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "app log copy writes the real install log"},
+    {"site": "show_app_setup_dialog#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "setup dialog close control"},
+    {"site": "show_app_setup_dialog#取消", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "setup dialog cancels"},
+    {"site": "show_app_setup_dialog#跳过脚本并启动", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "setup dialog skip action"},
+    {"site": "show_app_uninstall_dialog#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "uninstall dialog close control"},
+    {"site": "show_app_uninstall_dialog#卸载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "uninstall completes"},
+    {"site": "show_app_uninstall_dialog#取消", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "uninstall cancels"},
+
+    {"site": "show_cache_dialog#×", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "cache dialog close control"},
+    {"site": "show_cache_dialog#取消", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings cache dialog"},
+    {"site": "show_cache_dialog#清理", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "cache dialog cleanup action"},
+
+    {"site": "show_dialog#×", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "confirm dialog close control"},
+    {"site": "show_dialog#取消", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings stop-service cancelled"},
+    {"site": "show_dialog#强制卸载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "unload dialog forced choice"},
+    {"site": "show_dialog#确认", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings stop-service confirmation"},
+    {"site": "show_dialog#等待空闲后卸载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "unload dialog has graceful and forced choices"},
+
+    {"site": "show_model_detail#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "model info closes with the title-bar button"},
+    {"site": "show_model_detail#参数", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "options dialog opens"},
+
+    {"site": "show_options_dialog#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "options dialog closes with the title-bar button"},
+    {"site": "show_options_dialog#恢复默认", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "options dialog reopens"},
+    {"site": "show_options_dialog#保存", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "options save closes the dialog"},
+
+    {"site": "show_use_dialog#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog close button"},
+    {"site": "show_use_dialog#复制地址", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog copy endpoint writes clipboard"},
+    {"site": "show_use_dialog#复制示例", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog copy example writes clipboard"},
+    {"site": "show_use_dialog#打开 API 文档", "scope": "external", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog opens API docs link"},
+    {"site": "show_use_dialog#打开本地控制台", "scope": "external", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog opens local console link"},
+    {"site": "show_use_dialog#打开模型列表", "scope": "external", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog opens model list link"},
+    {"site": "show_use_dialog#请求测试", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_request_test.ps1", "check": "request log dialog opens"},
+    {"site": "show_probe_dialog#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_request_test.ps1", "check": "request log closes with the title-bar button"},
+    {"site": "show_probe_dialog#关闭", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_request_test.ps1", "check": "request log closes"},
+    {"site": "show_probe_dialog#复制", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_request_test.ps1", "check": "request log copy writes the full transcript"},
+
+    {"site": "hub_models#<table_button:label>", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub download finishes and marks the model ready"},
+    {"site": "local_models#<table_button:label>", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog", "dynamic": true},
+    {"site": "render_app_detail#<Button::new:install_label>", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "uninstalled app shows install"},
+    {"site": "show_app_install_dialog#<Button::new:egui::RichText::new(label).color(egui::Color32::WHITE)>", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "install dialog run action"},
+    {"site": "show_app_install_dialog#<button:skip_label>", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "install (skip script) completes"},
+    {"site": "show_app_setup_dialog#<Button::new:egui::RichText::new(if prompt.rerun {                       >", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "configure (rerun) reaches ready"},
+    {"site": "show_model_detail#<button:label>", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "detail load button pulls missing weights"},
+    {"site": "update#<nav_item:tab.label()>", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "returned to overview"}
+  ]
+}

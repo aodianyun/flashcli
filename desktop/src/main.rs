@@ -11,6 +11,8 @@ use egui_extras::{Column, TableBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod single_instance;
+
 static API_BASE: OnceLock<String> = OnceLock::new();
 
 const STATE_DIR_NAME: &str = "flashcli-desktop";
@@ -85,6 +87,9 @@ enum ModelTab {
 #[derive(Clone)]
 struct ModelRow {
     name: String,
+    model_name: String,
+    weights_source: String,
+    weights_revision: String,
     bundle_ready: bool,
     weights_ready: bool,
     serve: bool,
@@ -98,10 +103,28 @@ struct ModelRow {
     pid: i64,
     loaded_at: String,
     capabilities: Option<Vec<String>>,
+    preload: String,
+    resident: String,
+    active_requests: i64,
 }
 
 fn capabilities_allow_chat(caps: Option<&[String]>) -> bool {
     caps.map_or(true, |items| items.iter().any(|c| c == "openai.chat"))
+}
+
+fn state_label(state: &str) -> &str {
+    match state {
+        "absent" => "未准备",
+        "preloading" => "准备中",
+        "preloaded" => "已准备",
+        "unloading" => "卸载中",
+        "stopped" => "已停止",
+        "starting" => "启动中",
+        "ready" => "已启动",
+        "busy" => "推理中",
+        "stopping" => "停止中",
+        other => other,
+    }
 }
 
 impl ModelRow {
@@ -120,6 +143,18 @@ impl ModelRow {
     }
 
     fn status(&self) -> &'static str {
+        match self.resident.as_str() {
+            "starting" => return "启动中",
+            "busy" => return "推理中",
+            "stopping" => return "停止中",
+            "ready" => return "已启动",
+            _ => {}
+        }
+        match self.preload.as_str() {
+            "preloading" => return "准备中",
+            "unloading" => return "卸载中",
+            _ => {}
+        }
         if self.loaded {
             "已启动"
         } else if self.bundle_ready && self.weights_ready {
@@ -133,6 +168,47 @@ impl ModelRow {
         } else {
             "缺 Bundle"
         }
+    }
+
+    fn active(&self) -> bool {
+        self.loaded
+            || matches!(
+                self.resident.as_str(),
+                "starting" | "ready" | "busy" | "stopping"
+            )
+    }
+
+    fn preload_in_progress(&self) -> bool {
+        matches!(self.preload.as_str(), "preloading" | "unloading")
+    }
+
+    fn status_color(&self, ui: &egui::Ui) -> egui::Color32 {
+        if self.active() || (self.ready() && self.serve) {
+            green(ui)
+        } else if self.preload_in_progress() {
+            ui.visuals().text_color()
+        } else if self.ready() {
+            ui.visuals().weak_text_color()
+        } else {
+            red(ui)
+        }
+    }
+
+    fn state_hover(&self) -> String {
+        format!(
+            "磁盘：{}\n调度：{}\n活动请求：{}",
+            if self.preload.is_empty() {
+                "-"
+            } else {
+                state_label(&self.preload)
+            },
+            if self.resident.is_empty() {
+                "-"
+            } else {
+                state_label(&self.resident)
+            },
+            self.active_requests
+        )
     }
 
     fn ready(&self) -> bool {
@@ -193,6 +269,7 @@ struct HubRepo {
     namespace: String,
     name: String,
     model_name: String,
+    publisher: String,
     tags: Vec<String>,
     versions: i64,
     downloads: i64,
@@ -243,7 +320,7 @@ struct OptionsDialog {
     saving: bool,
     error: String,
     restart_required: bool,
-    start_after_save: bool,
+
 }
 
 #[derive(Clone)]
@@ -284,9 +361,11 @@ enum Event {
     OpDone(Result<String, String>),
     Autostart(bool),
     Status(String),
+    /// Live line appended to the request-test log while the probe runs.
+    ProbeUpdate { reference: String, line: String },
+    /// Final response/error text for the request-test log.
+    ProbeDone { reference: String, ok: bool, response: String },
     Job(JobEvent),
-    Smoke(Result<Value, String>),
-    SmokeJob(String),
     Catalog { repos: Vec<HubRepo>, total: i64 },
     CatalogTags(Vec<(i64, String)>),
     HubDetail(HubDetail),
@@ -303,7 +382,7 @@ enum Event {
     AppJob { verb: String, reference: String, line: String, running: bool },
     AppModelLog { key: String, lines: Vec<String> },
     ModelOptions { reference: String, result: Result<Value, String> },
-    ModelOptionsSaved { reference: String, result: Result<Value, String>, start: bool },
+    ModelOptionsSaved { reference: String, result: Result<Value, String> },
     WslApplied(Result<String, String>),
     Health(bool),
 }
@@ -314,7 +393,6 @@ struct JobEvent {
     state: String,
     verb: String,
     reference: String,
-    kind: String,
     authoritative: bool,
 }
 
@@ -323,7 +401,6 @@ enum Pending {
     DisableAutostart,
     Unload(String),
     Clean(Vec<String>),
-    Smoke(String),
     ApplyWsl,
     Quit,
 }
@@ -334,12 +411,13 @@ struct DialogState {
     action: Pending,
 }
 
-struct SmokeState {
-    title: String,
+/// State of one 请求测试, shown in a live modal log window.
+#[derive(Clone)]
+struct ProbeResult {
+    reference: String,
+    ok: Option<bool>,
     running: bool,
-    ok: bool,
-    cancelled: bool,
-    job_id: String,
+    started_at: Instant,
     log: String,
 }
 
@@ -539,6 +617,7 @@ pub struct App {
     load_ref: String,
     load_status: String,
     load_status_at: Option<Instant>,
+    probe_dialog: Option<ProbeResult>,
     loading: bool,
     load_phase: String,
     load_message: String,
@@ -552,8 +631,6 @@ pub struct App {
     stop_wsl: bool,
     wsl_pending: Option<WslConfig>,
     wsl_pending_ports: String,
-    smoke: Option<SmokeState>,
-    pending_smoke_cancel: bool,
     closing: bool,
     gpu_util: Vec<[f64; 2]>,
     gpu_mem: Vec<[f64; 2]>,
@@ -637,6 +714,7 @@ impl App {
             load_ref: String::new(),
             load_status: String::new(),
             load_status_at: None,
+            probe_dialog: None,
             loading: false,
             load_phase: String::new(),
             load_message: String::new(),
@@ -650,8 +728,6 @@ impl App {
             stop_wsl,
             wsl_pending: None,
             wsl_pending_ports: String::new(),
-            smoke: None,
-            pending_smoke_cancel: false,
             closing: false,
             gpu_util: Vec::new(),
             gpu_mem: Vec::new(),
@@ -766,6 +842,33 @@ impl App {
                     self.load_status = text;
                     self.load_status_at = Some(Instant::now());
                 }
+                Event::ProbeUpdate { reference, line } => {
+                    if let Some(probe) = self.probe_dialog.as_mut() {
+                        if probe.reference == reference {
+                            probe.log.push_str(&line);
+                            probe.log.push('\n');
+                        }
+                    }
+                }
+                Event::ProbeDone {
+                    reference,
+                    ok,
+                    response,
+                } => {
+                    if let Some(probe) = self.probe_dialog.as_mut() {
+                        if probe.reference == reference {
+                            probe.log.push_str(&response);
+                            probe.ok = Some(ok);
+                            probe.running = false;
+                        }
+                    }
+                    self.load_status = if ok {
+                        format!("请求完成：{reference}")
+                    } else {
+                        format!("请求失败：{reference}")
+                    };
+                    self.load_status_at = Some(Instant::now());
+                }
                 Event::Job(job) => self.apply_job(job),
                 Event::ModelOptions { reference, result } => {
                     if let Some(dlg) = self.options_dialog.as_mut() {
@@ -808,10 +911,9 @@ impl App {
                         }
                     }
                 }
-                Event::ModelOptionsSaved { reference, result, start } => {
+                Event::ModelOptionsSaved { reference, result } => {
                     let mut close = false;
                     let mut note: Option<(String, bool, Instant)> = None;
-                    let mut start_ref: Option<String> = None;
                     if let Some(dlg) = self.options_dialog.as_mut() {
                         if dlg.reference == reference {
                             dlg.saving = false;
@@ -819,24 +921,15 @@ impl App {
                                 Ok(v) => {
                                     let restart =
                                         v["restart_required"].as_bool().unwrap_or(false);
-                                    if start {
-                                        note = Some((
-                                            "启动参数已保存，正在启动…".to_string(),
-                                            true,
-                                            Instant::now(),
-                                        ));
-                                        start_ref = Some(reference.clone());
-                                    } else {
-                                        note = Some((
-                                            if restart {
-                                                "启动参数已保存；模型正在运行，停止并重新启动后生效。".to_string()
-                                            } else {
-                                                "启动参数已保存，下次启动生效。".to_string()
-                                            },
-                                            true,
-                                            Instant::now(),
-                                        ));
-                                    }
+                                    note = Some((
+                                        if restart {
+                                            "启动参数已保存；模型正在运行，停止并重新启动后生效。".to_string()
+                                        } else {
+                                            "启动参数已保存，下次启动生效。".to_string()
+                                        },
+                                        true,
+                                        Instant::now(),
+                                    ));
                                     close = true;
                                 }
                                 Err(err) => dlg.error = err,
@@ -848,10 +941,6 @@ impl App {
                     }
                     if note.is_some() {
                         self.op_note = note;
-                    }
-                    if let Some(reference) = start_ref {
-                        self.model_detail = None;
-                        self.spawn_job_ui(ctx, reference, false, "启动");
                     }
                 }
                 Event::WslApplied(result) => {
@@ -881,54 +970,6 @@ impl App {
                         }
                     } else if self.system.is_none() {
                         spawn_system_refresh(self.tx.clone(), ctx.clone());
-                    }
-                }
-                Event::Smoke(result) => {
-                    self.pending_smoke_cancel = false;
-                    self.smoke = Some(match result {
-                        Ok(v) => {
-                            let kind = v["kind"].as_str().unwrap_or("");
-                            let label = match kind {
-                                "run" => "Run 冒烟测试",
-                                "serve" => "请求测试",
-                                _ => "模型测试",
-                            };
-                            let reference = v["ref"].as_str().unwrap_or("");
-                            let mut log = v["log"].as_str().unwrap_or("").to_string();
-                            if let Some(path) = v["log_path"].as_str().filter(|p| !p.is_empty()) {
-                                log.push_str("\n\n日志文件: ");
-                                log.push_str(path);
-                            }
-                            SmokeState {
-                                title: if reference.is_empty() {
-                                    label.to_string()
-                                } else {
-                                    format!("{label} · {reference}")
-                                },
-                                running: false,
-                                ok: v["ok"].as_bool().unwrap_or(false),
-                                cancelled: false,
-                                job_id: String::new(),
-                                log,
-                            }
-                        }
-                        Err(error) => SmokeState {
-                            title: "模型测试".into(),
-                            running: false,
-                            ok: false,
-                            cancelled: false,
-                            job_id: String::new(),
-                            log: error,
-                        },
-                    });
-                }
-                Event::SmokeJob(id) => {
-                    if let Some(smoke) = self.smoke.as_mut() {
-                        smoke.job_id = id.clone();
-                    }
-                    if self.pending_smoke_cancel && !id.is_empty() {
-                        self.pending_smoke_cancel = false;
-                        spawn_cancel_job(ctx.clone(), id);
                     }
                 }
                 Event::Catalog { repos, total } => {
@@ -1050,7 +1091,7 @@ impl App {
         &mut self,
         ctx: &egui::Context,
         ref_str: String,
-        pull: bool,
+        force: bool,
         verb: &'static str,
     ) {
         self.job_ref = ref_str.clone();
@@ -1060,63 +1101,10 @@ impl App {
         self.load_status_at = None;
         self.load_message.clear();
         self.load_pct = None;
-        spawn_job(self.tx.clone(), ctx.clone(), ref_str, pull, verb);
-    }
-
-    fn start_smoke(&mut self, ctx: &egui::Context, name: String) {
-        self.pending_smoke_cancel = false;
-        self.smoke = Some(SmokeState {
-            title: format!("Run 冒烟测试 · {name}"),
-            running: true,
-            ok: true,
-            cancelled: false,
-            job_id: String::new(),
-            log: "测试运行中…\n".into(),
-        });
-        spawn_smoke(self.tx.clone(), ctx.clone(), name);
+        spawn_job(self.tx.clone(), ctx.clone(), ref_str, force, verb);
     }
 
     fn apply_job(&mut self, job: JobEvent) {
-        if job.kind == "smoke" {
-            if self.smoke.is_none() {
-                return;
-            }
-            let reference = job.reference.clone();
-            let smoke = self.smoke.get_or_insert_with(|| SmokeState {
-                title: if reference.is_empty() {
-                    "模型测试".into()
-                } else {
-                    format!("模型测试 · {reference}")
-                },
-                running: true,
-                ok: true,
-                cancelled: false,
-                job_id: String::new(),
-                log: String::new(),
-            });
-            if job.state == "running" {
-                smoke.running = true;
-            }
-            if !job.message.is_empty() {
-                smoke.log.push_str(&job.message);
-                smoke.log.push('\n');
-            }
-            let done = job.state == "done" || job.phase == "done";
-            let failed = job.state == "failed" || job.phase == "failed";
-            if smoke.running && (done || failed) {
-                smoke.running = false;
-                if smoke.cancelled {
-                    smoke.log.push_str("测试已取消\n");
-                } else if done {
-                    smoke.ok = true;
-                    smoke.log.push_str("测试通过\n");
-                } else {
-                    smoke.ok = false;
-                    smoke.log.push_str("测试失败\n");
-                }
-            }
-            return;
-        }
         let same_ref = !job.reference.is_empty() && self.job_ref == job.reference;
         if !job.reference.is_empty() {
             self.job_ref = job.reference.clone();
@@ -1156,7 +1144,7 @@ impl App {
             "failed" => {
                 self.loading = false;
                 self.load_status = format!("{}失败：{}", job.verb, job.message);
-                self.load_status_at = None;
+                self.load_status_at = Some(Instant::now());
             }
             _ => {}
         }
@@ -1651,18 +1639,25 @@ impl App {
         self.show_model_detail(ui.ctx());
     }
 
-    fn load_progress(&self, ui: &mut egui::Ui) {
+    fn load_progress(&mut self, ui: &mut egui::Ui) {
         let stale = self
             .load_status_at
             .map(|at| at.elapsed() > Duration::from_secs(4))
             .unwrap_or(false);
-        let expired = stale && !self.load_status.contains("失败");
+        let failed = self.load_status.contains("失败");
+        let error_stale = self
+            .load_status_at
+            .map(|at| at.elapsed() > Duration::from_secs(30))
+            .unwrap_or(false);
+        let expired = stale && (!failed || error_stale);
         if !self.loading && (self.load_status.is_empty() || expired) {
             return;
         }
         if !self.loading && !expired {
-            ui.ctx().request_repaint_after(Duration::from_millis(500));
+            ui.ctx().request_repaint_after(Duration::from_millis(1000));
         }
+        let status = self.load_status.clone();
+        let mut dismiss = false;
         ui.add_space(6.0);
         card_frame(ui).show(ui, |ui| {
             let width = ui.available_width();
@@ -1686,15 +1681,12 @@ impl App {
                         );
                     }
                 } else {
-                    let color = if self.load_status.contains("失败") {
+                    let color = if failed {
                         red(ui)
                     } else {
                         green(ui)
                     };
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(&self.load_status).color(color))
-                            .wrap(),
-                    );
+                    ui.add(egui::Label::new(egui::RichText::new(&status).color(color)).wrap());
                     if !self.job_ref.is_empty() {
                         ui.add(
                             egui::Label::new(
@@ -1706,6 +1698,11 @@ impl App {
                             .wrap(),
                         );
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("关闭提示").clicked() {
+                            dismiss = true;
+                        }
+                    });
                 }
             });
             if self.loading {
@@ -1747,6 +1744,10 @@ impl App {
                 });
             }
         });
+        if dismiss {
+            self.load_status.clear();
+            self.load_status_at = None;
+        }
     }
 
 
@@ -2068,8 +2069,7 @@ impl App {
         let mut open_uninstall = false;
         let mut open_log = false;
         let wait_hint = "已有应用正在安装，请等待完成";
-        let can_start = installed && matches!(local_state.as_str(), "stopped" | "prepared" | "failed");
-        let can_stop = installed && matches!(local_state.as_str(), "ready" | "failed");
+        let can_start = installed;
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             let install_label = if installed { "重新安装" } else { "安装" };
@@ -2086,22 +2086,12 @@ impl App {
             if ui
                 .add_enabled(
                     !blocked && !transitional && can_start,
-                    egui::Button::new("启动"),
+                    egui::Button::new("应用配置"),
                 )
                 .on_disabled_hover_text(if other_install { wait_hint } else { "" })
                 .clicked()
             {
                 action = Some("start");
-            }
-            if ui
-                .add_enabled(
-                    !blocked && !transitional && can_stop,
-                    egui::Button::new("停止"),
-                )
-                .on_disabled_hover_text(if other_install { wait_hint } else { "" })
-                .clicked()
-            {
-                action = Some("stop");
             }
             if ui
                 .add_enabled(
@@ -2565,7 +2555,7 @@ impl App {
             if load_clicked {
                 let ref_str = self.load_ref.trim().to_string();
                 if !ref_str.is_empty() {
-                    self.spawn_job_ui(ui.ctx(), ref_str, true, "加载");
+                    self.spawn_job_ui(ui.ctx(), ref_str, false, "加载");
                 }
             }
         });
@@ -2586,13 +2576,11 @@ impl App {
         let shared_weights = shared_weights_set(&self.models);
         let mut toggle_all: Option<bool> = None;
         let mut detail_request = None;
-        let mut load_request = None;
         let mut pull_request = None;
         let mut resync_request = None;
         let mut unload_request = None;
         let mut logs_request = None;
         let mut use_request: Option<ModelRow> = None;
-        let mut smoke_request: Option<ModelRow> = None;
         let list_height = ui.available_height().max(220.0);
         TableBuilder::new(ui)
             .striped(true)
@@ -2624,7 +2612,7 @@ impl App {
             })
             .body(|mut body| {
                 for m in &self.models {
-                    body.row(32.0, |mut row| {
+                    body.row(46.0, |mut row| {
                         row.col(|ui| {
                             let mut checked = selected.contains(&m.name);
                             let response =
@@ -2641,16 +2629,33 @@ impl App {
                             }
                         });
                         row.col(|ui| {
-                            let response = ui
-                                .add(
-                                    egui::Label::new(egui::RichText::new(&m.name).monospace())
+                            let title = if m.model_name.is_empty() {
+                                m.name.clone()
+                            } else {
+                                m.model_name.clone()
+                            };
+                            ui.vertical(|ui| {
+                                let response = ui
+                                    .add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&title).monospace(),
+                                        )
                                         .truncate()
                                         .sense(egui::Sense::click()),
-                                )
-                                .on_hover_text(&m.name);
-                            if response.clicked() {
-                                detail_request = Some(m.clone());
-                            }
+                                    )
+                                    .on_hover_text(format!("Bundle ref: {}", m.name));
+                                if response.clicked() {
+                                    detail_request = Some(m.clone());
+                                }
+                                if title != m.name {
+                                    ui.label(
+                                        egui::RichText::new(&m.name)
+                                            .monospace()
+                                            .weak()
+                                            .small(),
+                                    );
+                                }
+                            });
                         });
                         row.col(|ui| {
                             size_cell(ui, m.bundle_ready, m.bundle_bytes);
@@ -2665,14 +2670,8 @@ impl App {
                             ui.label(fmt_bytes(m.total_bytes()));
                         });
                         row.col(|ui| {
-                            let color = if m.loaded || (m.ready() && m.serve) {
-                                green(ui)
-                            } else if m.ready() {
-                                ui.visuals().weak_text_color()
-                            } else {
-                                red(ui)
-                            };
-                            ui.label(egui::RichText::new(m.status()).color(color));
+                            ui.label(egui::RichText::new(m.status()).color(m.status_color(ui)))
+                                .on_hover_text(m.state_hover());
                         });
                         row.col(|ui| {
                             if m.loaded {
@@ -2685,20 +2684,16 @@ impl App {
                                 }
                             } else if m.ready() {
                                 if m.serve {
-                                    let active = self.loading
-                                        && self.job_ref == m.name
-                                        && self.job_verb == "启动";
-                                    let label = if active { "启动中…" } else { "启动" };
                                     let clicked = ui
-                                        .add_enabled_ui(!self.loading, |ui| table_button(ui, label))
+                                        .add_enabled_ui(!self.loading, |ui| table_button(ui, "使用"))
                                         .inner
                                         .clicked();
                                     if clicked {
-                                        load_request = Some(m.name.clone());
+                                        use_request = Some(m.clone());
                                     }
                                 } else {
                                     ui.label(egui::RichText::new("—").weak())
-                                        .on_hover_text("在「更多」中使用 Run 冒烟测试");
+                                        .on_hover_text("Run 型 bundle 不提供 OpenAI 网关接口");
                                 }
                             } else {
                                 let active = self.loading
@@ -2726,12 +2721,7 @@ impl App {
                                     resync_request = Some(m.name.clone());
                                     ui.close_menu();
                                 }
-                                if m.ready() && !m.serve && ui.button("Run 冒烟测试").clicked()
-                                {
-                                    smoke_request = Some(m.clone());
-                                    ui.close_menu();
-                                }
-                                if m.loaded && ui.button("停止").clicked() {
+                                if m.loaded && ui.button("卸载").clicked() {
                                     unload_request = Some(m.name.clone());
                                     ui.close_menu();
                                 }
@@ -2772,16 +2762,6 @@ impl App {
         if let Some(m) = use_request {
             self.use_model = Some(m);
         }
-        if let Some(m) = smoke_request {
-            self.dialog = Some(DialogState {
-                title: "Run 冒烟测试".into(),
-                message: format!(
-                    "将对 {} 执行一次完整 flashcli run 推理。\n\n该操作会加载模型并占用大量 CPU/GPU，可能持续数分钟，期间电脑可能明显卡顿。\n\n确定运行？",
-                    m.name
-                ),
-                action: Pending::Smoke(m.name),
-            });
-        }
         if let Some(refs) = clean_request {
             let bytes: f64 = self
                 .models
@@ -2799,20 +2779,17 @@ impl App {
                 action: Pending::Clean(refs),
             });
         }
-        if let Some(name) = load_request {
-            self.open_model_options(ui.ctx(), name, true);
-        }
         if let Some(name) = pull_request {
-            self.spawn_job_ui(ui.ctx(), name, true, "加载");
+            self.spawn_job_ui(ui.ctx(), name, false, "加载");
         }
         if let Some(name) = resync_request {
             self.spawn_job_ui(ui.ctx(), name, true, "重新同步");
         }
         if let Some(name) = unload_request {
             self.dialog = Some(DialogState {
-                title: "停止模型".into(),
+                title: "卸载模型".into(),
                 message: format!(
-                    "停止后该模型的推理服务将结束，权重和缓存保留。\n确定停止 {name}？"
+                    "卸载会删除 {name} 的 bundle、权重和运行时缓存。\n等待空闲：最多等 30 秒让进行中的请求结束；\n强制卸载：立即中断进行中的请求。\n请选择卸载方式。"
                 ),
                 action: Pending::Unload(name),
             });
@@ -2866,10 +2843,11 @@ impl App {
         ui.add_space(4.0);
         if self.hub_searched {
             ui.label(
-                egui::RichText::new(format!("共 {} 个仓库", self.hub_total))
+                egui::RichText::new(format!("共 {} 个模型", self.hub_total))
                     .weak()
                     .small(),
             );
+
         }
         if self.hub_repos.is_empty() {
             if !self.hub_busy {
@@ -2904,7 +2882,7 @@ impl App {
             .column(Column::exact(64.0))
             .max_scroll_height(list_height)
             .header(26.0, |mut header| {
-                for title in ["仓库", "模型", "分类", "版本", "下载"] {
+                for title in ["模型", "发布方", "分类", "版本", "下载"] {
                     header.col(|ui| {
                         ui.strong(title);
                     });
@@ -2912,21 +2890,41 @@ impl App {
             })
             .body(|mut body| {
                 for r in &self.hub_repos {
-                    body.row(30.0, |mut row| {
+                    body.row(46.0, |mut row| {
                         row.col(|ui| {
-                            let label = format!("{}/{}", r.namespace, r.name);
-                            if ui
-                                .selectable_label(
-                                    self.hub_selected == Some(r.id),
-                                    egui::RichText::new(label).monospace(),
-                                )
-                                .clicked()
-                            {
-                                selected = Some(r.id);
-                            }
+                            let label = if r.model_name.is_empty() {
+                                format!("{}/{}", r.namespace, r.name)
+                            } else {
+                                r.model_name.clone()
+                            };
+                            let repo = format!("{}/{}", r.namespace, r.name);
+                            ui.vertical(|ui| {
+                                if ui
+                                    .selectable_label(
+                                        self.hub_selected == Some(r.id),
+                                        egui::RichText::new(&label).monospace(),
+                                    )
+                                    .on_hover_text(format!("仓库: {repo}"))
+                                    .clicked()
+                                {
+                                    selected = Some(r.id);
+                                }
+                                if label != repo {
+                                    ui.label(
+                                        egui::RichText::new(format!("仓库 {repo}"))
+                                            .weak()
+                                            .small(),
+                                    );
+                                }
+                            });
                         });
                         row.col(|ui| {
-                            ui.label(egui::RichText::new(&r.model_name).weak().small());
+                            let publisher = if r.publisher.is_empty() {
+                                &r.namespace
+                            } else {
+                                &r.publisher
+                            };
+                            ui.label(egui::RichText::new(publisher).weak().small());
                         });
                         row.col(|ui| {
                             ui.label(egui::RichText::new(r.tags.join(" ")).small());
@@ -2967,12 +2965,25 @@ impl App {
         let mut close_detail = false;
         panel(ui, "版本", |ui| {
             ui.horizontal(|ui| {
+                let title = if repo.model_name.is_empty() {
+                    format!("{}/{}", repo.namespace, repo.name)
+                } else {
+                    repo.model_name.clone()
+                };
+                ui.label(egui::RichText::new(title).monospace().strong());
+                let publisher = if repo.publisher.is_empty() {
+                    &repo.namespace
+                } else {
+                    &repo.publisher
+                };
                 ui.label(
-                    egui::RichText::new(format!("{}/{}", repo.namespace, repo.name))
-                        .monospace()
-                        .strong(),
+                    egui::RichText::new(format!(
+                        "发布方 {} · 仓库 {}/{}",
+                        publisher, repo.namespace, repo.name
+                    ))
+                    .weak()
+                    .small(),
                 );
-                ui.label(egui::RichText::new(&repo.model_name).weak().small());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("关闭").on_hover_text("收起版本列表").clicked() {
                         close_detail = true;
@@ -2984,6 +2995,15 @@ impl App {
                 ui.label("该仓库没有公开版本。");
                 return;
             }
+            ui.label(
+                egui::RichText::new(format!(
+                    "FlashHub 默认最新版本（共 {} 个版本）",
+                    repo.versions
+                ))
+                .weak()
+                .small(),
+            );
+            ui.add_space(4.0);
             let versions_height = (ui.available_height() - 8.0).max(120.0);
             TableBuilder::new(ui)
                 .id_salt("hub_versions")
@@ -3041,7 +3061,7 @@ impl App {
             self.hub_detail = None;
         }
         if let Some(reference) = load_ref {
-            self.spawn_job_ui(ui.ctx(), reference, true, "下载");
+            self.spawn_job_ui(ui.ctx(), reference, false, "下载");
         }
     }
 
@@ -3067,7 +3087,22 @@ impl App {
         self.hub_selected = Some(id);
         self.hub_detail = None;
         self.hub_busy = true;
-        spawn_hub_detail(self.tx.clone(), ctx.clone(), id);
+        if let Some(repo) = self.hub_repos.iter().find(|r| r.id == id) {
+            if let Some((namespace, model)) = repo.model_name.split_once('/') {
+                spawn_hub_detail(self.tx.clone(), ctx.clone(), namespace.to_string(), model.to_string());
+                return;
+            }
+            if !repo.namespace.is_empty() && !repo.name.is_empty() {
+                spawn_hub_detail(
+                    self.tx.clone(),
+                    ctx.clone(),
+                    repo.namespace.clone(),
+                    repo.name.clone(),
+                );
+                return;
+            }
+        }
+        self.hub_busy = false;
     }
 
     fn show_model_detail(&mut self, ctx: &egui::Context) {
@@ -3076,7 +3111,6 @@ impl App {
         };
         let dark = ctx.style().visuals.dark_mode;
         let mut close = false;
-        let mut load = false;
         let mut pull = false;
         let mut options = false;
         modal_backdrop(ctx, dark, &mut close);
@@ -3107,24 +3141,15 @@ impl App {
                 ui.separator();
                 ui.add_space(12.0);
 
-                ui.label(
-                    egui::RichText::new(&model.name)
-                        .monospace()
-                        .strong()
-                        .size(14.0),
-                );
-                ui.add_space(6.0);
-                let (status_color, status) = if model.loaded {
-                    (green(ui), "已启动")
-                } else if model.ready() && model.serve {
-                    (green(ui), "就绪")
-                } else if model.ready() {
-                    (ui.visuals().weak_text_color(), "仅 run")
-                } else if model.bundle_ready {
-                    (red(ui), "缺权重")
+                let title = if model.model_name.is_empty() {
+                    model.name.clone()
                 } else {
-                    (red(ui), "缺 Bundle")
+                    model.model_name.clone()
                 };
+                ui.label(egui::RichText::new(&title).monospace().strong().size(14.0));
+                ui.add_space(6.0);
+                let status = model.status();
+                let status_color = model.status_color(ui);
                 chip(ui, status, status_color);
 
                 ui.add_space(14.0);
@@ -3146,9 +3171,19 @@ impl App {
                     .num_columns(2)
                     .spacing([18.0, 7.0])
                     .show(ui, |ui| {
+                        kv(ui, "Bundle ref", &model.name);
+                        if !model.model_name.is_empty() {
+                            kv(ui, "上游模型", &model.model_name);
+                        }
+                        if !model.weights_source.is_empty() {
+                            kv(ui, "来源", &model.weights_source);
+                        }
+                        if !model.weights_revision.is_empty() {
+                            kv(ui, "上游 revision", &model.weights_revision);
+                        }
                         kv(
                             ui,
-                            "Bundle",
+                            "Bundle 大小",
                             &size_text(model.bundle_ready, model.bundle_bytes),
                         );
                         kv(
@@ -3167,6 +3202,28 @@ impl App {
                                 "仅支持 run"
                             },
                         );
+                        kv(
+                            ui,
+                            "磁盘状态",
+                            if model.preload.is_empty() {
+                                "—"
+                            } else {
+                                state_label(&model.preload)
+                            },
+                        );
+                        kv(
+                            ui,
+                            "调度状态",
+                            if model.resident.is_empty() {
+                                "—"
+                            } else {
+                                state_label(&model.resident)
+                            },
+                        );
+                        if model.active_requests > 0 {
+                            let active = model.active_requests.to_string();
+                            kv(ui, "活动请求", &active);
+                        }
                     });
                 if !model.runtime_id.is_empty() {
                     ui.add_space(4.0);
@@ -3196,8 +3253,12 @@ impl App {
                         .num_columns(2)
                         .spacing([18.0, 7.0])
                         .show(ui, |ui| {
-                            kv(ui, "Endpoint", &model.endpoint);
-                            kv(ui, "PID", &model.pid.to_string());
+                            kv(
+                                ui,
+                                "推理入口",
+                                &format!("{}/v1", api_base().trim_end_matches('/')),
+                            );
+                            kv(ui, "模型 ID", &model.name);
                             kv(ui, "启动时间", &model.loaded_at);
                         });
                 }
@@ -3207,31 +3268,13 @@ impl App {
                     ui.separator();
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        if model.ready() && model.serve {
-                            let active = self.loading
-                                && self.job_ref == model.name
-                                && self.job_verb == "启动";
-                            let label = if active { "启动中…" } else { "启动" };
-                            let clicked = ui
-                                .add_enabled_ui(!self.loading, |ui| primary_button(ui, label))
-                                .inner
-                                .clicked();
-                            if clicked {
-                                load = true;
-                            }
-                            if ui
-                                .add_enabled(!self.loading, egui::Button::new("参数"))
-                                .clicked()
-                            {
-                                options = true;
-                            }
-                        } else if model.ready() {
-                            ui.label(
-                                egui::RichText::new("该 bundle 仅支持 flashcli run")
-                                    .weak()
-                                    .small(),
-                            );
-                        } else {
+                        if ui
+                            .add_enabled(!self.loading, egui::Button::new("参数"))
+                            .clicked()
+                        {
+                            options = true;
+                        }
+                        if !model.ready() {
                             let active = self.loading
                                 && self.job_ref == model.name
                                 && self.job_verb == "加载";
@@ -3243,6 +3286,12 @@ impl App {
                             if clicked {
                                 pull = true;
                             }
+                        } else if !model.serve {
+                            ui.label(
+                                egui::RichText::new("该 bundle 仅支持 flashcli run")
+                                    .weak()
+                                    .small(),
+                            );
                         }
                     });
                 }
@@ -3250,17 +3299,13 @@ impl App {
         if close {
             self.model_detail = None;
         }
-        if load {
-            self.model_detail = None;
-            self.open_model_options(ctx, model.name.clone(), true);
-        }
         if options {
             self.model_detail = None;
-            self.open_model_options(ctx, model.name.clone(), false);
+            self.open_model_options(ctx, model.name.clone());
         }
         if pull {
             self.model_detail = None;
-            self.spawn_job_ui(ctx, model.name.clone(), true, "加载");
+            self.spawn_job_ui(ctx, model.name.clone(), false, "加载");
         }
     }
 
@@ -3411,28 +3456,15 @@ impl App {
                     });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if dlg.start_after_save {
-                        if ui
-                            .add_enabled(!dlg.saving, egui::Button::new("使用默认值启动"))
-                            .clicked()
-                        {
-                            reset = true;
-                            save = true;
-                        }
-                    } else if ui
+                    if ui
                         .add_enabled(!dlg.saving, egui::Button::new("恢复默认"))
                         .clicked()
                     {
                         reset = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let label = if dlg.start_after_save {
-                            "保存并启动"
-                        } else {
-                            "保存"
-                        };
                         if ui
-                            .add_enabled_ui(!dlg.saving, |ui| primary_button(ui, label))
+                            .add_enabled_ui(!dlg.saving, |ui| primary_button(ui, "保存"))
                             .inner
                             .clicked()
                         {
@@ -3440,11 +3472,7 @@ impl App {
                         }
                         if dlg.saving {
                             ui.spinner();
-                            ui.label(if dlg.start_after_save {
-                                "保存并启动…"
-                            } else {
-                                "保存中…"
-                            });
+                            ui.label("保存中…");
                         }
                     });
                 });
@@ -3488,13 +3516,12 @@ impl App {
                 dlg.host.trim().to_string(),
                 port,
                 values,
-                dlg.start_after_save,
             );
         }
         self.options_dialog = Some(dlg);
     }
 
-    fn open_model_options(&mut self, ctx: &egui::Context, reference: String, start_after_save: bool) {
+    fn open_model_options(&mut self, ctx: &egui::Context, reference: String) {
         self.options_dialog = Some(OptionsDialog {
             reference: reference.clone(),
             host: String::new(),
@@ -3506,7 +3533,6 @@ impl App {
             saving: false,
             error: String::new(),
             restart_required: false,
-            start_after_save,
         });
         spawn_model_options(self.tx.clone(), ctx.clone(), reference);
     }
@@ -3522,7 +3548,7 @@ impl App {
         let mut close = false;
         let mut copied = false;
         let mut copied_example = false;
-        let mut smoke = false;
+        let mut probe = false;
         modal_backdrop(ctx, dark, &mut close);
         egui::Window::new("use_model_dialog")
             .title_bar(false)
@@ -3551,16 +3577,18 @@ impl App {
                 );
                 ui.add_space(12.0);
                 ui.label(
-                    egui::RichText::new("目标 Serve 地址")
+                    egui::RichText::new("OpenAI 网关地址")
                         .size(12.0)
                         .strong()
                         .color(ui.visuals().weak_text_color()),
                 );
                 ui.add_space(4.0);
+                let gateway_base = api_base();
+                let gateway_v1 = format!("{}/v1", gateway_base.trim_end_matches('/'));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(&model.endpoint).monospace().size(14.0),
+                            egui::RichText::new(&gateway_v1).monospace().size(14.0),
                         )
                         .wrap(),
                     );
@@ -3568,7 +3596,7 @@ impl App {
                         ui,
                         "copy-model-endpoint",
                         "复制地址",
-                        &model.endpoint,
+                        &gateway_v1,
                         "",
                         false,
                     ) {
@@ -3576,22 +3604,24 @@ impl App {
                     }
                 });
                 ui.add_space(12.0);
-                let models_url = format!("{}/v1/models", model.endpoint.trim_end_matches('/'));
+                let models_url = format!("{}/models", gateway_v1.trim_end_matches('/'));
                 let chat_url = format!(
-                    "{}/v1/chat/completions",
-                    model.endpoint.trim_end_matches('/')
+                    "{}/chat/completions",
+                    gateway_v1.trim_end_matches('/')
                 );
                 let embeddings_url = format!(
-                    "{}/v1/embeddings",
-                    model.endpoint.trim_end_matches('/')
+                    "{}/embeddings",
+                    gateway_v1.trim_end_matches('/')
                 );
                 let example = if model.can_chat() {
                     format!(
-                        "curl {models_url}\n\ncurl {chat_url} -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"<model-id>\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello\"}}]}}'"
+                        "curl {models_url}\n\ncurl {chat_url} -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello\"}}]}}'",
+                        model.name
                     )
                 } else if model.has_capability("openai.embeddings") {
                     format!(
-                        "curl {models_url}\n\ncurl {embeddings_url} -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"<model-id>\",\"input\":\"Hello\"}}'"
+                        "curl {models_url}\n\ncurl {embeddings_url} -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{}\",\"input\":\"Hello\"}}'",
+                        model.name
                     )
                 } else {
                     let caps = model
@@ -3643,20 +3673,20 @@ impl App {
                 ui.separator();
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if button(ui, "请求测试").clicked() {
-                        smoke = true;
+                    if model.can_chat() && button(ui, "请求测试").clicked() {
+                        probe = true;
                     }
                     if button(ui, "打开 API 文档").clicked() {
-                        let _ = webbrowser::open(&format!(
+                        let _ = open_external(&format!(
                             "{}/docs",
-                            model.endpoint.trim_end_matches('/')
+                            gateway_base.trim_end_matches('/')
                         ));
                     }
                     if button(ui, "打开模型列表").clicked() {
-                        let _ = webbrowser::open(&models_url);
+                        let _ = open_external(&models_url);
                     }
                     if button(ui, "打开本地控制台").clicked() {
-                        let _ = webbrowser::open(&format!("{}/", api_base().trim_end_matches('/')));
+                        let _ = open_external(&format!("{}/", api_base().trim_end_matches('/')));
                     }
                 });
             });
@@ -3668,18 +3698,8 @@ impl App {
         if close {
             self.use_model = None;
         }
-        if smoke {
-            self.use_model = None;
-            self.pending_smoke_cancel = false;
-            self.smoke = Some(SmokeState {
-                title: format!("请求测试 · {}", model.name),
-                running: true,
-                ok: true,
-                cancelled: false,
-                job_id: String::new(),
-                log: "测试运行中…\n".into(),
-            });
-            spawn_smoke(self.tx.clone(), ctx.clone(), model.name.clone());
+        if probe {
+            self.begin_probe(ctx, model.name.clone());
         }
     }
 
@@ -3745,16 +3765,12 @@ impl App {
             self.logs_at = None;
         }
         if export {
-            if let Some(path) = rfd::FileDialog::new()
-                .set_title("保存完整日志")
-                .set_file_name(if self.logs_ref.is_some() {
-                    "model.log"
-                } else {
-                    "flashserver.log"
-                })
-                .add_filter("日志", &["log", "txt"])
-                .save_file()
-            {
+            let default_name = if self.logs_ref.is_some() {
+                "model.log"
+            } else {
+                "flashserver.log"
+            };
+            if let Some(path) = export_log_path(default_name) {
                 spawn_export_logs(
                     self.tx.clone(),
                     ui.ctx().clone(),
@@ -4072,7 +4088,7 @@ impl App {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         if button(ui, "API 文档").clicked() {
-                            let _ = webbrowser::open(&format!("{}/docs", api_base()));
+                            let _ = open_external(&format!("{}/docs", api_base()));
                         }
                         ui.add_space(8.0);
                         if danger_button(ui, "退出客户端").clicked() {
@@ -4277,132 +4293,6 @@ impl App {
                         );
                     });
             });
-    }
-
-    fn show_smoke_dialog(&mut self, ctx: &egui::Context) {
-        let Some(smoke) = self.smoke.as_mut() else {
-            return;
-        };
-        let dark = ctx.style().visuals.dark_mode;
-        let mut close = false;
-        let mut copy = false;
-        let mut cancel = false;
-        egui::Window::new("smoke_dialog")
-            .title_bar(false)
-            .order(egui::Order::Foreground)
-            .frame(dialog_frame(dark))
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .collapsible(false)
-            .resizable(true)
-            .default_width(760.0)
-            .show(ctx, |ui| {
-                ui.set_min_width(640.0);
-                ui.set_max_width(920.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&smoke.title).size(16.0).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
-                            if smoke.running && !smoke.cancelled {
-                                cancel = true;
-                            }
-                            close = true;
-                        }
-                    });
-                });
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(8.0);
-                if smoke.running {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(16.0));
-                        ui.label(if smoke.cancelled {
-                            "正在取消测试…"
-                        } else {
-                            "测试运行中…"
-                        });
-                    });
-                } else if smoke.cancelled {
-                    ui.label(egui::RichText::new("测试已取消").weak().strong());
-                } else {
-                    let color = if smoke.ok { green(ui) } else { red(ui) };
-                    ui.label(
-                        egui::RichText::new(if smoke.ok {
-                            "测试通过"
-                        } else {
-                            "测试失败"
-                        })
-                        .color(color)
-                        .strong(),
-                    );
-                }
-                ui.add_space(6.0);
-                egui::ScrollArea::vertical()
-                    .max_height(420.0)
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(&smoke.log).monospace().small())
-                                .selectable(true)
-                                .wrap(),
-                        );
-                    });
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if smoke.running && !smoke.cancelled {
-                        if button(ui, "取消测试").clicked() {
-                            cancel = true;
-                        }
-                    } else if !smoke.running {
-                        if copy_button_sized(
-                            ui,
-                            "copy-smoke-log",
-                            "复制日志",
-                            &smoke.log,
-                            "",
-                            false,
-                        ) {
-                            copy = true;
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let label = if smoke.running && !smoke.cancelled {
-                            "取消并关闭"
-                        } else {
-                            "关闭"
-                        };
-                        if button(ui, label).clicked() {
-                            if smoke.running && !smoke.cancelled {
-                                cancel = true;
-                            }
-                            close = true;
-                        }
-                    });
-                });
-            });
-        if copy {
-            self.op_note = Some(("测试日志已复制".into(), true, Instant::now()));
-        }
-        if cancel {
-            smoke.cancelled = true;
-            smoke.log.push_str("正在取消测试…\n");
-            if smoke.job_id.is_empty() {
-                self.pending_smoke_cancel = true;
-            } else {
-                spawn_cancel_job(ctx.clone(), smoke.job_id.clone());
-            }
-        }
-        if close {
-            self.smoke = None;
-        }
     }
 
     /// Confirm an application install. A shell install command only runs when
@@ -4734,7 +4624,7 @@ impl App {
                             (None, Some(url), _) => {
                                 // A plain download page: open it instead of
                                 // fetching anything, then prepare the models.
-                                if let Err(err) = webbrowser::open(url) {
+                                if let Err(err) = open_external(url) {
                                     self.op_note = Some((
                                         format!("无法打开浏览器: {err}"),
                                         false,
@@ -4944,6 +4834,111 @@ impl App {
         }
     }
 
+    /// Open the live request-test log immediately and start the probe.
+    fn begin_probe(&mut self, ctx: &egui::Context, model: String) {
+        let body = probe_body(&model);
+        self.use_model = None;
+        self.probe_dialog = Some(ProbeResult {
+            reference: model.clone(),
+            ok: None,
+            running: true,
+            started_at: Instant::now(),
+            log: format_probe_request(&api_base(), &model, &body),
+        });
+        self.load_status = format!("正在请求 {model} …");
+        self.load_status_at = Some(Instant::now());
+        spawn_gateway_probe(self.tx.clone(), ctx.clone(), model, body);
+    }
+
+    /// Live transcript of the current 请求测试 (request, response, timing).
+    fn show_probe_dialog(&mut self, ctx: &egui::Context) {
+        let Some(probe) = self.probe_dialog.clone() else {
+            return;
+        };
+        let dark = ctx.style().visuals.dark_mode;
+        let mut close = false;
+        modal_backdrop(ctx, dark, &mut close);
+        egui::Window::new("probe_log_dialog")
+            .title_bar(false)
+            .order(egui::Order::Foreground)
+            .frame(dialog_frame(dark))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .collapsible(false)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.set_width(820.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("请求日志").size(16.0).strong());
+                    if probe.running {
+                        ui.add(egui::Spinner::new().size(12.0));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "请求中… {:.1}s",
+                                probe.started_at.elapsed().as_secs_f64()
+                            ))
+                            .strong(),
+                        );
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    } else {
+                        let ok = probe.ok.unwrap_or(false);
+                        ui.label(
+                            egui::RichText::new(if ok { "成功" } else { "失败" })
+                                .strong()
+                                .color(if ok { green(ui) } else { red(ui) }),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("×").size(18.0))
+                                    .min_size(egui::vec2(28.0, 24.0)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+                ui.label(
+                    egui::RichText::new(&probe.reference)
+                        .monospace()
+                        .weak()
+                        .small(),
+                );
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("probe-log-scroll")
+                    .max_height(460.0)
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&probe.log).monospace().small(),
+                            )
+                            .wrap()
+                            .selectable(true),
+                        );
+                    });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 200.0).max(0.0));
+                    copy_button_sized(ui, "copy-probe-log", "复制", &probe.log, "", false);
+                    ui.add_space(8.0);
+                    if button(ui, "关闭").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.probe_dialog = None;
+        }
+    }
+
     fn show_dialog(&mut self, ctx: &egui::Context) {
         let Some(dialog) = self.dialog.as_ref() else {
             return;
@@ -4956,11 +4951,11 @@ impl App {
                 | Pending::DisableAutostart
                 | Pending::Unload(_)
                 | Pending::Clean(_)
-                | Pending::Smoke(_)
         );
         let dark = ctx.style().visuals.dark_mode;
         let mut close = false;
-        let mut confirm = false;
+        let mut confirm: Option<bool> = None;
+        let unload = matches!(dialog.action, Pending::Unload(_));
         modal_backdrop(ctx, dark, &mut close);
         egui::Window::new("confirm_dialog")
             .title_bar(false)
@@ -4993,25 +4988,35 @@ impl App {
                 ui.separator();
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 200.0).max(0.0));
+                    ui.add_space((ui.available_width() - 320.0).max(0.0));
                     if button(ui, "取消").clicked() {
                         close = true;
                     }
                     ui.add_space(8.0);
-                    let response = if destructive {
-                        destructive_button(ui, "确认")
+                    if unload {
+                        if primary_button(ui, "等待空闲后卸载").clicked() {
+                            confirm = Some(false);
+                        }
+                        ui.add_space(8.0);
+                        if destructive_button(ui, "强制卸载").clicked() {
+                            confirm = Some(true);
+                        }
                     } else {
-                        primary_button(ui, "确认")
-                    };
-                    if response.clicked() {
-                        confirm = true;
+                        let response = if destructive {
+                            destructive_button(ui, "确认")
+                        } else {
+                            primary_button(ui, "确认")
+                        };
+                        if response.clicked() {
+                            confirm = Some(false);
+                        }
                     }
                 });
             });
         if close {
             self.dialog = None;
         }
-        if confirm {
+        if let Some(force) = confirm {
             let dialog = self.dialog.take().unwrap();
             match dialog.action {
                 Pending::StopService => {
@@ -5033,13 +5038,10 @@ impl App {
                     );
                 }
                 Pending::Unload(name) => {
-                    spawn_unload(self.tx.clone(), ctx.clone(), name);
+                    spawn_unload(self.tx.clone(), ctx.clone(), name, force);
                 }
                 Pending::Clean(refs) => {
                     spawn_clean(self.tx.clone(), ctx.clone(), refs);
-                }
-                Pending::Smoke(name) => {
-                    self.start_smoke(ctx, name);
                 }
                 Pending::ApplyWsl => {
                     if let Some(cfg) = self.wsl_pending.take() {
@@ -5067,17 +5069,8 @@ impl eframe::App for App {
         }
         if !self.closing && ctx.input(|i| i.viewport().close_requested()) {
             self.closing = true;
-            if let Some(smoke) = &self.smoke {
-                if smoke.running && !smoke.job_id.is_empty() {
-                    let _ = post_json_timeout(
-                        &format!("/v1/jobs/{}/cancel", smoke.job_id),
-                        &serde_json::json!({}),
-                        2,
-                    );
-                }
-            }
         }
-        ctx.request_repaint_after(Duration::from_millis(500));
+        ctx.request_repaint_after(Duration::from_millis(1000));
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::T)) {
             let dark = !self.dark;
             self.set_theme(ctx, dark);
@@ -5218,12 +5211,12 @@ impl eframe::App for App {
 
         self.show_use_dialog(ctx);
         self.show_cache_dialog(ctx);
-        self.show_smoke_dialog(ctx);
         self.show_options_dialog(ctx);
         self.show_app_install_dialog(ctx);
         self.show_app_setup_dialog(ctx);
         self.show_app_uninstall_dialog(ctx);
         self.show_app_log_dialog(ctx);
+        self.show_probe_dialog(ctx);
         self.show_dialog(ctx);
         self.show_busy_overlay(ctx);
         self.show_toast(ctx);
@@ -5569,6 +5562,37 @@ fn table_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
 }
 
+/// Open a URL in the browser. UI acceptance tests point
+/// `FLASHCLI_DESKTOP_TEST_LINKS` at a file so the click is real but no browser
+/// window is launched; production behavior is unchanged.
+fn open_external(url: &str) -> Result<(), String> {
+    if let Some(path) = std::env::var_os("FLASHCLI_DESKTOP_TEST_LINKS") {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|err| err.to_string())?;
+        writeln!(file, "{url}").map_err(|err| err.to_string())?;
+        return Ok(());
+    }
+    webbrowser::open(url).map_err(|err| err.to_string())
+}
+
+/// Pick the log export destination. UI acceptance tests point
+/// `FLASHCLI_DESKTOP_TEST_EXPORT_DIR` at a temp directory so the native file
+/// dialog is skipped while the real export job still runs.
+fn export_log_path(default_name: &str) -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("FLASHCLI_DESKTOP_TEST_EXPORT_DIR") {
+        return Some(std::path::PathBuf::from(dir).join(default_name));
+    }
+    rfd::FileDialog::new()
+        .set_title("保存完整日志")
+        .set_file_name(default_name)
+        .add_filter("日志", &["log", "txt"])
+        .save_file()
+}
+
 fn accent(ui: &egui::Ui) -> egui::Color32 {
     if ui.visuals().dark_mode {
         egui::Color32::from_rgb(55, 148, 255)
@@ -5597,7 +5621,12 @@ fn red(ui: &egui::Ui) -> egui::Color32 {
 
 fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
     let mut loaded: HashMap<String, (String, i64, String)> = HashMap::new();
-    if let Some(items) = system.and_then(|s| s["loaded"].as_array()) {
+    // `/api/v1/models` returns a fresh `loaded` array; fall back to the system
+    // snapshot for older payloads that only carried it under /system.
+    let loaded_items = v["loaded"]
+        .as_array()
+        .or_else(|| system.and_then(|s| s["loaded"].as_array()));
+    if let Some(items) = loaded_items {
         for m in items {
             if let Some(name) = m["ref"].as_str() {
                 loaded.insert(
@@ -5619,8 +5648,13 @@ fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
                 .map(|m| {
                     let name = m["ref"].as_str().unwrap_or("").to_string();
                     let info = loaded.get(&name).cloned();
+                    let resident_state = m["resident"].as_str().unwrap_or("");
+                    let resident_loaded = matches!(resident_state, "ready" | "busy");
                     ModelRow {
                         name,
+                        model_name: m["weights_repo"].as_str().unwrap_or("").to_string(),
+                        weights_source: m["weights_source"].as_str().unwrap_or("").to_string(),
+                        weights_revision: m["weights_revision"].as_str().unwrap_or("").to_string(),
                         bundle_ready: m["bundle_cached"].as_bool().unwrap_or(false),
                         weights_ready: m["weights_cached"].as_bool().unwrap_or(false),
                         serve: m["serve"].as_bool().unwrap_or(false),
@@ -5629,7 +5663,7 @@ fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
                         runtime_bytes: m["runtime_bytes"].as_f64().unwrap_or(0.0),
                         weights_bytes: m["weights_bytes"].as_f64().unwrap_or(0.0),
                         weights_key: m["weights_key"].as_str().unwrap_or("").to_string(),
-                        loaded: info.is_some(),
+                        loaded: info.is_some() || resident_loaded,
                         endpoint: info.as_ref().map(|i| i.0.clone()).unwrap_or_default(),
                         pid: info.as_ref().map(|i| i.1).unwrap_or(0),
                         loaded_at: info.as_ref().map(|i| i.2.clone()).unwrap_or_default(),
@@ -5639,6 +5673,9 @@ fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
                                 .filter_map(|c| c.as_str().map(str::to_string))
                                 .collect()
                         }),
+                        preload: m["preload"].as_str().unwrap_or("").to_string(),
+                        resident: resident_state.to_string(),
+                        active_requests: m["active_requests"].as_i64().unwrap_or(0),
                     }
                 })
                 .collect()
@@ -5646,8 +5683,9 @@ fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
         .unwrap_or_default()
 }
 
-fn parse_catalog(v: &Value) -> (Vec<HubRepo>, i64) {
+fn parse_catalog(v: &Value) -> (Vec<HubRepo>, i64, i64) {
     let total = v["total"].as_i64().unwrap_or(0);
+    let organization_id = v["organization_id"].as_i64().unwrap_or(0);
     let repos = v["repos"]
         .as_array()
         .map(|items| {
@@ -5658,6 +5696,12 @@ fn parse_catalog(v: &Value) -> (Vec<HubRepo>, i64) {
                     namespace: r["namespace"].as_str().unwrap_or("").to_string(),
                     name: r["name"].as_str().unwrap_or("").to_string(),
                     model_name: r["model_name"].as_str().unwrap_or("").to_string(),
+                    publisher: r["organization"]["display_name"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| r["organization"]["name"].as_str())
+                        .unwrap_or("")
+                        .to_string(),
                     tags: r["tags"]
                         .as_array()
                         .map(|tags| {
@@ -5672,7 +5716,7 @@ fn parse_catalog(v: &Value) -> (Vec<HubRepo>, i64) {
                 .collect()
         })
         .unwrap_or_default();
-    (repos, total)
+    (repos, total, organization_id)
 }
 
 fn parse_hub_detail(v: &Value) -> HubDetail {
@@ -5749,11 +5793,11 @@ fn start_ws(tx: Sender<Event>, ctx: egui::Context) {
         let mut reconnect_fails = 0;
         loop {
             let ws_url = if let Some(rest) = api_base().strip_prefix("http://") {
-                format!("ws://{rest}/v1/ws")
+                format!("ws://{rest}/api/v1/ws")
             } else if let Some(rest) = api_base().strip_prefix("https://") {
-                format!("wss://{rest}/v1/ws")
+                format!("wss://{rest}/api/v1/ws")
             } else {
-                format!("{}/v1/ws", api_base())
+                format!("{}/api/v1/ws", api_base())
             };
             match ewebsock::connect(ws_url, ewebsock::Options::default()) {
                 Ok((_sender, receiver)) => {
@@ -5802,9 +5846,8 @@ fn start_ws(tx: Sender<Event>, ctx: egui::Context) {
                                                     continue;
                                                 }
                                                 let verb = match kind.as_str() {
-                                                    "pull" => "下载",
-                                                    "smoke" => "测试",
-                                                    _ => "启动",
+                                                    "preload" => "加载",
+                                                    _ => "准备",
                                                 };
                                                 let _ = tx.send(Event::Job(JobEvent {
                                                     phase: data["event"]["phase"]
@@ -5824,7 +5867,6 @@ fn start_ws(tx: Sender<Event>, ctx: egui::Context) {
                                                         .as_str()
                                                         .unwrap_or("")
                                                         .to_string(),
-                                                    kind,
                                                     authoritative: false,
                                                 }));
                                             }
@@ -5892,7 +5934,7 @@ fn spawn_action(tx: Sender<Event>, ctx: egui::Context, action: Action) {
                 Ok(message) => {
                     let mut ready = false;
                     for _ in 0..16 {
-                        if let Some(v) = get_json("/v1/system") {
+                        if let Some(v) = get_json("/api/v1/system") {
                             let _ = tx.send(Event::System(v));
                             ready = true;
                             break;
@@ -5939,7 +5981,7 @@ fn spawn_action(tx: Sender<Event>, ctx: egui::Context, action: Action) {
                 action,
                 Action::EnableAutostart | Action::DisableAutostart { .. }
             ) {
-                if let Some(v) = get_json("/v1/system") {
+                if let Some(v) = get_json("/api/v1/system") {
                     let _ = tx.send(Event::System(v));
                 }
             }
@@ -5948,10 +5990,10 @@ fn spawn_action(tx: Sender<Event>, ctx: egui::Context, action: Action) {
         let _ = tx.send(Event::OpDone(result));
         ctx.request_repaint();
         if ok && !matches!(action, Action::Stop { .. }) {
-            if let Some(v) = get_json("/v1/models") {
+            if let Some(v) = get_json("/api/v1/models") {
                 let _ = tx.send(Event::Models(v));
             }
-            if let Some(v) = get_json("/v1/storage") {
+            if let Some(v) = get_json("/api/v1/storage") {
                 let _ = tx.send(Event::Storage(v));
             }
             ctx.request_repaint();
@@ -5963,32 +6005,37 @@ fn spawn_job(
     tx: Sender<Event>,
     ctx: egui::Context,
     ref_str: String,
-    pull: bool,
+    force: bool,
     verb: &'static str,
 ) {
     std::thread::spawn(move || {
-        let endpoint = if pull { "/v1/pull" } else { "/v1/models/load" };
         let event_ref = ref_str.clone();
-        let kind = if pull { "pull" } else { "load" };
         let _ = tx.send(Event::Job(JobEvent {
             phase: "prepare".into(),
             message: format!("提交{verb}任务"),
             state: "running".into(),
             verb: verb.to_string(),
             reference: event_ref.clone(),
-            kind: kind.to_string(),
             authoritative: true,
         }));
         let body = serde_json::json!({
             "ref": ref_str,
-            "async": true,
-            "force": pull && verb == "重新同步",
+            "force": force,
         });
-        match post_json(endpoint, &body) {
+        match post_json("/api/v1/models/preload", &body) {
             Ok(v) => {
                 let job = v["job_id"].as_str().unwrap_or("");
                 if job.is_empty() {
-                    let _ = tx.send(Event::Status(format!("已{verb}")));
+                    let _ = tx.send(Event::Job(JobEvent {
+                        phase: "done".into(),
+                        message: String::new(),
+                        state: "done".into(),
+                        verb: verb.to_string(),
+                        reference: event_ref,
+                        authoritative: true,
+                    }));
+                } else {
+                    follow_model_job(tx.clone(), ctx.clone(), job.to_string(), verb, event_ref);
                 }
             }
             Err(e) => {
@@ -5998,12 +6045,98 @@ fn spawn_job(
                     state: "failed".into(),
                     verb: verb.to_string(),
                     reference: event_ref,
-                    kind: kind.to_string(),
                     authoritative: true,
                 }));
             }
         }
         ctx.request_repaint();
+    });
+}
+
+/// Follow a model preload/pull job over HTTP. The WebSocket job feed can miss
+/// the terminal event (or not be connected), which used to leave the desktop
+/// showing "下载中" forever. Polling is authoritative, and a stalled job fails
+/// with a visible timeout instead of spinning indefinitely.
+fn follow_model_job(
+    tx: Sender<Event>,
+    ctx: egui::Context,
+    job_id: String,
+    verb: &'static str,
+    reference: String,
+) {
+    std::thread::spawn(move || {
+        const STALL_TIMEOUT: Duration = Duration::from_secs(300);
+        const TOTAL_TIMEOUT: Duration = Duration::from_secs(7200);
+        let started = Instant::now();
+        let mut last_event = 0usize;
+        let mut last_progress = Instant::now();
+        loop {
+            let Some(job) = get_json_timeout(&format!("/api/v1/jobs/{job_id}"), 20) else {
+                let _ = tx.send(Event::Job(JobEvent {
+                    phase: "failed".into(),
+                    message: "任务状态读取失败（flashserver 可能已停止）".into(),
+                    state: "failed".into(),
+                    verb: verb.to_string(),
+                    reference: reference.clone(),
+                    authoritative: true,
+                }));
+                ctx.request_repaint();
+                return;
+            };
+            let events = job["events"].as_array().cloned().unwrap_or_default();
+            if events.len() > last_event {
+                last_event = events.len();
+                last_progress = Instant::now();
+            }
+            let last = events.last();
+            let phase = last
+                .and_then(|ev| ev["phase"].as_str())
+                .unwrap_or("")
+                .to_string();
+            let message = last
+                .and_then(|ev| ev["message"].as_str())
+                .unwrap_or("")
+                .to_string();
+            let state = job["state"].as_str().unwrap_or("");
+            let done = state == "done" || state == "failed";
+            let _ = tx.send(Event::Job(JobEvent {
+                phase: phase.clone(),
+                message: message.clone(),
+                state: if done { state.to_string() } else { "running".to_string() },
+                verb: verb.to_string(),
+                reference: reference.clone(),
+                authoritative: true,
+            }));
+            ctx.request_repaint();
+            if done {
+                return;
+            }
+            if last_progress.elapsed() > STALL_TIMEOUT {
+                let _ = tx.send(Event::Job(JobEvent {
+                    phase: "failed".into(),
+                    message: format!("任务超时：{} 秒没有新进展", STALL_TIMEOUT.as_secs()),
+                    state: "failed".into(),
+                    verb: verb.to_string(),
+                    reference: reference.clone(),
+                    authoritative: true,
+                }));
+                ctx.request_repaint();
+                return;
+            }
+            if started.elapsed() > TOTAL_TIMEOUT {
+                let _ = tx.send(Event::Job(JobEvent {
+                    phase: "failed".into(),
+                    message: format!("任务超时：超过 {} 分钟", TOTAL_TIMEOUT.as_secs() / 60),
+                    state: "failed".into(),
+                    verb: verb.to_string(),
+                    reference: reference.clone(),
+                    authoritative: true,
+                }));
+                ctx.request_repaint();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
     });
 }
 
@@ -6654,7 +6787,7 @@ fn spawn_apps(
         if !domain.trim().is_empty() {
             params.push(("domain", domain.trim().to_string()));
         }
-        match get_json_query("/v1/apps", &params) {
+        match get_json_query("/api/v1/apps", &params) {
             Some(v) => {
                 let list = v["apps"].as_array().cloned().unwrap_or_default();
                 let _ = tx.send(Event::Apps(list, req));
@@ -6670,7 +6803,7 @@ fn spawn_apps(
     });
 }
 
-/// Fetch `/v1/apps/{org}/{name}/status` (local only) and update the detail.
+/// Fetch `/api/v1/apps/{org}/{name}/status` (local only) and update the detail.
 fn spawn_app_state(
     tx: Sender<Event>,
     ctx: egui::Context,
@@ -6680,7 +6813,7 @@ fn spawn_app_state(
 ) {
     std::thread::spawn(move || {
         let key = app_reference(&org, &name, &version);
-        let mut path = format!("/v1/apps/{org}/{name}/status");
+        let mut path = format!("/api/v1/apps/{org}/{name}/status");
         if !version.is_empty() {
             path.push_str(&format!("?version={version}"));
         }
@@ -6721,7 +6854,7 @@ fn spawn_app_model_log(
             ("ref", reference),
             ("lines", "6".to_string()),
         ];
-        let lines = get_json_query("/v1/logs", &params)
+        let lines = get_json_query("/api/v1/logs", &params)
             .map(|v| {
                 v["lines"]
                     .as_array()
@@ -6746,9 +6879,9 @@ fn spawn_app_detail(
 ) {
     std::thread::spawn(move || {
         let path = if version.is_empty() {
-            format!("/v1/apps/{org}/{name}")
+            format!("/api/v1/apps/{org}/{name}")
         } else {
-            format!("/v1/apps/{org}/{name}?version={version}")
+            format!("/api/v1/apps/{org}/{name}?version={version}")
         };
         match get_json(&path) {
             Some(v) => {
@@ -6773,7 +6906,7 @@ fn spawn_app_action(
 ) {
     let reference = app_reference(&org, &name, &version);
     let verb = action_label(action).to_string();
-    let lifecycle = matches!(action, "start" | "stop");
+    let lifecycle = action == "start";
     // Create the status entry before the request leaves, so the pane reacts on
     // the same frame instead of after the first poll.
     if lifecycle {
@@ -6785,12 +6918,16 @@ fn spawn_app_action(
         });
     }
     std::thread::spawn(move || {
-        // start/stop can take a minute (model loading); run them as daemon jobs
-        // so their progress lines stream into the status block.
+        // Activation runs setup scripts; deactivate only changes app state. The
+        // gateway owns model start/stop, so neither is a long model load.
+        let endpoint_action = match action {
+            "start" => "setup",
+            other => other,
+        };
         let path = if lifecycle {
-            format!("/v1/apps/{org}/{name}/{action}?async=1")
+            format!("/api/v1/apps/{org}/{name}/{endpoint_action}?async=1")
         } else {
-            format!("/v1/apps/{org}/{name}/{action}")
+            format!("/api/v1/apps/{org}/{name}/{endpoint_action}")
         };
         let mut body = if action == "prepare" {
             serde_json::json!({ "version": version })
@@ -6887,7 +7024,7 @@ fn spawn_app_install(
                 true
             }
         };
-        let path = format!("/v1/apps/{org}/{name}/install");
+        let path = format!("/api/v1/apps/{org}/{name}/install");
         let body = app_install_body(&version, handled, force);
         match post_json_timeout(&path, &body, 120) {
             Ok(v) => match v["job_id"].as_str().filter(|id| !id.is_empty()) {
@@ -7177,7 +7314,7 @@ fn spawn_app_uninstall(
     purge_models: bool,
 ) {
     std::thread::spawn(move || {
-        let mut path = format!("/v1/apps/{org}/{name}");
+        let mut path = format!("/api/v1/apps/{org}/{name}");
         let mut params: Vec<String> = Vec::new();
         if !version.is_empty() {
             params.push(format!("version={version}"));
@@ -7212,7 +7349,7 @@ fn follow_app_job(
     std::thread::spawn(move || {
         let mut seen = 0usize;
         loop {
-            let Some(job) = get_json_timeout(&format!("/v1/jobs/{job_id}"), 20) else {
+            let Some(job) = get_json_timeout(&format!("/api/v1/jobs/{job_id}"), 20) else {
                 let _ = tx.send(Event::AppAction(
                     verb,
                     Err("任务状态读取失败（flashserver 可能已停止）".to_string()),
@@ -7273,8 +7410,7 @@ fn follow_app_job(
 fn action_label(action: &str) -> &'static str {
     match action {
         "prepare" => "准备模型",
-        "start" => "启动",
-        "stop" => "停止",
+        "start" => "应用配置",
         _ => "操作",
     }
 }
@@ -7291,9 +7427,9 @@ fn spawn_catalog(tx: Sender<Event>, ctx: egui::Context, query: String, tag: Opti
         if let Some(tag) = tag {
             params.push(("tag", tag.to_string()));
         }
-        match get_json_query("/v1/catalog", &params) {
+        match get_json_query("/api/v1/catalog", &params) {
             Some(v) if v["repos"].is_array() || v["repos"].is_null() => {
-                let (repos, total) = parse_catalog(&v);
+                let (repos, total, _organization_id) = parse_catalog(&v);
                 let _ = tx.send(Event::Catalog { repos, total });
             }
             Some(v) => {
@@ -7316,7 +7452,7 @@ fn spawn_catalog(tx: Sender<Event>, ctx: egui::Context, query: String, tag: Opti
 
 fn spawn_catalog_tags(tx: Sender<Event>, ctx: egui::Context) {
     std::thread::spawn(move || {
-        let tags = get_json_timeout("/v1/catalog/tags", 20)
+        let tags = get_json_timeout("/api/v1/catalog/tags", 20)
             .map(|v| {
                 v["tags"]
                     .as_array()
@@ -7336,9 +7472,9 @@ fn spawn_catalog_tags(tx: Sender<Event>, ctx: egui::Context) {
     });
 }
 
-fn spawn_hub_detail(tx: Sender<Event>, ctx: egui::Context, id: i64) {
+fn spawn_hub_detail(tx: Sender<Event>, ctx: egui::Context, namespace: String, model: String) {
     std::thread::spawn(move || {
-        match get_json_timeout(&format!("/v1/catalog/{id}"), 20) {
+        match get_json_timeout(&catalog_detail_path(&namespace, &model), 20) {
             Some(v) if v["repo"].is_object() => {
                 let _ = tx.send(Event::HubDetail(parse_hub_detail(&v)));
             }
@@ -7355,10 +7491,31 @@ fn spawn_hub_detail(tx: Sender<Event>, ctx: egui::Context, id: i64) {
     });
 }
 
+fn catalog_detail_path(namespace: &str, model: &str) -> String {
+    format!(
+        "/api/v1/catalog/{}/{}",
+        encode_path_segment(namespace),
+        encode_path_segment(model)
+    )
+}
+
+fn encode_path_segment(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 fn spawn_clean(tx: Sender<Event>, ctx: egui::Context, refs: Vec<String>) {
     std::thread::spawn(move || {
         let body = serde_json::json!({ "refs": refs });
-        let note = match post_json("/v1/models/clean", &body) {
+        let note = match post_json("/api/v1/models/clean", &body) {
             Ok(v) => {
                 let freed = v["freed_bytes"].as_f64().unwrap_or(0.0);
                 let results = v["results"].as_array();
@@ -7387,7 +7544,7 @@ fn spawn_clean(tx: Sender<Event>, ctx: egui::Context, refs: Vec<String>) {
             Err(e) => format!("清理失败：{e}"),
         };
         let _ = tx.send(Event::CleanNote(note));
-        if let Some(v) = get_json("/v1/models") {
+        if let Some(v) = get_json("/api/v1/models") {
             let _ = tx.send(Event::Models(v));
         }
         ctx.request_repaint();
@@ -7397,7 +7554,7 @@ fn spawn_clean(tx: Sender<Event>, ctx: egui::Context, refs: Vec<String>) {
 fn spawn_storage_clean(tx: Sender<Event>, ctx: egui::Context, targets: Vec<String>) {
     std::thread::spawn(move || {
         let body = serde_json::json!({ "targets": targets });
-        let note = match post_json("/v1/storage/clean", &body) {
+        let note = match post_json("/api/v1/storage/clean", &body) {
             Ok(v) => {
                 let freed = v["freed_bytes"].as_f64().unwrap_or(0.0);
                 format!("共享缓存已清理，释放 {}", fmt_bytes(freed))
@@ -7405,7 +7562,7 @@ fn spawn_storage_clean(tx: Sender<Event>, ctx: egui::Context, targets: Vec<Strin
             Err(e) => format!("清理缓存失败：{e}"),
         };
         let _ = tx.send(Event::StorageNote(note));
-        if let Some(v) = get_json("/v1/storage") {
+        if let Some(v) = get_json("/api/v1/storage") {
             let _ = tx.send(Event::Storage(v));
         }
         ctx.request_repaint();
@@ -7414,12 +7571,12 @@ fn spawn_storage_clean(tx: Sender<Event>, ctx: egui::Context, targets: Vec<Strin
 
 fn spawn_set_mirror(tx: Sender<Event>, ctx: egui::Context, enabled: bool) {
     std::thread::spawn(move || {
-        let body = serde_json::json!({ "enabled": enabled });
+        let body = serde_json::json!({ "mirror": { "enabled": enabled } });
         let mut last_error = String::new();
         for attempt in 0..6 {
-            match post_json_timeout("/v1/mirror", &body, 15) {
+            match patch_json_timeout("/api/v1/settings", &body, 15) {
                 Ok(v) => {
-                    let _ = tx.send(Event::Mirror(v));
+                    let _ = tx.send(Event::Mirror(v["mirror"].clone()));
                     let _ = tx.send(Event::OpDone(Ok(if enabled {
                         "已启用国内镜像".into()
                     } else {
@@ -7453,26 +7610,37 @@ fn spawn_health(tx: Sender<Event>, ctx: egui::Context) {
 
 fn spawn_system_refresh(tx: Sender<Event>, ctx: egui::Context) {
     std::thread::spawn(move || {
-        if let Some(sys) = get_json("/v1/system") {
+        if let Some(sys) = get_json("/api/v1/system") {
             let _ = tx.send(Event::System(sys));
         }
-        if let Some(models) = get_json("/v1/models") {
+        if let Some(models) = get_json("/api/v1/models") {
             let _ = tx.send(Event::Models(models));
         }
         ctx.request_repaint();
     });
 }
 
-fn spawn_unload(tx: Sender<Event>, ctx: egui::Context, ref_str: String) {
+fn spawn_unload(tx: Sender<Event>, ctx: egui::Context, ref_str: String, force: bool) {
     std::thread::spawn(move || {
-        let body = serde_json::json!({ "ref": ref_str });
-        let status = match post_json("/v1/models/unload", &body) {
-            Ok(_) => "已停止".to_string(),
-            Err(e) => format!("停止失败：{e}"),
+        let body = unload_body(&ref_str, force);
+        let status = match post_json("/api/v1/models/unload", &body) {
+            Ok(_) => "已卸载".to_string(),
+            Err(e) if force => format!("卸载失败：{e}"),
+            Err(e) => format!("卸载失败（等待超时或模型仍在推理）：{e}"),
         };
         let _ = tx.send(Event::Status(status));
         ctx.request_repaint();
     });
+}
+
+/// Builds the unload request. The graceful path waits for active leases before
+/// stopping; the forced path cancels them and stops the resident immediately.
+fn unload_body(ref_str: &str, force: bool) -> Value {
+    if force {
+        serde_json::json!({ "ref": ref_str, "force": true })
+    } else {
+        serde_json::json!({ "ref": ref_str, "wait_seconds": 30 })
+    }
 }
 
 fn spawn_logs(
@@ -7492,7 +7660,7 @@ fn spawn_logs(
                 params.push(("since", since.to_string()));
             }
         }
-        let text = get_json_query("/v1/logs", &params).map(|v| {
+        let text = get_json_query("/api/v1/logs", &params).map(|v| {
             v["lines"]
                 .as_array()
                 .map(|lines| {
@@ -7520,7 +7688,7 @@ fn spawn_export_logs(
             let agent = ureq::AgentBuilder::new()
                 .timeout(Duration::from_secs(120))
                 .build();
-            let mut request = agent.get(&format!("{}/v1/logs/download", api_base()));
+            let mut request = agent.get(&format!("{}/api/v1/logs/download", api_base()));
             request = match &model_ref {
                 Some(model) => request.query("kind", "model").query("ref", model),
                 None => request.query("kind", "server"),
@@ -7604,6 +7772,20 @@ fn put_json_timeout(path: &str, body: &Value, secs: u64) -> Result<Value, String
     }
 }
 
+fn patch_json_timeout(path: &str, body: &Value, secs: u64) -> Result<Value, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(secs))
+        .build();
+    match agent
+        .patch(&format!("{}{}", api_base(), path))
+        .send_json(body)
+    {
+        Ok(resp) => resp.into_json::<Value>().map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(_, resp)) => Err(http_error_message(resp)),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn post_json_timeout(path: &str, body: &Value, secs: u64) -> Result<Value, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(secs))
@@ -7645,7 +7827,7 @@ fn delete_json(path: &str) -> Result<Value, String> {
 }
 
 fn spawn_model_options(tx: Sender<Event>, ctx: egui::Context, reference: String) {    std::thread::spawn(move || {
-        let result = get_json_query("/v1/models/options", &[("ref", reference.clone())])
+        let result = get_json_query("/api/v1/models/options", &[("ref", reference.clone())])
             .ok_or_else(|| "读取启动参数失败：服务不可用".to_string());
         let _ = tx.send(Event::ModelOptions { reference, result });
         ctx.request_repaint();
@@ -7659,7 +7841,6 @@ fn spawn_save_model_options(
     host: String,
     port: u16,
     options: HashMap<String, String>,
-    start: bool,
 ) {
     std::thread::spawn(move || {
         let body = serde_json::json!({
@@ -7668,42 +7849,99 @@ fn spawn_save_model_options(
             "port": port,
             "options": options,
         });
-        let result = put_json_timeout("/v1/models/options", &body, 20);
-        let _ = tx.send(Event::ModelOptionsSaved { reference, result, start });
+        let result = put_json_timeout("/api/v1/models/options", &body, 20);
+        let _ = tx.send(Event::ModelOptionsSaved { reference, result });
         ctx.request_repaint();
     });
 }
 
-fn spawn_cancel_job(ctx: egui::Context, job_id: String) {
-    std::thread::spawn(move || {
-        let _ = post_json_timeout(
-            &format!("/v1/jobs/{job_id}/cancel"),
-            &serde_json::json!({}),
-            10,
-        );
-        ctx.request_repaint();
-    });
+fn probe_body(model: &str) -> serde_json::Value {
+    serde_json::json!({
+        "model": model,
+        "messages": [{ "role": "user", "content": "ping" }],
+        "max_tokens": 8,
+    })
 }
 
-fn spawn_smoke(tx: Sender<Event>, ctx: egui::Context, ref_str: String) {
-    std::thread::spawn(move || {
-        let body = serde_json::json!({ "ref": ref_str });
-        match post_json_timeout("/v1/models/smoke", &body, 20) {
-            Ok(v) if v["job_id"].is_string() => {
-                let _ = tx.send(Event::SmokeJob(
-                    v["job_id"].as_str().unwrap_or("").to_string(),
-                ));
-            }
-            Ok(v) => {
-                let _ = tx.send(Event::Smoke(Err(v["error"]
-                    .as_str()
-                    .unwrap_or("测试任务启动失败")
-                    .to_string())));
-            }
-            Err(e) => {
-                let _ = tx.send(Event::Smoke(Err(e)));
-            }
+/// Initial request-test log (method/URL, headers, model, request body).
+fn format_probe_request(base: &str, reference: &str, body: &serde_json::Value) -> String {
+    let url = format!("{}/v1/chat/completions", base.trim_end_matches('/'));
+    let request = serde_json::to_string_pretty(body).unwrap_or_default();
+    format!(
+        "POST {url}\nContent-Type: application/json\n\n模型: {reference}\n\n请求体:\n{request}\n\n"
+    )
+}
+
+/// Append the response/error and elapsed time to the live log.
+fn format_probe_response(
+    result: &Result<serde_json::Value, String>,
+    elapsed: Duration,
+) -> (bool, String) {
+    match result {
+        Ok(v) => {
+            let response = serde_json::to_string_pretty(v).unwrap_or_default();
+            (
+                true,
+                format!(
+                    "响应: HTTP 200\n{response}\n\n耗时: {:.2}s",
+                    elapsed.as_secs_f64()
+                ),
+            )
         }
+        Err(error) => {
+            let hint = if error.contains("resource_exhausted") || error.contains("no_placement") {
+                "\n提示：显存不足。关闭占用显存的程序，或调低 flashserver 的 vram_headroom_mib 后重试。"
+            } else {
+                ""
+            };
+            (
+                false,
+                format!(
+                    "响应: 失败\n{error}{hint}\n\n耗时: {:.2}s",
+                    elapsed.as_secs_f64()
+                ),
+            )
+        }
+    }
+}
+
+/// Complete transcript (unit-test helper; the live log is built in two parts).
+#[cfg(test)]
+fn format_probe_log(
+    base: &str,
+    reference: &str,
+    body: &serde_json::Value,
+    result: &Result<serde_json::Value, String>,
+    elapsed: Duration,
+) -> (bool, String) {
+    let initial = format_probe_request(base, reference, body);
+    let (ok, response) = format_probe_response(result, elapsed);
+    (ok, initial + &response)
+}
+
+// Sends one tiny chat completion through the OpenAI gateway. Inference goes
+// through /v1, so the scheduler owns loading and the model stays resident.
+fn spawn_gateway_probe(
+    tx: Sender<Event>,
+    ctx: egui::Context,
+    model: String,
+    body: serde_json::Value,
+) {
+    std::thread::spawn(move || {
+        let _ = tx.send(Event::ProbeUpdate {
+            reference: model.clone(),
+            line: "请求已发送，等待响应…".to_string(),
+        });
+        ctx.request_repaint();
+        let started = Instant::now();
+        let result = post_json_timeout("/v1/chat/completions", &body, 180);
+        let elapsed = started.elapsed();
+        let (ok, response) = format_probe_response(&result, elapsed);
+        let _ = tx.send(Event::ProbeDone {
+            reference: model,
+            ok,
+            response,
+        });
         ctx.request_repaint();
     });
 }
@@ -8426,7 +8664,6 @@ fn translate_phase(phase: &str) -> &str {
     match phase {
         "prepare" => "准备 Bundle",
         "resolve" => "解析引用",
-        "pull" => "拉取 Bundle",
         "bundle" => "下载 Bundle",
         "weights" | "download" => "下载权重",
         "venv" | "deps" | "dependencies" => "安装依赖",
@@ -8455,6 +8692,12 @@ fn parse_pct(message: &str) -> Option<f32> {
 }
 
 fn main() -> eframe::Result<()> {
+    let instance_scope = state_dir()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "default".to_string());
+    if single_instance::focus_existing_instance(&instance_scope) {
+        return Ok(());
+    }
     let icon = image::load_from_memory(include_bytes!("../ui/icon.png"))
         .ok()
         .map(|img| {

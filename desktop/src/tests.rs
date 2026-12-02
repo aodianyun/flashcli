@@ -3,6 +3,148 @@
 use super::*;
 
 #[test]
+fn export_log_path_honors_the_test_directory() {
+    let dir = std::env::temp_dir().join(format!("flashcli-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("FLASHCLI_DESKTOP_TEST_EXPORT_DIR", &dir);
+    let path = export_log_path("flashserver.log").unwrap();
+    std::env::remove_var("FLASHCLI_DESKTOP_TEST_EXPORT_DIR");
+    assert_eq!(path, dir.join("flashserver.log"));
+}
+
+#[test]
+fn model_rows_keep_model_name_and_bundle_ref() {
+    let v = serde_json::json!({
+        "models": [{
+            "ref": "xym/granite-4.0-h-350m:1.0.0",
+            "weights_repo": "ibm-granite/granite-4.0-h-350m",
+            "weights_source": "modelscope",
+            "weights_revision": "8bd056d",
+            "bundle_cached": true,
+            "weights_cached": true,
+            "serve": true,
+            "bundle_bytes": 1.0,
+            "runtime_bytes": 2.0,
+            "weights_bytes": 3.0,
+            "weights_key": "store/modelscope/ibm-granite__granite-4.0-h-350m@x",
+            "preload": "preloaded",
+            "resident": "stopped"
+        }]
+    });
+    let rows = parse_models(&v, None);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.name, "xym/granite-4.0-h-350m:1.0.0");
+    assert_eq!(row.model_name, "ibm-granite/granite-4.0-h-350m");
+    assert_eq!(row.weights_source, "modelscope");
+    assert_eq!(row.weights_revision, "8bd056d");
+}
+
+#[test]
+fn catalog_rows_use_model_name_and_publisher() {
+    let v = serde_json::json!({
+        "total": 1,
+        "organization_id": 0,
+        "repos": [{
+            "id": 7,
+            "name": "granite-4.0-h-350m",
+            "model_name": "ibm-granite/granite-4.0-h-350m",
+            "namespace": "xym",
+            "organization": { "name": "xym", "display_name": "Xym" },
+            "version_count": 2,
+            "downloads": 3,
+            "tags": [{ "name": "文本" }]
+        }]
+    });
+    let (repos, total, org) = parse_catalog(&v);
+    assert_eq!(total, 1);
+    assert_eq!(org, 0);
+    assert_eq!(repos.len(), 1);
+    let r = &repos[0];
+    assert_eq!(r.model_name, "ibm-granite/granite-4.0-h-350m");
+    assert_eq!(r.publisher, "Xym");
+    assert_eq!(r.namespace, "xym");
+    assert_eq!(r.name, "granite-4.0-h-350m");
+    assert_eq!(r.versions, 2);
+}
+
+#[test]
+fn probe_log_contains_request_response_and_timing() {
+    let body = serde_json::json!({
+        "model": "demo/model:1.0.0",
+        "messages": [{ "role": "user", "content": "ping" }],
+        "max_tokens": 8,
+    });
+    let ok = serde_json::json!({ "choices": [{ "message": { "content": "pong" } }] });
+    let (is_ok, log) = format_probe_log(
+        "http://127.0.0.1:18790",
+        "demo/model:1.0.0",
+        &body,
+        &Ok(ok),
+        Duration::from_millis(1234),
+    );
+    assert!(is_ok);
+    assert!(log.contains("POST http://127.0.0.1:18790/v1/chat/completions"));
+    assert!(log.contains("\"model\": \"demo/model:1.0.0\""));
+    assert!(log.contains("响应: HTTP 200"));
+    assert!(log.contains("\"content\": \"pong\""));
+    assert!(log.contains("耗时: 1.23s"));
+
+    let (is_ok, log) = format_probe_log(
+        "http://127.0.0.1:18790",
+        "demo/model:1.0.0",
+        &body,
+        &Err("HTTP 503 no_placement resource_exhausted".to_string()),
+        Duration::from_millis(250),
+    );
+    assert!(!is_ok);
+    assert!(log.contains("响应: 失败"));
+    assert!(log.contains("no_placement"));
+    assert!(log.contains("显存不足"));
+}
+
+#[test]
+fn open_external_records_links_in_test_mode() {
+    let path = std::env::temp_dir().join(format!("flashcli-links-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    std::env::set_var("FLASHCLI_DESKTOP_TEST_LINKS", &path);
+    open_external("http://127.0.0.1:1/docs").unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::env::remove_var("FLASHCLI_DESKTOP_TEST_LINKS");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(text.trim(), "http://127.0.0.1:1/docs");
+}
+
+#[cfg(windows)]
+#[test]
+fn single_instance_scopes_get_distinct_names() {
+    let a = single_instance::instance_name_for_test(r"C:\Users\a\AppData\Local\flashcli-desktop");
+    let b = single_instance::instance_name_for_test(r"C:\Users\a\AppData\Local\flashcli-desktop-test");
+    assert!(a.starts_with("Local\\flashcli-desktop-single-instance-"));
+    assert_ne!(a, b);
+}
+
+#[cfg(windows)]
+#[test]
+fn single_instance_guard_detects_a_second_owner() {
+    let name = format!("Local\\flashcli-desktop-test-{}", std::process::id());
+    assert!(!single_instance::acquire_for_test(&name));
+    assert!(single_instance::acquire_for_test(&name));
+}
+
+#[test]
+fn catalog_detail_path_escapes_each_segment() {
+    assert_eq!(
+        catalog_detail_path("Qwen", "Qwen3-8B"),
+        "/api/v1/catalog/Qwen/Qwen3-8B"
+    );
+    assert_eq!(
+        catalog_detail_path("org name", "model/part"),
+        "/api/v1/catalog/org%20name/model%2Fpart"
+    );
+}
+
+#[test]
 fn firewall_ports_accept_ports_and_ranges() {
     assert!(valid_firewall_ports(""));
     assert!(valid_firewall_ports("   "));
@@ -501,4 +643,66 @@ fn capabilities_gate_chat_example() {
     assert!(capabilities_allow_chat(Some(&["openai.chat".to_string()])));
     assert!(!capabilities_allow_chat(Some(&[])));
     assert!(!capabilities_allow_chat(Some(&["openai.embeddings".to_string()])));
+}
+
+#[test]
+fn unload_body_offers_graceful_and_forced_modes() {
+    let graceful = unload_body("flashcli-bundle/demo:1.0.0", false);
+    assert_eq!(graceful["ref"], "flashcli-bundle/demo:1.0.0");
+    assert_eq!(graceful["wait_seconds"], 30);
+    assert!(graceful.get("force").is_none());
+
+    let forced = unload_body("flashcli-bundle/demo:1.0.0", true);
+    assert_eq!(forced["force"], true);
+    assert!(forced.get("wait_seconds").is_none());
+}
+
+#[test]
+fn model_status_uses_scheduler_and_preload_state() {
+    let payload = serde_json::json!({
+        "models": [
+            {
+                "ref": "flashcli-bundle/busy:1.0.0",
+                "bundle_cached": true, "weights_cached": true, "serve": true,
+                "preload": "preloaded", "resident": "busy", "active_requests": 2
+            },
+            {
+                "ref": "flashcli-bundle/preloading:1.0.0",
+                "bundle_cached": true, "weights_cached": false, "serve": true,
+                "preload": "preloading", "resident": "stopped"
+            },
+            {
+                "ref": "flashcli-bundle/ready:1.0.0",
+                "bundle_cached": true, "weights_cached": true, "serve": true,
+                "preload": "preloaded", "resident": "stopped"
+            },
+            {
+                "ref": "flashcli-bundle/starting:1.0.0",
+                "bundle_cached": true, "weights_cached": true, "serve": true,
+                "preload": "preloaded", "resident": "starting"
+            },
+            {
+                "ref": "flashcli-bundle/stopping:1.0.0",
+                "bundle_cached": true, "weights_cached": true, "serve": true,
+                "preload": "preloaded", "resident": "stopping"
+            }
+        ]
+    });
+    let rows = parse_models(&payload, None);
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0].status(), "推理中");
+    assert_eq!(rows[0].active_requests, 2);
+    assert!(rows[0].active());
+    assert!(rows[0].loaded);
+    assert_eq!(rows[1].status(), "准备中");
+    assert!(rows[1].preload_in_progress());
+    assert_eq!(rows[2].status(), "就绪");
+    assert!(!rows[2].active());
+    assert_eq!(rows[3].status(), "启动中");
+    assert!(rows[3].active());
+    assert_eq!(rows[4].status(), "停止中");
+    assert!(rows[4].active());
+    assert_eq!(state_label("busy"), "推理中");
+    assert_eq!(state_label("stopping"), "停止中");
+    assert_eq!(state_label("custom"), "custom");
 }

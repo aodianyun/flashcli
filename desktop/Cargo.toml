@@ -1,6 +1,6 @@
 [package]
 name = "flashcli-desktop"
-version = "1.0.12"
+version = "1.0.13"
 edition = "2021"
 
 [[bin]]
@@ -19,6 +19,9 @@ ewebsock = "0.6"
 webbrowser = "1"
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 winres = "0.1"
