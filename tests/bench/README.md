@@ -1,9 +1,8 @@
-# Bench script tests
+# Benchmark helper tests
 
-Unit tests for `scripts/bench_*.py` (Qwen HTTP benchmark tooling). Not run in the default CI / `pytest tests/` suite.
+Unit tests for `scripts/bench_*.py` (Qwen HTTP benchmark tooling). They are not
+part of a correctness gate.
 
 ```bash
-pytest tests/bench/
+bash scripts/test.sh bench
 ```
-
-See `scripts/README.bench_qwen36.md` for the live benchmark workflow.

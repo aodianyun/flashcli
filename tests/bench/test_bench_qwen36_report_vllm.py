@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from support.paths import ROOT
 import json
 import subprocess
 import sys
 from pathlib import Path
 
-SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
+SCRIPTS_DIR = ROOT / "scripts"
 
 REPORT_PY = SCRIPTS_DIR / "bench_qwen36_report.py"
 
