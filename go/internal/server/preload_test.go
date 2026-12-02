@@ -65,6 +65,32 @@ func newPreloadServer(t *testing.T, p Puller) *Server {
 	}
 }
 
+// A stale preload intent can outlive its cache and still appear in the model
+// view; cleaning it must drop the row instead of reporting "not cached".
+func TestCleanDropsStalePreloadIntent(t *testing.T) {
+	s := newPreloadServer(t, &blockingPuller{})
+	ref := "xym/stale:1.0.0"
+	s.preloads().setState(ref, preloadReady, "")
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/clean", `{"refs":["`+ref+`"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clean = %d: %s", rec.Code, rec.Body.String())
+	}
+	results, _ := body["results"].([]any)
+	if len(results) != 1 {
+		t.Fatalf("results = %v", body["results"])
+	}
+	row, _ := results[0].(map[string]any)
+	if row["removed"] != true {
+		t.Fatalf("stale intent was not removed: %v", row)
+	}
+	if row["skipped"] != nil && row["skipped"] != "" {
+		t.Fatalf("stale intent was skipped: %v", row)
+	}
+	if got := s.preloads().state(ref); got != preloadAbsent {
+		t.Fatalf("preload state = %q, want absent", got)
+	}
+}
+
 func waitJobState(t *testing.T, jobs *JobManager, id string) string {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

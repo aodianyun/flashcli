@@ -31,6 +31,9 @@ type OpenAIModel struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
+// modelOwner is the OpenAI `owned_by` value for models served by this host.
+const modelOwner = "flashcli"
+
 const (
 	// gatewayMaxBody bounds JSON request/response bodies.
 	gatewayMaxBody = 32 << 20
@@ -120,7 +123,7 @@ func (s *Server) gatewayModel(w http.ResponseWriter, r *http.Request) {
 	// bundle ref is still a 404: it must not be resolved through the catalog.
 	if !ref.IsFlashHub(id) {
 		if _, fail := s.resolveModel(r.Context(), id, r.Header.Get("X-Flashcli-Repo"), r.Header.Get("X-Flashcli-Version")); fail == nil {
-			m := OpenAIModel{ID: id, Object: "model", Created: time.Now().Unix(), OwnedBy: "flashcli"}
+			m := OpenAIModel{ID: id, Object: "model", Created: time.Now().Unix(), OwnedBy: modelOwner}
 			if r.Header.Get("anthropic-version") != "" {
 				writeJSON(w, http.StatusOK, anthropicModel(m))
 				return
@@ -154,7 +157,7 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 			created = now
 		}
 		data = append(data, OpenAIModel{
-			ID: id, Object: "model", Created: created, OwnedBy: "flashcli",
+			ID: id, Object: "model", Created: created, OwnedBy: modelOwner,
 			Capabilities: append([]string(nil), capabilities...),
 		})
 	}
