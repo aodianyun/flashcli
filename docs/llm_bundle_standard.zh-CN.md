@@ -143,7 +143,7 @@ class ServeEngine:
 
 ```bash
 flashcli bundle validate <bundle-or-dist>
-pytest tests/test_serve_protocols.py tests/test_serve_protocol_matrix.py
+pytest tests/unit/serve/test_serve_protocols.py tests/unit/serve/test_serve_protocol_matrix.py
 ```
 
 发布前用发布树执行 `flashcli serve`，至少验证：非流式 + 流式 chat、工具与
@@ -155,5 +155,5 @@ pytest tests/test_serve_protocols.py tests/test_serve_protocol_matrix.py
 
 - [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) —— manifest、目录、发布
 - [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) —— `entry.kind` 后端
-- [openapi.yaml](openapi.yaml) —— `flashserver` 的 host HTTP 契约（非 bundle serve）
+- [openapi.yaml](../go/internal/server/openapi.yaml) —— `flashserver` 的 host HTTP 契约（非 bundle serve）
 - [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md) —— 构建与发布流程

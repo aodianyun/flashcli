@@ -8,14 +8,30 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 
 > **Go host。** 主机 CLI 是 `go/`（module `github.com/aodianyun/flashcli/go`）下的静态 Go 二进制；Python host 已移除。`flashcli-bundle/` 保留：它是装进 bundle venv 的 **protocol** + **infer** 包（`flashcli-bundle[infer]`）。执行 backend（`entry.kind`）规范见 [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md)。
 
+## 架构图与流程图
+
+![flashcli 系统架构](images/architecture-overview.zh-CN.svg)
+
+系统总览刻意保持概览；其他图都是**步骤级**：输入、决策、分支、状态转换、错误/重试路径，以及每一步触及的组件。样式要求见 [CONTRIBUTING.md → Architecture and flow diagrams](../CONTRIBUTING.md#architecture-and-flow-diagrams)。
+
+| 图 | 内容 |
+|---|---|
+| [系统总览](images/architecture-overview.zh-CN.svg) · [PNG](images/architecture-overview.zh-CN.png) | 客户端（桌面端、已安装应用、CLI）、flashserver 模块（网关、调度、管理、应用、系统/GPU）、flashcli 执行、Model Bundle + FlashRT、共享缓存、FlashHub、权重源 |
+| [flashcli 模型推理流程](images/flashcli-flow.zh-CN.svg) · [PNG](images/flashcli-flow.zh-CN.png) | `EnsureBundle`（本地 / 标记 / 同步）、manifest + preflight、权重、venv、CUDA userland、`inferexec`、bundle 内 `load`/`predict`/`build_app`；原生与 script 入口见侧注 |
+| [应用安装与配置流程](images/app-lifecycle.zh-CN.svg) · [PNG](images/app-lifecycle.zh-CN.png) | manifest/平台、AlreadyReady、`planned → install 命令 → preparing → prepared → setup → ready`、`setup_error`、卸载/清理模型、桌面端角色；应用不拥有模型启停 |
+| [flashserver 网关与模型调度](images/flashserver-gateway-flow.zh-CN.svg) · [PNG](images/flashserver-gateway-flow.zh-CN.png) | 认证、路由归属、模型选择、磁盘/preload 与 capability 门禁、`Acquire`、`planLocked`/`placementFor`（`max_loaded=0`、runtime cell、显存 + headroom、GPU 数量、CPU 兜底、LRU/队列）、resident 启动/健康、lease、代理、释放 |
+| [FlashHub bundle 与权重获取/缓存](images/flashhub-flow.zh-CN.svg) · [PNG](images/flashhub-flow.zh-CN.png) | build → pack → validate → 人工上传、repo index、`EnsureBundle`（标记复用 vs 同步）、venv/preflight、权重下载/就绪、本地缓存与离线规则 |
+
+总览是手工排版 SVG；所有流程图由 `images/<name>.<lang>.dot` 的 Graphviz 源生成，`.dot` 是权威源文件。重建命令：`python scripts/gen_architecture_diagrams.py`，然后 `dot -Tsvg <name>.<lang>.dot -o <name>.<lang>.svg`、`dot -Tpng -Gdpi=110 <name>.<lang>.dot -o <name>.<lang>.png`。样式要求见 [CONTRIBUTING.md → Architecture and flow diagrams](../CONTRIBUTING.md#architecture-and-flow-diagrams)。
+
 ## 核心原则
 
 1. **推理在 bundle 内** — bundle 拥有**全部模型专属逻辑**：前向、预处理/后处理、模态形状与 dtype、输入/输出语义、option→端口映射与默认值。flashcli 只是**通用、与模型无关的驱动器**：解析 ref、准备环境、调用 bundle 提供的接口——`kind=python` 用 `entry`，`native-exec`/`native-abi` 用声明的 model-runtime ABI + manifest `native` 块。**host（`go/`）中不得出现任何模型专属常量、形状或预处理。**
 2. **Preset ref** — 用户使用 `namespace/bundle:version`；`FLASHCLI_FLASHHUB_API` 配置 API 基址。
-3. **manifest-first + 分包下载** — 先拉 manifest → preflight 匹配 `environments` → 下载公共文件，以及只下载选中 environment 声明的 runtime 目录。
+3. **manifest-first + 分包下载** — 先拉 manifest → 解析本机对应的 environment → 下载公共文件，以及只下载该 environment 声明的 runtime 目录 → 再 preflight 选中的 cell。
 4. **固定 Python ABI** — 每个 bundle 一个 venv（`python_abi`）；CLI 准备完成后 **re-exec** 进 bundle venv。
 5. **单一 Go 主机** — 主机为 `go/` 静态二进制；bundle venv 仅 pip **`flashcli-bundle[infer]`**（protocol + infer）。
-6. **一条命令** — `flashcli run <preset>` 串联：sync → 依赖 → 权重（主机缺失则下载）→ `post_pull` → bundle venv 内离线推理。
+6. **一条命令** — `flashcli run <preset>` 串联：sync → 权重（主机缺失则下载，含 `post_pull`）→ venv/依赖 → CUDA userland → bundle venv 内离线推理。
 7. **单一 host 缓存层** — `go/internal/host` 是缓存发现、权重 key/就绪判断、runtime ID/路径、磁盘统计、ref 路径解析和清理的唯一实现。`flashcli` 与 `flashserver` 只是前端：解析输入、调用 `host`、格式化/传输结果；不得各自重写这些检查。
 
 ### 模块放哪（必读）
@@ -42,25 +58,25 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 
 | 能力 | 共享 API | CLI | flashserver |
 |------|----------|-----|-------------|
-| Pull / 运行时 + venv 准备 / 权重 | `host.Pull`、`host.EnsureRuntime`、`host.ResolveWeights` | `flashcli pull`、`run`/`serve` | `/v1/pull`、应用准备、Manager |
-| Serve 日志名 / tail / 就绪 | `modelrun.LogName`、`modelrun.TailLines`、`modelrun.WaitHealthy` | serve 子进程、`app logs` | `/v1/logs`、Manager/应用启动 |
-| 应用安装/启动/停止/状态/恢复 | `apps.Service`、`apps.WasRunning` | `flashcli app ...` | `/v1/apps`、启动恢复 |
-| 缓存区域 + 唯一分配字节 | `host.Storage()` | `flashcli du` | `GET /v1/storage` |
-| 缓存模型、大小、就绪、运行时字节 | `host.ListModels()` | `flashcli models list` | `GET /v1/models` |
-| Bundle 可用性 / serve 能力 | `host.BundleRootUsable`、`host.ListModels` | `models list/show` | `/v1/models` |
-| 权重 key + 就绪 | `host.MarkerWeightsKey`、`host.WeightsInfo`、`host.WeightsCachedForMarker` | `models list/show` | `/v1/models` |
+| Pull / 运行时 + venv 准备 / 权重 | `host.Pull`、`host.EnsureRuntime`、`host.ResolveWeights` | `flashcli pull`、`run`/`serve` | `/api/v1/models/preload`、应用准备、Manager |
+| Serve 日志名 / tail / 就绪 | `modelrun.LogName`、`modelrun.TailLines`、`modelrun.WaitHealthy` | serve 子进程、`app logs` | `/api/v1/logs`、Manager/调度器 |
+| 应用安装/配置/状态 | `apps.Service` | `flashcli app ...` | `/api/v1/apps`、网关 setup |
+| 缓存区域 + 唯一分配字节 | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
+| 缓存模型、大小、就绪、运行时字节 | `host.ListModels()` | `flashcli models list` | `GET /api/v1/models` |
+| Bundle 可用性 / serve 能力 | `host.BundleRootUsable`、`host.ListModels` | `models list/show` | `/api/v1/models` |
+| 权重 key + 就绪 | `host.MarkerWeightsKey`、`host.WeightsInfo`、`host.WeightsCachedForMarker` | `models list/show` | `/api/v1/models` |
 | 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理/API ref |
-| 清理路径选择 + 删除 | `host.RefPaths`、`host.RuntimePaths`、`host.OrphanPaths`、`host.AllDataPaths`、`host.SharedCachePaths`、`host.RemovePaths` | `flashcli bundle clean`、`flashcli cache clean` | `/v1/models/clean`、`/v1/storage/clean` |
-| 删除模型缓存 | `host.RemoveCachedRef` | `bundle clean` 语义 | `/v1/models/clean` |
-| GPU / 系统探测 | `gpu.*`、`preflight.*`、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、`/v1/system` |
+| 清理路径选择 + 删除 | `host.RefPaths`、`host.RuntimePaths`、`host.OrphanPaths`、`host.AllDataPaths`、`host.SharedCachePaths`、`host.RemovePaths` | `flashcli bundle clean`、`flashcli cache clean` | `/api/v1/models/clean`、`/api/v1/storage/clean` |
+| 删除模型缓存 | `host.RemoveCachedRef` | `bundle clean` 语义 | `/api/v1/models/clean` |
+| GPU / 系统探测 | `gpu.*`、`preflight.*`、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、`/api/v1/system` |
 
 规则：
 
 - **禁止**在 `go/internal/cli` 或 `go/internal/server` 再写 marker 遍历、权重就绪判断、目录大小遍历、清理路径解析、pull 编排、日志名/tail、健康等待循环、应用状态判定。
 - 新行为只在共享包实现一次，再由两个前端暴露；表格、颜色、提示等纯展示逻辑留在前端。
-- **Pull/准备只有一条流水线**：`flashcli pull`、`/v1/pull`、应用准备都走 `host.Pull`；`host.EnsureRuntime` 负责运行时/venv 准备，必须与 `flashcli serve` 保持一致（system 能力、协议缓存 schema、CUDA）。
-- **Serve 子进程**的日志命名/尾部读取统一用 `modelrun.LogName`/`modelrun.TailLines`，就绪等待统一用 `modelrun.WaitHealthy`。日志目录固定为 `~/.flashcli/logs/serve`（配置 `log_dir` 可覆盖），`flashcli app logs` 与 `/v1/logs` 读同一路径。
-- **应用状态判定**（是否在运行/是否恢复）只在 `apps`（`apps.WasRunning`）实现，daemon 恢复和桌面端不得各自推导。
+- **Pull/准备只有一条流水线**：`flashcli pull`、`/api/v1/models/preload`、应用准备都走 `host.Pull`；`host.EnsureRuntime` 负责运行时/venv 准备，必须与 `flashcli serve` 保持一致（系统能力、协议缓存 schema、CUDA）。
+- **Serve 子进程**的日志命名/尾部读取统一用 `modelrun.LogName`/`modelrun.TailLines`，就绪等待统一用 `modelrun.WaitHealthy`。日志目录固定为 `~/.flashcli/logs/serve`（配置 `log_dir` 可覆盖），`flashcli app logs` 与 `/api/v1/logs` 读同一路径。
+- **应用安装/配置/状态判定**只在 `apps`（`Service.Status`、`Registry`）实现，daemon 和桌面端不得各自推导。
 - **隔离**：daemon 可以用 Launcher/Stopper 包装共享服务（例如带 owner 的 Manager 准入），但生命周期逻辑仍在 `apps`；CLI 不得另写一份。
 - **范围——只共享真正公共的行为。** 不要把前端特有的行为硬塞进共享包，也不要让一个前端去模拟另一个：
   - CLI：参数、交互提示、人类可读表格/颜色、单进程启动行为。
@@ -68,7 +84,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
   - desktop：全部 UI、弹窗、本地应用/安装器执行。
   - Launcher/Stopper/Log 等适配器允许两端不同。
 - **判断标准：** 只有“两个前端必须对同一份磁盘状态/模型就绪做出相同判断”时才共享（cache key、权重就绪、pull/准备步骤、serve 日志名/就绪、应用状态）。编排、调度策略、UX、展示逻辑留在前端。
-- `flashcli cache clean` 只清理共享缓存（`cache` + 基础 Python + uv），对应 `/v1/storage/clean {"targets":["cache"]}`。模型数据/运行时使用 `flashcli bundle clean` / `/v1/models/clean`；共享权重/运行时按引用保留。磁盘统计和 ref 路径选择在 `host` 共享。
+- `flashcli cache clean` 只清理共享缓存（`cache` + 基础 Python + uv），对应 `/api/v1/storage/clean {"targets":["cache"]}`。模型数据/运行时使用 `flashcli bundle clean` / `/api/v1/models/clean`；共享权重/运行时按引用保留。磁盘统计和 ref 路径选择在 `host` 共享。
 - **防跑偏测试**：`go test ./internal/architecture/...` 会拦截机械性重复（直接 `nvidia-smi`、日志名 `NewReplacer`、`filepath.Walk*`、`.flashcli_download.incomplete`）。发现新的重复类型时，把模式补进该测试。
 - 测试：`go test ./...`；host 测试覆盖统计/清理，CLI 测试通过 host 函数覆盖 `du`、`models list`、`bundle clean`。详见 [module_layers.zh-CN.md](module_layers.zh-CN.md)。
 
@@ -80,9 +96,9 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 
 | 组件 | 源码 | 职责 |
 |------|------|------|
-| `flashserver` | `go/cmd/flashserver`、`go/internal/server` | 常驻调度器 + 本地控制台：模型加载/启动/停止、按 GPU 准入、任务队列、每模型 serve 日志、`GET /health`、`/docs`、`/openapi.yaml`；内嵌控制台页面（`go/internal/server/web`，可用 `FLASHCLI_WEB_DIR` 覆盖） |
+| `flashserver` | `go/cmd/flashserver`、`go/internal/server` | 常驻调度器 + 本地控制台：OpenAI 网关（`/v1`）、管理 API（`/api/v1`）、磁盘 preload/unload、resident 启停、按 GPU 准入、任务队列、每模型 serve 日志、`GET /health`、`/docs`、`/openapi.yaml`；内嵌控制台页面（`go/internal/server/web`，可用 `FLASHCLI_WEB_DIR` 覆盖） |
 | `flashserver-setup` | `go/cmd/flashserver-setup`、`go/internal/setup` | 安装后端：Linux 写 `/etc/flashserver/config.json` + `flashserver.service`；Windows 导入 `flashserver_ubuntu` WSL2 发行版、启用 systemd 与国内镜像、创建登录任务与模型防火墙规则。另有 `--start-service` / `--stop-service`、`--enable-autostart` / `--disable-autostart`、`--uninstall`（`--purge-*`）、`--dry-run`、供 UI 读取的 `--progress-file` |
-| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows GUI：只调用守护进程的 HTTP API 与 `/v1/ws`，通过 `wsl.exe` / `systemctl` 启停服务，不直接读缓存内部 |
+| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows GUI：只调用守护进程的 HTTP API 与 `/api/v1/ws`，通过 `wsl.exe` / `systemctl` 启停服务，不直接读缓存内部 |
 
 ```mermaid
 flowchart LR
@@ -90,7 +106,7 @@ flowchart LR
     ISS["flashcli-desktop-setup-windows-amd64.exe<br/>Inno Setup"] --> CLIENT[flashcli-desktop.exe]
     ISS --> SETUP[flashserver-setup.exe]
   end
-  CLIENT -- "HTTP + /v1/ws" --> SRV["flashserver :8790"]
+  CLIENT -- "HTTP + /api/v1/ws" --> SRV["flashserver :8790"]
   CLIENT -- UAC --> SETUP
   SETUP -- "systemd 单元 / WSL 发行版 + 登录任务" --> SRV
   SRV -- "re-exec / serve" --> CLI[flashcli]
@@ -98,7 +114,38 @@ flowchart LR
   SRV --> HOST
 ```
 
-`flashserver` 不导入任何 Python infer 代码：它通过运行 `flashcli` 来准备并服务模型，因此两个前端共用同一套缓存实现。其状态位于 `$FLASHCLI_HOME/flashserver/`（`serve-options.json`、每模型 serve 日志）。HTTP 契约见 [openapi.yaml](openapi.yaml)，面向用户的行为见 [flashserver.zh-CN.md](flashserver.zh-CN.md)。
+`flashserver` 不导入任何 Python infer 代码：它通过运行 `flashcli` 来准备并服务模型，因此两个前端共用同一套缓存实现。其状态位于 `$FLASHCLI_HOME/flashserver/`（`serve-options.json`、`preload.json`、`models.json`、`apps.json`）；每模型 serve 日志位于 `$FLASHCLI_HOME/logs/serve`。HTTP 契约见 [openapi.yaml](../go/internal/server/openapi.yaml)，面向用户的行为见 [flashserver.zh-CN.md](flashserver.zh-CN.md)。
+
+### 数据面与控制面
+
+`flashserver` 在同一端口分离推理流量与管理流量：
+
+- **数据面 `/v1/*`** — OpenAI 兼容网关。应用和桌面在 `model` 中传 FlashHub
+  `namespace/model` 或旧完整 bundle ref；flashserver 内部解析为具体 ref。调度器自动
+  准备缺失资产、内部启停 resident、每个 active 请求持有 lease，并把
+  JSON/SSE/multipart/WebSocket 代理到 loopback child。child endpoint 绝不返回给客户端。
+- 标准路由由 host 拥有并按 capability 门控。其他 `/v1/*` 路径都是 **bundle 拥有的
+  custom path**（`register_routes`）：网关从 body 或 `?model=` 选择模型、剥离选择器，
+  原样转发 method、path、body、SSE 和二进制响应。custom path 不做 capability 门控，
+  由 bundle 决定路由是否存在。
+- **控制面 `/api/v1/*`** — 管理面：缓存/模型列表、磁盘 preload/unload、任务、应用、
+  设备/调度遥测、日志和管理 WebSocket。
+
+磁盘状态（`absent → preloading → preloaded → unloading`）与 resident 状态
+（`stopped → starting → ready ⇄ busy → stopping`）相互独立。preload/unload 是磁盘操作；
+resident 启停由调度器负责。自动淘汰只停止 resident，绝不删除资产。权威契约见
+[flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
+
+```mermaid
+flowchart LR
+  A["应用 / OpenAI SDK"] -- "/v1 标准 + custom" --> G["OpenAI 网关"]
+  D["桌面"] -- "/api/v1/*" --> C["管理 API"]
+  G --> S["调度器（lease、placement）"]
+  C --> S
+  S --> M["Resident 管理"]
+  M -- "仅 loopback" --> P["flashcli serve child"]
+  C -- "preload / unload（磁盘）" --> H[(bundle、权重、运行时)]
+```
 
 **Re-exec 命令**（在 bundle venv 内）：
 
@@ -139,21 +186,23 @@ sequenceDiagram
   participant Pre as preflight
   participant W as weights
   participant Venv as venv
+  participant CUDA as cuda.Ensure
   participant Infer as flashcli_bundle.infer
 
   U->>CLI: flashcli run flashcli-bundle/pi05_libero:1.0.5
   CLI->>FH: 拉取 repo index（若未 sync）
   FH-->>CLI: files[] + download_url
   CLI->>FH: 同步公共文件 + 声明的 runtime 目录
-  CLI->>Pre: env key + native cell + host ABI + CUDA userland
+  CLI->>Pre: env key + native cell + host ABI
   CLI->>W: ensure 权重（+ post_pull/extra_pull）
   CLI->>Venv: 创建 bundle venv + torch 依赖
+  CLI->>CUDA: CUDA userland（SONAME + dlopen）
   CLI->>Infer: re-exec: bundle python -m flashcli_bundle.infer
   Note over Infer: bundle venv: flashcli-bundle[infer] only
   Infer->>Infer: activate + 本地 checkpoint + RunEngine/ServeEngine/script
 ```
 
-**Entry modes**: `engine`（默认）加载 `RunEngine`/`ServeEngine` 并解析 manifest CLI 选项；`script` 将 argv 透传给 bundle 入口脚本，主机侧仅根据 `--checkpoint` 决定权重拉取。
+**Entry modes**: `engine`（默认）加载 `RunEngine`/`ServeEngine` 并解析 manifest CLI 选项；`script` 将 argv 透传给 bundle 入口脚本。主机侧消费 `--checkpoint` 覆盖权重解析，但不会把它注入 engine argv。
 
 **Backends**：`entry.kind` 选择 `python`（re-exec，如上）、`native-exec`（主机 spawn）或 `native-abi`（主机 `dlopen`）。见 [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md)。
 
@@ -216,11 +265,14 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 ├── src/                     # --from-source 源码 checkout（构建输入；默认 ~/.flashcli/src）
 ├── python/                  # 可选：standalone Python，供 bundle venv 使用
 ├── python-runtime.env       # provision standalone Python 后写入 FLASHCLI_PY<abi>_BIN=…
+├── flashserver/             # 守护进程状态：serve-options.json、preload.json、models.json、apps.json
+├── logs/                    # flashserver.log + 每模型 serve 日志
 ├── runtimes/<id>/           # bundle venv + .runtime.json marker
 ├── bundles/<name>/<version>/.flashcli_bundle.json   # 同步树（所有 environments 共享）
 ├── cache/repo-index/        # FlashHub listing 缓存
 ├── cache/uv/                # uv 包缓存（默认 UV_CACHE_DIR）
 ├── tools/uv/<version>/      # 已供给的 uv 二进制
+├── tools/m314dl/<version>/  # 已供给的 m314dl 下载加速器
 └── models/store/<source>/<repo>@<revision>-<hash>/     # v4 共享权重 store +
                                                        #   .flashcli_download.json / .flashcli_download.incomplete
 ```

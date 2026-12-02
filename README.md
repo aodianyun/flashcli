@@ -26,7 +26,8 @@ Ref syntax: `flashcli-bundle/<name>:<version>` (FlashHub) or `bundles/<name>` (l
 
 | Month | What's new |
 |-------|------------|
-| **2026-11** | **FlashServer** — resident scheduler with a local console, live `/v1/ws` state, and per-model startup parameters; a dedicated `flashserver_ubuntu` WSL2 distro plus a Windows installer; `cache clean` / `bundle clean` split and a host layer shared by the CLI and the daemon |
+| **2026-12** | **FlashHub model ids in the gateway** — `/v1` accepts `namespace/model` or a legacy bundle ref and resolves it internally; the model list is the device-selected FlashHub catalog; an internal `device_id` is derived from host/GPU facts (or injected on Windows) and never exposed to clients |
+| **2026-11** | **FlashServer** — resident scheduler and OpenAI/Anthropic gateway (`/v1`) with on-demand model start/stop, leases, VRAM-aware placement, a local console, live `/api/v1/ws` state, and per-model startup parameters; a dedicated `flashserver_ubuntu` WSL2 distro plus a Windows installer; `cache clean` / `bundle clean` split and a host layer shared by the CLI and the daemon |
 | **2026-10** | **Go-only host** — one static binary (the Python host is gone); **native-exec** / **native-abi** backends run bundles **without Python**; the synced bundle tree and weights cache are **shared across environments** |
 | **2026-06** | Production-grade **Qwen3.6 chat serving** — faster real-world replies (early stop on end-of-text), true streaming, longer outputs, and a lighter install path for HTTP + inference |
 | **2026-05** | **Qwen NVFP4 on Blackwell (SM120)** on FlashHub — one-command `run` and OpenAI-compatible `serve`; reproducible multi-env release bundles |
@@ -123,7 +124,7 @@ API: [docs/flashserver-api.md](docs/flashserver-api.md).
 | **End user** | This README (install + run) → bundle [README](bundles/README.md) → [environment.md](docs/environment.md) |
 | **Integrator** | [FlashHub](https://flashhub.top) → [model_bundle_standard.md](docs/model_bundle_standard.md) — preset ref syntax |
 | **Bundle author** | [bundle_publish_standard.md](docs/bundle_publish_standard.md) → [flashcli-bundle/README.md](flashcli-bundle/README.md) |
-| **Desktop / local server** | [flashserver.md](docs/flashserver.md) — Windows installer, desktop client, local console, HTTP API ([openapi.yaml](docs/openapi.yaml)) |
+| **Desktop / local server** | [flashserver.md](docs/flashserver.md) — Windows installer, desktop client, local console, HTTP API ([openapi.yaml](go/internal/server/openapi.yaml)) |
 
 How the host, bundle venv, and FlashHub sync work: [architecture.md](docs/architecture.md). Full index: [docs/README.md](docs/README.md).
 

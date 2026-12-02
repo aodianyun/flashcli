@@ -29,56 +29,70 @@ flashcli **distributes and loads** Model Bundles; inference lives in bundle `ent
 
 **Maintainers:** build/release workflow → [docs/bundle_builder_guide.md](docs/bundle_builder_guide.md) · [docs/runtime-matrix.md](docs/runtime-matrix.md). Full index: [docs/README.md](docs/README.md).
 
+## Workflow at a glance
+
+| Phase | Steps |
+|---|---|
+| **Develop** | Branch off `dev` → code → `bash scripts/test.sh dev` (unit + contract) → apply the contract checklist → PR into `dev`. |
+| **Integrate** | Review → `bash scripts/test.sh pr` (offline integration) → rebase/squash into `dev`; run `bash scripts/test.sh heavy` before `main` or a release candidate. |
+| **Release** | Bump versions on `dev` → sync `dev` → `main` (maintainer approval) → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` → Windows installer gate → release notes → `release_go.sh --upload` → `verify_release.sh`. |
+
+Branch exception: local-only, unpushed maintenance explicitly requested by the
+maintainer may be committed directly on `dev`. Shared work uses a feature branch
+and a PR.
+
+Details: [development_verification_standard.md](docs/development_verification_standard.md) · [testing_standard.md](docs/testing_standard.md) · [release_verification_standard.md](docs/release_verification_standard.md) · [Git workflow](#git-workflow).
+
 ## Development setup
 
 ```bash
 cd flashcli
-./install.sh --from-source          # build+install the Go host (or: bash scripts/build_go.sh)
+./install.sh --from-source          # build+install the Go host
+bash scripts/build_dev_bins.sh      # local test binaries (see "Test binaries")
 pip install -e "./flashcli-bundle"   # protocol (for pytest)
 # To run infer module and HTTP protocol tests locally (pytest/httpx/numpy):
 pip install -e "./flashcli-bundle[infer,test]"
 flashcli doctor
 ```
 
-Run tests in tiers — do not run the heavy tier for every edit:
+Verification has two authoritative process documents:
 
-| Tier | Command | When |
-|------|---------|------|
-| **1 — code** (default) | `cd go && go test ./...` · `pytest tests/` · `gofmt -l .` | Every change / PR |
-| **2 — acceptance** (local, offline) | `bash scripts/verify_e2e.sh --heavy` | Before merging to `main`, before a release candidate |
-| **3 — full release gate** (network) | `bash scripts/verify_e2e.sh --heavy --network` | Required before publishing; writes `dist/e2e-pass.json` |
+- [development_verification_standard.md](docs/development_verification_standard.md) — test tiers, modules, profiles, zero-skip contract, contract checks, PR definition of done.
+- [testing_standard.md](docs/testing_standard.md) — **authoritative** for adding/changing tests: layout, profiles, fixtures, review checklist, anti-patterns.
+- [release_verification_standard.md](docs/release_verification_standard.md) — release gate, versioning, release sequence, artifacts, notes, post-release checks.
 
-Tier 1 is unit/integration with fixtures. Tier 2 runs the **real binaries**:
-`flashcli version/doctor/bundle validate/models show`, real `run` on v3 and v4
-Python bundles plus a native bundle, an offline FlashHub sync through a local
-HTTP index (both CDN layouts), and a real `flashserver` daemon exercising
-`load → endpoint → logs → unload` over HTTP. Tier 3 adds the live FlashHub
-manifest check (`FLASHCLI_ACCEPTANCE_NETWORK=1`).
-
-**Publishing is gated on the full run.** `scripts/release_go.sh --upload`
-refuses to publish unless `dist/e2e-pass.json` records a `--heavy --network`
-pass for the exact commit being released (`FLASHCLI_SKIP_E2E_GATE=1` exists only
-for pipeline tests). Do not tag or replace release assets before that run is
-green.
+Quick commands:
 
 ```bash
-pytest tests/              # tier 1 (excludes tests/bench)
-pytest tests/bench/        # bench script helpers (scripts/bench_*.py)
-bash scripts/verify_e2e.sh # tier 2 (Linux/WSL; builds dist/go)
+bash scripts/test.sh dev                # fast unit + contract
+bash scripts/test.sh pr                 # offline unit + contract + integration
+bash scripts/test.sh gateway            # gateway module only
+bash scripts/test.sh scheduler          # real GPU scheduler matrix
+bash scripts/test.sh heavy              # + real gateway/bundle E2E
+bash scripts/test.sh flashhub           # live FlashHub/PyPI contracts
+bash scripts/test.sh github             # uv GitHub release fallback
+bash scripts/test.sh release            # full release gate (all Go assets, staging, release install)
+bash scripts/test.sh release-gpu        # release + scheduler (GPU host)
+python scripts/test.py release-windows  # Windows: desktop release + real Inno Setup installer
+bash scripts/test.sh coverage           # Go coverage report for review
+bash scripts/test.sh desktop            # Windows UI Automation
 ```
+
+`tests/profiles.json` is the single source of truth for profile requirements and
+module selection. A selected test that cannot run fails the profile; it is never
+silently skipped. `scripts/verify_e2e.sh` remains a compatibility wrapper
+(`pr`, `--heavy` → `heavy`, `--heavy --network` → `release`).
+
+`scripts/build_go.sh` is **release-only** (Linux amd64/arm64 + Windows setup);
+do not use it just to run tests. Profiles that use dev binaries refuse `dist/go`
+binaries older than `go/` sources.
 
 ### Binaries and the desktop client
 
-`bash scripts/build_go.sh` builds three commands into `dist/go/` (version from
-`pyproject.toml`). `scripts/release_go.sh` publishes them under **stable,
-unversioned names** so `releases/latest/download/<name>` always resolves to the
-current release:
-
-| Binary | What it is |
-|--------|------------|
-| `flashcli-<os>-<arch>` | CLI: pull/run/serve/models/cache/… |
-| `flashserver-<os>-<arch>` | Resident scheduler + local console (`127.0.0.1:8790`, `docs/openapi.yaml`) |
-| `flashserver-setup-<os>-<arch>` | Installer backend: Linux systemd, Windows WSL2 distro/task/firewall |
+Release artifacts, naming, and the publish sequence are defined in
+[release_verification_standard.md](docs/release_verification_standard.md) §6.
+Local tests use `scripts/build_dev_bins.sh`; release assets use
+`scripts/build_go.sh`.
 
 The desktop client lives in `desktop/` (Rust, egui/eframe) and only uses the
 daemon's HTTP API; see [desktop/README.md](desktop/README.md). Build the Windows
@@ -123,7 +137,7 @@ Rules:
 
   ```bash
   # on dev, with the release bump committed and the gate green
-  bash scripts/verify_e2e.sh --heavy --network   # writes dist/e2e-pass.json for dev HEAD
+  bash scripts/test.sh release   # writes dist/e2e-pass.json for dev HEAD
   git switch main && git pull --ff-only origin main
   git merge --ff-only dev
   git push origin main
@@ -171,13 +185,20 @@ refactor(weights): share cache-key resolution between pull and run
 
 ### Merging
 
-- PRs target `dev` and must pass `go test ./...`, `pytest tests/` (protocol/infer + conformance), and be `gofmt` clean.
+- PRs target `dev` and must pass `bash scripts/test.sh pr` (or at least `dev` for docs-only changes), with `skipped == 0`, and be `gofmt` clean.
 - Feature branch → `dev`: choose by commit quality.
   - **Rebase and merge (default)** when the branch is already a series of logical Conventional Commits: GitHub "Rebase and merge", or `git rebase dev` + fast-forward. Authorship and messages are preserved and history stays linear, so the original author stays visible after `main` fast-forwards.
   - **Squash** only for exploratory branches (WIP/fixup commits, repeated rewrites). Keep the author visible with `Co-authored-by: Name <email>` in the squash message.
   - Do **not** create `--no-ff` merge commits on `dev` (no merge bubbles).
   - Do not force-push `dev` once it is shared; replace a commit you just pushed by mistake only with `--force-with-lease`.
 - `dev` → `main`: **fast-forward only** (see Branches). No squash, no `-s ours` record, no merge commit.
+
+### Contract changes
+
+Before committing, follow the change-impact table in
+[development_verification_standard.md](docs/development_verification_standard.md#6-contract-checks-by-change-type).
+Every HTTP/API change updates the single OpenAPI contract, the API index, the
+console reference, the desktop caller, and the zh-CN mirror in the same change.
 
 ### Releases
 
@@ -190,12 +211,15 @@ Host releases are **incremental**: keep every published release and tag; remove 
 **Host (Go) release checklist:**
 
 1. Bump **both** `[project].version` in `pyproject.toml` and `version` in `desktop/Cargo.toml` on `dev` (desktop uses the three-part prefix, e.g. `1.0.9`); commit (`chore(release): bump version to X`). Packaging fails if they diverge. The host version is `X.Y.Z.YYYYMMDD` (no dots in the date); the release tag is `v<version>` (e.g. `v1.0.9.20261120`).
-2. Check the live FlashHub index layout on `dev` (index JSON only, a few KiB): `FLASHCLI_FLASHHUB_LIVE=1 pytest tests/test_flashhub_index_contract.py`.
-3. **Gate on the `dev` tip.** Run `bash scripts/verify_e2e.sh --heavy --network`; it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit that will become `main`. If it fails, fix on `dev` and repeat — `main` must never point at an unvalidated commit.
+2. Check the live FlashHub/PyPI contracts on `dev`: `bash scripts/test.sh flashhub`.
+3. **Gate on the `dev` tip.** Run `bash scripts/test.sh release` (the wrapper form is `bash scripts/verify_e2e.sh --heavy --network`); it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, and `skipped=0`. The release gate builds every published Go asset, stages the release layout, verifies checksums, installs from those assets, and **auto-runs the real GPU scheduler matrix when `nvidia-smi` sees a GPU**. Without a GPU it prints a hint and runs the non-GPU gate; `bash scripts/test.sh release-gpu` makes the GPU matrix a hard requirement and must be used for scheduler/gateway placement changes. If it fails, fix on `dev` and repeat — `main` must never point at an unvalidated commit.
 4. **Fast-forward `main`** to that commit: `git switch main && git pull --ff-only origin main && git merge --ff-only dev && git push origin main`. Create an **annotated tag** carrying the release notes and push it: `git tag -a v<version> -F <notes.md> && git push origin v<version>`. Never squash or merge-commit into `main`.
-5. On Windows from `main`, build the installer:
-   `powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1`
-   (client + Go assets + `flashcli-desktop-setup-windows-amd64-v<version>.exe`; use `-GoBin` if `go` is not on PATH).
+5. On Windows from `main`, verify packaging and build the installer:
+   `python scripts/test.py release-windows` runs the real desktop release build and
+   Inno Setup installer compile, verifies the artifact, and writes
+   `dist/windows-package.json` evidence. Add `-InstallSmoke` in an elevated shell
+   to install it and compare payload hashes; `release_go.sh --upload` requires
+   this smoke evidence for the installer.
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
 6. Write release notes per the standard below on **both** platforms. The annotated tag body and the GitHub/Gitee release body use the same text.
@@ -203,6 +227,7 @@ Host releases are **incremental**: keep every published release and tag; remove 
    `bash scripts/release_go.sh --upload --notes-file <notes.md> --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe`
    The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus the Windows installer, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
    The Linux assets are reproducible; the Inno Setup installer is **not** byte-reproducible, so build it once and do not rebuild it after uploading — GitHub/Gitee display the uploaded asset SHA256.
+   If the pinned **m314dl** version (or its release assets) changed, mirror it to the Gitee tools tag first: `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`). The host falls back to GitHub and then the built-in downloader, but CN users need this mirror for acceleration.
 8. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.
 9. Sanity-check the published Windows installer name/SHA256 and that `flashcli-linux-{amd64,arm64}` + `flashserver-*` assets are present on both hosts.
 10. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
@@ -266,12 +291,13 @@ Procedure:
    | ``flashcli-bundle[infer]`` | ``flashcli`` (Go binary — never pip) |
    | ``python_dependencies`` from manifest (torch, transformers, …) | weight download / Hub clients (Go) |
 
-   Bundle re-exec runs ``python -m flashcli_bundle.infer`` inside the bundle venv. Tests: ``tests/conformance/``. **Do not** prepend host ``site-packages`` or pip-install ``flashcli`` into bundle venvs.
+   Bundle re-exec runs ``python -m flashcli_bundle.infer`` inside the bundle venv. Tests: ``tests/contract/conformance/`` and ``tests/unit/runtime/``. **Do not** prepend host ``site-packages`` or pip-install ``flashcli`` into bundle venvs.
 
 4. **Preset refs** — Upload to [FlashHub](https://flashhub.top); document the ref in the bundle README (and BUILD for maintainers). No bundled catalog file.
-5. **Docs** — Update English docs when behavior or release workflow changes. Mirror important changes in `*.zh-CN.md` when applicable.
+5. **Docs** — Update English docs when behavior or release workflow changes. Mirror important changes in `*.zh-CN.md` when applicable. Verification is defined by [development_verification_standard.md](docs/development_verification_standard.md) and [release_verification_standard.md](docs/release_verification_standard.md); do not duplicate their tiers or checklists elsewhere.
 6. **Comments** — New code comments and script headers in English.
 7. **Commits** — Follow the [Git workflow](#git-workflow) section: Conventional Commits (`type(scope): imperative`), **one logical change per commit**, no pushed-history rewrites.
+8. **flashserver gateway/scheduler** — Follow [docs/flashserver_gateway_scheduler_spec.md](docs/flashserver_gateway_scheduler_spec.md) and [docs/plans/flashserver_gateway_scheduler_plan.md](docs/plans/flashserver_gateway_scheduler_plan.md). `/v1/*` is the OpenAI gateway, `/api/v1/*` is management; applications and the desktop must never start/stop/load/unload models or use child endpoints. Preload/unload are disk operations, resident start/stop is scheduler-owned, and placement is host-only. Update the spec and its zh-CN mirror for every behavior change.
 
 ### Shared code (CLI + flashserver)
 
@@ -282,7 +308,7 @@ Any behavior needed by both `go/internal/cli` and `go/internal/server` **must be
 | Pull / runtime+venv preparation / weights | `host.Pull`, `host.EnsureRuntime`, `host.ResolveWeights` |
 | Cache discovery, keys, sizes, cleanup | `host.*` |
 | Serve log name / tail / readiness | `modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy` |
-| App install/start/stop/state/restore predicate | `apps.Service`, `apps.WasRunning` |
+| App install/setup/state | `apps.Service`, `apps.Registry` |
 | Manifest/env/variant/entry resolution | `manifest.*`, `host.ApplyEnv` |
 | GPU / system probes | `gpu.*`, `preflight.*`, `host.EnsureSystemRequirements` |
 
@@ -318,13 +344,27 @@ Matrix constraints: v4 bundles declare supported environments in `flashcli-bundl
 
 Docs are part of the product and this is a **public repository** — treat them as code. Every doc must be **clear, concise, accurate, and complete**: no verbosity, no redundancy, no stale content.
 
-- **Audience first.** User-facing docs live in root `README` / `bundles/<name>/README.md`; contracts/specs in `docs/`; maintainer workflows in `docs/bundle_builder_guide.md`. Keep `docs/README.md` as the index.
-- **English is authoritative; keep the `*.zh-CN.md` mirror in sync** in the same change. Missing/outdated zh mirrors are a bug.
+- **Audience first.** User-facing docs live in root `README` / `bundles/<name>/README.md`; contracts/specs in `docs/`; delivery plans in `docs/plans/`; maintainer workflows in `docs/bundle_builder_guide.md`. Keep `docs/README.md` as the index. Follow [docs/documentation_standard.md](docs/documentation_standard.md) for directories and naming (`*_spec.md`, `plans/*_plan.md`, `*_standard.md`, `*_guide.md`).
+- **Process docs have one home.** Development verification is [docs/development_verification_standard.md](docs/development_verification_standard.md); test authoring is [docs/testing_standard.md](docs/testing_standard.md); release verification is [docs/release_verification_standard.md](docs/release_verification_standard.md). Link to them instead of copying their tables into CONTRIBUTING or other docs.
+- **English is authoritative; keep the `*.zh-CN.md` mirror in sync** in the same change (same directory). Missing/outdated zh mirrors are a bug.
 - **Delete or fix outdated content** instead of appending. Prefer editing the authoritative doc over creating a new one; avoid doc proliferation.
-- **One concept, one home.** Do not duplicate a spec across docs — link to the authoritative one.
+- **One concept, one home.** Do not duplicate a spec across docs — link to the authoritative one. A plan must not redefine behavior; the spec wins.
 - **Prefer tables and small diagrams** over prose when clearer.
-- **Verify relative links** after moving/renaming files.
+- **Verify relative links** after moving/renaming files (plans refer to root specs as `../<spec>.md`).
 - **When behavior changes**, update together: the authoritative spec (`docs/*.md`), the affected bundle `README`/`BUILD`, and `docs/environment.md` if env vars changed.
+
+### Architecture and flow diagrams
+
+`docs/images/` is the only home for diagrams. A stale or inconsistent diagram is a documentation bug, not decoration.
+
+- **Pairing and naming.** Every diagram ships as `<name>.en.svg` + `<name>.en.png` and `<name>.zh-CN.svg` + `<name>.zh-CN.png`. Flow diagrams also ship their Graphviz source `<name>.<lang>.dot`. Both languages must show the same nodes, arrows, and labels; only the text changes. Update [docs/architecture.md](docs/architecture.md) and its zh-CN mirror in the same change.
+- **Two layouts.** Only the system overview uses the card layout: 1600×900, white group cards (16 px radius, soft shadow, `#E2E8F0` border), `#F8FAFC` item cards, and a 4 px accent dot. Every flow/detail diagram is a **Graphviz flowchart**: clusters by phase or role, process boxes, decision diamonds, store cylinders, notes, and directed edges. Do not wrap a detailed flow in one large card or nest cards inside cards.
+- **Flow content.** Keep five diagrams only: the system overview, flashcli model inference, application install/setup, flashserver gateway + model scheduling, and FlashHub bundle/weights fetch + cache. Match the implementation and the authoritative spec; do not invent routes, states, or ordering.
+- **Overview vs detail.** The overview is the only coarse view. The four flows are **step-level**: show the main path, the key decisions, and the component each step touches. Put secondary entry points, failure codes, and offline rules in a side note instead of adding more full-width lanes. If a flow grows past roughly 18 nodes, summarize a group in one node rather than shrinking the text.
+- **Graphviz layout.** Use a `rankdir=TB` main path: one vertical chain from input to result. Put side branches and notes beside the chain, not below a distant error catalog. Do not draw every failure to one shared box; keep the failure code on the branch or in a note. Label branches (`yes`/`no`, `ready`/`failed`) and use dashed edges only for retry or optional paths. One edge direction per phase.
+- **Palette and shapes.** Background `#F7F9FC`; process fill/border blue `#DBEAFE`/`#3B82F6`, green `#DCFCE7`/`#22C55E`, amber `#FEF3C7`/`#F59E0B`, violet `#EDE9FE`/`#8B5CF6`, cyan `#E0F2FE`/`#38BDF8`, red failure `#FEE2E2`/`#EF4444`. Use diamonds only for short yes/no questions; put multi-line detail in a process box. Stores are cylinders, external/legacy notes are notes. No gradients.
+- **Source and rendering.** Flow `.dot` files are authoritative; never hand-edit a generated SVG or PNG. The overview remains a hand-laid SVG. Regenerate flows with `python scripts/gen_architecture_diagrams.py`, then `dot -Tsvg <name>.<lang>.dot -o <name>.<lang>.svg` and `dot -Tpng -Gdpi=110 <name>.<lang>.dot -o <name>.<lang>.png`. Check both languages for clipped CJK text, unreadable nodes at fit-to-width, and arrow labels before committing.
+- **No second source of truth.** Keep exactly one source per diagram: hand-laid SVG for the overview, `.dot` for every flow. Delete stale `.dot`/`.svg` variants instead of keeping both layouts.
 
 ## Reporting issues
 

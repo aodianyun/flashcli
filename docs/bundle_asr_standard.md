@@ -86,7 +86,7 @@ Array parameters appear in multipart as **repeated fields with brackets** (`lang
 | Field | Required | Default | Contract |
 |---|---|---|---|
 | `file` | MUST | — | Audio file. The gateway does not require clients to transcode in advance; decoding is the model side's responsibility; the format MUST be within the model's `limits.formats` |
-| `model` | MUST | — | MUST match the deployed model id; when proxied by flashserver the gateway sends the full bundle ref, which the engine may normalize. Aliases are not supported |
+| `model` | MUST | — | MUST match the deployed model id when served directly; when proxied by flashserver the gateway forwards the client's value unchanged (a FlashHub `namespace/model` or a bundle ref), so the engine must treat it as opaque and must not validate it. Aliases are not supported |
 | `language` | MAY | `auto` | A single language hint, ISO-639-1 (`zh`/`en`/`yue`) |
 | `languages[]` | MAY | `[]` | The set of languages that **may** occur in this audio, ISO-639-1; may coexist with `language`; if the model does not support sets, degrade per §6 |
 | `prompt` | MAY | `""` | **Terminology/context hint**, not an instruction (see §3.2) |
