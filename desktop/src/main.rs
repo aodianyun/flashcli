@@ -3223,7 +3223,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 640.0));
@@ -3244,7 +3243,10 @@ impl App {
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(12.0);
-
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
+                    .max_height(dialog_max_height(ui.ctx()) - 96.0)
+                    .show(ui, |ui| {
                 let title = if model.model_name.is_empty() {
                     model.name.clone()
                 } else {
@@ -3429,6 +3431,7 @@ impl App {
                         }
                     });
                 }
+                    });
             });
         if close {
             self.model_detail = None;
@@ -3460,7 +3463,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 480.0));
@@ -3569,7 +3571,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 640.0));
@@ -3662,7 +3663,7 @@ impl App {
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical()
                     .max_height(330.0)
-                    .auto_shrink([false, false])
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
                         if dlg.options.is_empty() {
                             ui.label("该 bundle 未声明 serve_options。");
@@ -3804,7 +3805,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 620.0));
@@ -4345,7 +4345,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 540.0));
@@ -4453,7 +4452,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 300.0));
@@ -4529,7 +4527,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 560.0));
@@ -4690,7 +4687,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 560.0));
@@ -4910,7 +4906,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 500.0));
@@ -5006,10 +5001,9 @@ impl App {
             .frame(dialog_frame(dark))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
-            .resizable(true)
+            .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 760.0));
@@ -5033,7 +5027,7 @@ impl App {
                 egui::ScrollArea::vertical()
                     .id_salt("app-log-scroll")
                     .max_height(460.0)
-                    .auto_shrink([false, false])
+                    .auto_shrink([false, true])
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
                         if log.is_empty() {
@@ -5094,10 +5088,9 @@ impl App {
             .frame(dialog_frame(dark))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
-            .resizable(true)
+            .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 820.0));
@@ -5145,7 +5138,7 @@ impl App {
                 egui::ScrollArea::vertical()
                     .id_salt("probe-log-scroll")
                     .max_height(460.0)
-                    .auto_shrink([false, false])
+                    .auto_shrink([false, true])
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
                         ui.add(
@@ -5200,7 +5193,6 @@ impl App {
             .resizable(false)
             .max_width(dialog_max_width(ctx))
             .max_height(dialog_max_height(ctx))
-            .scroll([false, true])
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
                 ui.set_width(dialog_width(ui.ctx(), 440.0));
@@ -5523,12 +5515,13 @@ fn card_frame(ui: &egui::Ui) -> egui::Frame {
 /// Dialogs are anchored at the center with a fixed design width, so a small
 /// main window used to clip their content. Clamp to the viewport and scroll
 /// vertically instead.
-/// Low-frequency spinner. `egui::Spinner` calls `request_repaint()` every
-/// frame, which pins the desktop at vsync (and keeps the GPU busy) whenever an
-/// operation is running. Draw the same arc but ask for ~5 FPS instead.
+/// Capped-cost spinner. `egui::Spinner` calls `request_repaint()` every frame,
+/// which pins the desktop at vsync (and keeps the GPU busy) whenever an
+/// operation is running. This draws a smooth rotating arc at ~30 FPS: enough to
+/// look fluid, but far fewer frames than a 60-240 Hz display.
 fn busy_spinner(ui: &mut egui::Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    ui.ctx().request_repaint_after(Duration::from_millis(200));
+    ui.ctx().request_repaint_after(Duration::from_millis(33));
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -5536,8 +5529,8 @@ fn busy_spinner(ui: &mut egui::Ui, size: f32) {
     let radius = (rect.height() / 2.0) - 2.0;
     let points = 20;
     let time = ui.input(|i| i.time);
-    let start = time * std::f64::consts::TAU;
-    let end = start + 240f64.to_radians() * time.sin();
+    let start = time * std::f64::consts::TAU * 0.8;
+    let end = start + 240f64.to_radians() * (time * 1.5).sin();
     let points: Vec<egui::Pos2> = (0..points)
         .map(|i| {
             let angle = egui::emath::lerp(start..=end, i as f64 / points as f64);
