@@ -21,8 +21,9 @@ flowchart LR
   槽位上限约束。
 - **OpenAI/Anthropic 网关** —— 标准路由按 capability 开放；bundle 也可以通过
   `register_routes` 暴露 custom `/v1/*` 路由。
-- **本地控制台 + HTTP API** —— 内置页面 `http://localhost:8790/`，API 参考 `/docs`，
-  契约 `/openapi.yaml`，实时状态走 `/api/v1/ws`。
+- **本地控制台 + HTTP API** —— 内置页面 `http://localhost:8790/`（概览、模型、调度、
+  对话测试、日志、关于），`/docs` 用 Swagger UI 渲染 `/openapi.yaml`，实时状态走
+  `/api/v1/ws`。
 - **桌面客户端** —— Windows 安装包提供概览、模型管理、日志和设置。
 - **Linux 与 Windows** —— Linux 用 systemd 单元；Windows 用专用
   `flashserver_ubuntu` WSL2 发行版 + 登录任务。

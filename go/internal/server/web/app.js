@@ -2,69 +2,108 @@
 (() => {
   const TOKEN = window.FLASHSERVER_TOKEN || "";
   const $ = (sel) => document.querySelector(sel);
-  const state = { sys: null, models: [], loaded: [], storage: [], gpuProcs: [], history: [], tab: "overview", lang: localStorage.getItem("fs.lang") || "zh", online: null };
+  const state = {
+    sys: null,
+    models: [],
+    scheduler: null,
+    storage: [],
+    gpuProcs: [],
+    history: [],
+    tab: "overview",
+    lang: localStorage.getItem("fs.lang") || "zh",
+    online: null,
+  };
   const canChat = (m) => m.capabilities == null || m.capabilities.includes("openai.chat");
   const capabilityText = (m) => (m.capabilities || []).join(", ");
+  const modelName = (m) => m.weights_repo || m.model_name || m.ref;
 
   const I18N = {
     zh: {
       "status.checking": "检查中", "status.ok": "运行中", "status.bad": "离线",
-      "tab.overview": "概览", "tab.models": "模型", "tab.loaded": "已加载", "tab.chat": "对话测试", "tab.logs": "日志", "tab.about": "关于",
-      "ov.gpu": "算力资源", "ov.service": "服务状态", "ov.storage": "磁盘占用",
-      "md.cached": "本地模型", "md.load": "加载模型", "md.ref": "引用", "md.bundle": "Bundle", "md.weights": "权重",
-      "md.size": "大小", "md.source": "来源",
-      "ld.title": "已加载模型", "ld.empty": "还没有加载模型。到「模型」页输入 ref 加载。",
-      "ld.unload": "卸载", "ld.chat": "对话", "ld.copy": "复制地址", "ld.copied": "已复制",
+      "nav.docs": "API 文档",
+      "tab.overview": "概览", "tab.models": "模型", "tab.scheduler": "调度",
+      "tab.chat": "对话测试", "tab.logs": "日志", "tab.about": "关于",
+      "ov.gpu": "算力资源", "ov.service": "服务状态", "ov.storage": "磁盘占用", "ov.sched": "调度状态",
+      "md.cached": "本地模型", "md.load": "预加载", "md.model": "模型", "md.status": "状态",
+      "md.bundle": "Bundle", "md.weights": "权重", "md.size": "大小", "md.caps": "能力",
+      "md.note": "预加载只准备磁盘资产（Bundle/运行时/权重），不会启动模型；推理请求进入网关后由调度器启动。",
+      "md.preloading": "准备中", "md.unloading": "卸载中", "md.missingWeights": "缺权重", "md.missingBundle": "缺 Bundle",
+      "md.resident": "已启动",
+      "rs.starting": "启动中", "rs.ready": "已启动", "rs.busy": "推理中", "rs.stopping": "停止中",
+      "sc.title": "调度器", "sc.queue": "队列与预留", "sc.reqs": "资源需求",
+      "sc.gpuCount": "GPU 数", "sc.minVram": "最低显存", "sc.placement": "放置",
+      "sc.slots": "槽位", "sc.resident": "resident", "sc.leases": "活动租约",
+      "sc.waiters": "等待者", "sc.headroom": "显存余量", "sc.empty": "当前没有 resident 模型。推理请求会按需启动。",
+      "sc.cpu": "CPU", "sc.gpu": "GPU", "sc.none": "不可用",
       "chat.title": "对话测试", "chat.send": "发送", "chat.maxTokens": "最大 tokens", "chat.temp": "温度",
       "chat.placeholder": "输入消息，Enter 发送，Shift+Enter 换行",
-      "chat.none": "请先加载一个支持 serve 的模型",
+      "chat.none": "没有可对话的 serve 模型",
+      "chat.note": "测试用途：请求直接使用 Bundle ref（正式调用请使用模型 ID namespace/model）。",
       "log.title": "日志", "log.server": "服务", "log.model": "模型", "log.auto": "自动刷新",
-      "ab.title": "系统信息", "ab.api": "API 文档：/api/v1/* 接口为本地 HTTP API，健康检查 /health。",
-      "ab.autostart": "开机启动",
-      "common.loading": "加载中", "common.ready": "就绪", "common.missing": "缺失",
+      "ab.title": "系统信息", "ab.links": "接口入口",
+      "ab.api": "/v1/* 是 OpenAI 兼容推理网关；/api/v1/* 是管理 API。模型预加载/卸载是磁盘操作，resident 启停由调度器负责。",
+      "ab.notes": "说明",
+      "ab.device": "device_id 仅用于 FlashHub 出站请求，不会通过公共 API 暴露；设备身份变化会使模型别名缓存失效。",
+      "ab.alias": "namespace/model 会一直解析到已缓存的 bundle ref；只有「重新同步」勾选从 FlashHub 重新解析才会更新。",
+      "ab.authNote": "默认关闭鉴权；配置 token 后，除 /health、/、/docs、/ui/*、/openapi.yaml 外都需要 X-Flashcli-Token 或 Bearer。",
+      "ab.auth": "API 鉴权", "ab.authOff": "关闭（本地使用）", "ab.authOn": "开启", "ab.autostart": "开机启动",
+      "common.loading": "预加载中", "common.ready": "就绪", "common.missing": "缺失",
       "common.refresh": "刷新", "common.yes": "是", "common.no": "否",
-      "toast.loading": "正在加载", "toast.loaded": "加载完成", "toast.unloaded": "已卸载",
+      "toast.loading": "正在预加载", "toast.loaded": "预加载完成", "toast.unloaded": "已卸载",
       "toast.failed": "操作失败", "toast.copied": "已复制到剪贴板",
       "ov.uptime": "运行时长", "ov.version": "版本", "ov.host": "主机", "ov.kernel": "内核",
-      "ov.driver": "驱动", "ov.os": "系统", "ov.auth": "鉴权", "ov.loadedCount": "已加载",
-      "ov.vram": "显存", "ov.none": "无",
+      "ov.driver": "驱动", "ov.os": "系统", "ov.auth": "鉴权", "ov.loadedCount": "resident",
+      "ov.vram": "显存", "ov.none": "无", "ov.api": "网关",
       "ov.util": "利用率", "ov.temp": "温度", "ov.power": "功耗", "ov.fan": "风扇",
       "ov.clock": "频率", "ov.memFull": "全卡显存", "ov.detail": "详情",
       "ov.procs": "进程占用", "ov.cuda": "CUDA", "ov.history": "近 5 分钟",
       "ov.procsNA": "WSL 下 nvidia-smi 不提供进程级显存",
       "ov.cpu": "处理器", "cpu.usage": "利用率", "cpu.load": "负载 1/5/15", "cpu.cores": "核心 / 线程",
       "cpu.mem": "内存", "cpu.swap": "Swap", "cpu.chart": "CPU 近 5 分钟",
-      "ab.auth": "API 鉴权", "ab.authOff": "关闭（本地使用）", "ab.authOn": "开启",
       "job.events": "进度",
     },
     en: {
       "status.checking": "Checking", "status.ok": "Running", "status.bad": "Offline",
-      "tab.overview": "Overview", "tab.models": "Models", "tab.loaded": "Loaded", "tab.chat": "Chat", "tab.logs": "Logs", "tab.about": "About",
-      "ov.gpu": "Compute", "ov.service": "Service", "ov.storage": "Disk usage",
-      "md.cached": "Local models", "md.load": "Load model", "md.ref": "Ref", "md.bundle": "Bundle", "md.weights": "Weights",
-      "md.size": "Size", "md.source": "Source",
-      "ld.title": "Loaded models", "ld.empty": "No model loaded yet. Load one from the Models tab.",
-      "ld.unload": "Unload", "ld.chat": "Chat", "ld.copy": "Copy endpoint", "ld.copied": "Copied",
+      "nav.docs": "API docs",
+      "tab.overview": "Overview", "tab.models": "Models", "tab.scheduler": "Scheduler",
+      "tab.chat": "Chat", "tab.logs": "Logs", "tab.about": "About",
+      "ov.gpu": "Compute", "ov.service": "Service", "ov.storage": "Disk usage", "ov.sched": "Scheduler",
+      "md.cached": "Local models", "md.load": "Preload", "md.model": "Model", "md.status": "Status",
+      "md.bundle": "Bundle", "md.weights": "Weights", "md.size": "Size", "md.caps": "Capabilities",
+      "md.note": "Preload prepares disk assets (bundle/runtime/weights) only; it never starts a model. The scheduler starts residents on inference requests.",
+      "md.preloading": "preparing", "md.unloading": "unloading", "md.missingWeights": "missing weights", "md.missingBundle": "missing bundle",
+      "md.resident": "started",
+      "rs.starting": "starting", "rs.ready": "ready", "rs.busy": "busy", "rs.stopping": "stopping",
+      "sc.title": "Scheduler", "sc.queue": "Queue and reservations", "sc.reqs": "Resource requirements",
+      "sc.gpuCount": "GPUs", "sc.minVram": "Min VRAM", "sc.placement": "Placement",
+      "sc.slots": "Slots", "sc.resident": "resident", "sc.leases": "Active leases",
+      "sc.waiters": "Waiters", "sc.headroom": "VRAM headroom", "sc.empty": "No resident model. Inference requests start one on demand.",
+      "sc.cpu": "CPU", "sc.gpu": "GPU", "sc.none": "unavailable",
       "chat.title": "Chat test", "chat.send": "Send", "chat.maxTokens": "Max tokens", "chat.temp": "Temperature",
       "chat.placeholder": "Type a message. Enter to send, Shift+Enter for newline.",
-      "chat.none": "Load a serve-capable model first",
+      "chat.none": "No serve-capable chat model",
+      "chat.note": "Test only: requests use the bundle ref. Production calls should use the model id (namespace/model).",
       "log.title": "Logs", "log.server": "Server", "log.model": "Model", "log.auto": "Auto refresh",
-      "ab.title": "System", "ab.api": "API: local HTTP endpoints under /api/v1/*; health check at /health.",
-      "ab.autostart": "Auto-start",
-      "common.loading": "loading", "common.ready": "ready", "common.missing": "missing",
+      "ab.title": "System", "ab.links": "Endpoints",
+      "ab.api": "/v1/* is the OpenAI-compatible gateway; /api/v1/* is the management API. Preload/unload are disk operations; resident start/stop is scheduler-owned.",
+      "ab.notes": "Notes",
+      "ab.device": "device_id is only used for FlashHub outbound calls and is never exposed by the public API. A device identity change invalidates the model alias cache.",
+      "ab.alias": "namespace/model keeps resolving to the cached bundle ref; only a resync with the FlashHub option re-resolves it.",
+      "ab.authNote": "Auth is off by default. With a token, every path except /health, /, /docs, /ui/*, and /openapi.yaml needs X-Flashcli-Token or Bearer.",
+      "ab.auth": "API auth", "ab.authOff": "off (local)", "ab.authOn": "on", "ab.autostart": "Auto-start",
+      "common.loading": "preloading", "common.ready": "ready", "common.missing": "missing",
       "common.refresh": "Refresh", "common.yes": "yes", "common.no": "no",
-      "toast.loading": "Loading", "toast.loaded": "Loaded", "toast.unloaded": "Unloaded",
+      "toast.loading": "Preloading", "toast.loaded": "Preload finished", "toast.unloaded": "Unloaded",
       "toast.failed": "Failed", "toast.copied": "Copied to clipboard",
       "ov.uptime": "Uptime", "ov.version": "Version", "ov.host": "Host", "ov.kernel": "Kernel",
-      "ov.driver": "Driver", "ov.os": "OS", "ov.auth": "Auth", "ov.loadedCount": "Loaded",
-      "ov.vram": "VRAM", "ov.none": "none",
+      "ov.driver": "Driver", "ov.os": "OS", "ov.auth": "Auth", "ov.loadedCount": "resident",
+      "ov.vram": "VRAM", "ov.none": "none", "ov.api": "Gateway",
       "ov.util": "Util", "ov.temp": "Temp", "ov.power": "Power", "ov.fan": "Fan",
       "ov.clock": "Clock", "ov.memFull": "GPU memory", "ov.detail": "Details",
       "ov.procs": "CUDA processes", "ov.cuda": "CUDA", "ov.history": "Last 5 min",
       "ov.procsNA": "WSL does not expose per-process GPU memory",
       "ov.cpu": "CPU", "cpu.usage": "Usage", "cpu.load": "Load 1/5/15", "cpu.cores": "Cores / threads",
       "cpu.mem": "Memory", "cpu.swap": "Swap", "cpu.chart": "CPU, last 5 min",
-      "ab.auth": "API auth", "ab.authOff": "off (local)", "ab.authOn": "on",
       "job.events": "Progress",
     },
   };
@@ -120,16 +159,17 @@
 
   async function refresh() {
     try {
-      const [sys, models, storage, gpu, hist] = await Promise.all([
+      const [sys, models, scheduler, storage, gpu, hist] = await Promise.all([
         api("/api/v1/system").then((r) => r.json()),
         api("/api/v1/models").then((r) => r.json()),
+        api("/api/v1/scheduler").then((r) => r.json()).catch(() => null),
         api("/api/v1/storage").then((r) => r.json()),
         api("/api/v1/gpu").then((r) => r.json()).catch(() => ({ devices: [], processes: [] })),
         api("/api/v1/system/history?seconds=300").then((r) => r.json()).catch(() => ({ samples: [] })),
       ]);
       state.sys = sys;
       state.models = models.models || [];
-      state.loaded = models.loaded || [];
+      state.scheduler = scheduler;
       state.storage = storage.areas || [];
       state.gpuProcs = gpu.processes || [];
       state.history = hist.samples || [];
@@ -147,7 +187,7 @@
   function renderAll() {
     renderOverview();
     renderModels();
-    renderLoaded();
+    renderScheduler();
     renderChatModels();
     renderLogRefs();
     renderAbout();
@@ -189,12 +229,23 @@
     renderCPU();
 
     const s = state.sys;
+    const sc = state.scheduler || {};
     $("#service-info").innerHTML = [
       [t("ov.uptime"), fmtUptime(s.uptime_seconds)],
-      [t("ov.loadedCount"), `${s.loaded_count ?? state.loaded.length}${s.max_loaded ? " / " + s.max_loaded : ""}`],
       [t("ov.version"), esc(s.version)],
-      [t("ov.driver"), esc(s.driver_version || "—")],
+      [t("ov.api"), `${location.origin}/v1`],
+      [t("ov.auth"), s.auth ? t("ab.authOn") : t("ab.authOff")],
       [t("ov.os"), `${esc(s.os)}/${esc(s.arch)}${s.wsl ? " · WSL" : ""}`],
+    ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+
+    const slots = sc.slots || {};
+    const resident = sc.resident || [];
+    $("#sched-summary").innerHTML = [
+      [t("sc.slots"), slots.max ? `${slots.used || 0} / ${slots.max}` : `${slots.used || 0} (∞)`],
+      [t("sc.resident"), `${resident.length}`],
+      [t("sc.leases"), `${sc.active_leases || 0}`],
+      [t("sc.waiters"), `${sc.waiters || 0}`],
+      [t("sc.headroom"), `${sc.vram_headroom_mib || 0} MiB`],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
 
     $("#storage-list").innerHTML = state.storage.length
@@ -258,6 +309,7 @@
     $("#cpu-cores-list").innerHTML = cores.slice(0, 32).map((v, i) =>
       `<div class="core"><span>C${i}</span><div class="bar"><span style="width:${Math.min(100, v).toFixed(1)}%"></span></div><span>${v.toFixed(0)}%</span></div>`
     ).join("");
+
     const memTotal = c.mem_total_bytes || 1;
     const memUsed = c.mem_used_bytes || 0;
     $("#mem-text").textContent = `${fmtBytes(memUsed)} / ${fmtBytes(memTotal)}`;
@@ -299,61 +351,121 @@
     ctx.stroke();
   }
 
+  function residentLabel(stateName) {
+    return t("rs." + stateName) === "rs." + stateName ? stateName : t("rs." + stateName);
+  }
+
+  function modelStatus(m) {
+    if (m.resident && m.resident !== "stopped") {
+      if (m.resident === "busy") return [residentLabel("busy"), "warn"];
+      return [residentLabel(m.resident), "ok"];
+    }
+    if (m.preload === "preloading") return [t("md.preloading"), "warn"];
+    if (m.preload === "unloading") return [t("md.unloading"), "warn"];
+    if (m.bundle_cached && m.weights_cached) return [t("common.ready"), "ok"];
+    return [m.bundle_cached ? t("md.missingWeights") : t("md.missingBundle"), "bad"];
+  }
+
   function renderModels() {
     const body = $("#models-body");
     $("#models-hint").textContent = `${state.models.length}`;
     if (!state.models.length) {
-      body.innerHTML = `<tr><td colspan="6" class="muted">—</td></tr>`;
+      body.innerHTML = `<tr><td colspan="7" class="muted">—</td></tr>`;
       return;
     }
     body.innerHTML = state.models.map((m) => {
-      const loaded = state.loaded.some((l) => l.ref === m.ref);
+      const [status, kind] = modelStatus(m);
+      const busy = m.preload === "preloading" || m.preload === "unloading";
+      let actions = "";
+      if (busy) {
+        actions = `<span class="muted">…</span>`;
+      } else {
+        const ready = m.bundle_cached && m.weights_cached;
+        if (!ready || !m.resident || m.resident === "stopped") {
+          actions += `<button class="mini" data-preload="${esc(m.ref)}">${t("md.load")}</button>`;
+        }
+        if (m.resident && m.resident !== "stopped") {
+          actions += `<button class="danger" data-unload="${esc(m.ref)}">停止并卸载</button>`;
+        } else if (m.bundle_cached || m.weights_cached) {
+          actions += `<button class="mini" data-unload="${esc(m.ref)}">卸载</button>`;
+        }
+        if (m.serve && canChat(m)) {
+          actions += `<button class="mini" data-chat="${esc(m.ref)}">对话</button>`;
+        }
+      }
       return `<tr>
-        <td class="ref">${esc(m.ref)}</td>
+        <td class="ref">${esc(modelName(m))}${m.owned_by ? `<div class="muted mono small">${esc(m.ref)} · ${esc(m.owned_by)}</div>` : `<div class="muted mono small">${esc(m.ref)}</div>`}</td>
+        <td><span class="badge ${kind}">${esc(status)}</span>${m.active_requests ? ` <span class="muted">${m.active_requests}</span>` : ""}</td>
         <td>${m.bundle_cached ? `<span class="badge ok">${t("common.ready")}</span>` : `<span class="badge bad">${t("common.missing")}</span>`}</td>
         <td>${m.weights_cached ? `<span class="badge ok">${t("common.ready")}</span>` : `<span class="badge bad">${t("common.missing")}</span>`}</td>
         <td>${fmtBytes((m.bundle_bytes || 0) + (m.weights_bytes || 0))}</td>
-        <td class="muted">${esc(m.weights_source || "")}${m.weights_repo ? " · " + esc(m.weights_repo) : ""}</td>
-        <td style="text-align:right">${loaded ? (canChat(m) ? `<button class="mini" data-chat="${esc(m.ref)}">${t("ld.chat")}</button>` : `<span class="muted">${esc(capabilityText(m))}</span>`) : `<button class="mini" data-load="${esc(m.ref)}">${t("md.load")}</button>`}</td>
+        <td class="muted small">${esc(capabilityText(m) || "—")}</td>
+        <td style="text-align:right;white-space:nowrap">${actions}</td>
       </tr>`;
     }).join("");
-    body.querySelectorAll("[data-load]").forEach((b) => b.addEventListener("click", () => loadModel(b.dataset.load)));
+    body.querySelectorAll("[data-preload]").forEach((b) => b.addEventListener("click", () => loadModel(b.dataset.preload)));
+    body.querySelectorAll("[data-unload]").forEach((b) => b.addEventListener("click", () => unloadModel(b.dataset.unload)));
     body.querySelectorAll("[data-chat]").forEach((b) => b.addEventListener("click", () => { switchTab("chat"); $("#chat-model").value = b.dataset.chat; }));
   }
 
-  function renderLoaded() {
-    $("#loaded-hint").textContent = `${state.loaded.length}`;
-    const box = $("#loaded-list");
-    if (!state.loaded.length) { box.innerHTML = `<div class="muted">${t("ld.empty")}</div>`; return; }
-    box.innerHTML = state.loaded.map((m) => `<div class="loaded-item">
-      <div class="head">
-        <div class="ref">${esc(m.ref)}</div>
-        <div class="actions">
-          <button class="mini" data-copy="${esc(m.endpoint)}">${t("ld.copy")}</button>
-          ${canChat(m) ? `<button class="mini" data-chat="${esc(m.ref)}">${t("ld.chat")}</button>` : ""}
-          <button class="danger" data-unload="${esc(m.ref)}">${t("ld.unload")}</button>
+  function renderScheduler() {
+    const sc = state.scheduler || {};
+    const resident = sc.resident || [];
+    $("#sched-hint").textContent = `${resident.length} ${t("sc.resident")}`;
+    const box = $("#sched-resident");
+    if (!resident.length) {
+      box.innerHTML = `<div class="muted">${t("sc.empty")}</div>`;
+    } else {
+      box.innerHTML = resident.map((m) => `<div class="loaded-item">
+        <div class="head">
+          <div class="ref">${esc(m.ref)}</div>
+          <div class="actions">
+            <span class="badge ${m.state === "busy" ? "warn" : "ok"}">${esc(residentLabel(m.state))}</span>
+            ${m.active_requests ? `<span class="muted">${m.active_requests}</span>` : ""}
+          </div>
         </div>
-      </div>
-      <div class="meta">
-        <span>${esc(m.endpoint)}</span>
-        ${m.pid ? `<span>PID ${m.pid}</span>` : ""}
-        ${capabilityText(m) ? `<span>${esc(capabilityText(m))}</span>` : ""}
-        ${m.loaded_at ? `<span>${esc(new Date(m.loaded_at).toLocaleString())}</span>` : ""}
-      </div>
-    </div>`).join("");
-    box.querySelectorAll("[data-unload]").forEach((b) => b.addEventListener("click", () => unloadModel(b.dataset.unload)));
-    box.querySelectorAll("[data-chat]").forEach((b) => b.addEventListener("click", () => { switchTab("chat"); $("#chat-model").value = b.dataset.chat; }));
-    box.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(b.dataset.copy); toast(t("toast.copied"), "ok"); } catch { toast(b.dataset.copy); }
-    }));
+        <div class="meta">
+          ${m.loaded_at ? `<span>${esc(new Date(m.loaded_at).toLocaleString())}</span>` : ""}
+          ${m.endpoint ? `<span>${esc(m.endpoint)}</span>` : ""}
+          ${m.pid ? `<span>PID ${m.pid}</span>` : ""}
+          ${m.capabilities && m.capabilities.length ? `<span>${esc(m.capabilities.join(", "))}</span>` : ""}
+        </div>
+      </div>`).join("");
+    }
+    const queue = sc.queue || [];
+    const reservations = sc.reservations || [];
+    $("#sched-queue").innerHTML = [
+      [t("sc.slots"), sc.slots && sc.slots.max ? `${sc.slots.used || 0} / ${sc.slots.max}` : `${(sc.slots && sc.slots.used) || 0} (∞)`],
+      [t("sc.leases"), `${sc.active_leases || 0}`],
+      [t("sc.waiters"), `${sc.waiters || 0}`],
+      ["queue", `${queue.length}`],
+      ["reservations", `${reservations.length}`],
+      [t("sc.headroom"), `${sc.vram_headroom_mib || 0} MiB`],
+    ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+
+    const reqs = sc.requirements || [];
+    const body = $("#sched-body");
+    body.innerHTML = reqs.length
+      ? reqs.map((r) => {
+          let place = t("sc.none");
+          if (r.gpu_compatible) place = `${t("sc.gpu")}${r.gpus && r.gpus.length ? " " + r.gpus.join(",") : ""}`;
+          else if (r.cpu_compatible) place = t("sc.cpu");
+          return `<tr>
+            <td class="ref">${esc(r.ref)}</td>
+            <td>${r.gpu_count || 1}</td>
+            <td>${r.min_vram_mib ? r.min_vram_mib + " MiB" : "—"}</td>
+            <td>${esc(place)}${r.cpu_admitted ? ` · ${t("sc.cpu")}` : ""}</td>
+          </tr>`;
+        }).join("")
+      : `<tr><td colspan="4" class="muted">—</td></tr>`;
   }
 
   function renderChatModels() {
     const sel = $("#chat-model");
     const prev = sel.value;
-    const chatModels = state.loaded.filter(canChat);
+    const chatModels = state.models.filter((m) => m.serve && canChat(m));
     sel.innerHTML = chatModels.length
-      ? chatModels.map((m) => `<option value="${esc(m.ref)}">${esc(m.ref)}</option>`).join("")
+      ? chatModels.map((m) => `<option value="${esc(m.ref)}">${esc(modelName(m))} · ${esc(m.ref)}</option>`).join("")
       : `<option value="">${t("chat.none")}</option>`;
     if (prev && chatModels.some((m) => m.ref === prev)) sel.value = prev;
   }
@@ -361,7 +473,7 @@
   function renderLogRefs() {
     const sel = $("#log-ref");
     const prev = sel.value;
-    const refs = Array.from(new Set([...state.loaded.map((m) => m.ref), ...state.models.map((m) => m.ref)]));
+    const refs = state.models.map((m) => m.ref);
     sel.innerHTML = refs.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
     if (prev && refs.includes(prev)) sel.value = prev;
   }
@@ -400,14 +512,14 @@
     jobBox.innerHTML = `<span class="spinner"></span>${t("toast.loading")} <span class="ref">${esc(refStr)}</span>`;
     $("#btn-load").disabled = true;
     try {
-      const res = await api("/api/v1/models/preload", { method: "POST", body: JSON.stringify({ ref: refStr, async: true }) });
+      const res = await api("/api/v1/models/preload", { method: "POST", body: JSON.stringify({ ref: refStr }) });
       if (!res.ok) throw new Error(await readError(res));
       const job = await res.json();
       if (job.job_id) {
-        await pollJob(job.job_id, refStr);
+        await pollJob(job.job_id, job.ref || refStr);
       } else {
-        jobBox.innerHTML = `<span style="color:var(--accent-2)">✓</span> ${t("toast.loaded")} <span class="ref">${esc(refStr)}</span>`;
-        toast(t("toast.loaded") + ": " + refStr, "ok");
+        jobBox.innerHTML = `<span style="color:var(--accent-2)">✓</span> ${t("toast.loaded")} <span class="ref">${esc(job.ref || refStr)}</span>`;
+        toast(t("toast.loaded") + ": " + (job.ref || refStr), "ok");
         setTimeout(() => jobBox.classList.add("hidden"), 4000);
       }
       await refresh();
@@ -441,8 +553,17 @@
   }
 
   async function unloadModel(refStr) {
+    const ok = confirm(
+      state.lang === "zh"
+        ? `停止（如已启动）并删除 ${refStr} 的 Bundle、权重、运行时和缓存记录？`
+        : `Stop (if resident) and delete ${refStr}'s bundle, weights, runtime, and cache records?`
+    );
+    if (!ok) return;
     try {
-      const res = await api("/api/v1/models/unload", { method: "POST", body: JSON.stringify({ ref: refStr }) });
+      const res = await api("/api/v1/models/unload", {
+        method: "POST",
+        body: JSON.stringify({ ref: refStr, force: true }),
+      });
       if (!res.ok) throw new Error(await readError(res));
       toast(t("toast.unloaded") + ": " + refStr, "ok");
       await refresh();
@@ -570,6 +691,6 @@
   applyLang();
   refresh();
   setInterval(() => {
-    if (!document.hidden && ["overview", "models", "loaded", "about"].includes(state.tab)) refresh();
+    if (!document.hidden && ["overview", "models", "scheduler", "chat", "about"].includes(state.tab)) refresh();
   }, 3000);
 })();
