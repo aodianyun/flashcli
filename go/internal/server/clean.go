@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -44,6 +45,7 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 	for _, inst := range s.loaded() {
 		loaded[inst.Ref] = true
 	}
+	store := s.preloads()
 	results := make([]cleanResult, 0, len(req.Refs))
 	var total int64
 	for _, raw := range req.Refs {
@@ -74,10 +76,19 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 		}
 		res, err := host.RemoveCachedRef(ref)
 		if err != nil {
+			if errors.Is(err, host.ErrNotCached) {
+				// A stale preload intent can outlive its cache and still show
+				// a row in the model view. Cleaning it removes that row.
+				store.remove(ref)
+				results = append(results, cleanResult{Ref: ref, Requested: requested, Removed: true})
+				fmt.Fprintf(LogSink(), "clean %s: dropped stale preload state\n", ref)
+				continue
+			}
 			results = append(results, cleanResult{Ref: ref, Requested: requested, Skipped: err.Error()})
 			fmt.Fprintf(LogSink(), "clean %s failed: %v\n", ref, err)
 			continue
 		}
+		store.remove(ref)
 		total += res.FreedBytes
 		fmt.Fprintf(LogSink(), "clean %s removed=%v freed=%d\n", ref, res.Removed, res.FreedBytes)
 		results = append(results, cleanResult{

@@ -245,6 +245,7 @@ type modelStatus struct {
 	Resident       string     `json:"resident"`
 	ActiveRequests int        `json:"active_requests"`
 	LastUsed       *time.Time `json:"last_used,omitempty"`
+	OwnedBy        string     `json:"owned_by"`
 }
 
 // modelViews combines the shared cache view with preload intent and resident
@@ -272,7 +273,7 @@ func (s *Server) modelViews(ctx context.Context, models []host.Model) []modelSta
 		} else if preloadedAssets(m) {
 			state = preloadReady
 		}
-		view := modelStatus{Model: m, Preload: state, Resident: "stopped"}
+		view := modelStatus{Model: m, Preload: state, Resident: "stopped", OwnedBy: modelOwner}
 		if st, ok := scheduled[m.Ref]; ok {
 			view.Resident = st.State
 			view.ActiveRequests = st.ActiveRequests
@@ -293,7 +294,7 @@ func (s *Server) modelViews(ctx context.Context, models []host.Model) []modelSta
 		if seen[refStr] || (e.State != preloadLoading && e.State != preloadReady && e.State != preloadUnloading) {
 			continue
 		}
-		view := modelStatus{Model: host.Model{Ref: refStr}, Preload: e.State, Resident: "stopped"}
+		view := modelStatus{Model: host.Model{Ref: refStr}, Preload: e.State, Resident: "stopped", OwnedBy: modelOwner}
 		if st, ok := scheduled[refStr]; ok {
 			view.Resident = st.State
 			view.ActiveRequests = st.ActiveRequests
