@@ -26,7 +26,7 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 
 | Endpoints | Notes |
 |---|---|
-| `GET /v1/models`, `GET /v1/models/{id}` | OpenAI list/detail of FlashHub `namespace/model` ids plus locally cached bundle refs; Anthropic shape with `anthropic-version` |
+| `GET /v1/models`, `GET /v1/models/{id}` | OpenAI list/detail of FlashHub `namespace/model` ids plus locally preloaded or resident bundle refs; Anthropic shape with `anthropic-version` |
 | `POST /v1/chat/completions`, `/completions`, `/responses`, `/embeddings`, `/moderations` | Mounted when the requested bundle declares the capability |
 | `GET/DELETE /v1/responses/{id}`, `POST /v1/responses/{id}/cancel` | `openai.responses` background response lookup/cancel; select the model with `?model=` |
 | `POST /v1/audio/*`, `/images/*`, `/videos`, `/messages`, `/messages/count_tokens` | Capability-gated |
@@ -80,7 +80,7 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 | Apps | `GET /api/v1/apps`, `GET /api/v1/apps/installed`, `GET /api/v1/apps/{org}/{name}`, `GET .../status`, `POST .../install`, `POST .../prepare`, `POST .../setup`, `DELETE /api/v1/apps/{org}/{name}` | Install/prepare/configure apps; inference always goes through `/v1`; no app start/stop |
 | Live / UI | `GET /api/v1/ws`, `GET /`, `GET /docs`, `GET /openapi.yaml` | WebSocket state; `models` snapshots use the same enriched view as `GET /api/v1/models` (`preload`, `resident`, `active_requests`); embedded console |
 
-The gateway list is the FlashHub `/models` catalog (filtered by flashserver's internal `device_id`) plus locally cached bundle refs. When FlashHub reports the device as unbound (`organization_id: 0`), the result is an empty model list; there is no public-catalog fallback. `model` accepts either `namespace/model` from that list or a legacy full bundle ref. The response `model` echoes the request. See [device_identity_spec.md](device_identity_spec.md).
+The gateway list is the FlashHub `/models` catalog (filtered by flashserver's internal `device_id`) plus locally preloaded or resident bundle refs. When FlashHub reports the device as unbound (`organization_id: 0`), the catalog contributes no entries, but local preloaded/resident refs are still listed; there is no public-catalog fallback. `model` accepts either `namespace/model` from that list or a legacy full bundle ref. The response `model` echoes the request. See [device_identity_spec.md](device_identity_spec.md).
 
 Model objects in `GET /api/v1/models` include a `capabilities` array. `null`
 means the host does not own routes for that serve entry (script/native or
@@ -145,7 +145,7 @@ curl -H 'Content-Type: application/json' \
   -d '{"ref":"xym/granite-4.0-h-350m"}' \
   http://127.0.0.1:8790/api/v1/models/preload
 
-# read settings / toggle domestic mirrors (the only writable field today)
+# read settings / toggle domestic mirrors (scheduler idle stop is also writable)
 curl http://127.0.0.1:8790/api/v1/settings
 curl -X PATCH -H 'Content-Type: application/json' \
   -d '{"mirror":{"enabled":true}}' \

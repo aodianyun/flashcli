@@ -22,7 +22,7 @@
 
 | 端点 | 说明 |
 |---|---|
-| `GET /v1/models`、`GET /v1/models/{id}` | FlashHub `namespace/model` 与本地缓存 bundle ref 列表/详情；带 `anthropic-version` 时返回 Anthropic 结构 |
+| `GET /v1/models`、`GET /v1/models/{id}` | FlashHub `namespace/model` 与本地已 preload 或 resident 的 bundle ref 列表/详情；带 `anthropic-version` 时返回 Anthropic 结构 |
 | `POST /v1/chat/completions`、`/completions`、`/responses`、`/embeddings`、`/moderations` | 模型声明对应 capability 时才开放 |
 | `GET/DELETE /v1/responses/{id}`、`POST /v1/responses/{id}/cancel` | `openai.responses` 后台响应查询/取消；用 `?model=` 选择模型 |
 | `POST /v1/audio/*`、`/images/*`、`/videos`、`/messages`、`/messages/count_tokens` | 按 capability 开放 |
@@ -70,7 +70,7 @@
 | 应用 | `GET /api/v1/apps`、`GET /api/v1/apps/installed`、`GET /api/v1/apps/{org}/{name}`、`GET .../status`、`POST .../install`、`POST .../prepare`、`POST .../setup`、`DELETE /api/v1/apps/{org}/{name}` | 安装/准备/配置应用；推理一律走 `/v1`；没有应用级启停 |
 | 实时 / 界面 | `GET /api/v1/ws`、`GET /`、`GET /docs`、`GET /openapi.yaml` | WebSocket 状态与内置控制台；其中 `models` 快照与 `GET /api/v1/models` 使用同一视图，包含 `preload`、`resident`、`active_requests` |
 
-网关模型列表来自 FlashHub `/models`（由 flashserver 内部 `device_id` 过滤），再加上本地缓存 bundle ref。FlashHub 返回设备未绑定（`organization_id: 0`）时返回空模型列表，不回退到公共目录。`model` 既可以是列表中的 `namespace/model`，也可以是旧完整 bundle ref；响应 `model` 回显请求值。详见 [device_identity_spec.zh-CN.md](device_identity_spec.zh-CN.md)。
+网关模型列表来自 FlashHub `/models`（由 flashserver 内部 `device_id` 过滤），再加上本地已 preload 或 resident 的 bundle ref。FlashHub 返回设备未绑定（`organization_id: 0`）时，catalog 不贡献条目，但本地 preload/resident 的 ref 仍会列出，不回退到公共目录。`model` 既可以是列表中的 `namespace/model`，也可以是旧完整 bundle ref；响应 `model` 回显请求值。详见 [device_identity_spec.zh-CN.md](device_identity_spec.zh-CN.md)。
 
 `GET /api/v1/models` 的模型对象包含 `capabilities` 数组。`null` 表示 host 不拥有该
 serve 条目的路由（script/native 或未知）；`[]` 表示显式关闭 host 推理路由。响应中的
@@ -121,7 +121,7 @@ curl -H 'Content-Type: application/json' \
   -d '{"ref":"xym/granite-4.0-h-350m"}' \
   http://127.0.0.1:8790/api/v1/models/preload
 
-# 读取设置 / 切换国内镜像（当前唯一可写字段）
+# 读取设置 / 切换国内镜像（scheduler idle stop 也可写）
 curl http://127.0.0.1:8790/api/v1/settings
 curl -X PATCH -H 'Content-Type: application/json' \
   -d '{"mirror":{"enabled":true}}' \

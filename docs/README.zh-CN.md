@@ -16,7 +16,9 @@
 | [testing_standard.zh-CN.md](testing_standard.zh-CN.md) | 贡献者 | **权威** 新增/修改测试：tier/module 布局、profile、零 skip、fixture、review 清单 |
 | [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) | 维护者 | **权威** 发布门禁、版本号、资产、发布、说明与发布后检查 |
 | [images/](images/) | 所有人 | 架构图与流程图：手工排版总览 SVG、Graphviz `.dot` 流程源文件、渲染后的 SVG/PNG |
-| [flashserver.zh-CN.md](flashserver.zh-CN.md) | 用户 / 集成方 | `flashserver`、`flashserver-setup`、桌面客户端：安装、API、启动参数、生命周期、排障 |
+| [flashserver.zh-CN.md](flashserver.zh-CN.md) | 用户 | **从这里开始**：本地服务概览、流程图、快速开始、文档索引 |
+| [flashserver-install.zh-CN.md](flashserver-install.zh-CN.md) | 用户 / 管理员 | 安装、配置、端口、磁盘、生命周期、卸载、排障 |
+| [flashserver-desktop.zh-CN.md](flashserver-desktop.zh-CN.md) | 用户 | 桌面客户端功能、模型生命周期、启动参数、局域网访问 |
 | [flashserver-api.zh-CN.md](flashserver-api.zh-CN.md) | 集成方 | API 端点索引与示例；schema 见 openapi.yaml |
 | [../go/internal/server/openapi.yaml](../go/internal/server/openapi.yaml) | 集成方 | **权威** HTTP 契约（嵌入并通过 `/openapi.yaml` 提供） |
 | [environment.zh-CN.md](environment.zh-CN.md) | 用户 | Go host 读取的环境变量、镜像、缓存路径 |
@@ -31,6 +33,7 @@
 | [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md) | bundle 作者 | OCR 分类补充：`ocr_serve`、多图/批量、`/v1/ocr*` 路由 |
 | [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md) | bundle 作者 | 音频分离补充：`voice`/`ambience` 音轨、文件/URL/路径输入、本地输出 |
 | [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md) | bundle 作者 | 视频擦除分类补充：`/v1/video/erase*`、任务、掩码引导修复 |
+| [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md) | bundle 作者 | LLM 分类补充：capability、chat template/tool/reasoning glue、agent 配置、验收 |
 | [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) | 贡献者 / 集成方 | **权威** flashserver `/v1` OpenAI 网关、`/api/v1` 管理面、preload/unload、调度与 placement |
 | [device_identity_spec.zh-CN.md](device_identity_spec.zh-CN.md) | 贡献者 / 集成方 | **权威** 内部 FlashHub 设备身份与上游 model id → bundle ref 映射 |
 | [plans/flashserver_gateway_scheduler_plan.zh-CN.md](plans/flashserver_gateway_scheduler_plan.zh-CN.md) | 维护者 | 网关/调度交付计划与强制遵守规则 |
@@ -55,7 +58,8 @@
 - **bundle 作者** —— [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) →
   [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) →
   [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（LLM/音频/图像/视频 serve）→
-  适用时阅读对应分类规范（[ASR](bundle_asr_standard.zh-CN.md)、
+  适用时阅读对应分类规范（[LLM](bundle_llm_standard.zh-CN.md)、
+  [ASR](bundle_asr_standard.zh-CN.md)、
   [TTS](bundle_tts_standard.zh-CN.md)、[OCR](bundle_ocr_standard.zh-CN.md)、
   [音频分离](bundle_audio_separation_standard.zh-CN.md)、
   [视频擦除](bundle_video_erase_standard.zh-CN.md)）→

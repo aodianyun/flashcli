@@ -26,7 +26,8 @@ run is a **failure**, not a skip. A test outside the profile is **not collected*
   committed directly on `dev`. Do not push those commits until the normal
   review/verification path is agreed.
 - Never commit directly to `main`. `dev` → `main` is maintainer-approved
-  squash-and-record; see [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow).
+  **fast-forward only** — no squash and no merge commit; see
+  [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow).
 - One logical change per commit. Do not mix unrelated code, refactors, and docs.
 
 ## 2. Prerequisites
@@ -103,6 +104,7 @@ required capabilities and the paths or modules it selects.
 | `runtime` | runtime matrix | root, C compiler | Install/runtime changes |
 | `flashrt` | FlashRT ABI echo | FlashRT headers | Native ABI changes |
 | `desktop` | real Windows UI Automation with separate preload/unload, UI, and scheduler flows (per-flow timeout) | Windows, built exe, GPU, three cached serve models | Desktop changes |
+| `release-windows` | real desktop release build + Inno Setup installer | Windows, cargo, Inno Setup 6 | Windows packaging gate |
 | `release` | unit, contract, integration, gateway, bundle, flashhub, release, plus the GPU scheduler matrix when a GPU is visible | Network + Linux; GPU optional | Publish gate |
 | `release-gpu` | `release` with the GPU scheduler matrix **required** | GPU | Publish gate on a GPU host; fails without a GPU |
 | `bench` | benchmark helpers | — | Manual performance work |

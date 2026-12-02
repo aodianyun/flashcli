@@ -18,8 +18,7 @@ flowchart LR
   P -- no --> S["stop"]
   P -- yes --> I["install command"]
   I --> B["prepare default bundles"]
-  B --> R["start models"]
-  R --> D["ready"]
+  B --> D["ready (models start on demand through the gateway)"]
 ```
 
 ## Format and versioning
@@ -86,8 +85,9 @@ invalid required field is rejected with the field name. An unsupported
   tree, venv, weights); `--bundle` overrides the selection. If no bundle is
   marked default, the first one is used. Install stops there: models are **not**
   started.
-- `flashcli app start` (or the desktop 启动 button) starts the prepared group
-  with automatically allocated ports and health-checks each endpoint.
+- Inference starts on demand through the flashserver gateway; the scheduler owns
+  resident start/stop. Applications have no model port, child endpoint, or
+  `app start` command.
 - `serve.options` values are forwarded as `--flag value`; the bundle's
   `serve_options` remains authoritative for names and defaults.
 
@@ -169,17 +169,17 @@ Rules:
 - Each `args` entry is appended after substitution. An entry may contain spaces
   and is split into argv tokens (values must not contain spaces in v1). Use
   `"--api-key {api_key}"`, not `"--api-key={api_key}"`.
-- The script runs in the **client's home context** after the models become
-  ready. The desktop confirms; when flashserver runs in WSL it executes the
-  script with `HOME` mapped to the client home so the application's real config
-  is written. The model port changes on every start and a restored app replays
-  the selected scripts, so the script must be idempotent.
-- The user confirms the selection on every manual start (desktop dialog; a
+- The script runs in the **client's home context** after the application's
+  models are prepared. The desktop confirms; when flashserver runs in WSL it
+  executes the script with `HOME` mapped to the client home so the application's
+  real config is written. The gateway connection is stable, and a restored app
+  replays the saved scripts, so the script must be idempotent.
+- The user confirms the selection during setup/configuration (desktop dialog; a
   prompt per script in the CLI). The confirmed definitions (URL/`sha256`/args),
   keys, and client home are persisted, so a daemon restart restores the app and
-  automatically runs the same scripts once the models are ready (no manifest
-  fetch is needed; the script still receives the new `{base_url}`/`{model}`/
-  `{api_key}`). Selecting no scripts clears the saved selection.
+  replays the same scripts after activation (no manifest fetch is needed; the
+  script receives the current `{base_url}`/`{model}`/`{api_key}`). Selecting no
+  scripts clears the saved selection.
 - Scripts run in manifest order; the first failure stops the remaining scripts
   and is reported in the app log. The running app stays `ready`.
 - Download and `sha256` verification happen before execution. A mismatch is
@@ -195,11 +195,13 @@ Rules:
 
 The manifest deliberately does **not** define:
 
-- **Ports** — allocated by the host, recorded, reused when free.
-- **Health checks** — the host probes `/health` (native backends also accept
-  `/healthz`).
-- **Service lifecycle** — reuse the resident `flashserver` when present;
-  otherwise `flashcli app` supervises `flashcli serve` processes itself.
+- **Model ports or endpoints** — applications have no model port, PID, or child
+  endpoint; the scheduler starts residents internally and routes traffic through
+  the gateway.
+- **Health checks** — the scheduler probes resident `/health` (native backends
+  also accept `/healthz`).
+- **Service lifecycle** — the resident `flashserver` scheduler owns resident
+  start/stop; applications never supervise or start a model process.
 - **Config files** — `config[]` is out of scope in v1; `setup.scripts` is the
   client-side hook (the host supplies the connection and verifies the script).
 - **System capabilities** — validated from the model bundle.
