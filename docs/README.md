@@ -34,7 +34,7 @@ every file to its audience and content.
 | [bundle_ocr_standard.md](bundle_ocr_standard.md) | bundle authors | OCR category supplement: `ocr_serve`, multi-image/batch, `/v1/ocr*` routes |
 | [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md) | bundle authors | Audio-separation supplement: `voice`/`ambience` stems, file/URL/path input, local outputs |
 | [bundle_video_erase_standard.md](bundle_video_erase_standard.md) | bundle authors | Video-erase category supplement: `/v1/video/erase*`, jobs, mask-guided inpainting |
-| [llm_bundle_standard.md](llm_bundle_standard.md) | bundle authors (historical) | **Archived** LLM supplement; the authoritative serve spec is [bundle_serve_protocols.md](bundle_serve_protocols.md) |
+| [bundle_llm_standard.md](bundle_llm_standard.md) | bundle authors | LLM category supplement: capabilities, chat template/tool/reasoning glue, agent configuration, acceptance |
 | [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) | contributors / integrators | **Authoritative** flashserver `/v1` OpenAI gateway, `/api/v1` management, preload/unload, scheduler, placement |
 | [device_identity_spec.md](device_identity_spec.md) | contributors / integrators | **Authoritative** internal FlashHub device identity and upstream model-id to bundle-ref mapping |
 | [plans/flashserver_gateway_scheduler_plan.md](plans/flashserver_gateway_scheduler_plan.md) | maintainers | Delivery plan and mandatory compliance rules for the gateway/scheduler |
@@ -61,7 +61,8 @@ Delivery plans live in [`plans/`](plans/); Chinese mirrors use the same name plu
 - **Bundle author** — [bundle_publish_standard.md](bundle_publish_standard.md) →
   [bundle_execution_abi.md](bundle_execution_abi.md) →
   [bundle_serve_protocols.md](bundle_serve_protocols.md) (LLM/audio/image/video serve) →
-  the matching category standard ([ASR](bundle_asr_standard.md),
+  the matching category standard ([LLM](bundle_llm_standard.md),
+  [ASR](bundle_asr_standard.md),
   [TTS](bundle_tts_standard.md), [OCR](bundle_ocr_standard.md),
   [audio separation](bundle_audio_separation_standard.md),
   [video erase](bundle_video_erase_standard.md)) when applicable →

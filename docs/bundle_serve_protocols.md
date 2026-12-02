@@ -47,8 +47,9 @@ The remainder of this document describes **only Python engine mode**.
 
 ### 1.1 Category supplements
 
-ASR, TTS, OCR, audio-separation, and video-erase bundles have additional serving requirements. Follow the matching supplement in addition to this document:
+LLM, ASR, TTS, OCR, audio-separation, and video-erase bundles have additional serving requirements. Follow the matching supplement in addition to this document:
 
+- [bundle_llm_standard.md](bundle_llm_standard.md)
 - [bundle_asr_standard.md](bundle_asr_standard.md)
 - [bundle_tts_standard.md](bundle_tts_standard.md)
 - [bundle_ocr_standard.md](bundle_ocr_standard.md)

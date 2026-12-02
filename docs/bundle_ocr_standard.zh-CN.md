@@ -15,8 +15,9 @@
 > 本文是 [flashcli Model Bundle 发布标准](bundle_publish_standard.zh-CN.md)
 > 在 **OCR 服务**方面的补充规则：通用目录、manifest、`.so` 命名、权重与
 > 溯源要求仍以发布标准为准；本文只规定 OCR bundle 额外必须满足的内容。
-> 它不是 LLM 规范；LLM 及标准 OpenAI/Anthropic 接口请使用
-> [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。
+> 它不是 LLM 规范；LLM 请使用
+> [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md) 和
+> [服务协议](bundle_serve_protocols.zh-CN.md)。
 
 参考实现（已按本规范发布并实测）：
 

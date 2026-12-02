@@ -34,12 +34,13 @@ Everything else is a convention or recommendation: the `runtime/` directory name
 
 ### 1.1 Category standards (mandatory supplements)
 
-**Base contract (no separate supplement):** LLM, VLM, embedding/rerank, and standard image/video engine-serve bundles are covered by this standard plus [bundle_serve_protocols.md](bundle_serve_protocols.md). The table below lists only categories that have additional mandatory rules.
+**Base contract (no separate supplement):** non-OCR VLM, embedding/rerank, and standard image/video engine-serve bundles are covered by this standard plus [bundle_serve_protocols.md](bundle_serve_protocols.md). LLM bundles also follow [bundle_llm_standard.md](bundle_llm_standard.md). The table below lists every category supplement.
 
 Some model categories have additional serving and packaging rules. A bundle in one of these categories **MUST** also satisfy its category standard; a bundle that does not is not publishable.
 
 | Category | FlashHub tag | Standard | Typical integration |
 |---|---|---|---|
+| LLM | `LLM` | [bundle_llm_standard.md](bundle_llm_standard.md) | engine + capabilities (`ServeEngine.chat`) |
 | ASR | `ASR` | [bundle_asr_standard.md](bundle_asr_standard.md) | engine (`ServeEngine.transcribe`) or script |
 | TTS | `TTS` | [bundle_tts_standard.md](bundle_tts_standard.md) | engine (`ServeEngine.speech`) |
 | OCR | `VLM` (OCR) | [bundle_ocr_standard.md](bundle_ocr_standard.md) | engine + `register_routes` |
