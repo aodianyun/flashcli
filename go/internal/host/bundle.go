@@ -110,6 +110,7 @@ func EnsureBundleContext(ctx context.Context, refStr string, quiet, force bool) 
 	if !quiet {
 		fmt.Fprintf(os.Stderr, "Synced %s -> %s (env %s)\n", refStr, bundleDir, envKey)
 	}
+	InvalidateCaches()
 	return bundleDir, p.Version, variant, nil
 }
 
@@ -264,6 +265,7 @@ func EnsureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, v
 	if _, err := PreflightBundle(m, bundleRoot, python, quiet, !noAutoInstall); err != nil {
 		return "", "", err
 	}
+	InvalidateCaches()
 	return runtimeID, python, nil
 }
 

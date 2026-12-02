@@ -241,6 +241,10 @@ POST /api/v1/models/preload
 - Duplicate concurrent preloads for the same ref share one job.
 - `force=true` re-lists/re-downloads the cached bundle tree and weights (cache
   repair). It is rejected with `409` while the model is resident.
+- `refresh=true` with a FlashHub `namespace/model` re-resolves the bundle ref
+  through the catalog without the alias cache (the desktop resync option);
+  `repo` pins the bundle repository when the model has several publishes. The
+  response `ref` is always the resolved bundle ref.
 - Failure leaves the job failed and keeps resumable download state.
 - Preload never starts a serve process and never reserves VRAM.
 

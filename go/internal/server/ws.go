@@ -15,7 +15,7 @@ import (
 
 const (
 	wsSystemTTL  = 2 * time.Second
-	wsModelsTTL  = 30 * time.Second
+	wsModelsTTL  = 2 * time.Second
 	wsStorageTTL = 60 * time.Second
 )
 

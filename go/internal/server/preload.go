@@ -316,6 +316,13 @@ type preloadRequest struct {
 	// present (the desktop resync repair action). It is rejected while the
 	// model is resident so assets are never replaced under a running process.
 	Force bool `json:"force"`
+	// Refresh re-resolves a FlashHub model id (namespace/model) without the
+	// alias cache, so a resync can pick up a new default bundle version. It is
+	// ignored for a pinned bundle ref or a local path.
+	Refresh bool `json:"refresh"`
+	// Repo pins the bundle repository (namespace/name) when a FlashHub model
+	// has more than one bundle. The X-Flashcli-Repo header is the fallback.
+	Repo string `json:"repo"`
 }
 
 // ensurePreload makes ref ready for inference. It returns ready=true when the
@@ -419,7 +426,7 @@ func (s *Server) preloadModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
 		return
 	}
-	resolved, fail := s.resolveManagementModel(r.Context(), r, req.Ref)
+	resolved, fail := s.resolveManagementModelRequest(r.Context(), r, req.Ref, req.Repo, req.Refresh)
 	if fail != nil {
 		fail.write(w)
 		return

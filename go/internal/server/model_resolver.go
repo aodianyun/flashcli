@@ -119,6 +119,13 @@ func deviceCacheTag(deviceID string) string {
 }
 
 func (s *Server) resolveModel(ctx context.Context, requested, repo, version string) (ResolvedModel, *gatewayFailure) {
+	return s.resolveModelWith(ctx, requested, repo, version, false)
+}
+
+// resolveModelWith is resolveModel with an alias-cache bypass. A fresh
+// resolution always asks FlashHub, so an explicit "re-fetch the bundle ref"
+// sees the model's current default version instead of a cached alias.
+func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version string, fresh bool) (ResolvedModel, *gatewayFailure) {
 	requested = strings.TrimSpace(requested)
 	if requested == "" {
 		return ResolvedModel{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "model_required", Type: "invalid_request_error", Message: "model is required"}
@@ -143,14 +150,14 @@ func (s *Server) resolveModel(ctx context.Context, requested, repo, version stri
 	cached, hasCache := s.modelCache[key]
 	s.modelCacheMu.Unlock()
 
-	if hasCache && time.Since(cached.ResolvedAt) < modelAliasTTL {
+	if !fresh && hasCache && time.Since(cached.ResolvedAt) < modelAliasTTL {
 		return ResolvedModel{Requested: requested, Ref: cached.Ref, Owner: cached.Owner, Name: cached.Name,
 			Version: cached.Version, Repo: cached.Repo, Source: "cache"}, nil
 	}
 
 	model, err := s.Catalog.GetModel(ctx, parts[0], parts[1], version, repo)
 	if err != nil {
-		if hasCache && !strings.Contains(err.Error(), "HTTP 404") {
+		if !fresh && hasCache && !strings.Contains(err.Error(), "HTTP 404") {
 			return ResolvedModel{Requested: requested, Ref: cached.Ref, Owner: cached.Owner, Name: cached.Name,
 				Version: cached.Version, Repo: cached.Repo, Source: "cache"}, nil
 		}
@@ -194,6 +201,13 @@ func (s *Server) resolveRequestModel(ctx context.Context, r *http.Request, reque
 // resolveManagementModel keeps the historical short model:version form used by
 // the management API and tests, while the public gateway stays strict.
 func (s *Server) resolveManagementModel(ctx context.Context, r *http.Request, requested string) (ResolvedModel, *gatewayFailure) {
+	return s.resolveManagementModelRequest(ctx, r, requested, "", false)
+}
+
+// resolveManagementModelRequest accepts an explicit bundle repo and can bypass
+// the alias cache. A pinned ref still wins, so only namespace/model values are
+// re-resolved against FlashHub.
+func (s *Server) resolveManagementModelRequest(ctx context.Context, r *http.Request, requested, repo string, fresh bool) (ResolvedModel, *gatewayFailure) {
 	requested = strings.TrimSpace(requested)
 	if strings.Contains(requested, ":") && !strings.Contains(requested, "/") {
 		return ResolvedModel{Requested: requested, Ref: requested, Source: "bundle-ref"}, nil
@@ -201,7 +215,11 @@ func (s *Server) resolveManagementModel(ctx context.Context, r *http.Request, re
 	if filepath.IsAbs(requested) || strings.HasPrefix(requested, "~") || strings.HasPrefix(requested, ".") {
 		return ResolvedModel{Requested: requested, Ref: requested, Source: "local-bundle"}, nil
 	}
-	return s.resolveRequestModel(ctx, r, requested)
+	repo = strings.TrimSpace(repo)
+	if repo == "" {
+		repo = r.Header.Get("X-Flashcli-Repo")
+	}
+	return s.resolveModelWith(ctx, requested, repo, r.Header.Get("X-Flashcli-Version"), fresh)
 }
 
 // selectGatewayModel applies the body/query conflict rules before resolution.

@@ -153,7 +153,12 @@ func runtimeSize(runtimeID string) int64 {
 	if runtimeID == "" {
 		return 0
 	}
-	return dirUsage(runtime.Dir(runtimeID), map[fileKey]bool{})
+	if bytes, ok := cachedRuntimeSizeFor(runtimeID); ok {
+		return bytes
+	}
+	bytes := dirUsage(runtime.Dir(runtimeID), map[fileKey]bool{})
+	storeRuntimeSize(runtimeID, bytes)
+	return bytes
 }
 
 // Storage returns unique allocated disk usage for the local cache areas.
@@ -243,18 +248,22 @@ func MarkerWeightsKey(marker map[string]any, fallback, bundleRoot string) string
 }
 
 func bundleServeCapabilities(root string) []string {
-	if strings.TrimSpace(root) == "" || !bundleServes(root) {
+	if strings.TrimSpace(root) == "" {
 		return nil
 	}
-	m, err := manifest.Load(root)
-	if err != nil {
-		return nil
+	if caps, ok := cachedCapabilitiesFor(root); ok {
+		return caps
 	}
-	env, err := ApplyEnv(m)
-	if err != nil {
-		return nil
+	var caps []string
+	if bundleServes(root) {
+		if m, err := manifest.Load(root); err == nil {
+			if env, err := ApplyEnv(m); err == nil {
+				caps = env.ServeCapabilities()
+			}
+		}
 	}
-	return env.ServeCapabilities()
+	storeCapabilities(root, caps)
+	return caps
 }
 
 // bundleServes reports whether the bundle declares a serve entry, either at the

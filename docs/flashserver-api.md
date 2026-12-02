@@ -114,7 +114,9 @@ restart. Per-model host/port/serve options stay under `/models/options`.
   the runtime/venv without starting a serve process. It is idempotent and
   returns a job while running. `force=true` re-downloads cached bundle/weights
   (the desktop **重新同步** repair action) and is rejected with 409 while the
-  model is resident.
+  model is resident. `refresh=true` re-resolves a `namespace/model` through
+  FlashHub without the alias cache (the desktop resync option); `repo` pins
+  the bundle repository when the model has several publishes.
 - `POST /api/v1/models/unload` stops the resident process and deletes bundle,
   weights, runtime, and cache records. It returns `409 model_busy` while the
   model is resident, has active requests, or is still preloading; `wait_seconds`

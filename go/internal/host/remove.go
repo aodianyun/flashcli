@@ -65,6 +65,7 @@ func RemoveCachedRef(ref string) (RemoveResult, error) {
 	}
 
 	freed, err := RemovePaths(RefPaths(ref, true))
+	InvalidateCaches()
 	if err != nil {
 		return res, err
 	}

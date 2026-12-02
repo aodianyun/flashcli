@@ -97,7 +97,8 @@ host/port/serve options 仍放在 `/models/options`。
 
 - `POST /api/v1/models/preload` 下载 bundle 和权重、准备运行时/venv，不启动 serve。
   幂等；运行中返回 job。`force=true` 会重新下载已缓存的 bundle/权重（桌面
-  **重新同步** 修复动作），模型 resident 时返回 409。
+  **重新同步** 修复动作），模型 resident 时返回 409。`refresh=true` 跳过 30 分钟别名缓存
+  重新解析 `namespace/model`（桌面重新同步选项）；`repo` 在模型有多个 bundle 时固定仓库。
 - `POST /api/v1/models/unload` 停止 resident 并删除 bundle、权重、运行时和缓存记录。
   resident、有 active 请求或仍在 preload 时返回 `409 model_busy`；`wait_seconds`
   等待，`force` 先停止（preload 中则取消任务并等待）。仍被其他 ref 引用的共享
