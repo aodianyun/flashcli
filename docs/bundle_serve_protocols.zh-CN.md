@@ -41,27 +41,30 @@ host 打印 bundle 端点且不做反向代理，协议完全由 bundle 拥有�
 
 ### 1.1 分类补充规范
 
-LLM、ASR、TTS、OCR、音频分离、视频擦除 bundle 还有额外的服务要求，需同时遵循对应分类规范：
+ASR、TTS、OCR、音频分离、视频擦除 bundle 还有额外的服务要求，需同时遵循对应分类规范：
 
-- [llm_bundle_standard.zh-CN.md](llm_bundle_standard.zh-CN.md)
 - [bundle_asr_standard.zh-CN.md](bundle_asr_standard.zh-CN.md)
 - [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md)
 - [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md)
 - [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md)
 - [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md)
 
-这些分类可通过 `register_routes` 暴露原生路由（如 `/v1/ocr*`、`/v1/audio/spec`、`/v1/audio/separations`、`/v1/video/erase*`）。LLM bundle 通常通过 `register_routes` 挂载统一协议层，覆盖 host 的标准 chat/messages 路由，以提供完整的 OpenAI + Anthropic 接口。flashserver `/v1` 网关会把这些自定义路径和方法透传到模型 serve 端点，不需要网关侧逐路由白名单。
+这些分类可通过 `register_routes` 暴露原生路由（如 `/v1/ocr*`、`/v1/audio/spec`、`/v1/audio/separations`、`/v1/video/erase*`）。flashserver `/v1` 网关会把这些自定义路径和方法透传到模型 serve 端点，不需要网关侧逐路由白名单。
 
 ### 1.2 自定义路径与模型选择
 
-`/v1/models` 和标准 OpenAI/Anthropic 路由由网关持有；其他 `/v1/*` 路径都是**自定义路径**，会透传到所选模型的 serve 端点。
+host 拥有 `GET /health`、`GET /v1/models`、`GET /v1/models/{id}`，以及 `serve.capabilities` 启用的全部标准 OpenAI/Anthropic 路由：chat、completions、responses（含 job 子路由）、embeddings、moderations、audio、images、videos（含 job 子路由）、messages、`count_tokens`、realtime。这些路由按 capability 门控。
+
+`/v1/models*`、`/v1/responses/*`、`/v1/videos/*` 这三个前缀还额外是**保留命名空间**：其中的未知路径由 host 返回 `404`/`405`，永远不会当作 custom path。
+
+其他 `/v1/*` 路径才是 **custom path**，会透传到所选模型的 serve 端点。custom path 不做 capability 门控，由 bundle 的 `register_routes` 决定是否存在。
 
 网关是多模型服务，自定义请求必须选择 resident 模型：
 
-- JSON/multipart body 中有 `model` 字段时，用完整 bundle ref 选择模型；
-- 否则通过 query 选择：`?model=<namespace/name:version>`（GET/DELETE，以及像音频分离这种 body 故意不带 `model` 的 POST）。
+- JSON/multipart body 中有 `model` 字段时，用该值选择模型（FlashHub `namespace/model` 或 bundle ref）；
+- 否则通过 query 选择：`?model=<model>`（GET/DELETE，以及像音频分离这种 body 故意不带 `model` 的 POST）。
 
-网关解析 resident 模型后，在转发前去掉 `model` query，路径和 body 保持不变。直连 `flashcli serve` 会忽略该 query。`/v1/models` **不是**自定义路径：它始终是网关持有的模型列表，不会透传。
+网关解析 resident 模型后，在转发前去掉 `model` query，路径和 body 保持不变。body/form 中的 `model` 值会按请求原样转发，bundle 必须把它当作不透明字段，不能用 `model_id` 校验它。直连 `flashcli serve` 会忽略该 query。
 
 ### 1.3 engine 模式默认能力（host 持有）
 
@@ -435,11 +438,11 @@ tool_result part 上保留。
 
 ```bash
 flashcli bundle validate <bundle-or-dist>
-pytest tests/test_serve_protocol_matrix.py tests/test_serve_realtime.py tests/test_serve_concurrency.py
+pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serve_realtime.py tests/unit/serve/test_serve_concurrency.py
 
 # 真实 bundle 验收：生成 llm/code/anthropic/asr/tts/audio/image/video/legacy 测试 bundle，
 # 通过 flashcli-bundle.infer serve 启动并做真实 socket 请求。
-FLASHCLI_ACCEPTANCE=1 pytest tests/acceptance/test_serve_bundles.py
+bash scripts/test.sh pr
 ```
 
 `flashcli bundle validate` 只做静态 manifest/文件检查：能力 ID、重复项、并发值、

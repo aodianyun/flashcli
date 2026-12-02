@@ -80,7 +80,7 @@ try {
     Remove-Item $BundleStage -Recurse -Force
 
     New-Item -ItemType Directory -Force -Path $Out | Out-Null
-    & $Iscc.Source "/DAppVersion=$Version" "/DPayloadDir=$Payload" $Iss
+    & $Iscc.Source "/DAppVersion=$Version" "/DPayloadDir=$Payload" "/DOutputDir=$Out" $Iss
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
     Get-ChildItem -Path $Out -Filter "flashcli-desktop-setup-windows-amd64-v*.exe" | Select-Object Name, Length
 } finally {

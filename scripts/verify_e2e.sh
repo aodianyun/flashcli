@@ -1,28 +1,26 @@
 #!/usr/bin/env bash
-# Tier 2/3 acceptance: drive the real binaries (CLI + flashserver API).
+# Compatibility wrapper for the profile runner.
 #
-#   bash scripts/verify_e2e.sh                 # offline tier (local fixtures)
-#   bash scripts/verify_e2e.sh --heavy         # + python bundles (creates venvs)
-#   bash scripts/verify_e2e.sh --heavy --network  # full release gate
-#   bash scripts/verify_e2e.sh --no-build      # reuse dist/go binaries
+#   bash scripts/verify_e2e.sh                     -> scripts/test.sh pr
+#   bash scripts/verify_e2e.sh --heavy             -> scripts/test.sh heavy
+#   bash scripts/verify_e2e.sh --heavy --network   -> scripts/test.sh release
+#   bash scripts/verify_e2e.sh --no-build          -> reuse dist/go binaries
 #
 # Publishing requires the full gate (--heavy --network): on success this writes
 # dist/e2e-pass.json for the current commit, which scripts/release_go.sh
 # --upload checks before it will publish.
-#
-# Tier 1 (development) is `pytest tests/` + `cd go && go test ./...`.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NETWORK=0
 HEAVY=0
-BUILD=1
+NO_BUILD=0
 for arg in "$@"; do
   case "$arg" in
     --network) NETWORK=1 ;;
     --heavy) HEAVY=1 ;;
-    --no-build) BUILD=0 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --no-build) NO_BUILD=1 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -32,33 +30,26 @@ case "$(uname -s)" in
   *) echo "acceptance tests run on Linux (use WSL on Windows)" >&2; exit 2 ;;
 esac
 
-if [ "$BUILD" = 1 ]; then
-  bash "$ROOT/scripts/build_go.sh" "$ROOT/dist/go"
+ARGS=()
+if [ "$HEAVY" = 1 ] && [ "$NETWORK" = 1 ]; then
+  ARGS=(release)
+elif [ "$HEAVY" = 1 ]; then
+  ARGS=(heavy)
+elif [ "$NETWORK" = 1 ]; then
+  ARGS=(pr flashhub)
+else
+  ARGS=(pr)
 fi
-
-export FLASHCLI_GO_BIN="${FLASHCLI_GO_BIN:-$ROOT/dist/go/flashcli-linux-amd64}"
-export FLASHSERVER_BIN="${FLASHSERVER_BIN:-$ROOT/dist/go/flashserver-linux-amd64}"
-export FLASHCLI_ACCEPTANCE=1
-export FLASHCLI_ACCEPTANCE_HOME="${FLASHCLI_ACCEPTANCE_HOME:-/tmp/flashcli-acceptance}"
-if [ "$NETWORK" = 1 ]; then
-  export FLASHCLI_ACCEPTANCE_NETWORK=1
+if [ "$NO_BUILD" = 1 ]; then
+  ARGS+=(--no-build)
 fi
-if [ "$HEAVY" = 1 ]; then
-  export FLASHCLI_ACCEPTANCE_HEAVY=1
-fi
-
-[ -x "$FLASHCLI_GO_BIN" ] || { echo "missing $FLASHCLI_GO_BIN" >&2; exit 2; }
-[ -x "$FLASHSERVER_BIN" ] || { echo "missing $FLASHSERVER_BIN" >&2; exit 2; }
 
 PY="${PYTHON_BIN:-python3}"
-echo "[e2e] flashcli=$FLASHCLI_GO_BIN"
-echo "[e2e] flashserver=$FLASHSERVER_BIN"
-echo "[e2e] heavy=$HEAVY network=$NETWORK home=$FLASHCLI_ACCEPTANCE_HOME"
-"$PY" -m pytest "$ROOT/tests/acceptance" -q
+"$PY" "$ROOT/scripts/test.py" "${ARGS[@]}"
 
 commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 mkdir -p "$ROOT/dist"
 cat > "$ROOT/dist/e2e-pass.json" <<JSON
-{"commit":"$commit","heavy":$([ "$HEAVY" = 1 ] && echo true || echo false),"network":$([ "$NETWORK" = 1 ] && echo true || echo false),"at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+{"commit":"$commit","heavy":$([ "$HEAVY" = 1 ] && echo true || echo false),"network":$([ "$NETWORK" = 1 ] && echo true || echo false),"strict":true,"skipped":0,"profile":"$([ "$HEAVY" = 1 ] && [ "$NETWORK" = 1 ] && echo release || echo verify_e2e)","at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
 JSON
 echo "[e2e] wrote dist/e2e-pass.json (commit $commit heavy=$HEAVY network=$NETWORK)"

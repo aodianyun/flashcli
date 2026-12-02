@@ -277,7 +277,7 @@ host 通过 **capsule** face（`FlashRT-Nexus/host/include/capsule/model_runtime
 
 ## 9. Conformance 套件
 
-`tests/conformance/` 为每种 kind 保存一个 fixture bundle，外加一个共享的、语言无关的 runner。每个 host 实现（今天的 Python，迁移后的 Go）必须通过同一矩阵，从而两个 host 不会漂移。
+`tests/contract/conformance/` 为每种 kind 保存一个 fixture bundle，外加一个共享的、语言无关的 runner。每个 host 实现（今天的 Python，迁移后的 Go）必须通过同一矩阵，从而两个 host 不会漂移。
 
 | Fixture | Kind | 证明的内容 |
 |---------|------|-----------|
@@ -285,7 +285,7 @@ host 通过 **capsule** face（`FlashRT-Nexus/host/include/capsule/model_runtime
 | `exec_echo/` | `native-exec` | 启动、就绪、NDJSON run、优雅关闭、env/占位符 |
 | `abi_echo/` | `native-abi` | `dlopen` 顺序、`frt_model_runtime_open_v1`、ABI 前缀探测、tick/snapshot |
 
-`abi_echo` fixture 附带一份极小的 C 源码，测试在有 C 编译器时编译（否则跳过）；`exec_echo` 使用仅依赖标准库的 stub 以保持可移植。各 fixture 声明相同的逻辑请求/响应形状，使单一 runner 能断言跨 kind 的语义等价。
+`abi_echo` fixture 附带一份极小的 C 源码。可移植的 contract 套件覆盖其 manifest 与 factory 形状；真实 `dlopen`/前缀探测在 `flashrt` profile 中运行，要求 C 编译器和 FlashRT 头文件。`exec_echo` 使用仅依赖标准库的 stub 以保持可移植。各 fixture 声明相同的逻辑请求/响应形状，使单一 runner 能断言跨 kind 的语义等价。
 
 ---
 

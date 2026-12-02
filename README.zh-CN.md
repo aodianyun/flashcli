@@ -26,7 +26,8 @@ Ref 语法：`flashcli-bundle/<name>:<version>`（FlashHub）或 `bundles/<name>
 
 | 月份 | 亮点 |
 |------|------|
-| **2026-11** | **FlashServer** —— 常驻调度器 + 本地控制台、`/v1/ws` 实时状态、按模型启动参数；专用 `flashserver_ubuntu` WSL2 发行版与 Windows 安装包；`cache clean` / `bundle clean` 拆分，CLI 与服务共用 host 层 |
+| **2026-12** | **网关支持 FlashHub 模型 id** —— `/v1` 同时接受 `namespace/model` 与旧 bundle ref，并在内部解析；模型列表来自设备过滤后的 FlashHub 目录；内部 `device_id` 由主机/GPU 事实推导（Windows 安装时注入），不暴露给客户端 |
+| **2026-11** | **FlashServer** —— 常驻调度器 + OpenAI/Anthropic 网关（`/v1`），按需启停模型、lease、按显存放置、本地控制台、`/api/v1/ws` 实时状态、按模型启动参数；专用 `flashserver_ubuntu` WSL2 发行版与 Windows 安装包；`cache clean` / `bundle clean` 拆分，CLI 与服务共用 host 层 |
 | **2026-10** | **Go-only host** —— 单个静态二进制（Python host 已移除）；**native-exec** / **native-abi** 后端让 bundle **无需 Python** 即可运行；同步的 bundle 树与权重缓存**在 environments 间共享** |
 | **2026-06** | **Qwen3.6 对话服务**达到生产可用 —— 回复更快（遇结束符即停）、真流式输出、更长单次生成，HTTP 与推理安装更省心 |
 | **2026-05** | **Blackwell（SM120）Qwen NVFP4** 上架 FlashHub —— 一条命令 `run` / OpenAI 兼容 `serve`；可复现的多环境发布包 |
@@ -118,7 +119,7 @@ API：[docs/flashserver-api.zh-CN.md](docs/flashserver-api.zh-CN.md)。
 | **终端用户** | 本 README（安装 + 运行）→ bundle [README](bundles/README.zh-CN.md) → [environment.zh-CN.md](docs/environment.zh-CN.md) |
 | **集成方** | [FlashHub](https://flashhub.top) → [model_bundle_standard.zh-CN.md](docs/model_bundle_standard.zh-CN.md) —— preset ref 语法 |
 | **Bundle 作者** | [bundle_publish_standard.zh-CN.md](docs/bundle_publish_standard.zh-CN.md) → [flashcli-bundle/README.md](flashcli-bundle/README.md) |
-| **桌面 / 本地服务** | [flashserver.zh-CN.md](docs/flashserver.zh-CN.md) —— Windows 安装包、桌面客户端、本地控制台、HTTP API（[openapi.yaml](docs/openapi.yaml)） |
+| **桌面 / 本地服务** | [flashserver.zh-CN.md](docs/flashserver.zh-CN.md) —— Windows 安装包、桌面客户端、本地控制台、HTTP API（[openapi.yaml](go/internal/server/openapi.yaml)） |
 
 host、bundle venv 与 FlashHub 同步的工作方式：[architecture.zh-CN.md](docs/architecture.zh-CN.md)。完整索引：[docs/README.zh-CN.md](docs/README.zh-CN.md)。
 

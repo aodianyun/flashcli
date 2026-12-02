@@ -131,6 +131,7 @@ Python bundle 的 `flash_rt/` 是可选的。每个 environment 的 `runtime` �
   "description": "Pi0.5 LIBERO VLA",
   "defaults": {
     "python_abi": "312",
+    "resources": { "min_vram_mib": 12288 },
     "run_options": [ ... ],
     "python_dependencies": {
       "torch": { "package": "torch", "index": "auto" }

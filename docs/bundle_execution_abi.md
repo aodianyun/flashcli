@@ -286,7 +286,7 @@ Validation is forward-compatible: an **old** host that does not know a `kind` mu
 
 ## 9. Conformance suite
 
-`tests/conformance/` holds one fixture bundle per kind plus a shared, language-neutral runner. Every host implementation (Python today, Go in the migration) must pass the same matrix, so the two hosts cannot drift.
+`tests/contract/conformance/` holds one fixture bundle per kind plus a shared, language-neutral runner. Every host implementation (Python today, Go in the migration) must pass the same matrix, so the two hosts cannot drift.
 
 | Fixture | Kind | What it proves |
 |---------|------|----------------|
@@ -294,7 +294,7 @@ Validation is forward-compatible: an **old** host that does not know a `kind` mu
 | `exec_echo/` | `native-exec` | Spawn, readiness, NDJSON run, graceful shutdown, env/placeholders |
 | `abi_echo/` | `native-abi` | `dlopen` ordering, `frt_model_runtime_open_v1`, ABI prefix probe, tick/snapshot |
 
-The `abi_echo` fixture ships a tiny C source compiled by the test when a C compiler is available (skipped otherwise); `exec_echo` uses a stdlib-only stub so it stays portable. Fixtures declare the same logical request/response shape so a single runner can assert semantic equivalence across kinds.
+The `abi_echo` fixture ships a tiny C source. The portable contract suite covers its manifest and factory shape; the real `dlopen`/prefix probe runs in the `flashrt` profile, which requires a C compiler and FlashRT headers. `exec_echo` uses a stdlib-only stub so it stays portable. Fixtures declare the same logical request/response shape so a single runner can assert semantic equivalence across kinds.
 
 ---
 

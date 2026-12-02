@@ -86,7 +86,7 @@
 | 字段 | 必需 | 默认 | 约定 |
 |---|---|---|---|
 | `file` | MUST | — | 音频文件。网关不要求客户端预转码；解码由模型侧负责；格式须在模型的 `limits.formats` 内 |
-| `model` | MUST | — | 必须匹配部署模型 id；经 flashserver 代理时网关发送完整 bundle ref，引擎可自行归一化。不支持别名 |
+| `model` | MUST | — | 直连服务时必须匹配部署模型 id；经 flashserver 代理时网关原样转发客户端值（FlashHub `namespace/model` 或 bundle ref），引擎必须把它当作不透明字段，不能校验。不支持别名 |
 | `language` | MAY | `auto` | 单个语言提示，ISO-639-1（`zh`/`en`/`yue`） |
 | `languages[]` | MAY | `[]` | 本次音频**可能**包含的语言集合，ISO-639-1；与 `language` 可共存；模型不支持集合时按 §6 降级 |
 | `prompt` | MAY | `""` | **术语/上下文提示**，不是指令（见 §3.2） |

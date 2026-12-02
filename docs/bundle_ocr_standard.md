@@ -16,8 +16,9 @@
 > [flashcli Model Bundle publishing standard](bundle_publish_standard.md): the
 > generic directory layout, manifest, `.so` naming, weights and provenance
 > requirements remain governed by that standard; this page only specifies what an
-> OCR bundle must additionally satisfy. It is not the LLM spec; for LLMs use
-> [llm_bundle_standard.md](llm_bundle_standard.md).
+> OCR bundle must additionally satisfy. It is not the LLM spec; for LLMs and the
+> standard OpenAI/Anthropic surface use
+> [bundle_serve_protocols.md](bundle_serve_protocols.md).
 
 Reference implementation (already published under this standard and verified in practice):
 

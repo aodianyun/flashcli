@@ -114,6 +114,7 @@ Native-only bundles (`defaults.entry.kind = native-abi|native-exec`) omit `run.p
   "description": "Pi0.5 LIBERO VLA",
   "defaults": {
     "python_abi": "312",
+    "resources": { "min_vram_mib": 12288 },
     "run_options": [ "…" ],
     "python_dependencies": { "torch": { "package": "torch", "index": "auto" } },
     "weights": { "source": "huggingface", "repo": "org/model", "revision": "0123456789abcdef0123456789abcdef01234567" }

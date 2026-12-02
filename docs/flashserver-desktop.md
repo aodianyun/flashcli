@@ -39,10 +39,14 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   Inference is served by the gateway and the scheduler starts residents on
   demand; the desktop does not offer application-level model start/stop.
   FlashHub search is **model-level**: rows show `model_name` (for example
-  `ibm-granite/granite-4.0-h-350m`), publisher, category, the latest bundle
-  version and its version/download counts. Each row can copy the full model id
-  for OpenAI calls and offers **预加载**; once cached it shows **卸载**, matching
-  the local list. The bundle repository is secondary text. When the
+  `ibm-granite/granite-4.0-h-350m`), the bundle repository, publisher/platform,
+  category, version/version-count, downloads, last update, and how many
+  repositories share the same model id (hardware tags on hover). Row actions
+  are equally sized: **复制** (the full model id, ready for OpenAI calls),
+  **预加载** (a red **卸载** once cached, matching the local list), and
+  **详情**, which reads the latest version, **estimated size**, file count,
+  downloads, update time and hardware on demand (the list endpoint omits size
+  and version). When the
   device is unbound (`organization_id=0`), the page shows an empty list; there
   is no public-catalog fallback. Bind the device/org in FlashHub for a
   device-filtered list.
@@ -181,7 +185,7 @@ process (`-Flow`):
 | `unload` | Resident disposable model: unload dialog cancel; a real stop/delete with a non-cancel mode. |
 | `app` | Real application lifecycle: list → select → install (daemon job; the external npm installer is skipped through the product's "skip script" path) → configure (first run) → configure (rerun) → uninstall → reinstall → configure → uninstall. The full-log dialog, setup dialog, and uninstall dialog are all clicked. |
 | `ui` (default) | All five tabs, overview cards and layout, apps list/search/refresh, use/info/model-log dialogs, resident cleanup exclusion, unload graceful/forced choices, FlashHub controls, service-log page and clear, settings controls, theme switch, cache dialog, quit dialog, and return to overview. |
-| `hub` | Real FlashHub search and download, plus the multi-connection download path. Heavy and requires a device-bound catalog (an unbound device lists no models); enable with `FLASHCLI_DESKTOP_HUB=1`. |
+| `hub` | Real FlashHub search, copy, preload/unload, and the detail dialog, plus the multi-connection download path. Heavy and requires a device-bound catalog (an unbound device lists no models); enable with `FLASHCLI_DESKTOP_HUB=1`. |
 
 The app flow uses `xym/openhands` (its default model must be cached). Set
 `FLASHCLI_DESKTOP_APPS=0` to skip it. Native save dialogs and service
