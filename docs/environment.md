@@ -10,7 +10,7 @@ preflight, weight downloads, the bundle venv, and serve. Anything not listed her
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FLASHCLI_HOME` | `~/.flashcli` | Data root (`runtimes/`, `models/`, `bundles/`, `src/`, `cache/`, `tools/`, `python/`, `install.env`, `mirror.env`). |
+| `FLASHCLI_HOME` | `~/.flashcli` | Data root (`runtimes/`, `models/`, `bundles/`, `src/`, `cache/`, `tools/`, `python/`, `flashserver/`, `logs/`, `install.env`, `mirror.env`). |
 | `FLASHCLI_CLONE_DIR` | `$FLASHCLI_HOME/src` | Source checkout for `install.sh --from-source` (build input, not runtime data). |
 | `FLASHCLI_SOURCE_DIR` | unset | Existing checkout for `--from-source`; overrides `FLASHCLI_CLONE_DIR`. |
 | `FLASHCLI_SOURCE_UPDATE` | auto | Update an existing checkout before building (`1`/`0`). Explicit `--source-dir` defaults to `0`. |
@@ -18,6 +18,9 @@ preflight, weight downloads, the bundle venv, and serve. Anything not listed her
 | `FLASHCLI_BUNDLES_DIR` | `$FLASHCLI_HOME/bundles` | Synced bundle tree + `.flashcli_bundle.json` markers (`<dir>/<name>/<version>`, shared by all environments). |
 | `FLASHCLI_MODELS_DIR` | `$FLASHCLI_HOME/models` | v4 weights store (`<dir>/store/<source>/<repo>@<revision>-<hash>/`; extra weights default `extra/<key>/`) with the host's `.flashcli_download.json` expected set and `.flashcli_download.incomplete` marker. |
 | `FLASHCLI_FLASHHUB_API` | `https://flashhub-api.aodianyun.com/api/v1/repos` | FlashHub API base for bundle refs and python-standalone. Browse at [flashhub.top](https://flashhub.top). |
+| `FLASHCLI_FLASHHUB_WEB_API` | `https://flashhub-api.aodianyun.com/api/v1` | FlashHub web API base for catalog/device/model resolution (`/models`, `/devices`, `/tags`). When only `FLASHCLI_FLASHHUB_API` is overridden, it is derived by trimming `/repos`. |
+| `FLASHCLI_DEVICE_ID` | unset | Optional final override for the internal FlashHub device id. Never exposed by the public API and never written to disk by flashserver. |
+| `FLASHCLI_GO_RELEASE_BASE` | unset | Overrides the release asset root for `install.sh` and `flashcli upgrade` (for example a local mirror or an acceptance HTTP server). It must contain `v<version>/<asset>` and `v<version>/sha256sums.txt`. |
 
 `~/.flashcli` holds runtime data only. The host binary is installed to
 `/usr/local/bin` (root) or `~/.local/bin` (user); a `--from-source` checkout
@@ -71,6 +74,52 @@ ModelScope:
 |----------|---------|-------------|
 | `FLASHCLI_SKIP_WEIGHTS` | `0` | Skip weight download/ensure (debug; requires a cached checkpoint). |
 
+All sources:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FLASHCLI_DOWNLOAD_CONNECTIONS` | `16` | Parallel TCP connections per large file (`1`–`64`). Large files are split into ranges; HTTP/1.1 is used so each range gets its own connection. |
+| `FLASHCLI_DOWNLOAD_CHUNK_MIB` | `4` | Range size for large files. Each range is written to its own part file for resume. |
+| `FLASHCLI_DOWNLOAD_PARALLEL_MIN_MIB` | `32` | Files at least this size use ranged multi-connection download. Smaller files keep one stream. |
+| `FLASHCLI_DOWNLOAD_STALL_SECONDS` | `90` | Abort a file when no bytes arrive for this long; `0` disables the stall watchdog. |
+| `FLASHCLI_DOWNLOAD_ACCELERATOR` | `auto` | `auto`/`m314dl` uses the optional m314dl accelerator for large files; `off`/`native` always uses the built-in downloader. |
+| `FLASHCLI_DOWNLOAD_ACCEL_MIN_MIB` | `33` | Smallest file that may use the accelerator (kept above m314dl's 32 MiB file/manifest sniff limit). |
+
+### Download accelerator (m314dl)
+
+Large files can be fetched through [m314dl](https://github.com/m314dev/m314dl)
+(MIT), whose adaptive 4 MiB ranges and 4–64 range connections are faster on
+some CDNs than a fixed worker pool. It is optional and never required:
+
+```text
+FLASHCLI_M314DL_BIN
+→ m314dl on PATH
+→ ~/.flashcli/tools/m314dl/<version>/m314dl
+→ provision from the Gitee mirror, then the upstream GitHub release
+→ built-in downloader
+```
+
+The host starts `m314dl -rpc` on a loopback port with a random token, submits
+one job per file (`POST /add`), polls `GET /jobs` for progress, reads the full
+log from `GET /jobs/{id}` on failure, and stops the job on cancellation. The
+output stays in the usual `.incomplete` file, so a cancelled run resumes with
+m314dl and a failed run resumes with the built-in downloader. Every failure
+falls back to the built-in downloader for that file.
+
+m314dl is **not shipped** with flashcli. Provisioning is pinned to a version,
+verified against the SHA-256 table in `go/internal/m314dl/m314dl.go` (or the
+release `checksums.txt` for an unknown version), and cached offline. Maintainers
+mirror a release with `bash scripts/mirror_m314dl.sh --upload` (Gitee tag
+`tools-m314dl-v<version>` in `aodiansoft/flashcli`).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FLASHCLI_M314DL_BIN` | none | Explicit m314dl binary; skips resolution and provisioning. |
+| `FLASHCLI_M314DL_VERSION` | `0.3.19` | Version to provision when none is installed. |
+| `FLASHCLI_M314DL_BASE` | Gitee mirror, then GitHub | Comma-separated release bases. Each must serve the platform archive and `checksums.txt`. |
+| `FLASHCLI_M314DL_SHA256` | pinned | Override the expected SHA-256 of the current platform archive. |
+| `FLASHCLI_M314DL_AUTO_INSTALL` | `1` | Set `0` to resolve only (never download m314dl). |
+
 ## Bundle venv and Python
 
 | Variable | Default | Description |
@@ -120,7 +169,16 @@ Standalone Python provisioning (when the bundle `python_abi` is missing):
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FLASHCLI_QUIET` | `0` | Less output from `run`/`serve`/`pull`/`sync`. |
-| `FLASHCLI_GO_RELEASE_BASE` / `FLASHCLI_GO_RELEASE_API` | GitHub releases; Gitee when mirror mode is on | Override for `flashcli upgrade` (e.g. Gitee). |
+| `FLASHCLI_VRAM_HEADROOM_MIB` | `512` | Free VRAM reserved on top of a bundle's `resources.min_vram_mib` by the flashserver scheduler. Bundles without a declared `min_vram_mib` reserve at least 6144 MiB instead; an explicit `0` disables the reservation. Ignored when the config file sets a positive `vram_headroom_mib`. |
+| `FLASHCLI_GO_RELEASE_API` | GitHub release API; Gitee when mirror mode is on | Override the release metadata API used by `flashcli upgrade`. |
+
+## flashserver and app helpers
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FLASHCLI_BIN` | same directory as `flashserver` | `flashcli` binary the daemon spawns for serve children; also used by `modelrun` when the binary is not beside it or on `PATH`. |
+| `FLASHCLI_API_BASE` | `http://127.0.0.1:8790/v1` | Gateway URL written by `flashcli app` setup; client-side only. The daemon passes `{base_url}` as an argument instead of exporting this variable. |
+| `FLASHCLI_SETUP_PYTHON` | `python3` / `python` | Interpreter used to run application `setup.scripts`; set it when the daemon's default interpreter cannot run the script. |
 
 ## Mirrors (China-friendly)
 

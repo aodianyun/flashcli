@@ -9,7 +9,7 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `FLASHCLI_HOME` | `~/.flashcli` | 数据根（`runtimes/`、`models/`、`bundles/`、`src/`、`cache/`、`tools/`、`python/`、`install.env`、`mirror.env`）。 |
+| `FLASHCLI_HOME` | `~/.flashcli` | 数据根（`runtimes/`、`models/`、`bundles/`、`src/`、`cache/`、`tools/`、`python/`、`flashserver/`、`logs/`、`install.env`、`mirror.env`）。 |
 | `FLASHCLI_CLONE_DIR` | `$FLASHCLI_HOME/src` | `install.sh --from-source` 的源码 checkout（构建输入，不是运行数据）。 |
 | `FLASHCLI_SOURCE_DIR` | 未设置 | `--from-source` 使用的已有 checkout；覆盖 `FLASHCLI_CLONE_DIR`。 |
 | `FLASHCLI_SOURCE_UPDATE` | auto | 构建前更新已有 checkout（`1`/`0`）；显式 `--source-dir` 默认 `0`。 |
@@ -17,6 +17,9 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | `FLASHCLI_BUNDLES_DIR` | `$FLASHCLI_HOME/bundles` | 同步后的 bundle 树与 `.flashcli_bundle.json` marker（`<dir>/<name>/<version>`，所有 environments 共享）。 |
 | `FLASHCLI_MODELS_DIR` | `$FLASHCLI_HOME/models` | v4 权重 store（`<dir>/store/<source>/<repo>@<revision>-<hash>/`；extra weights 默认 `extra/<key>/`），含主机预期集 `.flashcli_download.json` 与 `.flashcli_download.incomplete` 标记。 |
 | `FLASHCLI_FLASHHUB_API` | `https://flashhub-api.aodianyun.com/api/v1/repos` | bundle ref 与 python-standalone 的 FlashHub API 基址；浏览 [flashhub.top](https://flashhub.top)。 |
+| `FLASHCLI_FLASHHUB_WEB_API` | `https://flashhub-api.aodianyun.com/api/v1` | FlashHub web API 基址，用于目录/设备/模型解析（`/models`、`/devices`、`/tags`）。只覆盖 `FLASHCLI_FLASHHUB_API` 时，会去掉 `/repos` 自动推导。 |
+| `FLASHCLI_DEVICE_ID` | 未设置 | 可选的内部 FlashHub device_id 最终覆盖值；公开 API 不暴露，flashserver 也不会写盘。 |
+| `FLASHCLI_GO_RELEASE_BASE` | 未设置 | `install.sh` 与 `flashcli upgrade` 的 release 资产根地址（用于本地镜像或验收 HTTP 服务），需包含 `v<version>/<asset>` 与 `v<version>/sha256sums.txt`。 |
 
 `~/.flashcli` 只存运行数据。host 二进制装到 `/usr/local/bin`（root）或
 `~/.local/bin`（普通用户）；`--from-source` 的源码默认在 `~/.flashcli/src`。
@@ -67,6 +70,51 @@ ModelScope：
 |------|--------|------|
 | `FLASHCLI_SKIP_WEIGHTS` | `0` | 跳过权重下载/校验（调试；需已有缓存 checkpoint）。 |
 
+所有来源：
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `FLASHCLI_DOWNLOAD_CONNECTIONS` | `16` | 每个大文件的并发 TCP 连接数（`1`–`64`）。大文件会分片，使用 HTTP/1.1 保证每片独立连接。 |
+| `FLASHCLI_DOWNLOAD_CHUNK_MIB` | `4` | 大文件的分片大小；每片单独写 part 文件，便于续传。 |
+| `FLASHCLI_DOWNLOAD_PARALLEL_MIN_MIB` | `32` | 达到该大小的文件使用多连接分片下载；更小的文件保持单流。 |
+| `FLASHCLI_DOWNLOAD_STALL_SECONDS` | `90` | 连续无字节超过该秒数则中止；`0` 关闭 stall watchdog。 |
+| `FLASHCLI_DOWNLOAD_ACCELERATOR` | `auto` | `auto`/`m314dl` 时对大文件使用可选的 m314dl 加速；`off`/`native` 强制使用内置下载器。 |
+| `FLASHCLI_DOWNLOAD_ACCEL_MIN_MIB` | `33` | 可使用加速器的最小文件（保持在 m314dl 的 32 MiB 文件/清单嗅探阈值之上）。 |
+
+### 下载加速器（m314dl）
+
+大文件可通过 [m314dl](https://github.com/m314dev/m314dl)（MIT）下载：它的
+4 MiB 自适应分片和 4–64 路 Range 连接在部分 CDN 上比固定 worker 池更快。
+它是可选组件，不是必需依赖：
+
+```text
+FLASHCLI_M314DL_BIN
+→ PATH 中的 m314dl
+→ ~/.flashcli/tools/m314dl/<version>/m314dl
+→ 从 Gitee 镜像、再从上流 GitHub Release 下载
+→ 内置下载器
+```
+
+host 会在 loopback 端口上启动 `m314dl -rpc`（随机 token），每个文件提交一个
+job（`POST /add`），轮询 `GET /jobs` 获取进度，失败时从 `GET /jobs/{id}` 读取
+完整日志，取消时停止 job。输出仍写入惯用的 `.incomplete` 文件，因此取消后可
+用 m314dl 续传，m314dl 失败后可用内置下载器续传。任何失败都按文件回退到内置
+下载器。
+
+m314dl **不会随 flashcli 发布**。按需下载固定版本，用
+`go/internal/m314dl/m314dl.go` 内置的 SHA-256 校验（未知版本使用 release 的
+`checksums.txt`），安装后离线可用。维护者用
+`bash scripts/mirror_m314dl.sh --upload` 把版本镜像到 Gitee
+（`aodiansoft/flashcli` 的 `tools-m314dl-v<version>` tag）。
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `FLASHCLI_M314DL_BIN` | 无 | 显式指定 m314dl；跳过解析和下载。 |
+| `FLASHCLI_M314DL_VERSION` | `0.3.19` | 未安装时按需下载的版本。 |
+| `FLASHCLI_M314DL_BASE` | Gitee 镜像，再 GitHub | 逗号分隔的 release 基地址；每个地址需提供对应平台压缩包和 `checksums.txt`。 |
+| `FLASHCLI_M314DL_SHA256` | 内置 | 覆盖当前平台压缩包的期望 SHA-256。 |
+| `FLASHCLI_M314DL_AUTO_INSTALL` | `1` | 设为 `0` 时只解析，不下载 m314dl。 |
+
 ## Bundle venv 与 Python
 
 | 变量 | 默认值 | 说明 |
@@ -115,7 +163,16 @@ Standalone Python 自动供给（当 bundle `python_abi` 缺失）：
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `FLASHCLI_QUIET` | `0` | 减少 `run`/`serve`/`pull`/`sync` 输出。 |
-| `FLASHCLI_GO_RELEASE_BASE` / `FLASHCLI_GO_RELEASE_API` | GitHub releases；镜像模式开启时为 Gitee | `flashcli upgrade` 覆盖（如 Gitee）。 |
+| `FLASHCLI_VRAM_HEADROOM_MIB` | `512` | flashserver 调度器在 bundle `resources.min_vram_mib` 之上额外预留的空闲显存。未声明 `min_vram_mib` 的 bundle 至少预留 6144 MiB；显式设为 `0` 可关闭预留。配置文件中正数 `vram_headroom_mib` 优先。 |
+| `FLASHCLI_GO_RELEASE_API` | GitHub release API；镜像模式开启时为 Gitee | 覆盖 `flashcli upgrade` 使用的 release 元数据 API。 |
+
+## flashserver 与应用辅助
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `FLASHCLI_BIN` | 与 `flashserver` 同目录 | 守护进程启动 serve 子进程时使用的 `flashcli` 二进制；`modelrun` 在二进制不在旁边或 `PATH` 中时也用它。 |
+| `FLASHCLI_API_BASE` | `http://127.0.0.1:8790/v1` | `flashcli app` 写入 setup 的网关地址；仅客户端使用。守护进程通过参数传 `{base_url}`，不导出该变量。 |
+| `FLASHCLI_SETUP_PYTHON` | `python3` / `python` | 运行应用 `setup.scripts` 的解释器；默认解释器无法运行时设置。 |
 
 ## 镜像（国内友好）
 

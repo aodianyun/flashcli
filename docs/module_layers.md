@@ -83,14 +83,16 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | Package | Role |
 |---------|------|
 | `host` | **Shared cache/runtime service layer** for both the CLI and flashserver: markers, bundle usability/serve capability, weights key/readiness, per-bundle runtime paths/sizes, disk accounting, ref-path resolution, cleanup |
+| `apps` | Application install/prepare/setup/activation and state predicates shared by the CLI and flashserver |
 | `cli` | User-facing commands (`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`) |
 | `ref`, `flashhub` | Ref parsing, FlashHub index + tree sync |
-| `weights` | HF/ModelScope download, cache, `post_pull`, `extra_pull` |
+| `weights` | HF/ModelScope download, cache, `post_pull`, `extra_pull`; built-in ranged downloader and optional m314dl accelerator/RPC backend |
+| `m314dl` | Resolve/provision the pinned m314dl accelerator (Gitee mirror, then GitHub, SHA-256) and its local RPC client |
 | `preflight`, `native`, `hostabi`, `cuda` | Env-key match, native cell validation, host ABI, CUDA userland |
 | `venv`, `pythonprovision` | Bundle venv creation + base Python provisioning |
 | `inferexec`, `nativeexec`, `nativeabi` | Execution backends (`entry.kind`) |
 | `manifest` | Manifest parse + validation |
-| `server` | `flashserver` HTTP API (`docs/openapi.yaml`) + `/v1/ws` state stream, model lifecycle/jobs, embedded console (`go/internal/server/web`) |
+| `server` | `flashserver` HTTP API (`go/internal/server/openapi.yaml`) + `/api/v1/ws` state stream, model lifecycle/jobs, embedded console (`go/internal/server/web`) |
 | `setup` | `flashserver-setup`: Linux systemd unit, Windows `flashserver_ubuntu` WSL2 distro + logon task + firewall rule, uninstall/purge |
 | `serveopts`, `gpu`, `system`, `progress`, `mirror` | Saved per-model serve options, nvidia-smi telemetry, host capability probes, job progress, mirror env |
 | `paths`, `runtime`, `selfupdate`, `postpull`, `version`, `errs` | Support |
@@ -119,7 +121,7 @@ Bundle venv entry: `python -m flashcli_bundle.infer run|serve`.
 ## Enforcement
 
 - **Protocol** `flashcli-bundle/pyproject.toml` keeps `dependencies = []`; the infer extra includes the serve stack and excludes `huggingface_hub`.
-- **Execution ABI / host parity** is enforced by `tests/conformance/` (command-surface parity, Py↔Go execution-ABI agreement, re-exec/native backends).
+- **Execution ABI / host parity** is enforced by `tests/contract/conformance/` (command-surface parity, Py↔Go execution-ABI agreement, re-exec/native backends).
 - **Shared host logic** is enforced by `go/internal/host` tests plus `go/internal/cli` tests for `du`, `models list`, and `bundle clean`, which exercise the same host functions used by flashserver. Do not add another marker walker, weights-readiness check, size walker, or cleanup path resolver to `cli`/`server`; add it to `host` and test both frontends.
 - **Go host** packages are checked by `go test ./...` (manifest/native/preflight/weights/venv/backends).
 - The Python host (`src/flashcli/`) was removed; do not reintroduce host-only code under `flashcli_bundle/`.
