@@ -19,6 +19,7 @@
 #
 # Env: FLASHCLI_INSTALL_REPO, FLASHCLI_INSTALL_REF, FLASHCLI_GO_VERSION,
 #      FLASHCLI_GO_INSTALL_DIR, FLASHCLI_SOURCE_DIR, FLASHCLI_CLONE_DIR,
+#      FLASHCLI_GO_RELEASE_BASE (local/mirror asset root for releases),
 #      FLASHCLI_HOME, FLASHCLI_SKIP_APT_OS_PACKAGES=1, PIP_INDEX_URL, HF_ENDPOINT
 set -eu
 
@@ -242,6 +243,12 @@ go_version_ok() {
 }
 ensure_go() {
   go_version_ok && return 0
+  dest="${FLASHCLI_GO_ROOT:-$HOME/.local}"
+  if [ -x "$dest/go/bin/go" ] && PATH="$dest/go/bin:$PATH" go_version_ok; then
+    export PATH="$dest/go/bin:$PATH"
+    info "using Go $(go env GOVERSION) from $dest/go"
+    return 0
+  fi
   if have_cmd go; then
     warn "Go $(go env GOVERSION 2>/dev/null) is older than 1.24 — provisioning Go 1.24"
   else
@@ -323,9 +330,9 @@ install_release() {
   ensure_sha256_tool
   # Primary host (from $REPO) plus the alternate host as a transfer fallback:
   # a reachable probe does not guarantee a clean asset download (transient resets).
-  GH_BASE="https://github.com/aodianyun/flashcli/releases/download"
+  GH_BASE="${FLASHCLI_GO_RELEASE_BASE:-https://github.com/aodianyun/flashcli/releases/download}"
   GH_API="https://api.github.com/repos/aodianyun/flashcli/releases/latest"
-  GY_BASE="https://gitee.com/aodiansoft/flashcli/releases/download"
+  GY_BASE="${FLASHCLI_GO_RELEASE_BASE:-https://gitee.com/aodiansoft/flashcli/releases/download}"
   GY_API="https://gitee.com/api/v5/repos/aodiansoft/flashcli/releases/latest"
   case "$REPO" in
     *gitee*) base="$GY_BASE"; api="$GY_API"; alt_base="$GH_BASE"; alt_api="$GH_API" ;;

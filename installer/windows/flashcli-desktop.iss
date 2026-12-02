@@ -12,6 +12,9 @@
 #ifndef PayloadDir
   #define PayloadDir "..\..\dist\go"
 #endif
+#ifndef OutputDir
+  #define OutputDir "..\..\dist\windows"
+#endif
 
 [Setup]
 AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E21}
@@ -26,7 +29,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
-OutputDir=..\..\dist\windows
+OutputDir={#OutputDir}
 OutputBaseFilename=flashcli-desktop-setup-windows-amd64-v{#AppVersion}
 Compression=lzma
 SolidCompression=yes
