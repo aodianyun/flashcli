@@ -1293,6 +1293,31 @@ try {
         Check "model actions menu" $false
     }
 
+    # Dialogs must shrink/scroll inside a small window instead of clipping.
+    [UiWin32]::SetWindowPos($script:hwnd, [IntPtr]::Zero, 20, 20, 900, 600, 0x0040) | Out-Null
+    Start-Sleep -Milliseconds 600
+    Click-Tab $script:T.models
+    Click-RowButton $ModelRef $script:T.use 5
+    Check "small window: use dialog opens" (Wait-ForName $script:T.useEntry 10)
+    if ($null -ne (Find-Name $script:T.useEntry 2)) {
+        Assert-InWindow (Find-Name $script:T.requestTest 2) "small window: use dialog footer inside"
+        Click-Name $script:T.x 5
+        Start-Sleep -Milliseconds 300
+    }
+    Click-RowButton $ModelRef $script:T.more 5
+    Start-Sleep -Milliseconds 300
+    Click-Name $script:T.info 5
+    Check "small window: detail dialog opens" (Wait-ForName $script:T.modelDetail 10)
+    if ($null -ne (Find-Name $script:T.modelDetail 2)) {
+        # The body scrolls inside the viewport; the title stays visible.
+        Assert-InWindow (Find-Name $script:T.modelDetail 2) "small window: detail header inside"
+        Click-Name $script:T.x 5
+        Start-Sleep -Milliseconds 300
+    }
+    [UiWin32]::SetWindowPos($script:hwnd, [IntPtr]::Zero, 20, 20, 2500, 1350, 0x0040) | Out-Null
+    [UiWin32]::SetForegroundWindow($script:hwnd) | Out-Null
+    Start-Sleep -Milliseconds 400
+
     # Model cleanup requires an explicit selection; the resident row is not
     # cleanable. The cleanup dialog itself is covered by the settings path.
     $cleanBtn = Find-CanInvoke $script:T.cleanSelected 5 -ButtonOnly

@@ -260,15 +260,20 @@ fn manual_load_ref(input: &str, models: &[ModelRow]) -> String {
 /// shown; the model list, API docs, and console live in Settings → About.
 fn usage_example(model: &ModelRow, gateway_v1: &str) -> String {
     let base = gateway_v1.trim_end_matches('/');
+    // The public contract uses the model id; a bundle ref is a test/legacy
+    // fallback. Local rows show the upstream model name as the model id.
+    let model_id = if model.model_name.trim().is_empty() {
+        model.name.as_str()
+    } else {
+        model.model_name.as_str()
+    };
     if model.can_chat() {
         format!(
-            "curl {base}/chat/completions -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello\"}}]}}'",
-            model.name
+            "curl {base}/chat/completions -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{model_id}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello\"}}]}}'"
         )
     } else if model.has_capability("openai.embeddings") {
         format!(
-            "curl {base}/embeddings -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{}\",\"input\":\"Hello\"}}'",
-            model.name
+            "curl {base}/embeddings -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{model_id}\",\"input\":\"Hello\"}}'"
         )
     } else {
         let caps = model
@@ -1710,7 +1715,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.hub_busy {
-                    ui.add(egui::Spinner::new().size(14.0));
+                    busy_spinner(ui, 14.0);
                 }
             });
         });
@@ -1752,7 +1757,7 @@ impl App {
             ui.set_width(width);
             ui.horizontal_wrapped(|ui| {
                 if self.loading {
-                    ui.add(egui::Spinner::new().size(14.0));
+                    busy_spinner(ui, 14.0);
                     if !self.job_verb.is_empty() {
                         ui.label(egui::RichText::new(&self.job_verb).strong());
                     }
@@ -1866,7 +1871,7 @@ impl App {
                 }
             }
             if self.apps_loading {
-                ui.add(egui::Spinner::new().size(14.0));
+                busy_spinner(ui, 14.0);
             }
         });
         ui.add_space(4.0);
@@ -1920,7 +1925,7 @@ impl App {
                 .unwrap_or_default();
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(13.0));
+                busy_spinner(ui, 13.0);
                 ui.label(
                     egui::RichText::new(app_job_status_text(&job, &label, &pct))
                         .small()
@@ -1931,7 +1936,7 @@ impl App {
         } else if let Some(text) = self.transitional_banner() {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(13.0));
+                busy_spinner(ui, 13.0);
                 ui.label(
                     egui::RichText::new(text)
                         .small()
@@ -2224,7 +2229,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("运行状态").strong());
                 if transitional {
-                    ui.add(egui::Spinner::new().size(12.0));
+                    busy_spinner(ui, 12.0);
                 }
                 if let Some((label, color)) = app_state_badge(&local_state, ui) {
                     ui.label(egui::RichText::new(label).strong().color(color));
@@ -2279,7 +2284,7 @@ impl App {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if job.running {
-                        ui.add(egui::Spinner::new().size(12.0));
+                        busy_spinner(ui, 12.0);
                     }
                     ui.label(
                         egui::RichText::new(format!("{} · {}", job.verb, job.phase))
@@ -3216,8 +3221,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(640.0);
+                ui.set_width(dialog_width(ui.ctx(), 640.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("模型详情").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3449,8 +3458,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(480.0);
+                ui.set_width(dialog_width(ui.ctx(), 480.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("重新同步").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3554,8 +3567,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(640.0);
+                ui.set_width(dialog_width(ui.ctx(), 640.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("启动参数").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3580,7 +3597,7 @@ impl App {
                 ui.add_space(8.0);
                 if dlg.loading {
                     ui.horizontal(|ui| {
-                        ui.spinner();
+                        busy_spinner(ui, 14.0);
                         ui.label("正在读取 bundle 的 serve_options…");
                     });
                     return;
@@ -3699,7 +3716,7 @@ impl App {
                             save = true;
                         }
                         if dlg.saving {
-                            ui.spinner();
+                            busy_spinner(ui, 14.0);
                             ui.label("保存中…");
                         }
                     });
@@ -3785,8 +3802,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(620.0);
+                ui.set_width(dialog_width(ui.ctx(), 620.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("使用模型").size(17.0).strong());
                     ui.with_layout(
@@ -4322,8 +4343,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(540.0);
+                ui.set_width(dialog_width(ui.ctx(), 540.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("清理缓存").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4426,10 +4451,14 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(300.0);
+                ui.set_width(dialog_width(ui.ctx(), 300.0));
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(18.0));
+                    busy_spinner(ui, 18.0);
                     ui.label(egui::RichText::new(label).size(14.0));
                 });
             });
@@ -4498,8 +4527,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(560.0);
+                ui.set_width(dialog_width(ui.ctx(), 560.0));
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(if prompt.rerun {
@@ -4655,8 +4688,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(560.0);
+                ui.set_width(dialog_width(ui.ctx(), 560.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("安装应用").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4871,8 +4908,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(500.0);
+                ui.set_width(dialog_width(ui.ctx(), 500.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("卸载应用").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4966,8 +5007,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(true)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(760.0);
+                ui.set_width(dialog_width(ui.ctx(), 760.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&title).size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -5050,12 +5095,16 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(true)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(820.0);
+                ui.set_width(dialog_width(ui.ctx(), 820.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("请求日志").size(16.0).strong());
                     if probe.running {
-                        ui.add(egui::Spinner::new().size(12.0));
+                        busy_spinner(ui, 12.0);
                         ui.label(
                             egui::RichText::new(format!(
                                 "请求中… {:.1}s",
@@ -5149,8 +5198,12 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .scroll([false, true])
+            .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(440.0);
+                ui.set_width(dialog_width(ui.ctx(), 440.0));
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&title).size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -5465,6 +5518,47 @@ fn card_frame(ui: &egui::Ui) -> egui::Frame {
         .stroke(card_stroke(ui))
         .corner_radius(6)
         .inner_margin(egui::Margin::symmetric(14, 12))
+}
+
+/// Dialogs are anchored at the center with a fixed design width, so a small
+/// main window used to clip their content. Clamp to the viewport and scroll
+/// vertically instead.
+/// Low-frequency spinner. `egui::Spinner` calls `request_repaint()` every
+/// frame, which pins the desktop at vsync (and keeps the GPU busy) whenever an
+/// operation is running. Draw the same arc but ask for ~5 FPS instead.
+fn busy_spinner(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    ui.ctx().request_repaint_after(Duration::from_millis(200));
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let color = ui.visuals().strong_text_color();
+    let radius = (rect.height() / 2.0) - 2.0;
+    let points = 20;
+    let time = ui.input(|i| i.time);
+    let start = time * std::f64::consts::TAU;
+    let end = start + 240f64.to_radians() * time.sin();
+    let points: Vec<egui::Pos2> = (0..points)
+        .map(|i| {
+            let angle = egui::emath::lerp(start..=end, i as f64 / points as f64);
+            let (sin, cos) = angle.sin_cos();
+            rect.center() + radius * egui::vec2(cos as f32, sin as f32)
+        })
+        .collect();
+    ui.painter()
+        .add(egui::Shape::line(points, egui::Stroke::new(3.0_f32, color)));
+}
+
+fn dialog_max_width(ctx: &egui::Context) -> f32 {
+    (ctx.screen_rect().width() - 32.0).max(280.0)
+}
+
+fn dialog_max_height(ctx: &egui::Context) -> f32 {
+    (ctx.screen_rect().height() - 32.0).max(240.0)
+}
+
+fn dialog_width(ctx: &egui::Context, desired: f32) -> f32 {
+    desired.min(dialog_max_width(ctx)).max(280.0)
 }
 
 fn dialog_frame(dark: bool) -> egui::Frame {

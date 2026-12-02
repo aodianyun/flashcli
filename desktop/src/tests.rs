@@ -149,7 +149,8 @@ fn usage_example_only_shows_the_inference_request() {
     let rows = parse_models(&v, None);
     let chat = usage_example(&rows[0], "http://127.0.0.1:8790/v1");
     assert!(chat.contains("/v1/chat/completions"));
-    assert!(chat.contains("\"model\":\"xym/chat:1.0.0\""));
+    assert!(chat.contains("\"model\":\"org/chat\""));
+    assert!(!chat.contains("xym/chat:1.0.0"));
     assert!(!chat.contains("/v1/models"));
     let embed = usage_example(&rows[1], "http://127.0.0.1:8790/v1");
     assert!(embed.contains("/v1/embeddings"));
