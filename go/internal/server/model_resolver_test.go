@@ -200,6 +200,46 @@ func TestResolveManagementModelForms(t *testing.T) {
 	}
 }
 
+func TestResolveManagementModelRefreshBypassesAliasCache(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	catalog := &resolverCatalog{detail: flashhub.Repository{
+		Name: "qwen3", Version: "1.0.0",
+		Organization: struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		}{Name: "xym"},
+	}}
+	s := &Server{Catalog: catalog, DeviceID: "flc_test"}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", nil)
+	req.Header.Set("X-Flashcli-Repo", "xym/qwen3")
+	if got, fail := s.resolveManagementModelRequest(context.Background(), req, "Qwen/Qwen3-8B", "xym/qwen3", false); fail != nil || got.Ref != "xym/qwen3:1.0.0" {
+		t.Fatalf("first resolve = %+v fail=%+v", got, fail)
+	}
+
+	catalog.detail.Version = "1.0.1"
+	if got, fail := s.resolveManagementModel(context.Background(), req, "Qwen/Qwen3-8B"); fail != nil || got.Ref != "xym/qwen3:1.0.0" {
+		t.Fatalf("cached resolve = %+v fail=%+v", got, fail)
+	}
+	if catalog.calls != 1 {
+		t.Fatalf("cached resolve called catalog: %d", catalog.calls)
+	}
+
+	got, fail := s.resolveManagementModelRequest(context.Background(), req, "Qwen/Qwen3-8B", "xym/qwen3", true)
+	if fail != nil || got.Ref != "xym/qwen3:1.0.1" {
+		t.Fatalf("fresh resolve = %+v fail=%+v", got, fail)
+	}
+	if catalog.calls != 2 {
+		t.Fatalf("fresh resolve calls = %d", catalog.calls)
+	}
+
+	// A fresh resolve reports the FlashHub error instead of silently repairing
+	// the pinned ref.
+	catalog.err = errors.New("FlashHub https://x: HTTP 500")
+	if _, fail := s.resolveManagementModelRequest(context.Background(), req, "Qwen/Qwen3-8B", "xym/qwen3", true); fail == nil {
+		t.Fatal("fresh resolve must not fall back to the alias cache")
+	}
+}
+
 func TestResolveModelMissingVersion(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	catalog := &resolverCatalog{detail: flashhub.Repository{Name: "qwen3"}}

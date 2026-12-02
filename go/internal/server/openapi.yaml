@@ -1177,7 +1177,10 @@ paths:
         weights are re-listed/re-downloaded even when cached (the desktop
         "resync" repair action); the model must not be resident. `ref` accepts
         a FlashHub `namespace/model`; the response `ref` is the resolved bundle
-        ref and `requested_model` is the caller value.
+        ref and `requested_model` is the caller value. `refresh=true` resolves
+        a `namespace/model` against FlashHub without the 30-minute alias cache
+        (the desktop resync confirmation option), so a new default version is
+        pulled; `repo` pins the bundle repository when the model has several.
       requestBody:
         required: true
         content:
@@ -1193,6 +1196,13 @@ paths:
                   type: boolean
                   default: false
                   description: Re-download cached bundle/weights; rejected with 409 while resident.
+                refresh:
+                  type: boolean
+                  default: false
+                  description: Re-resolve a FlashHub `namespace/model` without the alias cache; ignored for a pinned ref or local path.
+                repo:
+                  type: string
+                  description: Bundle repository (`namespace/name`) to pin when the model has several publishes. Also read from the `X-Flashcli-Repo` header.
       responses:
         '200':
           description: Already preloaded
