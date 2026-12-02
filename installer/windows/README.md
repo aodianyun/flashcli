@@ -21,6 +21,20 @@ Requirements (checked by the script):
 
 The output is written to `dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe` and printed with its SHA256.
 
+Release packaging is also verified without publishing:
+
+```powershell
+python scripts/test.py release-windows
+```
+
+It builds the real desktop release and installer from `dist/go`, checks the
+artifact name, PE/version metadata, and embedded input checksums, and writes
+`dist/windows-package.json` evidence. Run
+`tests/release/windows_package.ps1 -InstallSmoke` from an elevated shell to
+install the result, compare payload hashes, and mark the evidence as
+install-smoke verified. `release_go.sh --upload` rejects an installer whose
+evidence is missing, stale, or lacks install smoke.
+
 Manual/low-level path (after the client and `dist/go` assets already exist):
 
 ```powershell
