@@ -268,6 +268,16 @@ func (s *Server) appUninstall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	if purge {
+		// The app service removes the model caches directly; drop the
+		// corresponding preload intents so the model list cannot keep a
+		// phantom row for assets that are gone.
+		store := s.preloads()
+		for _, mdl := range st.Models {
+			store.remove(mdl.Ref)
+		}
+		s.invalidateWSSnapshots()
+	}
 	fmt.Fprintf(LogSink(), "app uninstalled %s\n", key)
 	writeJSON(w, http.StatusOK, map[string]any{"app": key, "state": "uninstalled", "models": len(st.Models)})
 }

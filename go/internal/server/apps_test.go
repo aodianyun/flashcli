@@ -283,6 +283,44 @@ func TestAppInstallRunsConfirmedScript(t *testing.T) {
 	}
 }
 
+func TestAppUninstallPurgeClearsPreloadState(t *testing.T) {
+	s, ts, _ := newAppTestServer(t)
+	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/xym/demo/prepare", `{"version":"1.0.0"}`)
+	if status != 202 {
+		t.Fatalf("prepare = %d %v", status, body)
+	}
+	id, _ := body["job_id"].(string)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		job, ok := s.Jobs.Get(id)
+		if ok {
+			job.mu.Lock()
+			state := job.State
+			job.mu.Unlock()
+			if state == "done" {
+				break
+			}
+			if state == "failed" {
+				t.Fatal("prepare job failed")
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("prepare job did not finish")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	const ref = "a/one:1"
+	s.preloads().setState(ref, preloadReady, "")
+	status, body = appRequest(t, http.MethodDelete, ts.URL+"/api/v1/apps/xym/demo?version=1.0.0&purge_models=1", "")
+	if status != 200 {
+		t.Fatalf("uninstall = %d %v", status, body)
+	}
+	if got := s.preloads().state(ref); got != preloadAbsent {
+		t.Fatalf("preload state after purge = %q, want absent", got)
+	}
+}
+
 func TestAppEndpointsLifecycle(t *testing.T) {
 	s, ts, launcher := newAppTestServer(t)
 	base := ts.URL

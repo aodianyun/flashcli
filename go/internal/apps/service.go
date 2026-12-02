@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -479,7 +480,7 @@ func (s *Service) Uninstall(ctx context.Context, key string, purgeModels bool) (
 	ctx = WithOwner(ctx, key)
 	if purgeModels {
 		for _, mdl := range st.Models {
-			if _, err := host.RemoveCachedRef(mdl.Ref); err != nil {
+			if _, err := host.RemoveCachedRef(mdl.Ref); err != nil && !errors.Is(err, host.ErrNotCached) {
 				return st, fmt.Errorf("remove model %s: %w", mdl.Ref, err)
 			}
 		}
