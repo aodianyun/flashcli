@@ -18,6 +18,8 @@ const (
 	waitFailed    = 0xFFFFFFFF
 )
 
+const setupRunLockName = `Global\flashcli-desktop-setup-run`
+
 var (
 	kernel32SetupLock        = syscall.NewLazyDLL("kernel32.dll")
 	createMutexWSetupLock    = kernel32SetupLock.NewProc("CreateMutexW")
@@ -29,7 +31,7 @@ func acquireSetupRunLock() (func(), error) {
 	// Windows mutex ownership belongs to the OS thread. Keep acquisition and
 	// ReleaseMutex on the same thread for the lifetime of this setup run.
 	runtime.LockOSThread()
-	name, err := syscall.UTF16PtrFromString(`Local\flashcli-desktop-setup-run`)
+	name, err := syscall.UTF16PtrFromString(setupRunLockName)
 	if err != nil {
 		runtime.UnlockOSThread()
 		return nil, err

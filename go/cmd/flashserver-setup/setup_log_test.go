@@ -375,3 +375,16 @@ func TestLegacyArchiveRedactsRawCredentials(t *testing.T) {
 		t.Fatal("archive was not redacted")
 	}
 }
+
+func TestSetupLogRedactsSignedQueryParameters(t *testing.T) {
+	input := []byte("https://cdn.invalid/file?sig=signed-secret&se=expiry X-Amz-Signature=aws-signature X-Amz-Security-Token=aws-token\n")
+	got := string(redactSetupLog(input))
+	for _, secret := range []string{"signed-secret", "expiry", "aws-signature", "aws-token"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("setup log retained %q: %s", secret, got)
+		}
+	}
+	if !strings.Contains(got, "[REDACTED]") {
+		t.Fatalf("setup log omitted redaction marker: %s", got)
+	}
+}

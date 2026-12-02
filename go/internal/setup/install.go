@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,7 @@ type Options struct {
 	Home                   string
 	User                   string
 	Distro                 string
+	DistroExplicit         bool
 	Addr                   string
 	Token                  string
 	ServiceName            string
@@ -110,6 +112,8 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	if _, err := controlfile.ParseMode(opts.AgentControlFileMode); err != nil {
 		return err
 	}
+	// A dry run is a plan only. In particular, do not probe or start an
+	// existing WSL distribution while resolving the product target.
 	if opts.DryRun {
 		// resolveDistro probes WSL and can boot the distro; --dry-run must not
 		// change (or wake) the host. The CLI prints the plan separately.
@@ -186,6 +190,8 @@ func normalizeOptions(env Env, opts Options) Options {
 	}
 	if opts.Distro == "" {
 		opts.Distro = "flashserver_ubuntu"
+	} else if !opts.DistroExplicit {
+		opts.DistroExplicit = true
 	}
 	if opts.Addr == "" {
 		opts.Addr = "127.0.0.1:8790"
@@ -233,12 +239,49 @@ func normalizeOptions(env Env, opts Options) Options {
 }
 
 type installer struct {
-	env             Env
-	opts            Options
-	out             io.Writer
-	runner          commandRunner
-	prepareLocation func(string) error
-	wait            func(context.Context, time.Duration) error
+	env               Env
+	opts              Options
+	out               io.Writer
+	runner            commandRunner
+	prepareLocation   func(string) error
+	wait              func(context.Context, time.Duration) error
+	identity          func() (string, string, error)
+	wingetRun         func(context.Context, string, []string, string) childProcessResult
+	processActivity   func(int, int64) (processActivityState, error)
+	readMachineGuard  func() (wslInstallGuard, bool, error)
+	writeMachineGuard func(wslInstallGuard) error
+	writeDistroMarker func(string) error
+	targetSID         string
+}
+
+type processActivityState uint8
+
+const (
+	processActivityUnknown processActivityState = iota
+	processActivityInactive
+	processActivityActive
+)
+
+// wslInstallGuard is the small machine-wide part of WSL install history. It
+// intentionally excludes per-user command output and log paths.
+type wslInstallGuard struct {
+	Version        int       `json:"version"`
+	RunID          string    `json:"run_id"`
+	TargetSID      string    `json:"target_sid"`
+	Stage          string    `json:"stage"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	PID            int       `json:"pid,omitempty"`
+	ProcessCreated int64     `json:"process_created_filetime,omitempty"`
+}
+
+type childProcessResult struct {
+	started        bool
+	finished       bool
+	exitCode       int
+	exitErr        error
+	pid            int
+	startedAt      time.Time
+	processCreated int64
 }
 
 // commandRunner captures a child process' output. Tests inject a fake runner
@@ -333,6 +376,7 @@ func (i installer) run(ctx context.Context, name string, args ...string) error {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	hideConsole(cmd)
 	cmd.Stdout = i.out
 	cmd.Stderr = i.out
 	return cmd.Run()
@@ -347,6 +391,14 @@ func (i installer) runDiag(ctx context.Context, name string, args ...string) err
 }
 
 func (i installer) runDiagOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return i.runDiagOutputMode(ctx, true, name, args...)
+}
+
+func (i installer) runDiagOutputQuiet(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return i.runDiagOutputMode(ctx, false, name, args...)
+}
+
+func (i installer) runDiagOutputMode(ctx context.Context, logOutput bool, name string, args ...string) ([]byte, error) {
 	if i.opts.DryRun {
 		i.printf("$ %s %s\n", name, strings.Join(args, " "))
 		return nil, nil
@@ -357,13 +409,34 @@ func (i installer) runDiagOutput(ctx context.Context, name string, args ...strin
 		output, err = i.runner(ctx, name, args...)
 	} else {
 		cmd := exec.CommandContext(ctx, name, args...)
+		hideConsole(cmd)
 		output, err = cmd.CombinedOutput()
 	}
 	decoded := normalizeDiagnostic(output)
-	if len(decoded) > 0 {
+	if logOutput && len(decoded) > 0 {
 		_, _ = diag.Write(redactDiagnostic(decoded))
 	}
 	return decoded, err
+}
+
+// runDiagOutputStreams captures stdout and stderr separately for read-only
+// preflight queries that need precise failure diagnostics.
+func (i installer) runDiagOutputStreams(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	if i.opts.DryRun {
+		i.printf("$ %s %s\n", name, strings.Join(args, " "))
+		return nil, nil, nil
+	}
+	if i.runner != nil {
+		output, err := i.runner(ctx, name, args...)
+		return normalizeDiagnostic(output), nil, err
+	}
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, name, args...)
+	hideConsole(cmd)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return normalizeDiagnostic(stdout.Bytes()), normalizeDiagnostic(stderr.Bytes()), err
 }
 
 // normalizeDiagnostic converts UTF-16LE output to UTF-8; plain ASCII/UTF-8
@@ -388,8 +461,9 @@ func normalizeDiagnostic(b []byte) []byte {
 
 var diagnosticRedactors = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(https?://)[^/@\s]+:[^/@\s]+@`),
-	regexp.MustCompile(`(?i)(authorization\s*:\s*bearer\s+)[^\s]+`),
-	regexp.MustCompile(`(?i)((?:access[_-]?token|api[_-]?key|password|passwd|secret|token)=)[^&\s]+`),
+	regexp.MustCompile(`(?i)(authorization\s*:\s*(?:bearer|basic)\s+)[^\s]+`),
+	regexp.MustCompile(`(?i)(\bbearer\s+)[^\s,;]+`),
+	regexp.MustCompile(`(?i)((?:^|[?&\s])(?:access[_-]?token|api[_-]?key|x-api-key|client[_-]?secret|password|passwd|secret|token|sig|signature|si|sip|spr|st|se|sp|sv|sr|srt|ss|sdd|saoid|suoid|scid|skoid|sktid|skt|ske|sks|skv|x-amz-(?:signature|credential|security-token)|x-goog-(?:signature|credential))\s*[:=]\s*)[^&#\s,;"']+`),
 }
 
 func redactDiagnostic(b []byte) []byte {
@@ -397,6 +471,7 @@ func redactDiagnostic(b []byte) []byte {
 	text = diagnosticRedactors[0].ReplaceAllString(text, `${1}[REDACTED]@`)
 	text = diagnosticRedactors[1].ReplaceAllString(text, `${1}[REDACTED]`)
 	text = diagnosticRedactors[2].ReplaceAllString(text, `${1}[REDACTED]`)
+	text = diagnosticRedactors[3].ReplaceAllString(text, `${1}[REDACTED]`)
 	return []byte(text)
 }
 
