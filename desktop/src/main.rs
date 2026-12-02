@@ -103,6 +103,11 @@ struct ModelRow {
     pid: i64,
     loaded_at: String,
     capabilities: Option<Vec<String>>,
+    owned_by: String,
+    variant: String,
+    cache_key: String,
+    directory: String,
+    last_used: String,
     preload: String,
     resident: String,
     active_requests: i64,
@@ -249,6 +254,30 @@ fn manual_load_ref(input: &str, models: &[ModelRow]) -> String {
         .or_else(|| models.iter().find(|m| matching(m)))
         .map(|m| m.name.clone())
         .unwrap_or_else(|| text.to_string())
+}
+
+/// Example for the use-model dialog. Only the actual inference request is
+/// shown; the model list, API docs, and console live in Settings → About.
+fn usage_example(model: &ModelRow, gateway_v1: &str) -> String {
+    let base = gateway_v1.trim_end_matches('/');
+    if model.can_chat() {
+        format!(
+            "curl {base}/chat/completions -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello\"}}]}}'",
+            model.name
+        )
+    } else if model.has_capability("openai.embeddings") {
+        format!(
+            "curl {base}/embeddings -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{}\",\"input\":\"Hello\"}}'",
+            model.name
+        )
+    } else {
+        let caps = model
+            .capabilities
+            .as_ref()
+            .map(|items| items.join(", "))
+            .unwrap_or_default();
+        format!("# This model does not declare openai.chat.\n# capabilities: {caps}")
+    }
 }
 
 /// FlashHub model ids are the upstream model names; the bundle repo pins this
@@ -2770,7 +2799,7 @@ impl App {
                                 }
                             }
                             ui.menu_button(egui::RichText::new("更多").size(12.5), |ui| {
-                                if ui.button("查看信息").clicked() {
+                                if ui.button("详情").clicked() {
                                     detail_request = Some(m.clone());
                                     ui.close_menu();
                                 }
@@ -3188,7 +3217,7 @@ impl App {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.set_width(560.0);
+                ui.set_width(640.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("模型详情").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3268,6 +3297,30 @@ impl App {
                                 "仅支持 run"
                             },
                         );
+                        if !model.owned_by.is_empty() {
+                            kv(ui, "owned_by", &model.owned_by);
+                        }
+                        let caps = model
+                            .capabilities
+                            .as_ref()
+                            .map(|items| items.join(", "))
+                            .unwrap_or_default();
+                        kv(ui, "能力", if caps.is_empty() { "未声明" } else { &caps });
+                        if !model.variant.is_empty() {
+                            kv(ui, "变体", &model.variant);
+                        }
+                        if !model.cache_key.is_empty() {
+                            kv(ui, "缓存键", &model.cache_key);
+                        }
+                        if !model.weights_key.is_empty() {
+                            kv_wrap(ui, "权重 key", &model.weights_key);
+                        }
+                        if !model.directory.is_empty() {
+                            kv_wrap(ui, "目录", &model.directory);
+                        }
+                        if !model.last_used.is_empty() {
+                            kv(ui, "上次使用", &model.last_used);
+                        }
                         kv(
                             ui,
                             "磁盘状态",
@@ -3326,6 +3379,12 @@ impl App {
                             );
                             kv(ui, "模型 ID", &model.name);
                             kv(ui, "启动时间", &model.loaded_at);
+                            if !model.endpoint.is_empty() {
+                                kv(ui, "进程地址", &model.endpoint);
+                            }
+                            if model.pid > 0 {
+                                kv(ui, "进程 PID", &model.pid.to_string());
+                            }
                         });
                 }
 
@@ -3773,35 +3832,7 @@ impl App {
                     }
                 });
                 ui.add_space(12.0);
-                let models_url = format!("{}/models", gateway_v1.trim_end_matches('/'));
-                let chat_url = format!(
-                    "{}/chat/completions",
-                    gateway_v1.trim_end_matches('/')
-                );
-                let embeddings_url = format!(
-                    "{}/embeddings",
-                    gateway_v1.trim_end_matches('/')
-                );
-                let example = if model.can_chat() {
-                    format!(
-                        "curl {models_url}\n\ncurl {chat_url} -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello\"}}]}}'",
-                        model.name
-                    )
-                } else if model.has_capability("openai.embeddings") {
-                    format!(
-                        "curl {models_url}\n\ncurl {embeddings_url} -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{}\",\"input\":\"Hello\"}}'",
-                        model.name
-                    )
-                } else {
-                    let caps = model
-                        .capabilities
-                        .as_ref()
-                        .map(|items| items.join(", "))
-                        .unwrap_or_default();
-                    format!(
-                        "curl {models_url}\n\n# This model does not declare openai.chat.\n# capabilities: {caps}"
-                    )
-                };
+                let example = usage_example(&model, &gateway_v1);
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new("OpenAI 兼容接口")
@@ -3832,30 +3863,12 @@ impl App {
                     )
                     .selectable(true),
                 );
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new("模型 ID 以 /v1/models 返回值为准")
-                        .weak()
-                        .small(),
-                );
                 ui.add_space(14.0);
                 ui.separator();
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if model.can_chat() && button(ui, "请求测试").clicked() {
                         probe = true;
-                    }
-                    if button(ui, "打开 API 文档").clicked() {
-                        let _ = open_external(&format!(
-                            "{}/docs",
-                            gateway_base.trim_end_matches('/')
-                        ));
-                    }
-                    if button(ui, "打开模型列表").clicked() {
-                        let _ = open_external(&models_url);
-                    }
-                    if button(ui, "打开本地控制台").clicked() {
-                        let _ = open_external(&format!("{}/", api_base().trim_end_matches('/')));
                     }
                 });
             });
@@ -4258,6 +4271,9 @@ impl App {
                     ui.horizontal(|ui| {
                         if button(ui, "API 文档").clicked() {
                             let _ = open_external(&format!("{}/docs", api_base()));
+                        }
+                        if button(ui, "本地控制台").clicked() {
+                            let _ = open_external(&format!("{}/", api_base().trim_end_matches('/')));
                         }
                         ui.add_space(8.0);
                         if danger_button(ui, "退出客户端").clicked() {
@@ -5560,6 +5576,12 @@ fn kv(ui: &mut egui::Ui, key: &str, value: &str) {
     ui.end_row();
 }
 
+fn kv_wrap(ui: &mut egui::Ui, key: &str, value: &str) {
+    ui.label(egui::RichText::new(key).weak());
+    ui.add(egui::Label::new(value).wrap());
+    ui.end_row();
+}
+
 fn nav_item(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
@@ -5848,6 +5870,11 @@ fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
                                 .filter_map(|c| c.as_str().map(str::to_string))
                                 .collect()
                         }),
+                        owned_by: m["owned_by"].as_str().unwrap_or("").to_string(),
+                        variant: m["variant"].as_str().unwrap_or("").to_string(),
+                        cache_key: m["cache_key"].as_str().unwrap_or("").to_string(),
+                        directory: m["directory"].as_str().unwrap_or("").to_string(),
+                        last_used: m["last_used"].as_str().unwrap_or("").to_string(),
                         preload: m["preload"].as_str().unwrap_or("").to_string(),
                         resident: resident_state.to_string(),
                         active_requests: m["active_requests"].as_i64().unwrap_or(0),
@@ -7703,35 +7730,56 @@ fn encode_path_segment(value: &str) -> String {
     out
 }
 
+/// Formats the clean API result. Skip reasons come from the daemon (`loaded`,
+/// `busy`, `preloading`, or a resolver error) instead of a generic label.
+fn format_clean_result(v: &Value) -> String {
+    let freed = v["freed_bytes"].as_f64().unwrap_or(0.0);
+    let results = v["results"].as_array().cloned().unwrap_or_default();
+    let removed = results
+        .iter()
+        .filter(|r| r["removed"].as_bool().unwrap_or(false))
+        .count();
+    let skipped: Vec<&Value> = results
+        .iter()
+        .filter(|r| !r["skipped"].as_str().unwrap_or("").is_empty())
+        .collect();
+    let mut note = format!("已清理 {removed} 个模型，释放 {}", fmt_bytes(freed));
+    if !skipped.is_empty() {
+        let reasons: Vec<String> = skipped
+            .iter()
+            .map(|r| {
+                let reason = match r["skipped"].as_str().unwrap_or("") {
+                    "loaded" => "已启动",
+                    "busy" => "推理中",
+                    "preloading" => "正在预加载",
+                    other => other,
+                };
+                let name = r["ref"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| r["requested_model"].as_str().filter(|s| !s.is_empty()))
+                    .unwrap_or("");
+                if name.is_empty() {
+                    reason.to_string()
+                } else {
+                    format!("{name}: {reason}")
+                }
+            })
+            .collect();
+        note.push_str(&format!(
+            "；跳过 {} 个（{}）",
+            skipped.len(),
+            reasons.join("、")
+        ));
+    }
+    note
+}
+
 fn spawn_clean(tx: Sender<Event>, ctx: egui::Context, refs: Vec<String>) {
     std::thread::spawn(move || {
         let body = serde_json::json!({ "refs": refs });
         let note = match post_json("/api/v1/models/clean", &body) {
-            Ok(v) => {
-                let freed = v["freed_bytes"].as_f64().unwrap_or(0.0);
-                let results = v["results"].as_array();
-                let removed = results
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter(|r| r["removed"].as_bool().unwrap_or(false))
-                            .count()
-                    })
-                    .unwrap_or(0);
-                let skipped = results
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter(|r| !r["skipped"].as_str().unwrap_or("").is_empty())
-                            .count()
-                    })
-                    .unwrap_or(0);
-                let mut note = format!("已清理 {removed} 个模型，释放 {}", fmt_bytes(freed));
-                if skipped > 0 {
-                    note.push_str(&format!("；跳过 {skipped} 个（已加载/占用中）"));
-                }
-                note
-            }
+            Ok(v) => format_clean_result(&v),
             Err(e) => format!("清理失败：{e}"),
         };
         let _ = tx.send(Event::CleanNote(note));

@@ -19,8 +19,9 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   resident state (`starting`, `ready`, `busy`, `stopping`) with the active
   request count; multi-select cache cleanup. Local rows show the upstream
   `weights_repo` as the model name and the bundle ref (`namespace/name:version`)
-  as secondary text; 查看信息 shows the Bundle ref, upstream model/source/
-  revision mapping. A cached
+  as secondary text; 详情 shows the Bundle ref, upstream model/source/
+  revision mapping, capabilities, owned_by, sizes, variant, and cache paths.
+  A cached
   model also offers **更多 → 重新同步**. It asks for confirmation: the
   default-checked **重新从 FlashHub 获取该模型的 bundle ref** option re-resolves
   the FlashHub model id (bypassing the cached alias, which otherwise persists)
@@ -90,7 +91,8 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   and log polling requests are not written to the log. The app detail also
   keeps the last setup log with its own 查看完整日志 entry.
 - **Settings** — service start/stop, auto-start, domestic mirrors, shared-cache
-  cleanup, WSL resources and firewall ports, theme (`Ctrl+T`), API docs.
+  cleanup, WSL resources and firewall ports, theme (`Ctrl+T`), and the
+  **关于** entry for API docs and the local console.
 
 Destructive actions (stop service, disable auto-start, unload model, quit) ask for
 confirmation; long operations show a progress overlay and a result toast.

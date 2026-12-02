@@ -594,7 +594,7 @@ $script:T = @{
     search = U "641C 7D22"
     use = U "4F7F 7528"
     more = U "66F4 591A"
-    info = U "67E5 770B 4FE1 606F"
+    info = U "8BE6 60C5"
     viewLog = U "67E5 770B 65E5 5FD7"
     unload = U "5378 8F7D"
     cleanSelected = U "6E05 7406 6240 9009"
@@ -627,9 +627,7 @@ $script:T = @{
     runInfo = U "8FD0 884C 4FE1 606F"
     unloadFail = U "5378 8F7D 5931 8D25"
     copyExample = U "590D 5236 793A 4F8B"
-    openApiDoc = U "6253 5F00 0020 0041 0050 0049 0020 6587 6863"
-    openModels = U "6253 5F00 6A21 578B 5217 8868"
-    openConsole = U "6253 5F00 672C 5730 63A7 5236 53F0"
+    console = U "672C 5730 63A7 5236 53F0"
     apiDoc = U "0041 0050 0049 0020 6587 6863"
     saveAs = U "53E6 5B58 4E3A 2026"
     latestLines = U "6700 65B0 0020 0033 0030 0030 0020 884C"
@@ -1259,17 +1257,7 @@ try {
         Click-Name $script:T.copyExample 5
         Start-Sleep -Milliseconds 400
         Check "use dialog copy example writes clipboard" ((Get-Clipboard) -match "curl") (Get-Clipboard)
-
-        $linksBefore = if (Test-Path $linkLog) { @(Get-Content $linkLog).Count } else { 0 }
-        Click-Name $script:T.openApiDoc 5
-        Click-Name $script:T.openModels 5
-        Click-Name $script:T.openConsole 5
-        Start-Sleep -Milliseconds 600
-        $links = if (Test-Path $linkLog) { @(Get-Content $linkLog) } else { @() }
-        $linksText = $links -join "`n"
-        Check "use dialog opens API docs link" ($linksText -match "/docs")
-        Check "use dialog opens model list link" ($linksText -match "/v1/models")
-        Check "use dialog opens local console link" ($links.Count -ge ($linksBefore + 3))
+        Check "use dialog example is only the inference request" (-not (Get-Clipboard).Contains("/v1/models")) (Get-Clipboard)
 
         Click-Name $script:T.x 5
         Start-Sleep -Milliseconds 400
@@ -1414,6 +1402,11 @@ try {
     Click-Name $script:T.apiDoc 5
     Start-Sleep -Milliseconds 500
     Check "settings API docs opens the link" ((Test-Path $linkLog) -and ((Get-Content $linkLog -Raw) -match "/docs"))
+
+    Click-Name $script:T.console 5
+    Start-Sleep -Milliseconds 500
+    $consoleLink = if (Test-Path $linkLog) { (Get-Content $linkLog | Select-Object -Last 1) } else { "" }
+    Check "settings local console opens the link" ($consoleLink.TrimEnd("/") -eq $ApiUrl.TrimEnd("/")) $consoleLink
 
     Click-Name $script:T.quit 5
     Check "quit confirmation dialog" (Wait-ForName $script:T.confirm 10)
