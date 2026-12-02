@@ -245,7 +245,19 @@ function Wait-ModelReady {
         Start-Sleep -Seconds 2
     } while ((Get-Date) -lt $deadline)
     return $false
-}function Get-Buttons {
+}function Get-ModelDisplayName {
+    param([string]$Ref)
+    try {
+        $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
+        $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+        if ($null -ne $row -and -not [string]::IsNullOrWhiteSpace($row.weights_repo)) {
+            return $row.weights_repo
+        }
+    } catch { }
+    return ""
+}
+
+function Get-Buttons {
     param([string]$Name)
     $out = @()
     $all = Get-All
@@ -1071,7 +1083,7 @@ try {
             Click-Tab $script:T.overview
             Click-Tab $script:T.models
             Check "model row before detail pull" (Wait-ForName $ModelRef 10)
-            Check "desktop shows the missing weights" (Wait-ForName $script:T.missingWeights 30)
+            Check "desktop shows the missing weights" (Wait-ForName $script:T.missingWeights 60)
             Start-Sleep -Seconds 1
             Click-RowButton $ModelRef $script:T.more 5
             Start-Sleep -Milliseconds 300
@@ -1084,14 +1096,18 @@ try {
                 Start-Sleep -Milliseconds 300
             }
 
-            # Manual load by reference from the local-models input.
+            # Manual load by model name from the local-models input. The field
+            # accepts the visible model name (weights repo) or a FlashHub
+            # namespace/model; the desktop resolves a cached row to its ref.
             $edit = Find-Edit 5
-            Check "local model reference field" ($null -ne $edit)
+            Check "local model field" ($null -ne $edit)
             if ($null -ne $edit) {
-                Set-EditText $edit $ModelRef
+                $loadText = Get-ModelDisplayName $ModelRef
+                Check "local model field has the model name" (-not [string]::IsNullOrWhiteSpace($loadText) -and $loadText -ne $ModelRef)
+                Set-EditText $edit $loadText
                 Start-Sleep -Milliseconds 300
                 Click-Name $script:T.load 5
-                Check "manual load by reference finishes" (Wait-ModelPreloaded $ModelRef 300)
+                Check "manual load by model name finishes" (Wait-ModelPreloaded $ModelRef 300)
             }
         }
     } else {

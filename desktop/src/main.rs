@@ -232,6 +232,25 @@ fn shared_weights_set(models: &[ModelRow]) -> HashSet<&str> {
     shared
 }
 
+/// The manual load field takes the model name shown in the local list (the
+/// upstream weights repo) or a FlashHub `namespace/model`. A cached row maps to
+/// its internal bundle ref so typing the visible name loads that exact ref;
+/// unknown values pass through to the server, which resolves hub model ids.
+fn manual_load_ref(input: &str, models: &[ModelRow]) -> String {
+    let text = input.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    let matching =
+        |m: &ModelRow| m.model_name.eq_ignore_ascii_case(text) || m.name.eq_ignore_ascii_case(text);
+    models
+        .iter()
+        .find(|m| matching(m) && m.ready())
+        .or_else(|| models.iter().find(|m| matching(m)))
+        .map(|m| m.name.clone())
+        .unwrap_or_else(|| text.to_string())
+}
+
 /// Sum bundle and per-model runtime bytes, counting each shared weights key
 /// once. Two bundle versions using the same source/repo@revision share one
 /// weights directory; runtime directories are per bundle/version.
@@ -2544,16 +2563,19 @@ impl App {
             ui.add_sized(
                 [width, 28.0],
                 egui::TextEdit::singleline(&mut self.load_ref)
-                    .hint_text("flashcli-bundle/<name>:<version>")
+                    .hint_text("namespace/model")
                     .vertical_align(egui::Align::Center)
                     .margin(egui::Margin::symmetric(8, 4)),
+            )
+            .on_hover_text(
+                "输入 FlashHub 模型 ID（namespace/model）或本地模型名称；加载时自动解析为缓存中的模型 bundle。",
             );
             let load_clicked = ui
                 .add_enabled_ui(!self.loading, |ui| ui.button("加载"))
                 .inner
                 .clicked();
             if load_clicked {
-                let ref_str = self.load_ref.trim().to_string();
+                let ref_str = manual_load_ref(&self.load_ref, &self.models);
                 if !ref_str.is_empty() {
                     self.spawn_job_ui(ui.ctx(), ref_str, false, "加载");
                 }
@@ -5122,6 +5144,12 @@ impl eframe::App for App {
                         if tab == Tab::Apps && !self.apps_loaded && !self.apps_loading {
                             self.reload_apps(ctx);
                         }
+                        if tab == Tab::Models {
+                            // The WebSocket models snapshot is throttled to
+                            // 30 s (cache walk cost); entering the page must
+                            // show the current cache state.
+                            spawn_models_refresh(self.tx.clone(), ctx.clone());
+                        }
                     }
                     ui.add_space(2.0);
                 }
@@ -7604,6 +7632,15 @@ fn spawn_health(tx: Sender<Event>, ctx: egui::Context) {
     std::thread::spawn(move || {
         let up = get_json_timeout("/health", 2).is_some();
         let _ = tx.send(Event::Health(up));
+        ctx.request_repaint();
+    });
+}
+
+fn spawn_models_refresh(tx: Sender<Event>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        if let Some(models) = get_json("/api/v1/models") {
+            let _ = tx.send(Event::Models(models));
+        }
         ctx.request_repaint();
     });
 }

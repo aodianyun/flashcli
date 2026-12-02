@@ -41,6 +41,33 @@ fn model_rows_keep_model_name_and_bundle_ref() {
 }
 
 #[test]
+fn manual_load_accepts_model_name_and_bundle_ref() {
+    let v = serde_json::json!({
+        "models": [{
+            "ref": "xym/granite-4.0-h-350m:1.0.0",
+            "weights_repo": "ibm-granite/granite-4.0-h-350m",
+            "bundle_cached": true,
+            "weights_cached": true,
+            "serve": true,
+        }]
+    });
+    let rows = parse_models(&v, None);
+    assert_eq!(
+        manual_load_ref("ibm-granite/granite-4.0-h-350m", &rows),
+        "xym/granite-4.0-h-350m:1.0.0"
+    );
+    assert_eq!(
+        manual_load_ref("  IBM-Granite/granite-4.0-h-350m ", &rows),
+        "xym/granite-4.0-h-350m:1.0.0"
+    );
+    assert_eq!(
+        manual_load_ref("xym/LightOnOCR-2-1B", &rows),
+        "xym/LightOnOCR-2-1B"
+    );
+    assert_eq!(manual_load_ref("   ", &rows), "");
+}
+
+#[test]
 fn catalog_rows_use_model_name_and_publisher() {
     let v = serde_json::json!({
         "total": 1,
