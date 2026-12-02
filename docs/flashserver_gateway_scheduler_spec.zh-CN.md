@@ -176,9 +176,10 @@ WS     /v1/realtime
 ```
 
 - `/v1/models` 和 `/v1/models/{id}` 由 host 拥有。列表来自 FlashHub `/models`
-  （由 flashserver 内部 device_id 过滤）加上本地缓存 bundle ref；设备未绑定
-  （`organization_id: 0`）时返回空模型列表，不回退到公共目录。`device_id` 不对外暴露。
-  带 `anthropic-version` 时返回 Anthropic 结构。
+  （由 flashserver 内部 device_id 过滤）加上本地已 preload 或 resident 的 bundle ref；
+  设备未绑定（`organization_id: 0`）时 catalog 不贡献条目，但本地 preload/resident 的
+  ref 仍会列出，不回退到公共目录。`device_id` 不对外暴露。带 `anthropic-version`
+  时返回 Anthropic 结构。
 - 标准路由只有在模型声明了对应 capability 时才可用；未声明时返回 capability
   错误，不会静默转发。
 - 其他 `/v1/*` 路径都是 **custom path**，由 bundle 的 `register_routes` 拥有。
@@ -297,8 +298,8 @@ bundle ref 才是缓存 key 和调度 key，不是展示名。
 
 规则：
 
-- 可以是 FlashHub `namespace/model` 或旧完整 bundle ref。上游 id 通过
-  `/api/v1/models/{namespace}/{model}` 解析；bundle ref 直通。
+- 可以是 FlashHub `namespace/model` 或旧完整 bundle ref。上游 id 通过 FlashHub
+  catalog（`GET /api/v1/catalog/{namespace}/{model}`）解析；bundle ref 直通。
 - body/form 和 query 同时出现时必须一致；不一致返回 `400 model_conflict`。
 - 转发前剥离 `model` query；path 和 body（包括 body/form 中原始的 `model`
   值）原样转发。解析后的 ref 只用于缓存、调度、租约和诊断。

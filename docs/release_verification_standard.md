@@ -70,17 +70,18 @@ use it for a real release.
 ## 4. Release sequence
 
 1. **Bump versions on `dev`** (§2) and commit.
-2. **Fast-forward `main`** to the validated `dev` commit
-   (`git switch main && git merge --ff-only dev`). This requires explicit
-   maintainer approval; never squash, never create a merge commit, and do not
-   push `main` without approval.
-3. **Check the live FlashHub index contract** (index JSON only, a few KiB):
+2. **Check the live FlashHub index contract on `dev`** (index JSON only, a few KiB):
 
    ```bash
    bash scripts/test.sh flashhub
    ```
 
-4. **Run the full gate on `main`** (§3). Do not tag or publish on a red gate.
+3. **Run the full gate on the `dev` tip** (§3). The marker must name that exact
+   commit. Do not move `main` or publish on a red gate.
+4. **Fast-forward `main`** to the validated `dev` commit
+   (`git switch main && git merge --ff-only dev`). This requires explicit
+   maintainer approval; never squash, never create a merge commit, and do not
+   push `main` without approval.
 5. **Build and verify the Windows installer from `main`** (on Windows):
 
    ```bash
@@ -89,7 +90,10 @@ use it for a real release.
 
    This builds the real desktop client and Inno Setup installer and checks the
    artifact name, PE/version metadata, and embedded input checksums. It needs
-   `dist/go` from step 4, `cargo`, and Inno Setup 6. In an elevated shell, run
+   `dist/go`, `cargo`, and Inno Setup 6. If the gate ran in a separate `dev`
+   worktree, run `bash scripts/build_go.sh` on `main` first so `dist/go` exists
+   in this worktree; `release_go.sh` rebuilds the published assets from source
+   anyway. In an elevated shell, run
    `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -InstallSmoke`
    to install the result, compare payload hashes, and record `install_smoke`.
    The result and `dist/windows-package.json` evidence are the upload artifact;
@@ -97,7 +101,7 @@ use it for a real release.
    `--upload`.
 
    The result is `dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe`
-   and it is the artifact passed to `release_go.sh` in step 7. If you rebuild it
+   and it is the artifact passed to `release_go.sh` in step 8. If you rebuild it
    manually, rerun `release-windows` so the evidence matches the new hash
    (`FLASHCLI_WINDOWS_EVIDENCE` overrides the evidence path).
 6. **Prepare release notes** (§5) against the previous published release.
