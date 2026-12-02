@@ -10,7 +10,7 @@ import (
 
 func fixturesDir(t *testing.T) string {
 	t.Helper()
-	return filepath.Join("..", "..", "..", "tests", "conformance", "fixtures")
+	return filepath.Join("..", "..", "..", "tests", "contract", "conformance", "fixtures")
 }
 
 func TestFixtureExecutionOK(t *testing.T) {

@@ -5,15 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/aodianyun/flashcli/go/internal/apps"
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
@@ -36,8 +37,8 @@ func TestHealthAndModels(t *testing.T) {
 		key  string
 	}{
 		{"/health", "status"},
-		{"/v1/models", "models"},
-		{"/v1/storage", "areas"},
+		{"/api/v1/models", "models"},
+		{"/api/v1/storage", "areas"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		rec := httptest.NewRecorder()
@@ -55,16 +56,6 @@ func TestHealthAndModels(t *testing.T) {
 	}
 }
 
-func TestNotImplemented(t *testing.T) {
-	s := &Server{Source: fakeSource{}}
-	req := httptest.NewRequest(http.MethodPost, "/v1/pull", nil)
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d", rec.Code)
-	}
-}
-
 type fakePuller struct{}
 
 func (fakePuller) Pull(ctx context.Context, ref string, opts host.PullOptions) (host.PullResult, error) {
@@ -75,9 +66,9 @@ func (fakePuller) Pull(ctx context.Context, ref string, opts host.PullOptions) (
 	return host.PullResult{BundleRoot: "/tmp/bundle", Checkpoint: "/tmp/weights"}, nil
 }
 
-func TestPullJob(t *testing.T) {
-	s := &Server{Source: fakeSource{}, Puller: fakePuller{}, Jobs: NewJobManager()}
-	req := httptest.NewRequest(http.MethodPost, "/v1/pull", strings.NewReader(`{"ref":"demo:1"}`))
+func TestPreloadJob(t *testing.T) {
+	s := newPreloadServer(t, fakePuller{})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", strings.NewReader(`{"ref":"demo:1"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
@@ -92,37 +83,37 @@ func TestPullJob(t *testing.T) {
 	if id == "" {
 		t.Fatal("missing job_id")
 	}
-	for i := 0; i < 50; i++ {
-		j, ok := s.Jobs.Get(id)
-		if ok {
-			j.mu.Lock()
-			state := j.State
-			j.mu.Unlock()
-			if state == "done" || state == "failed" {
-				if state != "done" {
-					t.Fatalf("job state=%s", state)
-				}
-				return
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
+	if state := waitJobState(t, s.Jobs, id); state != "done" {
+		t.Fatalf("job state=%s", state)
 	}
-	t.Fatal("job did not finish")
 }
 
 type fakeServe struct {
 	ref      string
 	endpoint string
 	stopped  bool
+	// healthy blocks Healthy until closed when non-nil (startup in progress).
+	healthy    chan struct{}
+	healthyErr error
+	lastLog    string
 }
 
-func (f *fakeServe) Ref() string                   { return f.ref }
-func (f *fakeServe) Endpoint() string              { return f.endpoint }
-func (f *fakeServe) PID() int                      { return 1234 }
-func (f *fakeServe) Healthy(context.Context) error { return nil }
-func (f *fakeServe) Running() bool                 { return !f.stopped }
-func (f *fakeServe) LastLog() string               { return "" }
-func (f *fakeServe) Stop(context.Context) error    { f.stopped = true; return nil }
+func (f *fakeServe) Ref() string      { return f.ref }
+func (f *fakeServe) Endpoint() string { return f.endpoint }
+func (f *fakeServe) PID() int         { return 1234 }
+func (f *fakeServe) Healthy(ctx context.Context) error {
+	if f.healthy != nil {
+		select {
+		case <-f.healthy:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return f.healthyErr
+}
+func (f *fakeServe) Running() bool              { return !f.stopped }
+func (f *fakeServe) LastLog() string            { return f.lastLog }
+func (f *fakeServe) Stop(context.Context) error { f.stopped = true; return nil }
 
 type fakeLauncher struct {
 	procs []*fakeServe
@@ -214,7 +205,7 @@ func TestGPUStatus(t *testing.T) {
 	s := &Server{Source: fakeSource{}, GPU: func(context.Context) ([]gpu.Device, error) {
 		return []gpu.Device{{Index: 0, Name: "GPU", MemoryTotal: 1024}}, nil
 	}}
-	req := httptest.NewRequest(http.MethodGet, "/v1/gpu", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/gpu", nil)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "GPU") {
@@ -226,7 +217,7 @@ func TestResourcesAndLoaded(t *testing.T) {
 	s := &Server{Source: fakeSource{}, GPU: func(context.Context) ([]gpu.Device, error) {
 		return []gpu.Device{{Index: 0, Name: "GPU", MemoryFree: 1024}}, nil
 	}, Manager: NewManager(&fakeLauncher{})}
-	for _, path := range []string{"/v1/resources", "/v1/models/loaded", "/v1/version"} {
+	for _, path := range []string{"/api/v1/resources", "/api/v1/version"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rec, req)
@@ -241,20 +232,23 @@ func TestInferEndpointRemoved(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/infer", strings.NewReader(`{}`))
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("status = %d", rec.Code)
+	// `/v1/infer` is not a host endpoint anymore. Unknown `/v1/*` paths are now
+	// custom passthrough, so the request fails model selection before any child
+	// is started.
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "model_required") {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
 func TestAuth(t *testing.T) {
 	s := &Server{Source: fakeSource{}, Token: "secret"}
-	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/models", nil)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	req = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/models", nil)
 	req.Header.Set("X-Flashcli-Token", "secret")
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
@@ -266,7 +260,7 @@ func TestAuth(t *testing.T) {
 func TestVRAMAdmission(t *testing.T) {
 	m := NewManagerWithOptions(&fakeLauncher{}, ManagerOptions{
 		GPU: func(context.Context) ([]gpu.Device, error) {
-			return []gpu.Device{{MemoryFree: 1024 * 1024 * 1024}}, nil
+			return []gpu.Device{{MemoryTotal: 1024 * 1024 * 1024}}, nil
 		},
 		Inspect: func(string) (BundleInfo, error) { return BundleInfo{MinVRAMMiB: 2048}, nil },
 	})
@@ -275,25 +269,27 @@ func TestVRAMAdmission(t *testing.T) {
 	}
 }
 
-// Only resources.min_vram_mib gates admission: no declared value means the
-// bundle is admitted, and the exact requirement needs no extra margin.
-func TestVRAMAdmissionUsesBundleRequirementOnly(t *testing.T) {
+// The explicit management load is a feasibility check against the largest
+// GPU's total VRAM; free VRAM and headroom belong to the scheduler.
+func TestVRAMFeasibilityUsesLargestTotal(t *testing.T) {
 	cases := []struct {
 		name  string
+		total int64
 		free  int64
 		min   int64
 		allow bool
 	}{
-		{name: "no requirement", free: 256 * 1024 * 1024, min: 0, allow: true},
-		{name: "exact match", free: 4096 * 1024 * 1024, min: 4096, allow: true},
-		{name: "one MiB short", free: 4095 * 1024 * 1024, min: 4096, allow: false},
+		{name: "no requirement", total: 256 * 1024 * 1024, min: 0, allow: true},
+		{name: "exact match", total: 4096 * 1024 * 1024, min: 4096, allow: true},
+		{name: "one MiB short", total: 4095 * 1024 * 1024, min: 4096, allow: false},
+		{name: "free VRAM does not matter", total: 4096 * 1024 * 1024, free: 0, min: 4096, allow: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			free := tc.free
+			total, free := tc.total, tc.free
 			m := NewManagerWithOptions(&fakeLauncher{}, ManagerOptions{
 				GPU: func(context.Context) ([]gpu.Device, error) {
-					return []gpu.Device{{MemoryFree: free}}, nil
+					return []gpu.Device{{MemoryTotal: total, MemoryFree: free}}, nil
 				},
 				Inspect: func(string) (BundleInfo, error) {
 					return BundleInfo{MinVRAMMiB: tc.min}, nil
@@ -310,54 +306,28 @@ func TestVRAMAdmissionUsesBundleRequirementOnly(t *testing.T) {
 	}
 }
 
-// An app model start must go through the same admission as a model-page load.
-func TestManagerLauncherSharesAdmission(t *testing.T) {
-	m := NewManagerWithOptions(&fakeLauncher{}, ManagerOptions{
-		MaxLoaded: 1,
-		GPU: func(context.Context) ([]gpu.Device, error) {
-			return []gpu.Device{{MemoryFree: 1024 * 1024 * 1024}}, nil
-		},
-		Inspect: func(string) (BundleInfo, error) { return BundleInfo{MinVRAMMiB: 2048}, nil },
+// A legacy bundle without min_vram_mib that OOMs during load must return the
+// reason and tell the bundle author to declare the requirement.
+func TestLegacyOOMErrorSuggestsMinVRAM(t *testing.T) {
+	launcher := &oomLauncher{}
+	m := NewManagerWithOptions(launcher, ManagerOptions{
+		Inspect: func(string) (BundleInfo, error) { return BundleInfo{}, nil },
 	})
-	launcher := managerLauncher{manager: m}
-	if _, err := launcher.StartWithOptions(context.Background(), "demo:1", modelrun.LoadOptions{}); !errors.Is(err, ErrResourceExhausted) {
-		t.Fatalf("app start error = %v", err)
-	}
-	if _, err := launcher.StartWithOptions(context.Background(), "demo:1", modelrun.LoadOptions{}); err == nil {
-		t.Fatal("expected the second start to be rejected too")
+	_, err := m.Load(context.Background(), "demo:1")
+	if err == nil || !strings.Contains(err.Error(), "min_vram_mib") {
+		t.Fatalf("error = %v, want min_vram_mib guidance", err)
 	}
 }
 
-// A successful app start is owned by the Manager; stopping it frees the slot.
-func TestManagerLauncherStopFreesSlot(t *testing.T) {
-	m := NewManagerWithOptions(&fakeLauncher{}, ManagerOptions{
-		MaxLoaded: 1,
-		GPU: func(context.Context) ([]gpu.Device, error) {
-			return []gpu.Device{{MemoryFree: 16 * 1024 * 1024 * 1024}}, nil
-		},
-		Inspect: func(string) (BundleInfo, error) { return BundleInfo{MinVRAMMiB: 1024}, nil },
-	})
-	launcher := managerLauncher{manager: m}
-	proc, err := launcher.StartWithOptions(context.Background(), "demo:1", modelrun.LoadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if proc.Endpoint() == "" || proc.PID() == 0 {
-		t.Fatalf("proc = %+v", proc)
-	}
-	if loaded, _ := m.Slots(); loaded != 1 {
-		t.Fatalf("loaded = %d, want 1", loaded)
-	}
-	if err := proc.Stop(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if loaded, _ := m.Slots(); loaded != 0 {
-		t.Fatalf("slot not freed: loaded = %d", loaded)
-	}
+type oomLauncher struct{}
+
+func (oomLauncher) Start(context.Context, string, int) (ServeProcess, error) {
+	return &fakeServe{
+		ref: "demo:1", endpoint: "http://127.0.0.1:1", stopped: true,
+		healthyErr: errors.New("unhealthy"), lastLog: "CUDA out of memory",
+	}, nil
 }
 
-// UnloadIfLoaded tells a per-request app service whether the Manager owned the
-// model, so a Stop falls back to the recorded PID only when it did not.
 func TestManagerUnloadIfLoaded(t *testing.T) {
 	m := NewManagerWithOptions(&fakeLauncher{}, ManagerOptions{
 		GPU: func(context.Context) ([]gpu.Device, error) {
@@ -463,38 +433,6 @@ func TestManagerModelPageOwnership(t *testing.T) {
 
 // The app launcher must record the owner from the request context so stopping
 // one app does not release a model another app still uses.
-func TestManagerLauncherRegistersAppOwner(t *testing.T) {
-	l := &fakeLauncher{}
-	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect})
-	launcher := managerLauncher{manager: m}
-	ctxA := apps.WithOwner(context.Background(), "app:a")
-	ctxB := apps.WithOwner(context.Background(), "app:b")
-	a, err := launcher.StartWithOptions(ctxA, "demo:1", modelrun.LoadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := launcher.StartWithOptions(ctxB, "demo:1", modelrun.LoadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(l.procs) != 1 {
-		t.Fatalf("processes = %d, want 1 shared", len(l.procs))
-	}
-	if err := a.Stop(ctxA); err != nil {
-		t.Fatal(err)
-	}
-	if l.procs[0].stopped {
-		t.Fatal("stopping app:a stopped a model still owned by app:b")
-	}
-	if err := b.Stop(ctxB); err != nil {
-		t.Fatal(err)
-	}
-	if !l.procs[0].stopped {
-		t.Fatal("stopping the last owner did not stop the model")
-	}
-}
-
-// Claiming a model that the Manager does not own must not start a duplicate.
 func TestManagerClaimOnlyForResidentModels(t *testing.T) {
 	l := &fakeLauncher{}
 	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect})
@@ -586,39 +524,25 @@ func TestManagerRestoreKeepsFailedModels(t *testing.T) {
 	}
 }
 
-func TestRestoreAppsOnlyWhenModelsWereRunning(t *testing.T) {
-	running := apps.AppState{State: apps.StateReady, Models: []apps.ModelState{{Ref: "a/one:1", PID: 12}}}
-	prepared := apps.AppState{State: apps.StateReady, Models: []apps.ModelState{{Ref: "a/one:1", Prepared: true}}}
-	stopped := apps.AppState{State: apps.StateStopped, Models: []apps.ModelState{{Ref: "a/one:1", PID: 12}}}
-	if !appWasRunning(running) {
-		t.Fatal("running app not detected")
-	}
-	if appWasRunning(prepared) {
-		t.Fatal("start=false app must not be restored")
-	}
-	if appWasRunning(stopped) {
-		t.Fatal("stopped app must not be restored")
-	}
-}
-
 // Re-syncing a cached version passes Force to the puller; a loaded model must
 // be unloaded first.
-func TestPullForceAndBusy(t *testing.T) {
+func TestPreloadForceAndBusy(t *testing.T) {
 	p := &capturePuller{}
-	s := &Server{Puller: p, Jobs: NewJobManager()}
-	req := httptest.NewRequest(http.MethodPost, "/v1/pull", strings.NewReader(`{"ref":"demo:1","force":true}`))
+	s := newPreloadServer(t, p)
+	h := s.Handler()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", strings.NewReader(`{"ref":"demo:1","force":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for !p.force && time.Now().Before(deadline) {
+	for !p.hasForce() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !p.force {
-		t.Fatal("pull did not receive force")
+	if !p.hasForce() {
+		t.Fatal("preload did not receive force")
 	}
 
 	m := NewManagerWithOptions(&fakeLauncher{}, ManagerOptions{Inspect: fakeInspect})
@@ -626,21 +550,30 @@ func TestPullForceAndBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Manager = m
-	req = httptest.NewRequest(http.MethodPost, "/v1/pull", strings.NewReader(`{"ref":"demo:1"}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", strings.NewReader(`{"ref":"demo:1","force":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusConflict {
-		t.Fatalf("loaded model pull status = %d, want 409", rec.Code)
+		t.Fatalf("loaded model force preload status = %d, want 409", rec.Code)
 	}
 }
 
 type capturePuller struct {
+	mu    sync.Mutex
 	force bool
 }
 
+func (p *capturePuller) hasForce() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.force
+}
+
 func (p *capturePuller) Pull(ctx context.Context, ref string, opts host.PullOptions) (host.PullResult, error) {
+	p.mu.Lock()
 	p.force = opts.Force
+	p.mu.Unlock()
 	if opts.Progress != nil {
 		opts.Progress(host.PullEvent{Phase: "done", Ref: ref})
 	}
@@ -672,65 +605,46 @@ func TestInspectBundleVRAM(t *testing.T) {
 	}
 }
 
-type gatePuller struct {
-	started chan struct{}
-	release chan struct{}
-}
-
-func (p *gatePuller) Pull(ctx context.Context, ref string, opts host.PullOptions) (host.PullResult, error) {
-	select {
-	case p.started <- struct{}{}:
-		<-p.release
-	default:
-	}
-	return host.PullResult{BundleRoot: "/tmp/bundle", Checkpoint: "/tmp/weights"}, nil
-}
-
-func TestPullRejectsConcurrent(t *testing.T) {
-	p := &gatePuller{started: make(chan struct{}), release: make(chan struct{})}
-	s := &Server{Source: fakeSource{}, Puller: p, Jobs: NewJobManager()}
-	post := func() int {
-		req := httptest.NewRequest(http.MethodPost, "/v1/pull", strings.NewReader(`{"ref":"demo:1"}`))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rec, req)
-		return rec.Code
-	}
-	if code := post(); code != http.StatusAccepted {
-		t.Fatalf("first pull status = %d", code)
-	}
-	<-p.started
-	if code := post(); code != http.StatusConflict {
-		t.Fatalf("concurrent pull status = %d, want 409", code)
-	}
-	close(p.release)
-	for i := 0; i < 100 && s.pullBusy.Load(); i++ {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if code := post(); code != http.StatusAccepted {
-		t.Fatalf("pull after completion status = %d", code)
-	}
-}
-func TestMirrorAPI(t *testing.T) {
+func TestSettingsAPI(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
-	s := &Server{}
+	s := &Server{Addr: "127.0.0.1:8790"}
 	call := func(method, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, "/v1/mirror", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req := httptest.NewRequest(method, "/api/v1/settings", reader)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		rec := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rec, req)
 		return rec
 	}
-	if rec := call(http.MethodGet, ""); rec.Code != http.StatusOK {
+	rec := call(http.MethodGet, "")
+	if rec.Code != http.StatusOK {
 		t.Fatalf("GET status = %d", rec.Code)
 	}
-	if rec := call(http.MethodPost, `{"enabled":true}`); rec.Code != http.StatusOK {
-		t.Fatalf("POST enable status = %d: %s", rec.Code, rec.Body.String())
+	for _, key := range []string{`"mirror"`, `"scheduler"`, `"server"`, `"paths"`, `"writable"`} {
+		if !strings.Contains(rec.Body.String(), key) {
+			t.Fatalf("GET settings missing %s: %s", key, rec.Body.String())
+		}
+	}
+
+	if rec := call(http.MethodPatch, `{"mirror":{"enabled":true}}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH enable status = %d: %s", rec.Code, rec.Body.String())
 	}
 	if rec := call(http.MethodGet, ""); !strings.Contains(rec.Body.String(), `"enabled":true`) {
 		t.Fatalf("GET after enable = %s", rec.Body.String())
 	}
-	if rec := call(http.MethodPost, `{"enabled":false}`); rec.Code != http.StatusOK {
-		t.Fatalf("POST disable status = %d", rec.Code)
+	if rec := call(http.MethodPatch, `{"mirror":{"enabled":false}}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH disable status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	if rec := call(http.MethodPatch, `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH empty status = %d, want 400", rec.Code)
+	}
+	if rec := call(http.MethodPatch, `{"scheduler":{"max_loaded":2}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH read-only scheduler status = %d, want 400", rec.Code)
 	}
 }

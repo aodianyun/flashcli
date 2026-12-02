@@ -51,6 +51,9 @@ type Options struct {
 	EnableAutostart  bool
 	DisableAutostart bool
 	PathEnv          string
+	// DeviceID is injected into the WSL service environment on Windows so the
+	// internal FlashHub identity survives WSL re-creation. Never persisted.
+	DeviceID string
 }
 
 // Run installs flashserver for the detected platform.

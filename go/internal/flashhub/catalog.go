@@ -46,7 +46,7 @@ type Version struct {
 	CreatedAt     string `json:"created_at,omitempty"`
 }
 
-// Repository is one public FlashHub repository.
+// Repository is one public FlashHub repository/model row.
 type Repository struct {
 	ID           int    `json:"id"`
 	Name         string `json:"name"`
@@ -55,13 +55,50 @@ type Repository struct {
 		Name        string `json:"name"`
 		DisplayName string `json:"display_name"`
 	} `json:"organization"`
-	ModelName     string    `json:"model_name"`
-	VersionCount  int       `json:"version_count"`
-	Downloads     int       `json:"downloads"`
-	UpdatedAt     string    `json:"updated_at,omitempty"`
-	LatestVersion string    `json:"latest_version,omitempty"`
-	Tags          []Tag     `json:"tags"`
-	Versions      []Version `json:"versions,omitempty"`
+	ModelName      string     `json:"model_name"`
+	ModelNameCount int        `json:"model_name_count,omitempty"`
+	Version        string     `json:"version,omitempty"`
+	VersionID      int        `json:"version_id,omitempty"`
+	VersionCount   int        `json:"version_count"`
+	Size           int64      `json:"size,omitempty"`
+	FileCount      int        `json:"file_count,omitempty"`
+	Downloads      int        `json:"downloads"`
+	UpdatedAt      string     `json:"updated_at,omitempty"`
+	LatestVersion  string     `json:"latest_version,omitempty"`
+	Tags           []Tag      `json:"tags"`
+	Versions       []Version  `json:"versions,omitempty"`
+	Publishes      []Publish  `json:"publishes,omitempty"`
+	Files          []FileInfo `json:"files,omitempty"`
+	GPUModels      []GPUModel `json:"gpu_models,omitempty"`
+	Platform       *Platform  `json:"platform,omitempty"`
+}
+
+// GPUModel is one FlashHub hardware/runtime cell.
+type GPUModel struct {
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// Platform is the source registry (ModelScope, HuggingFace, ...).
+type Platform struct {
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
+}
+
+// Publish is one repository publishing a model_name.
+type Publish struct {
+	Name  string `json:"name"`
+	Owner string `json:"owner"`
+}
+
+// FileInfo is one file in a model detail response.
+type FileInfo struct {
+	DownloadURL string `json:"download_url"`
+	FilePath    string `json:"file_path"`
+	FileSize    int64  `json:"file_size"`
+	MD5Hash     string `json:"md5_hash,omitempty"`
 }
 
 type catalogEnvelope struct {
@@ -71,10 +108,11 @@ type catalogEnvelope struct {
 }
 
 type repoList struct {
-	List     []Repository `json:"list"`
-	Total    int          `json:"total"`
-	Page     int          `json:"page"`
-	PageSize int          `json:"page_size"`
+	List           []Repository `json:"list"`
+	Total          int          `json:"total"`
+	Page           int          `json:"page"`
+	PageSize       int          `json:"page_size"`
+	OrganizationID int          `json:"organization_id,omitempty"`
 }
 
 type versionList struct {
@@ -98,15 +136,25 @@ func (c *Client) ListTags(ctx context.Context) ([]Tag, error) {
 	return tags, nil
 }
 
-// ListRepositories searches the public catalog.
-func (c *Client) ListRepositories(ctx context.Context, search string, tagID int, sort string, page, pageSize int) ([]Repository, int, error) {
+// ListModels searches the catalog, optionally filtered by device. An unbound
+// device (organization_id 0) is an empty result, not a public fallback: the
+// caller asked for this device's models. A blank deviceID explicitly asks for
+// the public catalog (CLI/no-device callers).
+func (c *Client) ListModels(ctx context.Context, deviceID, search string, tagID int, sort string, page, pageSize int) ([]Repository, int, int, error) {
+	return c.listModelsOnce(ctx, strings.TrimSpace(deviceID), search, tagID, sort, page, pageSize)
+}
+
+func (c *Client) listModelsOnce(ctx context.Context, deviceID, search string, tagID int, sort string, page, pageSize int) ([]Repository, int, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	u, err := url.Parse(WebAPIBase() + "/repositories")
+	u, err := url.Parse(WebAPIBase() + "/models")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	q := u.Query()
+	if deviceID = strings.TrimSpace(deviceID); deviceID != "" {
+		q.Set("device_id", deviceID)
+	}
 	if search = strings.TrimSpace(search); search != "" {
 		q.Set("search", search)
 	}
@@ -119,7 +167,7 @@ func (c *Client) ListRepositories(ctx context.Context, search string, tagID int,
 	if page < 1 {
 		page = 1
 	}
-	if pageSize < 1 {
+	if pageSize < 1 || pageSize > 100 {
 		pageSize = 20
 	}
 	q.Set("page", strconv.Itoa(page))
@@ -128,7 +176,7 @@ func (c *Client) ListRepositories(ctx context.Context, search string, tagID int,
 
 	var out repoList
 	if err := c.catalogGet(ctx, u.String(), &out); err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	if out.List == nil {
 		// The API returns "list": null for no matches; keep the JSON contract
@@ -138,40 +186,76 @@ func (c *Client) ListRepositories(ctx context.Context, search string, tagID int,
 	for i := range out.List {
 		normalizeRepo(&out.List[i])
 	}
-	return out.List, out.Total, nil
+	return out.List, out.Total, out.OrganizationID, nil
 }
 
-// GetRepository returns one repository with its version list.
-func (c *Client) GetRepository(ctx context.Context, id int) (Repository, error) {
+// GetModel resolves one model_name to a concrete public repository/version.
+func (c *Client) GetModel(ctx context.Context, namespace, model, version, repo string) (Repository, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	var repo Repository
-	if err := c.catalogGet(ctx, fmt.Sprintf("%s/repositories/%d", WebAPIBase(), id), &repo); err != nil {
+	base := WebAPIBase() + "/models/" + url.PathEscape(strings.Trim(namespace, "/")) + "/" + url.PathEscape(strings.Trim(model, "/"))
+	u, err := url.Parse(base)
+	if err != nil {
 		return Repository{}, err
 	}
-	normalizeRepo(&repo)
-	return repo, nil
+	q := u.Query()
+	if version = strings.TrimSpace(version); version != "" {
+		q.Set("version", version)
+	}
+	if repo = strings.TrimSpace(repo); repo != "" {
+		q.Set("repo", repo)
+	}
+	u.RawQuery = q.Encode()
+
+	var out Repository
+	if err := c.catalogGet(ctx, u.String(), &out); err != nil {
+		return Repository{}, err
+	}
+	normalizeRepo(&out)
+	return out, nil
 }
 
-// ListVersions returns the versions of one repository.
-func (c *Client) ListVersions(ctx context.Context, id, page, pageSize int) ([]Version, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+// PutDevice reports this host to FlashHub. It is idempotent.
+func (c *Client) PutDevice(ctx context.Context, deviceID, gpuModel, deviceName, cliVersion string) error {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	if page < 1 {
-		page = 1
+	body, err := json.Marshal(map[string]string{
+		"gpu_model":   strings.TrimSpace(gpuModel),
+		"device_name": strings.TrimSpace(deviceName),
+		"cli_version": strings.TrimSpace(cliVersion),
+	})
+	if err != nil {
+		return err
 	}
-	if pageSize < 1 {
-		pageSize = 20
+	rawURL := WebAPIBase() + "/devices/" + url.PathEscape(strings.TrimSpace(deviceID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, rawURL, strings.NewReader(string(body)))
+	if err != nil {
+		return err
 	}
-	u := fmt.Sprintf("%s/repositories/%d/versions?page=%d&page_size=%d", WebAPIBase(), id, page, pageSize)
-	var out versionList
-	if err := c.catalogGet(ctx, u, &out); err != nil {
-		return nil, 0, err
+	req.Header.Set("Content-Type", "application/json")
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
 	}
-	if out.List == nil {
-		out.List = []Version{}
+	client := c.HTTP
+	if client == nil {
+		client = http.DefaultClient
 	}
-	return out.List, out.Total, nil
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+	}
+	var env catalogEnvelope
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		return fmt.Errorf("FlashHub device response is not JSON: %w", err)
+	}
+	if env.Code != nil && *env.Code != 0 {
+		return fmt.Errorf("FlashHub API error (code=%d): %s", *env.Code, env.Message)
+	}
+	return nil
 }
 
 func (c *Client) catalogGet(ctx context.Context, rawURL string, out any) error {
@@ -217,5 +301,8 @@ func normalizeRepo(r *Repository) {
 	}
 	if len(r.Versions) > 0 {
 		r.LatestVersion = r.Versions[0].Version
+	}
+	if r.LatestVersion == "" {
+		r.LatestVersion = r.Version
 	}
 }

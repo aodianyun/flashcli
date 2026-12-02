@@ -12,7 +12,7 @@ import (
 
 func fixtureRoot(t *testing.T) string {
 	t.Helper()
-	abs, err := filepath.Abs(filepath.Join("..", "..", "..", "tests", "conformance", "fixtures", "exec_echo"))
+	abs, err := filepath.Abs(filepath.Join("..", "..", "..", "tests", "contract", "conformance", "fixtures", "exec_echo"))
 	if err != nil {
 		t.Fatal(err)
 	}

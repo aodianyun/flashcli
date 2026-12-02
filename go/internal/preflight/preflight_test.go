@@ -29,6 +29,15 @@ func TestVariantDirName(t *testing.T) {
 	}
 }
 
+func TestHostEnvKeyForOS(t *testing.T) {
+	if got := HostEnvKeyForOS("89", "130", "Linux", "amd64", ""); got != "sm89-cu130-linux-x86_64" {
+		t.Fatalf("gpu key = %q", got)
+	}
+	if got := HostEnvKeyForOS("", "", "linux", "arm64", "312"); got != "cpu-linux-aarch64-py312" {
+		t.Fatalf("cpu key = %q", got)
+	}
+}
+
 func TestScoreEnvKeyMatch(t *testing.T) {
 	host, _ := ParseEnvKey("sm89-cu124-linux-x86_64-py312")
 	exact, _ := ParseEnvKey("sm89-cu124-linux-x86_64-py312")

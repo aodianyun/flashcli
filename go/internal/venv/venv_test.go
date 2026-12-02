@@ -195,7 +195,7 @@ func TestLineWriterPercent(t *testing.T) {
 }
 func TestStreamRunnerPTYPercent(t *testing.T) {
 	if _, err := exec.LookPath("script"); err != nil {
-		t.Skip("script not installed")
+		t.Fatal("dev/pr profile requires util-linux `script`")
 	}
 	var updates []string
 	ctx := progress.WithSink(context.Background(), func(u progress.Update) {

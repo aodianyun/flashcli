@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
@@ -18,6 +19,12 @@ import (
 )
 
 func main() {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("panic: %v\n%s", recovered, debug.Stack())
+			os.Exit(1)
+		}
+	}()
 	configPath := flag.String("config", "", "JSON config file")
 	addr := flag.String("addr", "", "HTTP listen address (default 127.0.0.1:8790)")
 	token := flag.String("token", "", "local API token")
@@ -49,6 +56,9 @@ func main() {
 	}
 	if cfg.Addr == "" {
 		cfg.Addr = "127.0.0.1:8790"
+	}
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("invalid config: %v", err)
 	}
 	// Apply ~/.flashcli/mirror.env (or install.sh --mirror defaults) before any
 	// bundle/weight download uses PIP_INDEX_URL / HF_ENDPOINT.

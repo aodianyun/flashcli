@@ -18,7 +18,7 @@ func TestDirUsageDedupesHardlinks(t *testing.T) {
 	}
 	second := filepath.Join(dir, "hardlink.bin")
 	if err := os.Link(first, second); err != nil {
-		t.Skipf("hardlink unavailable: %v", err)
+		t.Fatalf("hardlink unavailable: %v", err)
 	}
 	info, err := os.Stat(first)
 	if err != nil {
@@ -45,7 +45,7 @@ func TestStorageDedupesAcrossAreas(t *testing.T) {
 	}
 	second := filepath.Join(cache, "torch.bin")
 	if err := os.Link(first, second); err != nil {
-		t.Skipf("hardlink unavailable: %v", err)
+		t.Fatalf("hardlink unavailable: %v", err)
 	}
 	info, err := os.Stat(first)
 	if err != nil {

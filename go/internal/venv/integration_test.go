@@ -1,3 +1,5 @@
+//go:build live
+
 package venv
 
 import (
@@ -6,16 +8,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/manifest"
+	"github.com/aodianyun/flashcli/go/internal/uv"
 )
 
-// Opt-in: FLASHCLI_UV_TEST=1 (needs uv + the PyPI mirror). Creates a minimal
-// venv (flashcli-bundle[infer] only) with the uv backend and checks reuse.
+// Live profile: creates a minimal venv (flashcli-bundle[infer] only) with the
+// uv backend and checks reuse.
 func TestUVVenvIntegration(t *testing.T) {
-	if os.Getenv("FLASHCLI_UV_TEST") != "1" {
-		t.Skip("set FLASHCLI_UV_TEST=1 to create a uv venv")
-	}
 	base := ""
 	for _, name := range []string{"python3.12", "python3"} {
 		if p, err := exec.LookPath(name); err == nil {
@@ -24,14 +25,28 @@ func TestUVVenvIntegration(t *testing.T) {
 		}
 	}
 	if base == "" {
-		t.Skip("no python3")
+		t.Fatal("live profile requires python3")
 	}
-	if _, err := exec.LookPath("uv"); err != nil {
-		t.Skip("uv not on PATH")
+	ctx := context.Background()
+	var uvBin string
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		uvBin, err = uv.Ensure(ctx, true, true)
+		if err == nil {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
 	}
-	specDir := "/app/flashcli/flashcli-bundle"
+	if err != nil {
+		t.Fatalf("resolve uv: %v", err)
+	}
+	t.Setenv("FLASHCLI_UV_BIN", uvBin)
+	specDir, err := filepath.Abs(filepath.Join("..", "..", "..", "flashcli-bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(specDir); err != nil {
-		t.Skip("no local flashcli-bundle checkout")
+		t.Fatalf("no local flashcli-bundle checkout: %v", err)
 	}
 	home := t.TempDir()
 	t.Setenv("FLASHCLI_HOME", home)
@@ -45,7 +60,6 @@ func TestUVVenvIntegration(t *testing.T) {
 		"python_abi":          "312",
 		"python_dependencies": map[string]any{"pip": []any{}},
 	}}
-	ctx := context.Background()
 	py, err := Ensure(ctx, "uvtest-local", m, Options{Quiet: true, NoAutoInstall: true, BasePython: base})
 	if err != nil {
 		t.Fatal(err)

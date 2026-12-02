@@ -41,4 +41,17 @@ func TestSystemdUnit(t *testing.T) {
 			t.Fatalf("unit missing %q:\n%s", want, unit)
 		}
 	}
+	if strings.Contains(unit, "FLASHCLI_DEVICE_ID") {
+		t.Fatalf("unit must not inject a device id without host facts:\n%s", unit)
+	}
+}
+
+func TestSystemdUnitInjectsDeviceID(t *testing.T) {
+	unit := systemdUnit(Options{
+		Home: "/root/.flashcli", ServiceName: "flashserver",
+		ConfigPath: "/etc/flashserver/config.json", DeviceID: "flc_deadbeef",
+	}, "/usr/local/bin")
+	if !strings.Contains(unit, "Environment=FLASHCLI_DEVICE_ID=flc_deadbeef\n") {
+		t.Fatalf("unit missing device id environment:\n%s", unit)
+	}
 }

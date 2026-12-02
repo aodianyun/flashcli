@@ -1,11 +1,8 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"embed"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -28,11 +25,7 @@ var webFS embed.FS
 var openapiDoc []byte
 
 func (s *Server) apiDocs(w http.ResponseWriter, _ *http.Request) {
-	blob, err := readWeb("docs.html")
-	if err != nil {
-		http.NotFound(w, nil)
-		return
-	}
+	blob := docsGeneratedBytes()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(blob)
@@ -280,62 +273,4 @@ func readWeb(name string) ([]byte, error) {
 		}
 	}
 	return webFS.ReadFile("web/" + name)
-}
-
-// uiChat forwards one OpenAI chat request to a loaded model. It exists so the
-// local console can talk to model endpoints without CORS; the public contract
-// remains "load returns an endpoint".
-func (s *Server) uiChat(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Ref  string          `json:"ref"`
-		Body json.RawMessage `json:"body"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Ref == "" || len(req.Body) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref and body are required"})
-		return
-	}
-	if s.Manager == nil {
-		writeError(w, http.StatusNotImplemented, errors.New("model manager is not configured"))
-		return
-	}
-	endpoint, ok := s.Manager.Endpoint(req.Ref)
-	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "model is not loaded"})
-		return
-	}
-	up, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint+"/v1/chat/completions", bytes.NewReader(req.Body))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	up.Header.Set("Content-Type", "application/json")
-	if accept := r.Header.Get("Accept"); accept != "" {
-		up.Header.Set("Accept", accept)
-	}
-	resp, err := http.DefaultClient.Do(up)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err)
-		return
-	}
-	defer resp.Body.Close()
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		w.Header().Set("Content-Type", ct)
-	}
-	w.WriteHeader(resp.StatusCode)
-	flusher, _ := w.(http.Flusher)
-	buf := make([]byte, 32*1024)
-	for {
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, err := w.Write(buf[:n]); err != nil {
-				return
-			}
-			if flusher != nil {
-				flusher.Flush()
-			}
-		}
-		if readErr != nil {
-			return
-		}
-	}
 }

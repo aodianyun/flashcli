@@ -1,0 +1,98 @@
+package server
+
+import (
+	"context"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/device"
+	"github.com/aodianyun/flashcli/go/internal/preflight"
+	"github.com/aodianyun/flashcli/go/internal/version"
+)
+
+// deviceIdentity is resolved once per daemon and never persisted. The public
+// API does not expose device_id; it is only used for FlashHub outbound calls.
+type deviceIdentity struct {
+	ID       string
+	Source   string
+	Kind     string
+	GPUModel string
+	CPUModel string
+}
+
+func (s *Server) ensureDeviceIdentity(ctx context.Context) deviceIdentity {
+	s.deviceOnce.Do(func() {
+		if s.DeviceID != "" {
+			s.deviceID = s.DeviceID
+			s.deviceIDSource = "configured"
+			return
+		}
+		inv := s.inventory(ctx)
+		gpuModel := ""
+		for _, d := range inv.Devices {
+			if d.Kind != "cuda" || d.ID != "0" {
+				continue
+			}
+			sm := strings.ReplaceAll(d.ComputeCap, ".", "")
+			if sm != "" {
+				gpuModel = preflight.HostEnvKeyFor(sm, inv.CUDATag, "")
+			}
+			break
+		}
+		if len(inv.GPUUUIDs) > 0 && gpuModel == "" {
+			gpuModel = "unknown"
+		}
+		facts := device.Facts{
+			Host:     device.ResolveHostUUID(ctx),
+			GPUModel: gpuModel,
+			GPUUUIDs: inv.GPUUUIDs,
+			CPUModel: inv.CPUModel,
+		}
+		result, err := device.Resolve(os.Getenv("FLASHCLI_DEVICE_ID"), facts)
+		if err != nil {
+			log.Printf("device identity unavailable: %v", err)
+			return
+		}
+		s.deviceID = result.DeviceID
+		s.deviceIDSource = result.Source
+		s.deviceKind = result.Kind
+		s.deviceGPUModel = result.GPUModel
+		s.deviceCPUModel = result.CPUModel
+		log.Printf("device identity ready source=%s kind=%s gpu_model=%s", result.Source, result.Kind, result.GPUModel)
+	})
+	return deviceIdentity{
+		ID:       s.deviceID,
+		Source:   s.deviceIDSource,
+		Kind:     s.deviceKind,
+		GPUModel: s.deviceGPUModel,
+		CPUModel: s.deviceCPUModel,
+	}
+}
+
+// deviceQueryID is the internal filter for FlashHub catalog requests.
+func (s *Server) deviceQueryID(ctx context.Context) string {
+	return s.ensureDeviceIdentity(ctx).ID
+}
+
+// reportDevice publishes this host's binding facts to FlashHub. The id is
+// idempotent; failures are logged and never block the gateway.
+func (s *Server) reportDevice(ctx context.Context) {
+	if s.Catalog == nil {
+		return
+	}
+	identity := s.ensureDeviceIdentity(ctx)
+	if identity.ID == "" {
+		return
+	}
+	hostname, _ := os.Hostname()
+	gpuModel := identity.GPUModel
+	if gpuModel == "" {
+		gpuModel = identity.CPUModel
+	}
+	if err := s.Catalog.PutDevice(ctx, identity.ID, gpuModel, hostname, version.Version); err != nil {
+		log.Printf("device report failed: %v", err)
+		return
+	}
+	log.Printf("device report ok id=%s gpu_model=%s", identity.ID, gpuModel)
+}
