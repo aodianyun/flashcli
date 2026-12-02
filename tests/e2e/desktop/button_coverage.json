@@ -13,13 +13,13 @@
     {"site": "load_progress#关闭提示", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_request_test.ps1", "check": "failure notice can be dismissed"},
 
     {"site": "local_models#使用", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog"},
-    {"site": "local_models#加载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "manual load by reference finishes"},
+    {"site": "local_models#加载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "manual load by model name finishes"},
     {"site": "local_models#卸载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "unload dialog has graceful and forced choices"},
     {"site": "local_models#更多", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "unload dialog has graceful and forced choices"},
     {"site": "local_models#查看信息", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "model info dialog"},
     {"site": "local_models#查看日志", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "model log page"},
     {"site": "local_models#清理所选", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "model cleanup action is present"},
-    {"site": "local_models#重新同步", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "resync finishes"},
+    {"site": "local_models#重新同步", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "resync dialog opens"},
 
     {"site": "logs_page#另存为…", "scope": "external", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "logs save-as writes flashserver.log"},
     {"site": "logs_page#最新 300 行", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "logs latest 300 resets the note"},
@@ -71,6 +71,10 @@
     {"site": "show_options_dialog#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "options dialog closes with the title-bar button"},
     {"site": "show_options_dialog#恢复默认", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "options dialog reopens"},
     {"site": "show_options_dialog#保存", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "options save closes the dialog"},
+
+    {"site": "show_resync_dialog#×", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "resync dialog closes with the title-bar button"},
+    {"site": "show_resync_dialog#取消", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "resync dialog cancelled"},
+    {"site": "show_resync_dialog#开始重新同步", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "resync finishes"},
 
     {"site": "show_use_dialog#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog close button"},
     {"site": "show_use_dialog#复制地址", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "use dialog copy endpoint writes clipboard"},

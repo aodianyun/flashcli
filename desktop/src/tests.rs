@@ -68,6 +68,50 @@ fn manual_load_accepts_model_name_and_bundle_ref() {
 }
 
 #[test]
+fn resync_hub_reference_needs_a_published_model() {
+    let v = serde_json::json!({
+        "models": [
+            {
+                "ref": "xym/granite-4.0-h-350m:1.0.0",
+                "weights_repo": "ibm-granite/granite-4.0-h-350m",
+                "bundle_cached": true,
+                "weights_cached": true,
+                "serve": true,
+            },
+            {
+                "ref": "demo:1",
+                "weights_repo": "",
+                "bundle_cached": true,
+                "weights_cached": true,
+            },
+            {
+                "ref": "C:/bundles/demo",
+                "weights_repo": "demo/model",
+                "bundle_cached": true,
+                "weights_cached": true,
+            },
+            {
+                "ref": "xym/noweights:1.0.0",
+                "weights_repo": "",
+                "bundle_cached": true,
+                "weights_cached": true,
+            }
+        ]
+    });
+    let rows = parse_models(&v, None);
+    assert_eq!(
+        hub_model_reference(&rows[0]),
+        Some((
+            "ibm-granite/granite-4.0-h-350m".to_string(),
+            "xym/granite-4.0-h-350m".to_string()
+        ))
+    );
+    assert_eq!(hub_model_reference(&rows[1]), None);
+    assert_eq!(hub_model_reference(&rows[2]), None);
+    assert_eq!(hub_model_reference(&rows[3]), None);
+}
+
+#[test]
 fn catalog_rows_use_model_name_and_publisher() {
     let v = serde_json::json!({
         "total": 1,

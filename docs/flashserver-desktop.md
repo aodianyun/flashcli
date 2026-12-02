@@ -21,9 +21,12 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   `weights_repo` as the model name and the bundle ref (`namespace/name:version`)
   as secondary text; 查看信息 shows the Bundle ref, upstream model/source/
   revision mapping. A cached
-  model also offers **更多 → 重新同步**, which force-re-downloads its bundle
-  tree/weights (`/api/v1/models/preload {"force":true}`); use it only as a repair for a
-  mutable revision, not instead of a new bundle version. The **加载** field in
+  model also offers **更多 → 重新同步**. It asks for confirmation: the
+  default-checked **重新从 FlashHub 获取该模型的 bundle ref** option re-resolves
+  the FlashHub model id (bypassing the 30-minute alias cache) and pulls a new
+  default version when one exists; the old version stays cached. Without it,
+  the pinned ref is force-re-downloaded as a repair for a mutable revision,
+  not as a version update. The **加载** field in
   the local list takes a FlashHub model id (`namespace/model`) or a cached
   model name; a cached name resolves to its stored bundle ref, and unknown
   values go to the server for hub resolution. 使用 → **请求测试**
@@ -169,7 +172,9 @@ process (`-Flow`):
 
 | Flow | What it proves |
 |------|----------------|
-| `models` | Unloaded model: detail → options (`恢复默认`/`保存`/close), resync (forced preload), a real repair pull (one weight file removed, then the detail `加载` button), and manual load by model name. |
+| `preload` | Resync confirmation (forced preload; the default FlashHub option re-resolves the bundle ref), a real repair pull (one weight file removed, then the detail `加载` button), and manual load by model name. |
+| `models` | Unloaded model: detail → options (`恢复默认`/`保存`/close). |
+| `unload` | Resident disposable model: unload dialog cancel; a real stop/delete with a non-cancel mode. |
 | `app` | Real application lifecycle: list → select → install (daemon job; the external npm installer is skipped through the product's "skip script" path) → configure (first run) → configure (rerun) → uninstall → reinstall → configure → uninstall. The full-log dialog, setup dialog, and uninstall dialog are all clicked. |
 | `ui` (default) | All five tabs, overview cards and layout, apps list/search/refresh, use/info/model-log dialogs, resident cleanup exclusion, unload graceful/forced choices, FlashHub controls, service-log page and clear, settings controls, theme switch, cache dialog, quit dialog, and return to overview. |
 | `hub` | Real FlashHub search and download, plus the multi-connection download path. Heavy and requires a device-bound catalog (an unbound device lists no models); enable with `FLASHCLI_DESKTOP_HUB=1`. |
