@@ -47,13 +47,14 @@ The remainder of this document describes **only Python engine mode**.
 
 ### 1.1 Category supplements
 
-LLM, ASR, TTS, OCR, audio-separation, and video-erase bundles have additional serving requirements. Follow the matching supplement in addition to this document:
+LLM, ASR, TTS, OCR, audio-separation, video-generation, and video-erase bundles have additional serving requirements. Follow the matching supplement in addition to this document:
 
 - [bundle_llm_standard.md](bundle_llm_standard.md)
 - [bundle_asr_standard.md](bundle_asr_standard.md)
 - [bundle_tts_standard.md](bundle_tts_standard.md)
 - [bundle_ocr_standard.md](bundle_ocr_standard.md)
 - [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md)
+- [bundle_video_standard.md](bundle_video_standard.md)
 - [bundle_video_erase_standard.md](bundle_video_erase_standard.md)
 
 These categories may expose native routes through `register_routes` (for example `/v1/ocr*`, `/v1/audio/spec`, `/v1/audio/separations`, `/v1/video/erase*`). The flashserver `/v1` gateway forwards these custom paths and methods to the model's serve endpoint; no per-route gateway allowlist is required.

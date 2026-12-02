@@ -41,13 +41,14 @@ host 打印 bundle 端点且不做反向代理，协议完全由 bundle 拥有�
 
 ### 1.1 分类补充规范
 
-LLM、ASR、TTS、OCR、音频分离、视频擦除 bundle 还有额外的服务要求，需同时遵循对应分类规范：
+LLM、ASR、TTS、OCR、音频分离、视频生成、视频擦除 bundle 还有额外的服务要求，需同时遵循对应分类规范：
 
 - [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md)
 - [bundle_asr_standard.zh-CN.md](bundle_asr_standard.zh-CN.md)
 - [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md)
 - [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md)
 - [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md)
+- [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md)
 - [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md)
 
 这些分类可通过 `register_routes` 暴露原生路由（如 `/v1/ocr*`、`/v1/audio/spec`、`/v1/audio/separations`、`/v1/video/erase*`）。flashserver `/v1` 网关会把这些自定义路径和方法透传到模型 serve 端点，不需要网关侧逐路由白名单。
