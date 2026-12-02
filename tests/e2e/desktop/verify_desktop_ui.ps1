@@ -1309,7 +1309,8 @@ try {
     Click-Name $script:T.info 5
     Check "small window: detail dialog opens" (Wait-ForName $script:T.modelDetail 10)
     if ($null -ne (Find-Name $script:T.modelDetail 2)) {
-        # The body scrolls inside the viewport; the title stays visible.
+        # A resident model has a scrollable body and no disk-action footer;
+        # the fixed title must stay inside the viewport.
         Assert-InWindow (Find-Name $script:T.modelDetail 2) "small window: detail header inside"
         Click-Name $script:T.x 5
         Start-Sleep -Milliseconds 300

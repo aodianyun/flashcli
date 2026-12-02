@@ -3245,7 +3245,7 @@ impl App {
                 ui.add_space(12.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, true])
-                    .max_height(dialog_max_height(ui.ctx()) - 96.0)
+                    .max_height((ui.available_height() - 84.0).max(120.0))
                     .show(ui, |ui| {
                 let title = if model.model_name.is_empty() {
                     model.name.clone()
@@ -3399,6 +3399,7 @@ impl App {
                         });
                 }
 
+                    });
                 if !model.loaded {
                     ui.add_space(16.0);
                     ui.separator();
@@ -3431,7 +3432,6 @@ impl App {
                         }
                     });
                 }
-                    });
             });
         if close {
             self.model_detail = None;
