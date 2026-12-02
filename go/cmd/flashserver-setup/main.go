@@ -27,7 +27,7 @@ func run() int {
 	flag.StringVar(&opts.Prefix, "prefix", "/usr/local", "installation prefix")
 	flag.StringVar(&opts.Home, "home", "", "FLASHCLI_HOME for the service")
 	flag.StringVar(&opts.User, "user", "", "service user")
-	flag.StringVar(&opts.Distro, "distro", "flashserver_ubuntu", "WSL distribution")
+	flag.StringVar(&opts.Distro, "distro", "", "WSL distribution (default: the recorded FlashServer distribution or flashserver_ubuntu)")
 	flag.StringVar(&opts.Addr, "addr", "127.0.0.1:8790", "flashserver listen address")
 	flag.StringVar(&opts.Token, "token", "", "local API token (generated when omitted)")
 	flag.StringVar(&opts.ServiceName, "service-name", "flashserver", "service name")
@@ -52,6 +52,11 @@ func run() int {
 	cancelPath := flag.String("cancel-file", "", "watch this file for a setup cancellation request")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "distro" {
+			opts.DistroExplicit = true
+		}
+	})
 	opts.CancelFile = *cancelPath
 	if *showVersion {
 		fmt.Println(version.Version)

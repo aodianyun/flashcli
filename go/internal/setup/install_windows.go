@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,7 +15,9 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
@@ -23,55 +26,215 @@ import (
 
 // resolveDistro keeps existing Ubuntu installs working while new installs use
 // a dedicated flashserver_ubuntu distro. WSL has no in-place rename.
-func resolveDistro(ctx context.Context, _ Env, opts Options) Options {
-	if opts.Distro != "" && opts.Distro != "flashserver_ubuntu" {
+func resolveDistro(_ context.Context, _ Env, opts Options) Options {
+	if opts.DistroExplicit {
 		return opts
 	}
-	if wslNamedExists(ctx, "flashserver_ubuntu") {
+	if marked := readDistroMarker(); marked != "" {
+		opts.Distro = marked
+	} else if legacy := legacyDistroFromKeepalive(); legacy != "" {
+		// Older FlashServer releases recorded their WSL target only in the
+		// generated keepalive script. Reading it does not start the distro.
+		opts.Distro = legacy
+	} else {
 		opts.Distro = "flashserver_ubuntu"
-		return opts
 	}
-	if wslNamedExists(ctx, "Ubuntu") && wslNamedHasConfig(ctx, "Ubuntu", opts.ConfigPath) {
-		opts.Distro = "Ubuntu"
-		return opts
-	}
-	opts.Distro = "flashserver_ubuntu"
 	return opts
 }
 
-func wslNamedExists(ctx context.Context, name string) bool {
-	c, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	return exec.CommandContext(c, sysExe("wsl.exe"), "-d", name, "-u", "root", "--", "true").Run() == nil
-}
-
-// wslDistroRegistered checks `wsl -l -q` without starting the distro.
-func wslDistroRegistered(ctx context.Context, name string) bool {
-	c, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(c, sysExe("wsl.exe"), "-l", "-q").Output()
-	if err != nil {
-		return false
+func writeDistroMarker(name string) error {
+	if err := checkDistroMarker(name); err != nil {
+		return err
 	}
-	text := strings.ToLower(string(normalizeDiagnostic(out)))
-	return strings.Contains(text, strings.ToLower(name))
-}
-
-func wslNamedHasConfig(ctx context.Context, name, config string) bool {
-	c, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	return exec.CommandContext(c, sysExe("wsl.exe"), "-d", name, "-u", "root", "--", "test", "-f", config).Run() == nil
-}
-
-func writeDistroMarker(name string) {
+	if strings.EqualFold(readDistroMarker(), name) {
+		return nil
+	}
 	dir := WindowsStateDir()
-	if dir == "" {
-		return
-	}
+	path := filepath.Join(dir, "distro.txt")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
+		return fmt.Errorf("create FlashServer state directory: %w", err)
 	}
-	_ = os.WriteFile(filepath.Join(dir, "distro.txt"), []byte(name+"\n"), 0o644)
+	tmp, err := os.CreateTemp(dir, ".distro-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create FlashServer distribution ownership marker: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("restrict FlashServer distribution ownership marker: %w", err)
+	}
+	if _, err := io.WriteString(tmp, name+"\n"); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write FlashServer distribution ownership marker: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("flush FlashServer distribution ownership marker: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close FlashServer distribution ownership marker: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		if strings.EqualFold(readDistroMarker(), name) {
+			return nil
+		}
+		return fmt.Errorf("commit FlashServer distribution ownership marker: %w", err)
+	}
+	return nil
+}
+
+func checkDistroMarker(name string) error {
+	if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\x00\r\n") {
+		return errors.New("invalid WSL distribution name for the FlashServer ownership marker")
+	}
+	path := WindowsStatePath("distro.txt")
+	if path == "" {
+		return errors.New("LOCALAPPDATA is not set; cannot verify FlashServer distribution ownership")
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("FlashServer distribution ownership marker is not a regular file")
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return fmt.Errorf("read FlashServer distribution ownership marker: %w", readErr)
+		}
+		marked := strings.TrimSpace(string(data))
+		if marked == "" || strings.ContainsAny(marked, "\x00\r\n") {
+			return errors.New("FlashServer distribution ownership marker is invalid")
+		}
+		if !strings.EqualFold(marked, name) {
+			return fmt.Errorf("FlashServer already records distribution %q; refusing to replace its ownership marker with %q", marked, name)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect FlashServer distribution ownership marker: %w", err)
+	}
+	return nil
+}
+
+func readDistroMarker() string {
+	path := WindowsStatePath("distro.txt")
+	if path == "" {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	name := strings.TrimSpace(string(data))
+	if name == "" || strings.ContainsAny(name, "\x00\r\n") {
+		return ""
+	}
+	return name
+}
+
+func distroMarkerOwns(name string) bool {
+	if strings.EqualFold(readDistroMarker(), name) {
+		return true
+	}
+	return strings.EqualFold(legacyDistroFromKeepalive(), name)
+}
+
+func legacyDistroFromKeepalive() string {
+	path := WindowsStatePath("wsl-keepalive.vbs")
+	if path == "" {
+		return ""
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<10 {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	const prefix = "Set sh = CreateObject(\"WScript.Shell\")\nsh.Run \"wsl.exe -d "
+	const service = " -u root systemctl start flashserver\", 0, True\nsh.Run \"wsl.exe -d "
+	const suffix = " -u root -e sleep infinity\", 0, False\n"
+	if !strings.HasPrefix(text, prefix) || !strings.HasSuffix(text, suffix) {
+		return ""
+	}
+	middle := strings.TrimSuffix(strings.TrimPrefix(text, prefix), suffix)
+	first, second, ok := strings.Cut(middle, service)
+	if !ok || first == "" || !strings.EqualFold(first, second) {
+		return ""
+	}
+	for _, r := range first {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.') {
+			return ""
+		}
+	}
+	return first
+}
+
+// queryWSLDistroRegistered reads the registration list without starting a distro.
+func queryWSLDistroRegistered(ctx context.Context, i *installer, name string) (bool, error) {
+	queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	output, err := i.runDiagOutput(queryCtx, sysExe("wsl.exe"), "--list", "--quiet")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(string(normalizeDiagnostic(output)), "\n") {
+		entry := strings.TrimLeft(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "*")), "\ufeff")
+		if strings.EqualFold(entry, name) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func verifyOwnedWSLGuest(ctx context.Context, opts Options, i *installer) error {
+	if !distroMarkerOwns(opts.Distro) {
+		return fmt.Errorf("%w: WSL distribution %q is not confirmed as FlashServer-owned; no Guest command was run", ErrWSLUnknown, opts.Distro)
+	}
+	if !strings.EqualFold(readDistroMarker(), opts.Distro) {
+		if err := writeDistroMarker(opts.Distro); err != nil {
+			return fmt.Errorf("%w: the legacy FlashServer distribution %q was identified, but its ownership marker could not be migrated: %v", ErrWSLUnknown, opts.Distro, err)
+		}
+	}
+	version, err := queryWSLDistroVersion(ctx, opts.Distro, i)
+	if err != nil {
+		return fmt.Errorf("%w: could not verify WSL version for FlashServer distribution %q: %v", ErrWSLUnknown, opts.Distro, err)
+	}
+	if version != 2 {
+		return fmt.Errorf("%w: FlashServer distribution %q is WSL %d; Setup will not convert it", ErrWSLUnsupported, opts.Distro, version)
+	}
+	i.printf("Verifying WSL2 Guest for the FlashServer-owned distribution %s\n", opts.Distro)
+	if err := wslRootWithInstaller(ctx, opts, i, "true"); err != nil {
+		return fmt.Errorf("%w: FlashServer distribution %q is WSL2 but its Guest probe failed: %v; the distribution was left unchanged", ErrWSLUnknown, opts.Distro, err)
+	}
+	return nil
+}
+
+func queryWSLDistroVersion(ctx context.Context, name string, i *installer) (int, error) {
+	queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	output, err := i.runDiagOutput(queryCtx, sysExe("wsl.exe"), "--list", "--verbose")
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(string(normalizeDiagnostic(output)), "\n") {
+		entry := strings.TrimLeft(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "*")), "\ufeff")
+		if !strings.HasPrefix(strings.ToLower(entry), strings.ToLower(name)) {
+			continue
+		}
+		if len(entry) > len(name) && !strings.ContainsRune(" \t", rune(entry[len(name)])) {
+			continue
+		}
+		tail := strings.TrimSpace(entry[len(name):])
+		fields := strings.Fields(tail)
+		if len(fields) < 2 {
+			continue
+		}
+		version, parseErr := strconv.Atoi(fields[len(fields)-1])
+		if parseErr == nil && (version == 1 || version == 2) {
+			return version, nil
+		}
+	}
+	return 0, fmt.Errorf("WSL --list --verbose did not report distribution %q with version 1 or 2", name)
 }
 
 func ensureModelFirewall(ctx context.Context, i *installer) {
@@ -89,20 +252,37 @@ func ensureModelFirewall(ctx context.Context, i *installer) {
 
 func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	i := installer{env: env, opts: opts, out: out}
-	writeDistroMarker(opts.Distro)
+	targetSID, err := validateWSLTargetIdentity(&i)
+	if err != nil {
+		return err
+	}
+	i.targetSID = targetSID
 	linuxArch := env.Arch
 	binDir := path.Join(opts.Prefix, "bin")
 	total := 8
 	if opts.DryRun {
 		total = 7
 	}
-	if err := stepf(out, 1, total, "Checking WSL2", func() error { return ensureWSL(ctx, opts, &i) }); err != nil {
+	if err := stepf(out, 1, total, "Checking WSL", func() error {
+		reused, err := checkExistingProductDistroAfterHistory(ctx, opts, &i, defaultWSLPolicy)
+		if err != nil {
+			return err
+		}
+		if reused {
+			i.printf("Existing FlashServer WSL2 Guest is usable; reusing it without package installation or upgrade\n")
+			return nil
+		}
+		return ensureWSL(ctx, opts, &i)
+	}); err != nil {
 		return err
 	}
 	if err := stepf(out, 2, total, "Preparing Ubuntu", func() error { return ensureDistro(ctx, opts, &i) }); err != nil {
 		return err
 	}
 	if err := moveDistro(ctx, opts, &i); err != nil {
+		return err
+	}
+	if err := verifyOwnedWSLGuest(ctx, opts, &i); err != nil {
 		return err
 	}
 	if err := cancellationErr(ctx, opts); err != nil {
@@ -206,6 +386,26 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	return nil
 }
 
+func checkExistingProductDistroAfterHistory(ctx context.Context, opts Options, i *installer, policy wslPolicy) (bool, error) {
+	targetSID := i.targetSID
+	if targetSID == "" {
+		var err error
+		targetSID, err = validateWSLTargetIdentity(i)
+		if err != nil {
+			return false, err
+		}
+		i.targetSID = targetSID
+	}
+	probe := probeWSLRuntime(ctx, i)
+	if err := checkMachineWSLHistory(ctx, opts, i, policy, targetSID, probe); err != nil {
+		return false, err
+	}
+	if err := checkPendingWSLImportRecord(ctx, opts, i); err != nil {
+		return false, err
+	}
+	return checkExistingProductDistro(ctx, opts, i)
+}
+
 // stepf prints a friendly progress line and reports the outcome. The step is
 // announced and completed on separate lines so the installer can show the
 // detailed output that follows while the step is still running.
@@ -228,41 +428,62 @@ func stepf(out io.Writer, n, total int, name string, fn func() error) error {
 }
 
 func ensureDistro(ctx context.Context, opts Options, i *installer) error {
-	// Cold-starting the WSL service can make the first calls fail briefly.
-	for attempt := 0; attempt < 5; attempt++ {
-		if err := wslRoot(ctx, opts, "true"); err == nil {
-			return nil
+	registered, err := queryWSLDistroRegistered(ctx, i, opts.Distro)
+	if err != nil {
+		return fmt.Errorf("%w: could not read WSL distributions before preparing %q: %v", ErrWSLUnknown, opts.Distro, err)
+	}
+	if registered {
+		_, hasIntent, intentErr := readWSLImportIntent()
+		if intentErr != nil {
+			return fmt.Errorf("%w: could not inspect the pending Ubuntu import state: %v", ErrWSLUnknown, intentErr)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
+		if hasIntent {
+			recovered, recoveryErr := recoverInterruptedDistroImport(ctx, opts, i)
+			if recoveryErr != nil {
+				return recoveryErr
+			}
+			if !recovered {
+				return fmt.Errorf("%w: the pending Ubuntu import could not be matched to registered distro %q", ErrWSLUnknown, opts.Distro)
+			}
+		} else if !distroMarkerOwns(opts.Distro) {
+			return fmt.Errorf("%w: WSL distribution %q already exists but FlashServer ownership is not recorded; choose an unused --distro name or restore its FlashServer setup marker", ErrWSLUnknown, opts.Distro)
 		}
+		if err := verifyOwnedWSLGuest(ctx, opts, i); err != nil {
+			return err
+		}
+		return finishUbuntuImportGuard(i)
+	}
+	if _, ok, err := readWSLImportIntent(); err != nil {
+		return fmt.Errorf("%w: could not inspect a previous Ubuntu import attempt: %v", ErrWSLUnknown, err)
+	} else if ok {
+		if _, err := recoverInterruptedDistroImport(ctx, opts, i); err != nil {
+			return err
+		}
+		if stillPending, pending, pendingErr := readWSLImportIntent(); pendingErr != nil {
+			return fmt.Errorf("%w: could not recheck the previous Ubuntu import attempt: %v", ErrWSLUnknown, pendingErr)
+		} else if pending {
+			return fmt.Errorf("%w: a previous Ubuntu import attempt for %q remains at stage %s; preserve %s and inspect WSL registration and storage before retrying", ErrWSLUnknown, stillPending.Distro, stillPending.Stage, wslImportIntentPath())
+		}
+	}
+	if err := checkDistroMarker(opts.Distro); err != nil {
+		return fmt.Errorf("%w: %v; no WSL distribution was created", ErrWSLUnknown, err)
 	}
 	if opts.DryRun {
 		i.printf("$ wsl.exe --install -d %s\n", opts.Distro)
 		return nil
 	}
-	if wslDistroRegistered(ctx, opts.Distro) {
-		// The name exists but the distro did not answer after the cold-start
-		// retries. Try a clean terminate before giving up; never import the
-		// same name (WSL returns a generic 0xffffffff).
-		_ = exec.CommandContext(ctx, sysExe("wsl.exe"), "--terminate", opts.Distro).Run()
-		time.Sleep(3 * time.Second)
-		if err := wslRoot(ctx, opts, "true"); err == nil {
-			return nil
-		}
-		return fmt.Errorf("WSL distro %q is registered but cannot start; run `wsl -d %s -u root true` to inspect it, or export/unregister it before reinstalling", opts.Distro, opts.Distro)
-	}
 	// flashserver_ubuntu is not a Microsoft Store distro name; import the
 	// official Ubuntu rootfs directly under the dedicated name.
 	if opts.Distro == "flashserver_ubuntu" {
 		i.printf("\nimporting the Ubuntu rootfs as %s\n", opts.Distro)
-		return importDistroRootfs(ctx, opts, i)
+		if err := importDistroRootfs(ctx, opts, i); err != nil {
+			return err
+		}
+		return markAndVerifyOwnedWSLGuest(ctx, opts, i)
 	}
 	i.printf("\ninstalling Ubuntu with wsl --install (this may take up to 90 seconds)\n")
 	installCtx, cancelInstall := context.WithTimeout(ctx, 90*time.Second)
-	err := i.runDiag(installCtx, sysExe("wsl.exe"), "--install", "-d", opts.Distro, "--no-launch")
+	err = i.runDiag(installCtx, sysExe("wsl.exe"), "--install", "-d", opts.Distro, "--no-launch")
 	cancelInstall()
 	if err != nil {
 		if !wslStatusOK(ctx) {
@@ -271,17 +492,17 @@ func ensureDistro(ctx context.Context, opts Options, i *installer) error {
 		// Store/GitHub downloads can hang with no traffic. Cap the wait and
 		// fall back to the official Ubuntu cloud rootfs, imported directly.
 		i.printf("\nwsl --install failed or timed out after 90 seconds (%v); importing the Ubuntu rootfs instead\n", err)
-		if wslRoot(ctx, opts, "true") == nil {
-			return nil
+		if wslRootWithInstaller(ctx, opts, i, "true") == nil {
+			return markAndVerifyOwnedWSLGuest(ctx, opts, i)
 		}
 		if ierr := importDistroRootfs(ctx, opts, i); ierr != nil {
 			return fmt.Errorf("install WSL distro %s: %w (rootfs import: %v)", opts.Distro, err, ierr)
 		}
-		return nil
+		return markAndVerifyOwnedWSLGuest(ctx, opts, i)
 	}
 	for deadline := time.Now().Add(10 * time.Minute); time.Now().Before(deadline); {
-		if err := wslRoot(ctx, opts, "true"); err == nil {
-			return nil
+		if err := wslRootWithInstaller(ctx, opts, i, "true"); err == nil {
+			return markAndVerifyOwnedWSLGuest(ctx, opts, i)
 		}
 		select {
 		case <-ctx.Done():
@@ -296,7 +517,95 @@ func ensureDistro(ctx context.Context, opts Options, i *installer) error {
 	if ierr := importDistroRootfs(ctx, opts, i); ierr != nil {
 		return fmt.Errorf("WSL distro %s did not become available (rootfs import: %v)", opts.Distro, ierr)
 	}
-	return nil
+	return markAndVerifyOwnedWSLGuest(ctx, opts, i)
+}
+
+func markAndVerifyOwnedWSLGuest(ctx context.Context, opts Options, i *installer) error {
+	registered, err := queryWSLDistroRegistered(ctx, i, opts.Distro)
+	if err != nil {
+		return fmt.Errorf("%w: could not confirm registration of the newly prepared WSL distribution %q: %v; no ownership marker was written", ErrWSLUnknown, opts.Distro, err)
+	}
+	if !registered {
+		return fmt.Errorf("%w: WSL did not register the newly prepared distribution %q; no ownership marker was written", ErrWSLUnknown, opts.Distro)
+	}
+	intent, hasIntent, intentErr := readWSLImportIntent()
+	if intentErr != nil {
+		return fmt.Errorf("%w: could not verify Ubuntu import recovery state: %v; no ownership marker was written", ErrWSLUnknown, intentErr)
+	}
+	if hasIntent {
+		if !sameImportIntent(intent, i.targetSID, opts.Distro) {
+			return fmt.Errorf("%w: Ubuntu import recovery state does not match the current user and distribution; no ownership marker was written", ErrWSLUnknown)
+		}
+		actual, err := distroBasePath(ctx, i, opts.Distro)
+		if err != nil || !equalWSLPath(actual, intent.TargetPath) {
+			return fmt.Errorf("%w: imported distro storage differs from its recovery record (actual=%q expected=%q, query=%v); no ownership marker was written", ErrWSLUnknown, actual, intent.TargetPath, err)
+		}
+	}
+	version, err := queryWSLDistroVersion(ctx, opts.Distro, i)
+	if err != nil || version != 2 {
+		return fmt.Errorf("%w: newly prepared FlashServer distribution %q could not be verified as WSL2 (version=%d, query=%v); no ownership marker was written", ErrWSLUnknown, opts.Distro, version, err)
+	}
+	if err := wslRootWithInstaller(ctx, opts, i, "true"); err != nil {
+		return fmt.Errorf("%w: newly prepared FlashServer WSL2 Guest failed its root probe; no ownership marker was written: %v", ErrWSLUnknown, err)
+	}
+	if err := i.writeDistroOwnershipMarker(opts.Distro); err != nil {
+		return fmt.Errorf("record FlashServer ownership after preparing WSL distribution %q: %w", opts.Distro, err)
+	}
+	if hasIntent {
+		if err := clearWSLImportIntent(intent.RunID); err != nil {
+			return fmt.Errorf("ownership was recorded for imported WSL distribution %q, but its recovery record could not be cleared: %w", opts.Distro, err)
+		}
+	}
+	if hasIntent {
+		return finishUbuntuImportGuard(i, intent.RunID)
+	}
+	return finishUbuntuImportGuard(i)
+}
+
+func (i *installer) writeDistroOwnershipMarker(name string) error {
+	if i.writeDistroMarker != nil {
+		return i.writeDistroMarker(name)
+	}
+	return writeDistroMarker(name)
+}
+
+func checkExistingProductDistro(ctx context.Context, opts Options, i *installer) (bool, error) {
+	registered, err := queryWSLDistroRegistered(ctx, i, opts.Distro)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if distroMarkerOwns(opts.Distro) {
+			return false, fmt.Errorf("%w: the recorded FlashServer distribution %q could not be checked because WSL registration listing failed: %v", ErrWSLUnknown, opts.Distro, err)
+		}
+		// A missing WSL runtime commonly makes this read-only query fail. The
+		// channel decision below will distinguish that from an installed Guest.
+		return false, nil
+	}
+	if !registered {
+		return false, nil
+	}
+	if _, hasIntent, intentErr := readWSLImportIntent(); intentErr != nil {
+		return false, fmt.Errorf("%w: could not inspect the pending Ubuntu import state: %v", ErrWSLUnknown, intentErr)
+	} else if hasIntent {
+		recovered, recoveryErr := recoverInterruptedDistroImport(ctx, opts, i)
+		if recoveryErr != nil {
+			return false, recoveryErr
+		}
+		if !recovered {
+			return false, fmt.Errorf("%w: the pending Ubuntu import could not be matched to registered distro %q", ErrWSLUnknown, opts.Distro)
+		}
+	}
+	if !distroMarkerOwns(opts.Distro) {
+		return false, fmt.Errorf("%w: WSL distribution %q already exists but FlashServer ownership is not recorded; Setup did not start or modify it", ErrWSLUnknown, opts.Distro)
+	}
+	if err := verifyOwnedWSLGuest(ctx, opts, i); err != nil {
+		return false, err
+	}
+	if err := finishUbuntuImportGuard(i); err != nil {
+		return false, fmt.Errorf("verified FlashServer WSL Guest, but could not clear the machine-wide import guard: %w", err)
+	}
+	return true, nil
 }
 
 const ubuntuRootfsName = "noble-server-cloudimg-amd64-root.tar.xz"
@@ -327,6 +636,11 @@ func importDistroRootfs(ctx context.Context, opts Options, i *installer) error {
 	if registered {
 		return fmt.Errorf("WSL distro %q is already registered; refusing to overwrite it", opts.Distro)
 	}
+	if intent, ok, err := readWSLImportIntent(); err != nil {
+		return fmt.Errorf("inspect prior Ubuntu import recovery state: %w", err)
+	} else if ok {
+		return fmt.Errorf("a prior Ubuntu import for %q remains unresolved (stage %s); refusing to start another import", intent.Distro, intent.Stage)
+	}
 	if err := i.prepareWSLLocation(abs); err != nil {
 		return err
 	}
@@ -343,12 +657,46 @@ func importDistroRootfs(ctx context.Context, opts Options, i *installer) error {
 	if err := cancellationErr(ctx, opts); err != nil {
 		return err
 	}
+	if i.targetSID == "" {
+		targetSID, err := validateWSLTargetIdentity(i)
+		if err != nil {
+			return err
+		}
+		i.targetSID = targetSID
+	}
+	intent, err := newWSLImportIntent(i.targetSID, opts.Distro, abs)
+	if err != nil {
+		return err
+	}
+	if err := writeWSLImportIntent(intent); err != nil {
+		return fmt.Errorf("persist Ubuntu import recovery record before running WSL import: %w; no distribution was imported", err)
+	}
+	if err := beginUbuntuImportGuard(i, intent); err != nil {
+		_ = clearWSLImportIntent(intent.RunID)
+		return fmt.Errorf("persist machine-wide Ubuntu import guard before running WSL import: %w; no distribution was imported", err)
+	}
+	intent.Stage = "import-starting"
+	if err := writeWSLImportIntent(intent); err != nil {
+		return fmt.Errorf("persist Ubuntu import start state: %w; no WSL import was started", err)
+	}
+	if err := updateUbuntuImportGuard(i, intent); err != nil {
+		intent.Stage = "prepared"
+		_ = writeWSLImportIntent(intent)
+		return fmt.Errorf("persist machine-wide Ubuntu import start state: %w; no WSL import was started", err)
+	}
 	i.printf("\nimport Ubuntu rootfs into %s\n", abs)
 	// Let the import finish even if the UI requests cancellation. An interrupted
 	// import can leave a partial VHDX that must never be overwritten on retry.
 	i.printf("WSL_IMPORT_BEGIN %s; cancellation will wait for this command to finish\n", abs)
 	importErr := i.runDiag(context.WithoutCancel(ctx), sysExe("wsl.exe"), "--import", opts.Distro, abs, rootfs, "--version", "2")
 	i.printf("WSL_IMPORT_END %s; result=%v\n", abs, importErr)
+	intent.Stage = "import-finished"
+	if err := writeWSLImportIntent(intent); err != nil {
+		return fmt.Errorf("%w: WSL import command returned %v but its finished state could not be persisted; preserve %s and inspect registration and target storage", ErrWSLUnknown, importErr, wslImportIntentPath())
+	}
+	if err := updateUbuntuImportGuard(i, intent); err != nil {
+		return fmt.Errorf("%w: WSL import command returned %v but its machine recovery state could not be updated; preserve %s and inspect registration and target storage", ErrWSLUnknown, importErr, wslImportIntentPath())
+	}
 	if cancelErr := cancellationErr(ctx, opts); cancelErr != nil {
 		return cancelledImportState(ctx, cancelErr, opts.Distro, abs, i)
 	}
@@ -807,9 +1155,20 @@ func writeToWSL(ctx context.Context, opts Options, dest string, data []byte, mod
 }
 
 func wslRoot(ctx context.Context, opts Options, name string, args ...string) error {
+	return wslRootWithInstaller(ctx, opts, nil, name, args...)
+}
+
+func wslRootWithInstaller(ctx context.Context, opts Options, i *installer, name string, args ...string) error {
 	base := []string{"-d", opts.Distro, "-u", "root", "--", name}
-	cmd := exec.CommandContext(ctx, sysExe("wsl.exe"), append(base, args...)...)
-	out, err := cmd.CombinedOutput()
+	var out []byte
+	var err error
+	if i != nil && i.runner != nil {
+		out, err = i.runner(ctx, sysExe("wsl.exe"), append(base, args...)...)
+	} else {
+		cmd := exec.CommandContext(ctx, sysExe("wsl.exe"), append(base, args...)...)
+		hideConsole(cmd)
+		out, err = cmd.CombinedOutput()
+	}
 	if len(out) > 0 {
 		_, _ = diag.Write(normalizeDiagnostic(out))
 	}
@@ -840,7 +1199,10 @@ func waitWSL(ctx context.Context, opts Options) error {
 
 func createStartupTask(ctx context.Context, opts Options, i *installer, runNow bool) error {
 	task := "flashserver-wsl"
-	user := currentUserQualified()
+	user, err := currentUserQualified()
+	if err != nil {
+		return fmt.Errorf("resolve the verified setup token account for the WSL logon task: %w", err)
+	}
 	vbs, err := wslKeepaliveScript(opts)
 	if err != nil {
 		return err
@@ -853,9 +1215,7 @@ func createStartupTask(ctx context.Context, opts Options, i *installer, runNow b
 	// WSL distros are registered per user, so a SYSTEM/boot task cannot start
 	// them (schtasks last result 0xFFFFFFFF). Run at logon in the user's session.
 	args := []string{"/Create", "/F", "/SC", "ONLOGON", "/TN", task, "/TR", command}
-	if user != "" {
-		args = append(args, "/RU", user, "/IT")
-	}
+	args = append(args, "/RU", user, "/IT")
 	cmd := exec.CommandContext(ctx, sysExe("schtasks.exe"), args...)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
@@ -904,15 +1264,35 @@ sh.Run "wsl.exe -d %s -u root -e sleep infinity", 0, False
 	return path, nil
 }
 
-func currentUserQualified() string {
-	name := strings.TrimSpace(os.Getenv("USERNAME"))
-	if name == "" {
-		return ""
+func currentUserQualified() (string, error) {
+	process, err := syscall.GetCurrentProcess()
+	if err != nil {
+		return "", fmt.Errorf("get setup process handle: %w", err)
 	}
-	if domain := strings.TrimSpace(os.Getenv("USERDOMAIN")); domain != "" {
-		return domain + `\` + name
+	sidText, err := tokenSID(process)
+	if err != nil {
+		return "", fmt.Errorf("read setup process token SID: %w", err)
 	}
-	return name
+	return qualifiedAccountForSID(sidText)
+}
+
+func qualifiedAccountForSID(sidText string) (string, error) {
+	sid, err := syscall.StringToSid(sidText)
+	if err != nil {
+		return "", fmt.Errorf("parse setup process token SID: %w", err)
+	}
+	account, domain, _, err := sid.LookupAccount("")
+	if err != nil {
+		return "", fmt.Errorf("resolve setup process token SID to a Windows account: %w", err)
+	}
+	account, domain = strings.TrimSpace(account), strings.TrimSpace(domain)
+	if account == "" {
+		return "", errors.New("setup process token SID resolved to an empty account name")
+	}
+	if domain != "" {
+		return domain + `\` + account, nil
+	}
+	return account, nil
 }
 
 func shellQuote(s string) string {

@@ -78,6 +78,8 @@ var
   ProgressCancelButton: TNewButton;
   ProgressCancelled: Boolean;
   SetupRunning: Boolean;
+  CancelWaitStarted: Boolean;
+  CancelRequestSent: Boolean;
   CancelPath: String;
   WSLDirPage: TInputDirWizardPage;
   WSLShutdownConsent: TNewCheckBox;
@@ -119,6 +121,8 @@ procedure RequestSetupCancel;
 begin
   if ProgressCancelled then
     Exit;
+  CancelWaitStarted := True;
+  CancelRequestSent := False;
   if not SaveStringToFile(CancelPath, 'cancel', False) then
   begin
     MsgBox('Could not send the cancellation request. Setup must remain open while the WSL operation finishes.' + #13#10 +
@@ -126,9 +130,10 @@ begin
     Exit;
   end;
   ProgressCancelled := True;
+  CancelRequestSent := True;
   ProgressCancelButton.Enabled := False;
   ProgressPage.Msg1Label.Caption := 'Cancellation requested.' + #13#10#13#10 +
-    'Waiting for the setup engine to finish any active WSL disk operation and stop. The log remains available.';
+    'Waiting for the setup engine to stop safely and record any active Store operation. The log remains available.';
 end;
 
 procedure ProgressCancelClick(Sender: TObject);
@@ -546,35 +551,6 @@ begin
   end;
 end;
 
-function CleanAsciiLog(const Value: String): String;
-var
-  I: Integer;
-  C: Char;
-begin
-  Result := '';
-  for I := 1 to Length(Value) do
-  begin
-    C := Value[I];
-    if (C = #13) or (C = #10) or (C = #9) or ((C >= ' ') and (C <= '~')) then
-      Result := Result + C;
-  end;
-end;
-
-function LogTail(const Path: String; MaxChars: Integer): String;
-var
-  S: String;
-  A: AnsiString;
-begin
-  Result := '';
-  if LoadStringFromFile(Path, A) then
-  begin
-    S := CleanAsciiLog(A);
-    if Length(S) > MaxChars then
-      S := Copy(S, Length(S) - MaxChars + 1, MaxChars);
-    Result := Trim(S);
-  end;
-end;
-
 function ClientAPIURL: String;
 var
   A: AnsiString;
@@ -605,10 +581,10 @@ end;
 
 function RunEnvironmentSetup: Boolean;
 var
-  ResultCode, Step, Total, DoneCode, Attempts: Integer;
+  ResultCode, Step, Total, DoneCode, Attempts, CancelWaitAttempts: Integer;
   StepText, Detail, ProgressPath, LogPath, ProgressLog, LastLog: String;
   ProbePath: String;
-  StepDone, HasDone, Started, LastDone: Boolean;
+  StepDone, HasDone, Started, LastDone, CancelWaitTimedOut: Boolean;
   LastStep: Integer;
   LastText: String;
   WSLArgs: String;
@@ -619,6 +595,10 @@ begin
   SetupReboot := False;
   SetupRunning := False;
   ProgressCancelled := False;
+  CancelWaitStarted := False;
+  CancelRequestSent := False;
+  CancelWaitTimedOut := False;
+  CancelWaitAttempts := 0;
   LastElapsed := -1;
   ProgressPath := ExpandConstant('{tmp}\flashserver-progress-') +
     IntToStr(SetupGetCurrentProcessId) + '.txt';
@@ -673,13 +653,25 @@ begin
           DoneCode, ProgressLog);
         if HasDone then
           Break;
-        if ProgressCancelled then
+        if CancelWaitStarted then
         begin
-          ProgressPage.Msg1Label.Caption := 'Cancellation requested.' + #13#10#13#10 +
-            'Waiting for the active WSL disk operation to finish before setup stops.' + #13#10 +
-            'Log: ' + LogPath;
+          if CancelRequestSent then
+            ProgressPage.Msg1Label.Caption := 'Cancellation requested.' + #13#10#13#10 +
+              'Waiting for the setup engine to report the active WSL or Store operation.' + #13#10 +
+              'Log: ' + LogPath
+          else
+            ProgressPage.Msg1Label.Caption := 'Cancellation could not be sent.' + #13#10#13#10 +
+              'Waiting briefly for the setup engine. It will not be terminated by this installer.' + #13#10 +
+              'Log: ' + LogPath;
           Sleep(250);
-          Inc(Attempts);
+          Inc(CancelWaitAttempts);
+          if CancelWaitAttempts >= 1200 then
+          begin
+            CancelWaitTimedOut := True;
+            SetupRunning := False;
+            SetupError := 'The setup engine did not acknowledge cancellation within five minutes. It was left running so an active WSL operation would not be interrupted.';
+            Break;
+          end;
           Continue;
         end;
         Elapsed := Attempts div 4;
@@ -724,9 +716,7 @@ begin
         if Attempts > 21600 then
         begin
           RequestSetupCancel;
-          if ProgressCancelled then
-            SetupError := 'Timed out after 90 minutes. Waiting for the setup engine to finish its current WSL operation and stop.';
-          Attempts := 0;
+          CancelWaitAttempts := 0;
           Continue;
         end;
       end;
@@ -770,11 +760,24 @@ begin
       DeleteFile(ProgressPath);
   end;
 
+  if CancelWaitTimedOut then
+  begin
+    if CancelRequestSent then
+      MsgBox('The setup engine did not acknowledge cancellation within five minutes. It was left running so an active WSL or Store operation would not be terminated.' + #13#10#13#10 +
+        'Wait for it to finish and review the log before retrying: ' + LogPath,
+        mbInformation, MB_OK)
+    else
+      MsgBox('The cancellation request could not be sent and the setup engine did not finish within five minutes. It was left running so an active WSL or Store operation would not be terminated.' + #13#10#13#10 +
+        'Wait for it to finish and review the log before retrying: ' + LogPath,
+        mbInformation, MB_OK);
+    Abort;
+  end;
   if ProgressCancelled then
   begin
-    MsgBox('Cancellation requested. Any active WSL disk move will finish before the setup engine stops.' + #13#10#13#10 +
-      'Review the log before running Setup again: ' + LogPath,
-      mbInformation, MB_OK);
+    if HasDone then
+      MsgBox('The setup engine acknowledged cancellation and reported its final status.' + #13#10#13#10 +
+        'Review the log before running Setup again: ' + LogPath,
+        mbInformation, MB_OK);
     Abort;
   end;
   if SetupReboot then
@@ -786,8 +789,7 @@ begin
     if SetupError = '' then
       SetupError := 'flashcli-desktop setup did not complete.';
     SetupError := SetupError + #13#10#13#10 +
-      'Log: ' + LogPath + #13#10#13#10 +
-      'Last output (ASCII only; see setup.log for full text):' + #13#10 + LogTail(LogPath, 1500);
+      'Review the full setup diagnostics at:' + #13#10 + LogPath;
     MsgBox(SetupError, mbError, MB_OK);
   end;
 end;

@@ -311,8 +311,9 @@ func (l *setupLog) warn(message string) {
 
 var setupLogRedactors = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(https?://)[^/@\s]+:[^/@\s]+@`),
-	regexp.MustCompile(`(?i)(authorization\s*:\s*bearer\s+)[^\s]+`),
-	regexp.MustCompile(`(?i)((?:access[_-]?token|api[_-]?key|password|passwd|secret|token)=)[^&\s]+`),
+	regexp.MustCompile(`(?i)(authorization\s*:\s*(?:bearer|basic)\s+)[^\s]+`),
+	regexp.MustCompile(`(?i)(\bbearer\s+)[^\s,;]+`),
+	regexp.MustCompile(`(?i)((?:^|[?&\s])(?:access[_-]?token|api[_-]?key|x-api-key|client[_-]?secret|password|passwd|secret|token|sig|signature|si|sip|spr|st|se|sp|sv|sr|srt|ss|sdd|saoid|suoid|scid|skoid|sktid|skt|ske|sks|skv|x-amz-(?:signature|credential|security-token)|x-goog-(?:signature|credential))\s*[:=]\s*)[^&#\s,;"']+`),
 }
 
 func redactSetupLog(p []byte) []byte {
@@ -320,5 +321,6 @@ func redactSetupLog(p []byte) []byte {
 	text = setupLogRedactors[0].ReplaceAllString(text, `${1}[REDACTED]@`)
 	text = setupLogRedactors[1].ReplaceAllString(text, `${1}[REDACTED]`)
 	text = setupLogRedactors[2].ReplaceAllString(text, `${1}[REDACTED]`)
+	text = setupLogRedactors[3].ReplaceAllString(text, `${1}[REDACTED]`)
 	return []byte(text)
 }

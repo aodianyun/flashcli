@@ -18,6 +18,17 @@
 [7/8] 登录任务 + 防火墙规则 → [8/8] 等待 /health
 ```
 
+若 WSL Runtime 已可用，Setup 会直接复用，不会安装或升级它。若 WSL 不可用，Setup
+会先确认当前进程与交互式目标用户一致，并检查 Microsoft App Installer 包、`winget.exe`
+签名及所需 WinGet 参数，然后通过 Microsoft Store 安装官方 WSL 包。若无法安全启动
+WinGet，Setup 会再次检查 WSL 状态，再走受支持的 WSL CLI 兼容流程。WinGet 启动后若
+超时、退出码非零或包/Runtime 状态无法确认，Setup 会保存未决状态；在检查 Store 操作
+和 WSL 状态前，不会启动第二个安装器。
+
+Setup 会分别查询 WSL2 所需的 Windows 功能，使用有时限的 PowerShell 命令、重试及只读
+DISM 查询回退。只会启用已确认禁用的功能。待完成的更改需要重启 Windows 后再次运行
+安装器；若功能状态仍未知，Setup 会停止且不启动安装器。
+
 - 退出码 **3** 表示需要重启 Windows，重启后再运行一次。重复运行是幂等的，用于修复
   安装，不会重复创建服务。
 - 若 `8790` 被 Windows 保留（Hyper-V/WinNAT），setup 自动选下一个空闲端口并写入
@@ -26,8 +37,9 @@
   旧 `Ubuntu` 会被复用。实际名称在 `%LOCALAPPDATA%\flashcli-desktop\distro.txt`。
 - 新安装默认启用国内镜像，并添加 `FlashServer models` 防火墙规则
   （Private/Domain，默认放行所有 TCP 端口）。
-- 失败对话框只显示 ASCII 日志片段；完整日志在
-  `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`。
+- 错误对话框会指向完整日志
+  `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`。每次 Store/WinGet 操作的诊断日志
+  也会写在同一目录，文件名为 `wsl-store-*.log`。
 - Windows 端客户端状态目录为 `%LOCALAPPDATA%\flashcli-desktop`；升级时会自动重命名
   旧目录 `%LOCALAPPDATA%\FlashServer`。全新安装目录为 `%ProgramFiles%\flashcli-desktop`。
 
@@ -147,9 +159,10 @@ Windows 卸载器提供同样的四项清理和全选；静默卸载保留全部
   （安装在 `Program Files` 下时为 `%LOCALAPPDATA%\flashcli-desktop-wsl`）。删除数据不会
   自动缩小：先用 `flashcli du` / `flashcli cache clean` / `flashcli bundle clean`
   清理，再用 `wsl --manage <distro> --set-sparse true` 或 `diskpart` 压缩。
-- **受限网络**：`wsl --install` 无法访问 Store/GitHub（或 90 秒无进度）时，setup 从
-  清华/中科大镜像（其次 `cloud-images.ubuntu.com`）导入官方 Ubuntu 24.04 rootfs；
-  离线安装可用 `--distro-rootfs FILE`。
+- **Ubuntu 发行版下载**：默认的 `flashserver_ubuntu` 通过 `wsl --import` 导入官方
+  Ubuntu 24.04 rootfs，依次尝试清华、中科大镜像和 `cloud-images.ubuntu.com`；使用
+  `--distro-rootfs FILE` 可离线安装。自定义发行版名称会先运行 `wsl --install -d`，
+  若失败或 90 秒无进度则回退到同一 rootfs 导入流程。
 - **端口**：守护进程默认只监听本机。局域网/公网访问需要镜像网络和防火墙端口，见
   [flashserver-desktop.zh-CN.md](flashserver-desktop.zh-CN.md#启动参数与局域网访问)。
 
