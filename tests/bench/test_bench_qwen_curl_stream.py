@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from support.paths import ROOT
 import importlib.util
 from pathlib import Path
 
-SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
+SCRIPTS_DIR = ROOT / "scripts"
 
 STREAM_PY = SCRIPTS_DIR / "bench_qwen_curl_stream.py"
 

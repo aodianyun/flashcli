@@ -61,9 +61,9 @@ require_e2e_gate() {
   [ -f "$marker" ] || die "no acceptance evidence: run 'bash scripts/verify_e2e.sh --heavy --network' on this commit"
   "$PY_BIN" -c 'import json,sys
 d=json.load(open(sys.argv[1]))
-sys.exit(0 if d.get("commit")==sys.argv[2] and d.get("heavy") and d.get("network") else 1)' \
+sys.exit(0 if d.get("commit")==sys.argv[2] and d.get("heavy") and d.get("network") and d.get("strict") is True and int(d.get("skipped", -1))==0 else 1)' \
     "$marker" "$head" \
-    || die "acceptance evidence in $marker is stale or incomplete (need the full --heavy --network run for $head)"
+    || die "acceptance evidence in $marker is stale or incomplete (need a strict, zero-skip --heavy --network run for $head)"
   echo "[ok] full acceptance gate ($head)"
 }
 
@@ -138,12 +138,30 @@ if [ -n "$WINDOWS_INSTALLER" ]; then
   [ -f "$WINDOWS_INSTALLER" ] || die "Windows installer not found: $WINDOWS_INSTALLER"
   [ "$(basename "$WINDOWS_INSTALLER")" = "$WIN_ASSET" ] \
     || die "Windows installer must be named $WIN_ASSET"
-  cp "$WINDOWS_INSTALLER" "$STAGE/$WIN_STABLE"
   if command -v sha256sum >/dev/null 2>&1; then
-    echo "Windows installer sha256: $(sha256sum "$STAGE/$WIN_STABLE" | awk '{print $1}')"
+    win_sha="$(sha256sum "$WINDOWS_INSTALLER" | awk '{print $1}')"
   elif command -v shasum >/dev/null 2>&1; then
-    echo "Windows installer sha256: $(shasum -a 256 "$STAGE/$WIN_STABLE" | awk '{print $1}')"
+    win_sha="$(shasum -a 256 "$WINDOWS_INSTALLER" | awk '{print $1}')"
+  else
+    die "neither sha256sum nor shasum is available"
   fi
+  EVIDENCE="${FLASHCLI_WINDOWS_EVIDENCE:-$ROOT/dist/windows-package.json}"
+  [ -f "$EVIDENCE" ] || die "missing Windows package evidence: $EVIDENCE (run 'python scripts/test.py release-windows')"
+  [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
+  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_ASSET" "$win_sha" "$UPLOAD" <<'PY' \
+    || die "Windows package evidence does not match $WIN_ASSET or lacks install smoke (rerun release-windows)"
+import json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+ok = (
+    record.get("version") == sys.argv[2]
+    and record.get("name") == sys.argv[3]
+    and str(record.get("sha256", "")).lower() == sys.argv[4].lower()
+    and (sys.argv[5] != "1" or record.get("install_smoke") is True)
+)
+sys.exit(0 if ok else 1)
+PY
+  cp "$WINDOWS_INSTALLER" "$STAGE/$WIN_STABLE"
+  echo "Windows installer sha256: $win_sha"
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then

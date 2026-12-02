@@ -1,0 +1,213 @@
+# 测试规范
+
+<p align="right"><a href="testing_standard.md">English</a> · <strong>简体中文</strong></p>
+
+本文是**新增或修改测试**的权威规范。合并前流程见
+[development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md)；
+发布门禁见 [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md)。
+
+## 1. 原则
+
+1. **层级 + 模块 + profile。** 目录表达执行边界和归属模块；
+   `tests/profiles.json` 表达环境和选中哪些模块。
+2. **选中就必须执行。** 被 profile 选中的测试必须真正运行。缺硬件、网络、二进制或
+   Python 依赖是 **profile 失败**，不是 skipped。
+3. **不隐藏覆盖。** 不在 profile 中的测试不收集，绝不静默 skip。required profile
+   必须满足 `skipped == 0`。
+4. **关键边界用真实实现。** 集成/E2E 使用真实二进制、真实 HTTP socket、真实子进程。
+   只有 FlashHub、PyPI 等外部服务可以用本地 fake 保证确定性。release 测试必须编译并
+   打包真实产物；mock 构建、预置假二进制、没有校验和的安装都不能作为发布证据。
+5. **一个测试只验证一个行为。** 失败信息要能直接指出断言的业务含义。
+6. **状态隔离。** 每个测试使用自己的 home/临时目录和端口，不依赖前一个测试，也不
+   依赖开发者的 `~/.flashcli`。
+
+## 2. 目录与归属
+
+```text
+tests/
+  unit/<module>/          纯 Python/协议；不启动 daemon、不联网、不用 GPU
+  contract/<module>/      稳定的 CLI/API/manifest/ABI 契约
+  integration/<module>/   真实 dev 二进制 + 本地 fake 服务
+  e2e/<module>/           真实 daemon、bundle、GPU、网络、Windows UI
+  release/                发布产物与干净安装
+  bench/                  仅 benchmark 辅助
+  support/                路径、能力检查、fake 服务、共享 fixture
+  profiles.json           profile 与模块注册表
+```
+
+| 目录 | 可以使用 | 禁止使用 |
+|---|---|---|
+| `unit` | 临时文件、TestClient、纯 subprocess stub | 真实 daemon、真实网络、GPU、已拉取 bundle |
+| `contract` | Go/Python 二进制、fixture bundle、本地 HTTP | GPU、live FlashHub、bundle venv |
+| `integration` | 真实 `flashcli`/`flashserver`、本地 fake FlashHub | GPU、live 互联网、发布产物 |
+| `e2e/gateway` | 真实 daemon + scheduler + ServeEngine 子进程 | live 外部服务 |
+| `e2e/bundle` | 真实 bundle venv 与推理 | GPU（除非文件在 `e2e/scheduler`） |
+| `e2e/scheduler` | 真实 GPU、真实 VRAM、真实子进程崩溃 | 假 GPU 记账 |
+| `e2e/flashhub` | live FlashHub、PyPI、ModelScope、HuggingFace | 仅离线断言 |
+| `e2e/desktop` | 真实 Windows 窗口 + UI Automation | HTML 控制台/mock API |
+| `release` | 发布构建、安装器、安装脚本 | 普通功能断言 |
+| `release-windows` | 真实桌面 release 构建 + Inno Setup 编译 | mock 安装器或预置假产物 |
+
+Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
+`//go:build bench` 或 `//go:build github`，不要用环境变量 `t.Skip`。
+
+## 3. 测试放在哪里
+
+| 变更 | 层级 | 常用命令 |
+|---|---|---|
+| 协议/infer 辅助 | `unit/bundle` 或 `unit/serve` | `scripts/test.sh dev` |
+| CLI 命令面 | `contract/conformance` | `scripts/test.sh pr` |
+| Manifest/ABI 规则 | `contract/conformance` + fixture | `scripts/test.sh pr` |
+| CLI 行为 | `integration/cli` | `scripts/test.sh pr` |
+| Server API/settings/jobs | `integration/server` | `scripts/test.sh pr` |
+| 应用安装/激活 | `integration/apps` | `scripts/test.sh pr` |
+| 离线同步 | `integration/sync` | `scripts/test.sh pr` |
+| 网关请求/调度 | `e2e/gateway` | `scripts/test.sh gateway` |
+| 真实 bundle run/serve | `e2e/bundle` | `scripts/test.sh heavy` |
+| 真实 GPU 放置/淘汰 | `e2e/scheduler` | `scripts/test.sh scheduler` |
+| live FlashHub/PyPI 契约 | `e2e/flashhub` | `scripts/test.sh flashhub` |
+| 桌面 UI | `e2e/desktop` | `scripts/test.sh desktop` |
+| 发布产物/安装 | `release`、`release-windows` | `scripts/test.sh release`，然后 `python scripts/test.py release-windows` |
+
+如果一个测试同时需要两个层级（例如“真实 daemon + fake GPU”），把它放在拥有该
+环境的较低层级，并给 profile 增加对应能力。
+
+## 4. 编写测试
+
+- 文件名：`test_<behavior>.py`；不要 `test_utils.py`、`test_helpers.py`。
+- 模块 docstring：一句话说明边界和所需 profile。
+- 使用 `tests/support/paths.py` 的 `ROOT`、`TESTS_DIR`、`CONFORMANCE_FIXTURES`；
+  不要重新计算 `parents[N]`。
+- 使用 `tests/support/acceptance.py` 的 `run_cli`、`prepare_bundle`、`free_port`、
+  `wait_json`、`http_json`；不要复制这些 helper。
+- 使用 `tmp_path` / `tmp_path_factory` 保存状态；把 `FLASHCLI_HOME` 指向临时目录，
+  绝不写开发者真实 home。
+- 端口用 `free_port()`；不要硬编码可能落在 Windows 排除段的端口。
+- 用 `wait_json`/有界循环等待就绪；不要用 `time.sleep(30)` 当同步手段。
+- 失败信息必须包含命令、退出码和关键 stdout/stderr 尾部。
+- 启动进程的测试必须在 `finally`/fixture teardown 中停止进程。
+
+## 5. Profile 与能力
+
+`tests/profiles.json` 有两个 map：
+
+- `modules`：命名的路径 glob（`gateway`、`scheduler`、`bundle`……）
+- `profiles`：环境要求 + `include`/`modules` 选择
+
+新增环境能力时，在 `tests/support/capabilities.py` 增加检查（例如新的 GPU 厂商或
+外部服务），然后加入所有运行该测试的 profile。缺能力时 preflight 直接失败并给出
+修复提示。
+
+禁止：
+
+```python
+pytest.skip("no GPU")
+pytest.mark.skipif(os.environ.get("CI"), ...)
+pytest.importorskip("fastapi")
+```
+
+应该：
+
+- 把测试移到拥有该要求的模块/profile；或
+- 让 profile 声明该能力并在 preflight 失败。
+
+## 6. 新增测试检查清单
+
+- [ ] 测试位于正确的 `tier/module` 目录。
+- [ ] 没有 `pytest.skip`、`skipif`、`importorskip`。
+- [ ] 使用共享 `support` 路径/helper 和 `tmp_path`。
+- [ ] 新能力已加入 `support/capabilities.py` 和相关 profile。
+- [ ] 新目录已加入 `tests/profiles.json` 的某个模块。
+- [ ] 所属 profile 通过且 `skipped == 0`。
+- [ ] `dist/test-reports/<profile>.json` 中能看到新增测试。
+- [ ] 如果测试固化了行为，相关 spec/standard 已更新。
+
+## 7. 测试变更 review 清单
+
+- [ ] 测试能否为它声称覆盖的 bug/行为失败？
+- [ ] 风险在真实边界时，是否测了真实边界（二进制/daemon/socket/GPU）？
+- [ ] 环境是否声明在 profile 中，而不是藏在 skip 里？
+- [ ] 状态是否隔离（home、端口、临时目录、进程）？
+- [ ] 断言是否足够具体，能定位回归？
+- [ ] 修改后聚焦模块 profile 是否仍通过？
+- [ ] 行为变化时，英文文档和中文镜像是否已更新？
+
+## 8. Fake 与 live 服务
+
+- **Fake FlashHub**：使用本地 `http.server`/`httptest` fixture，必须提供与真实
+  index 相同的 JSON 形状，包括两种 CDN layout。
+- **live 服务**只放在 `e2e/flashhub`，并且要便宜：只取 index/manifest；只有明确
+  的拉取测试才能下载多 GiB 权重。
+- **GPU** 测试使用真实设备；当断言涉及放置、淘汰或 OOM 时，不要用 fake VRAM。
+  单元测试可以用 fake allocator 覆盖策略分支。
+- **桌面**测试必须通过 Windows UI Automation 操作真实窗口；UI 行为不接受 mock。
+  `desktop/src/main.rs` 里的每个按钮都必须登记在
+  `tests/e2e/desktop/button_coverage.json`，并写明真实检查、单元/后端测试，或显式的
+  `not-reachable` 原因。验收机能够产生的状态**不能**作为 `not-reachable` 理由：删除死分支，
+  或驱动真实流程（应用/模型流程会执行真实安装、拉取和对话框，因此清单中 `not-reachable`
+  为 0）。契约测试 `tests/e2e/desktop/test_button_coverage.py` 会在新按钮没有覆盖声明、
+  或声明的检查不存在时失败。浏览器和原生对话框按钮仍然真实点击；
+  `FLASHCLI_DESKTOP_TEST_LINKS` / `FLASHCLI_DESKTOP_TEST_EXPORT_DIR` 只替换外部副作用。
+
+## 9. 报告、耗时与命令
+
+每个 profile 写入：
+
+```text
+dist/test-reports/<profile>.xml   JUnit
+dist/test-reports/<profile>.json  profile、commit、要求、计数、耗时
+dist/test-reports/timings.jsonl   每次运行一行（所有 profile，成功和失败）
+```
+
+报告记录 `duration_s` 和 `phases`（`build`、`gofmt`、`pytest`、`go` 以及每条
+命令）。失败运行也会写报告和耗时行，并带上 `failed_phase`，因此慢的坏阶段同样
+可见。
+
+每个 profile 还声明 `budget_s`。超出预算会打印带最慢阶段的 `WARN`；应把它当作
+review 项去调整测试，而不是接受一个慢 profile。查看最近运行：
+
+```bash
+python scripts/test.py --timings
+```
+
+**开发循环：** 只运行拥有该变更的最小 profile，再跑模块门禁；完整 `release`
+只在发布前运行：
+
+```bash
+bash scripts/test.sh dev --module models   # 或对应模块
+bash scripts/test.sh gateway               # 模块门禁
+bash scripts/test.sh scheduler
+bash scripts/test.sh pr                    # 合并前集成门禁
+bash scripts/test.sh release               # 仅发布前
+```
+
+不要每次改动都重跑 `release`。用 `--timings` 与之前的运行对比；如果简单改动让
+profile 明显变慢，先定位回退的阶段再合并。
+
+不带参数的 `pytest` 只运行 `tests/unit`。开发时可以用
+`pytest tests/<path>` 跑单个文件，但它不能替代 profile 门禁。
+`tests/unit/scripts/test_profiles.py` 会强制检查目录布局、模块 glob、pytest
+严格配置，以及 Python/Go 的零 skip 规则。
+
+覆盖率审查：
+
+```bash
+bash scripts/test.sh coverage
+go tool cover -func=dist/test-reports/go-cover.out
+```
+
+`coverage` 是审查工具，本身不是通过/失败门禁。网关/调度改动合并前应检查
+`internal/server` 的未覆盖分支。
+
+## 10. 反模式
+
+| 反模式 | 拒绝原因 |
+|---|---|
+| 用 `pytest.skip` 处理缺环境 | 隐藏覆盖，让 “green” 失去意义 |
+| required 套件里用 `pytest.importorskip` | 把坏环境变成通过 |
+| 共享 `~/.flashcli` 或固定端口 | 顺序依赖、flake、破坏性 |
+| 用 `time.sleep` 等就绪 | 慢且不稳定；应使用 readiness 探测 |
+| `unit` 里联网 | 不确定且慢 |
+| 有结构化字段却断言日志文本 | 脆弱且难以定位 |
+| 一个巨大 E2E 测试覆盖十个行为 | 失败无法定位回归 |
+| 把 helper 复制进测试文件 | 与共享 host 行为漂移 |
