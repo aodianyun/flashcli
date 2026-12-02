@@ -26,7 +26,8 @@ run is a **failure**, not a skip. A test outside the profile is **not collected*
   committed directly on `dev`. Do not push those commits until the normal
   review/verification path is agreed.
 - Never commit directly to `main`. `dev` → `main` is maintainer-approved
-  squash-and-record; see [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow).
+  **fast-forward only** — no squash and no merge commit; see
+  [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow).
 - One logical change per commit. Do not mix unrelated code, refactors, and docs.
 
 ## 2. Prerequisites

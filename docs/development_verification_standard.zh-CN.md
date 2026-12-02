@@ -22,7 +22,8 @@ skip；不在 profile 中的测试**不收集**。
 - 默认从 `dev` 拉 `feat/<topic>` 或 `fix/<topic>` 分支，PR 回 `dev`。
 - 维护者明确要求的**本地、未推送**维护工作可以直接提交在 `dev`；在确认正常
   review/验证路径前不要推送。
-- 绝不直接提交 `main`。`dev` → `main` 由维护者批准并 squash-and-record；见
+- 绝不直接提交 `main`。`dev` → `main` 由维护者批准并**只做 fast-forward**，
+  不 squash、不生成 merge commit；见
   [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow)。
 - 一个提交只做一个逻辑变更，不要把无关代码、重构和文档混在一起。
 

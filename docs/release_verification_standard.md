@@ -15,6 +15,10 @@ release**. Development checks before merge are separate: see
 - Host releases are **incremental**: keep every published release and tag;
   remove only unpublished test/draft releases.
 - The release gate must pass for the exact commit being published.
+- The `dev` tip being released must be the result of a reviewed PR merged with
+  rebase-and-merge (or the local-only maintenance exception in
+  [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow)); a direct push does not
+  become reviewed by cutting a release.
 
 ## 2. Versioning
 
@@ -66,8 +70,10 @@ use it for a real release.
 ## 4. Release sequence
 
 1. **Bump versions on `dev`** (§2) and commit.
-2. **Sync `dev` → `main`** with squash-and-record. This requires explicit
-   maintainer approval; do not push `main` without it.
+2. **Fast-forward `main`** to the validated `dev` commit
+   (`git switch main && git merge --ff-only dev`). This requires explicit
+   maintainer approval; never squash, never create a merge commit, and do not
+   push `main` without approval.
 3. **Check the live FlashHub index contract** (index JSON only, a few KiB):
 
    ```bash

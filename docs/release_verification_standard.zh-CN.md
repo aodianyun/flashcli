@@ -11,6 +11,9 @@
 - `main` 必须干净且等于 `origin/main`；发布脚本会强制检查。
 - host 发布是**增量**的：保留所有已发布版本和 tag；只删除未发布的测试/草稿版本。
 - 发布门禁必须针对**即将发布的同一个 commit** 通过。
+- 被发布的 `dev` 提交必须来自已 review 的 PR（rebase-and-merge），或
+  [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow) 中维护者明确要求的本地未推送维护；
+  直接推送不会因为发布而变成已 review。
 
 ## 2. 版本号
 
@@ -57,8 +60,9 @@ payload 的哈希。
 ## 4. 发布顺序
 
 1. **在 `dev` 升版本**（§2）并提交。
-2. **同步 `dev` → `main`**（squash-and-record）。需要维护者明确批准；未批准不得推送
-   `main`。
+2. **将 `main` fast-forward 到已验证的 `dev` 提交**
+   （`git switch main && git merge --ff-only dev`）。需要维护者明确批准；
+   不要 squash，不要生成 merge commit，未批准不得推送 `main`。
 3. **检查实时 FlashHub index 契约**（只读 index JSON，几 KiB）：
 
    ```bash
