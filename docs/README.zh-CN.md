@@ -32,6 +32,7 @@
 | [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md) | bundle 作者 | TTS 分类补充：`ServeEngine.speech`、参考音频扩展、音频编码 |
 | [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md) | bundle 作者 | OCR 分类补充：`ocr_serve`、多图/批量、`/v1/ocr*` 路由 |
 | [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md) | bundle 作者 | 音频分离补充：`voice`/`ambience` 音轨、文件/URL/路径输入、本地输出 |
+| [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md) | bundle 作者 | 视频生成分类补充：`openai.videos`、同步渲染、持久化任务存储、MP4 输出 |
 | [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md) | bundle 作者 | 视频擦除分类补充：`/v1/video/erase*`、任务、掩码引导修复 |
 | [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md) | bundle 作者 | LLM 分类补充：capability、chat template/tool/reasoning glue、agent 配置、验收 |
 | [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) | 贡献者 / 集成方 | **权威** flashserver `/v1` OpenAI 网关、`/api/v1` 管理面、preload/unload、调度与 placement |
@@ -62,6 +63,7 @@
   [ASR](bundle_asr_standard.zh-CN.md)、
   [TTS](bundle_tts_standard.zh-CN.md)、[OCR](bundle_ocr_standard.zh-CN.md)、
   [音频分离](bundle_audio_separation_standard.zh-CN.md)、
+  [视频生成](bundle_video_standard.zh-CN.md)、
   [视频擦除](bundle_video_erase_standard.zh-CN.md)）→
   [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md)。
 - **维护者 / 贡献者** —— [architecture.zh-CN.md](architecture.zh-CN.md) →

@@ -34,7 +34,7 @@ Everything else is a convention or recommendation: the `runtime/` directory name
 
 ### 1.1 Category standards (mandatory supplements)
 
-**Base contract (no separate supplement):** non-OCR VLM, embedding/rerank, and standard image/video engine-serve bundles are covered by this standard plus [bundle_serve_protocols.md](bundle_serve_protocols.md). LLM bundles also follow [bundle_llm_standard.md](bundle_llm_standard.md). The table below lists every category supplement.
+**Base contract (no separate supplement):** non-OCR VLM, embedding/rerank, and standard image engine-serve bundles are covered by this standard plus [bundle_serve_protocols.md](bundle_serve_protocols.md). LLM bundles also follow [bundle_llm_standard.md](bundle_llm_standard.md). The table below lists every category supplement.
 
 Some model categories have additional serving and packaging rules. A bundle in one of these categories **MUST** also satisfy its category standard; a bundle that does not is not publishable.
 
@@ -45,6 +45,7 @@ Some model categories have additional serving and packaging rules. A bundle in o
 | TTS | `TTS` | [bundle_tts_standard.md](bundle_tts_standard.md) | engine (`ServeEngine.speech`) |
 | OCR | `VLM` (OCR) | [bundle_ocr_standard.md](bundle_ocr_standard.md) | engine + `register_routes` |
 | Audio separation | `audio-model` | [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md) | engine + `register_routes` |
+| Video generation | `video-model` | [bundle_video_standard.md](bundle_video_standard.md) | engine (`openai.videos`) |
 | Video erase | `video-model` | [bundle_video_erase_standard.md](bundle_video_erase_standard.md) | engine + `register_routes` |
 
 These documents add to this standard and never override it. The flashserver `/v1` gateway forwards custom category paths (`/v1/ocr*`, `/v1/audio/spec`, `/v1/audio/separations`, `/v1/video/erase*`) to the model's serve endpoint, so they are available through the same base URL as the standard routes.
