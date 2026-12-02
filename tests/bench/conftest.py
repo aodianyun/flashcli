@@ -1,8 +1,8 @@
-"""Shared paths for bench script tests (opt-in: ``pytest tests/bench``)."""
+"""Shared paths for bench script tests (opt-in: ``scripts/test.sh bench``)."""
 
 from __future__ import annotations
 
-from pathlib import Path
+from support.paths import ROOT
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = ROOT
 SCRIPTS_DIR = REPO_ROOT / "scripts"

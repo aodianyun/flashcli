@@ -653,6 +653,11 @@ $script:T = @{
     download = U "4E0B 8F7D"
     preloadHub = U "9884 52A0 8F7D"
     copy = U "590D 5236"
+    detail = U "8BE6 60C5"
+    preloading = U "9884 52A0 8F7D 4E2D 2026"
+    hubDetailTitle = U "0046 006C 0061 0073 0068 0048 0075 0062 0020 6A21 578B 8BE6 60C5"
+    estimatedSize = U "9884 4F30 5927 5C0F"
+    copyModel = U "590D 5236 6A21 578B 540D"
     versions = U "7248 672C"
     bundleSize = U "0042 0075 006E 0064 006C 0065 0020 5927 5C0F"
     resync = U "91CD 65B0 540C 6B65"
@@ -822,10 +827,36 @@ try {
                 Start-Sleep -Milliseconds 300
                 Check "hub copy model name" ((Get-Clipboard).Trim() -eq "ibm-granite/granite-4.0-h-350m") (Get-Clipboard)
                 Click-RowButton "ibm-granite/granite-4.0-h-350m" $script:T.preloadHub 10
+                $busyDeadline = (Get-Date).AddSeconds(10)
+                $busyLabel = $false
+                do {
+                    if ((Row-Buttons "ibm-granite/granite-4.0-h-350m" $script:T.preloading).Count -gt 0) {
+                        $busyLabel = $true
+                        break
+                    }
+                    Start-Sleep -Milliseconds 150
+                } while ((Get-Date) -lt $busyDeadline)
+                Check "hub preload shows the in-progress label" $busyLabel
                 Start-Sleep -Seconds 1
                 Check "hub preload finishes and marks the model ready" (Wait-ModelReady $granite 900)
                 Start-Sleep -Seconds 2
                 Check "hub row offers unload after preload" ((Row-Buttons "ibm-granite/granite-4.0-h-350m" $script:T.unload).Count -gt 0)
+
+                # Detail dialog: the list omits size/version, so the dialog
+                # fetches them on demand and mirrors the copy/unload actions.
+                Click-RowButton "ibm-granite/granite-4.0-h-350m" $script:T.detail 10
+                Check "hub detail dialog opens" (Wait-ForName $script:T.hubDetailTitle 10)
+                Check "hub detail shows the estimated size" (Wait-ForName $script:T.estimatedSize 20)
+                Set-Clipboard -Value "sentinel"
+                Click-Name $script:T.copyModel 5
+                Start-Sleep -Milliseconds 300
+                Check "hub detail copies the model name" ((Get-Clipboard).Trim() -eq "ibm-granite/granite-4.0-h-350m") (Get-Clipboard)
+                Click-Name $script:T.unload 5
+                Check "hub detail unload opens the confirmation" (Wait-ForName $script:T.waitUnload 10)
+                Click-Name $script:T.cancel 5
+                Click-Name $script:T.x 5
+                Start-Sleep -Milliseconds 400
+                Check "hub detail closes with the title-bar button" ($null -eq (Find-Name $script:T.hubDetailTitle 2))
             }
         } else {
             Check "hub search field" $false

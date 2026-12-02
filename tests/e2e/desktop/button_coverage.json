@@ -7,6 +7,13 @@
     {"site": "apps_page#刷新", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "apps refresh keeps the page rendered"},
     {"site": "apps_page#搜索", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "apps refresh keeps the page rendered"},
 
+    {"site": "hub_models#详情", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub detail dialog opens"},
+    {"site": "hub_models#预加载中…", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub preload shows the in-progress label"},
+    {"site": "show_hub_detail#<primary_button:label>", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub detail dialog opens", "dynamic": true},
+    {"site": "show_hub_detail#×", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub detail closes with the title-bar button"},
+    {"site": "show_hub_detail#关闭", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub detail closes with the title-bar button"},
+    {"site": "show_hub_detail#卸载", "scope": "dialog", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub detail unload opens the confirmation"},
+    {"site": "show_hub_detail#复制模型名", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub detail copies the model name"},
     {"site": "hub_models#卸载", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub row offers unload after preload"},
     {"site": "hub_models#复制", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "hub copy model name"},
     {"site": "hub_models#搜索", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "FlashHub search re-runs the catalog query"},

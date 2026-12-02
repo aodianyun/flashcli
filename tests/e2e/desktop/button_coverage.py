@@ -29,10 +29,13 @@ HELPERS = {
     "danger_button": 1,
     "destructive_button": 1,
     "table_button": 1,
+    "table_danger_button": 1,
     "nav_item": 2,
     "menu_button": 0,
     "copy_button": 2,
     "copy_button_sized": 2,
+    "copy_button_custom": 2,
+    "table_copy_button": 2,
 }
 
 CALL_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(")
@@ -141,7 +144,14 @@ def _is_fn_decl(text: str, index: int) -> bool:
 
 
 def _label_index(name: str, args: list[str]) -> int:
-    if name in {"button", "primary_button", "danger_button", "destructive_button", "table_button"}:
+    if name in {
+        "button",
+        "primary_button",
+        "danger_button",
+        "destructive_button",
+        "table_button",
+        "table_danger_button",
+    }:
         first = args[0].strip() if args else ""
         return 1 if first in {"ui", "&ui", "&mut ui"} else 0
     return HELPERS[name]

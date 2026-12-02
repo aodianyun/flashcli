@@ -1,0 +1,194 @@
+# Release verification standard
+
+<p align="right"><strong>English</strong> · <a href="release_verification_standard.zh-CN.md">简体中文</a></p>
+
+This is the authoritative process for verifying and publishing a **host
+release**. Development checks before merge are separate: see
+[development_verification_standard.md](development_verification_standard.md).
+
+## 1. Scope and preconditions
+
+- Releases are cut from **`main`** only. Never publish an intermediate release
+  from `dev`.
+- `main` must be clean and equal to `origin/main`; the release script enforces
+  this.
+- Host releases are **incremental**: keep every published release and tag;
+  remove only unpublished test/draft releases.
+- The release gate must pass for the exact commit being published.
+
+## 2. Versioning
+
+- Bump `[project].version` in `pyproject.toml` (the single source), `version`
+  in `desktop/Cargo.toml` (three-part prefix, for example `1.0.9`), and
+  `info.version` in `go/internal/server/openapi.yaml` on `dev`. Packaging
+  fails if the desktop prefix diverges; `tests/unit/server/test_version_sync.py`
+  fails if the OpenAPI version does. The daemon injects its running version
+  into the served `/openapi.yaml`, so `/docs` cannot show a stale release.
+- Host version: `X.Y.Z.YYYYMMDD` (no dots in the date).
+- Tag: `v<version>` (for example `v1.0.9.20261120`).
+- Commit message: `chore(release): bump version to X`.
+
+## 3. Gate and evidence
+
+```bash
+bash scripts/test.sh release
+# equivalent compatibility wrapper:
+bash scripts/verify_e2e.sh --heavy --network
+```
+
+The `release` profile runs:
+
+- unit, contract, and integration suites;
+- real gateway and bundle E2E (`e2e/gateway`, `e2e/bundle`);
+- live FlashHub/PyPI/ModelScope/HuggingFace contracts (`e2e/flashhub`);
+- release-only build/install checks (`tests/release`): build every published Go
+  asset (Linux amd64/arm64 `flashcli`/`flashserver`/`flashserver-setup`, Windows
+  `flashserver-setup`), verify the staged release layout and `sha256sums.txt`,
+  install from those assets through a local HTTP server, and prove a corrupt
+  checksum or missing manifest entry is rejected;
+- writes `dist/test-reports/release.json` and `dist/e2e-pass.json` with the
+  current commit, `heavy=true`, `network=true`, `strict=true`, `skipped=0`.
+
+On a GPU host, run `bash scripts/test.sh release-gpu` to add the real scheduler
+matrix before publishing.
+
+On Windows, run `python scripts/test.py release-windows` (after the `release`
+gate produced `dist/go`) to build the real desktop client and Inno Setup
+installer. It verifies the artifact name, PE/version metadata, input checksums,
+and, in an elevated shell with `-InstallSmoke`, installs it and compares the
+installed payload hashes.
+
+`scripts/release_go.sh --upload` refuses to publish unless the marker matches
+the exact HEAD, `heavy=true`, `network=true`, `strict=true`, and
+`skipped=0`. `FLASHCLI_SKIP_E2E_GATE=1` exists only for pipeline tests; never
+use it for a real release.
+
+## 4. Release sequence
+
+1. **Bump versions on `dev`** (§2) and commit.
+2. **Sync `dev` → `main`** with squash-and-record. This requires explicit
+   maintainer approval; do not push `main` without it.
+3. **Check the live FlashHub index contract** (index JSON only, a few KiB):
+
+   ```bash
+   bash scripts/test.sh flashhub
+   ```
+
+4. **Run the full gate on `main`** (§3). Do not tag or publish on a red gate.
+5. **Build and verify the Windows installer from `main`** (on Windows):
+
+   ```bash
+   python scripts/test.py release-windows
+   ```
+
+   This builds the real desktop client and Inno Setup installer and checks the
+   artifact name, PE/version metadata, and embedded input checksums. It needs
+   `dist/go` from step 4, `cargo`, and Inno Setup 6. In an elevated shell, run
+   `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -InstallSmoke`
+   to install the result, compare payload hashes, and record `install_smoke`.
+   The result and `dist/windows-package.json` evidence are the upload artifact;
+   `release_go.sh` rejects a missing, stale, or smoke-less evidence record on
+   `--upload`.
+
+   The result is `dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe`
+   and it is the artifact passed to `release_go.sh` in step 7. If you rebuild it
+   manually, rerun `release-windows` so the evidence matches the new hash
+   (`FLASHCLI_WINDOWS_EVIDENCE` overrides the evidence path).
+6. **Prepare release notes** (§5) against the previous published release.
+7. **Publish from `main`:**
+
+   ```bash
+   bash scripts/release_go.sh --upload \
+     --notes-file <notes.md> \
+     --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe
+   ```
+
+   The script verifies the gate, clean `main == origin/main`, creates/pushes the
+   tag at HEAD, builds/uploads the Go assets and Windows installer, and fails if
+   either GitHub or Gitee upload fails.
+8. **Verify the published assets** in a clean, isolated environment:
+
+   ```bash
+   bash scripts/verify_release.sh --version X
+   # add --mirror for Gitee / CN mirrors
+   ```
+
+9. **Sanity-check** the published installer name/SHA256 and that
+   `flashcli-linux-{amd64,arm64}` and `flashserver-*` exist on both hosts.
+
+## 5. Release notes standard
+
+Concise; **Features** and **Fixes** only. Same text on GitHub and Gitee. Write
+against the previous published release, not against the commit list.
+
+```markdown
+# flashcli <version>
+
+<one-line overview; bold the headline>
+
+## Features
+- **<area>**: <what changed, user-visible>
+
+## Fixes
+<!-- optional: only behavior broken in vPREV; omit this section when empty -->
+- **<area>**: <what was broken → fixed>
+
+**Full Changelog**: <compare or commits link>
+```
+
+Rules:
+
+- Short bullets; no raw commit dump; no extra sections.
+- **English only**; no translated summary lines.
+- Do not repeat the asset list or SHA256.
+- A **Feature** is a capability absent from `vPREV`; a **Fix** is behavior that
+  was broken in `vPREV`.
+- Drop internal churn, refactors with no visible effect, and test/doc-only work.
+- Verify each claim against the diff or a real run.
+- End with `.../compare/vPREV...vNEW`.
+
+## 6. Artifacts and naming
+
+| Artifact | Purpose |
+|---|---|
+| `flashcli-<os>-<arch>` | CLI: pull/run/serve/models/cache/… |
+| `flashserver-<os>-<arch>` | Resident scheduler + local console |
+| `flashserver-setup-<os>-<arch>` | Installer backend (Linux systemd, Windows WSL2) |
+| `flashcli-desktop-setup-windows-amd64-v<version>.exe` | Windows desktop installer |
+
+- `scripts/build_go.sh` builds **release** Go assets only: Linux amd64/arm64
+  plus the Windows setup binary. It is not a test build.
+- Published asset names are **stable and unversioned**; the tag carries the
+  version. Do not add `-v<version>` to Go asset names.
+- The Linux assets are reproducible (`-buildvcs=false`). The Inno Setup
+  installer is **not** byte-reproducible: build it once, upload it, and do not
+  rebuild it after upload.
+- Share stable links:
+
+  ```text
+  https://github.com/aodianyun/flashcli/releases/latest/download/<name>
+  https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>
+  ```
+
+## 7. Failure and abort rules
+
+| Situation | Action |
+|---|---|
+| Gate is red | Stop. Fix and rerun; do not tag or publish. |
+| `dist/e2e-pass.json` is missing/stale | Rerun the full gate on the exact HEAD. |
+| `main` is dirty or ahead/behind `origin/main` | Resolve, re-verify, and rerun the gate if HEAD changed. |
+| GitHub or Gitee upload fails | The release script fails; rerun after fixing credentials. Do not hand-edit published assets. |
+| Windows installer was already uploaded | Do not rebuild it; rebuild only before upload. |
+| A bad release was published | Fix forward with a new version/tag; never rewrite or delete published history. |
+
+## 8. Post-release checklist
+
+- [ ] Full gate passed for the released commit (`heavy=true`, `network=true`, `strict=true`, `skipped=0`).
+- [ ] Tag `v<version>` exists at the release commit and is pushed.
+- [ ] GitHub and Gitee both have all Go assets and the Windows installer.
+- [ ] Windows installer was built by `release-windows` on the released commit;
+      `dist/windows-package.json` matches its SHA256 and records `install_smoke`.
+- [ ] `verify_release.sh --version X` passes (and `--mirror` for Gitee).
+- [ ] Release notes follow §5 on both hosts.
+- [ ] Stable download links resolve.
+- [ ] The next development cycle starts from an updated `dev`.

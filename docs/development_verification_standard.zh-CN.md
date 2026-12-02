@@ -1,0 +1,216 @@
+# 开发验证规范
+
+<p align="right"><a href="development_verification_standard.md">English</a> · <strong>简体中文</strong></p>
+
+本文是**合并到 `dev` 之前**验证变更的权威流程。发布门禁是另一套流程，见
+[release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md)。
+新增或修改测试的规范见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md)。
+
+测试体系有三个维度：
+
+| 维度 | 表达 | 位置 |
+|---|---|---|
+| **层级 tier** | 执行边界与隔离 | `tests/` 下第一层目录 |
+| **模块 module** | 归属与功能域 | `tests/` 下第二层目录 |
+| **Profile** | 所需能力与选中的模块 | `tests/profiles.json` |
+
+Profile 选择一组 `(tier, module)` 路径。被选中但无法运行的测试是**失败**，不是
+skip；不在 profile 中的测试**不收集**。
+
+## 1. 分支与提交规则
+
+- 默认从 `dev` 拉 `feat/<topic>` 或 `fix/<topic>` 分支，PR 回 `dev`。
+- 维护者明确要求的**本地、未推送**维护工作可以直接提交在 `dev`；在确认正常
+  review/验证路径前不要推送。
+- 绝不直接提交 `main`。`dev` → `main` 由维护者批准并 squash-and-record；见
+  [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow)。
+- 一个提交只做一个逻辑变更，不要把无关代码、重构和文档混在一起。
+
+## 2. 前置条件
+
+| 要求 | 说明 |
+|---|---|
+| Go >= 1.24 | 辅助脚本可用 `GO=/path/to/go` 指定二进制。 |
+| `flashcli-bundle` 可编辑安装 | `pip install -e "./flashcli-bundle[infer,test]"`。 |
+| Rust MSVC（仅桌面端） | 在 `desktop/` 执行 `cargo test`。 |
+| Linux 或 WSL | 集成和端到端测试运行真实 Linux 二进制。 |
+| NVIDIA GPU（scheduler profile） | `nvidia-smi` 必须能看到设备。 |
+| 网络（flashhub/release） | FlashHub、ModelScope、HuggingFace、PyPI。 |
+
+只构建测试用二进制：
+
+```bash
+bash scripts/build_dev_bins.sh
+```
+
+产出 `dist/go/flashcli-linux-amd64` 和 `dist/go/flashserver-linux-amd64`。
+**不要**为了测试运行 `scripts/build_go.sh`：它构建 Linux amd64/arm64 和 Windows
+setup 发布资产，pytest 一个都用不到。
+
+## 3. 测试目录
+
+```text
+tests/
+  unit/
+    bundle/        bundle manifest、依赖、infer、runtime layout
+    models/        bundle 内模型辅助逻辑
+    runtime/       CUDA userland、native ABI、注册顺序
+    scripts/       构建脚本 bootstrap
+    serve/         host 自有的 OpenAI/Anthropic 协议
+  contract/
+    conformance/   命令面与 execution-ABI 对等
+  integration/
+    apps/          apps API + fake FlashHub
+    cli/           真实 CLI 接口
+    server/        真实 flashserver API
+    serve/         真实 ServeEngine 协议矩阵
+    sync/          离线 FlashHub 同步
+  e2e/
+    gateway/       真实 daemon 网关 + scheduler 子进程
+    bundle/        真实 bundle run/serve
+    scheduler/     真实 GPU 调度 + host GPU 上报
+    flashhub/      live FlashHub/PyPI 契约
+    runtime/       install/runtime 矩阵
+    flashrt/       真实 FlashRT 头文件与 ABI echo
+    desktop/       Windows UI Automation
+  release/         发布构建、安装与产物检查
+  bench/           仅 benchmark 辅助测试
+  support/         路径、能力检查、fake 服务
+  profiles.json    profile 与模块注册表
+```
+
+Go 测试保留在对应 package 下（`go/internal/*`）。聚焦 profile 使用
+`go test ./internal/<area>/...`；默认 Go 套件是 `go test ./...`。
+
+## 4. Profiles
+
+`tests/profiles.json` 是唯一事实来源。每个 profile 声明所需能力和选中的路径或模块。
+
+| Profile | 选择 | 要求 | 用途 |
+|---|---|---|---|
+| `dev` | `unit/**`、`contract/**` | Go、C 编译器、test extras | 每次修改 |
+| `pr` | unit、contract、integration | Linux、dev 二进制 | PR / 合并 `dev` 前 |
+| `gateway` | gateway 模块 | Linux、dev 二进制 | 网关/API 改动 |
+| `scheduler` | scheduler 模块 + 真实 GPU 脚本 | GPU、dev 二进制 | 调度/网关放置改动 |
+| `heavy` | unit、contract、integration、gateway、bundle | Linux、test extras | 合并 `main` / RC 前 |
+| `flashhub` | live FlashHub、PyPI、ModelScope、HuggingFace | 网络 | nightly / 发布前 |
+| `github` | uv GitHub release fallback | GitHub 可达 | GitHub fallback 改动 |
+| `runtime` | runtime 矩阵 | root、C 编译器 | 安装/runtime 改动 |
+| `flashrt` | FlashRT ABI echo | FlashRT 头文件 | native ABI 改动 |
+| `desktop` | 真实 Windows UI Automation，拆分为 preload/unload、UI、scheduler 流程（每流程超时） | Windows、已构建 exe、GPU、三个已缓存 serve 模型 | 桌面端改动 |
+| `release` | unit、contract、integration、gateway、bundle、flashhub、release；检测到 GPU 时自动加入调度矩阵 | 网络 + Linux；GPU 可选 | 发布门禁 |
+| `release-gpu` | `release` 且**强制要求** GPU 调度矩阵 | GPU | GPU 机器上的发布门禁；无 GPU 直接失败 |
+| `bench` | benchmark 辅助 | — | 手动性能工作 |
+| `coverage` | 所有 Go 包 | Go | 高风险改动前的覆盖率审查 |
+
+在仓库根目录运行：
+
+```bash
+bash scripts/test.sh dev
+bash scripts/test.sh pr
+bash scripts/test.sh gateway
+bash scripts/test.sh scheduler
+bash scripts/test.sh heavy
+bash scripts/test.sh flashhub
+bash scripts/test.sh github
+bash scripts/test.sh runtime
+bash scripts/test.sh desktop
+bash scripts/test.sh release
+bash scripts/test.sh coverage
+bash scripts/test.sh gateway scheduler
+bash scripts/test.sh pr --module gateway
+```
+
+`gateway scheduler` 取两个 profile 的并集。`--module` 与当前 profile 取交集，因此
+`pr --module gateway` 只运行既属于 `pr` 又属于 gateway 的路径。
+
+`scripts/verify_e2e.sh` 是兼容包装：
+
+| 调用 | Profile |
+|---|---|
+| `verify_e2e.sh` | `pr` |
+| `verify_e2e.sh --heavy` | `heavy` |
+| `verify_e2e.sh --heavy --network` | `release` |
+| `verify_e2e.sh --network` | `pr flashhub` |
+
+## 5. 零 skip 契约
+
+required profile 必须满足 `skipped == 0`。
+
+1. 缺少能力在**收集前**检查，并以 `[test-profile] ERROR` 退出，绝不变成 skipped。
+2. required 套件禁止使用 `pytest.skip`、`pytest.mark.skipif`、
+   `pytest.importorskip` 或环境变量门控。
+3. 平台相关测试通过目录/profile 或 Go build tag 排除，因此不会被收集。
+4. Go live/benchmark/GitHub 测试使用 `//go:build live`、`//go:build bench` 或
+   `//go:build github`；默认 `go test ./...` 没有 skip。
+5. `xfail(strict=True)` 只允许用于有 issue 链接和到期时间的已知 bug，不能用于
+   缺环境。
+6. `--allow-skips` 只是本地调试逃生口，PR 和发布运行禁止使用。
+
+每次运行写入：
+
+```text
+dist/test-reports/<profile>.xml   JUnit
+dist/test-reports/<profile>.json  profile、commit、要求、计数
+```
+
+JSON 报告记录 `passed`、`failed`、`skipped`、选中模块和环境。发布门禁检查 commit、
+heavy/network 标志，以及 `dist/e2e-pass.json` 中的 `strict=true` 与 `skipped=0`。
+
+## 6. 按变更类型检查契约
+
+| 变更 | 必须处理 |
+|---|---|
+| HTTP API（`/v1/*`、`/api/v1/*`） | 更新 `go/internal/server/openapi.yaml`（**唯一**契约，嵌入并通过 `/openapi.yaml` 提供）；更新 `docs/flashserver-api.md` + `.zh-CN.md`（`/docs` 会自动渲染契约）、桌面调用方和验收/单元测试；grep 旧路径并确认返回 404。 |
+| CLI 命令/参数 | 命令帮助 + CLI 测试；命令面变化时更新 `tests/contract/conformance/test_command_parity.py`。 |
+| 桌面行为 | `desktop/README.md`、`docs/flashserver-desktop.md` + `.zh-CN.md`、`cargo test`；UI 变化运行 `desktop` profile。 |
+| Bundle manifest / 执行 ABI | 权威 spec + `.zh-CN.md`、bundle `README`/`BUILD`、`flashcli bundle validate`、conformance fixtures。 |
+| 调度 / 网关放置 | `docs/flashserver_gateway_scheduler_spec.md` + `.zh-CN.md`；运行 `gateway`，有硬件时运行 `scheduler`。 |
+| 纯文档 | [documentation_standard.zh-CN.md](documentation_standard.zh-CN.md) 检查清单。 |
+
+不要只改 handler 和单元测试就提交 API 变更：OpenAPI 契约、API 索引、控制台参考页、
+桌面调用方和中文镜像都属于同一次变更。
+
+## 7. 过期二进制与环境规则
+
+- 使用 `dev_bins` 的 profile 会拒绝比 `go/` 源码旧的二进制。使用 `--no-build` 时，
+  `scripts/test.py` 直接失败，而不是静默测试旧代码。
+- 显式设置 `FLASHCLI_GO_BIN` / `FLASHSERVER_BIN` 时视为调用方信任该二进制，跳过
+  新鲜度检查。
+- `PYTHON_BIN=/path/to/python` 指定 runner 的解释器。
+- `FLASHCLI_ACCEPTANCE_HOME` 复用 venv/uv 缓存（默认 `/tmp/flashcli-acceptance`）。
+- 默认 `8795` 被占用（例如 Windows Hyper-V 排除端口段）时，用
+  `FLASHCLI_SCHEDULER_PORT` 指定调度端口。
+- `release` 在 `nvidia-smi` 检测到 GPU 时自动运行真实 GPU 调度矩阵；没有 GPU
+  时打印提示并回退到非 GPU 门禁。`release-gpu` 把 GPU 矩阵作为硬要求，无 GPU 直接失败。
+- Desktop profile：设置 `FLASHCLI_DESKTOP_API_URL`、`FLASHCLI_DESKTOP_MODELS`
+  （前两个用于调度/UI，第三个用于一次性卸载模型）。流程顺序为
+  `preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler`；
+  每个流程有独立 `FLASHCLI_DESKTOP_FLOW_TIMEOUT`（默认 240 秒），超时即失败，
+  不会无限等待。只有 preload/unload 修改缓存；scheduler 流程带 `-NoUnload`。
+  设置 `FLASHCLI_DESKTOP_MULTI=0` 可只跑 UI。
+
+## 8. PR 完成标准
+
+- [ ] `bash scripts/test.sh dev` 通过且 `skipped == 0`。
+- [ ] API/CLI/daemon/缓存变更通过 `bash scripts/test.sh pr`。
+- [ ] 合并 `main` 或 RC 前通过 `bash scripts/test.sh heavy`。
+- [ ] 调度/网关变更运行 `gateway`；调度/放置变更运行 `scheduler`（GPU 机器上
+      可运行 `release-gpu`）。
+- [ ] 桌面端变更运行 `cargo test`；`desktop` profile（含默认多模型流程）需要
+      GPU 和两个已缓存 serve 模型。
+- [ ] 契约文档和中文镜像已更新；删除的端点返回 404。
+- [ ] 没有提交过期的 `dist/go` 二进制、密钥、权重或构建产物。
+- [ ] 提交是按逻辑拆分的 Conventional Commits；分支已 rebase 到 `dev`。
+- [ ] 文档链接可解析，新文档已加入 `docs/README.md` 索引。
+
+## 9. 失败处理
+
+| 现象 | 处理 |
+|---|---|
+| `[test-profile] ERROR: missing requirements` | 安装缺失能力，或选择不要求它的 profile。 |
+| `skipped > 0` | 把测试移到拥有该环境的模块/profile；不要用 `skipif` 削弱它。 |
+| 二进制过期 | 运行 `scripts/build_dev_bins.sh` 后重跑。 |
+| 新端点返回 405 而不是 404 | 检查路由顺序/兜底 pattern；把该路径加入验收测试。 |
+| 文档/API 不一致 | 先改权威契约，再改索引、控制台和中文镜像。 |
+| 偶发或仅环境相关的失败 | 用同一 profile 复现；在 PR 中记录命令和环境。没有实际通过就不得标记为 green。 |

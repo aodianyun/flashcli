@@ -1,10 +1,20 @@
-"""Shared pytest fixtures."""
+"""Shared pytest fixtures and test-profile enforcement."""
 
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
+
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+from support.paths import ROOT  # noqa: E402
 
 _MIRROR_ENV_KEYS = (
     "HF_ENDPOINT",
@@ -28,8 +38,12 @@ def _reset_mirror_state() -> None:
     mirror_mod._APPLIED = False
 
 
+_SKIPPED: set[str] = set()
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Neutralize install-time mirror exports before test modules import flashcli."""
+    _SKIPPED.clear()
     os.environ["FLASHCLI_NO_MIRROR"] = "1"
     for key in _MIRROR_ENV_KEYS:
         os.environ.pop(key, None)
@@ -46,3 +60,116 @@ def _neutral_mirror_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FLASHCLI_NO_MIRROR", raising=False)
     monkeypatch.setattr(mirror_mod, "_load_mirror_env_file", lambda: None)
     mirror_mod._APPLIED = False
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if report.skipped:
+        _SKIPPED.add(report.nodeid)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Fail a strict profile when anything was skipped instead of executed."""
+    if os.environ.get("FLASHCLI_TEST_STRICT") != "1":
+        return
+    if not _SKIPPED:
+        return
+    session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    print(
+        f"\n[test-profile] FAIL: {len(_SKIPPED)} test(s) were skipped in a strict profile:",
+        file=sys.stderr,
+    )
+    for nodeid in sorted(_SKIPPED):
+        print(f"  - {nodeid}", file=sys.stderr)
+
+
+def _newest_go_source() -> float:
+    newest = 0.0
+    for path in (ROOT / "go").rglob("*"):
+        if not path.is_file():
+            continue
+        if path.suffix == ".go" or path.name in {"go.mod", "go.sum"}:
+            newest = max(newest, path.stat().st_mtime)
+    return newest
+
+
+def _binary(env_name: str, name: str) -> Path:
+    raw = os.environ.get(env_name)
+    path = Path(raw) if raw else ROOT / "dist" / "go" / name
+    if not path.is_file():
+        pytest.fail(f"{env_name} not found: {path} (run scripts/build_dev_bins.sh)")
+    if not raw and path.stat().st_mtime < _newest_go_source():
+        pytest.fail(
+            f"{path} is older than go/ sources; run "
+            f"`bash scripts/build_dev_bins.sh` (not build_go.sh) or set {env_name}"
+        )
+    return path
+
+
+@pytest.fixture(scope="session")
+def flashcli_bin() -> Path:
+    return _binary("FLASHCLI_GO_BIN", "flashcli-linux-amd64")
+
+
+@pytest.fixture(scope="session")
+def flashserver_bin() -> Path:
+    return _binary("FLASHSERVER_BIN", "flashserver-linux-amd64")
+
+
+@pytest.fixture(scope="session")
+def go_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Path to a flashcli-go binary, built once when Go is available."""
+    env_bin = os.environ.get("FLASHCLI_GO_BIN")
+    if env_bin and Path(env_bin).is_file():
+        return Path(env_bin)
+    if shutil.which("go") is None:
+        pytest.fail("go toolchain not available; select a profile that requires Go")
+    out = tmp_path_factory.mktemp("gobin") / "flashcli-go"
+    proc = subprocess.run(
+        ["go", "build", "-o", str(out), "./cmd/flashcli"],
+        cwd=ROOT / "go",
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        pytest.fail(f"go build failed: {proc.stderr.strip()[:1000]}")
+    return out
+
+
+@pytest.fixture(scope="session")
+def home() -> Path:
+    """Stable acceptance home so uv/Python/venvs are cached between runs."""
+    path = Path(os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "/tmp/flashcli-acceptance"))
+    (path / "home").mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@pytest.fixture
+def cli_env(home: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(
+        {
+            "FLASHCLI_HOME": str(home / "home"),
+            # The venv lives in each test's temp home, but the uv package cache
+            # must be shared or every install re-downloads the Python stack.
+            "UV_CACHE_DIR": str(home / "home" / "cache" / "uv"),
+            "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
+            "FLASHCLI_SKIP_CUDA_USERLAND": "1",
+            "FLASHCLI_SKIP_WEIGHTS": "1",
+            "FLASHCLI_RUNTIME_ENV_KEY": "sm89-cu124-linux-x86_64-py312",
+        }
+    )
+    if not env.get("FLASHCLI_PY312_BIN"):
+        for candidate in ("/usr/bin/python3.12", "/usr/bin/python3"):
+            if Path(candidate).exists():
+                env["FLASHCLI_PY312_BIN"] = candidate
+                break
+    # Reuse the host's mirror settings when present so venv installs stay local-fast.
+    mirror = Path(os.environ.get("HOME", "~")).expanduser() / ".flashcli" / "mirror.env"
+    if mirror.is_file():
+        for line in mirror.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            env.setdefault(key.strip(), value.strip())
+    return env
