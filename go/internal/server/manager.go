@@ -47,6 +47,21 @@ type ManagerOptions struct {
 	// example after a reboot with autostart enabled) restores it. Empty
 	// disables persistence.
 	StatePath string
+	// ReadyTimeout bounds how long a starting serve child may take to report
+	// healthy before it is stopped. Zero uses DefaultResidentReadyTimeout.
+	ReadyTimeout time.Duration
+}
+
+// DefaultResidentReadyTimeout is the serve-child readiness budget. Bundles may
+// spend minutes on first-start work (for example in-memory calibration), so
+// the default is generous; a child that exits early still fails immediately.
+const DefaultResidentReadyTimeout = 600 * time.Second
+
+func (m *Manager) readyTimeout() time.Duration {
+	if m.opts.ReadyTimeout > 0 {
+		return m.opts.ReadyTimeout
+	}
+	return DefaultResidentReadyTimeout
 }
 
 // Manager owns resident serve processes.
@@ -273,7 +288,7 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 	}
 	// Shared readiness loop with apps.Service: same 250 ms poll and last-log
 	// error, so a model start behaves the same from the 模型 page and an app.
-	err = modelrun.WaitHealthy(ctx, proc, 120*time.Second, func(line string) {
+	err = modelrun.WaitHealthy(ctx, proc, m.readyTimeout(), func(line string) {
 		if progress != nil {
 			progress("progress", line)
 		}
@@ -284,6 +299,11 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 		if bundle.MinVRAMMiB <= 0 && looksLikeOOM(err.Error()+" "+logTail) {
 			return InstanceInfo{}, fmt.Errorf(
 				"serve process for %s failed: %w (the bundle does not declare resources.min_vram_mib; set it to the measured peak VRAM so flashserver can place it safely)",
+				refStr, err)
+		}
+		if strings.HasPrefix(err.Error(), "timeout after") {
+			return InstanceInfo{}, fmt.Errorf(
+				"serve process for %s: %w (raise resident_ready_timeout_seconds in the flashserver config if the bundle needs longer to start)",
 				refStr, err)
 		}
 		return InstanceInfo{}, fmt.Errorf("serve process for %s: %w", refStr, err)

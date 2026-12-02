@@ -338,6 +338,8 @@ auto-pull 不应无限阻塞首个推理请求：
 resident start 同样处理：
 
 - 最多等待 `resident_start_wait_seconds`（默认 `10`）完成 health。
+- serve 子进程本身最多可用 `resident_ready_timeout_seconds`（默认 `600`）达到 health；
+  超时后停止该进程，启动失败。子进程提前退出则立即失败。
 - 未 ready 返回 `503 model_starting` + `Retry-After: 2`，scheduler 继续启动。
 - 永久失败返回 `502`/`503`，不带重试提示。
 
@@ -401,6 +403,7 @@ GPU runtime 必填：
   "vram_headroom_mib": 512,
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
+  "resident_ready_timeout_seconds": 600,
   "queue_timeout_seconds": 30,
   "queue_max": 16,
   "auto_pull": true,

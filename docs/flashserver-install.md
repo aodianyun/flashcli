@@ -71,6 +71,7 @@ checks `/health`.
   "vram_headroom_mib": 512,
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
+  "resident_ready_timeout_seconds": 600,
   "queue_timeout_seconds": 30,
   "queue_max": 16,
   "auto_pull": true,
@@ -88,6 +89,9 @@ checks `/health`.
   when configured, still counts starting models. Applications call the gateway
   and share the same scheduler.
 - `idle_stop_seconds` (default 600) stops residents with no leases;
+  `resident_ready_timeout_seconds` (default 600) bounds how long a starting
+  serve child may take to become healthy (raise it for bundles with long
+  first-start work such as calibration);
   `queue_timeout_seconds`/`queue_max` bound waiting; `auto_pull` (default true)
   preloads an absent model in the background; `cpu_fallback` is
   `no-gpu-runtime` (default) or `disabled`.

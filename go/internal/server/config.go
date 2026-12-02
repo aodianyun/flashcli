@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
 	"github.com/aodianyun/flashcli/go/internal/paths"
@@ -23,6 +24,7 @@ type Config struct {
 
 	IdleStopSeconds          int    `json:"idle_stop_seconds,omitempty"`
 	ResidentStartWaitSeconds int    `json:"resident_start_wait_seconds,omitempty"`
+	ResidentReadyTimeoutSec  int    `json:"resident_ready_timeout_seconds,omitempty"`
 	QueueTimeoutSeconds      int    `json:"queue_timeout_seconds,omitempty"`
 	QueueMax                 int    `json:"queue_max,omitempty"`
 	AutoPull                 *bool  `json:"auto_pull,omitempty"`
@@ -42,6 +44,9 @@ func (c Config) Validate() error {
 	}
 	if c.ResidentStartWaitSeconds < 0 {
 		return fmt.Errorf("resident_start_wait_seconds must be >= 0")
+	}
+	if c.ResidentReadyTimeoutSec < 0 {
+		return fmt.Errorf("resident_ready_timeout_seconds must be >= 0")
 	}
 	if c.QueueTimeoutSeconds < 0 {
 		return fmt.Errorf("queue_timeout_seconds must be >= 0")
@@ -91,6 +96,7 @@ func NewFromConfig(cfg Config) *Server {
 			GPU:           s.GPU,
 			ServeSettings: s.ServeSettings,
 			StatePath:     filepath.Join(paths.Home(), "flashserver", "models.json"),
+			ReadyTimeout:  time.Duration(cfg.ResidentReadyTimeoutSec) * time.Second,
 		})
 	}
 	applyRuntimeConfig(s, cfg)

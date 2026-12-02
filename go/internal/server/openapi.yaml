@@ -1449,6 +1449,10 @@ components:
               description: 0 means no slot limit; admission is driven by compatible GPU/CPU resources and free memory.
             idle_stop_seconds: { type: integer }
             resident_start_wait_seconds: { type: integer }
+            resident_ready_timeout_seconds:
+              type: integer
+              default: 600
+              description: Seconds a starting serve child may take to report healthy before it is stopped.
             queue_timeout_seconds: { type: integer }
             queue_max: { type: integer }
             auto_pull: { type: boolean }

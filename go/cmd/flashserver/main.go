@@ -55,7 +55,10 @@ func main() {
 		cfg.FlashcliBin = defaultFlashcliBin()
 	}
 	if cfg.Addr == "" {
-		cfg.Addr = "127.0.0.1:8790"
+		// 监听127.0.0.1的话，外部无法访问, 而我开发环境下flashserver和flashcli-desktop不在同机器上，所以这里监听所有地址
+		// 可能存在安全问题? 内网机器都在防火墙或路由器后面, 8790端口也不对外开放, 所以应该没问题,
+		// 但是如果flashserver部署在公网机器上, 就可能存在安全问题, 需要配置安全策略
+		cfg.Addr = ":8790"
 	}
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("invalid config: %v", err)

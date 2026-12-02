@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/paths"
@@ -28,20 +29,23 @@ func mirrorState() map[string]any {
 // values from the daemon config and process environment.
 func (s *Server) settingsPayload() map[string]any {
 	maxLoaded := 0
+	readyTimeout := DefaultResidentReadyTimeout
 	if s.Manager != nil {
 		_, maxLoaded = s.Manager.Slots()
+		readyTimeout = s.Manager.readyTimeout()
 	}
 	return map[string]any{
 		"mirror": mirrorState(),
 		"scheduler": map[string]any{
-			"vram_headroom_mib":           s.vramHeadroomMiB(),
-			"max_loaded":                  maxLoaded,
-			"idle_stop_seconds":           s.IdleStopSeconds,
-			"resident_start_wait_seconds": s.ResidentStartWaitSeconds,
-			"queue_timeout_seconds":       s.QueueTimeoutSeconds,
-			"queue_max":                   s.QueueMax,
-			"auto_pull":                   s.AutoPull,
-			"cpu_fallback":                s.CPUFallback,
+			"vram_headroom_mib":              s.vramHeadroomMiB(),
+			"max_loaded":                     maxLoaded,
+			"idle_stop_seconds":              s.IdleStopSeconds,
+			"resident_start_wait_seconds":    s.ResidentStartWaitSeconds,
+			"resident_ready_timeout_seconds": int(readyTimeout / time.Second),
+			"queue_timeout_seconds":          s.QueueTimeoutSeconds,
+			"queue_max":                      s.QueueMax,
+			"auto_pull":                      s.AutoPull,
+			"cpu_fallback":                   s.CPUFallback,
 		},
 		"server": map[string]any{
 			"addr":         s.Addr,

@@ -66,6 +66,7 @@ sudo flashserver-setup
   "vram_headroom_mib": 512,
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
+  "resident_ready_timeout_seconds": 600,
   "queue_timeout_seconds": 30,
   "queue_max": 16,
   "auto_pull": true,
@@ -80,6 +81,8 @@ sudo flashserver-setup
   （`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留）。若配置了槽位上限，正在启动的模型仍
   计入。应用调用网关，与模型页共享同一调度器。
 - `idle_stop_seconds`（默认 600）停止无 lease 的 resident；
+  `resident_ready_timeout_seconds`（默认 600）限制 serve 子进程启动到 healthy 的最长时间
+  （首次启动需要校准等耗时工作的 bundle 可调大）；
   `queue_timeout_seconds`/`queue_max` 限制排队；`auto_pull`（默认 true）在后台准备
   缺失模型；`cpu_fallback` 为 `no-gpu-runtime`（默认）或 `disabled`。
 - WSL 默认：`addr=0.0.0.0:8790`、`public_host=localhost`。`serve_host` 为遗留字段，

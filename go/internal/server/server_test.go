@@ -648,3 +648,33 @@ func TestSettingsAPI(t *testing.T) {
 		t.Fatalf("PATCH read-only scheduler status = %d, want 400", rec.Code)
 	}
 }
+
+// notReadyLauncher starts children that never report healthy.
+type notReadyLauncher struct{ procs []*fakeServe }
+
+func (l *notReadyLauncher) Start(_ context.Context, ref string, port int) (ServeProcess, error) {
+	p := &fakeServe{ref: ref, endpoint: fmt.Sprintf("http://127.0.0.1:%d", port),
+		healthyErr: errors.New("not ready"), lastLog: "[demo] calibrating"}
+	l.procs = append(l.procs, p)
+	return p, nil
+}
+
+func TestLoadHonorsReadyTimeout(t *testing.T) {
+	l := &notReadyLauncher{}
+	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect, ReadyTimeout: 300 * time.Millisecond})
+	start := time.Now()
+	_, err := m.Load(context.Background(), "demo:1")
+	if err == nil || !strings.Contains(err.Error(), "timeout after 300ms") ||
+		!strings.Contains(err.Error(), "resident_ready_timeout_seconds") {
+		t.Fatalf("load error = %v, want ready timeout with config hint", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("load took %s; configured timeout was ignored", elapsed)
+	}
+	if len(l.procs) != 1 || !l.procs[0].stopped {
+		t.Fatal("timed-out serve process was not stopped")
+	}
+	if len(m.List()) != 0 {
+		t.Fatalf("timed-out model still listed: %+v", m.List())
+	}
+}

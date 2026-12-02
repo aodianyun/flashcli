@@ -366,6 +366,9 @@ Error body:
 Resident start uses the same pattern:
 
 - Wait up to `resident_start_wait_seconds` (default `10`) for health.
+- The serve child itself may take up to `resident_ready_timeout_seconds`
+  (default `600`) to report healthy; past that it is stopped and the start
+  fails. A child that exits early fails immediately.
 - If not ready, return `503 model_starting` with `Retry-After: 2`; the start
   continues in the scheduler.
 - If start fails permanently, return `502`/`503` without a retry hint.
@@ -442,6 +445,7 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   "vram_headroom_mib": 512,
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
+  "resident_ready_timeout_seconds": 600,
   "queue_timeout_seconds": 30,
   "queue_max": 16,
   "auto_pull": true,

@@ -3,6 +3,7 @@ package server
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestConfigValidation(t *testing.T) {
@@ -19,6 +20,7 @@ func TestConfigValidation(t *testing.T) {
 		{"headroom", Config{VRAMHeadroomMiB: -1}, "vram_headroom_mib"},
 		{"idle", Config{IdleStopSeconds: -1}, "idle_stop_seconds"},
 		{"start wait", Config{ResidentStartWaitSeconds: -1}, "resident_start_wait_seconds"},
+		{"ready timeout", Config{ResidentReadyTimeoutSec: -1}, "resident_ready_timeout_seconds"},
 		{"queue timeout", Config{QueueTimeoutSeconds: -1}, "queue_timeout_seconds"},
 		{"queue max", Config{QueueMax: -1}, "queue_max"},
 		{"cpu fallback", Config{CPUFallback: "always"}, "cpu_fallback"},
@@ -71,5 +73,20 @@ func TestConfigDefaultMaxLoadedIsUnlimited(t *testing.T) {
 	if limited.Manager.opts.MaxLoaded != 2 || limited.Scheduler.opts.MaxLoaded != 2 {
 		t.Fatalf("configured limit = manager %d scheduler %d, want 2",
 			limited.Manager.opts.MaxLoaded, limited.Scheduler.opts.MaxLoaded)
+	}
+}
+
+func TestConfigResidentReadyTimeout(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	s := NewFromConfig(Config{Addr: "127.0.0.1:8790"})
+	if got := s.Manager.readyTimeout(); got != DefaultResidentReadyTimeout {
+		t.Fatalf("default ready timeout = %s, want %s", got, DefaultResidentReadyTimeout)
+	}
+	if got := s.settingsPayload()["scheduler"].(map[string]any)["resident_ready_timeout_seconds"]; got != 600 {
+		t.Fatalf("settings resident_ready_timeout_seconds = %v, want 600", got)
+	}
+	s = NewFromConfig(Config{Addr: "127.0.0.1:8790", ResidentReadyTimeoutSec: 900})
+	if got := s.Manager.readyTimeout(); got != 900*time.Second {
+		t.Fatalf("configured ready timeout = %s, want 15m0s", got)
 	}
 }
