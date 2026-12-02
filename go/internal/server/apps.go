@@ -130,8 +130,8 @@ func (s *Server) appPrepare(w http.ResponseWriter, r *http.Request) {
 }
 
 // appInstall serves POST /v1/apps/{org}/{name}/install as an async job that
-// runs the platform install command (when the caller allows it), prepares the
-// default bundles, and starts the models.
+// runs the platform install command (when the caller allows it) and prepares
+// the default bundles. It never starts models.
 //
 // A daemon has no terminal, so it never guesses: `install_command` must be
 // "run" (the user confirmed the command in the UI) or "skip" (install without

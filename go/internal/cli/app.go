@@ -303,7 +303,7 @@ func appUninstallCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withAppKey(cmd, args[0], func(svc *apps.Service, key string) error {
-				fmt.Fprintf(cmd.OutOrStdout(), "Will stop models and remove the state of %s\n", key)
+				fmt.Fprintf(cmd.OutOrStdout(), "Will remove the application state of %s (models stay unless --purge-models)\n", key)
 				if !yes {
 					fmt.Fprint(cmd.OutOrStdout(), "Continue? [y/N]: ")
 					if !readYes(cmd) {

@@ -4873,11 +4873,7 @@ impl App {
                 ui.set_width(dialog_width(ui.ctx(), 560.0));
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(if prompt.rerun {
-                            "应用配置"
-                        } else {
-                            "启动应用"
-                        })
+                        egui::RichText::new("配置应用")
                         .size(16.0)
                         .strong(),
                     );
