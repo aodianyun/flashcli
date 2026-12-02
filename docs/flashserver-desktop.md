@@ -91,8 +91,9 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   and log polling requests are not written to the log. The app detail also
   keeps the last setup log with its own 查看完整日志 entry.
 - **Settings** — service start/stop, auto-start, domestic mirrors, shared-cache
-  cleanup, WSL resources and firewall ports, theme (`Ctrl+T`), and the
-  **关于** entry for API docs and the local console.
+  cleanup, scheduler idle stop (`idle_stop_seconds`, 0 disables), WSL resources
+  and firewall ports, theme (`Ctrl+T`), and the **关于** entry for API docs and
+  the local console.
 
 Destructive actions (stop service, disable auto-start, unload model, quit) ask for
 confirmation; long operations show a progress overlay and a result toast.

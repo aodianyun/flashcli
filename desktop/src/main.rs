@@ -422,6 +422,8 @@ enum Event {
     Models(Value),
     Storage(Value),
     Mirror(Value),
+    Settings(Value),
+    IdleStopSaved(Result<Value, String>),
     Logs(Option<String>),
     LogLines(Vec<String>),
     LogsNote(String),
@@ -679,6 +681,7 @@ pub struct App {
     storage_sizes: HashMap<String, f64>,
     storage_note: String,
     mirror_enabled: Option<bool>,
+    idle_stop_seconds: String,
     cache_dialog: bool,
     cache_selected: HashSet<String>,
     logs: String,
@@ -777,6 +780,7 @@ impl App {
             storage_sizes: HashMap::new(),
             storage_note: String::new(),
             mirror_enabled: None,
+            idle_stop_seconds: String::new(),
             cache_dialog: false,
             cache_selected: HashSet::new(),
             logs: String::new(),
@@ -882,6 +886,18 @@ impl App {
                 Event::Mirror(v) => {
                     self.mirror_enabled = v["enabled"].as_bool();
                 }
+                Event::Settings(v) => {
+                    self.idle_stop_seconds = parse_idle_stop(&v);
+                }
+                Event::IdleStopSaved(result) => match result {
+                    Ok(v) => {
+                        self.idle_stop_seconds = parse_idle_stop(&v);
+                        self.op_note = Some(("调度设置已保存".into(), true, Instant::now()));
+                    }
+                    Err(err) => {
+                        self.op_note = Some((format!("调度设置保存失败: {err}"), false, Instant::now()));
+                    }
+                },
                 Event::Logs(text) => {
                     if let Some(text) = text {
                         self.logs = text;
@@ -4238,6 +4254,42 @@ impl App {
                 });
 
                 ui.add_space(10.0);
+                panel(ui, "调度", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("空闲停止");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.idle_stop_seconds)
+                                .hint_text("600")
+                                .desired_width(90.0),
+                        );
+                        ui.label(egui::RichText::new("秒（0 = 不自动停止）").weak().small());
+                        if button(ui, "保存调度设置").clicked() {
+                            match self.idle_stop_seconds.trim().parse::<u64>() {
+                                Ok(seconds) => spawn_patch_idle_stop(
+                                    self.tx.clone(),
+                                    ui.ctx().clone(),
+                                    seconds,
+                                ),
+                                Err(_) => {
+                                    self.op_note = Some((
+                                        "空闲停止请输入 0 或正整数秒".into(),
+                                        false,
+                                        Instant::now(),
+                                    ));
+                                }
+                            }
+                        }
+                    });
+                    ui.label(
+                        egui::RichText::new(
+                            "只停止 resident，不删除 Bundle/权重/运行时；正在推理的模型会等请求结束。",
+                        )
+                        .weak()
+                        .small(),
+                    );
+                });
+
+                ui.add_space(10.0);
                 panel(ui, "存储", |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
@@ -5357,6 +5409,9 @@ impl eframe::App for App {
                             // 30 s (cache walk cost); entering the page must
                             // show the current cache state.
                             spawn_models_refresh(self.tx.clone(), ctx.clone());
+                        }
+                        if tab == Tab::Settings && self.idle_stop_seconds.is_empty() {
+                            spawn_settings(self.tx.clone(), ctx.clone());
                         }
                     }
                     ui.add_space(2.0);
@@ -7924,6 +7979,31 @@ fn spawn_set_mirror(tx: Sender<Event>, ctx: egui::Context, enabled: bool) {
         ))));
         ctx.request_repaint();
     });
+}
+
+fn spawn_settings(tx: Sender<Event>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        if let Some(v) = get_json("/api/v1/settings") {
+            let _ = tx.send(Event::Settings(v));
+        }
+        ctx.request_repaint();
+    });
+}
+
+fn spawn_patch_idle_stop(tx: Sender<Event>, ctx: egui::Context, seconds: u64) {
+    std::thread::spawn(move || {
+        let body = serde_json::json!({"scheduler": {"idle_stop_seconds": seconds}});
+        let result = patch_json_timeout("/api/v1/settings", &body, 20);
+        let _ = tx.send(Event::IdleStopSaved(result));
+        ctx.request_repaint();
+    });
+}
+
+fn parse_idle_stop(v: &Value) -> String {
+    v["scheduler"]["idle_stop_seconds"]
+        .as_i64()
+        .unwrap_or(600)
+        .to_string()
 }
 
 fn spawn_health(tx: Sender<Event>, ctx: egui::Context) {

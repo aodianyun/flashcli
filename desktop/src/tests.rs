@@ -167,6 +167,19 @@ fn usage_example_only_shows_the_inference_request() {
 }
 
 #[test]
+fn settings_idle_stop_defaults_and_zero() {
+    assert_eq!(parse_idle_stop(&serde_json::json!({})), "600");
+    assert_eq!(
+        parse_idle_stop(&serde_json::json!({"scheduler": {"idle_stop_seconds": 0}})),
+        "0"
+    );
+    assert_eq!(
+        parse_idle_stop(&serde_json::json!({"scheduler": {"idle_stop_seconds": 120}})),
+        "120"
+    );
+}
+
+#[test]
 fn clean_result_reports_real_skip_reasons() {
     let v = serde_json::json!({
         "freed_bytes": 1024.0,

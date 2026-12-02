@@ -33,6 +33,7 @@
     {"site": "render_app_detail#应用配置", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "configure (first run) reaches ready"},
 
     {"site": "settings_page#API 文档", "scope": "external", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings API docs opens the link"},
+    {"site": "settings_page#保存调度设置", "scope": "ui", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings idle stop saved"},
     {"site": "settings_page#本地控制台", "scope": "external", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings local console opens the link"},
     {"site": "settings_page#停止服务", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings stop-service confirmation"},
     {"site": "settings_page#启动服务", "scope": "system", "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1", "check": "settings stop-service confirmation", "reason": "the same confirmation path; the stopped branch is asserted when the service is not running"},

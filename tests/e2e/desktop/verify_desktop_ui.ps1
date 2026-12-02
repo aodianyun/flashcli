@@ -629,6 +629,8 @@ $script:T = @{
     copyExample = U "590D 5236 793A 4F8B"
     console = U "672C 5730 63A7 5236 53F0"
     apiDoc = U "0041 0050 0049 0020 6587 6863"
+    idleSave = U "4FDD 5B58 8C03 5EA6 8BBE 7F6E"
+    idleSaved = U "8C03 5EA6 8BBE 7F6E 5DF2 4FDD 5B58"
     saveAs = U "53E6 5B58 4E3A 2026"
     latestLines = U "6700 65B0 0020 0033 0030 0030 0020 884C"
     applyWsl = U "5E94 7528 5E76 91CD 542F 0020 0057 0053 004C"
@@ -1383,6 +1385,10 @@ try {
     # Settings: presence of service controls, theme switch, cache dialog, quit dialog.
     Click-Tab $script:T.settings
     Check "settings page" (Wait-ForName $script:T.stopService 10)
+    Check "settings idle stop control" (Wait-ForName $script:T.idleSave 10)
+    Start-Sleep -Milliseconds 800
+    Click-Name $script:T.idleSave 5
+    Check "settings idle stop saved" (Wait-ForName $script:T.idleSaved 10)
     $svcPanel = Find-Name $script:T.serviceTitle 5
     $wslPanel = Find-Name $script:T.wslTitle 5
     Assert-Above $svcPanel $wslPanel "service panel is above WSL panel"
