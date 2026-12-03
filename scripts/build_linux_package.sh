@@ -259,6 +259,8 @@ build_embed_tar() {
     cp "$ROOT/desktop/target/release/flashcli-desktop" "$root/ui/"
     cp "$ROOT/desktop/ui/icon.png" "$root/ui/flashcli-desktop.png"
     cp "$ROOT/desktop/linux/flashcli-desktop.desktop" "$root/ui/"
+    cp "$ROOT/desktop/linux/install-ui.sh" "$root/"
+    chmod 755 "$root/install-ui.sh"
   fi
   cat >"$root/README.txt" <<EOF
 flashserver embed ${version} (Linux ${arch})

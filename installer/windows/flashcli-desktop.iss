@@ -470,6 +470,30 @@ begin
       end;
       I := N + 1;
     end
+    else if (S[I] = 'P') and (Copy(S, I, 6) = 'PHASE ') and
+            ((I = 1) or (S[I - 1] = #10)) then
+    begin
+      { PHASE <name> <percent>: the setup engine reports stable progress even
+        when the human-readable step lines are not available yet. }
+      N := I + 6;
+      StartPos := N;
+      while (N <= Length(S)) and (S[N] <> ' ') and (S[N] <> #13) and (S[N] <> #10) do
+        Inc(N);
+      StepText := Copy(S, StartPos, N - StartPos);
+      while (N <= Length(S)) and (S[N] = ' ') do
+        Inc(N);
+      StartPos := N;
+      while (N <= Length(S)) and (S[N] >= '0') and (S[N] <= '9') do
+        Inc(N);
+      Num := Copy(S, StartPos, N - StartPos);
+      if Num <> '' then
+      begin
+        Step := StrToIntDef(Num, 0);
+        Total := 100;
+        StepDone := False;
+      end;
+      I := N;
+    end
     else if (S[I] = 'D') and (Copy(S, I, 5) = 'DONE ') and
             ((I = 1) or (S[I - 1] = #10)) then
     begin

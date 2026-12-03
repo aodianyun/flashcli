@@ -22,6 +22,7 @@
 #   --windows-installer FILE     Include flashcli-desktop-setup-windows-amd64.exe as an asset.
 #   --windows-server-installer FILE
 #                                Include flashcli-server-setup-windows-amd64.exe as an asset.
+#   --windows-embed FILE         Include flashserver-embed-windows-amd64.zip as an asset.
 #   --linux-package FILE         Include a Linux runtime/desktop/embed package (repeatable).
 #   --linux-evidence FILE        Linux package evidence JSON; colon-separated for
 #                                amd64+arm64 (default dist/linux-package.json).
@@ -32,6 +33,7 @@
 #   FLASHCLI_WINDOWS_INSTALLER   Same as --windows-installer.
 #   FLASHCLI_WINDOWS_SERVER_INSTALLER
 #                                Same as --windows-server-installer.
+#   FLASHCLI_WINDOWS_EMBED       Same as --windows-embed.
 #   FLASHCLI_LINUX_PACKAGES      Colon-separated list; same as repeated --linux-package.
 #   FLASHCLI_LINUX_EVIDENCE      Same as --linux-evidence.
 #   FLASHCLI_ALLOW_NON_TARGET=1  Same as --allow-non-target.
@@ -57,6 +59,7 @@ WINDOWS_INSTALLER="${FLASHCLI_WINDOWS_INSTALLER:-}"
 WINDOWS_SERVER_INSTALLER="${FLASHCLI_WINDOWS_SERVER_INSTALLER:-}"
 LINUX_PACKAGES=()
 LINUX_EVIDENCE="${FLASHCLI_LINUX_EVIDENCE:-$ROOT/dist/linux-package.json}"
+WINDOWS_EMBED="${FLASHCLI_WINDOWS_EMBED:-}"
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -89,6 +92,7 @@ while [ $# -gt 0 ]; do
     --notes-file) NOTES_FILE="${2:-}"; shift 2 ;;
     --windows-installer) WINDOWS_INSTALLER="${2:-}"; shift 2 ;;
     --windows-server-installer) WINDOWS_SERVER_INSTALLER="${2:-}"; shift 2 ;;
+    --windows-embed) WINDOWS_EMBED="${2:-}"; shift 2 ;;
     --linux-package) LINUX_PACKAGES+=("${2:-}"); shift 2 ;;
     --linux-evidence) LINUX_EVIDENCE="${2:-}"; shift 2 ;;
     --allow-non-target) ALLOW_NON_TARGET=1; shift ;;
@@ -214,6 +218,31 @@ sys.exit(0 if ok else 1)
 PY
   cp "$WINDOWS_SERVER_INSTALLER" "$STAGE/$WIN_SERVER_ASSET"
   echo "Windows server installer sha256: $win_server_sha"
+fi
+
+WIN_EMBED_ASSET="flashserver-embed-windows-amd64.zip"
+if [ -n "$WINDOWS_EMBED" ]; then
+  [ -f "$WINDOWS_EMBED" ] || die "Windows embed package not found: $WINDOWS_EMBED"
+  [ "$(basename "$WINDOWS_EMBED")" = "$WIN_EMBED_ASSET" ] \
+    || die "Windows embed package must be named $WIN_EMBED_ASSET"
+  if command -v sha256sum >/dev/null 2>&1; then
+    win_embed_sha="$(sha256sum "$WINDOWS_EMBED" | awk '{print $1}')"
+  else
+    win_embed_sha="$(shasum -a 256 "$WINDOWS_EMBED" | awk '{print $1}')"
+  fi
+  EVIDENCE="${FLASHCLI_WINDOWS_EVIDENCE:-$ROOT/dist/windows-package.json}"
+  [ -f "$EVIDENCE" ] || die "missing Windows package evidence: $EVIDENCE"
+  [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
+  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_EMBED_ASSET" "$win_embed_sha" <<'PY' \
+    || die "Windows package evidence does not match $WIN_EMBED_ASSET (rerun release-windows)"
+import json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+embed = record.get("embed") or {}
+ok = record.get("version") == sys.argv[2] and embed.get("name") == sys.argv[3] and str(embed.get("sha256", "")).lower() == sys.argv[4].lower()
+sys.exit(0 if ok else 1)
+PY
+  cp "$WINDOWS_EMBED" "$STAGE/$WIN_EMBED_ASSET"
+  echo "Windows embed sha256: $win_embed_sha"
 fi
 
 if [ "${#LINUX_PACKAGES[@]}" -gt 0 ]; then

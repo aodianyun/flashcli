@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -44,6 +45,47 @@ func contains(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestAssetsPresentAcceptsRenamedWindowsPayload(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"flashserver-setup.exe",
+		"flashserver-agent.exe",
+		"flashcli-linux-amd64",
+		"flashserver-linux-amd64",
+		"flashcli-bundle.tar.gz",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := assetNames(Env{OS: "windows", Arch: "amd64"}, Options{Action: "install", Agent: true})
+	if !assetsPresent(dir, names) {
+		t.Fatalf("renamed Windows payload was not recognized: %v", names)
+	}
+}
+
+func TestCheckAssetsWithRenamedWindowsPayload(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"flashserver-setup.exe",
+		"flashserver-agent.exe",
+		"flashcli-linux-amd64",
+		"flashserver-linux-amd64",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out strings.Builder
+	opts := Options{Action: "install", Agent: true, BinDir: dir}
+	if err := CheckAssets(Env{OS: "windows", Arch: "amd64"}, opts, &out); err != nil {
+		t.Fatalf("CheckAssets: %v", err)
+	}
+	if !strings.Contains(out.String(), "assets ok:") {
+		t.Fatalf("output = %q", out.String())
+	}
 }
 
 func TestEnsureAssetBinariesLocal(t *testing.T) {

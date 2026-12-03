@@ -16,11 +16,8 @@ Read `/run/flashcli/control.json`, then call the Agent API. To add the optional
 desktop client:
 
 ```bash
-install -Dm755 flashserver-embed-linux-amd64/ui/flashcli-desktop /usr/bin/flashcli-desktop
-install -Dm644 flashserver-embed-linux-amd64/ui/flashcli-desktop.png \
-  /usr/share/icons/hicolor/256x256/apps/flashcli-desktop.png
-install -Dm644 flashserver-embed-linux-amd64/ui/flashcli-desktop.desktop \
-  /usr/share/applications/flashcli-desktop.desktop
+sudo ./flashserver-embed-linux-amd64/install-ui.sh          # /usr
+./flashserver-embed-linux-amd64/install-ui.sh ~/.local       # per user
 ```
 
 ## Windows
@@ -32,7 +29,11 @@ Expand-Archive flashserver-embed-windows-amd64.zip -DestinationPath .
 ```
 
 Read `%LOCALAPPDATA%\flashcli-desktop\agent\control.json`, then call the Agent
-API. The optional UI is under `ui\flashcli-desktop.exe`.
+API. To add the optional desktop client:
+
+```powershell
+.\flashserver-embed-windows-amd64\install-ui.ps1
+```
 
 ## Rules
 

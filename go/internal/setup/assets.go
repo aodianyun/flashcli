@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/selfupdate"
@@ -82,13 +85,59 @@ func assetNames(env Env, opts Options) []string {
 
 func assetsPresent(dir string, names []string) bool {
 	for _, name := range names {
-		short := assetShortName(name)
-		if fileExists(filepath.Join(dir, name)) || fileExists(filepath.Join(dir, short)) {
-			continue
+		if !assetMatch(dir, name) {
+			return false
 		}
-		return false
 	}
 	return true
+}
+
+func assetMatch(dir, name string) bool {
+	for _, candidate := range append([]string{name, assetShortName(name)}, assetAliases(name)...) {
+		if fileExists(filepath.Join(dir, candidate)) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckAssets verifies that the local payload satisfies the requested action.
+// It is used by the installers (and tests) to fail before touching WSL/systemd.
+func CheckAssets(env Env, opts Options, out io.Writer) error {
+	opts = normalizeOptions(env, opts)
+	names := assetNames(env, opts)
+	if len(names) == 0 {
+		fmt.Fprintln(out, "assets ok: none required")
+		return nil
+	}
+	var missing []string
+	for _, name := range names {
+		if !assetMatch(opts.BinDir, name) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("missing local assets in %s: %s", opts.BinDir, strings.Join(missing, ", "))
+	}
+	fmt.Fprintf(out, "assets ok: %s\n", strings.Join(names, ", "))
+	return nil
+}
+
+// assetAliases lists names the installer payload uses for the same binary. The
+// Windows Inno script renames the agent/setup payload to short names.
+func assetAliases(name string) []string {
+	switch name {
+	case "flashserver-agent-windows-amd64.exe":
+		return []string{"flashserver-agent.exe"}
+	case "flashserver-setup-windows-amd64.exe":
+		return []string{"flashserver-setup.exe"}
+	case "flashcli-linux-amd64":
+		return []string{"flashcli"}
+	case "flashserver-linux-amd64":
+		return []string{"flashserver"}
+	default:
+		return nil
+	}
 }
 
 func assetShortName(name string) string {
@@ -144,15 +193,24 @@ func downloadAssets(ctx context.Context, opts *Options, names []string, dir stri
 			ver = version.Version
 		}
 	}
+	client := &http.Client{
+		Timeout: 30 * time.Minute,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   15 * time.Second,
+			ResponseHeaderTimeout: 60 * time.Second,
+		},
+	}
 	if ver == "latest" {
-		latest, err := selfupdate.LatestVersion(ctx, nil, api)
+		latest, err := selfupdate.LatestVersion(ctx, client, api)
 		if err != nil {
 			return fmt.Errorf("resolve latest release: %w (use --bin-dir or --release-version)", err)
 		}
 		ver = latest
 	}
 	sumsURL := selfupdate.ReleaseURL(base, ver, checksumsAsset)
-	sumsBlob, err := selfupdate.Download(ctx, nil, sumsURL)
+	sumsBlob, err := selfupdate.Download(ctx, client, sumsURL)
 	if err != nil {
 		return fmt.Errorf("download %s: %w (use --bin-dir or --release-version)", sumsURL, err)
 	}
@@ -163,7 +221,7 @@ func downloadAssets(ctx context.Context, opts *Options, names []string, dir stri
 		if _, err := fmt.Fprintf(out, "download %s\n", url); err != nil {
 			return err
 		}
-		data, err := selfupdate.Download(ctx, nil, url)
+		data, err := selfupdate.Download(ctx, client, url)
 		if err != nil {
 			return fmt.Errorf("download %s: %w", url, err)
 		}

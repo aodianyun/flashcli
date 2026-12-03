@@ -169,13 +169,6 @@ mod platform {
     }
 }
 
-#[cfg(not(unix))]
-mod platform {
-    pub(crate) fn focus_existing_instance(_scope: &str) -> bool {
-        false
-    }
-}
-
 pub(crate) use platform::focus_existing_instance;
 
 #[cfg(all(windows, test))]

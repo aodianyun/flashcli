@@ -152,10 +152,13 @@ payload 的哈希。
 | `flashserver-linux-<arch>.deb` | Linux 无 UI 运行时包 |
 | `flashcli-desktop-linux-<arch>.deb` | Linux UI + 共享运行时包 |
 | `flashserver-embed-linux-<arch>.tar.gz` | Linux 宿主内嵌包 |
+| `flashserver-embed-windows-amd64.zip` | Windows 宿主内嵌包 |
 | `flashcli-server-setup-windows-amd64.exe` | Windows 无 UI 安装器 |
 | `flashcli-desktop-setup-windows-amd64.exe` | Windows 桌面安装包 |
 
-- `scripts/build_go.sh` 只构建**发布** Go 资产：Linux amd64/arm64 + Windows setup。
+- Linux arm64 当前发布无 UI 运行时和 embed 包；UI 包需要在 arm64 主机上构建。
+- Windows UI 与 headless 安装包互斥，安装时会阻止另一变体。
+- `scripts/build_go.sh` 只构建**发布** Go 资产：Linux amd64/arm64 + Windows setup/agent。
   它不是测试构建。
 - 发布资产名**稳定且不带版本号**，版本由 tag 表示。不要给 Go 资产加
   `-v<version>`。

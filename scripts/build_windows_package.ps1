@@ -164,6 +164,61 @@ if (-not (Test-Path $Installer)) { throw "missing $Installer" }
 Write-Host "[3/3] Windows installer ..."
 & $Installer -DistDir "dist\go" -OutDir $OutDir -ServerOnly:$ServerOnly
 
+# Host-embed zip: setup + Linux payload + agent, plus the optional UI. Build it
+# once from the UI variant so a later headless build cannot overwrite it with a
+# UI-less zip.
+if (-not $ServerOnly) {
+    Write-Host "[embed] flashserver-embed-windows-amd64.zip ..."
+    $Tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+    if (-not $Tar) { throw "tar.exe not found; Windows 10 1803+ or bsdtar is required" }
+    $Stage = Join-Path $env:TEMP ("flashserver-embed-" + [guid]::NewGuid().ToString("N"))
+    $EmbedRoot = Join-Path $Stage "flashserver-embed-windows-amd64"
+    $Payload = Join-Path $EmbedRoot "payload"
+    try {
+        New-Item -ItemType Directory -Force -Path $Payload | Out-Null
+        Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $EmbedRoot "flashserver-setup.exe")
+        foreach ($name in @("flashcli-linux-amd64", "flashserver-linux-amd64", "flashserver-agent-windows-amd64.exe")) {
+            Copy-Item (Join-Path $GoDist $name) (Join-Path $Payload $name)
+        }
+        $BundleSrc = Join-Path $Root "flashcli-bundle"
+        $BundleStage = Join-Path $Payload "flashcli-bundle"
+        New-Item -ItemType Directory -Force -Path $BundleStage | Out-Null
+        Copy-Item (Join-Path $BundleSrc "pyproject.toml") $BundleStage
+        Copy-Item (Join-Path $BundleSrc "README.md") $BundleStage
+        Copy-Item (Join-Path $BundleSrc "src") (Join-Path $BundleStage "src") -Recurse
+        Remove-Item (Join-Path $BundleStage "src\flashcli_bundle.egg-info") -Recurse -Force -ErrorAction SilentlyContinue
+        Get-ChildItem $BundleStage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+        Get-ChildItem $BundleStage -Recurse -File -Filter "*.pyc" | Remove-Item -Force
+        & $Tar.Source -czf (Join-Path $Payload "flashcli-bundle.tar.gz") -C $Payload "flashcli-bundle"
+        if ($LASTEXITCODE -ne 0) { throw "tar.exe failed with exit code $LASTEXITCODE" }
+        Remove-Item $BundleStage -Recurse -Force
+
+        if (Test-Path $ClientExe) {
+            $Ui = Join-Path $EmbedRoot "ui"
+            New-Item -ItemType Directory -Force -Path $Ui | Out-Null
+            Copy-Item $ClientExe (Join-Path $Ui "flashcli-desktop.exe")
+            Copy-Item (Join-Path $Root "installer\windows\install-ui.ps1") (Join-Path $EmbedRoot "install-ui.ps1")
+        }
+        @"
+flashserver embed $Version (Windows amd64)
+
+1. Run: .\flashserver-setup.exe --backend wsl --bin-dir .\payload --agent
+2. Read %LOCALAPPDATA%\flashcli-desktop\agent\control.json for the control endpoint.
+3. Optional UI is under ui/.
+"@ | Set-Content -Encoding ascii (Join-Path $EmbedRoot "README.txt")
+
+        $EmbedOut = Join-Path $Root "dist\windows-embed"
+        New-Item -ItemType Directory -Force -Path $EmbedOut | Out-Null
+        $Zip = Join-Path $EmbedOut "flashserver-embed-windows-amd64.zip"
+        if (Test-Path $Zip) { Remove-Item $Zip -Force }
+        Compress-Archive -Path $EmbedRoot -DestinationPath $Zip
+        Write-Host "[embed] $Zip"
+    }
+    finally {
+        Remove-Item $Stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 $setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
 $setup = Get-ChildItem (Join-Path $Root $OutDir) -Filter $setupName -File |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1

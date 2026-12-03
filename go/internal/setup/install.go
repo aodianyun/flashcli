@@ -30,6 +30,7 @@ type Options struct {
 	Action           string
 	Backend          string
 	DryRun           bool
+	CheckAssets      bool
 	BinDir           string
 	Prefix           string
 	Home             string

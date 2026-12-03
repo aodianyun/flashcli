@@ -29,6 +29,7 @@ func run() int {
 	flag.CommandLine.Init(os.Args[0], flag.ContinueOnError)
 	flag.StringVar(&opts.Backend, "backend", "auto", "backend: auto, native, or wsl")
 	flag.BoolVar(&opts.DryRun, "dry-run", false, "print the installation plan and commands without changing the host")
+	flag.BoolVar(&opts.CheckAssets, "check-assets", false, "verify local payload assets and exit")
 	flag.StringVar(&opts.BinDir, "bin-dir", "", "directory containing flashcli and flashserver binaries")
 	flag.StringVar(&opts.Prefix, "prefix", "/usr/local", "installation prefix")
 	flag.StringVar(&opts.Home, "home", "", "FLASHCLI_HOME for the service")
@@ -112,6 +113,13 @@ func run() int {
 	if logFile != nil {
 		defer logFile.Close()
 		setup.SetLog(logFile)
+	}
+	if opts.CheckAssets {
+		if err := setup.CheckAssets(env, opts, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 2
+		}
+		return 0
 	}
 	out := io.Writer(os.Stdout)
 	if logFile != nil {

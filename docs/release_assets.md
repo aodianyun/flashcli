@@ -28,7 +28,7 @@ package; the UI package is built on an arm64 host.
 |---|---|---|
 | `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | setup, payload, bundle source, optional UI |
 | `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | setup, payload, bundle source |
-| `flashserver-embed-windows-amd64.zip` | Windows | setup, Linux payload, bundle source, optional UI |
+| `flashserver-embed-windows-amd64.zip` | Windows | setup, Linux payload, Windows agent, bundle source, optional UI |
 
 A host installer runs the bundled `flashserver-setup` once, then uses the
 `flashserver-agent` control API. The optional UI is a client component and does
@@ -68,7 +68,7 @@ the amd64 Linux payload and the Windows agent.
 - Linux amd64: `dist/linux-package.json` from `tests/release/linux_package.sh`.
 - Linux arm64: `dist/linux-package-arm64.json` from
   `tests/release/linux_package.sh --headless --arch arm64`.
-- Windows UI: `dist/windows-package.json`.
+- Windows UI: `dist/windows-package.json` (includes the embed zip hash).
 - Windows headless: `dist/windows-server-package.json`.
 
 `release_go.sh` accepts the assets and rejects missing/stale evidence on upload:
@@ -82,7 +82,8 @@ bash scripts/release_go.sh --upload \
   --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
   --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
   --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
-  --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe
+  --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe \
+  --windows-embed dist/windows-embed/flashserver-embed-windows-amd64.zip
 ```
 
 ## 6. Verification

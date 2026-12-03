@@ -11,7 +11,9 @@
 param(
     [switch]$InstallSmoke,
     [switch]$ServerOnly,
-    [switch]$SkipClient
+    [switch]$SkipClient,
+    [string]$OutDir = "",
+    [string]$ServerOutDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -102,7 +104,13 @@ if (-not $ServerOnly) {
 }
 
 Write-Host "[2/3] Inno Setup installer ..."
-$OutDir = if ($ServerOnly) { "dist\windows-server" } else { "dist\windows" }
+if ($ServerOnly -and $ServerOutDir) {
+    $OutDir = $ServerOutDir
+} elseif (-not $ServerOnly -and $OutDir) {
+    # keep the caller-provided UI directory
+} else {
+    $OutDir = if ($ServerOnly) { "dist\windows-server" } else { "dist\windows" }
+}
 $Out = Join-Path $Root $OutDir
 if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
 & (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -SkipClient:$SkipClient -OutDir $OutDir
@@ -129,6 +137,55 @@ Write-Host "Package: $($setup.FullName)"
 Write-Host "Size:    $($setup.Length) bytes"
 Write-Host "SHA256:  $hash"
 Write-Host "Version: $versionText"
+
+$EmbedName = "flashserver-embed-windows-amd64.zip"
+$EmbedPath = Join-Path $Root "dist\windows-embed\$EmbedName"
+$EmbedHash = $null
+if (-not $ServerOnly) {
+    if (-not (Test-Path $EmbedPath)) { throw "missing Windows embed zip: $EmbedPath" }
+    if ((Get-Item $EmbedPath).Length -lt 5MB) { throw "Windows embed zip is unexpectedly small" }
+    $EmbedHash = (Get-FileHash $EmbedPath -Algorithm SHA256).Hash.ToLower()
+    $verifyDir = Join-Path $env:TEMP ("flashcli-embed-verify-" + [guid]::NewGuid().ToString("N"))
+    try {
+        Expand-Archive -Path $EmbedPath -DestinationPath $verifyDir -Force
+        foreach ($rel in @(
+            "flashserver-embed-windows-amd64\flashserver-setup.exe",
+            "flashserver-embed-windows-amd64\payload\flashcli-linux-amd64",
+            "flashserver-embed-windows-amd64\payload\flashserver-linux-amd64",
+            "flashserver-embed-windows-amd64\payload\flashserver-agent-windows-amd64.exe",
+            "flashserver-embed-windows-amd64\payload\flashcli-bundle.tar.gz",
+            "flashserver-embed-windows-amd64\install-ui.ps1"
+        )) {
+            if (-not (Test-Path (Join-Path $verifyDir $rel))) { throw "Windows embed zip missing: $rel" }
+        }
+    }
+    finally {
+        Remove-Item $verifyDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Exercise the real setup binary against the exact payload layout the Inno
+# installer creates. This catches renamed-payload regressions without elevation.
+$checkDir = Join-Path $env:TEMP ("flashcli-assets-check-" + [guid]::NewGuid().ToString("N"))
+try {
+    New-Item -ItemType Directory -Force -Path $checkDir | Out-Null
+    Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $checkDir "flashserver-setup.exe")
+    Copy-Item (Join-Path $GoDist "flashserver-agent-windows-amd64.exe") (Join-Path $checkDir "flashserver-agent.exe")
+    Copy-Item (Join-Path $GoDist "flashcli-linux-amd64") (Join-Path $checkDir "flashcli-linux-amd64")
+    Copy-Item (Join-Path $GoDist "flashserver-linux-amd64") (Join-Path $checkDir "flashserver-linux-amd64")
+    $setupCheck = Join-Path $GoDist "flashserver-setup-windows-amd64.exe"
+    $checkOutput = & $setupCheck --check-assets --backend wsl --bin-dir $checkDir --agent 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "setup --check-assets failed: $($checkOutput -join ' ')"
+    }
+    if (-not (($checkOutput -join "`n") -match "assets ok:")) {
+        throw "setup --check-assets did not report success: $($checkOutput -join ' ')"
+    }
+    Write-Host "[ok] payload assets recognized by setup"
+}
+finally {
+    Remove-Item $checkDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 $SmokePassed = $false
 if ($InstallSmoke) {
@@ -178,6 +235,12 @@ $record = [ordered]@{
     sha256 = $hash
     install_smoke = $SmokePassed
     built_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
+if ($EmbedHash) {
+    $record.embed = [ordered]@{
+        name = $EmbedName
+        sha256 = $EmbedHash
+    }
 }
 [System.IO.File]::WriteAllText($Evidence, ($record | ConvertTo-Json) + "`n")
 Write-Host "Evidence: $Evidence"

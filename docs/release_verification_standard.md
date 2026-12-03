@@ -170,11 +170,16 @@ Rules:
 | `flashserver-linux-<arch>.deb` | Linux headless runtime package |
 | `flashcli-desktop-linux-<arch>.deb` | Linux UI + shared runtime package |
 | `flashserver-embed-linux-<arch>.tar.gz` | Linux host-embed package |
+| `flashserver-embed-windows-amd64.zip` | Windows host-embed package |
 | `flashcli-server-setup-windows-amd64.exe` | Windows headless installer |
 | `flashcli-desktop-setup-windows-amd64.exe` | Windows desktop installer |
 
+- Linux arm64 currently publishes the headless `.deb` and embed package; the UI
+  package must be built on an arm64 host.
+- Windows UI and headless installers are mutually exclusive and block the other
+  variant at install time.
 - `scripts/build_go.sh` builds **release** Go assets only: Linux amd64/arm64
-  plus the Windows setup binary. It is not a test build.
+  plus the Windows setup and agent binaries. It is not a test build.
 - Published asset names are **stable and unversioned**; the tag carries the
   version. Do not add `-v<version>` to Go asset names.
 - The Linux assets are reproducible (`-buildvcs=false`). The Inno Setup

@@ -70,7 +70,8 @@ FLASHCLI_LINUX_EVIDENCE=dist/linux-package.json:dist/linux-package-arm64.json \
   --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
   --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
   --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
-  --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe
+  --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe \
+  --windows-embed dist/windows-embed/flashserver-embed-windows-amd64.zip
 ```
 
 ## 6. 验证
