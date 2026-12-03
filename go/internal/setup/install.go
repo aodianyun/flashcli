@@ -15,6 +15,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
+	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
 // ErrRebootRequired reports that Windows must be restarted before WSL2 can be
@@ -24,6 +25,8 @@ var ErrRebootRequired = errors.New("restart required to finish enabling WSL2")
 
 // Options controls installation.
 type Options struct {
+	// Action is install (default), repair, upgrade, upgrade-agent, or uninstall.
+	Action           string
 	Backend          string
 	DryRun           bool
 	BinDir           string
@@ -39,6 +42,9 @@ type Options struct {
 	ReleaseVersion   string
 	ReleaseBase      string
 	ReleaseAPI       string
+	AllowDowngrade   bool
+	Repair           bool
+	UpgradeAgent     bool
 	Uninstall        bool
 	PurgeModels      bool
 	RemoveCLI        bool
@@ -59,6 +65,9 @@ type Options struct {
 	AgentListen      string
 	AgentControlFile string
 	AgentAPIURL      string
+	// MinCompatible is forwarded to the Agent so hosts can negotiate a
+	// minimum runtime version.
+	MinCompatible string
 	// DeviceID is injected into the WSL service environment on Windows so the
 	// internal FlashHub identity survives WSL re-creation. Never persisted.
 	DeviceID string
@@ -73,6 +82,7 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	}
 	stopHeartbeat := startHeartbeat(out, 15*time.Second)
 	defer stopHeartbeat()
+	emitPhase(out, "preparing", 2, opts.Action)
 	if opts.Uninstall {
 		return uninstall(ctx, env, opts, out)
 	}
@@ -88,11 +98,21 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	if opts.StartService {
 		return startService(ctx, env, opts, out)
 	}
-	cleanup, err := ensureAssetBinaries(ctx, env, &opts, out)
-	if err != nil {
+	if opts.Action == "upgrade-agent" {
+		return upgradeAgent(ctx, env, opts, out)
+	}
+	if err := checkUpgradeTarget(opts); err != nil {
 		return err
 	}
-	defer cleanup()
+	// repair and upgrade-agent operate on binaries that are already installed;
+	// downloading release assets would replace them with the setup build.
+	if opts.Action == "install" || opts.Action == "upgrade" {
+		cleanup, err := ensureAssetBinaries(ctx, env, &opts, out)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+	}
 	backend := EffectiveBackend(env, opts.Backend)
 	switch backend {
 	case "native":
@@ -104,7 +124,31 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	}
 }
 
+// checkUpgradeTarget rejects an upgrade to an older release unless the caller
+// opted in. An empty target means "latest" and is resolved when assets are
+// downloaded, so it is accepted here.
+func checkUpgradeTarget(opts Options) error {
+	if opts.Action != "upgrade" || opts.AllowDowngrade {
+		return nil
+	}
+	target := strings.TrimSpace(opts.ReleaseVersion)
+	if target == "" || target == "latest" || target == "dev" {
+		return nil
+	}
+	current := strings.TrimSpace(version.Version)
+	if current == "" || current == "dev" {
+		return nil
+	}
+	if version.Compare(target, current) < 0 {
+		return fmt.Errorf("refusing to downgrade %s -> %s; pass --allow-downgrade to override", current, target)
+	}
+	return nil
+}
+
 func normalizeOptions(env Env, opts Options) Options {
+	if opts.Action == "" {
+		opts.Action = "install"
+	}
 	if opts.Backend == "" {
 		opts.Backend = "auto"
 	}
@@ -228,6 +272,12 @@ func (i installer) printf(format string, args ...any) {
 	fmt.Fprintf(i.out, format, args...)
 }
 
+// emitPhase writes one machine-readable progress line. The control Agent and
+// the UI installer read these instead of scraping human-friendly text.
+func emitPhase(out io.Writer, phase string, percent int, msg string) {
+	fmt.Fprintf(out, "PHASE %s %d %s\n", phase, percent, msg)
+}
+
 func (i installer) run(ctx context.Context, name string, args ...string) error {
 	if i.opts.DryRun {
 		i.printf("$ %s %s\n", name, strings.Join(args, " "))
@@ -292,9 +342,34 @@ func (i installer) copyBinary(name, dest string) error {
 	if i.opts.DryRun || filepath.Clean(src) == filepath.Clean(dest) {
 		return nil
 	}
+	if err := copyFile(src, dest); err != nil {
+		return fmt.Errorf("%s: %w", src, err)
+	}
+	return nil
+}
+
+// installSetupBinary copies the running setup executable into the install
+// prefix so the Agent can find a sibling flashserver-setup later.
+func (i installer) installSetupBinary(dest string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		i.printf("warn: cannot resolve setup executable: %v\n", err)
+		return nil
+	}
+	i.printf("install %s -> %s\n", exe, dest)
+	if i.opts.DryRun || filepath.Clean(exe) == filepath.Clean(dest) {
+		return nil
+	}
+	if err := copyFile(exe, dest); err != nil {
+		return fmt.Errorf("%s: %w", exe, err)
+	}
+	return nil
+}
+
+func copyFile(src, dest string) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return fmt.Errorf("%s: %w", src, err)
+		return err
 	}
 	defer in.Close()
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {

@@ -25,7 +25,7 @@ func newTestAgent(t *testing.T) *httptest.Server {
 		}
 		write(w)
 	})
-	for _, path := range []string{"/v1/runtime/ensure", "/v1/runtime/start", "/v1/runtime/stop", "/v1/runtime/restart"} {
+	for _, path := range []string{"/v1/runtime/ensure", "/v1/runtime/start", "/v1/runtime/stop", "/v1/runtime/restart", "/v1/runtime/upgrade"} {
 		p := path
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {
@@ -71,6 +71,9 @@ func TestDiscoverAndOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := client.Restart(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Upgrade(ctx, UpgradeRequest{Version: "1.0.14", AllowDowngrade: true}); err != nil {
 		t.Fatal(err)
 	}
 	logs, err := client.Logs(ctx, 2)

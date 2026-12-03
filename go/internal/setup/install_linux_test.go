@@ -280,6 +280,54 @@ func TestInstallLinuxAgentNoService(t *testing.T) {
 	}
 }
 
+func TestUpgradeAgentOnly(t *testing.T) {
+	withRoot(t)
+	calls := fakeSystemctl(t)
+	li := prepareLinuxInstall(t)
+	unitDir := filepath.Join(t.TempDir(), "systemd")
+	oldUnitDir := systemdUnitDir
+	systemdUnitDir = unitDir
+	t.Cleanup(func() { systemdUnitDir = oldUnitDir })
+
+	opts := li.opts
+	opts.NoService = false
+	opts.Agent = true
+	opts.AgentServiceName = "flashserver-agent-unittest"
+	opts.AgentControlFile = filepath.Join(t.TempDir(), "control.json")
+	var out bytes.Buffer
+	if err := upgradeAgent(context.Background(), Env{OS: "linux", Arch: "amd64"}, opts, &out); err != nil {
+		t.Fatalf("upgradeAgent: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(li.prefix, "bin", "flashserver-agent")); err != nil {
+		t.Fatalf("agent binary: %v", err)
+	}
+	unit, err := os.ReadFile(filepath.Join(unitDir, "flashserver-agent-unittest.service"))
+	if err != nil {
+		t.Fatalf("agent unit: %v", err)
+	}
+	for _, want := range []string{
+		"--install-bin-dir " + li.bin,
+		"--prefix " + li.prefix,
+		"--home " + li.home,
+		"--config " + li.config,
+		"--addr 127.0.0.1:18790",
+	} {
+		if !strings.Contains(string(unit), want) {
+			t.Fatalf("agent unit missing %q:\n%s", want, unit)
+		}
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatalf("systemctl log: %v", err)
+	}
+	if !strings.Contains(string(log), "restart flashserver-agent-unittest") {
+		t.Fatalf("agent was not restarted:\n%s", log)
+	}
+	if strings.Contains(string(log), "restart flashserver-unittest") {
+		t.Fatalf("runtime service was restarted by upgrade-agent:\n%s", log)
+	}
+}
+
 func TestInstallLinuxBundleSource(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "assets")

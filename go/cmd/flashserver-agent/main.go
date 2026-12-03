@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,6 +44,16 @@ func main() {
 		apiURL        = flag.String("api-url", "http://127.0.0.1:8790", "flashserver API base URL for health checks")
 		apiToken      = flag.String("api-token", "", "optional flashserver API token for health checks")
 		token         = flag.String("token", "", "control API token (generated when empty)")
+		minCompatible = flag.String("min-compatible", "", "minimum compatible runtime version")
+		setupBin      = flag.String("setup-bin", "", "flashserver-setup executable (default: sibling of this binary)")
+		installBinDir = flag.String("install-bin-dir", "", "asset directory passed to flashserver-setup --bin-dir")
+		prefix        = flag.String("prefix", "", "installation prefix passed to flashserver-setup")
+		home          = flag.String("home", "", "FLASHCLI_HOME passed to flashserver-setup")
+		user          = flag.String("user", "", "service user passed to flashserver-setup")
+		configPath    = flag.String("config", "", "flashserver config path passed to flashserver-setup")
+		addr          = flag.String("addr", "", "flashserver API address passed to flashserver-setup")
+		releaseBase   = flag.String("release-base", "", "release asset base URL passed to flashserver-setup")
+		releaseAPI    = flag.String("release-api", "", "release API URL passed to flashserver-setup")
 		healthTimeout = flag.Duration("health-timeout", 30*time.Second, "maximum time to wait for a lifecycle operation")
 		pollInterval  = flag.Duration("poll-interval", 250*time.Millisecond, "status poll interval")
 		showVersion   = flag.Bool("version", false, "print version")
@@ -64,10 +75,20 @@ func main() {
 	}
 
 	adapter := runtimecontrol.NewAdapter(*service, *distro)
+	setup := *setupBin
+	if setup == "" {
+		setup = defaultSetupPath()
+	}
+	operator := &runtimecontrol.SetupOperator{
+		SetupPath: setup,
+		BaseArgs:  setupBaseArgs(*installBinDir, *prefix, *home, *user, *configPath, *addr, *releaseBase, *releaseAPI),
+	}
 	srv := runtimecontrol.New(runtimecontrol.Options{
 		Adapter:       adapter,
+		Operator:      operator,
 		Service:       *service,
 		Version:       version.Version,
+		MinCompatible: *minCompatible,
 		APIURL:        *apiURL,
 		APIToken:      *apiToken,
 		Token:         ctlToken,
@@ -116,6 +137,40 @@ func main() {
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	removeOwnControlFile(path)
+}
+
+// defaultSetupPath resolves flashserver-setup next to the agent binary.
+func defaultSetupPath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "flashserver-setup"
+	}
+	name := "flashserver-setup"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(filepath.Dir(exe), name)
+}
+
+// setupBaseArgs forwards the Agent's install layout to flashserver-setup. It
+// deliberately omits --agent: the Agent is already running and must not
+// replace itself during a runtime install/upgrade.
+func setupBaseArgs(binDir, prefix, home, user, configPath, addr, releaseBase, releaseAPI string) []string {
+	var args []string
+	add := func(flagName, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			args = append(args, flagName, value)
+		}
+	}
+	add("--bin-dir", binDir)
+	add("--prefix", prefix)
+	add("--home", home)
+	add("--user", user)
+	add("--config", configPath)
+	add("--addr", addr)
+	add("--release-base", releaseBase)
+	add("--release-api", releaseAPI)
+	return args
 }
 
 func defaultControlPath() string {

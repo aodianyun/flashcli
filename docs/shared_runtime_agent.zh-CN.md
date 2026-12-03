@@ -10,7 +10,7 @@
 |---|---|
 | `flashserver` | 常驻调度器、gateway、管理 API。 |
 | `flashcli` | bundle、模型、缓存以及 `run`/`serve` CLI。 |
-| `flashserver-setup` | 一次性安装、升级、卸载和 Agent 注册。 |
+| `flashserver-setup` | 一次性安装、修复、升级、卸载和 Agent 注册。 |
 | `flashserver-agent` | 常驻本地控制面，负责生命周期和状态。 |
 | `flashcli-desktop` | 可选 UI 客户端，不安装第二套运行时。 |
 
@@ -18,9 +18,12 @@
 
 ## 2. 安装与生命周期划分
 
-- 首次安装：`flashserver-setup --agent` 安装运行时、注册 Agent 服务、启动并检查 `/health`。
-- 运行时控制：`flashserver-agent` 提供 `ensure`、`start`、`stop`、`restart`、`status`、`events`、`logs`。运行时安装和升级仍由 `flashserver-setup` 负责。
-- Agent 升级、修复和卸载：由 `flashserver-setup` 负责（Agent 不替换或卸载自己）。
+- 首次安装：`flashserver-setup --agent`（或 `flashserver-setup install`）安装运行时、注册 Agent 服务、启动并检查 `/health`。
+- 运行时控制：`flashserver-agent` 提供 `ensure`、`start`、`stop`、`restart`、`status`、`events`、`logs` 和 `upgrade`。
+- `ensure` 让运行时进入可用状态。未安装时，Agent 调用已安装的 `flashserver-setup install`；没有 setup 二进制则返回 `NOT_INSTALLED`。Agent 不重复实现安装。
+- `upgrade` 让 Agent 安装目标运行时版本。Agent 调用 `flashserver-setup upgrade` 并上报进度，但不替换自己。
+- setup 子命令：`install`、`repair`、`upgrade`、`upgrade-agent`、`uninstall`。`repair` 用已安装 payload 重写二进制/服务/配置；`upgrade-agent` 只更新 Agent 二进制/单元并重启。
+- Agent 不卸载自己；卸载始终由 `flashserver-setup` 执行。
 - Linux 第一方客户端可直接使用 systemd D-Bus；Windows 因运行时在 WSL 内，必须使用 Agent。
 
 ## 3. 控制 API
@@ -33,11 +36,12 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
+POST /v1/runtime/upgrade   {"version":"<release|latest>","allow_downgrade":false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-`ensure` 只启动已安装的运行时；未安装时返回 `NOT_INSTALLED`，首次安装属于 `flashserver-setup`。
+`ensure` 在 Agent 配置了 setup 二进制时，会通过 `flashserver-setup` 安装缺失的运行时，然后启动并等待 `/health`；没有 setup 二进制则返回 `NOT_INSTALLED`，宿主需先执行一次 `flashserver-setup install`。`upgrade` 要求运行时已安装，非法版本返回 `INVALID_VERSION`，降级默认返回 `DOWNGRADE_BLOCKED`（除非 `allow_downgrade` 为真）。低于 `min_compatible` 的版本始终拒绝。
 
 状态：
 

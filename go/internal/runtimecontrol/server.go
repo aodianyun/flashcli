@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
 const (
@@ -16,13 +19,20 @@ const (
 	defaultPollInterval  = 250 * time.Millisecond
 )
 
-var errNotInstalled = errors.New("runtime is not installed; run flashserver-setup install")
+var (
+	errNotInstalled       = errors.New("runtime is not installed; run flashserver-setup install")
+	errUpgradeUnsupported = errors.New("runtime upgrade is not configured; install flashserver-setup next to flashserver-agent")
+	errDowngradeBlocked   = errors.New("target version is older than the installed version; set allow_downgrade to override")
+	errInvalidVersion     = errors.New("invalid target version")
+)
 
 // Options configures the control-plane HTTP server.
 type Options struct {
 	Adapter       Adapter
+	Operator      Operator
 	Service       string
 	Version       string
+	MinCompatible string
 	APIURL        string
 	APIToken      string
 	Token         string
@@ -40,7 +50,9 @@ type Server struct {
 	mu          sync.Mutex
 	subscribers map[chan Event]struct{}
 	status      Status
+	progress    *Progress
 	seq         uint64
+	progressSeq uint64
 }
 
 // New creates a control-plane server. The adapter, service name and API URL are
@@ -76,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/runtime/start", s.auth(s.handleStart))
 	mux.HandleFunc("/v1/runtime/stop", s.auth(s.handleStop))
 	mux.HandleFunc("/v1/runtime/restart", s.auth(s.handleRestart))
+	mux.HandleFunc("/v1/runtime/upgrade", s.auth(s.handleUpgrade))
 	mux.HandleFunc("/v1/runtime/logs", s.auth(s.handleLogs))
 	mux.HandleFunc("/v1/runtime/events", s.auth(s.handleEvents))
 	return mux
@@ -162,6 +175,26 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use POST")
+		return
+	}
+	var req UpgradeRequest
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "body must be {version, allow_downgrade}")
+			return
+		}
+	}
+	st, err := s.upgrade(r.Context(), req)
+	if err != nil {
+		s.operationError(w, err, st)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use GET")
@@ -186,6 +219,15 @@ func (s *Server) operationError(w http.ResponseWriter, err error, st Status) {
 	case errors.Is(err, errNotInstalled):
 		code = "NOT_INSTALLED"
 		status = http.StatusConflict
+	case errors.Is(err, errUpgradeUnsupported):
+		code = "UPGRADE_UNSUPPORTED"
+		status = http.StatusNotImplemented
+	case errors.Is(err, errDowngradeBlocked):
+		code = "DOWNGRADE_BLOCKED"
+		status = http.StatusConflict
+	case errors.Is(err, errInvalidVersion):
+		code = "INVALID_VERSION"
+		status = http.StatusBadRequest
 	case errors.Is(err, context.DeadlineExceeded):
 		code = "TIMEOUT"
 		status = http.StatusGatewayTimeout
@@ -206,7 +248,18 @@ func (s *Server) ensure(ctx context.Context) (Status, error) {
 		return st, err
 	}
 	if !st.ServiceInstalled {
-		return st, errNotInstalled
+		if s.opts.Operator == nil {
+			return st, errNotInstalled
+		}
+		if err := s.opts.Operator.Install(ctx, s.reporter(StateInstalling)); err != nil {
+			return s.fail(err)
+		}
+		if st, err = s.refresh(ctx); err != nil {
+			return st, err
+		}
+		if !st.ServiceInstalled {
+			return st, errNotInstalled
+		}
 	}
 	if st.State == StateReady {
 		return st, nil
@@ -276,6 +329,45 @@ func (s *Server) restart(ctx context.Context) (Status, error) {
 	return s.waitFor(ctx, func(st Status) bool { return st.State == StateReady })
 }
 
+// upgrade installs the requested runtime release through the configured
+// Operator. It refuses to downgrade unless the caller explicitly opts in and
+// never runs below the Agent's minimum compatible version.
+func (s *Server) upgrade(ctx context.Context, req UpgradeRequest) (Status, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	st, err := s.refresh(ctx)
+	if err != nil {
+		return st, err
+	}
+	if !st.ServiceInstalled {
+		return st, errNotInstalled
+	}
+	if s.opts.Operator == nil {
+		return st, errUpgradeUnsupported
+	}
+
+	target := strings.TrimSpace(req.Version)
+	if target != "" && !validVersion(target) {
+		return st, fmt.Errorf("%w: %q", errInvalidVersion, target)
+	}
+	current := strings.TrimSpace(s.opts.Version)
+	if target != "" && !req.AllowDowngrade && isNumericVersion(current) && version.Compare(target, current) < 0 {
+		return st, fmt.Errorf("%w: %s < %s", errDowngradeBlocked, target, current)
+	}
+	if min := strings.TrimSpace(s.opts.MinCompatible); min != "" && target != "" && version.Compare(target, min) < 0 {
+		return st, fmt.Errorf("%w: %s < min_compatible %s", errDowngradeBlocked, target, min)
+	}
+
+	if err := s.opts.Operator.Upgrade(ctx, req, s.reporter(StateUpgrading)); err != nil {
+		return s.fail(err)
+	}
+	if st, err = s.refresh(ctx); err != nil {
+		return st, err
+	}
+	return s.waitFor(ctx, func(st Status) bool { return st.State == StateReady })
+}
+
 func (s *Server) fail(err error) (Status, error) {
 	st, _ := s.refresh(context.Background())
 	st.State = StateFailed
@@ -313,14 +405,21 @@ func (s *Server) refresh(ctx context.Context) (Status, error) {
 		health = s.health(ctx)
 	}
 
+	s.mu.Lock()
+	progress := s.progress
+	s.mu.Unlock()
+
 	st := Status{
 		Schema:           1,
 		Version:          s.opts.Version,
+		MinCompatible:    s.opts.MinCompatible,
+		Compatible:       compatible(s.opts.Version, s.opts.MinCompatible),
 		APIURL:           s.opts.APIURL,
 		Service:          s.opts.Service,
 		ServiceInstalled: installed,
 		ServiceActive:    active,
 		Health:           health,
+		Progress:         progress,
 		UpdatedAt:        time.Now().UTC(),
 	}
 
@@ -390,13 +489,103 @@ func (s *Server) setStatus(st Status) Status {
 func sameStatus(a, b Status) bool {
 	return a.State == b.State &&
 		a.Version == b.Version &&
+		a.MinCompatible == b.MinCompatible &&
+		a.Compatible == b.Compatible &&
 		a.APIURL == b.APIURL &&
 		a.Service == b.Service &&
 		a.ServiceInstalled == b.ServiceInstalled &&
 		a.ServiceActive == b.ServiceActive &&
 		a.Health == b.Health &&
 		a.RebootRequired == b.RebootRequired &&
-		a.Error == b.Error
+		a.Error == b.Error &&
+		sameProgress(a.Progress, b.Progress)
+}
+
+func sameProgress(a, b *Progress) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Phase == b.Phase && a.Percent == b.Percent && a.Message == b.Message && a.Version == b.Version
+}
+
+func compatible(got, min string) bool {
+	if strings.TrimSpace(min) == "" {
+		return true
+	}
+	if got == "" || got == "dev" {
+		return true
+	}
+	return version.AtLeast(got, min)
+}
+
+func validVersion(v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return false
+	}
+	for _, r := range v {
+		if (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '+' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isNumericVersion(v string) bool {
+	v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), "v"))
+	if v == "" || v == "dev" || v == "latest" {
+		return false
+	}
+	return v[0] >= '0' && v[0] <= '9'
+}
+
+// reporter returns a progress callback that publishes state + SSE events.
+func (s *Server) reporter(state State) Reporter {
+	return func(p Progress) {
+		if p.Percent < 0 {
+			p.Percent = 0
+		}
+		if p.Percent > 100 {
+			p.Percent = 100
+		}
+		if p.Phase == "" {
+			p.Phase = PhaseInstall
+		}
+		s.setProgress(p)
+		st, _ := s.snapshot()
+		st.State = state
+		st.Error = ""
+		if p.Phase == PhaseFailed {
+			st.State = StateFailed
+			st.Error = p.Message
+		}
+		st.Progress = &p
+		s.setStatus(st)
+	}
+}
+
+func (s *Server) snapshot() (Status, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status, true
+}
+
+func (s *Server) setProgress(p Progress) {
+	s.mu.Lock()
+	s.progressSeq++
+	p.Schema = 1
+	p.Seq = s.progressSeq
+	p.UpdatedAt = time.Now().UTC()
+	stored := p
+	s.progress = &stored
+	for ch := range s.subscribers {
+		select {
+		case ch <- Event{Type: "progress", Progress: &stored}:
+		default:
+		}
+	}
+	s.mu.Unlock()
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -452,7 +641,10 @@ func writeSSE(w http.ResponseWriter, flusher http.Flusher, ev Event) {
 	if err != nil {
 		return
 	}
-	if ev.Status.Seq > 0 {
+	switch {
+	case ev.Progress != nil && ev.Progress.Seq > 0:
+		fmt.Fprintf(w, "id: %d\n", ev.Progress.Seq)
+	case ev.Status.Seq > 0:
 		fmt.Fprintf(w, "id: %d\n", ev.Status.Seq)
 	}
 	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)

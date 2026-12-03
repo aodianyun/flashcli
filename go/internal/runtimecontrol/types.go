@@ -3,7 +3,10 @@
 // delegates service lifecycle to an OS-specific adapter.
 package runtimecontrol
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // State is the lifecycle state reported by the control plane.
 type State string
@@ -21,11 +24,29 @@ const (
 	StateIncompatible   State = "incompatible"
 )
 
+// Progress phases are the stable names reported while an install/upgrade runs.
+const (
+	PhasePreparing  = "preparing"
+	PhaseDownload   = "downloading"
+	PhaseVerify     = "verifying"
+	PhaseInstall    = "installing"
+	PhaseStart      = "starting"
+	PhaseHealth     = "checking_health"
+	PhaseDone       = "done"
+	PhaseFailed     = "failed"
+	PhaseRepair     = "repairing"
+	PhaseAgent      = "upgrading_agent"
+	PhaseNegotiate  = "negotiating"
+	PhaseCompatible = "compatible"
+)
+
 // Status is the snapshot returned by GET /v1/runtime/status and sent over SSE.
 type Status struct {
 	Schema           int       `json:"schema"`
 	State            State     `json:"state"`
 	Version          string    `json:"version,omitempty"`
+	MinCompatible    string    `json:"min_compatible,omitempty"`
+	Compatible       bool      `json:"compatible"`
 	APIURL           string    `json:"api_url,omitempty"`
 	Service          string    `json:"service"`
 	ServiceInstalled bool      `json:"service_installed"`
@@ -33,15 +54,50 @@ type Status struct {
 	Health           bool      `json:"health"`
 	RebootRequired   bool      `json:"reboot_required"`
 	Error            string    `json:"error,omitempty"`
+	Progress         *Progress `json:"progress,omitempty"`
 	Seq              uint64    `json:"seq"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
-// Event is one SSE event. Type is "status" for lifecycle changes and
-// "heartbeat" for keepalives.
+// Progress is one install/upgrade progress tick. Percent is 0-100 and Phase is
+// one of the Phase* constants. Message is optional human-readable detail.
+type Progress struct {
+	Schema    int       `json:"schema"`
+	Phase     string    `json:"phase"`
+	Percent   int       `json:"percent"`
+	Message   string    `json:"message,omitempty"`
+	Version   string    `json:"version,omitempty"`
+	Seq       uint64    `json:"seq"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Event is one SSE event. Type is "status" for lifecycle changes, "progress"
+// for install/upgrade ticks, and "heartbeat" for keepalives.
 type Event struct {
-	Type   string `json:"type"`
-	Status Status `json:"status"`
+	Type     string    `json:"type"`
+	Status   Status    `json:"status,omitempty"`
+	Progress *Progress `json:"progress,omitempty"`
+}
+
+// UpgradeRequest is the body of POST /v1/runtime/upgrade.
+type UpgradeRequest struct {
+	// Version is the target release. Empty means "latest".
+	Version string `json:"version"`
+	// AllowDowngrade permits installing an older release. Defaults to false.
+	AllowDowngrade bool `json:"allow_downgrade"`
+}
+
+// Reporter receives progress ticks from an install/upgrade implementation.
+type Reporter func(Progress)
+
+// Operator installs and upgrades the runtime on behalf of the Agent. The
+// flashserver-setup process owns the actual mutation; the Agent only
+// orchestrates it so hosts never invoke setup directly.
+type Operator interface {
+	// Install installs an absent runtime. It is a no-op when already installed.
+	Install(ctx context.Context, report Reporter) error
+	// Upgrade installs the requested version. An empty Version means latest.
+	Upgrade(ctx context.Context, req UpgradeRequest, report Reporter) error
 }
 
 // ErrorResponse is the stable error envelope returned by the control API.

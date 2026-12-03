@@ -119,12 +119,44 @@ func installBundleSourceLinux(opts Options, i installer) error {
 	return nil
 }
 
+// upgradeAgent replaces only the control agent binary/unit and restarts it.
+// The runtime service and its data are left untouched.
+func upgradeAgent(ctx context.Context, env Env, opts Options, out io.Writer) error {
+	i := installer{env: env, opts: opts, out: out}
+	if !opts.DryRun && geteuid() != 0 {
+		return fmt.Errorf("agent upgrade requires root; rerun with sudo")
+	}
+	binDir := filepath.Join(opts.Prefix, "bin")
+	if err := i.copyBinary("flashserver-agent", filepath.Join(binDir, "flashserver-agent")); err != nil {
+		return err
+	}
+	if opts.NoService {
+		i.printf("agent binary upgraded; service install skipped\n")
+		return nil
+	}
+	unit := agentSystemdUnit(opts, binDir)
+	if err := i.writeFile(filepath.Join(systemdUnitDir, opts.AgentServiceName+".service"), []byte(unit), 0o644, "agent systemd service"); err != nil {
+		return err
+	}
+	if err := i.run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	if err := i.run(ctx, "systemctl", "enable", opts.AgentServiceName); err != nil {
+		return err
+	}
+	return i.run(ctx, "systemctl", "restart", opts.AgentServiceName)
+}
+
 func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	i := installer{env: env, opts: opts, out: out}
 	if !opts.DryRun && geteuid() != 0 {
 		return fmt.Errorf("native installation requires root; rerun with sudo")
 	}
+	emitPhase(out, "installing", 20, "installing binaries")
 	binDir := filepath.Join(opts.Prefix, "bin")
+	if err := i.installSetupBinary(filepath.Join(binDir, "flashserver-setup")); err != nil {
+		return err
+	}
 	if err := i.copyBinary("flashcli", filepath.Join(binDir, "flashcli")); err != nil {
 		return err
 	}
@@ -148,6 +180,7 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	if err != nil {
 		return err
 	}
+	emitPhase(out, "installing", 50, "writing configuration")
 	if err := i.writeFile(opts.ConfigPath, append(cfg, '\n'), 0o600, "flashserver config"); err != nil {
 		return err
 	}
@@ -178,6 +211,7 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 			return err
 		}
 	}
+	emitPhase(out, "starting", 80, "enabling the service")
 	if err := i.run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
 	}
@@ -199,5 +233,6 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	if opts.DryRun {
 		return nil
 	}
+	emitPhase(out, "checking_health", 95, "waiting for /health")
 	return waitHealth(ctx, opts.Addr, opts.Token)
 }

@@ -87,6 +87,13 @@ func ensureModelFirewall(ctx context.Context, i *installer) {
 	}
 }
 
+// upgradeAgent replaces only the Windows control agent and its logon task.
+func upgradeAgent(ctx context.Context, env Env, opts Options, out io.Writer) error {
+	opts.Agent = true
+	i := installer{env: env, opts: opts, out: out}
+	return installWindowsAgent(ctx, opts, &i)
+}
+
 func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	i := installer{env: env, opts: opts, out: out}
 	writeDistroMarker(opts.Distro)
@@ -206,6 +213,20 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	return nil
 }
 
+func phaseForSetupStep(name string) string {
+	l := strings.ToLower(name)
+	switch {
+	case strings.Contains(l, "download"), strings.Contains(l, "preparing ubuntu"), strings.Contains(l, "checking wsl"):
+		return "preparing"
+	case strings.Contains(l, "health"):
+		return "checking_health"
+	case strings.Contains(l, "start"), strings.Contains(l, "auto-start"):
+		return "starting"
+	default:
+		return "installing"
+	}
+}
+
 // stepf prints a friendly progress line and reports the outcome. The step is
 // announced and completed on separate lines so the installer can show the
 // detailed output that follows while the step is still running.
@@ -215,6 +236,7 @@ func stepf(out io.Writer, n, total int, name string, fn func() error) error {
 	activeStep.since = time.Now()
 	activeStep.mu.Unlock()
 	fmt.Fprintf(out, "[%d/%d] %s ...\n", n, total, name)
+	emitPhase(out, phaseForSetupStep(name), n*100/total, name)
 	err := fn()
 	activeStep.mu.Lock()
 	activeStep.name = ""
@@ -718,6 +740,7 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 	control := filepath.Join(dir, "control.json")
 	vbs := filepath.Join(dir, "flashserver-agent.vbs")
 	apiURL := agentAPIURL(opts)
+	setupExe, _ := os.Executable()
 	if !opts.DryRun {
 		script := "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
 			"sh.Run \"" + strings.ReplaceAll(dest, `"`, `""`) +
@@ -725,6 +748,7 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 			" --service " + strings.ReplaceAll(opts.ServiceName, `"`, `""`) +
 			" --distro " + strings.ReplaceAll(opts.Distro, `"`, `""`) +
 			" --api-url " + strings.ReplaceAll(apiURL, `"`, `""`) +
+			agentWindowsArgs(opts, setupExe) +
 			"\", 0, False\r\n"
 		if err := os.WriteFile(vbs, []byte(script), 0o644); err != nil {
 			return err
@@ -752,6 +776,28 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 		i.printf("warn: could not start agent logon task %s: %v\n", task, err)
 	}
 	return nil
+}
+
+// agentWindowsArgs forwards the setup layout to the Windows Agent. The Agent
+// cannot discover a sibling setup binary because it lives under LOCALAPPDATA,
+// so the exact payload path is passed explicitly.
+func agentWindowsArgs(opts Options, setupExe string) string {
+	quote := func(s string) string { return strings.ReplaceAll(s, `"`, `""`) }
+	add := func(flagName, value string) string {
+		if strings.TrimSpace(value) == "" {
+			return ""
+		}
+		return " " + flagName + " \"" + quote(value) + "\""
+	}
+	args := add("--setup-bin", setupExe)
+	args += add("--install-bin-dir", opts.BinDir)
+	args += add("--prefix", opts.Prefix)
+	args += add("--home", opts.Home)
+	args += add("--user", opts.User)
+	args += add("--config", opts.ConfigPath)
+	args += add("--addr", opts.Addr)
+	args += add("--min-compatible", opts.MinCompatible)
+	return args
 }
 
 func copyWindowsFile(src, dest string) error {

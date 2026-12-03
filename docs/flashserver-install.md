@@ -158,6 +158,20 @@ the HTTP API; an app restore failure is logged and marks the app `failed`.
 Auto-start only controls whether the service starts at boot — the client
 application itself (WorkBuddy, Grok CLI, …) keeps its own autostart.
 
+## Repair and upgrade
+
+```bash
+sudo flashserver-setup repair                             # rewrite binaries/service/config
+sudo flashserver-setup upgrade --target-version 1.0.14    # runtime upgrade
+sudo flashserver-setup upgrade-agent                      # agent binary/unit only
+sudo flashserver-setup upgrade --target-version 1.0.12 --allow-downgrade
+```
+
+`upgrade` downloads the requested release and refuses to go backwards unless
+`--allow-downgrade` is set. The control Agent exposes the same runtime upgrade
+as `POST /v1/runtime/upgrade`; `upgrade-agent` is always run by setup so an
+Agent never replaces itself.
+
 ## Uninstall
 
 ```bash

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/aodianyun/flashcli/go/internal/paths"
@@ -20,7 +21,12 @@ func main() {
 }
 
 func run() int {
+	action, args := splitAction(os.Args[1:])
 	var opts setup.Options
+	opts.Action = action
+	// Report bad flags instead of exiting from inside the flag package so the
+	// caller still gets a stable exit code and an error line.
+	flag.CommandLine.Init(os.Args[0], flag.ContinueOnError)
 	flag.StringVar(&opts.Backend, "backend", "auto", "backend: auto, native, or wsl")
 	flag.BoolVar(&opts.DryRun, "dry-run", false, "print the installation plan and commands without changing the host")
 	flag.StringVar(&opts.BinDir, "bin-dir", "", "directory containing flashcli and flashserver binaries")
@@ -38,10 +44,15 @@ func run() int {
 	flag.StringVar(&opts.AgentListen, "agent-listen", "127.0.0.1:0", "agent loopback listen address")
 	flag.StringVar(&opts.AgentControlFile, "agent-control-file", "/run/flashcli/control.json", "agent control endpoint file")
 	flag.StringVar(&opts.AgentAPIURL, "agent-api-url", "", "flashserver API URL used by the agent for health checks")
+	flag.StringVar(&opts.MinCompatible, "min-compatible", "", "minimum compatible runtime version reported by the agent")
 	flag.StringVar(&opts.ReleaseVersion, "release-version", "", "release version to download (default: this setup build; dev uses latest)")
+	flag.StringVar(&opts.ReleaseVersion, "target-version", "", "alias for --release-version (upgrade target)")
+	flag.BoolVar(&opts.AllowDowngrade, "allow-downgrade", false, "with upgrade: allow installing an older release")
 	flag.StringVar(&opts.ReleaseBase, "release-base", "", "release asset base URL")
 	flag.StringVar(&opts.ReleaseAPI, "release-api", "", "release API URL")
 	flag.BoolVar(&opts.Uninstall, "uninstall", false, "remove the flashserver service/config/binary (keeps model caches)")
+	flag.BoolVar(&opts.Repair, "repair", false, "repair an existing install from the installed binaries")
+	flag.BoolVar(&opts.UpgradeAgent, "upgrade-agent", false, "upgrade/restart only the control agent")
 	flag.BoolVar(&opts.PurgeModels, "purge-models", false, "with --uninstall: also delete FLASHCLI_HOME (bundles, weights, runtimes, caches)")
 	flag.BoolVar(&opts.RemoveCLI, "remove-cli", false, "with --uninstall: also delete the flashcli binary")
 	flag.BoolVar(&opts.PurgeSettings, "purge-settings", false, "with --uninstall: also delete the desktop client settings")
@@ -54,7 +65,34 @@ func run() int {
 	flag.BoolVar(&opts.DisableAutostart, "disable-autostart", false, "disable auto-start without stopping the service")
 	progressPath := flag.String("progress-file", "", "write machine-readable setup progress to this file")
 	showVersion := flag.Bool("version", false, "print version")
-	flag.Parse()
+	if err := flag.CommandLine.Parse(args); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 2
+	}
+	// Legacy flags and subcommands both express the same intent; an explicit
+	// flag wins so existing package maintainer scripts keep working.
+	switch action {
+	case "uninstall":
+		opts.Uninstall = true
+	case "repair":
+		opts.Repair = true
+	case "upgrade-agent":
+		opts.UpgradeAgent = true
+	case "upgrade", "install":
+	default:
+		fmt.Fprintf(os.Stderr, "error: unknown command %q (use install, repair, upgrade, upgrade-agent, or uninstall)\n", action)
+		return 2
+	}
+	switch {
+	case opts.Uninstall:
+		opts.Action = "uninstall"
+	case opts.UpgradeAgent:
+		opts.Action = "upgrade-agent"
+	case opts.Repair:
+		opts.Action = "repair"
+	case opts.Action == "":
+		opts.Action = "install"
+	}
 	if *showVersion {
 		fmt.Println(version.Version)
 		return 0
@@ -119,6 +157,20 @@ func run() int {
 		fmt.Fprintf(out, "DONE %d\n", code)
 	}
 	return code
+}
+
+// splitAction recognizes an optional leading subcommand while keeping the
+// historical flag-only invocation (`flashserver-setup --agent`) valid.
+func splitAction(args []string) (string, []string) {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return "install", args
+	}
+	switch args[0] {
+	case "install", "repair", "upgrade", "upgrade-agent", "uninstall":
+		return args[0], args[1:]
+	default:
+		return "install", args
+	}
 }
 
 // appendFile writes each chunk by opening, appending and closing the file so

@@ -113,6 +113,12 @@ Use the token from the control endpoint file. The endpoint binds loopback only.
 ## 7. Upgrade and uninstall
 
 - Re-run the same installer/package to upgrade; runtime data is preserved.
+- Unattended upgrade: `flashserver-setup upgrade --target-version <release>`
+  (add `--allow-downgrade` only when intentionally rolling back).
+- Repair without downloading: `flashserver-setup repair`.
+- Update only the control agent: `flashserver-setup upgrade-agent`.
+- A host can request the same runtime upgrade through
+  `POST /v1/runtime/upgrade`; the Agent runs setup and reports progress.
 - Linux: `apt remove` keeps models; `apt purge` removes configuration. Model
   caches under `/var/lib/flashserver` are kept unless explicitly removed.
 - Windows: the uninstaller offers model cache, CLI, settings, and WSL distro

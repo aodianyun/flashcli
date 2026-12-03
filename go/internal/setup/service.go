@@ -58,6 +58,29 @@ func agentSystemdUnit(opts Options, binDir string) string {
 	if opts.Token != "" {
 		b.WriteString(" --api-token " + opts.Token)
 	}
+	// The Agent orchestrates install/upgrade through the installed setup
+	// binary; forward the install layout so it can run setup unattended.
+	if opts.BinDir != "" {
+		b.WriteString(" --install-bin-dir " + opts.BinDir)
+	}
+	if opts.Prefix != "" {
+		b.WriteString(" --prefix " + opts.Prefix)
+	}
+	if opts.Home != "" {
+		b.WriteString(" --home " + opts.Home)
+	}
+	if opts.User != "" {
+		b.WriteString(" --user " + opts.User)
+	}
+	if opts.ConfigPath != "" {
+		b.WriteString(" --config " + opts.ConfigPath)
+	}
+	if opts.Addr != "" {
+		b.WriteString(" --addr " + opts.Addr)
+	}
+	if opts.MinCompatible != "" {
+		b.WriteString(" --min-compatible " + opts.MinCompatible)
+	}
 	b.WriteString("\n")
 	b.WriteString("Restart=on-failure\n")
 	b.WriteString("RestartSec=3\n")

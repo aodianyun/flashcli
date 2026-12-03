@@ -107,6 +107,10 @@ GET  /v1/runtime/logs
 ## 7. 升级与卸载
 
 - 重新运行同一安装器/包即可升级，运行时数据保留。
+- 无人值守升级：`flashserver-setup upgrade --target-version <release>`（仅在明确回滚时加 `--allow-downgrade`）。
+- 不下载、只修复：`flashserver-setup repair`。
+- 只更新控制 Agent：`flashserver-setup upgrade-agent`。
+- 宿主也可通过 `POST /v1/runtime/upgrade` 请求运行时升级；Agent 调用 setup 并上报进度。
 - Linux：`apt remove` 保留模型；`apt purge` 删除配置。除非明确删除，`/var/lib/flashserver` 下的模型缓存保留。
 - Windows：卸载器提供模型缓存、CLI、设置和 WSL 发行版清理选项。其他应用可能仍在使用共享模型时请保留。
 - UI 与无 UI 变体互斥，只能安装一个。

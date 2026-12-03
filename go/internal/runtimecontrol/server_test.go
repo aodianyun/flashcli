@@ -274,6 +274,233 @@ func TestEventsSSE(t *testing.T) {
 	}
 }
 
+type fakeOperator struct {
+	mu          sync.Mutex
+	installs    int
+	upgrades    int
+	last        UpgradeRequest
+	installErr  error
+	upgradeErr  error
+	onInstall   func()
+	progress    []Progress
+	installDone bool
+}
+
+func (f *fakeOperator) Install(_ context.Context, report Reporter) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.installs++
+	if f.installErr != nil {
+		return f.installErr
+	}
+	if report != nil {
+		report(Progress{Phase: PhaseInstall, Percent: 40, Message: "installing"})
+	}
+	if f.onInstall != nil {
+		f.onInstall()
+	}
+	f.installDone = true
+	if report != nil {
+		report(Progress{Phase: PhaseDone, Percent: 100})
+	}
+	return nil
+}
+
+func (f *fakeOperator) Upgrade(_ context.Context, req UpgradeRequest, report Reporter) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.upgrades++
+	f.last = req
+	if f.upgradeErr != nil {
+		return f.upgradeErr
+	}
+	if report != nil {
+		report(Progress{Phase: PhaseDownload, Percent: 30, Version: req.Version})
+		report(Progress{Phase: PhaseDone, Percent: 100, Version: req.Version})
+	}
+	return nil
+}
+
+func (f *fakeOperator) snapshot() (int, int, UpgradeRequest) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.installs, f.upgrades, f.last
+}
+
+func newTestServerWithOperator(t *testing.T, adapter Adapter, operator Operator, h *httptest.Server) *httptest.Server {
+	t.Helper()
+	apiURL := ""
+	if h != nil {
+		apiURL = h.URL
+	}
+	srv := New(Options{
+		Adapter:       adapter,
+		Operator:      operator,
+		Service:       "flashserver",
+		Version:       "1.0.13",
+		MinCompatible: "1.0.10",
+		APIURL:        apiURL,
+		HealthTimeout: 2 * time.Second,
+		PollInterval:  5 * time.Millisecond,
+	})
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func postUpgrade(t *testing.T, ts *httptest.Server, body string) (*http.Response, map[string]any) {
+	t.Helper()
+	resp, err := http.Post(ts.URL+"/v1/runtime/upgrade", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp, out
+}
+
+func TestEnsureInstallsWhenMissing(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{}
+	op := &fakeOperator{onInstall: func() {
+		adapter.mu.Lock()
+		adapter.installed = true
+		adapter.mu.Unlock()
+	}}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+
+	resp, err := http.Post(ts.URL+"/v1/runtime/ensure", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var st Status
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != StateReady {
+		t.Fatalf("state = %s", st.State)
+	}
+	if installs, _, _ := op.snapshot(); installs != 1 {
+		t.Fatalf("installs = %d", installs)
+	}
+}
+
+func TestUpgradeSuccess(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &fakeOperator{}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+
+	resp, body := postUpgrade(t, ts, `{"version":"1.0.14"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d body=%v", resp.StatusCode, body)
+	}
+	st, _ := body["state"].(string)
+	if st != string(StateReady) {
+		t.Fatalf("state = %v", body["state"])
+	}
+	_, upgrades, last := op.snapshot()
+	if upgrades != 1 || last.Version != "1.0.14" || last.AllowDowngrade {
+		t.Fatalf("upgrades=%d last=%+v", upgrades, last)
+	}
+}
+
+func TestUpgradeRejectsDowngrade(t *testing.T) {
+	h := newHealthServer(new(atomic.Bool))
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &fakeOperator{}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+
+	resp, body := postUpgrade(t, ts, `{"version":"1.0.9"}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d body=%v", resp.StatusCode, body)
+	}
+	code := body["error"].(map[string]any)["code"]
+	if code != "DOWNGRADE_BLOCKED" {
+		t.Fatalf("code = %v", code)
+	}
+	if _, upgrades, _ := op.snapshot(); upgrades != 0 {
+		t.Fatalf("operator was called for a blocked downgrade")
+	}
+}
+
+func TestUpgradeAllowsDowngradeWhenRequested(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &fakeOperator{}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+
+	resp, body := postUpgrade(t, ts, `{"version":"1.0.12","allow_downgrade":true}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d body=%v", resp.StatusCode, body)
+	}
+	_, upgrades, last := op.snapshot()
+	if upgrades != 1 || !last.AllowDowngrade {
+		t.Fatalf("upgrades=%d last=%+v", upgrades, last)
+	}
+}
+
+func TestUpgradeMinimumCompatible(t *testing.T) {
+	h := newHealthServer(new(atomic.Bool))
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &fakeOperator{}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+
+	resp, _ := postUpgrade(t, ts, `{"version":"1.0.9","allow_downgrade":true}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if _, upgrades, _ := op.snapshot(); upgrades != 0 {
+		t.Fatalf("operator was called below min_compatible")
+	}
+}
+
+func TestUpgradeNotInstalled(t *testing.T) {
+	ts := newTestServerWithOperator(t, &fakeAdapter{}, &fakeOperator{}, nil)
+	resp, body := postUpgrade(t, ts, `{"version":"1.0.14"}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d body=%v", resp.StatusCode, body)
+	}
+	if body["error"].(map[string]any)["code"] != "NOT_INSTALLED" {
+		t.Fatalf("body = %v", body)
+	}
+}
+
+func TestUpgradeUnsupported(t *testing.T) {
+	ts := newTestServerWithOperator(t, &fakeAdapter{installed: true}, nil, nil)
+	resp, body := postUpgrade(t, ts, `{"version":"1.0.14"}`)
+	if resp.StatusCode != http.StatusNotImplemented {
+		t.Fatalf("status = %d body=%v", resp.StatusCode, body)
+	}
+	if body["error"].(map[string]any)["code"] != "UPGRADE_UNSUPPORTED" {
+		t.Fatalf("body = %v", body)
+	}
+}
+
+func TestUpgradeInvalidVersion(t *testing.T) {
+	ts := newTestServerWithOperator(t, &fakeAdapter{installed: true}, &fakeOperator{}, nil)
+	resp, body := postUpgrade(t, ts, `{"version":"bad version!"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d body=%v", resp.StatusCode, body)
+	}
+}
+
 func TestOperationErrors(t *testing.T) {
 	h := newHealthServer(new(atomic.Bool))
 	defer h.Close()

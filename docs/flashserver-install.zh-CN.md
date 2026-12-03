@@ -142,6 +142,19 @@ flashserver-setup.exe --start-service       # 开启开机启动并启动服务
 模型恢复在后台按顺序执行，不会阻塞 HTTP API。开机启动只决定服务本身是否随系统启动——客户端应用本体（WorkBuddy、
 Grok CLI 等）仍由它自己的开机启动设置决定。
 
+## 修复与升级
+
+```bash
+sudo flashserver-setup repair                             # 重写二进制/服务/配置
+sudo flashserver-setup upgrade --target-version 1.0.14    # 运行时升级
+sudo flashserver-setup upgrade-agent                      # 只更新 Agent 二进制/单元
+sudo flashserver-setup upgrade --target-version 1.0.12 --allow-downgrade
+```
+
+`upgrade` 下载指定版本，未加 `--allow-downgrade` 时拒绝降级。控制 Agent 通过
+`POST /v1/runtime/upgrade` 提供同一运行时升级入口；`upgrade-agent` 始终由 setup
+执行，Agent 不替换自己。
+
 ## 卸载
 
 ```bash

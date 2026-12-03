@@ -12,7 +12,7 @@ and the local control API.
 |---|---|
 | `flashserver` | Resident scheduler, gateway, management API. |
 | `flashcli` | CLI for bundles, models, cache, and `run`/`serve`. |
-| `flashserver-setup` | One-shot install, upgrade, uninstall, and Agent registration. |
+| `flashserver-setup` | One-shot install, repair, upgrade, uninstall, and Agent registration. |
 | `flashserver-agent` | Resident local control plane for lifecycle and status. |
 | `flashcli-desktop` | Optional UI client. It never installs a second runtime. |
 
@@ -22,13 +22,20 @@ duplicate install/upgrade ownership.
 
 ## 2. Install and lifecycle split
 
-- First install: `flashserver-setup --agent` installs the runtime, registers the
-  Agent service, starts it, and verifies `/health`.
+- First install: `flashserver-setup --agent` (or `flashserver-setup install`)
+  installs the runtime, registers the Agent service, starts it, and verifies
+  `/health`.
 - Runtime control: `flashserver-agent` serves `ensure`, `start`, `stop`,
-  `restart`, `status`, `events`, and `logs`. Runtime installation and upgrades
-  stay with `flashserver-setup`.
-- Agent upgrade, repair, and uninstall: `flashserver-setup` (an Agent does not
-  replace or uninstall itself).
+  `restart`, `status`, `events`, `logs`, and `upgrade`.
+- `ensure` makes the runtime ready. When it is absent, the Agent runs the
+  installed `flashserver-setup install` for the host; without a setup binary it
+  returns `NOT_INSTALLED`. It never reimplements installation.
+- `upgrade` asks the Agent to install a target runtime release. The Agent invokes
+  `flashserver-setup upgrade` and reports progress; it does not replace itself.
+- Setup commands: `install`, `repair`, `upgrade`, `upgrade-agent`, `uninstall`.
+  `repair` rewrites binaries/service/config from the installed payload.
+  `upgrade-agent` updates only the Agent binary/unit and restarts it.
+- An Agent never uninstalls itself; uninstall is always `flashserver-setup`.
 - First-party Linux clients may use systemd D-Bus directly. Windows uses the
   Agent because the runtime lives in WSL.
 
@@ -42,12 +49,17 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
+POST /v1/runtime/upgrade   {"version":"<release|latest>","allow_downgrade":false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-`ensure` only starts an installed runtime. It returns `NOT_INSTALLED` instead of
-installing; first install belongs to `flashserver-setup`.
+`ensure` installs an absent runtime through `flashserver-setup` when the Agent
+was given a setup binary, then starts it and waits for `/health`. Without a setup
+binary it returns `NOT_INSTALLED`; the host must run `flashserver-setup install`
+once. `upgrade` requires an installed runtime, rejects `INVALID_VERSION`, and
+returns `DOWNGRADE_BLOCKED` unless `allow_downgrade` is true. Downgrades below
+`min_compatible` are always rejected.
 
 Status states:
 

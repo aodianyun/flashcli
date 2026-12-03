@@ -31,7 +31,9 @@ func ensureAssetBinaries(ctx context.Context, env Env, opts *Options, out io.Wri
 		"flashcli-" + targetOS + "-" + arch,
 		"flashserver-" + targetOS + "-" + arch,
 	}
-	if assetsPresent(opts.BinDir, names) {
+	// An explicit upgrade must fetch the target release even when the setup
+	// payload still contains the old binaries.
+	if opts.Action != "upgrade" && assetsPresent(opts.BinDir, names) {
 		return func() {}, nil
 	}
 
