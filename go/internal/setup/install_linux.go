@@ -3,6 +3,8 @@
 package setup
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,12 +13,111 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 )
 
+// linuxBundleDir is a variable so tests can redirect extraction.
+var linuxBundleDir = "/usr/local/share/flashcli"
+
 // resolveDistro is a no-op on Linux; WSL only exists on Windows.
 func resolveDistro(_ context.Context, _ Env, opts Options) Options { return opts }
+
+// installBundleSourceLinux extracts the packaged flashcli-bundle source and
+// points FLASHCLI_BUNDLE_PIP_SPEC at it, so bundle venvs do not need a git
+// checkout of the repository.
+func installBundleSourceLinux(opts Options, i installer) error {
+	src := filepath.Join(opts.BinDir, "flashcli-bundle.tar.gz")
+	if _, err := os.Stat(src); err != nil {
+		i.printf("warn: %s not found; bundle venvs fall back to FLASHCLI_INSTALL_REPO\n", src)
+		return nil
+	}
+	destDir := linuxBundleDir
+	if !opts.DryRun {
+		if err := os.MkdirAll(destDir, 0o755); err != nil {
+			return err
+		}
+	}
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", src, err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read %s: %w", src, err)
+		}
+		name := filepath.Clean(hdr.Name)
+		if name == "." || filepath.IsAbs(name) || strings.HasPrefix(name, ".."+string(filepath.Separator)) || name == ".." {
+			return fmt.Errorf("unsafe bundle path %q", hdr.Name)
+		}
+		target := filepath.Join(destDir, name)
+		if opts.DryRun {
+			continue
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			mode := os.FileMode(0o644)
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(out, tr); err != nil {
+				out.Close()
+				return err
+			}
+			if err := out.Close(); err != nil {
+				return err
+			}
+			if err := os.Chmod(target, mode); err != nil {
+				return err
+			}
+		}
+	}
+	if opts.DryRun {
+		return nil
+	}
+
+	spec := destDir + "/flashcli-bundle[infer]"
+	envFile := filepath.Join(opts.Home, "install.env")
+	var lines []string
+	if data, err := os.ReadFile(envFile); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "FLASHCLI_BUNDLE_PIP_SPEC=") {
+				continue
+			}
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines, "FLASHCLI_BUNDLE_PIP_SPEC="+spec)
+	body := strings.Join(lines, "\n")
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	if err := i.writeFile(envFile, []byte(body), 0o644, "bundle source"); err != nil {
+		return err
+	}
+	i.printf("bundled flashcli-bundle source: %s\n", spec)
+	return nil
+}
 
 func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	i := installer{env: env, opts: opts, out: out}
@@ -51,6 +152,9 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		return err
 	}
 	if err := i.writeFile(filepath.Join(opts.Home, mirror.EnvFile), mirrorEnvContent(), 0o644, "domestic mirrors"); err != nil {
+		return err
+	}
+	if err := installBundleSourceLinux(opts, i); err != nil {
 		return err
 	}
 	if opts.User != "" && opts.User != "root" {

@@ -1,6 +1,7 @@
 param(
     [switch]$SkipClient,
     [switch]$SkipGo,
+    [switch]$ServerOnly,
     [string]$OutDir = "dist\windows",
     [string]$GoBin = ""
 )
@@ -53,7 +54,7 @@ if (-not (Get-Command "go" -ErrorAction SilentlyContinue)) {
 
 Write-Host "flashcli Windows package $Version"
 
-if (-not $SkipClient) {
+if (-not $SkipClient -and -not $ServerOnly) {
     Require-Command "cargo" "install the Rust MSVC toolchain (rustup default stable-x86_64-pc-windows-msvc)"
     Write-Host "[1/3] desktop client ..."
     $runningClient = Get-Process flashcli-desktop -ErrorAction SilentlyContinue
@@ -79,14 +80,16 @@ if (-not $SkipClient) {
         Pop-Location
     }
 }
-if (-not (Test-Path $ClientExe)) {
-    throw "missing $ClientExe; run without -SkipClient"
-}
-$bytes = [System.IO.File]::ReadAllBytes($ClientExe)
-$peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
-$subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
-if ($subsystem -ne 2) {
-    throw "desktop client subsystem is $subsystem; expected 2 (Windows GUI). Rebuild the release client."
+if (-not $ServerOnly) {
+    if (-not (Test-Path $ClientExe)) {
+        throw "missing $ClientExe; run without -SkipClient"
+    }
+    $bytes = [System.IO.File]::ReadAllBytes($ClientExe)
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
+    if ($subsystem -ne 2) {
+        throw "desktop client subsystem is $subsystem; expected 2 (Windows GUI). Rebuild the release client."
+    }
 }
 
 if (-not $SkipGo) {
@@ -127,17 +130,22 @@ if (-not $SkipGo) {
     foreach ($arch in @("amd64", "arm64")) {
         Build-Go "linux" $arch "flashcli" "flashcli-linux-$arch"
         Build-Go "linux" $arch "flashserver" "flashserver-linux-$arch"
+        Build-Go "linux" $arch "flashserver-agent" "flashserver-agent-linux-$arch"
         Build-Go "linux" $arch "flashserver-setup" "flashserver-setup-linux-$arch"
     }
     Build-Go "windows" "amd64" "flashserver-setup" "flashserver-setup-windows-amd64.exe"
+    Build-Go "windows" "amd64" "flashserver-agent" "flashserver-agent-windows-amd64.exe"
 
     $assets = @(
         "flashcli-linux-amd64",
         "flashcli-linux-arm64",
         "flashserver-linux-amd64",
         "flashserver-linux-arm64",
+        "flashserver-agent-linux-amd64",
+        "flashserver-agent-linux-arm64",
         "flashserver-setup-linux-amd64",
         "flashserver-setup-linux-arm64",
+        "flashserver-agent-windows-amd64.exe",
         "flashserver-setup-windows-amd64.exe"
     )
     $lines = foreach ($name in $assets) {
@@ -154,9 +162,10 @@ else {
 
 if (-not (Test-Path $Installer)) { throw "missing $Installer" }
 Write-Host "[3/3] Windows installer ..."
-& $Installer -DistDir "dist\go" -OutDir $OutDir
+& $Installer -DistDir "dist\go" -OutDir $OutDir -ServerOnly:$ServerOnly
 
-$setup = Get-ChildItem (Join-Path $Root $OutDir) -Filter "flashcli-desktop-setup-windows-amd64-v$Version.exe" -File |
+$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
+$setup = Get-ChildItem (Join-Path $Root $OutDir) -Filter $setupName -File |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $setup) { throw "installer output not found in $OutDir" }
 

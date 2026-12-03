@@ -3,7 +3,9 @@
 package setup
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
@@ -275,5 +277,57 @@ func TestInstallLinuxAgentNoService(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o755 {
 		t.Fatalf("agent mode = %v", info.Mode().Perm())
+	}
+}
+
+func TestInstallLinuxBundleSource(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "assets")
+	home := filepath.Join(dir, "home")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	body := []byte(`name = "flashcli-bundle"` + "\n")
+	if err := tw.WriteHeader(&tar.Header{Name: "flashcli-bundle/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.WriteHeader(&tar.Header{Name: "flashcli-bundle/pyproject.toml", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "flashcli-bundle.tar.gz"), archive.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	bundleDir := filepath.Join(dir, "bundle-share")
+	oldBundleDir := linuxBundleDir
+	linuxBundleDir = bundleDir
+	t.Cleanup(func() { linuxBundleDir = oldBundleDir })
+
+	opts := Options{BinDir: bin, Home: home}
+	i := installer{opts: opts, out: io.Discard}
+	if err := installBundleSourceLinux(opts, i); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(bundleDir, "flashcli-bundle", "pyproject.toml")); err != nil {
+		t.Fatalf("bundle was not extracted: %v", err)
+	}
+	env, err := os.ReadFile(filepath.Join(home, "install.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(env), "FLASHCLI_BUNDLE_PIP_SPEC="+bundleDir+"/flashcli-bundle[infer]") {
+		t.Fatalf("install.env = %q", env)
 	}
 }

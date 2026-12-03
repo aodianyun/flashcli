@@ -15,26 +15,42 @@
 #ifndef OutputDir
   #define OutputDir "..\..\dist\windows"
 #endif
+#ifndef ProductName
+  #ifdef ServerOnly
+    #define ProductName "flashcli-server"
+  #else
+    #define ProductName "flashcli-desktop"
+  #endif
+#endif
 
 [Setup]
+#ifdef ServerOnly
+AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E22}
+AppName=flashcli-server
+DefaultDirName={autopf}\flashcli-server
+DefaultGroupName=flashcli-server
+OutputBaseFilename=flashcli-server-setup-windows-amd64
+UninstallDisplayIcon={app}\payload\flashserver-setup.exe
+#else
 AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E21}
 AppName=flashcli-desktop
+DefaultDirName={autopf}\flashcli-desktop
+DefaultGroupName=flashcli-desktop
+OutputBaseFilename=flashcli-desktop-setup-windows-amd64
+UninstallDisplayIcon={app}\flashcli-desktop.exe
+#endif
 AppVersion={#AppVersion}
 SetupIconFile=flashcli-desktop.ico
 AppPublisher=FlashHub
 AppPublisherURL=https://flashhub.top
-DefaultDirName={autopf}\flashcli-desktop
-DefaultGroupName=flashcli-desktop
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 OutputDir={#OutputDir}
-OutputBaseFilename=flashcli-desktop-setup-windows-amd64-v{#AppVersion}
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\flashcli-desktop.exe
 SetupLogging=yes
 UsePreviousAppDir=yes
 CloseApplications=yes
@@ -42,12 +58,16 @@ RestartApplications=no
 
 [Files]
 Source: "{#PayloadDir}\flashserver-setup-windows-amd64.exe"; DestDir: "{app}\payload"; DestName: "flashserver-setup.exe"; Flags: ignoreversion
+Source: "{#PayloadDir}\flashserver-agent-windows-amd64.exe"; DestDir: "{app}\payload"; DestName: "flashserver-agent.exe"; Flags: ignoreversion
+#ifndef ServerOnly
 Source: "{#PayloadDir}\flashcli-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "{#PayloadDir}\flashcli-bundle.tar.gz"; DestDir: "{app}\payload"; Flags: ignoreversion
 ; x64-only installer: WSL2 is amd64 here, so the arm64 pair is not shipped.
 Source: "{#PayloadDir}\flashcli-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#PayloadDir}\flashserver-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
 
+#ifndef ServerOnly
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut to the flashcli desktop client"; GroupDescription: "Additional icons:"
 
@@ -57,6 +77,7 @@ Name: "{autodesktop}\flashcli desktop"; Filename: "{app}\flashcli-desktop.exe"; 
 
 [Run]
 Filename: "{app}\flashcli-desktop.exe"; Description: "Launch flashcli desktop"; Flags: postinstall nowait skipifsilent; Check: SetupReady
+#endif
 
 [Code]
 const
@@ -256,8 +277,10 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+#ifndef ServerOnly
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM flashcli-desktop.exe', '',
       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+#endif
     Args := '--uninstall' + GetPurgeArgs('');
     if not Exec(ExpandConstant('{app}\payload\flashserver-setup.exe'), Args,
         ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
@@ -607,7 +630,7 @@ begin
   try
     Started := Exec(
       ExpandConstant('{app}\payload\flashserver-setup.exe'),
-      '--backend wsl --bin-dir "' + ExpandConstant('{app}\payload') + '"' + WSLArgs +
+      '--backend wsl --bin-dir "' + ExpandConstant('{app}\payload') + '" --agent' + WSLArgs +
         ' --progress-file "' + ProgressPath + '"',
       ExpandConstant('{app}'), SW_HIDE, ewNoWait, ResultCode);
     if not Started then
@@ -744,8 +767,10 @@ begin
     // The client may still be running from a previous version. Restart Manager
     // does not detect it, and Windows keeps the old image alive when the exe is
     // replaced, so close it before the files are copied.
+#ifndef ServerOnly
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM flashcli-desktop.exe', '',
       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+#endif
   end;
   if CurStep = ssPostInstall then
     SetupOK := RunEnvironmentSetup;
@@ -764,8 +789,8 @@ end;
 
 procedure InitializeWizard;
 begin
-  ProgressPage := CreateOutputProgressPage('Setting up flashcli-desktop',
-    'flashcli-desktop runs inside WSL2. Setup installs Ubuntu and the resident service.');
+  ProgressPage := CreateOutputProgressPage('Setting up {#ProductName}',
+    '{#ProductName} runs inside WSL2. Setup installs Ubuntu and the resident service.');
   { The stock output page has two one-line labels. Turn the first one into a
     multi-line log view and move the progress bar below it. }
   ProgressPage.Msg1Label.AutoSize := False;
@@ -786,7 +811,7 @@ begin
   WSLDirPage := CreateInputDirPage(wpSelectDir,
     'WSL data directory',
     'Where should the Ubuntu virtual disk live?',
-    'flashcli-desktop runs inside WSL2. The Ubuntu disk holds model weights and runtimes, so choose a drive with at least 30 GB free. The default is a sibling of the installation directory (flashcli-desktop-wsl), or %LOCALAPPDATA%\flashcli-desktop-wsl when installing under Program Files; leave it empty to keep the WSL default.',
+    '{#ProductName} runs inside WSL2. The Ubuntu disk holds model weights and runtimes, so choose a drive with at least 30 GB free. The default is a sibling of the installation directory (flashcli-desktop-wsl), or %LOCALAPPDATA%\flashcli-desktop-wsl when installing under Program Files; leave it empty to keep the WSL default.',
     False, '');
   WSLDirPage.Add('WSL data directory (leave empty for the WSL default):');
 end;
@@ -814,22 +839,26 @@ begin
     if SetupReboot then
       WizardForm.FinishedLabel.Caption :=
         'Windows must be restarted to finish enabling WSL2.' + #13#10 + #13#10 +
-        'Restart the computer, then run flashcli-desktop Setup again. The second run installs Ubuntu, ' +
+        'Restart the computer, then run {#ProductName} Setup again. The second run installs Ubuntu, ' +
         'the service, and verifies readiness.'
     else if SetupOK then
       WizardForm.FinishedLabel.Caption :=
-        'flashcli-desktop is installed and ready.' + #13#10 + #13#10 +
+        '{#ProductName} is installed and ready.' + #13#10 + #13#10 +
         'Environment: WSL2 + Ubuntu + systemd service (verified)' + #13#10 +
         'Health: ' + ClientAPIURL + '/health' + #13#10 +
         'API docs: ' + ClientAPIURL + '/docs'
     else
       WizardForm.FinishedLabel.Caption :=
-        'flashcli-desktop installation needs attention.' + #13#10 + #13#10 +
+        '{#ProductName} installation needs attention.' + #13#10 + #13#10 +
         'Check ' + StateDir + '\logs\setup.log and run the installer again.';
   end;
 end;
 
 [Messages]
-WelcomeLabel2=This will install flashcli-desktop, enable WSL2/Ubuntu when missing, and configure the resident model scheduler.%n%nAdministrator privileges and internet access are required. Enabling WSL2 may require one restart.
-FinishedHeadingLabel=flashcli-desktop Setup
-FinishedLabel=flashcli-desktop is installed and its service has been started.%n%nThe desktop client is opened automatically; API docs are at http://localhost:8790/docs.
+WelcomeLabel2=This will install {#ProductName}, enable WSL2/Ubuntu when missing, and configure the resident model scheduler.%n%nAdministrator privileges and internet access are required. Enabling WSL2 may require one restart.
+FinishedHeadingLabel={#ProductName} Setup
+#ifdef ServerOnly
+FinishedLabel={#ProductName} is installed and its service has been started.%n%nControl it through the Agent API or the WSL CLI; API docs are at http://localhost:8790/docs.
+#else
+FinishedLabel={#ProductName} is installed and its service has been started.%n%nThe desktop client is opened automatically; API docs are at http://localhost:8790/docs.
+#endif
