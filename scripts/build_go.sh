@@ -37,7 +37,7 @@ targets=("${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}")
 for target in ${targets[*]}; do
   goos="${target%%/*}"
   goarch="${target##*/}"
-  for cmd in flashcli flashserver; do
+  for cmd in flashcli flashserver flashserver-agent; do
     name="${cmd}-${goos}-${goarch}"
     echo "building $name ..."
     ( cd "$ROOT/go" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
@@ -62,6 +62,11 @@ for target in ${FLASHCLI_SETUP_WINDOWS_TARGETS:-windows/amd64}; do
   ( cd "$ROOT/go" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
       "$GO" build -trimpath -buildvcs=false -ldflags "-s -w -X ${GO_PKG}=${VERSION}" \
       -o "$OUT/$name" ./cmd/flashserver-setup )
+  agent_name="flashserver-agent-${goos}-${goarch}.exe"
+  echo "building $agent_name ..."
+  ( cd "$ROOT/go" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+      "$GO" build -trimpath -buildvcs=false -ldflags "-s -w -X ${GO_PKG}=${VERSION}" \
+      -o "$OUT/$agent_name" ./cmd/flashserver-agent )
 done
 
 if command -v sha256sum >/dev/null 2>&1; then

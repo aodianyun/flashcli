@@ -31,8 +31,11 @@ EXPECTED_ASSETS = [
     "flashcli-linux-arm64",
     "flashserver-linux-amd64",
     "flashserver-linux-arm64",
+    "flashserver-agent-linux-amd64",
+    "flashserver-agent-linux-arm64",
     "flashserver-setup-linux-amd64",
     "flashserver-setup-linux-arm64",
+    "flashserver-agent-windows-amd64.exe",
     "flashserver-setup-windows-amd64.exe",
 ]
 

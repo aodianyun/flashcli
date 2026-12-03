@@ -1,0 +1,56 @@
+// Package runtimecontrol implements the local control plane for a shared
+// flashserver runtime. The agent process exposes a small JSON/SSE API and
+// delegates service lifecycle to an OS-specific adapter.
+package runtimecontrol
+
+import "time"
+
+// State is the lifecycle state reported by the control plane.
+type State string
+
+const (
+	StateAbsent         State = "absent"
+	StateInstalling     State = "installing"
+	StateStarting       State = "starting"
+	StateReady          State = "ready"
+	StateStopping       State = "stopping"
+	StateStopped        State = "stopped"
+	StateUpgrading      State = "upgrading"
+	StateFailed         State = "failed"
+	StateRebootRequired State = "reboot_required"
+	StateIncompatible   State = "incompatible"
+)
+
+// Status is the snapshot returned by GET /v1/runtime/status and sent over SSE.
+type Status struct {
+	Schema           int       `json:"schema"`
+	State            State     `json:"state"`
+	Version          string    `json:"version,omitempty"`
+	APIURL           string    `json:"api_url,omitempty"`
+	Service          string    `json:"service"`
+	ServiceInstalled bool      `json:"service_installed"`
+	ServiceActive    bool      `json:"service_active"`
+	Health           bool      `json:"health"`
+	RebootRequired   bool      `json:"reboot_required"`
+	Error            string    `json:"error,omitempty"`
+	Seq              uint64    `json:"seq"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// Event is one SSE event. Type is "status" for lifecycle changes and
+// "heartbeat" for keepalives.
+type Event struct {
+	Type   string `json:"type"`
+	Status Status `json:"status"`
+}
+
+// ErrorResponse is the stable error envelope returned by the control API.
+type ErrorResponse struct {
+	Error APIError `json:"error"`
+}
+
+// APIError carries a machine-readable code plus a user-facing message.
+type APIError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}

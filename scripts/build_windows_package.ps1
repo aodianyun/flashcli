@@ -127,17 +127,22 @@ if (-not $SkipGo) {
     foreach ($arch in @("amd64", "arm64")) {
         Build-Go "linux" $arch "flashcli" "flashcli-linux-$arch"
         Build-Go "linux" $arch "flashserver" "flashserver-linux-$arch"
+        Build-Go "linux" $arch "flashserver-agent" "flashserver-agent-linux-$arch"
         Build-Go "linux" $arch "flashserver-setup" "flashserver-setup-linux-$arch"
     }
     Build-Go "windows" "amd64" "flashserver-setup" "flashserver-setup-windows-amd64.exe"
+    Build-Go "windows" "amd64" "flashserver-agent" "flashserver-agent-windows-amd64.exe"
 
     $assets = @(
         "flashcli-linux-amd64",
         "flashcli-linux-arm64",
         "flashserver-linux-amd64",
         "flashserver-linux-arm64",
+        "flashserver-agent-linux-amd64",
+        "flashserver-agent-linux-arm64",
         "flashserver-setup-linux-amd64",
         "flashserver-setup-linux-arm64",
+        "flashserver-agent-windows-amd64.exe",
         "flashserver-setup-windows-amd64.exe"
     )
     $lines = foreach ($name in $assets) {
