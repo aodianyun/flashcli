@@ -10,16 +10,16 @@
 |---|---|
 | `flashserver` | 常驻调度器、gateway、管理 API。 |
 | `flashcli` | bundle、模型、缓存以及 `run`/`serve` CLI。 |
-| `flashserver-setup` | 一次性安装、升级、卸载、修复和 Agent 注册。 |
+| `flashserver-setup` | 一次性安装、升级、卸载和 Agent 注册。 |
 | `flashserver-agent` | 常驻本地控制面，负责生命周期和状态。 |
 | `flashcli-desktop` | 可选 UI 客户端，不安装第二套运行时。 |
 
-setup CLI 与 Agent 共享同一套内部实现。
+安装由 `flashserver-setup` 负责；Agent 是独立的常驻控制面。两者共享服务适配器和运行时布局，但不重复承担安装/升级职责。
 
 ## 2. 安装与生命周期划分
 
-- 首次安装：`flashserver-setup install` 安装运行时、注册 Agent 服务、启动并检查 `/health`。
-- 运行时控制：`flashserver-agent` 提供 `ensure`、`start`、`stop`、`restart`、`status`、`events`、`logs` 和运行时 `upgrade`。
+- 首次安装：`flashserver-setup --agent` 安装运行时、注册 Agent 服务、启动并检查 `/health`。
+- 运行时控制：`flashserver-agent` 提供 `ensure`、`start`、`stop`、`restart`、`status`、`events`、`logs`。运行时安装和升级仍由 `flashserver-setup` 负责。
 - Agent 升级、修复和卸载：由 `flashserver-setup` 负责（Agent 不替换或卸载自己）。
 - Linux 第一方客户端可直接使用 systemd D-Bus；Windows 因运行时在 WSL 内，必须使用 Agent。
 
@@ -71,8 +71,8 @@ Windows 使用共享 WSL 发行版（`flashserver_ubuntu`），按用户存放�
 最终用户安装包：
 
 ```text
-flashserver_<version>_<arch>.deb             无 UI 运行时
-flashcli-desktop_<version>_<arch>.deb        UI 客户端 + 共享运行时
+flashserver-linux-<arch>.deb             无 UI 运行时
+flashcli-desktop-linux-<arch>.deb        UI 客户端 + 共享运行时
 flashcli-desktop-setup-windows-amd64.exe     UI + 共享运行时
 flashcli-server-setup-windows-amd64.exe      无 UI 运行时
 ```
@@ -80,8 +80,8 @@ flashcli-server-setup-windows-amd64.exe      无 UI 运行时
 宿主内嵌包：
 
 ```text
-flashserver-embed-<version>-linux-<arch>.tar.gz
-flashserver-embed-<version>-windows-amd64.zip
+flashserver-embed-linux-<arch>.tar.gz
+flashserver-embed-windows-amd64.zip
 ```
 
 宿主安装器运行一次内置的 `flashserver-setup`，之后使用 Agent API。可选 UI 只是客户端组件，不会安装第二套服务。
@@ -89,7 +89,7 @@ flashserver-embed-<version>-windows-amd64.zip
 ## 6. 安全与范围
 
 - Agent 只绑定 loopback，不暴露到网络接口。
-- 使用随机 token，并限制端点文件仅当前用户/root 可读。
+- 使用随机 token。端点文件需允许本机宿主应用读取，并通过宿主账户和文件权限保护。
 - 只接受固定操作，不接受任意命令或路径。
 - Linux 共享范围为整机；Windows 因 WSL 按用户注册，共享范围为当前用户。
 - 私有实例、远程 UI、RPM/AppImage 桌面包和 macOS 不在本期范围。

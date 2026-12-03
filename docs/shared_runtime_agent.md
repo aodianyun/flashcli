@@ -12,18 +12,21 @@ and the local control API.
 |---|---|
 | `flashserver` | Resident scheduler, gateway, management API. |
 | `flashcli` | CLI for bundles, models, cache, and `run`/`serve`. |
-| `flashserver-setup` | One-shot install, upgrade, uninstall, repair, and Agent registration. |
+| `flashserver-setup` | One-shot install, upgrade, uninstall, and Agent registration. |
 | `flashserver-agent` | Resident local control plane for lifecycle and status. |
 | `flashcli-desktop` | Optional UI client. It never installs a second runtime. |
 
-The setup CLI and the Agent share the same internal implementation.
+Installation is owned by `flashserver-setup`; the Agent is a separate resident
+control plane. They share the service adapters and runtime layout but do not
+duplicate install/upgrade ownership.
 
 ## 2. Install and lifecycle split
 
-- First install: `flashserver-setup install` installs the runtime, registers the
+- First install: `flashserver-setup --agent` installs the runtime, registers the
   Agent service, starts it, and verifies `/health`.
 - Runtime control: `flashserver-agent` serves `ensure`, `start`, `stop`,
-  `restart`, `status`, `events`, `logs`, and runtime `upgrade`.
+  `restart`, `status`, `events`, and `logs`. Runtime installation and upgrades
+  stay with `flashserver-setup`.
 - Agent upgrade, repair, and uninstall: `flashserver-setup` (an Agent does not
   replace or uninstall itself).
 - First-party Linux clients may use systemd D-Bus directly. Windows uses the
@@ -80,8 +83,8 @@ under `%LOCALAPPDATA%\flashcli`.
 End-user packages:
 
 ```text
-flashserver_<version>_<arch>.deb             headless runtime
-flashcli-desktop_<version>_<arch>.deb        UI client + shared runtime
+flashserver-linux-<arch>.deb                 headless runtime
+flashcli-desktop-linux-<arch>.deb            UI client + shared runtime
 flashcli-desktop-setup-windows-amd64.exe     UI + shared runtime
 flashcli-server-setup-windows-amd64.exe      headless runtime
 ```
@@ -89,8 +92,8 @@ flashcli-server-setup-windows-amd64.exe      headless runtime
 Host-embed packages:
 
 ```text
-flashserver-embed-<version>-linux-<arch>.tar.gz
-flashserver-embed-<version>-windows-amd64.zip
+flashserver-embed-linux-<arch>.tar.gz
+flashserver-embed-windows-amd64.zip
 ```
 
 A host installer runs the bundled `flashserver-setup` once, then uses the Agent
@@ -99,7 +102,8 @@ API. Optional UI is a client component; it does not install another service.
 ## 6. Security and scope
 
 - Bind the Agent to loopback only; never expose it on a network interface.
-- Use a random token and restrict the endpoint file to the current user/root.
+- Use a random token. The endpoint file must be readable by local host
+  applications; protect it through the host account and file permissions.
 - Accept only fixed operations, never arbitrary commands or paths.
 - Linux shared scope is machine-wide; Windows shared scope is per-user because
   WSL distributions are registered per user.
