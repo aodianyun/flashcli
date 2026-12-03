@@ -54,7 +54,11 @@ func agentSystemdUnit(opts Options, binDir string) string {
 	b.WriteString(" --listen " + opts.AgentListen)
 	b.WriteString(" --control-file " + opts.AgentControlFile)
 	b.WriteString(" --service " + opts.ServiceName)
-	b.WriteString(" --api-url " + opts.AgentAPIURL + "\n")
+	b.WriteString(" --api-url " + opts.AgentAPIURL)
+	if opts.Token != "" {
+		b.WriteString(" --api-token " + opts.Token)
+	}
+	b.WriteString("\n")
 	b.WriteString("Restart=on-failure\n")
 	b.WriteString("RestartSec=3\n")
 	b.WriteString("LimitNOFILE=1048576\n\n")
