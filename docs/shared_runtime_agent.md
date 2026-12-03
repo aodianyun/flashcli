@@ -36,8 +36,12 @@ duplicate install/upgrade ownership.
   `repair` rewrites binaries/service/config from the installed payload.
   `upgrade-agent` updates only the Agent binary/unit and restarts it.
 - An Agent never uninstalls itself; uninstall is always `flashserver-setup`.
-- First-party Linux clients may use systemd D-Bus directly. Windows uses the
-  Agent because the runtime lives in WSL.
+- The Agent's Linux adapter drives `systemctl`; first-party Linux clients may
+  use systemd D-Bus directly instead. Windows uses the Agent because the
+  runtime lives in WSL.
+- On Windows the Agent is a per-user logon task, not a machine service: WSL
+  distributions are registered per user, so a SYSTEM service cannot start the
+  user's runtime. The wrapper restarts the Agent if it exits.
 
 ## 3. Control API
 

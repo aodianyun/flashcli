@@ -24,7 +24,9 @@
 - `upgrade` 让 Agent 安装目标运行时版本。Agent 调用 `flashserver-setup upgrade` 并上报进度，但不替换自己。
 - setup 子命令：`install`、`repair`、`upgrade`、`upgrade-agent`、`uninstall`。`repair` 用已安装 payload 重写二进制/服务/配置；`upgrade-agent` 只更新 Agent 二进制/单元并重启。
 - Agent 不卸载自己；卸载始终由 `flashserver-setup` 执行。
-- Linux 第一方客户端可直接使用 systemd D-Bus；Windows 因运行时在 WSL 内，必须使用 Agent。
+- Agent 的 Linux 适配器通过 `systemctl` 操作；Linux 第一方客户端也可直接使用 systemd D-Bus。
+- Windows 上 Agent 是按用户的登录任务，不是机器级服务：WSL 发行版按用户注册，
+  SYSTEM 服务无法启动当前用户的运行时。包装脚本会在 Agent 退出后自动重启。
 
 ## 3. 控制 API
 

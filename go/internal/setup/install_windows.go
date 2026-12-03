@@ -743,13 +743,16 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 	setupExe, _ := os.Executable()
 	if !opts.DryRun {
 		script := "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
-			"sh.Run \"" + strings.ReplaceAll(dest, `"`, `""`) +
+			"Do\r\n" +
+			"  sh.Run \"" + strings.ReplaceAll(dest, `"`, `""`) +
 			" --listen 127.0.0.1:0 --control-file \"\"" + strings.ReplaceAll(control, `"`, `""`) + "\"\"" +
 			" --service " + strings.ReplaceAll(opts.ServiceName, `"`, `""`) +
 			" --distro " + strings.ReplaceAll(opts.Distro, `"`, `""`) +
 			" --api-url " + strings.ReplaceAll(apiURL, `"`, `""`) +
 			agentWindowsArgs(opts, setupExe) +
-			"\", 0, False\r\n"
+			"\", 0, True\r\n" +
+			"  WScript.Sleep 3000\r\n" +
+			"Loop\r\n"
 		if err := os.WriteFile(vbs, []byte(script), 0o644); err != nil {
 			return err
 		}
@@ -761,6 +764,10 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 	if opts.DryRun {
 		return nil
 	}
+	// Stop the previous resident agent (and its restart wrapper) before
+	// replacing the binary; otherwise the old image keeps running.
+	_ = exec.CommandContext(ctx, sysExe("schtasks.exe"), "/End", "/TN", task).Run()
+	_ = exec.CommandContext(ctx, sysExe("taskkill.exe"), "/F", "/IM", "flashserver-agent.exe").Run()
 	user := currentUserQualified()
 	args := []string{"/Create", "/F", "/SC", "ONLOGON", "/TN", task, "/TR", command}
 	if user != "" {

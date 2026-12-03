@@ -156,6 +156,37 @@ func TestDistroMarkerAndKeepaliveScript(t *testing.T) {
 	}
 }
 
+func TestAgentWindowsArgs(t *testing.T) {
+	opts := Options{
+		BinDir:                `C:\payload`,
+		Prefix:                "/usr/local",
+		Home:                  "/root/.flashcli",
+		User:                  "root",
+		ConfigPath:            "/etc/flashserver/config.json",
+		Addr:                  "127.0.0.1:8790",
+		MinCompatible:         "1.0.0",
+		AgentControlFileMode:  "0640",
+		AgentControlFileGroup: "flashserver",
+	}
+	got := agentWindowsArgs(opts, `C:\Program Files\flashcli-desktop\payload\flashserver-setup.exe`)
+	for _, want := range []string{
+		`--setup-bin "C:\Program Files\flashcli-desktop\payload\flashserver-setup.exe"`,
+		`--install-bin-dir "C:\payload"`,
+		`--prefix "/usr/local"`,
+		`--home "/root/.flashcli"`,
+		`--user "root"`,
+		`--config "/etc/flashserver/config.json"`,
+		`--addr "127.0.0.1:8790"`,
+		`--min-compatible "1.0.0"`,
+		`--control-file-mode "0640"`,
+		`--control-file-group "flashserver"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("agentWindowsArgs missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestAgentAPIURL(t *testing.T) {
 	cases := map[string]string{
 		"":               "http://127.0.0.1:8790",
