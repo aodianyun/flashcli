@@ -170,16 +170,16 @@ func TestAgentWindowsArgs(t *testing.T) {
 	}
 	got := agentWindowsArgs(opts, `C:\Program Files\flashcli-desktop\payload\flashserver-setup.exe`)
 	for _, want := range []string{
-		`--setup-bin "C:\Program Files\flashcli-desktop\payload\flashserver-setup.exe"`,
-		`--install-bin-dir "C:\payload"`,
-		`--prefix "/usr/local"`,
-		`--home "/root/.flashcli"`,
-		`--user "root"`,
-		`--config "/etc/flashserver/config.json"`,
-		`--addr "127.0.0.1:8790"`,
-		`--min-compatible "1.0.0"`,
-		`--control-file-mode "0640"`,
-		`--control-file-group "flashserver"`,
+		`--setup-bin 'C:\Program Files\flashcli-desktop\payload\flashserver-setup.exe'`,
+		`--install-bin-dir 'C:\payload'`,
+		`--prefix '/usr/local'`,
+		`--home '/root/.flashcli'`,
+		`--user 'root'`,
+		`--config '/etc/flashserver/config.json'`,
+		`--addr '127.0.0.1:8790'`,
+		`--min-compatible '1.0.0'`,
+		`--control-file-mode '0640'`,
+		`--control-file-group 'flashserver'`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("agentWindowsArgs missing %q:\n%s", want, got)

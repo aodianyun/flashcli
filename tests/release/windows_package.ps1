@@ -199,6 +199,38 @@ if ($InstallSmoke) {
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=", "/DIR=$InstallDir"
     )
     if ($proc.ExitCode -ne 0) { throw "installer exited $($proc.ExitCode)" }
+
+    # The installer only reports success after setup has configured WSL and
+    # started the runtime; verify that path instead of trusting the exit code.
+    $ApiURL = "http://localhost:8790"
+    $apiFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\api-url.txt"
+    if (Test-Path $apiFile) { $ApiURL = (Get-Content $apiFile -Raw).Trim() }
+    $health = $null
+    for ($i = 0; $i -lt 60; $i++) {
+        try { $health = Invoke-RestMethod -Uri "$ApiURL/health" -TimeoutSec 3; break }
+        catch { Start-Sleep -Seconds 2 }
+    }
+    if (-not $health -or $health.status -ne "ok") {
+        throw "runtime health check failed: $ApiURL/health"
+    }
+    $distro = "flashserver_ubuntu"
+    $distroFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\distro.txt"
+    if (Test-Path $distroFile) { $distro = (Get-Content $distroFile -Raw).Trim() }
+    $active = & wsl.exe -d $distro -u root systemctl is-active flashserver flashserver-agent 2>&1
+    if (($active -join " ") -notmatch "active") {
+        throw "runtime service is not active in WSL: $($active -join ' ')"
+    }
+    $control = Join-Path $env:LOCALAPPDATA "flashcli-desktop\agent\control.json"
+    for ($i = 0; $i -lt 30 -and -not (Test-Path $control); $i++) { Start-Sleep -Seconds 1 }
+    if (-not (Test-Path $control)) { throw "missing control endpoint: $control" }
+    $ctl = Get-Content $control -Raw | ConvertFrom-Json
+    $runtimeStatus = Invoke-RestMethod -Uri "$($ctl.control_url)/v1/runtime/status" `
+        -Headers @{ "X-Flashcli-Token" = $ctl.token } -TimeoutSec 10
+    if ($runtimeStatus.state -ne "ready") {
+        throw "Agent reports state '$($runtimeStatus.state)' instead of ready"
+    }
+    Write-Host "[ok] runtime ready through the Agent"
+
     $checks = @{
         "payload\flashserver-setup.exe" = (Join-Path $GoDist "flashserver-setup-windows-amd64.exe")
         "payload\flashserver-agent.exe" = (Join-Path $GoDist "flashserver-agent-windows-amd64.exe")

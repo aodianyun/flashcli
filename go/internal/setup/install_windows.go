@@ -5,6 +5,7 @@ package setup
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/version"
@@ -731,43 +733,52 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 		src = alt
 	}
 	i.printf("install agent %s -> %s\n", src, dest)
+	task := "flashserver-agent"
 	if !opts.DryRun {
+		// Stop the previous resident agent before replacing its executable;
+		// Windows keeps the image locked while the process is running.
+		_ = exec.CommandContext(ctx, sysExe("schtasks.exe"), "/End", "/TN", task).Run()
+		_ = exec.CommandContext(ctx, sysExe("taskkill.exe"), "/F", "/IM", "flashserver-agent.exe").Run()
+		time.Sleep(500 * time.Millisecond)
 		if err := copyWindowsFile(src, dest); err != nil {
 			return err
 		}
 	}
 
 	control := filepath.Join(dir, "control.json")
+	ps1 := filepath.Join(dir, "flashserver-agent.ps1")
 	vbs := filepath.Join(dir, "flashserver-agent.vbs")
 	apiURL := agentAPIURL(opts)
 	setupExe, _ := os.Executable()
 	if !opts.DryRun {
-		script := "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
+		psQuote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+		// Keep the VBScript line short and put the real command in a PowerShell
+		// script. The script is UTF-8 with BOM so Chinese user paths survive.
+		cmdLine := "& " + psQuote(dest) +
+			" --listen 127.0.0.1:0 --control-file " + psQuote(control) +
+			" --service " + psQuote(opts.ServiceName) +
+			" --distro " + psQuote(opts.Distro) +
+			" --api-url " + psQuote(apiURL) +
+			agentWindowsArgs(opts, setupExe) + "\r\n"
+		if err := os.WriteFile(ps1, append([]byte{0xEF, 0xBB, 0xBF}, []byte(cmdLine)...), 0o755); err != nil {
+			return err
+		}
+		vbsText := "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
 			"Do\r\n" +
-			"  sh.Run \"" + strings.ReplaceAll(dest, `"`, `""`) +
-			" --listen 127.0.0.1:0 --control-file \"\"" + strings.ReplaceAll(control, `"`, `""`) + "\"\"" +
-			" --service " + strings.ReplaceAll(opts.ServiceName, `"`, `""`) +
-			" --distro " + strings.ReplaceAll(opts.Distro, `"`, `""`) +
-			" --api-url " + strings.ReplaceAll(apiURL, `"`, `""`) +
-			agentWindowsArgs(opts, setupExe) +
-			"\", 0, True\r\n" +
+			"  sh.Run \"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\"" +
+			strings.ReplaceAll(ps1, `"`, `""`) + "\"\"\", 0, True\r\n" +
 			"  WScript.Sleep 3000\r\n" +
 			"Loop\r\n"
-		if err := os.WriteFile(vbs, []byte(script), 0o644); err != nil {
+		if err := writeUTF16LE(vbs, vbsText); err != nil {
 			return err
 		}
 	}
 
-	task := "flashserver-agent"
 	command := `wscript.exe //B "` + vbs + `"`
 	i.printf("create Windows logon task %s: %s\n", task, command)
 	if opts.DryRun {
 		return nil
 	}
-	// Stop the previous resident agent (and its restart wrapper) before
-	// replacing the binary; otherwise the old image keeps running.
-	_ = exec.CommandContext(ctx, sysExe("schtasks.exe"), "/End", "/TN", task).Run()
-	_ = exec.CommandContext(ctx, sysExe("taskkill.exe"), "/F", "/IM", "flashserver-agent.exe").Run()
 	user := currentUserQualified()
 	args := []string{"/Create", "/F", "/SC", "ONLOGON", "/TN", task, "/TR", command}
 	if user != "" {
@@ -789,12 +800,12 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 // cannot discover a sibling setup binary because it lives under LOCALAPPDATA,
 // so the exact payload path is passed explicitly.
 func agentWindowsArgs(opts Options, setupExe string) string {
-	quote := func(s string) string { return strings.ReplaceAll(s, `"`, `""`) }
+	ps := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 	add := func(flagName, value string) string {
 		if strings.TrimSpace(value) == "" {
 			return ""
 		}
-		return " " + flagName + " \"" + quote(value) + "\""
+		return " " + flagName + " " + ps(value)
 	}
 	args := add("--setup-bin", setupExe)
 	args += add("--install-bin-dir", opts.BinDir)
@@ -807,6 +818,18 @@ func agentWindowsArgs(opts Options, setupExe string) string {
 	args += add("--control-file-mode", opts.AgentControlFileMode)
 	args += add("--control-file-group", opts.AgentControlFileGroup)
 	return args
+}
+
+// writeUTF16LE writes a Windows Script Host file with a UTF-16LE BOM so paths
+// containing non-ASCII user names are read correctly by wscript.exe.
+func writeUTF16LE(path, text string) error {
+	units := utf16.Encode([]rune(text))
+	buf := make([]byte, 2+len(units)*2)
+	buf[0], buf[1] = 0xFF, 0xFE
+	for i, u := range units {
+		binary.LittleEndian.PutUint16(buf[2+i*2:], u)
+	}
+	return os.WriteFile(path, buf, 0o644)
 }
 
 func copyWindowsFile(src, dest string) error {

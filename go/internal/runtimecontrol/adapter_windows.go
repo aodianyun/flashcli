@@ -5,7 +5,9 @@ package runtimecontrol
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 )
 
@@ -25,12 +27,25 @@ func NewAdapter(service, distro string) Adapter {
 
 func (a *wslAdapter) run(ctx context.Context, args ...string) ([]byte, error) {
 	base := []string{"-d", a.distro, "-u", "root", "--"}
-	cmd := exec.CommandContext(ctx, "wsl.exe", append(base, args...)...)
+	cmd := exec.CommandContext(ctx, wslExe(), append(base, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return out, err
 	}
 	return out, nil
+}
+
+// wslExe returns the absolute path to wsl.exe. Go refuses executables found
+// through a relative PATH entry (ErrDot), and a scheduled task/PowerShell
+// wrapper can have a different PATH than the installer.
+func wslExe() string {
+	if root := os.Getenv("SystemRoot"); root != "" {
+		p := filepath.Join(root, "System32", "wsl.exe")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "wsl.exe"
 }
 
 func (a *wslAdapter) Installed(ctx context.Context) (bool, error) {
