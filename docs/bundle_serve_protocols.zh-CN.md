@@ -41,13 +41,14 @@ host 打印 bundle 端点且不做反向代理，协议完全由 bundle 拥有�
 
 ### 1.1 分类补充规范
 
-LLM、ASR、TTS、OCR、音频分离、视频生成、视频擦除 bundle 还有额外的服务要求，需同时遵循对应分类规范：
+LLM、ASR、TTS、OCR、音频分离、图像生成、视频生成、视频擦除 bundle 还有额外的服务要求，需同时遵循对应分类规范：
 
 - [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md)
 - [bundle_asr_standard.zh-CN.md](bundle_asr_standard.zh-CN.md)
 - [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md)
 - [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md)
 - [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md)
+- [bundle_image_standard.zh-CN.md](bundle_image_standard.zh-CN.md)
 - [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md)
 - [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md)
 

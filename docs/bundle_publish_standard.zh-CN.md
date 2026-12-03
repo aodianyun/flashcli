@@ -45,6 +45,7 @@
 | TTS | `TTS` | [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md) | engine（`ServeEngine.speech`） |
 | OCR | `VLM`（OCR） | [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md) | engine + `register_routes` |
 | 音频分离 | `audio-model` | [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md) | engine + `register_routes` |
+| 图像生成 | `image-model` | [bundle_image_standard.zh-CN.md](bundle_image_standard.zh-CN.md) | engine（`openai.images.*`） |
 | 视频生成 | `video-model` | [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md) | engine（`openai.videos`） |
 | 视频擦除 | `video-model` | [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md) | engine + `register_routes` |
 
