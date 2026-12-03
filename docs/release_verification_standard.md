@@ -164,6 +164,11 @@ Rules:
 | `flashcli-<os>-<arch>` | CLI: pull/run/serve/models/cache/… |
 | `flashserver-<os>-<arch>` | Resident scheduler + local console |
 | `flashserver-setup-<os>-<arch>` | Installer backend (Linux systemd, Windows WSL2) |
+| `flashserver-agent-<os>-<arch>` | Local control plane (Linux systemd / Windows WSL) |
+| `flashserver_<version>_<arch>.deb` | Linux headless runtime package |
+| `flashcli-desktop_<version>_<arch>.deb` | Linux UI + shared runtime package |
+| `flashserver-embed-<version>-linux-<arch>.tar.gz` | Linux host-embed package |
+| `flashcli-server-setup-windows-amd64-v<version>.exe` | Windows headless installer |
 | `flashcli-desktop-setup-windows-amd64-v<version>.exe` | Windows desktop installer |
 
 - `scripts/build_go.sh` builds **release** Go assets only: Linux amd64/arm64

@@ -147,6 +147,11 @@ payload 的哈希。
 | `flashcli-<os>-<arch>` | CLI：pull/run/serve/models/cache/… |
 | `flashserver-<os>-<arch>` | 常驻调度器 + 本地控制台 |
 | `flashserver-setup-<os>-<arch>` | 安装器后端（Linux systemd、Windows WSL2） |
+| `flashserver-agent-<os>-<arch>` | 本地控制面（Linux systemd / Windows WSL） |
+| `flashserver_<version>_<arch>.deb` | Linux 无 UI 运行时包 |
+| `flashcli-desktop_<version>_<arch>.deb` | Linux UI + 共享运行时包 |
+| `flashserver-embed-<version>-linux-<arch>.tar.gz` | Linux 宿主内嵌包 |
+| `flashcli-server-setup-windows-amd64-v<version>.exe` | Windows 无 UI 安装器 |
 | `flashcli-desktop-setup-windows-amd64-v<version>.exe` | Windows 桌面安装包 |
 
 - `scripts/build_go.sh` 只构建**发布** Go 资产：Linux amd64/arm64 + Windows setup。
