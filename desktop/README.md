@@ -69,7 +69,7 @@ icon):
 
 ```bash
 bash scripts/build_linux_package.sh
-# dist/linux/flashcli-desktop_<version>_amd64.deb
+# dist/linux/flashcli-desktop-linux-amd64.deb
 # dist/linux/flashcli-desktop-<version>-linux-<arch>.tar.gz
 ```
 
@@ -79,7 +79,7 @@ binary in `/usr/bin`, the icon in the hicolor theme and the launcher in
 
 ```bash
 sudo flashserver-setup
-sudo apt install ./dist/linux/flashcli-desktop_<version>_amd64.deb
+sudo apt install ./dist/linux/flashcli-desktop-linux-amd64.deb
 ```
 
 The Linux build is a native client: it has no WSL settings and drives the

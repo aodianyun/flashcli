@@ -19,7 +19,9 @@ Requirements (checked by the script):
 - Go >= 1.24 and Rust MSVC toolchain (`cargo`)
 - Inno Setup 6 (`ISCC.exe` on PATH or in the default Program Files location)
 
-The output is written to `dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe` and printed with its SHA256.
+The output is written to `dist/windows/flashcli-desktop-setup-windows-amd64.exe` (UI) or
+`dist/windows/flashcli-server-setup-windows-amd64.exe` (headless, `-ServerOnly`) and
+printed with its SHA256.
 
 Release packaging is also verified without publishing:
 
