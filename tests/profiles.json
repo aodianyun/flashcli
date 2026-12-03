@@ -184,12 +184,23 @@
       "requires": ["gpu"]
     },
     "release-windows": {
-      "description": "Windows packaging: real desktop release build and Inno Setup installer, with optional elevated install smoke.",
+      "description": "Windows packaging: real desktop release build, UI and headless Inno installers, with optional elevated install smoke.",
       "budget_s": 900,
       "platform": "windows",
       "requires": ["windows", "cargo", "inno_setup"],
       "commands": [
-        ["powershell", "-ExecutionPolicy", "Bypass", "-File", "{root}\\tests\\release\\windows_package.ps1"]
+        ["powershell", "-ExecutionPolicy", "Bypass", "-File", "{root}\\tests\\release\\windows_package.ps1"],
+        ["powershell", "-ExecutionPolicy", "Bypass", "-File", "{root}\\tests\\release\\windows_package.ps1", "-ServerOnly"]
+      ]
+    },
+    "release-linux": {
+      "description": "Linux packaging: desktop release build, headless/UI .deb and embed packages, package inspection, optional install smoke.",
+      "budget_s": 1200,
+      "platform": "linux",
+      "requires": ["linux", "cargo", "dpkg"],
+      "commands": [
+        ["cargo", "test", "--manifest-path", "desktop/Cargo.toml"],
+        ["bash", "tests/release/linux_package.sh", "--all"]
       ]
     },
     "bench": {

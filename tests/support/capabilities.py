@@ -121,6 +121,10 @@ def missing_requirements(requirements: list[str]) -> list[str]:
         elif req == "cargo":
             if not _has_cargo():
                 missing.append("cargo")
+        elif req == "dpkg":
+            for tool in ("dpkg-deb", "dpkg-shlibdeps"):
+                if shutil.which(tool) is None:
+                    missing.append(f"{tool} (dpkg-dev)")
         elif req == "inno_setup":
             if not _has_inno_setup():
                 missing.append("Inno Setup 6 (ISCC.exe)")

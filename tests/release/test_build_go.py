@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import http.server
+import json
 import os
 import re
 import shutil
@@ -31,8 +32,11 @@ EXPECTED_ASSETS = [
     "flashcli-linux-arm64",
     "flashserver-linux-amd64",
     "flashserver-linux-arm64",
+    "flashserver-agent-linux-amd64",
+    "flashserver-agent-linux-arm64",
     "flashserver-setup-linux-amd64",
     "flashserver-setup-linux-arm64",
+    "flashserver-agent-windows-amd64.exe",
     "flashserver-setup-windows-amd64.exe",
 ]
 
@@ -137,10 +141,17 @@ def test_release_build_covers_every_published_asset(release_assets: ReleaseAsset
 def test_installer_scripts_syntax() -> None:
     assert shutil.which("sh"), "release profile requires sh"
     assert shutil.which("bash"), "release profile requires bash"
-    for script in ["install.sh", "auto_install.sh"]:
+    for script in ["install.sh", "auto_install.sh", "install_linux.sh"]:
         proc = subprocess.run(["sh", "-n", str(ROOT / script)], capture_output=True, text=True)
         assert proc.returncode == 0, f"{script}: {proc.stderr}"
-    for script in ["scripts/build_go.sh", "scripts/release_go.sh", "scripts/verify_release.sh", "scripts/verify_e2e.sh"]:
+    for script in [
+        "scripts/build_go.sh",
+        "scripts/build_linux_package.sh",
+        "tests/release/linux_package.sh",
+        "scripts/release_go.sh",
+        "scripts/verify_release.sh",
+        "scripts/verify_e2e.sh",
+    ]:
         proc = subprocess.run(["bash", "-n", str(ROOT / script)], capture_output=True, text=True)
         assert proc.returncode == 0, f"{script}: {proc.stderr}"
 
@@ -296,7 +307,7 @@ def test_install_sh_rejects_a_bad_release_checksum(
 def test_release_go_requires_windows_package_evidence(
     tmp_path: Path, release_assets: ReleaseAssets
 ) -> None:
-    fake = tmp_path / f"flashcli-desktop-setup-windows-amd64-v{release_assets.version}.exe"
+    fake = tmp_path / "flashcli-desktop-setup-windows-amd64.exe"
     fake.write_bytes(b"MZ")
     stage = tmp_path / "stage"
     proc = _run(
@@ -309,6 +320,94 @@ def test_release_go_requires_windows_package_evidence(
     )
     assert proc.returncode != 0, proc.stdout
     assert "missing Windows package evidence" in proc.stdout + proc.stderr
+
+
+def test_release_go_stages_linux_package(
+    tmp_path: Path, release_assets: ReleaseAssets
+) -> None:
+    package = tmp_path / "flashserver-linux-amd64.deb"
+    package.write_bytes(b"!<arch>\n")
+    evidence = tmp_path / "linux-package.json"
+    evidence.write_text(
+        json.dumps(
+            {
+                "version": release_assets.version,
+                "packages": [
+                    {
+                        "name": package.name,
+                        "sha256": _sha256(package),
+                        "install_smoke": True,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    stage = tmp_path / "stage"
+    proc = _run(
+        ["bash", str(ROOT / "scripts" / "release_go.sh"), "--linux-package", str(package)],
+        _release_env(
+            FLASHCLI_GO_DIST=str(release_assets.out),
+            FLASHCLI_RELEASE_STAGE=str(stage),
+            FLASHCLI_LINUX_EVIDENCE=str(evidence),
+        ),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    stable = stage / "flashserver-linux-amd64.deb"
+    assert stable.is_file()
+    assert _sha256(stable) == _sha256(package)
+    assert "flashserver-linux-amd64.deb" in (stage / "sha256sums.txt").read_text(encoding="utf-8")
+
+
+def test_release_go_stages_windows_server_installer(
+    tmp_path: Path, release_assets: ReleaseAssets
+) -> None:
+    package = tmp_path / "flashcli-server-setup-windows-amd64.exe"
+    package.write_bytes(b"MZ")
+    evidence = tmp_path / "windows-server-package.json"
+    evidence.write_text(
+        json.dumps(
+            {
+                "version": release_assets.version,
+                "name": package.name,
+                "sha256": _sha256(package),
+                "install_smoke": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    stage = tmp_path / "stage"
+    proc = _run(
+        ["bash", str(ROOT / "scripts" / "release_go.sh"), "--windows-server-installer", str(package)],
+        _release_env(
+            FLASHCLI_GO_DIST=str(release_assets.out),
+            FLASHCLI_RELEASE_STAGE=str(stage),
+            FLASHCLI_WINDOWS_SERVER_EVIDENCE=str(evidence),
+        ),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    stable = stage / "flashcli-server-setup-windows-amd64.exe"
+    assert stable.is_file()
+    assert _sha256(stable) == _sha256(package)
+    assert "flashcli-server-setup-windows-amd64.exe" in (stage / "sha256sums.txt").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_release_go_rejects_unexpected_linux_package_name(
+    tmp_path: Path, release_assets: ReleaseAssets
+) -> None:
+    package = tmp_path / "wrong-name.deb"
+    package.write_bytes(b"!<arch>\n")
+    proc = _run(
+        ["bash", str(ROOT / "scripts" / "release_go.sh"), "--linux-package", str(package)],
+        _release_env(
+            FLASHCLI_GO_DIST=str(release_assets.out),
+            FLASHCLI_RELEASE_STAGE=str(tmp_path / "stage"),
+        ),
+    )
+    assert proc.returncode != 0, proc.stdout
+    assert "unexpected Linux package name" in proc.stdout + proc.stderr
 
 
 def test_install_sh_missing_manifest_entry_fails(
