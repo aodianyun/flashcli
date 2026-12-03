@@ -214,18 +214,19 @@ Host releases are **incremental**: keep every published release and tag; remove 
 2. Check the live FlashHub/PyPI contracts on `dev`: `bash scripts/test.sh flashhub`.
 3. **Gate on the `dev` tip.** Run `bash scripts/test.sh release` (the wrapper form is `bash scripts/verify_e2e.sh --heavy --network`); it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, and `skipped=0`. The release gate builds every published Go asset, stages the release layout, verifies checksums, installs from those assets, and **auto-runs the real GPU scheduler matrix when `nvidia-smi` sees a GPU**. Without a GPU it prints a hint and runs the non-GPU gate; `bash scripts/test.sh release-gpu` makes the GPU matrix a hard requirement and must be used for scheduler/gateway placement changes. If it fails, fix on `dev` and repeat — `main` must never point at an unvalidated commit.
 4. **Fast-forward `main`** to that commit: `git switch main && git pull --ff-only origin main && git merge --ff-only dev && git push origin main`. Create an **annotated tag** carrying the release notes and push it: `git tag -a v<version> -F <notes.md> && git push origin v<version>`. Never squash or merge-commit into `main`.
-5. On Windows from `main`, verify packaging and build the installer:
-   `python scripts/test.py release-windows` runs the real desktop release build and
-   Inno Setup installer compile, verifies the artifact, and writes
-   `dist/windows-package.json` evidence. Add `-InstallSmoke` in an elevated shell
-   to install it and compare payload hashes; `release_go.sh --upload` requires
-   this smoke evidence for the installer.
+5. From `main`, verify packaging and build the installers:
+   `python scripts/test.py release-windows` on Windows builds the UI and headless
+   Inno installers and writes `dist/windows-package.json` and
+   `dist/windows-server-package.json` evidence. `bash scripts/test.sh release-linux`
+   on Ubuntu 22.04 builds the Linux headless/UI/embed packages and writes
+   `dist/linux-package.json`. Add `-InstallSmoke` on Windows or
+   `FLASHCLI_LINUX_INSTALL_SMOKE=1` on Linux to install and verify.
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
 6. Write release notes per the standard below on **both** platforms. The annotated tag body and the GitHub/Gitee release body use the same text.
 7. On Linux/macOS (or Windows Git Bash) from `main`, publish both hosts in one command:
-   `bash scripts/release_go.sh --upload --notes-file <notes.md> --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe`
-   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus the Windows installer, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
+   `bash scripts/release_go.sh --upload --notes-file <notes.md> --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe`
+   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus the Linux packages and Windows UI/headless installers, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
    The Linux assets are reproducible; the Inno Setup installer is **not** byte-reproducible, so build it once and do not rebuild it after uploading — GitHub/Gitee display the uploaded asset SHA256.
    If the pinned **m314dl** version (or its release assets) changed, mirror it to the Gitee tools tag first: `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`). The host falls back to GitHub and then the built-in downloader, but CN users need this mirror for acceleration.
 8. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.

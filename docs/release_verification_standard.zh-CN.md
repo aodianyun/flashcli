@@ -151,7 +151,7 @@ payload 的哈希。
 | `flashserver-agent-<os>-<arch>` | 本地控制面（Linux systemd / Windows WSL） |
 | `flashserver-linux-<arch>.deb` | Linux 无 UI 运行时包 |
 | `flashcli-desktop-linux-<arch>.deb` | Linux UI + 共享运行时包 |
-| `flashserver-embed-<version>-linux-<arch>.tar.gz` | Linux 宿主内嵌包 |
+| `flashserver-embed-linux-<arch>.tar.gz` | Linux 宿主内嵌包 |
 | `flashcli-server-setup-windows-amd64.exe` | Windows 无 UI 安装器 |
 | `flashcli-desktop-setup-windows-amd64.exe` | Windows 桌面安装包 |
 

@@ -169,7 +169,7 @@ Rules:
 | `flashserver-agent-<os>-<arch>` | Local control plane (Linux systemd / Windows WSL) |
 | `flashserver-linux-<arch>.deb` | Linux headless runtime package |
 | `flashcli-desktop-linux-<arch>.deb` | Linux UI + shared runtime package |
-| `flashserver-embed-<version>-linux-<arch>.tar.gz` | Linux host-embed package |
+| `flashserver-embed-linux-<arch>.tar.gz` | Linux host-embed package |
 | `flashcli-server-setup-windows-amd64.exe` | Windows headless installer |
 | `flashcli-desktop-setup-windows-amd64.exe` | Windows desktop installer |
 
