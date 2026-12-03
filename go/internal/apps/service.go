@@ -31,6 +31,9 @@ type Service struct {
 	Registry *Registry
 	Prepare  func(context.Context, string) error
 	Fetch    func(context.Context, flashhub.AppRef) ([]byte, error)
+	// Resolve maps a manifest model ref to a FlashHub bundle ref. A legacy
+	// bundle ref is returned unchanged when the catalog has no mapping.
+	Resolve func(context.Context, string) (string, error)
 	// GatewayBaseURL is what setup scripts receive as {base_url}. Apps call the
 	// flashserver OpenAI gateway; they never receive a model's child endpoint.
 	// Empty uses http://127.0.0.1:8790/v1.
@@ -56,6 +59,7 @@ func New(home string) *Service {
 	svc.Fetch = func(ctx context.Context, ref flashhub.AppRef) ([]byte, error) {
 		return flashhub.NewClient().FetchAppManifest(ctx, ref)
 	}
+	svc.Resolve = ResolveBundleRef
 	svc.Prepare = func(ctx context.Context, ref string) error {
 		_, err := host.Pull(ctx, ref, host.PullOptions{Progress: func(ev host.PullEvent) {
 			if svc.Out != nil {
@@ -171,6 +175,14 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 		fmt.Fprintln(out, "\nDRY RUN: nothing installed.")
 		return InstallResult{}, nil
 	}
+
+	// The manifest is model-centric; resolve each model to a FlashHub bundle
+	// before planning/preparing. Legacy bundle refs pass through unchanged.
+	resolved, err := s.resolveBundles(ctx, out, refs)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	refs = resolved
 
 	existing, found, err := s.Registry.Get(key)
 	if err != nil {

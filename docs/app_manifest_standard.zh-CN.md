@@ -56,9 +56,9 @@ flowchart LR
 | `supported.os` | 是 | `windows`、`linux`、`darwin` |
 | `supported.arch` | 是 | `x86_64`、`arm64`（`amd64` 归一化为 `x86_64`） |
 | `install.commands` | 是 | `<os>` 或 `<os>/<arch>` → 下载 URL **或** shell 命令 |
-| `model.bundles[]` | 是 | 应用使用的模型 bundle |
-| `model.bundles[].bundle` | 是 | Model Bundle ref `[namespace/]name:version` |
-| `model.bundles[].default` | 否 | 默认准备该 bundle（缺省 `false`） |
+| `model.bundles[]` | 是 | 应用使用的模型 |
+| `model.bundles[].bundle` | 是 | 规范写法为**模型 ref** `[namespace/]name[:version]`（例如 `google/gemma-4-E2B-it:1.0.1` 或 `google/gemma-4-E2B-it`）；版本可省略，默认解析到最新版本；仍兼容旧的 bundle ref |
+| `model.bundles[].default` | 否 | 默认准备该模型（缺省 `false`） |
 | `model.bundles[].serve.options` | 否 | 传给 `flashcli serve` 的选项（必须由 bundle 声明） |
 | `config[]` | 否 | 预留的配置规则；v1 为空数组 |
 | `setup.scripts[]` | 否 | 客户端配置脚本（模型就绪后写入应用配置） |
@@ -76,9 +76,17 @@ flowchart LR
 
 ## model.bundles
 
-- host 逐个**串行**准备**所有** `default: true` 的 bundle（bundle 树、venv、权重）；
+- `model.bundles[].bundle` 是**模型 ref** `[namespace/]name[:version]`。版本可
+  省略：`google/gemma-4-E2B-it` 解析到最新版本，`google/gemma-4-E2B-it:1.0.1`
+  则锁定该版本。host 会先通过 FlashHub catalog 解析为具体的 bundle 仓库
+  （`organization/name:version`，例如 `xym/gemma4_e2b_it:1.0.1`），再准备 bundle
+- 旧的、直接写 bundle ref 的 manifest 继续可用：catalog 查不到映射（离线、旧私有
+  ref，或本来就是仓库 ref）时保留原值
+- host 逐个**串行**准备**所有** `default: true` 的模型（bundle 树、venv、权重）；
   `--bundle` 可覆盖选择，若没有任何 default 则使用第一个。安装到此为止，
   **不会启动**模型
+- setup 脚本的 `{model}` 使用**解析后的 bundle 模型 ID**（例如 `gemma4_e2b_it`），
+  不是上游模型名；这才是 flashserver 网关使用的 ID
 - 推理由 flashserver 网关按需启动，resident start/stop 由调度器负责。应用没有模型端口、
   child endpoint，也没有 `app start` 命令
 - `serve.options` 以 `--flag value` 形式转发；选项名与默认值仍由 bundle 的
@@ -92,8 +100,8 @@ bundle 版本是**不可变**的：cache key、marker 和权重 store 都由版�
 更新步骤：
 
 1. 发布新的 bundle 版本（例如 `xym/demo:1.0.2`），包含新内容/权重 revision。
-2. 把应用 manifest 的 `model.bundles[].bundle` 改成新 ref（如果流程要求应用版本不可变，
-   同时发布新的应用版本）。
+2. 把应用 manifest 的 `model.bundles[].bundle` 改成新的模型 ref（旧 manifest 也可写
+   解析后的 bundle ref）；如果流程要求应用版本不可变，同时发布新的应用版本。
 3. 重新安装应用（桌面端「重新安装」，或 `flashcli app install <app> --force`）。
 
 重新安装会重新拉取 manifest、保留缓存、准备新 bundle；安装**不会启动**模型。随后点
@@ -217,7 +225,7 @@ manifest 刻意**不**定义：
     "windows": "irm https://x.ai/cli/install.ps1 | iex"
   }},
   "model": {"bundles": [
-    {"bundle": "xym/gemma4_e2b_it:1.0.1", "default": true, "serve": {"options": {}}}
+    {"bundle": "google/gemma-4-E2B-it:1.0.1", "default": true, "serve": {"options": {}}}
   ]},
   "config": []
 }
@@ -226,5 +234,9 @@ manifest 刻意**不**定义：
 ## 兼容规则
 
 - 新增可选字段保持 `app_format_version: 1`
-- 删除字段或改变语义必须升到 `2`；host 拒绝更高版本而不是猜测
+- `model.bundles[].bundle` 同时接受规范的模型 ref（`[namespace/]name` 或
+  `[namespace/]name:version`）和旧的 bundle ref：host 通过 FlashHub catalog 解析
+  模型 ref（省略版本时取最新），带版本的旧 bundle ref 查不到映射时保留原值，因此
+  新旧客户端都能读取 `app_format_version: 1`
+- 删除字段或新增必填字段必须升到 `2`；host 拒绝更高版本而不是猜测
 - host 回显 manifest 时必须保留未知顶层字段与未知 `config[]` 条目

@@ -97,6 +97,25 @@ func TestInstallHappyPath(t *testing.T) {
 	}
 }
 
+func TestInstallResolvesModelRefs(t *testing.T) {
+	svc, prepared := newTestService(t, manifestJSON("google/gemma-4-E2B-it:1.0.1"), &fakeLauncher{})
+	svc.Resolve = func(context.Context, string) (string, error) {
+		return "xym/gemma4_e2b_it:1.0.1", nil
+	}
+	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*prepared) != 1 || (*prepared)[0] != "xym/gemma4_e2b_it:1.0.1" {
+		t.Fatalf("prepared = %v", *prepared)
+	}
+	if len(res.State.Models) != 1 ||
+		res.State.Models[0].Ref != "xym/gemma4_e2b_it:1.0.1" ||
+		res.State.Models[0].ID != "gemma4_e2b_it" {
+		t.Fatalf("state models = %+v", res.State.Models)
+	}
+}
+
 func TestInstallSkipsScriptWithoutConfirmation(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
 	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{})

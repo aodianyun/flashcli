@@ -58,9 +58,9 @@ invalid required field is rejected with the field name. An unsupported
 | `supported.os` | yes | `windows`, `linux`, `darwin` |
 | `supported.arch` | yes | `x86_64`, `arm64` (`amd64` is normalized to `x86_64`) |
 | `install.commands` | yes | Map of `<os>` or `<os>/<arch>` → download URL **or** shell command |
-| `model.bundles[]` | yes | Model bundles the application uses |
-| `model.bundles[].bundle` | yes | Model Bundle ref `[namespace/]name:version` |
-| `model.bundles[].default` | no | Prepare this bundle by default (default `false`) |
+| `model.bundles[]` | yes | Models the application uses |
+| `model.bundles[].bundle` | yes | Canonical **model ref** `[namespace/]name[:version]` (for example `google/gemma-4-E2B-it:1.0.1` or `google/gemma-4-E2B-it`); version is optional and defaults to the latest published version; legacy bundle refs are still accepted |
+| `model.bundles[].default` | no | Prepare this model by default (default `false`) |
 | `model.bundles[].serve.options` | no | Options passed to `flashcli serve` (must be declared by the bundle) |
 | `config[]` | no | Reserved for configuration rules; empty in v1 |
 | `setup.scripts[]` | no | Client-side configuration scripts run after models are ready |
@@ -81,10 +81,22 @@ invalid required field is rejected with the field name. An unsupported
 
 ## model.bundles
 
-- The host prepares **every** bundle with `default: true` sequentially (bundle
-  tree, venv, weights); `--bundle` overrides the selection. If no bundle is
+- `model.bundles[].bundle` is a **model ref** `[namespace/]name[:version]`.
+  The version is optional: `google/gemma-4-E2B-it` resolves to the latest
+  published version, while `google/gemma-4-E2B-it:1.0.1` pins it. The host
+  resolves the model through the FlashHub catalog to a concrete bundle
+  repository (`organization/name:version`, for example
+  `xym/gemma4_e2b_it:1.0.1`) before preparing.
+- Legacy manifests that already contain a bundle ref keep working. If the
+  catalog has no mapping (offline, old private ref, or the ref already is the
+  repository), the original ref is used unchanged.
+- The host prepares **every** model with `default: true` sequentially (bundle
+  tree, venv, weights); `--bundle` overrides the selection. If no entry is
   marked default, the first one is used. Install stops there: models are **not**
   started.
+- Setup scripts receive the **resolved bundle model id** as `{model}` (for
+  example `gemma4_e2b_it`), not the upstream model name. This is the id used by
+  the flashserver gateway.
 - Inference starts on demand through the flashserver gateway; the scheduler owns
   resident start/stop. Applications have no model port, child endpoint, or
   `app start` command.
@@ -102,9 +114,9 @@ To update:
 
 1. Publish a new bundle version (for example `xym/demo:1.0.2`) with the new
    content/weights revision.
-2. Update the application manifest's `model.bundles[].bundle` to the new ref
-   (publish a new application version if your process treats app versions as
-   immutable).
+2. Update the application manifest's `model.bundles[].bundle` to the new model
+   ref (or the resolved bundle ref for legacy manifests); publish a new
+   application version if your process treats app versions as immutable.
 3. Reinstall the application (`重新安装` in the desktop, or
    `flashcli app install <app> --force`).
 
@@ -250,7 +262,7 @@ The manifest deliberately does **not** define:
     "windows": "irm https://x.ai/cli/install.ps1 | iex"
   }},
   "model": {"bundles": [
-    {"bundle": "xym/gemma4_e2b_it:1.0.1", "default": true, "serve": {"options": {}}}
+    {"bundle": "google/gemma-4-E2B-it:1.0.1", "default": true, "serve": {"options": {}}}
   ]},
   "config": []
 }
@@ -259,7 +271,12 @@ The manifest deliberately does **not** define:
 ## Compatibility
 
 - Adding optional fields keeps `app_format_version: 1`.
-- Removing or changing the meaning of a field requires `2`; hosts reject newer
+- `model.bundles[].bundle` accepts both canonical model refs (`[namespace/]name`
+  or `[namespace/]name:version`) and legacy bundle refs. Hosts resolve model
+  refs through the FlashHub catalog (latest when the version is omitted) and
+  keep a versioned legacy ref when no mapping exists, so
+  `app_format_version: 1` remains readable by old and new clients.
+- Removing a field or adding a required field requires `2`; hosts reject newer
   versions instead of guessing.
 - Hosts must keep unknown top-level fields and unknown `config[]` entries
   intact when echoing the manifest.
