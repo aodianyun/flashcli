@@ -184,12 +184,13 @@
       "requires": ["gpu"]
     },
     "release-windows": {
-      "description": "Windows packaging: real desktop release build and Inno Setup installer, with optional elevated install smoke.",
+      "description": "Windows packaging: real desktop release build, UI and headless Inno installers, with optional elevated install smoke.",
       "budget_s": 900,
       "platform": "windows",
       "requires": ["windows", "cargo", "inno_setup"],
       "commands": [
-        ["powershell", "-ExecutionPolicy", "Bypass", "-File", "{root}\\tests\\release\\windows_package.ps1"]
+        ["powershell", "-ExecutionPolicy", "Bypass", "-File", "{root}\\tests\\release\\windows_package.ps1"],
+        ["powershell", "-ExecutionPolicy", "Bypass", "-File", "{root}\\tests\\release\\windows_package.ps1", "-ServerOnly"]
       ]
     },
     "release-linux": {

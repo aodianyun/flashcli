@@ -359,6 +359,41 @@ def test_release_go_stages_linux_package(
     assert "flashserver-linux-amd64.deb" in (stage / "sha256sums.txt").read_text(encoding="utf-8")
 
 
+def test_release_go_stages_windows_server_installer(
+    tmp_path: Path, release_assets: ReleaseAssets
+) -> None:
+    package = tmp_path / f"flashcli-server-setup-windows-amd64-v{release_assets.version}.exe"
+    package.write_bytes(b"MZ")
+    evidence = tmp_path / "windows-server-package.json"
+    evidence.write_text(
+        json.dumps(
+            {
+                "version": release_assets.version,
+                "name": package.name,
+                "sha256": _sha256(package),
+                "install_smoke": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    stage = tmp_path / "stage"
+    proc = _run(
+        ["bash", str(ROOT / "scripts" / "release_go.sh"), "--windows-server-installer", str(package)],
+        _release_env(
+            FLASHCLI_GO_DIST=str(release_assets.out),
+            FLASHCLI_RELEASE_STAGE=str(stage),
+            FLASHCLI_WINDOWS_SERVER_EVIDENCE=str(evidence),
+        ),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    stable = stage / "flashcli-server-setup-windows-amd64.exe"
+    assert stable.is_file()
+    assert _sha256(stable) == _sha256(package)
+    assert "flashcli-server-setup-windows-amd64.exe" in (stage / "sha256sums.txt").read_text(
+        encoding="utf-8"
+    )
+
+
 def test_release_go_rejects_unexpected_linux_package_name(
     tmp_path: Path, release_assets: ReleaseAssets
 ) -> None:
