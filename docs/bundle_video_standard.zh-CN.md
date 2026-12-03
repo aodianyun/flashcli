@@ -144,7 +144,7 @@ from flashcli_bundle.protocol import VideoRequest
 | 字段 | 规则 |
 |---|---|
 | `prompt` | 必填，strip 后非空，≤ `MAX_PROMPT_CHARS`（默认 4000）→ 否则 `400` |
-| `model` | 不透明值。不得与 `model_id` 比对校验；在任务中回显（`request.model or model_id`） |
+| `model` | 不透明值。不得与 `model_id` 比对校验；在任务中回显（`request.model or model_id`） （见 `bundle_publish_standard.zh-CN.md` §4.3.1） |
 | `seconds` | `None` → 模型默认值。必须在模型的 `SUPPORTED_SECONDS` 中 → 否则 `400` 并列出允许值 |
 | `size` | `None` → 模型默认值。格式 `<width>x<height>`，必须在 `SUPPORTED_SIZES` 中 → 否则 `400` 并列出允许值 |
 

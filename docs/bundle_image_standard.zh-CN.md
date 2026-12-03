@@ -131,7 +131,7 @@ from flashcli_bundle.protocol import ImageGenerationRequest, ImageGenerationResu
 |---|---|
 | `mode` | 必须在 `engine.MODES` 中 → 否则 `400`（防御性检查；网关已对未声明的路由做门控） |
 | `prompt` | `generate`/`edit`：必填，strip 后非空，≤ `MAX_PROMPT_CHARS`（默认 4000）。`variation`：必须为空，除非模型文档声明支持文本引导的变体 → 否则 `400` |
-| `model` | 不透明值。绝不与 `model_id` 比对校验 |
+| `model` | 不透明值。绝不与 `model_id` 比对校验 （见 `bundle_publish_standard.zh-CN.md` §4.3.1） |
 | `n` | `1 ≤ n ≤ engine.MAX_N` → 否则 `400` |
 | `size` | `"auto"` → `SUPPORTED_SIZES[0]`。否则必须是 `SUPPORTED_SIZES` 中的 `<width>x<height>` → 否则 `400` 并列出允许值 |
 | `quality` | `auto` \| `low` \| `medium` \| `high`；DALL·E 别名 `standard` = `medium`、`hd` = `high` → 否则 `400`。映射到步数预设（§7）；显式的 `num_inference_steps` 优先 |

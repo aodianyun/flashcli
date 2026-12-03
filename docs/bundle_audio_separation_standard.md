@@ -141,7 +141,7 @@ The request body has no `model` field. Model selection depends on the frontend:
 
 Rules:
 
-- The query selector is a **gateway** concern. A bundle MUST ignore the query string and MUST NOT require, parse, or echo `model`.
+- The query selector is a **gateway** concern. A bundle MUST ignore the query string and MUST NOT require, parse, or echo `model` (see `bundle_publish_standard.md` §4.3.1).
 - Do not add a `model` JSON field or multipart field. The body contract is identical on both frontends.
 - Responses never include a `model` field; the endpoint (direct) or the resolved gateway target identifies the model.
 - The selector applies equally to JSON and multipart requests; it is part of the URL, not the payload.

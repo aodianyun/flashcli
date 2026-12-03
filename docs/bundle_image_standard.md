@@ -131,7 +131,7 @@ Because the host substitutes `"1024x1024"` for a missing `size`, the bundle cann
 |---|---|
 | `mode` | Must be in `engine.MODES` → else `400` (defensive; the gateway already gates undeclared routes) |
 | `prompt` | `generate`/`edit`: required, non-empty after strip, ≤ `MAX_PROMPT_CHARS` (default 4000). `variation`: must be empty unless the model documents text-guided variations → else `400` |
-| `model` | Opaque. Never validate against `model_id` |
+| `model` | Opaque. Never validate against `model_id` (see `bundle_publish_standard.md` §4.3.1) |
 | `n` | `1 ≤ n ≤ engine.MAX_N` → else `400` |
 | `size` | `"auto"` → `SUPPORTED_SIZES[0]`. Otherwise `<width>x<height>` in `SUPPORTED_SIZES` → else `400` listing allowed values |
 | `quality` | `auto` \| `low` \| `medium` \| `high`; DALL·E aliases `standard` = `medium`, `hd` = `high` → else `400`. Maps to a step preset (§7); an explicit `num_inference_steps` wins |

@@ -296,7 +296,7 @@ host 拥有 HTTP 面；bundle 拥有模型行为。下表把每条规则分配�
 | --- | --- | --- |
 | engine 模式；`--host`/`--port` 由 host 提供 | Host + bundle | 发布标准；与其它 bundle 一致 |
 | 同时提供 OpenAI（chat / responses / completions）与 Anthropic（messages / count_tokens） | Host 路由 + bundle capability | Claude Code 走 Anthropic；opencode、Agents SDK 走 OpenAI |
-| 请求中的 `model` 可为任意值；响应用 `engine.model_id` | Host | 智能体常写死模型名 |
+| 请求中的 `model` 可为任意值；响应用 `engine.model_id`（见 `bundle_publish_standard.zh-CN.md` §4.3.1） | Host | 智能体常写死模型名 |
 | 并发/排队 | Host | `serve.concurrency` 推理槽；忙时 503/Retry-After。没有 bundle `max_queue` |
 | 推理内容单独返回：`reasoning_content` / `thinking` 块 / `reasoning` 项 | Bundle | 各客户端标准字段；`<think>` 标签不得漏进正文 |
 | 推理预算：默认 8192；`reasoning_effort=low` 为 2048；不超过 `max_tokens − max(256, max_tokens/4)` | Bundle | 开放式 agent 轮次会在推理里绕圈，单卡被长时间占用；超预算时收尾 `</think>` 并继续作答 |

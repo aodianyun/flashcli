@@ -35,7 +35,7 @@ flashcli **distributes and loads** Model Bundles; inference lives in bundle `ent
 |---|---|
 | **Develop** | Branch off `dev` → code → `bash scripts/test.sh dev` (unit + contract) → apply the contract checklist → PR into `dev`. |
 | **Integrate** | Review → `bash scripts/test.sh pr` (offline integration) → rebase/squash into `dev`; run `bash scripts/test.sh heavy` before `main` or a release candidate. |
-| **Release** | Bump versions on `dev` → sync `dev` → `main` (maintainer approval) → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` → Windows installer gate → release notes → `release_go.sh --upload` → `verify_release.sh`. |
+| **Release** | Bump versions on `dev` → fast-forward `main` to the gate-validated `dev` commit (maintainer approval) → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` → Windows installer gate → release notes → `release_go.sh --upload` → `verify_release.sh`. |
 
 Branch exception: local-only, unpushed maintenance explicitly requested by the
 maintainer may be committed directly on `dev`. Shared work uses a feature branch

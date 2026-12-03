@@ -437,7 +437,7 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
 | 规则 | 原因 / 依据 |
 | --- | --- |
 | OpenAI Chat Completions + Responses + 原生 OCR | 客户端直接复用 OpenAI SDK；原生接口给批处理 |
-| 请求中的 `model` 可为任意值 | 客户端常写死模型名 |
+| 请求中的 `model` 可为任意值（见 `bundle_publish_standard.zh-CN.md` §4.3.1） | 客户端常写死模型名 |
 | 单 GPU 单槽位，batch=1 FIFO；超过 `max_queue` 才 503 | OCR 前向独占 GPU |
 | 启动不校准；bundle 无校准数据 | 避免启动耗时与数据泄漏 |
 | 图片 URL 私网/loopback 默认拒绝；本地路径可沙箱 | SSRF / 任意文件读取防护 |

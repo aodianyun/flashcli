@@ -144,7 +144,7 @@ How the host fills it:
 | Field | Rule |
 |---|---|
 | `prompt` | Required, non-empty after strip, ≤ `MAX_PROMPT_CHARS` (default 4000) → else `400` |
-| `model` | Opaque. Never validate against `model_id`; echo it in the job (`request.model or model_id`) |
+| `model` | Opaque. Never validate against `model_id`; echo it in the job (`request.model or model_id`) (see `bundle_publish_standard.md` §4.3.1) |
 | `seconds` | `None` → model default. Must be in the model's `SUPPORTED_SECONDS` → else `400` listing allowed values |
 | `size` | `None` → model default. Format `<width>x<height>`, must be in `SUPPORTED_SIZES` → else `400` listing allowed values |
 

@@ -141,7 +141,7 @@ multipart 请求中除文件外的字段都是字符串：`stems` 为 JSON 数�
 
 规则：
 
-- 查询选择器是**网关**的职责。bundle MUST 忽略查询字符串，MUST NOT 要求、解析或回显 `model`。
+- 查询选择器是**网关**的职责。bundle MUST 忽略查询字符串，MUST NOT 要求、解析或回显 `model`（见 `bundle_publish_standard.zh-CN.md` §4.3.1）。
 - 不得新增 `model` JSON 字段或 multipart 字段。两种前端下的请求体契约完全一致。
 - 响应中永远不包含 `model` 字段；直连时由端点标识模型，网关时由解析出的目标标识模型。
 - 该选择器同样适用于 JSON 与 multipart 请求；它属于 URL，不属于负载。

@@ -44,6 +44,7 @@ every file to its audience and content.
 | [module_layers.md](module_layers.md) | contributors | Host / infer / protocol ownership and the Go package map |
 | [bundle_builder_guide.md](bundle_builder_guide.md) | maintainers | Bundle build, multi-CUDA matrix release, FlashHub upload |
 | [runtime-matrix.md](runtime-matrix.md) | maintainers | SM × CUDA × Python release matrix |
+| [archive/bundle_manifest_v3.md](archive/bundle_manifest_v3.md) | historical | Archived v3 manifest reference (not current) |
 
 Per-bundle commands, options, and build docs: [`bundles/`](../bundles/README.md).
 Delivery plans live in [`plans/`](plans/); Chinese mirrors use the same name plus
