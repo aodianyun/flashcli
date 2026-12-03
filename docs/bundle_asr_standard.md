@@ -61,7 +61,7 @@ This specification is a **contract**, not an implementation guide.
 
 ```json
 {
-  "spec_version": "2026-11-26",
+  "spec_version": "2026-12-03",
   "models": [
     {
       "id": "moss-transcribe-diarize",
@@ -92,7 +92,7 @@ Array parameters appear in multipart as **repeated fields with brackets** (`lang
 | `prompt` | MAY | `""` | **Terminology/context hint**, not an instruction (see §3.2) |
 | `response_format` | MAY | `json` | `json` / `text` / `srt` / `verbose_json` / `vtt` / `diarized_json` |
 | `temperature` | MAY | `0` | Degrade when non-zero and the model decodes deterministically (see §6) |
-| `timestamp_granularities[]` | MAY | `[]` | `word` / `segment`; reject when a granularity the model lacks is explicitly requested (see §6) |
+| `timestamp_granularities[]` | MAY | `["segment"]` | `word` / `segment`; only effective with `response_format=verbose_json` (other formats ignore it); reject when a granularity the model lacks is explicitly requested (see §6) |
 | `stream` | MAY | `false` | This specification does not define streaming responses; 422 when the model does not support it |
 | `include[]` | MAY | `[]` | Additional return information; currently only `logprobs`; degrade when unsupported |
 | `keywords[]` | MAY | `[]` | Hotword/terminology guidance; when the model has no dedicated channel, the gateway converts it (e.g., injecting it into the transcription instruction as a "hotword hint") |
@@ -100,6 +100,8 @@ Array parameters appear in multipart as **repeated fields with brackets** (`lang
 | `known_speaker_references[]` | MAY | `[]` | Reference audio corresponding to the names in order, as data URLs, 2–10 seconds each (see §3.4) |
 | `chunking_strategy` | MAY | `auto` | `auto` / `vad` / `fixed` / `none`; support and handling are declared by the model (see §8) |
 | `strict` | MAY | `false` | Specification extension, see §6 |
+
+`timestamp_granularities[]` controls the timestamp fields of `verbose_json` only: `segment` governs `segments`, `word` governs `words`. `srt`/`vtt` derive their timeline from the subtitle format itself; `json`/`text`/`diarized_json` do not use this parameter. With `verbose_json`, the server is obliged to return `segments` only when `segment` is in effect (it is by default); if the request contains `word` but not `segment`, `segments` MAY be `null`.
 
 ### 3.1 Time
 
@@ -305,7 +307,7 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
   "usage": { "type": "duration", "seconds": 193.813 },
   "x_gateway": {
     "model": "qwen3-asr-1.7b",
-    "spec_version": "2026-11-26",
+    "spec_version": "2026-12-03",
     "degraded": [],
     "provider": {}
   }
@@ -341,7 +343,7 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
   "usage": { "type": "duration", "seconds": 193.813 },
   "x_gateway": {
     "model": "moss-transcribe-diarize",
-    "spec_version": "2026-11-26",
+    "spec_version": "2026-12-03",
     "degraded": [],
     "provider": { "segments_source": "segments", "segmentation": "native" }
   }
@@ -349,7 +351,7 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
 ```
 
 - `language`: May be `null` (when the local model does not report detection results); this is a necessary deviation from OpenAI's required field.
-- `segments` elements align with OpenAI `TranscriptionSegment`; numeric fields the model cannot provide are set to `null`.
+- `segments`: Elements align with OpenAI `TranscriptionSegment`; numeric fields the model cannot provide are set to `null`. `segments` is present only when `segment` granularity is in effect (the default); when only `word` is requested, it MAY be `null` (see §5.5).
 - **Speakers are not in `verbose_json` segments**; use `diarized_json` when speakers are needed.
 - `words`: Present only when `word` granularity is explicitly requested and the model supports it; otherwise `null`.
 
@@ -373,7 +375,7 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
   "usage": { "type": "duration", "seconds": 193.813 },
   "x_gateway": {
     "model": "moss-transcribe-diarize",
-    "spec_version": "2026-11-26",
+    "spec_version": "2026-12-03",
     "degraded": [],
     "provider": { "speaker_labels": { "A": "S01", "B": "S02" } }
   }
@@ -393,6 +395,13 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
 | `srt` | `text/plain; charset=utf-8` | SubRip; when speakers are present, cue text is prefixed with `[S01] ` (a subtitle extension of this specification, using native model speaker labels) |
 | `vtt` | `text/plain; charset=utf-8` | WebVTT; same as above |
 
+- `srt` / `vtt` MUST render from segment-level timing with **one cue per segment**; do not split by word or by fixed length.
+- Cue text = `segment.text` (trimmed, with the `[S01] ` prefix when speakers are present); escape `-->` as `->` so the subtitle syntax is never broken.
+- `srt`: cue indices start at 1; timestamps use `HH:MM:SS,mmm`; cues are separated by a blank line.
+- `vtt`: the first line is `WEBVTT`; timestamps use `MM:SS.mmm` (or `HH:MM:SS.mmm` at 1 hour or more); use `.` as the decimal marker; cues are separated by a blank line.
+- `text` is the plain transcript with no timestamps; its line structure is not part of the contract.
+- `timestamp_granularities` does not affect `srt` / `vtt`; subtitles always use segment-level timing. If the model only has word-level timing, the bundle MUST aggregate it into segments (at minimum the single-cue fallback below) rather than reject the request.
+- `srt` / `vtt` require timing capability. A bundle MUST only advertise them in `parameters.response_format.values` if it can produce segment-level timing (native `segments`, or `word` timestamps it can aggregate). A model with neither `segment` nor `word` timing MUST reject `srt` / `vtt` with `422 unsupported_parameter` (pointing at `response_format`), and MUST NOT fabricate a whole-audio cue. The single-cue fallback below applies only to a timing-capable model that produced no segments for this request.
 - When `segments` is empty but `text` is non-empty, subtitles render as a single cue (`0 → duration`) so the output is always parseable.
 - Plain-text formats cannot carry `degraded`; use a JSON format when observability is required.
 
@@ -403,8 +412,8 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
 | `languages: null` | Model has no language detection capability / did not report |
 | `languages: []` | Capable, but could not detect reliably |
 | `language: null` | Not detected / model does not report |
-| `segments: null` (verbose) | Model has no segment-level timestamp capability |
-| `segments: []` (verbose) | Capable, but no speech in the audio |
+| `segments: null` (verbose) | `segment` granularity not in effect (e.g., only `word` is requested), or model has no segment-level timestamp capability |
+| `segments: []` (verbose) | `segment` in effect and capable, but no speech in the audio |
 | `segments: []` (diarized) | Has speaker capability, but no speech in the audio |
 | `words: null` | Word-level not requested, or model lacks the capability |
 | `words: []` | Requested and model has the capability, but no alignment result |
@@ -424,7 +433,7 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
 ```json
 "x_gateway": {
   "model": "moss-transcribe-diarize",
-  "spec_version": "2026-11-26",
+  "spec_version": "2026-12-03",
   "degraded": [
     {
       "param": "languages",
@@ -494,8 +503,9 @@ Additional notes:
 
 - Default values do not trigger degradation: e.g., if `temperature` is declared `unsupported` but the request omits it or passes `0`, `degraded` is not recorded.
 - An empty array is treated as not provided and does not trigger `min_items`.
-- If `timestamp_granularities=word` is explicitly requested but the model's `values` contains only `segment` → value not in the enum → handle per `on_unsupported`; output-channel parameters MUST be `reject`, returning **422**.
+- If `timestamp_granularities=word` is explicitly requested with `response_format=verbose_json` but the model's `values` contains only `segment` → value not in the enum → handle per `on_unsupported`; output-channel parameters MUST be `reject`, returning **422**. For other formats this parameter is ignored, with no capability validation.
 - `response_format=diarized_json` is not in the model's `values` → likewise return 422.
+- `response_format=srt|vtt` when the model has neither `segment` nor `word` timing → **422 `unsupported_parameter`**; such a model must not list these formats in `values` (see §5.4).
 - `chunking_strategy=vad/fixed` is not in `values` → return 422.
 
 ### 6.2 `strict` Contract
@@ -561,7 +571,7 @@ Uniform OpenAI shape:
 
 ## 9. Versioning
 
-- `GET /v1/audio/spec` returns `{"spec_version":"2026-11-26","models":[...]}`.
+- `GET /v1/audio/spec` returns `{"spec_version":"2026-12-03","models":[...]}`.
 - Parameters are only added, never removed; deprecation uses the `Deprecation` response header plus the changelog.
 - Changes to the capability table are considered **backward compatible** (clients MUST read it at every startup and MUST NOT hard-code it).
 - New response fields are considered compatible; removal or semantic changes require a version bump.
@@ -570,6 +580,7 @@ Uniform OpenAI shape:
 
 | Version | Change | Compatibility |
 |---|---|---|
+| `2026-12-03` | `timestamp_granularities[]` now defaults to `["segment"]` and applies only to `verbose_json` (other formats ignore it); `verbose_json` `segments` is required only when `segment` is in effect (the default) and MAY be `null` when only `word` is requested; `srt`/`vtt` now explicitly render one cue per segment using the OpenAI reference timestamp and escaping rules, independent of `timestamp_granularities`; models with neither segment nor word timing must reject `srt`/`vtt` with 422 instead of fabricating cues | **Compatible**: default now matches OpenAI; responses that already include `segments` are unchanged |
 | `2026-11-26` | `/v1/audio/spec.models[]` changed to `description` (optional) + `parameters` (required; per-OpenAI-parameter declaration of `support`/`values`/`min_items`/`max_items`/`on_unsupported`) + `limits` (resource hard limits) + `extensions` (custom `x_*` parameters); removed `capabilities`/`params`; added `languages[]`, `known_speaker_names[]`, `known_speaker_references[]`, `include[]`, `response_format=diarized_json`; responses split into `Transcription` / `TranscriptionVerbose` / `TranscriptionDiarized`; `usage` changed to `{type:"duration",seconds}` | **Incompatible**: model capability declarations, `usage`, and response shapes all changed |
 | `2026-11-25` | `capabilities.languages` → `supported_languages`; request/capability field `hotwords` → `keywords` | **Incompatible**: field renaming |
 | `2026-11-01` | Initial version | — |
@@ -580,10 +591,10 @@ Uniform OpenAI shape:
 
 1. Implement a conversion layer from "native output → internal result"; the protocol layer must not depend directly on raw model output.
 2. Declare `description` (optional), `parameters`, and `limits` in `/v1/audio/spec.models[]`; `parameters` MUST cover all OpenAI parameters.
-3. Fill in `support`, `values`, `min_items` / `max_items`, and `on_unsupported` for each parameter; put custom parameters in `extensions`.
+3. Fill in `support`, `values`, `min_items` / `max_items`, and `on_unsupported` for each parameter; put custom parameters in `extensions`; if `srt`/`vtt` are declared, the model must have segment- or word-level timing.
 4. Check §6: numeric/count out-of-range always 400; enum value out-of-range and `support=unsupported` are handled according to their `on_unsupported`; output-channel parameters MUST NOT declare `degrade`.
 5. Use the model's real output to verify the conversion, normalization, and rendering paths, and cover the HTTP contract (`/v1/audio/spec`, `parameters` coverage, 400/422 distinction, `strict`, `degraded`, the three response shapes, and error codes).
-6. Confirm `segments` are monotonic and timestamps fall within the audio range.
+6. When `segments` are present, confirm they are monotonic and timestamps fall within the audio range.
 7. Confirm degraded items are written to `x_gateway.degraded`; numeric/count out-of-range returns 400; enum values not in `values`, or `support=unsupported` with `on_unsupported=reject`, return 422.
 8. If the model only produces very long sentences, re-splitting by punctuation on top of **existing alignment information** is allowed, and `x_gateway.provider.segmentation` must be marked `punctuation`; **splitting time evenly by character count is forbidden**.
 
