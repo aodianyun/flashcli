@@ -127,6 +127,9 @@ func upgradeAgent(ctx context.Context, env Env, opts Options, out io.Writer) err
 		return fmt.Errorf("agent upgrade requires root; rerun with sudo")
 	}
 	binDir := filepath.Join(opts.Prefix, "bin")
+	if err := i.installSetupBinary(filepath.Join(binDir, "flashserver-setup")); err != nil {
+		return err
+	}
 	if err := i.copyBinary("flashserver-agent", filepath.Join(binDir, "flashserver-agent")); err != nil {
 		return err
 	}

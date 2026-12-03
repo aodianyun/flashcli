@@ -113,6 +113,14 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 		return startService(ctx, env, opts, out)
 	}
 	if opts.Action == "upgrade-agent" {
+		if err := checkUpgradeTarget(opts); err != nil {
+			return err
+		}
+		cleanup, err := ensureAssetBinaries(ctx, env, &opts, out)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
 		return upgradeAgent(ctx, env, opts, out)
 	}
 	if err := checkUpgradeTarget(opts); err != nil {
@@ -142,7 +150,7 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 // opted in. An empty target means "latest" and is resolved when assets are
 // downloaded, so it is accepted here.
 func checkUpgradeTarget(opts Options) error {
-	if opts.Action != "upgrade" {
+	if opts.Action != "upgrade" && opts.Action != "upgrade-agent" {
 		return nil
 	}
 	target := strings.TrimSpace(opts.ReleaseVersion)
@@ -380,17 +388,23 @@ func (i installer) copyBinary(name, dest string) error {
 // installSetupBinary copies the running setup executable into the install
 // prefix so the Agent can find a sibling flashserver-setup later.
 func (i installer) installSetupBinary(dest string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		i.printf("warn: cannot resolve setup executable: %v\n", err)
+	// Prefer the target release's setup binary when one was downloaded;
+	// otherwise install the running setup executable.
+	src := resolveBinary(i.opts.BinDir, "flashserver-setup", i.env.OS, i.env.Arch)
+	if !fileExists(src) {
+		exe, err := os.Executable()
+		if err != nil {
+			i.printf("warn: cannot resolve setup executable: %v\n", err)
+			return nil
+		}
+		src = exe
+	}
+	i.printf("install %s -> %s\n", src, dest)
+	if i.opts.DryRun || filepath.Clean(src) == filepath.Clean(dest) {
 		return nil
 	}
-	i.printf("install %s -> %s\n", exe, dest)
-	if i.opts.DryRun || filepath.Clean(exe) == filepath.Clean(dest) {
-		return nil
-	}
-	if err := copyFile(exe, dest); err != nil {
-		return fmt.Errorf("%s: %w", exe, err)
+	if err := copyFile(src, dest); err != nil {
+		return fmt.Errorf("%s: %w", src, err)
 	}
 	return nil
 }
