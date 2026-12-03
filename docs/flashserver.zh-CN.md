@@ -24,20 +24,26 @@ flowchart LR
 - **本地控制台 + HTTP API** —— 内置页面 `http://localhost:8790/`（概览、模型、调度、
   对话测试、日志、关于），`/docs` 用 Swagger UI 渲染 `/openapi.yaml`，实时状态走
   `/api/v1/ws`。
-- **桌面客户端** —— Windows 安装包提供概览、模型管理、日志和设置。
-- **Linux 与 Windows** —— Linux 用 systemd 单元；Windows 用专用
-  `flashserver_ubuntu` WSL2 发行版 + 登录任务。
+- **桌面客户端** —— Windows 和 Linux 安装包提供概览、模型管理、日志和设置。
+- **Linux 与 Windows** —— Linux 用 systemd 单元和共享控制 Agent；Windows 用专用
+  `flashserver_ubuntu` WSL2 发行版、控制 Agent + 登录任务。
 - **本地优先** —— 不提供 remote 模式；默认关闭鉴权，可用 `--token` 开启。
 
 ## 快速开始
 
 Windows：运行 `flashcli-desktop-setup-windows-amd64.exe`（管理员），随后使用
-它打开的客户端。
+它打开的客户端。无 UI 运行时使用 `flashcli-server-setup-windows-amd64.exe`。
 
-Linux：
+Linux 桌面：
 
 ```bash
-sudo flashserver-setup
+sudo apt install ./flashcli-desktop-linux-amd64.deb
+```
+
+Linux 无 UI：
+
+```bash
+sudo apt install ./flashserver-linux-amd64.deb
 ```
 
 检查服务：

@@ -104,10 +104,13 @@ flashcli run bundles/pi05_libero --prompt "pick up the red block"
 ### Local server (`flashserver`)
 
 Run models as a resident local service with a browser console, HTTP API, and a
-Windows desktop client:
+Windows/Linux desktop client. Install the UI version or a headless runtime:
 
-```bash
-flashserver-setup                      # install binaries + service (systemd / WSL2)
+```text
+flashcli-desktop-setup-windows-amd64.exe    Windows UI + shared runtime
+flashcli-server-setup-windows-amd64.exe     Windows headless runtime
+flashcli-desktop-linux-amd64.deb            Linux UI + shared runtime
+flashserver-linux-amd64.deb                 Linux headless runtime
 ```
 
 Then open `http://localhost:8790/`. Overview: [docs/flashserver.md](docs/flashserver.md) ·
@@ -124,7 +127,7 @@ API: [docs/flashserver-api.md](docs/flashserver-api.md).
 | **End user** | This README (install + run) → bundle [README](bundles/README.md) → [environment.md](docs/environment.md) |
 | **Integrator** | [FlashHub](https://flashhub.top) → [model_bundle_standard.md](docs/model_bundle_standard.md) — preset ref syntax |
 | **Bundle author** | [bundle_publish_standard.md](docs/bundle_publish_standard.md) → [flashcli-bundle/README.md](flashcli-bundle/README.md) |
-| **Desktop / local server** | [flashserver.md](docs/flashserver.md) — Windows installer, desktop client, local console, HTTP API ([openapi.yaml](go/internal/server/openapi.yaml)) |
+| **Desktop / local server** | [flashserver.md](docs/flashserver.md) — Windows/Linux installers, desktop client, local console, HTTP API ([openapi.yaml](go/internal/server/openapi.yaml)) |
 
 How the host, bundle venv, and FlashHub sync work: [architecture.md](docs/architecture.md). Full index: [docs/README.md](docs/README.md).
 

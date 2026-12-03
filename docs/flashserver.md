@@ -26,22 +26,30 @@ flowchart LR
   (overview, models, scheduler, chat test, logs, about), a Swagger UI API
   reference at `/docs` rendered from `/openapi.yaml`, live state over
   `/api/v1/ws`.
-- **Desktop client** — Windows package with overview, model management, logs, and
-  settings.
-- **Linux and Windows** — a systemd unit on Linux; a dedicated
-  `flashserver_ubuntu` WSL2 distro plus logon task on Windows.
+- **Desktop client** — Windows and Linux packages with overview, model
+  management, logs, and settings.
+- **Linux and Windows** — a systemd unit and shared control agent on Linux; a
+  dedicated `flashserver_ubuntu` WSL2 distro, control agent, and logon task on
+  Windows.
 - **Local-first** — no remote mode; authentication is off by default and can be
   enabled with `--token`.
 
 ## Quick start
 
 Windows: run `flashcli-desktop-setup-windows-amd64.exe` (admin) and use the
-client it opens.
+client it opens. For a headless runtime, run
+`flashcli-server-setup-windows-amd64.exe`.
 
-Linux:
+Linux desktop:
 
 ```bash
-sudo flashserver-setup
+sudo apt install ./flashcli-desktop-linux-amd64.deb
+```
+
+Linux headless:
+
+```bash
+sudo apt install ./flashserver-linux-amd64.deb
 ```
 
 Check the service:

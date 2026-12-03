@@ -100,7 +100,7 @@ Three components ship together. None of them duplicates cache logic: they call
 |-----------|--------|------|
 | `flashserver` | `go/cmd/flashserver`, `go/internal/server` | Resident scheduler and local console: OpenAI gateway (`/v1`), management API (`/api/v1`), disk preload/unload, resident start/stop, GPU-aware admission, job queue, per-model serve logs, `GET /health`, `/docs`, `/openapi.yaml`; embeds the console UI (`go/internal/server/web`; `FLASHCLI_WEB_DIR` overrides it) |
 | `flashserver-setup` | `go/cmd/flashserver-setup`, `go/internal/setup` | Installer backend: Linux writes `/etc/flashserver/config.json` + `flashserver.service`; Windows imports the `flashserver_ubuntu` WSL2 distro, enables systemd and mirrors, and creates the logon task + model firewall rule. Also `--start-service` / `--stop-service`, `--enable-autostart` / `--disable-autostart`, `--uninstall` (`--purge-*`), `--dry-run`, `--progress-file` for the UI |
-| Desktop client | `desktop/` (Rust, egui/eframe) | Windows GUI: talks only to the daemon's HTTP API and `/api/v1/ws`, and starts/stops the service through `wsl.exe` / `systemctl`; it never reads cache internals |
+| Desktop client | `desktop/` (Rust, egui/eframe) | Windows/Linux GUI: talks only to the daemon's HTTP API and `/api/v1/ws`, and starts/stops the service through `wsl.exe`, the Agent, or systemd; it never reads cache internals |
 
 ```mermaid
 flowchart LR

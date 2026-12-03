@@ -9,8 +9,9 @@
 
 ### Windows 安装包
 
-使用 `flashcli-desktop-setup-windows-amd64.exe`（管理员）。它以实时进度页驱动
-`flashserver-setup`，完成后打开桌面客户端：
+桌面 UI + 本地运行时使用 `flashcli-desktop-setup-windows-amd64.exe`（管理员）；
+无 UI 运行时使用 `flashcli-server-setup-windows-amd64.exe`。两者都以实时进度页驱动
+`flashserver-setup`；UI 版在健康检查成功后打开桌面客户端，无 UI 版不安装/启动客户端：
 
 ```text
 [1/8] 检查/启用 WSL2 → [2/8] 注册发行版 → [3/8] 启用 systemd
@@ -33,12 +34,28 @@
 
 ### Linux
 
+桌面 UI + 共享运行时：
+
 ```bash
-sudo flashserver-setup
+sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
-安装 `/usr/local/bin/{flashcli,flashserver}`，写 `/etc/flashserver/config.json` 和
-`flashserver.service`，设置开机启动并检查 `/health`。
+无 UI 运行时：
+
+```bash
+sudo apt install ./flashserver-linux-amd64.deb
+```
+
+安装包会安装二进制、内置 `flashcli-bundle` 源、`flashserver` 服务用户、
+`/etc/flashserver/config.json` 以及 `flashserver`/`flashserver-agent` systemd 单元。
+独立安装器仍可用：
+
+```bash
+sudo flashserver-setup --agent
+```
+
+UI 与无 UI 包互斥。服务账户为 `flashserver`，共享缓存在
+`/var/lib/flashserver/.flashcli`。
 
 ### 命令行参数
 

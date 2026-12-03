@@ -7,11 +7,14 @@ How to install, configure, run, and remove the resident scheduler. Start with
 
 ## Install
 
-### Windows installer
+### Windows installers
 
-Use `flashcli-desktop-setup-windows-amd64.exe` (elevated). It drives
-`flashserver-setup` behind a live progress page and then opens the desktop
-client:
+Use `flashcli-desktop-setup-windows-amd64.exe` (elevated) for the desktop UI
+plus the local runtime, or `flashcli-server-setup-windows-amd64.exe` for the
+headless runtime. Both drive
+`flashserver-setup` behind a live progress page. The UI variant opens the
+desktop client after a successful health check; the headless variant does not
+install or launch the client.
 
 ```text
 [1/8] check/enable WSL2  → [2/8] register the distro → [3/8] enable systemd
@@ -37,13 +40,29 @@ client:
 
 ### Linux
 
+Desktop UI plus the shared runtime:
+
 ```bash
-sudo flashserver-setup
+sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
-Installs `/usr/local/bin/{flashcli,flashserver}`, writes
-`/etc/flashserver/config.json` and `flashserver.service`, enables it at boot, and
-checks `/health`.
+Headless runtime:
+
+```bash
+sudo apt install ./flashserver-linux-amd64.deb
+```
+
+The packages install the binaries, bundled `flashcli-bundle` source, the
+`flashserver` service user, `/etc/flashserver/config.json`, and the
+`flashserver`/`flashserver-agent` systemd units. The standalone installer
+remains available:
+
+```bash
+sudo flashserver-setup --agent
+```
+
+The UI and headless packages are mutually exclusive. The service account is
+`flashserver`; its shared cache is `/var/lib/flashserver/.flashcli`.
 
 ### CLI options
 
