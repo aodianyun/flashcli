@@ -17,24 +17,33 @@
 #endif
 
 [Setup]
+#ifdef ServerOnly
+AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E22}
+AppName=flashcli-server
+DefaultDirName={autopf}\flashcli-server
+DefaultGroupName=flashcli-server
+OutputBaseFilename=flashcli-server-setup-windows-amd64-v{#AppVersion}
+UninstallDisplayIcon={app}\payload\flashserver-setup.exe
+#else
 AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E21}
 AppName=flashcli-desktop
+DefaultDirName={autopf}\flashcli-desktop
+DefaultGroupName=flashcli-desktop
+OutputBaseFilename=flashcli-desktop-setup-windows-amd64-v{#AppVersion}
+UninstallDisplayIcon={app}\flashcli-desktop.exe
+#endif
 AppVersion={#AppVersion}
 SetupIconFile=flashcli-desktop.ico
 AppPublisher=FlashHub
 AppPublisherURL=https://flashhub.top
-DefaultDirName={autopf}\flashcli-desktop
-DefaultGroupName=flashcli-desktop
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 OutputDir={#OutputDir}
-OutputBaseFilename=flashcli-desktop-setup-windows-amd64-v{#AppVersion}
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\flashcli-desktop.exe
 SetupLogging=yes
 UsePreviousAppDir=yes
 CloseApplications=yes
@@ -42,12 +51,16 @@ RestartApplications=no
 
 [Files]
 Source: "{#PayloadDir}\flashserver-setup-windows-amd64.exe"; DestDir: "{app}\payload"; DestName: "flashserver-setup.exe"; Flags: ignoreversion
+Source: "{#PayloadDir}\flashserver-agent-windows-amd64.exe"; DestDir: "{app}\payload"; DestName: "flashserver-agent.exe"; Flags: ignoreversion
+#ifndef ServerOnly
 Source: "{#PayloadDir}\flashcli-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "{#PayloadDir}\flashcli-bundle.tar.gz"; DestDir: "{app}\payload"; Flags: ignoreversion
 ; x64-only installer: WSL2 is amd64 here, so the arm64 pair is not shipped.
 Source: "{#PayloadDir}\flashcli-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#PayloadDir}\flashserver-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
 
+#ifndef ServerOnly
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut to the flashcli desktop client"; GroupDescription: "Additional icons:"
 
@@ -57,6 +70,7 @@ Name: "{autodesktop}\flashcli desktop"; Filename: "{app}\flashcli-desktop.exe"; 
 
 [Run]
 Filename: "{app}\flashcli-desktop.exe"; Description: "Launch flashcli desktop"; Flags: postinstall nowait skipifsilent; Check: SetupReady
+#endif
 
 [Code]
 const
@@ -256,8 +270,10 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+#ifndef ServerOnly
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM flashcli-desktop.exe', '',
       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+#endif
     Args := '--uninstall' + GetPurgeArgs('');
     if not Exec(ExpandConstant('{app}\payload\flashserver-setup.exe'), Args,
         ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
@@ -607,7 +623,7 @@ begin
   try
     Started := Exec(
       ExpandConstant('{app}\payload\flashserver-setup.exe'),
-      '--backend wsl --bin-dir "' + ExpandConstant('{app}\payload') + '"' + WSLArgs +
+      '--backend wsl --bin-dir "' + ExpandConstant('{app}\payload') + '" --agent' + WSLArgs +
         ' --progress-file "' + ProgressPath + '"',
       ExpandConstant('{app}'), SW_HIDE, ewNoWait, ResultCode);
     if not Started then
@@ -744,8 +760,10 @@ begin
     // The client may still be running from a previous version. Restart Manager
     // does not detect it, and Windows keeps the old image alive when the exe is
     // replaced, so close it before the files are copied.
+#ifndef ServerOnly
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM flashcli-desktop.exe', '',
       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+#endif
   end;
   if CurStep = ssPostInstall then
     SetupOK := RunEnvironmentSetup;

@@ -20,6 +20,8 @@
 #   --upload                     Publish to GitHub + Gitee after building.
 #   --notes-file FILE            Release notes body (Markdown) for both hosts.
 #   --windows-installer FILE     Include flashcli-desktop-setup-windows-amd64-v<version>.exe as an asset.
+#   --windows-server-installer FILE
+#                                Include flashcli-server-setup-windows-amd64-v<version>.exe as an asset.
 #   --linux-package FILE         Include a Linux runtime/desktop/embed package (repeatable).
 #   --linux-evidence FILE        Linux package evidence JSON (default dist/linux-package.json).
 #   --allow-non-target           Allow publishing from a branch other than the target.
@@ -27,6 +29,8 @@
 # Environment:
 #   FLASHCLI_RELEASE_TARGET      Target branch (default main).
 #   FLASHCLI_WINDOWS_INSTALLER   Same as --windows-installer.
+#   FLASHCLI_WINDOWS_SERVER_INSTALLER
+#                                Same as --windows-server-installer.
 #   FLASHCLI_LINUX_PACKAGES      Colon-separated list; same as repeated --linux-package.
 #   FLASHCLI_LINUX_EVIDENCE      Same as --linux-evidence.
 #   FLASHCLI_ALLOW_NON_TARGET=1  Same as --allow-non-target.
@@ -49,6 +53,7 @@ UPLOAD=0
 ALLOW_NON_TARGET="${FLASHCLI_ALLOW_NON_TARGET:-0}"
 NOTES_FILE=""
 WINDOWS_INSTALLER="${FLASHCLI_WINDOWS_INSTALLER:-}"
+WINDOWS_SERVER_INSTALLER="${FLASHCLI_WINDOWS_SERVER_INSTALLER:-}"
 LINUX_PACKAGES=()
 LINUX_EVIDENCE="${FLASHCLI_LINUX_EVIDENCE:-$ROOT/dist/linux-package.json}"
 
@@ -82,6 +87,7 @@ while [ $# -gt 0 ]; do
     --upload) UPLOAD=1; shift ;;
     --notes-file) NOTES_FILE="${2:-}"; shift 2 ;;
     --windows-installer) WINDOWS_INSTALLER="${2:-}"; shift 2 ;;
+    --windows-server-installer) WINDOWS_SERVER_INSTALLER="${2:-}"; shift 2 ;;
     --linux-package) LINUX_PACKAGES+=("${2:-}"); shift 2 ;;
     --linux-evidence) LINUX_EVIDENCE="${2:-}"; shift 2 ;;
     --allow-non-target) ALLOW_NON_TARGET=1; shift ;;
@@ -177,6 +183,38 @@ sys.exit(0 if ok else 1)
 PY
   cp "$WINDOWS_INSTALLER" "$STAGE/$WIN_STABLE"
   echo "Windows installer sha256: $win_sha"
+fi
+
+WIN_SERVER_ASSET="flashcli-server-setup-windows-amd64-v${VERSION}.exe"
+WIN_SERVER_STABLE="flashcli-server-setup-windows-amd64.exe"
+if [ -n "$WINDOWS_SERVER_INSTALLER" ]; then
+  [ -f "$WINDOWS_SERVER_INSTALLER" ] || die "Windows server installer not found: $WINDOWS_SERVER_INSTALLER"
+  [ "$(basename "$WINDOWS_SERVER_INSTALLER")" = "$WIN_SERVER_ASSET" ] \
+    || die "Windows server installer must be named $WIN_SERVER_ASSET"
+  if command -v sha256sum >/dev/null 2>&1; then
+    win_server_sha="$(sha256sum "$WINDOWS_SERVER_INSTALLER" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    win_server_sha="$(shasum -a 256 "$WINDOWS_SERVER_INSTALLER" | awk '{print $1}')"
+  else
+    die "neither sha256sum nor shasum is available"
+  fi
+  SERVER_EVIDENCE="${FLASHCLI_WINDOWS_SERVER_EVIDENCE:-$ROOT/dist/windows-server-package.json}"
+  [ -f "$SERVER_EVIDENCE" ] || die "missing Windows server package evidence: $SERVER_EVIDENCE"
+  [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows server package evidence"
+  "$PY_BIN" - "$SERVER_EVIDENCE" "$VERSION" "$WIN_SERVER_ASSET" "$win_server_sha" "$UPLOAD" <<'PY' \
+    || die "Windows server package evidence does not match $WIN_SERVER_ASSET or lacks install smoke"
+import json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+ok = (
+    record.get("version") == sys.argv[2]
+    and record.get("name") == sys.argv[3]
+    and str(record.get("sha256", "")).lower() == sys.argv[4].lower()
+    and (sys.argv[5] != "1" or record.get("install_smoke") is True)
+)
+sys.exit(0 if ok else 1)
+PY
+  cp "$WINDOWS_SERVER_INSTALLER" "$STAGE/$WIN_SERVER_STABLE"
+  echo "Windows server installer sha256: $win_server_sha"
 fi
 
 if [ "${#LINUX_PACKAGES[@]}" -gt 0 ]; then

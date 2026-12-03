@@ -9,7 +9,8 @@
 # (Linux amd64 + Windows setup assets). -InstallSmoke requires an elevated shell.
 
 param(
-    [switch]$InstallSmoke
+    [switch]$InstallSmoke,
+    [switch]$ServerOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,6 +31,7 @@ $GoDist = Join-Path $Root "dist\go"
 $RequiredAssets = @(
     "flashcli-linux-amd64",
     "flashserver-linux-amd64",
+    "flashserver-agent-windows-amd64.exe",
     "flashserver-setup-windows-amd64.exe"
 )
 foreach ($name in $RequiredAssets) {
@@ -86,22 +88,25 @@ finally {
     Pop-Location
 }
 $ClientExe = Join-Path $Root "desktop\target\release\flashcli-desktop.exe"
-if (-not (Test-Path $ClientExe)) { throw "missing $ClientExe" }
-$bytes = [System.IO.File]::ReadAllBytes($ClientExe)
-$peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
-$subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
-if ($subsystem -ne 2) {
-    throw "desktop client subsystem is $subsystem; expected 2 (Windows GUI)"
+if (-not $ServerOnly) {
+    if (-not (Test-Path $ClientExe)) { throw "missing $ClientExe" }
+    $bytes = [System.IO.File]::ReadAllBytes($ClientExe)
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
+    if ($subsystem -ne 2) {
+        throw "desktop client subsystem is $subsystem; expected 2 (Windows GUI)"
+    }
 }
 
 Write-Host "[2/3] Inno Setup installer ..."
 $OutDir = "dist\windows"
 $Out = Join-Path $Root $OutDir
 if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
-& (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -OutDir $OutDir
+& (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -OutDir $OutDir
 if ($LASTEXITCODE -ne 0) { throw "build_windows_package.ps1 failed (exit $LASTEXITCODE)" }
 
-$setup = Get-ChildItem $Out -Filter "flashcli-desktop-setup-windows-amd64-v$Version.exe" -File |
+$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64-v$Version.exe" } else { "flashcli-desktop-setup-windows-amd64-v$Version.exe" }
+$setup = Get-ChildItem $Out -Filter $setupName -File |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $setup) { throw "installer output not found in $OutDir" }
 if ($setup.Length -lt 5MB) { throw "installer is unexpectedly small: $($setup.Length) bytes" }
@@ -135,10 +140,13 @@ if ($InstallSmoke) {
     )
     if ($proc.ExitCode -ne 0) { throw "installer exited $($proc.ExitCode)" }
     $checks = @{
-        "flashcli-desktop.exe" = $ClientExe
         "payload\flashserver-setup.exe" = (Join-Path $GoDist "flashserver-setup-windows-amd64.exe")
+        "payload\flashserver-agent.exe" = (Join-Path $GoDist "flashserver-agent-windows-amd64.exe")
         "payload\flashcli-linux-amd64" = (Join-Path $GoDist "flashcli-linux-amd64")
         "payload\flashserver-linux-amd64" = (Join-Path $GoDist "flashserver-linux-amd64")
+    }
+    if (-not $ServerOnly) {
+        $checks["flashcli-desktop.exe"] = $ClientExe
     }
     foreach ($rel in $checks.Keys) {
         $installed = Join-Path $InstallDir $rel
@@ -160,7 +168,7 @@ else {
     Write-Host "[i] installer build verified; pass -InstallSmoke in an elevated shell to install it"
 }
 
-$Evidence = Join-Path $Root "dist\windows-package.json"
+$Evidence = Join-Path $Root $(if ($ServerOnly) { "dist\windows-server-package.json" } else { "dist\windows-package.json" })
 $record = [ordered]@{
     version = $Version
     name = $setup.Name
