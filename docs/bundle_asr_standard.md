@@ -86,7 +86,7 @@ Array parameters appear in multipart as **repeated fields with brackets** (`lang
 | Field | Required | Default | Contract |
 |---|---|---|---|
 | `file` | MUST | — | Audio file. The gateway does not require clients to transcode in advance; decoding is the model side's responsibility; the format MUST be within the model's `limits.formats` |
-| `model` | MUST | — | MUST match the deployed model id when served directly; when proxied by flashserver the gateway forwards the client's value unchanged (a FlashHub `namespace/model` or a bundle ref), so the engine must treat it as opaque and must not validate it. Aliases are not supported |
+| `model` | MUST | — | Opaque selector value (a FlashHub `namespace/model` or a bundle ref); never validate it against `model_id` (see `bundle_publish_standard.md` §4.3.1). |
 | `language` | MAY | `auto` | A single language hint, ISO-639-1 (`zh`/`en`/`yue`) |
 | `languages[]` | MAY | `[]` | The set of languages that **may** occur in this audio, ISO-639-1; may coexist with `language`; if the model does not support sets, degrade per §6 |
 | `prompt` | MAY | `""` | **Terminology/context hint**, not an instruction (see §3.2) |
@@ -543,7 +543,6 @@ Uniform OpenAI shape:
 | code | HTTP | Scenario |
 |---|---|---|
 | `invalid_request_error` | 400 / 415 | Empty file, count/numeric range out of range, invalid array format, inconsistent `known_speaker_*` lengths, unsupported audio format, multipart parsing failure |
-| `model_not_found` | 404 | `model` is not in the service list |
 | `audio_too_long` | 413 | Exceeds `max_audio_seconds` or `max_timestamped_audio_seconds` |
 | `unsupported_parameter` | 422 | Request value not in `values` enum and `on_unsupported=reject`; `support=unsupported` and `on_unsupported=reject`; `strict=true` upgrades `degrade`; streaming request |
 | `inference_failed` | 500 | Model exception; **stack traces are not passed through** |
@@ -603,8 +602,7 @@ This specification also applies to deployments where "one local model comes with
 
 ### 11.2 `model` Field
 
-- A single-model server's `model` MUST exactly match its fixed id; no aliases.
-- On mismatch, return `404 model_not_found`, with `details.available` containing only that id. This lets the same OpenAI SDK code switch between a single-model server and a multi-model gateway without changes.
+`model` handling follows [`bundle_publish_standard.md`](bundle_publish_standard.md) §4.3.1: the forwarded value is opaque and must never be validated against `model_id`. This standard adds no matching requirement.
 
 ### 11.3 What Can Be Simplified
 
@@ -613,7 +611,6 @@ This specification also applies to deployments where "one local model comes with
 | Multi-model registration and switching | One fixed model implementation |
 | Capability negotiation cache | Constant `parameters` + `limits` |
 | Cross-model difference handling | Only handle value/capability validation points known for this model |
-| Available list for `model_not_found` | Fixed id validation |
 
 ### 11.4 Configuration and Loading
 

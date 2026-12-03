@@ -67,7 +67,7 @@ host 拥有 `GET /health`、`GET /v1/models`、`GET /v1/models/{id}`，以及 `s
 - JSON/multipart body 中有 `model` 字段时，用该值选择模型（FlashHub `namespace/model` 或 bundle ref）；
 - 否则通过 query 选择：`?model=<model>`（GET/DELETE，以及像音频分离这种 body 故意不带 `model` 的 POST）。
 
-网关解析 resident 模型后，在转发前去掉 `model` query，路径和 body 保持不变。body/form 中的 `model` 值会按请求原样转发，bundle 必须把它当作不透明字段，不能用 `model_id` 校验它。直连 `flashcli serve` 会忽略该 query。
+网关解析 resident 模型后，在转发前去掉 `model` query，路径和 body 保持不变。body/form 中的 `model` 值会按请求原样转发，bundle 必须把它当作不透明字段，不能用 `model_id` 校验它。直连 `flashcli serve` 会忽略该 query。前端/路由矩阵见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.3.1。
 
 ### 1.3 engine 模式默认能力（host 持有）
 

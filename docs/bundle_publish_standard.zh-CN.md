@@ -556,6 +556,18 @@ script 模式不得通过环境变量或手动 `dlopen` 加载 `.so`。
 
 `RunEngine.load(checkpoint, preset, **options)` 加载权重；`RunEngine.predict(...)` 推理。`ServeEngine` 始终需要 `model_id`、`load`、`warmup`；对话类能力要求 `chat`/`chat_stream` 或 `chat_async`/`chat_stream_async`。声明能力后可增加 `embed`、`moderate`、`transcribe`、`speech`、`generate_images`、视频方法、`count_tokens` 和 `realtime_session`。完整契约与能力到端点的映射见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。默认值从 manifest 读取，不要在代码里重复。
 
+#### 4.3.1 `model` 字段处理
+
+engine 模式下，`model` 是不透明字段：host 从不保证它等于 bundle 的 `model_id`。bundle **不得**用 `model_id` 校验它——直连 `flashcli serve` 或经 `flashserver` 代理都一样。身份与响应统一使用 `model_id`。
+
+| 前端 | `model` 值 | bundle 行为 |
+|---|---|---|
+| `flashserver` 标准 OpenAI/Anthropic 路由 | 任意值；host 负责解析并选择模型 | 不参与身份判断；不校验；响应使用 `model_id` |
+| `flashserver` 自定义路径（`register_routes`） | 原样转发（FlashHub `namespace/model` 或 bundle ref）；`?model=` query 已剥离 | 视为不透明；不校验；忽略 query 选择器 |
+| 直连 `flashcli serve` | 任意值；客户端可传任何内容 | 视为不透明；不校验；不返回 `model_not_found` |
+
+协议细节见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2、§5.0。
+
 ### 4.4 Script 模式
 
 `def main(argv: list[str] | None = None) -> int | None` 接收 bundle 参数；权重从环境变量读取。script 模式下 `run_options`/`serve_options` 仅用于帮助文档。
@@ -650,6 +662,7 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 - [ ] `dist/flashcli-bundle.json` 有 `build.sources[]`（`name` + `source` + `commit`）；所有 environment 使用同一组 sources
 - [ ] 所有 `weights` / `extra_weights` 的 revision 都是完整不可变 commit SHA（禁止 `main`/`master`/分支/tag）
 - [ ] `flashcli bundle validate` 通过
+- [ ] engine 模式：`model` 视为不透明字段；bundle 不得用 `model_id` 校验（见 §4.3.1）
 - [ ] 在目标 GPU 上 smoke `flashcli run` / `serve`
 - [ ] `dist/` 最小：无开发文件、测试、refs、缓存、未使用的模型/frontend 模块、权重
 - [ ] `flash_rt/` 只含 entry 与 manifest 声明的 option 可触达的模块
