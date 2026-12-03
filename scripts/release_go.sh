@@ -20,11 +20,15 @@
 #   --upload                     Publish to GitHub + Gitee after building.
 #   --notes-file FILE            Release notes body (Markdown) for both hosts.
 #   --windows-installer FILE     Include flashcli-desktop-setup-windows-amd64-v<version>.exe as an asset.
+#   --linux-package FILE         Include a Linux runtime/desktop/embed package (repeatable).
+#   --linux-evidence FILE        Linux package evidence JSON (default dist/linux-package.json).
 #   --allow-non-target           Allow publishing from a branch other than the target.
 #
 # Environment:
 #   FLASHCLI_RELEASE_TARGET      Target branch (default main).
 #   FLASHCLI_WINDOWS_INSTALLER   Same as --windows-installer.
+#   FLASHCLI_LINUX_PACKAGES      Colon-separated list; same as repeated --linux-package.
+#   FLASHCLI_LINUX_EVIDENCE      Same as --linux-evidence.
 #   FLASHCLI_ALLOW_NON_TARGET=1  Same as --allow-non-target.
 #   FLASHCLI_SKIP_E2E_GATE=1     Skip the acceptance gate (tests only).
 #   PYTHON_BIN                   Python for JSON helpers (default python3/python).
@@ -45,6 +49,8 @@ UPLOAD=0
 ALLOW_NON_TARGET="${FLASHCLI_ALLOW_NON_TARGET:-0}"
 NOTES_FILE=""
 WINDOWS_INSTALLER="${FLASHCLI_WINDOWS_INSTALLER:-}"
+LINUX_PACKAGES=()
+LINUX_EVIDENCE="${FLASHCLI_LINUX_EVIDENCE:-$ROOT/dist/linux-package.json}"
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -76,11 +82,20 @@ while [ $# -gt 0 ]; do
     --upload) UPLOAD=1; shift ;;
     --notes-file) NOTES_FILE="${2:-}"; shift 2 ;;
     --windows-installer) WINDOWS_INSTALLER="${2:-}"; shift 2 ;;
+    --linux-package) LINUX_PACKAGES+=("${2:-}"); shift 2 ;;
+    --linux-evidence) LINUX_EVIDENCE="${2:-}"; shift 2 ;;
     --allow-non-target) ALLOW_NON_TARGET=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
+
+if [ -n "${FLASHCLI_LINUX_PACKAGES:-}" ]; then
+  IFS=':' read -r -a _linux_env <<<"$FLASHCLI_LINUX_PACKAGES"
+  for _pkg in "${_linux_env[@]}"; do
+    [ -n "$_pkg" ] && LINUX_PACKAGES+=("$_pkg")
+  done
+fi
 
 PY_BIN="${PYTHON_BIN:-}"
 if [ -z "$PY_BIN" ]; then
@@ -162,6 +177,53 @@ sys.exit(0 if ok else 1)
 PY
   cp "$WINDOWS_INSTALLER" "$STAGE/$WIN_STABLE"
   echo "Windows installer sha256: $win_sha"
+fi
+
+if [ "${#LINUX_PACKAGES[@]}" -gt 0 ]; then
+  for pkg in "${LINUX_PACKAGES[@]}"; do
+    [ -f "$pkg" ] || die "Linux package not found: $pkg"
+    base="$(basename "$pkg")"
+    case "$base" in
+      "flashserver_${VERSION}_amd64.deb") stable="flashserver-linux-amd64.deb" ;;
+      "flashserver_${VERSION}_arm64.deb") stable="flashserver-linux-arm64.deb" ;;
+      "flashcli-desktop_${VERSION}_amd64.deb") stable="flashcli-desktop-linux-amd64.deb" ;;
+      "flashcli-desktop_${VERSION}_arm64.deb") stable="flashcli-desktop-linux-arm64.deb" ;;
+      "flashserver-embed-${VERSION}-linux-x86_64.tar.gz") stable="flashserver-embed-linux-amd64.tar.gz" ;;
+      "flashserver-embed-${VERSION}-linux-arm64.tar.gz") stable="flashserver-embed-linux-arm64.tar.gz" ;;
+      "flashcli-desktop-${VERSION}-linux-x86_64.tar.gz") stable="flashcli-desktop-linux-amd64.tar.gz" ;;
+      "flashcli-desktop-${VERSION}-linux-arm64.tar.gz") stable="flashcli-desktop-linux-arm64.tar.gz" ;;
+      *) die "unexpected Linux package name: $base" ;;
+    esac
+    cp "$pkg" "$STAGE/$stable"
+    echo "Linux package: $stable"
+  done
+
+  if [ -f "$LINUX_EVIDENCE" ]; then
+    [ -n "$PY_BIN" ] || die "python3/python is required to verify Linux package evidence"
+    "$PY_BIN" - "$LINUX_EVIDENCE" "$VERSION" "$UPLOAD" "${LINUX_PACKAGES[@]}" <<'PY' \
+      || die "Linux package evidence does not match the supplied packages or lacks install smoke"
+import hashlib, json, os, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+if record.get("version") != sys.argv[2]:
+    sys.exit(1)
+packages = {p.get("name"): p for p in record.get("packages", [])}
+upload = sys.argv[3] == "1"
+for path in sys.argv[4:]:
+    name = os.path.basename(path)
+    p = packages.get(name)
+    if not p:
+        sys.exit(1)
+    digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    if str(p.get("sha256", "")).lower() != digest:
+        sys.exit(1)
+    if upload and p.get("install_smoke") is not True:
+        sys.exit(1)
+PY
+  elif [ "$UPLOAD" = "1" ]; then
+    die "missing Linux package evidence: $LINUX_EVIDENCE (run the release-linux package smoke)"
+  else
+    echo "[i] Linux package evidence not found; staging only: $LINUX_EVIDENCE"
+  fi
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then

@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import http.server
+import json
 import os
 import re
 import shutil
@@ -146,6 +147,7 @@ def test_installer_scripts_syntax() -> None:
     for script in [
         "scripts/build_go.sh",
         "scripts/build_linux_package.sh",
+        "tests/release/linux_package.sh",
         "scripts/release_go.sh",
         "scripts/verify_release.sh",
         "scripts/verify_e2e.sh",
@@ -318,6 +320,59 @@ def test_release_go_requires_windows_package_evidence(
     )
     assert proc.returncode != 0, proc.stdout
     assert "missing Windows package evidence" in proc.stdout + proc.stderr
+
+
+def test_release_go_stages_linux_package(
+    tmp_path: Path, release_assets: ReleaseAssets
+) -> None:
+    package = tmp_path / f"flashserver_{release_assets.version}_amd64.deb"
+    package.write_bytes(b"!<arch>\n")
+    evidence = tmp_path / "linux-package.json"
+    evidence.write_text(
+        json.dumps(
+            {
+                "version": release_assets.version,
+                "packages": [
+                    {
+                        "name": package.name,
+                        "sha256": _sha256(package),
+                        "install_smoke": True,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    stage = tmp_path / "stage"
+    proc = _run(
+        ["bash", str(ROOT / "scripts" / "release_go.sh"), "--linux-package", str(package)],
+        _release_env(
+            FLASHCLI_GO_DIST=str(release_assets.out),
+            FLASHCLI_RELEASE_STAGE=str(stage),
+            FLASHCLI_LINUX_EVIDENCE=str(evidence),
+        ),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    stable = stage / "flashserver-linux-amd64.deb"
+    assert stable.is_file()
+    assert _sha256(stable) == _sha256(package)
+    assert "flashserver-linux-amd64.deb" in (stage / "sha256sums.txt").read_text(encoding="utf-8")
+
+
+def test_release_go_rejects_unexpected_linux_package_name(
+    tmp_path: Path, release_assets: ReleaseAssets
+) -> None:
+    package = tmp_path / "wrong-name.deb"
+    package.write_bytes(b"!<arch>\n")
+    proc = _run(
+        ["bash", str(ROOT / "scripts" / "release_go.sh"), "--linux-package", str(package)],
+        _release_env(
+            FLASHCLI_GO_DIST=str(release_assets.out),
+            FLASHCLI_RELEASE_STAGE=str(tmp_path / "stage"),
+        ),
+    )
+    assert proc.returncode != 0, proc.stdout
+    assert "unexpected Linux package name" in proc.stdout + proc.stderr
 
 
 def test_install_sh_missing_manifest_entry_fails(
