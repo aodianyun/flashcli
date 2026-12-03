@@ -103,6 +103,13 @@ if [ "${FLASHCLI_LINUX_INSTALL_SMOKE:-0}" = "1" ]; then
   dpkg -i "$headless_deb"
   systemctl is-active flashserver || { echo "flashserver not active" >&2; exit 1; }
   curl -fsS http://127.0.0.1:8790/health >/dev/null
+  if [ -f "$ui_deb" ]; then
+    dpkg -r flashserver || true
+    dpkg -i "$ui_deb"
+    flashcli-desktop --version
+    systemctl is-active flashserver || { echo "flashserver not active after UI install" >&2; exit 1; }
+    curl -fsS http://127.0.0.1:8790/health >/dev/null
+  fi
   smoke=1
 fi
 
@@ -117,7 +124,7 @@ for kind, path in (("headless", headless), ("ui", ui), ("embed", embed)):
         "kind": kind,
         "name": os.path.basename(path),
         "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest(),
-        "install_smoke": bool(int(smoke)) and kind == "headless",
+        "install_smoke": bool(int(smoke)) and kind in ("headless", "ui"),
     })
 record = {"version": version, "arch": arch_deb, "packages": packages}
 target = os.path.join(os.path.dirname(out), "linux-package.json")

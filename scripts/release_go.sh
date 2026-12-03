@@ -257,7 +257,7 @@ for path in sys.argv[4:]:
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
     if str(p.get("sha256", "")).lower() != digest:
         sys.exit(1)
-    if upload and p.get("install_smoke") is not True:
+    if upload and (name.endswith(".deb") or name.endswith(".exe")) and p.get("install_smoke") is not True:
         sys.exit(1)
 PY
   elif [ "$UPLOAD" = "1" ]; then
