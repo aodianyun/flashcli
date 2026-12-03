@@ -92,7 +92,7 @@ Field ownership:
 | Request field | Parsed by the host into | Use in a TTS bundle |
 |---|---|---|
 | `input` | `request.input` | text to synthesize |
-| `model` | `request.model` | ignore (single-model bundle) |
+| `model` | `request.model` | ignore (single-model bundle) (see `bundle_publish_standard.md` §4.3.1) |
 | `voice` | `request.voice` | ignore |
 | `response_format` | `request.response_format` | `mp3` / `opus` / `aac` / `flac` / `wav` / `pcm` |
 | `speed` | `request.speed` | 0.25–4.0, apply time-stretch |

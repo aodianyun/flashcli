@@ -458,7 +458,7 @@ Rules:
 | Rule | Reason / rationale |
 | --- | --- |
 | OpenAI Chat Completions + Responses + native OCR | Clients reuse the OpenAI SDK directly; the native endpoints serve batch processing |
-| `model` in a request may be any value | Clients often hardcode a model name |
+| `model` in a request may be any value (see `bundle_publish_standard.md` §4.3.1) | Clients often hardcode a model name |
 | Single GPU, single slot, batch=1 FIFO; 503 only beyond `max_queue` | OCR forward passes occupy the GPU exclusively |
 | No calibration at startup; no calibration data in the bundle | Avoids startup cost and data leakage |
 | Image URLs to private/loopback are rejected by default; local paths can be sandboxed | SSRF / arbitrary file read protection |

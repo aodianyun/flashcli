@@ -43,6 +43,7 @@
 | [module_layers.zh-CN.md](module_layers.zh-CN.md) | 贡献者 | host / infer / protocol 归属与 Go 包地图 |
 | [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md) | 维护者 | bundle 构建、多 CUDA 矩阵发布、FlashHub 上传 |
 | [runtime-matrix.zh-CN.md](runtime-matrix.zh-CN.md) | 维护者 | SM × CUDA × Python 发布矩阵 |
+| [archive/bundle_manifest_v3.zh-CN.md](archive/bundle_manifest_v3.zh-CN.md) | 历史 | 已归档的 v3 manifest 参考（非当前规范） |
 
 各 bundle 的命令、参数与构建文档：[`bundles/`](../bundles/README.zh-CN.md)。
 交付计划在 [`plans/`](plans/)；英文文档使用同名文件（去掉 `.zh-CN` 后缀）。

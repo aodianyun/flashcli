@@ -92,7 +92,7 @@ from flashcli_bundle.protocol import SpeechRequest, SpeechResult
 | 请求字段 | 宿主解析到 | 在 TTS bundle 中的用途 |
 |---|---|---|
 | `input` | `request.input` | 待合成文本 |
-| `model` | `request.model` | 忽略（单模型 bundle） |
+| `model` | `request.model` | 忽略（单模型 bundle） （见 `bundle_publish_standard.zh-CN.md` §4.3.1） |
 | `voice` | `request.voice` | 忽略 |
 | `response_format` | `request.response_format` | `mp3` / `opus` / `aac` / `flac` / `wav` / `pcm` |
 | `speed` | `request.speed` | 0.25–4.0，执行时间伸缩 |

@@ -39,18 +39,24 @@ Native-only bundles have no Python entry at all (see §5).
 
 ### Software
 
-Linux x86_64 · Docker + NVIDIA Container Toolkit (matrix releases run in containers) · Go ≥ 1.24 (host) · bundle venvs pin their own `python_abi`.
+- **OS**: Linux x86_64
+- **Docker + NVIDIA Container Toolkit** (matrix releases run in containers)
+- **Go ≥ 1.24** (host CLI); bundle venvs pin their own `python_abi`
 
 ### Restricted network (mirrors)
 
 ```bash
-# install flashcli (Gitee + mirrors)
+# 1) install flashcli (Gitee + mirrors)
 curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
-# or build from source
+
+# 2) or build from source (Go/git; the script auto-installs)
 curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --from-source
 
-export HF_ENDPOINT=https://hf-mirror.com                 # HF weights
-export PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/   # bundle venv pip
+# 3) Hugging Face weights (pull/run)
+export HF_ENDPOINT=https://hf-mirror.com
+
+# 4) bundle venv pip (torch/runtime)
+export PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
 export PIP_TRUSTED_HOST=mirrors.aliyun.com
 ```
 
