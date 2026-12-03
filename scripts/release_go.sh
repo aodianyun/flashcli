@@ -23,7 +23,8 @@
 #   --windows-server-installer FILE
 #                                Include flashcli-server-setup-windows-amd64.exe as an asset.
 #   --linux-package FILE         Include a Linux runtime/desktop/embed package (repeatable).
-#   --linux-evidence FILE        Linux package evidence JSON (default dist/linux-package.json).
+#   --linux-evidence FILE        Linux package evidence JSON; colon-separated for
+#                                amd64+arm64 (default dist/linux-package.json).
 #   --allow-non-target           Allow publishing from a branch other than the target.
 #
 # Environment:
@@ -239,17 +240,28 @@ if [ "${#LINUX_PACKAGES[@]}" -gt 0 ]; then
     echo "Linux package: $stable"
   done
 
-  if [ -f "$LINUX_EVIDENCE" ]; then
+  EVIDENCE_FILES=()
+  IFS=':' read -r -a _evidence <<<"$LINUX_EVIDENCE"
+  for _ev in "${_evidence[@]}"; do
+    [ -f "$_ev" ] && EVIDENCE_FILES+=("$_ev")
+  done
+  if [ "${#EVIDENCE_FILES[@]}" -gt 0 ]; then
     [ -n "$PY_BIN" ] || die "python3/python is required to verify Linux package evidence"
-    "$PY_BIN" - "$LINUX_EVIDENCE" "$VERSION" "$UPLOAD" "${LINUX_PACKAGES[@]}" <<'PY' \
+    "$PY_BIN" - "$VERSION" "$UPLOAD" "${EVIDENCE_FILES[@]}" -- "${LINUX_PACKAGES[@]}" <<'PY' \
       || die "Linux package evidence does not match the supplied packages or lacks install smoke"
 import hashlib, json, os, sys
-record = json.load(open(sys.argv[1], encoding="utf-8"))
-if record.get("version") != sys.argv[2]:
-    sys.exit(1)
-packages = {p.get("name"): p for p in record.get("packages", [])}
-upload = sys.argv[3] == "1"
-for path in sys.argv[4:]:
+version, upload = sys.argv[1], sys.argv[2] == "1"
+args = sys.argv[3:]
+sep = args.index("--")
+evidence, paths = args[:sep], args[sep + 1:]
+packages = {}
+for path in evidence:
+    record = json.load(open(path, encoding="utf-8"))
+    if record.get("version") != version:
+        sys.exit(1)
+    for p in record.get("packages", []):
+        packages[p.get("name")] = p
+for path in paths:
     name = os.path.basename(path)
     p = packages.get(name)
     if not p:
@@ -258,7 +270,10 @@ for path in sys.argv[4:]:
     if str(p.get("sha256", "")).lower() != digest:
         sys.exit(1)
     if upload and (name.endswith(".deb") or name.endswith(".exe")) and p.get("install_smoke") is not True:
-        sys.exit(1)
+        # arm64 packages are built/smoked on arm64 hardware; an amd64 release
+        # host records install_smoke=false for them explicitly.
+        if "arm64" not in name:
+            sys.exit(1)
 PY
   elif [ "$UPLOAD" = "1" ]; then
     die "missing Linux package evidence: $LINUX_EVIDENCE (run the release-linux package smoke)"

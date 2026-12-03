@@ -14,7 +14,7 @@
 | `flashcli-desktop-linux-amd64.deb` | Linux | 桌面 UI + 共享运行时 + 控制 Agent |
 | `flashserver-linux-amd64.deb` | Linux | 无 UI 共享运行时 + 控制 Agent |
 
-Windows UI 与 headless 安装包互斥；Linux UI 与 headless 包互斥。两个变体使用相同的运行时状态和服务名，安装其中一个会替换另一个。
+Windows UI 与 headless 安装包互斥，安装器会阻止另一变体；Linux UI 与 headless 包通过 Conflicts 互斥。两个变体使用相同的运行时状态和服务名。Linux arm64 目前发布无 UI 运行时和 embed 包；UI 包需在 arm64 主机上构建。
 
 ## 2. 宿主内嵌包
 
@@ -41,6 +41,9 @@ Windows UI 与 headless 安装包互斥；Linux UI 与 headless 包互斥。两�
 bash scripts/build_go.sh
 bash scripts/build_linux_package.sh --all
 
+# Linux arm64 无 UI + embed（在 amd64 主机上）
+bash scripts/build_linux_package.sh --headless --arch arm64
+
 # Windows（UI）
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1
 
@@ -59,9 +62,13 @@ Linux UI 必须在 Ubuntu 22.04 基线上构建。Windows 安装包内置 amd64 
 `release_go.sh` 接收资产，并在上传时拒绝缺失或过期的证据：
 
 ```bash
-bash scripts/release_go.sh --upload \
+FLASHCLI_LINUX_EVIDENCE=dist/linux-package.json:dist/linux-package-arm64.json \
+  bash scripts/release_go.sh --upload \
   --linux-package dist/linux/flashserver-linux-amd64.deb \
   --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
+  --linux-package dist/linux/flashserver-linux-arm64.deb \
+  --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
+  --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
   --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
   --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe
 ```

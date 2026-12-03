@@ -50,16 +50,35 @@
     "dev": {
       "description": "Fast offline unit and contract suite.",
       "budget_s": 240,
-      "requires": ["python", "go", "c_compiler", "test_extras"],
-      "include": ["unit/**", "contract/**"],
+      "requires": [
+        "python",
+        "go",
+        "c_compiler",
+        "test_extras"
+      ],
+      "include": [
+        "unit/**",
+        "contract/**"
+      ],
       "go": true,
       "gofmt": true
     },
     "pr": {
       "description": "Offline acceptance: unit, contract, and integration with real dev binaries.",
       "budget_s": 600,
-      "requires": ["python", "go", "linux", "c_compiler", "test_extras", "dev_bins"],
-      "include": ["unit/**", "contract/**", "integration/**"],
+      "requires": [
+        "python",
+        "go",
+        "linux",
+        "c_compiler",
+        "test_extras",
+        "dev_bins"
+      ],
+      "include": [
+        "unit/**",
+        "contract/**",
+        "integration/**"
+      ],
       "build_dev_bins": true,
       "go": true,
       "gofmt": true
@@ -67,30 +86,69 @@
     "gateway": {
       "description": "Gateway routes, custom paths, and server API.",
       "budget_s": 300,
-      "requires": ["python", "go", "linux", "test_extras", "dev_bins"],
-      "modules": ["gateway"],
+      "requires": [
+        "python",
+        "go",
+        "linux",
+        "test_extras",
+        "dev_bins"
+      ],
+      "modules": [
+        "gateway"
+      ],
       "build_dev_bins": true,
       "go": true,
-      "go_packages": ["./internal/server/..."]
+      "go_packages": [
+        "./internal/server/..."
+      ]
     },
     "scheduler": {
       "description": "Scheduler placement, leases, eviction, unload, and real GPU acceptance.",
       "budget_s": 600,
-      "requires": ["python", "go", "linux", "test_extras", "dev_bins", "gpu"],
-      "modules": ["scheduler"],
+      "requires": [
+        "python",
+        "go",
+        "linux",
+        "test_extras",
+        "dev_bins",
+        "gpu"
+      ],
+      "modules": [
+        "scheduler"
+      ],
       "build_dev_bins": true,
       "go": true,
-      "go_packages": ["./internal/server/..."],
+      "go_packages": [
+        "./internal/server/..."
+      ],
       "commands": [
-        ["{python}", "tests/e2e/scheduler/scheduler_public.py", "--strict"]
+        [
+          "{python}",
+          "tests/e2e/scheduler/scheduler_public.py",
+          "--strict"
+        ]
       ]
     },
     "heavy": {
       "description": "Full offline suite, including real bundle venvs and the gateway E2E.",
       "budget_s": 900,
-      "requires": ["python", "go", "linux", "c_compiler", "test_extras", "dev_bins"],
-      "include": ["unit/**", "contract/**", "integration/**"],
-      "modules": ["gateway", "bundle"],
+      "requires": [
+        "python",
+        "go",
+        "linux",
+        "c_compiler",
+        "test_extras",
+        "dev_bins"
+      ],
+      "include": [
+        "unit/**",
+        "contract/**",
+        "integration/**"
+      ],
+      "modules": [
+        "gateway",
+        "bundle"
+      ],
       "build_dev_bins": true,
       "go": true,
       "gofmt": true
@@ -98,11 +156,22 @@
     "flashhub": {
       "description": "Live FlashHub, ModelScope, HuggingFace, and PyPI contracts.",
       "budget_s": 900,
-      "requires": ["python", "go", "linux", "network", "test_extras", "dev_bins"],
-      "modules": ["flashhub"],
+      "requires": [
+        "python",
+        "go",
+        "linux",
+        "network",
+        "test_extras",
+        "dev_bins"
+      ],
+      "modules": [
+        "flashhub"
+      ],
       "build_dev_bins": true,
       "go": true,
-      "go_tags": ["live"],
+      "go_tags": [
+        "live"
+      ],
       "go_packages": [
         "./internal/weights/...",
         "./internal/pythonprovision/...",
@@ -113,44 +182,106 @@
     "github": {
       "description": "uv GitHub release fallback (separate from PyPI/FlashHub network).",
       "budget_s": 300,
-      "requires": ["go", "linux", "network_github"],
+      "requires": [
+        "go",
+        "linux",
+        "network_github"
+      ],
       "go": true,
-      "go_tags": ["github"],
-      "go_packages": ["./internal/uv/..."]
+      "go_tags": [
+        "github"
+      ],
+      "go_packages": [
+        "./internal/uv/..."
+      ]
     },
     "runtime": {
       "description": "Install/runtime matrix, including privileged system package paths.",
       "budget_s": 900,
-      "requires": ["python", "go", "linux", "c_compiler", "root", "test_extras", "dev_bins"],
-      "modules": ["runtime"],
+      "requires": [
+        "python",
+        "go",
+        "linux",
+        "c_compiler",
+        "root",
+        "test_extras",
+        "dev_bins"
+      ],
+      "modules": [
+        "runtime"
+      ],
       "build_dev_bins": true,
       "go": true,
-      "go_packages": ["./internal/runtime/...", "./internal/nativeabi/...", "./internal/nativeexec/..."]
+      "go_packages": [
+        "./internal/runtime/...",
+        "./internal/nativeabi/...",
+        "./internal/nativeexec/..."
+      ]
     },
     "flashrt": {
       "description": "Real FlashRT headers and native ABI echo.",
       "budget_s": 300,
-      "requires": ["python", "go", "linux", "c_compiler", "flashrt", "test_extras"],
-      "modules": ["flashrt"],
+      "requires": [
+        "python",
+        "go",
+        "linux",
+        "c_compiler",
+        "flashrt",
+        "test_extras"
+      ],
+      "modules": [
+        "flashrt"
+      ],
       "go": true,
-      "go_tags": ["flashrt"],
-      "go_packages": ["./internal/nativeabi/..."]
+      "go_tags": [
+        "flashrt"
+      ],
+      "go_packages": [
+        "./internal/nativeabi/..."
+      ]
     },
     "desktop": {
       "description": "Windows desktop unit tests and real UI Automation acceptance with separate preload/unload, UI, and scheduler flows (per-flow timeout).",
       "budget_s": 900,
       "platform": "windows",
-      "requires": ["windows", "cargo", "desktop_exe", "network", "gpu"],
-      "modules": ["desktop"],
+      "requires": [
+        "windows",
+        "cargo",
+        "desktop_exe",
+        "network",
+        "gpu"
+      ],
+      "modules": [
+        "desktop"
+      ],
       "commands": [
-        ["cargo", "test", "--manifest-path", "desktop/Cargo.toml"],
-        ["powershell", "-ExecutionPolicy", "Bypass", "-File", "tests/e2e/desktop/run_desktop_acceptance.ps1"]
+        [
+          "cargo",
+          "test",
+          "--manifest-path",
+          "desktop/Cargo.toml"
+        ],
+        [
+          "powershell",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "tests/e2e/desktop/run_desktop_acceptance.ps1"
+        ]
       ]
     },
     "release": {
       "description": "Release gate: unit, contract, integration, heavy gateway/bundle, live FlashHub, all published Go assets, staged release install, release builds, and the real GPU scheduler matrix when a GPU is visible.",
       "budget_s": 900,
-      "requires": ["python", "go", "linux", "network", "c_compiler", "test_extras", "dev_bins"],
+      "requires": [
+        "python",
+        "go",
+        "linux",
+        "network",
+        "c_compiler",
+        "test_extras",
+        "dev_bins"
+      ],
       "include": [
         "unit/**",
         "contract/**",
@@ -162,15 +293,25 @@
       ],
       "build_dev_bins": true,
       "go": true,
-      "go_tags": ["live"],
+      "go_tags": [
+        "live"
+      ],
       "gofmt": true,
       "optional": [
         {
           "description": "Real GPU scheduler matrix (auto-run when an NVIDIA GPU is visible).",
-          "requires": ["gpu"],
-          "modules": ["scheduler"],
+          "requires": [
+            "gpu"
+          ],
+          "modules": [
+            "scheduler"
+          ],
           "commands": [
-            ["{python}", "tests/e2e/scheduler/scheduler_public.py", "--strict"]
+            [
+              "{python}",
+              "tests/e2e/scheduler/scheduler_public.py",
+              "--strict"
+            ]
           ],
           "budget_s": 1200,
           "hint": "NVIDIA GPU not detected; running the non-GPU release gate. The real GPU scheduler matrix is skipped; run `bash scripts/test.sh release-gpu` on a GPU host for the full publishing gate."
@@ -181,40 +322,102 @@
       "description": "Release gate with the GPU scheduler matrix required (fails when no NVIDIA GPU is visible).",
       "budget_s": 1200,
       "extends": "release",
-      "requires": ["gpu"]
+      "requires": [
+        "gpu"
+      ]
     },
     "release-windows": {
       "description": "Windows packaging: real desktop release build, UI and headless Inno installers, with optional elevated install smoke.",
       "budget_s": 900,
       "platform": "windows",
-      "requires": ["windows", "cargo", "inno_setup"],
+      "requires": [
+        "windows",
+        "cargo",
+        "inno_setup"
+      ],
       "commands": [
-        ["powershell", "-ExecutionPolicy", "Bypass", "-File", "{root}\\tests\\release\\windows_package.ps1"],
-        ["powershell", "-ExecutionPolicy", "Bypass", "-File", "{root}\\tests\\release\\windows_package.ps1", "-ServerOnly"]
+        [
+          "powershell",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "{root}\\tests\\release\\windows_package.ps1"
+        ],
+        [
+          "powershell",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "{root}\\tests\\release\\windows_package.ps1",
+          "-ServerOnly"
+        ]
       ]
     },
     "release-linux": {
       "description": "Linux packaging: desktop release build, headless/UI .deb and embed packages, package inspection, optional install smoke.",
       "budget_s": 1200,
       "platform": "linux",
-      "requires": ["linux", "cargo", "dpkg"],
+      "requires": [
+        "linux",
+        "cargo",
+        "dpkg"
+      ],
       "commands": [
-        ["cargo", "test", "--manifest-path", "desktop/Cargo.toml"],
-        ["bash", "tests/release/linux_package.sh", "--all"]
+        [
+          "cargo",
+          "test",
+          "--manifest-path",
+          "desktop/Cargo.toml"
+        ],
+        [
+          "bash",
+          "tests/release/linux_package.sh",
+          "--all"
+        ]
+      ]
+    },
+    "release-linux-arm64": {
+      "description": "Linux arm64 packaging: headless .deb and embed package built from the amd64 host.",
+      "budget_s": 900,
+      "platform": "linux",
+      "requires": [
+        "linux",
+        "go",
+        "dpkg"
+      ],
+      "commands": [
+        [
+          "bash",
+          "scripts/build_go.sh"
+        ],
+        [
+          "bash",
+          "tests/release/linux_package.sh",
+          "--headless",
+          "--arch",
+          "arm64"
+        ]
       ]
     },
     "bench": {
       "description": "Benchmark helper tests; never part of a correctness gate.",
       "budget_s": 120,
-      "include": ["bench/**"]
+      "include": [
+        "bench/**"
+      ]
     },
     "coverage": {
       "description": "Go package coverage report for review; not a correctness gate by itself.",
       "budget_s": 600,
-      "requires": ["go", "linux"],
+      "requires": [
+        "go",
+        "linux"
+      ],
       "go": true,
       "go_coverage": true,
-      "go_packages": ["./..."]
+      "go_packages": [
+        "./..."
+      ]
     }
   }
 }

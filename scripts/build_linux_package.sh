@@ -2,7 +2,11 @@
 # Build Linux runtime and desktop packages.
 #
 # Usage:
-#   bash scripts/build_linux_package.sh [--headless|--ui|--all] [--out DIR]
+#   bash scripts/build_linux_package.sh [--headless|--ui|--all] [--arch ARCH] [--out DIR]
+#
+# --arch amd64|arm64 selects the target. UI packages are only built on a host
+# of the same architecture; requesting --all for another arch builds the
+# headless runtime and embed package instead.
 #
 # Inputs:
 #   dist/go/flashcli-linux-<arch>
@@ -11,22 +15,24 @@
 #   dist/go/flashserver-setup-linux-<arch>
 #
 # Outputs (dist/linux by default):
-#   flashserver_<version>_<arch>.deb             headless runtime
-#   flashcli-desktop_<version>_<arch>.deb        UI + shared runtime
-#   flashserver-embed-<version>-linux-<arch>.tar.gz
-#   flashcli-desktop-<version>-linux-<arch>.tar.gz
+#   flashserver-linux-<arch>.deb                 headless runtime
+#   flashcli-desktop-linux-<arch>.deb            UI + shared runtime
+#   flashserver-embed-linux-<arch>.tar.gz
+#   flashcli-desktop-linux-<arch>.tar.gz
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/dist/linux"
 GO_DIST="${FLASHCLI_GO_DIST:-$ROOT/dist/go}"
 MODE="all"
+TARGET_ARCH=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --headless) MODE="headless"; shift ;;
     --ui) MODE="ui"; shift ;;
     --all) MODE="all"; shift ;;
+    --arch) TARGET_ARCH="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     -h|--help)
       sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
@@ -45,12 +51,27 @@ cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/desktop/Cargo.toml"
 prefix="$(cut -d. -f1-3 <<<"$version")"
 [ "$cargo_version" = "$prefix" ] || die "desktop/Cargo.toml version $cargo_version != pyproject prefix $prefix"
 
-arch="$(uname -m)"
-case "$arch" in
-  x86_64|amd64) arch="x86_64"; deb_arch="amd64" ;;
-  aarch64|arm64) arch="arm64"; deb_arch="arm64" ;;
-  *) die "unsupported architecture: $arch" ;;
+host_arch="$(uname -m)"
+case "$host_arch" in
+  x86_64|amd64) host_arch="x86_64"; host_deb_arch="amd64" ;;
+  aarch64|arm64) host_arch="arm64"; host_deb_arch="arm64" ;;
+  *) die "unsupported host architecture: $host_arch" ;;
 esac
+if [ -n "$TARGET_ARCH" ]; then
+  case "$TARGET_ARCH" in
+    x86_64|amd64) arch="x86_64"; deb_arch="amd64" ;;
+    aarch64|arm64) arch="arm64"; deb_arch="arm64" ;;
+    *) die "unsupported --arch: $TARGET_ARCH" ;;
+  esac
+else
+  arch="$host_arch"
+  deb_arch="$host_deb_arch"
+fi
+if [ "$deb_arch" != "$host_deb_arch" ] && { [ "$MODE" = "ui" ] || [ "$MODE" = "all" ]; }; then
+  [ "$MODE" = "ui" ] && die "UI packages for $deb_arch must be built on an $deb_arch host"
+  echo "note: $deb_arch UI packages need an $deb_arch host; building headless only" >&2
+  MODE="headless"
+fi
 
 require_go() {
   local name="$1"

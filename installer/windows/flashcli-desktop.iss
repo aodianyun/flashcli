@@ -83,6 +83,32 @@ Filename: "{app}\flashcli-desktop.exe"; Description: "Launch flashcli desktop"; 
 const
   CrLf = #13#10;
 
+// The UI and headless variants share the same WSL runtime/state and must not
+// be installed side by side. Block the second variant explicitly instead of
+// letting two uninstallers and two autostart tasks fight over one runtime.
+function OtherProductInstalled: Boolean;
+var
+  Key: String;
+begin
+#ifdef ServerOnly
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E21}_is1';
+#else
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E22}_is1';
+#endif
+  Result := RegKeyExists(HKLM, Key) or RegKeyExists(HKCU, Key);
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := True;
+  if OtherProductInstalled then
+  begin
+    MsgBox('flashcli-desktop and flashcli-server are mutually exclusive.' + CrLf +
+      CrLf + 'Uninstall the other variant before installing this one.', mbError, MB_OK);
+    Result := False;
+  end;
+end;
+
 var
   PurgeModels: Boolean;
   RemoveCLI: Boolean;

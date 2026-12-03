@@ -219,7 +219,8 @@ Host releases are **incremental**: keep every published release and tag; remove 
    Inno installers and writes `dist/windows-package.json` and
    `dist/windows-server-package.json` evidence. `bash scripts/test.sh release-linux`
    on Ubuntu 22.04 builds the Linux headless/UI/embed packages and writes
-   `dist/linux-package.json`. Add `-InstallSmoke` on Windows or
+   `dist/linux-package.json`; `bash scripts/test.sh release-linux-arm64` builds
+   the arm64 headless/embed packages and writes `dist/linux-package-arm64.json`. Add `-InstallSmoke` on Windows or
    `FLASHCLI_LINUX_INSTALL_SMOKE=1` on Linux to install and verify.
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).

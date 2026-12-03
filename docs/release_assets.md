@@ -12,18 +12,22 @@ versioning, and publish rules remain authoritative in
 |---|---|---|
 | `flashcli-desktop-setup-windows-amd64.exe` | Windows | Desktop UI + shared WSL runtime + control agent |
 | `flashcli-server-setup-windows-amd64.exe` | Windows | Headless shared WSL runtime + control agent |
-| `flashcli-desktop-linux-amd64.deb` | Linux | Desktop UI + shared runtime + control agent |
-| `flashserver-linux-amd64.deb` | Linux | Headless shared runtime + control agent |
+| `flashcli-desktop-linux-amd64.deb` | Linux amd64 | Desktop UI + shared runtime + control agent |
+| `flashserver-linux-amd64.deb` | Linux amd64 | Headless shared runtime + control agent |
+| `flashserver-linux-arm64.deb` | Linux arm64 | Headless shared runtime + control agent |
 
-The Windows UI and headless installers are mutually exclusive. The Linux UI and
-headless packages are mutually exclusive. Both variants use the same runtime
-state and service names, so installing one replaces the other.
+The Windows UI and headless installers are mutually exclusive and the installer
+blocks the other variant. The Linux UI and headless packages are mutually
+exclusive through package Conflicts. Both variants use the same runtime state
+and service names. Linux arm64 currently ships the headless runtime and embed
+package; the UI package is built on an arm64 host.
 
 ## 2. Host-embed packages
 
 | Asset | Platform | Contents |
 |---|---|---|
-| `flashserver-embed-linux-amd64.tar.gz` | Linux | setup, payload, bundle source, optional UI |
+| `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | setup, payload, bundle source, optional UI |
+| `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | setup, payload, bundle source |
 | `flashserver-embed-windows-amd64.zip` | Windows | setup, Linux payload, bundle source, optional UI |
 
 A host installer runs the bundled `flashserver-setup` once, then uses the
@@ -42,9 +46,12 @@ not install a second runtime.
 ## 4. Build
 
 ```bash
-# Linux (headless + UI + embed)
+# Linux (headless + UI + embed), built on Ubuntu 22.04
 bash scripts/build_go.sh
 bash scripts/build_linux_package.sh --all
+
+# Linux arm64 headless + embed (from an amd64 host)
+bash scripts/build_linux_package.sh --headless --arch arm64
 
 # Windows (UI)
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1
@@ -58,16 +65,22 @@ the amd64 Linux payload and the Windows agent.
 
 ## 5. Evidence and upload
 
-- Linux: `dist/linux-package.json` from `tests/release/linux_package.sh`.
+- Linux amd64: `dist/linux-package.json` from `tests/release/linux_package.sh`.
+- Linux arm64: `dist/linux-package-arm64.json` from
+  `tests/release/linux_package.sh --headless --arch arm64`.
 - Windows UI: `dist/windows-package.json`.
 - Windows headless: `dist/windows-server-package.json`.
 
 `release_go.sh` accepts the assets and rejects missing/stale evidence on upload:
 
 ```bash
+FLASHCLI_LINUX_EVIDENCE=dist/linux-package.json:dist/linux-package-arm64.json \
 bash scripts/release_go.sh --upload \
   --linux-package dist/linux/flashserver-linux-amd64.deb \
   --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
+  --linux-package dist/linux/flashserver-linux-arm64.deb \
+  --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
+  --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
   --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
   --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe
 ```

@@ -13,26 +13,44 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="all"
 BUILD=1
-for arg in "$@"; do
-  case "$arg" in
-    --headless|--ui|--all) MODE="${arg#--}" ;;
-    --no-build) BUILD=0 ;;
-    *) echo "unknown option: $arg" >&2; exit 2 ;;
+TARGET_ARCH=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --headless|--ui|--all) MODE="${1#--}"; shift ;;
+    --no-build) BUILD=0; shift ;;
+    --arch) TARGET_ARCH="$2"; shift 2 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/pyproject.toml" | head -n1)"
 [ -n "$version" ] || { echo "cannot read version" >&2; exit 1; }
-arch="$(uname -m)"
-case "$arch" in
-  x86_64|amd64) arch="x86_64"; deb_arch="amd64" ;;
-  aarch64|arm64) arch="arm64"; deb_arch="arm64" ;;
-  *) echo "unsupported architecture: $arch" >&2; exit 1 ;;
+host_arch="$(uname -m)"
+case "$host_arch" in
+  x86_64|amd64) host_arch="x86_64"; host_deb_arch="amd64" ;;
+  aarch64|arm64) host_arch="arm64"; host_deb_arch="arm64" ;;
+  *) echo "unsupported host architecture: $host_arch" >&2; exit 1 ;;
 esac
+if [ -n "$TARGET_ARCH" ]; then
+  case "$TARGET_ARCH" in
+    x86_64|amd64) arch="x86_64"; deb_arch="amd64" ;;
+    aarch64|arm64) arch="arm64"; deb_arch="arm64" ;;
+    *) echo "unsupported --arch: $TARGET_ARCH" >&2; exit 1 ;;
+  esac
+else
+  arch="$host_arch"
+  deb_arch="$host_deb_arch"
+fi
+if [ "$deb_arch" != "$host_deb_arch" ] && [ "$MODE" != "headless" ]; then
+  echo "note: $deb_arch UI packages need an $deb_arch host; checking headless only"
+  MODE="headless"
+fi
 
 out="$ROOT/dist/linux"
 if [ "$BUILD" = "1" ]; then
-  bash "$ROOT/scripts/build_linux_package.sh" "--$MODE"
+  args=("--$MODE")
+  [ -n "$TARGET_ARCH" ] && args+=("--arch" "$deb_arch")
+  bash "$ROOT/scripts/build_linux_package.sh" "${args[@]}"
 fi
 
 headless_deb="$out/flashserver-linux-${deb_arch}.deb"
@@ -98,7 +116,7 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "ui" ]; then
 fi
 
 smoke=0
-if [ "${FLASHCLI_LINUX_INSTALL_SMOKE:-0}" = "1" ]; then
+if [ "${FLASHCLI_LINUX_INSTALL_SMOKE:-0}" = "1" ] && [ "$deb_arch" = "$host_deb_arch" ]; then
   [ "$(id -u)" = "0" ] || { echo "install smoke requires root" >&2; exit 1; }
   dpkg -i "$headless_deb"
   systemctl is-active flashserver || { echo "flashserver not active" >&2; exit 1; }
@@ -127,7 +145,8 @@ for kind, path in (("headless", headless), ("ui", ui), ("embed", embed)):
         "install_smoke": bool(int(smoke)) and kind in ("headless", "ui"),
     })
 record = {"version": version, "arch": arch_deb, "packages": packages}
-target = os.path.join(os.path.dirname(out), "linux-package.json")
+name = "linux-package.json" if arch_deb == "amd64" else f"linux-package-{arch_deb}.json"
+target = os.path.join(os.path.dirname(out), name)
 with open(target, "w", encoding="utf-8") as fh:
     json.dump(record, fh, indent=2)
     fh.write("\n")

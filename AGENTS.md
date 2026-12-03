@@ -44,6 +44,7 @@ bash scripts/test.sh flashhub   # live FlashHub/PyPI contracts
 bash scripts/test.sh github     # uv GitHub release fallback
 bash scripts/test.sh release    # full release gate + GPU scheduler matrix when a GPU is visible
 bash scripts/test.sh release-linux  # Linux desktop + headless/UI/embed package gate
+bash scripts/test.sh release-linux-arm64  # Linux arm64 headless/embed package gate
 bash scripts/test.sh release-gpu  # release with the GPU scheduler matrix required (fails without a GPU)
 python scripts/test.py release-windows  # Windows: desktop release + real Inno Setup installer
 bash scripts/test.sh coverage   # Go coverage report (review, not a gate)
