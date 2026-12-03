@@ -3,8 +3,8 @@
 <p align="right"><a href="flashserver-desktop.md">English</a> · <strong>简体中文</strong></p>
 
 Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不用 WebView，无控制台窗口）。
-实时状态走 `/api/v1/ws`，命令走 HTTP。Windows 每个会话只运行一个实例：再次启动会唤醒
-已有窗口并退出。Linux 使用共享 `flashserver` 运行时和 systemd 服务；客户端可用
+实时状态走 `/api/v1/ws`，命令走 HTTP。每个用户会话只运行一个实例：再次启动会尝试
+唤醒已有窗口并退出。Linux 使用共享 `flashserver` 运行时和 systemd 服务；客户端可用
 `--api-url` 或 `FLASHCLI_DESKTOP_API_URL` 指向非默认端点。
 安装与自行构建见 [../desktop/README.md](../desktop/README.md)。
 

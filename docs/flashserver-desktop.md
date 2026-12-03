@@ -4,10 +4,11 @@
 
 The Windows and Linux packages ship `flashcli-desktop`, a Rust + egui/eframe
 client (no WebView, no console window). It streams live state over `/api/v1/ws`
-and uses HTTP for commands. On Windows only one instance runs per session;
-launching the executable again focuses the existing window and exits. Linux
-uses the shared `flashserver` runtime and systemd service; the client can target
-a non-default endpoint with `--api-url` or `FLASHCLI_DESKTOP_API_URL`.
+and uses HTTP for commands. One instance runs per user session; launching the
+executable again focuses the existing window when the desktop environment allows
+it and exits. Linux uses the shared `flashserver` runtime and systemd service;
+the client can target a non-default endpoint with `--api-url` or
+`FLASHCLI_DESKTOP_API_URL`.
 Install/build details are in [../desktop/README.md](../desktop/README.md).
 
 ## Features

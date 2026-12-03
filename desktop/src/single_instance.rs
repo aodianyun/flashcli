@@ -80,7 +80,96 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::fs;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::sync::OnceLock;
+
+    /// Keeps the listening socket alive for the process lifetime.
+    static HOLDER: OnceLock<UnixListener> = OnceLock::new();
+
+    fn socket_path(scope: &str) -> PathBuf {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for byte in scope.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let dir = if scope == "default" || scope.is_empty() {
+            std::env::temp_dir()
+        } else {
+            PathBuf::from(scope)
+        };
+        let _ = fs::create_dir_all(&dir);
+        dir.join(format!("single-instance-{hash:016x}.sock"))
+    }
+
+    /// Returns true when another live process already owns the socket.
+    fn acquire(path: &PathBuf) -> bool {
+        for _ in 0..2 {
+            match UnixListener::bind(path) {
+                Ok(listener) => {
+                    let _ = HOLDER.set(listener);
+                    return false;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                    if UnixStream::connect(path).is_ok() {
+                        return true;
+                    }
+                    // Stale socket left by a crash: remove and retry.
+                    let _ = fs::remove_file(path);
+                }
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    pub(crate) fn focus_existing_instance(scope: &str) -> bool {
+        if !acquire(&socket_path(scope)) {
+            return false;
+        }
+        focus_window();
+        true
+    }
+
+    /// Best-effort focus; the client still exits when no window tool is
+    /// installed, so the single-instance guarantee holds either way.
+    fn focus_window() {
+        let attempts: &[(&str, &[&str])] = &[
+            ("wmctrl", &["-a", "flashcli-desktop"]),
+            ("xdotool", &["search", "--name", "flashcli-desktop", "windowactivate"]),
+        ];
+        for (program, args) in attempts {
+            if Command::new(program)
+                .args(*args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+            {
+                return;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn acquire_for_test(name: &str) -> bool {
+        acquire(&socket_path(name))
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+mod platform {
+    pub(crate) fn focus_existing_instance(_scope: &str) -> bool {
+        false
+    }
+}
+
+#[cfg(not(unix))]
 mod platform {
     pub(crate) fn focus_existing_instance(_scope: &str) -> bool {
         false
@@ -91,3 +180,6 @@ pub(crate) use platform::focus_existing_instance;
 
 #[cfg(all(windows, test))]
 pub(crate) use platform::{acquire_for_test, instance_name_for_test};
+
+#[cfg(all(target_os = "linux", test))]
+pub(crate) use platform::acquire_for_test;

@@ -342,6 +342,20 @@ fn single_instance_guard_detects_a_second_owner() {
     assert!(single_instance::acquire_for_test(&name));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn single_instance_guard_detects_a_second_owner() {
+    let scope = std::env::temp_dir().join(format!(
+        "flashcli-desktop-single-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&scope);
+    let scope = scope.to_string_lossy().into_owned();
+    assert!(!single_instance::acquire_for_test(&scope));
+    assert!(single_instance::acquire_for_test(&scope));
+    let _ = std::fs::remove_dir_all(&scope);
+}
+
 #[test]
 fn hub_preload_request_pins_the_listed_version() {
     let v = serde_json::json!({
