@@ -141,7 +141,7 @@ def test_release_build_covers_every_published_asset(release_assets: ReleaseAsset
 def test_installer_scripts_syntax() -> None:
     assert shutil.which("sh"), "release profile requires sh"
     assert shutil.which("bash"), "release profile requires bash"
-    for script in ["install.sh", "auto_install.sh"]:
+    for script in ["install.sh", "auto_install.sh", "install_linux.sh"]:
         proc = subprocess.run(["sh", "-n", str(ROOT / script)], capture_output=True, text=True)
         assert proc.returncode == 0, f"{script}: {proc.stderr}"
     for script in [

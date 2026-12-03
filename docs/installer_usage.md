@@ -44,6 +44,9 @@ flashcli-server-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 
 ```bash
 sudo apt install ./flashcli-desktop-linux-amd64.deb
+# or download and install the latest release:
+curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_linux.sh \
+  | sudo sh -s -- --desktop
 ```
 
 The package installs the desktop client and ensures the shared runtime. Open
@@ -53,6 +56,9 @@ The package installs the desktop client and ensures the shared runtime. Open
 
 ```bash
 sudo apt install ./flashserver-linux-amd64.deb
+# or:
+curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_linux.sh \
+  | sudo sh -s -- --headless
 ```
 
 The package installs only the shared runtime and control agent:

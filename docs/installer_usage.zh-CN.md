@@ -40,6 +40,9 @@ flashcli-server-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 
 ```bash
 sudo apt install ./flashcli-desktop-linux-amd64.deb
+# 或下载并安装最新 release：
+curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_linux.sh \
+  | sudo sh -s -- --desktop
 ```
 
 安装桌面客户端并确保共享运行时。安装后从应用菜单打开 **flashcli Desktop**。
@@ -48,6 +51,9 @@ sudo apt install ./flashcli-desktop-linux-amd64.deb
 
 ```bash
 sudo apt install ./flashserver-linux-amd64.deb
+# 或：
+curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_linux.sh \
+  | sudo sh -s -- --headless
 ```
 
 只安装共享运行时和控制 Agent：
