@@ -96,6 +96,15 @@ func removeWindowsUninstallArtifacts(ctx context.Context, i *installer, opts Opt
 		i.printf("logon task removal returned: %v\n", err)
 	}
 	_ = os.Remove(WindowsStatePath("wsl-keepalive.vbs"))
+	agentTask := "flashserver-agent"
+	agentCmd := exec.CommandContext(ctx, sysExe("schtasks.exe"), "/Delete", "/F", "/TN", agentTask)
+	agentCmd.Stdout = diag
+	agentCmd.Stderr = diag
+	_ = agentCmd.Run()
+	_ = exec.CommandContext(ctx, sysExe("taskkill.exe"), "/F", "/IM", "flashserver-agent.exe").Run()
+	if dir := WindowsStatePath("agent"); dir != "" {
+		_ = os.RemoveAll(dir)
+	}
 	_ = exec.CommandContext(ctx, sysExe("netsh.exe"),
 		"advfirewall", "firewall", "delete", "rule", "name=FlashServer models").Run()
 	if opts.PurgeSettings {

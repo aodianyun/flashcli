@@ -51,6 +51,14 @@ type Options struct {
 	EnableAutostart  bool
 	DisableAutostart bool
 	PathEnv          string
+	// Agent installs the local control plane (flashserver-agent) alongside the
+	// runtime. Linux registers a systemd unit; Windows installs are handled by
+	// the Windows package layer.
+	Agent            bool
+	AgentServiceName string
+	AgentListen      string
+	AgentControlFile string
+	AgentAPIURL      string
 	// DeviceID is injected into the WSL service environment on Windows so the
 	// internal FlashHub identity survives WSL re-creation. Never persisted.
 	DeviceID string
@@ -129,6 +137,18 @@ func normalizeOptions(env Env, opts Options) Options {
 	}
 	if opts.ConfigPath == "" {
 		opts.ConfigPath = "/etc/flashserver/config.json"
+	}
+	if opts.AgentServiceName == "" {
+		opts.AgentServiceName = "flashserver-agent"
+	}
+	if opts.AgentListen == "" {
+		opts.AgentListen = "127.0.0.1:0"
+	}
+	if opts.AgentControlFile == "" {
+		opts.AgentControlFile = "/run/flashcli/control.json"
+	}
+	if opts.AgentAPIURL == "" {
+		opts.AgentAPIURL = "http://" + opts.Addr
 	}
 	return opts
 }

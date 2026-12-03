@@ -155,3 +155,17 @@ func TestDistroMarkerAndKeepaliveScript(t *testing.T) {
 		t.Fatalf("dry-run script: %v", err)
 	}
 }
+
+func TestAgentAPIURL(t *testing.T) {
+	cases := map[string]string{
+		"":               "http://127.0.0.1:8790",
+		"127.0.0.1:8790": "http://127.0.0.1:8790",
+		"0.0.0.0:18790":  "http://127.0.0.1:18790",
+		"[::]:9000":      "http://127.0.0.1:9000",
+	}
+	for in, want := range cases {
+		if got := agentAPIURL(Options{Addr: in}); got != want {
+			t.Fatalf("agentAPIURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

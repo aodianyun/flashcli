@@ -188,6 +188,9 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 			return err
 		}
 		ensureModelFirewall(ctx, &i)
+		if err := installWindowsAgent(ctx, opts, &i); err != nil {
+			return err
+		}
 		return nil
 	}); err != nil {
 		return err
@@ -681,6 +684,107 @@ func wslRoot(ctx context.Context, opts Options, name string, args ...string) err
 
 // waitWSL blocks until the distro accepts a trivial command. A cold WSL
 // service rejects the first invocations, which used to make uninstall a no-op.
+// installWindowsAgent installs the Windows-side control agent as a hidden
+// logon task. The agent is a guard process; the runtime itself stays in WSL.
+func installWindowsAgent(ctx context.Context, opts Options, i *installer) error {
+	if !opts.Agent {
+		return nil
+	}
+	dir := WindowsStatePath("agent")
+	if dir == "" {
+		return fmt.Errorf("LOCALAPPDATA is not set")
+	}
+	if !opts.DryRun {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	dest := filepath.Join(dir, "flashserver-agent.exe")
+	src := filepath.Join(opts.BinDir, "flashserver-agent-windows-"+i.env.Arch+".exe")
+	if _, err := os.Stat(src); err != nil {
+		alt := filepath.Join(opts.BinDir, "flashserver-agent.exe")
+		if _, aerr := os.Stat(alt); aerr != nil {
+			return fmt.Errorf("missing %s or %s; include the Windows agent in the installer payload", src, alt)
+		}
+		src = alt
+	}
+	i.printf("install agent %s -> %s\n", src, dest)
+	if !opts.DryRun {
+		if err := copyWindowsFile(src, dest); err != nil {
+			return err
+		}
+	}
+
+	control := filepath.Join(dir, "control.json")
+	vbs := filepath.Join(dir, "flashserver-agent.vbs")
+	apiURL := agentAPIURL(opts)
+	if !opts.DryRun {
+		script := "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
+			"sh.Run \"" + strings.ReplaceAll(dest, `"`, `""`) +
+			" --listen 127.0.0.1:0 --control-file \"\"" + strings.ReplaceAll(control, `"`, `""`) + "\"\"" +
+			" --service " + strings.ReplaceAll(opts.ServiceName, `"`, `""`) +
+			" --distro " + strings.ReplaceAll(opts.Distro, `"`, `""`) +
+			" --api-url " + strings.ReplaceAll(apiURL, `"`, `""`) +
+			"\", 0, False\r\n"
+		if err := os.WriteFile(vbs, []byte(script), 0o644); err != nil {
+			return err
+		}
+	}
+
+	task := "flashserver-agent"
+	command := `wscript.exe //B "` + vbs + `"`
+	i.printf("create Windows logon task %s: %s\n", task, command)
+	if opts.DryRun {
+		return nil
+	}
+	user := currentUserQualified()
+	args := []string{"/Create", "/F", "/SC", "ONLOGON", "/TN", task, "/TR", command}
+	if user != "" {
+		args = append(args, "/RU", user, "/IT")
+	}
+	cmd := exec.CommandContext(ctx, sysExe("schtasks.exe"), args...)
+	cmd.Stdout = diag
+	cmd.Stderr = diag
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("create agent logon task: %w", err)
+	}
+	if err := exec.CommandContext(ctx, sysExe("schtasks.exe"), "/Run", "/TN", task).Run(); err != nil {
+		i.printf("warn: could not start agent logon task %s: %v\n", task, err)
+	}
+	return nil
+}
+
+func copyWindowsFile(src, dest string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func agentAPIURL(opts Options) string {
+	addr := strings.TrimSpace(opts.Addr)
+	if addr == "" {
+		addr = "127.0.0.1:8790"
+	}
+	if strings.HasPrefix(addr, "0.0.0.0:") {
+		addr = "127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
+	}
+	if strings.HasPrefix(addr, "[::]:") {
+		addr = "127.0.0.1:" + strings.TrimPrefix(addr, "[::]:")
+	}
+	return "http://" + addr
+}
+
 func waitWSL(ctx context.Context, opts Options) error {
 	deadline := time.Now().Add(60 * time.Second)
 	var lastErr error
