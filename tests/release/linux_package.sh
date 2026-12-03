@@ -35,9 +35,9 @@ if [ "$BUILD" = "1" ]; then
   bash "$ROOT/scripts/build_linux_package.sh" "--$MODE"
 fi
 
-headless_deb="$out/flashserver_${version}_${deb_arch}.deb"
-ui_deb="$out/flashcli-desktop_${version}_${deb_arch}.deb"
-embed_tar="$out/flashserver-embed-${version}-linux-${arch}.tar.gz"
+headless_deb="$out/flashserver-linux-${deb_arch}.deb"
+ui_deb="$out/flashcli-desktop-linux-${deb_arch}.deb"
+embed_tar="$out/flashserver-embed-linux-${deb_arch}.tar.gz"
 
 check_deb() {
   local deb="$1" pkg="$2" want_ui="$3"

@@ -164,7 +164,7 @@ if (-not (Test-Path $Installer)) { throw "missing $Installer" }
 Write-Host "[3/3] Windows installer ..."
 & $Installer -DistDir "dist\go" -OutDir $OutDir -ServerOnly:$ServerOnly
 
-$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64-v$Version.exe" } else { "flashcli-desktop-setup-windows-amd64-v$Version.exe" }
+$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
 $setup = Get-ChildItem (Join-Path $Root $OutDir) -Filter $setupName -File |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $setup) { throw "installer output not found in $OutDir" }

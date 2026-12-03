@@ -22,14 +22,14 @@ AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E22}
 AppName=flashcli-server
 DefaultDirName={autopf}\flashcli-server
 DefaultGroupName=flashcli-server
-OutputBaseFilename=flashcli-server-setup-windows-amd64-v{#AppVersion}
+OutputBaseFilename=flashcli-server-setup-windows-amd64
 UninstallDisplayIcon={app}\payload\flashserver-setup.exe
 #else
 AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E21}
 AppName=flashcli-desktop
 DefaultDirName={autopf}\flashcli-desktop
 DefaultGroupName=flashcli-desktop
-OutputBaseFilename=flashcli-desktop-setup-windows-amd64-v{#AppVersion}
+OutputBaseFilename=flashcli-desktop-setup-windows-amd64
 UninstallDisplayIcon={app}\flashcli-desktop.exe
 #endif
 AppVersion={#AppVersion}

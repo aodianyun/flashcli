@@ -60,10 +60,10 @@ Linux UI 必须在 Ubuntu 22.04 基线上构建。Windows 安装包内置 amd64 
 
 ```bash
 bash scripts/release_go.sh --upload \
-  --linux-package dist/linux/flashserver_<version>_amd64.deb \
-  --linux-package dist/linux/flashcli-desktop_<version>_amd64.deb \
-  --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe \
-  --windows-server-installer dist/windows/flashcli-server-setup-windows-amd64-v<version>.exe
+  --linux-package dist/linux/flashserver-linux-amd64.deb \
+  --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
+  --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
+  --windows-server-installer dist/windows/flashcli-server-setup-windows-amd64.exe
 ```
 
 ## 6. 验证

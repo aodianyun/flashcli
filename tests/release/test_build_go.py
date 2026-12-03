@@ -307,7 +307,7 @@ def test_install_sh_rejects_a_bad_release_checksum(
 def test_release_go_requires_windows_package_evidence(
     tmp_path: Path, release_assets: ReleaseAssets
 ) -> None:
-    fake = tmp_path / f"flashcli-desktop-setup-windows-amd64-v{release_assets.version}.exe"
+    fake = tmp_path / "flashcli-desktop-setup-windows-amd64.exe"
     fake.write_bytes(b"MZ")
     stage = tmp_path / "stage"
     proc = _run(
@@ -325,7 +325,7 @@ def test_release_go_requires_windows_package_evidence(
 def test_release_go_stages_linux_package(
     tmp_path: Path, release_assets: ReleaseAssets
 ) -> None:
-    package = tmp_path / f"flashserver_{release_assets.version}_amd64.deb"
+    package = tmp_path / "flashserver-linux-amd64.deb"
     package.write_bytes(b"!<arch>\n")
     evidence = tmp_path / "linux-package.json"
     evidence.write_text(
@@ -362,7 +362,7 @@ def test_release_go_stages_linux_package(
 def test_release_go_stages_windows_server_installer(
     tmp_path: Path, release_assets: ReleaseAssets
 ) -> None:
-    package = tmp_path / f"flashcli-server-setup-windows-amd64-v{release_assets.version}.exe"
+    package = tmp_path / "flashcli-server-setup-windows-amd64.exe"
     package.write_bytes(b"MZ")
     evidence = tmp_path / "windows-server-package.json"
     evidence.write_text(

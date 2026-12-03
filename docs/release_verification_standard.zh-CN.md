@@ -86,7 +86,7 @@ payload 的哈希。
    `dist/windows-package.json` 证据才是上传对象；`release_go.sh --upload` 会拒绝
    缺失、过期或未做安装验证的证据。
 
-   产物为 `dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe`，就是
+   产物为 `dist/windows/flashcli-desktop-setup-windows-amd64.exe`，就是
    第 8 步传给 `release_go.sh` 的文件。若手工重建，必须重跑 `release-windows`，
    确保证据与新哈希一致（`FLASHCLI_WINDOWS_EVIDENCE` 可覆盖证据路径）。
 6. **准备 release notes**（§5），以上一个已发布版本为基准。
@@ -95,7 +95,8 @@ payload 的哈希。
    ```bash
    bash scripts/release_go.sh --upload \
      --notes-file <notes.md> \
-     --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe
+     --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
+     --windows-server-installer dist/windows/flashcli-server-setup-windows-amd64.exe
    ```
 
    脚本会校验门禁、`main == origin/main` 且干净，在 HEAD 创建/推送 tag，构建并上传
@@ -148,11 +149,11 @@ payload 的哈希。
 | `flashserver-<os>-<arch>` | 常驻调度器 + 本地控制台 |
 | `flashserver-setup-<os>-<arch>` | 安装器后端（Linux systemd、Windows WSL2） |
 | `flashserver-agent-<os>-<arch>` | 本地控制面（Linux systemd / Windows WSL） |
-| `flashserver_<version>_<arch>.deb` | Linux 无 UI 运行时包 |
-| `flashcli-desktop_<version>_<arch>.deb` | Linux UI + 共享运行时包 |
+| `flashserver-linux-<arch>.deb` | Linux 无 UI 运行时包 |
+| `flashcli-desktop-linux-<arch>.deb` | Linux UI + 共享运行时包 |
 | `flashserver-embed-<version>-linux-<arch>.tar.gz` | Linux 宿主内嵌包 |
-| `flashcli-server-setup-windows-amd64-v<version>.exe` | Windows 无 UI 安装器 |
-| `flashcli-desktop-setup-windows-amd64-v<version>.exe` | Windows 桌面安装包 |
+| `flashcli-server-setup-windows-amd64.exe` | Windows 无 UI 安装器 |
+| `flashcli-desktop-setup-windows-amd64.exe` | Windows 桌面安装包 |
 
 - `scripts/build_go.sh` 只构建**发布** Go 资产：Linux amd64/arm64 + Windows setup。
   它不是测试构建。

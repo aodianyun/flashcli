@@ -43,7 +43,7 @@ flashcli-server-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ## 3. Linux with UI
 
 ```bash
-sudo apt install ./flashcli-desktop_<version>_amd64.deb
+sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
 The package installs the desktop client and ensures the shared runtime. Open
@@ -52,7 +52,7 @@ The package installs the desktop client and ensures the shared runtime. Open
 ## 4. Linux without UI
 
 ```bash
-sudo apt install ./flashserver_<version>_amd64.deb
+sudo apt install ./flashserver-linux-amd64.deb
 ```
 
 The package installs only the shared runtime and control agent:

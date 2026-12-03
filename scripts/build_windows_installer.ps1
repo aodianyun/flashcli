@@ -92,7 +92,7 @@ try {
     if ($ServerOnly) { $defines += "/DServerOnly" }
     & $Iscc.Source @defines $Iss
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-    $pattern = if ($ServerOnly) { "flashcli-server-setup-windows-amd64-v*.exe" } else { "flashcli-desktop-setup-windows-amd64-v*.exe" }
+    $pattern = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
     Get-ChildItem -Path $Out -Filter $pattern | Select-Object Name, Length
 } finally {
     Remove-Item -Recurse -Force $Payload -ErrorAction SilentlyContinue

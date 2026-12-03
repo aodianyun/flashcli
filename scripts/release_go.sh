@@ -5,7 +5,7 @@
 #   bash scripts/release_go.sh
 #   bash scripts/release_go.sh --upload
 #   bash scripts/release_go.sh --upload --notes-file dist/release-notes.md \
-#     --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe
+#     --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe
 #   FLASHCLI_GO_TARGETS="linux/amd64" bash scripts/release_go.sh
 #
 # Publishing (--upload):
@@ -19,9 +19,9 @@
 # Options:
 #   --upload                     Publish to GitHub + Gitee after building.
 #   --notes-file FILE            Release notes body (Markdown) for both hosts.
-#   --windows-installer FILE     Include flashcli-desktop-setup-windows-amd64-v<version>.exe as an asset.
+#   --windows-installer FILE     Include flashcli-desktop-setup-windows-amd64.exe as an asset.
 #   --windows-server-installer FILE
-#                                Include flashcli-server-setup-windows-amd64-v<version>.exe as an asset.
+#                                Include flashcli-server-setup-windows-amd64.exe as an asset.
 #   --linux-package FILE         Include a Linux runtime/desktop/embed package (repeatable).
 #   --linux-evidence FILE        Linux package evidence JSON (default dist/linux-package.json).
 #   --allow-non-target           Allow publishing from a branch other than the target.
@@ -140,8 +140,7 @@ STAGE="${FLASHCLI_RELEASE_STAGE:-$ROOT/dist/release}"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 
-WIN_ASSET="flashcli-desktop-setup-windows-amd64-v${VERSION}.exe"
-WIN_STABLE="flashcli-desktop-setup-windows-amd64.exe"
+WIN_ASSET="flashcli-desktop-setup-windows-amd64.exe"
 if [ -z "$WINDOWS_INSTALLER" ] && [ -n "${FLASHCLI_WINDOWS_INSTALLER:-}" ]; then
   WINDOWS_INSTALLER="$FLASHCLI_WINDOWS_INSTALLER"
 fi
@@ -181,12 +180,11 @@ ok = (
 )
 sys.exit(0 if ok else 1)
 PY
-  cp "$WINDOWS_INSTALLER" "$STAGE/$WIN_STABLE"
+  cp "$WINDOWS_INSTALLER" "$STAGE/$WIN_ASSET"
   echo "Windows installer sha256: $win_sha"
 fi
 
-WIN_SERVER_ASSET="flashcli-server-setup-windows-amd64-v${VERSION}.exe"
-WIN_SERVER_STABLE="flashcli-server-setup-windows-amd64.exe"
+WIN_SERVER_ASSET="flashcli-server-setup-windows-amd64.exe"
 if [ -n "$WINDOWS_SERVER_INSTALLER" ]; then
   [ -f "$WINDOWS_SERVER_INSTALLER" ] || die "Windows server installer not found: $WINDOWS_SERVER_INSTALLER"
   [ "$(basename "$WINDOWS_SERVER_INSTALLER")" = "$WIN_SERVER_ASSET" ] \
@@ -213,7 +211,7 @@ ok = (
 )
 sys.exit(0 if ok else 1)
 PY
-  cp "$WINDOWS_SERVER_INSTALLER" "$STAGE/$WIN_SERVER_STABLE"
+  cp "$WINDOWS_SERVER_INSTALLER" "$STAGE/$WIN_SERVER_ASSET"
   echo "Windows server installer sha256: $win_server_sha"
 fi
 
@@ -222,6 +220,11 @@ if [ "${#LINUX_PACKAGES[@]}" -gt 0 ]; then
     [ -f "$pkg" ] || die "Linux package not found: $pkg"
     base="$(basename "$pkg")"
     case "$base" in
+      "flashserver-linux-amd64.deb"|"flashserver-linux-arm64.deb"|\
+      "flashcli-desktop-linux-amd64.deb"|"flashcli-desktop-linux-arm64.deb"|\
+      "flashserver-embed-linux-amd64.tar.gz"|"flashserver-embed-linux-arm64.tar.gz"|\
+      "flashcli-desktop-linux-amd64.tar.gz"|"flashcli-desktop-linux-arm64.tar.gz")
+        stable="$base" ;;
       "flashserver_${VERSION}_amd64.deb") stable="flashserver-linux-amd64.deb" ;;
       "flashserver_${VERSION}_arm64.deb") stable="flashserver-linux-arm64.deb" ;;
       "flashcli-desktop_${VERSION}_amd64.deb") stable="flashcli-desktop-linux-amd64.deb" ;;

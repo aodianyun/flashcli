@@ -105,7 +105,7 @@ if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
 & (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -OutDir $OutDir
 if ($LASTEXITCODE -ne 0) { throw "build_windows_package.ps1 failed (exit $LASTEXITCODE)" }
 
-$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64-v$Version.exe" } else { "flashcli-desktop-setup-windows-amd64-v$Version.exe" }
+$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
 $setup = Get-ChildItem $Out -Filter $setupName -File |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $setup) { throw "installer output not found in $OutDir" }

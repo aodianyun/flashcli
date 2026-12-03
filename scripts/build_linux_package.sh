@@ -199,7 +199,7 @@ Homepage: https://github.com/aodianyun/flashcli
 Description: $description
 EOF
   write_runtime_scripts "$debroot"
-  local deb="$OUT/${pkg}_${version}_${deb_arch}.deb"
+  local deb="$OUT/${pkg}-linux-${deb_arch}.deb"
   dpkg-deb --build --root-owner-group "$debroot" "$deb" >/dev/null
   ( cd "$OUT" && sha256sum "$(basename "$deb")" >"$(basename "$deb").sha256" )
   echo "Debian: $deb"
@@ -207,7 +207,7 @@ EOF
 
 build_embed_tar() {
   local with_ui="$1"
-  local name="flashserver-embed-${version}-linux-${arch}"
+  local name="flashserver-embed-linux-${deb_arch}"
   local root="$stage/$name"
   mkdir -p "$root/payload"
   cp "$GO_DIST/flashserver-setup-linux-$deb_arch" "$root/flashserver-setup"
@@ -236,7 +236,7 @@ EOF
 }
 
 build_portable_ui_tar() {
-  local name="flashcli-desktop-${version}-linux-${arch}"
+  local name="flashcli-desktop-linux-${deb_arch}"
   local root="$stage/$name"
   mkdir -p "$root"
   cp "$ROOT/desktop/target/release/flashcli-desktop" "$root/"
@@ -265,6 +265,8 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "ui" ]; then
 fi
 if [ "$MODE" = "all" ] || [ "$MODE" = "headless" ]; then
   build_deb "flashserver" 0
+fi
+if [ "$MODE" = "headless" ]; then
   build_embed_tar 0
 fi
 

@@ -39,7 +39,7 @@ flashcli-server-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ## 3. Linux 带 UI
 
 ```bash
-sudo apt install ./flashcli-desktop_<version>_amd64.deb
+sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
 安装桌面客户端并确保共享运行时。安装后从应用菜单打开 **flashcli Desktop**。
@@ -47,7 +47,7 @@ sudo apt install ./flashcli-desktop_<version>_amd64.deb
 ## 4. Linux 不带 UI
 
 ```bash
-sudo apt install ./flashserver_<version>_amd64.deb
+sudo apt install ./flashserver-linux-amd64.deb
 ```
 
 只安装共享运行时和控制 Agent：
