@@ -18,6 +18,14 @@ func uninstallLinux(ctx context.Context, env Env, opts Options, out io.Writer) e
 	}
 	_ = i.run(ctx, "systemctl", "disable", "--now", opts.ServiceName)
 	_ = os.Remove(filepath.Join(systemdUnitDir, opts.ServiceName+".service"))
+	if opts.AgentServiceName != "" {
+		_ = i.run(ctx, "systemctl", "disable", "--now", opts.AgentServiceName)
+		_ = os.Remove(filepath.Join(systemdUnitDir, opts.AgentServiceName+".service"))
+		_ = os.Remove(filepath.Join(opts.Prefix, "bin", "flashserver-agent"))
+		if opts.AgentControlFile != "" {
+			_ = os.Remove(opts.AgentControlFile)
+		}
+	}
 	_ = i.run(ctx, "systemctl", "daemon-reload")
 	_ = os.Remove(opts.ConfigPath)
 	_ = os.Remove(filepath.Join(opts.Prefix, "bin", "flashserver"))

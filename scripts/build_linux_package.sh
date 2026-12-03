@@ -1,95 +1,101 @@
 #!/usr/bin/env bash
-# Build the native Linux (Ubuntu) desktop client and assemble packages.
+# Build Linux runtime and desktop packages.
 #
-#   bash scripts/build_linux_package.sh [OUT_DIR]
+# Usage:
+#   bash scripts/build_linux_package.sh [--headless|--ui|--all] [--out DIR]
 #
-# Produces:
-#   flashcli-desktop_<version>_<arch>.deb   (installs the binary, icon, launcher)
-#   flashcli-desktop-<version>-linux-<arch>.tar.gz   (portable archive)
+# Inputs:
+#   dist/go/flashcli-linux-<arch>
+#   dist/go/flashserver-linux-<arch>
+#   dist/go/flashserver-agent-linux-<arch>
+#   dist/go/flashserver-setup-linux-<arch>
 #
-# The server itself is installed separately with `sudo flashserver-setup`.
+# Outputs (dist/linux by default):
+#   flashserver_<version>_<arch>.deb             headless runtime
+#   flashcli-desktop_<version>_<arch>.deb        UI + shared runtime
+#   flashserver-embed-<version>-linux-<arch>.tar.gz
+#   flashcli-desktop-<version>-linux-<arch>.tar.gz
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="${1:-$ROOT/dist/linux}"
-DESKTOP="$ROOT/desktop"
+OUT="$ROOT/dist/linux"
+GO_DIST="${FLASHCLI_GO_DIST:-$ROOT/dist/go}"
+MODE="all"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --headless) MODE="headless"; shift ;;
+    --ui) MODE="ui"; shift ;;
+    --all) MODE="all"; shift ;;
+    --out) OUT="$2"; shift 2 ;;
+    -h|--help)
+      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+die() { echo "error: $*" >&2; exit 1; }
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/pyproject.toml" | head -n1)"
-if [[ -z "$version" ]]; then
-  echo "cannot read version from pyproject.toml" >&2
-  exit 1
-fi
-cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$DESKTOP/Cargo.toml" | head -n1)"
+[ -n "$version" ] || die "cannot read version from pyproject.toml"
+
+cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/desktop/Cargo.toml" | head -n1)"
 prefix="$(cut -d. -f1-3 <<<"$version")"
-if [[ "$cargo_version" != "$prefix" ]]; then
-  echo "desktop/Cargo.toml version $cargo_version != pyproject prefix $prefix; bump both" >&2
-  exit 1
-fi
+[ "$cargo_version" = "$prefix" ] || die "desktop/Cargo.toml version $cargo_version != pyproject prefix $prefix"
 
 arch="$(uname -m)"
 case "$arch" in
   x86_64|amd64) arch="x86_64"; deb_arch="amd64" ;;
   aarch64|arm64) arch="arm64"; deb_arch="arm64" ;;
-  *) echo "unsupported architecture: $arch" >&2; exit 1 ;;
+  *) die "unsupported architecture: $arch" ;;
 esac
 
-echo "flashcli Linux desktop package $version ($arch)"
-( cd "$DESKTOP" && cargo build --release )
+require_go() {
+  local name="$1"
+  [ -f "$GO_DIST/$name" ] || die "missing $GO_DIST/$name; run scripts/build_go.sh first"
+}
+
+require_go "flashcli-linux-$deb_arch"
+require_go "flashserver-linux-$deb_arch"
+require_go "flashserver-agent-linux-$deb_arch"
+require_go "flashserver-setup-linux-$deb_arch"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-
-# ---------- portable tarball ----------
-name="flashcli-desktop-${version}-linux-${arch}"
-pkg="$stage/$name"
-mkdir -p "$pkg"
-cp "$DESKTOP/target/release/flashcli-desktop" "$pkg/"
-cp "$DESKTOP/ui/icon.png" "$pkg/flashcli-desktop.png"
-cp "$DESKTOP/linux/flashcli-desktop.desktop" "$pkg/"
-
-cat >"$pkg/README.txt" <<EOF
-flashcli Desktop $version (Linux $arch)
-
-1. Install the server once:   sudo flashserver-setup
-2. Run the client:            ./flashcli-desktop
-3. Optional launcher (current user, no icon cache update needed):
-   install -Dm755 flashcli-desktop ~/.local/bin/flashcli-desktop
-   install -Dm644 flashcli-desktop.png ~/.local/share/icons/hicolor/256x256/apps/flashcli-desktop.png
-   install -Dm644 flashcli-desktop.desktop ~/.local/share/applications/flashcli-desktop.desktop
-
-The client starts/stops the systemd unit (via pkexec when not root) and has no
-WSL dependency.
-EOF
-
 mkdir -p "$OUT"
-archive="$OUT/$name.tar.gz"
-tar -C "$stage" -czf "$archive" "$name"
-( cd "$OUT" && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256" )
 
-# ---------- Debian package ----------
-deb_root="$stage/debroot"
-install -Dm755 "$DESKTOP/target/release/flashcli-desktop" "$deb_root/usr/bin/flashcli-desktop"
-install -Dm644 "$DESKTOP/ui/icon.png" "$deb_root/usr/share/icons/hicolor/256x256/apps/flashcli-desktop.png"
-install -Dm644 "$DESKTOP/linux/flashcli-desktop.desktop" "$deb_root/usr/share/applications/flashcli-desktop.desktop"
-mkdir -p "$deb_root/DEBIAN"
-installed_size="$(du -sk "$deb_root" | cut -f1)"
+create_bundle_tar() {
+  local dest="$1"
+  local src="$ROOT/flashcli-bundle"
+  local bundle_stage="$stage/bundle/flashcli-bundle"
+  [ -f "$src/pyproject.toml" ] || die "missing $src/pyproject.toml"
+  mkdir -p "$bundle_stage"
+  cp "$src/pyproject.toml" "$src/README.md" "$bundle_stage/"
+  cp -a "$src/src" "$bundle_stage/src"
+  find "$bundle_stage" -type f -name '*.pyc' -delete
+  find "$bundle_stage" -type d -name '__pycache__' -prune -exec rm -rf {} +
+  tar -C "$stage/bundle" -czf "$dest" flashcli-bundle
+}
 
-cat >"$deb_root/DEBIAN/control" <<EOF
-Package: flashcli-desktop
-Version: $version
-Section: utils
-Priority: optional
-Architecture: $deb_arch
-Installed-Size: $installed_size
-Maintainer: Flashcli <xiezhuolin@aodiansoft.com>
-Recommends: libgtk-3-0 | libgtk-3-0t64, libxkbcommon0, libgl1, libfontconfig1
-Description: flashcli desktop client
- Native egui desktop client for flashserver.
- Manages models, applications, logs and the local systemd service.
-EOF
+common_payload() {
+  local dest="$1"
+  mkdir -p "$dest"
+  cp "$GO_DIST/flashcli-linux-$deb_arch" "$dest/flashcli"
+  cp "$GO_DIST/flashserver-linux-$deb_arch" "$dest/flashserver"
+  cp "$GO_DIST/flashserver-agent-linux-$deb_arch" "$dest/flashserver-agent"
+  cp "$GO_DIST/flashserver-setup-linux-$deb_arch" "$dest/flashserver-setup"
+  chmod 755 "$dest"/*
+  create_bundle_tar "$dest/flashcli-bundle.tar.gz"
+}
 
-for script in postinst postrm; do
-  cat >"$deb_root/DEBIAN/$script" <<'EOF'
+write_runtime_scripts() {
+  local root="$1"
+  local debian="$root/DEBIAN"
+  mkdir -p "$debian"
+
+  cat >"$debian/postinst" <<'EOF'
 #!/bin/sh
 set -e
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -98,15 +104,169 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
 fi
+if [ -d /run/systemd/system ]; then
+  /usr/lib/flashserver/flashserver-setup --backend native \
+    --bin-dir /usr/lib/flashserver --prefix /usr --agent \
+    --agent-control-file /run/flashcli/control.json
+else
+  /usr/lib/flashserver/flashserver-setup --backend native \
+    --bin-dir /usr/lib/flashserver --prefix /usr --agent --no-service
+fi
 exit 0
 EOF
-  chmod 755 "$deb_root/DEBIAN/$script"
-done
 
-deb="$OUT/flashcli-desktop_${version}_${deb_arch}.deb"
-dpkg-deb --build --root-owner-group "$deb_root" "$deb" >/dev/null
-( cd "$OUT" && sha256sum "$(basename "$deb")" >"$(basename "$deb").sha256" )
+  cat >"$debian/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -x /usr/lib/flashserver/flashserver-setup ]; then
+  /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr \
+    --remove-cli --agent-service-name flashserver-agent || true
+fi
+exit 0
+EOF
 
-echo "Debian: $deb"
-echo "Tarball: $archive"
-echo "SHA256:  $(cut -d' ' -f1 "$deb.sha256")"
+  cat >"$debian/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = purge ]; then
+  rm -rf /etc/flashserver /run/flashcli
+fi
+exit 0
+EOF
+  chmod 755 "$debian"/postinst "$debian"/prerm "$debian"/postrm
+}
+
+ui_depends() {
+  local binary="$1"
+  if command -v dpkg-shlibdeps >/dev/null 2>&1; then
+    local work="$stage/shlibdeps"
+    mkdir -p "$work/debian"
+    printf '%s\n' 'Source: flashcli-desktop' '' 'Package: flashcli-desktop' 'Architecture: any' >"$work/debian/control"
+    local out
+    out="$(cd "$work" && dpkg-shlibdeps -O -e"$binary" 2>/dev/null | sed -n 's/^shlibs:Depends=//p' || true)"
+    if [ -n "$out" ]; then
+      echo "$out"
+      return 0
+    fi
+  fi
+  echo "libc6, libx11-6, libxkbcommon0, libgl1, libfontconfig1"
+}
+
+build_deb() {
+  local pkg="$1" with_ui="$2"
+  local root="$stage/debroot-$pkg"
+  local debroot="$root"
+  common_payload "$debroot/usr/lib/flashserver"
+
+  local depends="ca-certificates"
+  local recommends="systemd"
+  local conflicts=""
+  local replaces=""
+  local description="flashserver shared runtime
+ The flashserver scheduler and CLI with the local control agent."
+
+  if [ "$with_ui" = "1" ]; then
+    install -Dm755 "$ROOT/desktop/target/release/flashcli-desktop" "$debroot/usr/bin/flashcli-desktop"
+    install -Dm644 "$ROOT/desktop/ui/icon.png" "$debroot/usr/share/icons/hicolor/256x256/apps/flashcli-desktop.png"
+    install -Dm644 "$ROOT/desktop/linux/flashcli-desktop.desktop" "$debroot/usr/share/applications/flashcli-desktop.desktop"
+    depends="$(ui_depends "$debroot/usr/bin/flashcli-desktop"), libx11-6, libxkbcommon0, libwayland-client0, libgl1, libfontconfig1"
+    recommends="polkitd | policykit-1, desktop-file-utils, xdg-desktop-portal"
+    conflicts="flashserver"
+    replaces="flashserver"
+    description="flashcli desktop client and shared runtime
+ The flashcli desktop UI plus the shared flashserver runtime and control agent."
+  else
+    conflicts="flashcli-desktop"
+    replaces="flashcli-desktop"
+  fi
+
+  local installed_size
+  installed_size="$(du -sk "$debroot" | cut -f1)"
+  mkdir -p "$debroot/DEBIAN"
+  cat >"$debroot/DEBIAN/control" <<EOF
+Package: $pkg
+Version: $version
+Section: utils
+Priority: optional
+Architecture: $deb_arch
+Depends: $depends
+Recommends: $recommends
+Conflicts: $conflicts
+Replaces: $replaces
+Installed-Size: $installed_size
+Maintainer: Flashcli <xiezhuolin@aodiansoft.com>
+Homepage: https://github.com/aodianyun/flashcli
+Description: $description
+EOF
+  write_runtime_scripts "$debroot"
+  local deb="$OUT/${pkg}_${version}_${deb_arch}.deb"
+  dpkg-deb --build --root-owner-group "$debroot" "$deb" >/dev/null
+  ( cd "$OUT" && sha256sum "$(basename "$deb")" >"$(basename "$deb").sha256" )
+  echo "Debian: $deb"
+}
+
+build_embed_tar() {
+  local with_ui="$1"
+  local name="flashserver-embed-${version}-linux-${arch}"
+  local root="$stage/$name"
+  mkdir -p "$root/payload"
+  cp "$GO_DIST/flashserver-setup-linux-$deb_arch" "$root/flashserver-setup"
+  cp "$GO_DIST/flashcli-linux-$deb_arch" "$root/payload/flashcli"
+  cp "$GO_DIST/flashserver-linux-$deb_arch" "$root/payload/flashserver"
+  cp "$GO_DIST/flashserver-agent-linux-$deb_arch" "$root/payload/flashserver-agent"
+  create_bundle_tar "$root/payload/flashcli-bundle.tar.gz"
+  chmod 755 "$root/flashserver-setup" "$root/payload"/*
+  if [ "$with_ui" = "1" ]; then
+    mkdir -p "$root/ui"
+    cp "$ROOT/desktop/target/release/flashcli-desktop" "$root/ui/"
+    cp "$ROOT/desktop/ui/icon.png" "$root/ui/flashcli-desktop.png"
+    cp "$ROOT/desktop/linux/flashcli-desktop.desktop" "$root/ui/"
+  fi
+  cat >"$root/README.txt" <<EOF
+flashserver embed ${version} (Linux ${arch})
+
+1. Run: sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --agent
+2. Read /run/flashcli/control.json for the control endpoint and token.
+3. Optional UI is under ui/.
+EOF
+  local archive="$OUT/$name.tar.gz"
+  tar -C "$stage" -czf "$archive" "$name"
+  ( cd "$OUT" && sha256sum "$(basename "$archive")" >"$(basename "$archive").sha256" )
+  echo "Embed:  $archive"
+}
+
+build_portable_ui_tar() {
+  local name="flashcli-desktop-${version}-linux-${arch}"
+  local root="$stage/$name"
+  mkdir -p "$root"
+  cp "$ROOT/desktop/target/release/flashcli-desktop" "$root/"
+  cp "$ROOT/desktop/ui/icon.png" "$root/flashcli-desktop.png"
+  cp "$ROOT/desktop/linux/flashcli-desktop.desktop" "$root/"
+  cat >"$root/README.txt" <<EOF
+flashcli Desktop ${version} (Linux ${arch})
+
+The shared runtime is installed separately with flashserver-setup.
+Run ./flashcli-desktop, or install the .desktop/icon for the current user.
+EOF
+  local archive="$OUT/$name.tar.gz"
+  tar -C "$stage" -czf "$archive" "$name"
+  ( cd "$OUT" && sha256sum "$(basename "$archive")" >"$(basename "$archive").sha256" )
+  echo "UI tar: $archive"
+}
+
+echo "flashcli Linux packages $version ($arch)"
+if [ "$MODE" = "ui" ] || [ "$MODE" = "all" ]; then
+  ( cd "$ROOT/desktop" && cargo build --release --locked )
+fi
+if [ "$MODE" = "all" ] || [ "$MODE" = "ui" ]; then
+  build_deb "flashcli-desktop" 1
+  build_portable_ui_tar
+  build_embed_tar 1
+fi
+if [ "$MODE" = "all" ] || [ "$MODE" = "headless" ]; then
+  build_deb "flashserver" 0
+  build_embed_tar 0
+fi
+
+echo "artifacts in $OUT"
+ls -1 "$OUT"

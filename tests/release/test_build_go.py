@@ -143,7 +143,13 @@ def test_installer_scripts_syntax() -> None:
     for script in ["install.sh", "auto_install.sh"]:
         proc = subprocess.run(["sh", "-n", str(ROOT / script)], capture_output=True, text=True)
         assert proc.returncode == 0, f"{script}: {proc.stderr}"
-    for script in ["scripts/build_go.sh", "scripts/release_go.sh", "scripts/verify_release.sh", "scripts/verify_e2e.sh"]:
+    for script in [
+        "scripts/build_go.sh",
+        "scripts/build_linux_package.sh",
+        "scripts/release_go.sh",
+        "scripts/verify_release.sh",
+        "scripts/verify_e2e.sh",
+    ]:
         proc = subprocess.run(["bash", "-n", str(ROOT / script)], capture_output=True, text=True)
         assert proc.returncode == 0, f"{script}: {proc.stderr}"
 
