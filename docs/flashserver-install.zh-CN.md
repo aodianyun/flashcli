@@ -57,6 +57,23 @@ sudo flashserver-setup --agent
 UI 与无 UI 包互斥。服务账户为 `flashserver`，共享缓存在
 `/var/lib/flashserver/.flashcli`。
 
+### 容器 / 没有 systemd 的主机
+
+安装器会检查 `/run/systemd/system`。如果不存在（常见于 Docker 容器），会安装
+二进制和配置，但跳过 systemd 单元并打印警告，而不是直接失败。安装结束时还会打印
+一个醒目的总结横幅和手动启动命令。此时安装 `systemd` 包也不能解决：systemd 必须是
+PID 1，需要 systemd 主机/VM，或用 systemd 作为 init 重建容器。可手动启动：
+
+```bash
+FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
+  --config /etc/flashserver/config.json
+/usr/bin/flashserver-agent --listen 127.0.0.1:0 \
+  --control-file /run/flashcli/control.json --service flashserver \
+  --api-url http://127.0.0.1:8790
+```
+
+桌面 UI 还需要显示服务；请用桌面 VM，或无头检查时使用 `xvfb-run`。
+
 ### 命令行参数
 
 | 参数 | 说明 |

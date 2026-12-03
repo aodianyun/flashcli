@@ -64,6 +64,26 @@ sudo flashserver-setup --agent
 The UI and headless packages are mutually exclusive. The service account is
 `flashserver`; its shared cache is `/var/lib/flashserver/.flashcli`.
 
+### Containers and hosts without systemd
+
+The installer checks `/run/systemd/system`. If it is absent (typical Docker
+container), it installs the binaries/config and skips the unit with a warning
+instead of failing. The package also prints a prominent final banner with the
+manual commands after setup. Installing the `systemd` package does not help: systemd
+must be PID 1, which requires a systemd host/VM or a container recreated with
+systemd as its init. Start manually:
+
+```bash
+FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
+  --config /etc/flashserver/config.json
+/usr/bin/flashserver-agent --listen 127.0.0.1:0 \
+  --control-file /run/flashcli/control.json --service flashserver \
+  --api-url http://127.0.0.1:8790
+```
+
+The desktop UI also needs a display server; use a desktop VM or `xvfb-run` for
+headless checks.
+
 ### CLI options
 
 | Flag | Purpose |

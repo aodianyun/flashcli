@@ -147,11 +147,33 @@ if [ -d /run/systemd/system ]; then
     --user flashserver --home /var/lib/flashserver/.flashcli \
     --agent-control-file /run/flashcli/control.json
 else
+  echo "WARNING: systemd is not running; installing flashcli without a service."
+  echo "WARNING: use a systemd host/VM for automatic startup, or start manually:"
+  echo "  FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver --config /etc/flashserver/config.json"
+  echo "  /usr/bin/flashserver-agent --listen 127.0.0.1:0 --control-file /run/flashcli/control.json --service flashserver --api-url http://127.0.0.1:8790"
   /usr/lib/flashserver/flashserver-setup --backend native \
     --bin-dir /usr/lib/flashserver --prefix /usr --agent --no-service \
     --user flashserver --home /var/lib/flashserver/.flashcli
 fi
 chown -R flashserver:flashserver /var/lib/flashserver
+if [ ! -d /run/systemd/system ]; then
+  cat <<'WARN'
+
+============================================================
+  IMPORTANT: systemd is NOT available on this host.
+  flashcli was installed WITHOUT a service and will NOT start at boot.
+  Start manually:
+    FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
+      --config /etc/flashserver/config.json
+    /usr/bin/flashserver-agent --listen 127.0.0.1:0 \
+      --control-file /run/flashcli/control.json --service flashserver \
+      --api-url http://127.0.0.1:8790
+  For automatic startup use a systemd VM/WSL, or a container with systemd
+  as PID 1.
+============================================================
+
+WARN
+fi
 exit 0
 EOF
 

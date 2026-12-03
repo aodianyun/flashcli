@@ -24,6 +24,14 @@ var linuxBundleDir = "/usr/local/share/flashcli"
 // resolveDistro is a no-op on Linux; WSL only exists on Windows.
 func resolveDistro(_ context.Context, _ Env, opts Options) Options { return opts }
 
+// systemdAvailable reports whether systemd is actually the service manager.
+// Containers often have systemctl installed but no /run/systemd/system; the
+// package must not pretend it can enable a unit there.
+func systemdAvailable() bool {
+	info, err := os.Stat("/run/systemd/system")
+	return err == nil && info.IsDir()
+}
+
 // installBundleSourceLinux extracts the packaged flashcli-bundle source and
 // points FLASHCLI_BUNDLE_PIP_SPEC at it, so bundle venvs do not need a git
 // checkout of the repository.
@@ -200,8 +208,20 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 			_ = os.Chown(opts.ConfigPath, uid, gid)
 		}
 	}
-	if opts.NoService {
-		i.printf("service install skipped; start manually: FLASHCLI_HOME=%s %s --config %s\n", opts.Home, filepath.Join(binDir, "flashserver"), opts.ConfigPath)
+	if opts.NoService || !systemdAvailable() {
+		i.printf("service install skipped; start manually:\n")
+		i.printf("  FLASHCLI_HOME=%s %s --config %s\n", opts.Home, filepath.Join(binDir, "flashserver"), opts.ConfigPath)
+		i.printf("  %s --listen 127.0.0.1:0 --control-file %s --service %s --api-url %s\n",
+			filepath.Join(binDir, "flashserver-agent"), opts.AgentControlFile, opts.ServiceName, opts.AgentAPIURL)
+		if !opts.NoService {
+			i.printf("\n")
+			i.printf("============================================================\n")
+			i.printf("  IMPORTANT: systemd is NOT available on this host.\n")
+			i.printf("  flashcli was installed WITHOUT a service and will NOT start at boot.\n")
+			i.printf("  Use a systemd VM/WSL for automatic startup, or start manually\n")
+			i.printf("  with the commands above.\n")
+			i.printf("============================================================\n\n")
+		}
 		return nil
 	}
 	unit := systemdUnit(opts, binDir)
