@@ -10,7 +10,8 @@
 
 param(
     [switch]$InstallSmoke,
-    [switch]$ServerOnly
+    [switch]$ServerOnly,
+    [switch]$SkipClient
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,40 +53,42 @@ foreach ($name in $RequiredAssets) {
     }
 }
 
-$cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
-if (Test-Path $cargoBin) { $env:PATH = "$cargoBin;$env:PATH" }
-if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
-    $rustup = Join-Path $env:USERPROFILE ".rustup\toolchains"
-    if (Test-Path $rustup) {
-        foreach ($toolchain in Get-ChildItem $rustup -Directory) {
-            $bin = Join-Path $toolchain.FullName "bin"
-            if (Test-Path (Join-Path $bin "cargo.exe")) {
-                $env:PATH = "$bin;$env:PATH"
-                break
+if (-not $ServerOnly -and -not $SkipClient) {
+    $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+    if (Test-Path $cargoBin) { $env:PATH = "$cargoBin;$env:PATH" }
+    if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
+        $rustup = Join-Path $env:USERPROFILE ".rustup\toolchains"
+        if (Test-Path $rustup) {
+            foreach ($toolchain in Get-ChildItem $rustup -Directory) {
+                $bin = Join-Path $toolchain.FullName "bin"
+                if (Test-Path (Join-Path $bin "cargo.exe")) {
+                    $env:PATH = "$bin;$env:PATH"
+                    break
+                }
             }
         }
     }
-}
-if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
-    throw "cargo not found; install the Rust MSVC toolchain"
-}
+    if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
+        throw "cargo not found; install the Rust MSVC toolchain"
+    }
 
-Write-Host "[1/3] desktop release build ..."
-Push-Location (Join-Path $Root "desktop")
-try {
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
+    Write-Host "[1/3] desktop release build ..."
+    Push-Location (Join-Path $Root "desktop")
     try {
-        & cargo build --release
-        $code = $LASTEXITCODE
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & cargo build --release
+            $code = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $previous
+        }
+        if ($code -ne 0) { throw "cargo build --release failed (exit $code)" }
     }
     finally {
-        $ErrorActionPreference = $previous
+        Pop-Location
     }
-    if ($code -ne 0) { throw "cargo build --release failed (exit $code)" }
-}
-finally {
-    Pop-Location
 }
 $ClientExe = Join-Path $Root "desktop\target\release\flashcli-desktop.exe"
 if (-not $ServerOnly) {
@@ -99,10 +102,10 @@ if (-not $ServerOnly) {
 }
 
 Write-Host "[2/3] Inno Setup installer ..."
-$OutDir = "dist\windows"
+$OutDir = if ($ServerOnly) { "dist\windows-server" } else { "dist\windows" }
 $Out = Join-Path $Root $OutDir
 if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
-& (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -OutDir $OutDir
+& (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -SkipClient:$SkipClient -OutDir $OutDir
 if ($LASTEXITCODE -ne 0) { throw "build_windows_package.ps1 failed (exit $LASTEXITCODE)" }
 
 $setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
