@@ -28,16 +28,17 @@ var (
 
 // Options configures the control-plane HTTP server.
 type Options struct {
-	Adapter       Adapter
-	Operator      Operator
-	Service       string
-	Version       string
-	MinCompatible string
-	APIURL        string
-	APIToken      string
-	Token         string
-	HealthTimeout time.Duration
-	PollInterval  time.Duration
+	Adapter           Adapter
+	Operator          Operator
+	Service           string
+	Version           string
+	MinCompatible     string
+	APIURL            string
+	APIToken          string
+	Token             string
+	HealthTimeout     time.Duration
+	PollInterval      time.Duration
+	HeartbeatInterval time.Duration
 }
 
 // Server is the local runtime control plane. It serializes lifecycle
@@ -67,6 +68,9 @@ func New(opts Options) *Server {
 	}
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = defaultPollInterval
+	}
+	if opts.HeartbeatInterval <= 0 {
+		opts.HeartbeatInterval = 15 * time.Second
 	}
 	return &Server{
 		opts:        opts,
@@ -479,7 +483,7 @@ func (s *Server) setStatus(st Status) Status {
 	s.status = st
 	for ch := range s.subscribers {
 		select {
-		case ch <- Event{Type: "status", Status: st}:
+		case ch <- Event{Type: "status", Status: &st}:
 		default:
 		}
 	}
@@ -619,9 +623,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if st, err := s.refresh(r.Context()); err == nil {
 		initial = st
 	}
-	writeSSE(w, flusher, Event{Type: "status", Status: initial})
+	writeSSE(w, flusher, Event{Type: "status", Status: &initial})
 
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(s.opts.HeartbeatInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -630,8 +634,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case ev := <-ch:
 			writeSSE(w, flusher, ev)
 		case <-ticker.C:
-			fmt.Fprint(w, ": keepalive\n\n")
-			flusher.Flush()
+			// Heartbeats are real events (not SSE comments) so clients can
+			// detect a dead Agent without parsing keepalive text.
+			st, _ := s.snapshot()
+			writeSSE(w, flusher, Event{Type: "heartbeat", Status: &st})
 		}
 	}
 }
@@ -644,7 +650,7 @@ func writeSSE(w http.ResponseWriter, flusher http.Flusher, ev Event) {
 	switch {
 	case ev.Progress != nil && ev.Progress.Seq > 0:
 		fmt.Fprintf(w, "id: %d\n", ev.Progress.Seq)
-	case ev.Status.Seq > 0:
+	case ev.Status != nil && ev.Status.Seq > 0:
 		fmt.Fprintf(w, "id: %d\n", ev.Status.Seq)
 	}
 	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)

@@ -5,6 +5,7 @@
 package runtimeclient
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -60,6 +61,13 @@ type Progress struct {
 type UpgradeRequest struct {
 	Version        string `json:"version"`
 	AllowDowngrade bool   `json:"allow_downgrade"`
+}
+
+// Event is one SSE event from GET /v1/runtime/events.
+type Event struct {
+	Type     string    `json:"type"`
+	Status   *Status   `json:"status,omitempty"`
+	Progress *Progress `json:"progress,omitempty"`
 }
 
 // Client talks to a running flashserver-agent.
@@ -179,6 +187,69 @@ func (c *Client) Upgrade(ctx context.Context, req UpgradeRequest) (Status, error
 		return st, err
 	}
 	return st, nil
+}
+
+// Events streams status/progress/heartbeat events until ctx is cancelled or
+// the connection closes. Returning an error from handle stops the stream.
+func (c *Client) Events(ctx context.Context, handle func(Event) error) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.BaseURL, "/")+"/v1/runtime/events", nil)
+	if err != nil {
+		return err
+	}
+	if c.Token != "" {
+		req.Header.Set("X-Flashcli-Token", c.Token)
+	}
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("events: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	var eventType string
+	var data strings.Builder
+	dispatch := func() error {
+		if eventType == "" && data.Len() == 0 {
+			return nil
+		}
+		var ev Event
+		if data.Len() > 0 {
+			if err := json.Unmarshal([]byte(data.String()), &ev); err != nil {
+				return fmt.Errorf("decode event: %w", err)
+			}
+		}
+		if ev.Type == "" {
+			ev.Type = eventType
+		}
+		eventType = ""
+		data.Reset()
+		return handle(ev)
+	}
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case line == "":
+			if err := dispatch(); err != nil {
+				return err
+			}
+		case strings.HasPrefix(line, "event:"):
+			eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		case strings.HasPrefix(line, "data:"):
+			if data.Len() > 0 {
+				data.WriteByte('\n')
+			}
+			data.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return dispatch()
 }
 
 // Logs returns the last tail lines of the service log.

@@ -68,6 +68,21 @@ absent / installing / starting / ready / stopping / stopped / upgrading
 failed / reboot_required / incompatible
 ```
 
+`GET /v1/runtime/events` emits three SSE event types:
+
+```text
+event: status     data: {"type":"status","status":{...}}
+event: progress   data: {"type":"progress","progress":{...}}
+event: heartbeat  data: {"type":"heartbeat","status":{...}}
+```
+
+A progress tick is `{schema, phase, percent, message, version, seq, updated_at}`.
+`percent` is 0-100. Stable phases: `preparing`, `downloading`, `verifying`,
+`installing`, `starting`, `checking_health`, `repairing`, `upgrading_agent`,
+`negotiating`, `done`, `failed`. Heartbeats are real events (default every 15s),
+not SSE comments, so a client can distinguish a quiet runtime from a dead Agent.
+The current snapshot is also available as `status.progress`.
+
 The first transport is loopback HTTP + SSE with a per-Agent token. A Unix socket
 or Windows named pipe adapter can be added later without changing the contract.
 

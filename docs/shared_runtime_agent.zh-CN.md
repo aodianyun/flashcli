@@ -50,6 +50,20 @@ absent / installing / starting / ready / stopping / stopped / upgrading
 failed / reboot_required / incompatible
 ```
 
+`GET /v1/runtime/events` 输出三类 SSE 事件：
+
+```text
+event: status     data: {"type":"status","status":{...}}
+event: progress   data: {"type":"progress","progress":{...}}
+event: heartbeat  data: {"type":"heartbeat","status":{...}}
+```
+
+进度结构为 `{schema, phase, percent, message, version, seq, updated_at}`，
+`percent` 为 0-100。稳定阶段：`preparing`、`downloading`、`verifying`、
+`installing`、`starting`、`checking_health`、`repairing`、`upgrading_agent`、
+`negotiating`、`done`、`failed`。心跳是真实事件（默认 15s），不是 SSE 注释，
+客户端可据此区分空闲运行时与 Agent 失联。当前快照也可通过 `status.progress` 获取。
+
 第一版传输为 loopback HTTP + SSE，并使用每个 Agent 独立的 token。后续可增加 Unix socket 或 Windows named pipe 适配器，不改变控制契约。
 
 ## 4. 共享运行时布局

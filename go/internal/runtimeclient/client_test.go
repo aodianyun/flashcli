@@ -82,6 +82,48 @@ func TestDiscoverAndOperations(t *testing.T) {
 	}
 }
 
+func TestEventsStream(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Flashcli-Token") != "secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`event: status
+data: {"type":"status","status":{"state":"ready"}}
+
+event: progress
+data: {"type":"progress","progress":{"phase":"downloading","percent":30}}
+
+event: heartbeat
+data: {"type":"heartbeat"}
+
+`))
+	}))
+	defer ts.Close()
+
+	client := &Client{BaseURL: ts.URL, Token: "secret"}
+	var got []Event
+	if err := client.Events(context.Background(), func(e Event) error {
+		got = append(got, e)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("events = %+v", got)
+	}
+	if got[0].Type != "status" || got[0].Status == nil || got[0].Status.State != "ready" {
+		t.Fatalf("status event = %+v", got[0])
+	}
+	if got[1].Type != "progress" || got[1].Progress == nil || got[1].Progress.Percent != 30 {
+		t.Fatalf("progress event = %+v", got[1])
+	}
+	if got[2].Type != "heartbeat" {
+		t.Fatalf("heartbeat event = %+v", got[2])
+	}
+}
+
 func TestDiscoverRejectsIncompleteEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "control.json")

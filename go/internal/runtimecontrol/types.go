@@ -75,7 +75,7 @@ type Progress struct {
 // for install/upgrade ticks, and "heartbeat" for keepalives.
 type Event struct {
 	Type     string    `json:"type"`
-	Status   Status    `json:"status,omitempty"`
+	Status   *Status   `json:"status,omitempty"`
 	Progress *Progress `json:"progress,omitempty"`
 }
 

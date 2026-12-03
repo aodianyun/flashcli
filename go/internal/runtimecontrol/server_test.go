@@ -501,6 +501,86 @@ func TestUpgradeInvalidVersion(t *testing.T) {
 	}
 }
 
+func readSSEEvent(t *testing.T, reader *bufio.Reader, want string) bool {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(line) == "event: "+want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestProgressEventsSSE(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &fakeOperator{}
+	srv := New(Options{
+		Adapter:           adapter,
+		Operator:          op,
+		Service:           "flashserver",
+		Version:           "1.0.13",
+		APIURL:            h.URL,
+		HealthTimeout:     2 * time.Second,
+		PollInterval:      5 * time.Millisecond,
+		HeartbeatInterval: time.Hour,
+	})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/runtime/events", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	reader := bufio.NewReader(resp.Body)
+	if !readSSEEvent(t, reader, "status") {
+		t.Fatal("no initial status event")
+	}
+
+	go func() {
+		_, _ = http.Post(ts.URL+"/v1/runtime/upgrade", "application/json", strings.NewReader(`{"version":"1.0.14"}`))
+	}()
+	if !readSSEEvent(t, reader, "progress") {
+		t.Fatal("no progress event")
+	}
+}
+
+func TestHeartbeatEventSSE(t *testing.T) {
+	srv := New(Options{
+		Adapter:           &fakeAdapter{installed: true},
+		Service:           "flashserver",
+		HealthTimeout:     time.Second,
+		PollInterval:      5 * time.Millisecond,
+		HeartbeatInterval: 25 * time.Millisecond,
+	})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/runtime/events", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	reader := bufio.NewReader(resp.Body)
+	if !readSSEEvent(t, reader, "heartbeat") {
+		t.Fatal("no heartbeat event")
+	}
+}
+
 func TestOperationErrors(t *testing.T) {
 	h := newHealthServer(new(atomic.Bool))
 	defer h.Close()
