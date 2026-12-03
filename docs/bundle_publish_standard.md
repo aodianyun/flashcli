@@ -570,6 +570,18 @@ Script mode must not load `.so` through environment variables or manual `dlopen`
 
 `RunEngine.load(checkpoint, preset, **options)` loads weights; `RunEngine.predict(...)` runs inference. `ServeEngine` always requires `model_id`, `load`, and `warmup`; chat capabilities require `chat`/`chat_stream` or `chat_async`/`chat_stream_async`. Declared capabilities may add `embed`, `moderate`, `transcribe`, `speech`, `generate_images`, video methods, `count_tokens`, and `realtime_session`. See [bundle_serve_protocols.md](bundle_serve_protocols.md) for the full contract and capability-to-endpoint mapping. Read defaults via `flashcli_bundle` helpers; do not duplicate manifest defaults in code.
 
+#### 4.3.1 `model` handling
+
+In engine mode, `model` is opaque: the host never guarantees that it equals the bundle's `model_id`. A bundle must never validate it against `model_id` — neither when served directly by `flashcli serve` nor when proxied by `flashserver`. Use `model_id` for identity and responses.
+
+| Frontend | `model` value | Bundle behavior |
+|---|---|---|
+| `flashserver` standard OpenAI/Anthropic routes | any value; the host resolves and selects the model | ignore for identity; never validate; responses use `model_id` |
+| `flashserver` custom path (`register_routes`) | forwarded as sent (a FlashHub `namespace/model` or a bundle ref); the `?model=` query is stripped | treat as opaque; never validate; ignore the query selector |
+| direct `flashcli serve` | any value; clients may send anything | treat as opaque; never validate; never return `model_not_found` |
+
+See [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2 and §5.0 for the protocol detail.
+
 ### 4.4 Script mode
 
 `def main(argv: list[str] | None = None) -> int | None` receives bundle flags; weights come from environment variables. `run_options`/`serve_options` are documentation-only in script mode.
@@ -664,6 +676,7 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 - [ ] `build.sources[]` present with `name` + `source` + `commit`; all environments use the same sources
 - [ ] Every `weights` and `extra_weights` revision is a full immutable commit SHA (no `main`/`master`/branch/tag)
 - [ ] `flashcli bundle validate` passes
+- [ ] Engine mode: `model` is opaque; the bundle never validates it against `model_id` (see §4.3.1)
 - [ ] Smoke `flashcli run` / `serve` on the target GPU
 - [ ] `dist/` is minimal: no dev artifacts, tests, refs, caches, unused model/frontend modules, or weights
 - [ ] `flash_rt/` contains only modules reachable from the entry and manifest-declared options

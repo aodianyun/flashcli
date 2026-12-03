@@ -73,7 +73,7 @@ The gateway is multi-model, so a custom request must select the resident model:
 - if the JSON/multipart body has a `model` field, that value selects the model (a FlashHub `namespace/model` or a bundle ref);
 - otherwise pass the selector as a query parameter: `?model=<model>` (used by GET/DELETE and by bodies that intentionally omit `model`, such as audio separation).
 
-The gateway resolves the resident model, strips the `model` query before forwarding, and leaves the path/body unchanged. The body/form `model` value is forwarded as sent, so bundles must treat it as opaque and must not validate it against `model_id`. Direct `flashcli serve` ignores the query.
+The gateway resolves the resident model, strips the `model` query before forwarding, and leaves the path/body unchanged. The body/form `model` value is forwarded as sent, so bundles must treat it as opaque and must not validate it against `model_id`. Direct `flashcli serve` ignores the query. The frontend/route matrix is in [bundle_publish_standard.md](bundle_publish_standard.md) §4.3.1.
 
 ### 1.3 Engine-mode defaults (host-owned)
 
