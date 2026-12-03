@@ -668,11 +668,34 @@ fn installer_kinds_follow_the_extension() {
     ));
     assert!(matches!(installer_kind("https://x/a.pkg"), InstallerKind::Pkg));
     assert!(matches!(
+        installer_kind("https://x/a.AppImage?token=1"),
+        InstallerKind::AppImage
+    ));
+    assert!(matches!(installer_kind("https://x/a.deb"), InstallerKind::Deb));
+    assert!(matches!(
+        installer_kind("https://x/a.rpm#frag"),
+        InstallerKind::Rpm
+    ));
+    assert!(matches!(
         installer_kind("https://example.com/demo"),
         InstallerKind::Page
     ));
-    assert!(installer_is_runnable(InstallerKind::Exe));
-    assert!(installer_is_runnable(InstallerKind::Msi));
+    if cfg!(windows) {
+        assert!(installer_is_runnable(InstallerKind::Exe));
+        assert!(installer_is_runnable(InstallerKind::Msi));
+    } else {
+        assert!(!installer_is_runnable(InstallerKind::Exe));
+        assert!(!installer_is_runnable(InstallerKind::Msi));
+    }
+    if cfg!(target_os = "linux") {
+        assert!(installer_is_runnable(InstallerKind::AppImage));
+        assert!(installer_is_runnable(InstallerKind::Deb));
+        assert!(installer_is_runnable(InstallerKind::Rpm));
+    } else {
+        assert!(!installer_is_runnable(InstallerKind::AppImage));
+        assert!(!installer_is_runnable(InstallerKind::Deb));
+        assert!(!installer_is_runnable(InstallerKind::Rpm));
+    }
     assert!(!installer_is_runnable(InstallerKind::Page));
 }
 
