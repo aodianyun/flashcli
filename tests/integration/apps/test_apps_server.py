@@ -91,13 +91,27 @@ class _Hub(BaseHTTPRequestHandler):
                 }
             ).encode()
         elif self.path.startswith("/api/v1/repos/a/one:1.0.0"):
+            manifest_size = len(json.dumps(BUNDLE_MANIFEST).encode())
+            run_py_size = len(RUN_PY.encode())
             files = [
-                {"download_url": f"http://127.0.0.1:{self.server.server_port}/repo/1/versions/1/flashcli-bundle.json",
-                 "file_name": "flashcli-bundle.json", "file_size": 1, "md5_hash": ""},
-                {"download_url": f"http://127.0.0.1:{self.server.server_port}/repo/1/versions/1/run.py",
-                 "file_name": "run.py", "file_size": 1, "md5_hash": ""},
-                {"download_url": f"http://127.0.0.1:{self.server.server_port}/repo/1/versions/1/checkpoint/model.bin",
-                 "file_name": "model.bin", "file_size": 16, "md5_hash": ""},
+                {
+                    "download_url": f"http://127.0.0.1:{self.server.server_port}/repo/1/versions/1/flashcli-bundle.json",
+                    "file_name": "flashcli-bundle.json",
+                    "file_size": manifest_size,
+                    "md5_hash": "",
+                },
+                {
+                    "download_url": f"http://127.0.0.1:{self.server.server_port}/repo/1/versions/1/run.py",
+                    "file_name": "run.py",
+                    "file_size": run_py_size,
+                    "md5_hash": "",
+                },
+                {
+                    "download_url": f"http://127.0.0.1:{self.server.server_port}/repo/1/versions/1/checkpoint/model.bin",
+                    "file_name": "model.bin",
+                    "file_size": 16,
+                    "md5_hash": "",
+                },
             ]
             body = json.dumps({"code": 0, "data": {"files": files}}).encode()
         elif self.path == "/repo/1/versions/1/flashcli-bundle.json":
