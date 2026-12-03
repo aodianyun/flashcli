@@ -45,6 +45,7 @@ Some model categories have additional serving and packaging rules. A bundle in o
 | TTS | `TTS` | [bundle_tts_standard.md](bundle_tts_standard.md) | engine (`ServeEngine.speech`) |
 | OCR | `VLM` (OCR) | [bundle_ocr_standard.md](bundle_ocr_standard.md) | engine + `register_routes` |
 | Audio separation | `audio-model` | [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md) | engine + `register_routes` |
+| Image generation | `image-model` | [bundle_image_standard.md](bundle_image_standard.md) | engine (`openai.images.*`) |
 | Video generation | `video-model` | [bundle_video_standard.md](bundle_video_standard.md) | engine (`openai.videos`) |
 | Video erase | `video-model` | [bundle_video_erase_standard.md](bundle_video_erase_standard.md) | engine + `register_routes` |
 
