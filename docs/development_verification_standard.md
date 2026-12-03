@@ -105,6 +105,7 @@ required capabilities and the paths or modules it selects.
 | `flashrt` | FlashRT ABI echo | FlashRT headers | Native ABI changes |
 | `desktop` | real Windows UI Automation with separate preload/unload, UI, and scheduler flows (per-flow timeout) | Windows, built exe, GPU, three cached serve models | Desktop changes |
 | `release-windows` | real desktop release build + Inno Setup installer | Windows, cargo, Inno Setup 6 | Windows packaging gate |
+| `release-linux` | real Linux desktop build + headless/UI/embed packages, package inspection, optional install smoke | Linux, cargo, dpkg | Linux packaging gate |
 | `release` | unit, contract, integration, gateway, bundle, flashhub, release, plus the GPU scheduler matrix when a GPU is visible | Network + Linux; GPU optional | Publish gate |
 | `release-gpu` | `release` with the GPU scheduler matrix **required** | GPU | Publish gate on a GPU host; fails without a GPU |
 | `bench` | benchmark helpers | — | Manual performance work |
@@ -123,6 +124,7 @@ bash scripts/test.sh github
 bash scripts/test.sh runtime
 bash scripts/test.sh desktop
 bash scripts/test.sh release
+bash scripts/test.sh release-linux
 bash scripts/test.sh coverage
 bash scripts/test.sh gateway scheduler
 bash scripts/test.sh pr --module gateway
