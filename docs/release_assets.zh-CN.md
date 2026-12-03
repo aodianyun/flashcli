@@ -14,7 +14,7 @@
 | `flashcli-desktop-linux-amd64.deb` | Linux | 桌面 UI + 共享运行时 + 控制 Agent |
 | `flashserver-linux-amd64.deb` | Linux | 无 UI 共享运行时 + 控制 Agent |
 
-Windows UI 与 headless 安装包互斥，安装器会阻止另一变体；Linux UI 与 headless 包通过 Conflicts 互斥。两个变体使用相同的运行时状态和服务名。Linux arm64 目前发布无 UI 运行时和 embed 包；UI 包需在 arm64 主机上构建。
+Windows UI 与 headless 安装包互斥，安装器会阻止另一变体；Linux UI 与 headless 包通过 Conflicts 互斥。两个变体使用相同的运行时状态和服务名。Linux UI 与 headless 通过 Conflicts 互斥。arm64 UI 包从 amd64 主机交叉构建。
 
 ## 2. 宿主内嵌包
 
@@ -41,8 +41,8 @@ Windows UI 与 headless 安装包互斥，安装器会阻止另一变体；Linux
 bash scripts/build_go.sh
 bash scripts/build_linux_package.sh --all
 
-# Linux arm64 无 UI + embed（在 amd64 主机上）
-bash scripts/build_linux_package.sh --headless --arch arm64
+# Linux arm64 UI + 无 UI + embed（从 amd64 主机交叉构建）
+bash scripts/build_linux_package.sh --all --arch arm64
 
 # Windows（UI）
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1

@@ -174,8 +174,8 @@ Rules:
 | `flashcli-server-setup-windows-amd64.exe` | Windows headless installer |
 | `flashcli-desktop-setup-windows-amd64.exe` | Windows desktop installer |
 
-- Linux arm64 currently publishes the headless `.deb` and embed package; the UI
-  package must be built on an arm64 host.
+- Linux arm64 publishes the UI/headless `.deb` and embed package; the UI is
+  cross-built from the amd64 baseline with the aarch64 Rust target.
 - Windows UI and headless installers are mutually exclusive and block the other
   variant at install time.
 - `scripts/build_go.sh` builds **release** Go assets only: Linux amd64/arm64

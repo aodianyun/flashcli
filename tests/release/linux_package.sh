@@ -41,11 +41,6 @@ else
   arch="$host_arch"
   deb_arch="$host_deb_arch"
 fi
-if [ "$deb_arch" != "$host_deb_arch" ] && [ "$MODE" != "headless" ]; then
-  echo "note: $deb_arch UI packages need an $deb_arch host; checking headless only"
-  MODE="headless"
-fi
-
 out="$ROOT/dist/linux"
 if [ "$BUILD" = "1" ]; then
   args=("--$MODE")

@@ -4,9 +4,8 @@
 # Usage:
 #   bash scripts/build_linux_package.sh [--headless|--ui|--all] [--arch ARCH] [--out DIR]
 #
-# --arch amd64|arm64 selects the target. UI packages are only built on a host
-# of the same architecture; requesting --all for another arch builds the
-# headless runtime and embed package instead.
+# --arch amd64|arm64 selects the target. arm64 UI builds cross-compile with
+# gcc-aarch64-linux-gnu, the Rust aarch64 target, and arm64 development libs.
 #
 # Inputs:
 #   dist/go/flashcli-linux-<arch>
@@ -67,10 +66,17 @@ else
   arch="$host_arch"
   deb_arch="$host_deb_arch"
 fi
-if [ "$deb_arch" != "$host_deb_arch" ] && { [ "$MODE" = "ui" ] || [ "$MODE" = "all" ]; }; then
-  [ "$MODE" = "ui" ] && die "UI packages for $deb_arch must be built on an $deb_arch host"
-  echo "note: $deb_arch UI packages need an $deb_arch host; building headless only" >&2
-  MODE="headless"
+cross_ui=0
+rust_target=""
+desktop_bin="$ROOT/desktop/target/release/flashcli-desktop"
+if [ "$deb_arch" != "$host_deb_arch" ]; then
+  cross_ui=1
+  case "$deb_arch" in
+    arm64) rust_target="aarch64-unknown-linux-gnu" ;;
+    amd64) rust_target="x86_64-unknown-linux-gnu" ;;
+    *) die "no Rust target for $deb_arch" ;;
+  esac
+  desktop_bin="$ROOT/desktop/target/$rust_target/release/flashcli-desktop"
 fi
 
 require_go() {
@@ -176,6 +182,10 @@ EOF
 
 ui_depends() {
   local binary="$1"
+  if [ "$cross_ui" = "1" ]; then
+    echo "libc6 (>= 2.35), libgcc-s1 (>= 4.2)"
+    return 0
+  fi
   if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     local work="$stage/shlibdeps"
     mkdir -p "$work/debian"
@@ -204,7 +214,7 @@ build_deb() {
  The flashserver scheduler and CLI with the local control agent."
 
   if [ "$with_ui" = "1" ]; then
-    install -Dm755 "$ROOT/desktop/target/release/flashcli-desktop" "$debroot/usr/bin/flashcli-desktop"
+    install -Dm755 "$desktop_bin" "$debroot/usr/bin/flashcli-desktop"
     install -Dm644 "$ROOT/desktop/ui/icon.png" "$debroot/usr/share/icons/hicolor/256x256/apps/flashcli-desktop.png"
     install -Dm644 "$ROOT/desktop/linux/flashcli-desktop.desktop" "$debroot/usr/share/applications/flashcli-desktop.desktop"
     depends="adduser, ca-certificates, $(ui_depends "$debroot/usr/bin/flashcli-desktop"), libx11-6, libxkbcommon0, libwayland-client0, libgl1, libfontconfig1"
@@ -256,7 +266,7 @@ build_embed_tar() {
   chmod 755 "$root/flashserver-setup" "$root/payload"/*
   if [ "$with_ui" = "1" ]; then
     mkdir -p "$root/ui"
-    cp "$ROOT/desktop/target/release/flashcli-desktop" "$root/ui/"
+    cp "$desktop_bin" "$root/ui/"
     cp "$ROOT/desktop/ui/icon.png" "$root/ui/flashcli-desktop.png"
     cp "$ROOT/desktop/linux/flashcli-desktop.desktop" "$root/ui/"
     cp "$ROOT/desktop/linux/install-ui.sh" "$root/"
@@ -279,7 +289,7 @@ build_portable_ui_tar() {
   local name="flashcli-desktop-linux-${deb_arch}"
   local root="$stage/$name"
   mkdir -p "$root"
-  cp "$ROOT/desktop/target/release/flashcli-desktop" "$root/"
+  cp "$desktop_bin" "$root/"
   cp "$ROOT/desktop/ui/icon.png" "$root/flashcli-desktop.png"
   cp "$ROOT/desktop/linux/flashcli-desktop.desktop" "$root/"
   cat >"$root/README.txt" <<EOF
@@ -296,7 +306,11 @@ EOF
 
 echo "flashcli Linux packages $version ($arch)"
 if [ "$MODE" = "ui" ] || [ "$MODE" = "all" ]; then
-  ( cd "$ROOT/desktop" && cargo build --release --locked )
+  if [ "$cross_ui" = "1" ]; then
+    ( cd "$ROOT/desktop" && cargo build --release --locked --target "$rust_target" )
+  else
+    ( cd "$ROOT/desktop" && cargo build --release --locked )
+  fi
 fi
 if [ "$MODE" = "all" ] || [ "$MODE" = "ui" ]; then
   build_deb "flashcli-desktop" 1

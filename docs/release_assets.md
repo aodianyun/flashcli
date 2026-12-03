@@ -15,19 +15,19 @@ versioning, and publish rules remain authoritative in
 | `flashcli-desktop-linux-amd64.deb` | Linux amd64 | Desktop UI + shared runtime + control agent |
 | `flashserver-linux-amd64.deb` | Linux amd64 | Headless shared runtime + control agent |
 | `flashserver-linux-arm64.deb` | Linux arm64 | Headless shared runtime + control agent |
+| `flashcli-desktop-linux-arm64.deb` | Linux arm64 | Desktop UI + shared runtime (cross-built) |
 
 The Windows UI and headless installers are mutually exclusive and the installer
 blocks the other variant. The Linux UI and headless packages are mutually
 exclusive through package Conflicts. Both variants use the same runtime state
-and service names. Linux arm64 currently ships the headless runtime and embed
-package; the UI package is built on an arm64 host.
+and service names. The arm64 UI package is cross-built from the amd64 host.
 
 ## 2. Host-embed packages
 
 | Asset | Platform | Contents |
 |---|---|---|
 | `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | setup, payload, bundle source, optional UI |
-| `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | setup, payload, bundle source |
+| `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | setup, payload, bundle source, optional UI |
 | `flashserver-embed-windows-amd64.zip` | Windows | setup, Linux payload, Windows agent, bundle source, optional UI |
 
 A host installer runs the bundled `flashserver-setup` once, then uses the
@@ -50,8 +50,8 @@ not install a second runtime.
 bash scripts/build_go.sh
 bash scripts/build_linux_package.sh --all
 
-# Linux arm64 headless + embed (from an amd64 host)
-bash scripts/build_linux_package.sh --headless --arch arm64
+# Linux arm64 UI + headless + embed (cross-built from an amd64 host)
+bash scripts/build_linux_package.sh --all --arch arm64
 
 # Windows (UI)
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1
@@ -67,7 +67,7 @@ the amd64 Linux payload and the Windows agent.
 
 - Linux amd64: `dist/linux-package.json` from `tests/release/linux_package.sh`.
 - Linux arm64: `dist/linux-package-arm64.json` from
-  `tests/release/linux_package.sh --headless --arch arm64`.
+  `tests/release/linux_package.sh --all --arch arm64`.
 - Windows UI: `dist/windows-package.json` (includes the embed zip hash).
 - Windows headless: `dist/windows-server-package.json`.
 

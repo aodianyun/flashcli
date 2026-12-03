@@ -377,7 +377,7 @@
       ]
     },
     "release-linux-arm64": {
-      "description": "Linux arm64 packaging: headless .deb and embed package built from the amd64 host.",
+      "description": "Linux arm64 packaging: UI, headless .deb and embed package cross-built from the amd64 host.",
       "budget_s": 900,
       "platform": "linux",
       "requires": [
@@ -393,7 +393,7 @@
         [
           "bash",
           "tests/release/linux_package.sh",
-          "--headless",
+          "--all",
           "--arch",
           "arm64"
         ]
