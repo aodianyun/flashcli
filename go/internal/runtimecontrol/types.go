@@ -45,6 +45,7 @@ type Status struct {
 	Schema           int       `json:"schema"`
 	State            State     `json:"state"`
 	Version          string    `json:"version,omitempty"`
+	RuntimeVersion   string    `json:"runtime_version,omitempty"`
 	MinCompatible    string    `json:"min_compatible,omitempty"`
 	Compatible       bool      `json:"compatible"`
 	APIURL           string    `json:"api_url,omitempty"`

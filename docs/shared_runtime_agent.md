@@ -83,6 +83,19 @@ A progress tick is `{schema, phase, percent, message, version, seq, updated_at}`
 not SSE comments, so a client can distinguish a quiet runtime from a dead Agent.
 The current snapshot is also available as `status.progress`.
 
+Version compatibility is explicit:
+
+- `status.version` is the Agent build; `status.runtime_version` comes from the
+  runtime `/health` response.
+- `status.min_compatible` is the oldest runtime the Agent may pair with and
+  `status.compatible` is the negotiated result. An older runtime is reported as
+  state `incompatible`; hosts must refuse to use it.
+- Upgrades below `min_compatible` are always rejected, even with
+  `allow_downgrade`.
+- Mutations take a cross-process lock under `FLASHCLI_HOME/runtime.lock`, so a
+  setup process and the Agent cannot install/upgrade/start/stop concurrently.
+  A second caller returns `BUSY`.
+
 The first transport is loopback HTTP + SSE with a per-Agent token. A Unix socket
 or Windows named pipe adapter can be added later without changing the contract.
 
@@ -128,9 +141,16 @@ API. Optional UI is a client component; it does not install another service.
 
 ## 6. Security and scope
 
-- Bind the Agent to loopback only; never expose it on a network interface.
-- Use a random token. The endpoint file must be readable by local host
-  applications; protect it through the host account and file permissions.
+- Bind the Agent to loopback only. `--listen` rejects `0.0.0.0`, `[::]`, and
+  non-loopback addresses at startup.
+- Use a 256-bit random token regenerated on every Agent start (unless an
+  explicit `--token` is supplied). Requests with a non-loopback `Origin` are
+  rejected so a web page cannot drive the control plane.
+- The endpoint file contains the URL and bearer token. Default mode is `0644`
+  so local host applications can read it; use `--control-file-mode 0640` plus
+  `--control-file-group <group>` to limit it to a host group, or `0600` for
+  root-only control. Group/world-writable modes are rejected.
+- On Windows the file inherits the per-user `%LOCALAPPDATA%` ACL.
 - Accept only fixed operations, never arbitrary commands or paths.
 - Linux shared scope is machine-wide; Windows shared scope is per-user because
   WSL distributions are registered per user.

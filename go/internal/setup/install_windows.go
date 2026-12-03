@@ -797,6 +797,8 @@ func agentWindowsArgs(opts Options, setupExe string) string {
 	args += add("--config", opts.ConfigPath)
 	args += add("--addr", opts.Addr)
 	args += add("--min-compatible", opts.MinCompatible)
+	args += add("--control-file-mode", opts.AgentControlFileMode)
+	args += add("--control-file-group", opts.AgentControlFileGroup)
 	return args
 }
 

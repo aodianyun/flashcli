@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// MinCompatible is the oldest runtime/Agent version a host may pair with. It
+// can be overridden at build time with -ldflags.
+var MinCompatible = "1.0.0"
+
 // Compare compares two release versions. It returns -1 when a < b, 0 when they
 // are equivalent, and 1 when a > b. A leading "v" and non-numeric suffixes are
 // ignored, but the numeric segments stay significant (1.0.13.20261202 is newer

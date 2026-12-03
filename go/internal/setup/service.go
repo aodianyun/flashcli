@@ -53,6 +53,12 @@ func agentSystemdUnit(opts Options, binDir string) string {
 	b.WriteString("ExecStart=" + path.Join(binDir, "flashserver-agent"))
 	b.WriteString(" --listen " + opts.AgentListen)
 	b.WriteString(" --control-file " + opts.AgentControlFile)
+	if opts.AgentControlFileMode != "" {
+		b.WriteString(" --control-file-mode " + opts.AgentControlFileMode)
+	}
+	if opts.AgentControlFileGroup != "" {
+		b.WriteString(" --control-file-group " + opts.AgentControlFileGroup)
+	}
 	b.WriteString(" --service " + opts.ServiceName)
 	b.WriteString(" --api-url " + opts.AgentAPIURL)
 	if opts.Token != "" {

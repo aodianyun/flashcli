@@ -7,11 +7,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/lockfile"
 )
 
 type fakeAdapter struct {
@@ -79,9 +82,16 @@ func (f *fakeAdapter) Logs(context.Context, int) (string, error) {
 }
 
 func newHealthServer(healthy *atomic.Bool) *httptest.Server {
+	return newHealthServerVersion(healthy, "")
+}
+
+func newHealthServerVersion(healthy *atomic.Bool, version string) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if healthy.Load() {
 			w.WriteHeader(http.StatusOK)
+			if version != "" {
+				_, _ = w.Write([]byte(`{"status":"ok","version":"` + version + `"}`))
+			}
 			return
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -235,6 +245,31 @@ func TestAuth(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("authenticated status = %d", resp.StatusCode)
+	}
+}
+
+func TestRejectsCrossOriginRequests(t *testing.T) {
+	ts := newTestServer(t, &fakeAdapter{}, nil)
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/runtime/status", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/v1/runtime/status", nil)
+	req.Header.Set("Origin", "http://127.0.0.1:3000")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("loopback origin status = %d", resp.StatusCode)
 	}
 }
 
@@ -578,6 +613,94 @@ func TestHeartbeatEventSSE(t *testing.T) {
 	reader := bufio.NewReader(resp.Body)
 	if !readSSEEvent(t, reader, "heartbeat") {
 		t.Fatal("no heartbeat event")
+	}
+}
+
+func TestIncompatibleRuntimeVersion(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServerVersion(&healthy, "1.0.5")
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	ts := newTestServerWithOperator(t, adapter, &fakeOperator{}, h)
+
+	st := getStatus(t, ts)
+	if st.State != StateIncompatible {
+		t.Fatalf("state = %s", st.State)
+	}
+	if st.Compatible {
+		t.Fatal("runtime should be incompatible")
+	}
+	if st.RuntimeVersion != "1.0.5" {
+		t.Fatalf("runtime_version = %q", st.RuntimeVersion)
+	}
+}
+
+func TestCrossProcessLockBusy(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	path := filepath.Join(t.TempDir(), "runtime.lock")
+
+	block := make(chan struct{})
+	started := make(chan struct{})
+	opA := &blockingOperator{started: started, release: block}
+	srvA := New(Options{
+		Adapter:       &fakeAdapter{installed: true, active: true},
+		Operator:      opA,
+		Service:       "flashserver",
+		Version:       "1.0.13",
+		APIURL:        h.URL,
+		HealthTimeout: time.Second,
+		PollInterval:  5 * time.Millisecond,
+		LockPath:      path,
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = srvA.upgrade(context.Background(), UpgradeRequest{Version: "1.0.14"})
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first upgrade did not start")
+	}
+
+	srvB := New(Options{
+		Adapter:       &fakeAdapter{installed: true, active: true},
+		Operator:      &fakeOperator{},
+		Service:       "flashserver",
+		Version:       "1.0.13",
+		APIURL:        h.URL,
+		HealthTimeout: time.Second,
+		PollInterval:  5 * time.Millisecond,
+		LockPath:      path,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	if _, err := srvB.upgrade(ctx, UpgradeRequest{Version: "1.0.14"}); !errors.Is(err, lockfile.ErrBusy) {
+		t.Fatalf("second upgrade err = %v, want ErrBusy", err)
+	}
+	close(block)
+	<-done
+}
+
+type blockingOperator struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingOperator) Install(context.Context, Reporter) error { return nil }
+
+func (b *blockingOperator) Upgrade(ctx context.Context, _ UpgradeRequest, _ Reporter) error {
+	b.once.Do(func() { close(b.started) })
+	select {
+	case <-b.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

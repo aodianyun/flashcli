@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/lockfile"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
@@ -39,6 +42,9 @@ type Options struct {
 	HealthTimeout     time.Duration
 	PollInterval      time.Duration
 	HeartbeatInterval time.Duration
+	// LockPath serializes mutations across Agent/setup processes. Empty
+	// disables the cross-process lock (tests).
+	LockPath string
 }
 
 // Server is the local runtime control plane. It serializes lifecycle
@@ -100,6 +106,12 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Reject browser cross-site requests even before checking the token.
+		// A local host application has a loopback Origin or no Origin at all.
+		if origin := r.Header.Get("Origin"); origin != "" && !loopbackOrigin(origin) {
+			writeError(w, http.StatusForbidden, "FORBIDDEN_ORIGIN", "cross-origin control requests are not allowed")
+			return
+		}
 		if s.opts.Token != "" {
 			got := r.Header.Get("X-Flashcli-Token")
 			if got == "" {
@@ -110,8 +122,23 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		next(w, r)
 	}
+}
+
+func loopbackOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -232,6 +259,9 @@ func (s *Server) operationError(w http.ResponseWriter, err error, st Status) {
 	case errors.Is(err, errInvalidVersion):
 		code = "INVALID_VERSION"
 		status = http.StatusBadRequest
+	case errors.Is(err, lockfile.ErrBusy):
+		code = "BUSY"
+		status = http.StatusConflict
 	case errors.Is(err, context.DeadlineExceeded):
 		code = "TIMEOUT"
 		status = http.StatusGatewayTimeout
@@ -243,9 +273,28 @@ func (s *Server) operationError(w http.ResponseWriter, err error, st Status) {
 	writeJSON(w, status, payload)
 }
 
+// acquire takes the cross-process mutation lock and returns its release
+// function. The in-process opMu is always held by the caller first.
+func (s *Server) acquire(ctx context.Context) (func(), error) {
+	if s.opts.LockPath == "" {
+		return func() {}, nil
+	}
+	l, err := lockfile.Acquire(ctx, s.opts.LockPath, 2*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	return l.Release, nil
+}
+
 func (s *Server) ensure(ctx context.Context) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	release, err := s.acquire(ctx)
+	if err != nil {
+		st, _ := s.snapshot()
+		return st, err
+	}
+	defer release()
 
 	st, err := s.refresh(ctx)
 	if err != nil {
@@ -279,6 +328,12 @@ func (s *Server) ensure(ctx context.Context) (Status, error) {
 func (s *Server) start(ctx context.Context) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	release, err := s.acquire(ctx)
+	if err != nil {
+		st, _ := s.snapshot()
+		return st, err
+	}
+	defer release()
 
 	st, err := s.refresh(ctx)
 	if err != nil {
@@ -299,6 +354,12 @@ func (s *Server) start(ctx context.Context) (Status, error) {
 func (s *Server) stop(ctx context.Context) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	release, err := s.acquire(ctx)
+	if err != nil {
+		st, _ := s.snapshot()
+		return st, err
+	}
+	defer release()
 
 	st, err := s.refresh(ctx)
 	if err != nil {
@@ -319,6 +380,12 @@ func (s *Server) stop(ctx context.Context) (Status, error) {
 func (s *Server) restart(ctx context.Context) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	release, err := s.acquire(ctx)
+	if err != nil {
+		st, _ := s.snapshot()
+		return st, err
+	}
+	defer release()
 
 	st, err := s.refresh(ctx)
 	if err != nil {
@@ -339,6 +406,12 @@ func (s *Server) restart(ctx context.Context) (Status, error) {
 func (s *Server) upgrade(ctx context.Context, req UpgradeRequest) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	release, err := s.acquire(ctx)
+	if err != nil {
+		st, _ := s.snapshot()
+		return st, err
+	}
+	defer release()
 
 	st, err := s.refresh(ctx)
 	if err != nil {
@@ -405,19 +478,26 @@ func (s *Server) refresh(ctx context.Context) (Status, error) {
 	installed, ierr := s.opts.Adapter.Installed(ctx)
 	active, aerr := s.opts.Adapter.Active(ctx)
 	health := false
+	runtimeVersion := ""
 	if active {
-		health = s.health(ctx)
+		health, runtimeVersion = s.health(ctx)
 	}
 
 	s.mu.Lock()
 	progress := s.progress
 	s.mu.Unlock()
 
+	pairVersion := runtimeVersion
+	if pairVersion == "" {
+		pairVersion = s.opts.Version
+	}
+
 	st := Status{
 		Schema:           1,
 		Version:          s.opts.Version,
+		RuntimeVersion:   runtimeVersion,
 		MinCompatible:    s.opts.MinCompatible,
-		Compatible:       compatible(s.opts.Version, s.opts.MinCompatible),
+		Compatible:       compatible(pairVersion, s.opts.MinCompatible),
 		APIURL:           s.opts.APIURL,
 		Service:          s.opts.Service,
 		ServiceInstalled: installed,
@@ -436,6 +516,9 @@ func (s *Server) refresh(ctx context.Context) (Status, error) {
 		st.Error = aerr.Error()
 	case !installed:
 		st.State = StateAbsent
+	case !st.Compatible:
+		st.State = StateIncompatible
+		st.Error = "runtime version " + pairVersion + " is below min_compatible " + s.opts.MinCompatible
 	case active && health:
 		st.State = StateReady
 	case active:
@@ -447,26 +530,33 @@ func (s *Server) refresh(ctx context.Context) (Status, error) {
 	return s.setStatus(st), nil
 }
 
-func (s *Server) health(ctx context.Context) bool {
+func (s *Server) health(ctx context.Context) (bool, string) {
 	if s.opts.APIURL == "" {
-		return false
+		return false, ""
 	}
 	url := strings.TrimRight(s.opts.APIURL, "/") + "/health"
 	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
 	if err != nil {
-		return false
+		return false, ""
 	}
 	if s.opts.APIToken != "" {
 		req.Header.Set("X-Flashcli-Token", s.opts.APIToken)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return false
+		return false, ""
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode >= 200 && resp.StatusCode < 400
+	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+		return false, ""
+	}
+	var payload struct {
+		Version string `json:"version"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload)
+	return true, payload.Version
 }
 
 func (s *Server) setStatus(st Status) Status {
@@ -493,6 +583,7 @@ func (s *Server) setStatus(st Status) Status {
 func sameStatus(a, b Status) bool {
 	return a.State == b.State &&
 		a.Version == b.Version &&
+		a.RuntimeVersion == b.RuntimeVersion &&
 		a.MinCompatible == b.MinCompatible &&
 		a.Compatible == b.Compatible &&
 		a.APIURL == b.APIURL &&

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/aodianyun/flashcli/go/internal/lockfile"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
@@ -60,14 +61,20 @@ type Options struct {
 	// Agent installs the local control plane (flashserver-agent) alongside the
 	// runtime. Linux registers a systemd unit; Windows installs are handled by
 	// the Windows package layer.
-	Agent            bool
-	AgentServiceName string
-	AgentListen      string
-	AgentControlFile string
-	AgentAPIURL      string
+	Agent                 bool
+	AgentServiceName      string
+	AgentListen           string
+	AgentControlFile      string
+	AgentControlFileMode  string
+	AgentControlFileGroup string
+	AgentAPIURL           string
 	// MinCompatible is forwarded to the Agent so hosts can negotiate a
 	// minimum runtime version.
 	MinCompatible string
+	// LockPath serializes mutations with the control Agent. NoLock is used
+	// when the Agent already holds the lock and invokes setup as a child.
+	LockPath string
+	NoLock   bool
 	// DeviceID is injected into the WSL service environment on Windows so the
 	// internal FlashHub identity survives WSL re-creation. Never persisted.
 	DeviceID string
@@ -79,6 +86,13 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	opts = resolveDistro(ctx, env, opts)
 	if opts.DryRun {
 		return nil
+	}
+	if !opts.NoLock && opts.LockPath != "" {
+		lock, err := lockfile.Acquire(ctx, opts.LockPath, 2*time.Hour)
+		if err != nil {
+			return fmt.Errorf("acquire runtime lock: %w", err)
+		}
+		defer lock.Release()
 	}
 	stopHeartbeat := startHeartbeat(out, 15*time.Second)
 	defer stopHeartbeat()
@@ -128,11 +142,17 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 // opted in. An empty target means "latest" and is resolved when assets are
 // downloaded, so it is accepted here.
 func checkUpgradeTarget(opts Options) error {
-	if opts.Action != "upgrade" || opts.AllowDowngrade {
+	if opts.Action != "upgrade" {
 		return nil
 	}
 	target := strings.TrimSpace(opts.ReleaseVersion)
 	if target == "" || target == "latest" || target == "dev" {
+		return nil
+	}
+	if min := strings.TrimSpace(version.MinCompatible); min != "" && version.Compare(target, min) < 0 {
+		return fmt.Errorf("target %s is below min_compatible %s", target, min)
+	}
+	if opts.AllowDowngrade {
 		return nil
 	}
 	current := strings.TrimSpace(version.Version)
@@ -191,8 +211,17 @@ func normalizeOptions(env Env, opts Options) Options {
 	if opts.AgentControlFile == "" {
 		opts.AgentControlFile = "/run/flashcli/control.json"
 	}
+	if opts.AgentControlFileMode == "" {
+		opts.AgentControlFileMode = "0644"
+	}
 	if opts.AgentAPIURL == "" {
 		opts.AgentAPIURL = "http://" + opts.Addr
+	}
+	if opts.MinCompatible == "" {
+		opts.MinCompatible = version.MinCompatible
+	}
+	if opts.LockPath == "" {
+		opts.LockPath = filepath.Join(opts.Home, "runtime.lock")
 	}
 	return opts
 }

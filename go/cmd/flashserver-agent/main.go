@@ -18,10 +18,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/runtimecontrol"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
@@ -39,12 +41,15 @@ func main() {
 	var (
 		listen        = flag.String("listen", "127.0.0.1:0", "loopback listen address")
 		controlPath   = flag.String("control-file", "", "control endpoint file (default: platform state dir)")
+		controlMode   = flag.String("control-file-mode", "0644", "control endpoint file mode (0600/0640/0644)")
+		controlGroup  = flag.String("control-file-group", "", "control endpoint file group (Linux only)")
 		service       = flag.String("service", "flashserver", "systemd service name")
 		distro        = flag.String("distro", "flashserver_ubuntu", "WSL distribution (Windows only)")
 		apiURL        = flag.String("api-url", "http://127.0.0.1:8790", "flashserver API base URL for health checks")
 		apiToken      = flag.String("api-token", "", "optional flashserver API token for health checks")
 		token         = flag.String("token", "", "control API token (generated when empty)")
 		minCompatible = flag.String("min-compatible", "", "minimum compatible runtime version")
+		lockPath      = flag.String("lock-file", "", "cross-process runtime lock (default: FLASHCLI_HOME/runtime.lock)")
 		setupBin      = flag.String("setup-bin", "", "flashserver-setup executable (default: sibling of this binary)")
 		installBinDir = flag.String("install-bin-dir", "", "asset directory passed to flashserver-setup --bin-dir")
 		prefix        = flag.String("prefix", "", "installation prefix passed to flashserver-setup")
@@ -73,27 +78,44 @@ func main() {
 	if path == "" {
 		path = defaultControlPath()
 	}
+	mode, err := parseControlMode(*controlMode)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	if err := validateLoopback(*listen); err != nil {
+		log.Fatalf("%v", err)
+	}
 
 	adapter := runtimecontrol.NewAdapter(*service, *distro)
 	setup := *setupBin
 	if setup == "" {
 		setup = defaultSetupPath()
 	}
+	lock := *lockPath
+	if lock == "" {
+		lock = filepath.Join(paths.Home(), "runtime.lock")
+	}
+	minVersion := *minCompatible
+	if minVersion == "" {
+		minVersion = version.MinCompatible
+	}
 	operator := &runtimecontrol.SetupOperator{
 		SetupPath: setup,
-		BaseArgs:  setupBaseArgs(*installBinDir, *prefix, *home, *user, *configPath, *addr, *releaseBase, *releaseAPI),
+		BaseArgs:  setupBaseArgs(*installBinDir, *prefix, *home, *user, *configPath, *addr, *releaseBase, *releaseAPI, lock != ""),
 	}
 	srv := runtimecontrol.New(runtimecontrol.Options{
-		Adapter:       adapter,
-		Operator:      operator,
-		Service:       *service,
-		Version:       version.Version,
-		MinCompatible: *minCompatible,
-		APIURL:        *apiURL,
-		APIToken:      *apiToken,
-		Token:         ctlToken,
-		HealthTimeout: *healthTimeout,
-		PollInterval:  *pollInterval,
+		Adapter:           adapter,
+		Operator:          operator,
+		Service:           *service,
+		Version:           version.Version,
+		MinCompatible:     minVersion,
+		APIURL:            *apiURL,
+		APIToken:          *apiToken,
+		Token:             ctlToken,
+		HealthTimeout:     *healthTimeout,
+		PollInterval:      *pollInterval,
+		HeartbeatInterval: 15 * time.Second,
+		LockPath:          lock,
 	})
 
 	ln, err := net.Listen("tcp", *listen)
@@ -108,7 +130,7 @@ func main() {
 		PID:       os.Getpid(),
 		Version:   version.Version,
 		StartedAt: time.Now().UTC(),
-	}); err != nil {
+	}, mode, *controlGroup); err != nil {
 		log.Printf("warn: write control file %s: %v", path, err)
 	} else {
 		log.Printf("control endpoint: %s (token file: %s)", url, path)
@@ -155,8 +177,12 @@ func defaultSetupPath() string {
 // setupBaseArgs forwards the Agent's install layout to flashserver-setup. It
 // deliberately omits --agent: the Agent is already running and must not
 // replace itself during a runtime install/upgrade.
-func setupBaseArgs(binDir, prefix, home, user, configPath, addr, releaseBase, releaseAPI string) []string {
+func setupBaseArgs(binDir, prefix, home, user, configPath, addr, releaseBase, releaseAPI string, noLock bool) []string {
 	var args []string
+	if noLock {
+		// The Agent already holds the cross-process lock for this operation.
+		args = append(args, "--no-lock")
+	}
 	add := func(flagName, value string) {
 		if value = strings.TrimSpace(value); value != "" {
 			args = append(args, flagName, value)
@@ -186,7 +212,7 @@ func defaultControlPath() string {
 	return filepath.Join(base, "flashcli", "control.json")
 }
 
-func writeControlFile(path string, c controlFile) error {
+func writeControlFile(path string, c controlFile, mode os.FileMode, group string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -195,10 +221,57 @@ func writeControlFile(path string, c controlFile) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(tmp, append(data, '\n'), mode); err != nil {
 		return err
 	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		return err
+	}
+	if group != "" {
+		if err := chownGroup(tmp, group); err != nil {
+			return fmt.Errorf("chgrp %s: %w", group, err)
+		}
+	}
 	return os.Rename(tmp, path)
+}
+
+// parseControlMode accepts the three supported endpoint permissions. Rejecting
+// group/world-writable modes keeps the bearer token from being modified.
+func parseControlMode(raw string) (os.FileMode, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = "0644"
+	}
+	n, err := strconv.ParseUint(raw, 8, 32)
+	if err != nil {
+		return 0, fmt.Errorf("invalid --control-file-mode %q: use an octal mode", raw)
+	}
+	mode := os.FileMode(n)
+	switch mode {
+	case 0o600, 0o640, 0o644:
+		return mode, nil
+	default:
+		return 0, fmt.Errorf("unsupported --control-file-mode %s; use 0600, 0640, or 0644", raw)
+	}
+}
+
+// validateLoopback refuses to expose the control plane on a network interface.
+func validateLoopback(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid --listen %q: %w", addr, err)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "[::]" {
+		return fmt.Errorf("control plane must bind loopback, got %q", addr)
+	}
+	if host == "localhost" {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("control plane must bind loopback, got %q", addr)
+	}
+	return nil
 }
 
 func removeOwnControlFile(path string) {

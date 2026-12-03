@@ -64,6 +64,15 @@ event: heartbeat  data: {"type":"heartbeat","status":{...}}
 `negotiating`、`done`、`failed`。心跳是真实事件（默认 15s），不是 SSE 注释，
 客户端可据此区分空闲运行时与 Agent 失联。当前快照也可通过 `status.progress` 获取。
 
+版本兼容是显式契约：
+
+- `status.version` 是 Agent 构建版本；`status.runtime_version` 来自运行时 `/health`。
+- `status.min_compatible` 是 Agent 可配对的最旧运行时，`status.compatible` 是协商结果。
+  过旧运行时报告为 `incompatible`，宿主必须拒绝使用。
+- 低于 `min_compatible` 的升级始终拒绝，即使 `allow_downgrade` 为真。
+- 变更操作使用 `FLASHCLI_HOME/runtime.lock` 跨进程锁，setup 与 Agent 不会并发
+  安装/升级/启停；第二个调用方返回 `BUSY`。
+
 第一版传输为 loopback HTTP + SSE，并使用每个 Agent 独立的 token。后续可增加 Unix socket 或 Windows named pipe 适配器，不改变控制契约。
 
 ## 4. 共享运行时布局
@@ -106,8 +115,13 @@ flashserver-embed-windows-amd64.zip
 
 ## 6. 安全与范围
 
-- Agent 只绑定 loopback，不暴露到网络接口。
-- 使用随机 token。端点文件需允许本机宿主应用读取，并通过宿主账户和文件权限保护。
+- Agent 只绑定 loopback。启动时 `--listen` 拒绝 `0.0.0.0`、`[::]` 和非 loopback 地址。
+- 使用 256 位随机 token，每次 Agent 启动重新生成（显式 `--token` 除外）。非 loopback
+  `Origin` 的请求会被拒绝，网页无法驱动控制面。
+- 端点文件包含 URL 和 bearer token。默认 `0644`，便于本机宿主应用读取；可用
+  `--control-file-mode 0640` + `--control-file-group <group>` 限制到宿主组，或用
+  `0600` 仅限 root。组/全局可写模式会被拒绝。
+- Windows 上文件继承按用户的 `%LOCALAPPDATA%` ACL。
 - 只接受固定操作，不接受任意命令或路径。
 - Linux 共享范围为整机；Windows 因 WSL 按用户注册，共享范围为当前用户。
 - 私有实例、远程 UI、RPM/AppImage 桌面包和 macOS 不在本期范围。
