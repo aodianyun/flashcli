@@ -50,7 +50,7 @@ func prepareLinuxInstall(t *testing.T) linuxInstall {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"flashcli", "flashserver"} {
+	for _, name := range []string{"flashcli", "flashserver", "flashserver-agent"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -235,5 +235,45 @@ func TestLinuxServiceControlWritesMarker(t *testing.T) {
 		if !strings.Contains(string(log), want) {
 			t.Fatalf("systemctl calls missing %q:\n%s", want, log)
 		}
+	}
+}
+
+func TestAgentSystemdUnit(t *testing.T) {
+	opts := Options{
+		AgentListen:      "127.0.0.1:0",
+		AgentControlFile: "/run/flashcli/control.json",
+		ServiceName:      "flashserver",
+		AgentAPIURL:      "http://127.0.0.1:8790",
+	}
+	unit := agentSystemdUnit(opts, "/usr/local/bin")
+	for _, want := range []string{
+		"ExecStart=/usr/local/bin/flashserver-agent",
+		"--listen 127.0.0.1:0",
+		"--control-file /run/flashcli/control.json",
+		"--service flashserver",
+		"--api-url http://127.0.0.1:8790",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("agent unit missing %q:\n%s", want, unit)
+		}
+	}
+}
+
+func TestInstallLinuxAgentNoService(t *testing.T) {
+	withRoot(t)
+	fakeSystemctl(t)
+	li := prepareLinuxInstall(t)
+	li.opts.Agent = true
+	var out bytes.Buffer
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &out); err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	path := filepath.Join(li.prefix, "bin", "flashserver-agent")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("missing agent %s: %v", path, err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Fatalf("agent mode = %v", info.Mode().Perm())
 	}
 }

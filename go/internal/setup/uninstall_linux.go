@@ -17,7 +17,7 @@ func uninstallLinux(ctx context.Context, env Env, opts Options, out io.Writer) e
 		return fmt.Errorf("uninstall requires root; rerun with sudo")
 	}
 	_ = i.run(ctx, "systemctl", "disable", "--now", opts.ServiceName)
-	_ = os.Remove(filepath.Join("/etc/systemd/system", opts.ServiceName+".service"))
+	_ = os.Remove(filepath.Join(systemdUnitDir, opts.ServiceName+".service"))
 	_ = i.run(ctx, "systemctl", "daemon-reload")
 	_ = os.Remove(opts.ConfigPath)
 	_ = os.Remove(filepath.Join(opts.Prefix, "bin", "flashserver"))

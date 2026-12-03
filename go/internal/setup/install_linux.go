@@ -30,6 +30,11 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	if err := i.copyBinary("flashserver", filepath.Join(binDir, "flashserver")); err != nil {
 		return err
 	}
+	if opts.Agent {
+		if err := i.copyBinary("flashserver-agent", filepath.Join(binDir, "flashserver-agent")); err != nil {
+			return err
+		}
+	}
 	cfg, err := json.MarshalIndent(map[string]any{
 		"addr":         opts.Addr,
 		"token":        opts.Token,
@@ -60,8 +65,14 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		return nil
 	}
 	unit := systemdUnit(opts, binDir)
-	if err := i.writeFile(filepath.Join("/etc/systemd/system", opts.ServiceName+".service"), []byte(unit), 0o644, "systemd service"); err != nil {
+	if err := i.writeFile(filepath.Join(systemdUnitDir, opts.ServiceName+".service"), []byte(unit), 0o644, "systemd service"); err != nil {
 		return err
+	}
+	if opts.Agent {
+		agentUnit := agentSystemdUnit(opts, binDir)
+		if err := i.writeFile(filepath.Join(systemdUnitDir, opts.AgentServiceName+".service"), []byte(agentUnit), 0o644, "agent systemd service"); err != nil {
+			return err
+		}
 	}
 	if err := i.run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
@@ -71,6 +82,14 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	}
 	if err := i.run(ctx, "systemctl", "restart", opts.ServiceName); err != nil {
 		return err
+	}
+	if opts.Agent {
+		if err := i.run(ctx, "systemctl", "enable", opts.AgentServiceName); err != nil {
+			return err
+		}
+		if err := i.run(ctx, "systemctl", "restart", opts.AgentServiceName); err != nil {
+			return err
+		}
 	}
 	_ = os.WriteFile("/etc/flashserver/autostart", []byte("enabled\n"), 0o644)
 	if opts.DryRun {
