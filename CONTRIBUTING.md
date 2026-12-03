@@ -220,18 +220,36 @@ Host releases are **incremental**: keep every published release and tag; remove 
    `dist/windows-server-package.json` evidence. `bash scripts/test.sh release-linux`
    on Ubuntu 22.04 builds the Linux headless/UI/embed packages and writes
    `dist/linux-package.json`; `bash scripts/test.sh release-linux-arm64` builds
-   the arm64 headless/embed packages and writes `dist/linux-package-arm64.json`. Add `-InstallSmoke` on Windows or
-   `FLASHCLI_LINUX_INSTALL_SMOKE=1` on Linux to install and verify.
+   the arm64 UI/headless/embed packages and writes `dist/linux-package-arm64.json`.
+   Add `-InstallSmoke` on Windows or `FLASHCLI_LINUX_INSTALL_SMOKE=1` on Linux
+   to install and verify.
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
 6. Write release notes per the standard below on **both** platforms. The annotated tag body and the GitHub/Gitee release body use the same text.
 7. On Linux/macOS (or Windows Git Bash) from `main`, publish both hosts in one command:
-   `bash scripts/release_go.sh --upload --notes-file <notes.md> --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe`
-   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus the Linux packages and Windows UI/headless installers, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
+
+   ```bash
+   FLASHCLI_LINUX_EVIDENCE=dist/linux-package.json:dist/linux-package-arm64.json \
+   bash scripts/release_go.sh --upload \
+     --notes-file <notes.md> \
+     --linux-package dist/linux/flashserver-linux-amd64.deb \
+     --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
+     --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
+     --linux-package dist/linux/flashserver-linux-arm64.deb \
+     --linux-package dist/linux/flashcli-desktop-linux-arm64.deb \
+     --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
+     --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
+     --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe \
+     --windows-embed dist/windows-embed/flashserver-embed-windows-amd64.zip
+   ```
+
+   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus every passed Linux package and Windows UI/headless installer/embed zip, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
    The Linux assets are reproducible; the Inno Setup installer is **not** byte-reproducible, so build it once and do not rebuild it after uploading — GitHub/Gitee display the uploaded asset SHA256.
    If the pinned **m314dl** version (or its release assets) changed, mirror it to the Gitee tools tag first: `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`). The host falls back to GitHub and then the built-in downloader, but CN users need this mirror for acceleration.
 8. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.
-9. Sanity-check the published Windows installer name/SHA256 and that `flashcli-linux-{amd64,arm64}` + `flashserver-*` assets are present on both hosts.
+9. Sanity-check the published installer/package names and SHA256, and that
+   `flashcli-linux-{amd64,arm64}`, `flashserver-*`, the Linux `.deb`/embed
+   packages, and both Windows installers/embed zip are present on both hosts.
 10. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
 
 #### Release notes standard

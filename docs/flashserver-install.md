@@ -182,7 +182,7 @@ application itself (WorkBuddy, Grok CLI, …) keeps its own autostart.
 
 ```bash
 sudo flashserver-setup repair                             # rewrite binaries/service/config
-sudo flashserver-setup upgrade --target-version 1.0.14    # runtime upgrade
+sudo flashserver-setup upgrade --target-version 1.1.0.20261204    # runtime upgrade
 sudo flashserver-setup upgrade-agent                      # agent binary/unit only
 sudo flashserver-setup upgrade --target-version 1.0.12 --allow-downgrade
 ```

@@ -47,6 +47,9 @@ bash scripts/verify_e2e.sh --heavy --network
   commit、`heavy=true`、`network=true`、`strict=true`、`skipped=0`。
 
 在 GPU 机器上发布前运行 `bash scripts/test.sh release-gpu`，追加真实调度矩阵。
+该矩阵会加载公共 bundle，宿主需提供它们要求的 glibc/libstdc++ 版本（例如
+Ubuntu 24.04 或 NVIDIA PyTorch 容器）。构建 Ubuntu 22.04 安装包不受影响，但在
+22.04 上运行该矩阵可能因 `GLIBCXX`/`GLIBC` 版本不足而失败。
 
 在 Windows 上运行 `python scripts/test.py release-windows`（需先由 `release` 门禁
 生成 `dist/go`），构建真实桌面客户端与 Inno Setup 安装包，校验文件名、PE/版本
@@ -71,7 +74,23 @@ payload 的哈希。
 4. **将 `main` fast-forward 到已验证的 `dev` 提交**
    （`git switch main && git merge --ff-only dev`）。需要维护者明确批准；
    不要 squash，不要生成 merge commit，未批准不得推送 `main`。
-5. **在 `main` 构建并验证 Windows 安装包**（Windows 主机）：
+5. **在 `main` 构建并验证各平台安装包。**
+
+   Linux 安装包必须在 Ubuntu 22.04 基线上构建。先构建并检查 amd64 包，再交叉
+   构建 arm64 的 UI/headless/embed 包：
+
+   ```bash
+   bash scripts/test.sh release-linux
+   bash scripts/test.sh release-linux-arm64
+   ```
+
+   这些 profile 会写入 `dist/linux-package.json` 和
+   `dist/linux-package-arm64.json`。以 root 运行并设置
+   `FLASHCLI_LINUX_INSTALL_SMOKE=1` 时，amd64 profile 还会真实安装
+   headless/UI `.deb`，检查 `systemctl is-active` 与 `/health`，并记录
+   `install_smoke=true`。
+
+   Windows 打包在 Windows 主机运行：
 
    ```bash
    python scripts/test.py release-windows
@@ -83,24 +102,35 @@ payload 的哈希。
    也有 `dist/go`；`release_go.sh` 最终仍会从源码重建发布资产。在管理员 shell 中运行
    `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -InstallSmoke`
    会真实安装、比对 payload 哈希并记录 `install_smoke`。产物与
-   `dist/windows-package.json` 证据才是上传对象；`release_go.sh --upload` 会拒绝
-   缺失、过期或未做安装验证的证据。
+   `dist/windows-package.json` / `dist/windows-server-package.json` 证据才是上传对象；
+   `release_go.sh --upload` 会拒绝缺失、过期或未做安装验证的证据。
 
-   产物为 `dist/windows/flashcli-desktop-setup-windows-amd64.exe`，就是
-   第 8 步传给 `release_go.sh` 的文件。若手工重建，必须重跑 `release-windows`，
-   确保证据与新哈希一致（`FLASHCLI_WINDOWS_EVIDENCE` 可覆盖证据路径）。
+   产物为 `dist/linux/*.deb` / `*.tar.gz`、
+   `dist/windows/flashcli-desktop-setup-windows-amd64.exe`、
+   `dist/windows-server/flashcli-server-setup-windows-amd64.exe` 和
+   `dist/windows-embed/flashserver-embed-windows-amd64.zip`。若手工重建，必须重跑
+   对应 profile，确保证据与新哈希一致（`FLASHCLI_WINDOWS_EVIDENCE` /
+   `FLASHCLI_LINUX_EVIDENCE` 可覆盖证据路径）。
 6. **准备 release notes**（§5），以上一个已发布版本为基准。
 7. **从 `main` 发布：**
 
    ```bash
+   FLASHCLI_LINUX_EVIDENCE=dist/linux-package.json:dist/linux-package-arm64.json \
    bash scripts/release_go.sh --upload \
      --notes-file <notes.md> \
+     --linux-package dist/linux/flashserver-linux-amd64.deb \
+     --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
+     --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
+     --linux-package dist/linux/flashserver-linux-arm64.deb \
+     --linux-package dist/linux/flashcli-desktop-linux-arm64.deb \
+     --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
      --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
-     --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe
+     --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe \
+     --windows-embed dist/windows-embed/flashserver-embed-windows-amd64.zip
    ```
 
    脚本会校验门禁、`main == origin/main` 且干净，在 HEAD 创建/推送 tag，构建并上传
-   Go 资产和 Windows 安装包；GitHub 或 Gitee 任一失败即整体失败。
+   Go 资产及传入的各平台安装包；GitHub 或 Gitee 任一失败即整体失败。
 8. **在干净隔离环境中验证已发布资产：**
 
    ```bash
@@ -108,8 +138,9 @@ payload 的哈希。
    # 验证 Gitee / 国内镜像时加 --mirror
    ```
 
-9. **检查**发布的安装包名称/SHA256，以及两个平台上的
-   `flashcli-linux-{amd64,arm64}` 和 `flashserver-*` 是否齐全。
+9. **检查**发布的安装包/包名称与 SHA256，以及两个平台上的
+   `flashcli-linux-{amd64,arm64}`、`flashserver-*`、Linux `.deb`/embed 包和
+   两个 Windows 安装包是否齐全。
 
 ## 5. Release notes 规范
 
@@ -179,16 +210,18 @@ payload 的哈希。
 | `dist/e2e-pass.json` 缺失/过期 | 在当前 HEAD 重跑完整门禁。 |
 | `main` 不干净或与 `origin/main` 不一致 | 先解决；HEAD 变化后必须重跑门禁。 |
 | GitHub 或 Gitee 上传失败 | 脚本会失败；修复凭据后重跑。不要手工修改已发布资产。 |
-| Windows 安装包已上传 | 不要重建；只能在上传前重建。 |
+| Windows 安装包或 Linux 包已上传 | 不要重建；只能在上传前重建。 |
 | 发布了坏版本 | 用新版本/新 tag 向前修复；绝不重写或删除已发布历史。 |
 
 ## 8. 发布后检查清单
 
 - [ ] 发布 commit 的完整门禁已通过（`heavy=true`、`network=true`、`strict=true`、`skipped=0`）。
 - [ ] tag `v<version>` 存在于发布 commit 并已推送。
-- [ ] GitHub 和 Gitee 都有完整 Go 资产和 Windows 安装包。
+- [ ] GitHub 和 Gitee 都有完整 Go 资产、Linux `.deb`/embed 包和 Windows 安装包/embed zip。
+- [ ] Linux 包由发布 commit 上的 `release-linux` / `release-linux-arm64` 在 Ubuntu 22.04 构建；`dist/linux-package.json` 和 `dist/linux-package-arm64.json` 的 SHA256 与之一致，并按需记录 `install_smoke`。
 - [ ] Windows 安装包由发布 commit 上的 `release-windows` 生成；
-      `dist/windows-package.json` 的 SHA256 与之一致并记录 `install_smoke`。
+      `dist/windows-package.json` 和 `dist/windows-server-package.json` 的 SHA256
+      与之一致并记录 `install_smoke`。
 - [ ] `verify_release.sh --version X` 通过（Gitee 加 `--mirror`）。
 - [ ] 两个平台的 release notes 符合 §5。
 - [ ] 稳定下载链接可访问。

@@ -100,7 +100,8 @@ Go 测试保留在对应 package 下（`go/internal/*`）。聚焦 profile 使�
 | `flashrt` | FlashRT ABI echo | FlashRT 头文件 | native ABI 改动 |
 | `desktop` | 真实 Windows UI Automation，拆分为 preload/unload、UI、scheduler 流程（每流程超时） | Windows、已构建 exe、GPU、三个已缓存 serve 模型 | 桌面端改动 |
 | `release-windows` | 真实桌面 release 构建 + UI/无 UI Inno 安装器 | Windows、cargo、Inno Setup 6 | Windows 打包门禁 |
-| `release-linux` | 真实 Linux 桌面构建 + headless/UI/embed 包、包检查、可选安装 smoke | Linux、cargo、dpkg | Linux 打包门禁 |
+| `release-linux` | 真实 Linux 桌面构建 + headless/UI/embed 包、包检查、可选安装 smoke（Ubuntu 22.04 基线） | Linux、cargo、dpkg | Linux amd64 打包门禁 |
+| `release-linux-arm64` | 在 amd64 主机交叉构建 arm64 UI/headless `.deb` 和 embed 包 | Linux、Go、dpkg | Linux arm64 打包门禁 |
 | `release` | unit、contract、integration、gateway、bundle、flashhub、release；检测到 GPU 时自动加入调度矩阵 | 网络 + Linux；GPU 可选 | 发布门禁 |
 | `release-gpu` | `release` 且**强制要求** GPU 调度矩阵 | GPU | GPU 机器上的发布门禁；无 GPU 直接失败 |
 | `bench` | benchmark 辅助 | — | 手动性能工作 |
@@ -120,10 +121,15 @@ bash scripts/test.sh runtime
 bash scripts/test.sh desktop
 bash scripts/test.sh release
 bash scripts/test.sh release-linux
+bash scripts/test.sh release-linux-arm64
 bash scripts/test.sh coverage
 bash scripts/test.sh gateway scheduler
 bash scripts/test.sh pr --module gateway
 ```
+
+`scheduler`/`release-gpu` 矩阵会加载公共 bundle；GPU 宿主需提供它们要求的
+glibc/libstdc++ 版本（例如 Ubuntu 24.04 或 NVIDIA PyTorch 容器）。构建 Ubuntu
+22.04 安装包不受影响。
 
 `gateway scheduler` 取两个 profile 的并集。`--module` 与当前 profile 取交集，因此
 `pr --module gateway` 只运行既属于 `pr` 又属于 gateway 的路径。

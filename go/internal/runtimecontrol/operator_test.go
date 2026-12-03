@@ -3,8 +3,10 @@ package runtimecontrol
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -20,8 +22,12 @@ func TestSetupOperatorHelperProcess(t *testing.T) {
 	fmt.Println("[2/4] Installing flashserver ...")
 	fmt.Println("download flashserver-linux-amd64")
 	fmt.Println("PHASE done 100 complete")
+	if code := os.Getenv("GO_SETUP_HELPER_EXIT"); code != "" {
+		n, _ := strconv.Atoi(code)
+		os.Exit(n)
+	}
 	if os.Getenv("GO_SETUP_HELPER_FAIL") == "1" {
-		os.Exit(3)
+		os.Exit(2)
 	}
 	os.Exit(0)
 }
@@ -83,6 +89,16 @@ func TestSetupOperatorReportsFailure(t *testing.T) {
 	}
 	if len(got) == 0 || got[len(got)-1].Phase != PhaseFailed {
 		t.Fatalf("progress = %+v", got)
+	}
+}
+
+func TestSetupOperatorRebootRequired(t *testing.T) {
+	t.Setenv("GO_WANT_SETUP_HELPER", "1")
+	t.Setenv("GO_SETUP_HELPER_EXIT", "3")
+	op := helperOperator(&bytes.Buffer{})
+	err := op.Install(context.Background(), nil)
+	if !errors.Is(err, ErrRebootRequired) {
+		t.Fatalf("err = %v, want ErrRebootRequired", err)
 	}
 }
 

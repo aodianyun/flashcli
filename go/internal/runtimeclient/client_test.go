@@ -3,10 +3,12 @@ package runtimeclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -132,5 +134,60 @@ func TestDiscoverRejectsIncompleteEndpoint(t *testing.T) {
 	}
 	if _, err := Discover(path); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestHTTPErrorIncludesStatusAndBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":{"code":"BUSY","message":"already running"}}`))
+	}))
+	defer ts.Close()
+	client := &Client{BaseURL: ts.URL}
+	if _, err := client.Status(context.Background()); err == nil {
+		t.Fatal("expected an error")
+	} else if !strings.Contains(err.Error(), "HTTP 409") || !strings.Contains(err.Error(), "BUSY") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestEventsHandlerErrorStopsStream(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: status\ndata: {\"type\":\"status\",\"status\":{\"state\":\"ready\"}}\n\n"))
+	}))
+	defer ts.Close()
+	stop := errors.New("stop")
+	client := &Client{BaseURL: ts.URL}
+	if err := client.Events(context.Background(), func(Event) error { return stop }); !errors.Is(err, stop) {
+		t.Fatalf("err = %v, want handler error", err)
+	}
+}
+
+func TestEventsMalformedPayload(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: status\ndata: not-json\n\n"))
+	}))
+	defer ts.Close()
+	client := &Client{BaseURL: ts.URL}
+	if err := client.Events(context.Background(), func(Event) error { return nil }); err == nil {
+		t.Fatal("expected a decode error")
+	}
+}
+
+func TestLogsDefaultsTail(t *testing.T) {
+	var gotTail string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotTail = r.URL.Query().Get("tail")
+		_, _ = w.Write([]byte(`{"logs":"ok"}`))
+	}))
+	defer ts.Close()
+	client := &Client{BaseURL: ts.URL}
+	if _, err := client.Logs(context.Background(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if gotTail != "200" {
+		t.Fatalf("tail = %q", gotTail)
 	}
 }

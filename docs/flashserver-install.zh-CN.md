@@ -163,7 +163,7 @@ Grok CLI 等）仍由它自己的开机启动设置决定。
 
 ```bash
 sudo flashserver-setup repair                             # 重写二进制/服务/配置
-sudo flashserver-setup upgrade --target-version 1.0.14    # 运行时升级
+sudo flashserver-setup upgrade --target-version 1.1.0.20261204    # 运行时升级
 sudo flashserver-setup upgrade-agent                      # 只更新 Agent 二进制/单元
 sudo flashserver-setup upgrade --target-version 1.0.12 --allow-downgrade
 ```

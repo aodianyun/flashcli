@@ -105,7 +105,8 @@ required capabilities and the paths or modules it selects.
 | `flashrt` | FlashRT ABI echo | FlashRT headers | Native ABI changes |
 | `desktop` | real Windows UI Automation with separate preload/unload, UI, and scheduler flows (per-flow timeout) | Windows, built exe, GPU, three cached serve models | Desktop changes |
 | `release-windows` | real desktop release build + UI/headless Inno installers | Windows, cargo, Inno Setup 6 | Windows packaging gate |
-| `release-linux` | real Linux desktop build + headless/UI/embed packages, package inspection, optional install smoke | Linux, cargo, dpkg | Linux packaging gate |
+| `release-linux` | real Linux desktop build + headless/UI/embed packages, package inspection, optional install smoke (Ubuntu 22.04 baseline) | Linux, cargo, dpkg | Linux amd64 packaging gate |
+| `release-linux-arm64` | cross-built arm64 UI/headless `.deb` and embed packages from an amd64 host | Linux, Go, dpkg | Linux arm64 packaging gate |
 | `release` | unit, contract, integration, gateway, bundle, flashhub, release, plus the GPU scheduler matrix when a GPU is visible | Network + Linux; GPU optional | Publish gate |
 | `release-gpu` | `release` with the GPU scheduler matrix **required** | GPU | Publish gate on a GPU host; fails without a GPU |
 | `bench` | benchmark helpers | — | Manual performance work |
@@ -125,10 +126,15 @@ bash scripts/test.sh runtime
 bash scripts/test.sh desktop
 bash scripts/test.sh release
 bash scripts/test.sh release-linux
+bash scripts/test.sh release-linux-arm64
 bash scripts/test.sh coverage
 bash scripts/test.sh gateway scheduler
 bash scripts/test.sh pr --module gateway
 ```
+
+The `scheduler`/`release-gpu` matrix loads public bundles; use a GPU host whose
+glibc/libstdc++ satisfy those bundles (for example Ubuntu 24.04 or an NVIDIA
+PyTorch container). Ubuntu 22.04 package builds are unaffected.
 
 `gateway scheduler` selects the union of both profiles. `--module` intersects
 with the selected profile, so `pr --module gateway` runs only gateway paths that

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 )
@@ -26,10 +27,55 @@ func resolveDistro(_ context.Context, _ Env, opts Options) Options { return opts
 
 // systemdAvailable reports whether systemd is actually the service manager.
 // Containers often have systemctl installed but no /run/systemd/system; the
-// package must not pretend it can enable a unit there.
-func systemdAvailable() bool {
+// package must not pretend it can enable a unit there. It is a variable so
+// tests can exercise both the service and no-service branches.
+var systemdAvailable = func() bool {
 	info, err := os.Stat("/run/systemd/system")
 	return err == nil && info.IsDir()
+}
+
+// chownHome gives the service user ownership of its shared state. Setup runs
+// as root, but config/mirror/install.env and the log tree must be writable by
+// the unprivileged service account (a manual `sudo flashserver-setup` uses the
+// invoking user, packages use the `flashserver` account).
+func lookupUserIDs(username string) (int, int, error) {
+	u, err := user.Lookup(username)
+	if err != nil {
+		return 0, 0, fmt.Errorf("lookup service user %q: %w", username, err)
+	}
+	uid, uerr := strconv.Atoi(u.Uid)
+	gid, gerr := strconv.Atoi(u.Gid)
+	if uerr != nil || gerr != nil {
+		return 0, 0, fmt.Errorf("invalid uid/gid for %q", username)
+	}
+	return uid, gid, nil
+}
+
+func chownHome(home, username string) error {
+	if home == "" || username == "" || username == "root" {
+		return nil
+	}
+	uid, gid, err := lookupUserIDs(username)
+	if err != nil {
+		return err
+	}
+	// Avoid walking a large model cache on every repair/upgrade. The first
+	// install runs as root and leaves the home root-owned; later runs see the
+	// service user and skip the recursive chown.
+	if info, err := os.Stat(home); err == nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) == uid && int(st.Gid) == gid {
+			return nil
+		}
+	}
+	return filepath.Walk(home, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := os.Chown(path, uid, gid); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // installBundleSourceLinux extracts the packaged flashcli-bundle source and
@@ -201,18 +247,23 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	if err := installBundleSourceLinux(opts, i); err != nil {
 		return err
 	}
-	if opts.User != "" && opts.User != "root" {
-		if u, uerr := user.Lookup(opts.User); uerr == nil {
-			uid, _ := strconv.Atoi(u.Uid)
-			gid, _ := strconv.Atoi(u.Gid)
-			_ = os.Chown(opts.ConfigPath, uid, gid)
+	if !opts.DryRun && opts.User != "" && opts.User != "root" {
+		uid, gid, err := lookupUserIDs(opts.User)
+		if err != nil {
+			return err
+		}
+		_ = os.Chown(opts.ConfigPath, uid, gid)
+		if err := chownHome(opts.Home, opts.User); err != nil {
+			return fmt.Errorf("chown %s to %s: %w", opts.Home, opts.User, err)
 		}
 	}
 	if opts.NoService || !systemdAvailable() {
 		i.printf("service install skipped; start manually:\n")
 		i.printf("  FLASHCLI_HOME=%s %s --config %s\n", opts.Home, filepath.Join(binDir, "flashserver"), opts.ConfigPath)
-		i.printf("  %s --listen 127.0.0.1:0 --control-file %s --service %s --api-url %s\n",
-			filepath.Join(binDir, "flashserver-agent"), opts.AgentControlFile, opts.ServiceName, opts.AgentAPIURL)
+		if opts.Agent {
+			i.printf("  %s --listen 127.0.0.1:0 --control-file %s --service %s --api-url %s\n",
+				filepath.Join(binDir, "flashserver-agent"), opts.AgentControlFile, opts.ServiceName, opts.AgentAPIURL)
+		}
 		if !opts.NoService {
 			i.printf("\n")
 			i.printf("============================================================\n")
@@ -252,7 +303,7 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 			return err
 		}
 	}
-	_ = os.WriteFile("/etc/flashserver/autostart", []byte("enabled\n"), 0o644)
+	_ = os.WriteFile(autostartMarker, []byte("enabled\n"), 0o644)
 	if opts.DryRun {
 		return nil
 	}

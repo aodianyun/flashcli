@@ -469,3 +469,75 @@ func TestInstallLinuxBundleSource(t *testing.T) {
 		t.Fatalf("install.env = %q", env)
 	}
 }
+
+func TestInstallLinuxSystemdService(t *testing.T) {
+	withRoot(t)
+	calls := fakeSystemctl(t)
+	li := prepareLinuxInstall(t)
+	li.opts.NoService = false
+	li.opts.Agent = true
+	li.opts.AgentServiceName = "flashserver-agent-unittest"
+	li.opts.AgentControlFile = filepath.Join(t.TempDir(), "control.json")
+
+	unitDir := filepath.Join(t.TempDir(), "systemd")
+	oldUnitDir := systemdUnitDir
+	systemdUnitDir = unitDir
+	t.Cleanup(func() { systemdUnitDir = oldUnitDir })
+
+	oldAvailable := systemdAvailable
+	systemdAvailable = func() bool { return true }
+	t.Cleanup(func() { systemdAvailable = oldAvailable })
+
+	marker := filepath.Join(t.TempDir(), "autostart")
+	oldMarker := autostartMarker
+	autostartMarker = marker
+	t.Cleanup(func() { autostartMarker = oldMarker })
+
+	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer health.Close()
+	li.opts.Addr = health.Listener.Addr().String()
+
+	var out bytes.Buffer
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &out); err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	for _, name := range []string{"flashserver-unittest.service", "flashserver-agent-unittest.service"} {
+		if _, err := os.Stat(filepath.Join(unitDir, name)); err != nil {
+			t.Fatalf("missing unit %s: %v\n%s", name, err, out.String())
+		}
+	}
+	blob, err := os.ReadFile(marker)
+	if err != nil || strings.TrimSpace(string(blob)) != "enabled" {
+		t.Fatalf("autostart marker = %q, %v", blob, err)
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"daemon-reload",
+		"enable flashserver-unittest",
+		"restart flashserver-unittest",
+		"enable flashserver-agent-unittest",
+		"restart flashserver-agent-unittest",
+	} {
+		if !strings.Contains(string(log), want) {
+			t.Fatalf("systemctl calls missing %q:\n%s", want, log)
+		}
+	}
+}
+
+func TestChownHomeValidation(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := chownHome(dir, "root"); err != nil {
+		t.Fatalf("root chown: %v", err)
+	}
+	if err := chownHome(dir, "definitely-no-such-user-xyz"); err == nil {
+		t.Fatal("expected an error for an unknown user")
+	}
+}

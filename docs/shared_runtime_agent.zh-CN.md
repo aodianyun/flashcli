@@ -43,7 +43,7 @@ GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-`ensure` 在 Agent 配置了 setup 二进制时，会通过 `flashserver-setup` 安装缺失的运行时，然后启动并等待 `/health`；没有 setup 二进制则返回 `NOT_INSTALLED`，宿主需先执行一次 `flashserver-setup install`。`upgrade` 要求运行时已安装，非法版本返回 `INVALID_VERSION`，降级默认返回 `DOWNGRADE_BLOCKED`（除非 `allow_downgrade` 为真）。低于 `min_compatible` 的版本始终拒绝。
+`ensure` 在 Agent 配置了 setup 二进制时，会通过 `flashserver-setup` 安装缺失的运行时，然后启动并等待 `/health`；没有 setup 二进制则返回 `NOT_INSTALLED`，宿主需先执行一次 `flashserver-setup install`。`upgrade` 要求运行时已安装，非法版本返回 `INVALID_VERSION`，降级默认返回 `DOWNGRADE_BLOCKED`（除非 `allow_downgrade` 为真）。低于 `min_compatible` 的版本始终拒绝。当 setup 以退出码 **3** 结束（Windows 需要重启才能完成 WSL2 启用）时，操作返回 `REBOOT_REQUIRED`，状态为 `reboot_required`，直到运行时恢复健康；宿主应提示用户重启后重试，而不是按安装失败处理。
 
 状态：
 

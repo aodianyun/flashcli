@@ -63,7 +63,10 @@ was given a setup binary, then starts it and waits for `/health`. Without a setu
 binary it returns `NOT_INSTALLED`; the host must run `flashserver-setup install`
 once. `upgrade` requires an installed runtime, rejects `INVALID_VERSION`, and
 returns `DOWNGRADE_BLOCKED` unless `allow_downgrade` is true. Downgrades below
-`min_compatible` are always rejected.
+`min_compatible` are always rejected. When setup exits **3** (Windows must
+restart to finish enabling WSL2), the operation returns `REBOOT_REQUIRED` and
+the status is `reboot_required` until the runtime becomes healthy; hosts should
+ask the user to restart and retry instead of treating it as a failed install.
 
 Status states:
 

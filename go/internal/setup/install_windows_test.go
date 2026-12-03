@@ -3,6 +3,7 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/aodianyun/flashcli/go/internal/device"
 )
@@ -198,5 +200,66 @@ func TestAgentAPIURL(t *testing.T) {
 		if got := agentAPIURL(Options{Addr: in}); got != want {
 			t.Fatalf("agentAPIURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestWriteUTF16LE(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "script.vbs")
+	if err := writeUTF16LE(path, "hello 中文\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blob) < 2 || blob[0] != 0xFF || blob[1] != 0xFE {
+		t.Fatalf("missing UTF-16LE BOM: %x", blob[:2])
+	}
+	units := make([]uint16, 0, (len(blob)-2)/2)
+	for i := 2; i+1 < len(blob); i += 2 {
+		units = append(units, uint16(blob[i])|uint16(blob[i+1])<<8)
+	}
+	if got := string(utf16.Decode(units)); got != "hello 中文\r\n" {
+		t.Fatalf("decoded = %q", got)
+	}
+}
+
+func TestResolveDistroKeepsExplicitName(t *testing.T) {
+	got := resolveDistro(context.Background(), Env{}, Options{Distro: "Ubuntu"})
+	if got.Distro != "Ubuntu" {
+		t.Fatalf("distro = %q", got.Distro)
+	}
+}
+
+func TestInstallWindowsAgentDryRun(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LOCALAPPDATA", dir)
+	bin := filepath.Join(dir, "payload")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "flashserver-agent-windows-amd64.exe"), []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{
+		Agent:            true,
+		DryRun:           true,
+		BinDir:           bin,
+		Distro:           "flashserver_ubuntu",
+		ServiceName:      "flashserver",
+		Prefix:           "/usr",
+		Home:             "/var/lib/flashserver/.flashcli",
+		ConfigPath:       "/etc/flashserver/config.json",
+		Addr:             "127.0.0.1:8790",
+		MinCompatible:    "1.0.0",
+		AgentControlFile: filepath.Join(dir, "control.json"),
+	}
+	var out bytes.Buffer
+	i := installer{env: Env{OS: "windows", Arch: "amd64"}, opts: opts, out: &out}
+	if err := installWindowsAgent(context.Background(), opts, &i); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "create Windows logon task flashserver-agent") {
+		t.Fatalf("output = %s", out.String())
 	}
 }

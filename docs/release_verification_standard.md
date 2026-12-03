@@ -54,7 +54,10 @@ The `release` profile runs:
   current commit, `heavy=true`, `network=true`, `strict=true`, `skipped=0`.
 
 On a GPU host, run `bash scripts/test.sh release-gpu` to add the real scheduler
-matrix before publishing.
+matrix before publishing. The matrix loads public bundles, so the host must
+provide the glibc/libstdc++ versions they require (for example Ubuntu 24.04 or
+an NVIDIA PyTorch container). Building the Ubuntu 22.04 packages is unaffected,
+but the scheduler matrix can fail on 22.04 with `GLIBCXX`/`GLIBC` errors.
 
 On Windows, run `python scripts/test.py release-windows` (after the `release`
 gate produced `dist/go`) to build the real desktop client and Inno Setup
@@ -82,13 +85,28 @@ use it for a real release.
    (`git switch main && git merge --ff-only dev`). This requires explicit
    maintainer approval; never squash, never create a merge commit, and do not
    push `main` without approval.
-5. **Build and verify the Windows installer from `main`** (on Windows):
+5. **Build and verify the platform packages from `main`.**
+
+   Linux packages must be built on the Ubuntu 22.04 baseline. Build and inspect
+   the amd64 packages, then cross-build the arm64 UI/headless/embed packages:
+
+   ```bash
+   bash scripts/test.sh release-linux
+   bash scripts/test.sh release-linux-arm64
+   ```
+
+   These profiles write `dist/linux-package.json` and
+   `dist/linux-package-arm64.json`. With `FLASHCLI_LINUX_INSTALL_SMOKE=1` (root)
+   the amd64 profile also installs the headless/UI `.deb` packages, checks
+   `systemctl is-active` and `/health`, and records `install_smoke=true`.
+
+   Windows packaging runs on Windows:
 
    ```bash
    python scripts/test.py release-windows
    ```
 
-   This builds the real desktop client and Inno Setup installer and checks the
+   This builds the real desktop client and Inno Setup installers and checks the
    artifact name, PE/version metadata, and embedded input checksums. It needs
    `dist/go`, `cargo`, and Inno Setup 6. If the gate ran in a separate `dev`
    worktree, run `bash scripts/build_go.sh` on `main` first so `dist/go` exists
@@ -96,28 +114,39 @@ use it for a real release.
    anyway. In an elevated shell, run
    `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -InstallSmoke`
    to install the result, compare payload hashes, and record `install_smoke`.
-   The result and `dist/windows-package.json` evidence are the upload artifact;
+   The result and `dist/windows-package.json` /
+   `dist/windows-server-package.json` evidence are the upload artifacts;
    `release_go.sh` rejects a missing, stale, or smoke-less evidence record on
    `--upload`.
 
-   The result is `dist/windows/flashcli-desktop-setup-windows-amd64.exe`
-   and it is the artifact passed to `release_go.sh` in step 8. The headless
-   result is `dist/windows-server/flashcli-server-setup-windows-amd64.exe`. If you rebuild it
-   manually, rerun `release-windows` so the evidence matches the new hash
-   (`FLASHCLI_WINDOWS_EVIDENCE` overrides the evidence path).
+   The results are `dist/linux/*.deb` / `*.tar.gz`,
+   `dist/windows/flashcli-desktop-setup-windows-amd64.exe`,
+   `dist/windows-server/flashcli-server-setup-windows-amd64.exe`, and
+   `dist/windows-embed/flashserver-embed-windows-amd64.zip`. If you rebuild one
+   manually, rerun the matching profile so the evidence matches the new hash
+   (`FLASHCLI_WINDOWS_EVIDENCE` / `FLASHCLI_LINUX_EVIDENCE` override the
+   evidence paths).
 6. **Prepare release notes** (§5) against the previous published release.
 7. **Publish from `main`:**
 
    ```bash
+   FLASHCLI_LINUX_EVIDENCE=dist/linux-package.json:dist/linux-package-arm64.json \
    bash scripts/release_go.sh --upload \
      --notes-file <notes.md> \
+     --linux-package dist/linux/flashserver-linux-amd64.deb \
+     --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
+     --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
+     --linux-package dist/linux/flashserver-linux-arm64.deb \
+     --linux-package dist/linux/flashcli-desktop-linux-arm64.deb \
+     --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
      --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
-     --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe
+     --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe \
+     --windows-embed dist/windows-embed/flashserver-embed-windows-amd64.zip
    ```
 
    The script verifies the gate, clean `main == origin/main`, creates/pushes the
-   tag at HEAD, builds/uploads the Go assets and Windows installer, and fails if
-   either GitHub or Gitee upload fails.
+   tag at HEAD, builds/uploads the Go assets plus every passed platform package,
+   and fails if either GitHub or Gitee upload fails.
 8. **Verify the published assets** in a clean, isolated environment:
 
    ```bash
@@ -125,8 +154,9 @@ use it for a real release.
    # add --mirror for Gitee / CN mirrors
    ```
 
-9. **Sanity-check** the published installer name/SHA256 and that
-   `flashcli-linux-{amd64,arm64}` and `flashserver-*` exist on both hosts.
+9. **Sanity-check** the published installer and package names/SHA256, and that
+   `flashcli-linux-{amd64,arm64}`, `flashserver-*`, the Linux `.deb`/embed
+   packages, and both Windows installers exist on both hosts.
 
 ## 5. Release notes standard
 
@@ -200,16 +230,18 @@ Rules:
 | `dist/e2e-pass.json` is missing/stale | Rerun the full gate on the exact HEAD. |
 | `main` is dirty or ahead/behind `origin/main` | Resolve, re-verify, and rerun the gate if HEAD changed. |
 | GitHub or Gitee upload fails | The release script fails; rerun after fixing credentials. Do not hand-edit published assets. |
-| Windows installer was already uploaded | Do not rebuild it; rebuild only before upload. |
+| Windows installer or Linux package was already uploaded | Do not rebuild it; rebuild only before upload. |
 | A bad release was published | Fix forward with a new version/tag; never rewrite or delete published history. |
 
 ## 8. Post-release checklist
 
 - [ ] Full gate passed for the released commit (`heavy=true`, `network=true`, `strict=true`, `skipped=0`).
 - [ ] Tag `v<version>` exists at the release commit and is pushed.
-- [ ] GitHub and Gitee both have all Go assets and the Windows installer.
-- [ ] Windows installer was built by `release-windows` on the released commit;
-      `dist/windows-package.json` matches its SHA256 and records `install_smoke`.
+- [ ] GitHub and Gitee both have all Go assets, Linux `.deb`/embed packages, and the Windows installers/embed zip.
+- [ ] Linux packages were built by `release-linux` / `release-linux-arm64` on the released commit on Ubuntu 22.04; `dist/linux-package.json` and `dist/linux-package-arm64.json` match their SHA256 and record `install_smoke` where required.
+- [ ] Windows installers were built by `release-windows` on the released commit;
+      `dist/windows-package.json` and `dist/windows-server-package.json` match
+      their SHA256 and record `install_smoke`.
 - [ ] `verify_release.sh --version X` passes (and `--mirror` for Gitee).
 - [ ] Release notes follow §5 on both hosts.
 - [ ] Stable download links resolve.

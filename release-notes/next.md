@@ -1,31 +1,33 @@
-# flashcli <version>
+# flashcli 1.1.0.20261204
 
-Shared runtime, Linux desktop, and Linux/Windows UI/headless installers.
+Shared runtime and control agent, a native Linux desktop, and Linux/Windows
+UI/headless installers.
 
 ## Features
 
 - **Shared runtime**: one `flashserver` instance per machine/user with a local
   `flashserver-agent` control API for install/ensure/start/stop/restart/upgrade/
-  status/events/logs.
+  status/events/logs. Mutations take a cross-process lock.
 - **Agent progress and compatibility**: phase/percent progress over JSON+SSE,
   real heartbeats, `min_compatible` negotiation, no accidental downgrades, and
-  a cross-process operation lock.
+  an explicit `REBOOT_REQUIRED` result when Windows must restart.
 - **Linux desktop**: native Ubuntu client, `.deb` and portable package, systemd
   service control, single-instance guard, and `--api-url` for shared runtimes.
-- **Linux packages**: amd64 UI/headless and arm64 headless `.deb` plus embed
-  packages, built on the Ubuntu 22.04 baseline.
+- **Linux packages**: amd64 UI/headless and arm64 UI/headless `.deb` plus embed
+  packages, built on the Ubuntu 22.04 baseline. Packages install the bundled
+  `flashcli-bundle` source and run as the dedicated `flashserver` service user.
 - **Windows installers**: mutually exclusive UI and headless installers, both
   configuring the shared WSL runtime and control agent, plus a host-embed zip.
-- **Host embedding**: versionless embed packages with optional `install-ui`
-  helpers let an application installer reuse the shared runtime.
+- **Host embedding**: versionless embed packages and a host-side control client
+  let an application installer reuse the shared runtime instead of bundling one.
+- **App manifests**: `model.bundles[].bundle` accepts `[namespace/]name[:version]`
+  model refs, resolves them through FlashHub to the concrete bundle ref, and
+  keeps legacy bundle refs working.
 
 ## Fixes
 
-- Linux packages install the bundled `flashcli-bundle` source and run as the
-  dedicated `flashserver` service user.
-- Setup repairs/upgrades reuse the installed payload and refuse silent
-  downgrades.
-- The control endpoint is loopback-only, rejects cross-origin requests, and has
-  configurable file permissions.
+- **Linux setup**: detect a host without systemd, install without a service, and
+  print a prominent manual-start banner instead of leaving the user with a
+  silent no-service install.
 
-**Full Changelog**: https://github.com/aodianyun/flashcli/compare/vPREV...v<version>
+**Full Changelog**: https://github.com/aodianyun/flashcli/compare/v1.0.13.20261202...v1.1.0.20261204

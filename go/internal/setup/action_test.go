@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -8,9 +9,10 @@ import (
 )
 
 func TestNormalizeSetsLockAndMinCompatible(t *testing.T) {
-	opts := normalizeOptions(Env{OS: "linux", Arch: "amd64"}, Options{Home: "/tmp/flashcli-home"})
-	if opts.LockPath != "/tmp/flashcli-home/runtime.lock" {
-		t.Fatalf("LockPath = %q", opts.LockPath)
+	home := filepath.Join(t.TempDir(), "flashcli-home")
+	opts := normalizeOptions(Env{OS: "linux", Arch: "amd64"}, Options{Home: home})
+	if want := filepath.Join(home, "runtime.lock"); opts.LockPath != want {
+		t.Fatalf("LockPath = %q, want %q", opts.LockPath, want)
 	}
 	if opts.MinCompatible != version.MinCompatible {
 		t.Fatalf("MinCompatible = %q", opts.MinCompatible)

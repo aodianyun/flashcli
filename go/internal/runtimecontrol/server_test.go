@@ -25,6 +25,7 @@ type fakeAdapter struct {
 	stopErr    error
 	restartErr error
 	logs       string
+	logTail    int
 	started    int
 	stopped    int
 	restarted  int
@@ -75,9 +76,10 @@ func (f *fakeAdapter) Restart(context.Context) error {
 	return nil
 }
 
-func (f *fakeAdapter) Logs(context.Context, int) (string, error) {
+func (f *fakeAdapter) Logs(_ context.Context, tail int) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.logTail = tail
 	return f.logs, nil
 }
 
@@ -716,5 +718,66 @@ func TestOperationErrors(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
+
+func TestUpgradeRebootRequired(t *testing.T) {
+	h := newHealthServer(new(atomic.Bool))
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true}
+	op := &fakeOperator{upgradeErr: ErrRebootRequired}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+
+	resp, body := postUpgrade(t, ts, `{"version":"1.0.14"}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d body=%v", resp.StatusCode, body)
+	}
+	if code := body["error"].(map[string]any)["code"]; code != "REBOOT_REQUIRED" {
+		t.Fatalf("code = %v", code)
+	}
+	st, _ := body["status"].(map[string]any)
+	if st["state"] != string(StateRebootRequired) || st["reboot_required"] != true {
+		t.Fatalf("status = %v", st)
+	}
+	// The marker is sticky until the runtime becomes healthy.
+	after := getStatus(t, ts)
+	if after.State != StateRebootRequired || !after.RebootRequired {
+		t.Fatalf("after status = %+v", after)
+	}
+}
+
+func TestLogsEndpoint(t *testing.T) {
+	adapter := &fakeAdapter{installed: true, active: true, logs: "line1\nline2\n"}
+	ts := newTestServer(t, adapter, nil)
+
+	resp, err := http.Get(ts.URL + "/v1/runtime/logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body["logs"] != "line1\nline2\n" || body["tail"].(float64) != 200 {
+		t.Fatalf("body = %v", body)
+	}
+	if adapter.logTail != 200 {
+		t.Fatalf("adapter tail = %d", adapter.logTail)
+	}
+
+	cases := map[string]int{"0": 200, "-5": 200, "10": 10, "99999": 5000}
+	for query, want := range cases {
+		getResp, err := http.Get(ts.URL + "/v1/runtime/logs?tail=" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		getResp.Body.Close()
+		if adapter.logTail != want {
+			t.Fatalf("tail=%s -> adapter %d, want %d", query, adapter.logTail, want)
+		}
 	}
 }

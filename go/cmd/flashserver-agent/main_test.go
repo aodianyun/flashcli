@@ -1,6 +1,14 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestParseControlMode(t *testing.T) {
 	cases := []struct {
@@ -36,5 +44,83 @@ func TestValidateLoopback(t *testing.T) {
 		if err := validateLoopback(addr); err == nil {
 			t.Fatalf("%s: expected an error", addr)
 		}
+	}
+}
+
+func TestWriteControlFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "control.json")
+	want := controlFile{
+		Schema:    1,
+		URL:       "http://127.0.0.1:9999",
+		Token:     "secret",
+		PID:       os.Getpid(),
+		Version:   "test",
+		StartedAt: time.Now().UTC().Truncate(time.Second),
+	}
+	if err := writeControlFile(path, want, 0o600, ""); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got controlFile
+	if err := json.Unmarshal(blob, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Token != "secret" || got.URL != want.URL || got.PID != want.PID {
+		t.Fatalf("control file = %+v", got)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("mode = %o, want 600", info.Mode().Perm())
+		}
+	}
+}
+
+func TestRemoveOwnControlFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "control.json")
+	if err := writeControlFile(path, controlFile{PID: os.Getpid() + 1}, 0o644, ""); err != nil {
+		t.Fatal(err)
+	}
+	removeOwnControlFile(path)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("foreign endpoint was removed: %v", err)
+	}
+	if err := writeControlFile(path, controlFile{PID: os.Getpid()}, 0o644, ""); err != nil {
+		t.Fatal(err)
+	}
+	removeOwnControlFile(path)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("own endpoint was not removed: %v", err)
+	}
+}
+
+func TestSetupBaseArgs(t *testing.T) {
+	args := setupBaseArgs("/assets", "/usr", "/home", "flashserver", "/etc/config.json", "127.0.0.1:8790", "http://base", "http://api", true)
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"--no-lock",
+		"--bin-dir /assets",
+		"--prefix /usr",
+		"--home /home",
+		"--user flashserver",
+		"--config /etc/config.json",
+		"--addr 127.0.0.1:8790",
+		"--release-base http://base",
+		"--release-api http://api",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("args missing %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(strings.Join(setupBaseArgs("", "", "", "", "", "", "", "", false), " "), "--no-lock") {
+		t.Fatal("--no-lock must only be set when the parent holds the lock")
 	}
 }

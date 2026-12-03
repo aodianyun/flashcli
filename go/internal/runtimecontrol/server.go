@@ -54,12 +54,13 @@ type Server struct {
 
 	opMu sync.Mutex
 
-	mu          sync.Mutex
-	subscribers map[chan Event]struct{}
-	status      Status
-	progress    *Progress
-	seq         uint64
-	progressSeq uint64
+	mu             sync.Mutex
+	subscribers    map[chan Event]struct{}
+	status         Status
+	progress       *Progress
+	seq            uint64
+	progressSeq    uint64
+	rebootRequired bool
 }
 
 // New creates a control-plane server. The adapter, service name and API URL are
@@ -235,6 +236,11 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("tail"); v != "" {
 		_, _ = fmt.Sscanf(v, "%d", &tail)
 	}
+	if tail <= 0 {
+		tail = 200
+	} else if tail > 5000 {
+		tail = 5000
+	}
 	logs, err := s.opts.Adapter.Logs(r.Context(), tail)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "LOGS_FAILED", err.Error())
@@ -261,6 +267,9 @@ func (s *Server) operationError(w http.ResponseWriter, err error, st Status) {
 		status = http.StatusBadRequest
 	case errors.Is(err, lockfile.ErrBusy):
 		code = "BUSY"
+		status = http.StatusConflict
+	case errors.Is(err, ErrRebootRequired):
+		code = "REBOOT_REQUIRED"
 		status = http.StatusConflict
 	case errors.Is(err, context.DeadlineExceeded):
 		code = "TIMEOUT"
@@ -446,9 +455,21 @@ func (s *Server) upgrade(ctx context.Context, req UpgradeRequest) (Status, error
 }
 
 func (s *Server) fail(err error) (Status, error) {
+	reboot := errors.Is(err, ErrRebootRequired)
+	if reboot {
+		s.mu.Lock()
+		s.rebootRequired = true
+		s.mu.Unlock()
+	}
 	st, _ := s.refresh(context.Background())
-	st.State = StateFailed
-	st.Error = err.Error()
+	if reboot {
+		st.State = StateRebootRequired
+		st.Error = ""
+	} else {
+		st.State = StateFailed
+		st.Error = err.Error()
+	}
+	st.RebootRequired = reboot
 	st = s.setStatus(st)
 	return st, err
 }
@@ -485,7 +506,17 @@ func (s *Server) refresh(ctx context.Context) (Status, error) {
 
 	s.mu.Lock()
 	progress := s.progress
+	reboot := s.rebootRequired
 	s.mu.Unlock()
+
+	// A healthy runtime means the required restart has happened (or was never
+	// needed); clear the sticky reboot marker.
+	if active && health && reboot {
+		s.mu.Lock()
+		s.rebootRequired = false
+		s.mu.Unlock()
+		reboot = false
+	}
 
 	pairVersion := runtimeVersion
 	if pairVersion == "" {
@@ -503,11 +534,14 @@ func (s *Server) refresh(ctx context.Context) (Status, error) {
 		ServiceInstalled: installed,
 		ServiceActive:    active,
 		Health:           health,
+		RebootRequired:   reboot,
 		Progress:         progress,
 		UpdatedAt:        time.Now().UTC(),
 	}
 
 	switch {
+	case reboot:
+		st.State = StateRebootRequired
 	case ierr != nil:
 		st.State = StateFailed
 		st.Error = ierr.Error()

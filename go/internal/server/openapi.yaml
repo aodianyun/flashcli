@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FlashServer local API
-  version: 1.0.13.20261202
+  version: 1.1.0.20261204
   description: |
     Local, single-user model scheduler served by `flashserver` on
     `http://localhost:8790`. Two namespaces share the port: `/v1/*` is the

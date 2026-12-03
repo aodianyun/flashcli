@@ -3,16 +3,28 @@
 package runtimecontrol
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
 
-func TestWSLExeIsAbsolute(t *testing.T) {
-	got := wslExe()
-	if got == "wsl.exe" {
-		t.Skip("wsl.exe is not installed")
+func TestWSLExeResolution(t *testing.T) {
+	root := t.TempDir()
+	want := filepath.Join(root, "System32", "wsl.exe")
+	if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if !filepath.IsAbs(got) {
-		t.Fatalf("wslExe() = %q, want an absolute path", got)
+	if err := os.WriteFile(want, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SystemRoot", root)
+	if got := wslExe(); got != want {
+		t.Fatalf("wslExe() = %q, want %q", got, want)
+	}
+
+	// A missing System32/wsl.exe falls back to PATH lookup.
+	t.Setenv("SystemRoot", t.TempDir())
+	if got := wslExe(); got != "wsl.exe" {
+		t.Fatalf("wslExe() = %q, want the PATH fallback", got)
 	}
 }

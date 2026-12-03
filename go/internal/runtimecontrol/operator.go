@@ -3,12 +3,18 @@ package runtimecontrol
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"strconv"
 	"strings"
 )
+
+// ErrRebootRequired reports that the platform setup asked for a restart before
+// the runtime can be used (Windows WSL2 enablement). The control plane exposes
+// it as state reboot_required instead of a generic failed.
+var ErrRebootRequired = errors.New("restart required to finish the runtime install")
 
 // SetupOperator implements Operator by running the installed flashserver-setup
 // binary. The Agent never reimplements installation; it only orchestrates the
@@ -66,8 +72,13 @@ func (o *SetupOperator) run(ctx context.Context, args []string, report Reporter)
 	_ = pw.Close()
 	<-scanDone
 	if err != nil {
+		msg := err.Error()
+		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 3 {
+			err = ErrRebootRequired
+			msg = "restart Windows, then retry"
+		}
 		if report != nil {
-			report(Progress{Phase: PhaseFailed, Percent: 0, Message: err.Error()})
+			report(Progress{Phase: PhaseFailed, Percent: 0, Message: msg})
 		}
 		return fmt.Errorf("flashserver-setup %s: %w", args[0], err)
 	}
