@@ -102,7 +102,7 @@ use it for a real release.
 
    The result is `dist/windows/flashcli-desktop-setup-windows-amd64.exe`
    and it is the artifact passed to `release_go.sh` in step 8. The headless
-   result is `dist/windows/flashcli-server-setup-windows-amd64.exe`. If you rebuild it
+   result is `dist/windows-server/flashcli-server-setup-windows-amd64.exe`. If you rebuild it
    manually, rerun `release-windows` so the evidence matches the new hash
    (`FLASHCLI_WINDOWS_EVIDENCE` overrides the evidence path).
 6. **Prepare release notes** (§5) against the previous published release.
@@ -112,7 +112,7 @@ use it for a real release.
    bash scripts/release_go.sh --upload \
      --notes-file <notes.md> \
      --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
-     --windows-server-installer dist/windows/flashcli-server-setup-windows-amd64.exe
+     --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe
    ```
 
    The script verifies the gate, clean `main == origin/main`, creates/pushes the

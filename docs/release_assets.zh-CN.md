@@ -63,7 +63,7 @@ bash scripts/release_go.sh --upload \
   --linux-package dist/linux/flashserver-linux-amd64.deb \
   --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
   --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
-  --windows-server-installer dist/windows/flashcli-server-setup-windows-amd64.exe
+  --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe
 ```
 
 ## 6. 验证

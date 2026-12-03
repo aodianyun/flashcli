@@ -96,7 +96,7 @@ payload 的哈希。
    bash scripts/release_go.sh --upload \
      --notes-file <notes.md> \
      --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
-     --windows-server-installer dist/windows/flashcli-server-setup-windows-amd64.exe
+     --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe
    ```
 
    脚本会校验门禁、`main == origin/main` 且干净，在 HEAD 创建/推送 tag，构建并上传
