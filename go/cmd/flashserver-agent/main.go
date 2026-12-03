@@ -99,9 +99,16 @@ func main() {
 	if minVersion == "" {
 		minVersion = version.MinCompatible
 	}
-	operator := &runtimecontrol.SetupOperator{
-		SetupPath: setup,
-		BaseArgs:  setupBaseArgs(*installBinDir, *prefix, *home, *user, *configPath, *addr, *releaseBase, *releaseAPI, lock != ""),
+	var operator runtimecontrol.Operator
+	if _, err := os.Stat(setup); err != nil {
+		// Keep the Agent usable for lifecycle operations on an existing
+		// install; install/upgrade will report NOT_INSTALLED/UPGRADE_UNSUPPORTED.
+		log.Printf("warn: setup binary %s not found; install/upgrade disabled", setup)
+	} else {
+		operator = &runtimecontrol.SetupOperator{
+			SetupPath: setup,
+			BaseArgs:  setupBaseArgs(*installBinDir, *prefix, *home, *user, *configPath, *addr, *releaseBase, *releaseAPI, lock != ""),
+		}
 	}
 	srv := runtimecontrol.New(runtimecontrol.Options{
 		Adapter:           adapter,
