@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,14 +37,13 @@ func TestResolveEnvOverride(t *testing.T) {
 	}
 }
 
-func TestAssetFromManifestFile(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "python-standalone.json")
-	body := `{"files":[{"py_minor":"310","triplet":"x86_64-unknown-linux-gnu","tag":"20260602","filename":"cpython-3.10.0+20260602-x86_64-unknown-linux-gnu-install_only.tar.gz","url":"https://example/x.tar.gz","md5":"abc"}]}`
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+func TestMatchAssetFromManifest(t *testing.T) {
+	body := `{"files":[{"py_minor":"310","triplet":"x86_64-unknown-linux-gnu","tag":"20260602","filename":"cpython-3.10.0-20260602-x86_64-unknown-linux-gnu-install_only.tar.gz","url":"https://example/x.tar.gz","md5":"abc"}]}`
+	var m standaloneManifest
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		t.Fatal(err)
 	}
-	asset, err := assetFromManifestFile(path, "310", "x86_64-unknown-linux-gnu")
+	asset, err := matchAsset(m, "310", "x86_64-unknown-linux-gnu")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,9 +89,18 @@ func TestInstallStandalone(t *testing.T) {
 		map[string]string{"python/bin/python3.10": "#!/bin/sh\necho \"(3, 10)\"\n"},
 		map[string]string{"python/bin/python3": "python3.10"},
 	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	name := "cpython-3.10.20-20260602-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+	sum := fmt.Sprintf("%x", sha256.Sum256(tarball))
+	mux := http.NewServeMux()
+	var srv *httptest.Server
+	mux.HandleFunc("/python-standalone.json", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"files":[{"py_minor":"310","triplet":"x86_64-unknown-linux-gnu","tag":"20260602","filename":%q,"url":%q,"sha256":%q,"size":%d}]}`,
+			name, srv.URL+"/cpython.tar.gz", sum, len(tarball))
+	})
+	mux.HandleFunc("/cpython.tar.gz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(tarball)
-	}))
+	})
+	srv = httptest.NewServer(mux)
 	defer srv.Close()
 	oldClient := HTTPClient
 	HTTPClient = srv.Client()
@@ -99,7 +109,9 @@ func TestInstallStandalone(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("FLASHCLI_PYTHON_ROOT", root)
 	t.Setenv("FLASHCLI_PYTHON_ENV", filepath.Join(root, "python-runtime.env"))
-	t.Setenv("FLASHCLI_PYTHON_STANDALONE_URL", srv.URL+"/cpython.tar.gz")
+	t.Setenv("FLASHCLI_USE_MIRROR", "1")
+	t.Setenv("FLASHCLI_NO_MIRROR", "0")
+	t.Setenv("FLASHCLI_PYTHON_MIRROR_BASE", srv.URL)
 	t.Setenv("FLASHCLI_TEST_MACHINE", "amd64")
 	t.Setenv("FLASHCLI_PY310_BIN", "")
 
@@ -142,5 +154,126 @@ func TestAssetFromGitHubFallsBackToReleaseAndChecksum(t *testing.T) {
 	}
 	if asset.Filename != name || asset.SHA256 != sum || asset.Size != 123 {
 		t.Fatalf("asset = %+v", asset)
+	}
+}
+
+func newGiteeStub(t *testing.T, hits *int) *httptest.Server {
+	t.Helper()
+	name := "cpython-3.12.13-20260602-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+	sum := strings.Repeat("b", 64)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/python-standalone.json", func(w http.ResponseWriter, _ *http.Request) {
+		if hits != nil {
+			*hits = *hits + 1
+		}
+		_, _ = fmt.Fprintf(w, `{"files":[{"py_minor":"312","triplet":"x86_64-unknown-linux-gnu","tag":"20260602","filename":%q,"url":"/asset","sha256":%q,"size":123}]}`, name, sum)
+	})
+	return httptest.NewServer(mux)
+}
+
+func newGitHubStub(t *testing.T, ok bool, hits *int) *httptest.Server {
+	t.Helper()
+	name := "cpython-3.12.13+20260602-x86_64-unknown-linux-gnu-install_only.tar.gz"
+	sum := strings.Repeat("c", 64)
+	mux := http.NewServeMux()
+	var srv *httptest.Server
+	mux.HandleFunc("/repos/astral-sh/python-build-standalone/releases/tags/20260602", func(w http.ResponseWriter, _ *http.Request) {
+		if hits != nil {
+			*hits = *hits + 1
+		}
+		if !ok {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"assets":[
+			{"name":%q,"browser_download_url":%q,"size":123},
+			{"name":"SHA256SUMS","browser_download_url":%q,"size":99}
+		]}`, name, srv.URL+"/asset", srv.URL+"/sums")
+	})
+	mux.HandleFunc("/sums", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, "%s  %s\n", sum, name)
+	})
+	srv = httptest.NewServer(mux)
+	return srv
+}
+
+func TestResolveAssetPrefersGiteeWhenMirrorEnabled(t *testing.T) {
+	var giteeHits, githubHits int
+	gitee := newGiteeStub(t, &giteeHits)
+	defer gitee.Close()
+	github := newGitHubStub(t, true, &githubHits)
+	defer github.Close()
+	old := HTTPClient
+	HTTPClient = gitee.Client()
+	defer func() { HTTPClient = old }()
+
+	t.Setenv("FLASHCLI_USE_MIRROR", "1")
+	t.Setenv("FLASHCLI_NO_MIRROR", "0")
+	t.Setenv("FLASHCLI_PYTHON_MIRROR_BASE", gitee.URL)
+	t.Setenv("FLASHCLI_PYTHON_STANDALONE_GITHUB_API", github.URL)
+
+	asset, err := ResolveAsset(context.Background(), "312", "x86_64-unknown-linux-gnu", "20260602")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asset.URL != gitee.URL+"/asset" || asset.SHA256 != strings.Repeat("b", 64) {
+		t.Fatalf("asset = %+v", asset)
+	}
+	if githubHits != 0 {
+		t.Fatalf("github was consulted %d times with mirrors on", githubHits)
+	}
+}
+
+func TestResolveAssetPrefersGitHubWithoutMirror(t *testing.T) {
+	var giteeHits, githubHits int
+	gitee := newGiteeStub(t, &giteeHits)
+	defer gitee.Close()
+	github := newGitHubStub(t, true, &githubHits)
+	defer github.Close()
+	old := HTTPClient
+	HTTPClient = github.Client()
+	defer func() { HTTPClient = old }()
+
+	t.Setenv("FLASHCLI_USE_MIRROR", "0")
+	t.Setenv("FLASHCLI_NO_MIRROR", "1")
+	t.Setenv("FLASHCLI_PYTHON_MIRROR_BASE", gitee.URL)
+	t.Setenv("FLASHCLI_PYTHON_STANDALONE_GITHUB_API", github.URL)
+
+	asset, err := ResolveAsset(context.Background(), "312", "x86_64-unknown-linux-gnu", "20260602")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asset.URL != github.URL+"/asset" || asset.SHA256 != strings.Repeat("c", 64) {
+		t.Fatalf("asset = %+v", asset)
+	}
+	if giteeHits != 0 {
+		t.Fatalf("gitee was consulted %d times without mirrors", giteeHits)
+	}
+}
+
+func TestResolveAssetFallsBackToGitee(t *testing.T) {
+	var giteeHits, githubHits int
+	gitee := newGiteeStub(t, &giteeHits)
+	defer gitee.Close()
+	github := newGitHubStub(t, false, &githubHits)
+	defer github.Close()
+	old := HTTPClient
+	HTTPClient = github.Client()
+	defer func() { HTTPClient = old }()
+
+	t.Setenv("FLASHCLI_USE_MIRROR", "0")
+	t.Setenv("FLASHCLI_NO_MIRROR", "1")
+	t.Setenv("FLASHCLI_PYTHON_MIRROR_BASE", gitee.URL)
+	t.Setenv("FLASHCLI_PYTHON_STANDALONE_GITHUB_API", github.URL)
+
+	asset, err := ResolveAsset(context.Background(), "312", "x86_64-unknown-linux-gnu", "20260602")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asset.URL != gitee.URL+"/asset" {
+		t.Fatalf("asset = %+v", asset)
+	}
+	if githubHits == 0 || giteeHits == 0 {
+		t.Fatalf("hits github=%d gitee=%d", githubHits, giteeHits)
 	}
 }

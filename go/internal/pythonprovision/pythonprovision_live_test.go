@@ -9,12 +9,15 @@ import (
 	"time"
 )
 
-// Live profile: resolves a real FlashHub standalone asset (no tarball download).
-func TestLiveFlashHubStandalone(t *testing.T) {
+// Live profile: resolves a real python-build-standalone asset through the
+// Gitee tools mirror (the CN path) and checks the resolved URL is usable.
+func TestLiveToolsMirrorStandalone(t *testing.T) {
+	t.Setenv("FLASHCLI_NO_MIRROR", "0")
+	t.Setenv("FLASHCLI_USE_MIRROR", "1")
 	var asset Asset
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
-		asset, err = ResolveAsset(context.Background(), "312", "x86_64-unknown-linux-gnu", DefaultStandaloneTag, standaloneRepoURL())
+		asset, err = ResolveAsset(context.Background(), "312", "x86_64-unknown-linux-gnu", DefaultStandaloneTag)
 		if err == nil {
 			break
 		}
@@ -26,7 +29,27 @@ func TestLiveFlashHubStandalone(t *testing.T) {
 	if !strings.Contains(asset.Filename, "cpython-3.12") {
 		t.Fatalf("filename = %q", asset.Filename)
 	}
-	if asset.URL == "" {
-		t.Fatalf("empty url")
+	if !strings.Contains(asset.URL, "gitee.com/aodiansoft/flashcli-tools") {
+		t.Fatalf("mirror was not preferred: %q", asset.URL)
+	}
+	if asset.SHA256 == "" {
+		t.Fatalf("mirror manifest carried no sha256: %+v", asset)
+	}
+}
+
+// Live profile: with domestic mirrors disabled the upstream GitHub release is
+// still resolvable (SHA256SUMS is fetched during provisioning).
+func TestLiveGitHubStandalone(t *testing.T) {
+	t.Setenv("FLASHCLI_USE_MIRROR", "0")
+	t.Setenv("FLASHCLI_NO_MIRROR", "1")
+	asset, err := ResolveAsset(context.Background(), "312", "x86_64-unknown-linux-gnu", DefaultStandaloneTag)
+	if err != nil {
+		t.Fatalf("ResolveAsset: %v", err)
+	}
+	if !strings.Contains(asset.URL, "github.com/astral-sh/python-build-standalone") {
+		t.Fatalf("github fallback url = %q", asset.URL)
+	}
+	if asset.SHA256 == "" {
+		t.Fatalf("github release carried no sha256: %+v", asset)
 	}
 }

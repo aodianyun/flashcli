@@ -93,7 +93,8 @@ ModelScope：
 FLASHCLI_M314DL_BIN
 → PATH 中的 m314dl
 → ~/.flashcli/tools/m314dl/<version>/m314dl
-→ 从 Gitee 镜像、再从上流 GitHub Release 下载
+→ 按需下载：国内镜像开启时 Gitee 镜像 → 上游 GitHub；
+  未开启时 GitHub → Gitee 镜像
 → 内置下载器
 ```
 
@@ -107,13 +108,13 @@ m314dl **不会随 flashcli 发布**。按需下载固定版本，用
 `go/internal/m314dl/m314dl.go` 内置的 SHA-256 校验（未知版本使用 release 的
 `checksums.txt`），安装后离线可用。维护者用
 `bash scripts/mirror_m314dl.sh --upload` 把版本镜像到 Gitee
-（`aodiansoft/flashcli` 的 `tools-m314dl-v<version>` tag）。
+（独立仓库 `aodiansoft/flashcli-tools` 的 `tools-m314dl-v<version>` tag）。
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `FLASHCLI_M314DL_BIN` | 无 | 显式指定 m314dl；跳过解析和下载。 |
 | `FLASHCLI_M314DL_VERSION` | `0.3.19` | 未安装时按需下载的版本。 |
-| `FLASHCLI_M314DL_BASE` | Gitee 镜像，再 GitHub | 逗号分隔的 release 基地址；每个地址需提供对应平台压缩包和 `checksums.txt`。 |
+| `FLASHCLI_M314DL_BASE` | 随镜像开关（Gitee↔GitHub） | 逗号分隔的 release 基地址，排在默认顺序之前；每个地址需提供对应平台压缩包和 `checksums.txt`。 |
 | `FLASHCLI_M314DL_SHA256` | 内置 | 覆盖当前平台压缩包的期望 SHA-256。 |
 | `FLASHCLI_M314DL_AUTO_INSTALL` | `1` | 设为 `0` 时只解析，不下载 m314dl。 |
 
@@ -121,7 +122,7 @@ m314dl **不会随 flashcli 发布**。按需下载固定版本，用
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `FLASHCLI_BUNDLE_PIP_SPEC` | — | 装进 bundle venv 的 `flashcli-bundle[infer]` pip spec（如本地 `…/flashcli-bundle[infer]`）。优先级最高。 |
+| `FLASHCLI_BUNDLE_PIP_SPEC` | — | 装进 bundle venv 的 `flashcli-bundle[infer]` pip spec。安装包写的是内置 `flashcli_bundle-<version>-py3-none-any.whl[infer]`；也支持本地 `…/flashcli-bundle[infer]` 源码目录（该目录必须可写：pip/uv 会在原地构建）。优先级最高。 |
 | `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | 来自 `~/.flashcli/install.env` | 发布安装时 `flashcli-bundle[infer]` 的 git 回退来源；发布安装会把 ref 固定到发布 tag（`v<version>`），升级后任意 `flashcli` 命令都会重新固定；源码构建改写 `FLASHCLI_BUNDLE_PIP_SPEC`。 |
 | `FLASHCLI_INSTALL_COMMIT` | 来自 `~/.flashcli/install.env` | 源码构建 commit（诊断用，不参与解析）。 |
 | `FLASHCLI_BASE_PYTHON` | 自动 | bundle venv 的基础解释器。 |
@@ -155,18 +156,16 @@ Standalone Python 自动供给（当 bundle `python_abi` 缺失）：
 | `FLASHCLI_AUTO_INSTALL_BUNDLE_PYTHON` | `1` | 自动把 python-build-standalone 装到 `$FLASHCLI_HOME/python/`。`0` 关闭。 |
 | `FLASHCLI_PYTHON_ROOT` | `$FLASHCLI_HOME/python` | standalone Python 前缀。 |
 | `FLASHCLI_PYTHON_ENV` | `$FLASHCLI_HOME/python-runtime.env` | 写入 `FLASHCLI_PY<abi>_BIN=…` 的 env 文件。 |
-| `FLASHCLI_PYTHON_REPO` | `{FLASHCLI_FLASHHUB_API}/flashcli-bundle/python-standalone:1.0.0` | 可选的 FlashHub python-standalone 镜像 URL。 |
-| `FLASHCLI_PYTHON_STANDALONE_URL` | — | 直接指定 tarball URL（覆盖 manifest 解析）。 |
-| `FLASHCLI_PYTHON_STANDALONE_MANIFEST` | — | 本地 `python-standalone.json` 路径。 |
+| `FLASHCLI_PYTHON_MIRROR_BASE` | `https://gitee.com/aodiansoft/flashcli-tools/releases/download/tools-python-standalone-v%s` | Gitee 工具镜像（`%s` 为 python-build-standalone tag）。可指向私有镜像；该地址需在压缩包旁提供 `python-standalone.json`。 |
 | `FLASHCLI_PYTHON_STANDALONE_TAG` | `20260602` | python-build-standalone tag。 |
-| `FLASHCLI_PYTHON_STANDALONE_GITHUB_API` | `https://api.github.com` | FlashHub 镜像不可用时使用的 Release API。 |
+| `FLASHCLI_PYTHON_STANDALONE_GITHUB_API` | `https://api.github.com` | 上游 Release API。 |
 | `FLASHCLI_PYTHON_STANDALONE_GITHUB_REPO` | `astral-sh/python-build-standalone` | 上游 Release 仓库。 |
 
 bundle `python_abi` 的解析顺序：
 `FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin` → PATH 中版本匹配的
-`python3.12` → `FLASHCLI_BASE_PYTHON` → 本地 manifest / FlashHub 镜像自动安装 →
-**GitHub python-build-standalone Release**（校验 SHA256SUMS）。系统已有精确 minor
-版本时不会下载；Ubuntu 24.04 通常可直接满足 `python_abi=312`。
+`python3.12` → `FLASHCLI_BASE_PYTHON` → 按需安装：国内镜像开启时 **Gitee 工具镜像
+→ GitHub**，未开启时 **GitHub → Gitee 工具镜像**（均校验 SHA256SUMS）。系统已有
+精确 minor 版本时不会下载；Ubuntu 24.04 通常可直接满足 `python_abi=312`。
 
 ## 行为与升级
 

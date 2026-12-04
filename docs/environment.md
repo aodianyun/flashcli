@@ -97,7 +97,8 @@ some CDNs than a fixed worker pool. It is optional and never required:
 FLASHCLI_M314DL_BIN
 → m314dl on PATH
 → ~/.flashcli/tools/m314dl/<version>/m314dl
-→ provision from the Gitee mirror, then the upstream GitHub release
+→ provision: Gitee mirror then upstream GitHub (mirrors on),
+  GitHub then Gitee mirror (mirrors off)
 → built-in downloader
 ```
 
@@ -112,13 +113,13 @@ m314dl is **not shipped** with flashcli. Provisioning is pinned to a version,
 verified against the SHA-256 table in `go/internal/m314dl/m314dl.go` (or the
 release `checksums.txt` for an unknown version), and cached offline. Maintainers
 mirror a release with `bash scripts/mirror_m314dl.sh --upload` (Gitee tag
-`tools-m314dl-v<version>` in `aodiansoft/flashcli`).
+`tools-m314dl-v<version>` in the dedicated `aodiansoft/flashcli-tools` repo).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FLASHCLI_M314DL_BIN` | none | Explicit m314dl binary; skips resolution and provisioning. |
 | `FLASHCLI_M314DL_VERSION` | `0.3.19` | Version to provision when none is installed. |
-| `FLASHCLI_M314DL_BASE` | Gitee mirror, then GitHub | Comma-separated release bases. Each must serve the platform archive and `checksums.txt`. |
+| `FLASHCLI_M314DL_BASE` | mirror setting (Gitee↔GitHub) | Comma-separated release bases tried before the built-in order. Each must serve the platform archive and `checksums.txt`. |
 | `FLASHCLI_M314DL_SHA256` | pinned | Override the expected SHA-256 of the current platform archive. |
 | `FLASHCLI_M314DL_AUTO_INSTALL` | `1` | Set `0` to resolve only (never download m314dl). |
 
@@ -126,7 +127,7 @@ mirror a release with `bash scripts/mirror_m314dl.sh --upload` (Gitee tag
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FLASHCLI_BUNDLE_PIP_SPEC` | — | Pip spec for `flashcli-bundle[infer]` installed into bundle venvs (e.g. a local `…/flashcli-bundle[infer]`). Highest precedence. |
+| `FLASHCLI_BUNDLE_PIP_SPEC` | — | Pip spec for `flashcli-bundle[infer]` installed into bundle venvs. Packages set it to the bundled `flashcli_bundle-<version>-py3-none-any.whl[infer]`; a local `…/flashcli-bundle[infer]` source tree also works (it must be writable: pip/uv build it in place). Highest precedence. |
 | `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | from `~/.flashcli/install.env` | Release-install fallback for `flashcli-bundle[infer]`; release installs pin the ref to the release tag (`v<version>`), any `flashcli` command re-pins it after an upgrade, and source builds write `FLASHCLI_BUNDLE_PIP_SPEC` instead. |
 | `FLASHCLI_INSTALL_COMMIT` | from `~/.flashcli/install.env` | Source-build commit (diagnostics; not used for resolution). |
 | `FLASHCLI_BASE_PYTHON` | auto | Base interpreter for the bundle venv. |
@@ -161,19 +162,18 @@ Standalone Python provisioning (when the bundle `python_abi` is missing):
 | `FLASHCLI_AUTO_INSTALL_BUNDLE_PYTHON` | `1` | Auto-install python-build-standalone into `$FLASHCLI_HOME/python/`. `0` disables. |
 | `FLASHCLI_PYTHON_ROOT` | `$FLASHCLI_HOME/python` | Standalone Python prefix. |
 | `FLASHCLI_PYTHON_ENV` | `$FLASHCLI_HOME/python-runtime.env` | Env file written with `FLASHCLI_PY<abi>_BIN=…`. |
-| `FLASHCLI_PYTHON_REPO` | `{FLASHCLI_FLASHHUB_API}/flashcli-bundle/python-standalone:1.0.0` | Optional FlashHub python-standalone mirror URL. |
-| `FLASHCLI_PYTHON_STANDALONE_URL` | — | Direct tarball URL (overrides manifest resolution). |
-| `FLASHCLI_PYTHON_STANDALONE_MANIFEST` | — | Local `python-standalone.json` path. |
+| `FLASHCLI_PYTHON_MIRROR_BASE` | `https://gitee.com/aodiansoft/flashcli-tools/releases/download/tools-python-standalone-v%s` | Gitee tools mirror (`%s` is the python-build-standalone tag). Point at a private mirror if needed; it must serve `python-standalone.json` next to the tarballs. |
 | `FLASHCLI_PYTHON_STANDALONE_TAG` | `20260602` | python-build-standalone tag. |
-| `FLASHCLI_PYTHON_STANDALONE_GITHUB_API` | `https://api.github.com` | Release API used when the FlashHub mirror is unavailable. |
+| `FLASHCLI_PYTHON_STANDALONE_GITHUB_API` | `https://api.github.com` | Upstream release API. |
 | `FLASHCLI_PYTHON_STANDALONE_GITHUB_REPO` | `astral-sh/python-build-standalone` | Upstream release repository. |
 
 Resolution order for a bundle's `python_abi`:
 `FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin` → matching
-`python3.12` on `PATH` → `FLASHCLI_BASE_PYTHON` → auto-install from the local
-manifest / FlashHub mirror → **GitHub python-build-standalone release**
-(SHA256SUMS verified). A system interpreter of the exact minor version avoids
-the download entirely; Ubuntu 24.04 normally satisfies `python_abi=312`.
+`python3.12` on `PATH` → `FLASHCLI_BASE_PYTHON` → auto-install from the **Gitee
+tools mirror then GitHub** (mirrors on) or **GitHub then the Gitee tools
+mirror** (mirrors off), verified with SHA256SUMS. A system interpreter of the
+exact minor version avoids the download entirely; Ubuntu 24.04 normally
+satisfies `python_abi=312`.
 
 ## Behavior and upgrade
 

@@ -88,7 +88,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `cli` | 面向用户的命令（`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`） |
 | `ref`、`flashhub` | ref 解析、FlashHub index + 树同步 |
 | `weights` | HF/ModelScope 下载、缓存、`post_pull`、`extra_pull`；内置分片下载器与可选的 m314dl 加速/RPC 后端 |
-| `m314dl` | 解析/按需下载固定版本的 m314dl 加速器（Gitee 镜像，再到 GitHub，SHA-256 校验）及其本地 RPC 客户端 |
+| `m314dl` | 解析/按需下载固定版本的 m314dl 加速器（按镜像开关决定 Gitee/GitHub 顺序，SHA-256 校验）及其本地 RPC 客户端 |
 | `preflight`、`native`、`hostabi`、`cuda` | env-key 匹配、native cell 校验、宿主 ABI、CUDA userland |
 | `venv`、`pythonprovision` | bundle venv 创建 + 基础 Python 供应 |
 | `inferexec`、`nativeexec`、`nativeabi` | 执行后端（`entry.kind`） |

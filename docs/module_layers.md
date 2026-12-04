@@ -87,7 +87,7 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | `cli` | User-facing commands (`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`) |
 | `ref`, `flashhub` | Ref parsing, FlashHub index + tree sync |
 | `weights` | HF/ModelScope download, cache, `post_pull`, `extra_pull`; built-in ranged downloader and optional m314dl accelerator/RPC backend |
-| `m314dl` | Resolve/provision the pinned m314dl accelerator (Gitee mirror, then GitHub, SHA-256) and its local RPC client |
+| `m314dl` | Resolve/provision the pinned m314dl accelerator (mirror-aware Gitee/GitHub order, SHA-256) and its local RPC client |
 | `preflight`, `native`, `hostabi`, `cuda` | Env-key match, native cell validation, host ABI, CUDA userland |
 | `venv`, `pythonprovision` | Bundle venv creation + base Python provisioning |
 | `inferexec`, `nativeexec`, `nativeabi` | Execution backends (`entry.kind`) |

@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/errs"
+	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
@@ -48,7 +51,7 @@ var HTTPClient = &http.Client{Timeout: 2 * time.Minute}
 const provisionTimeout = 45 * time.Second
 
 // MirrorBase is the Gitee release that mirrors the pinned upstream assets.
-var MirrorBase = "https://gitee.com/aodiansoft/flashcli/releases/download/tools-m314dl-v%s"
+var MirrorBase = "https://gitee.com/aodiansoft/flashcli-tools/releases/download/tools-m314dl-v%s"
 
 // UpstreamBase is the upstream GitHub release.
 var UpstreamBase = "https://github.com/m314dev/m314dl/releases/download/v%s"
@@ -244,6 +247,10 @@ func assetName(version string) (string, error) {
 }
 
 // bases returns the download mirrors in priority order.
+//
+// FLASHCLI_M314DL_BASE entries always come first. After that the order follows
+// the domestic-mirror setting: CN mirrors on -> Gitee then GitHub; otherwise
+// GitHub then Gitee.
 func bases(version string) []string {
 	var out []string
 	for _, b := range strings.Split(os.Getenv("FLASHCLI_M314DL_BASE"), ",") {
@@ -251,8 +258,12 @@ func bases(version string) []string {
 			out = append(out, strings.TrimRight(b, "/"))
 		}
 	}
-	out = append(out, fmt.Sprintf(MirrorBase, version), fmt.Sprintf(UpstreamBase, version))
-	return out
+	mirrorURL := fmt.Sprintf(MirrorBase, version)
+	upstreamURL := fmt.Sprintf(UpstreamBase, version)
+	if mirror.Enabled() {
+		return append(out, mirrorURL, upstreamURL)
+	}
+	return append(out, upstreamURL, mirrorURL)
 }
 
 // Provision downloads m314dl <version>, verifies it, and extracts the binary.
@@ -362,14 +373,20 @@ func download(ctx context.Context, rawURL string, w io.Writer) error {
 	}
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("download m314dl", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("download %s: HTTP %d", rawURL, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return errors.New(msg)
 	}
-	_, err = io.Copy(w, resp.Body)
-	return err
+	if _, err = io.Copy(w, resp.Body); err != nil {
+		return errs.Wrap("download m314dl", err)
+	}
+	return nil
 }
 
 func fetchBytes(ctx context.Context, rawURL string) ([]byte, error) {
@@ -379,13 +396,21 @@ func fetchBytes(ctx context.Context, rawURL string) ([]byte, error) {
 	}
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("fetch "+rawURL, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("fetch %s: HTTP %d", rawURL, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return nil, errors.New(msg)
 	}
-	return io.ReadAll(resp.Body)
+	blob, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, errs.Wrap("read "+rawURL, err)
+	}
+	return blob, nil
 }
 
 func verifyFile(path, wantHex string) error {
