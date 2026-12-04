@@ -13,12 +13,12 @@
 >
 > **FlashCLI 集成方式。** 新 ASR bundle 使用 `format_version: 4`，可采用以下任一形式：
 >
-> - **engine 模式（完整契约）**：用 `register_routes(app)` 注册 `/v1/audio/transcriptions` / `translations` 和 `/v1/audio/spec`；自定义路由优先于 host 默认路由。host 默认的 `ServeEngine.transcribe` 路由只提供标准 OpenAI 转写子集，不提供下面的完整契约；
+> - **engine 模式（完整契约）**：用 `register_routes(app)` 注册 `/v1/audio/transcriptions` 和 `/v1/audio/spec`；翻译不在本规范范围内（见 §12.2）。自定义路由优先于 host 默认路由。host 默认的 `ServeEngine.transcribe` 路由只提供标准 OpenAI 转写子集，不提供下面的完整契约；
 > - **script 模式**：由 bundle 自己启动 HTTP 服务，完整实现下面的契约。
 >
-> 在 `entry.serve.capabilities` 中声明 `openai.audio.transcriptions`（支持翻译时再加 `openai.audio.translations`）。
+> 在 `entry.serve.capabilities` 中声明 `openai.audio.transcriptions`；`/v1/audio/translations` 不在本规范范围内（§12.2）。
 >
-> **网关透传。** flashserver `/v1` 网关会代理 `/v1/audio/transcriptions` / `translations`，并把 `/v1/audio/spec` 等自定义路径透传到模型 serve 端点。额外的 multipart 字段会被转发，但模型必须能容忍。按模型声明的 `parameters` / `limits` 位于 `/v1/audio/spec.models[]`。body 不带 `model` 的自定义路径用 `?model=<full-ref>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
+> **网关透传。** flashserver `/v1` 网关会代理 `/v1/audio/transcriptions`（以及 host 暴露时的 `/v1/audio/translations`），并把 `/v1/audio/spec` 等自定义路径透传到模型 serve 端点。额外的 multipart 字段会被转发，但模型必须能容忍。按模型声明的 `parameters` / `limits` 位于 `/v1/audio/spec.models[]`。body 不带 `model` 的自定义路径用 `?model=<full-ref>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
 
 ## 0. 规范定位
 
@@ -56,6 +56,8 @@
 |---|---|---|
 | POST | `/v1/audio/transcriptions` | 转写，`multipart/form-data` |
 | GET | `/v1/audio/spec` | 规范版本与模型声明注册表（`models[]`） |
+
+`/v1/audio/translations` 不在本规范范围内，见 §12.2。
 
 `GET /v1/audio/spec` 返回规范版本和模型声明注册表：
 
@@ -322,6 +324,7 @@
 
 ```json
 {
+  "task": "transcribe",
   "duration": 193.813,
   "language": null,
   "text": "够了，这已经是你第四次了……",
@@ -350,6 +353,7 @@
 }
 ```
 
+- `task`：固定为 `"transcribe"`；翻译不在本规范范围内（见 §12.2）。
 - `language`：允许为 `null`（本地模型不回报检测结果时），这是对 OpenAI required 字段的必要偏离。
 - `segments`：元素与 OpenAI `TranscriptionSegment` 对齐；模型不提供的数值字段置 `null`。仅当 `segment` 粒度生效（默认）时提供；仅请求 `word` 时允许为 `null`（见 §5.5）。
 - **说话人不在 `verbose_json` 的 segment 中**；需要说话人时使用 `diarized_json`。
@@ -396,7 +400,7 @@
 | `vtt` | `text/plain; charset=utf-8` | WebVTT；同上 |
 
 - `srt` / `vtt` MUST 以 **segment 级时间**渲染，**每个 segment 一条 cue**；不得按词或按固定长度切分。
-- cue 文本 = `segment.text`（trim 后；有说话人时加 `[S01] ` 前缀），并把 `-->` 转义为 `->`，避免破坏字幕语法。
+- cue 文本 = `segment.text`（trim 后；有说话人时加 `[S01] ` 前缀）。作为非强制归一化，bundle SHOULD 将 cue **正文**中的字面 `-->` 替换为 `->`，避免与时间轴分隔符混淆；时间轴行本身仍使用 `-->`。
 - `srt`：序号从 1 开始，时间使用 `HH:MM:SS,mmm`，cue 之间空行。
 - `vtt`：首行为 `WEBVTT`，时间使用 `MM:SS.mmm`（≥1 小时用 `HH:MM:SS.mmm`），小数点为 `.`，cue 之间空行。
 - `text` 为纯文本转写，不含时间戳；其行结构不属于契约。
@@ -537,6 +541,8 @@
 
 ## 7. 错误
 
+**engine 模式适用范围。** 本错误信封与状态码适用于 `register_routes` 覆盖的 `/v1/audio/transcriptions`（或 script 模式的服务）。host 默认的 `ServeEngine.transcribe` 路由只提供标准 OpenAI 子集，并使用 host 信封（FastAPI `{"detail": ...}`，仅 400/500）；需要下列契约时请使用覆盖路由。
+
 统一 OpenAI 形状：
 
 ```json
@@ -580,7 +586,7 @@
 
 | 版本 | 变更 | 兼容性 |
 |---|---|---|
-| `2026-12-03` | `timestamp_granularities[]` 默认值改为 `["segment"]`，且仅对 `verbose_json` 生效（其他格式忽略）；`verbose_json` 的 `segments` 仅在 `segment` 生效（默认）时为必需，仅请求 `word` 时允许为 `null`；`srt`/`vtt` 明确为每个 segment 一条 cue，时间格式与转义遵循 OpenAI 参考实现，且不受 `timestamp_granularities` 影响；`segment` 与 `word` 时间都不支持的模型必须对 `srt`/`vtt` 返回 422，不得伪造 cue | **兼容**：默认值与 OpenAI 对齐，原本在 `verbose_json` 返回 `segments` 的实现不受影响 |
+| `2026-12-03` | `timestamp_granularities[]` 默认值改为 `["segment"]`，且仅对 `verbose_json` 生效（其他格式忽略）；`verbose_json` 的 `segments` 仅在 `segment` 生效（默认）时为必需，仅请求 `word` 时允许为 `null`；`srt`/`vtt` 明确为每个 segment 一条 cue，时间格式遵循 OpenAI 参考实现，正文 `-->` 转义为非强制（SHOULD），且不受 `timestamp_granularities` 影响；`segment` 与 `word` 时间都不支持的模型必须对 `srt`/`vtt` 返回 422，不得伪造 cue | **兼容**：默认值与 OpenAI 对齐，原本在 `verbose_json` 返回 `segments` 的实现不受影响 |
 | `2026-11-26` | `/v1/audio/spec.models[]` 改为 `description`（可选）+ `parameters`（必填，逐 OpenAI 参数声明 `support`/`values`/`min_items`/`max_items`/`on_unsupported`）+ `limits`（资源硬边界）+ `extensions`（自定义 `x_*` 参数）；删除 `capabilities`/`params`；新增 `languages[]`、`known_speaker_names[]`、`known_speaker_references[]`、`include[]`、`response_format=diarized_json`；响应拆为 `Transcription` / `TranscriptionVerbose` / `TranscriptionDiarized`；`usage` 改为 `{type:"duration",seconds}` | **不兼容**：模型能力声明、`usage`、响应形状均变化 |
 | `2026-11-25` | `capabilities.languages` → `supported_languages`；请求/能力字段 `hotwords` → `keywords` | **不兼容**：字段改名 |
 | `2026-11-01` | 初版 | — |
