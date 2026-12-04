@@ -281,7 +281,7 @@ def test_chat_invalid_and_engine_errors() -> None:
         assert "inference failed" in response.text
 
 
-def test_chat_gpu_busy_returns_503(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_chat_gpu_busy_returns_429(monkeypatch: pytest.MonkeyPatch) -> None:
     async def busy(self, request_id):  # noqa: ANN001
         raise GpuBusyError("busy")
 
@@ -290,13 +290,13 @@ def test_chat_gpu_busy_returns_503(monkeypatch: pytest.MonkeyPatch) -> None:
         response = client.post(
             "/v1/chat/completions", json={"messages": [{"role": "user", "content": "x"}]}
         )
-        assert response.status_code == 503
+        assert response.status_code == 429
         assert response.headers["retry-after"] == "5"
         streamed = client.post(
             "/v1/chat/completions",
             json={"messages": [{"role": "user", "content": "x"}], "stream": True},
         )
-        assert streamed.status_code == 503
+        assert streamed.status_code == 429
 
 
 # --------------------------------------------------------------------------- #

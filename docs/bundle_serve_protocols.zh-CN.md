@@ -86,7 +86,12 @@ engine 模式下 host 始终提供以下能力；bundle 不实现，分类规范
 
 bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认路由（例如 OCR 的 chat/responses 加 `ocr` 扩展、ASR 的转写返回更丰富形状、视频 chat/responses 加 `erase` 扩展）。覆盖路由自行负责该路径的请求解析、SSE 和错误形状；host 的鉴权/日志中间件仍然生效。host 基础路由仍由 host 持有。
 
-错误信封按协议区分：chat/completions/responses 和 Anthropic 路由使用各自协议的错误形状；audio speech/transcription 的 `HTTPException` 返回 FastAPI 的 `{"detail": ...}`；`register_routes` 自定义路由自行决定错误形状。
+错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状；`register_routes` 自定义路由自行决定错误形状。
+
+- `type` 仅三种：`invalid_request_error`（4xx）、`rate_limit_error`（429）、`server_error`（5xx）。
+- 请求体非法（空 body / 数组 / `null` / 非法 JSON / 字段类型错）→ `400` + `code: invalid_json`，**不再是 FastAPI 的 `422 {"detail": [...]}`**，且**不回显**请求体中的 `input`。
+- `500` 消息是固定文案，不含异常文本、路径或 traceback；详情只进日志。
+- 每个响应（含 `4xx`/`5xx`）都带 `X-Request-ID`，与日志中的 id 一致。
 
 ## 2. 职责归属（engine 模式）
 
@@ -184,7 +189,7 @@ class ServeEngine:
 - 只有 `create_video` 调用占门限；引擎自己的后台渲染在门限之外。
 
 受门控的同步方法在 `N > 1` 时会被拒绝；同步引擎请使用 `N = 1`。`N` 个槽位都占用时，请求按
-`FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` 等待或返回 `503`。
+`FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` 等待，或返回 `429` + `Retry-After`（`code: rate_limit_exceeded`）。
 
 ### 各 API 的并发行为
 
@@ -252,8 +257,9 @@ response create/cancel）；提供 handler 时由 bundle 接管完整事件协�
 ### 5.0 通用约定
 
 - `model` 可为任意值；chat/completions/responses 的响应使用 `engine.model_id`。
-- 错误：`400` 非法请求、`404` 未知资源、`500` 推理异常、`501` host 未实现或
-  防御性缺失 engine 方法、`503` + `Retry-After: 5`（GPU busy）。
+- 错误：`400` 非法请求（含 `invalid_json`）、`404` 未知资源、`429` + `Retry-After: 5`
+  （推理槽位占用）、`500` 推理异常、`501` host 未实现或防御性缺失 engine 方法。
+  状态码不改变信封：一律顶层 `{"error": …}`。
 - SSE 流以 `data: [DONE]` 结束。
 - 未知请求字段进入 `ChatRequest.extras`，交给 bundle。
 
@@ -427,7 +433,7 @@ tool_result part 上保留。
 | 推理 | 结果用 `reasoning_content`；输出为 `thinking` 块 / `reasoning` item |
 | `n > 1` | chat 与 completions 的流式/非流式均支持；usage 合并 |
 | Usage | chat/responses 由 engine usage 推导；缺失字段默认 0 |
-| Busy | 由 `serve.concurrency` 决定的推理槽位；`503` + `Retry-After: 5` |
+| Busy | 由 `serve.concurrency` 决定的推理槽位；`429`（`rate_limit_error`）+ `Retry-After: 5` |
 
 ## 8. 兼容与门控（engine 模式）
 

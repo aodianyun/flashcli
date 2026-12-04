@@ -128,7 +128,7 @@ async def _wait_until_calls(engine: _HoldEngine, count: int) -> None:
 def test_single_slot_rejects_second_request(monkeypatch) -> None:
     first, second = asyncio.run(_run_pair(1, monkeypatch))
     assert first == 200
-    assert second == 503
+    assert second == 429
 
 
 def test_configured_concurrency_allows_overlap(monkeypatch) -> None:
