@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
@@ -117,18 +118,18 @@ func listHFTree(ctx context.Context, base, repo, rev string, headers http.Header
 		}
 		resp, err := HTTPClient.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, errs.Wrap("list "+shortURL(url), err)
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			return nil, fmt.Errorf("list %s: HTTP %d", url, resp.StatusCode)
+			return nil, httpStatusError(url, resp.StatusCode)
 		}
 		var entries []hfTreeEntry
 		err = json.NewDecoder(resp.Body).Decode(&entries)
 		next := linkNext(resp.Header.Get("Link"))
 		resp.Body.Close()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list %s: response is not JSON: %w", shortURL(url), err)
 		}
 		for _, e := range entries {
 			if e.Type == "file" {
@@ -203,8 +204,8 @@ func downloadHuggingFace(ctx context.Context, spec Spec, dest string, quiet, rel
 		}
 		attempts = append(attempts, fmt.Sprintf("  - %s: %v", label, last))
 	}
-	return fmt.Errorf("Failed to download HuggingFace repo %q -> %s\n  Attempts:\n%s\n"+
-		"  Tip: export HF_ENDPOINT=https://hf-mirror.com before flashcli", spec.Repo, dest, strings.Join(attempts, "\n"))
+	return fmt.Errorf("failed to download HuggingFace repo %q -> %s\n  attempts:\n%s\n"+
+		"  hint: enable domestic mirrors (HF_ENDPOINT=https://hf-mirror.com) or check the network/proxy", spec.Repo, dest, strings.Join(attempts, "\n"))
 }
 
 func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, headers http.Header, rev string, quiet bool, relist bool) error {
@@ -240,6 +241,9 @@ func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 	if err := prepareDest(dest, quiet, spec); err != nil {
 		return err
 	}
+	if err := ensureSpace(dest, missingBytes(dest, selected)); err != nil {
+		return err
+	}
 	st := progress.StartWithSink("weights", spec.Repo, progress.SinkFromContext(ctx))
 	var _totalBytes int64
 	for _, f := range selected {
@@ -251,7 +255,7 @@ func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 		target := dest + string(os.PathSeparator) + strings.ReplaceAll(f.Path, "/", string(os.PathSeparator))
 		err := downloadFileWithResume(ctx, hfResolveURL(base, spec.Repo, rev, f.Path), target, f.Size, headers, st.Add)
 		if err != nil {
-			return err
+			return errs.Wrap("download "+f.Path, err)
 		}
 		st.FileDone()
 	}

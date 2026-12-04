@@ -295,7 +295,7 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (PullResult, err
 	ctx = progress.WithSink(ctx, sink)
 	bundleRoot, ver, variant, err := EnsureBundleContext(ctx, refStr, opts.Quiet, opts.Force)
 	if err != nil {
-		return PullResult{}, err
+		return PullResult{}, fmt.Errorf("prepare bundle %s: %w", refStr, err)
 	}
 	m, err := manifest.Load(bundleRoot)
 	if err != nil {
@@ -310,13 +310,13 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (PullResult, err
 	}
 	emit("runtime", "preparing Python runtime / dependencies")
 	if _, _, err := EnsureRuntime(ctx, m, bundleRoot, ver, variant, opts.Quiet, opts.NoAutoInstall); err != nil {
-		return PullResult{}, err
+		return PullResult{}, fmt.Errorf("prepare runtime for %s: %w", refStr, err)
 	}
 	emit("runtime", "runtime ready")
 	emit("weights", "downloading weights")
 	checkpoint, _, err := weights.PrepareBundle(ctx, m, ver, variant, opts.Quiet, opts.VerifyWeights)
 	if err != nil {
-		return PullResult{}, err
+		return PullResult{}, fmt.Errorf("download weights for %s: %w", refStr, err)
 	}
 	emit("done", "ready: "+checkpoint)
 	return PullResult{BundleRoot: bundleRoot, Version: ver, Variant: variant, Checkpoint: checkpoint}, nil
@@ -335,6 +335,9 @@ func formatPullUpdate(u progress.Update) string {
 	}
 	if u.Percent >= 0 && (u.Total > 0 || u.FilesTotal > 0) {
 		parts = append(parts, fmt.Sprintf("%d%%", u.Percent))
+	}
+	if u.SpeedBPS > 0 && !u.Done {
+		parts = append(parts, progress.FormatRate(u.SpeedBPS))
 	}
 	if u.Done {
 		parts = append(parts, "done")

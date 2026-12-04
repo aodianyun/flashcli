@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/errs"
 )
 
 // Ranged, multi-connection downloads for large files.
@@ -112,9 +114,9 @@ func (w *stallWatch) expired() bool {
 
 func (w *stallWatch) error(url string) error {
 	if w != nil && w.timeout > 0 {
-		return fmt.Errorf("download %s stalled for %s (no bytes received)", url, w.timeout)
+		return fmt.Errorf("download %s stalled for %s with no data (check the network or retry)", shortURL(url), w.timeout)
 	}
-	return fmt.Errorf("download %s stalled", url)
+	return fmt.Errorf("download %s stalled (check the network or retry)", shortURL(url))
 }
 
 type downloadChunk struct {
@@ -334,7 +336,7 @@ func fetchChunk(
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", part.start, part.end))
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("download "+shortURL(url), err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
@@ -342,12 +344,12 @@ func fetchChunk(
 	case http.StatusOK:
 		return errRangeUnsupported
 	default:
-		return fmt.Errorf("download %s range %d-%d: HTTP %d", url, part.start, part.end, resp.StatusCode)
+		return httpStatusError(url, resp.StatusCode)
 	}
 
 	out, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
-		return err
+		return errs.Wrap("write "+path, err)
 	}
 	buf := make([]byte, 1<<20)
 	var written int64
@@ -357,7 +359,7 @@ func fetchChunk(
 			watch.touch()
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				out.Close()
-				return werr
+				return errs.Wrap("write "+path, werr)
 			}
 			written += int64(n)
 			if onBytes != nil {
@@ -369,14 +371,14 @@ func fetchChunk(
 		}
 		if rerr != nil {
 			out.Close()
-			return rerr
+			return errs.Wrap("read "+shortURL(url), rerr)
 		}
 	}
 	if err := out.Close(); err != nil {
-		return err
+		return errs.Wrap("write "+path, err)
 	}
 	if written != expected {
-		return fmt.Errorf("download %s range %d-%d: got %d bytes, want %d", url, part.start, part.end, written, expected)
+		return fmt.Errorf("download %s range %d-%d: got %d bytes, want %d (retry resumes the range)", shortURL(url), part.start, part.end, written, expected)
 	}
 	return nil
 }

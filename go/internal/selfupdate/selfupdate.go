@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/errs"
 )
 
 // AssetName is the stable release artifact filename for a platform.
@@ -60,13 +62,21 @@ func Download(ctx context.Context, client *http.Client, url string) ([]byte, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("download "+url, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+		msg := fmt.Sprintf("download %s: HTTP %d", url, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return nil, errors.New(msg)
 	}
-	return io.ReadAll(resp.Body)
+	blob, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, errs.Wrap("read "+url, err)
+	}
+	return blob, nil
 }
 
 // Replace atomically installs data as target, preserving the executable bit.

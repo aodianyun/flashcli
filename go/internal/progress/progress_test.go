@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSinkUpdates(t *testing.T) {
@@ -32,6 +33,31 @@ func TestSinkUpdates(t *testing.T) {
 	last := updates[len(updates)-1]
 	if last.Percent != 100 || !last.Done {
 		t.Fatalf("last update = %+v", last)
+	}
+}
+
+func TestSinkReportsSpeed(t *testing.T) {
+	SetQuiet(true)
+	defer SetQuiet(false)
+
+	var last Update
+	ctx := WithSink(context.Background(), func(u Update) { last = u })
+	st := StartWithSink("weights", "repo/x", SinkFromContext(ctx))
+	st.Totals(1, 8<<20)
+	st.Add(1 << 20)
+
+	// Pretend the previous speed sample happened 2s and 2 MiB ago.
+	st.smu.Lock()
+	st.speedAt = time.Now().Add(-2 * time.Second)
+	st.speedWritten = 0
+	st.smu.Unlock()
+
+	st.Add(2 << 20)
+	if last.SpeedBPS <= 0 {
+		t.Fatalf("sink speed = %+v", last)
+	}
+	if got := FormatRate(last.SpeedBPS); !strings.HasSuffix(got, "MiB/s") {
+		t.Fatalf("FormatRate = %q", got)
 	}
 }
 

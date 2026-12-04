@@ -252,16 +252,26 @@ sequenceDiagram
   User-Agent、单次重定向解析、每个分片的 part 文件支持续传，并带 stall watchdog。小文件或
   不支持 Range 的服务器使用单流。
 - **m314dl 加速器（可选）。** `host` 按 `FLASHCLI_M314DL_BIN` → `PATH` →
-  `~/.flashcli/tools/m314dl/<version>/` → 按需从 Gitee 镜像、再到上游 GitHub release 的顺序
-  解析。压缩包用 `go/internal/m314dl/m314dl.go` 中固定的 SHA-256 表校验。它以
+  `~/.flashcli/tools/m314dl/<version>/` → 按需下载（国内镜像开启时 Gitee 镜像 →
+  上游 GitHub；未开启时 GitHub → Gitee 镜像）解析。压缩包用
+  `go/internal/m314dl/m314dl.go` 中固定的 SHA-256 表校验。它以
   `m314dl -rpc` 在 loopback 上运行，带随机 token；每个文件是一个 RPC job（`POST /add`、
   `GET /jobs`、`GET /jobs/{id}` 获取完整日志、`POST /jobs/{id}/stop`）。
+- **进度。** `go/internal/progress` 把传输聚合成多行之一：文件数、字节、百分比和
+  当前速率（1 秒窗口速率，不是全程平均）。CLI 输出和 `flashserver` job 事件
+  （`/api/v1/jobs`、SSE/WebSocket）都带这些信息，因此下载权重时桌面端状态卡片和
+  任务日志显示相同的速度。
+- **失败提示。** 权重下载开始前，`weights` 会按缺失字节数检查剩余空间；传输、解压、
+  安装错误统一经 `errs.Wrap`/`errs.HTTPHint` 追加简短处置建议（释放空间、权限、
+  DNS/超时、HTTP 401/403/404/429/5xx），同时保留 errno 或状态码原文。`flashserver`
+  每个失败只写一行日志，桌面端横幅显示首行、完整内容看日志。
 - **回退契约。** 任何失败（不可用、校验和、job 错误、stall）都对该文件回退到内置下载器。
   文件仍走正常 `.incomplete` 路径，因此取消的加速器任务可用 m314dl 续传，失败的任务可用
   内置下载器续传。每个进程只尝试解析一次；多分片模型不会逐文件重试镜像。
-- **镜像。** `scripts/mirror_m314dl.sh` 把固定 release 镜像到 Gitee `aodiansoft/flashcli`
-  仓库的 `tools-m314dl-v<version>` 下（assets + `checksums.txt` + MIT `LICENSE` +
-  `index.json`）。host 先试该镜像，再试上游 GitHub；镜像缺失不致命。
+- **镜像。** `scripts/mirror_m314dl.sh` 把固定 release 镜像到独立的 Gitee
+  `aodiansoft/flashcli-tools` 仓库的 `tools-m314dl-v<version>` 下（assets +
+  `checksums.txt` + MIT `LICENSE` + `index.json`）。host 先试该镜像，再试上游
+  GitHub；镜像缺失不致命。
 
 ## Bundle venv 安装器（uv）
 

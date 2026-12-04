@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,13 +28,15 @@ type Job struct {
 	StartedAt time.Time `json:"started_at,omitempty"`
 	Events    []Event   `json:"events"`
 
-	mu        sync.Mutex
-	done      chan struct{}
-	subs      map[chan Event]struct{}
-	closed    bool
-	cancel    context.CancelFunc
-	onEvent   func(state string, ev Event)
-	lastPhase string
+	mu         sync.Mutex
+	done       chan struct{}
+	subs       map[chan Event]struct{}
+	closed     bool
+	cancel     context.CancelFunc
+	onEvent    func(state string, ev Event)
+	lastPhase  string
+	lastLogPct int
+	lastLogAt  time.Time
 }
 
 // state returns the current job state under the job lock. Handlers must use
@@ -58,10 +61,30 @@ func (j *Job) emit(phase, message string) {
 	state := j.State
 	logPhase := phase != j.lastPhase
 	j.lastPhase = phase
+	// Keep one line per phase, plus a throttled progress milestone (every 10%
+	// or 60s) so the server log records the observed transfer rate.
+	pct, hasPct := progressPercent(message)
+	logProgress := false
+	switch {
+	case logPhase && hasPct:
+		// The phase opens with a progress line; keep it whole.
+		logProgress = true
+	case !logPhase && hasPct:
+		if j.lastLogPct < 0 || pct >= j.lastLogPct+10 || time.Since(j.lastLogAt) >= time.Minute {
+			logProgress = true
+		}
+	}
+	if logProgress {
+		j.lastLogPct = pct
+		j.lastLogAt = time.Now()
+	}
 	j.mu.Unlock()
 	// Persist one line per phase, not every download/install progress event.
 	// The full event stream stays available to jobs/SSE/WebSocket clients.
-	if logPhase {
+	switch {
+	case logProgress:
+		fmt.Fprintf(LogSink(), "%s %s [%s] %s\n", j.Type, j.Ref, phase, message)
+	case logPhase:
 		detail := message
 		if looksLikeProgress(detail) {
 			detail = ""
@@ -90,6 +113,33 @@ func looksLikeProgress(message string) bool {
 		strings.HasPrefix(message, "+ ")
 }
 
+// oneLine flattens multi-line error text into one log line.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// progressPercent extracts the trailing "NN%" token of a progress line.
+func progressPercent(message string) (int, bool) {
+	for _, token := range strings.Fields(message) {
+		value, ok := strings.CutSuffix(token, "%")
+		if !ok {
+			continue
+		}
+		pct, err := strconv.Atoi(value)
+		if err != nil {
+			continue
+		}
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		return pct, true
+	}
+	return 0, false
+}
+
 func (j *Job) finish(err error) {
 	j.mu.Lock()
 	if j.closed {
@@ -114,7 +164,7 @@ func (j *Job) finish(err error) {
 	}
 	j.subs = nil
 	j.mu.Unlock()
-	fmt.Fprintf(LogSink(), "%s %s [%s] %s\n", j.Type, j.Ref, ev.Phase, ev.Message)
+	fmt.Fprintf(LogSink(), "%s %s [%s] %s\n", j.Type, j.Ref, ev.Phase, oneLine(ev.Message))
 	if j.onEvent != nil {
 		j.onEvent(state, ev)
 	}
@@ -185,13 +235,14 @@ func (m *JobManager) Start(ctx context.Context, typ, ref string, run func(contex
 	m.mu.Lock()
 	m.seq++
 	j := &Job{
-		ID:        fmt.Sprintf("%s-%d", typ, m.seq),
-		Type:      typ,
-		Ref:       ref,
-		State:     "running",
-		StartedAt: time.Now().UTC(),
-		done:      make(chan struct{}),
-		subs:      map[chan Event]struct{}{},
+		ID:         fmt.Sprintf("%s-%d", typ, m.seq),
+		Type:       typ,
+		Ref:        ref,
+		State:      "running",
+		StartedAt:  time.Now().UTC(),
+		done:       make(chan struct{}),
+		subs:       map[chan Event]struct{}{},
+		lastLogPct: -1,
 	}
 	j.onEvent = func(state string, ev Event) {
 		m.publish(JobUpdate{ID: j.ID, Type: j.Type, Ref: j.Ref, State: state, Event: ev})

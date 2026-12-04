@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/errs"
 )
 
 // downloadManifestName records the expected remote file set for a weights
@@ -64,29 +66,32 @@ func writeDownloadManifest(dest, repo, rev string, files []remoteFile) error {
 		return err
 	}
 	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return err
+		return errs.Wrap("create "+dest, err)
 	}
 	tmp, err := os.CreateTemp(dest, downloadManifestName+".tmp-")
 	if err != nil {
-		return err
+		return errs.Wrap("write "+downloadManifestName, err)
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if _, err := tmp.Write(append(blob, '\n')); err != nil {
 		tmp.Close()
-		return err
+		return errs.Wrap("write "+tmpName, err)
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return err
+		return errs.Wrap("write "+tmpName, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return errs.Wrap("write "+tmpName, err)
 	}
 	if err := os.Chmod(tmpName, 0o644); err != nil {
-		return err
+		return errs.Wrap("write "+tmpName, err)
 	}
-	return os.Rename(tmpName, downloadManifestPath(dest))
+	if err := os.Rename(tmpName, downloadManifestPath(dest)); err != nil {
+		return errs.Wrap("write "+downloadManifestPath(dest), err)
+	}
+	return nil
 }
 
 func manifestFiles(m *downloadManifest) []remoteFile {

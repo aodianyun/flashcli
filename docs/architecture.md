@@ -282,11 +282,23 @@ resolve URLs, tokens, allow_patterns, manifests) stays unchanged.
   Small files and servers without Range support use one stream.
 - **m314dl accelerator (optional).** `host` resolves
   `FLASHCLI_M314DL_BIN` → `PATH` → `~/.flashcli/tools/m314dl/<version>/` →
-  on-demand provisioning from the Gitee mirror, then the upstream GitHub
-  release. The archive is verified against the pinned SHA-256 table in
+  on-demand provisioning (Gitee mirror then GitHub when domestic mirrors are
+  on, GitHub then the Gitee mirror otherwise). The archive is verified against
+  the pinned SHA-256 table in
   `go/internal/m314dl/m314dl.go`. It runs as `m314dl -rpc` on loopback with a
   random token; each file is one RPC job (`POST /add`, `GET /jobs`,
   `GET /jobs/{id}` for the full log, `POST /jobs/{id}/stop`).
+- **Progress.** `go/internal/progress` aggregates the transfer into one line:
+  files done/total, bytes, percent and the current rate (a 1-second windowed
+  rate, not the run average). Both the CLI output and `flashserver` job events
+  (`/api/v1/jobs`, SSE/WebSocket) carry it, so the desktop status card and job
+  log show the same speed while weights download.
+- **Failure messages.** Before a weight download starts, `weights` checks free
+  space against the missing bytes. Transfer, extraction, and install errors go
+  through `errs.Wrap`/`errs.HTTPHint`, which append a short remedy (free space,
+  permissions, DNS/timeout, HTTP 401/403/404/429/5xx) while keeping the errno
+  or status text. `flashserver` logs one line per failure and the desktop banner
+  shows the first line, with the full detail in the log.
 - **Fallback contract.** Any failure (unavailable, checksum, job error, stall)
   falls back to the built-in downloader for that file. The file stays in the
   normal `.incomplete` path, so a cancelled accelerator run resumes with
@@ -294,9 +306,10 @@ resolve URLs, tokens, allow_patterns, manifests) stays unchanged.
   attempted once per process; a model with many shards does not retry mirrors
   per file.
 - **Mirror.** `scripts/mirror_m314dl.sh` mirrors the pinned release to the
-  Gitee `aodiansoft/flashcli` repository under `tools-m314dl-v<version>`
-  (assets + `checksums.txt` + MIT `LICENSE` + `index.json`). The host tries
-  that mirror first, then upstream GitHub. A missing mirror is not fatal.
+  dedicated Gitee `aodiansoft/flashcli-tools` repository under
+  `tools-m314dl-v<version>` (assets + `checksums.txt` + MIT `LICENSE` +
+  `index.json`). The host tries that mirror first, then upstream GitHub. A
+  missing mirror is not fatal.
 
 ## Bundle venv installer (uv)
 

@@ -36,26 +36,45 @@ fn state_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join(STATE_DIR_NAME))
 }
 
-/// The setup engine picks a free Windows port when the default 8790 is in a
-/// Hyper-V/WinNAT excluded range and records it here.
+/// The setup engine records the selected API URL for clients: `api-url.txt` in
+/// the per-user state dir (Windows installer) and `/etc/flashserver/api-url`
+/// (Linux package, world-readable) when the default port was busy.
 fn api_base() -> &'static str {
     API_BASE.get_or_init(|| {
-        if let Ok(url) = std::env::var("FLASHCLI_DESKTOP_API_URL") {
-            let url = url.trim().trim_end_matches('/');
-            if url.starts_with("http://") || url.starts_with("https://") {
-                return url.to_string();
-            }
-        }
-        if let Some(path) = state_dir().map(|dir| dir.join("api-url.txt")) {
-            if let Ok(text) = std::fs::read_to_string(path) {
-                let url = text.trim().trim_end_matches('/');
-                if url.starts_with("http://") || url.starts_with("https://") {
-                    return url.to_string();
-                }
-            }
-        }
-        "http://127.0.0.1:8790".to_string()
+        pick_api_url(
+            std::env::var("FLASHCLI_DESKTOP_API_URL").ok(),
+            state_dir().map(|dir| dir.join("api-url.txt")),
+            Some(PathBuf::from("/etc/flashserver/api-url")),
+        )
     })
+}
+
+/// Resolution order: env override, per-user file, system-wide file, default.
+fn pick_api_url(
+    env_url: Option<String>,
+    state_file: Option<PathBuf>,
+    system_file: Option<PathBuf>,
+) -> String {
+    if let Some(url) = env_url.as_deref().and_then(normalize_api_url) {
+        return url;
+    }
+    for path in [state_file, system_file].into_iter().flatten() {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Some(url) = normalize_api_url(&text) {
+                return url;
+            }
+        }
+    }
+    "http://127.0.0.1:8790".to_string()
+}
+
+fn normalize_api_url(raw: &str) -> Option<String> {
+    let url = raw.trim().trim_end_matches('/');
+    if url.starts_with("http://") || url.starts_with("https://") {
+        Some(url.to_string())
+    } else {
+        None
+    }
 }
 
 fn api_addr() -> &'static str {
@@ -939,7 +958,10 @@ impl App {
                         self.loading = false;
                         self.load_pct = None;
                         self.load_message.clear();
-                        self.load_status = "服务已停止".into();
+                        self.load_status = format!(
+                            "无法连接 flashserver（{}）：可能未启动或端口被占用，查看「日志」",
+                            api_base()
+                        );
                         self.load_status_at = Some(Instant::now());
                     }
                 }
@@ -1356,7 +1378,14 @@ impl App {
             }
             "failed" => {
                 self.loading = false;
-                self.load_status = format!("{}失败：{}", job.verb, job.message);
+                // The banner shows one concise line; the full error (including
+                // mirror attempts) is in the 日志 tab.
+                let (summary, truncated) = error_summary(&job.message);
+                self.load_status = if truncated {
+                    format!("{}失败：{}（详见日志）", job.verb, summary)
+                } else {
+                    format!("{}失败：{}", job.verb, summary)
+                };
                 self.load_status_at = Some(Instant::now());
             }
             _ => {}
@@ -9609,6 +9638,28 @@ fn parse_pct(message: &str) -> Option<f32> {
         }
     }
     found
+}
+
+/// First non-empty line of an error, trimmed for the status banner. The bool is
+/// true when content was dropped (the full text is in the log tab).
+fn error_summary(message: &str) -> (String, bool) {
+    let first = message
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("未知错误");
+    let has_more = message
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
+        > 1;
+    const MAX: usize = 160;
+    if first.chars().count() > MAX {
+        let cut: String = first.chars().take(MAX).collect();
+        (format!("{cut}…"), true)
+    } else {
+        (first.to_string(), has_more)
+    }
 }
 
 fn main() -> eframe::Result<()> {

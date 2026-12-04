@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/errs"
 )
 
 // SetupOptions selects the setup scripts the user confirmed for this run.
@@ -148,15 +151,19 @@ func downloadSetupScript(ctx context.Context, url string) ([]byte, error) {
 	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("download setup script", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download setup script: HTTP %d", resp.StatusCode)
+		msg := fmt.Sprintf("download setup script: HTTP %d", resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return nil, errors.New(msg)
 	}
 	blob, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("read setup script", err)
 	}
 	if len(blob) == 0 {
 		return nil, fmt.Errorf("setup script is empty")

@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
@@ -143,13 +144,21 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("FlashHub request", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return nil, errors.New(msg)
 	}
-	return io.ReadAll(resp.Body)
+	blob, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, errs.Wrap("read FlashHub response", err)
+	}
+	return blob, nil
 }
 
 func (c *Client) cachePath(repoURL string) string {
@@ -236,19 +245,23 @@ func (c *Client) DownloadFile(ctx context.Context, f File, dest string, force, q
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("download "+f.Path, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %d", f.Path, resp.StatusCode)
+		msg := fmt.Sprintf("download %s: HTTP %d", f.Path, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return errors.New(msg)
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
+		return errs.Wrap("create "+filepath.Dir(dest), err)
 	}
 	tmp := dest + ".incomplete"
 	out, err := os.Create(tmp)
 	if err != nil {
-		return err
+		return errs.Wrap("write "+tmp, err)
 	}
 	buf := make([]byte, 1<<20)
 	for {
@@ -256,7 +269,7 @@ func (c *Client) DownloadFile(ctx context.Context, f File, dest string, force, q
 		if n > 0 {
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				out.Close()
-				return werr
+				return errs.Wrap("write "+tmp, werr)
 			}
 			if onBytes != nil {
 				onBytes(n)
@@ -267,20 +280,23 @@ func (c *Client) DownloadFile(ctx context.Context, f File, dest string, force, q
 		}
 		if rerr != nil {
 			out.Close()
-			return rerr
+			return errs.Wrap("read "+f.Path, rerr)
 		}
 	}
 	if err := out.Close(); err != nil {
-		return err
+		return errs.Wrap("write "+tmp, err)
 	}
 	if f.MD5 != "" {
 		got, err := fileMD5(tmp)
 		if err != nil || got != f.MD5 {
 			_ = os.Remove(tmp)
-			return fmt.Errorf("MD5 mismatch for %s: expected %s, got %s", f.Path, f.MD5, got)
+			return fmt.Errorf("checksum mismatch for %s (expected %s, got %s); the mirror or cache is corrupt, retry", f.Path, f.MD5, got)
 		}
 	}
-	return os.Rename(tmp, dest)
+	if err := os.Rename(tmp, dest); err != nil {
+		return errs.Wrap("rename into "+filepath.Dir(dest), err)
+	}
+	return nil
 }
 
 // DownloadManifest fetches flashcli-bundle.json from a repo into dest.

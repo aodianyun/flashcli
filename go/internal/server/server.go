@@ -14,9 +14,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/apps"
+	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 	"github.com/aodianyun/flashcli/go/internal/host"
@@ -317,7 +319,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	ln, err := net.Listen(network, s.Addr)
 	if err != nil {
-		return err
+		return listenError(s.Addr, err)
 	}
 	srv := &http.Server{
 		Handler:           s.Handler(),
@@ -345,6 +347,15 @@ func (s *Server) Run(ctx context.Context) error {
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": version.Version})
+}
+
+// listenError explains a failed bind, which otherwise only reaches the service
+// journal as "bind: address already in use".
+func listenError(addr string, err error) error {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return fmt.Errorf("listen %s: %w (port is already in use; stop the other process or set \"addr\" in /etc/flashserver/config.json to a free port)", addr, err)
+	}
+	return errs.Wrap("listen "+addr, err)
 }
 
 func (s *Server) version(w http.ResponseWriter, _ *http.Request) {

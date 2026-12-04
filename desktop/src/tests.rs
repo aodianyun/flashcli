@@ -986,3 +986,53 @@ fn model_status_uses_scheduler_and_preload_state() {
     assert_eq!(state_label("stopping"), "停止中");
     assert_eq!(state_label("custom"), "custom");
 }
+
+#[test]
+fn api_url_resolution_prefers_env_then_state_then_system() {
+    let dir = std::env::temp_dir().join(format!("flashcli-api-url-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("state-api-url.txt");
+    let system = dir.join("system-api-url.txt");
+    std::fs::write(&state, "http://127.0.0.1:18790\n").unwrap();
+    std::fs::write(&system, "http://127.0.0.1:28790/\n").unwrap();
+
+    assert_eq!(
+        pick_api_url(
+            Some("http://127.0.0.1:9000/".into()),
+            Some(state.clone()),
+            Some(system.clone())
+        ),
+        "http://127.0.0.1:9000"
+    );
+    assert_eq!(
+        pick_api_url(None, Some(state.clone()), Some(system.clone())),
+        "http://127.0.0.1:18790"
+    );
+    assert_eq!(
+        pick_api_url(None, Some(dir.join("missing")), Some(system.clone())),
+        "http://127.0.0.1:28790"
+    );
+    assert_eq!(
+        pick_api_url(None, None, Some(dir.join("missing"))),
+        "http://127.0.0.1:8790"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn error_summary_keeps_the_actionable_first_line() {
+    let (summary, truncated) =
+        error_summary("下载权重失败：HTTP 403\n  attempts:\n  - hf: HTTP 403");
+    assert_eq!(summary, "下载权重失败：HTTP 403");
+    assert!(truncated);
+
+    let (summary, truncated) = error_summary("no space left on device");
+    assert_eq!(summary, "no space left on device");
+    assert!(!truncated);
+
+    let long = "x".repeat(200);
+    let (summary, truncated) = error_summary(&long);
+    assert!(truncated);
+    assert!(summary.ends_with('…'));
+    assert_eq!(summary.chars().count(), 161);
+}

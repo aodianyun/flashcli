@@ -27,7 +27,10 @@ type Update struct {
 	Total      int64
 	FilesDone  int
 	FilesTotal int
-	Done       bool
+	// SpeedBPS is the most recently sampled transfer rate (bytes/second);
+	// 0 while the rate is not known yet.
+	SpeedBPS float64
+	Done     bool
 }
 
 // Sink receives progress updates. It must not block for long.
@@ -136,6 +139,13 @@ type Stage struct {
 	lastPct    int
 	done       bool
 
+	// Windowed transfer rate: bytes since the last sample over its elapsed
+	// time, refreshed at most once per second so the value tracks the current
+	// throughput instead of the whole-run average.
+	speedBPS     float64
+	speedAt      time.Time
+	speedWritten int64
+
 	sink    Sink
 	sinkPct int
 	sinkAt  time.Time
@@ -185,9 +195,42 @@ func (s *Stage) Add(n int) {
 	}
 	s.smu.Lock()
 	s.written += int64(n)
+	s.sampleSpeedLocked()
 	s.smu.Unlock()
 	s.render(false)
 	s.emit(false)
+}
+
+// sampleSpeedLocked refreshes s.speedBPS from the bytes added since the last
+// sample. Callers hold smu.
+func (s *Stage) sampleSpeedLocked() {
+	now := time.Now()
+	if s.speedAt.IsZero() {
+		s.speedAt, s.speedWritten = now, s.written
+		return
+	}
+	elapsed := now.Sub(s.speedAt)
+	if elapsed < time.Second {
+		return
+	}
+	delta := s.written - s.speedWritten
+	if delta < 0 {
+		delta = 0
+	}
+	s.speedBPS = float64(delta) / elapsed.Seconds()
+	s.speedAt, s.speedWritten = now, s.written
+}
+
+// speedLocked returns the current rate, falling back to the run average until
+// the first window has elapsed. Callers hold smu.
+func (s *Stage) speedLocked() float64 {
+	if s.speedBPS > 0 {
+		return s.speedBPS
+	}
+	if sec := time.Since(s.start).Seconds(); sec >= 1 && s.written >= 1<<20 {
+		return float64(s.written) / sec
+	}
+	return 0
 }
 
 // FileDone marks one file complete.
@@ -225,7 +268,11 @@ func (s *Stage) Done() {
 	if files > 0 {
 		summary = fmt.Sprintf("%d file(s), %s", files, summary)
 	}
-	fmt.Fprintf(out, "✓ %s  %s  (%s)\n", s.name, summary, elapsed.Round(time.Second))
+	avg := ""
+	if sec := elapsed.Seconds(); sec >= 1 && written > 0 {
+		avg = "  " + FormatRate(float64(written)/sec)
+	}
+	fmt.Fprintf(out, "✓ %s  %s  (%s%s)\n", s.name, summary, elapsed.Round(time.Second), avg)
 }
 
 func (s *Stage) emit(force bool) {
@@ -235,6 +282,7 @@ func (s *Stage) emit(force bool) {
 	s.smu.Lock()
 	written, total := s.written, s.totalBytes
 	filesDone, filesTotal := s.filesDone, s.filesTotal
+	speed := s.speedLocked()
 	pct := -1
 	if total > 0 {
 		pct = int(written * 100 / total)
@@ -253,7 +301,8 @@ func (s *Stage) emit(force bool) {
 		Stage: s.name, Detail: detail, Percent: pct,
 		Written: written, Total: total,
 		FilesDone: filesDone, FilesTotal: filesTotal,
-		Done: s.done,
+		SpeedBPS: speed,
+		Done:     s.done,
 	})
 }
 
@@ -264,6 +313,7 @@ func (s *Stage) render(final bool) {
 	s.smu.Lock()
 	written, totalBytes := s.written, s.totalBytes
 	filesDone, filesTotal := s.filesDone, s.filesTotal
+	speed := s.speedLocked()
 	s.smu.Unlock()
 
 	pct := 0
@@ -275,7 +325,7 @@ func (s *Stage) render(final bool) {
 
 	if tty {
 		mu.Lock()
-		fmt.Fprintf(out, "\r\033[K  %s  %s", s.head(), s.parts(written, totalBytes, filesDone, filesTotal))
+		fmt.Fprintf(out, "\r\033[K  %s  %s", s.head(), s.parts(written, totalBytes, filesDone, filesTotal, speed))
 		mu.Unlock()
 		return
 	}
@@ -289,7 +339,7 @@ func (s *Stage) render(final bool) {
 	s.last = time.Now()
 	s.smu.Unlock()
 	mu.Lock()
-	fmt.Fprintf(out, "  %s\n", s.parts(written, totalBytes, filesDone, filesTotal))
+	fmt.Fprintf(out, "  %s\n", s.parts(written, totalBytes, filesDone, filesTotal, speed))
 	mu.Unlock()
 }
 
@@ -300,7 +350,7 @@ func (s *Stage) head() string {
 	return s.name
 }
 
-func (s *Stage) parts(written, totalBytes int64, filesDone, filesTotal int) string {
+func (s *Stage) parts(written, totalBytes int64, filesDone, filesTotal int, speed float64) string {
 	parts := []string{}
 	if filesTotal > 0 {
 		parts = append(parts, fmt.Sprintf("%d/%d files", filesDone, filesTotal))
@@ -310,18 +360,17 @@ func (s *Stage) parts(written, totalBytes int64, filesDone, filesTotal int) stri
 	} else {
 		parts = append(parts, FormatBytes(written))
 	}
-	if sp := s.speed(written); sp != "" {
-		parts = append(parts, sp)
+	if speed > 0 {
+		parts = append(parts, FormatRate(speed))
 	}
 	return strings.Join(parts, "  ")
 }
 
-func (s *Stage) speed(written int64) string {
-	sec := time.Since(s.start).Seconds()
-	if sec < 1 || written < 1<<20 {
+// FormatRate humanizes a transfer rate, e.g. "1.8 MiB/s".
+func FormatRate(bps float64) string {
+	if bps <= 0 {
 		return ""
 	}
-	bps := float64(written) / sec
 	return FormatBytes(int64(bps)) + "/s"
 }
 
