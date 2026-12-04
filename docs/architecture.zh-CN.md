@@ -88,7 +88,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 - **防跑偏测试**：`go test ./internal/architecture/...` 会拦截机械性重复（直接 `nvidia-smi`、日志名 `NewReplacer`、`filepath.Walk*`、`.flashcli_download.incomplete`）。发现新的重复类型时，把模式补进该测试。
 - 测试：`go test ./...`；host 测试覆盖统计/清理，CLI 测试通过 host 函数覆盖 `du`、`models list`、`bundle clean`。详见 [module_layers.zh-CN.md](module_layers.zh-CN.md)。
 
-**协议缓存 schema：** venv 的 fingerprint 只跟踪 manifest `python_dependencies`，**不跟踪** `flashcli-bundle` 的 git ref。当磁盘缓存布局变化（`flashcli_bundle.version.CACHE_SCHEMA_VERSION`）时，`venv.EnsureProtocolCacheSchema` 会在 re-exec 前把已有 venv 里的 `flashcli-bundle` **就地升级**（`pip install --upgrade --force-reinstall --no-deps`，来源不变），使旧 venv 无需整体重建即可与主机缓存路径保持一致（不重装 torch/依赖）。
+**协议缓存 schema：** venv 的 fingerprint 只跟踪 manifest `python_dependencies`，**不跟踪** `flashcli-bundle` 的 git ref。当磁盘缓存布局变化（`flashcli_bundle.version.CACHE_SCHEMA_VERSION`）时，`venv.EnsureProtocolCacheSchema` 会在 re-exec 前把已有 venv 里的 `flashcli-bundle` **就地升级**（`pip install --upgrade --force-reinstall --no-deps`，来源不变），使旧 venv 无需整体重建即可与主机缓存路径保持一致（不重装 torch/依赖）。同一通道也用于分发 `flashcli-bundle` 的行为修复：提升 `CACHE_SCHEMA_VERSION`（以及 `venv.RequiredCacheSchema`）即可让已有 venv 在下次运行时重装该包；该重装需要能访问 pinned ref。
 
 ## 本地服务栈（desktop、`flashserver`、`flashserver-setup`）
 

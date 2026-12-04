@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import threading
 from dataclasses import dataclass
 from typing import Any
@@ -17,13 +18,19 @@ from flashcli_bundle.infer.serve.inference import GpuBusyError, InferenceGate
 from flashcli_bundle.infer.serve.protocols.common import (
     chat_chunks,
     chat_once,
+    gpu_busy_event,
     new_id,
     now,
+    server_error,
+    server_error_event,
 )
 
 
 def _sse(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+log = logging.getLogger(__name__)
 
 
 def _input_file_text(item: dict[str, Any]) -> str:
@@ -413,12 +420,10 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                 except asyncio.CancelledError:
                     entry.response["status"] = "cancelled"
                     raise
-                except Exception as exc:
+                except Exception:
+                    log.exception("background response failed")
                     entry.response["status"] = "failed"
-                    entry.response["error"] = {
-                        "code": "api_error",
-                        "message": str(exc),
-                    }
+                    entry.response["error"] = server_error_event()["error"]
                     return
                 if entry.cancel_requested:
                     entry.response["status"] = "cancelled"
@@ -446,8 +451,9 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                 )
             except HTTPException:
                 raise
-            except Exception as exc:
-                raise HTTPException(500, f"inference failed: {exc}") from exc
+            except Exception:
+                log.exception("response failed")
+                raise server_error() from None
             response = _response(
                 result,
                 response_id=response_id,
@@ -467,7 +473,7 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             except GpuBusyError:
                 yield _sse("response.failed", {"type": "response.failed", "response": {
                     "id": response_id, "object": "response", "status": "failed",
-                    "error": {"code": "server_busy", "message": "GPU busy"},
+                    "error": gpu_busy_event()["error"],
                 }})
                 return
             shell = {
@@ -620,12 +626,12 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                     "type": "response.completed",
                     "response": {**shell, "status": "completed", "output_text": text},
                 })
-            except Exception as exc:
+            except Exception:
                 yield _sse("response.failed", {
                     "type": "response.failed",
                     "response": {
                         "id": response_id, "object": "response", "status": "failed",
-                        "error": {"code": "api_error", "message": str(exc)},
+                        "error": server_error_event()["error"],
                     },
                 })
             finally:

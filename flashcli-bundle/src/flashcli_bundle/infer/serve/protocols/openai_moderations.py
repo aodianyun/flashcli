@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
 
 from flashcli_bundle.infer.engines.base import ModerationRequest, ModerationResult
 from flashcli_bundle.infer.serve.inference import InferenceGate
-from flashcli_bundle.infer.serve.protocols.common import call_engine, new_id
+from flashcli_bundle.infer.serve.protocols.common import call_engine, new_id, server_error
+
+log = logging.getLogger(__name__)
 
 
 def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
@@ -26,9 +28,9 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             raise HTTPException(400, "input must not be empty")
         method = getattr(engine, "moderate", None)
         if method is None:
-            return JSONResponse(
-                status_code=501,
-                content={"error": {"message": "the bundle does not expose moderation", "type": "not_implemented"}},
+            raise HTTPException(
+                501,
+                {"message": "the bundle does not expose moderation", "code": "not_implemented"},
             )
         req = ModerationRequest(
             input=inputs,
@@ -45,12 +47,19 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             )
         except HTTPException:
             raise
-        except Exception as exc:
-            raise HTTPException(500, f"moderation failed: {exc}") from exc
+        except Exception:
+            log.exception("moderation failed")
+            raise server_error() from None
         if not isinstance(result, ModerationResult):
-            raise HTTPException(500, "engine moderate() must return ModerationResult")
+            log.error("engine moderate() returned %s instead of ModerationResult", type(result))
+            raise server_error()
         if len(result.results) != len(inputs):
-            raise HTTPException(500, "engine returned a different number of moderation results")
+            log.error(
+                "engine returned %d moderation results for %d inputs",
+                len(result.results),
+                len(inputs),
+            )
+            raise server_error()
         return {
             "id": new_id("modr"),
             "model": req.model or engine.model_id,

@@ -22,7 +22,7 @@
 | `POST /v1/videos` 的 JSON + multipart 解析为 `VideoRequest` | `ServeEngine.create_video()`——校验、渲染、持久化 |
 | `GET /v1/videos`、`GET/DELETE /v1/videos/{id}`、`GET /v1/videos/{id}/content` | `list_videos` / `get_video` / `delete_video` / `download_video` |
 | `limit` 校验与列表截断、`object` 默认值、`video/mp4` 响应 | 磁盘任务存储、MP4 编码 |
-| 并发门控（`503 gpu_busy`）、错误封装 | 请求扩展字段校验（`400` / `413`） |
+| 并发门控（`429 rate_limit_error`）、错误封装 | 请求扩展字段校验（`400` / `413`） |
 
 因此，一个视频 bundle 由 **manifest + `serve.py`（`ServeEngine`）+ `job_store.py` + `video_encode.py` + `engine.py`（模型数学）** 组成。
 
@@ -90,7 +90,7 @@ bundle 设计必须基于以下事实：
 由此带来的结果（均为有意设计）：
 
 - 整个渲染期间网关租约与推理槽都被持有，调度器不会在渲染中途空闲停止或驱逐模型，显存核算保持正确。
-- 合规 bundle 永远不会返回 `status: "queued"`；排队由宿主门控（`503 gpu_busy`，`Retry-After: 5`）和 flashserver 调度器（`429 queue_full`）承担。
+- 合规 bundle 永远不会返回 `status: "queued"`；排队由宿主门控（`429 rate_limit_error`，`Retry-After: 5`）和 flashserver 调度器（`429 queue_full`）承担。
 - 客户端断开或超时不会取消渲染；完成的任务可通过 `GET /v1/videos` 找到。
 - 渲染期间（其他连接）调用 `GET /v1/videos/{id}` 返回已持久化的 `in_progress` 任务及当前 `progress`。
 
@@ -174,13 +174,13 @@ from flashcli_bundle.protocol import VideoRequest
 
 | 情形 | 抛出 | 客户端收到 |
 |---|---|---|
-| 字段无效/不支持 | `HTTPException(400, "…")` | `400 {"detail": "…"}` |
-| 参考图过大 | `HTTPException(413, "…")` | `413 {"detail": "…"}` |
-| 其他从 `create_video` 抛出的异常 | — | `500 {"detail": "video creation failed: …"}` |
-| 推理槽忙 | （宿主） | `503 gpu_busy`，`Retry-After: 5` |
-| get/download/delete 的 id 未知 | `KeyError` | `404 {"detail": "video '…' not found"}` |
+| 字段无效/不支持 | `HTTPException(400, "…")` | `400` + `{"error": {…, "type": "invalid_request_error"}}` |
+| 参考图过大 | `HTTPException(413, "…")` | `413` + `{"error": {…, "code": "request_too_large"}}` |
+| 其他从 `create_video` 抛出的异常 | — | `500` + `{"error": {…}}`，消息固定（详情只进日志） |
+| 推理槽忙 | （宿主） | `429 rate_limit_error`，`Retry-After: 5` |
+| get/download/delete 的 id 未知 | `KeyError` | `404` + `{"error": {…, "type": "invalid_request_error"}}` |
 
-`detail` 使用纯字符串。不要另造错误封装。
+`detail` 使用纯字符串；宿主统一渲染唯一的 OpenAI 错误信封。不要另造错误封装。
 
 ---
 

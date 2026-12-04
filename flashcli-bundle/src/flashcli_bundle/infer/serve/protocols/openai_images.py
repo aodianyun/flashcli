@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import base64
+import logging
 import time
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
 
 from flashcli_bundle.capabilities import (
     OPENAI_IMAGES_EDITS,
@@ -16,7 +16,9 @@ from flashcli_bundle.capabilities import (
 )
 from flashcli_bundle.infer.engines.base import ImageGenerationRequest, ImageGenerationResult
 from flashcli_bundle.infer.serve.inference import InferenceGate
-from flashcli_bundle.infer.serve.protocols.common import call_engine, new_id
+from flashcli_bundle.infer.serve.protocols.common import call_engine, new_id, server_error
+
+log = logging.getLogger(__name__)
 
 
 def _str(form: Any, key: str, default: str | None = None) -> str | None:
@@ -89,23 +91,25 @@ def mount(
 ) -> None:
     method = getattr(engine, "generate_images", None)
 
-    def unavailable() -> JSONResponse:
-        return JSONResponse(
-            status_code=501,
-            content={"error": {"message": "the bundle does not expose images", "type": "not_implemented"}},
-        )
-
     async def call(req: ImageGenerationRequest, request_id: str) -> Any:
         if method is None:
-            return unavailable()
+            raise HTTPException(
+                501,
+                {"message": "the bundle does not expose images", "code": "not_implemented"},
+            )
         try:
             result = await call_engine(gate, engine, request_id, method, req)
         except HTTPException:
             raise
-        except Exception as exc:
-            raise HTTPException(500, f"image generation failed: {exc}") from exc
+        except Exception:
+            log.exception("image generation failed")
+            raise server_error() from None
         if not isinstance(result, ImageGenerationResult):
-            raise HTTPException(500, "engine generate_images() must return ImageGenerationResult")
+            log.error(
+                "engine generate_images() returned %s instead of ImageGenerationResult",
+                type(result),
+            )
+            raise server_error()
         return _response(req, result)
 
     if OPENAI_IMAGES_GENERATIONS in capabilities:

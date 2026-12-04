@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -11,12 +12,17 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from flashcli_bundle.infer.engines.base import ChatChunk, ChatMessage, ChatRequest, ChatResult
 from flashcli_bundle.infer.serve.inference import GpuBusyError, InferenceGate
 from flashcli_bundle.infer.serve.protocols.common import (
+    SERVER_ERROR_MESSAGE,
     chat_chunks,
     chat_once,
     gpu_busy,
     new_id,
     now,
+    server_error,
 )
+
+
+log = logging.getLogger(__name__)
 
 
 def _sse(event: str, data: Any) -> str:
@@ -346,8 +352,9 @@ def mount_messages(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                 )
             except HTTPException:
                 raise
-            except Exception as exc:
-                raise HTTPException(500, f"inference failed: {exc}") from exc
+            except Exception:
+                log.exception("anthropic message failed")
+                raise server_error() from None
             return _message(result, model=model, message_id=message_id, created=created)
 
         async def stream():
@@ -510,10 +517,11 @@ def mount_messages(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                     },
                 )
                 yield _sse("message_stop", {"type": "message_stop"})
-            except Exception as exc:
+            except Exception:
+                log.exception("anthropic stream failed")
                 yield _sse(
                     "error",
-                    {"type": "error", "error": {"type": "api_error", "message": str(exc)}},
+                    {"type": "error", "error": {"type": "api_error", "message": SERVER_ERROR_MESSAGE}},
                 )
             finally:
                 gate.release()
@@ -546,8 +554,12 @@ def mount_count_tokens(app: FastAPI, engine: Any) -> None:
             if hasattr(value, "__await__"):
                 value = await value
             return {"input_tokens": int(value)}
-        except Exception as exc:
+        except Exception:
+            log.exception("count_tokens failed")
             return JSONResponse(
                 status_code=500,
-                content={"type": "error", "error": {"type": "api_error", "message": str(exc)}},
+                content={
+                    "type": "error",
+                    "error": {"type": "api_error", "message": SERVER_ERROR_MESSAGE},
+                },
             )

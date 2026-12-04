@@ -43,6 +43,12 @@ from flashcli_bundle.infer.serve.protocols.anthropic import (
     mount_count_tokens,
     mount_messages,
 )
+from flashcli_bundle.infer.serve.protocols.common import (
+    gpu_busy,
+    gpu_busy_event,
+    server_error,
+    server_error_event,
+)
 from flashcli_bundle.infer.serve.protocols.openai_audio import (
     mount_speech,
     mount_transcriptions,
@@ -81,25 +87,6 @@ from flashcli_bundle.infer.serve.request_log import (
 )
 
 
-def _gpu_busy_response(model_id: str) -> HTTPException:
-    return HTTPException(
-        status_code=503,
-        detail={
-            "error": {
-                "message": (
-                    "GPU inference slot is busy: another chat completion is "
-                    "running. This server processes one inference request at a "
-                    "time (batch=1). Retry after the current request finishes."
-                ),
-                "type": "server_busy",
-                "code": "gpu_busy",
-                "model": model_id,
-            }
-        },
-        headers={"Retry-After": "5"},
-    )
-
-
 def build_app(
     engine: ServeEngine,
     *,
@@ -126,41 +113,80 @@ def build_app(
         return "invalid_request_error"
 
     def _envelope(payload: Any, status: int) -> dict[str, Any]:
-        """Normalise a raised ``detail`` into the OpenAI error object."""
+        """Normalise a raised ``detail`` into the OpenAI error object.
+
+        ``type`` is always derived from the status code, so a bundle cannot
+        introduce a value outside the documented three; only ``message``,
+        ``param`` and ``code`` come from the raised detail.
+        """
         if isinstance(payload, dict):
             inner = payload.get("error")
             if isinstance(inner, dict):
                 payload = inner
             message = payload.get("message")
-            kind = payload.get("type")
             param = payload.get("param")
             code = payload.get("code")
-            return {
-                "message": str(message) if message not in (None, "") else "Request failed.",
-                "type": str(kind) if kind else _error_type(status),
-                "param": None if param is None else str(param),
-                "code": None if code is None else str(code),
-            }
+        else:
+            message = payload
+            param = None
+            code = None
+        if code is None and status == 413:
+            code = "request_too_large"
         return {
-            "message": str(payload) if payload not in (None, "") else "Request failed.",
+            "message": str(message) if message not in (None, "") else "Request failed.",
             "type": _error_type(status),
-            "param": None,
-            "code": None,
+            "param": None if param is None else str(param),
+            "code": None if code is None else str(code),
         }
 
     def _request_id(request: Request) -> str | None:
         rid = getattr(request.state, "request_id", None)
         return rid or request.headers.get("x-request-id")
 
-    @app.exception_handler(StarletteHTTPException)
-    async def _http_error(request: Request, exc: StarletteHTTPException):
-        headers = dict(getattr(exc, "headers", None) or {})
+    def _error_headers(request: Request) -> dict[str, str]:
+        headers: dict[str, str] = {}
         rid = _request_id(request)
         if rid:
             headers["x-request-id"] = rid
+        return headers
+
+    def _anthropic_error_type(status: int) -> str:
+        return {
+            400: "invalid_request_error",
+            401: "authentication_error",
+            403: "permission_error",
+            404: "not_found_error",
+            413: "request_too_large",
+            429: "rate_limit_error",
+            500: "api_error",
+            503: "overloaded_error",
+            504: "timeout_error",
+            529: "overloaded_error",
+        }.get(status, "api_error" if status >= 500 else "invalid_request_error")
+
+    def _is_anthropic(request: Request) -> bool:
+        return request.url.path.startswith("/v1/messages")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException):
+        headers = dict(getattr(exc, "headers", None) or {})
+        headers.update(_error_headers(request))
+        envelope = _envelope(exc.detail, exc.status_code)
+        if _is_anthropic(request):
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={
+                    "type": "error",
+                    "error": {
+                        "type": _anthropic_error_type(exc.status_code),
+                        "message": envelope["message"],
+                    },
+                },
+                headers=headers,
+            )
         return JSONResponse(
             status_code=exc.status_code,
-            content={"error": _envelope(exc.detail, exc.status_code)},
+            content={"error": envelope},
             headers=headers,
         )
 
@@ -169,22 +195,43 @@ def build_app(
         # Never echo the offending body: FastAPI's ``errors()`` includes the raw
         # ``input`` value, which may be user text or a file path.
         first = (exc.errors() or [{}])[0]
-        loc = [str(p) for p in first.get("loc", ()) if p != "body"]
-        headers = {}
-        rid = _request_id(request)
-        if rid:
-            headers["x-request-id"] = rid
+        malformed_json = first.get("type") == "json_invalid"
+        loc = [
+            str(part)
+            for part in first.get("loc", ())
+            if part not in ("body", "query", "path")
+        ]
         return JSONResponse(
             status_code=400,
-            headers=headers,
+            headers=_error_headers(request),
             content={
                 "error": {
-                    "message": "The request body is not valid JSON for this endpoint.",
+                    "message": (
+                        "The request body is not valid JSON for this endpoint."
+                        if malformed_json
+                        else "The request is not valid for this endpoint."
+                    ),
                     "type": "invalid_request_error",
                     "param": loc[-1] if loc else None,
-                    "code": "invalid_json",
+                    "code": "invalid_json" if malformed_json else None,
                 }
             },
+        )
+
+    @app.exception_handler(Exception)
+    async def _unhandled_error(request: Request, exc: Exception):
+        # Anything a route forgot to catch still leaves as the OpenAI envelope and
+        # is still traceable through ``X-Request-ID`` plus the log line.
+        log.exception(
+            "unhandled error | id=%s | %s %s",
+            _request_id(request),
+            request.method,
+            request.url.path,
+        )
+        return JSONResponse(
+            status_code=500,
+            headers=_error_headers(request),
+            content={"error": server_error_event()["error"]},
         )
 
     class AccessLogMiddleware(BaseHTTPMiddleware):
@@ -433,13 +480,13 @@ def build_app(
                 ]
             except GpuBusyError:
                 log.warning(
-                    "chat END | id=%s | from=%s | status=503 gpu_busy | %.1f ms | %s",
+                    "chat END | id=%s | from=%s | status=429 rate_limit_exceeded | %.1f ms | %s",
                     req_id,
                     client,
                     timer.elapsed_ms,
                     summary,
                 )
-                raise _gpu_busy_response(engine.model_id) from None
+                raise gpu_busy(engine.model_id) from None
             except ValueError as exc:
                 log.warning(
                     "chat END | id=%s | from=%s | status=400 | %.1f ms | %s",
@@ -456,7 +503,7 @@ def build_app(
                     client,
                     timer.elapsed_ms,
                 )
-                raise HTTPException(500, f"inference failed: {exc}") from exc
+                raise server_error() from exc
 
             result = results[0]
             usage_line = usage_summary(result.usage)
@@ -504,16 +551,7 @@ def build_app(
                     try:
                         await gate.acquire(req_id)
                     except GpuBusyError:
-                        err = {
-                            "error": {
-                                "message": "GPU inference slot is busy; retry after "
-                                "the current request finishes.",
-                                "type": "server_busy",
-                                "code": "gpu_busy",
-                                "model": engine.model_id,
-                            }
-                        }
-                        yield f"data: {json.dumps(err)}\n\n"
+                        yield f"data: {json.dumps(gpu_busy_event())}\n\n"
                         yield "data: [DONE]\n\n"
                         return
                     try:
@@ -626,15 +664,11 @@ def build_app(
                                     last["usage"] = dict(chunk.usage)
                                 yield f"data: {json.dumps(last)}\n\n"
                                 break
-                    except Exception as exc:
-                        err = {
-                            "error": {
-                                "message": f"inference failed: {exc}",
-                                "type": "server_error",
-                                "code": "inference_failed",
-                            }
-                        }
-                        yield f"data: {json.dumps(err)}\n\n"
+                    except Exception:
+                        log.exception(
+                            "chat stream error | id=%s | from=%s", req_id, client
+                        )
+                        yield f"data: {json.dumps(server_error_event())}\n\n"
                     finally:
                         gate.release()
                 yield "data: [DONE]\n\n"
@@ -653,13 +687,13 @@ def build_app(
             await gate.acquire(req_id)
         except GpuBusyError:
             log.warning(
-                "chat END | id=%s | from=%s | status=503 gpu_busy | %.1f ms | %s",
+                "chat END | id=%s | from=%s | status=429 rate_limit_exceeded | %.1f ms | %s",
                 req_id,
                 client,
                 timer.elapsed_ms,
                 summary,
             )
-            raise _gpu_busy_response(engine.model_id) from None
+            raise gpu_busy(engine.model_id) from None
 
         async def stream_chunks():
             end_logged = False
@@ -828,13 +862,7 @@ def build_app(
                     client,
                     timer.elapsed_ms,
                 )
-                err = {
-                    "error": {
-                        "message": f"inference failed: {exc}",
-                        "type": "server_error",
-                        "code": "inference_failed",
-                    }
-                }
+                err = server_error_event()
                 yield f"data: {json.dumps(err)}\n\n"
                 yield "data: [DONE]\n\n"
             finally:

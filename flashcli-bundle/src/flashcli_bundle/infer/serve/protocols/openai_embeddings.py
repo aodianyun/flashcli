@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import base64
+import logging
 import struct
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
 
 from flashcli_bundle.infer.engines.base import EmbeddingRequest, EmbeddingResult
 from flashcli_bundle.infer.serve.inference import InferenceGate
-from flashcli_bundle.infer.serve.protocols.common import call_engine, new_id
+from flashcli_bundle.infer.serve.protocols.common import call_engine, new_id, server_error
+
+log = logging.getLogger(__name__)
 
 
 def _parse(body: dict[str, Any]) -> EmbeddingRequest:
@@ -72,14 +74,11 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
         req = _parse(body)
         method = getattr(engine, "embed", None)
         if method is None:
-            return JSONResponse(
-                status_code=501,
-                content={
-                    "error": {
-                        "message": "the bundle does not expose embeddings",
-                        "type": "not_implemented",
-                        "code": "embeddings_not_implemented",
-                    }
+            raise HTTPException(
+                501,
+                {
+                    "message": "the bundle does not expose embeddings",
+                    "code": "embeddings_not_implemented",
                 },
             )
         request_id = request.headers.get("x-request-id") or new_id("embd")
@@ -87,12 +86,19 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             result = await call_engine(gate, engine, request_id, method, req)
         except HTTPException:
             raise
-        except Exception as exc:
-            raise HTTPException(500, f"embedding failed: {exc}") from exc
+        except Exception:
+            log.exception("embedding failed")
+            raise server_error() from None
         if not isinstance(result, EmbeddingResult):
-            raise HTTPException(500, "engine embed() must return EmbeddingResult")
+            log.error("engine embed() returned %s instead of EmbeddingResult", type(result))
+            raise server_error()
         if len(result.embeddings) != len(req.input):
-            raise HTTPException(500, "engine returned a different number of embeddings")
+            log.error(
+                "engine returned %d embeddings for %d inputs",
+                len(result.embeddings),
+                len(req.input),
+            )
+            raise server_error()
         usage = result.usage or {}
         prompt_tokens = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0)
         return {

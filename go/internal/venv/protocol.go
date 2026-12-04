@@ -25,7 +25,8 @@ import (
 // v4: script mode strips host-only flags (--checkpoint/--no-auto-install) from argv.
 // v5: do not resolve the venv python symlink when querying the torch stack.
 // v6: dependency probes accept distributions whose only import root is private.
-const RequiredCacheSchema = 6
+// v7: serve OpenAI error contract (429 busy, fixed 500 text, 501 envelope).
+const RequiredCacheSchema = 7
 
 // EnsureProtocolCacheSchema probes flashcli_bundle.CACHE_SCHEMA_VERSION in the
 // venv and, when stale or unavailable, reinstalls only flashcli-bundle.

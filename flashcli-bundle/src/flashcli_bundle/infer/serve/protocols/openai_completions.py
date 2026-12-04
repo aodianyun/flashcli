@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -12,13 +13,17 @@ from flashcli_bundle.infer.serve.inference import InferenceGate
 from flashcli_bundle.infer.serve.protocols.common import (
     chat_chunks,
     chat_once,
+    gpu_busy_event,
     new_id,
     now,
+    server_error,
     sse,
 )
 from flashcli_bundle.openai_compat import parse_bool_field
 
 _UNSUPPORTED = ("logprobs", "best_of", "suffix")
+
+log = logging.getLogger(__name__)
 
 
 def _parse(body: dict[str, Any]) -> tuple[list[str], int, dict[str, Any]]:
@@ -99,8 +104,9 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                         )
                     except HTTPException:
                         raise
-                    except Exception as exc:
-                        raise HTTPException(500, f"inference failed: {exc}") from exc
+                    except Exception:
+                        log.exception("completion failed")
+                        raise server_error() from None
                     text = result.content or ""
                     if body.get("echo"):
                         text = prompt + text
@@ -130,15 +136,7 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                     try:
                         await gate.acquire(request_id)
                     except Exception:
-                        yield sse({
-                            "error": {
-                                "message": "GPU inference slot is busy; retry after "
-                                "the current request finishes.",
-                                "type": "server_busy",
-                                "code": "gpu_busy",
-                                "model": engine.model_id,
-                            }
-                        })
+                        yield sse(gpu_busy_event())
                         yield "data: [DONE]\n\n"
                         return
                     try:

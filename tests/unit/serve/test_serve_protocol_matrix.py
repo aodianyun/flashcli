@@ -278,7 +278,14 @@ def test_chat_invalid_and_engine_errors() -> None:
             "/v1/chat/completions", json={"messages": [{"role": "user", "content": "x"}]}
         )
         assert response.status_code == 500
-        assert "inference failed" in response.text
+        body = response.json()
+        assert body["error"]["type"] == "server_error"
+        assert body["error"]["message"] == (
+            "The server had an error while processing your request. Sorry about that!"
+        )
+        # The internal exception text never reaches the client.
+        assert "boom" not in response.text
+        assert "inference failed" not in response.text
 
 
 def test_chat_gpu_busy_returns_429(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -793,7 +800,8 @@ def test_realtime_delegation_and_handler_error() -> None:
         with client.websocket_connect("/v1/realtime") as ws:
             message = ws.receive_json()
             assert message["type"] == "error"
-            assert message["error"]["type"] == "api_error"
+            assert message["error"]["type"] == "server_error"
+            assert "boom" not in json.dumps(message)
 
 
 # --------------------------------------------------------------------------- #
