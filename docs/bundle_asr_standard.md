@@ -13,12 +13,12 @@ This specification applies to any local ASR model. `qwen3-asr-1.7b` and `moss-tr
 >
 > **FlashCLI integration.** A new ASR bundle uses `format_version: 4`. It may use either form:
 >
-> - **engine mode (full contract)**: use `register_routes(app)` for `/v1/audio/transcriptions` / `translations` and `/v1/audio/spec`; custom routes take priority over the host defaults. The host's default `ServeEngine.transcribe` route only exposes the standard OpenAI transcription subset, not the richer contract below;
+> - **engine mode (full contract)**: use `register_routes(app)` for `/v1/audio/transcriptions` and `/v1/audio/spec`; translations are outside this specification (see §12.2). Custom routes take priority over the host defaults. The host's default `ServeEngine.transcribe` route only exposes the standard OpenAI transcription subset, not the richer contract below;
 > - **script mode**: the bundle owns the HTTP server and implements the complete contract below.
 >
-> Declare `openai.audio.transcriptions` (and `openai.audio.translations` when supported) in `entry.serve.capabilities`.
+> Declare `openai.audio.transcriptions` in `entry.serve.capabilities`; `/v1/audio/translations` is outside this specification (§12.2).
 >
-> **Gateway passthrough.** The flashserver `/v1` gateway proxies `/v1/audio/transcriptions` / `translations` and forwards custom paths such as `/v1/audio/spec` to the model's serve endpoint. Extra multipart fields are forwarded, but the model must tolerate them. The richer model declaration lives at `/v1/audio/spec.models[]`. Custom paths that do not carry `model` in the body use `?model=<full-ref>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
+> **Gateway passthrough.** The flashserver `/v1` gateway proxies `/v1/audio/transcriptions` (and `/v1/audio/translations` when the host exposes it) and forwards custom paths such as `/v1/audio/spec` to the model's serve endpoint. Extra multipart fields are forwarded, but the model must tolerate them. The richer model declaration lives at `/v1/audio/spec.models[]`. Custom paths that do not carry `model` in the body use `?model=<full-ref>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
 
 ## 0. Specification Positioning
 
@@ -56,6 +56,8 @@ This specification is a **contract**, not an implementation guide.
 |---|---|---|
 | POST | `/v1/audio/transcriptions` | Transcription, `multipart/form-data` |
 | GET | `/v1/audio/spec` | Specification version and model declaration registry (`models[]`) |
+
+`/v1/audio/translations` is outside this specification; see §12.2.
 
 `GET /v1/audio/spec` returns the specification version and the model declaration registry:
 
@@ -322,6 +324,7 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
 
 ```json
 {
+  "task": "transcribe",
   "duration": 193.813,
   "language": null,
   "text": "够了，这已经是你第四次了……",
@@ -350,6 +353,7 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
 }
 ```
 
+- `task`: Always `"transcribe"`; translation is out of scope (see §12.2).
 - `language`: May be `null` (when the local model does not report detection results); this is a necessary deviation from OpenAI's required field.
 - `segments`: Elements align with OpenAI `TranscriptionSegment`; numeric fields the model cannot provide are set to `null`. `segments` is present only when `segment` granularity is in effect (the default); when only `word` is requested, it MAY be `null` (see §5.5).
 - **Speakers are not in `verbose_json` segments**; use `diarized_json` when speakers are needed.
@@ -396,7 +400,7 @@ The fields of the three JSON responses match OpenAI; fields unavailable in local
 | `vtt` | `text/plain; charset=utf-8` | WebVTT; same as above |
 
 - `srt` / `vtt` MUST render from segment-level timing with **one cue per segment**; do not split by word or by fixed length.
-- Cue text = `segment.text` (trimmed, with the `[S01] ` prefix when speakers are present); escape `-->` as `->` so the subtitle syntax is never broken.
+- Cue text = `segment.text` (trimmed, with the `[S01] ` prefix when speakers are present). As a non-mandatory normalization, the bundle SHOULD replace a literal `-->` in cue **text** with `->` to avoid confusion with the timeline separator; the timeline line itself still uses `-->`.
 - `srt`: cue indices start at 1; timestamps use `HH:MM:SS,mmm`; cues are separated by a blank line.
 - `vtt`: the first line is `WEBVTT`; timestamps use `MM:SS.mmm` (or `HH:MM:SS.mmm` at 1 hour or more); use `.` as the decimal marker; cues are separated by a blank line.
 - `text` is the plain transcript with no timestamps; its line structure is not part of the contract.
@@ -537,6 +541,8 @@ Notes:
 
 ## 7. Errors
 
+**Engine-mode scope.** This envelope and these status codes apply to the `register_routes` override of `/v1/audio/transcriptions` (or to script-mode servers). The host default `ServeEngine.transcribe` route only exposes the standard OpenAI subset and uses the host envelope (FastAPI `{"detail": ...}` with 400/500); use the override to get the contract below.
+
 Uniform OpenAI shape:
 
 ```json
@@ -580,7 +586,7 @@ Uniform OpenAI shape:
 
 | Version | Change | Compatibility |
 |---|---|---|
-| `2026-12-03` | `timestamp_granularities[]` now defaults to `["segment"]` and applies only to `verbose_json` (other formats ignore it); `verbose_json` `segments` is required only when `segment` is in effect (the default) and MAY be `null` when only `word` is requested; `srt`/`vtt` now explicitly render one cue per segment using the OpenAI reference timestamp and escaping rules, independent of `timestamp_granularities`; models with neither segment nor word timing must reject `srt`/`vtt` with 422 instead of fabricating cues | **Compatible**: default now matches OpenAI; responses that already include `segments` are unchanged |
+| `2026-12-03` | `timestamp_granularities[]` now defaults to `["segment"]` and applies only to `verbose_json` (other formats ignore it); `verbose_json` `segments` is required only when `segment` is in effect (the default) and MAY be `null` when only `word` is requested; `srt`/`vtt` now explicitly render one cue per segment using the OpenAI reference timestamp format, with optional (SHOULD) `-->` escaping in cue text, independent of `timestamp_granularities`; models with neither segment nor word timing must reject `srt`/`vtt` with 422 instead of fabricating cues | **Compatible**: default now matches OpenAI; responses that already include `segments` are unchanged |
 | `2026-11-26` | `/v1/audio/spec.models[]` changed to `description` (optional) + `parameters` (required; per-OpenAI-parameter declaration of `support`/`values`/`min_items`/`max_items`/`on_unsupported`) + `limits` (resource hard limits) + `extensions` (custom `x_*` parameters); removed `capabilities`/`params`; added `languages[]`, `known_speaker_names[]`, `known_speaker_references[]`, `include[]`, `response_format=diarized_json`; responses split into `Transcription` / `TranscriptionVerbose` / `TranscriptionDiarized`; `usage` changed to `{type:"duration",seconds}` | **Incompatible**: model capability declarations, `usage`, and response shapes all changed |
 | `2026-11-25` | `capabilities.languages` → `supported_languages`; request/capability field `hotwords` → `keywords` | **Incompatible**: field renaming |
 | `2026-11-01` | Initial version | — |
