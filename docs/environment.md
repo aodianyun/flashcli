@@ -44,9 +44,11 @@ selected cell has tagged `.so`, check host glibc/libstdc++, and ensure CUDA user
 (`libcublas`/`libcudart`) — using the host loader when already present, else `pip install` the
 matching `nvidia-*` wheels into the bundle venv.
 
-For native bundles, host ABI checks use `readelf` or `objdump`. If neither is found,
-the host installs `binutils` when running as root with system auto-install enabled,
-or fails with the package hint instead of silently skipping the ABI check.
+For native bundles, host ABI checks parse the ELF `.gnu.version_r` section
+in-process. `readelf`/`objdump`/`binutils` are not required, and the ABI check
+itself never runs `apt-get` (so clock drift or a restricted package index cannot
+block preload). `FLASHCLI_AUTO_INSTALL_SYSTEM` still governs installation of
+bundle-declared build capabilities such as a C/C++ compiler.
 
 ## Weight downloads
 

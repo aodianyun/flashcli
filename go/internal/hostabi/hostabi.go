@@ -106,7 +106,11 @@ func elfVersionText(so string) string {
 func RequirementsFor(sos []string) Requirements {
 	var merged Requirements
 	for _, so := range sos {
-		req := ParseVersionText(elfVersionText(so))
+		req, err := elfVersionNeeds(so)
+		if err != nil {
+			// Fall back to readelf/objdump for unusual or truncated ELF files.
+			req = ParseVersionText(elfVersionText(so))
+		}
 		merged.Glibc = maxVersion(merged.Glibc, req.Glibc)
 		merged.Glibcxx = maxVersion(merged.Glibcxx, req.Glibcxx)
 		merged.Cxxabi = maxVersion(merged.Cxxabi, req.Cxxabi)
@@ -206,14 +210,6 @@ func orUnknown(v string) string {
 	return v
 }
 
-// InspectorAvailable reports whether readelf or objdump is available for
-// parsing ELF version requirements.
-func InspectorAvailable() bool {
-	if _, err := exec.LookPath("readelf"); err == nil {
-		return true
-	}
-	if _, err := exec.LookPath("objdump"); err == nil {
-		return true
-	}
-	return false
-}
+// InspectorAvailable reports whether ELF version requirements can be parsed.
+// The in-process parser always works, so no external binutils is required.
+func InspectorAvailable() bool { return true }

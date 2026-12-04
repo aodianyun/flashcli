@@ -198,9 +198,6 @@ func PreflightBundle(m *manifest.Manifest, root, venvPython string, quiet, autoI
 		// no native artifacts are required when the entry does not use them.
 		return envKey, nil
 	}
-	if err := EnsureELFInspector(quiet, autoInstall); err != nil {
-		return "", err
-	}
 	if len(native.DiscoverModuleBases(dir, "")) == 0 && !hasSubstrateSO(dir) {
 		return "", errs.Envf("Bundle %s has native files under %s for environment %q but none are recognized. Check the .so filename/build tag.", root, rel, envKey)
 	}

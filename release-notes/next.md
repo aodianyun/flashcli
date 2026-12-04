@@ -26,6 +26,9 @@ UI/headless installers.
 
 ## Fixes
 
+- **Host preflight**: inspect ELF version needs in-process, so a missing
+  `binutils` package, a failed `apt-get update`, or WSL clock drift no longer
+  blocks model preload.
 - **Linux setup**: detect a host without systemd, install without a service, and
   print a prominent manual-start banner instead of leaving the user with a
   silent no-service install.

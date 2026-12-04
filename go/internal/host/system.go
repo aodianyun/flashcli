@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/aodianyun/flashcli/go/internal/hostabi"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/system"
@@ -49,28 +48,6 @@ func EnsureSystemRequirements(m *manifest.Manifest, python string, quiet bool) e
 	}
 	if missing = system.Missing(statuses); len(missing) > 0 {
 		return fmt.Errorf("system capabilities still missing after install: %s", strings.Join(capStrings(missing), ", "))
-	}
-	return nil
-}
-
-// EnsureELFInspector ensures readelf or objdump is available for native ABI
-// validation, installing binutils when auto-install is permitted.
-func EnsureELFInspector(quiet, autoInstall bool) error {
-	if envBool("FLASHCLI_SKIP_NATIVE_HOST_ABI") || hostabi.InspectorAvailable() {
-		return nil
-	}
-	hint := system.BinutilsHint()
-	if !autoInstall || !system.AutoInstallEnabled() {
-		return fmt.Errorf("missing readelf/objdump for native host ABI check; install %s and retry", hint)
-	}
-	if !quiet {
-		progress.Note("installing system capability: ELF inspector (%s)", hint)
-	}
-	if err := system.InstallBinutils(context.Background(), quiet); err != nil {
-		return fmt.Errorf("ELF inspector installation failed: %w", err)
-	}
-	if !hostabi.InspectorAvailable() {
-		return fmt.Errorf("readelf/objdump still missing after installing %s", hint)
 	}
 	return nil
 }
