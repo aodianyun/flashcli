@@ -8040,7 +8040,9 @@ fn run_local_command(
         let verb = verb.to_string();
         let reference = reference.to_string();
         readers.push(std::thread::spawn(move || {
+            let mut seen = Vec::new();
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                seen.push(line.clone());
                 let _ = tx.send(Event::AppJob {
                     verb: verb.clone(),
                     reference: reference.clone(),
@@ -8049,6 +8051,7 @@ fn run_local_command(
                 });
                 ctx.request_repaint();
             }
+            seen
         }));
     }
     if let Some(stderr) = child.stderr.take() {
@@ -8057,7 +8060,9 @@ fn run_local_command(
         let verb = verb.to_string();
         let reference = reference.to_string();
         readers.push(std::thread::spawn(move || {
+            let mut seen = Vec::new();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                seen.push(line.clone());
                 let _ = tx.send(Event::AppJob {
                     verb: verb.clone(),
                     reference: reference.clone(),
@@ -8066,22 +8071,38 @@ fn run_local_command(
                 });
                 ctx.request_repaint();
             }
+            seen
         }));
     }
+    let mut output = Vec::new();
     for reader in readers {
-        let _ = reader.join();
+        if let Ok(lines) = reader.join() {
+            output.extend(lines);
+        }
+    }
+    if output.len() > 20 {
+        output = output.split_off(output.len() - 20);
     }
     let status = child
         .wait()
         .map_err(|e| format!("安装脚本状态读取失败: {e}"))?;
     if status.success() {
-        Ok(())
-    } else {
-        Err(match status.code() {
-            Some(code) => format!("安装脚本失败（exit {code}）"),
-            None => "安装脚本被终止".to_string(),
-        })
+        return Ok(());
     }
+    let Some(code) = status.code() else {
+        return Err("安装脚本被终止".to_string());
+    };
+    let reason = if code == 127 {
+        "exit 127：命令未找到".to_string()
+    } else {
+        format!("exit {code}")
+    };
+    let mut message = format!("安装脚本失败（{reason}）\n命令：{command}");
+    if !output.is_empty() {
+        message.push_str("\n输出：\n");
+        message.push_str(&output.join("\n"));
+    }
+    Err(message)
 }
 
 fn spawn_app_uninstall(
@@ -9493,6 +9514,8 @@ fn install_fonts(ctx: &egui::Context) {
         "/System/Library/Fonts/PingFang.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     ];
     let mut fonts = egui::FontDefinitions::default();
     for path in candidates {

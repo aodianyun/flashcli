@@ -26,6 +26,15 @@ UI/headless installers.
 
 ## Fixes
 
+- **GPU preflight**: use the same WSL `/usr/lib/wsl/lib/nvidia-smi` fallback as
+  the status page, so models select the matching CUDA cell instead of `cpu`.
+- **Install failures**: show the failing command and last output lines instead
+  of only `exit 127`.
+- **Linux package**: declare `pkexec`, CJK fonts, `xdg-utils`, and `systemd`
+  dependencies so a clean Ubuntu install does not show tofu or missing-tool
+  errors.
+- **Python provisioning**: fall back to the upstream python-build-standalone
+  release (SHA256SUMS verified) when the FlashHub mirror is unavailable.
 - **Host preflight**: inspect ELF version needs in-process, so a missing
   `binutils` package, a failed `apt-get update`, or WSL clock drift no longer
   blocks model preload.

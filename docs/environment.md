@@ -17,7 +17,7 @@ preflight, weight downloads, the bundle venv, and serve. Anything not listed her
 | `FLASHCLI_RUNTIMES_DIR` | `$FLASHCLI_HOME/runtimes` | Bundle venv + `.runtime.json` markers. |
 | `FLASHCLI_BUNDLES_DIR` | `$FLASHCLI_HOME/bundles` | Synced bundle tree + `.flashcli_bundle.json` markers (`<dir>/<name>/<version>`, shared by all environments). |
 | `FLASHCLI_MODELS_DIR` | `$FLASHCLI_HOME/models` | v4 weights store (`<dir>/store/<source>/<repo>@<revision>-<hash>/`; extra weights default `extra/<key>/`) with the host's `.flashcli_download.json` expected set and `.flashcli_download.incomplete` marker. |
-| `FLASHCLI_FLASHHUB_API` | `https://flashhub-api.aodianyun.com/api/v1/repos` | FlashHub API base for bundle refs and python-standalone. Browse at [flashhub.top](https://flashhub.top). |
+| `FLASHCLI_FLASHHUB_API` | `https://flashhub-api.aodianyun.com/api/v1/repos` | FlashHub API base for bundle refs. Browse at [flashhub.top](https://flashhub.top). |
 | `FLASHCLI_FLASHHUB_WEB_API` | `https://flashhub-api.aodianyun.com/api/v1` | FlashHub web API base for catalog/device/model resolution (`/models`, `/devices`, `/tags`). When only `FLASHCLI_FLASHHUB_API` is overridden, it is derived by trimming `/repos`. |
 | `FLASHCLI_DEVICE_ID` | unset | Optional final override for the internal FlashHub device id. Never exposed by the public API and never written to disk by flashserver. |
 | `FLASHCLI_GO_RELEASE_BASE` | unset | Overrides the release asset root for `install.sh` and `flashcli upgrade` (for example a local mirror or an acceptance HTTP server). It must contain `v<version>/<asset>` and `v<version>/sha256sums.txt`. |
@@ -161,10 +161,19 @@ Standalone Python provisioning (when the bundle `python_abi` is missing):
 | `FLASHCLI_AUTO_INSTALL_BUNDLE_PYTHON` | `1` | Auto-install python-build-standalone into `$FLASHCLI_HOME/python/`. `0` disables. |
 | `FLASHCLI_PYTHON_ROOT` | `$FLASHCLI_HOME/python` | Standalone Python prefix. |
 | `FLASHCLI_PYTHON_ENV` | `$FLASHCLI_HOME/python-runtime.env` | Env file written with `FLASHCLI_PY<abi>_BIN=…`. |
-| `FLASHCLI_PYTHON_REPO` | `{FLASHCLI_FLASHHUB_API}/flashcli-bundle/python-standalone:1.0.0` | python-standalone repo URL. |
+| `FLASHCLI_PYTHON_REPO` | `{FLASHCLI_FLASHHUB_API}/flashcli-bundle/python-standalone:1.0.0` | Optional FlashHub python-standalone mirror URL. |
 | `FLASHCLI_PYTHON_STANDALONE_URL` | — | Direct tarball URL (overrides manifest resolution). |
 | `FLASHCLI_PYTHON_STANDALONE_MANIFEST` | — | Local `python-standalone.json` path. |
 | `FLASHCLI_PYTHON_STANDALONE_TAG` | `20260602` | python-build-standalone tag. |
+| `FLASHCLI_PYTHON_STANDALONE_GITHUB_API` | `https://api.github.com` | Release API used when the FlashHub mirror is unavailable. |
+| `FLASHCLI_PYTHON_STANDALONE_GITHUB_REPO` | `astral-sh/python-build-standalone` | Upstream release repository. |
+
+Resolution order for a bundle's `python_abi`:
+`FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin` → matching
+`python3.12` on `PATH` → `FLASHCLI_BASE_PYTHON` → auto-install from the local
+manifest / FlashHub mirror → **GitHub python-build-standalone release**
+(SHA256SUMS verified). A system interpreter of the exact minor version avoids
+the download entirely; Ubuntu 24.04 normally satisfies `python_abi=312`.
 
 ## Behavior and upgrade
 

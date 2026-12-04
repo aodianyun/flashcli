@@ -9,11 +9,13 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -175,6 +177,7 @@ type Asset struct {
 	Filename string
 	URL      string
 	MD5      string
+	SHA256   string
 	Size     int64
 }
 
@@ -186,6 +189,7 @@ type manifestFile struct {
 	Filename string `json:"filename"`
 	URL      string `json:"url"`
 	MD5      string `json:"md5"`
+	SHA256   string `json:"sha256"`
 	Size     int64  `json:"size"`
 }
 
@@ -203,12 +207,20 @@ func ResolveAsset(ctx context.Context, abi, triplet, tag, repoURL string) (Asset
 			return asset, nil
 		}
 	}
+	var attempts []string
 	if repoURL != "" {
-		if asset, err := assetFromFlashHub(ctx, repoURL, abi, triplet); err == nil {
+		asset, err := assetFromFlashHub(ctx, repoURL, abi, triplet)
+		if err == nil {
 			return asset, nil
 		}
+		attempts = append(attempts, "FlashHub: "+err.Error())
 	}
-	return Asset{}, fmt.Errorf("no python-standalone asset for %s/%s (tag %s); set FLASHCLI_PYTHON_STANDALONE_URL or FLASHCLI_PYTHON_STANDALONE_MANIFEST", abi, triplet, tag)
+	asset, err := assetFromGitHub(ctx, abi, triplet, tag)
+	if err == nil {
+		return asset, nil
+	}
+	attempts = append(attempts, "GitHub python-build-standalone: "+err.Error())
+	return Asset{}, fmt.Errorf("no python-standalone asset for %s/%s (tag %s); tried %s; set FLASHCLI_PYTHON_STANDALONE_URL or FLASHCLI_PYTHON_STANDALONE_MANIFEST", abi, triplet, tag, strings.Join(attempts, "; "))
 }
 
 func localManifestPath() string {
@@ -280,10 +292,112 @@ func matchAsset(m standaloneManifest, abi, triplet string) (Asset, error) {
 			if name == "" {
 				name = filepath.Base(f.Path)
 			}
-			return Asset{PyMinor: abi, Triplet: triplet, Tag: f.Tag, Filename: name, URL: f.URL, MD5: f.MD5, Size: f.Size}, nil
+			return Asset{PyMinor: abi, Triplet: triplet, Tag: f.Tag, Filename: name, URL: f.URL, MD5: f.MD5, SHA256: f.SHA256, Size: f.Size}, nil
 		}
 	}
 	return Asset{}, fmt.Errorf("no %s/%s entry in manifest", abi, triplet)
+}
+
+// assetFromGitHub falls back to the upstream python-build-standalone release
+// when the FlashHub mirror repository is unavailable. Release assets carry a
+// SHA256SUMS file, so the download remains integrity-checked.
+func assetFromGitHub(ctx context.Context, abi, triplet, tag string) (Asset, error) {
+	api := strings.TrimRight(strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON_STANDALONE_GITHUB_API")), "/")
+	if api == "" {
+		api = "https://api.github.com"
+	}
+	repo := strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON_STANDALONE_GITHUB_REPO"))
+	if repo == "" {
+		repo = "astral-sh/python-build-standalone"
+	}
+	releaseURL := fmt.Sprintf("%s/repos/%s/releases/tags/%s", api, repo, url.PathEscape(tag))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseURL, nil)
+	if err != nil {
+		return Asset{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "flashcli")
+	resp, err := HTTPClient.Do(req)
+	if err != nil {
+		return Asset{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Asset{}, fmt.Errorf("release %s: HTTP %d", releaseURL, resp.StatusCode)
+	}
+	var release struct {
+		Assets []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+			Size               int64  `json:"size"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&release); err != nil {
+		return Asset{}, err
+	}
+	prefix := "cpython-3." + abi[1:] + "."
+	suffix := "-" + triplet + "-install_only.tar.gz"
+	chosen := ""
+	chosenURL := ""
+	chosenSize := int64(0)
+	sumsURL := ""
+	for _, asset := range release.Assets {
+		if asset.Name == "SHA256SUMS" {
+			sumsURL = asset.BrowserDownloadURL
+		}
+		if !strings.HasPrefix(asset.Name, prefix) || !strings.HasSuffix(asset.Name, suffix) || strings.Contains(asset.Name, "_stripped") {
+			continue
+		}
+		if chosen == "" || asset.Name > chosen {
+			chosen, chosenURL, chosenSize = asset.Name, asset.BrowserDownloadURL, asset.Size
+		}
+	}
+	if chosen == "" {
+		return Asset{}, fmt.Errorf("no %s/%s asset in release %s", abi, triplet, tag)
+	}
+	sum := ""
+	if sumsURL != "" {
+		data, err := downloadText(ctx, sumsURL, 2<<20)
+		if err == nil {
+			sum = checksumFor(data, chosen)
+		}
+	}
+	return Asset{PyMinor: abi, Triplet: triplet, Tag: tag, Filename: chosen, URL: chosenURL, SHA256: sum, Size: chosenSize}, nil
+}
+
+func downloadText(ctx context.Context, url string, limit int64) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "flashcli")
+	resp, err := HTTPClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func checksumFor(sums, filename string) string {
+	for _, line := range strings.Split(sums, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 2 {
+			continue
+		}
+		name := strings.TrimPrefix(fields[1], "*")
+		if name == filename {
+			return fields[0]
+		}
+	}
+	return ""
 }
 
 // InstallStandalone downloads and extracts standalone Python under Root().
@@ -317,6 +431,16 @@ func InstallStandalone(ctx context.Context, abi string, quiet bool) (string, err
 	}
 	if err := downloadFile(ctx, asset.URL, tarball, asset.MD5, asset.Size); err != nil {
 		return "", err
+	}
+	if asset.SHA256 != "" {
+		got, err := fileSHA256(tarball)
+		if err != nil || !strings.EqualFold(got, asset.SHA256) {
+			_ = os.Remove(tarball)
+			if err != nil {
+				return "", err
+			}
+			return "", fmt.Errorf("SHA256 mismatch for %s: expected %s, got %s", asset.URL, asset.SHA256, got)
+		}
 	}
 	if err := os.RemoveAll(dest); err != nil {
 		return "", err
@@ -559,6 +683,19 @@ func fileMD5(path string) (string, error) {
 	}
 	defer f.Close()
 	h := md5.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}

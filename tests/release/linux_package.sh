@@ -69,6 +69,9 @@ check_deb() {
     grep -q '/usr/bin/flashcli-desktop' "$list" || { echo "$deb missing UI binary" >&2; exit 1; }
     grep -q '/usr/share/applications/flashcli-desktop.desktop' "$list" || { echo "$deb missing desktop entry" >&2; exit 1; }
     echo "$got_depends" | grep -q 'libx11' || { echo "$deb missing libx11 dependency" >&2; exit 1; }
+    for dep in systemd pkexec fonts-noto-cjk xdg-utils; do
+      echo "$got_depends" | grep -q "$dep" || { echo "$deb missing $dep dependency" >&2; exit 1; }
+    done
     if command -v desktop-file-validate >/dev/null 2>&1; then
       local tmp
       tmp="$(mktemp -d)"

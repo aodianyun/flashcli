@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -110,5 +112,35 @@ func TestInstallStandalone(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "python-runtime.env")); err != nil {
 		t.Fatalf("env file not written: %v", err)
+	}
+}
+
+func TestAssetFromGitHubFallsBackToReleaseAndChecksum(t *testing.T) {
+	name := "cpython-3.10.20+20260602-x86_64-unknown-linux-gnu-install_only.tar.gz"
+	sum := strings.Repeat("a", 64)
+	mux := http.NewServeMux()
+	var srv *httptest.Server
+	mux.HandleFunc("/repos/astral-sh/python-build-standalone/releases/tags/20260602", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"assets":[
+			{"name":%q,"browser_download_url":%q,"size":123},
+			{"name":"SHA256SUMS","browser_download_url":%q,"size":99}
+		]}`, name, srv.URL+"/asset", srv.URL+"/sums")
+	})
+	mux.HandleFunc("/sums", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, "%s  %s\n", sum, name)
+	})
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+	old := HTTPClient
+	HTTPClient = srv.Client()
+	defer func() { HTTPClient = old }()
+	t.Setenv("FLASHCLI_PYTHON_STANDALONE_GITHUB_API", srv.URL)
+
+	asset, err := assetFromGitHub(context.Background(), "310", "x86_64-unknown-linux-gnu", "20260602")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asset.Filename != name || asset.SHA256 != sum || asset.Size != 123 {
+		t.Fatalf("asset = %+v", asset)
 	}
 }

@@ -16,7 +16,7 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | `FLASHCLI_RUNTIMES_DIR` | `$FLASHCLI_HOME/runtimes` | bundle venv 与 `.runtime.json` marker。 |
 | `FLASHCLI_BUNDLES_DIR` | `$FLASHCLI_HOME/bundles` | 同步后的 bundle 树与 `.flashcli_bundle.json` marker（`<dir>/<name>/<version>`，所有 environments 共享）。 |
 | `FLASHCLI_MODELS_DIR` | `$FLASHCLI_HOME/models` | v4 权重 store（`<dir>/store/<source>/<repo>@<revision>-<hash>/`；extra weights 默认 `extra/<key>/`），含主机预期集 `.flashcli_download.json` 与 `.flashcli_download.incomplete` 标记。 |
-| `FLASHCLI_FLASHHUB_API` | `https://flashhub-api.aodianyun.com/api/v1/repos` | bundle ref 与 python-standalone 的 FlashHub API 基址；浏览 [flashhub.top](https://flashhub.top)。 |
+| `FLASHCLI_FLASHHUB_API` | `https://flashhub-api.aodianyun.com/api/v1/repos` | bundle ref 的 FlashHub API 基址；浏览 [flashhub.top](https://flashhub.top)。 |
 | `FLASHCLI_FLASHHUB_WEB_API` | `https://flashhub-api.aodianyun.com/api/v1` | FlashHub web API 基址，用于目录/设备/模型解析（`/models`、`/devices`、`/tags`）。只覆盖 `FLASHCLI_FLASHHUB_API` 时，会去掉 `/repos` 自动推导。 |
 | `FLASHCLI_DEVICE_ID` | 未设置 | 可选的内部 FlashHub device_id 最终覆盖值；公开 API 不暴露，flashserver 也不会写盘。 |
 | `FLASHCLI_GO_RELEASE_BASE` | 未设置 | `install.sh` 与 `flashcli upgrade` 的 release 资产根地址（用于本地镜像或验收 HTTP 服务），需包含 `v<version>/<asset>` 与 `v<version>/sha256sums.txt`。 |
@@ -155,10 +155,18 @@ Standalone Python 自动供给（当 bundle `python_abi` 缺失）：
 | `FLASHCLI_AUTO_INSTALL_BUNDLE_PYTHON` | `1` | 自动把 python-build-standalone 装到 `$FLASHCLI_HOME/python/`。`0` 关闭。 |
 | `FLASHCLI_PYTHON_ROOT` | `$FLASHCLI_HOME/python` | standalone Python 前缀。 |
 | `FLASHCLI_PYTHON_ENV` | `$FLASHCLI_HOME/python-runtime.env` | 写入 `FLASHCLI_PY<abi>_BIN=…` 的 env 文件。 |
-| `FLASHCLI_PYTHON_REPO` | `{FLASHCLI_FLASHHUB_API}/flashcli-bundle/python-standalone:1.0.0` | python-standalone repo URL。 |
+| `FLASHCLI_PYTHON_REPO` | `{FLASHCLI_FLASHHUB_API}/flashcli-bundle/python-standalone:1.0.0` | 可选的 FlashHub python-standalone 镜像 URL。 |
 | `FLASHCLI_PYTHON_STANDALONE_URL` | — | 直接指定 tarball URL（覆盖 manifest 解析）。 |
 | `FLASHCLI_PYTHON_STANDALONE_MANIFEST` | — | 本地 `python-standalone.json` 路径。 |
 | `FLASHCLI_PYTHON_STANDALONE_TAG` | `20260602` | python-build-standalone tag。 |
+| `FLASHCLI_PYTHON_STANDALONE_GITHUB_API` | `https://api.github.com` | FlashHub 镜像不可用时使用的 Release API。 |
+| `FLASHCLI_PYTHON_STANDALONE_GITHUB_REPO` | `astral-sh/python-build-standalone` | 上游 Release 仓库。 |
+
+bundle `python_abi` 的解析顺序：
+`FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin` → PATH 中版本匹配的
+`python3.12` → `FLASHCLI_BASE_PYTHON` → 本地 manifest / FlashHub 镜像自动安装 →
+**GitHub python-build-standalone Release**（校验 SHA256SUMS）。系统已有精确 minor
+版本时不会下载；Ubuntu 24.04 通常可直接满足 `python_abi=312`。
 
 ## 行为与升级
 

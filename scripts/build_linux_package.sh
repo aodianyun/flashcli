@@ -239,8 +239,10 @@ build_deb() {
     install -Dm755 "$desktop_bin" "$debroot/usr/bin/flashcli-desktop"
     install -Dm644 "$ROOT/desktop/ui/icon.png" "$debroot/usr/share/icons/hicolor/256x256/apps/flashcli-desktop.png"
     install -Dm644 "$ROOT/desktop/linux/flashcli-desktop.desktop" "$debroot/usr/share/applications/flashcli-desktop.desktop"
-    depends="adduser, ca-certificates, $(ui_depends "$debroot/usr/bin/flashcli-desktop"), libx11-6, libxkbcommon0, libwayland-client0, libgl1, libfontconfig1"
-    recommends="polkitd | policykit-1, desktop-file-utils, xdg-desktop-portal"
+    # pkexec is a separate package on Ubuntu 24.04; policykit-1 provides it on
+    # 22.04. CJK fonts are required because the UI renders Chinese labels.
+    depends="adduser, ca-certificates, systemd, pkexec | policykit-1, xdg-utils, fonts-noto-cjk, $(ui_depends "$debroot/usr/bin/flashcli-desktop"), libx11-6, libxkbcommon0, libwayland-client0, libgl1, libfontconfig1"
+    recommends="polkitd, desktop-file-utils, xdg-desktop-portal, xdg-desktop-portal-gtk"
     conflicts="flashserver"
     replaces="flashserver"
     description="flashcli desktop client and shared runtime

@@ -24,9 +24,14 @@ func systemdUnit(opts Options, binDir string) string {
 	if opts.DeviceID != "" {
 		b.WriteString("Environment=FLASHCLI_DEVICE_ID=" + opts.DeviceID + "\n")
 	}
-	if opts.PathEnv != "" {
-		b.WriteString("Environment=PATH=" + opts.PathEnv + "\n")
+	pathEnv := opts.PathEnv
+	if pathEnv == "" {
+		// Keep the WSL driver mount visible to nvidia-smi even when the unit is
+		// started by a minimal systemd environment. The path is harmless on
+		// bare-metal Linux where it does not exist.
+		pathEnv = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib"
 	}
+	b.WriteString("Environment=PATH=" + pathEnv + "\n")
 	if opts.Home != "" {
 		b.WriteString("Environment=HOME=" + path.Dir(opts.Home) + "\n")
 	}
