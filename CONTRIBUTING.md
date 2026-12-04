@@ -183,6 +183,16 @@ docs(environment): document only variables the Go host reads
 refactor(weights): share cache-key resolution between pull and run
 ```
 
+### Commit hygiene
+
+A PR should read as a short series where every commit has one reason to exist — not one commit per file or per edit, and not the fewest commits at any cost.
+
+- **Split by reason, not by file.** Implementation, its tests, and the docs that change with it belong in one commit; unrelated fixes, refactors, and formatting stay in their own commits.
+- **Do not over-split one change.** A commit that only adds the test, the doc line, or the version bump for the previous commit is folded into that commit before review.
+- **Do not stack self-corrections.** WIP, fixup, "address review", and "fix typo" commits must not reach `dev`: fold them into the commit they correct with `git rebase -i dev` or `git commit --amend` while the branch is unpushed.
+- **Keep the series self-consistent.** Each commit should build and pass tests where practical, so `dev` stays bisectable and no later commit exists only to repair an earlier one.
+- **Clean up before review.** Rebase on `dev` and squash leftovers before opening or updating a PR; once pushed, fix forward instead of rewriting shared history.
+
 ### Merging
 
 - PRs target `dev` and must pass `bash scripts/test.sh pr` (or at least `dev` for docs-only changes), with `skipped == 0`, and be `gofmt` clean.
