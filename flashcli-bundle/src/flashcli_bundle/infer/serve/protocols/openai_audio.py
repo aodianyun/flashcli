@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -20,9 +21,11 @@ from flashcli_bundle.infer.engines.base import (
 from flashcli_bundle.infer.serve.inference import InferenceGate
 from flashcli_bundle.infer.serve.protocols.common import call_engine, new_id
 
+log = logging.getLogger(__name__)
+
 _AUDIO_TYPES = {
     "mp3": "audio/mpeg",
-    "opus": "audio/ogg",
+    "opus": "audio/opus",
     "aac": "audio/aac",
     "flac": "audio/flac",
     "wav": "audio/wav",
@@ -187,7 +190,10 @@ def mount_speech(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
     async def speech(request: Request, body: dict[str, Any]):
         text = body.get("input")
         if not isinstance(text, str) or not text:
-            raise HTTPException(400, "input is required")
+            raise HTTPException(
+                400,
+                {"message": "input is required", "code": "invalid_value", "param": "input"},
+            )
         method = getattr(engine, "speech", None)
         if method is None:
             return JSONResponse(
@@ -208,9 +214,28 @@ def mount_speech(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             result = await call_engine(gate, engine, request_id, method, req)
         except HTTPException:
             raise
-        except Exception as exc:
-            raise HTTPException(500, f"speech failed: {exc}") from exc
+        except Exception:
+            log.exception("speech failed (id=%s)", request_id)
+            raise HTTPException(
+                500,
+                {
+                    "message": "The server had an error while processing your request. Sorry about that!",
+                    "code": "server_error",
+                    "param": None,
+                },
+            ) from None
         if not isinstance(result, SpeechResult):
-            raise HTTPException(500, "engine speech() must return SpeechResult")
-        media_type = result.media_type or _AUDIO_TYPES.get(req.response_format, "audio/mpeg")
+            log.error("engine speech() returned %s instead of SpeechResult", type(result))
+            raise HTTPException(
+                500,
+                {
+                    "message": "The server had an error while processing your request. Sorry about that!",
+                    "code": "server_error",
+                    "param": None,
+                },
+            )
+        # The bundle owns the media type (BUNDLE_SPEC 4.1). No silent fallback: a
+        # missing/empty value or an unknown format is a host-or-bundle defect, not
+        # something to paper over with audio/mpeg.
+        media_type = result.media_type or _AUDIO_TYPES[req.response_format]
         return Response(content=result.audio, media_type=media_type)
