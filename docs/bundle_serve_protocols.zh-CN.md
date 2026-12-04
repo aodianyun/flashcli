@@ -86,12 +86,14 @@ engine 模式下 host 始终提供以下能力；bundle 不实现，分类规范
 
 bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认路由（例如 OCR 的 chat/responses 加 `ocr` 扩展、ASR 的转写返回更丰富形状、视频 chat/responses 加 `erase` 扩展）。覆盖路由自行负责该路径的请求解析、SSE 和错误形状；host 的鉴权/日志中间件仍然生效。host 基础路由仍由 host 持有。
 
-错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状；`register_routes` 自定义路由自行决定错误形状。
+错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状（`{"type": "error", "error": {"type", "message"}}`）；`register_routes` 自定义路由自行决定错误形状。
 
 - `type` 仅三种：`invalid_request_error`（4xx）、`rate_limit_error`（429）、`server_error`（5xx）。
 - 请求体非法（空 body / 数组 / `null` / 非法 JSON / 字段类型错）→ `400` + `code: invalid_json`，**不再是 FastAPI 的 `422 {"detail": [...]}`**，且**不回显**请求体中的 `input`。
 - `500` 消息是固定文案，不含异常文本、路径或 traceback；详情只进日志。
 - 每个响应（含 `4xx`/`5xx`）都带 `X-Request-ID`，与日志中的 id 一致。
+- 推理槽位被占时返回 `429`（`type: rate_limit_error`、`code: rate_limit_exceeded`、`Retry-After`）。这是对 OpenAI 过载信号（`503 service_unavailable_error` / `server_is_overloaded`）的**有意偏离**：`429` 让 SDK 抛出 `RateLimitError`，调用方可以直接重试，而不是看到 `InternalServerError`。
+- 已声明但本宿主尚未实现的端点返回 `501`，`type: server_error`，`code: not_implemented`（计划中的能力为 `capability_not_implemented`）。
 
 ## 2. 职责归属（engine 模式）
 

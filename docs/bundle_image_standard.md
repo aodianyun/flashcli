@@ -22,7 +22,7 @@ One bundle serves one image model through one execution implementation. §9 cont
 | `POST /v1/images/generations` JSON and `POST /v1/images/{edits,variations}` multipart parsing into `ImageGenerationRequest` | `ServeEngine.generate_images()` — validate, generate `n` images, encode |
 | Response shape `{created, data:[{url\|b64_json, revised_prompt?}], usage}`, `data:` URL building | Encoded image bytes + media type in `ImageGenerationResult` |
 | Capability gating per route (`400 unsupported_capability`) | Request field and extension validation (`400` / `413`) |
-| Concurrency gate (`503 gpu_busy`), error envelope | — |
+| Concurrency gate (`429 rate_limit_error`), error envelope | — |
 
 So an image bundle is: **manifest + `serve.py` (`ServeEngine`) + `image_encode.py` + `engine.py` (model maths)**. There is no job store and no persistent state.
 
@@ -88,7 +88,7 @@ Facts the bundle must design around:
 Consequences (all intended):
 
 - The lease and the inference slot cover the whole request, so the scheduler cannot idle-stop or evict the model mid-generation and VRAM accounting stays correct.
-- Concurrent requests queue at the host gate (`503 gpu_busy`, `Retry-After: 5`) and the flashserver scheduler (`429 queue_full`). Do not add locks around generation.
+- Concurrent requests queue at the host gate (`429 rate_limit_error`, `Retry-After: 5`) and the flashserver scheduler (`429 queue_full`). Do not add locks around generation.
 - A client that disconnects does not cancel generation; the result is discarded. There is no way to fetch it later.
 - Any exception escaping `generate_images` (including CUDA OOM) becomes `500 {"detail": "image generation failed: …"}`. There is no partial result: either all `n` images are returned or the request fails.
 
@@ -167,15 +167,15 @@ Rules: coerce `str` → `int`/`float` (multipart sends strings), out-of-range �
 
 | Situation | Raise | Client receives |
 |---|---|---|
-| Invalid/unsupported field or extension | `HTTPException(400, "…")` | `400 {"detail": "…"}` |
-| Oversized input image or mask | `HTTPException(413, "…")` | `413 {"detail": "…"}` |
-| Any other exception escaping `generate_images` | — | `500 {"detail": "image generation failed: …"}` |
+| Invalid/unsupported field or extension | `HTTPException(400, "…")` | `400` + `{"error": {…, "type": "invalid_request_error"}}` |
+| Oversized input image or mask | `HTTPException(413, "…")` | `413` + `{"error": {…, "code": "request_too_large"}}` |
+| Any other exception escaping `generate_images` | — | `500` + `{"error": {…}}` with a fixed message (details go to the log) |
 | Return value is not `ImageGenerationResult` | (host) | `500` |
-| Inference slot busy | (host) | `503 gpu_busy`, `Retry-After: 5` |
+| Inference slot busy | (host) | `429 rate_limit_error`, `Retry-After: 5` |
 | Route capability not declared | (gateway) | `400 unsupported_capability` |
 | Missing `model` | (gateway) | `400 model_required` |
 
-Use plain string `detail`. Do not invent a second error envelope.
+Use a plain string `detail`; the host renders the single OpenAI error envelope. Do not invent a second envelope.
 
 ---
 

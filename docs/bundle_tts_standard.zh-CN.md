@@ -132,12 +132,12 @@ from flashcli_bundle.protocol import SpeechRequest, SpeechResult
 
 | bundle 抛出 | 宿主返回 |
 |---|---|
-| `HTTPException(400, "…")` | `400` + `code: invalid_request_error` |
+| `HTTPException(400, "…")` | `400` + `type: invalid_request_error`，`code: null` |
 | `HTTPException(413, "…")` | `413` + `code: request_too_large` |
 | `HTTPException(400, {"message","code","param"})` | 使用该 `code`/`param` 的 `400` |
 | 其它任何异常 | `500` + 固定文案 + `X-Request-ID` |
 
-1. `speech()` 只能抛 `400`/`413`；`429`/`503` 属于宿主的并发门控。
+1. `speech()` 只能抛 `400`/`413`；`429 rate_limit_error` 属于宿主的并发门控。
 2. 可归因于请求的失败必须是 `400`，不能是 `500`（不可解码/超大的参考音频、错误格式、错误 `speed`）。不要用笼统的 `except` 掩盖真实 bug。
 3. 消息中不得出现异常文本、路径、checkpoint 路径或二进制名 —— 记日志代替。
 4. `speech()` 只能附带**以下六个 `code`**，不得使用其它取值：

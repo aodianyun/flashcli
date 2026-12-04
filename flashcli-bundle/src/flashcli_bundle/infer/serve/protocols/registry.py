@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException
 
 from flashcli_bundle.capabilities import (
     OPENAI_AUDIO_SPEECH,
@@ -56,14 +55,14 @@ def mount_unimplemented(app: FastAPI, capabilities: set[str]) -> None:
             continue
 
         async def not_implemented(_capability: str = capability) -> Any:
-            return JSONResponse(
-                status_code=501,
-                content={
-                    "error": {
-                        "message": f"capability {_capability!r} is declared but not implemented by this host yet",
-                        "type": "not_implemented",
-                        "code": "capability_not_implemented",
-                    }
+            raise HTTPException(
+                501,
+                {
+                    "message": (
+                        f"capability {_capability!r} is declared but not implemented "
+                        "by this host yet"
+                    ),
+                    "code": "capability_not_implemented",
                 },
             )
 

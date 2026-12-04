@@ -541,7 +541,7 @@ Notes:
 
 ## 7. Errors
 
-**Engine-mode scope.** This envelope and these status codes apply to the `register_routes` override of `/v1/audio/transcriptions` (or to script-mode servers). The host default `ServeEngine.transcribe` route only exposes the standard OpenAI subset and uses the host envelope (FastAPI `{"detail": ...}` with 400/500); use the override to get the contract below.
+**Engine-mode scope.** This envelope and these status codes apply to the `register_routes` override of `/v1/audio/transcriptions` (or to script-mode servers). The host default `ServeEngine.transcribe` route only exposes the standard OpenAI subset and uses the host envelope (`{"error": {…}}`, 400/500); use the override to get the contract below.
 
 Uniform OpenAI shape:
 

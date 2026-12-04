@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -22,7 +23,14 @@ from flashcli_bundle.infer.engines.base import (
     ChatRequest,
 )
 from flashcli_bundle.infer.serve.inference import GpuBusyError, InferenceGate
-from flashcli_bundle.infer.serve.protocols.common import chat_chunks, new_id
+from flashcli_bundle.infer.serve.protocols.common import (
+    SERVER_ERROR_MESSAGE,
+    chat_chunks,
+    new_id,
+)
+
+
+log = logging.getLogger(__name__)
 
 _DEFAULT_SESSION: dict[str, Any] = {
     "modalities": ["text"],
@@ -348,9 +356,9 @@ class _RealtimeSession:
             response["status"] = "failed"
             response["status_details"] = {
                 "type": "failed",
-                "error": {"type": "server_busy", "message": "GPU busy"},
+                "error": {"type": "rate_limit_exceeded", "message": "GPU busy"},
             }
-            await self.error("GPU busy", error_type="server_busy")
+            await self.error("GPU busy", error_type="rate_limit_exceeded")
             await self.send({"type": "response.done", "response": response})
             return
         except asyncio.CancelledError:
@@ -499,13 +507,14 @@ class _RealtimeSession:
             response["status"] = "cancelled"
             await self.send({"type": "response.done", "response": response})
             return
-        except Exception as exc:
+        except Exception:
+            log.exception("realtime response failed")
             response["status"] = "failed"
             response["status_details"] = {
                 "type": "failed",
-                "error": {"type": "api_error", "message": str(exc)},
+                "error": {"type": "server_error", "message": SERVER_ERROR_MESSAGE},
             }
-            await self.error(f"inference failed: {exc}", error_type="api_error")
+            await self.error(SERVER_ERROR_MESSAGE, error_type="server_error")
             await self.send({"type": "response.done", "response": response})
         finally:
             if acquired:
@@ -525,13 +534,14 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                     await result
             except WebSocketDisconnect:
                 return
-            except Exception as exc:
+            except Exception:
+                log.exception("realtime session failed")
                 try:
                     await websocket.send_text(
                         json.dumps(
                             {
                                 "type": "error",
-                                "error": {"type": "api_error", "message": str(exc)},
+                                "error": {"type": "server_error", "message": SERVER_ERROR_MESSAGE},
                             }
                         )
                     )

@@ -92,12 +92,14 @@ In engine mode the host always provides the following; bundles do not implement 
 
 A bundle may register a standard path through `register_routes` to **override** the host default (for example OCR chat/responses with an `ocr` extension, ASR transcription with richer response shapes, or video chat/responses with an `erase` extension). The override owns that path's request parsing, SSE and error shape; host auth/logging middleware still applies. The host base routes remain host-owned.
 
-Error envelopes are protocol-specific: **OpenAI routes (chat/completions/responses/embeddings/images/moderations/videos/audio) return the top-level `{"error": {"message", "type", "param", "code"}}` object**; Anthropic routes keep the Anthropic shape; a custom `register_routes` route owns its own error shape.
+Error envelopes are protocol-specific: **OpenAI routes (chat/completions/responses/embeddings/images/moderations/videos/audio) return the top-level `{"error": {"message", "type", "param", "code"}}` object**; Anthropic routes keep the Anthropic shape (`{"type": "error", "error": {"type", "message"}}`); a custom `register_routes` route owns its own error shape.
 
 - `type` has exactly three values: `invalid_request_error` (4xx), `rate_limit_error` (429), `server_error` (5xx).
 - A malformed body (empty / array / `null` / invalid JSON / wrong field types) → `400` with `code: invalid_json`, **no longer FastAPI's `422 {"detail": [...]}`**, and the request body's `input` is **not** echoed back.
 - `500` messages are fixed strings: no exception text, path or traceback ever reaches the client; details go to the log.
 - Every response, including `4xx`/`5xx`, carries `X-Request-ID` matching the log line.
+- A busy inference slot returns `429` (`type: rate_limit_error`, `code: rate_limit_exceeded`, `Retry-After`). This is a deliberate deviation from OpenAI's own overload signal (`503 service_unavailable_error` / `server_is_overloaded`): `429` lets SDKs raise `RateLimitError` so callers can retry instead of seeing an `InternalServerError`.
+- Declared-but-unimplemented host endpoints return `501` with `type: server_error` and `code: not_implemented` (`capability_not_implemented` for planned capabilities).
 
 ## 2. Ownership (engine mode)
 

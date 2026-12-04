@@ -27,23 +27,64 @@ def sse(data: Any) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+BUSY_MESSAGE = "The engine is busy with another request; retry after it finishes."
+SERVER_ERROR_MESSAGE = (
+    "The server had an error while processing your request. Sorry about that!"
+)
+
+
 def gpu_busy(model_id: str) -> HTTPException:
     """Concurrency slot occupied.
 
     ``429 rate_limit_error`` rather than ``503``: openai-python maps ``503`` to the same
     ``InternalServerError`` as ``500``, so a client could not tell "busy, retry" from
-    "broken, escalate". ``429`` is catchable as ``RateLimitError`` and matches OpenAI's
-    own overload semantics.
+    "broken, escalate". ``429`` is catchable as ``RateLimitError``.
+
+    Note OpenAI's own *overload* signal is ``503 service_unavailable_error`` /
+    ``server_is_overloaded``; this host deliberately uses ``429`` so SDK users can act
+    on it. The deviation is documented in ``docs/bundle_serve_protocols.md``.
     """
     return HTTPException(
         status_code=429,
         detail={
-            "message": "The engine is busy with another request; retry after it finishes.",
+            "message": BUSY_MESSAGE,
             "code": "rate_limit_exceeded",
             "param": None,
         },
         headers={"Retry-After": "5"},
     )
+
+
+def gpu_busy_event() -> dict[str, Any]:
+    """SSE payload for a busy slot (a stream has already returned ``200``)."""
+    return {
+        "error": {
+            "message": BUSY_MESSAGE,
+            "type": "rate_limit_error",
+            "param": None,
+            "code": "rate_limit_exceeded",
+        }
+    }
+
+
+def server_error(code: str = "server_error") -> HTTPException:
+    """Fixed-text ``500`` so internal exception text never reaches the client."""
+    return HTTPException(
+        status_code=500,
+        detail={"message": SERVER_ERROR_MESSAGE, "code": code, "param": None},
+    )
+
+
+def server_error_event() -> dict[str, Any]:
+    """SSE payload for an inference failure."""
+    return {
+        "error": {
+            "message": SERVER_ERROR_MESSAGE,
+            "type": "server_error",
+            "param": None,
+            "code": "server_error",
+        }
+    }
 
 
 async def chat_once(gate: InferenceGate, engine: Any, request_id: str, req: ChatRequest) -> ChatResult:

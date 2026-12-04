@@ -6,7 +6,7 @@ import logging
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import PlainTextResponse, Response
 
 from flashcli_bundle.capabilities import (
     OPENAI_AUDIO_TRANSCRIPTIONS,
@@ -19,7 +19,7 @@ from flashcli_bundle.infer.engines.base import (
     SpeechResult,
 )
 from flashcli_bundle.infer.serve.inference import InferenceGate
-from flashcli_bundle.infer.serve.protocols.common import call_engine, new_id
+from flashcli_bundle.infer.serve.protocols.common import call_engine, new_id, server_error
 
 log = logging.getLogger(__name__)
 
@@ -157,9 +157,12 @@ def mount_transcriptions(
     async def handle(request: Request, task: str):
         method = getattr(engine, "transcribe", None)
         if method is None:
-            return JSONResponse(
-                status_code=501,
-                content={"error": {"message": "the bundle does not expose transcription", "type": "not_implemented"}},
+            raise HTTPException(
+                501,
+                {
+                    "message": "the bundle does not expose transcription",
+                    "code": "not_implemented",
+                },
             )
         form = await request.form()
         req = await _transcription_request(form, task)
@@ -168,10 +171,15 @@ def mount_transcriptions(
             result = await call_engine(gate, engine, request_id, method, req)
         except HTTPException:
             raise
-        except Exception as exc:
-            raise HTTPException(500, f"transcription failed: {exc}") from exc
+        except Exception:
+            log.exception("transcription failed (id=%s)", request_id)
+            raise server_error() from None
         if not isinstance(result, AudioTranscriptionResult):
-            raise HTTPException(500, "engine transcribe() must return AudioTranscriptionResult")
+            log.error(
+                "engine transcribe() returned %s instead of AudioTranscriptionResult",
+                type(result),
+            )
+            raise server_error()
         return _transcription_response(result, req.response_format, task=task)
 
     if OPENAI_AUDIO_TRANSCRIPTIONS in capabilities:
@@ -196,9 +204,9 @@ def mount_speech(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             )
         method = getattr(engine, "speech", None)
         if method is None:
-            return JSONResponse(
-                status_code=501,
-                content={"error": {"message": "the bundle does not expose speech", "type": "not_implemented"}},
+            raise HTTPException(
+                501,
+                {"message": "the bundle does not expose speech", "code": "not_implemented"},
             )
         req = SpeechRequest(
             input=text,
@@ -216,26 +224,18 @@ def mount_speech(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             raise
         except Exception:
             log.exception("speech failed (id=%s)", request_id)
-            raise HTTPException(
-                500,
-                {
-                    "message": "The server had an error while processing your request. Sorry about that!",
-                    "code": "server_error",
-                    "param": None,
-                },
-            ) from None
+            raise server_error() from None
         if not isinstance(result, SpeechResult):
             log.error("engine speech() returned %s instead of SpeechResult", type(result))
-            raise HTTPException(
-                500,
-                {
-                    "message": "The server had an error while processing your request. Sorry about that!",
-                    "code": "server_error",
-                    "param": None,
-                },
-            )
+            raise server_error()
         # The bundle owns the media type (BUNDLE_SPEC 4.1). No silent fallback: a
         # missing/empty value or an unknown format is a host-or-bundle defect, not
         # something to paper over with audio/mpeg.
-        media_type = result.media_type or _AUDIO_TYPES[req.response_format]
+        media_type = result.media_type or _AUDIO_TYPES.get(req.response_format)
+        if not media_type:
+            log.error(
+                "engine speech() returned no media_type for response_format=%r",
+                req.response_format,
+            )
+            raise server_error()
         return Response(content=result.audio, media_type=media_type)

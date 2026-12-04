@@ -145,12 +145,12 @@ The host renders `{"error":{message,type,param,code}}`; the bundle only raises.
 
 | Bundle raises | Host returns |
 |---|---|
-| `HTTPException(400, "…")` | `400` + `code: invalid_request_error` |
+| `HTTPException(400, "…")` | `400` + `type: invalid_request_error`, `code: null` |
 | `HTTPException(413, "…")` | `413` + `code: request_too_large` |
 | `HTTPException(400, {"message","code","param"})` | `400` with that `code`/`param` |
 | anything else | `500` + fixed message + `X-Request-ID` |
 
-1. `speech()` raises `400`/`413` **only**; `429`/`503` belong to the host's concurrency gate.
+1. `speech()` raises `400`/`413` **only**; `429 rate_limit_error` belongs to the host's concurrency gate.
 2. Request-attributable failures are `400`, never `500` (undecodable/oversized reference, bad format,
    bad speed). No blanket `except` that hides real bugs.
 3. No exception text, path, checkpoint path or binary name in a message — log it instead.

@@ -18,7 +18,9 @@ PROTOCOL_VERSION = 1
 #   v5: do not resolve the venv python symlink when querying the torch stack.
 #   v6: dependency probes accept a distribution whose only import root is
 #       private (AMD ROCm ``_rocm_sdk_libraries``) instead of reinstalling it.
-CACHE_SCHEMA_VERSION = 6
+#   v7: serve OpenAI error contract (429 busy, fixed 500 text, 501 envelope),
+#       so existing venvs pick up the new host package on the next run.
+CACHE_SCHEMA_VERSION = 7
 
 # Native model-runtime face (`frt_model_runtime_v1`). Mirrors
 # FRT_MODEL_RUNTIME_ABI_VERSION in FlashRT's runtime/include/flashrt/model_runtime.h.
@@ -27,4 +29,4 @@ RUNTIME_ABI_VERSION = 1
 # Process framing used by `entry.kind == "native-exec"` (see docs/bundle_execution_abi.md).
 EXEC_PROTOCOL_VERSION = 1
 
-__version__ = "0.3.3"
+__version__ = "0.3.4"

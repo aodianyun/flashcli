@@ -541,7 +541,7 @@
 
 ## 7. 错误
 
-**engine 模式适用范围。** 本错误信封与状态码适用于 `register_routes` 覆盖的 `/v1/audio/transcriptions`（或 script 模式的服务）。host 默认的 `ServeEngine.transcribe` 路由只提供标准 OpenAI 子集，并使用 host 信封（FastAPI `{"detail": ...}`，仅 400/500）；需要下列契约时请使用覆盖路由。
+**engine 模式适用范围。** 本错误信封与状态码适用于 `register_routes` 覆盖的 `/v1/audio/transcriptions`（或 script 模式的服务）。host 默认的 `ServeEngine.transcribe` 路由只提供标准 OpenAI 子集，并使用 host 信封（`{"error": {…}}`，仅 400/500）；需要下列契约时请使用覆盖路由。
 
 统一 OpenAI 形状：
 
