@@ -9,7 +9,9 @@ import uuid
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from flashcli_bundle.capabilities import (
@@ -116,13 +118,85 @@ def build_app(
     gate = InferenceGate(limit=concurrency)
     app = FastAPI(title="flashcli unified serve")
 
+    def _error_type(status: int) -> str:
+        if status == 429:
+            return "rate_limit_error"
+        if status >= 500:
+            return "server_error"
+        return "invalid_request_error"
+
+    def _envelope(payload: Any, status: int) -> dict[str, Any]:
+        """Normalise a raised ``detail`` into the OpenAI error object."""
+        if isinstance(payload, dict):
+            inner = payload.get("error")
+            if isinstance(inner, dict):
+                payload = inner
+            message = payload.get("message")
+            kind = payload.get("type")
+            param = payload.get("param")
+            code = payload.get("code")
+            return {
+                "message": str(message) if message not in (None, "") else "Request failed.",
+                "type": str(kind) if kind else _error_type(status),
+                "param": None if param is None else str(param),
+                "code": None if code is None else str(code),
+            }
+        return {
+            "message": str(payload) if payload not in (None, "") else "Request failed.",
+            "type": _error_type(status),
+            "param": None,
+            "code": None,
+        }
+
+    def _request_id(request: Request) -> str | None:
+        rid = getattr(request.state, "request_id", None)
+        return rid or request.headers.get("x-request-id")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException):
+        headers = dict(getattr(exc, "headers", None) or {})
+        rid = _request_id(request)
+        if rid:
+            headers["x-request-id"] = rid
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": _envelope(exc.detail, exc.status_code)},
+            headers=headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request: Request, exc: RequestValidationError):
+        # Never echo the offending body: FastAPI's ``errors()`` includes the raw
+        # ``input`` value, which may be user text or a file path.
+        first = (exc.errors() or [{}])[0]
+        loc = [str(p) for p in first.get("loc", ()) if p != "body"]
+        headers = {}
+        rid = _request_id(request)
+        if rid:
+            headers["x-request-id"] = rid
+        return JSONResponse(
+            status_code=400,
+            headers=headers,
+            content={
+                "error": {
+                    "message": "The request body is not valid JSON for this endpoint.",
+                    "type": "invalid_request_error",
+                    "param": loc[-1] if loc else None,
+                    "code": "invalid_json",
+                }
+            },
+        )
+
     class AccessLogMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):
-            if request.url.path in ("/health", "/v1/models"):
-                return await call_next(request)
-
             req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
             request.state.request_id = req_id
+
+            if request.url.path in ("/health", "/v1/models"):
+                response = await call_next(request)
+                response.headers["x-request-id"] = req_id
+                return response
+
             timer = RequestTimer()
             request.state.timer = timer
             client = client_label(request)
@@ -138,6 +212,7 @@ def build_app(
             )
             try:
                 response = await call_next(request)
+                response.headers["x-request-id"] = req_id
                 log.info(
                     "← %s %s | id=%s | from=%s | status=%s | %.1f ms",
                     request.method,
