@@ -28,15 +28,19 @@ def sse(data: Any) -> str:
 
 
 def gpu_busy(model_id: str) -> HTTPException:
+    """Concurrency slot occupied.
+
+    ``429 rate_limit_error`` rather than ``503``: openai-python maps ``503`` to the same
+    ``InternalServerError`` as ``500``, so a client could not tell "busy, retry" from
+    "broken, escalate". ``429`` is catchable as ``RateLimitError`` and matches OpenAI's
+    own overload semantics.
+    """
     return HTTPException(
-        status_code=503,
+        status_code=429,
         detail={
-            "error": {
-                "message": "GPU inference slot is busy; retry after the current request finishes.",
-                "type": "server_busy",
-                "code": "gpu_busy",
-                "model": model_id,
-            }
+            "message": "The engine is busy with another request; retry after it finishes.",
+            "code": "rate_limit_exceeded",
+            "param": None,
         },
         headers={"Retry-After": "5"},
     )
