@@ -52,7 +52,7 @@ Headless runtime:
 sudo apt install ./flashserver-linux-amd64.deb
 ```
 
-The packages install the binaries, bundled `flashcli-bundle` source, the
+The packages install the binaries, the bundled `flashcli-bundle` wheel, the
 `flashserver` service user, `/etc/flashserver/config.json`, and the
 `flashserver`/`flashserver-agent` systemd units. The standalone installer
 remains available:
@@ -63,6 +63,16 @@ sudo flashserver-setup --agent
 
 The UI and headless packages are mutually exclusive. The service account is
 `flashserver`; its shared cache is `/var/lib/flashserver/.flashcli`.
+
+If `127.0.0.1:8790` is already taken (another flashserver, a WSL mirror, or a
+reserved port range), the Linux installer probes the next free loopback port
+(`18790`, `28790`, `38790`, `48790`), writes the choice to
+`/etc/flashserver/config.json`, and records it in the world-readable
+`/etc/flashserver/api-url`. The desktop client resolves the API URL from
+`FLASHCLI_DESKTOP_API_URL`, `~/.config/flashcli-desktop/api-url.txt`,
+`/etc/flashserver/api-url`, then `http://127.0.0.1:8790`. If the port is taken
+after installation, `flashserver` fails with an explicit "port is already in
+use" message (see `journalctl -u flashserver`) instead of failing silently.
 
 ### Containers and hosts without systemd
 

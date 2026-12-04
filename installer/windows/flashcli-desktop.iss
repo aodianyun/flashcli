@@ -62,7 +62,7 @@ Source: "{#PayloadDir}\flashserver-agent-windows-amd64.exe"; DestDir: "{app}\pay
 #ifndef ServerOnly
 Source: "{#PayloadDir}\flashcli-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 #endif
-Source: "{#PayloadDir}\flashcli-bundle.tar.gz"; DestDir: "{app}\payload"; Flags: ignoreversion
+Source: "{#PayloadDir}\flashcli_bundle-*.whl"; DestDir: "{app}\payload"; Flags: ignoreversion
 ; x64-only installer: WSL2 is amd64 here, so the arm64 pair is not shipped.
 Source: "{#PayloadDir}\flashcli-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#PayloadDir}\flashserver-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion

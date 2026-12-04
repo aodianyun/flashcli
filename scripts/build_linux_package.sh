@@ -93,17 +93,30 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$OUT"
 
-create_bundle_tar() {
+# create_bundle_wheel builds the flashcli-bundle wheel into *dest* dir.
+#
+# A wheel instead of a source tarball matters at runtime: pip/uv build a local
+# source directory in place, and /usr/local/share/flashcli is root-owned, so the
+# flashserver user failed with "could not create 'src/flashcli_bundle.egg-info':
+# Permission denied". A wheel needs no build step and stays read-only.
+create_bundle_wheel() {
   local dest="$1"
   local src="$ROOT/flashcli-bundle"
-  local bundle_stage="$stage/bundle/flashcli-bundle"
+  local build_dir="$stage/wheel"
   [ -f "$src/pyproject.toml" ] || die "missing $src/pyproject.toml"
-  mkdir -p "$bundle_stage"
-  cp "$src/pyproject.toml" "$src/README.md" "$bundle_stage/"
-  cp -a "$src/src" "$bundle_stage/src"
-  find "$bundle_stage" -type f -name '*.pyc' -delete
-  find "$bundle_stage" -type d -name '__pycache__' -prune -exec rm -rf {} +
-  tar -C "$stage/bundle" -czf "$dest" flashcli-bundle
+  rm -rf "$build_dir"
+  mkdir -p "$build_dir" "$dest"
+  if command -v uv >/dev/null 2>&1; then
+    uv build --wheel --out-dir "$build_dir" "$src" >/dev/null
+  elif python3 -c 'import build' >/dev/null 2>&1; then
+    python3 -m build --wheel --outdir "$build_dir" "$src" >/dev/null
+  else
+    python3 -m pip wheel --no-deps --wheel-dir "$build_dir" "$src" >/dev/null
+  fi
+  local wheel
+  wheel="$(ls "$build_dir"/flashcli_bundle-*.whl 2>/dev/null | tail -n1)"
+  [ -n "$wheel" ] || die "failed to build the flashcli-bundle wheel"
+  cp "$wheel" "$dest/"
 }
 
 common_payload() {
@@ -114,7 +127,7 @@ common_payload() {
   cp "$GO_DIST/flashserver-agent-linux-$deb_arch" "$dest/flashserver-agent"
   cp "$GO_DIST/flashserver-setup-linux-$deb_arch" "$dest/flashserver-setup"
   chmod 755 "$dest"/*
-  create_bundle_tar "$dest/flashcli-bundle.tar.gz"
+  create_bundle_wheel "$dest"
 }
 
 write_runtime_scripts() {
@@ -180,11 +193,23 @@ EOF
   cat >"$debian/prerm" <<'EOF'
 #!/bin/sh
 set -e
-if [ "$1" = remove ] && [ -x /usr/lib/flashserver/flashserver-setup ]; then
-  /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr \
-    --remove-cli --agent-service-name flashserver-agent \
-    --user flashserver --home /var/lib/flashserver/.flashcli || true
-fi
+case "$1" in
+  remove)
+    if [ -x /usr/lib/flashserver/flashserver-setup ]; then
+      /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr \
+        --remove-cli --agent-service-name flashserver-agent \
+        --user flashserver --home /var/lib/flashserver/.flashcli || true
+    fi
+    ;;
+  upgrade)
+    # Stop the old processes before the postinst probes for a free port;
+    # otherwise the install-time check sees its own (still running) service and
+    # moves to the next port on every reinstall.
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl stop flashserver flashserver-agent >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
 exit 0
 EOF
 
@@ -286,7 +311,7 @@ build_embed_tar() {
   cp "$GO_DIST/flashcli-linux-$deb_arch" "$root/payload/flashcli"
   cp "$GO_DIST/flashserver-linux-$deb_arch" "$root/payload/flashserver"
   cp "$GO_DIST/flashserver-agent-linux-$deb_arch" "$root/payload/flashserver-agent"
-  create_bundle_tar "$root/payload/flashcli-bundle.tar.gz"
+  create_bundle_wheel "$root/payload"
   chmod 755 "$root/flashserver-setup" "$root/payload"/*
   if [ "$with_ui" = "1" ]; then
     mkdir -p "$root/ui"

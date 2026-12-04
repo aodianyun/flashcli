@@ -36,6 +36,79 @@ type Runner interface {
 	Run(ctx context.Context, argv []string, env []string) error
 }
 
+// errTailLines bounds the trailing output attached to a failed installer
+// command. Without it a permission/network/wheel failure surfaces only as
+// "exit status 1", which is useless in job logs and the desktop UI.
+const errTailLines = 24
+
+// tailWriter keeps the last errTailLines non-empty output lines.
+type tailWriter struct {
+	mu    sync.Mutex
+	lines []string
+	buf   []byte
+}
+
+func (t *tailWriter) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	for {
+		i := bytes.IndexAny(t.buf, "\r\n")
+		if i < 0 {
+			break
+		}
+		t.addLocked(string(t.buf[:i]))
+		t.buf = t.buf[i+1:]
+	}
+	if len(t.buf) > 4096 {
+		t.addLocked(string(t.buf))
+		t.buf = nil
+	}
+	return len(p), nil
+}
+
+func (t *tailWriter) addLocked(line string) {
+	line = strings.TrimRight(line, " \t")
+	if line == "" {
+		return
+	}
+	t.lines = append(t.lines, line)
+	if len(t.lines) > errTailLines {
+		t.lines = t.lines[len(t.lines)-errTailLines:]
+	}
+}
+
+// Add records an already-split line.
+func (t *tailWriter) Add(line string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.addLocked(line)
+}
+
+// Flush records a trailing partial line.
+func (t *tailWriter) Flush() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.addLocked(string(t.buf))
+	t.buf = nil
+}
+
+func (t *tailWriter) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.Join(t.lines, "\n")
+}
+
+// commandError wraps a failed command and appends the captured output tail.
+func commandError(argv []string, err error, tail string) error {
+	wrapped := fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+	tail = strings.TrimSpace(tail)
+	if tail == "" {
+		return wrapped
+	}
+	return fmt.Errorf("%w\n--- last output ---\n%s", wrapped, tail)
+}
+
 // ExecRunner runs commands via os/exec.
 type ExecRunner struct{ Stdio bool }
 
@@ -43,12 +116,18 @@ type ExecRunner struct{ Stdio bool }
 func (e ExecRunner) Run(ctx context.Context, argv []string, env []string) error {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = env
+	tail := &tailWriter{}
 	if e.Stdio {
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
+		cmd.Stdout = io.MultiWriter(os.Stdout, tail)
+		cmd.Stderr = io.MultiWriter(os.Stderr, tail)
+	} else {
+		cmd.Stdout = tail
+		cmd.Stderr = tail
 	}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+	err := cmd.Run()
+	tail.Flush()
+	if err != nil {
+		return commandError(argv, err, tail.String())
 	}
 	return nil
 }
@@ -67,8 +146,8 @@ func (r streamRunner) Run(ctx context.Context, argv []string, env []string) erro
 			cmd.Env = append(append([]string{}, env...), "TERM=xterm-256color")
 		}
 	}
-	out := &lineWriter{ctx: ctx}
-	errOut := &lineWriter{ctx: ctx}
+	out := &lineWriter{ctx: ctx, tail: &tailWriter{}}
+	errOut := &lineWriter{ctx: ctx, tail: out.tail}
 	if r.stdio {
 		out.out = os.Stdout
 		errOut.out = os.Stderr
@@ -78,8 +157,9 @@ func (r streamRunner) Run(ctx context.Context, argv []string, env []string) erro
 	err := cmd.Run()
 	out.Flush()
 	errOut.Flush()
+	out.tail.Flush()
 	if err != nil {
-		return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+		return commandError(argv, err, out.tail.String())
 	}
 	return nil
 }
@@ -173,11 +253,13 @@ func byteValue(num, unit string) float64 {
 
 // lineWriter forwards complete output lines to the progress sink. Progress
 // bars are throttled so a fast terminal refresh does not flood the job log.
+// It also keeps the last lines for the failure message.
 type lineWriter struct {
-	ctx context.Context
-	out io.Writer
-	mu  sync.Mutex
-	buf []byte
+	ctx  context.Context
+	out  io.Writer
+	tail *tailWriter
+	mu   sync.Mutex
+	buf  []byte
 
 	lastEmit time.Time
 	pending  string
@@ -204,6 +286,9 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 }
 
 func (w *lineWriter) handleLine(raw string) {
+	if w.tail != nil {
+		w.tail.Add(ansiRe.ReplaceAllString(raw, ""))
+	}
 	line := withPercent(cleanLine(raw))
 	if line == "" {
 		return
@@ -231,8 +316,12 @@ func (w *lineWriter) handleLine(raw string) {
 func (w *lineWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	line := withPercent(cleanLine(string(w.buf)))
+	rest := string(w.buf)
+	line := withPercent(cleanLine(rest))
 	w.buf = nil
+	if w.tail != nil && strings.TrimSpace(rest) != "" {
+		w.tail.Add(ansiRe.ReplaceAllString(rest, ""))
+	}
 	if line == "" {
 		line = w.pending
 	}

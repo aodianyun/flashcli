@@ -116,7 +116,7 @@ Linux:
 /usr/bin/flashserver
 /usr/bin/flashserver-agent
 /usr/bin/flashserver-setup
-/usr/local/share/flashcli/            bundled flashcli-bundle source
+/usr/local/share/flashcli/            packaged flashcli-bundle wheel
 /etc/flashserver/config.json
 /var/lib/flashserver/.flashcli/       shared FLASHCLI_HOME
 /run/flashcli/control.json            Agent endpoint + token

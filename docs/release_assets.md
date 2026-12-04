@@ -26,9 +26,9 @@ and service names. The arm64 UI package is cross-built from the amd64 host.
 
 | Asset | Platform | Contents |
 |---|---|---|
-| `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | setup, payload, bundle source, optional UI |
-| `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | setup, payload, bundle source, optional UI |
-| `flashserver-embed-windows-amd64.zip` | Windows | setup, Linux payload, Windows agent, bundle source, optional UI |
+| `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | setup, payload, bundle wheel, optional UI |
+| `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | setup, payload, bundle wheel, optional UI |
+| `flashserver-embed-windows-amd64.zip` | Windows | setup, Linux payload, Windows agent, bundle wheel, optional UI |
 
 A host installer runs the bundled `flashserver-setup` once, then uses the
 `flashserver-agent` control API. The optional UI is a client component and does

@@ -65,6 +65,13 @@ check_deb() {
   local list
   list="$(mktemp)"
   dpkg-deb -c "$deb" >"$list"
+  # Packages must ship the prebuilt wheel; a source tree would be built in place
+  # under root-owned /usr/local/share and fail for the flashserver user.
+  grep -q '/usr/lib/flashserver/flashcli_bundle-.*\.whl$' "$list" || { echo "$deb missing flashcli-bundle wheel" >&2; exit 1; }
+  if grep -q '/usr/lib/flashserver/flashcli-bundle/' "$list"; then
+    echo "$deb must not ship the flashcli-bundle source tree" >&2
+    exit 1
+  fi
   if [ "$want_ui" = "1" ]; then
     grep -q '/usr/bin/flashcli-desktop' "$list" || { echo "$deb missing UI binary" >&2; exit 1; }
     grep -q '/usr/share/applications/flashcli-desktop.desktop' "$list" || { echo "$deb missing desktop entry" >&2; exit 1; }
@@ -99,7 +106,7 @@ check_embed() {
   tar -tzf "$tar" >"$list"
   grep -q '/flashserver-setup$' "$list" || { echo "$tar missing setup" >&2; exit 1; }
   grep -q '/payload/flashserver-agent$' "$list" || { echo "$tar missing agent" >&2; exit 1; }
-  grep -q '/payload/flashcli-bundle.tar.gz$' "$list" || { echo "$tar missing bundle" >&2; exit 1; }
+  grep -q '/payload/flashcli_bundle-.*\.whl$' "$list" || { echo "$tar missing bundle wheel" >&2; exit 1; }
   rm -f "$list"
   [ -f "$tar.sha256" ] || { echo "missing $tar.sha256" >&2; exit 1; }
   ( cd "$out" && sha256sum -c "$(basename "$tar").sha256" >/dev/null )

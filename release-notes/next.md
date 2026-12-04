@@ -15,7 +15,7 @@ UI/headless installers.
   service control, single-instance guard, and `--api-url` for shared runtimes.
 - **Linux packages**: amd64 UI/headless and arm64 UI/headless `.deb` plus embed
   packages, built on the Ubuntu 22.04 baseline. Packages install the bundled
-  `flashcli-bundle` source and run as the dedicated `flashserver` service user.
+  `flashcli-bundle` wheel and run as the dedicated `flashserver` service user.
 - **Windows installers**: mutually exclusive UI and headless installers, both
   configuring the shared WSL runtime and control agent, plus a host-embed zip.
 - **Host embedding**: versionless embed packages and a host-side control client
@@ -30,11 +30,27 @@ UI/headless installers.
   the status page, so models select the matching CUDA cell instead of `cpu`.
 - **Install failures**: show the failing command and last output lines instead
   of only `exit 127`.
+- **Clearer errors**: downloads classify the real cause (disk full, permission
+  denied, DNS/timeout, connection reset, HTTP 401/403/404/429/5xx) and suggest
+  the fix; large weight downloads check free space first, and the desktop shows
+  one concise error line with the full detail in the log.
+- **Port conflicts**: the Linux installer picks a free loopback API port when
+  `8790` is taken, records it in world-readable `/etc/flashserver/api-url`, and
+  the desktop reads that file. The agent's `--api-url` now follows the selected
+  port too (it used to keep the pre-selection default). A bind failure names the
+  port and the fix, and the install health check prints the service log tail
+  instead of just timing out.
+- **Packaged bundle install**: ship a prebuilt `flashcli-bundle` wheel instead of
+  a source tree, so creating a bundle venv no longer fails with
+  `could not create 'src/flashcli_bundle.egg-info': Permission denied` under the
+  root-owned `/usr/local/share/flashcli`.
 - **Linux package**: declare `pkexec`, CJK fonts, `xdg-utils`, and `systemd`
   dependencies so a clean Ubuntu install does not show tofu or missing-tool
   errors.
-- **Python provisioning**: fall back to the upstream python-build-standalone
-  release (SHA256SUMS verified) when the FlashHub mirror is unavailable.
+- **Python provisioning**: fetch python-build-standalone from the Gitee tools
+  mirror when domestic mirrors are on and from the upstream GitHub release
+  otherwise (SHA256SUMS verified), falling back to the other source. No more
+  FlashHub dependency.
 - **Host preflight**: inspect ELF version needs in-process, so a missing
   `binutils` package, a failed `apt-get update`, or WSL clock drift no longer
   blocks model preload.

@@ -180,18 +180,8 @@ if (-not $ServerOnly) {
         foreach ($name in @("flashcli-linux-amd64", "flashserver-linux-amd64", "flashserver-agent-windows-amd64.exe")) {
             Copy-Item (Join-Path $GoDist $name) (Join-Path $Payload $name)
         }
-        $BundleSrc = Join-Path $Root "flashcli-bundle"
-        $BundleStage = Join-Path $Payload "flashcli-bundle"
-        New-Item -ItemType Directory -Force -Path $BundleStage | Out-Null
-        Copy-Item (Join-Path $BundleSrc "pyproject.toml") $BundleStage
-        Copy-Item (Join-Path $BundleSrc "README.md") $BundleStage
-        Copy-Item (Join-Path $BundleSrc "src") (Join-Path $BundleStage "src") -Recurse
-        Remove-Item (Join-Path $BundleStage "src\flashcli_bundle.egg-info") -Recurse -Force -ErrorAction SilentlyContinue
-        Get-ChildItem $BundleStage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
-        Get-ChildItem $BundleStage -Recurse -File -Filter "*.pyc" | Remove-Item -Force
-        & $Tar.Source -czf (Join-Path $Payload "flashcli-bundle.tar.gz") -C $Payload "flashcli-bundle"
-        if ($LASTEXITCODE -ne 0) { throw "tar.exe failed with exit code $LASTEXITCODE" }
-        Remove-Item $BundleStage -Recurse -Force
+        . (Join-Path $PSScriptRoot "bundle_wheel.ps1")
+        Build-BundleWheel -SourceDir (Join-Path $Root "flashcli-bundle") -DestDir $Payload | Out-Null
 
         if (Test-Path $ClientExe) {
             $Ui = Join-Path $EmbedRoot "ui"

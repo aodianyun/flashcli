@@ -46,7 +46,7 @@ sudo apt install ./flashcli-desktop-linux-amd64.deb
 sudo apt install ./flashserver-linux-amd64.deb
 ```
 
-安装包会安装二进制、内置 `flashcli-bundle` 源、`flashserver` 服务用户、
+安装包会安装二进制、内置 `flashcli-bundle` wheel、`flashserver` 服务用户、
 `/etc/flashserver/config.json` 以及 `flashserver`/`flashserver-agent` systemd 单元。
 独立安装器仍可用：
 
@@ -56,6 +56,15 @@ sudo flashserver-setup --agent
 
 UI 与无 UI 包互斥。服务账户为 `flashserver`，共享缓存在
 `/var/lib/flashserver/.flashcli`。
+
+如果 `127.0.0.1:8790` 已被占用（另一个 flashserver、WSL 镜像或保留端口段），
+Linux 安装器会依次探测 `18790`、`28790`、`38790`、`48790` 直到找到空闲端口，把
+结果写入 `/etc/flashserver/config.json`，并写入所有用户可读的
+`/etc/flashserver/api-url`。桌面端按
+`FLASHCLI_DESKTOP_API_URL` → `~/.config/flashcli-desktop/api-url.txt` →
+`/etc/flashserver/api-url` → `http://127.0.0.1:8790` 的顺序解析地址。若安装后端口
+才被占用，`flashserver` 会明确报 “port is already in use”
+（见 `journalctl -u flashserver`），而不是静默失败。
 
 ### 容器 / 没有 systemd 的主机
 

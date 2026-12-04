@@ -47,6 +47,20 @@ func systemdUnit(opts Options, binDir string) string {
 // agentSystemdUnit is the local control plane unit. The agent runs as root so
 // it can control the flashserver unit through systemd; the loopback API is
 // protected by the token written to AgentControlFile.
+// agentHealthURL is the API URL the agent probes. It is derived from the final
+// listen address at unit-write time, so an install-time port switch (8790 ->
+// 18790) is reflected instead of leaving the agent on the old port.
+func agentHealthURL(opts Options) string {
+	if url := strings.TrimSpace(opts.AgentAPIURL); url != "" {
+		return url
+	}
+	addr := strings.TrimSpace(opts.Addr)
+	if addr == "" {
+		addr = "127.0.0.1:8790"
+	}
+	return "http://" + addr
+}
+
 func agentSystemdUnit(opts Options, binDir string) string {
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
@@ -65,7 +79,7 @@ func agentSystemdUnit(opts Options, binDir string) string {
 		b.WriteString(" --control-file-group " + opts.AgentControlFileGroup)
 	}
 	b.WriteString(" --service " + opts.ServiceName)
-	b.WriteString(" --api-url " + opts.AgentAPIURL)
+	b.WriteString(" --api-url " + agentHealthURL(opts))
 	if opts.Token != "" {
 		b.WriteString(" --api-token " + opts.Token)
 	}

@@ -68,6 +68,10 @@ func prepareLinuxInstall(t *testing.T) linuxInstall {
 		home:   filepath.Join(dir, "home"),
 		config: filepath.Join(dir, "etc", "flashserver", "config.json"),
 	}
+	// Tests pin the address instead of probing real ports.
+	oldSelect := selectAddrLinux
+	selectAddrLinux = func(addr string) (string, error) { return addr, nil }
+	t.Cleanup(func() { selectAddrLinux = oldSelect })
 	li.opts = Options{
 		Backend:     "native",
 		BinDir:      bin,
@@ -137,6 +141,14 @@ func TestInstallLinuxNoService(t *testing.T) {
 	}
 	if cfg["addr"] != "127.0.0.1:18790" || cfg["token"] != "unit-token" {
 		t.Fatalf("config = %v", cfg)
+	}
+	// Clients discover the selected port from this 0644 file.
+	apiURL, err := os.ReadFile(filepath.Join(filepath.Dir(li.config), "api-url"))
+	if err != nil {
+		t.Fatalf("api-url: %v", err)
+	}
+	if strings.TrimSpace(string(apiURL)) != "http://127.0.0.1:18790" {
+		t.Fatalf("api-url = %q", apiURL)
 	}
 	if cfg["flashcli_bin"] != filepath.Join(li.prefix, "bin", "flashcli") {
 		t.Fatalf("flashcli_bin = %v", cfg["flashcli_bin"])
@@ -470,6 +482,103 @@ func TestInstallLinuxBundleSource(t *testing.T) {
 	}
 }
 
+func TestInstallLinuxBundleWheel(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "assets")
+	home := filepath.Join(dir, "home")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wheel := "flashcli_bundle-0.3.3-py3-none-any.whl"
+	if err := os.WriteFile(filepath.Join(bin, wheel), []byte("wheel-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	bundleDir := filepath.Join(dir, "bundle-share")
+	oldBundleDir := linuxBundleDir
+	linuxBundleDir = bundleDir
+	t.Cleanup(func() { linuxBundleDir = oldBundleDir })
+	// A stale source tree from an older payload must not survive.
+	stale := filepath.Join(bundleDir, "flashcli-bundle", "src")
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := Options{BinDir: bin, Home: home}
+	i := installer{opts: opts, out: io.Discard}
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A previous install left blank lines behind; they must not accumulate.
+	if err := os.WriteFile(filepath.Join(home, "install.env"), []byte("FLASHCLI_MIRROR=1\n\n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := installBundleSourceLinux(opts, i); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(bundleDir, wheel))
+	if err != nil {
+		t.Fatalf("wheel was not installed: %v", err)
+	}
+	if string(got) != "wheel-bytes" {
+		t.Fatalf("wheel bytes = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(bundleDir, "flashcli-bundle")); !os.IsNotExist(err) {
+		t.Fatalf("stale source tree still present: %v", err)
+	}
+	env, err := os.ReadFile(filepath.Join(home, "install.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "FLASHCLI_BUNDLE_PIP_SPEC=" + filepath.Join(bundleDir, wheel) + "[infer]"
+	if !strings.Contains(string(env), want) {
+		t.Fatalf("install.env = %q, want %q", env, want)
+	}
+	if strings.Count(string(env), "\n\n") != 0 {
+		t.Fatalf("install.env accumulated blank lines: %q", env)
+	}
+}
+
+func TestInstallLinuxReusesConfiguredPort(t *testing.T) {
+	withRoot(t)
+	fakeSystemctl(t)
+	li := prepareLinuxInstall(t)
+	li.opts.NoService = true
+	li.opts.Addr = "127.0.0.1:8790"
+
+	var requested string
+	selectAddrLinux = func(addr string) (string, error) {
+		requested = addr
+		return addr, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(li.config), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := `{"addr":"127.0.0.1:28790"}`
+	if err := os.WriteFile(li.config, []byte(prev), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &out); err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	if requested != "127.0.0.1:28790" {
+		t.Fatalf("probed %q, want the port from the existing config", requested)
+	}
+	blob, err := os.ReadFile(li.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(blob, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg["addr"] != "127.0.0.1:28790" {
+		t.Fatalf("config addr = %v, want the reused port", cfg["addr"])
+	}
+}
+
 func TestInstallLinuxSystemdService(t *testing.T) {
 	withRoot(t)
 	calls := fakeSystemctl(t)
@@ -507,6 +616,14 @@ func TestInstallLinuxSystemdService(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(unitDir, name)); err != nil {
 			t.Fatalf("missing unit %s: %v\n%s", name, err, out.String())
 		}
+	}
+	// The agent must follow the final port, not the pre-selection default.
+	agentUnit, err := os.ReadFile(filepath.Join(unitDir, "flashserver-agent-unittest.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(agentUnit), "--api-url http://"+li.opts.Addr) {
+		t.Fatalf("agent unit does not use %s:\n%s", li.opts.Addr, agentUnit)
 	}
 	blob, err := os.ReadFile(marker)
 	if err != nil || strings.TrimSpace(string(blob)) != "enabled" {

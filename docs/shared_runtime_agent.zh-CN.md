@@ -87,7 +87,7 @@ Linux：
 /usr/bin/flashserver
 /usr/bin/flashserver-agent
 /usr/bin/flashserver-setup
-/usr/local/share/flashcli/            内置 flashcli-bundle 源
+/usr/local/share/flashcli/            内置 flashcli-bundle wheel
 /etc/flashserver/config.json
 /var/lib/flashserver/.flashcli/       共享 FLASHCLI_HOME
 /run/flashcli/control.json            Agent 端点 + token

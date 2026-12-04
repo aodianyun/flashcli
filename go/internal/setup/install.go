@@ -223,9 +223,6 @@ func normalizeOptions(env Env, opts Options) Options {
 	if opts.AgentControlFileMode == "" {
 		opts.AgentControlFileMode = "0644"
 	}
-	if opts.AgentAPIURL == "" {
-		opts.AgentAPIURL = "http://" + opts.Addr
-	}
 	if opts.MinCompatible == "" {
 		opts.MinCompatible = version.MinCompatible
 	}

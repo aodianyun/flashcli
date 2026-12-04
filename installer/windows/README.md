@@ -78,14 +78,16 @@ state directory on first run, so existing settings, the API URL, and the distro
 marker are kept. An existing install keeps its previous directory on upgrade
 (`UsePreviousAppDir=yes`); a clean install uses `%ProgramFiles%\flashcli-desktop`.
 
-The payload also contains `flashcli-bundle.tar.gz`. Setup extracts it under
-`/usr/local/share/flashcli/flashcli-bundle` and writes
+The payload also contains a prebuilt `flashcli_bundle-<version>-py3-none-any.whl`.
+Setup copies it to `/usr/local/share/flashcli/` and writes
 `FLASHCLI_BUNDLE_PIP_SPEC` to `~/.flashcli/install.env`; bundle venv creation no
-longer needs a GitHub clone from WSL.
+longer needs a GitHub clone from WSL. A wheel (not a source tree) also means the
+venv install never builds inside the root-owned `/usr/local/share` directory,
+which the `flashserver` service user cannot write.
 
 Payload contents: `flashserver-setup.exe` (the WSL setup engine),
-`flashcli-linux-amd64`, `flashserver-linux-amd64`, and
-`flashcli-bundle.tar.gz`. The installer is x64-only
+`flashcli-linux-amd64`, `flashserver-linux-amd64`, and the
+`flashcli_bundle-*.whl` wheel. The installer is x64-only
 (`ArchitecturesAllowed=x64`) and WSL2 on x64 Windows is amd64, so the arm64
 pair and the network checksum file are not bundled; setup only downloads when
 the matching `--bin-dir` assets are absent.

@@ -20,8 +20,8 @@ Windows UI 与 headless 安装包互斥，安装器会阻止另一变体；Linux
 
 | 资产 | 平台 | 内容 |
 |---|---|---|
-| `flashserver-embed-linux-amd64.tar.gz` | Linux | setup、payload、bundle 源、可选 UI |
-| `flashserver-embed-windows-amd64.zip` | Windows | setup、Linux payload、bundle 源、可选 UI |
+| `flashserver-embed-linux-amd64.tar.gz` | Linux | setup、payload、bundle wheel、可选 UI |
+| `flashserver-embed-windows-amd64.zip` | Windows | setup、Linux payload、bundle wheel、可选 UI |
 
 宿主安装器运行一次内置的 `flashserver-setup`，之后使用 `flashserver-agent` 控制 API。可选 UI 只是客户端组件，不安装第二套运行时。
 

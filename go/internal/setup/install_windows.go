@@ -613,16 +613,29 @@ func systemdUsable(ctx context.Context, opts Options) bool {
 	return false
 }
 
-// installBundleSource installs the packaged flashcli-bundle source into WSL
-// and points ~/.flashcli/install.env at it. This avoids requiring GitHub/git
-// access from WSL when a bundle venv is created.
+// installBundleSource installs the packaged flashcli-bundle wheel into WSL and
+// points ~/.flashcli/install.env at it. This avoids requiring GitHub/git access
+// from WSL when a bundle venv is created, and avoids building the source in
+// place under the root-owned /usr/local/share/flashcli tree.
 func installBundleSource(ctx context.Context, opts Options, i *installer) error {
+	const destDir = "/usr/local/share/flashcli"
+	if wheel := bundleWheel(opts.BinDir); wheel != "" {
+		name := filepath.Base(wheel)
+		if err := copyToWSL(ctx, opts, wheel, path.Join(destDir, name)); err != nil {
+			return err
+		}
+		spec := destDir + "/" + name + "[infer]"
+		if err := writeBundleSpecWSL(ctx, opts, spec); err != nil {
+			return err
+		}
+		i.printf("bundled flashcli-bundle wheel: %s\n", spec)
+		return nil
+	}
 	src := filepath.Join(opts.BinDir, "flashcli-bundle.tar.gz")
 	if _, err := os.Stat(src); err != nil {
 		i.printf("warn: %s not found; bundle venvs fall back to FLASHCLI_INSTALL_REPO\n", src)
 		return nil
 	}
-	const destDir = "/usr/local/share/flashcli"
 	tarPath := path.Join(destDir, "flashcli-bundle.tar.gz")
 	if err := copyToWSL(ctx, opts, src, tarPath); err != nil {
 		return err
@@ -632,6 +645,15 @@ func installBundleSource(ctx context.Context, opts Options, i *installer) error 
 		return fmt.Errorf("extract flashcli-bundle: %w", err)
 	}
 	spec := destDir + "/flashcli-bundle[infer]"
+	if err := writeBundleSpecWSL(ctx, opts, spec); err != nil {
+		return err
+	}
+	i.printf("bundled flashcli-bundle source: %s\n", spec)
+	return nil
+}
+
+// writeBundleSpecWSL writes FLASHCLI_BUNDLE_PIP_SPEC into install.env in WSL.
+func writeBundleSpecWSL(ctx context.Context, opts Options, spec string) error {
 	envFile := path.Join(opts.Home, "install.env")
 	envLine := "FLASHCLI_BUNDLE_PIP_SPEC=" + spec
 	merge := "mkdir -p " + shellQuote(path.Dir(envFile)) + " && { grep -v '^FLASHCLI_BUNDLE_PIP_SPEC=' " +
@@ -640,7 +662,6 @@ func installBundleSource(ctx context.Context, opts Options, i *installer) error 
 	if err := wslRoot(ctx, opts, "sh", "-c", merge); err != nil {
 		return fmt.Errorf("write install.env: %w", err)
 	}
-	i.printf("bundled flashcli-bundle source: %s\n", spec)
 	return nil
 }
 
@@ -968,27 +989,7 @@ func shellQuote(s string) string {
 // bind. Hyper-V/WinNAT can put the default port (8790) in an excluded range,
 // which fails with WSAEACCES even though the Linux daemon is healthy.
 func selectAddr(requested string) (string, error) {
-	host, port, err := net.SplitHostPort(requested)
-	if err != nil {
-		host, port = "127.0.0.1", "8790"
-	}
-	if host != "" && host != "127.0.0.1" && host != "localhost" {
-		return requested, nil
-	}
-	candidates := []string{port}
-	for _, p := range []string{"18790", "28790", "38790", "48790"} {
-		if p != port {
-			candidates = append(candidates, p)
-		}
-	}
-	for _, p := range candidates {
-		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", p))
-		if err == nil {
-			_ = ln.Close()
-			return net.JoinHostPort("127.0.0.1", p), nil
-		}
-	}
-	return "", fmt.Errorf("no free local API port (tried %s)", strings.Join(candidates, ", "))
+	return selectLoopbackAddr(requested, loopbackFallbackPorts)
 }
 
 // writeClientAPI records the selected URL for the desktop client and the UI

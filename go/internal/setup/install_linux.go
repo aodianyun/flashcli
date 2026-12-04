@@ -10,17 +10,25 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 )
 
 // linuxBundleDir is a variable so tests can redirect extraction.
 var linuxBundleDir = "/usr/local/share/flashcli"
+
+// selectAddrLinux picks the service bind address; a variable so tests can pin
+// it instead of probing real ports.
+var selectAddrLinux = func(addr string) (string, error) {
+	return selectLoopbackAddr(addr, loopbackFallbackPorts)
+}
 
 // resolveDistro is a no-op on Linux; WSL only exists on Windows.
 func resolveDistro(_ context.Context, _ Env, opts Options) Options { return opts }
@@ -78,16 +86,37 @@ func chownHome(home, username string) error {
 	})
 }
 
-// installBundleSourceLinux extracts the packaged flashcli-bundle source and
+// installBundleSourceLinux installs the packaged flashcli-bundle wheel and
 // points FLASHCLI_BUNDLE_PIP_SPEC at it, so bundle venvs do not need a git
-// checkout of the repository.
+// checkout of the repository. A source tarball from an older payload is still
+// supported as a fallback.
 func installBundleSourceLinux(opts Options, i installer) error {
+	destDir := linuxBundleDir
+	if wheel := bundleWheel(opts.BinDir); wheel != "" {
+		name := filepath.Base(wheel)
+		target := filepath.Join(destDir, name)
+		if !opts.DryRun {
+			if err := os.MkdirAll(destDir, 0o755); err != nil {
+				return err
+			}
+			blob, err := os.ReadFile(wheel)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(target, blob, 0o644); err != nil {
+				return err
+			}
+			// Older payloads extracted a source tree here; drop it so nothing
+			// keeps using the in-place build path.
+			_ = os.RemoveAll(filepath.Join(destDir, "flashcli-bundle"))
+		}
+		return writeBundleSpecLinux(opts, i, target+"[infer]", "bundled flashcli-bundle wheel")
+	}
 	src := filepath.Join(opts.BinDir, "flashcli-bundle.tar.gz")
 	if _, err := os.Stat(src); err != nil {
 		i.printf("warn: %s not found; bundle venvs fall back to FLASHCLI_INSTALL_REPO\n", src)
 		return nil
 	}
-	destDir := linuxBundleDir
 	if !opts.DryRun {
 		if err := os.MkdirAll(destDir, 0o755); err != nil {
 			return err
@@ -150,7 +179,11 @@ func installBundleSourceLinux(opts Options, i installer) error {
 		return nil
 	}
 
-	spec := destDir + "/flashcli-bundle[infer]"
+	return writeBundleSpecLinux(opts, i, destDir+"/flashcli-bundle[infer]", "bundled flashcli-bundle source")
+}
+
+// writeBundleSpecLinux writes FLASHCLI_BUNDLE_PIP_SPEC into install.env.
+func writeBundleSpecLinux(opts Options, i installer, spec, label string) error {
 	envFile := filepath.Join(opts.Home, "install.env")
 	var lines []string
 	if data, err := os.ReadFile(envFile); err == nil {
@@ -161,6 +194,10 @@ func installBundleSourceLinux(opts Options, i installer) error {
 			lines = append(lines, line)
 		}
 	}
+	// Do not accumulate blank lines across reinstalls.
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
 	lines = append(lines, "FLASHCLI_BUNDLE_PIP_SPEC="+spec)
 	body := strings.Join(lines, "\n")
 	if !strings.HasSuffix(body, "\n") {
@@ -169,7 +206,7 @@ func installBundleSourceLinux(opts Options, i installer) error {
 	if err := i.writeFile(envFile, []byte(body), 0o644, "bundle source"); err != nil {
 		return err
 	}
-	i.printf("bundled flashcli-bundle source: %s\n", spec)
+	i.printf("%s: %s\n", label, spec)
 	return nil
 }
 
@@ -190,6 +227,16 @@ func upgradeAgent(ctx context.Context, env Env, opts Options, out io.Writer) err
 	if opts.NoService {
 		i.printf("agent binary upgraded; service install skipped\n")
 		return nil
+	}
+	// The running service's config is authoritative for the port (it may have
+	// been switched away from the default during install).
+	if data, err := os.ReadFile(opts.ConfigPath); err == nil {
+		var cfg struct {
+			Addr string `json:"addr"`
+		}
+		if json.Unmarshal(data, &cfg) == nil && strings.TrimSpace(cfg.Addr) != "" {
+			opts.Addr = strings.TrimSpace(cfg.Addr)
+		}
 	}
 	unit := agentSystemdUnit(opts, binDir)
 	if err := i.writeFile(filepath.Join(systemdUnitDir, opts.AgentServiceName+".service"), []byte(unit), 0o644, "agent systemd service"); err != nil {
@@ -225,6 +272,39 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 			return err
 		}
 	}
+	// On upgrade the previously installed prerm may not have stopped the old
+	// unit (dpkg runs the old scripts), so stop it here before probing.
+	if !opts.DryRun {
+		_ = i.run(ctx, "systemctl", "stop", opts.ServiceName)
+		if opts.Agent {
+			_ = i.run(ctx, "systemctl", "stop", opts.AgentServiceName)
+		}
+	}
+	// Pick a free loopback port so a busy 8790 (another flashserver, a WSL
+	// mirror, or a reserved range) does not leave the service in a restart loop.
+	// On upgrade, start from the port recorded in the existing config so the
+	// address does not creep upward on every reinstall.
+	if !opts.DryRun {
+		requested := opts.Addr
+		if data, err := os.ReadFile(opts.ConfigPath); err == nil {
+			var prev struct {
+				Addr string `json:"addr"`
+			}
+			if json.Unmarshal(data, &prev) == nil {
+				if addr := strings.TrimSpace(prev.Addr); addr != "" && (opts.Addr == "" || opts.Addr == "127.0.0.1:8790") {
+					requested = addr
+				}
+			}
+		}
+		addr, err := selectAddrLinux(requested)
+		if err != nil {
+			return err
+		}
+		if addr != requested {
+			i.printf("API address %s is unavailable; using %s\n", requested, addr)
+		}
+		opts.Addr = addr
+	}
 	cfg, err := json.MarshalIndent(map[string]any{
 		"addr":         opts.Addr,
 		"token":        opts.Token,
@@ -239,6 +319,10 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	}
 	emitPhase(out, "installing", 50, "writing configuration")
 	if err := i.writeFile(opts.ConfigPath, append(cfg, '\n'), 0o600, "flashserver config"); err != nil {
+		return err
+	}
+	// Discovery file for clients (the desktop cannot read the root-only config).
+	if err := i.writeFile(apiURLPath(opts), []byte("http://"+opts.Addr+"\n"), 0o644, "api url"); err != nil {
 		return err
 	}
 	if err := i.writeFile(filepath.Join(opts.Home, mirror.EnvFile), mirrorEnvContent(), 0o644, "domestic mirrors"); err != nil {
@@ -262,7 +346,7 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		i.printf("  FLASHCLI_HOME=%s %s --config %s\n", opts.Home, filepath.Join(binDir, "flashserver"), opts.ConfigPath)
 		if opts.Agent {
 			i.printf("  %s --listen 127.0.0.1:0 --control-file %s --service %s --api-url %s\n",
-				filepath.Join(binDir, "flashserver-agent"), opts.AgentControlFile, opts.ServiceName, opts.AgentAPIURL)
+				filepath.Join(binDir, "flashserver-agent"), opts.AgentControlFile, opts.ServiceName, agentHealthURL(opts))
 		}
 		if !opts.NoService {
 			i.printf("\n")
@@ -308,5 +392,29 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		return nil
 	}
 	emitPhase(out, "checking_health", 95, "waiting for /health")
-	return waitHealth(ctx, opts.Addr, opts.Token)
+	if err := waitHealth(ctx, opts.Addr, opts.Token); err != nil {
+		if tail := serviceLogTail(opts.ServiceName, 12); tail != "" {
+			return fmt.Errorf("%w\nservice log (systemctl status %s / journalctl -u %s):\n%s", err, opts.ServiceName, opts.ServiceName, tail)
+		}
+		return err
+	}
+	return nil
+}
+
+// apiURLPath is the world-readable discovery file clients use to find the
+// service port (the config itself is 0600).
+func apiURLPath(opts Options) string {
+	return filepath.Join(filepath.Dir(opts.ConfigPath), "api-url")
+}
+
+// serviceLogTail returns the last lines of a systemd unit, best effort.
+func serviceLogTail(unit string, lines int) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "journalctl", "-u", unit, "-n", strconv.Itoa(lines), "--no-pager", "-o", "cat")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }

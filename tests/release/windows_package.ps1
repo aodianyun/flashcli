@@ -153,7 +153,6 @@ if (-not $ServerOnly) {
             "flashserver-embed-windows-amd64\payload\flashcli-linux-amd64",
             "flashserver-embed-windows-amd64\payload\flashserver-linux-amd64",
             "flashserver-embed-windows-amd64\payload\flashserver-agent-windows-amd64.exe",
-            "flashserver-embed-windows-amd64\payload\flashcli-bundle.tar.gz",
             "flashserver-embed-windows-amd64\install-ui.ps1"
         )) {
             if (-not (Test-Path (Join-Path $verifyDir $rel))) { throw "Windows embed zip missing: $rel" }
@@ -247,8 +246,8 @@ if ($InstallSmoke) {
         $got = (Get-FileHash $installed -Algorithm SHA256).Hash.ToLower()
         if ($got -ne $want) { throw "installed payload hash mismatch: $rel" }
     }
-    $bundleTar = Join-Path $InstallDir "payload\flashcli-bundle.tar.gz"
-    if (-not (Test-Path $bundleTar)) { throw "installed payload missing: flashcli-bundle.tar.gz" }
+    $bundleWheel = Get-ChildItem (Join-Path $InstallDir "payload") -Filter "flashcli_bundle-*.whl" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $bundleWheel) { throw "installed payload missing: flashcli_bundle-*.whl" }
     $uninstall = Join-Path $InstallDir "unins000.exe"
     if (Test-Path $uninstall) {
         Start-Process -FilePath $uninstall -Wait -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") | Out-Null

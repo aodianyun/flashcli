@@ -28,6 +28,7 @@ func uninstallLinux(ctx context.Context, env Env, opts Options, out io.Writer) e
 	}
 	_ = i.run(ctx, "systemctl", "daemon-reload")
 	_ = os.Remove(opts.ConfigPath)
+	_ = os.Remove(apiURLPath(opts))
 	_ = os.Remove(filepath.Join(opts.Prefix, "bin", "flashserver"))
 	_ = os.Remove(filepath.Join(opts.Prefix, "bin", "flashserver-setup"))
 	if opts.RemoveCLI {
