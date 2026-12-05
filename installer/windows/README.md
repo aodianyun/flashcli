@@ -17,7 +17,7 @@ Options: `-SkipClient`, `-SkipGo`, `-GoBin <dir>` (when `go` is not on PATH), `-
 Requirements (checked by the script):
 
 - Go >= 1.24 and Rust MSVC toolchain (`cargo`)
-- Inno Setup 6 (`ISCC.exe` on PATH or in the default Program Files location)
+- Inno Setup 6.6+ (`ISCC.exe` on PATH or in the default Program Files location)
 
 The output is written to `dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe` and printed with its SHA256.
 
@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows_installer.ps1
 UI installer (admin)
   → install payload under %ProgramFiles%\flashcli-desktop\payload
   → flashserver-setup.exe --backend wsl --bin-dir ... --progress-file ...
-  → [1/8] check/enable WSL2 (`wsl --install --no-distribution`, DISM fallback)
+  → [1/8] reuse or prepare WSL runtime (verified Store/WinGet route, then the supported CLI compatibility path)
   → [2/8] register the flashcli-desktop WSL distro (new: import as `flashserver_ubuntu`; legacy `Ubuntu` with config reused)
   → [3/8] enable systemd
   → [4/8] copy flashcli/flashserver into WSL
@@ -60,8 +60,41 @@ UI installer (admin)
 
 The progress page streams the setup engine's recent lines (current step, a
 heartbeat during long WSL waits, and Ubuntu rootfs download progress) and has a
-Cancel button. Cancelling or closing the wizard stops the setup engine with
-`taskkill`.
+Cancel button. Cancelling signals the setup engine through its per-run cancel
+file. Ubuntu import is allowed to finish before setup exits; a running Store
+operation is left running when its completion is uncertain, and its state is
+saved so a second WSL package installer is not started. If the engine does not
+acknowledge cancellation within five minutes, the wizard leaves it running and
+asks the user to inspect the log before retrying. It does not use `taskkill`.
+
+The WSL runtime check accepts either a successful `wsl --status` or a successful
+`wsl --list --quiet`; an empty distribution list is still a usable runtime. A
+ready runtime is reused without installing or upgrading the package. If no
+runtime or healthy WSL Store package is found, setup verifies the interactive
+target SID, the current user's Microsoft App Installer identity, the
+`winget.exe` Microsoft signature, and the required WinGet options before using
+the `msstore` source and the official WSL product ID. `--no-upgrade` is added
+only when the installed WinGet version advertises it. After WinGet starts, a
+timeout, nonzero exit, or uncertain package/runtime check is recorded as
+unresolved; setup does not start another WSL installer.
+
+If WinGet cannot be safely started, setup rechecks WSL state before entering
+the CLI compatibility path. It parses WSL options even when `wsl --help` exits
+with code 1. When `--no-distribution` is advertised, it tries the default
+install once, rechecks runtime state, then tries `--web-download` at most once
+when advertised. On older CLIs it enables only Windows features confirmed
+disabled and requests a restart; it does not automatically run `wsl --update`
+because older versions can prompt interactively, and it never runs bare
+`wsl --install`, which could add the default Ubuntu distribution.
+
+Windows feature queries run one component at a time with bounded PowerShell
+timeouts and retries. If PowerShell cannot confirm a state, setup uses a
+read-only DISM query; conflicting or unknown results stop installation. DISM
+enables only confirmed disabled features. Exit code 3010 requests a Windows
+restart; setup never restarts Windows. The error dialog points to the full
+`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`; per-run Store diagnostics are
+saved as `wsl-store-*.log` in the same directory. Setup does not open a browser
+or download/install an MSI.
 
 The API port defaults to `8790`. If Windows has that port in a Hyper-V/WinNAT
 excluded range (bind fails with access denied), setup tries `18790`, `28790`,
@@ -76,17 +109,31 @@ state directory on first run, so existing settings, the API URL, and the distro
 marker are kept. An existing install keeps its previous directory on upgrade
 (`UsePreviousAppDir=yes`); a clean install uses `%ProgramFiles%\flashcli-desktop`.
 
+The setup backend holds a machine-wide Windows mutex for the whole run so two
+instances cannot truncate or interleave the UI's fixed `logs\setup.log`. Each
+run also writes `logs\setup-run-<UTC timestamp>-<PID>-<sequence>.log`. Before every truncation of the fixed setup.log, the backend archives its
+previous content, even if older per-run files exist: a failed per-run write may
+have left the fixed file as the only complete copy. Archives are redacted.
+Normal writes still update both files in real time and sync them after each
+write. Failed writes, short writes, and sync failures warn on stderr and the UI
+progress channel; persistence cannot be guaranteed on a full or failing disk.
+Successful log initialization prunes only owned run logs to 20 files / 100 MiB;
+unknown files and MSI diagnostics are left alone. The Inno progress file is
+unique to the installer process.
+
 The payload also contains `flashcli-bundle.tar.gz`. Setup extracts it under
 `/usr/local/share/flashcli/flashcli-bundle` and writes
 `FLASHCLI_BUNDLE_PIP_SPEC` to `~/.flashcli/install.env`; bundle venv creation no
 longer needs a GitHub clone from WSL.
 
 Payload contents: `flashserver-setup.exe` (the WSL setup engine),
-`flashcli-linux-amd64`, `flashserver-linux-amd64`, and
+`flashcli-linux-amd64`, `flashserver-linux-amd64`, `sha256sums.txt`, and
 `flashcli-bundle.tar.gz`. The installer is x64-only
 (`ArchitecturesAllowed=x64`) and WSL2 on x64 Windows is amd64, so the arm64
-pair and the network checksum file are not bundled; setup only downloads when
-the matching `--bin-dir` assets are absent.
+pair is not bundled. Setup verifies local Linux binaries against the checksum
+manifest, ELF architecture, and build version. It downloads release assets
+only when no local payload binaries are found; incomplete or invalid local
+payloads produce an explicit error.
 
 Uninstall asks four optional cleanup checkboxes (model caches, the `flashcli`
 CLI, client settings, and the whole flashcli-desktop WSL distro) and passes them to
@@ -106,16 +153,33 @@ settings and `logs\setup.log`) after setup exits. Model caches in
 The install wizard also asks for a **WSL data directory** (default: a sibling of
 the install directory, e.g. `D:\software\flashcli-desktop-wsl` when installing to
 `D:\software\flashcli-desktop`; `%LOCALAPPDATA%\flashcli-desktop-wsl` when installing under
-`Program Files`) and passes it as `--wsl-dir`. If `wsl --install`
-cannot reach the Microsoft Store/GitHub, setup downloads the official Ubuntu
-24.04 cloud rootfs (Tsinghua/USTC mirrors, then cloud-images.ubuntu.com) and
-imports it; `--distro-rootfs FILE` selects a local tarball for offline
-installs. Model
-weights and runtimes live inside the flashcli-desktop `ext4.vhdx`, so this is the knob
-for keeping C: free; the engine installs the distro and then moves it with
-`wsl --manage <distro> --move`. The VHDX does not shrink when files are deleted
-later; compact it with `wsl --manage <distro> --set-sparse true` (WSL 2.0+) or
-`diskpart` after `wsl --shutdown`.
+`Program Files`) and passes it as `--wsl-dir`. If WSL runtime preparation
+cannot complete, setup reports the specific failure and attempted commands in
+the error dialog; review
+`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log` for details. Separately, after the runtime is ready, setup
+downloads the Ubuntu 24.04 cloud rootfs (Tsinghua/USTC mirrors, then
+cloud-images.ubuntu.com) and imports it; `--distro-rootfs FILE` selects a local
+tarball for offline distro installation. This rootfs is not the WSL runtime
+installer. Model
+weights and runtimes live inside the FlashServer-owned ext4.vhdx. A new
+flashserver_ubuntu is imported directly into the selected directory with
+wsl --import. An existing dedicated distro at the same location is reused.
+If its location differs, setup attempts a target-only terminate followed by
+wsl --manage <distro> --move <path>, then verifies the registered BasePath and
+ext4.vhdx. If that move fails, setup stops with an error unless the user
+explicitly selected the optional all-WSL shutdown checkbox. With that consent,
+it checks the source and destination again, shuts down all distributions, and
+retries once. A failed or unverified move never reports installation success.
+Existing legacy Ubuntu distributions are not automatically moved. The VHDX
+does not shrink when files are deleted later; compact it using WSL tools.
+
+The wizard sends cancellation through a per-run file instead of killing the
+setup process tree. An active `wsl --import` or `wsl --manage --move` command
+is allowed to return before setup checks registration and stops; later install
+steps do not run. The wizard waits for the backend's final status after a
+cancellation request, including during a long storage command. Inspect the
+run log before restarting Setup. The same run lock prevents a concurrent
+restart.
 
 The installer shows a live progress page and parses the setup progress file
 (`[n/8] step` lines plus a final `DONE <code>`). Exit codes: `0` ready, `3`
@@ -129,15 +193,35 @@ step 1 with the restart message. Run the installer again after reboot.
 
 ## Clean Windows VM test
 
-Use a Windows 10 2004+/Windows 11 x64 VM with internet access and nested
-virtualization enabled (VT-x/AMD-V).
+Run these checks on disposable Windows 10 2004+ / Windows 11 x64 VMs with
+nested virtualization enabled. Keep separate VM snapshots for a machine without
+WSL and a machine with a ready WSL runtime but no registered distributions.
 
-1. Confirm `wsl.exe --status` fails and `wsl.exe -l -v` lists no `flashserver_ubuntu` (or legacy `Ubuntu`).
-2. Run the installer. The setup progress page must appear; the first run may
-   stop at step 1 and ask for a restart.
-3. Restart, run the installer again, and confirm steps 1-8 complete with
-   "flashcli-desktop is installed and ready."
-4. Verify independently (the installer may have selected a port other than 8790):
+1. On the no-WSL snapshot, verify both `wsl.exe --status` and
+   `wsl.exe --list --quiet` fail. Run Setup under the interactive target user
+   with elevation. Verify the Microsoft Store package is installed through the
+   signed current-user WinGet executable, and verify package identity and the
+   target SID before continuing. When optional features need enabling, restart
+   when requested and run Setup again. A timeout or uncertain postcheck must
+   preserve the transaction and must not start another installer.
+2. On the ready-runtime snapshot, verify `wsl.exe --status` or
+   `wsl.exe --list --quiet` succeeds while no Linux distribution is registered.
+   Setup should reuse the runtime without installing or upgrading WSL and must
+   proceed to create the FlashServer-owned distribution.
+3. On a separate snapshot where WinGet is unavailable, verify setup rechecks
+   runtime/package state before entering the WSL CLI compatibility path. Test a
+   modern CLI and an older CLI; the latter must not run bare `wsl --install` or
+   automatically run an interactive `wsl --update`.
+4. With a disposable second distribution running, request a WSL data-directory
+   move. Setup may move only the FlashServer target while the other distro runs. Without the explicit all-WSL shutdown checkbox it must not invoke global `wsl --shutdown`; a failed move must stop setup.
+5. Check `logs\setup-run-*.log`, `logs\wsl-store-*.log`, and `logs\setup.log`:
+   the run-specific logs retain one
+   file per run, while the latter shows the current run for the Inno UI when
+   the compatibility file can be safely updated. If not, Setup preserves the
+   old file and reports the per-run log path. Start a second installer during
+   a run and confirm it exits without changing the first run's logs or progress
+   file.
+6. Verify independently (the installer may have selected a port other than 8790):
    ```powershell
    $distro = (Get-Content "$env:LOCALAPPDATA\flashcli-desktop\distro.txt").Trim()
    wsl.exe -l -v
@@ -145,7 +229,7 @@ virtualization enabled (VT-x/AMD-V).
    $url = (Get-Content "$env:LOCALAPPDATA\flashcli-desktop\api-url.txt").Trim()
    (Invoke-WebRequest -UseBasicParsing "$url/health").StatusCode  # 200
    ```
-5. Confirm the client opens, the overview shows the service running, and
+7. Confirm the client opens, the overview shows the service running, and
    auto-start is enabled. Re-run the installer to cover the repair path.
 
 ## Notes

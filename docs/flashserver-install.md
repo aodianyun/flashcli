@@ -19,6 +19,22 @@ client:
 [7/8] logon task + firewall rule → [8/8] wait for /health
 ```
 
+A ready WSL runtime is reused without installing or upgrading it. If WSL is not
+usable, Setup verifies that it is running as the interactive target user and
+checks the Microsoft App Installer package, the `winget.exe` signature, and
+the required WinGet options before installing the official WSL package from
+the Microsoft Store. If WinGet cannot be safely started, Setup rechecks WSL
+state before using the supported WSL CLI compatibility path. Once WinGet has
+started, a timeout, nonzero exit, or uncertain package/runtime check is saved
+as an unresolved install; Setup will not start a second installer until the
+Store operation and WSL state have been checked.
+
+WSL2 Windows features are queried separately with bounded PowerShell commands,
+retries, and a read-only DISM fallback. Setup enables only features confirmed
+disabled. A pending change requires a Windows restart and another installer
+run; if feature state remains unknown, Setup stops without starting an
+installer.
+
 - Exit code **3** means Windows must restart; run the installer again afterwards.
   Re-running is idempotent and repairs the install without duplicating services.
 - If Windows reserves `8790` (Hyper-V/WinNAT), setup picks the next free port and
@@ -29,8 +45,9 @@ client:
   in `%LOCALAPPDATA%\flashcli-desktop\distro.txt`.
 - New installs enable domestic mirrors and add the `FlashServer models` firewall
   rule (Private/Domain, all TCP by default).
-- The error dialog shows an ASCII-only log tail; the full trace is
-  `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`.
+- The error dialog points to the full trace at
+  `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`. Per-run Store/WinGet
+  diagnostics are saved beside it as `wsl-store-*.log`.
 - Windows-side client state lives in `%LOCALAPPDATA%\flashcli-desktop`; an
   upgrade renames the legacy `%LOCALAPPDATA%\FlashServer` directory
   automatically. A clean install uses `%ProgramFiles%\flashcli-desktop`.
@@ -163,10 +180,12 @@ its jobs first (cached state resumes on the next install).
   `Program Files`). Deleting data does not shrink it: clean with `flashcli du` /
   `flashcli cache clean` / `flashcli bundle clean`, then compact with
   `wsl --manage <distro> --set-sparse true` or `diskpart`.
-- **Restricted networks**: when `wsl --install` cannot reach the Store/GitHub (or
-  makes no progress for 90 seconds), setup imports the official Ubuntu 24.04
-  rootfs from Tsinghua/USTC mirrors (then `cloud-images.ubuntu.com`); use
-  `--distro-rootfs FILE` for offline installs.
+- **Ubuntu distro download**: the default `flashserver_ubuntu` distribution is
+  imported from the official Ubuntu 24.04 rootfs using `wsl --import`. The
+  Tsinghua and USTC mirrors are tried before `cloud-images.ubuntu.com`; use
+  `--distro-rootfs FILE` for offline installs. For a custom distro name, setup
+  uses `wsl --install -d` first and falls back to the same rootfs if it fails
+  or makes no progress for 90 seconds.
 - **Ports**: the daemon is local-only by default. LAN/public access needs mirrored
   networking and firewall ports — see
   [flashserver-desktop.md](flashserver-desktop.md#startup-parameters-and-lan-access).

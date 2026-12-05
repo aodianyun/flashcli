@@ -5,12 +5,15 @@ package setup
 import (
 	"bytes"
 	"context"
+	"debug/elf"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
 // withRoot fakes a root install and restores the real check afterwards.
@@ -50,11 +53,12 @@ func prepareLinuxInstall(t *testing.T) linuxInstall {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"flashcli", "flashserver"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeTestLocalPayload(
+		t,
+		bin,
+		testELF(t, elf.EM_X86_64, version.Version),
+		testELF(t, elf.EM_X86_64, version.Version),
+	)
 	li := linuxInstall{
 		dir:    dir,
 		bin:    bin,

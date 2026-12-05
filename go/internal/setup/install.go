@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -24,45 +26,65 @@ var ErrRebootRequired = errors.New("restart required to finish enabling WSL2")
 
 // Options controls installation.
 type Options struct {
-	Backend          string
-	DryRun           bool
-	BinDir           string
-	Prefix           string
-	Home             string
-	User             string
-	Distro           string
-	Addr             string
-	Token            string
-	ServiceName      string
-	ConfigPath       string
-	NoService        bool
-	ReleaseVersion   string
-	ReleaseBase      string
-	ReleaseAPI       string
-	Uninstall        bool
-	PurgeModels      bool
-	RemoveCLI        bool
-	PurgeSettings    bool
-	PurgeDistro      bool
-	WSLDir           string
-	DistroRootfs     string
-	StopService      bool
-	StartService     bool
-	EnableAutostart  bool
-	DisableAutostart bool
-	PathEnv          string
+	Backend                string
+	DryRun                 bool
+	BinDir                 string
+	Prefix                 string
+	Home                   string
+	User                   string
+	Distro                 string
+	DistroExplicit         bool
+	Addr                   string
+	Token                  string
+	ServiceName            string
+	ConfigPath             string
+	NoService              bool
+	ReleaseVersion         string
+	ReleaseBase            string
+	ReleaseAPI             string
+	Uninstall              bool
+	PurgeModels            bool
+	RemoveCLI              bool
+	PurgeSettings          bool
+	PurgeDistro            bool
+	WSLDir                 string
+	AllowGlobalWSLShutdown bool
+	CancelFile             string
+	DistroRootfs           string
+	StopService            bool
+	StartService           bool
+	EnableAutostart        bool
+	DisableAutostart       bool
+	PathEnv                string
 	// DeviceID is injected into the WSL service environment on Windows so the
 	// internal FlashHub identity survives WSL re-creation. Never persisted.
 	DeviceID string
 }
 
+func cancellationErr(ctx context.Context, opts Options) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if opts.CancelFile == "" {
+		return nil
+	}
+	if _, err := os.Stat(opts.CancelFile); err == nil {
+		return context.Canceled
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check setup cancellation file: %w", err)
+	}
+	return nil
+}
+
 // Run installs flashserver for the detected platform.
 func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	opts = normalizeOptions(env, opts)
-	opts = resolveDistro(ctx, env, opts)
+	// A dry run is a plan only. In particular, do not probe or start an
+	// existing WSL distribution while resolving the product target.
 	if opts.DryRun {
 		return nil
 	}
+	opts = resolveDistro(ctx, env, opts)
 	stopHeartbeat := startHeartbeat(out, 15*time.Second)
 	defer stopHeartbeat()
 	if opts.Uninstall {
@@ -118,6 +140,8 @@ func normalizeOptions(env Env, opts Options) Options {
 	}
 	if opts.Distro == "" {
 		opts.Distro = "flashserver_ubuntu"
+	} else if !opts.DistroExplicit {
+		opts.DistroExplicit = true
 	}
 	if opts.Addr == "" {
 		opts.Addr = "127.0.0.1:8790"
@@ -134,10 +158,54 @@ func normalizeOptions(env Env, opts Options) Options {
 }
 
 type installer struct {
-	env  Env
-	opts Options
-	out  io.Writer
+	env               Env
+	opts              Options
+	out               io.Writer
+	runner            commandRunner
+	prepareLocation   func(string) error
+	wait              func(context.Context, time.Duration) error
+	identity          func() (string, string, error)
+	wingetRun         func(context.Context, string, []string, string) childProcessResult
+	processActivity   func(int, int64) (processActivityState, error)
+	readMachineGuard  func() (wslInstallGuard, bool, error)
+	writeMachineGuard func(wslInstallGuard) error
+	writeDistroMarker func(string) error
+	targetSID         string
 }
+
+type processActivityState uint8
+
+const (
+	processActivityUnknown processActivityState = iota
+	processActivityInactive
+	processActivityActive
+)
+
+// wslInstallGuard is the small machine-wide part of WSL install history. It
+// intentionally excludes per-user command output and log paths.
+type wslInstallGuard struct {
+	Version        int       `json:"version"`
+	RunID          string    `json:"run_id"`
+	TargetSID      string    `json:"target_sid"`
+	Stage          string    `json:"stage"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	PID            int       `json:"pid,omitempty"`
+	ProcessCreated int64     `json:"process_created_filetime,omitempty"`
+}
+
+type childProcessResult struct {
+	started        bool
+	finished       bool
+	exitCode       int
+	exitErr        error
+	pid            int
+	startedAt      time.Time
+	processCreated int64
+}
+
+// commandRunner captures a child process' output. Tests inject a fake runner
+// so Windows setup paths never need to invoke WSL or DISM.
+type commandRunner func(context.Context, string, ...string) ([]byte, error)
 
 // geteuid is os.Geteuid behind a variable so tests can exercise the root-only
 // install/service paths without running as root.
@@ -213,7 +281,15 @@ func (i installer) run(ctx context.Context, name string, args ...string) error {
 		i.printf("$ %s %s\n", name, strings.Join(args, " "))
 		return nil
 	}
+	if i.runner != nil {
+		output, err := i.runner(ctx, name, args...)
+		if len(output) > 0 {
+			_, _ = i.out.Write(redactDiagnostic(normalizeDiagnostic(output)))
+		}
+		return err
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	hideConsole(cmd)
 	cmd.Stdout = i.out
 	cmd.Stderr = i.out
 	return cmd.Run()
@@ -223,16 +299,57 @@ func (i installer) run(ctx context.Context, name string, args ...string) error {
 // the progress stream. Windows tools (notably wsl.exe) emit UTF-16LE; decode
 // it before writing so Inno can read setup.log as UTF-8 without mojibake.
 func (i installer) runDiag(ctx context.Context, name string, args ...string) error {
+	_, err := i.runDiagOutput(ctx, name, args...)
+	return err
+}
+
+func (i installer) runDiagOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return i.runDiagOutputMode(ctx, true, name, args...)
+}
+
+func (i installer) runDiagOutputQuiet(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return i.runDiagOutputMode(ctx, false, name, args...)
+}
+
+func (i installer) runDiagOutputMode(ctx context.Context, logOutput bool, name string, args ...string) ([]byte, error) {
 	if i.opts.DryRun {
 		i.printf("$ %s %s\n", name, strings.Join(args, " "))
-		return nil
+		return nil, nil
 	}
+	var output []byte
+	var err error
+	if i.runner != nil {
+		output, err = i.runner(ctx, name, args...)
+	} else {
+		cmd := exec.CommandContext(ctx, name, args...)
+		hideConsole(cmd)
+		output, err = cmd.CombinedOutput()
+	}
+	decoded := normalizeDiagnostic(output)
+	if logOutput && len(decoded) > 0 {
+		_, _ = diag.Write(redactDiagnostic(decoded))
+	}
+	return decoded, err
+}
+
+// runDiagOutputStreams captures stdout and stderr separately for read-only
+// preflight queries that need precise failure diagnostics.
+func (i installer) runDiagOutputStreams(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	if i.opts.DryRun {
+		i.printf("$ %s %s\n", name, strings.Join(args, " "))
+		return nil, nil, nil
+	}
+	if i.runner != nil {
+		output, err := i.runner(ctx, name, args...)
+		return normalizeDiagnostic(output), nil, err
+	}
+	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
-	out, err := cmd.CombinedOutput()
-	if len(out) > 0 {
-		_, _ = diag.Write(normalizeDiagnostic(out))
-	}
-	return err
+	hideConsole(cmd)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return normalizeDiagnostic(stdout.Bytes()), normalizeDiagnostic(stderr.Bytes()), err
 }
 
 // normalizeDiagnostic converts UTF-16LE output to UTF-8; plain ASCII/UTF-8
@@ -253,6 +370,36 @@ func normalizeDiagnostic(b []byte) []byte {
 		units = append(units, uint16(b[i])|uint16(b[i+1])<<8)
 	}
 	return []byte(strings.ToValidUTF8(string(utf16.Decode(units)), "?"))
+}
+
+var diagnosticRedactors = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(https?://)[^/@\s]+:[^/@\s]+@`),
+	regexp.MustCompile(`(?i)(authorization\s*:\s*(?:bearer|basic)\s+)[^\s]+`),
+	regexp.MustCompile(`(?i)(\bbearer\s+)[^\s,;]+`),
+	regexp.MustCompile(`(?i)((?:^|[?&\s])(?:access[_-]?token|api[_-]?key|x-api-key|client[_-]?secret|password|passwd|secret|token|sig|signature|si|sip|spr|st|se|sp|sv|sr|srt|ss|sdd|saoid|suoid|scid|skoid|sktid|skt|ske|sks|skv|x-amz-(?:signature|credential|security-token)|x-goog-(?:signature|credential))\s*[:=]\s*)[^&#\s,;"']+`),
+}
+
+func redactDiagnostic(b []byte) []byte {
+	text := string(b)
+	text = diagnosticRedactors[0].ReplaceAllString(text, `${1}[REDACTED]@`)
+	text = diagnosticRedactors[1].ReplaceAllString(text, `${1}[REDACTED]`)
+	text = diagnosticRedactors[2].ReplaceAllString(text, `${1}[REDACTED]`)
+	text = diagnosticRedactors[3].ReplaceAllString(text, `${1}[REDACTED]`)
+	return []byte(text)
+}
+
+func (i installer) pause(ctx context.Context, duration time.Duration) error {
+	if i.wait != nil {
+		return i.wait(ctx, duration)
+	}
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (i installer) writeFile(path string, data []byte, mode os.FileMode, desc string) error {

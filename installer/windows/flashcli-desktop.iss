@@ -1,4 +1,4 @@
-﻿; flashcli-desktop Windows UI installer (Inno Setup 6+).
+﻿; flashcli-desktop Windows UI installer (Inno Setup 6.6+).
 ;
 ; Build on Windows after scripts/build_go.sh has produced dist/go:
 ;   powershell -ExecutionPolicy Bypass -File scripts/build_windows_installer.ps1
@@ -47,6 +47,7 @@ Source: "{#PayloadDir}\flashcli-bundle.tar.gz"; DestDir: "{app}\payload"; Flags:
 ; x64-only installer: WSL2 is amd64 here, so the arm64 pair is not shipped.
 Source: "{#PayloadDir}\flashcli-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#PayloadDir}\flashserver-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
+Source: "{#PayloadDir}\sha256sums.txt"; DestDir: "{app}\payload"; Flags: ignoreversion
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut to the flashcli desktop client"; GroupDescription: "Additional icons:"
@@ -62,6 +63,9 @@ Filename: "{app}\flashcli-desktop.exe"; Description: "Launch flashcli desktop"; 
 const
   CrLf = #13#10;
 
+function SetupGetCurrentProcessId: Cardinal;
+external 'GetCurrentProcessId@kernel32.dll stdcall';
+
 var
   PurgeModels: Boolean;
   RemoveCLI: Boolean;
@@ -74,7 +78,11 @@ var
   ProgressCancelButton: TNewButton;
   ProgressCancelled: Boolean;
   SetupRunning: Boolean;
+  CancelWaitStarted: Boolean;
+  CancelRequestSent: Boolean;
+  CancelPath: String;
   WSLDirPage: TInputDirWizardPage;
+  WSLShutdownConsent: TNewCheckBox;
   UninstallForm: TSetupForm;
   CbAll, CbModels, CbCli, CbSettings, CbDistro: TCheckBox;
 
@@ -109,9 +117,38 @@ begin
     Result := Result + ' --purge-distro';
 end;
 
+procedure RequestSetupCancel;
+begin
+  if ProgressCancelled then
+    Exit;
+  CancelWaitStarted := True;
+  CancelRequestSent := False;
+  if not SaveStringToFile(CancelPath, 'cancel', False) then
+  begin
+    MsgBox('Could not send the cancellation request. Setup must remain open while the WSL operation finishes.' + #13#10 +
+      'Log: ' + StateDir + '\logs\setup.log', mbError, MB_OK);
+    Exit;
+  end;
+  ProgressCancelled := True;
+  CancelRequestSent := True;
+  ProgressCancelButton.Enabled := False;
+  ProgressPage.Msg1Label.Caption := 'Cancellation requested.' + #13#10#13#10 +
+    'Waiting for the setup engine to stop safely and record any active Store operation. The log remains available.';
+end;
+
 procedure ProgressCancelClick(Sender: TObject);
 begin
-  ProgressCancelled := True;
+  RequestSetupCancel;
+end;
+
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if SetupRunning then
+  begin
+    RequestSetupCancel;
+    Cancel := False;
+    Confirm := False;
+  end;
 end;
 
 { Keep the progress bar and Cancel button on the bottom row, right-aligned. }
@@ -161,11 +198,9 @@ var
   Title: TNewStaticText;
   Btn: TButton;
 begin
-  UninstallForm := CreateCustomForm();
+  UninstallForm := CreateCustomForm(540, 304, False, False);
   try
     UninstallForm.Caption := 'flashcli-desktop 卸载选项';
-    UninstallForm.ClientWidth := ScaleX(540);
-    UninstallForm.ClientHeight := ScaleY(304);
     UninstallForm.Position := poScreenCenter;
     UninstallForm.BorderStyle := bsDialog;
 
@@ -516,35 +551,6 @@ begin
   end;
 end;
 
-function CleanAsciiLog(const Value: String): String;
-var
-  I: Integer;
-  C: Char;
-begin
-  Result := '';
-  for I := 1 to Length(Value) do
-  begin
-    C := Value[I];
-    if (C = #13) or (C = #10) or (C = #9) or ((C >= ' ') and (C <= '~')) then
-      Result := Result + C;
-  end;
-end;
-
-function LogTail(const Path: String; MaxChars: Integer): String;
-var
-  S: String;
-  A: AnsiString;
-begin
-  Result := '';
-  if LoadStringFromFile(Path, A) then
-  begin
-    S := CleanAsciiLog(A);
-    if Length(S) > MaxChars then
-      S := Copy(S, Length(S) - MaxChars + 1, MaxChars);
-    Result := Trim(S);
-  end;
-end;
-
 function ClientAPIURL: String;
 var
   A: AnsiString;
@@ -575,9 +581,10 @@ end;
 
 function RunEnvironmentSetup: Boolean;
 var
-  ResultCode, Step, Total, DoneCode, Attempts: Integer;
+  ResultCode, Step, Total, DoneCode, Attempts, CancelWaitAttempts: Integer;
   StepText, Detail, ProgressPath, LogPath, ProgressLog, LastLog: String;
-  StepDone, HasDone, Started, LastDone: Boolean;
+  ProbePath: String;
+  StepDone, HasDone, Started, LastDone, CancelWaitTimedOut: Boolean;
   LastStep: Integer;
   LastText: String;
   WSLArgs: String;
@@ -588,13 +595,32 @@ begin
   SetupReboot := False;
   SetupRunning := False;
   ProgressCancelled := False;
+  CancelWaitStarted := False;
+  CancelRequestSent := False;
+  CancelWaitTimedOut := False;
+  CancelWaitAttempts := 0;
   LastElapsed := -1;
-  ProgressPath := ExpandConstant('{tmp}\flashserver-progress.txt');
+  ProgressPath := ExpandConstant('{tmp}\flashserver-progress-') +
+    IntToStr(SetupGetCurrentProcessId) + '.txt';
   LogPath := StateDir + '\logs\setup.log';
+  CancelPath := StateDir + '\logs\cancel-' +
+    GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-' +
+    IntToStr(SetupGetCurrentProcessId) + '.txt';
+  ProbePath := CancelPath + '.probe';
   DeleteFile(ProgressPath);
+  if FileExists(CancelPath) or FileExists(ProbePath) or
+     (not ForceDirectories(StateDir + '\logs')) or
+     (not SaveStringToFile(ProbePath, 'probe', False)) then
+  begin
+    SetupError := 'Cannot create the setup cancellation channel under ' + StateDir + '\logs.';
+    Exit;
+  end;
+  DeleteFile(ProbePath);
   WSLArgs := '';
   if Trim(WSLDirPage.Values[0]) <> '' then
     WSLArgs := ' --wsl-dir "' + WSLDirPage.Values[0] + '"';
+  if WSLShutdownConsent.Checked then
+    WSLArgs := WSLArgs + ' --allow-global-wsl-shutdown';
 
   ProgressPage.Msg1Label.Caption :=
     'Preparing the flashcli-desktop environment' + #13#10#13#10 +
@@ -604,11 +630,12 @@ begin
   ProgressPage.Show;
   LayoutProgressPage;
   ProgressCancelButton.Visible := True;
+  ProgressCancelButton.Enabled := True;
   try
     Started := Exec(
       ExpandConstant('{app}\payload\flashserver-setup.exe'),
       '--backend wsl --bin-dir "' + ExpandConstant('{app}\payload') + '"' + WSLArgs +
-        ' --progress-file "' + ProgressPath + '"',
+        ' --progress-file "' + ProgressPath + '" --cancel-file "' + CancelPath + '"',
       ExpandConstant('{app}'), SW_HIDE, ewNoWait, ResultCode);
     if not Started then
       SetupError := 'Could not start flashserver-setup.exe.'
@@ -624,17 +651,29 @@ begin
       begin
         LoadProgress(ProgressPath, Step, Total, StepText, StepDone, HasDone,
           DoneCode, ProgressLog);
-        if ProgressCancelled then
-        begin
-          SetupError := 'Setup was cancelled.';
-          Exec(ExpandConstant('{sys}\taskkill.exe'),
-            '/F /T /IM flashserver-setup.exe', '', SW_HIDE,
-            ewWaitUntilTerminated, ResultCode);
-          SetupRunning := False;
-          Break;
-        end;
         if HasDone then
           Break;
+        if CancelWaitStarted then
+        begin
+          if CancelRequestSent then
+            ProgressPage.Msg1Label.Caption := 'Cancellation requested.' + #13#10#13#10 +
+              'Waiting for the setup engine to report the active WSL or Store operation.' + #13#10 +
+              'Log: ' + LogPath
+          else
+            ProgressPage.Msg1Label.Caption := 'Cancellation could not be sent.' + #13#10#13#10 +
+              'Waiting briefly for the setup engine. It will not be terminated by this installer.' + #13#10 +
+              'Log: ' + LogPath;
+          Sleep(250);
+          Inc(CancelWaitAttempts);
+          if CancelWaitAttempts >= 1200 then
+          begin
+            CancelWaitTimedOut := True;
+            SetupRunning := False;
+            SetupError := 'The setup engine did not acknowledge cancellation within five minutes. It was left running so an active WSL operation would not be interrupted.';
+            Break;
+          end;
+          Continue;
+        end;
         Elapsed := Attempts div 4;
         if (Step > 0) and (Total > 0) then
         begin
@@ -676,14 +715,15 @@ begin
         Inc(Attempts);
         if Attempts > 21600 then
         begin
-          SetupError := 'Timed out after 90 minutes while waiting for setup.';
-          Break;
+          RequestSetupCancel;
+          CancelWaitAttempts := 0;
+          Continue;
         end;
       end;
       if HasDone then
         SetupRunning := False;
 
-      if SetupError = '' then
+      if (SetupError = '') and (not ProgressCancelled) then
       begin
         if DoneCode = 3 then
         begin
@@ -716,10 +756,30 @@ begin
   finally
     ProgressCancelButton.Visible := False;
     ProgressPage.Hide;
+    if ProgressPath <> '' then
+      DeleteFile(ProgressPath);
   end;
 
-  if ProgressCancelled then
+  if CancelWaitTimedOut then
+  begin
+    if CancelRequestSent then
+      MsgBox('The setup engine did not acknowledge cancellation within five minutes. It was left running so an active WSL or Store operation would not be terminated.' + #13#10#13#10 +
+        'Wait for it to finish and review the log before retrying: ' + LogPath,
+        mbInformation, MB_OK)
+    else
+      MsgBox('The cancellation request could not be sent and the setup engine did not finish within five minutes. It was left running so an active WSL or Store operation would not be terminated.' + #13#10#13#10 +
+        'Wait for it to finish and review the log before retrying: ' + LogPath,
+        mbInformation, MB_OK);
     Abort;
+  end;
+  if ProgressCancelled then
+  begin
+    if HasDone then
+      MsgBox('The setup engine acknowledged cancellation and reported its final status.' + #13#10#13#10 +
+        'Review the log before running Setup again: ' + LogPath,
+        mbInformation, MB_OK);
+    Abort;
+  end;
   if SetupReboot then
     MsgBox('WSL2 has been enabled, but Windows must be restarted before Ubuntu can be installed.' + #13#10#13#10 +
       'Restart the computer, then run flashcli-desktop Setup again to finish the installation.',
@@ -729,8 +789,7 @@ begin
     if SetupError = '' then
       SetupError := 'flashcli-desktop setup did not complete.';
     SetupError := SetupError + #13#10#13#10 +
-      'Log: ' + LogPath + #13#10#13#10 +
-      'Last output (ASCII only; see setup.log for full text):' + #13#10 + LogTail(LogPath, 1500);
+      'Review the full setup diagnostics at:' + #13#10 + LogPath;
     MsgBox(SetupError, mbError, MB_OK);
   end;
 end;
@@ -749,17 +808,6 @@ begin
   end;
   if CurStep = ssPostInstall then
     SetupOK := RunEnvironmentSetup;
-end;
-
-{ Kill the setup engine if the wizard is closed or cancelled while it runs. }
-procedure DeinitializeSetup;
-var
-  ResultCode: Integer;
-begin
-  if SetupRunning then
-    Exec(ExpandConstant('{sys}\taskkill.exe'),
-      '/F /T /IM flashserver-setup.exe', '', SW_HIDE,
-      ewWaitUntilTerminated, ResultCode);
 end;
 
 procedure InitializeWizard;
@@ -789,6 +837,14 @@ begin
     'flashcli-desktop runs inside WSL2. The Ubuntu disk holds model weights and runtimes, so choose a drive with at least 30 GB free. The default is a sibling of the installation directory (flashcli-desktop-wsl), or %LOCALAPPDATA%\flashcli-desktop-wsl when installing under Program Files; leave it empty to keep the WSL default.',
     False, '');
   WSLDirPage.Add('WSL data directory (leave empty for the WSL default):');
+  WSLShutdownConsent := TNewCheckBox.Create(WSLDirPage);
+  WSLShutdownConsent.Parent := WSLDirPage.Surface;
+  WSLShutdownConsent.Left := ScaleX(0);
+  WSLShutdownConsent.Top := ScaleY(190);
+  WSLShutdownConsent.Width := WSLDirPage.Surface.Width;
+  WSLShutdownConsent.Height := ScaleY(55);
+  WSLShutdownConsent.Caption := 'If moving an existing FlashServer distribution requires it, I authorize stopping ALL running WSL distributions. Their running processes will end.';
+  WSLShutdownConsent.Checked := False;
 end;
 
 function DefaultWSLDir: String;
