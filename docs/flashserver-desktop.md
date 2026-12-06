@@ -72,6 +72,9 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   installs the application and **prepares** the model bundles; it does not start
   them. 应用配置 writes the flashserver gateway connection
   (`http://<host>:8790/v1`) and runs `setup.scripts`; it never starts a model.
+  The detail actions are **安装/重新安装**, **应用配置/重新配置应用**, and
+  **卸载**; there is no app start/stop or running state. The gateway connection
+  is shown for prepared and configured apps.
   The daemon rejects an install without an explicit decision
   (`install_command: client | run | skip`). Progress streams into the detail pane;
   progress text and the banner name the model id, never the internal bundle ref.

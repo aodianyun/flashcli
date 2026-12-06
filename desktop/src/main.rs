@@ -539,14 +539,13 @@ enum Event {
     AppCover(String, Option<Vec<u8>>),
     AppDetail(Value),
     AppDetailError(String),
-    /// Fresh local state for one app (None = not installed). Lets 启动/停止/卸载
+    /// Fresh local state for one app (None = not installed). Lets install/configure/uninstall
     /// update the UI immediately without waiting for the FlashHub manifest.
     AppLocal { key: String, state: Option<Value> },
     AppAction(String, Result<String, String>),
     AppJob { verb: String, reference: String, line: String, running: bool },
     AppJobId { reference: String, id: String },
     ModelJobId(String),
-    AppModelLog { key: String, lines: Vec<String> },
     ModelOptions { reference: String, result: Result<Value, String> },
     ModelOptionsSaved { reference: String, result: Result<Value, String> },
     WslApplied(Result<String, String>),
@@ -732,7 +731,7 @@ struct AppUninstallPrompt {
 struct AppJobState {
     job_id: String,
     verb: String,
-    /// Current step: 安装应用 / 准备模型 / 启动模型 / 完成.
+    /// Current step: 安装应用 / 准备模型 / 配置应用 / 完成.
     phase: String,
     /// 0-100 when the daemon reports a percentage; None = indeterminate.
     percent: Option<f32>,
@@ -788,9 +787,6 @@ pub struct App {
     app_uninstall: Option<AppUninstallPrompt>,
     /// Install/prepare progress per application ref (org/name:version).
     app_jobs: HashMap<String, AppJobState>,
-    /// Recent serve-log lines for apps started by the daemon (restore), keyed
-    /// by app ref. Desktop-initiated jobs already stream their own log.
-    app_model_logs: HashMap<String, Vec<String>>,
     last_app_poll: Instant,
     last_apps_poll: Instant,
     /// Full install log shown in a dialog: (title, text).
@@ -890,7 +886,6 @@ impl App {
             app_setup: None,
             app_uninstall: None,
             app_jobs: HashMap::new(),
-            app_model_logs: HashMap::new(),
             last_app_poll: Instant::now(),
             last_apps_poll: Instant::now(),
             app_log_dialog: None,
@@ -1320,7 +1315,7 @@ impl App {
                 Event::AppDetail(detail) => {
                     self.app_detail = Some(detail);
                     // Refresh the local state immediately; this also repairs a
-                    // state left as starting/preparing by an interrupted run.
+                    // state left as installing/preparing by an interrupted run.
                     self.refresh_app_state(ctx);
                 }
                 Event::AppLocal { key, state } => {
@@ -1336,9 +1331,6 @@ impl App {
                 }
                 Event::ModelJobId(id) => {
                     self.model_job_id = id;
-                }
-                Event::AppModelLog { key, lines } => {
-                    self.app_model_logs.insert(key, lines);
                 }
                 Event::AppAction(what, result) => match result {
                     Ok(msg) => {
@@ -1538,12 +1530,12 @@ impl App {
             .unwrap_or("");
         let selected_transitional = matches!(
             detail_state,
-            "starting" | "stopping" | "preparing" | "installing" | "configuring"
+            "preparing" | "installing" | "configuring"
         );
         let list_transitional = self.apps.iter().any(|app| {
             matches!(
                 app["state"].as_str(),
-                Some("starting" | "stopping" | "preparing" | "installing" | "configuring")
+                Some("preparing" | "installing" | "configuring")
             )
         });
         let has_running_job = self.app_jobs.values().any(|job| job.running);
@@ -1553,15 +1545,6 @@ impl App {
         if (selected_transitional || has_running_job) && self.last_app_poll.elapsed() >= Duration::from_millis(900) {
             self.last_app_poll = Instant::now();
             self.refresh_app_state(ctx);
-            if let Some(detail) = detail.as_ref() {
-                let (org, name, version) = app_identity(detail);
-                let key = app_reference(&org, &name, &version);
-                if app_model_log_ready(detail_state) {
-                    if let Some(model) = app_model_ref(detail) {
-                        spawn_app_model_log(self.tx.clone(), ctx.clone(), key, model);
-                    }
-                }
-            }
         }
         if list_transitional && self.last_apps_poll.elapsed() >= Duration::from_secs(5) {
             self.last_apps_poll = Instant::now();
@@ -1580,10 +1563,7 @@ impl App {
                     .filter(|s| !s.is_empty())
                     .or_else(|| detail["manifest"]["name"].as_str())
                     .unwrap_or("应用");
-                let model = app_model_ref(detail).unwrap_or_else(|| "模型".to_string());
-                return Some(format!(
-                    "正在{verb} {display} 应用 · 模型 {model} {verb}中"
-                ));
+                return Some(format!("正在{verb} {display} 应用"));
             }
         }
         let app = self.apps.iter().find(|app| {
@@ -2285,7 +2265,7 @@ impl App {
         let installed = !local_state.is_empty();
         let transitional = matches!(
             local_state.as_str(),
-            "installing" | "preparing" | "configuring" | "starting" | "stopping"
+            "installing" | "preparing" | "configuring"
         );
         let connection_base = detail["local"]["connection"]["base_url"]
             .as_str()
@@ -2337,8 +2317,8 @@ impl App {
         // The daemon may not have written the app state on the first install
         // poll yet; an active job still has status to show.
         let show_status = installed || busy;
-        // One install at a time: preparing/starting two applications at once
-        // would fight over disk, ports and GPU memory.
+        // One install at a time: preparing two applications at once would
+        // fight over disk, ports and GPU memory.
         let other_install = self
             .app_jobs
             .iter()
@@ -2399,7 +2379,7 @@ impl App {
         let mut open_log = false;
         let mut cancel_job_id: Option<String> = None;
         let wait_hint = "已有应用正在安装，请等待完成";
-        let can_start = installed;
+        let can_configure = installed;
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             let install_label = if installed { "重新安装" } else { "安装" };
@@ -2422,7 +2402,7 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    !blocked && !transitional && can_start,
+                    !blocked && !transitional && can_configure,
                     egui::Button::new("应用配置"),
                 )
                 .on_disabled_hover_text(if other_install { wait_hint } else { "" })
@@ -2467,7 +2447,7 @@ impl App {
             });
             // The single place where the model connection is shown: one field
             // per row, each with its own copy button.
-            if local_state == "ready" {
+            if matches!(local_state.as_str(), "prepared" | "ready") {
                 if let Some(base) = &connection_base {
                     ui.add_space(6.0);
                     egui::Grid::new(format!("app-connection-{job_key}"))
@@ -2563,11 +2543,6 @@ impl App {
                     .small()
                     .weak(),
                 );
-                if let Some(lines) = self.app_model_logs.get(&job_key) {
-                    for line in lines.iter().rev().take(4).rev() {
-                        ui.label(egui::RichText::new(line).monospace().small().weak());
-                    }
-                }
             } else if let Some(err) = &last_error {
                 ui.label(egui::RichText::new(err).small().color(danger));
             } else if !transitional {
@@ -4919,7 +4894,7 @@ impl App {
         };
         let dark = ctx.style().visuals.dark_mode;
         let mut close = false;
-        let mut start_with: Option<Vec<String>> = None;
+        let mut configure_with: Option<Vec<String>> = None;
         let mut checked: Vec<bool> = prompt.scripts.iter().map(|(_, c)| *c).collect();
         modal_backdrop(ctx, dark, &mut close);
         egui::Window::new("app_setup_dialog")
@@ -4937,9 +4912,9 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(if prompt.rerun {
-                            "应用配置"
+                            "重新配置应用"
                         } else {
-                            "启动应用"
+                            "配置应用"
                         })
                         .size(16.0)
                         .strong(),
@@ -4966,9 +4941,9 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(if prompt.rerun {
-                        "模型保持运行；确认后将按顺序重新执行所选的配置脚本，使配置与当前接入地址一致。"
+                        "确认后将按顺序重新执行所选的配置脚本，使配置与当前接入地址一致。"
                     } else {
-                        "该应用声明了配置脚本：模型启动完成后会按顺序执行。每次启动都需要确认。"
+                        "该应用声明了配置脚本：模型准备完成后会按顺序执行。每次安装/配置都需要确认。"
                     })
                     .small()
                     .weak(),
@@ -5003,8 +4978,8 @@ impl App {
                     }
                     if !prompt.rerun {
                         ui.add_space(8.0);
-                        if button(ui, "跳过脚本并启动").clicked() {
-                            start_with = Some(Vec::new());
+                        if button(ui, "跳过脚本并继续").clicked() {
+                            configure_with = Some(Vec::new());
                         }
                     }
                     ui.add_space(8.0);
@@ -5014,7 +4989,7 @@ impl App {
                                 egui::RichText::new(if prompt.rerun {
                                     "执行配置"
                                 } else {
-                                    "执行并启动"
+                                    "执行并继续"
                                 })
                                 .color(egui::Color32::WHITE),
                             )
@@ -5030,7 +5005,7 @@ impl App {
                             .filter(|(_, run)| **run)
                             .map(|((script, _), _)| script.key.clone())
                             .collect();
-                        start_with = Some(keys);
+                        configure_with = Some(keys);
                     }
                 });
             });
@@ -5042,7 +5017,7 @@ impl App {
         if close {
             self.app_setup = None;
         }
-        if let Some(keys) = start_with {
+        if let Some(keys) = configure_with {
             self.app_setup = None;
             self.set_app_local_state(
                 &prompt.org,
@@ -5338,7 +5313,7 @@ impl App {
                 ui.add_space(12.0);
                 ui.label(
                     egui::RichText::new(format!(
-                        "卸载 {}？应用内模型会先停止。",
+                        "卸载 {}？应用状态和配置会被移除，模型缓存默认保留。",
                         prompt.display_name
                     ))
                     .strong(),
@@ -7350,7 +7325,7 @@ fn default_app_bundles(manifest: &Value) -> Vec<String> {
 /// The application is installed on the client OS, so the desktop runs the
 /// command itself and tells the daemon `client` (already handled) or `skip`
 /// (do not run it). The daemon gets the client platform for the manifest check
-/// and only prepares/starts the models.
+/// and only installs the application and prepares its models.
 fn app_install_body(version: &str, ran_script: bool, force: bool) -> Value {
     serde_json::json!({
         "version": version,
@@ -7366,7 +7341,6 @@ fn app_state_badge(state: &str, ui: &egui::Ui) -> Option<(&'static str, egui::Co
     Some(match state {
         "ready" => ("已配置", green(ui)),
         "prepared" => ("已安装", ui.visuals().weak_text_color()),
-        "stopped" => ("已停止", ui.visuals().weak_text_color()),
         "failed" => ("失败", red(ui)),
         "canceled" => ("已取消", ui.visuals().weak_text_color()),
         "preparing" => ("准备中…", accent(ui)),
@@ -7499,16 +7473,8 @@ fn transitional_verb(state: &str) -> Option<&'static str> {
         "preparing" => Some("准备"),
         "installing" => Some("安装"),
         "configuring" => Some("配置"),
-        "starting" => Some("启动"),
-        "stopping" => Some("停止"),
         _ => None,
     }
-}
-
-/// A model serve log only exists once the app's model is starting/stopping.
-/// Polling it during install/prepare/configuring only produces 404s.
-fn app_model_log_ready(state: &str) -> bool {
-    matches!(state, "starting" | "stopping")
 }
 
 fn app_model_ref(detail: &Value) -> Option<String> {
@@ -7647,36 +7613,6 @@ fn spawn_app_state(
             }
             Err(_) => {}
         }
-        ctx.request_repaint();
-    });
-}
-
-/// Poll the serve log of a model started by the daemon (restore/start) so the
-/// status card has content even without a desktop job.
-fn spawn_app_model_log(
-    tx: Sender<Event>,
-    ctx: egui::Context,
-    key: String,
-    reference: String,
-) {
-    std::thread::spawn(move || {
-        let params = vec![
-            ("kind", "model".to_string()),
-            ("model", reference),
-            ("lines", "6".to_string()),
-        ];
-        let lines = get_json_query("/api/v1/logs", &params)
-            .map(|v| {
-                v["lines"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|line| line.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let _ = tx.send(Event::AppModelLog { key, lines });
         ctx.request_repaint();
     });
 }

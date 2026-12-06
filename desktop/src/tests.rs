@@ -660,10 +660,10 @@ fn app_setup_scripts_reads_the_manifest() {
 
 #[test]
 fn transitional_states_and_model_ref() {
-    // New records use install/prepare/configure; legacy start/stop records may
-    // still exist and must stay disabled until the next action rewrites them.
-    assert_eq!(transitional_verb("starting"), Some("启动"));
-    assert_eq!(transitional_verb("stopping"), Some("停止"));
+    // App lifecycle is install/prepare/configure; legacy start/stop records
+    // are ignored rather than shown as a live app action.
+    assert_eq!(transitional_verb("starting"), None);
+    assert_eq!(transitional_verb("stopping"), None);
     assert_eq!(transitional_verb("configuring"), Some("配置"));
     assert_eq!(transitional_verb("preparing"), Some("准备"));
     assert_eq!(transitional_verb("ready"), None);
@@ -676,16 +676,6 @@ fn transitional_states_and_model_ref() {
         "manifest": {"model": {"bundles": [{"model": "xym/fallback:1.0.0", "default": true}]}}
     });
     assert_eq!(app_model_ref(&fallback).as_deref(), Some("xym/fallback:1.0.0"));
-}
-
-#[test]
-fn model_log_poll_only_runs_once_the_model_can_start() {
-    for state in ["installing", "preparing", "configuring", "ready", ""] {
-        assert!(!app_model_log_ready(state), "{state}");
-    }
-    for state in ["starting", "stopping"] {
-        assert!(app_model_log_ready(state), "{state}");
-    }
 }
 
 #[test]
