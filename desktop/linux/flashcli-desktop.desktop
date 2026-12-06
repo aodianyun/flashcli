@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=flashcli Desktop
+Comment=Manage FlashServer models and applications
+Exec=flashcli-desktop
+Icon=flashcli-desktop
+Terminal=false
+Categories=Utility;
+StartupWMClass=flashcli-desktop

@@ -2,9 +2,11 @@
 
 <p align="right"><a href="flashserver-desktop.md">English</a> · <strong>简体中文</strong></p>
 
-Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 WebView，无控制台窗口）。
-实时状态走 `/api/v1/ws`，命令走 HTTP。每个 Windows 会话只运行一个实例：再次启动会唤醒
-已有窗口并退出。安装与自行构建见 [../desktop/README.md](../desktop/README.md)。
+Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不用 WebView，无控制台窗口）。
+实时状态走 `/api/v1/ws`，命令走 HTTP。每个用户会话只运行一个实例：再次启动会尝试
+唤醒已有窗口并退出。Linux 使用共享 `flashserver` 运行时和 systemd 服务；客户端可用
+`--api-url` 或 `FLASHCLI_DESKTOP_API_URL` 指向非默认端点。
+安装与自行构建见 [../desktop/README.md](../desktop/README.md)。
 
 ## 功能
 
@@ -13,18 +15,19 @@ Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 Web
 - **状态** —— GPU/显存/CPU/内存卡片与 5 分钟曲线、服务与磁盘卡片、当前 API 地址。
 - **模型** —— 本地缓存 + FlashHub 搜索；分开展示 Bundle / 运行时 / 权重大小；
   磁盘预加载/卸载、磁盘 preload 状态、调度器 resident 状态（`starting`、`ready`、`busy`、`stopping`）
-  与活动请求数；多选清理。本地行以 `weights_repo` 显示模型名，bundle ref
-  （`namespace/name:version`）作为次要文本；详情展示 Bundle ref、上游模型/来源/revision
-  的映射关系、能力、owned_by、大小、变体和缓存路径。加载输入框接受 FlashHub 模型 ID（`namespace/model`）或本地模型名称，本地名称解析为对应缓存 bundle ref，未知值交给服务端按 FlashHub 模型解析。已缓存模型
-  还提供 **更多 → 重新同步**，点击后弹出确认框：默认勾选「重新从 FlashHub 获取该模型的 bundle ref」，
-  会跳过缓存别名重新解析模型 ID（别名默认一直保留，只有这里显式刷新），存在新的默认版本时下载新版本（旧版本缓存保留）；
-  不勾选则强制重新下载当前固定 ref，仅用于可变 revision 的修复。模型运行中时不可用，正常更新应发布新的
+  与活动请求数；多选清理。本地行显示规范化的对外 model id（`namespace/model:version`），并以接口返回的展示字段
+  `bundle_ref` 作为次要文本；详情展示 model id、bundle ref、上游模型/来源/revision
+  的映射关系、能力、owned_by、大小、变体和缓存路径。加载输入框接受 FlashHub 模型 ID（`namespace/model[:version]`）或本地模型名称，本地名称解析为对应 model id，未知值交给服务端按 FlashHub 模型解析。已缓存模型
+  还提供 **更多 → 重新同步**，点击后弹出确认框：默认勾选「重新从 FlashHub 解析该模型」，
+  会跳过缓存别名重新解析模型 ID（别名默认一直保留，只有这里显式刷新），存在新的默认版本时下载新版本；其他已缓存版本仍会列出，同一 model+version 若解析出不同 ref，会在未 loaded/busy 时替换旧 ref；
+  不勾选则强制重新下载当前版本，仅用于可变 revision 的修复。模型运行中时不可用，正常更新应发布新的
   bundle 版本。使用 → **请求测试** 会立即打开 **请求日志** 窗口：先显示 POST URL/请求体、
   实时耗时和“请求已发送”状态，请求结束后追加响应或错误体与最终耗时。窗口一直保留到手动关闭
   （复制/关闭/×）；状态栏只保留一行摘要。推理由网关提供，resident 由调度器按需启动；
   桌面不提供应用级模型启停。FlashHub 搜索按**模型**展示：行内显示 `model_name`（如
-  `ibm-granite/granite-4.0-h-350m`）、bundle 仓库、发布方/平台、分类、版本/版本数、下载数、
-  更新时间，以及同一模型 ID 的仓库数（硬件标签见悬停提示）；行内提供等宽 **复制**（完整
+  `ibm-granite/granite-4.0-h-350m`）、分类、版本/版本数、下载数、更新时间（硬件标签见
+  悬停提示）；同一个模型可能有多个 bundle 仓库和发布组织，因此列表不显示某一个仓库或
+  发布方，避免误导。行内提供等宽 **复制**（完整
   模型名，可直接用于 OpenAI 调用）、**预加载**（已缓存时变为红色 **卸载**，与本地模型一致）
   和 **详情** 按钮；**详情** 会按需读取最新版本、**预估大小**、文件数、下载数、更新时间和
   硬件（列表接口不返回大小/版本）。设备未绑定组织
@@ -34,25 +37,27 @@ Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 Web
   版本 · domain、简介；搜索与 domain 过滤各占一行；分类顺序固定为
   全部、通用Agent、专用Agent、音视频制作，其余 domain 按字母序追加）+ 详情区展示能拿到的信息
   （组织/下载量/状态、简介、supported OS/arch、各平台安装命令、依赖模型与
-  serve options、本地状态与模型、网关接入地址），并支持安装/配置/卸载；数据全部来自
+  serve options、本地状态与模型（仅应用层 model id；bundle ref 不对外）、网关接入地址），并支持安装/配置/卸载；数据全部来自
   `flashserver` 的 `/api/v1/apps`。应用列表和 manifest 每次请求都从 FlashHub 实时获取
   （本地不缓存 manifest）；桌面端在内存中保留当前列表/详情，修改 manifest 后请点
   「刷新」或重新选择应用。应用版本不可变，应发布新版本而不是原地修改。点「安装」会先展示
   manifest 的安装步骤：脚本在
   **客户端 OS 本地执行**（Windows 应用装在 Windows，不在 WSL；其他系统用 `sh -c`），
   安装包 URL（.exe/.msi/.dmg/.pkg）在确认后**下载并运行**，普通页面链接在浏览器打开；
-  只有选择「运行脚本并安装 / 下载并安装」才会执行，「跳过」则只准备模型。安装只负责
-  安装应用并**准备**模型 bundle，**不会启动**模型；「应用配置」是单独操作，写入 flashserver
-  网关连接（`http://<host>:8790/v1`）并执行 `setup.scripts`，同样不会启动模型。守护进程
+  只有选择「运行脚本并安装 / 下载并安装」才会执行，「跳过」则只准备模型。应用生命周期是
+  **安装安装包 -> 准备模型 -> 执行配置**，没有应用启停步骤；安装只负责安装应用并**准备**
+  模型，**不会启动**模型；「应用配置」是单独操作，写入 flashserver 网关连接
+  （`http://<host>:8790/v1`）并执行 `setup.scripts`，同样不会启动模型。应用配置使用应用层
+  模型 id（如 `google/...`），不会写入内部 bundle ref。守护进程
   收到缺少 `install_command`（`client`/`run`/`skip`）的安装请求会拒绝执行。平台校验与
   命令选择使用客户端 OS/arch（`client_os`/`client_arch`）。若 manifest 声明
   `setup.scripts`，应用配置时会弹出确认框选择要执行的脚本；按顺序执行，先校验 `sha256`，
   并把客户端 home 映射到 WSL 写入应用配置。确认的脚本定义、key 与客户端 home 会被保存。
-  某个脚本失败会记录日志、显示在应用上并停止后续脚本；已安装的应用还提供「应用配置」
-  按钮，可重跑脚本。最近一次配置输出会保存在应用上（`last_log`）。
-  安装进度直接显示在详情区；同一时间只安装一个应用：
+  某个脚本失败会记录日志、显示在应用上并停止后续脚本；详情区提供「应用配置」按钮，
+  可重跑选中的脚本。最近一次配置输出会保存在应用上（`last_log`）。
+  安装进度直接显示在详情区；进度文本与横幅使用模型 id，绝不显示内部 bundle ref。同一时间只安装一个应用：
   安装中的卡片显示「安装中 · 阶段 xx%」与进度条，页面顶部显示安装横幅，其他应用的操作被禁用。
-  domain 分类取自接口返回，不再写死。
+  domain/分类取自接口返回（FlashHub 的 `category` 会归一为 `domain`），不再写死。
   卸载会删除安装记录；勾选「同时删除模型缓存」会额外删除该应用的
   bundle/权重缓存（重新安装需重新下载），但不会卸载应用自身安装的程序与数据。
   日志分三类：应用安装/准备日志（详情区显示最近 8 行，点「查看完整日志」看全部、可复制）、
@@ -77,12 +82,15 @@ Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 Web
 
 - 下载串行执行：有任务进行中时禁用加载/下载。对 resident 模型发起强制预加载返回
   HTTP 409，需先卸载。
-- 进度（Bundle 同步、运行时、权重）显示 bundle ref、阶段、字节数和百分比；校验失败的
+- 进度（Bundle 同步、运行时、权重）显示 model id、阶段、字节数和百分比；校验失败的
   下载会自动重试。
 - 模型大小 = Bundle + 该模型运行时 + 权重。权重按 `source/repo@revision` 跨版本共享
   （合计按权重 key 去重）；每个 bundle 版本有独立的运行时目录。
 - 设置中通过 `PATCH /api/v1/settings {"mirror":{"enabled":true}}` 切换国内镜像，
-  并只清理共享缓存（下载缓存、基础 Python、uv）；Bundle/权重/运行时在模型页清理。
+  并只清理共享缓存（下载缓存、基础 Python、uv，以及旧设备或无法识别旧 marker 的模型
+  缓存）；当前模型的 Bundle/权重/运行时在模型页清理。磁盘占用面板把旧设备模型缓存单独
+  显示为 `stale_models` 行；它已计入 Bundle/权重/运行时，因此仅作展示，清理对话框将其
+  计入共享缓存大小而不是总量。
 
 ## Windows UI 验收测试
 
@@ -91,13 +99,14 @@ Windows 安装包内置 `flashcli-desktop.exe`（Rust + egui/eframe，不用 Web
 `LOCALAPPDATA`，不会改动正常桌面连接状态。
 
 前置条件：release 版 `desktop/target/release/flashcli-desktop.exe`、健康的
-`flashserver`（可见 NVIDIA GPU），以及**三个**已缓存的可 serve 模型：前两个用于
+`flashserver`（可见 NVIDIA GPU），以及**三个**已缓存的可 serve model id（来自
+`GET /api/v1/models`，不是 bundle ref）：前两个用于
 调度/UI，第三个用于卸载流程的一次性模型。第一个模型在开始时必须不是 resident
 （重启服务或使用新服务）。推荐通过 `desktop` profile 执行：
 
 ```powershell
 $env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
-$env:FLASHCLI_DESKTOP_MODELS = "xym/ernie45_0p3b_rtx:1.0.0,xym/hunyuan_05b_instruct_rtx:1.0.0,xym/granite-4.0-h-350m:1.0.0"
+$env:FLASHCLI_DESKTOP_MODELS = "namespace/model:version,namespace/model:version,namespace/model:version"
 bash scripts/test.sh desktop
 ```
 
@@ -132,7 +141,7 @@ powershell -ExecutionPolicy Bypass -File tests/e2e/desktop/verify_desktop_ui.ps1
 
 | 流程 | 验证内容 |
 |------|----------|
-| `preload` | 重新同步确认框（强制 preload；默认从 FlashHub 重新解析 bundle ref）、真实修复拉取（删除一个权重文件后点击详情「加载」）、按模型名称手动加载。 |
+| `preload` | 重新同步确认框（强制 preload；默认从 FlashHub 重新解析模型发布）、真实修复拉取（删除一个权重文件后点击详情「加载」）、按模型名称手动加载。 |
 | `models` | 未运行模型：详情 → 参数（`恢复默认`/`保存`/关闭）。 |
 | `unload` | resident 的一次性模型：卸载对话框取消；非取消模式走真实停止/删除。 |
 | `app` | 真实应用生命周期：列表 → 选择 → 安装（daemon 任务；外部 npm 安装脚本走产品自带的「跳过脚本」路径）→ 配置（首次）→ 配置（重跑）→ 卸载 → 重装 → 配置 → 再卸载。完整日志、配置、卸载对话框都会被真实点击。 |
@@ -185,10 +194,17 @@ token 的情况下直接暴露 API。
 
 ## 设置与文件
 
-- `%LOCALAPPDATA%\flashcli-desktop\settings.json` —— 主题、防火墙端口、停止时是否关闭 WSL。
-- `%LOCALAPPDATA%\flashcli-desktop\distro.txt` —— 客户端控制的 WSL 发行版
-  （`flashserver_ubuntu`，或旧 `Ubuntu`）。
-- `%LOCALAPPDATA%\flashcli-desktop\api-url.txt` —— 守护进程地址（可能不是默认端口）。
+桌面端**不持久化应用/模型数据**：已安装应用、模型就绪、安装/任务进度和日志都从
+flashserver（`/api/v1/*`）读取，只在内存中用于展示。下面这些文件只保存连接与 UI
+偏好，桌面端不会写自己的应用/模型数据库。
+
+- Windows：`%LOCALAPPDATA%\flashcli-desktop\settings.json` —— 主题、防火墙端口、
+  停止时是否关闭 WSL；`distro.txt` —— 客户端控制的 WSL 发行版
+  （`flashserver_ubuntu`，或旧 `Ubuntu`）；`api-url.txt` —— 守护进程地址
+  （可能不是默认端口）。
+- Linux：`~/.config/flashcli-desktop/settings.json` —— 主题；
+  `~/.config/flashcli-desktop/api-url.txt` —— 可选的守护进程地址。没有该文件时
+  客户端读取 `/etc/flashserver/api-url`，再回退到 `http://127.0.0.1:8790`。
 
 主题默认深色，启动时直接应用（不受 Windows 应用主题影响）。服务状态与开机启动相互
 独立：停止不会关闭开机启动，开自启也不会启停服务。服务按钮走 `wsl.exe`（不需要 UAC）；

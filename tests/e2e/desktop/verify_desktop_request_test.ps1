@@ -180,9 +180,9 @@ try { $health = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/health") -Timeo
 if ($health.status -ne "ok") { throw "flashserver is not healthy" }
 $models = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
 $chat = @($models.models | Where-Object { @($_.capabilities) -contains "openai.chat" } | Select-Object -First 1)
-if (-not $ModelRef) { $ModelRef = if ($chat.Count -gt 0) { [string]$chat[0].ref } else { "" } }
+if (-not $ModelRef) { $ModelRef = if ($chat.Count -gt 0) { [string]$chat[0].model } else { "" } }
 if (-not $ModelRef) { throw "no cached chat model on flashserver; preload one first" }
-if (@($models.models | Where-Object { $_.ref -eq $ModelRef -and (@($_.capabilities) -contains "openai.chat") }).Count -eq 0) { throw "model not cached or not chat-capable: $ModelRef" }
+if (@($models.models | Where-Object { $_.model -eq $ModelRef -and (@($_.capabilities) -contains "openai.chat") }).Count -eq 0) { throw "model not cached or not chat-capable: $ModelRef" }
 if (-not (Test-Path $Exe)) { throw "missing desktop binary: $Exe" }
 
 $tempLocal = Join-Path ([System.IO.Path]::GetTempPath()) ("flashcli-request-test-" + [guid]::NewGuid().ToString("N"))

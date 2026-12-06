@@ -18,9 +18,10 @@ static API_BASE: OnceLock<String> = OnceLock::new();
 const STATE_DIR_NAME: &str = "flashcli-desktop";
 const LEGACY_STATE_DIR_NAME: &str = "FlashServer";
 
-/// Per-user Windows-side client state (settings, the WSL distro marker and the
-/// setup API URL). The legacy `FlashServer` directory is renamed on first use
-/// so an upgrade keeps its settings and the distro marker.
+/// Per-user client state (settings, the WSL distro marker and the setup API
+/// URL): `%LOCALAPPDATA%\flashcli-desktop` on Windows,
+/// `~/.config/flashcli-desktop` elsewhere. The legacy `FlashServer` directory
+/// is renamed on first use so an upgrade keeps its settings and distro marker.
 fn state_dir() -> Option<PathBuf> {
     if let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
         let dir = base.join(STATE_DIR_NAME);
@@ -35,20 +36,45 @@ fn state_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join(STATE_DIR_NAME))
 }
 
-/// The setup engine picks a free Windows port when the default 8790 is in a
-/// Hyper-V/WinNAT excluded range and records it here.
+/// The setup engine records the selected API URL for clients: `api-url.txt` in
+/// the per-user state dir (Windows installer) and `/etc/flashserver/api-url`
+/// (Linux package, world-readable) when the default port was busy.
 fn api_base() -> &'static str {
     API_BASE.get_or_init(|| {
-        if let Some(path) = state_dir().map(|dir| dir.join("api-url.txt")) {
-            if let Ok(text) = std::fs::read_to_string(path) {
-                let url = text.trim().trim_end_matches('/');
-                if url.starts_with("http://") || url.starts_with("https://") {
-                    return url.to_string();
-                }
+        pick_api_url(
+            std::env::var("FLASHCLI_DESKTOP_API_URL").ok(),
+            state_dir().map(|dir| dir.join("api-url.txt")),
+            Some(PathBuf::from("/etc/flashserver/api-url")),
+        )
+    })
+}
+
+/// Resolution order: env override, per-user file, system-wide file, default.
+fn pick_api_url(
+    env_url: Option<String>,
+    state_file: Option<PathBuf>,
+    system_file: Option<PathBuf>,
+) -> String {
+    if let Some(url) = env_url.as_deref().and_then(normalize_api_url) {
+        return url;
+    }
+    for path in [state_file, system_file].into_iter().flatten() {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Some(url) = normalize_api_url(&text) {
+                return url;
             }
         }
-        "http://127.0.0.1:8790".to_string()
-    })
+    }
+    "http://127.0.0.1:8790".to_string()
+}
+
+fn normalize_api_url(raw: &str) -> Option<String> {
+    let url = raw.trim().trim_end_matches('/');
+    if url.starts_with("http://") || url.starts_with("https://") {
+        Some(url.to_string())
+    } else {
+        None
+    }
 }
 
 fn api_addr() -> &'static str {
@@ -84,9 +110,10 @@ enum ModelTab {
     Hub,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct ModelRow {
     name: String,
+    bundle_ref: String,
     model_name: String,
     weights_source: String,
     weights_revision: String,
@@ -237,10 +264,46 @@ fn shared_weights_set(models: &[ModelRow]) -> HashSet<&str> {
     shared
 }
 
-/// The manual load field takes the model name shown in the local list (the
-/// upstream weights repo) or a FlashHub `namespace/model`. A cached row maps to
-/// its internal bundle ref so typing the visible name loads that exact ref;
-/// unknown values pass through to the server, which resolves hub model ids.
+/// Find the local cache row for a FlashHub catalog row. Local rows are keyed by
+/// the external model id; the catalog namespace/name is the bundle repo, not the
+/// model id. Use the bundle ref only as a last-resort display fallback.
+fn hub_local_model<'a>(
+    models: &'a [ModelRow],
+    model_name: &str,
+    version: &str,
+) -> Option<&'a ModelRow> {
+    let model_name = model_name.trim();
+    if model_name.is_empty() {
+        return None;
+    }
+    let version = version.trim();
+    let with_version = if version.is_empty() {
+        model_name.to_string()
+    } else {
+        format!("{model_name}:{version}")
+    };
+    if let Some(local) = models.iter().find(|m| m.name == with_version) {
+        return Some(local);
+    }
+    if let Some(local) = models.iter().find(|m| m.name == model_name) {
+        return Some(local);
+    }
+    if version.is_empty() {
+        let prefix = format!("{model_name}:");
+        return models.iter().find(|m| m.name.starts_with(&prefix));
+    }
+    let reference = format!("{model_name}:{version}");
+    if let Some(local) = models.iter().find(|m| m.bundle_ref == reference) {
+        return Some(local);
+    }
+    let prefix = format!("{model_name}:");
+    models.iter().find(|m| m.bundle_ref.starts_with(&prefix))
+}
+
+/// The manual load field takes the model name shown in the local list (a
+/// FlashHub model id) or a full `namespace/model` id. A cached row maps to its
+/// exact model id; unknown values pass through to the server, which resolves
+/// hub model ids.
 fn manual_load_ref(input: &str, models: &[ModelRow]) -> String {
     let text = input.trim();
     if text.is_empty() {
@@ -260,13 +323,9 @@ fn manual_load_ref(input: &str, models: &[ModelRow]) -> String {
 /// shown; the model list, API docs, and console live in Settings → About.
 fn usage_example(model: &ModelRow, gateway_v1: &str) -> String {
     let base = gateway_v1.trim_end_matches('/');
-    // The public contract uses the model id; a bundle ref is a test/legacy
-    // fallback. Local rows show the upstream model name as the model id.
-    let model_id = if model.model_name.trim().is_empty() {
-        model.name.as_str()
-    } else {
-        model.model_name.as_str()
-    };
+    // The public contract uses the model id; the upstream weights repository is
+    // metadata, not a request identifier.
+    let model_id = model.name.as_str();
     if model.can_chat() {
         format!(
             "curl {base}/chat/completions -H 'Content-Type: application/json' \\\n  -d '{{\"model\":\"{model_id}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello\"}}]}}'"
@@ -285,21 +344,20 @@ fn usage_example(model: &ModelRow, gateway_v1: &str) -> String {
     }
 }
 
-/// FlashHub model ids are the upstream model names; the bundle repo pins this
-/// organization's bundle when a model has more than one. Published bundles are
-/// `org/name:version`, so local paths and short `name:version` refs cannot be
-/// re-resolved.
+/// FlashHub model ids are the upstream model names; the bundle repo is an
+/// internal detail and the server resolves it. Local paths and short
+/// `name:version` refs cannot be re-resolved, so require
+/// `namespace/model:version` and send the model id only.
 fn hub_model_reference(row: &ModelRow) -> Option<(String, String)> {
-    let (repo, version) = row.name.rsplit_once(':')?;
+    let model = row.name.trim();
+    let (repo, version) = model.rsplit_once(':')?;
     let parts: Vec<&str> = repo.split('/').collect();
     if parts.len() != 2 || parts.iter().any(|p| p.is_empty()) || version.is_empty() {
         return None;
     }
-    let model = row.model_name.trim();
-    if model.is_empty() {
-        return None;
-    }
-    Some((model.to_string(), repo.to_string()))
+    // The external identifier is the model id; the server resolves the bundle
+    // repository itself (repo hint is optional).
+    Some((model.to_string(), String::new()))
 }
 
 /// Sum bundle and per-model runtime bytes, counting each shared weights key
@@ -338,7 +396,6 @@ struct HubRepo {
     namespace: String,
     name: String,
     model_name: String,
-    publisher: String,
     platform: String,
     tags: Vec<String>,
     version: String,
@@ -346,8 +403,6 @@ struct HubRepo {
     downloads: i64,
     updated: String,
     hardware: Vec<String>,
-    /// Repositories that publish the same upstream model id.
-    model_repos: i64,
 }
 
 /// One FlashHub catalog row opened in the detail dialog. The list response
@@ -377,23 +432,22 @@ fn hub_detail_target(repo: &HubRepo) -> (String, String) {
     (key, path)
 }
 
-/// Download request for one catalog row: the pinned bundle ref when FlashHub
-/// exposes a default version, otherwise the model id plus its bundle repo so the
-/// server resolves the current default.
+/// Download request for one catalog row: the upstream model id (pinned to the
+/// listed version when present) plus its bundle repository hint.
 fn hub_preload_request(repo: &HubRepo) -> Option<(String, Option<String>)> {
-    if !repo.namespace.is_empty() && !repo.name.is_empty() && !repo.version.is_empty() {
-        return Some((
-            format!("{}/{}:{}", repo.namespace, repo.name, repo.version),
-            None,
-        ));
+    let base = repo.model_name.trim();
+    if base.is_empty() {
+        return None;
     }
-    if !repo.model_name.is_empty() && !repo.namespace.is_empty() && !repo.name.is_empty() {
-        return Some((
-            repo.model_name.clone(),
-            Some(format!("{}/{}", repo.namespace, repo.name)),
-        ));
-    }
-    None
+    let version = repo.version.trim();
+    let model = if !version.is_empty() && !base.contains(':') {
+        format!("{base}:{version}")
+    } else {
+        base.to_string()
+    };
+    // The external identity is the model id; normal preload must not pin a
+    // publisher repo. An explicit advanced caller can still send a repo hint.
+    Some((model, None))
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -490,6 +544,8 @@ enum Event {
     AppLocal { key: String, state: Option<Value> },
     AppAction(String, Result<String, String>),
     AppJob { verb: String, reference: String, line: String, running: bool },
+    AppJobId { reference: String, id: String },
+    ModelJobId(String),
     AppModelLog { key: String, lines: Vec<String> },
     ModelOptions { reference: String, result: Result<Value, String> },
     ModelOptionsSaved { reference: String, result: Result<Value, String> },
@@ -511,6 +567,7 @@ enum Pending {
     DisableAutostart,
     Unload(String),
     Clean(Vec<String>),
+    #[allow(dead_code)]
     ApplyWsl,
     Quit,
 }
@@ -522,7 +579,7 @@ struct DialogState {
 }
 
 /// Confirmation for 重新同步. `refresh_hub` re-resolves the FlashHub model id to
-/// its current default bundle ref instead of re-pulling the pinned ref.
+/// its current published version instead of re-pulling the pinned version.
 struct ResyncDialog {
     model: ModelRow,
     /// (FlashHub model id, bundle repo) when the row is a published bundle.
@@ -557,6 +614,9 @@ enum InstallerKind {
     Msi,
     Dmg,
     Pkg,
+    AppImage,
+    Deb,
+    Rpm,
     /// A plain download page: opened in the browser, never fetched.
     Page,
 }
@@ -572,6 +632,12 @@ fn installer_kind(url: &str) -> InstallerKind {
         InstallerKind::Dmg
     } else if path.ends_with(".pkg") {
         InstallerKind::Pkg
+    } else if path.ends_with(".appimage") {
+        InstallerKind::AppImage
+    } else if path.ends_with(".deb") {
+        InstallerKind::Deb
+    } else if path.ends_with(".rpm") {
+        InstallerKind::Rpm
     } else {
         InstallerKind::Page
     }
@@ -590,6 +656,9 @@ fn installer_file_name(url: &str, kind: InstallerKind) -> String {
             InstallerKind::Msi => "installer.msi".to_string(),
             InstallerKind::Dmg => "installer.dmg".to_string(),
             InstallerKind::Pkg => "installer.pkg".to_string(),
+            InstallerKind::AppImage => "installer.AppImage".to_string(),
+            InstallerKind::Deb => "installer.deb".to_string(),
+            InstallerKind::Rpm => "installer.rpm".to_string(),
             _ => "installer.exe".to_string(),
         }
     } else {
@@ -597,12 +666,22 @@ fn installer_file_name(url: &str, kind: InstallerKind) -> String {
     }
 }
 
-/// True when this kind is downloaded and executed (not just opened).
+/// True when this installer kind is supported by the current build.
+fn installer_supported_here(kind: InstallerKind) -> bool {
+    match kind {
+        InstallerKind::Exe | InstallerKind::Msi => cfg!(windows),
+        InstallerKind::Dmg | InstallerKind::Pkg => cfg!(target_os = "macos"),
+        InstallerKind::AppImage | InstallerKind::Deb | InstallerKind::Rpm => {
+            cfg!(target_os = "linux")
+        }
+        InstallerKind::Page => false,
+    }
+}
+
+/// True when this kind is downloaded and executed (not just opened) on this
+/// platform.
 fn installer_is_runnable(kind: InstallerKind) -> bool {
-    matches!(
-        kind,
-        InstallerKind::Exe | InstallerKind::Msi | InstallerKind::Dmg | InstallerKind::Pkg
-    )
+    !matches!(kind, InstallerKind::Page) && installer_supported_here(kind)
 }
 
 /// One client-side setup script from the app manifest.
@@ -651,6 +730,7 @@ struct AppUninstallPrompt {
 /// Progress of the install/prepare job for one application.
 #[derive(Clone)]
 struct AppJobState {
+    job_id: String,
     verb: String,
     /// Current step: 安装应用 / 准备模型 / 启动模型 / 完成.
     phase: String,
@@ -658,6 +738,9 @@ struct AppJobState {
     percent: Option<f32>,
     running: bool,
     log: String,
+    /// External model id from daemon state (`/api/v1/apps`), used for the
+    /// banner. The internal bundle ref must never be shown.
+    model: Option<String>,
 }
 
 /// A downloaded application cover, decoded into a UI texture.
@@ -743,6 +826,7 @@ pub struct App {
     load_pct: Option<f32>,
     job_ref: String,
     job_verb: String,
+    model_job_id: String,
     dialog: Option<DialogState>,
     resync_dialog: Option<ResyncDialog>,
     options_dialog: Option<OptionsDialog>,
@@ -841,6 +925,7 @@ impl App {
             load_pct: None,
             job_ref: String::new(),
             job_verb: String::new(),
+            model_job_id: String::new(),
             dialog: None,
             resync_dialog: None,
             options_dialog: None,
@@ -909,7 +994,10 @@ impl App {
                         self.loading = false;
                         self.load_pct = None;
                         self.load_message.clear();
-                        self.load_status = "服务已停止".into();
+                        self.load_status = format!(
+                            "无法连接 flashserver（{}）：可能未启动或端口被占用，查看「日志」",
+                            api_base()
+                        );
                         self.load_status_at = Some(Instant::now());
                     }
                 }
@@ -1241,6 +1329,14 @@ impl App {
                 Event::AppJob { verb, reference, line, running } => {
                     self.apply_app_job(&verb, &reference, &line, running);
                 }
+                Event::AppJobId { reference, id } => {
+                    if let Some(job) = self.app_jobs.get_mut(&reference) {
+                        job.job_id = id;
+                    }
+                }
+                Event::ModelJobId(id) => {
+                    self.model_job_id = id;
+                }
                 Event::AppModelLog { key, lines } => {
                     self.app_model_logs.insert(key, lines);
                 }
@@ -1276,6 +1372,7 @@ impl App {
         self.load_status_at = None;
         self.load_message.clear();
         self.load_pct = None;
+        self.model_job_id.clear();
         spawn_job(
             self.tx.clone(),
             ctx.clone(),
@@ -1319,6 +1416,7 @@ impl App {
             }
             "done" => {
                 self.loading = false;
+                self.model_job_id.clear();
                 self.load_pct = Some(100.0);
                 self.load_message.clear();
                 self.load_status = format!("{}完成", job.verb);
@@ -1326,7 +1424,23 @@ impl App {
             }
             "failed" => {
                 self.loading = false;
-                self.load_status = format!("{}失败：{}", job.verb, job.message);
+                self.model_job_id.clear();
+                // The banner shows one concise line; the full error (including
+                // mirror attempts) is in the 日志 tab.
+                let (summary, truncated) = error_summary(&job.message);
+                self.load_status = if truncated {
+                    format!("{}失败：{}（详见日志）", job.verb, summary)
+                } else {
+                    format!("{}失败：{}", job.verb, summary)
+                };
+                self.load_status_at = Some(Instant::now());
+            }
+            "canceled" => {
+                self.loading = false;
+                self.model_job_id.clear();
+                self.load_pct = None;
+                self.load_message.clear();
+                self.load_status = format!("{}已取消", job.verb);
                 self.load_status_at = Some(Instant::now());
             }
             _ => {}
@@ -1351,17 +1465,39 @@ impl App {
 
     /// Track install/prepare progress for one application.
     fn apply_app_job(&mut self, verb: &str, reference: &str, line: &str, running: bool) {
+        let model = self.app_job_model_for_key(reference);
         let job = self
             .app_jobs
             .entry(reference.to_string())
             .or_insert_with(|| AppJobState {
+                job_id: String::new(),
                 verb: verb.to_string(),
                 phase: default_app_job_phase(verb),
                 percent: None,
                 running: true,
                 log: String::new(),
+                model: model.clone(),
             });
+        if job.model.is_none() {
+            job.model = model;
+        }
         apply_job_event(job, verb, line, running);
+    }
+
+    /// External model id for an app job, read from daemon state (the selected
+    /// app detail or the list row). Older daemons are covered by the log
+    /// fallback in `app_job_subitem`.
+    fn app_job_model_for_key(&self, key: &str) -> Option<String> {
+        if let Some(detail) = &self.app_detail {
+            let (org, name, version) = app_identity(detail);
+            if app_reference(&org, &name, &version) == key {
+                return app_model_ref(detail);
+            }
+        }
+        self.apps
+            .iter()
+            .find(|app| app_list_key(app) == key)
+            .and_then(app_list_model)
     }
 
     /// Merge a fresh local state into the detail pane and the list row.
@@ -1402,18 +1538,19 @@ impl App {
             .unwrap_or("");
         let selected_transitional = matches!(
             detail_state,
-            "starting" | "stopping" | "preparing" | "installing"
+            "starting" | "stopping" | "preparing" | "installing" | "configuring"
         );
         let list_transitional = self.apps.iter().any(|app| {
             matches!(
                 app["state"].as_str(),
-                Some("starting" | "stopping" | "preparing" | "installing")
+                Some("starting" | "stopping" | "preparing" | "installing" | "configuring")
             )
         });
-        if !selected_transitional && !list_transitional {
+        let has_running_job = self.app_jobs.values().any(|job| job.running);
+        if !selected_transitional && !list_transitional && !has_running_job {
             return;
         }
-        if selected_transitional && self.last_app_poll.elapsed() >= Duration::from_millis(900) {
+        if (selected_transitional || has_running_job) && self.last_app_poll.elapsed() >= Duration::from_millis(900) {
             self.last_app_poll = Instant::now();
             self.refresh_app_state(ctx);
             if let Some(detail) = detail.as_ref() {
@@ -1456,16 +1593,7 @@ impl App {
             .filter(|s| !s.is_empty())
             .or_else(|| app["name"].as_str())
             .unwrap_or("应用");
-        let model = app["model_bundles"]
-            .as_array()
-            .and_then(|bundles| {
-                bundles
-                    .iter()
-                    .find(|b| b["is_default"].as_bool().unwrap_or(false))
-                    .or_else(|| bundles.first())
-            })
-            .and_then(|b| b["bundle"].as_str())
-            .unwrap_or("模型");
+        let model = app_list_model(app).unwrap_or_else(|| "模型".to_string());
         Some(format!(
             "正在{verb} {display} 应用 · 模型 {model} {verb}中"
         ))
@@ -1843,6 +1971,7 @@ impl App {
         }
         let status = self.load_status.clone();
         let mut dismiss = false;
+        let mut cancel = false;
         ui.add_space(6.0);
         card_frame(ui).show(ui, |ui| {
             let width = ui.available_width();
@@ -1864,6 +1993,9 @@ impl App {
                             )
                             .wrap(),
                         );
+                    }
+                    if !self.model_job_id.is_empty() && ui.small_button("取消").clicked() {
+                        cancel = true;
                     }
                 } else {
                     let color = if failed {
@@ -1932,6 +2064,9 @@ impl App {
         if dismiss {
             self.load_status.clear();
             self.load_status_at = None;
+        }
+        if cancel {
+            cancel_job(&self.model_job_id);
         }
     }
 
@@ -2146,7 +2281,10 @@ impl App {
         let (org_name, app_name, app_version) = app_identity(detail);
         let local_state = detail["local"]["state"].as_str().unwrap_or("").to_string();
         let installed = !local_state.is_empty();
-        let transitional = matches!(local_state.as_str(), "installing" | "preparing" | "starting" | "stopping");
+        let transitional = matches!(
+            local_state.as_str(),
+            "installing" | "preparing" | "configuring" | "starting" | "stopping"
+        );
         let connection_base = detail["local"]["connection"]["base_url"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -2218,7 +2356,11 @@ impl App {
             ui.vertical(|ui| {
                 ui.label(egui::RichText::new(format!("{display} {version}")).size(18.0).strong());
                 let mut meta: Vec<String> = Vec::new();
-                if let Some(domain) = row["domain"].as_str().filter(|s| !s.is_empty()) {
+                if let Some(domain) = row["domain"]
+                    .as_str()
+                    .or_else(|| row["category"].as_str())
+                    .filter(|s| !s.is_empty())
+                {
                     meta.push(domain.to_string());
                 }
                 if !org_name.is_empty() {
@@ -2253,6 +2395,7 @@ impl App {
         let mut open_install = false;
         let mut open_uninstall = false;
         let mut open_log = false;
+        let mut cancel_job_id: Option<String> = None;
         let wait_hint = "已有应用正在安装，请等待完成";
         let can_start = installed;
         ui.add_space(8.0);
@@ -2268,6 +2411,13 @@ impl App {
             if install.clicked() {
                 open_install = true;
             }
+            if busy {
+                if let Some(job) = &job {
+                    if !job.job_id.is_empty() && ui.button("取消安装").clicked() {
+                        cancel_job_id = Some(job.job_id.clone());
+                    }
+                }
+            }
             if ui
                 .add_enabled(
                     !blocked && !transitional && can_start,
@@ -2276,7 +2426,7 @@ impl App {
                 .on_disabled_hover_text(if other_install { wait_hint } else { "" })
                 .clicked()
             {
-                action = Some("start");
+                action = Some("setup");
             }
             if ui
                 .add_enabled(
@@ -2288,25 +2438,10 @@ impl App {
             {
                 open_uninstall = true;
             }
-            if local_state == "ready" && !blocked && !transitional {
-                let scripts = app_setup_scripts(manifest);
-                if !scripts.is_empty()
-                    && ui
-                        .add(egui::Button::new("应用配置"))
-                        .on_hover_text("重新执行该应用声明的配置脚本（模型保持运行）")
-                        .clicked()
-                {
-                    self.app_setup = Some(AppSetupPrompt {
-                        org: org_name.clone(),
-                        name: app_name.clone(),
-                        version: app_version.clone(),
-                        display_name: display.to_string(),
-                        scripts: scripts.into_iter().map(|s| (s, true)).collect(),
-                        rerun: true,
-                    });
-                }
-            }
         });
+        if let Some(id) = cancel_job_id {
+            cancel_job(&id);
+        }
         // Run status block for installed applications: state, the current
         // operation with progress, recent log lines and the full-log entry
         // point. Model loading can take a minute, so a silent spinner is not
@@ -2320,7 +2455,7 @@ impl App {
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("运行状态").strong());
+                ui.label(egui::RichText::new("安装状态").strong());
                 if transitional {
                     busy_spinner(ui, 12.0);
                 }
@@ -2569,7 +2704,11 @@ impl App {
         match manifest["model"]["bundles"].as_array() {
             Some(bundles) if !bundles.is_empty() => {
                 for bundle in bundles {
-                    let ref_str = bundle["bundle"].as_str().unwrap_or("");
+                    // `model` is canonical; `bundle` is the legacy alias.
+                    let ref_str = bundle["model"]
+                        .as_str()
+                        .or_else(|| bundle["bundle"].as_str())
+                        .unwrap_or("");
                     let default = bundle["default"].as_bool().unwrap_or(false);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(egui::RichText::new(ref_str).monospace().small());
@@ -2619,7 +2758,7 @@ impl App {
             });
         }
         if let Some(what) = action {
-            if what == "start" {
+            if what == "setup" {
                 let scripts = app_setup_scripts(manifest);
                 if !scripts.is_empty() {
                     self.app_setup = Some(AppSetupPrompt {
@@ -2628,21 +2767,13 @@ impl App {
                         version: app_version,
                         display_name: display.to_string(),
                         scripts: scripts.into_iter().map(|s| (s, true)).collect(),
-                        rerun: false,
+                        rerun: local_state == "ready",
                     });
                     return;
                 }
             }
-            // Optimistic state so the buttons/status react on the next frame;
-            // refresh_app_state corrects it with the daemon's answer.
-            let interim = match what {
-                "start" => "starting",
-                "stop" => "stopping",
-                _ => "",
-            };
-            if !interim.is_empty() {
-                self.set_app_local_state(&org_name, &app_name, &app_version, interim);
-            }
+            // The daemon records installing/preparing/configuring itself; there
+            // is no app start/stop lifecycle to reflect optimistically here.
             spawn_app_action(
                 self.tx.clone(),
                 ui.ctx().clone(),
@@ -2817,11 +2948,7 @@ impl App {
                             }
                         });
                         row.col(|ui| {
-                            let title = if m.model_name.is_empty() {
-                                m.name.clone()
-                            } else {
-                                m.model_name.clone()
-                            };
+                            let title = m.name.clone();
                             ui.vertical(|ui| {
                                 let response = ui
                                     .add(
@@ -2831,13 +2958,16 @@ impl App {
                                         .truncate()
                                         .sense(egui::Sense::click()),
                                     )
-                                    .on_hover_text(format!("Bundle ref: {}", m.name));
+                                    .on_hover_text(format!(
+                                        "模型 ID: {}\nBundle ref: {}",
+                                        m.name, m.bundle_ref
+                                    ));
                                 if response.clicked() {
                                     detail_request = Some(m.clone());
                                 }
-                                if title != m.name {
+                                if !m.bundle_ref.is_empty() && m.bundle_ref != m.name {
                                     ui.label(
-                                        egui::RichText::new(&m.name)
+                                        egui::RichText::new(&m.bundle_ref)
                                             .monospace()
                                             .weak()
                                             .small(),
@@ -2905,7 +3035,7 @@ impl App {
                                     logs_request = Some(m.name.clone());
                                     ui.close_menu();
                                 }
-                                if m.ready() && !m.loaded && ui.button("重新同步").on_hover_text("确认后重新下载当前版本；可选择先从 FlashHub 重新获取 bundle ref（模型未运行时可用）").clicked() {
+                                if m.ready() && !m.loaded && ui.button("重新同步").on_hover_text("确认后重新下载当前版本；可选择先从 FlashHub 重新解析模型发布（模型未运行时可用）").clicked() {
                                     resync_request = Some(m.clone());
                                     ui.close_menu();
                                 }
@@ -3073,13 +3203,12 @@ impl App {
             .striped(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::remainder())
-            .column(Column::exact(180.0))
-            .column(Column::exact(110.0))
-            .column(Column::exact(140.0))
+            .column(Column::exact(160.0))
+            .column(Column::exact(160.0))
             .column(Column::exact(260.0))
             .max_scroll_height(list_height)
             .header(26.0, |mut header| {
-                for title in ["模型", "发布方", "分类", "版本", "操作"] {
+                for title in ["模型", "分类", "版本", "操作"] {
                     header.col(|ui| {
                         ui.strong(title);
                     });
@@ -3094,59 +3223,15 @@ impl App {
                             } else {
                                 r.model_name.clone()
                             };
-                            let repo = format!("{}/{}", r.namespace, r.name);
-                            let mut hover = format!("模型 ID: {label}\n仓库: {repo}");
-                            if !r.platform.is_empty() {
-                                hover.push_str(&format!("\n平台: {}", r.platform));
-                            }
+                            let mut hover = format!("模型 ID: {label}");
                             if !r.updated.is_empty() {
                                 hover.push_str(&format!("\n更新: {}", r.updated));
                             }
                             if !r.hardware.is_empty() {
                                 hover.push_str(&format!("\n硬件: {}", r.hardware.join(", ")));
                             }
-                            if r.model_repos > 1 {
-                                hover.push_str(&format!(
-                                    "\n同一模型 ID 共有 {} 个仓库",
-                                    r.model_repos
-                                ));
-                            }
-                            ui.vertical(|ui| {
-                                ui.label(egui::RichText::new(&label).monospace())
-                                    .on_hover_text(hover);
-                                if label != repo {
-                                    ui.label(
-                                        egui::RichText::new(format!("仓库 {repo}"))
-                                            .weak()
-                                            .small(),
-                                    );
-                                }
-                                if r.model_repos > 1 {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "同模型 {} 个仓库",
-                                            r.model_repos
-                                        ))
-                                        .weak()
-                                        .small(),
-                                    );
-                                }
-                            });
-                        });
-                        row.col(|ui| {
-                            let publisher = if r.publisher.is_empty() {
-                                &r.namespace
-                            } else {
-                                &r.publisher
-                            };
-                            ui.vertical(|ui| {
-                                ui.label(egui::RichText::new(publisher).weak().small());
-                                if !r.platform.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new(&r.platform).weak().small(),
-                                    );
-                                }
-                            });
+                            ui.label(egui::RichText::new(&label).monospace())
+                                .on_hover_text(hover);
                         });
                         row.col(|ui| {
                             ui.label(egui::RichText::new(r.tags.join(" ")).small());
@@ -3195,14 +3280,8 @@ impl App {
                                 if table_copy_button(ui, &copy_id, "复制", &copy_name, "") {
                                     copied_name = Some(copy_name.clone());
                                 }
-                                let local = if !r.version.is_empty() {
-                                    let reference =
-                                        format!("{}/{}:{}", r.namespace, r.name, r.version);
-                                    self.models.iter().find(|m| m.name == reference)
-                                } else {
-                                    let prefix = format!("{}/{}:", r.namespace, r.name);
-                                    self.models.iter().find(|m| m.name.starts_with(&prefix))
-                                };
+                                let local =
+                                    hub_local_model(&self.models, &r.model_name, &r.version);
                                 let mut action_drawn = false;
                                 if let Some(local) = local {
                                     if local.preload_in_progress() {
@@ -3333,14 +3412,6 @@ impl App {
                             detail.repo.model_name.clone()
                         };
                         ui.label(egui::RichText::new(title).monospace().strong().size(14.0));
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "仓库 {}/{}",
-                                detail.repo.namespace, detail.repo.name
-                            ))
-                            .weak()
-                            .small(),
-                        );
                         ui.add_space(12.0);
                         if detail.loading {
                             ui.horizontal(|ui| {
@@ -3368,11 +3439,6 @@ impl App {
                         } else {
                             "—".to_string()
                         };
-                        let publisher = if detail.repo.publisher.is_empty() {
-                            detail.repo.namespace.clone()
-                        } else {
-                            detail.repo.publisher.clone()
-                        };
                         let tags = if detail.repo.tags.is_empty() {
                             "—".to_string()
                         } else {
@@ -3382,10 +3448,6 @@ impl App {
                             .num_columns(2)
                             .spacing([18.0, 7.0])
                             .show(ui, |ui| {
-                                kv(ui, "发布方", &publisher);
-                                if !detail.repo.platform.is_empty() {
-                                    kv(ui, "平台", &detail.repo.platform);
-                                }
                                 kv(ui, "分类", &tags);
                                 kv(ui, "最新版本", &version);
                                 if detail.repo.versions > 0 {
@@ -3403,13 +3465,6 @@ impl App {
                                 }
                                 if !detail.repo.hardware.is_empty() {
                                     kv_wrap(ui, "硬件", &detail.repo.hardware.join(", "));
-                                }
-                                if detail.repo.model_repos > 1 {
-                                    kv(
-                                        ui,
-                                        "同模型仓库",
-                                        &format!("{} 个", detail.repo.model_repos),
-                                    );
                                 }
                             });
                         ui.add_space(10.0);
@@ -3435,17 +3490,11 @@ impl App {
                         copy = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let local = if !detail.version.is_empty() {
-                            let reference = format!(
-                                "{}/{}:{}",
-                                detail.repo.namespace, detail.repo.name, detail.version
-                            );
-                            self.models.iter().find(|m| m.name == reference)
-                        } else {
-                            let prefix =
-                                format!("{}/{}:", detail.repo.namespace, detail.repo.name);
-                            self.models.iter().find(|m| m.name.starts_with(&prefix))
-                        };
+                        let local = hub_local_model(
+                            &self.models,
+                            &detail.repo.model_name,
+                            &detail.version,
+                        );
                         if let Some(local) = local {
                             if local.ready()
                                 || local.preload == "preloaded"
@@ -3552,11 +3601,7 @@ impl App {
                     .auto_shrink([false, true])
                     .max_height((ui.available_height() - 84.0).max(120.0))
                     .show(ui, |ui| {
-                let title = if model.model_name.is_empty() {
-                    model.name.clone()
-                } else {
-                    model.model_name.clone()
-                };
+                let title = model.name.clone();
                 ui.label(egui::RichText::new(&title).monospace().strong().size(14.0));
                 ui.add_space(6.0);
                 let status = model.status();
@@ -3582,7 +3627,10 @@ impl App {
                     .num_columns(2)
                     .spacing([18.0, 7.0])
                     .show(ui, |ui| {
-                        kv(ui, "Bundle ref", &model.name);
+                        kv(ui, "模型 ID", &model.name);
+                        if !model.bundle_ref.is_empty() {
+                            kv(ui, "Bundle ref", &model.bundle_ref);
+                        }
                         if !model.model_name.is_empty() {
                             kv(ui, "上游模型", &model.model_name);
                         }
@@ -3788,24 +3836,21 @@ impl App {
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(12.0);
-                let title = if dlg.model.model_name.is_empty() {
-                    dlg.model.name.clone()
-                } else {
-                    dlg.model.model_name.clone()
-                };
-                ui.label(egui::RichText::new(title).monospace());
-                ui.label(
-                    egui::RichText::new(format!("当前 Bundle：{}", dlg.model.name))
-                        .weak()
-                        .small(),
-                );
+                ui.label(egui::RichText::new(&dlg.model.name).monospace());
+                if !dlg.model.bundle_ref.is_empty() {
+                    ui.label(
+                        egui::RichText::new(format!("当前 Bundle：{}", dlg.model.bundle_ref))
+                            .weak()
+                            .small(),
+                    );
+                }
                 ui.add_space(8.0);
                 ui.label("将强制重新下载当前版本的 Bundle/权重，并补齐缺失的运行时；模型运行中时不可用。");
                 ui.add_space(8.0);
                 if let Some((model_id, repo)) = &dlg.hub {
                     ui.checkbox(
                         &mut dlg.refresh_hub,
-                        "重新从 FlashHub 获取该模型的 bundle ref",
+                        "重新从 FlashHub 解析该模型",
                     );
                     ui.label(
                         egui::RichText::new(format!("模型 ID：{model_id} · 仓库：{repo}"))
@@ -3862,6 +3907,7 @@ impl App {
             return;
         };
         let dark = ctx.style().visuals.dark_mode;
+        #[cfg(windows)]
         let mirrored = self.wsl.mirrored;
         let mut close = false;
         let mut save = false;
@@ -3938,6 +3984,7 @@ impl App {
                         .small(),
                 );
                 if dlg.host.trim() == "0.0.0.0" {
+                    #[cfg(windows)]
                     if mirrored {
                         ui.label(
                             egui::RichText::new(
@@ -3955,6 +4002,12 @@ impl App {
                             .small(),
                         );
                     }
+                    #[cfg(not(windows))]
+                    ui.label(
+                        egui::RichText::new("0.0.0.0 = 所有网卡，局域网可通过本机 IP 访问；公网还需防火墙/路由器放行。")
+                            .weak()
+                            .small(),
+                    );
                 }
                 if dlg.restart_required {
                     ui.label(
@@ -4332,7 +4385,7 @@ impl App {
                             if danger_button(ui, "停止服务").clicked() {
                                 self.dialog = Some(DialogState {
                                     title: "停止服务".into(),
-                                    message: if self.stop_wsl {
+                                    message: if cfg!(windows) && self.stop_wsl {
                                         "停止后正在启动/运行的模型会中断，并关闭 WSL 发行版。\n确定停止？".into()
                                     } else {
                                         "停止后正在启动/运行的模型会中断，已启动模型将不可用。\n确定停止？".into()
@@ -4356,6 +4409,7 @@ impl App {
                             spawn_action(self.tx.clone(), ui.ctx().clone(), Action::EnableAutostart);
                         }
                     });
+                    #[cfg(windows)]
                     if ui
                         .checkbox(&mut self.stop_wsl, "停止服务时同时关闭 WSL 发行版")
                         .changed()
@@ -4368,138 +4422,141 @@ impl App {
                     }
                 });
 
-                ui.add_space(10.0);
-                let wsl_now = self
-                    .system
-                    .as_ref()
-                    .map(|sys| {
-                        let cpu = &sys["cpu"];
-                        format!(
-                            "当前 WSL：{} 线程 / {} 内存",
-                            cpu["threads"].as_i64().unwrap_or(0),
-                            fmt_bytes(cpu["mem_total_bytes"].as_f64().unwrap_or(0.0))
-                        )
-                    })
-                    .unwrap_or_else(|| "服务未运行，无法读取当前 WSL 资源。".to_string());
-                let wsl_path = wslconfig_path()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
-                let service_running = self.system.is_some();
-                let mut apply_wsl = false;
-                panel(ui, "WSL 资源", |ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "全局配置 {}（影响所有 WSL2 发行版）",
-                            wsl_path
-                        ))
-                        .weak()
-                        .small(),
-                    );
-                    ui.add_space(4.0);
-                    egui::Grid::new("wsl_resource_rows")
-                        .num_columns(2)
-                        .spacing([14.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("内存上限");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wsl.memory)
-                                    .hint_text("默认：物理内存 50%（如 16GB）")
-                                    .desired_width(220.0),
-                            );
-                            ui.end_row();
-                            ui.label("CPU 核心");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wsl.processors)
-                                    .hint_text("默认：全部逻辑处理器")
-                                    .desired_width(220.0),
-                            );
-                            ui.end_row();
-                            ui.label("Swap");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wsl.swap)
-                                    .hint_text("默认：内存的 25%（0 关闭）")
-                                    .desired_width(220.0),
-                            );
-                            ui.end_row();
-                            ui.label("自动回收内存");
-                            ui.checkbox(
-                                &mut self.wsl.auto_memory_reclaim,
-                                "autoMemoryReclaim=gradual（空闲时把缓存还给 Windows）",
-                            );
-                            ui.end_row();
-                            ui.label("防火墙端口");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.wsl_ports)
-                                    .hint_text("留空 = 所有 TCP 端口；如 18000-18999")
-                                    .desired_width(220.0),
-                            );
-                            ui.end_row();
-                        });
-                    ui.add_space(4.0);
-                    ui.checkbox(
-                        &mut self.wsl.mirrored,
-                        "局域网访问（WSL 镜像网络，host=0.0.0.0 可通过本机 IP 访问）",
-                    );
-                    ui.label(
-                        egui::RichText::new(if !self.wsl.mirrored {
-                            "默认 NAT：模型只在 Windows 本机 localhost 可达；局域网访问请勾选上面的选项（公网还需 Public 规则和路由器映射）。"
-                        } else if self.wsl_ports.trim().is_empty() {
-                            "未设置端口范围：应用时会放行所有 TCP 端口（Private/Domain），仅建议在受信网络使用。"
-                        } else {
-                            "应用时会放行输入的 TCP 端口范围（Private/Domain）。"
+                #[cfg(windows)]
+                {
+                    ui.add_space(10.0);
+                    let wsl_now = self
+                        .system
+                        .as_ref()
+                        .map(|sys| {
+                            let cpu = &sys["cpu"];
+                            format!(
+                                "当前 WSL：{} 线程 / {} 内存",
+                                cpu["threads"].as_i64().unwrap_or(0),
+                                fmt_bytes(cpu["mem_total_bytes"].as_f64().unwrap_or(0.0))
+                            )
                         })
-                        .weak()
-                        .small(),
-                    );
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("应用并重启 WSL").clicked() {
-                            apply_wsl = true;
-                        }
-                        ui.label(egui::RichText::new(&wsl_now).weak().small());
-                    });
-                    ui.label(
-                        egui::RichText::new(
-                            "修改后需要重启 WSL 才生效；正在运行的模型会中断。留空表示使用 WSL 默认值。",
-                        )
-                        .weak()
-                        .small(),
-                    );
-                });
-                if apply_wsl {
-                    if !valid_wsl_size(&self.wsl.memory)
-                        || !valid_wsl_size(&self.wsl.swap)
-                        || !valid_processors(&self.wsl.processors)
-                        || !valid_firewall_ports(&self.wsl_ports)
-                    {
-                        self.op_note = Some((
-                            "WSL 资源格式无效：内存/Swap 用 16GB / 8GB / 0，CPU 核心为 1-256，防火墙端口用 18000-18999 / 8000,8001".into(),
-                            false,
-                            Instant::now(),
-                        ));
-                    } else {
-                        save_settings(&Settings {
-                            dark: self.dark,
-                            wsl_ports: self.wsl_ports.clone(),
-                            stop_wsl: self.stop_wsl,
-                        });
-                        if service_running {
-                            self.wsl_pending = Some(self.wsl.clone());
-                            self.wsl_pending_ports = self.wsl_ports.trim().to_string();
-                            self.dialog = Some(DialogState {
-                                title: "重启 WSL".into(),
-                                message: "应用 WSL 资源/网络设置需要重启 WSL，正在运行的模型会中断。\n完成后 FlashServer 会自动启动。\n确定继续？".into(),
-                                action: Pending::ApplyWsl,
+                        .unwrap_or_else(|| "服务未运行，无法读取当前 WSL 资源。".to_string());
+                    let wsl_path = wslconfig_path()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                    let service_running = self.system.is_some();
+                    let mut apply_wsl = false;
+                    panel(ui, "WSL 资源", |ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "全局配置 {}（影响所有 WSL2 发行版）",
+                                wsl_path
+                            ))
+                            .weak()
+                            .small(),
+                        );
+                        ui.add_space(4.0);
+                        egui::Grid::new("wsl_resource_rows")
+                            .num_columns(2)
+                            .spacing([14.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("内存上限");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wsl.memory)
+                                        .hint_text("默认：物理内存 50%（如 16GB）")
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
+                                ui.label("CPU 核心");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wsl.processors)
+                                        .hint_text("默认：全部逻辑处理器")
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
+                                ui.label("Swap");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wsl.swap)
+                                        .hint_text("默认：内存的 25%（0 关闭）")
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
+                                ui.label("自动回收内存");
+                                ui.checkbox(
+                                    &mut self.wsl.auto_memory_reclaim,
+                                    "autoMemoryReclaim=gradual（空闲时把缓存还给 Windows）",
+                                );
+                                ui.end_row();
+                                ui.label("防火墙端口");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wsl_ports)
+                                        .hint_text("留空 = 所有 TCP 端口；如 18000-18999")
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
                             });
-                        } else {
-                            self.op_busy = Some("正在应用 WSL 配置…".into());
-                            spawn_apply_wsl(
-                                self.tx.clone(),
-                                ui.ctx().clone(),
-                                self.wsl.clone(),
+                        ui.add_space(4.0);
+                        ui.checkbox(
+                            &mut self.wsl.mirrored,
+                            "局域网访问（WSL 镜像网络，host=0.0.0.0 可通过本机 IP 访问）",
+                        );
+                        ui.label(
+                            egui::RichText::new(if !self.wsl.mirrored {
+                                "默认 NAT：模型只在 Windows 本机 localhost 可达；局域网访问请勾选上面的选项（公网还需 Public 规则和路由器映射）。"
+                            } else if self.wsl_ports.trim().is_empty() {
+                                "未设置端口范围：应用时会放行所有 TCP 端口（Private/Domain），仅建议在受信网络使用。"
+                            } else {
+                                "应用时会放行输入的 TCP 端口范围（Private/Domain）。"
+                            })
+                            .weak()
+                            .small(),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("应用并重启 WSL").clicked() {
+                                apply_wsl = true;
+                            }
+                            ui.label(egui::RichText::new(&wsl_now).weak().small());
+                        });
+                        ui.label(
+                            egui::RichText::new(
+                                "修改后需要重启 WSL 才生效；正在运行的模型会中断。留空表示使用 WSL 默认值。",
+                            )
+                            .weak()
+                            .small(),
+                        );
+                    });
+                    if apply_wsl {
+                        if !valid_wsl_size(&self.wsl.memory)
+                            || !valid_wsl_size(&self.wsl.swap)
+                            || !valid_processors(&self.wsl.processors)
+                            || !valid_firewall_ports(&self.wsl_ports)
+                        {
+                            self.op_note = Some((
+                                "WSL 资源格式无效：内存/Swap 用 16GB / 8GB / 0，CPU 核心为 1-256，防火墙端口用 18000-18999 / 8000,8001".into(),
                                 false,
-                                self.wsl_ports.trim().to_string(),
-                            );
+                                Instant::now(),
+                            ));
+                        } else {
+                            save_settings(&Settings {
+                                dark: self.dark,
+                                wsl_ports: self.wsl_ports.clone(),
+                                stop_wsl: self.stop_wsl,
+                            });
+                            if service_running {
+                                self.wsl_pending = Some(self.wsl.clone());
+                                self.wsl_pending_ports = self.wsl_ports.trim().to_string();
+                                self.dialog = Some(DialogState {
+                                    title: "重启 WSL".into(),
+                                    message: "应用 WSL 资源/网络设置需要重启 WSL，正在运行的模型会中断。\n完成后 FlashServer 会自动启动。\n确定继续？".into(),
+                                    action: Pending::ApplyWsl,
+                                });
+                            } else {
+                                self.op_busy = Some("正在应用 WSL 配置…".into());
+                                spawn_apply_wsl(
+                                    self.tx.clone(),
+                                    ui.ctx().clone(),
+                                    self.wsl.clone(),
+                                    false,
+                                    self.wsl_ports.trim().to_string(),
+                                );
+                            }
                         }
                     }
                 }
@@ -4670,8 +4727,8 @@ impl App {
         let targets = [(
             "cache",
             "共享缓存",
-            "下载缓存 / Python 基础解释器 / uv 工具；清理后下次加载会重新下载",
-            "~/.flashcli/{cache,python,tools}",
+            "下载缓存 / Python 基础解释器 / uv 工具 / 旧设备模型缓存；清理后下次加载会重新下载",
+            "~/.flashcli/{cache,python,tools} + 旧设备 bundles/models/runtimes",
         )];
         let mut selected = self.cache_selected.clone();
         let mut close = false;
@@ -4709,7 +4766,11 @@ impl App {
                 ui.label("选择要删除的共享缓存：");
                 ui.add_space(6.0);
                 for &(key, label, description, path) in &targets {
-                    let size = self.storage_sizes.get(key).copied().unwrap_or(0.0);
+                    let size = if key == "cache" {
+                        cache_target_bytes(&self.storage_sizes)
+                    } else {
+                        self.storage_sizes.get(key).copied().unwrap_or(0.0)
+                    };
                     let mut checked = selected.contains(key);
                     ui.horizontal(|ui| {
                         let response = ui.add(egui::Checkbox::new(&mut checked, ""));
@@ -4985,7 +5046,7 @@ impl App {
                 &prompt.org,
                 &prompt.name,
                 &prompt.version,
-                "starting",
+                "configuring",
             );
             spawn_app_action(
                 self.tx.clone(),
@@ -4993,7 +5054,7 @@ impl App {
                 prompt.org,
                 prompt.name,
                 prompt.version,
-                "start",
+                "setup",
                 keys,
             );
         }
@@ -5111,7 +5172,11 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(if runnable {
-                            "将下载安装程序并以当前用户权限运行（可能弹出 UAC）。\n只在信任该应用来源时继续；也可以跳过，仅安装并准备模型（不启动）。"
+                            if cfg!(windows) {
+                                "将下载安装程序并以当前用户权限运行（可能弹出 UAC）。\n只在信任该应用来源时继续；也可以跳过，仅安装并准备模型（不启动）。"
+                            } else {
+                                "将下载安装程序并在本机运行（AppImage 直接运行；deb/rpm 会请求管理员授权）。\n只在信任该应用来源时继续；也可以跳过，仅安装并准备模型（不启动）。"
+                            }
                         } else {
                             "将在浏览器中打开下载页；flashcli 不会自动下载。\n也可以跳过，仅安装并准备模型（不启动）。"
                         })
@@ -5209,11 +5274,13 @@ impl App {
             self.app_jobs.insert(
                 key,
                 AppJobState {
+                    job_id: String::new(),
                     verb: "安装".to_string(),
                     phase: "安装应用".to_string(),
                     percent: None,
                     running: true,
                     log: String::new(),
+                    model: prompt.bundles.first().cloned(),
                 },
             );
             spawn_app_install(
@@ -6302,7 +6369,7 @@ fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
         .or_else(|| system.and_then(|s| s["loaded"].as_array()));
     if let Some(items) = loaded_items {
         for m in items {
-            if let Some(name) = m["ref"].as_str() {
+            if let Some(name) = m["model"].as_str() {
                 loaded.insert(
                     name.to_string(),
                     (
@@ -6320,12 +6387,13 @@ fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
             items
                 .iter()
                 .map(|m| {
-                    let name = m["ref"].as_str().unwrap_or("").to_string();
+                    let name = m["model"].as_str().unwrap_or("").to_string();
                     let info = loaded.get(&name).cloned();
                     let resident_state = m["resident"].as_str().unwrap_or("");
                     let resident_loaded = matches!(resident_state, "ready" | "busy");
                     ModelRow {
                         name,
+                        bundle_ref: m["bundle_ref"].as_str().unwrap_or("").to_string(),
                         model_name: m["weights_repo"].as_str().unwrap_or("").to_string(),
                         weights_source: m["weights_source"].as_str().unwrap_or("").to_string(),
                         weights_revision: m["weights_revision"].as_str().unwrap_or("").to_string(),
@@ -6374,12 +6442,6 @@ fn parse_catalog(v: &Value) -> (Vec<HubRepo>, i64, i64) {
                     namespace: r["namespace"].as_str().unwrap_or("").to_string(),
                     name: r["name"].as_str().unwrap_or("").to_string(),
                     model_name: r["model_name"].as_str().unwrap_or("").to_string(),
-                    publisher: r["organization"]["display_name"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| r["organization"]["name"].as_str())
-                        .unwrap_or("")
-                        .to_string(),
                     platform: r["platform"]["display_name"]
                         .as_str()
                         .filter(|s| !s.is_empty())
@@ -6407,7 +6469,6 @@ fn parse_catalog(v: &Value) -> (Vec<HubRepo>, i64, i64) {
                                 .collect()
                         })
                         .unwrap_or_default(),
-                    model_repos: r["model_name_count"].as_i64().unwrap_or(0),
                 })
                 .collect()
         })
@@ -6425,7 +6486,11 @@ fn parse_storage(v: &Value) -> (Vec<(String, String)>, f64, HashMap<String, f64>
                 .iter()
                 .map(|a| {
                     let bytes = a["bytes"].as_f64().unwrap_or(0.0);
-                    total += bytes;
+                    // Rollup rows are already included in another area; show
+                    // them but never add them to the total.
+                    if !a["rollup"].as_bool().unwrap_or(false) {
+                        total += bytes;
+                    }
                     let raw = a["name"].as_str().unwrap_or("");
                     sizes.insert(raw.to_string(), bytes);
                     (storage_label(raw).to_string(), fmt_bytes(bytes))
@@ -6436,12 +6501,23 @@ fn parse_storage(v: &Value) -> (Vec<(String, String)>, f64, HashMap<String, f64>
     (rows, total, sizes)
 }
 
+// cache_target_bytes is the size shown for the `cache` cleanup target: the
+// tooling areas plus the old-device/unidentifiable model cache that the same
+// request removes.
+fn cache_target_bytes(sizes: &HashMap<String, f64>) -> f64 {
+    ["cache", "python", "tools", "stale_models"]
+        .iter()
+        .map(|key| sizes.get(*key).copied().unwrap_or(0.0))
+        .sum()
+}
+
 fn storage_label(name: &str) -> &str {
     match name {
         "bundles" => "Bundle",
         "models" => "权重",
         "runtimes" => "模型运行时",
         "cache" => "共享缓存",
+        "stale_models" => "旧设备模型缓存",
         "tools" => "工具",
         "python" => "Python",
         other => other,
@@ -6532,7 +6608,7 @@ fn start_ws(tx: Sender<Event>, ctx: egui::Context) {
                                                         .unwrap_or("")
                                                         .to_string(),
                                                     verb: verb.to_string(),
-                                                    reference: data["ref"]
+                                                    reference: data["model"]
                                                         .as_str()
                                                         .unwrap_or("")
                                                         .to_string(),
@@ -6670,6 +6746,25 @@ fn spawn_action(tx: Sender<Event>, ctx: egui::Context, action: Action) {
     });
 }
 
+/// Endpoint for a running app/model job. Empty ids are ignored.
+fn cancel_endpoint(id: &str) -> Option<String> {
+    if id.is_empty() {
+        return None;
+    }
+    Some(format!("/api/v1/jobs/{id}/cancel"))
+}
+
+/// Ask the daemon to cancel a running app/model job. The job poller receives
+/// the terminal (failed/canceled) state and updates the UI.
+fn cancel_job(id: &str) {
+    let Some(path) = cancel_endpoint(id) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let _ = post_json_timeout(&path, &serde_json::json!({}), 10);
+    });
+}
+
 fn spawn_job(
     tx: Sender<Event>,
     ctx: egui::Context,
@@ -6690,7 +6785,7 @@ fn spawn_job(
             authoritative: true,
         }));
         let mut body = serde_json::json!({
-            "ref": ref_str,
+            "model": ref_str,
             "force": force,
         });
         if refresh {
@@ -6701,9 +6796,9 @@ fn spawn_job(
         }
         match post_json("/api/v1/models/preload", &body) {
             Ok(v) => {
-                // A refreshed model id resolves to a bundle ref; follow the
-                // resolved ref so the UI highlights the pulled model.
-                let resolved = v["ref"].as_str().unwrap_or("").trim().to_string();
+                // A refreshed model id may resolve to a new version; follow the
+                // reported model id so the UI highlights the pulled model.
+                let resolved = v["model"].as_str().unwrap_or("").trim().to_string();
                 let event_ref = if resolved.is_empty() {
                     event_ref
                 } else {
@@ -6750,6 +6845,7 @@ fn follow_model_job(
     reference: String,
 ) {
     std::thread::spawn(move || {
+        let _ = tx.send(Event::ModelJobId(job_id.clone()));
         const STALL_TIMEOUT: Duration = Duration::from_secs(300);
         const TOTAL_TIMEOUT: Duration = Duration::from_secs(7200);
         let started = Instant::now();
@@ -6783,7 +6879,7 @@ fn follow_model_job(
                 .unwrap_or("")
                 .to_string();
             let state = job["state"].as_str().unwrap_or("");
-            let done = state == "done" || state == "failed";
+            let done = state == "done" || state == "failed" || state == "canceled";
             let _ = tx.send(Event::Job(JobEvent {
                 phase: phase.clone(),
                 message: message.clone(),
@@ -6975,13 +7071,36 @@ fn app_list_key(app: &Value) -> String {
     )
 }
 
+/// Default model id of an application list row. The current API sends `model`;
+/// older servers only send the legacy `bundle` key, which still carries the
+/// model id under the current contract.
+fn app_list_model(app: &Value) -> Option<String> {
+    app["model_bundles"]
+        .as_array()
+        .and_then(|bundles| {
+            bundles
+                .iter()
+                .find(|b| b["is_default"].as_bool().unwrap_or(false))
+                .or_else(|| bundles.first())
+        })
+        .and_then(|b| b["model"].as_str().or_else(|| b["bundle"].as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 /// Unique non-empty `domain` values from a list response in a stable order:
 /// the known product categories first, then any extras alphabetically.
 fn app_domains(list: &[Value]) -> Vec<String> {
     const ORDER: [&str; 3] = ["通用Agent", "专用Agent", "音视频制作"];
     let mut seen: Vec<String> = Vec::new();
     for app in list {
-        if let Some(domain) = app["domain"].as_str().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        // Older flashserver builds expose `domain`; current FlashHub uses
+        // `category` and the server normalizes it, but accept both.
+        let raw = app["domain"]
+            .as_str()
+            .or_else(|| app["category"].as_str());
+        if let Some(domain) = raw.map(str::trim).filter(|s| !s.is_empty()) {
             if !seen.iter().any(|known| known == domain) {
                 seen.push(domain.to_string());
             }
@@ -7084,7 +7203,10 @@ fn app_card(
                     }
                 });
                 let version = app["version"].as_str().unwrap_or("");
-                let domain = app["domain"].as_str().unwrap_or("");
+                let domain = app["domain"]
+                    .as_str()
+                    .or_else(|| app["category"].as_str())
+                    .unwrap_or("");
                 let line = if domain.is_empty() {
                     version.to_string()
                 } else {
@@ -7203,14 +7325,19 @@ fn app_mono(ui: &mut egui::Ui, value: &str) {
 }
 
 
-/// Bundle refs the install will prepare (every `default: true` entry).
+/// Model ids the install will prepare (every `default: true` entry).
 fn default_app_bundles(manifest: &Value) -> Vec<String> {
     manifest["model"]["bundles"]
         .as_array()
         .map(|list| {
             list.iter()
                 .filter(|b| b["default"].as_bool().unwrap_or(false))
-                .filter_map(|b| b["bundle"].as_str().map(|s| s.to_string()))
+                .filter_map(|b| {
+                    b["model"]
+                        .as_str()
+                        .or_else(|| b["bundle"].as_str())
+                        .map(|s| s.to_string())
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -7235,13 +7362,13 @@ fn app_install_body(version: &str, ran_script: bool, force: bool) -> Value {
 /// Human label + colour for an app state (shown next to the app key).
 fn app_state_badge(state: &str, ui: &egui::Ui) -> Option<(&'static str, egui::Color32)> {
     Some(match state {
-        "ready" => ("运行中", green(ui)),
-        "prepared" => ("已准备", ui.visuals().weak_text_color()),
+        "ready" => ("已配置", green(ui)),
+        "prepared" => ("已安装", ui.visuals().weak_text_color()),
         "stopped" => ("已停止", ui.visuals().weak_text_color()),
         "failed" => ("失败", red(ui)),
-        "starting" => ("启动中…", accent(ui)),
-        "stopping" => ("停止中…", accent(ui)),
+        "canceled" => ("已取消", ui.visuals().weak_text_color()),
         "preparing" => ("准备中…", accent(ui)),
+        "configuring" => ("配置中…", accent(ui)),
         "installing" => ("安装中…", accent(ui)),
         _ => return None,
     })
@@ -7304,12 +7431,11 @@ fn app_log_tail(log: &str, count: usize) -> Vec<String> {
 /// Install phase for a progress line (keeps the previous phase when the line
 /// carries no step information).
 /// Status line above the app grid: name the application action first, then the
-/// current sub-step (for example "正在启动 Grok CLI 应用 · 模型 xxx 启动中").
+/// current sub-step (for example "正在准备 Grok CLI 应用 · 模型 xxx 准备中").
 fn app_job_status_text(job: &AppJobState, label: &str, pct: &str) -> String {
     let action = match job.verb.as_str() {
-        "启动" => "启动",
-        "停止" => "停止",
         "准备模型" => "准备",
+        "应用配置" => "配置",
         _ => "安装",
     };
     format!(
@@ -7319,35 +7445,24 @@ fn app_job_status_text(job: &AppJobState, label: &str, pct: &str) -> String {
 }
 
 fn app_job_subitem(job: &AppJobState) -> String {
-    let model = app_job_model(&job.log);
-    let model_text = model.map(|m| format!("{m} ")).unwrap_or_default();
+    // Only a model id from daemon state is shown. Log text is not parsed for
+    // identity: an older daemon may still put an internal bundle ref there.
+    let model = job.model.clone();
+    let preparing = match &model {
+        Some(id) => format!("模型 {id} 准备中"),
+        None => "准备模型".to_string(),
+    };
     match job.verb.as_str() {
-        "启动" => format!("模型 {model_text}启动中"),
-        "停止" => format!("模型 {model_text}停止中"),
-        "准备模型" => format!("模型 {model_text}准备中"),
+        "准备模型" => preparing,
+        "应用配置" => "应用配置".to_string(),
         _ => match job.phase.as_str() {
-            "准备模型" => format!("模型 {model_text}准备中"),
-            "启动模型" => format!("模型 {model_text}启动中"),
+            "准备模型" => preparing,
+            "校验完整性" => "校验完整性".to_string(),
             "安装应用" => "安装应用".to_string(),
             "完成" => "完成".to_string(),
             other => other.to_string(),
         },
     }
-}
-
-/// The last model ref mentioned by the start/stop/prepare log lines.
-fn app_job_model(log: &str) -> Option<String> {
-    for line in log.lines().rev() {
-        let line = line.trim();
-        for prefix in ["starting ", "stopping ", "Preparing model ", "reuse "] {
-            if let Some(rest) = line.strip_prefix(prefix) {
-                if let Some(first) = rest.split_whitespace().next() {
-                    return Some(first.to_string());
-                }
-            }
-        }
-    }
-    None
 }
 
 fn app_job_phase(line: &str, current: &str) -> String {    let lower = line.to_ascii_lowercase();
@@ -7359,10 +7474,8 @@ fn app_job_phase(line: &str, current: &str) -> String {    let lower = line.to_a
         "安装应用".to_string()
     } else if lower.contains("preparing model") || line.contains("准备模型") {
         "准备模型".to_string()
-    } else if lower.contains("starting") || lower.contains("started") || line.contains("启动模型") {
-        "启动模型".to_string()
-    } else if lower.contains("stopping") || line.contains("停止模型") {
-        "停止模型".to_string()
+    } else if lower.contains("verifying") || lower.contains("assembling") || lower.contains("sha256") {
+        "校验完整性".to_string()
     } else if lower.contains("installed ") || lower.contains("connection:") {
         "完成".to_string()
     } else {
@@ -7373,8 +7486,7 @@ fn app_job_phase(line: &str, current: &str) -> String {    let lower = line.to_a
 fn default_app_job_phase(verb: &str) -> String {
     match verb {
         "准备模型" => "准备模型",
-        "启动" => "启动模型",
-        "停止" => "停止模型",
+        "应用配置" => "应用配置",
         _ => "安装应用",
     }
     .to_string()
@@ -7382,10 +7494,11 @@ fn default_app_job_phase(verb: &str) -> String {
 
 fn transitional_verb(state: &str) -> Option<&'static str> {
     match state {
-        "starting" => Some("启动"),
-        "stopping" => Some("停止"),
         "preparing" => Some("准备"),
         "installing" => Some("安装"),
+        "configuring" => Some("配置"),
+        "starting" => Some("启动"),
+        "stopping" => Some("停止"),
         _ => None,
     }
 }
@@ -7395,7 +7508,7 @@ fn app_model_ref(detail: &Value) -> Option<String> {
         .as_array()
         .and_then(|models| {
             models.iter().find_map(|model| {
-                model["ref"]
+                model["model"]
                     .as_str()
                     .filter(|s| !s.is_empty())
                     .map(|s| s.to_string())
@@ -7410,7 +7523,12 @@ fn app_model_ref(detail: &Value) -> Option<String> {
                         .find(|b| b["default"].as_bool().unwrap_or(false))
                         .or_else(|| bundles.first())
                 })
-                .and_then(|b| b["bundle"].as_str().map(|s| s.to_string()))
+                .and_then(|b| {
+                    b["model"]
+                        .as_str()
+                        .or_else(|| b["bundle"].as_str())
+                        .map(|s| s.to_string())
+                })
         })
 }
 
@@ -7536,7 +7654,7 @@ fn spawn_app_model_log(
     std::thread::spawn(move || {
         let params = vec![
             ("kind", "model".to_string()),
-            ("ref", reference),
+            ("model", reference),
             ("lines", "6".to_string()),
         ];
         let lines = get_json_query("/api/v1/logs", &params)
@@ -7591,38 +7709,20 @@ fn spawn_app_action(
 ) {
     let reference = app_reference(&org, &name, &version);
     let verb = action_label(action).to_string();
-    let lifecycle = action == "start";
-    // Create the status entry before the request leaves, so the pane reacts on
-    // the same frame instead of after the first poll.
-    if lifecycle {
-        let _ = tx.send(Event::AppJob {
-            verb: verb.clone(),
-            reference: reference.clone(),
-            line: String::new(),
-            running: true,
-        });
-    }
+    // The application lifecycle is install -> prepare models -> run setup.
+    // There is no start/stop step: the gateway scheduler owns resident models.
+    let _ = tx.send(Event::AppJob {
+        verb: verb.clone(),
+        reference: reference.clone(),
+        line: String::new(),
+        running: true,
+    });
     std::thread::spawn(move || {
-        // Activation runs setup scripts; deactivate only changes app state. The
-        // gateway owns model start/stop, so neither is a long model load.
-        let endpoint_action = match action {
-            "start" => "setup",
-            other => other,
-        };
-        let path = if lifecycle {
-            format!("/api/v1/apps/{org}/{name}/{endpoint_action}?async=1")
-        } else {
-            format!("/api/v1/apps/{org}/{name}/{endpoint_action}")
-        };
-        let mut body = if action == "prepare" {
-            serde_json::json!({ "version": version })
-        } else {
-            serde_json::json!({})
-        };
-        if action == "start" {
-            body["setup_scripts"] = serde_json::json!(setup_scripts);
-            body["client_home"] = serde_json::json!(client_home());
-        }
+        let path = format!("/api/v1/apps/{org}/{name}/setup?async=1");
+        let body = serde_json::json!({
+            "setup_scripts": setup_scripts,
+            "client_home": client_home(),
+        });
         match post_json_timeout(&path, &body, 180) {
             Ok(v) => {
                 if let Some(job_id) = v["job_id"].as_str().filter(|id| !id.is_empty()) {
@@ -7736,6 +7836,10 @@ fn download_and_run_installer(
     kind: InstallerKind,
 ) -> Result<(), String> {
     use std::io::{Read, Write};
+
+    if !installer_supported_here(kind) {
+        return Err("该安装包不适用于当前操作系统".to_string());
+    }
 
     let file_name = installer_file_name(url, kind);
     let dir = std::env::temp_dir().join("flashcli-apps");
@@ -7860,6 +7964,8 @@ fn download_and_run_installer(
         ));
     }
 
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     let status = match kind {
         InstallerKind::Exe => {
             if !cfg!(windows) {
@@ -7879,10 +7985,52 @@ fn download_and_run_installer(
                 .status()
                 .map_err(|e| format!("无法运行 msiexec: {e}"))?
         }
-        InstallerKind::Dmg | InstallerKind::Pkg => std::process::Command::new("open")
-            .arg(&dest)
-            .status()
-            .map_err(|e| format!("无法打开安装包: {e}"))?,
+        InstallerKind::Dmg | InstallerKind::Pkg => {
+            if !cfg!(target_os = "macos") {
+                return Err("该安装包只能在 macOS 上运行".to_string());
+            }
+            std::process::Command::new("open")
+                .arg(&dest)
+                .status()
+                .map_err(|e| format!("无法打开安装包: {e}"))?
+        }
+        InstallerKind::AppImage => {
+            if !cfg!(target_os = "linux") {
+                return Err("AppImage 只能在 Linux 上运行".to_string());
+            }
+            #[cfg(unix)]
+            {
+                let mut perms = std::fs::metadata(&dest)
+                    .map_err(|e| format!("无法读取安装程序: {e}"))?
+                    .permissions();
+                perms.set_mode(perms.mode() | 0o111);
+                std::fs::set_permissions(&dest, perms)
+                    .map_err(|e| format!("无法设置可执行权限: {e}"))?;
+            }
+            std::process::Command::new(&dest)
+                .status()
+                .map_err(|e| format!("无法运行安装程序: {e}"))?
+        }
+        InstallerKind::Deb => {
+            if !cfg!(target_os = "linux") {
+                return Err("该安装包只能在 Linux 上运行".to_string());
+            }
+            std::process::Command::new("pkexec")
+                .args(["apt-get", "install", "-y", "--no-install-recommends"])
+                .arg(&dest)
+                .status()
+                .map_err(|e| format!("无法运行 pkexec（请安装 polkit）: {e}"))?
+        }
+        InstallerKind::Rpm => {
+            if !cfg!(target_os = "linux") {
+                return Err("该安装包只能在 Linux 上运行".to_string());
+            }
+            std::process::Command::new("pkexec")
+                .args(["rpm", "-Uvh"])
+                .arg(&dest)
+                .status()
+                .map_err(|e| format!("无法运行 pkexec（请安装 polkit）: {e}"))?
+        }
         InstallerKind::Page => return Err("不是安装程序".to_string()),
     };
     if !status.success() {
@@ -7946,7 +8094,9 @@ fn run_local_command(
         let verb = verb.to_string();
         let reference = reference.to_string();
         readers.push(std::thread::spawn(move || {
+            let mut seen = Vec::new();
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                seen.push(line.clone());
                 let _ = tx.send(Event::AppJob {
                     verb: verb.clone(),
                     reference: reference.clone(),
@@ -7955,6 +8105,7 @@ fn run_local_command(
                 });
                 ctx.request_repaint();
             }
+            seen
         }));
     }
     if let Some(stderr) = child.stderr.take() {
@@ -7963,7 +8114,9 @@ fn run_local_command(
         let verb = verb.to_string();
         let reference = reference.to_string();
         readers.push(std::thread::spawn(move || {
+            let mut seen = Vec::new();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                seen.push(line.clone());
                 let _ = tx.send(Event::AppJob {
                     verb: verb.clone(),
                     reference: reference.clone(),
@@ -7972,22 +8125,38 @@ fn run_local_command(
                 });
                 ctx.request_repaint();
             }
+            seen
         }));
     }
+    let mut output = Vec::new();
     for reader in readers {
-        let _ = reader.join();
+        if let Ok(lines) = reader.join() {
+            output.extend(lines);
+        }
+    }
+    if output.len() > 20 {
+        output = output.split_off(output.len() - 20);
     }
     let status = child
         .wait()
         .map_err(|e| format!("安装脚本状态读取失败: {e}"))?;
     if status.success() {
-        Ok(())
-    } else {
-        Err(match status.code() {
-            Some(code) => format!("安装脚本失败（exit {code}）"),
-            None => "安装脚本被终止".to_string(),
-        })
+        return Ok(());
     }
+    let Some(code) = status.code() else {
+        return Err("安装脚本被终止".to_string());
+    };
+    let reason = if code == 127 {
+        "exit 127：命令未找到".to_string()
+    } else {
+        format!("exit {code}")
+    };
+    let mut message = format!("安装脚本失败（{reason}）\n命令：{command}");
+    if !output.is_empty() {
+        message.push_str("\n输出：\n");
+        message.push_str(&output.join("\n"));
+    }
+    Err(message)
 }
 
 fn spawn_app_uninstall(
@@ -8032,6 +8201,10 @@ fn follow_app_job(
     reference: String,
 ) {
     std::thread::spawn(move || {
+        let _ = tx.send(Event::AppJobId {
+            reference: reference.clone(),
+            id: job_id.clone(),
+        });
         let mut seen = 0usize;
         loop {
             let Some(job) = get_json_timeout(&format!("/api/v1/jobs/{job_id}"), 20) else {
@@ -8056,7 +8229,7 @@ fn follow_app_job(
             }
             seen = events.len();
             let state = job["state"].as_str().unwrap_or("");
-            let done = state == "done" || state == "failed";
+            let done = state == "done" || state == "failed" || state == "canceled";
             let _ = tx.send(Event::AppJob {
                 verb: verb.clone(),
                 reference: reference.clone(),
@@ -8065,14 +8238,14 @@ fn follow_app_job(
             });
             ctx.request_repaint();
             if done {
-                let result = if state == "done" {
-                    Ok(format!("{verb}完成"))
-                } else {
-                    Err(job["error"]
+                let result = match state {
+                    "done" => Ok(format!("{verb}完成")),
+                    "canceled" => Ok(format!("{verb}已取消")),
+                    _ => Err(job["error"]
                         .as_str()
                         .filter(|e| !e.is_empty())
                         .unwrap_or("任务失败")
-                        .to_string())
+                        .to_string()),
                 };
                 // Keep the failure reason in the log too.
                 if let Err(err) = &result {
@@ -8095,7 +8268,7 @@ fn follow_app_job(
 fn action_label(action: &str) -> &'static str {
     match action {
         "prepare" => "准备模型",
-        "start" => "应用配置",
+        "setup" => "应用配置",
         _ => "操作",
     }
 }
@@ -8198,11 +8371,7 @@ fn format_clean_result(v: &Value) -> String {
                     "preloading" => "正在预加载",
                     other => other,
                 };
-                let name = r["ref"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| r["requested_model"].as_str().filter(|s| !s.is_empty()))
-                    .unwrap_or("");
+                let name = r["model"].as_str().filter(|s| !s.is_empty()).unwrap_or("");
                 if name.is_empty() {
                     reason.to_string()
                 } else {
@@ -8221,7 +8390,7 @@ fn format_clean_result(v: &Value) -> String {
 
 fn spawn_clean(tx: Sender<Event>, ctx: egui::Context, refs: Vec<String>) {
     std::thread::spawn(move || {
-        let body = serde_json::json!({ "refs": refs });
+        let body = serde_json::json!({ "models": refs });
         let note = match post_json("/api/v1/models/clean", &body) {
             Ok(v) => format_clean_result(&v),
             Err(e) => format!("清理失败：{e}"),
@@ -8354,9 +8523,9 @@ fn spawn_unload(tx: Sender<Event>, ctx: egui::Context, ref_str: String, force: b
 /// stopping; the forced path cancels them and stops the resident immediately.
 fn unload_body(ref_str: &str, force: bool) -> Value {
     if force {
-        serde_json::json!({ "ref": ref_str, "force": true })
+        serde_json::json!({ "model": ref_str, "force": true })
     } else {
-        serde_json::json!({ "ref": ref_str, "wait_seconds": 30 })
+        serde_json::json!({ "model": ref_str, "wait_seconds": 30 })
     }
 }
 
@@ -8370,7 +8539,7 @@ fn spawn_logs(
         let mut params = vec![("lines", "300".to_string())];
         if let Some(ref model) = model_ref {
             params.push(("kind", "model".to_string()));
-            params.push(("ref", model.clone()));
+            params.push(("model", model.clone()));
         } else {
             params.push(("kind", "server".to_string()));
             if let Some(since) = since {
@@ -8407,7 +8576,7 @@ fn spawn_export_logs(
                 .build();
             let mut request = agent.get(&format!("{}/api/v1/logs/download", api_base()));
             request = match &model_ref {
-                Some(model) => request.query("kind", "model").query("ref", model),
+                Some(model) => request.query("kind", "model").query("model", model),
                 None => request.query("kind", "server"),
             };
             let resp = request.call().map_err(|e| e.to_string())?;
@@ -8544,7 +8713,7 @@ fn delete_json(path: &str) -> Result<Value, String> {
 }
 
 fn spawn_model_options(tx: Sender<Event>, ctx: egui::Context, reference: String) {    std::thread::spawn(move || {
-        let result = get_json_query("/api/v1/models/options", &[("ref", reference.clone())])
+        let result = get_json_query("/api/v1/models/options", &[("model", reference.clone())])
             .ok_or_else(|| "读取启动参数失败：服务不可用".to_string());
         let _ = tx.send(Event::ModelOptions { reference, result });
         ctx.request_repaint();
@@ -8561,7 +8730,7 @@ fn spawn_save_model_options(
 ) {
     std::thread::spawn(move || {
         let body = serde_json::json!({
-            "ref": reference.clone(),
+            "model": reference.clone(),
             "host": host,
             "port": port,
             "options": options,
@@ -8676,6 +8845,13 @@ fn wsl_distro() -> String {
     "Ubuntu".to_string()
 }
 
+/// WSL is Windows-only; the native Linux build never uses a distro name.
+#[cfg(not(windows))]
+fn wsl_distro() -> String {
+    "Ubuntu".to_string()
+}
+
+#[cfg(windows)]
 fn run_wsl(args: &[&str]) -> Result<(), String> {
     let distro = wsl_distro();
     let mut cmd = std::process::Command::new("wsl.exe");
@@ -8704,25 +8880,7 @@ fn hide(cmd: &mut std::process::Command) {
     cmd.creation_flags(0x08000000);
 }
 
-#[cfg(not(windows))]
-fn run_wsl(args: &[&str]) -> Result<(), String> {
-    let (program, rest) = args
-        .split_first()
-        .ok_or_else(|| "empty command".to_string())?;
-    let out = std::process::Command::new(program)
-        .args(rest)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
-}
-
-#[cfg(not(windows))]
-fn spawn_keepalive() {}
-
+#[cfg(windows)]
 fn start_service() -> Result<String, String> {
     // 1) Bring the distro up. `wsl --terminate` leaves it stopped; this call
     // starts it and waits for init. Retry because WSL can still be shutting
@@ -8793,6 +8951,21 @@ fn start_service() -> Result<String, String> {
     Err("FlashServer 已启动，但 API 不可达；请检查 WSL 网络/端口或运行 flashserver-setup --start-service".into())
 }
 
+/// Start the native systemd service (Linux, no WSL).
+#[cfg(not(windows))]
+fn start_service() -> Result<String, String> {
+    systemctl_root(&["start", "flashserver"])
+        .map_err(|e| format!("启动 FlashServer 失败：{e}"))?;
+    for _ in 0..10 {
+        if api_healthy() {
+            return Ok("服务已启动".into());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Err("FlashServer 服务已启动，但 API 不可达；请检查 systemctl status flashserver 或端口占用".into())
+}
+
+#[cfg(windows)]
 fn stop_service(stop_wsl: bool) -> Result<String, String> {
     run_wsl(&["systemctl", "stop", "flashserver"])?;
     let _ = run_wsl(&["pkill", "-f", "sleep infinity"]);
@@ -8805,6 +8978,14 @@ fn stop_service(stop_wsl: bool) -> Result<String, String> {
     } else {
         Ok("服务已停止".into())
     }
+}
+
+/// Stop the native systemd service (Linux, no WSL).
+#[cfg(not(windows))]
+fn stop_service(_stop_wsl: bool) -> Result<String, String> {
+    systemctl_root(&["stop", "flashserver"])
+        .map_err(|e| format!("停止 FlashServer 失败：{e}"))?;
+    Ok("服务已停止".into())
 }
 
 fn set_autostart(enabled: bool) -> Result<String, String> {
@@ -8844,18 +9025,74 @@ fn set_autostart(enabled: bool) -> Result<String, String> {
     #[cfg(not(windows))]
     {
         let action = if enabled { "enable" } else { "disable" };
-        let out = std::process::Command::new("systemctl")
-            .args([action, "flashserver"])
-            .output()
-            .map_err(|e| e.to_string())?;
-        if out.status.success() {
-            Ok("已更新开机启动".into())
+        let marker = if enabled { "enabled" } else { "disabled" };
+        let script = format!(
+            "systemctl {action} flashserver && mkdir -p /etc/flashserver && printf '%s\\n' {marker} > /etc/flashserver/autostart"
+        );
+        privileged_shell(&script).map_err(|e| format!("更新开机启动失败：{e}"))?;
+        Ok(if enabled {
+            "已启用开机启动"
         } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            "已禁用开机启动"
         }
+        .into())
     }
 }
 
+/// Run a systemctl action that needs root: try directly, then fall back to
+/// `pkexec` so the desktop can control the system service with a polkit prompt.
+#[cfg(not(windows))]
+fn systemctl_root(args: &[&str]) -> Result<(), String> {
+    if let Ok(out) = std::process::Command::new("systemctl").args(args).output() {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+    match std::process::Command::new("pkexec")
+        .arg("systemctl")
+        .args(args)
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if err.is_empty() {
+                Err("操作被取消或权限不足".into())
+            } else {
+                Err(err)
+            }
+        }
+        Err(_) => Err("权限不足：请安装 polkit（pkexec）或在终端用 sudo 执行".into()),
+    }
+}
+
+/// Run a root shell snippet (used for combined service + autostart marker
+/// updates) directly when possible, otherwise through `pkexec`.
+#[cfg(not(windows))]
+fn privileged_shell(script: &str) -> Result<(), String> {
+    if let Ok(out) = std::process::Command::new("sh").args(["-c", script]).output() {
+        if out.status.success() {
+            return Ok(());
+        }
+    }
+    match std::process::Command::new("pkexec")
+        .args(["sh", "-c", script])
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if err.is_empty() {
+                Err("操作被取消或权限不足".into())
+            } else {
+                Err(err)
+            }
+        }
+        Err(_) => Err("权限不足：请安装 polkit（pkexec）或在终端用 sudo 执行".into()),
+    }
+}
+
+#[cfg(windows)]
 fn setup_bin() -> Option<String> {
     if let Ok(v) = std::env::var("FLASHSERVER_SETUP_BIN") {
         if !v.is_empty() {
@@ -8932,6 +9169,7 @@ fn parse_wslconfig(text: &str) -> WslConfig {
     cfg
 }
 
+#[cfg(any(windows, test))]
 fn valid_wsl_size(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() {
@@ -8948,6 +9186,7 @@ fn valid_wsl_size(value: &str) -> bool {
     matches!(unit.as_str(), "" | "B" | "KB" | "MB" | "GB" | "TB")
 }
 
+#[cfg(any(windows, test))]
 fn valid_processors(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() {
@@ -8959,6 +9198,7 @@ fn valid_processors(value: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(any(windows, test))]
 fn valid_firewall_ports(value: &str) -> bool {
     let value = value.trim();
     if value.is_empty() {
@@ -9090,10 +9330,20 @@ fn api_healthy() -> bool {
     get_json_timeout("/health", 2).is_some()
 }
 
+#[cfg(windows)]
 fn service_active() -> bool {
     let distro = wsl_distro();
     hidden_command("wsl.exe")
         .args(["-d", distro.as_str(), "-u", "root", "systemctl", "is-active", "flashserver"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "active")
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn service_active() -> bool {
+    std::process::Command::new("systemctl")
+        .args(["is-active", "flashserver"])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "active")
         .unwrap_or(false)
@@ -9318,6 +9568,8 @@ fn install_fonts(ctx: &egui::Context) {
         "/System/Library/Fonts/PingFang.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     ];
     let mut fonts = egui::FontDefinitions::default();
     for path in candidates {
@@ -9413,7 +9665,49 @@ fn parse_pct(message: &str) -> Option<f32> {
     found
 }
 
+/// First non-empty line of an error, trimmed for the status banner. The bool is
+/// true when content was dropped (the full text is in the log tab).
+fn error_summary(message: &str) -> (String, bool) {
+    let first = message
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("未知错误");
+    let has_more = message
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
+        > 1;
+    const MAX: usize = 160;
+    if first.chars().count() > MAX {
+        let cut: String = first.chars().take(MAX).collect();
+        (format!("{cut}…"), true)
+    } else {
+        (first.to_string(), has_more)
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--version" | "-V" => {
+                println!("{}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--api-url" => {
+                if let Some(url) = args.next() {
+                    std::env::set_var("FLASHCLI_DESKTOP_API_URL", url);
+                }
+            }
+            _ => {
+                if let Some(url) = arg.strip_prefix("--api-url=") {
+                    std::env::set_var("FLASHCLI_DESKTOP_API_URL", url);
+                }
+            }
+        }
+    }
+
     let instance_scope = state_dir()
         .map(|dir| dir.to_string_lossy().into_owned())
         .unwrap_or_else(|| "default".to_string());

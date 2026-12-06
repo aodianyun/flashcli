@@ -237,7 +237,7 @@ function Wait-ModelReady {
     do {
         try {
             $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-            $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+            $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
             if ($null -ne $row -and $row.bundle_cached -and $row.weights_cached) {
                 return $true
             }
@@ -249,7 +249,7 @@ function Wait-ModelReady {
     param([string]$Ref)
     try {
         $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-        $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+        $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
         if ($null -ne $row -and -not [string]::IsNullOrWhiteSpace($row.weights_repo)) {
             return $row.weights_repo
         }
@@ -346,7 +346,7 @@ function Select-StoppedModel {
     param([string]$Preferred)
     try {
         $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-        $row = @($payload.models) | Where-Object { $_.ref -eq $Preferred } | Select-Object -First 1
+        $row = @($payload.models) | Where-Object { $_.model -eq $Preferred } | Select-Object -First 1
         if ($null -ne $row -and $row.resident -eq "stopped" -and $row.weights_cached -and $row.bundle_cached) {
             return $Preferred
         }
@@ -360,7 +360,7 @@ function Wait-ModelResident {
     do {
         try {
             $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-            $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+            $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
             if ($null -ne $row -and $row.resident -ne "stopped") { return $true }
         } catch { }
         Start-Sleep -Seconds 1
@@ -410,7 +410,7 @@ function Wait-ModelRemoved {
     do {
         try {
             $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-            $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+            $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
             if ($null -eq $row -or -not $row.bundle_cached -or -not $row.weights_cached) {
                 return $true
             }
@@ -426,7 +426,7 @@ function Wait-ModelWeightMissing {
     do {
         try {
             $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-            $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+            $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
             if ($null -ne $row -and -not $row.weights_cached) { return $true }
         } catch { }
         Start-Sleep -Seconds 1
@@ -440,7 +440,7 @@ function Wait-ModelPreloaded {
     do {
         try {
             $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-            $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+            $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
             if ($null -ne $row -and $row.bundle_cached -and $row.weights_cached -and
                 $row.preload -eq "preloaded") {
                 return $true
@@ -455,7 +455,7 @@ function Ensure-ModelStopped {
     param([string]$Ref)
     try {
         $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-        $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+        $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
         if ($null -ne $row -and $row.resident -ne "stopped") {
             $body = @{ model = $Ref; force = $true } | ConvertTo-Json
             Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models/unload") `
@@ -464,7 +464,7 @@ function Ensure-ModelStopped {
             do {
                 Start-Sleep -Seconds 1
                 $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-                $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+                $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
             } while ($null -ne $row -and $row.resident -ne "stopped" -and (Get-Date) -lt $deadline)
         }
     } catch { }
@@ -475,7 +475,7 @@ function Ensure-ModelStopped {
 function Remove-ModelWeightFile {
     param([string]$Ref, [string]$Relative = "config.json")
     $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
-    $row = @($payload.models) | Where-Object { $_.ref -eq $Ref } | Select-Object -First 1
+    $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
     if ($null -eq $row -or [string]::IsNullOrEmpty($row.weights_key)) { return $false }
     $fcHome = if ($env:FLASHCLI_DESKTOP_WSL_HOME) { $env:FLASHCLI_DESKTOP_WSL_HOME } else { "/root/.flashcli" }
     & wsl -d flashserver_ubuntu -- bash -lc "rm -f '$fcHome/models/$($row.weights_key)/$Relative'"
@@ -706,9 +706,9 @@ if ($null -eq $modelsPayload -or @($modelsPayload.models).Count -eq 0) {
     exit 2
 }
 if (-not $ModelRef) {
-    $ModelRef = [string]$modelsPayload.models[0].ref
+    $ModelRef = [string]$modelsPayload.models[0].model
 }
-$model = $modelsPayload.models | Where-Object { $_.ref -eq $ModelRef } | Select-Object -First 1
+$model = $modelsPayload.models | Where-Object { $_.model -eq $ModelRef } | Select-Object -First 1
 if ($null -eq $model) {
     Write-Host "model not present on server: $ModelRef" -ForegroundColor Red
     exit 2
@@ -876,7 +876,7 @@ try {
 
         Click-Tab $script:T.apps
         Start-Sleep -Seconds 1
-        Click-Name $script:T.refresh 5
+        Click-Name $script:T.modelresh 5
         Start-Sleep -Seconds 1
         $card = Find-Contains "OpenHands" 20
         Check "app catalog lists OpenHands" ($null -ne $card)
@@ -955,13 +955,12 @@ try {
                         Check "configure (first run) reaches ready" (Wait-AppState $appKey "ready" 180)
                         Start-Sleep -Seconds 1
 
-                        # Configure (rerun): the ready app exposes the rerun entry
-                        # inside the run-status card, after the main actions in
-                        # document order.
+                        # Configure (rerun): the ready app keeps the same primary
+                        # 应用配置 action; clicking it reopens the run dialog.
                         $configs = @(Get-Buttons $script:T.appApplyConfig)
-                        Check "ready app exposes rerun configuration" ($configs.Count -ge 2) ("count=" + $configs.Count)
-                        if ($configs.Count -ge 2) {
-                            $setup = $configs | Select-Object -Last 1
+                        Check "ready app exposes rerun configuration" ($configs.Count -ge 1) ("count=" + $configs.Count)
+                        if ($configs.Count -ge 1) {
+                            $setup = $configs | Select-Object -First 1
                             Click-El $setup
                             Start-Sleep -Milliseconds 400
                             Check "rerun setup dialog opens" (Wait-ForName $script:T.appRunConfig 10)
@@ -1189,10 +1188,10 @@ try {
 
     # Apps page loads FlashHub app data and exposes search/refresh.
     Click-Tab $script:T.apps
-    Check "apps page" (Wait-ForName $script:T.refresh 15)
+    Check "apps page" (Wait-ForName $script:T.modelresh 15)
     Assert-Control $script:T.search "apps search"
-    Assert-Control $script:T.refresh "apps refresh"
-    Click-Name $script:T.refresh 5
+    Assert-Control $script:T.modelresh "apps refresh"
+    Click-Name $script:T.modelresh 5
     Start-Sleep -Milliseconds 500
     Check "apps refresh keeps the page rendered" (Wait-ForName $script:T.search 10)
     Click-Name $script:T.search 5
