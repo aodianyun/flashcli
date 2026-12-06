@@ -51,10 +51,10 @@
 <!-- model -->
 <g id="node4" class="node">
 <title>model</title>
-<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.3" d="M358.5,-1002.25C358.5,-1002.25 109.5,-1002.25 109.5,-1002.25 103.5,-1002.25 97.5,-996.25 97.5,-990.25 97.5,-990.25 97.5,-967.25 97.5,-967.25 97.5,-961.25 103.5,-955.25 109.5,-955.25 109.5,-955.25 358.5,-955.25 358.5,-955.25 364.5,-955.25 370.5,-961.25 370.5,-967.25 370.5,-967.25 370.5,-990.25 370.5,-990.25 370.5,-996.25 364.5,-1002.25 358.5,-1002.25"/>
+<path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.3" d="M374.5,-1002.25C374.5,-1002.25 93.5,-1002.25 93.5,-1002.25 87.5,-1002.25 81.5,-996.25 81.5,-990.25 81.5,-990.25 81.5,-967.25 81.5,-967.25 81.5,-961.25 87.5,-955.25 93.5,-955.25 93.5,-955.25 374.5,-955.25 374.5,-955.25 380.5,-955.25 386.5,-961.25 386.5,-967.25 386.5,-967.25 386.5,-990.25 386.5,-990.25 386.5,-996.25 380.5,-1002.25 374.5,-1002.25"/>
 <text text-anchor="start" x="119.5" y="-986" font-family="Noto Sans CJK SC" font-weight="bold" font-size="12.50">Select model (resolveGatewayModel)</text>
 <text text-anchor="start" x="146" y="-975.5" font-family="Noto Sans CJK SC" font-size="10.00">JSON body / multipart form / ?model=</text>
-<text text-anchor="start" x="132.5" y="-965.5" font-family="Noto Sans CJK SC" font-size="10.00">must be a full ref; body/query conflict → 400</text>
+<text text-anchor="start" x="103.5" y="-965.5" font-family="Noto Sans CJK SC" font-size="10.00">must be a FlashHub model id; body/query conflict → 400</text>
 </g>
 <!-- route&#45;&gt;model -->
 <g id="edge3" class="edge">

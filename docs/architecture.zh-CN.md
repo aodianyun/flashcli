@@ -18,7 +18,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 |---|---|
 | [系统总览](images/architecture-overview.zh-CN.svg) · [PNG](images/architecture-overview.zh-CN.png) | 客户端（桌面端、已安装应用、CLI）、flashserver 模块（网关、调度、管理、应用、系统/GPU）、flashcli 执行、Model Bundle + FlashRT、共享缓存、FlashHub、权重源 |
 | [flashcli 模型推理流程](images/flashcli-flow.zh-CN.svg) · [PNG](images/flashcli-flow.zh-CN.png) | `EnsureBundle`（本地 / 标记 / 同步）、manifest + preflight、权重、venv、CUDA userland、`inferexec`、bundle 内 `load`/`predict`/`build_app`；原生与 script 入口见侧注 |
-| [应用安装与配置流程](images/app-lifecycle.zh-CN.svg) · [PNG](images/app-lifecycle.zh-CN.png) | manifest/平台、AlreadyReady、`planned → install 命令 → preparing → prepared → setup → ready`、`setup_error`、卸载/清理模型、桌面端角色；应用不拥有模型启停 |
+| [应用安装与配置流程](images/app-lifecycle.zh-CN.svg) · [PNG](images/app-lifecycle.zh-CN.png) | manifest/平台、AlreadyReady、`planned → install 命令 → preparing → prepared → configuring → ready`、`setup_error`、卸载/清理模型、桌面端角色；应用不拥有模型启停 |
 | [flashserver 网关与模型调度](images/flashserver-gateway-flow.zh-CN.svg) · [PNG](images/flashserver-gateway-flow.zh-CN.png) | 认证、路由归属、模型选择、磁盘/preload 与 capability 门禁、`Acquire`、`planLocked`/`placementFor`（`max_loaded=0`、runtime cell、显存 + headroom、GPU 数量、CPU 兜底、LRU/队列）、resident 启动/健康、lease、代理、释放 |
 | [FlashHub bundle 与权重获取/缓存](images/flashhub-flow.zh-CN.svg) · [PNG](images/flashhub-flow.zh-CN.png) | build → pack → validate → 人工上传、repo index、`EnsureBundle`（标记复用 vs 同步）、venv/preflight、权重下载/就绪、本地缓存与离线规则 |
 
@@ -58,14 +58,15 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 
 | 能力 | 共享 API | CLI | flashserver |
 |------|----------|-----|-------------|
-| Pull / 运行时 + venv 准备 / 权重 | `host.Pull`、`host.EnsureRuntime`、`host.ResolveWeights` | `flashcli pull`、`run`/`serve` | `/api/v1/models/preload`、应用准备、Manager |
+| Pull / 运行时 + venv 准备 / 权重 / 就绪 | `host.Pull`、`host.EnsureRuntime`、`host.ResolveWeights`、`host.ModelReady` | `flashcli pull`、`run`/`serve` | `/api/v1/models/preload`、应用准备、Manager |
 | Serve 日志名 / tail / 就绪 | `modelrun.LogName`、`modelrun.TailLines`、`modelrun.WaitHealthy` | serve 子进程、`app logs` | `/api/v1/logs`、Manager/调度器 |
-| 应用安装/配置/状态 | `apps.Service` | `flashcli app ...` | `/api/v1/apps`、网关 setup |
+| 应用 manifest / 已安装列表 / 安装 / 配置 / 状态 | `apps.Service`（`Manifest`、`Installed`、`Install`、`Setup`、`Status`、`Uninstall`） | `flashcli app ...` | `/api/v1/apps`、网关 setup |
+| model id -> bundle ref + 按 device 失效的 alias 缓存 | `modelref.Resolve`、`modelref.Cache` | 应用安装 | `/v1` 模型解析 |
 | 缓存区域 + 唯一分配字节 | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
 | 缓存模型、大小、就绪、运行时字节 | `host.ListModels()` | `flashcli models list` | `GET /api/v1/models` |
 | Bundle 可用性 / serve 能力 | `host.BundleRootUsable`、`host.ListModels` | `models list/show` | `/api/v1/models` |
 | 权重 key + 就绪 | `host.MarkerWeightsKey`、`host.WeightsInfo`、`host.WeightsCachedForMarker` | `models list/show` | `/api/v1/models` |
-| 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理/API ref |
+| 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理 |
 | 清理路径选择 + 删除 | `host.RefPaths`、`host.RuntimePaths`、`host.OrphanPaths`、`host.AllDataPaths`、`host.SharedCachePaths`、`host.RemovePaths` | `flashcli bundle clean`、`flashcli cache clean` | `/api/v1/models/clean`、`/api/v1/storage/clean` |
 | 删除模型缓存 | `host.RemoveCachedRef` | `bundle clean` 语义 | `/api/v1/models/clean` |
 | GPU / 系统探测 | `gpu.*`、`preflight.*`、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、`/api/v1/system` |
@@ -76,7 +77,10 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 - 新行为只在共享包实现一次，再由两个前端暴露；表格、颜色、提示等纯展示逻辑留在前端。
 - **Pull/准备只有一条流水线**：`flashcli pull`、`/api/v1/models/preload`、应用准备都走 `host.Pull`；`host.EnsureRuntime` 负责运行时/venv 准备，必须与 `flashcli serve` 保持一致（系统能力、协议缓存 schema、CUDA）。
 - **Serve 子进程**的日志命名/尾部读取统一用 `modelrun.LogName`/`modelrun.TailLines`，就绪等待统一用 `modelrun.WaitHealthy`。日志目录固定为 `~/.flashcli/logs/serve`（配置 `log_dir` 可覆盖），`flashcli app logs` 与 `/api/v1/logs` 读同一路径。
-- **应用安装/配置/状态判定**只在 `apps`（`Service.Status`、`Registry`）实现，daemon 和桌面端不得各自推导。
+- **应用安装/配置/状态判定**只在 `apps`（`Service.Manifest`、`Service.Installed`、`Service.Status`、`Registry`）实现，daemon 和桌面端不得各自推导。
+- **就绪由 pull 证明**：`host.ModelReady` 是唯一的本地缓存就绪判断，由 `host.Pull` 强制执行。应用安装/预加载只能调用 pull，不得另写就绪判断。
+- **flashserver 是桌面的权威数据源**：桌面是纯 HTTP 客户端，应用/模型/安装/任务数据只在内存中用于展示，不得持久化自己的副本；只保存客户端连接/UI 偏好（`settings.json`、`api-url.txt`、`distro.txt`）。操作后和重连时从 `/api/v1/*` 刷新。
+- **对外只有一个模型标识**：所有请求/响应、CLI 参数、应用 manifest/配置、任务目标、调度行、日志选择器都使用 FlashHub **model id**（`namespace/model[:version]`）。解析后的 bundle ref 只在内部使用，`/v1` 和管理端模型操作都拒绝它；模型列表 payload（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）是唯一允许暴露 bundle ref 的对外接口，字段为仅用于展示的 `bundle_ref`，且不得作为输入接受。直接操作缓存的 CLI 命令（`run`、`serve`、`pull`、`bundle clean`、`models show`）仍可接受 bundle ref/本地路径。本地映射为 `(model_name, version, device_tag) -> bundle_ref`：不带版本表示 latest，带版本精确匹配，一个身份只有一个 active ref，`repo` 只是高级解析 hint；preload 本地优先，clean 按版本（不带版本删所有版本），resync 可替换同一身份的 ref。
 - **隔离**：daemon 可以用 Launcher/Stopper 包装共享服务（例如带 owner 的 Manager 准入），但生命周期逻辑仍在 `apps`；CLI 不得另写一份。
 - **范围——只共享真正公共的行为。** 不要把前端特有的行为硬塞进共享包，也不要让一个前端去模拟另一个：
   - CLI：参数、交互提示、人类可读表格/颜色、单进程启动行为。
@@ -88,26 +92,31 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 - **防跑偏测试**：`go test ./internal/architecture/...` 会拦截机械性重复（直接 `nvidia-smi`、日志名 `NewReplacer`、`filepath.Walk*`、`.flashcli_download.incomplete`）。发现新的重复类型时，把模式补进该测试。
 - 测试：`go test ./...`；host 测试覆盖统计/清理，CLI 测试通过 host 函数覆盖 `du`、`models list`、`bundle clean`。详见 [module_layers.zh-CN.md](module_layers.zh-CN.md)。
 
-**协议缓存 schema：** venv 的 fingerprint 只跟踪 manifest `python_dependencies`，**不跟踪** `flashcli-bundle` 的 git ref。当磁盘缓存布局变化（`flashcli_bundle.version.CACHE_SCHEMA_VERSION`）时，`venv.EnsureProtocolCacheSchema` 会在 re-exec 前把已有 venv 里的 `flashcli-bundle` **就地升级**（`pip install --upgrade --force-reinstall --no-deps`，来源不变），使旧 venv 无需整体重建即可与主机缓存路径保持一致（不重装 torch/依赖）。同一通道也用于分发 `flashcli-bundle` 的行为修复：提升 `CACHE_SCHEMA_VERSION`（以及 `venv.RequiredCacheSchema`）即可让已有 venv 在下次运行时重装该包；该重装需要能访问 pinned ref。
+**协议缓存 schema：** venv 的 fingerprint 只跟踪 manifest `python_dependencies`，**不跟踪** `flashcli-bundle` 的 git ref。当磁盘缓存布局变化（`flashcli_bundle.version.CACHE_SCHEMA_VERSION`）时，`venv.EnsureProtocolCacheSchema` 会在 re-exec 前把已有 venv 里的 `flashcli-bundle` **就地升级**（使用选定的安装器：默认 `uv pip`，回退 `pip`；参数为 `--upgrade --force-reinstall --no-deps`，来源不变），使旧 venv 无需整体重建即可与主机缓存路径保持一致（不重装 torch/依赖）。同一通道也用于分发 `flashcli-bundle` 的行为修复：提升 `CACHE_SCHEMA_VERSION`（以及 `venv.RequiredCacheSchema`）即可让已有 venv 在下次运行时重装该包；重装使用相同的解析结果（内置 wheel、本地源码目录或固定 git ref），因此该来源必须可用。
 
-## 本地服务栈（desktop、`flashserver`、`flashserver-setup`）
+## 本地服务栈（desktop、`flashserver`、`flashserver-agent`、`flashserver-setup`）
 
-三者一起发布，且都不重复实现缓存逻辑：它们调用 `flashcli` 或上文共享的 `host` 函数。
+四者一起发布，且都不重复实现缓存逻辑：它们调用 `flashcli` 或上文共享的 `host` 函数。
 
 | 组件 | 源码 | 职责 |
 |------|------|------|
 | `flashserver` | `go/cmd/flashserver`、`go/internal/server` | 常驻调度器 + 本地控制台：OpenAI 网关（`/v1`）、管理 API（`/api/v1`）、磁盘 preload/unload、resident 启停、按 GPU 准入、任务队列、每模型 serve 日志、`GET /health`、`/docs`、`/openapi.yaml`；内嵌控制台页面（`go/internal/server/web`，可用 `FLASHCLI_WEB_DIR` 覆盖） |
+| `flashserver-agent` | `go/cmd/flashserver-agent`、`go/internal/runtimecontrol` | 仅 loopback 的控制面，供宿主安装器使用：状态、带进度的安装/升级、启停/重启、日志与 SSE 事件。持有跨进程运行时锁并驱动 `flashserver-setup`，写出端点文件（`/run/flashcli/control.json`） |
 | `flashserver-setup` | `go/cmd/flashserver-setup`、`go/internal/setup` | 安装后端：Linux 写 `/etc/flashserver/config.json` + `flashserver.service`；Windows 导入 `flashserver_ubuntu` WSL2 发行版、启用 systemd 与国内镜像、创建登录任务与模型防火墙规则。另有 `--start-service` / `--stop-service`、`--enable-autostart` / `--disable-autostart`、`--uninstall`（`--purge-*`）、`--dry-run`、供 UI 读取的 `--progress-file` |
-| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows GUI：只调用守护进程的 HTTP API 与 `/api/v1/ws`，通过 `wsl.exe` / `systemctl` 启停服务，不直接读缓存内部 |
+| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows/Linux GUI：只访问守护进程的 HTTP API 与 `/api/v1/ws`，通过 `wsl.exe` 或 systemd 启停服务，不直接读取缓存内部 |
 
 ```mermaid
 flowchart LR
   subgraph WIN[Windows 安装包]
     ISS["flashcli-desktop-setup-windows-amd64.exe<br/>Inno Setup"] --> CLIENT[flashcli-desktop.exe]
     ISS --> SETUP[flashserver-setup.exe]
+    ISS --> AGENT[flashserver-agent.exe]
   end
   CLIENT -- "HTTP + /api/v1/ws" --> SRV["flashserver :8790"]
   CLIENT -- UAC --> SETUP
+  INSTALLER["宿主安装器"] -- "控制 API" --> AGENT
+  AGENT -- "驱动 setup" --> SETUP
+  AGENT -- "start/stop/health" --> SRV
   SETUP -- "systemd 单元 / WSL 发行版 + 登录任务" --> SRV
   SRV -- "re-exec / serve" --> CLI[flashcli]
   CLI --> HOST[(~/.flashcli)]
@@ -121,9 +130,10 @@ flowchart LR
 `flashserver` 在同一端口分离推理流量与管理流量：
 
 - **数据面 `/v1/*`** — OpenAI 兼容网关。应用和桌面在 `model` 中传 FlashHub
-  `namespace/model` 或旧完整 bundle ref；flashserver 内部解析为具体 ref。调度器自动
-  准备缺失资产、内部启停 resident、每个 active 请求持有 lease，并把
-  JSON/SSE/multipart/WebSocket 代理到 loopback child。child endpoint 绝不返回给客户端。
+  `namespace/model` id；bundle ref 只在内部使用，外部请求会被拒绝。flashserver 内部
+  解析为具体 ref。调度器自动准备缺失资产、内部启停 resident、每个 active 请求持有
+  lease，并把 JSON/SSE/multipart/WebSocket 代理到 loopback child。child endpoint 和
+  bundle ref 绝不返回给客户端。
 - 标准路由由 host 拥有并按 capability 门控。其他 `/v1/*` 路径都是 **bundle 拥有的
   custom path**（`register_routes`）：网关从 body 或 `?model=` 选择模型、剥离选择器，
   原样转发 method、path、body、SSE 和二进制响应。custom path 不做 capability 门控，
@@ -252,16 +262,26 @@ sequenceDiagram
   User-Agent、单次重定向解析、每个分片的 part 文件支持续传，并带 stall watchdog。小文件或
   不支持 Range 的服务器使用单流。
 - **m314dl 加速器（可选）。** `host` 按 `FLASHCLI_M314DL_BIN` → `PATH` →
-  `~/.flashcli/tools/m314dl/<version>/` → 按需从 Gitee 镜像、再到上游 GitHub release 的顺序
-  解析。压缩包用 `go/internal/m314dl/m314dl.go` 中固定的 SHA-256 表校验。它以
+  `~/.flashcli/tools/m314dl/<version>/` → 按需下载（国内镜像开启时 Gitee 镜像 →
+  上游 GitHub；未开启时 GitHub → Gitee 镜像）解析。压缩包用
+  `go/internal/m314dl/m314dl.go` 中固定的 SHA-256 表校验。它以
   `m314dl -rpc` 在 loopback 上运行，带随机 token；每个文件是一个 RPC job（`POST /add`、
   `GET /jobs`、`GET /jobs/{id}` 获取完整日志、`POST /jobs/{id}/stop`）。
+- **进度。** `go/internal/progress` 把传输聚合成一行：文件数、字节、百分比和
+  当前速率（1 秒窗口速率，不是全程平均）。CLI 输出和 `flashserver` job 事件
+  （`/api/v1/jobs`、SSE/WebSocket）都带这些信息，因此下载权重时桌面端状态卡片和
+  任务日志显示相同的速度。
+- **失败提示。** 权重下载开始前，`weights` 会按缺失字节数检查剩余空间；传输、解压、
+  安装错误统一经 `errs.Wrap`/`errs.HTTPHint` 追加简短处置建议（释放空间、权限、
+  DNS/超时、HTTP 401/403/404/429/5xx），同时保留 errno 或状态码原文。`flashserver`
+  每个失败只写一行日志，桌面端横幅显示首行、完整内容看日志。
 - **回退契约。** 任何失败（不可用、校验和、job 错误、stall）都对该文件回退到内置下载器。
   文件仍走正常 `.incomplete` 路径，因此取消的加速器任务可用 m314dl 续传，失败的任务可用
   内置下载器续传。每个进程只尝试解析一次；多分片模型不会逐文件重试镜像。
-- **镜像。** `scripts/mirror_m314dl.sh` 把固定 release 镜像到 Gitee `aodiansoft/flashcli`
-  仓库的 `tools-m314dl-v<version>` 下（assets + `checksums.txt` + MIT `LICENSE` +
-  `index.json`）。host 先试该镜像，再试上游 GitHub；镜像缺失不致命。
+- **镜像。** `scripts/mirror_m314dl.sh` 把固定 release 镜像到独立的 Gitee
+  `aodiansoft/flashcli-tools` 仓库的 `tools-m314dl-v<version>` 下（assets +
+  `checksums.txt` + MIT `LICENSE` + `index.json`）。国内镜像开启时先试 Gitee，
+  再试上游 GitHub；未开启时先 GitHub 再 Gitee。镜像缺失不致命。
 
 ## Bundle venv 安装器（uv）
 
@@ -271,6 +291,7 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 - `uv venv --python <base> --seed` 建 venv；`uv pip install --python …` 安装 `flashcli-bundle[infer]`、torch 与 manifest 依赖。协议升级与 CUDA userland 安装也走同一安装器。
 - `UV_CACHE_DIR` 默认 `~/.flashcli/cache/uv`（与 `runtimes/` 同文件系统，uv 用**硬链接**共享 wheel，torch/CUDA 重层只存一份）；`UV_LINK_MODE=hardlink`。
 - `FLASHCLI_VENV_BACKEND=pip` 是显式逃生口（已弃用）；默认 `uv` 在不可用时明确报错。native bundle 不需要 uv。
+- 系统崩溃可能在 uv 缓存里留下写了一半的 wheel。若 uv 报 `WHEEL` 无效/为空，host 会对该安装步骤自动改用 `--no-cache` 重试并重新解包真实 wheel；打包的 bundle wheel 在安装前也会校验完整性。无需手动清缓存即可恢复。
 - venv 建好后即可离线使用（uv 只在安装时需要）；`flashcli cache clean` 只清理共享缓存（`~/.flashcli/cache`、基础 Python、uv 工具），不影响已建 venv、Bundle 和权重；`flashcli cache prune` 清理 uv 中不可达的缓存对象（较保守；`cache clean` 才全部清空）。`flashcli du` 显示 bundles、models、runtimes、cache（含 Python/工具）的唯一分配占用。
 - `flashcli bundle clean <ref>` 只删该 ref 的 runtime；加 `--all` 同时删其 bundle 树和权重。共享权重/运行时在还有其他缓存 ref 引用时保留（剩余 bundle marker 即引用计数）。`flashcli bundle clean` 删除所有 runtime；`flashcli bundle clean --all` 重置全部 runtime、bundles 和 models。所有模式先打印受影响路径并询问 `Continue? [y/N]`；脚本用 `--yes` 跳过确认。
 - `flashcli bundle clean --orphans` 清理 preset marker 的 `bundle_root` 已失效的 bundle/model 缓存，以及没有有效 bundle root 的 runtime；有效缓存不动。删除本地 bundle 或测试缓存后使用。

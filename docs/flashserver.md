@@ -12,6 +12,9 @@ flowchart LR
   SRV -- "prepare + spawn" --> CLI["flashcli serve"]
   CLI --> MODEL[(loaded model)]
   SETUP["flashserver-setup"] -- "systemd unit / WSL2 distro" --> SRV
+  HOST["host installer"] -- "control API" --> AGENT["flashserver-agent"]
+  AGENT -- "drives setup" --> SETUP
+  AGENT -- "start/stop/health" --> SRV
   SRV --- CACHE[(~/.flashcli)]
   CLI --- CACHE
 ```
@@ -26,22 +29,30 @@ flowchart LR
   (overview, models, scheduler, chat test, logs, about), a Swagger UI API
   reference at `/docs` rendered from `/openapi.yaml`, live state over
   `/api/v1/ws`.
-- **Desktop client** — Windows package with overview, model management, logs, and
-  settings.
-- **Linux and Windows** — a systemd unit on Linux; a dedicated
-  `flashserver_ubuntu` WSL2 distro plus logon task on Windows.
+- **Desktop client** — Windows and Linux packages with overview, model
+  management, logs, and settings.
+- **Linux and Windows** — a systemd unit and shared control agent on Linux; a
+  dedicated `flashserver_ubuntu` WSL2 distro, control agent, and logon task on
+  Windows.
 - **Local-first** — no remote mode; authentication is off by default and can be
   enabled with `--token`.
 
 ## Quick start
 
 Windows: run `flashcli-desktop-setup-windows-amd64.exe` (admin) and use the
-client it opens.
+client it opens. For a headless runtime, run
+`flashcli-server-setup-windows-amd64.exe`.
 
-Linux:
+Linux desktop:
 
 ```bash
-sudo flashserver-setup
+sudo apt install ./flashcli-desktop-linux-amd64.deb
+```
+
+Linux headless:
+
+```bash
+sudo apt install ./flashserver-linux-amd64.deb
 ```
 
 Check the service:
@@ -54,11 +65,11 @@ Preload a model (desktop: Models → 预加载); the scheduler starts it on dema
 
 ```bash
 curl -H 'Content-Type: application/json' \
-  -d '{"ref":"flashcli-bundle/<name>:<version>"}' \
+  -d '{"model":"<namespace>/<model>:<version>"}' \
   http://127.0.0.1:8790/api/v1/models/preload
 
 curl -H 'Content-Type: application/json' \
-  -d '{"model":"flashcli-bundle/<name>:<version>","messages":[{"role":"user","content":"Hello"}]}' \
+  -d '{"model":"<namespace>/<model>:<version>","messages":[{"role":"user","content":"Hello"}]}' \
   http://127.0.0.1:8790/v1/chat/completions
 ```
 
@@ -69,5 +80,5 @@ curl -H 'Content-Type: application/json' \
 | Install, config, ports, disk, lifecycle, uninstall, troubleshooting | [flashserver-install.md](flashserver-install.md) |
 | Desktop client and per-model startup parameters | [flashserver-desktop.md](flashserver-desktop.md) |
 | HTTP API index and examples | [flashserver-api.md](flashserver-api.md) · [openapi.yaml](../go/internal/server/openapi.yaml) |
-| Internals (process model, shared host layer) | [architecture.md](architecture.md#local-service-stack-desktop-flashserver-flashserver-setup) |
+| Internals (process model, shared host layer) | [architecture.md](architecture.md#local-service-stack-desktop-flashserver-flashserver-agent-flashserver-setup) |
 | Installer acceptance on a clean VM | [installer/windows/README.md](../installer/windows/README.md) |

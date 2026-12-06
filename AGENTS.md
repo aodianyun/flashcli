@@ -18,19 +18,21 @@ pip install -e "./flashcli-bundle[test]"     # optional, pytest/httpx/numpy for 
 ```
 Go host needs Go >= 1.24. In CN networks set `GOPROXY=https://goproxy.cn,direct` (and `GOSUMDB=sum.golang.google.cn`). Module path: `go/`.
 
-**Local test binaries:** `bash scripts/build_dev_bins.sh` builds only `flashcli-linux-amd64` and `flashserver-linux-amd64`. `scripts/build_go.sh` is release-only (Linux amd64/arm64 + Windows setup) — never use it just to run tests. Profiles that use dev binaries refuse `dist/go` binaries older than `go/` sources; `scripts/test.sh` rebuilds them by default.
+**Local test binaries:** `bash scripts/build_dev_bins.sh` builds only `flashcli-linux-amd64` and `flashserver-linux-amd64`. `scripts/build_go.sh` is release-only (Linux amd64/arm64 + Windows assets for `flashcli`, `flashserver`, `flashserver-agent`, and `flashserver-setup`) — never use it just to run tests. Profiles that use dev binaries refuse `dist/go` binaries older than `go/` sources; `scripts/test.sh` rebuilds them by default.
 
 Distribution:
 ```bash
 bash install.sh [--mirror]          # one-click host install (build-from-source, else release assets)
 bash scripts/build_go.sh [OUT]      # cross-compile + sha256sums (version from pyproject)
+bash scripts/build_release.sh --all  # one dist/release/v<version>/ with Go + Linux + Windows assets
+powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1  # Windows-first + Linux install smoke; collect only on pass
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1  # client + Go + Windows installer
-bash scripts/release_go.sh [--upload]  # build, optionally publish to GitHub + Gitee
+bash scripts/release_go.sh [--upload] [--auto-assets]  # build/stage, optionally publish to GitHub + Gitee
 bash scripts/verify_release.sh [--version X]  # isolated install + smoke (never touches host state)
 ```
 `install.sh` installs the `flashcli` binary (default: latest release assets + sha256; `--from-source` builds with Go) and writes `~/.flashcli/install.env` (bundle venv source: local checkout or repo/ref). Missing OS tools are auto-installed via the package manager. `auto_install.sh` picks GitHub/Gitee by reachability then runs `install.sh`. `flashcli upgrade` self-updates from the same release assets.
 
-**Releases come from `main` only, and `main` only fast-forwards.** `main` advances solely to a `dev` commit that passed the full gate (`bash scripts/verify_e2e.sh --heavy --network`); never squash or merge-commit into `main`. Tag the release with an **annotated tag** whose body is the release notes. `release_go.sh --upload` enforces a clean `main` equal to `origin/main`, creates/pushes the tag, and publishes Go assets plus (when passed) the Windows installer; `FLASHCLI_RELEASE_TARGET` overrides the target branch. Never push `main` without explicit maintainer approval. Full checklist: [CONTRIBUTING.md](CONTRIBUTING.md) → Releases.
+**Releases come from `main` only, and `main` only fast-forwards.** `main` advances solely to a `dev` commit that passed the full host gate (`bash scripts/test.sh release`, or the wrapper `bash scripts/verify_e2e.sh --heavy --network`); never squash or merge-commit into `main`. Tag the release with an **annotated tag** whose body is the release notes. `release_go.sh --upload` enforces a clean `main` equal to `origin/main`, creates/pushes the tag, and publishes Go assets, Linux packages/archives, and the Windows installers/embed archive; `FLASHCLI_RELEASE_TARGET` overrides the target branch. Never push `main` without explicit maintainer approval. Full checklist: [CONTRIBUTING.md](CONTRIBUTING.md) → Releases.
 
 ## Tests
 ```bash
@@ -42,19 +44,34 @@ bash scripts/test.sh scheduler  # real GPU scheduler matrix
 bash scripts/test.sh heavy   # + real gateway/bundle E2E
 bash scripts/test.sh flashhub   # live FlashHub/PyPI contracts
 bash scripts/test.sh github     # uv GitHub release fallback
-bash scripts/test.sh release    # full release gate + GPU scheduler matrix when a GPU is visible
-bash scripts/test.sh release-gpu  # release with the GPU scheduler matrix required (fails without a GPU)
-python scripts/test.py release-windows  # Windows: desktop release + real Inno Setup installer
+bash scripts/test.sh release    # Linux: full gate + native package + cross arm64 (amd64 host)
+bash scripts/test.sh release --target gate         # gate only
+bash scripts/test.sh release --gpu  # selected targets must include gate; GPU matrix required (fails without a GPU)
+bash scripts/test.sh release --target linux        # Linux desktop + headless/UI/embed packages only
+bash scripts/test.sh release --target linux-arm64  # Linux arm64 UI/headless/embed packages only
+python scripts/test.py release  # Windows: Linux targets via WSL, then native windows package
+python scripts/test.py release --target windows   # Windows: native package only
 bash scripts/test.sh coverage   # Go coverage report (review, not a gate)
 bash scripts/test.sh desktop    # Windows UI Automation + default multi-model flow
 bash scripts/build_dev_bins.sh  # only the two test binaries
 bash scripts/verify_cache.sh    # cache-key/cache-hit diagnostic (may report SKIP)
 ```
 
-Run the smallest profile that owns the change; `release`/`release-gpu` are
-publishing gates, not an edit loop. `release` auto-adds the GPU scheduler matrix
-when a GPU is visible and prints a hint/falls back to the non-GPU gate otherwise;
-`release-gpu` forces the GPU matrix. Every profile records `duration_s`/`phases`
+`pr`/`heavy`/`release` also need a Python 3.12 interpreter for the
+ServeEngine integration fixtures (`FLASHCLI_TEST_PY312` overrides the lookup).
+Run the smallest profile that owns the change; `release` is the publishing gate,
+not an edit loop. `release` is one profile with `--target`. Plain `release` runs
+the gate plus every host-applicable package target: on Linux that is
+`gate` + `linux` + `linux-arm64` on amd64, or `gate` + `linux` on arm64; on
+Windows the Linux targets run in WSL (root by default via `FLASHCLI_WSL_USER`),
+then the native `windows` package runs. `FLASHCLI_WSL_DISTRO` picks a specific
+WSL distribution; otherwise the runner prefers `Ubuntu-24.04`, then
+`Ubuntu-22.04`. Native Linux/Windows package targets run install
+smoke by default (root/elevated); the cross arm64 target skips smoke because it
+cannot install on an amd64 host. `--target` narrows to exactly the named
+target(s), and the gate runs only when `gate` is included. `--gpu` makes the
+scheduler matrix mandatory and is valid only when the selected targets include
+`gate`. Every profile records `duration_s`/`phases`
 in `dist/test-reports/<profile>.json` and appends to
 `dist/test-reports/timings.jsonl`; `python scripts/test.py --timings` prints the
 recent runs, and a `WARN` means the run exceeded its `budget_s` and needs a
@@ -78,10 +95,10 @@ There is **no** Python lint/typecheck/formatter/CI config — do not invent comm
 - `tests/contract/conformance/test_go_parity.py` — execution-ABI validation agreement across fixtures.
 
 ## flashserver (resident scheduler + local console)
-- `go/cmd/flashserver` (daemon), `go/cmd/flashserver-setup` (installer backend), `go/internal/server` (HTTP API + console), `go/internal/setup` (Linux/WSL install), `go/internal/gpu` (nvidia-smi telemetry).
+- `go/cmd/flashserver` (daemon), `go/cmd/flashserver-setup` (installer backend), `go/cmd/flashserver-agent` (resident control plane), `go/internal/server` (HTTP API + console), `go/internal/runtimecontrol` (Agent control API), `go/internal/setup` (Linux/WSL install), `go/internal/gpu` (nvidia-smi telemetry).
 - The console is embedded from `go/internal/server/web` (`go:embed`); no Node build. API auth is **off by default** (local single-user); `--token` enables `X-Flashcli-Token`/Bearer. `FLASHCLI_WEB_DIR` overrides assets for development.
 - `go/internal/server/openapi.yaml` is the single authoritative HTTP contract (embedded and served at `/openapi.yaml`). Do not add a second copy under `docs/`; update the contract, API index, and console reference in the same change.
-- Windows UI installer: `installer/windows/flashcli-desktop.iss` + `scripts/build_windows_installer.ps1` (needs Inno Setup 6). It consumes `dist/go` produced by `scripts/build_go.sh` / a local build.
+- Windows UI installer: `installer/windows/flashcli-desktop.iss` + `scripts/build_windows_package.ps1` (wraps the client build, `dist/go`, and Inno Setup 6). The release smoke is `tests/release/windows_package.ps1`; both consume `dist/go` produced by `scripts/build_go.sh` / a local build.
 - WSL: the setup writes a per-user `ONLOGON` task with a hidden `sleep infinity` keepalive (WSL `vmIdleTimeout` stops the distro otherwise). Service PATH includes `/usr/lib/wsl/lib` for `nvidia-smi`.
 - Go tests for `server`, `cuda`, `nativeabi`, `nativeexec` only build/run on Linux (purego); on Windows run them in WSL, e.g. `cd go && /usr/local/go/bin/go test ./...`.
 
@@ -90,12 +107,13 @@ There is **no** Python lint/typecheck/formatter/CI config — do not invent comm
 - The Go host never imports Python infer code; it re-execs `python -m flashcli_bundle.infer` (or drives a native backend). Never prepend host site-packages/PYTHONPATH.
 - Bundle venvs get `flashcli-bundle[infer]` + manifest `python_dependencies` only; resolution source is `FLASHCLI_BUNDLE_PIP_SPEC` / local `flashcli-bundle/` / `FLASHCLI_INSTALL_REPO`+`REF` (see `go/internal/venv/spec.go`).
 - Bundle venvs are created/installed with **uv** by default (`go/internal/uv`, `venv.SelectInstaller`). uv is **not shipped**: it is resolved from `FLASHCLI_UV_BIN`/PATH/provisioned, else downloaded from the PyPI index (sha256) with a GitHub release fallback into `~/.flashcli/tools/uv/<version>/`. `UV_CACHE_DIR` defaults under `$FLASHCLI_HOME/cache/uv` (same FS as `runtimes/` → hardlinks share torch/CUDA). `FLASHCLI_VENV_BACKEND=pip` is a deprecated escape hatch; native bundles need no uv.
-- Large weight downloads use the built-in ranged downloader (`go/internal/weights`) and may use **m314dl** (`go/internal/m314dl`, MIT, not shipped) through its local RPC API. m314dl is resolved from `FLASHCLI_M314DL_BIN`/PATH/`~/.flashcli/tools/m314dl/<version>/`, else provisioned from the Gitee mirror (`scripts/mirror_m314dl.sh` → `tools-m314dl-v<version>`) then GitHub with pinned SHA-256. Any failure falls back to the built-in downloader; `.incomplete` stays the shared resume path. See `docs/architecture.md` → Weight download transport.
+- Large weight downloads use the built-in ranged downloader (`go/internal/weights`) and may use **m314dl** (`go/internal/m314dl`, MIT, not shipped) through its local RPC API. m314dl is resolved from `FLASHCLI_M314DL_BIN`/PATH/`~/.flashcli/tools/m314dl/<version>/`, else provisioned from the Gitee mirror (`scripts/mirror_m314dl.sh` → `tools-m314dl-v<version>`) and GitHub in mirror-aware order with pinned SHA-256. Any failure falls back to the built-in downloader; `.incomplete` stays the shared resume path. See `docs/architecture.md` → Weight download transport.
 - The host is a **generic, model-agnostic driver**: no model-specific logic (forward, preprocessing/postprocessing, modality shapes/dtypes, option→port mapping/defaults) outside the bundle. Python bundles own it in `entry`; native bundles declare it in the manifest `native` block + runtime port descriptors. Never hardcode a model's constants/shapes/preprocessing in `go/`.
-- **flashserver gateway/scheduler contract:** `/v1/*` is the OpenAI gateway and `/api/v1/*` is management. `model` accepts a FlashHub `namespace/model` or a legacy full bundle ref; flashserver resolves it to a concrete bundle ref internally. Standard `/v1` routes are host-owned and capability-gated; any other `/v1/*` path is a bundle-owned custom route (`register_routes`) selected by body `model` or `?model=` and forwarded unchanged, never capability-gated. Applications and the desktop must not start/stop/load/unload models or use child serve endpoints; preload/unload are disk operations and resident start/stop is internal scheduling. Placement is host-only; bundles declare runtime cells and resource requirements (`min_vram_mib`, optional `gpu_count`/`min_ram_mib`), never devices or placement policy. Read and update [docs/flashserver_gateway_scheduler_spec.md](docs/flashserver_gateway_scheduler_spec.md) + its zh-CN mirror for every behavior change, and follow [docs/plans/flashserver_gateway_scheduler_plan.md](docs/plans/flashserver_gateway_scheduler_plan.md).
+- **flashserver gateway/scheduler contract:** `/v1/*` is the OpenAI gateway and `/api/v1/*` is management. Every external model identifier is a FlashHub `namespace/model` id (`namespace/model[:version]`). A resolved bundle ref is an internal cache/routing key and is rejected from requests; the model-list payloads (`GET /api/v1/models` and the `/api/v1/ws` `models` snapshot) are the only external surfaces that expose it, as the display-only `bundle_ref` field. The local cache identity is `(model_name, model_version, device_tag)`: a versionless id means the latest version, a versioned id is exact, and one identity has exactly one active bundle ref. `repo`/`X-Flashcli-Repo` is an optional resolution hint for an explicit advanced operation, never part of the identity or a parallel cache key; normal desktop preload/resync must not send it. Preload is local-first; clean with a version removes that version, clean without a version removes every cached version; resync may replace the ref for the same identity. Standard `/v1` routes are host-owned and capability-gated; any other `/v1/*` path is a bundle-owned custom route (`register_routes`) selected by body `model` or `?model=` and forwarded unchanged, never capability-gated. Applications and the desktop must not start/stop/load/unload models or use child serve endpoints; preload/unload are disk operations and resident start/stop is internal scheduling. Placement is host-only; bundles declare runtime cells and resource requirements (`min_vram_mib`, optional `gpu_count`/`min_ram_mib`), never devices or placement policy. Read and update [docs/flashserver_gateway_scheduler_spec.md](docs/flashserver_gateway_scheduler_spec.md) + its zh-CN mirror for every behavior change, and follow [docs/plans/flashserver_gateway_scheduler_plan.md](docs/plans/flashserver_gateway_scheduler_plan.md).
 - **Device identity:** only flashserver talks to FlashHub. `device_uuid` is internal hash material and is never sent; `device_id` is internal outbound state, never exposed by public APIs. It is derived from SMBIOS/host UUID + normalized `gpu_model` + sorted GPU UUIDs (or CPU model + host UUID), or overridden by `FLASHCLI_DEVICE_ID`; no device-id file is written. Windows-managed WSL injects the id; direct WSL derives it locally. See [docs/device_identity_spec.md](docs/device_identity_spec.md).
 - **CLI and flashserver share one cache layer:** cache discovery, weights key/readiness, runtime IDs/paths, disk accounting, ref-path resolution, and cleanup live in `go/internal/host` and are called by both `go/internal/cli` and `go/internal/server`. Do not duplicate marker walkers, size walkers, readiness checks, or cleanup path resolvers in either frontend. See `docs/architecture.md` → Shared host services.
-- **All shared CLI/flashserver logic MUST be implemented once.** This includes pull/prepare (`host.Pull`, `host.EnsureRuntime`), serve log naming/tailing/readiness (`modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy`), app install/activation/state (`apps.*`), and GPU/system probes (`gpu.*` / `preflight.*`). Never add a parallel implementation under `go/internal/cli` or `go/internal/server`: add it to the shared package and call it from both. **Only logic that must produce the same decision/state is shared** — frontend-specific behavior (HTTP/auth/jobs, CLI flags/prompts/output, Manager slots/VRAM/ownership, scheduler/telemetry, desktop UI) stays in its frontend; do not force it into a shared package or make one frontend emulate the other. `go test ./internal/architecture/...` enforces the mechanical cases (direct `nvidia-smi`, log-name sanitizers, cache walkers, download markers). See [CONTRIBUTING.md](CONTRIBUTING.md) → Shared code (CLI + flashserver).
+- **App management and model readiness are shared Go logic:** `/api/v1/apps*` handlers call `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`); every prepare path (CLI app install, app prepare, preload) calls `host.Pull`, which enforces `host.ModelReady`. Application config uses model ids, never bundle refs. The desktop is a stateless HTTP client: only client-side connection/UI preferences persist (`settings.json`, `api-url.txt`, `distro.txt`), never app/model/install/job state. Cache markers are atomic and an invalid marker is treated as absent and repaired by pull. See `CONTRIBUTING.md` → Shared code and `docs/testing_standard.md` → App install/prepare acceptance.
+- **All shared CLI/flashserver logic MUST be implemented once.** This includes pull/prepare (`host.Pull`, `host.EnsureRuntime`), serve log naming/tailing/readiness (`modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy`), app install/activation/state (`apps.*`), model-id resolution plus its device-scoped alias cache (`modelref.Resolve`, `modelref.Cache`), and GPU/system probes (`gpu.*` / `preflight.*`). Never add a parallel implementation under `go/internal/cli` or `go/internal/server`: add it to the shared package and call it from both. **Only logic that must produce the same decision/state is shared** — frontend-specific behavior (HTTP/auth/jobs, CLI flags/prompts/output, Manager slots/VRAM/ownership, scheduler/telemetry, desktop UI) stays in its frontend; do not force it into a shared package or make one frontend emulate the other. `go test ./internal/architecture/...` enforces the mechanical cases (direct `nvidia-smi`, log-name sanitizers, cache walkers, download markers). See [CONTRIBUTING.md](CONTRIBUTING.md) → Shared code (CLI + flashserver).
 - Manifest `protocol_version` must equal `flashcli_bundle.version.PROTOCOL_VERSION` (currently `1`); native kinds add `runtime_abi_version` / `exec_protocol_version` = `1`.
 - **Weights: download completeness ≠ bundle readiness.** The host owns download completeness: it writes `.flashcli_download.json` (expected remote `path`+`size`) **before** transferring, keeps it on failure (resume), and marks in-progress downloads with `.flashcli_download.incomplete`; `pull` re-lists. The bundle owns readiness via `flashcli-bundle.json` (`allow_patterns`/`require_any_patterns`/`require_norm_stats`). Never encode model-specific filenames in `go/`.
 - **Offline guarantee:** `run`/`serve` are local-first — a complete manifest or a legacy cache (no manifest, no incomplete marker) that satisfies bundle readiness is accepted **without network**; network is used only when artifacts are missing, on an explicit `flashcli pull` (forces remote verification), or for a protocol `CACHE_SCHEMA_VERSION` upgrade. Once preparation succeeds, later runs must work offline. A present-but-incomplete manifest is never accepted; an interrupted download resumes from the recorded expected set.
