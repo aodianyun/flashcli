@@ -146,7 +146,7 @@ function Api-Models {
 
 function Assert-Loaded([string]$Ref, [bool]$Loaded) {
     $data = Api-Models
-    $hit = @($data.loaded | Where-Object { $_.ref -eq $Ref }).Count -gt 0
+    $hit = @($data.loaded | Where-Object { $_.model -eq $Ref }).Count -gt 0
     Check ("resident " + $(if ($Loaded) { "present" } else { "absent" }) + ": $Ref") ($hit -eq $Loaded)
 }
 
@@ -154,7 +154,7 @@ function Assert-Loaded([string]$Ref, [bool]$Loaded) {
 $health = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/health") -TimeoutSec 10
 if ($health.status -ne "ok") { throw "flashserver is not healthy" }
 $data = Api-Models
-$available = @($data.models | ForEach-Object { $_.ref })
+$available = @($data.models | ForEach-Object { $_.model })
 $requested = @()
 if ($ModelRefs.Trim()) {
     $requested = @($ModelRefs -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -214,7 +214,7 @@ try {
     }
 
     $loaded = Api-Models
-    $residentRefs = @($loaded.loaded | ForEach-Object { $_.ref })
+    $residentRefs = @($loaded.loaded | ForEach-Object { $_.model })
     Check "multi-model request responses" ($script:served -eq $ordered.Count)
     if ($residentRefs.Count -ge 2) {
         Check "two models resident together (max_loaded=0)" $true

@@ -13,10 +13,11 @@ fn export_log_path_honors_the_test_directory() {
 }
 
 #[test]
-fn model_rows_keep_model_name_and_bundle_ref() {
+fn model_rows_keep_model_id_and_bundle_ref() {
     let v = serde_json::json!({
         "models": [{
-            "ref": "xym/granite-4.0-h-350m:1.0.0",
+            "model": "ibm-granite/granite-4.0-h-350m:1.0.0",
+            "bundle_ref": "xym/granite-4.0-h-350m:1.0.0",
             "weights_repo": "ibm-granite/granite-4.0-h-350m",
             "weights_source": "modelscope",
             "weights_revision": "8bd056d",
@@ -34,7 +35,8 @@ fn model_rows_keep_model_name_and_bundle_ref() {
     let rows = parse_models(&v, None);
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
-    assert_eq!(row.name, "xym/granite-4.0-h-350m:1.0.0");
+    assert_eq!(row.name, "ibm-granite/granite-4.0-h-350m:1.0.0");
+    assert_eq!(row.bundle_ref, "xym/granite-4.0-h-350m:1.0.0");
     assert_eq!(row.model_name, "ibm-granite/granite-4.0-h-350m");
     assert_eq!(row.weights_source, "modelscope");
     assert_eq!(row.weights_revision, "8bd056d");
@@ -44,7 +46,7 @@ fn model_rows_keep_model_name_and_bundle_ref() {
 fn manual_load_accepts_model_name_and_bundle_ref() {
     let v = serde_json::json!({
         "models": [{
-            "ref": "xym/granite-4.0-h-350m:1.0.0",
+            "model": "ibm-granite/granite-4.0-h-350m:1.0.0",
             "weights_repo": "ibm-granite/granite-4.0-h-350m",
             "bundle_cached": true,
             "weights_cached": true,
@@ -54,11 +56,11 @@ fn manual_load_accepts_model_name_and_bundle_ref() {
     let rows = parse_models(&v, None);
     assert_eq!(
         manual_load_ref("ibm-granite/granite-4.0-h-350m", &rows),
-        "xym/granite-4.0-h-350m:1.0.0"
+        "ibm-granite/granite-4.0-h-350m:1.0.0"
     );
     assert_eq!(
         manual_load_ref("  IBM-Granite/granite-4.0-h-350m ", &rows),
-        "xym/granite-4.0-h-350m:1.0.0"
+        "ibm-granite/granite-4.0-h-350m:1.0.0"
     );
     assert_eq!(
         manual_load_ref("xym/LightOnOCR-2-1B", &rows),
@@ -72,26 +74,26 @@ fn resync_hub_reference_needs_a_published_model() {
     let v = serde_json::json!({
         "models": [
             {
-                "ref": "xym/granite-4.0-h-350m:1.0.0",
+                "model": "ibm-granite/granite-4.0-h-350m:1.0.0",
                 "weights_repo": "ibm-granite/granite-4.0-h-350m",
                 "bundle_cached": true,
                 "weights_cached": true,
                 "serve": true,
             },
             {
-                "ref": "demo:1",
+                "model": "demo",
                 "weights_repo": "",
                 "bundle_cached": true,
                 "weights_cached": true,
             },
             {
-                "ref": "C:/bundles/demo",
+                "model": "C:/bundles/demo",
                 "weights_repo": "demo/model",
                 "bundle_cached": true,
                 "weights_cached": true,
             },
             {
-                "ref": "xym/noweights:1.0.0",
+                "model": "noweights",
                 "weights_repo": "",
                 "bundle_cached": true,
                 "weights_cached": true,
@@ -102,8 +104,8 @@ fn resync_hub_reference_needs_a_published_model() {
     assert_eq!(
         hub_model_reference(&rows[0]),
         Some((
-            "ibm-granite/granite-4.0-h-350m".to_string(),
-            "xym/granite-4.0-h-350m".to_string()
+            "ibm-granite/granite-4.0-h-350m:1.0.0".to_string(),
+            String::new()
         ))
     );
     assert_eq!(hub_model_reference(&rows[1]), None);
@@ -116,7 +118,7 @@ fn usage_example_only_shows_the_inference_request() {
     let v = serde_json::json!({
         "models": [
             {
-                "ref": "xym/chat:1.0.0",
+                "model": "xym/chat:1.0.0",
                 "weights_repo": "org/chat",
                 "bundle_cached": true,
                 "weights_cached": true,
@@ -129,7 +131,7 @@ fn usage_example_only_shows_the_inference_request() {
                 "last_used": "2026-12-02T00:00:00Z",
             },
             {
-                "ref": "xym/embed:1.0.0",
+                "model": "xym/embed:1.0.0",
                 "weights_repo": "org/embed",
                 "bundle_cached": true,
                 "weights_cached": true,
@@ -137,7 +139,7 @@ fn usage_example_only_shows_the_inference_request() {
                 "capabilities": ["openai.embeddings"],
             },
             {
-                "ref": "xym/run:1.0.0",
+                "model": "xym/run:1.0.0",
                 "weights_repo": "org/run",
                 "bundle_cached": true,
                 "weights_cached": true,
@@ -149,8 +151,8 @@ fn usage_example_only_shows_the_inference_request() {
     let rows = parse_models(&v, None);
     let chat = usage_example(&rows[0], "http://127.0.0.1:8790/v1");
     assert!(chat.contains("/v1/chat/completions"));
-    assert!(chat.contains("\"model\":\"org/chat\""));
-    assert!(!chat.contains("xym/chat:1.0.0"));
+    assert!(chat.contains("\"model\":\"xym/chat:1.0.0\""));
+    assert!(!chat.contains("org/chat"));
     assert!(!chat.contains("/v1/models"));
     let embed = usage_example(&rows[1], "http://127.0.0.1:8790/v1");
     assert!(embed.contains("/v1/embeddings"));
@@ -184,10 +186,10 @@ fn clean_result_reports_real_skip_reasons() {
     let v = serde_json::json!({
         "freed_bytes": 1024.0,
         "results": [
-            { "ref": "xym/a:1", "removed": true },
-            { "ref": "xym/b:1", "skipped": "loaded" },
-            { "ref": "xym/c:1", "skipped": "busy" },
-            { "ref": "xym/d:1", "skipped": "model is not cached" }
+            { "model": "xym/a:1", "removed": true },
+            { "model": "xym/b:1", "skipped": "loaded" },
+            { "model": "xym/c:1", "skipped": "busy" },
+            { "model": "xym/d:1", "skipped": "model is not cached" }
         ]
     });
     let note = format_clean_result(&v);
@@ -199,7 +201,7 @@ fn clean_result_reports_real_skip_reasons() {
 }
 
 #[test]
-fn catalog_rows_use_model_name_and_publisher() {
+fn catalog_rows_use_model_name() {
     let v = serde_json::json!({
         "total": 1,
         "organization_id": 0,
@@ -225,14 +227,12 @@ fn catalog_rows_use_model_name_and_publisher() {
     assert_eq!(repos.len(), 1);
     let r = &repos[0];
     assert_eq!(r.model_name, "ibm-granite/granite-4.0-h-350m");
-    assert_eq!(r.publisher, "Xym");
     assert_eq!(r.namespace, "xym");
     assert_eq!(r.name, "granite-4.0-h-350m");
     assert_eq!(r.version, "1.0.0");
     assert_eq!(r.versions, 2);
     assert_eq!(r.platform, "ModelScope");
     assert_eq!(r.updated, "2026-12-02");
-    assert_eq!(r.model_repos, 2);
     assert_eq!(r.hardware, vec!["sm86-cu130-linux-x86_64-py312"]);
 }
 
@@ -242,7 +242,6 @@ fn hub_detail_target_uses_the_model_id_but_pins_the_repo() {
         namespace: "xym".into(),
         name: "granite-4.0-h-350m".into(),
         model_name: "ibm-granite/granite-4.0-h-350m".into(),
-        publisher: String::new(),
         platform: String::new(),
         tags: Vec::new(),
         version: String::new(),
@@ -250,7 +249,6 @@ fn hub_detail_target_uses_the_model_id_but_pins_the_repo() {
         downloads: 0,
         updated: String::new(),
         hardware: Vec::new(),
-        model_repos: 0,
     };
     assert_eq!(
         hub_detail_target(&row),
@@ -342,8 +340,22 @@ fn single_instance_guard_detects_a_second_owner() {
     assert!(single_instance::acquire_for_test(&name));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn hub_preload_request_pins_the_listed_version() {
+fn single_instance_guard_detects_a_second_owner() {
+    let scope = std::env::temp_dir().join(format!(
+        "flashcli-desktop-single-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&scope);
+    let scope = scope.to_string_lossy().into_owned();
+    assert!(!single_instance::acquire_for_test(&scope));
+    assert!(single_instance::acquire_for_test(&scope));
+    let _ = std::fs::remove_dir_all(&scope);
+}
+
+#[test]
+fn hub_preload_request_uses_the_model_id() {
     let v = serde_json::json!({
         "total": 2,
         "organization_id": 7,
@@ -376,14 +388,11 @@ fn hub_preload_request_pins_the_listed_version() {
     assert_eq!(repos[0].version, "1.0.0");
     assert_eq!(
         hub_preload_request(&repos[0]),
-        Some(("xym/granite-4.0-h-350m:1.0.0".to_string(), None))
+        Some(("ibm-granite/granite-4.0-h-350m:1.0.0".to_string(), None))
     );
     assert_eq!(
         hub_preload_request(&repos[1]),
-        Some((
-            "lightonai/LightOnOCR-2-1B".to_string(),
-            Some("xym/light".to_string())
-        ))
+        Some(("lightonai/LightOnOCR-2-1B".to_string(), None))
     );
 }
 
@@ -540,52 +549,50 @@ fn app_job_phase_tracks_the_install_steps() {
     );
     assert_eq!(app_job_phase("  pull  45%  1.2 GB", "准备模型"), "准备模型");
     assert_eq!(
-        app_job_phase("Starting xym/gemma4_e2b_it", "准备模型"),
-        "启动模型"
+        app_job_phase("verifying xym/model.safetensors (sha256) ...", "准备模型"),
+        "校验完整性"
     );
-    assert_eq!(app_job_phase("Installed xym/demo 1.0.0", "启动模型"), "完成");
+    assert_eq!(
+        app_job_phase("assembling xym/model.safetensors from 512 parts ...", "校验完整性"),
+        "校验完整性"
+    );
+    assert_eq!(app_job_phase("Installed xym/demo 1.0.0", "准备模型"), "完成");
     assert_eq!(
         app_job_phase("下载中 45%（1/2 字节）", "安装应用"),
         "安装应用"
     );
-    assert_eq!(app_job_phase("noise", "启动模型"), "启动模型");
+    assert_eq!(app_job_phase("noise", "准备模型"), "准备模型");
 }
 
 #[test]
 fn lifecycle_jobs_start_with_their_own_phase() {
-    assert_eq!(default_app_job_phase("启动"), "启动模型");
-    assert_eq!(default_app_job_phase("停止"), "停止模型");
+    assert_eq!(default_app_job_phase("准备模型"), "准备模型");
+    assert_eq!(default_app_job_phase("应用配置"), "应用配置");
     assert_eq!(default_app_job_phase("安装"), "安装应用");
-    assert_eq!(
-        app_job_phase("stopping xym/gemma4_e2b_it:1.0.1 ...", "启动模型"),
-        "停止模型"
-    );
 }
 
 #[test]
 fn app_job_status_names_the_app_and_substep() {
     let mut job = AppJobState {
-        verb: "启动".to_string(),
-        phase: "启动模型".to_string(),
+        job_id: String::new(),
+        verb: "准备模型".to_string(),
+        phase: "准备模型".to_string(),
         percent: None,
         running: true,
-        log: "starting xym/gemma4_e2b_it:1.0.1 ...\n".to_string(),
+        log: String::new(),
+        model: Some("google/gemma-4-E2B-it:1.0.1".to_string()),
     };
     assert_eq!(
         app_job_status_text(&job, "Grok CLI", ""),
-        "正在启动 Grok CLI 应用 · 模型 xym/gemma4_e2b_it:1.0.1 启动中"
+        "正在准备 Grok CLI 应用 · 模型 google/gemma-4-E2B-it:1.0.1 准备中"
     );
-    job.verb = "停止".to_string();
-    job.log = "stopping xym/gemma4_e2b_it:1.0.1 ...\n".to_string();
-    assert_eq!(
-        app_job_status_text(&job, "Grok CLI", ""),
-        "正在停止 Grok CLI 应用 · 模型 xym/gemma4_e2b_it:1.0.1 停止中"
-    );
-    job.verb = "启动".to_string();
+    job.verb = "应用配置".to_string();
+    job.phase = "应用配置".to_string();
+    job.model = None;
     job.log.clear();
     assert_eq!(
         app_job_status_text(&job, "Grok CLI", ""),
-        "正在启动 Grok CLI 应用 · 模型 启动中"
+        "正在配置 Grok CLI 应用 · 应用配置"
     );
     job.verb = "安装".to_string();
     job.phase = "安装应用".to_string();
@@ -593,11 +600,45 @@ fn app_job_status_names_the_app_and_substep() {
         app_job_status_text(&job, "Grok CLI", ""),
         "正在安装 Grok CLI 应用 · 安装应用"
     );
-    job.phase = "启动模型".to_string();
-    job.log = "starting xym/gemma4_e2b_it:1.0.1 ...\n".to_string();
+    job.phase = "准备模型".to_string();
     assert_eq!(
         app_job_status_text(&job, "Grok CLI", ""),
-        "正在安装 Grok CLI 应用 · 模型 xym/gemma4_e2b_it:1.0.1 启动中"
+        "正在安装 Grok CLI 应用 · 准备模型"
+    );
+}
+
+#[test]
+fn app_job_banner_uses_only_the_api_model_id() {
+    // The banner never parses job log text for identity: a log line carrying
+    // the internal bundle ref must not override the API model id, and is never
+    // shown when daemon state has no model id.
+    let job = AppJobState {
+        job_id: String::new(),
+        verb: "准备模型".to_string(),
+        phase: "准备模型".to_string(),
+        percent: Some(54.0),
+        running: true,
+        log: "Preparing model xym/gemma4_e2b_it:1.0.1 ...\n".to_string(),
+        model: Some("google/gemma-4-E2B-it:1.0.1".to_string()),
+    };
+    assert_eq!(
+        app_job_status_text(&job, "WorkBuddy", " 54%"),
+        "正在准备 WorkBuddy 应用 · 模型 google/gemma-4-E2B-it:1.0.1 准备中 54%"
+    );
+    let without_model = AppJobState {
+        model: None,
+        ..job
+    };
+    assert_eq!(
+        app_job_status_text(&without_model, "WorkBuddy", ""),
+        "正在准备 WorkBuddy 应用 · 准备模型"
+    );
+    assert_eq!(
+        app_list_model(&serde_json::json!({
+            "model_bundles": [{"model": "google/gemma-4-E2B-it:1.0.1", "is_default": true}]
+        }))
+        .as_deref(),
+        Some("google/gemma-4-E2B-it:1.0.1")
     );
 }
 
@@ -619,17 +660,20 @@ fn app_setup_scripts_reads_the_manifest() {
 
 #[test]
 fn transitional_states_and_model_ref() {
+    // New records use install/prepare/configure; legacy start/stop records may
+    // still exist and must stay disabled until the next action rewrites them.
     assert_eq!(transitional_verb("starting"), Some("启动"));
     assert_eq!(transitional_verb("stopping"), Some("停止"));
+    assert_eq!(transitional_verb("configuring"), Some("配置"));
     assert_eq!(transitional_verb("preparing"), Some("准备"));
     assert_eq!(transitional_verb("ready"), None);
     let detail = serde_json::json!({
-        "local": {"models": [{"ref": "xym/demo:1.0.0"}]},
-        "manifest": {"model": {"bundles": [{"bundle": "xym/demo:1.0.0"}]}}
+        "local": {"models": [{"model": "xym/demo:1.0.0"}]},
+        "manifest": {"model": {"bundles": [{"model": "xym/demo:1.0.0"}]}}
     });
     assert_eq!(app_model_ref(&detail).as_deref(), Some("xym/demo:1.0.0"));
     let fallback = serde_json::json!({
-        "manifest": {"model": {"bundles": [{"bundle": "xym/fallback:1.0.0", "default": true}]}}
+        "manifest": {"model": {"bundles": [{"model": "xym/fallback:1.0.0", "default": true}]}}
     });
     assert_eq!(app_model_ref(&fallback).as_deref(), Some("xym/fallback:1.0.0"));
 }
@@ -637,22 +681,24 @@ fn transitional_states_and_model_ref() {
 #[test]
 fn a_new_action_resets_the_previous_job_verb_and_log() {
     let mut job = AppJobState {
-        verb: "停止".to_string(),
-        phase: "启动模型".to_string(),
+        job_id: String::new(),
+        verb: "准备模型".to_string(),
+        phase: "准备模型".to_string(),
         percent: Some(50.0),
         running: false,
-        log: "stopping x ...\n".to_string(),
+        log: "Preparing model x ...\n".to_string(),
+        model: None,
     };
-    apply_job_event(&mut job, "启动", "", true);
-    assert_eq!(job.verb, "启动");
-    assert_eq!(job.phase, "启动模型");
+    apply_job_event(&mut job, "应用配置", "", true);
+    assert_eq!(job.verb, "应用配置");
+    assert_eq!(job.phase, "应用配置");
     assert!(job.log.is_empty());
     assert!(job.running);
-    apply_job_event(&mut job, "启动", "starting x ...", true);
-    assert!(job.log.contains("starting x"));
-    apply_job_event(&mut job, "启动", "", false);
+    apply_job_event(&mut job, "应用配置", "setup workbuddy: done", true);
+    assert!(job.log.contains("setup workbuddy: done"));
+    apply_job_event(&mut job, "应用配置", "", false);
     assert!(!job.running);
-    assert!(job.log.contains("starting x"));
+    assert!(job.log.contains("setup workbuddy: done"));
 }
 
 #[test]
@@ -668,11 +714,34 @@ fn installer_kinds_follow_the_extension() {
     ));
     assert!(matches!(installer_kind("https://x/a.pkg"), InstallerKind::Pkg));
     assert!(matches!(
+        installer_kind("https://x/a.AppImage?token=1"),
+        InstallerKind::AppImage
+    ));
+    assert!(matches!(installer_kind("https://x/a.deb"), InstallerKind::Deb));
+    assert!(matches!(
+        installer_kind("https://x/a.rpm#frag"),
+        InstallerKind::Rpm
+    ));
+    assert!(matches!(
         installer_kind("https://example.com/demo"),
         InstallerKind::Page
     ));
-    assert!(installer_is_runnable(InstallerKind::Exe));
-    assert!(installer_is_runnable(InstallerKind::Msi));
+    if cfg!(windows) {
+        assert!(installer_is_runnable(InstallerKind::Exe));
+        assert!(installer_is_runnable(InstallerKind::Msi));
+    } else {
+        assert!(!installer_is_runnable(InstallerKind::Exe));
+        assert!(!installer_is_runnable(InstallerKind::Msi));
+    }
+    if cfg!(target_os = "linux") {
+        assert!(installer_is_runnable(InstallerKind::AppImage));
+        assert!(installer_is_runnable(InstallerKind::Deb));
+        assert!(installer_is_runnable(InstallerKind::Rpm));
+    } else {
+        assert!(!installer_is_runnable(InstallerKind::AppImage));
+        assert!(!installer_is_runnable(InstallerKind::Deb));
+        assert!(!installer_is_runnable(InstallerKind::Rpm));
+    }
     assert!(!installer_is_runnable(InstallerKind::Page));
 }
 
@@ -749,13 +818,17 @@ fn app_install_command_is_classified() {
 fn default_app_bundles_selects_default_entries() {
     let manifest: Value = serde_json::from_str(
         r#"{"model":{"bundles":[
+            {"model":"google/gemma:1.0.1","default":true},
             {"bundle":"a/one:1","default":true},
             {"bundle":"a/two:1","default":false},
             {"bundle":"a/three:1"}
         ]}}"#,
     )
     .unwrap();
-    assert_eq!(default_app_bundles(&manifest), vec!["a/one:1".to_string()]);
+    assert_eq!(
+        default_app_bundles(&manifest),
+        vec!["google/gemma:1.0.1".to_string(), "a/one:1".to_string()]
+    );
     assert!(default_app_bundles(&Value::Null).is_empty());
 }
 
@@ -891,7 +964,7 @@ fn capabilities_gate_chat_example() {
 #[test]
 fn unload_body_offers_graceful_and_forced_modes() {
     let graceful = unload_body("flashcli-bundle/demo:1.0.0", false);
-    assert_eq!(graceful["ref"], "flashcli-bundle/demo:1.0.0");
+    assert_eq!(graceful["model"], "flashcli-bundle/demo:1.0.0");
     assert_eq!(graceful["wait_seconds"], 30);
     assert!(graceful.get("force").is_none());
 
@@ -905,27 +978,27 @@ fn model_status_uses_scheduler_and_preload_state() {
     let payload = serde_json::json!({
         "models": [
             {
-                "ref": "flashcli-bundle/busy:1.0.0",
+                "model": "flashcli-bundle/busy:1.0.0",
                 "bundle_cached": true, "weights_cached": true, "serve": true,
                 "preload": "preloaded", "resident": "busy", "active_requests": 2
             },
             {
-                "ref": "flashcli-bundle/preloading:1.0.0",
+                "model": "flashcli-bundle/preloading:1.0.0",
                 "bundle_cached": true, "weights_cached": false, "serve": true,
                 "preload": "preloading", "resident": "stopped"
             },
             {
-                "ref": "flashcli-bundle/ready:1.0.0",
+                "model": "flashcli-bundle/ready:1.0.0",
                 "bundle_cached": true, "weights_cached": true, "serve": true,
                 "preload": "preloaded", "resident": "stopped"
             },
             {
-                "ref": "flashcli-bundle/starting:1.0.0",
+                "model": "flashcli-bundle/starting:1.0.0",
                 "bundle_cached": true, "weights_cached": true, "serve": true,
                 "preload": "preloaded", "resident": "starting"
             },
             {
-                "ref": "flashcli-bundle/stopping:1.0.0",
+                "model": "flashcli-bundle/stopping:1.0.0",
                 "bundle_cached": true, "weights_cached": true, "serve": true,
                 "preload": "preloaded", "resident": "stopping"
             }
@@ -948,4 +1021,105 @@ fn model_status_uses_scheduler_and_preload_state() {
     assert_eq!(state_label("busy"), "推理中");
     assert_eq!(state_label("stopping"), "停止中");
     assert_eq!(state_label("custom"), "custom");
+}
+
+#[test]
+fn api_url_resolution_prefers_env_then_state_then_system() {
+    let dir = std::env::temp_dir().join(format!("flashcli-api-url-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("state-api-url.txt");
+    let system = dir.join("system-api-url.txt");
+    std::fs::write(&state, "http://127.0.0.1:18790\n").unwrap();
+    std::fs::write(&system, "http://127.0.0.1:28790/\n").unwrap();
+
+    assert_eq!(
+        pick_api_url(
+            Some("http://127.0.0.1:9000/".into()),
+            Some(state.clone()),
+            Some(system.clone())
+        ),
+        "http://127.0.0.1:9000"
+    );
+    assert_eq!(
+        pick_api_url(None, Some(state.clone()), Some(system.clone())),
+        "http://127.0.0.1:18790"
+    );
+    assert_eq!(
+        pick_api_url(None, Some(dir.join("missing")), Some(system.clone())),
+        "http://127.0.0.1:28790"
+    );
+    assert_eq!(
+        pick_api_url(None, None, Some(dir.join("missing"))),
+        "http://127.0.0.1:8790"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn error_summary_keeps_the_actionable_first_line() {
+    let (summary, truncated) =
+        error_summary("下载权重失败：HTTP 403\n  attempts:\n  - hf: HTTP 403");
+    assert_eq!(summary, "下载权重失败：HTTP 403");
+    assert!(truncated);
+
+    let (summary, truncated) = error_summary("no space left on device");
+    assert_eq!(summary, "no space left on device");
+    assert!(!truncated);
+
+    let long = "x".repeat(200);
+    let (summary, truncated) = error_summary(&long);
+    assert!(truncated);
+    assert!(summary.ends_with('…'));
+    assert_eq!(summary.chars().count(), 161);
+}
+
+#[test]
+fn hub_rows_match_local_rows_by_model_id() {
+    let models = vec![ModelRow {
+        name: "a/one-model:1.0.0".to_string(),
+        bundle_ref: "a/one:1.0.0".to_string(),
+        ..Default::default()
+    }];
+    assert!(hub_local_model(&models, "a/one-model", "1.0.0").is_some());
+    assert!(hub_local_model(&models, "a/one-model", "").is_some());
+    // The catalog namespace/name is the bundle repo; a matching bundle_ref is
+    // still a valid display-only fallback.
+    assert!(hub_local_model(&models, "a/one", "1.0.0").is_some());
+    assert!(hub_local_model(&models, "b/other", "1.0.0").is_none());
+
+    // A legacy cache row whose external id is unknown still matches through
+    // its display-only bundle ref.
+    let legacy = vec![ModelRow {
+        name: "a/one:1.0.0".to_string(),
+        bundle_ref: "a/one:1.0.0".to_string(),
+        ..Default::default()
+    }];
+    assert!(hub_local_model(&legacy, "a/one", "1.0.0").is_some());
+}
+
+#[test]
+fn cancel_endpoint_targets_the_job() {
+    assert_eq!(
+        cancel_endpoint("job-1").as_deref(),
+        Some("/api/v1/jobs/job-1/cancel")
+    );
+    assert!(cancel_endpoint("").is_none());
+}
+
+#[test]
+fn parse_storage_counts_rollup_only_for_cache_target() {
+    let v = serde_json::json!({
+        "areas": [
+            {"name": "bundles", "bytes": 100.0, "path": "bundles"},
+            {"name": "models", "bytes": 200.0, "path": "models"},
+            {"name": "cache", "bytes": 10.0, "path": "cache"},
+            {"name": "python", "bytes": 20.0, "path": "python"},
+            {"name": "tools", "bytes": 30.0, "path": "tools"},
+            {"name": "stale_models", "bytes": 40.0, "path": "stale", "rollup": true}
+        ]
+    });
+    let (rows, total, sizes) = parse_storage(&v);
+    assert_eq!(total, 360.0);
+    assert!(rows.iter().any(|(name, _)| name == "旧设备模型缓存"));
+    assert_eq!(cache_target_bytes(&sizes), 100.0);
 }

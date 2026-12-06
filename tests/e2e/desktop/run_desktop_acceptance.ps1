@@ -2,7 +2,7 @@
 #
 # Required environment:
 #   FLASHCLI_DESKTOP_API_URL   e.g. http://127.0.0.1:8790
-#   FLASHCLI_DESKTOP_MODELS    comma-separated bundle refs. The first two are the
+#   FLASHCLI_DESKTOP_MODELS    comma-separated model ids. The first two are the
 #                              scheduler/UI pair; the third is the disposable
 #                              model used by the unload flow.
 # Optional:

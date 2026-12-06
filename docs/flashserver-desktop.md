@@ -2,11 +2,14 @@
 
 <p align="right"><strong>English</strong> · <a href="flashserver-desktop.zh-CN.md">简体中文</a></p>
 
-The Windows package ships `flashcli-desktop.exe`, a Rust + egui/eframe client (no
-WebView, no console window). It streams live state over `/api/v1/ws` and uses HTTP
-for commands. Only one instance runs per Windows session: launching the
-executable again focuses the existing window and exits. Install/build details are
-in [../desktop/README.md](../desktop/README.md).
+The Windows and Linux packages ship `flashcli-desktop`, a Rust + egui/eframe
+client (no WebView, no console window). It streams live state over `/api/v1/ws`
+and uses HTTP for commands. One instance runs per user session; launching the
+executable again focuses the existing window when the desktop environment allows
+it and exits. Linux uses the shared `flashserver` runtime and systemd service;
+the client can target a non-default endpoint with `--api-url` or
+`FLASHCLI_DESKTOP_API_URL`.
+Install/build details are in [../desktop/README.md](../desktop/README.md).
 
 ## Features
 
@@ -17,20 +20,22 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
 - **Models** — local cache plus FlashHub search; per-model Bundle / runtime /
   weights sizes; disk **preload/unload**; disk preload state and scheduler
   resident state (`starting`, `ready`, `busy`, `stopping`) with the active
-  request count; multi-select cache cleanup. Local rows show the upstream
-  `weights_repo` as the model name and the bundle ref (`namespace/name:version`)
-  as secondary text; 详情 shows the Bundle ref, upstream model/source/
-  revision mapping, capabilities, owned_by, sizes, variant, and cache paths.
-  A cached
+  request count; multi-select cache cleanup. Local rows show the normalized
+  external model id (`namespace/model:version`) and the API's display-only
+  `bundle_ref` as secondary text; 详情 shows the
+  model id, bundle ref, upstream model/source/revision mapping, capabilities,
+  owned_by, sizes, variant, and cache paths. A cached
   model also offers **更多 → 重新同步**. It asks for confirmation: the
-  default-checked **重新从 FlashHub 获取该模型的 bundle ref** option re-resolves
+  default-checked **重新从 FlashHub 解析该模型** option re-resolves
   the FlashHub model id (bypassing the cached alias, which otherwise persists)
   and pulls a new
-  default version when one exists; the old version stays cached. Without it,
-  the pinned ref is force-re-downloaded as a repair for a mutable revision,
-  not as a version update. The **加载** field in
-  the local list takes a FlashHub model id (`namespace/model`) or a cached
-  model name; a cached name resolves to its stored bundle ref, and unknown
+  default version when one exists; other cached versions stay listed. If the same
+  model+version resolves to a different ref, the old ref is replaced when it is
+  not loaded/busy. Without it,
+  the current model version is force-re-downloaded as a repair for a mutable
+  revision, not as a version update. The **加载** field in
+  the local list takes a FlashHub model id (`namespace/model[:version]`) or a cached
+  model name; a cached name resolves to its model id, and unknown
   values go to the server for hub resolution. 使用 → **请求测试**
   opens the **请求日志** window immediately: it shows the POST URL/body, a live
   elapsed timer and 请求已发送 state while the request runs, then appends the
@@ -39,9 +44,10 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   Inference is served by the gateway and the scheduler starts residents on
   demand; the desktop does not offer application-level model start/stop.
   FlashHub search is **model-level**: rows show `model_name` (for example
-  `ibm-granite/granite-4.0-h-350m`), the bundle repository, publisher/platform,
-  category, version/version-count, downloads, last update, and how many
-  repositories share the same model id (hardware tags on hover). Row actions
+  `ibm-granite/granite-4.0-h-350m`), category, version/version-count, downloads,
+  and last update (hardware tags on hover). A model can be published by several
+  bundle repositories and organizations, so the list does not show one
+  repository or publisher: that single value would be misleading. Row actions
   are equally sized: **复制** (the full model id, ready for OpenAI calls),
   **预加载** (a red **卸载** once cached, matching the local list), and
   **详情**, which reads the latest version, **estimated size**, file count,
@@ -55,9 +61,11 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   are ordered 全部, 通用Agent, 专用Agent, 音视频制作, then extra domains
   alphabetically) plus a detail pane with all available metadata —
   organization/downloads/status, description, supported OS/arch, every platform
-  install command, dependency bundles and serve options, local state/models,
-  gateway connection URL — and install/setup/uninstall through
-  `/api/v1/apps`. 安装 first shows the manifest install step: a script runs, or an
+  install command, dependency models and serve options, local state/models
+  (app-facing model ids only; bundle refs stay internal), gateway connection
+  URL — and install/setup/uninstall through `/api/v1/apps`. The lifecycle is
+  **install package → prepare models → run configuration**; there is no app
+  start/stop step. 安装 first shows the manifest install step: a script runs, or an
   installer URL is downloaded and run, on the client OS (a Windows app installs
   on Windows, not in WSL) — only after 运行脚本并安装 / 下载并安装; 跳过 installs the
   models without it, and a plain page URL opens in the browser. Install only
@@ -65,13 +73,15 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   them. 应用配置 writes the flashserver gateway connection
   (`http://<host>:8790/v1`) and runs `setup.scripts`; it never starts a model.
   The daemon rejects an install without an explicit decision
-  (`install_command: client | run | skip`). Progress streams into the detail pane.
+  (`install_command: client | run | skip`). Progress streams into the detail pane;
+  progress text and the banner name the model id, never the internal bundle ref.
   When the manifest declares `setup.scripts`, 应用配置 asks which scripts to run; the
   daemon runs them in manifest order, verifies `sha256`, and maps the client home
   into WSL so the application's real config is written. The confirmed
   definitions, keys and client home are saved. A failure is logged, shown on the
-  app, and stops the remaining scripts; an active app also offers **应用配置** to
-  re-run the scripts. The last setup output is kept on the app (`last_log`),
+  app, and stops the remaining scripts; **应用配置** re-runs the selected scripts.
+  Setup configures the app with the model id (`google/...`), never the internal
+  bundle ref. The last setup output is kept on the app (`last_log`),
   so the detail pane still shows recent lines and a full-log entry.
   One application installs at a time: while a job runs, its card shows
   `安装中 · 阶段 xx%` with a bar, a banner appears above the grid, and the other
@@ -114,13 +124,12 @@ only shows the state and calls the gateway for inference.
 
 - Downloads are serialized: while a job runs, load/download actions are
   disabled. A forced preload of a resident model returns HTTP 409; unload it first.
-- Progress (bundle sync, runtime, weights) shows the bundle ref,
+- Progress (bundle sync, runtime, weights) shows the model id,
   phase, byte counts, and percentage; failed checksum downloads retry.
 - Model size = Bundle + that model's runtime + weights. Weights are shared by
   `source/repo@revision` across bundle versions (totals de-duplicate by weights
   key); each bundle version has its own runtime directory.
-- Settings toggles domestic mirrors through `PATCH /api/v1/settings {"mirror":{"enabled":true}}` and cleans only the shared cache (downloads, base Python, uv). Bundle,
-  weights, and runtime cleanup lives on the Models page.
+- Settings toggles domestic mirrors through `PATCH /api/v1/settings {"mirror":{"enabled":true}}` and cleans only the shared cache (downloads, base Python, uv, and cached model data from another device or unidentifiable legacy markers). Current model bundle, weights, and runtime cleanup lives on the Models page. The storage panel shows that old-device model data as its own `stale_models` row; because it is already counted in Bundle/weights/runtime, the row is informational and the dialog adds it to the shared-cache size instead of the total.
 
 ## UI acceptance test (Windows)
 
@@ -130,14 +139,15 @@ API. It opens a temporary `LOCALAPPDATA` so the normal desktop connection state
 is untouched.
 
 Prerequisites: release `desktop/target/release/flashcli-desktop.exe`, a healthy
-`flashserver` with a visible NVIDIA GPU, and **three** cached serve models:
+`flashserver` with a visible NVIDIA GPU, and **three** cached serve model ids
+(from `GET /api/v1/models`; never bundle refs):
 the first two are the scheduler/UI pair, the third is a disposable model for the
 unload flow. The first model must be stopped (restart the service or run a
 fresh one) before the gate. The `desktop` profile is the supported entry point:
 
 ```powershell
 $env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
-$env:FLASHCLI_DESKTOP_MODELS = "xym/ernie45_0p3b_rtx:1.0.0,xym/hunyuan_05b_instruct_rtx:1.0.0,xym/granite-4.0-h-350m:1.0.0"
+$env:FLASHCLI_DESKTOP_MODELS = "namespace/model:version,namespace/model:version,namespace/model:version"
 bash scripts/test.sh desktop
 ```
 
@@ -180,7 +190,7 @@ process (`-Flow`):
 
 | Flow | What it proves |
 |------|----------------|
-| `preload` | Resync confirmation (forced preload; the default FlashHub option re-resolves the bundle ref), a real repair pull (one weight file removed, then the detail `加载` button), and manual load by model name. |
+| `preload` | Resync confirmation (forced preload; the default FlashHub option re-resolves the model publish), a real repair pull (one weight file removed, then the detail `加载` button), and manual load by model name. |
 | `models` | Unloaded model: detail → options (`恢复默认`/`保存`/close). |
 | `unload` | Resident disposable model: unload dialog cancel; a real stop/delete with a non-cancel mode. |
 | `app` | Real application lifecycle: list → select → install (daemon job; the external npm installer is skipped through the product's "skip script" path) → configure (first run) → configure (rerun) → uninstall → reinstall → configure → uninstall. The full-log dialog, setup dialog, and uninstall dialog are all clicked. |
@@ -240,12 +250,19 @@ without a token.
 
 ## Settings and files
 
-- `%LOCALAPPDATA%\flashcli-desktop\settings.json` — theme, firewall ports, stop-WSL
-  behavior.
-- `%LOCALAPPDATA%\flashcli-desktop\distro.txt` — the WSL distro the client controls
-  (`flashserver_ubuntu`, or a legacy `Ubuntu`).
-- `%LOCALAPPDATA%\flashcli-desktop\api-url.txt` — the daemon URL, including a
-  non-default port.
+The desktop is stateless for application/model data: installed apps, model
+readiness, install/job progress and logs are always read from flashserver
+(`/api/v1/*`) and kept in memory for display. These files only hold connection
+and UI preferences; the desktop never writes its own app/model database.
+
+- Windows: `%LOCALAPPDATA%\flashcli-desktop\settings.json` — theme, firewall
+  ports, stop-WSL behavior; `distro.txt` — the WSL distro the client controls
+  (`flashserver_ubuntu`, or a legacy `Ubuntu`); `api-url.txt` — the daemon URL,
+  including a non-default port.
+- Linux: `~/.config/flashcli-desktop/settings.json` — theme;
+  `~/.config/flashcli-desktop/api-url.txt` — an optional daemon URL. Without it
+  the client reads `/etc/flashserver/api-url` and then falls back to
+  `http://127.0.0.1:8790`.
 
 Theme is dark by default and applied at startup (independent of the Windows app
 theme). Service state and auto-start are independent: stopping never disables
