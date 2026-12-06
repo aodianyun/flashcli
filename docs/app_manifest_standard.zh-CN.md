@@ -16,8 +16,9 @@ flowchart LR
   M --> P{"平台是否支持?"}
   P -- 否 --> S["结束"]
   P -- 是 --> I["执行安装命令"]
-  I --> B["准备默认 bundle"]
-  B --> D["就绪（模型由网关按需启动）"]
+  I --> B["准备默认模型"]
+  B --> C["执行应用配置（setup.scripts）"]
+  C --> D["就绪（模型由网关按需启动）"]
 ```
 
 ## 格式与版本
@@ -56,9 +57,9 @@ flowchart LR
 | `supported.os` | 是 | `windows`、`linux`、`darwin` |
 | `supported.arch` | 是 | `x86_64`、`arm64`（`amd64` 归一化为 `x86_64`） |
 | `install.commands` | 是 | `<os>` 或 `<os>/<arch>` → 下载 URL **或** shell 命令 |
-| `model.bundles[]` | 是 | 应用使用的模型 bundle |
-| `model.bundles[].bundle` | 是 | Model Bundle ref `[namespace/]name:version` |
-| `model.bundles[].default` | 否 | 默认准备该 bundle（缺省 `false`） |
+| `model.bundles[]` | 是 | 应用使用的模型 |
+| `model.bundles[].model` | 是 | 规范写法为**模型 id** `namespace/name[:version]`（例如 `google/gemma-4-E2B-it:1.0.1` 或 `google/gemma-4-E2B-it`）；namespace 必填，版本可省略（默认最新版本）。`model.bundles[].bundle` 是废弃别名，语义完全相同 |
+| `model.bundles[].default` | 否 | 默认准备该模型（缺省 `false`） |
 | `model.bundles[].serve.options` | 否 | 传给 `flashcli serve` 的选项（必须由 bundle 声明） |
 | `config[]` | 否 | 预留的配置规则；v1 为空数组 |
 | `setup.scripts[]` | 否 | 客户端配置脚本（模型就绪后写入应用配置） |
@@ -76,9 +77,23 @@ flowchart LR
 
 ## model.bundles
 
-- host 逐个**串行**准备**所有** `default: true` 的 bundle（bundle 树、venv、权重）；
+- `model.bundles[].model` 是**模型 id** `namespace/name[:version]`。namespace
+  必填，裸名直接拒绝（不搜索、不猜测）。版本可省略：`google/gemma-4-E2B-it`
+  解析到最新版本，`google/gemma-4-E2B-it:1.0.1` 则锁定该版本。host 会通过
+  FlashHub 模型接口解析为具体的 bundle 仓库（`organization/name:version`，例如
+  `xym/gemma4_e2b_it:1.0.1`），再准备 bundle
+- `model.bundles[].bundle` 是 `model` 的**废弃别名**，两者内容相同，都是模型 id；
+  新 manifest 必须写 `model`；两者同时存在时以 `model` 为准
+- 无论写在 `model` 还是旧 `bundle` 键下，每个模型 id **必须**经 FlashHub catalog
+  解析；版本可省略，默认解析到最新版本。不存在单独的 bundle ref 透传路径：解析
+  失败就报错，不会猜测或当作原始 bundle ref 使用
+- host 逐个**串行**准备**所有** `default: true` 的模型（bundle 树、venv、权重）；
   `--bundle` 可覆盖选择，若没有任何 default 则使用第一个。安装到此为止，
   **不会启动**模型
+- setup 脚本的 `{model}` 使用应用层可见的**模型 id**（例如
+  `google/gemma-4-E2B-it:1.0.1`），绝不能使用内部解析后的 bundle ref。网关会用
+  设备别名缓存把模型 id 解析到已安装的 bundle；应用及其配置永远看不到
+  `xym/...` 这类 bundle 仓库
 - 推理由 flashserver 网关按需启动，resident start/stop 由调度器负责。应用没有模型端口、
   child endpoint，也没有 `app start` 命令
 - `serve.options` 以 `--flag value` 形式转发；选项名与默认值仍由 bundle 的
@@ -92,8 +107,8 @@ bundle 版本是**不可变**的：cache key、marker 和权重 store 都由版�
 更新步骤：
 
 1. 发布新的 bundle 版本（例如 `xym/demo:1.0.2`），包含新内容/权重 revision。
-2. 把应用 manifest 的 `model.bundles[].bundle` 改成新 ref（如果流程要求应用版本不可变，
-   同时发布新的应用版本）。
+2. 把应用 manifest 的 `model.bundles[].model` 改成新的模型 id；如果流程要求应用
+   版本不可变，同时发布新的应用版本。
 3. 重新安装应用（桌面端「重新安装」，或 `flashcli app install <app> --force`）。
 
 重新安装会重新拉取 manifest、保留缓存、准备新 bundle；安装**不会启动**模型。随后点
@@ -102,11 +117,11 @@ bundle 版本是**不可变**的：cache key、marker 和权重 store 都由版�
 `flashcli bundle clean --all <old-ref>` 清理。
 
 新的**应用**版本是一个新的 app key：安装新版本并卸载旧版本。同一应用版本下直接
-更新 bundle ref 也支持重新安装，但发布新应用版本才是符合不可变约定的路径。
+更新 model id 也支持重新安装，但发布新应用版本才是符合不可变约定的路径。
 
 如果确实需要在**同一版本**下刷新缓存（例如可变的 `main` revision 或缓存修复），模型页
 提供 **更多 → 重新同步**，仅在模型未运行时可用。它调用
-`POST /api/v1/models/preload {"ref": "...", "force": true}`（CLI：`flashcli pull <ref> --force`），
+`POST /api/v1/models/preload {"model": "...", "force": true}`（CLI：`flashcli pull <model> --force`），
 重新下载 bundle 树/manifest 并重新校验权重。这是修复路径；正常内容更新应发布新的 bundle
 版本。
 
@@ -193,8 +208,8 @@ manifest 刻意**不**定义：
     "linux": "https://example.com/YaoMuStudio-linux-x64.AppImage"
   }},
   "model": {"bundles": [
-    {"bundle": "YaomuAI/melband-roformer:1.0.11", "default": true, "serve": {"options": {}}},
-    {"bundle": "YaomuAI/qwen3_asr:1.0.1", "default": true, "serve": {"options": {}}}
+    {"model": "YaomuAI/melband-roformer:1.0.11", "default": true, "serve": {"options": {}}},
+    {"model": "YaomuAI/qwen3_asr:1.0.1", "default": true, "serve": {"options": {}}}
   ]},
   "config": []
 }
@@ -217,7 +232,7 @@ manifest 刻意**不**定义：
     "windows": "irm https://x.ai/cli/install.ps1 | iex"
   }},
   "model": {"bundles": [
-    {"bundle": "xym/gemma4_e2b_it:1.0.1", "default": true, "serve": {"options": {}}}
+    {"model": "google/gemma-4-E2B-it:1.0.1", "default": true, "serve": {"options": {}}}
   ]},
   "config": []
 }
@@ -226,5 +241,11 @@ manifest 刻意**不**定义：
 ## 兼容规则
 
 - 新增可选字段保持 `app_format_version: 1`
-- 删除字段或改变语义必须升到 `2`；host 拒绝更高版本而不是猜测
+- `model.bundles[].model` 是规范字段，接受模型 id（`namespace/name` 或
+  `namespace/name:version`）；旧 `bundle` 键作为同义别名继续可读。host 通过
+  FlashHub 模型接口解析所有模型 id（省略版本时取最新），无法解析即报错
+  （不搜索、不猜测、不原样透传）
+- `app_format_version` 对这种新增字段保持 `1`。只设置 `model` 的 manifest 需要
+  支持该标准的 host；在仍需兼容旧 host 时请同时保留 `bundle`
+- 删除字段或新增必填字段必须升到 `2`；host 拒绝更高版本而不是猜测
 - host 回显 manifest 时必须保留未知顶层字段与未知 `config[]` 条目

@@ -6,15 +6,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 // Connection is what an installed application needs to reach its model service.
+// Models holds the app-facing model ids (namespace/model:version); bundle refs
+// are internal and must never be written into application configuration.
 type Connection struct {
-	BaseURL   string   `json:"base_url"`
-	APIKey    string   `json:"api_key"`
-	Models    []string `json:"models"`
-	ModelRefs []string `json:"model_refs"`
+	BaseURL string   `json:"base_url"`
+	APIKey  string   `json:"api_key"`
+	Models  []string `json:"models"`
 }
 
 // InstallRecord captures what happened with the manifest install command.
@@ -26,7 +28,14 @@ type InstallRecord struct {
 
 // ModelState is one prepared/running model of an application.
 type ModelState struct {
-	Ref      string `json:"ref"`
+	// Model is the app-facing model id from the manifest (for example
+	// google/gemma-4-E2B-it:1.0.1). Ref is the internal bundle ref it resolves
+	// to; application configuration must use Model, never Ref.
+	Model string `json:"model,omitempty"`
+	// Ref is the internal bundle ref. It remains serialized in the registry so
+	// the host can prepare/remove exactly the cached bundle; HTTP responses use
+	// AppState.Public to omit it.
+	Ref      string `json:"ref,omitempty"`
 	ID       string `json:"id"`
 	Port     int    `json:"port,omitempty"`
 	PID      int    `json:"pid,omitempty"`
@@ -46,33 +55,62 @@ type AppState struct {
 	Connection  Connection    `json:"connection"`
 	// SetupScripts/SetupPlan/SetupClientHome record the confirmed setup
 	// selection (keys, the pinned definitions, and the client home) from the
-	// last start/install. A daemon restart replays the plan automatically after
-	// the restored models are ready, so the scripts receive the new connection
-	// without fetching the manifest again.
+	// last install/configure. A daemon restart replays the plan automatically
+	// after the restored models are ready, so the scripts receive the current
+	// connection without fetching the manifest again.
 	SetupScripts    []string      `json:"setup_scripts,omitempty"`
 	SetupPlan       []SetupScript `json:"setup_plan,omitempty"`
 	SetupClientHome string        `json:"setup_client_home,omitempty"`
 	// SetupError keeps the last setup failure (the app itself stays ready).
 	SetupError string `json:"setup_error,omitempty"`
-	// LastLog keeps the tail of the last start output (copy/prepare/start and
-	// setup lines). A daemon restore has no desktop job, so the detail pane
-	// reads this to keep showing the log and a full-log entry.
+	// LastLog keeps the tail of the last install/prepare/configure output. A
+	// daemon restore has no desktop job, so the detail pane reads this to keep
+	// showing the log and a full-log entry.
 	LastLog []string `json:"last_log,omitempty"`
 
 	// Error keeps the last failure reason for `app status`.
 	Error string `json:"error,omitempty"`
 }
 
+// Public returns a copy safe for an external API response: model ids stay,
+// internal bundle refs are removed. The registry keeps its copy with refs.
+func (st AppState) Public() AppState {
+	out := st
+	out.Models = append([]ModelState(nil), st.Models...)
+	out.Connection = st.Connection
+	out.Connection.Models = nil
+	for i := range out.Models {
+		out.Models[i].Ref = ""
+		if id := strings.TrimSpace(out.Models[i].Model); id != "" {
+			out.Connection.Models = append(out.Connection.Models, id)
+		}
+	}
+	return out
+}
+
+// PublicInstalled returns installed apps with internal refs removed.
+func PublicInstalled(installed map[string]AppState) map[string]AppState {
+	out := make(map[string]AppState, len(installed))
+	for key, st := range installed {
+		out[key] = st.Public()
+	}
+	return out
+}
+
 // Application states (see docs/plans/application_install_plan.md).
 const (
-	StatePlanned    = "planned"
-	StateInstalling = "installing"
-	StatePreparing  = "preparing"
-	StatePrepared   = "prepared"
-	StateStarting   = "starting" // legacy: apps no longer start models
-	StateReady      = "ready"
-	StateStopping   = "stopping" // legacy: apps no longer stop models
-	StateFailed     = "failed"
+	StatePlanned     = "planned"
+	StateInstalling  = "installing"
+	StatePreparing   = "preparing"
+	StatePrepared    = "prepared"
+	StateConfiguring = "configuring" // running the manifest setup scripts
+	StateStarting    = "starting"    // legacy: apps no longer start models
+	StateReady       = "ready"       // configured (setup completed)
+	StateStopping    = "stopping"    // legacy: apps no longer stop models
+	StateFailed      = "failed"
+	// StateCanceled is a terminal user cancellation. It must not be reported as
+	// a failure and must not block a later install.
+	StateCanceled = "canceled"
 )
 
 // Registry persists application state in $FLASHCLI_HOME/flashserver/apps.json.

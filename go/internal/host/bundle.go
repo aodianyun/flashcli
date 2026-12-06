@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,6 +23,54 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/version"
 	"github.com/aodianyun/flashcli/go/internal/weights"
 )
+
+// BundleManifest returns the parsed bundle manifest without syncing the bundle
+// tree. A cached FlashHub bundle is read locally; otherwise only
+// flashcli-bundle.json is fetched to a temporary directory, so admission checks
+// (VRAM/RAM/capabilities) can run before a large download.
+func BundleManifest(refStr string) (*manifest.Manifest, string, error) {
+	body, _, err := ref.SplitVariant(refStr)
+	if err != nil {
+		return nil, "", err
+	}
+	if !ref.IsFlashHub(refStr) {
+		abs, err := filepath.Abs(body)
+		if err != nil {
+			return nil, "", err
+		}
+		m, err := manifest.Load(abs)
+		return m, abs, err
+	}
+	p, err := ref.Parse(body)
+	if err != nil {
+		return nil, "", err
+	}
+	repoURL, err := flashhub.RepoURL(flashhub.APIBase(), p.Namespace, p.Name, p.Version)
+	if err != nil {
+		return nil, "", err
+	}
+	bundleDir := filepath.Join(paths.Bundles(), filepath.FromSlash(weights.TreeKey(p.Name, p.Version)))
+	if bundleMarkerValid(filepath.Join(bundleDir, flashhub.MarkerName)) {
+		m, err := manifest.Load(bundleDir)
+		return m, bundleDir, err
+	}
+	tmp, err := os.MkdirTemp("", "flashcli-manifest-")
+	if err != nil {
+		return nil, "", err
+	}
+	defer os.RemoveAll(tmp)
+	client := flashhub.NewClient()
+	client.UserAgent = "flashcli/" + version.Version
+	data, err := client.DownloadManifest(context.Background(), repoURL, filepath.Join(tmp, flashhub.ManifestPath), false, true)
+	if err != nil {
+		return nil, "", err
+	}
+	m, err := manifest.LoadData(data, tmp)
+	if err != nil {
+		return nil, "", err
+	}
+	return m, tmp, nil
+}
 
 // EnsureBundle resolves a local path or FlashHub ref to a local bundle root,
 // syncing the tree on first use.
@@ -54,7 +103,7 @@ func EnsureBundleContext(ctx context.Context, refStr string, quiet, force bool) 
 	bundleDir := filepath.Join(paths.Bundles(), filepath.FromSlash(cacheKey))
 	manifestPath := filepath.Join(bundleDir, flashhub.ManifestPath)
 	doneMarker := filepath.Join(bundleDir, flashhub.MarkerName)
-	if _, err := os.Stat(doneMarker); err == nil && !force {
+	if !force && bundleMarkerValid(doneMarker) {
 		return bundleDir, p.Version, variant, nil
 	}
 	client := flashhub.NewClient()
@@ -112,6 +161,126 @@ func EnsureBundleContext(ctx context.Context, refStr string, quiet, force bool) 
 	}
 	InvalidateCaches()
 	return bundleDir, p.Version, variant, nil
+}
+
+// recordModelID stores the normalized external identity in an existing bundle
+// marker. Bundle refs stay internal; /api/v1/models exposes model_name:version.
+// model_ids keeps requested aliases for legacy lookup; it is not a cache key.
+func recordModelID(bundleRoot, refStr, modelID, modelName, modelVersion, deviceTag string) error {
+	path := filepath.Join(bundleRoot, flashhub.MarkerName)
+	blob, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var marker map[string]any
+	if err := json.Unmarshal(blob, &marker); err != nil {
+		return err
+	}
+	if strings.TrimSpace(modelName) == "" || strings.TrimSpace(modelVersion) == "" {
+		if n, v, ok := splitModelID(modelID); ok {
+			if strings.TrimSpace(modelName) == "" {
+				modelName = n
+			}
+			if strings.TrimSpace(modelVersion) == "" {
+				modelVersion = v
+			}
+		}
+	}
+	if strings.TrimSpace(modelName) == "" || strings.TrimSpace(modelVersion) == "" {
+		n, v := modelIdentity(marker, refStr)
+		if strings.TrimSpace(modelName) == "" {
+			modelName = n
+		}
+		if strings.TrimSpace(modelVersion) == "" {
+			modelVersion = v
+		}
+	}
+	normalized := normalizedModelID(modelName, modelVersion)
+	requested := strings.TrimSpace(modelID)
+	if requested == "" {
+		requested = normalized
+	}
+	ids := make([]string, 0, 3)
+	for _, raw := range modelAliases(marker) {
+		ids = appendUniqueString(ids, raw)
+	}
+	ids = appendUniqueString(ids, stringValue(marker["model_id"]))
+	ids = appendUniqueString(ids, requested)
+	ids = appendUniqueString(ids, normalized)
+	primary := normalized
+	if primary == "" {
+		primary = requested
+	}
+	if primary == "" {
+		primary = strings.TrimSpace(stringValue(marker["model_id"]))
+	}
+	if strings.TrimSpace(stringValue(marker["model_name"])) == strings.TrimSpace(modelName) &&
+		strings.TrimSpace(stringValue(marker["model_version"])) == strings.TrimSpace(modelVersion) &&
+		strings.TrimSpace(stringValue(marker["device_tag"])) == strings.TrimSpace(deviceTag) &&
+		strings.TrimSpace(stringValue(marker["model_id"])) == primary {
+		return nil
+	}
+	marker["model_name"] = strings.TrimSpace(modelName)
+	marker["model_version"] = strings.TrimSpace(modelVersion)
+	marker["device_tag"] = strings.TrimSpace(deviceTag)
+	marker["model_id"] = primary
+	marker["model_ids"] = ids
+	return flashhub.WriteMarker(bundleRoot, marker)
+}
+
+func appendUniqueString(items []string, value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return items
+	}
+	for _, item := range items {
+		if item == value {
+			return items
+		}
+	}
+	return append(items, value)
+}
+
+// markerHasModelID reports whether the marker recorded this model id as its
+// primary id or as one of its aliases.
+func markerHasModelID(marker map[string]any, modelID string) bool {
+	if stringValue(marker["model_id"]) == modelID {
+		return true
+	}
+	switch raw := marker["model_ids"].(type) {
+	case []any:
+		for _, value := range raw {
+			if s, ok := value.(string); ok && s == modelID {
+				return true
+			}
+		}
+	case []string:
+		for _, s := range raw {
+			if s == modelID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bundleMarkerValid reports whether a sync marker is complete enough to skip
+// a re-sync. A crash can leave an empty/truncated marker; treating it as valid
+// would hide the bundle from /api/v1/models forever. Identity fields are
+// required: a parseable object without them cannot be trusted or repaired.
+func bundleMarkerValid(path string) bool {
+	blob, err := os.ReadFile(path)
+	if err != nil || len(blob) == 0 {
+		return false
+	}
+	var marker map[string]any
+	if json.Unmarshal(blob, &marker) != nil || len(marker) == 0 {
+		return false
+	}
+	if stringValue(marker["ref"]) == "" || stringValue(marker["cache_key"]) == "" {
+		return false
+	}
+	return stringValue(marker["bundle_root"]) != "" || stringValue(marker["repo_url"]) != ""
 }
 
 // WriteLocalMarkers records runtime + preset markers for a local bundle.
@@ -198,9 +367,6 @@ func PreflightBundle(m *manifest.Manifest, root, venvPython string, quiet, autoI
 		// no native artifacts are required when the entry does not use them.
 		return envKey, nil
 	}
-	if err := EnsureELFInspector(quiet, autoInstall); err != nil {
-		return "", err
-	}
 	if len(native.DiscoverModuleBases(dir, "")) == 0 && !hasSubstrateSO(dir) {
 		return "", errs.Envf("Bundle %s has native files under %s for environment %q but none are recognized. Check the .so filename/build tag.", root, rel, envKey)
 	}
@@ -270,13 +436,25 @@ func EnsureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, v
 }
 
 // Pull syncs the bundle, prepares the runtime, and downloads weights.
-func Pull(ctx context.Context, refStr string, opts PullOptions) (PullResult, error) {
+func Pull(ctx context.Context, refStr string, opts PullOptions) (res PullResult, err error) {
+	// Progress text and errors are user-facing (CLI output, job events, app
+	// logs). Name the external model id when the caller resolved one; the
+	// internal bundle ref is only a cache/scheduler key.
+	label := strings.TrimSpace(opts.ModelID)
+	if label == "" {
+		label = refStr
+	}
+	// Deep sync errors can still embed the repo URL or ref in a quoted message.
+	// Redact it on the way out so a failed install cannot leak it either.
+	defer func() {
+		err = redactPullRef(err, refStr, label)
+	}()
 	emit := func(phase, message string) {
 		if opts.Progress != nil {
-			opts.Progress(PullEvent{Phase: phase, Message: message, Ref: refStr})
+			opts.Progress(PullEvent{Phase: phase, Message: message, Ref: label})
 		}
 	}
-	emit("resolve", "resolving "+refStr)
+	emit("resolve", "resolving "+label)
 	sink := func(u progress.Update) {
 		if u.Stage == "note" {
 			if u.Detail != "" {
@@ -296,9 +474,25 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (PullResult, err
 		}
 	}
 	ctx = progress.WithSink(ctx, sink)
+	// A resync/override may replace the ref for one identity. Fail before
+	// touching the cache if the old ref is still in use.
+	var oldRefs []string
+	if opts.Replace && strings.TrimSpace(opts.ModelName) != "" && strings.TrimSpace(opts.ModelVersion) != "" {
+		oldRefs = ModelRefsFor(opts.ModelName, opts.ModelVersion, opts.DeviceTag)
+		for _, old := range oldRefs {
+			if old != refStr && opts.Busy != nil && opts.Busy(old) {
+				return PullResult{}, fmt.Errorf("model %s is in use; unload it before switching its cached bundle", label)
+			}
+		}
+	}
 	bundleRoot, ver, variant, err := EnsureBundleContext(ctx, refStr, opts.Quiet, opts.Force)
 	if err != nil {
-		return PullResult{}, err
+		return PullResult{}, fmt.Errorf("prepare bundle %s: %w", label, err)
+	}
+	if ver != "local" {
+		if err := recordModelID(bundleRoot, refStr, opts.ModelID, opts.ModelName, opts.ModelVersion, opts.DeviceTag); err != nil {
+			return PullResult{}, err
+		}
 	}
 	m, err := manifest.Load(bundleRoot)
 	if err != nil {
@@ -313,16 +507,61 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (PullResult, err
 	}
 	emit("runtime", "preparing Python runtime / dependencies")
 	if _, _, err := EnsureRuntime(ctx, m, bundleRoot, ver, variant, opts.Quiet, opts.NoAutoInstall); err != nil {
-		return PullResult{}, err
+		return PullResult{}, fmt.Errorf("prepare runtime for %s: %w", label, err)
 	}
 	emit("runtime", "runtime ready")
 	emit("weights", "downloading weights")
 	checkpoint, _, err := weights.PrepareBundle(ctx, m, ver, variant, opts.Quiet, opts.VerifyWeights)
 	if err != nil {
-		return PullResult{}, err
+		return PullResult{}, fmt.Errorf("download weights for %s: %w", label, err)
+	}
+	// Pull guarantees the model is visible in the local cache used by
+	// /api/v1/models. Local bundle paths do not use the shared marker layout;
+	// the test-only skip-weights switch intentionally leaves weights absent.
+	if ref.IsFlashHub(refStr) && !envBool("FLASHCLI_SKIP_WEIGHTS") {
+		if err := modelReady(refStr, label); err != nil {
+			return PullResult{}, fmt.Errorf("verify prepared model %s: %w", label, err)
+		}
+	}
+	for _, old := range oldRefs {
+		if old == refStr || (opts.Busy != nil && opts.Busy(old)) {
+			continue
+		}
+		_, _ = RemoveCachedRef(old)
 	}
 	emit("done", "ready: "+checkpoint)
 	return PullResult{BundleRoot: bundleRoot, Version: ver, Variant: variant, Checkpoint: checkpoint}, nil
+}
+
+// redactedError keeps the original error chain while replacing the text that
+// reaches users. Without Unwrap, errors.Is(err, context.Canceled) would stop
+// working and a cancelled pull would be reported as a failed job.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
+// RedactRef replaces an internal bundle ref with the external model id in an
+// error while preserving its chain (errors.Is/As still work).
+func RedactRef(err error, refStr, label string) error {
+	return redactPullRef(err, refStr, label)
+}
+
+// redactPullRef replaces the internal bundle ref with the external model id in
+// user-facing errors. Some deep errors (for example a missing manifest) quote
+// the FlashHub repo URL, which contains the ref.
+func redactPullRef(err error, refStr, label string) error {
+	if err == nil || label == "" || refStr == "" || label == refStr {
+		return err
+	}
+	msg := strings.ReplaceAll(err.Error(), refStr, label)
+	if msg == err.Error() {
+		return err
+	}
+	return &redactedError{msg: msg, err: err}
 }
 
 func formatPullUpdate(u progress.Update) string {
@@ -338,6 +577,9 @@ func formatPullUpdate(u progress.Update) string {
 	}
 	if u.Percent >= 0 && (u.Total > 0 || u.FilesTotal > 0) {
 		parts = append(parts, fmt.Sprintf("%d%%", u.Percent))
+	}
+	if u.SpeedBPS > 0 && !u.Done {
+		parts = append(parts, progress.FormatRate(u.SpeedBPS))
 	}
 	if u.Done {
 		parts = append(parts, "done")

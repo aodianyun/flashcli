@@ -112,7 +112,7 @@ def test_server_settings(flashserver_bin, flashcli_bin, cli_env, home):
         # The old one-off endpoints are gone, not merely undocumented.
         for path, payload in (
             ("/api/v1/mirror", {"enabled": True}),
-            ("/api/v1/pull", {"ref": "x"}),
+            ("/api/v1/pull", {"model": "x"}),
         ):
             data = json.dumps(payload).encode()
             req = urllib.request.Request(base + path, data=data, method="POST")
@@ -131,7 +131,7 @@ def _wait_disk_state(base, ref, want, timeout=60):
     while time.time() < deadline:
         _, body = http_json(f"{base}/api/v1/models")
         for model in body["models"]:
-            if model["ref"] == ref and model.get("preload") == want:
+            if model.get("model") == ref and model.get("preload") == want:
                 return model
         time.sleep(0.2)
     raise AssertionError(f"{ref} did not reach preload={want}")
@@ -144,7 +144,7 @@ def test_server_preload_is_disk_only(flashserver_bin, flashcli_bin, cli_env, hom
     bundle = prepare_bundle("exec_echo_http", home)
     ref = str(bundle)
     try:
-        status, body = http_json(f"{base}/api/v1/models/preload", {"ref": ref})
+        status, body = http_json(f"{base}/api/v1/models/preload", {"model": ref})
         assert status in (200, 202), body
         job_id = body.get("job_id")
         if job_id:
@@ -158,6 +158,7 @@ def test_server_preload_is_disk_only(flashserver_bin, flashcli_bin, cli_env, hom
 
         model = _wait_disk_state(base, ref, "preloaded")
         assert model["resident"] == "stopped"
+        assert model["bundle_ref"] == ref
 
         # Preload never spawns a serve process.
         _, models = http_json(f"{base}/api/v1/models")
@@ -168,10 +169,10 @@ def test_server_preload_is_disk_only(flashserver_bin, flashcli_bin, cli_env, hom
 
         # A local dev bundle has no cache marker; unload removes only the record
         # and leaves the source tree alone.
-        status, body = http_json(f"{base}/api/v1/models/unload", {"ref": ref})
+        status, body = http_json(f"{base}/api/v1/models/unload", {"model": ref})
         assert status == 200 and body["preload"] == "absent"
         assert bundle.exists()
         _, body = http_json(f"{base}/api/v1/models")
-        assert all(item["ref"] != ref for item in body["models"])
+        assert all(item.get("model") != ref for item in body["models"])
     finally:
         _stop(server)

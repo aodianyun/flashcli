@@ -47,7 +47,7 @@ func TestListApps(t *testing.T) {
 			"code": 0,
 			"data": map[string]any{
 				"list": []map[string]any{{
-					"id": 1, "name": "demo", "display_name": "Demo", "domain": "通用Agent",
+					"id": 1, "name": "demo", "display_name": "Demo", "category": "专用Agent",
 					"version": "1.0.0", "organization": map[string]string{"name": "xym"},
 					"supported_os": []string{"linux"}, "supported_arch": []string{"x86_64"},
 					"install_commands": map[string]string{"linux": "echo"},
@@ -71,7 +71,11 @@ func TestListApps(t *testing.T) {
 	if apps[0].InstallCommands["linux"] != "echo" || len(apps[0].ModelBundles) != 1 || !apps[0].ModelBundles[0].IsDefault {
 		t.Fatalf("app = %+v", apps[0])
 	}
-	if !strings.Contains(gotQuery, "search=demo") || !strings.Contains(gotQuery, "page_size=20") {
+	if apps[0].Domain != "专用Agent" || apps[0].Category != "专用Agent" {
+		t.Fatalf("category was not normalized to domain: %+v", apps[0])
+	}
+	if !strings.Contains(gotQuery, "search=demo") || !strings.Contains(gotQuery, "page_size=20") ||
+		!strings.Contains(gotQuery, "category=") || !strings.Contains(gotQuery, "domain=") {
 		t.Fatalf("query = %q", gotQuery)
 	}
 }

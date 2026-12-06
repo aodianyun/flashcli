@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/host"
 )
 
 // Resident lifecycle states (independent of disk preload state).
@@ -48,9 +50,11 @@ type SchedulerOptions struct {
 	Notify              func(event string, data map[string]any)
 }
 
-// ResidentInfo is the scheduler's public view of one ref.
+// ResidentInfo is the scheduler's public view of one model. Ref is the
+// internal bundle ref and is never serialized.
 type ResidentInfo struct {
-	Ref            string    `json:"ref"`
+	Model          string    `json:"model"`
+	Ref            string    `json:"-"`
 	State          string    `json:"state"`
 	Devices        []string  `json:"devices,omitempty"`
 	ActiveRequests int       `json:"active_requests"`
@@ -350,7 +354,7 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 		if stopCall != nil {
 			close(stopCall.done)
 		}
-		s.emit("resident_start_failed", map[string]any{"ref": refStr, "error": startErr.Error()})
+		s.emit("resident_start_failed", map[string]any{"model": modelIDForRef(refStr), "error": startErr.Error()})
 		return
 	}
 	if stopCall != nil {
@@ -365,7 +369,7 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 		call.err = errors.New("model was stopped during start")
 		close(call.done)
 		close(stopCall.done)
-		s.emit("resident_stopped", map[string]any{"ref": refStr})
+		s.emit("resident_stopped", map[string]any{"model": modelIDForRef(refStr)})
 		return
 	}
 	r := s.residents[refStr]
@@ -380,7 +384,7 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 	s.broadcastLocked()
 	s.mu.Unlock()
 	close(call.done)
-	s.emit("resident_started", map[string]any{"ref": refStr, "devices": plan.Devices})
+	s.emit("resident_started", map[string]any{"model": modelIDForRef(refStr), "devices": plan.Devices})
 }
 
 // reservedInventoryLocked subtracts VRAM reservations for residents that are
@@ -542,7 +546,7 @@ func (s *Scheduler) stopResident(refStr string) {
 	s.broadcastLocked()
 	s.mu.Unlock()
 	close(call.done)
-	s.emit("resident_stopped", map[string]any{"ref": refStr})
+	s.emit("resident_stopped", map[string]any{"model": modelIDForRef(refStr)})
 }
 
 // releaseManager drops the scheduler's claim on a resident. Production
@@ -636,7 +640,8 @@ func (s *Scheduler) States() map[string]ResidentInfo {
 	out := make(map[string]ResidentInfo, len(s.residents))
 	for ref, r := range s.residents {
 		out[ref] = ResidentInfo{
-			Ref: ref, State: r.state, Devices: append([]string(nil), r.devices...),
+			Model: host.PublicModelID(host.Model{Ref: ref}), Ref: ref,
+			State: r.state, Devices: append([]string(nil), r.devices...),
 			ActiveRequests: r.leases, StartedAt: r.startedAt, LastUsed: r.lastUsed,
 		}
 	}
@@ -654,13 +659,14 @@ func (s *Scheduler) Snapshot() SchedulerSnapshot {
 	}
 	for ref, r := range s.residents {
 		out.Reservations = append(out.Reservations, ResidentInfo{
-			Ref: ref, State: r.state, Devices: append([]string(nil), r.devices...),
+			Model: host.PublicModelID(host.Model{Ref: ref}), Ref: ref,
+			State: r.state, Devices: append([]string(nil), r.devices...),
 			ActiveRequests: r.leases, StartedAt: r.startedAt, LastUsed: r.lastUsed,
 		})
 		out.ActiveLeases += r.leases
 	}
 	out.Waiters = s.waiters
-	sort.Slice(out.Reservations, func(i, j int) bool { return out.Reservations[i].Ref < out.Reservations[j].Ref })
+	sort.Slice(out.Reservations, func(i, j int) bool { return out.Reservations[i].Model < out.Reservations[j].Model })
 	for ref, n := range s.waiting {
 		if n > 0 {
 			out.Queue = append(out.Queue, ref)

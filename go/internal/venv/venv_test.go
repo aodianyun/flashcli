@@ -3,6 +3,8 @@ package venv
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -219,5 +221,60 @@ func TestCleanProgressLine(t *testing.T) {
 	}
 	if !strings.Contains(line, "5%") || !strings.Contains(line, "torch") {
 		t.Fatalf("line = %q", line)
+	}
+}
+
+// A failed installer run must report the real cause (permission, missing
+// wheel, network), not just "exit status 1".
+func TestTailWriterKeepsLastLines(t *testing.T) {
+	tw := &tailWriter{}
+	for i := 0; i < 100; i++ {
+		if _, err := fmt.Fprintf(tw, "line-%d\n", i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = tw.Write([]byte("no newline tail"))
+	tw.Flush()
+	got := tw.String()
+	if strings.Contains(got, "line-0\n") {
+		t.Fatalf("tail kept too much: %q", got)
+	}
+	if !strings.Contains(got, fmt.Sprintf("line-%d", 99)) || !strings.HasSuffix(got, "no newline tail") {
+		t.Fatalf("tail = %q", got)
+	}
+	if n := strings.Count(got, "\n") + 1; n != errTailLines {
+		t.Fatalf("tail lines = %d, want %d: %q", n, errTailLines, got)
+	}
+}
+
+func TestExecRunnerReportsOutputTail(t *testing.T) {
+	if os.Getenv("FLASHCLI_TEST_FAIL_CMD") == "1" {
+		fmt.Fprintln(os.Stderr, "error: could not create 'src/flashcli_bundle.egg-info': Permission denied")
+		os.Exit(1)
+	}
+	t.Setenv("FLASHCLI_TEST_FAIL_CMD", "1")
+	err := (ExecRunner{}).Run(context.Background(),
+		[]string{os.Args[0], "-test.run=TestExecRunnerReportsOutputTail"}, os.Environ())
+	if err == nil {
+		t.Fatal("expected the helper command to fail")
+	}
+	if !strings.Contains(err.Error(), "Permission denied") {
+		t.Fatalf("error lacks the command output: %v", err)
+	}
+}
+
+func TestCommandErrorIncludesTail(t *testing.T) {
+	base := fmt.Errorf("exit status 1")
+	tail := "error: could not create 'src/flashcli_bundle.egg-info': Permission denied"
+	err := commandError([]string{"uv", "pip", "install"}, base, tail+"\n")
+	msg := err.Error()
+	if !strings.Contains(msg, "uv pip install") || !strings.Contains(msg, "Permission denied") {
+		t.Fatalf("error = %q", msg)
+	}
+	if !errors.Is(err, base) {
+		t.Fatalf("error does not wrap the exit status: %v", err)
+	}
+	if got := commandError([]string{"cmd"}, base, "   ").Error(); got != "cmd: exit status 1" {
+		t.Fatalf("empty tail error = %q", got)
 	}
 }

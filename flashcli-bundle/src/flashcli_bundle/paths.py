@@ -22,9 +22,6 @@ RUNTIMES_DIR = Path(
 SKIP_AUTO_INSTALL_ENV = "FLASHCLI_SKIP_AUTO_INSTALL"
 
 _DEFAULT_FLASHHUB_API = "https://flashhub-api.aodianyun.com/api/v1/repos"
-_PYTHON_STANDALONE_NAMESPACE = "flashcli-bundle"
-_PYTHON_STANDALONE_BUNDLE = "python-standalone"
-_DEFAULT_PYTHON_STANDALONE_VERSION = "1.0.0"
 
 
 def flashhub_api_base() -> str:
@@ -47,26 +44,6 @@ def flashhub_repo_url(namespace: str, bundle: str, version: str) -> str:
             f"Invalid FlashHub repo parts: namespace={namespace!r} bundle={bundle!r} version={version!r}"
         )
     return f"{flashhub_api_base().rstrip('/')}/{ns}/{name}:{ver}"
-
-
-def default_python_standalone_repo_url() -> str:
-    """Default python-standalone repo under the same FlashHub API base as bundles."""
-    ver = (
-        os.environ.get("FLASHCLI_PYTHON_STANDALONE_VERSION", _DEFAULT_PYTHON_STANDALONE_VERSION)
-        .strip()
-        or _DEFAULT_PYTHON_STANDALONE_VERSION
-    )
-    return flashhub_repo_url(_PYTHON_STANDALONE_NAMESPACE, _PYTHON_STANDALONE_BUNDLE, ver)
-
-
-def python_standalone_repo_url() -> str | None:
-    """FlashHub repo for standalone Python tarballs (``FLASHCLI_PYTHON_REPO``)."""
-    raw = os.environ.get("FLASHCLI_PYTHON_REPO", "").strip()
-    if raw.lower() in ("0", "false", "no", "off"):
-        return None
-    if raw:
-        return raw.rstrip("/")
-    return default_python_standalone_repo_url()
 
 
 def package_root() -> Path:

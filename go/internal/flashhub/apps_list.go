@@ -6,12 +6,23 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
-// AppBundleRef is one bundle entry in an application listing.
+// AppBundleRef is one model entry in an application listing. Model is the
+// canonical field; Bundle is the legacy spelling returned by older servers.
 type AppBundleRef struct {
+	Model     string `json:"model"`
 	Bundle    string `json:"bundle"`
 	IsDefault bool   `json:"is_default"`
+}
+
+// Ref returns the model ref, preferring the canonical model field.
+func (b AppBundleRef) Ref() string {
+	if model := strings.TrimSpace(b.Model); model != "" {
+		return model
+	}
+	return strings.TrimSpace(b.Bundle)
 }
 
 // AppOrganization is the publishing organization of an application.
@@ -23,10 +34,12 @@ type AppOrganization struct {
 
 // AppSummary is one item from GET /api/v1/apps.
 type AppSummary struct {
-	ID              int               `json:"id"`
-	Name            string            `json:"name"`
-	DisplayName     string            `json:"display_name"`
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
+	// Domain is the legacy category field; current FlashHub returns Category.
 	Domain          string            `json:"domain"`
+	Category        string            `json:"category"`
 	Version         string            `json:"version"`
 	Description     string            `json:"description"`
 	DescriptionEN   string            `json:"description_en"`
@@ -66,6 +79,8 @@ func (c *Client) ListApps(ctx context.Context, search, domain string, page, page
 		q.Set("search", search)
 	}
 	if domain = trimSpace(domain); domain != "" {
+		// Current FlashHub filters on category; older servers use domain.
+		q.Set("category", domain)
 		q.Set("domain", domain)
 	}
 	blob, err := c.get(ctx, AppsBase()+"?"+q.Encode())
@@ -78,6 +93,13 @@ func (c *Client) ListApps(ctx context.Context, search, domain string, page, page
 	}
 	if env.Code != nil && *env.Code != 0 {
 		return nil, 0, fmt.Errorf("FlashHub application error (code=%d): %s", *env.Code, env.Message)
+	}
+	// Normalize the category field so API consumers and the desktop keep using
+	// the existing `domain` key.
+	for i := range env.Data.List {
+		if trimSpace(env.Data.List[i].Domain) == "" {
+			env.Data.List[i].Domain = env.Data.List[i].Category
+		}
 	}
 	return env.Data.List, env.Data.Total, nil
 }

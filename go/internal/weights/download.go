@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
@@ -60,8 +61,9 @@ func newDownloadTransport() *http.Transport {
 }
 
 type remoteFile struct {
-	Path string
-	Size int64
+	Path   string
+	Size   int64
+	SHA256 string // optional; HuggingFace LFS oid when available
 }
 
 // Download fetches spec into dest, resuming partial downloads.
@@ -197,11 +199,13 @@ func IsCached(dest string, spec Spec) bool {
 
 func prepareDest(dest string, quiet bool, spec Spec) error {
 	if !isDir(dest) {
-		return os.MkdirAll(dest, 0o755)
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return errs.Wrap("create "+dest, err)
+		}
 	}
 	entries, err := os.ReadDir(dest)
 	if err != nil {
-		return err
+		return errs.Wrap("read "+dest, err)
 	}
 	count := 0
 	for _, e := range entries {
@@ -229,7 +233,7 @@ func copyBundled(spec Spec, dest string, quiet bool) error {
 	}
 	src := filepath.Join(root, filepath.FromSlash(rel))
 	if !isDir(src) {
-		return fmt.Errorf("Bundled weights missing under bundle: %s", src)
+		return fmt.Errorf("bundled weights are missing: %s", src)
 	}
 	if ExtraWeightsReady(dest, spec) {
 		return nil
@@ -248,10 +252,10 @@ func copyBundled(spec Spec, dest string, quiet bool) error {
 		}
 		target := filepath.Join(dest, sub)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
+			return errs.Wrap("create "+filepath.Dir(target), err)
 		}
 		if err := copyFile(path, target); err != nil {
-			return err
+			return errs.Wrap("copy "+sub, err)
 		}
 		copied++
 		return nil
@@ -260,10 +264,10 @@ func copyBundled(spec Spec, dest string, quiet bool) error {
 		return err
 	}
 	if copied == 0 {
-		return fmt.Errorf("No files to copy from bundled weights: %s", src)
+		return fmt.Errorf("no files to copy from bundled weights: %s", src)
 	}
 	if !ExtraWeightsReady(dest, spec) {
-		return fmt.Errorf("Bundled weights incomplete after copy %s -> %s", src, dest)
+		return fmt.Errorf("bundled weights are incomplete after copying %s -> %s; rebuild the bundle or remove the destination and retry", src, dest)
 	}
 	return nil
 }
@@ -271,18 +275,21 @@ func copyBundled(spec Spec, dest string, quiet bool) error {
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return errs.Wrap("read "+src, err)
 	}
 	defer in.Close()
 	out, err := os.Create(dst)
 	if err != nil {
-		return err
+		return errs.Wrap("write "+dst, err)
 	}
 	defer out.Close()
 	if _, err := io.Copy(out, in); err != nil {
-		return err
+		return errs.Wrap("write "+dst, err)
 	}
-	return out.Sync()
+	if err := out.Sync(); err != nil {
+		return errs.Wrap("write "+dst, err)
+	}
+	return nil
 }
 
 // downloadFileWithResume downloads url to destPath, resuming a .incomplete file.
@@ -304,7 +311,7 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
-		return err
+		return errs.Wrap("create "+filepath.Dir(destPath), err)
 	}
 	tmp := destPath + ".incomplete"
 	start := int64(0)
@@ -397,7 +404,7 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 	}
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("download "+shortURL(url), err)
 	}
 	defer resp.Body.Close()
 
@@ -410,9 +417,9 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 			return os.Rename(tmp, destPath)
 		}
 		_ = os.Remove(tmp)
-		return fmt.Errorf("range not satisfiable for %s", url)
+		return httpStatusError(url, resp.StatusCode)
 	default:
-		return fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+		return httpStatusError(url, resp.StatusCode)
 	}
 
 	flags := os.O_CREATE | os.O_WRONLY
@@ -423,7 +430,7 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 	}
 	out, err := os.OpenFile(tmp, flags, 0o644)
 	if err != nil {
-		return err
+		return errs.Wrap("write "+tmp, err)
 	}
 	// Report the resumed prefix unless the parallel path already did (and the
 	// accelerator may have reported some of these bytes).
@@ -439,7 +446,7 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 			watch.touch()
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				out.Close()
-				return werr
+				return errs.Wrap("write "+tmp, werr)
 			}
 			if onBytes != nil {
 				onBytes(n)
@@ -453,13 +460,41 @@ func downloadFileWithResume(ctx context.Context, url, destPath string, size int6
 			if watch.expired() {
 				return watch.error(url)
 			}
-			return rerr
+			return errs.Wrap("read "+shortURL(url), rerr)
 		}
 	}
 	if err := out.Close(); err != nil {
-		return err
+		return errs.Wrap("write "+tmp, err)
 	}
-	return os.Rename(tmp, destPath)
+	if size > 0 {
+		if info, err := os.Stat(tmp); err == nil && info.Size() != size {
+			return fmt.Errorf("download %s incomplete: got %d of %d bytes (retry resumes)", shortURL(url), info.Size(), size)
+		}
+	}
+	if err := os.Rename(tmp, destPath); err != nil {
+		return errs.Wrap("rename into "+filepath.Dir(destPath), err)
+	}
+	return nil
+}
+
+// shortURL trims signed query strings and long URLs so messages stay readable.
+func shortURL(raw string) string {
+	if i := strings.IndexByte(raw, '?'); i > 0 {
+		raw = raw[:i] + "?…"
+	}
+	if len(raw) > 120 {
+		raw = raw[:117] + "..."
+	}
+	return raw
+}
+
+// httpStatusError converts a non-2xx response into a concise, actionable error.
+func httpStatusError(rawURL string, code int) error {
+	msg := fmt.Sprintf("download %s: HTTP %d", shortURL(rawURL), code)
+	if hint := errs.HTTPHint(code); hint != "" {
+		msg += ": " + hint
+	}
+	return errors.New(msg)
 }
 
 func filterFiles(files []remoteFile, patterns []string) []remoteFile {

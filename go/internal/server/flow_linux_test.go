@@ -94,7 +94,7 @@ func TestFlashcliLauncherStartsRealProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := launcher.Start(context.Background(), "demo:1", port)
+	p, err := launcher.Start(context.Background(), "xym/demo:1.0.0", port)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestFlashcliLauncherStartsRealProcess(t *testing.T) {
 	if log := p.LastLog(); !strings.Contains(log, "fake serve") {
 		t.Fatalf("LastLog = %q", log)
 	}
-	if _, err := os.Stat(logDir + "/demo_1.log"); err != nil {
+	if _, err := os.Stat(logDir + "/" + modelrun.LogName("xym/demo:1.0.0")); err != nil {
 		t.Fatalf("serve log missing: %v", err)
 	}
 

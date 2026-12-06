@@ -163,7 +163,7 @@
           <h3 data-i18n="chat.title">对话测试</h3>
           <select id="chat-model"></select>
         </div>
-        <p class="muted small" data-i18n="chat.note">测试用途：请求直接使用 Bundle ref（正式调用请使用模型 ID namespace/model）。</p>
+        <p class="muted small" data-i18n="chat.note">测试用途：请求使用模型 ID（namespace/model）；Bundle ref 仅在模型列表中用于展示。</p>
         <div id="chat-log" class="chat-log"></div>
         <div class="chat-input">
           <textarea id="chat-text" rows="2" placeholder="Say hello..."></textarea>
@@ -213,7 +213,7 @@
         <h3 data-i18n="ab.notes">说明</h3>
         <ul class="muted small">
           <li data-i18n="ab.device">device_id 仅用于 FlashHub 出站请求，不会通过公共 API 暴露；设备身份变化会使模型别名缓存失效。</li>
-          <li data-i18n="ab.alias">namespace/model 会一直解析到已缓存的 bundle ref；只有「重新同步」勾选从 FlashHub 重新解析才会更新。</li>
+          <li data-i18n="ab.alias">namespace/model 会解析到已缓存的模型版本；只有「重新同步」勾选从 FlashHub 重新解析才会更新。</li>
           <li data-i18n="ab.authNote">默认关闭鉴权；配置 token 后，除 /health、/、/docs、/ui/*、/openapi.yaml 外都需要 X-Flashcli-Token 或 Bearer。</li>
         </ul>
       </article>

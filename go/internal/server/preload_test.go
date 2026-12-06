@@ -56,6 +56,7 @@ func newPreloadServer(t *testing.T, p Puller) *Server {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	return &Server{
 		Source:  fakeSource{},
+		Catalog: identityCatalog{},
 		Puller:  p,
 		Jobs:    NewJobManager(),
 		Preload: newPreloadStore(filepath.Join(t.TempDir(), "preload.json")),
@@ -65,13 +66,51 @@ func newPreloadServer(t *testing.T, p Puller) *Server {
 	}
 }
 
+type duplicateRefSource struct{}
+
+func (duplicateRefSource) Models(context.Context) ([]host.Model, error) {
+	return []host.Model{{
+		ModelID:       "Qwen/Qwen3-ASR-1.7B",
+		BundleRef:     "asr/qwen3_asr:1.0.3",
+		Ref:           "asr/qwen3_asr:1.0.3",
+		Refs:          []string{"asr/qwen3_asr:1.0.3", "xym/qwen3_asr_17b_rtx:1.0.1"},
+		RefStates:     map[string]bool{"asr/qwen3_asr:1.0.3": true, "xym/qwen3_asr_17b_rtx:1.0.1": true},
+		BundleCached:  true,
+		WeightsCached: true,
+	}}, nil
+}
+
+func (duplicateRefSource) Storage(context.Context) ([]host.Area, error) { return nil, nil }
+
+// A leftover preload intent for another cached ref of the same model id must
+// merge into the single external row, never create a duplicate model row.
+func TestModelViewsMergesDuplicateRefState(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	s := &Server{
+		Source:  duplicateRefSource{},
+		Preload: newPreloadStore(filepath.Join(t.TempDir(), "preload.json")),
+	}
+	s.preloads().setState("xym/qwen3_asr_17b_rtx:1.0.1", preloadLoading, "job-1")
+	models, err := s.Source.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	views := s.modelViews(context.Background(), models)
+	if len(views) != 1 {
+		t.Fatalf("views = %+v, want one row per model id", views)
+	}
+	if views[0].ModelID != "Qwen/Qwen3-ASR-1.7B" || views[0].Preload != preloadLoading {
+		t.Fatalf("view = %+v, want the duplicate ref state merged as preloading", views[0])
+	}
+}
+
 // A stale preload intent can outlive its cache and still appear in the model
 // view; cleaning it must drop the row instead of reporting "not cached".
 func TestCleanDropsStalePreloadIntent(t *testing.T) {
 	s := newPreloadServer(t, &blockingPuller{})
 	ref := "xym/stale:1.0.0"
 	s.preloads().setState(ref, preloadReady, "")
-	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/clean", `{"refs":["`+ref+`"]}`)
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/clean", `{"models":["`+ref+`"]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("clean = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -102,7 +141,7 @@ func waitJobState(t *testing.T, jobs *JobManager, id string) string {
 		j.mu.Lock()
 		state := j.State
 		j.mu.Unlock()
-		if state == "done" || state == "failed" {
+		if state == "done" || state == "failed" || state == "canceled" {
 			return state
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -119,7 +158,7 @@ func findModel(t *testing.T, body map[string]any, refStr string) map[string]any 
 	}
 	for _, raw := range models {
 		m, ok := raw.(map[string]any)
-		if ok && m["ref"] == refStr {
+		if ok && m["model"] == refStr {
 			return m
 		}
 	}
@@ -134,7 +173,7 @@ func TestPreloadRerunsWhenStoredReadyIsStale(t *testing.T) {
 	s.Preload.setState(refStr, preloadReady, "")
 	h := s.Handler()
 
-	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"ref":"`+refStr+`"}`)
+	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("stale ready preload = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -167,7 +206,7 @@ func TestPreloadDedupesAndBecomesPreloaded(t *testing.T) {
 	h := s.Handler()
 	refStr := "flashcli-bundle/demo:1.0.0"
 
-	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"ref":"`+refStr+`"}`)
+	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("preload = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -178,7 +217,7 @@ func TestPreloadDedupesAndBecomesPreloaded(t *testing.T) {
 	<-p.started
 
 	// A concurrent preload for the same ref shares the running job.
-	rec, body = call(t, h, http.MethodPost, "/api/v1/models/preload", `{"ref":"`+refStr+`"}`)
+	rec, body = call(t, h, http.MethodPost, "/api/v1/models/preload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusAccepted || body["job_id"] != jobID {
 		t.Fatalf("second preload = %d: %v", rec.Code, body)
 	}
@@ -192,7 +231,7 @@ func TestPreloadDedupesAndBecomesPreloaded(t *testing.T) {
 	}
 
 	// Idempotent: a completed preload returns its state without a new job.
-	rec, body = call(t, h, http.MethodPost, "/api/v1/models/preload", `{"ref":"`+refStr+`"}`)
+	rec, body = call(t, h, http.MethodPost, "/api/v1/models/preload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusOK || body["preload"] != preloadReady {
 		t.Fatalf("third preload = %d: %v", rec.Code, body)
 	}
@@ -231,7 +270,7 @@ func TestPreloadFailureReturnsToAbsent(t *testing.T) {
 	h := s.Handler()
 	refStr := "flashcli-bundle/broken:1.0.0"
 
-	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"ref":"`+refStr+`"}`)
+	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("preload = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -254,7 +293,7 @@ func TestPreloadJobCancelClearsIntent(t *testing.T) {
 	h := s.Handler()
 	refStr := "flashcli-bundle/cancel-me:1.0.0"
 
-	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"ref":"`+refStr+`"}`)
+	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("preload = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -268,8 +307,8 @@ func TestPreloadJobCancelClearsIntent(t *testing.T) {
 	if rec.Code != http.StatusOK || body["state"] != "canceling" {
 		t.Fatalf("cancel = %d: %v", rec.Code, body)
 	}
-	if state := waitJobState(t, s.Jobs, jobID); state != "failed" {
-		t.Fatalf("cancelled preload state = %s, want failed", state)
+	if state := waitJobState(t, s.Jobs, jobID); state != "canceled" {
+		t.Fatalf("cancelled preload state = %s, want canceled", state)
 	}
 	if got := s.preloads().state(refStr); got != preloadAbsent {
 		t.Fatalf("preload state after cancel = %q, want %q", got, preloadAbsent)
@@ -277,7 +316,7 @@ func TestPreloadJobCancelClearsIntent(t *testing.T) {
 
 	// A cancelled preload leaves no reservation: it can be retried.
 	s.Puller = fakePuller{}
-	rec, body = call(t, h, http.MethodPost, "/api/v1/models/preload", `{"ref":"`+refStr+`"}`)
+	rec, body = call(t, h, http.MethodPost, "/api/v1/models/preload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("retry preload = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -293,11 +332,11 @@ func TestPreloadJobCancelClearsIntent(t *testing.T) {
 func TestUnloadBusyWaitsOrForces(t *testing.T) {
 	s := newFlowServer(t, &staticLauncher{endpoint: "http://127.0.0.1:1"})
 	h := s.Handler()
-	if _, err := s.Manager.LoadFor(context.Background(), "demo:1", "test"); err != nil {
+	if _, err := s.Manager.LoadFor(context.Background(), "xym/demo:1.0.0", "test"); err != nil {
 		t.Fatal(err)
 	}
 
-	rec, body := call(t, h, http.MethodPost, "/api/v1/models/unload", `{"ref":"demo:1"}`)
+	rec, body := call(t, h, http.MethodPost, "/api/v1/models/unload", `{"model":"xym/demo:1.0.0"}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("unload busy = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -305,13 +344,16 @@ func TestUnloadBusyWaitsOrForces(t *testing.T) {
 	if errBody["code"] != "model_busy" {
 		t.Fatalf("error = %v", body)
 	}
+	if errBody["model"] != "xym/demo:1.0.0" {
+		t.Fatalf("busy error must name the model id: %v", body)
+	}
 
 	// Stop the resident while unload waits.
 	go func() {
 		time.Sleep(150 * time.Millisecond)
-		_ = s.Manager.Unload(context.Background(), "demo:1")
+		_ = s.Manager.Unload(context.Background(), "xym/demo:1.0.0")
 	}()
-	rec, body = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"ref":"demo:1","wait_seconds":2}`)
+	rec, body = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"model":"xym/demo:1.0.0","wait_seconds":2}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unload wait = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -320,10 +362,10 @@ func TestUnloadBusyWaitsOrForces(t *testing.T) {
 	}
 
 	// A busy model with force stops first, then deletes.
-	if _, err := s.Manager.LoadFor(context.Background(), "demo:1", "test"); err != nil {
+	if _, err := s.Manager.LoadFor(context.Background(), "xym/demo:1.0.0", "test"); err != nil {
 		t.Fatal(err)
 	}
-	rec, body = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"ref":"demo:1","force":true}`)
+	rec, body = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"model":"xym/demo:1.0.0","force":true}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unload force = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -336,7 +378,7 @@ func TestUnloadRemovesCacheAndReportsSharedAssets(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("FLASHCLI_HOME", home)
 	keys := []string{"a/1.0.0", "b/1.0.0"}
-	refs := []string{"a:1.0.0", "b:1.0.0"}
+	refs := []string{"xym/a:1.0.0", "xym/b:1.0.0"}
 	roots := make([]string, len(keys))
 	for i, key := range keys {
 		roots[i] = filepath.Join(paths.Bundles(), filepath.FromSlash(key))
@@ -368,8 +410,8 @@ func TestUnloadRemovesCacheAndReportsSharedAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := &Server{Preload: newPreloadStore(filepath.Join(t.TempDir(), "preload.json"))}
-	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/unload", `{"ref":"a:1.0.0"}`)
+	s := &Server{Preload: newPreloadStore(filepath.Join(t.TempDir(), "preload.json")), Catalog: identityCatalog{}}
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/unload", `{"model":"xym/a:1.0.0"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unload = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -407,10 +449,10 @@ func TestPreloadStatePersistsAcrossStoreReload(t *testing.T) {
 
 func TestReconcilePreloadsDropsStaleIntent(t *testing.T) {
 	s := newPreloadServer(t, &blockingPuller{})
-	s.Preload.setState("demo:1", preloadReady, "")
+	s.Preload.setState("xym/demo:1.0.0", preloadReady, "")
 	s.Preload.setState("flashcli-bundle/other:1.0.0", preloadLoading, "preload-1")
 	s.reconcilePreloads(context.Background())
-	if got := s.Preload.state("demo:1"); got != preloadAbsent {
+	if got := s.Preload.state("xym/demo:1.0.0"); got != preloadAbsent {
 		t.Fatalf("stale preloaded state = %s", got)
 	}
 	if got := s.Preload.state("flashcli-bundle/other:1.0.0"); got != preloadAbsent {
@@ -427,7 +469,7 @@ func TestPreloadRejectsInsufficientTotalVRAM(t *testing.T) {
 		return BundleInfo{MinVRAMMiB: 12288, GPUCount: 1}, nil
 	}
 	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/preload",
-		`{"ref":"flashcli-bundle/demo:1.0.0"}`)
+		`{"model":"flashcli-bundle/demo:1.0.0"}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("preload = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -441,14 +483,14 @@ func TestUnloadWhilePreloadingRequiresForce(t *testing.T) {
 	s := newPreloadServer(t, p)
 	refStr := "flashcli-bundle/preloading:1.0.0"
 
-	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/preload", `{"ref":"`+refStr+`"}`)
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/preload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("preload = %d: %s", rec.Code, rec.Body.String())
 	}
 	jobID := body["job_id"].(string)
 	<-p.started
 
-	rec, body = call(t, s.Handler(), http.MethodPost, "/api/v1/models/unload", `{"ref":"`+refStr+`"}`)
+	rec, body = call(t, s.Handler(), http.MethodPost, "/api/v1/models/unload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusConflict || body["error"].(map[string]any)["code"] != "model_busy" {
 		t.Fatalf("unload while preloading = %d: %v", rec.Code, body)
 	}
@@ -457,12 +499,12 @@ func TestUnloadWhilePreloadingRequiresForce(t *testing.T) {
 	}
 
 	rec, body = call(t, s.Handler(), http.MethodPost, "/api/v1/models/unload",
-		`{"ref":"`+refStr+`","force":true}`)
+		`{"model":"`+refStr+`","force":true}`)
 	if rec.Code != http.StatusOK || body["preload"] != preloadAbsent {
 		t.Fatalf("force unload = %d: %v", rec.Code, body)
 	}
-	if state := waitJobState(t, s.Jobs, jobID); state != "failed" {
-		t.Fatalf("cancelled preload job state = %s, want failed", state)
+	if state := waitJobState(t, s.Jobs, jobID); state != "canceled" {
+		t.Fatalf("cancelled preload job state = %s, want canceled", state)
 	}
 	if state := s.preloads().state(refStr); state != preloadAbsent {
 		t.Fatalf("preload state after force unload = %q", state)
@@ -474,13 +516,13 @@ func TestCleanSkipsPreloadingRef(t *testing.T) {
 	s := newPreloadServer(t, p)
 	refStr := "flashcli-bundle/preloading:1.0.0"
 
-	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/preload", `{"ref":"`+refStr+`"}`)
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/preload", `{"model":"`+refStr+`"}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("preload = %d: %s", rec.Code, rec.Body.String())
 	}
 	<-p.started
 
-	rec, body = call(t, s.Handler(), http.MethodPost, "/api/v1/models/clean", `{"refs":["`+refStr+`"]}`)
+	rec, body = call(t, s.Handler(), http.MethodPost, "/api/v1/models/clean", `{"models":["`+refStr+`"]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("clean = %d: %s", rec.Code, rec.Body.String())
 	}

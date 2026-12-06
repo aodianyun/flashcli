@@ -14,8 +14,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/device"
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
 	"github.com/aodianyun/flashcli/go/internal/host"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
 )
 
@@ -29,8 +31,18 @@ type Service struct {
 	// so an unattended install can never block on input.
 	Stdin    io.Reader
 	Registry *Registry
-	Prepare  func(context.Context, string) error
-	Fetch    func(context.Context, flashhub.AppRef) ([]byte, error)
+	Prepare  func(ctx context.Context, modelID, ref string) error
+	// HostReady is the shared host cache readiness check (host.ModelReady). It
+	// is used only to decide whether an already-installed app may take the
+	// fast path; actual preparation always goes through Prepare/host.Pull.
+	HostReady func(string) error
+	Fetch     func(context.Context, flashhub.AppRef) ([]byte, error)
+	// Resolve maps a manifest model ref (`model`, or the legacy `bundle` alias)
+	// to a FlashHub bundle ref. It must resolve; an unknown model is an error.
+	Resolve func(context.Context, string) (string, error)
+	// DeviceID supplies the device id that scopes the shared model alias cache.
+	// The daemon passes its derived id; the CLI falls back to FLASHCLI_DEVICE_ID.
+	DeviceID func(context.Context) string
 	// GatewayBaseURL is what setup scripts receive as {base_url}. Apps call the
 	// flashserver OpenAI gateway; they never receive a model's child endpoint.
 	// Empty uses http://127.0.0.1:8790/v1.
@@ -39,29 +51,74 @@ type Service struct {
 	// leaves it nil (the client sends confirmed script keys); the CLI prompts.
 	ConfirmSetup func(SetupScript) bool
 	Now          func() time.Time
-	StartTimeout time.Duration
+	// PrepareTimeout bounds one model preparation stage. It no longer starts a
+	// model process; the name is about the prepare transition.
+	PrepareTimeout time.Duration
+	// HeartbeatInterval refreshes a preparing state (default 30s). Tests use a
+	// shorter value; zero means the default.
+	HeartbeatInterval time.Duration
+	// StaleAfter overrides the interrupted-operation threshold. Tests use a
+	// short value to simulate a long download without waiting 10 minutes.
+	StaleAfter time.Duration
+	// Busy reports whether a cached ref is loaded/busy. Prepare uses it to
+	// refuse replacing the ref for an identity that is still in use.
+	Busy func(ref string) bool
+
+	deviceOnce  sync.Once
+	deviceValue string
+}
+
+// hostDeviceID derives (once) the device id that scopes the shared alias cache.
+func (s *Service) hostDeviceID(ctx context.Context) string {
+	s.deviceOnce.Do(func() { s.deviceValue = device.HostID(ctx) })
+	return s.deviceValue
 }
 
 // New returns a service wired to the shared host implementation.
 func New(home string) *Service {
 	logDir := filepath.Join(home, "logs", "serve")
 	svc := &Service{
-		Home:         home,
-		LogDir:       logDir,
-		Out:          io.Discard,
-		Registry:     NewRegistry(home),
-		Now:          time.Now,
-		StartTimeout: 120 * time.Second,
+		Home:           home,
+		LogDir:         logDir,
+		Out:            io.Discard,
+		Registry:       NewRegistry(home),
+		Now:            time.Now,
+		PrepareTimeout: 120 * time.Second,
 	}
 	svc.Fetch = func(ctx context.Context, ref flashhub.AppRef) ([]byte, error) {
 		return flashhub.NewClient().FetchAppManifest(ctx, ref)
 	}
-	svc.Prepare = func(ctx context.Context, ref string) error {
-		_, err := host.Pull(ctx, ref, host.PullOptions{Progress: func(ev host.PullEvent) {
-			if svc.Out != nil {
-				fmt.Fprintf(svc.Out, "  %-8s %s\n", ev.Phase, ev.Message)
+	svc.DeviceID = svc.hostDeviceID
+	svc.Resolve = svc.resolveBundleRef
+	svc.HostReady = host.ModelReady
+	svc.Prepare = func(ctx context.Context, modelID, ref string) error {
+		// Local-first pull: reuse a complete cache without re-listing the remote
+		// weights, so a retry on an already prepared host works offline. The
+		// explicit repair/resync path passes VerifyWeights itself.
+		name, version, _ := splitAppModelID(modelID)
+		if version == "" {
+			_, _, v, err := modelref.Split(ref)
+			if err == nil {
+				version = v
 			}
-		}})
+		}
+		deviceID := ""
+		if svc.DeviceID != nil {
+			deviceID = svc.DeviceID(ctx)
+		}
+		_, err := host.Pull(ctx, ref, host.PullOptions{
+			ModelID:      modelID,
+			ModelName:    name,
+			ModelVersion: version,
+			DeviceTag:    modelref.DeviceTag(deviceID),
+			Replace:      svc.Busy != nil,
+			Busy:         svc.Busy,
+			Progress: func(ev host.PullEvent) {
+				if svc.Out != nil {
+					fmt.Fprintf(svc.Out, "  %-8s %s\n", ev.Phase, ev.Message)
+				}
+			},
+		})
 		return err
 	}
 	return svc
@@ -152,11 +209,17 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 	if opts.Arch != "" {
 		goarch = opts.Arch
 	}
-	if !Supported(m, goos, goarch) {
+	// Preparing models is host-side and platform-independent; only installing
+	// the application itself requires the manifest to support the client OS.
+	if !opts.PrepareOnly && !Supported(m, goos, goarch) {
 		return InstallResult{}, fmt.Errorf("application %s %s does not support %s/%s", key, m.Version, goos, goarch)
 	}
 	keyName, command, hasCommand := PlatformCommand(m, goos, goarch)
-	refs := DefaultBundles(m, opts.Bundles)
+	// modelRefs are the app-facing ids from the manifest; bundleRefs are the
+	// internal repositories they resolve to. Application configuration and the
+	// desktop only ever see modelRefs.
+	modelRefs := DefaultBundles(m, opts.Bundles)
+	bundleRefs := modelRefs
 
 	out := s.out()
 	fmt.Fprintf(out, "Application: %s %s\n", m.DisplayName, m.Version)
@@ -166,7 +229,7 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 	} else {
 		fmt.Fprintln(out, "Install:     (none for this platform)")
 	}
-	fmt.Fprintf(out, "Models:      %s\n", strings.Join(refs, ", "))
+	fmt.Fprintf(out, "Models:      %s\n", strings.Join(modelRefs, ", "))
 	if opts.DryRun {
 		fmt.Fprintln(out, "\nDRY RUN: nothing installed.")
 		return InstallResult{}, nil
@@ -176,16 +239,48 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 	if err != nil {
 		return InstallResult{}, err
 	}
+	// Check the installed state first: re-running install on a ready app must
+	// stay offline-even when the catalog is unreachable.
 	if found && (existing.State == StateReady || existing.State == StatePrepared) && !opts.Force {
-		fmt.Fprintf(out, "\n%s %s is already installed (use --force to re-run).\n", key, m.Version)
-		return InstallResult{State: existing, AlreadyReady: true}, nil
+		cacheReady := true
+		if s.HostReady != nil {
+			for _, mdl := range existing.Models {
+				if err := s.HostReady(mdl.Ref); err != nil {
+					cacheReady = false
+					break
+				}
+			}
+		}
+		if cacheReady {
+			fmt.Fprintf(out, "\n%s %s is already installed (use --force to re-run).\n", key, m.Version)
+			return InstallResult{State: existing, AlreadyReady: true}, nil
+		}
+		fmt.Fprintf(out, "\n%s %s is installed but its model cache is incomplete; re-preparing.\n", key, m.Version)
+	}
+
+	if !opts.NoModel {
+		// The manifest is model-centric; both `model` and the legacy `bundle`
+		// alias must resolve through the catalog. --no-model installs the app
+		// without touching models, so it must not require catalog access.
+		resolved, err := s.resolveBundles(ctx, modelRefs)
+		if err != nil {
+			return InstallResult{}, err
+		}
+		bundleRefs = resolved
 	}
 
 	state := existing
 	state.Key = key
 	state.Version = m.Version
 	state.State = StatePlanned
-	state.Models = planModels(refs, existing.Models)
+	state.Error = ""
+	if opts.NoModel && found && len(existing.Models) > 0 {
+		// --no-model leaves the models untouched; keep the refs resolved by the
+		// previous install instead of replacing them with the raw manifest refs.
+		state.Models = existing.Models
+	} else {
+		state.Models = planModels(modelRefs, bundleRefs, existing.Models)
+	}
 	s.save(&state)
 
 	res := InstallResult{}
@@ -231,10 +326,7 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 			}
 			fmt.Fprintf(out, "\n$ %s\n", command)
 			if err := s.runCommand(ctx, command); err != nil {
-				state.State = StateFailed
-				state.Error = err.Error()
-				s.save(&state)
-				return res, fmt.Errorf("install command failed: %w", err)
+				return res, fmt.Errorf("install command failed: %w", s.recordOperationError(ctx, &state, existing, found, err))
 			}
 			state.Install = InstallRecord{Command: command, Executed: true}
 			res.InstallRan = true
@@ -244,19 +336,29 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 
 	if !opts.NoModel {
 		state.State = StatePreparing
+		state.Error = ""
 		state.UpdatedAt = s.now().UTC().Format(time.RFC3339)
 		s.save(&state)
+		// A large download can take much longer than the interrupted-operation
+		// limit. Keep the stored timestamp fresh while preparing so Status does
+		// not report "previous operation was interrupted" mid-download.
+		stopHeartbeat := make(chan struct{})
+		go s.heartbeat(key, stopHeartbeat)
+		defer close(stopHeartbeat)
 		for i := range state.Models {
 			mdl := &state.Models[i]
-			if mdl.Prepared {
-				continue
-			}
-			fmt.Fprintf(out, "\nPreparing model %s ...\n", mdl.Ref)
-			if err := s.Prepare(ctx, mdl.Ref); err != nil {
-				state.State = StateFailed
-				state.Error = err.Error()
-				s.save(&state)
-				return res, fmt.Errorf("prepare model %s: %w", mdl.Ref, err)
+			// Always run the same preparation/verification as `flashcli pull`.
+			// App state is not proof that the cache is intact: a crash can leave
+			// an empty bundle marker or a truncated file, and the model would
+			// otherwise stay invisible in /api/v1/models.
+			mdl.Prepared = false
+			s.save(&state)
+			// Progress text is user-facing (desktop job banner/log), so name the
+			// external model id; the bundle ref stays internal.
+			label := s.appModelLabel(ctx, *mdl)
+			fmt.Fprintf(out, "\nPreparing model %s ...\n", label)
+			if err := s.Prepare(ctx, mdl.Model, mdl.Ref); err != nil {
+				return res, fmt.Errorf("prepare model %s: %w", label, s.recordOperationError(ctx, &state, existing, found, err))
 			}
 			mdl.Prepared = true
 			s.save(&state)
@@ -268,6 +370,7 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 		state.InstalledAt = now
 	}
 	state.UpdatedAt = now
+	state.Error = ""
 	if opts.PrepareOnly && found {
 		// Keep the live state/connection of an installed app while its bundles
 		// are refreshed in the background.
@@ -275,19 +378,20 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 		state.Connection = existing.Connection
 	} else {
 		state.State = StatePrepared
-		// No model process exists; apps reach the gateway once activated.
-		state.Connection = s.gatewayConnection(state.Models)
+		// No model process exists; apps reach the gateway after configuration.
+		state.Connection = s.gatewayConnection(ctx, state.Models)
 	}
 	state.Error = ""
 	s.save(&state)
 
-	fmt.Fprintf(out, "\nInstalled %s %s (models prepared; not started)\n", key, m.Version)
+	fmt.Fprintf(out, "\nInstalled %s %s (models prepared; run configuration to apply setup scripts)\n", key, m.Version)
 	fmt.Fprintf(out, "Models:\n")
 	for _, mdl := range state.Models {
+		label := s.appModelLabel(ctx, mdl)
 		if mdl.Endpoint != "" {
-			fmt.Fprintf(out, "  - %s  %s  (%s)\n", mdl.ID, mdl.Endpoint, mdl.Ref)
+			fmt.Fprintf(out, "  - %s  %s\n", label, mdl.Endpoint)
 		} else {
-			fmt.Fprintf(out, "  - %s  (%s) prepared\n", mdl.ID, mdl.Ref)
+			fmt.Fprintf(out, "  - %s prepared\n", label)
 		}
 	}
 	if state.Connection.BaseURL != "" {
@@ -381,6 +485,28 @@ func (s *Service) applySetupScripts(ctx context.Context, key string, st *AppStat
 	s.save(st)
 }
 
+// recordOperationError persists an install/prepare failure. An explicit
+// cancellation is not a failure: keep a previously installed app in its prior
+// state (the models are still usable) and otherwise record "canceled". The
+// returned error is propagated so the job layer can report a canceled job.
+func (s *Service) recordOperationError(ctx context.Context, st *AppState, previous AppState, found bool, err error) error {
+	st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
+	if ctx.Err() != nil {
+		if found && (previous.State == StateReady || previous.State == StatePrepared) {
+			st.State = previous.State
+		} else {
+			st.State = StateCanceled
+		}
+		st.Error = ""
+		s.save(st)
+		return ctx.Err()
+	}
+	st.State = StateFailed
+	st.Error = err.Error()
+	s.save(st)
+	return err
+}
+
 // setupFailure keeps a real script/fetch failure but drops an interruption
 // caused by a daemon shutdown; the next start/replay retries and a stale
 // "context canceled" must not be shown as a configuration failure.
@@ -408,7 +534,7 @@ func (s *Service) manifestFor(ctx context.Context, key string) (*Manifest, error
 // Apps no longer own model processes, so readiness is not reconciled against a
 // process table: the flashserver scheduler owns the resident lifecycle. Only an
 // interrupted install/prepare transition is reported as failed.
-func (s *Service) Status(_ context.Context, key string) (AppState, error) {
+func (s *Service) Status(ctx context.Context, key string) (AppState, error) {
 	st, ok, err := s.Registry.Get(key)
 	if err != nil {
 		return AppState{}, err
@@ -419,15 +545,23 @@ func (s *Service) Status(_ context.Context, key string) (AppState, error) {
 	changed := false
 	now := s.now().UTC().Format(time.RFC3339)
 	// A transitional state left behind by an interrupted run would keep the
-	// UI's actions disabled forever. Only an old one is reported as failed.
+	// UI's actions disabled forever. Installing/preparing must be restarted, so
+	// they become failed; an interrupted configuration keeps the prepared app
+	// and only asks for the setup scripts to be re-run.
 	if isTransitional(st.State) && s.transitionExpired(&st) {
-		st.State = StateFailed
-		if st.Error == "" {
-			st.Error = "previous operation was interrupted"
+		if st.State == StateConfiguring {
+			st.State = StatePrepared
+			st.SetupError = "previous configuration was interrupted; run 应用配置 to retry"
+			st.Error = ""
+		} else {
+			st.State = StateFailed
+			if st.Error == "" {
+				st.Error = "previous operation was interrupted"
+			}
 		}
 		changed = true
 	}
-	if conn := s.gatewayConnection(st.Models); !reflect.DeepEqual(conn, st.Connection) {
+	if conn := s.gatewayConnection(ctx, st.Models); !reflect.DeepEqual(conn, st.Connection) {
 		st.Connection = conn
 		changed = true
 	}
@@ -438,18 +572,47 @@ func (s *Service) Status(_ context.Context, key string) (AppState, error) {
 	return st, nil
 }
 
+// heartbeat refreshes a transitional app state while a long prepare runs.
+func (s *Service) heartbeat(key string, stop <-chan struct{}) {
+	interval := s.HeartbeatInterval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			s.touch(key)
+		}
+	}
+}
+
+// touch updates UpdatedAt only for a transitional state. A completed or failed
+// state must not be revived by a late heartbeat.
+func (s *Service) touch(key string) {
+	st, ok, err := s.Registry.Get(key)
+	if err != nil || !ok || !isTransitional(st.State) {
+		return
+	}
+	st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
+	s.save(&st)
+}
+
 // isTransitional reports whether an operation is in progress.
 func isTransitional(state string) bool {
 	switch state {
-	case StateInstalling, StatePreparing, StateStarting, StateStopping:
+	case StateInstalling, StatePreparing, StateConfiguring, StateStarting, StateStopping:
 		return true
 	}
 	return false
 }
 
 // transitionExpired reports whether a transitional state is old enough to be an
-// interrupted run. startTimeout bounds one model start; allow several models
-// and some slack before declaring the operation dead.
+// interrupted run. PrepareTimeout bounds one prepare/configure stage; allow
+// several stages and some slack before declaring the operation dead.
 func (s *Service) transitionExpired(st *AppState) bool {
 	if st.UpdatedAt == "" {
 		return true
@@ -458,15 +621,18 @@ func (s *Service) transitionExpired(st *AppState) bool {
 	if err != nil {
 		return true
 	}
-	limit := s.startTimeout() * 2
-	if limit < 10*time.Minute {
-		limit = 10 * time.Minute
+	limit := s.StaleAfter
+	if limit <= 0 {
+		limit = s.prepareTimeout() * 2
+		if limit < 10*time.Minute {
+			limit = 10 * time.Minute
+		}
 	}
 	return s.now().Sub(t) > limit
 }
 
-// Uninstall stops the models and removes the app state; model caches stay
-// unless purgeModels is set.
+// Uninstall removes the app state; model caches stay unless purgeModels is set.
+// The gateway scheduler owns any resident model process.
 func (s *Service) Uninstall(ctx context.Context, key string, purgeModels bool) (AppState, error) {
 	unlock := lockApp(key)
 	defer unlock()
@@ -480,8 +646,22 @@ func (s *Service) Uninstall(ctx context.Context, key string, purgeModels bool) (
 	ctx = WithOwner(ctx, key)
 	if purgeModels {
 		for _, mdl := range st.Models {
-			if _, err := host.RemoveCachedRef(mdl.Ref); err != nil && !errors.Is(err, host.ErrNotCached) {
-				return st, fmt.Errorf("remove model %s: %w", mdl.Ref, err)
+			// Remove every cached ref for this model id, not only the recorded
+			// one: a previous publish can remain cached after a catalog change.
+			modelID := mdl.Model
+			if strings.TrimSpace(modelID) == "" {
+				modelID = host.PrimaryModelIDForRef(mdl.Ref)
+			}
+			refs := host.ModelRefs(modelID)
+			if len(refs) == 0 {
+				refs = []string{mdl.Ref}
+			} else if !containsRef(refs, mdl.Ref) {
+				refs = append(refs, mdl.Ref)
+			}
+			for _, ref := range refs {
+				if _, err := host.RemoveCachedRef(ref); err != nil && !errors.Is(err, host.ErrNotCached) {
+					return st, fmt.Errorf("remove model %s: %w", s.appModelLabel(ctx, mdl), err)
+				}
 			}
 		}
 	}
@@ -492,6 +672,12 @@ func (s *Service) Uninstall(ctx context.Context, key string, purgeModels bool) (
 		return st, err
 	}
 	return st, nil
+}
+
+// Installed returns the installed application state map. Both flashserver and
+// the CLI read installation state through this method.
+func (s *Service) Installed() (map[string]AppState, error) {
+	return s.Registry.Load()
 }
 
 // ResolveKey maps a user ref to the installed registry key (latest version when
@@ -522,20 +708,32 @@ func (s *Service) ResolveKey(ref flashhub.AppRef) (string, error) {
 	return keys[len(keys)-1], nil
 }
 
+func containsRef(refs []string, want string) bool {
+	for _, ref := range refs {
+		if ref == want {
+			return true
+		}
+	}
+	return false
+}
+
 // ModelLogPath is the per-model serve log written by modelrun.
 func (s *Service) ModelLogPath(ref string) string {
 	return filepath.Join(s.LogDir, modelrun.LogName(ref))
 }
 
-func planModels(refs []string, existing []ModelState) []ModelState {
+func planModels(modelRefs, bundleRefs []string, existing []ModelState) []ModelState {
 	byRef := map[string]ModelState{}
 	for _, m := range existing {
 		byRef[m.Ref] = m
 	}
-	out := make([]ModelState, 0, len(refs))
-	for _, ref := range refs {
+	out := make([]ModelState, 0, len(bundleRefs))
+	for i, ref := range bundleRefs {
 		st := byRef[ref]
 		st.Ref = ref
+		if i < len(modelRefs) {
+			st.Model = modelRefs[i]
+		}
 		st.ID = ModelName(ref)
 		out = append(out, st)
 	}
@@ -553,14 +751,55 @@ func (s *Service) gatewayBaseURL() string {
 	return "http://127.0.0.1:8790/v1"
 }
 
-// gatewayConnection describes how an app reaches the flashserver gateway.
-func (s *Service) gatewayConnection(models []ModelState) Connection {
+// gatewayConnection describes how an app reaches the flashserver gateway. It
+// exposes model ids only: bundle refs are an internal host detail and must not
+// leak into application configuration.
+func (s *Service) gatewayConnection(ctx context.Context, models []ModelState) Connection {
 	conn := Connection{BaseURL: s.gatewayBaseURL(), APIKey: "local"}
 	for _, m := range models {
-		conn.Models = append(conn.Models, m.ID)
-		conn.ModelRefs = append(conn.ModelRefs, m.Ref)
+		if id := s.appModelRef(ctx, m); id != "" {
+			conn.Models = append(conn.Models, id)
+		}
 	}
 	return conn
+}
+
+// appModelRef returns the app-facing model id. Older state (written before
+// ModelState.Model existed) only has the bundle ref; reverse-map it through the
+// shared alias cache. When the id cannot be recovered, return empty instead of
+// leaking the internal ref into application configuration.
+func (s *Service) appModelRef(ctx context.Context, m ModelState) string {
+	if model := strings.TrimSpace(m.Model); model != "" {
+		return model
+	}
+	ref := strings.TrimSpace(m.Ref)
+	if ref == "" {
+		return ""
+	}
+	if id := host.PrimaryModelIDForRef(ref); id != "" {
+		return id
+	}
+	deviceID := ""
+	if s.DeviceID != nil {
+		deviceID = s.DeviceID(ctx)
+	}
+	cache := modelref.OpenCache(modelref.DefaultCachePath(), deviceID)
+	if requested := cache.RequestedForRef(ref); requested != "" {
+		return requested
+	}
+	return ""
+}
+
+// appModelLabel is a non-leaking label for logs and errors: the external model
+// id, otherwise the manifest model id, never the internal bundle ref.
+func (s *Service) appModelLabel(ctx context.Context, m ModelState) string {
+	if id := s.appModelRef(ctx, m); id != "" {
+		return id
+	}
+	if id := strings.TrimSpace(m.ID); id != "" {
+		return id
+	}
+	return "model"
 }
 
 // Setup marks an installed app configured and runs its confirmed setup scripts.
@@ -591,15 +830,27 @@ func (s *Service) SetupWithSetup(ctx context.Context, key string, setup SetupOpt
 	if !ok {
 		return AppState{}, fmt.Errorf("application %s is not installed", key)
 	}
+	for _, mdl := range st.Models {
+		if strings.TrimSpace(s.appModelRef(ctx, mdl)) == "" {
+			return AppState{}, fmt.Errorf("application %s has a model without an external model id; reinstall it to refresh the application state", key)
+		}
+	}
 	ctx = WithOwner(ctx, key)
-	st.State = StateReady
+	st.State = StateConfiguring
 	st.Error = ""
 	st.SetupError = ""
-	st.Connection = s.gatewayConnection(st.Models)
+	st.Connection = s.gatewayConnection(ctx, st.Models)
 	st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
 	s.save(&st)
+	// Setup scripts can be slow; keep the configuring timestamp fresh so Status
+	// does not report an interrupted operation mid-run.
+	stopHeartbeat := make(chan struct{})
+	go s.heartbeat(key, stopHeartbeat)
+	defer close(stopHeartbeat)
 	m, _ := s.manifestFor(ctx, key)
 	s.applySetupScripts(ctx, key, &st, setup, m)
+	st.State = StateReady
+	st.UpdatedAt = s.now().UTC().Format(time.RFC3339)
 	st.LastLog = tailLog(capture.buf.String(), 100)
 	s.save(&st)
 	return st, nil
@@ -672,11 +923,11 @@ func (s *Service) now() time.Time {
 	return s.Now()
 }
 
-func (s *Service) startTimeout() time.Duration {
-	if s.StartTimeout <= 0 {
+func (s *Service) prepareTimeout() time.Duration {
+	if s.PrepareTimeout <= 0 {
 		return 120 * time.Second
 	}
-	return s.StartTimeout
+	return s.PrepareTimeout
 }
 
 func runtimeGOOS() string   { return runtime.GOOS }

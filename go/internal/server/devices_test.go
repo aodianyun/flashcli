@@ -60,7 +60,7 @@ func TestPlacementSingleAndMultiGPU(t *testing.T) {
 		"cpu-linux-x86_64-py312",
 	}, map[string]any{"min_vram_mib": 8192})
 
-	req := placementFor("demo:1", m, inv, "124", 512)
+	req := placementFor("xym/demo:1.0.0", m, inv, "124", 512)
 	if !req.GPUCompatible || len(req.GPUs) != 1 || req.GPUs[0] != "0" {
 		t.Fatalf("single GPU placement = %+v", req)
 	}
@@ -72,7 +72,7 @@ func TestPlacementSingleAndMultiGPU(t *testing.T) {
 		"sm89-cu124-linux-x86_64-py312",
 		"sm120-cu124-linux-x86_64-py312",
 	}, map[string]any{"min_vram_mib": 8192, "gpu_count": 2})
-	req = placementFor("demo:1", m, inv, "124", 512)
+	req = placementFor("xym/demo:1.0.0", m, inv, "124", 512)
 	if !req.GPUCompatible || len(req.GPUs) != 2 || req.GPUs[0] != "0" || req.GPUs[1] != "1" {
 		t.Fatalf("multi GPU placement = %+v", req)
 	}
@@ -88,7 +88,7 @@ func TestPlacementAllOrNothingGPUReservation(t *testing.T) {
 		"cpu-linux-x86_64-py312",
 	}, map[string]any{"min_vram_mib": 8192, "gpu_count": 2})
 
-	req := placementFor("demo:1", m, inv, "124", 512)
+	req := placementFor("xym/demo:1.0.0", m, inv, "124", 512)
 	if !req.GPUCompatible || len(req.GPUs) != 0 {
 		t.Fatalf("placement = %+v", req)
 	}
@@ -103,7 +103,7 @@ func TestPlacementAllOrNothingGPUReservation(t *testing.T) {
 func TestPlacementCPUFallbackOnlyWithoutGPURuntime(t *testing.T) {
 	inv := twoGPUInventory(28 << 30)
 	m := placementManifest(t, []string{"cpu-linux-x86_64-py312"}, nil)
-	req := placementFor("demo:1", m, inv, "124", 512)
+	req := placementFor("xym/demo:1.0.0", m, inv, "124", 512)
 	if req.GPUCompatible || !req.CPUCompatible || !req.CPUAdmitted {
 		t.Fatalf("CPU-only placement = %+v", req)
 	}
@@ -113,7 +113,7 @@ func TestPlacementCPUFallbackOnlyWithoutGPURuntime(t *testing.T) {
 	}
 
 	m = placementManifest(t, []string{"sm86-cu124-linux-x86_64-py312"}, nil)
-	req = placementFor("demo:1", m, inv, "124", 512)
+	req = placementFor("xym/demo:1.0.0", m, inv, "124", 512)
 	if req.GPUCompatible || req.CPUCompatible {
 		t.Fatalf("incompatible runtime placement = %+v", req)
 	}
@@ -125,7 +125,7 @@ func TestPlacementCPUFallbackOnlyWithoutGPURuntime(t *testing.T) {
 func TestPlacementCPURAMAdmission(t *testing.T) {
 	inv := inventoryFrom(nil, "")
 	m := placementManifest(t, []string{"cpu-linux-x86_64-py312"}, map[string]any{"min_ram_mib": 1 << 20})
-	req := placementFor("demo:1", m, inv, "", 512)
+	req := placementFor("xym/demo:1.0.0", m, inv, "", 512)
 	if !req.CPUCompatible || req.CPUAdmitted {
 		t.Fatalf("CPU RAM admission = %+v", req)
 	}
@@ -167,7 +167,7 @@ func TestDevicesEndpoint(t *testing.T) {
 type serveSource struct{}
 
 func (serveSource) Models(context.Context) ([]host.Model, error) {
-	return []host.Model{{Ref: "demo:1", CacheKey: "demo/1", Serve: true}}, nil
+	return []host.Model{{Ref: "xym/demo:1.0.0", CacheKey: "demo/1", Serve: true}}, nil
 }
 func (serveSource) Storage(context.Context) ([]host.Area, error) { return nil, nil }
 
@@ -201,7 +201,7 @@ func TestSchedulerEndpointReportsPlacement(t *testing.T) {
 		t.Fatalf("requirements = %v", body["requirements"])
 	}
 	req, _ := reqs[0].(map[string]any)
-	if req["ref"] != "demo:1" || req["gpu_compatible"] != true {
+	if req["model"] != "xym/demo:1.0.0" || req["gpu_compatible"] != true {
 		t.Fatalf("requirement = %v", req)
 	}
 }
@@ -253,14 +253,14 @@ func TestPlacementFitsDeclaredModelOnEightGBCard(t *testing.T) {
 		ComputeCap: "8.9",
 	}}, "")
 	m := placementManifest(t, []string{"sm89-cu124-linux-x86_64-py312"}, map[string]any{"min_vram_mib": 4096})
-	req := placementFor("demo:1", m, inv, inv.CUDATag, 512)
+	req := placementFor("xym/demo:1.0.0", m, inv, inv.CUDATag, 512)
 	if len(req.GPUs) != 1 || req.GPUs[0] != "0" {
 		t.Fatalf("8 GiB placement = %+v", req)
 	}
 
 	// A legacy bundle without min_vram_mib still uses the conservative floor.
 	legacy := placementManifest(t, []string{"sm89-cu124-linux-x86_64-py312"}, nil)
-	req = placementFor("demo:1", legacy, inv, inv.CUDATag, 512)
+	req = placementFor("xym/demo:1.0.0", legacy, inv, inv.CUDATag, 512)
 	if len(req.GPUs) != 1 {
 		t.Fatalf("legacy 6 GiB placement = %+v", req)
 	}

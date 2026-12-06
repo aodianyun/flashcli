@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
@@ -272,13 +273,21 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("FlashHub request", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return nil, errors.New(msg)
 	}
-	return io.ReadAll(resp.Body)
+	blob, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, errs.Wrap("read FlashHub response", err)
+	}
+	return blob, nil
 }
 
 func (c *Client) cachePath(repoURL string) string {
@@ -611,8 +620,12 @@ func (c *Client) downloadAttempt(parent context.Context, client *http.Client, po
 		if response.StatusCode == http.StatusTooManyRequests {
 			retryAfter = parseRetryAfter(response.Header.Get("Retry-After"))
 		}
+		reason := fmt.Sprintf("HTTP %d", response.StatusCode)
+		if hint := errs.HTTPHint(response.StatusCode); hint != "" {
+			reason += ": " + hint
+		}
 		return "", 0, retryable, retryAfter, &downloadFailure{
-			reason: fmt.Sprintf("HTTP %d", response.StatusCode),
+			reason: reason,
 		}
 	}
 
@@ -1061,10 +1074,38 @@ func pathWithin(path, rel string) bool {
 const MarkerName = ".flashcli_bundle.json"
 
 // WriteMarker writes the bundle sync marker under bundleDir from data.
+//
+// The write is atomic (temporary file + rename): a crash must never leave an
+// empty/truncated marker, because an existing marker is what makes later runs
+// skip bundle sync.
 func WriteMarker(bundleDir string, data map[string]any) error {
 	blob, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(bundleDir, MarkerName), append(blob, '\n'), 0o644)
+	path := filepath.Join(bundleDir, MarkerName)
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(blob, '\n')); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

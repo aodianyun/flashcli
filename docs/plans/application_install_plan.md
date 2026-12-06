@@ -116,15 +116,16 @@ sequenceDiagram
 ### Activation flow (separate action)
 
 ```text
-SETUP → READY + gateway connection → SETUP_SCRIPTS (confirmed, manifest order)
+PREPARED → CONFIGURING + gateway connection → SETUP_SCRIPTS (confirmed, manifest order) → READY
 ```
 
-Setup does **not** start a model. It marks the app ready, writes the gateway
-connection (`http://<host>:<port>/v1`) and runs the confirmed setup scripts with
-`{base_url}` bound to that gateway. A setup failure leaves the app `READY` with
-`setup_error`. There is no stopped state or deactivate action: models belong to
-the flashserver scheduler and the app is removed by uninstalling. Reinstalling
-keeps caches and returns the app to `PREPARED`.
+Setup does **not** start a model. It writes the gateway connection
+(`http://<host>:<port>/v1`), marks the app `CONFIGURING`, and runs the confirmed
+setup scripts with `{base_url}` bound to that gateway; it then marks the app
+`READY`. A setup failure leaves the app `READY` with `setup_error`. There is no
+stopped state or deactivate action: models belong to the flashserver scheduler
+and the app is removed by uninstalling. Reinstalling keeps caches and returns the
+app to `PREPARED`.
 
 ### State machine
 
@@ -137,18 +138,33 @@ stateDiagram-v2
   PLANNED --> PREPARING: skipped script or manual page URL
   INSTALLING --> PREPARING: command succeeded
   INSTALLING --> FAILED: command failed (abort)
-  PREPARING --> PREPARED: all default bundles prepared
+  INSTALLING --> CANCELED: user canceled
+  PREPARING --> PREPARED: all default models prepared
   PREPARING --> FAILED: a bundle failed (abort)
-  PREPARED --> READY: setup (setup scripts)
+  PREPARING --> CANCELED: user canceled
+  PREPARED --> CONFIGURING: run configuration (setup scripts)
+  READY --> CONFIGURING: re-run configuration
+  CONFIGURING --> READY: scripts finished
+  CONFIGURING --> PREPARED: configuration interrupted (retry configuration)
   READY --> [*]: uninstall
 ```
 
-`status` reports the stored setup state. Setup is serialized per application.
-Apps never store a model PID or child endpoint; the gateway connection is stable
-and inference starts on demand.
+`status` reports the stored state. Configuration is serialized per application.
+The application lifecycle is **install package -> prepare models -> run
+configuration (setup scripts)**; there is no app-level start/stop step. Apps never
+store a model PID or child endpoint; the gateway connection is stable and
+inference starts on demand. A setup-script failure is recorded in `setup_error`
+and the app stays `ready`.
 
-On daemon start, an interrupted `installing`/`preparing` becomes `failed` with a
-reinstall hint; `starting`/`stopping` are no longer used for app models.
+An explicit cancellation is not a failure: the job ends in `canceled`, the app
+state becomes `canceled` (no error text), and a later install may proceed. When
+an already installed app was only being refreshed, canceling keeps its previous
+`prepared`/`ready` state because its models remain usable. On daemon start, an
+interrupted `installing`/`preparing` still becomes `failed` (a crash or lost
+process, not a user cancellation) with a reinstall hint; an interrupted
+`configuring` returns to `prepared` with a setup-error hint so the user can
+re-run configuration without reinstalling. `starting`/`stopping` are no longer
+used for app models.
 
 ### Setup scripts (optional)
 
@@ -156,7 +172,8 @@ On setup the host runs the manifest's `setup.scripts` in manifest order for
 the keys the user confirmed **for this run**. The client (the desktop dialog or
 the CLI prompt per script) is the confirmation point. Each script is downloaded,
 verified against `sha256`, and executed with the explicit argv template
-(`{base_url}` = flashserver gateway, `{model}`, `{api_key}`). A failure is
+(`{base_url}` = flashserver gateway, `{model}` = app-facing model id,
+`{api_key}`). A failure is
 written to the app job log and stops the remaining scripts; the app stays
 `READY`. Apps without `setup.scripts` skip this step. The confirmed selection is
 persisted for the next setup.
@@ -176,7 +193,7 @@ persisted for the next setup.
 flashcli app list   [--json]
 flashcli app show   <key> [--json]
 flashcli app install <key> [--yes|-y] [--dry-run] [--force]
-                     [--bundle REF]... [--no-install] [--no-model]
+                     [--bundle MODEL_ID]... [--no-install] [--no-model]
 flashcli app status <key> [--json]
 flashcli app setup  <key>
 flashcli app logs   <key> [--ref REF] [--lines N] [-f]
@@ -192,6 +209,10 @@ Rules:
   (.exe/.msi on Windows, .dmg/.pkg on macOS) and opens plain pages in a browser.
 - Bundles are prepared only after the application install succeeded; a failed
   install (script or installer) aborts the whole run.
+- Model preparation is the same `host.Pull` pipeline as `flashcli pull`, and it
+  runs on every install/prepare (app state is not a cache-readiness proof). Pull
+  validates the bundle marker and weights and only succeeds when the model is
+  visible in the local cache served by `/api/v1/models`.
 - Installs are serialized per application; the desktop additionally allows one
   install at a time and disables the other apps while an install job runs (its
   card and the page banner show the progress). Setup is serialized per
@@ -247,7 +268,8 @@ Shared by the CLI and the daemon at `$FLASHCLI_HOME/flashserver/apps.json`
       "installed_at": "2026-11-17T08:00:00Z",
       "install": {"command": "irm … | iex", "executed": true},
       "models": [
-        {"ref": "xym/gemma4_e2b_it:1.0.1", "id": "gemma4_e2b_it",
+        {"model": "google/gemma-4-E2B-it:1.0.1",
+         "ref": "xym/gemma4_e2b_it:1.0.1", "id": "gemma4_e2b_it",
          "prepared": true}
       ],
       "setup_scripts": ["workbuddy"],
@@ -255,16 +277,18 @@ Shared by the CLI and the daemon at `$FLASHCLI_HOME/flashserver/apps.json`
       "setup_client_home": "C:\\Users\\…",
       "last_log": ["activating …", "setup workbuddy: done"],
       "connection": {"base_url": "http://127.0.0.1:8790/v1", "api_key": "local",
-                     "models": ["gemma4_e2b_it"],
-                     "model_refs": ["xym/gemma4_e2b_it:1.0.1"]}
+                     "models": ["google/gemma-4-E2B-it:1.0.1"]}
     }
   }
 }
 ```
 
 Install leaves `state=prepared` with the gateway connection and no
-`pid`/`endpoint`. Setup sets `state=ready`. Apps never own a model process or a
-child endpoint and have no stopped state.
+`pid`/`endpoint`. Setup transitions through `configuring` and sets `state=ready`.
+`connection.models` and `models[].model` contain app-facing model ids only;
+`models[].ref` is the internal bundle ref used by the registry and is never
+serialized by the HTTP API. Apps never own a model process or a child endpoint
+and have no stopped state.
 
 ## Model lifecycle
 
@@ -272,7 +296,7 @@ child endpoint and have no stopped state.
   `flashserver`). It does not start models or allocate ports.
 - Inference is demand-driven through the flashserver gateway; the scheduler
   applies `max_loaded`, `resources.min_vram_mib`/placement, leases, and idle
-  stop. Apps simply call `http://<host>:8790/v1` with the full bundle ref.
+  stop. Apps simply call `http://<host>:8790/v1` with the external model id.
 - Applications that declare the same bundle share the same gateway model; there
   are no per-app owners, child endpoints, or recorded PIDs.
 - On daemon start, only model-page residents saved in

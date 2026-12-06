@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
@@ -17,11 +18,18 @@ func writeTestMarker(t *testing.T, key, ref, weightsKey string) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	name := ref
+	version := modelVersion(ref)
+	if i := strings.LastIndex(name, ":"); i > 0 {
+		name = name[:i]
+	}
 	marker := map[string]any{
-		"ref":         ref,
-		"cache_key":   key,
-		"bundle_root": dir,
-		"weights_key": weightsKey,
+		"ref":           ref,
+		"cache_key":     key,
+		"bundle_root":   dir,
+		"weights_key":   weightsKey,
+		"model_name":    name,
+		"model_version": version,
 	}
 	blob, err := json.Marshal(marker)
 	if err != nil {

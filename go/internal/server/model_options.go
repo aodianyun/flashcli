@@ -11,7 +11,7 @@ import (
 )
 
 type modelOptionsRequest struct {
-	Ref     string            `json:"ref"`
+	Model   string            `json:"model"`
 	Host    string            `json:"host"`
 	Port    int               `json:"port"`
 	Options map[string]string `json:"options"`
@@ -19,9 +19,9 @@ type modelOptionsRequest struct {
 
 // getModelOptions returns the manifest serve options plus the saved values.
 func (s *Server) getModelOptions(w http.ResponseWriter, r *http.Request) {
-	requested := strings.TrimSpace(r.URL.Query().Get("ref"))
+	requested := strings.TrimSpace(r.URL.Query().Get("model"))
 	if requested == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model is required"})
 		return
 	}
 	resolved, fail := s.resolveManagementModel(r.Context(), r, requested)
@@ -71,8 +71,7 @@ func (s *Server) getModelOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	restart := s.Manager != nil && s.Manager.Busy(refStr)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ref":              refStr,
-		"requested_model":  resolved.Requested,
+		"model":            resolved.Requested,
 		"host":             host,
 		"default_host":     defaultHost,
 		"public_host":      s.PublicHost,
@@ -86,11 +85,11 @@ func (s *Server) getModelOptions(w http.ResponseWriter, r *http.Request) {
 // values mean "use the bundle default" and are not passed to flashcli serve.
 func (s *Server) putModelOptions(w http.ResponseWriter, r *http.Request) {
 	var req modelOptionsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Ref) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Model) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model is required"})
 		return
 	}
-	resolved, fail := s.resolveManagementModel(r.Context(), r, req.Ref)
+	resolved, fail := s.resolveManagementModel(r.Context(), r, req.Model)
 	if fail != nil {
 		fail.write(w)
 		return
@@ -126,8 +125,7 @@ func (s *Server) putModelOptions(w http.ResponseWriter, r *http.Request) {
 		s.Manager.opts.ServeSettings = s.ServeSettings
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ref":              refStr,
-		"requested_model":  resolved.Requested,
+		"model":            resolved.Requested,
 		"host":             host,
 		"port":             req.Port,
 		"options":          values,
@@ -136,9 +134,9 @@ func (s *Server) putModelOptions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteModelOptions(w http.ResponseWriter, r *http.Request) {
-	requested := strings.TrimSpace(r.URL.Query().Get("ref"))
+	requested := strings.TrimSpace(r.URL.Query().Get("model"))
 	if requested == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model is required"})
 		return
 	}
 	resolved, fail := s.resolveManagementModel(r.Context(), r, requested)
@@ -153,7 +151,7 @@ func (s *Server) deleteModelOptions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ref": refStr, "requested_model": resolved.Requested, "state": "defaults"})
+	writeJSON(w, http.StatusOK, map[string]any{"model": resolved.Requested, "state": "defaults"})
 }
 
 func validServeHost(host string) bool {

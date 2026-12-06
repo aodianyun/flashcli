@@ -85,32 +85,32 @@ func TestPrepareGatewayErrorBranches(t *testing.T) {
 	refStr := "flashcli-bundle/demo:1.0.0"
 
 	s := &Server{AutoPull: false}
-	if fail := s.prepareGateway(context.Background(), refStr, "openai.chat"); fail == nil || fail.Code != "model_not_found" {
+	if fail := s.prepareGateway(context.Background(), refStr, refStr, "openai.chat"); fail == nil || fail.Code != "model_not_found" {
 		t.Fatalf("auto-pull disabled = %+v", fail)
 	}
 
 	source := &flipSource{ref: refStr, caps: []string{"openai.chat"}}
 	s = gatewayTestServer(t, source, &gatewayLauncher{endpoint: "http://127.0.0.1:1"}, gatewayInspect(source.caps, gpuManifest(t)))
 	s.Puller = nil
-	if fail := s.prepareGateway(context.Background(), refStr, "openai.chat"); fail == nil || fail.Code != "model_preparing" {
+	if fail := s.prepareGateway(context.Background(), refStr, refStr, "openai.chat"); fail == nil || fail.Code != "model_preparing" {
 		t.Fatalf("preload error = %+v", fail)
 	}
 
 	source.ready.Store(true)
 	s = gatewayTestServer(t, source, &gatewayLauncher{endpoint: "http://127.0.0.1:1"}, gatewayInspect(source.caps, gpuManifest(t)))
 	s.Inspect = func(string) (BundleInfo, error) { return BundleInfo{}, io.ErrUnexpectedEOF }
-	if fail := s.prepareGateway(context.Background(), refStr, "openai.chat"); fail == nil || fail.Code != "model_not_found" {
+	if fail := s.prepareGateway(context.Background(), refStr, refStr, "openai.chat"); fail == nil || fail.Code != "model_not_found" {
 		t.Fatalf("inspect error = %+v", fail)
 	}
 
 	s.Inspect = func(string) (BundleInfo, error) { return BundleInfo{RunOnly: true}, nil }
-	if fail := s.prepareGateway(context.Background(), refStr, "openai.chat"); fail == nil || fail.Code != "model_not_servable" {
+	if fail := s.prepareGateway(context.Background(), refStr, refStr, "openai.chat"); fail == nil || fail.Code != "model_not_servable" {
 		t.Fatalf("run-only = %+v", fail)
 	}
 
 	s.Inspect = gatewayInspect(source.caps, gpuManifest(t))
 	s.Scheduler = nil
-	if fail := s.prepareGateway(context.Background(), refStr, "openai.chat"); fail == nil || fail.Code != "no_placement" {
+	if fail := s.prepareGateway(context.Background(), refStr, refStr, "openai.chat"); fail == nil || fail.Code != "no_placement" {
 		t.Fatalf("nil scheduler = %+v", fail)
 	}
 }
@@ -125,12 +125,12 @@ func TestAcquireForRequestBranches(t *testing.T) {
 	cancel()
 	s.ResidentStartWaitSeconds = 0
 	s.QueueTimeoutSeconds = -1
-	if _, fail := s.acquireForRequest(ctx, refStr); fail == nil || fail.Status != 499 {
+	if _, fail := s.acquireForRequest(ctx, refStr, refStr); fail == nil || fail.Status != 499 {
 		t.Fatalf("client closed = %+v", fail)
 	}
 
 	s.Scheduler = NewScheduler(nil, SchedulerOptions{})
-	if _, fail := s.acquireForRequest(context.Background(), refStr); fail == nil || fail.Code != "model_start_failed" {
+	if _, fail := s.acquireForRequest(context.Background(), refStr, refStr); fail == nil || fail.Code != "model_start_failed" {
 		t.Fatalf("scheduler failure = %+v", fail)
 	}
 
@@ -148,7 +148,7 @@ func TestAcquireForRequestBranches(t *testing.T) {
 	s2.Scheduler.opts.Inspect = func(string) (BundleInfo, error) {
 		return BundleInfo{Name: other, Manifest: gpuManifest(t)}, nil
 	}
-	if _, fail := s2.acquireForRequest(context.Background(), other); fail == nil || fail.Code != "no_placement" || fail.Retry != 5 {
+	if _, fail := s2.acquireForRequest(context.Background(), other, other); fail == nil || fail.Code != "no_placement" || fail.Retry != 5 {
 		t.Fatalf("resource exhaustion = %+v", fail)
 	}
 }
@@ -231,7 +231,7 @@ func TestServeRealtimeErrorBranches(t *testing.T) {
 
 	refStr := "flashcli-bundle/demo:1.0.0"
 	rec = httptest.NewRecorder()
-	s = &Server{AutoPull: false}
+	s = &Server{AutoPull: false, Catalog: identityCatalog{}}
 	s.serveRealtime(rec, httptest.NewRequest(http.MethodGet, "/v1/realtime?model="+refStr, nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("prepare failure = %d: %s", rec.Code, rec.Body.String())
@@ -253,7 +253,7 @@ func TestServeRealtimeErrorBranches(t *testing.T) {
 }
 
 func TestServeGatewayBodyReadAndContentTypeDefault(t *testing.T) {
-	s := &Server{}
+	s := &Server{Catalog: identityCatalog{}}
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", &errorReader{})
 	rec := httptest.NewRecorder()
 	s.serveGateway(rec, req, "openai.chat", "/v1/chat/completions")

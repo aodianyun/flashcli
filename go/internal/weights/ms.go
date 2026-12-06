@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
@@ -91,7 +92,7 @@ func msListFiles(ctx context.Context, base, repo, rev string, headers http.Heade
 		}
 		resp, err := HTTPClient.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, errs.Wrap("list "+shortURL(reqURL), err)
 		}
 		if resp.StatusCode == http.StatusNotFound {
 			resp.Body.Close()
@@ -99,16 +100,16 @@ func msListFiles(ctx context.Context, base, repo, rev string, headers http.Heade
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			return nil, fmt.Errorf("list %s: HTTP %d", reqURL, resp.StatusCode)
+			return nil, httpStatusError(reqURL, resp.StatusCode)
 		}
 		var payload msListResponse
 		err = json.NewDecoder(resp.Body).Decode(&payload)
 		resp.Body.Close()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list %s: response is not JSON: %w", shortURL(reqURL), err)
 		}
 		if payload.Code != 0 && payload.Code != 200 {
-			return nil, fmt.Errorf("ModelScope list failed for %q: code %d %s", repo, payload.Code, payload.Msg)
+			return nil, fmt.Errorf("ModelScope list failed for %q: code %d %s (check the repo/revision)", repo, payload.Code, payload.Msg)
 		}
 		added := 0
 		for _, f := range payload.Data.Files {
@@ -178,8 +179,8 @@ func downloadModelScope(ctx context.Context, spec Spec, dest string, quiet, reli
 		}
 		break
 	}
-	return fmt.Errorf("Failed to download ModelScope model %q -> %s\n  Attempts:\n%s",
-		spec.Repo, dest, strings.Join(attempts, "\n"))
+	return fmt.Errorf("failed to download ModelScope model %q -> %s\n  attempts:\n%s\n"+
+		"  hint: check the network/proxy or the repository/revision", spec.Repo, dest, strings.Join(attempts, "\n"))
 }
 
 func msDownloadOnce(ctx context.Context, base string, spec Spec, dest string, headers http.Header, rev string, quiet bool, relist bool) error {
@@ -213,6 +214,9 @@ func msDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 	if err := prepareDest(dest, quiet, spec); err != nil {
 		return err
 	}
+	if err := ensureSpace(dest, missingBytes(dest, selected)); err != nil {
+		return err
+	}
 	st := progress.StartWithSink("weights", spec.Repo, progress.SinkFromContext(ctx))
 	var _totalBytes int64
 	for _, f := range selected {
@@ -224,7 +228,7 @@ func msDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 		target := dest + string(os.PathSeparator) + strings.ReplaceAll(f.Path, "/", string(os.PathSeparator))
 		err := downloadFileWithResume(ctx, msResolveURL(base, spec.Repo, rev, f.Path), target, f.Size, headers, st.Add)
 		if err != nil {
-			return err
+			return errs.Wrap("download "+f.Path, err)
 		}
 		st.FileDone()
 	}

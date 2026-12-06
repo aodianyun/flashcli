@@ -5,6 +5,7 @@ package setup
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/version"
@@ -85,6 +87,13 @@ func ensureModelFirewall(ctx context.Context, i *installer) {
 	if err := cmd.Run(); err != nil {
 		i.printf("warn: add Windows firewall rule: %v\n", err)
 	}
+}
+
+// upgradeAgent replaces only the Windows control agent and its logon task.
+func upgradeAgent(ctx context.Context, env Env, opts Options, out io.Writer) error {
+	opts.Agent = true
+	i := installer{env: env, opts: opts, out: out}
+	return installWindowsAgent(ctx, opts, &i)
 }
 
 func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error {
@@ -172,6 +181,18 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	}); err != nil {
 		return err
 	}
+	if opts.NoService {
+		// Host-embed installers may want the WSL payload without a resident
+		// service, autostart task, or control agent.
+		i.printf("service install skipped; start manually:\n")
+		i.printf("  wsl.exe -d %s -u root -- env FLASHCLI_HOME=%s %s --config %s\n",
+			opts.Distro, opts.Home, path.Join(binDir, "flashserver"), opts.ConfigPath)
+		if opts.Agent {
+			i.printf("  wsl.exe -d %s -u root -- %s --listen 127.0.0.1:0 --control-file %s --service %s --api-url %s\n",
+				opts.Distro, path.Join(binDir, "flashserver-agent"), opts.AgentControlFile, opts.ServiceName, agentHealthURL(opts))
+		}
+		return nil
+	}
 	if err := stepf(out, 6, total, "Starting flashserver", func() error {
 		if err := wslRoot(ctx, opts, "systemctl", "enable", opts.ServiceName); err != nil {
 			return err
@@ -188,6 +209,9 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 			return err
 		}
 		ensureModelFirewall(ctx, &i)
+		if err := installWindowsAgent(ctx, opts, &i); err != nil {
+			return err
+		}
 		return nil
 	}); err != nil {
 		return err
@@ -203,6 +227,20 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	return nil
 }
 
+func phaseForSetupStep(name string) string {
+	l := strings.ToLower(name)
+	switch {
+	case strings.Contains(l, "download"), strings.Contains(l, "preparing ubuntu"), strings.Contains(l, "checking wsl"):
+		return "preparing"
+	case strings.Contains(l, "health"):
+		return "checking_health"
+	case strings.Contains(l, "start"), strings.Contains(l, "auto-start"):
+		return "starting"
+	default:
+		return "installing"
+	}
+}
+
 // stepf prints a friendly progress line and reports the outcome. The step is
 // announced and completed on separate lines so the installer can show the
 // detailed output that follows while the step is still running.
@@ -212,6 +250,7 @@ func stepf(out io.Writer, n, total int, name string, fn func() error) error {
 	activeStep.since = time.Now()
 	activeStep.mu.Unlock()
 	fmt.Fprintf(out, "[%d/%d] %s ...\n", n, total, name)
+	emitPhase(out, phaseForSetupStep(name), n*100/total, name)
 	err := fn()
 	activeStep.mu.Lock()
 	activeStep.name = ""
@@ -586,16 +625,32 @@ func systemdUsable(ctx context.Context, opts Options) bool {
 	return false
 }
 
-// installBundleSource installs the packaged flashcli-bundle source into WSL
-// and points ~/.flashcli/install.env at it. This avoids requiring GitHub/git
-// access from WSL when a bundle venv is created.
+// installBundleSource installs the packaged flashcli-bundle wheel into WSL and
+// points ~/.flashcli/install.env at it. This avoids requiring GitHub/git access
+// from WSL when a bundle venv is created, and avoids building the source in
+// place under the root-owned /usr/local/share/flashcli tree.
 func installBundleSource(ctx context.Context, opts Options, i *installer) error {
+	const destDir = "/usr/local/share/flashcli"
+	if wheel := bundleWheel(opts.BinDir); wheel != "" {
+		if err := validateWheel(wheel); err != nil {
+			return err
+		}
+		name := filepath.Base(wheel)
+		if err := copyToWSL(ctx, opts, wheel, path.Join(destDir, name)); err != nil {
+			return err
+		}
+		spec := destDir + "/" + name + "[infer]"
+		if err := writeBundleSpecWSL(ctx, opts, spec); err != nil {
+			return err
+		}
+		i.printf("bundled flashcli-bundle wheel: %s\n", spec)
+		return nil
+	}
 	src := filepath.Join(opts.BinDir, "flashcli-bundle.tar.gz")
 	if _, err := os.Stat(src); err != nil {
 		i.printf("warn: %s not found; bundle venvs fall back to FLASHCLI_INSTALL_REPO\n", src)
 		return nil
 	}
-	const destDir = "/usr/local/share/flashcli"
 	tarPath := path.Join(destDir, "flashcli-bundle.tar.gz")
 	if err := copyToWSL(ctx, opts, src, tarPath); err != nil {
 		return err
@@ -605,6 +660,15 @@ func installBundleSource(ctx context.Context, opts Options, i *installer) error 
 		return fmt.Errorf("extract flashcli-bundle: %w", err)
 	}
 	spec := destDir + "/flashcli-bundle[infer]"
+	if err := writeBundleSpecWSL(ctx, opts, spec); err != nil {
+		return err
+	}
+	i.printf("bundled flashcli-bundle source: %s\n", spec)
+	return nil
+}
+
+// writeBundleSpecWSL writes FLASHCLI_BUNDLE_PIP_SPEC into install.env in WSL.
+func writeBundleSpecWSL(ctx context.Context, opts Options, spec string) error {
 	envFile := path.Join(opts.Home, "install.env")
 	envLine := "FLASHCLI_BUNDLE_PIP_SPEC=" + spec
 	merge := "mkdir -p " + shellQuote(path.Dir(envFile)) + " && { grep -v '^FLASHCLI_BUNDLE_PIP_SPEC=' " +
@@ -613,7 +677,6 @@ func installBundleSource(ctx context.Context, opts Options, i *installer) error 
 	if err := wslRoot(ctx, opts, "sh", "-c", merge); err != nil {
 		return fmt.Errorf("write install.env: %w", err)
 	}
-	i.printf("bundled flashcli-bundle source: %s\n", spec)
 	return nil
 }
 
@@ -681,6 +744,161 @@ func wslRoot(ctx context.Context, opts Options, name string, args ...string) err
 
 // waitWSL blocks until the distro accepts a trivial command. A cold WSL
 // service rejects the first invocations, which used to make uninstall a no-op.
+// installWindowsAgent installs the Windows-side control agent as a hidden
+// logon task. The agent is a guard process; the runtime itself stays in WSL.
+func installWindowsAgent(ctx context.Context, opts Options, i *installer) error {
+	if !opts.Agent {
+		return nil
+	}
+	dir := WindowsStatePath("agent")
+	if dir == "" {
+		return fmt.Errorf("LOCALAPPDATA is not set")
+	}
+	if !opts.DryRun {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	dest := filepath.Join(dir, "flashserver-agent.exe")
+	src := filepath.Join(opts.BinDir, "flashserver-agent-windows-"+i.env.Arch+".exe")
+	if _, err := os.Stat(src); err != nil {
+		alt := filepath.Join(opts.BinDir, "flashserver-agent.exe")
+		if _, aerr := os.Stat(alt); aerr != nil {
+			return fmt.Errorf("missing %s or %s; include the Windows agent in the installer payload", src, alt)
+		}
+		src = alt
+	}
+	i.printf("install agent %s -> %s\n", src, dest)
+	task := "flashserver-agent"
+	if !opts.DryRun {
+		// Stop the previous resident agent before replacing its executable;
+		// Windows keeps the image locked while the process is running.
+		_ = exec.CommandContext(ctx, sysExe("schtasks.exe"), "/End", "/TN", task).Run()
+		_ = exec.CommandContext(ctx, sysExe("taskkill.exe"), "/F", "/IM", "flashserver-agent.exe").Run()
+		time.Sleep(500 * time.Millisecond)
+		if err := copyWindowsFile(src, dest); err != nil {
+			return err
+		}
+	}
+
+	control := filepath.Join(dir, "control.json")
+	ps1 := filepath.Join(dir, "flashserver-agent.ps1")
+	vbs := filepath.Join(dir, "flashserver-agent.vbs")
+	apiURL := agentAPIURL(opts)
+	setupExe, _ := os.Executable()
+	if !opts.DryRun {
+		psQuote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+		// Keep the VBScript line short and put the real command in a PowerShell
+		// script. The script is UTF-8 with BOM so Chinese user paths survive.
+		cmdLine := "& " + psQuote(dest) +
+			" --listen 127.0.0.1:0 --control-file " + psQuote(control) +
+			" --service " + psQuote(opts.ServiceName) +
+			" --distro " + psQuote(opts.Distro) +
+			" --api-url " + psQuote(apiURL) +
+			agentWindowsArgs(opts, setupExe) + "\r\n"
+		if err := os.WriteFile(ps1, append([]byte{0xEF, 0xBB, 0xBF}, []byte(cmdLine)...), 0o755); err != nil {
+			return err
+		}
+		vbsText := "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
+			"Do\r\n" +
+			"  sh.Run \"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\"" +
+			strings.ReplaceAll(ps1, `"`, `""`) + "\"\"\", 0, True\r\n" +
+			"  WScript.Sleep 3000\r\n" +
+			"Loop\r\n"
+		if err := writeUTF16LE(vbs, vbsText); err != nil {
+			return err
+		}
+	}
+
+	command := `wscript.exe //B "` + vbs + `"`
+	i.printf("create Windows logon task %s: %s\n", task, command)
+	if opts.DryRun {
+		return nil
+	}
+	user := currentUserQualified()
+	args := []string{"/Create", "/F", "/SC", "ONLOGON", "/TN", task, "/TR", command}
+	if user != "" {
+		args = append(args, "/RU", user, "/IT")
+	}
+	cmd := exec.CommandContext(ctx, sysExe("schtasks.exe"), args...)
+	cmd.Stdout = diag
+	cmd.Stderr = diag
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("create agent logon task: %w", err)
+	}
+	if err := exec.CommandContext(ctx, sysExe("schtasks.exe"), "/Run", "/TN", task).Run(); err != nil {
+		i.printf("warn: could not start agent logon task %s: %v\n", task, err)
+	}
+	return nil
+}
+
+// agentWindowsArgs forwards the setup layout to the Windows Agent. The Agent
+// cannot discover a sibling setup binary because it lives under LOCALAPPDATA,
+// so the exact payload path is passed explicitly.
+func agentWindowsArgs(opts Options, setupExe string) string {
+	ps := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	add := func(flagName, value string) string {
+		if strings.TrimSpace(value) == "" {
+			return ""
+		}
+		return " " + flagName + " " + ps(value)
+	}
+	args := add("--setup-bin", setupExe)
+	args += add("--install-bin-dir", opts.BinDir)
+	args += add("--prefix", opts.Prefix)
+	args += add("--home", opts.Home)
+	args += add("--user", opts.User)
+	args += add("--config", opts.ConfigPath)
+	args += add("--addr", opts.Addr)
+	args += add("--min-compatible", opts.MinCompatible)
+	args += add("--control-file-mode", opts.AgentControlFileMode)
+	args += add("--control-file-group", opts.AgentControlFileGroup)
+	return args
+}
+
+// writeUTF16LE writes a Windows Script Host file with a UTF-16LE BOM so paths
+// containing non-ASCII user names are read correctly by wscript.exe.
+func writeUTF16LE(path, text string) error {
+	units := utf16.Encode([]rune(text))
+	buf := make([]byte, 2+len(units)*2)
+	buf[0], buf[1] = 0xFF, 0xFE
+	for i, u := range units {
+		binary.LittleEndian.PutUint16(buf[2+i*2:], u)
+	}
+	return os.WriteFile(path, buf, 0o644)
+}
+
+func copyWindowsFile(src, dest string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func agentAPIURL(opts Options) string {
+	addr := strings.TrimSpace(opts.Addr)
+	if addr == "" {
+		addr = "127.0.0.1:8790"
+	}
+	if strings.HasPrefix(addr, "0.0.0.0:") {
+		addr = "127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
+	}
+	if strings.HasPrefix(addr, "[::]:") {
+		addr = "127.0.0.1:" + strings.TrimPrefix(addr, "[::]:")
+	}
+	return "http://" + addr
+}
+
 func waitWSL(ctx context.Context, opts Options) error {
 	deadline := time.Now().Add(60 * time.Second)
 	var lastErr error
@@ -786,27 +1004,7 @@ func shellQuote(s string) string {
 // bind. Hyper-V/WinNAT can put the default port (8790) in an excluded range,
 // which fails with WSAEACCES even though the Linux daemon is healthy.
 func selectAddr(requested string) (string, error) {
-	host, port, err := net.SplitHostPort(requested)
-	if err != nil {
-		host, port = "127.0.0.1", "8790"
-	}
-	if host != "" && host != "127.0.0.1" && host != "localhost" {
-		return requested, nil
-	}
-	candidates := []string{port}
-	for _, p := range []string{"18790", "28790", "38790", "48790"} {
-		if p != port {
-			candidates = append(candidates, p)
-		}
-	}
-	for _, p := range candidates {
-		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", p))
-		if err == nil {
-			_ = ln.Close()
-			return net.JoinHostPort("127.0.0.1", p), nil
-		}
-	}
-	return "", fmt.Errorf("no free local API port (tried %s)", strings.Join(candidates, ", "))
+	return selectLoopbackAddr(requested, loopbackFallbackPorts)
 }
 
 // writeClientAPI records the selected URL for the desktop client and the UI

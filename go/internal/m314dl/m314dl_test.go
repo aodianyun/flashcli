@@ -49,6 +49,10 @@ func TestAssetName(t *testing.T) {
 
 func TestBasesOrder(t *testing.T) {
 	t.Setenv("FLASHCLI_M314DL_BASE", "https://mirror.example/tools, https://second.example/tools/")
+
+	// Domestic mirrors off: upstream GitHub first, Gitee as fallback.
+	t.Setenv("FLASHCLI_USE_MIRROR", "0")
+	t.Setenv("FLASHCLI_NO_MIRROR", "1")
 	got := bases("0.3.19")
 	if len(got) != 4 {
 		t.Fatalf("bases = %v, want 4 entries", got)
@@ -56,11 +60,16 @@ func TestBasesOrder(t *testing.T) {
 	if got[0] != "https://mirror.example/tools" || got[1] != "https://second.example/tools" {
 		t.Fatalf("custom bases not first: %v", got)
 	}
-	if !strings.Contains(got[2], "gitee.com/aodiansoft/flashcli") {
-		t.Fatalf("gitee mirror missing: %v", got)
+	if !strings.Contains(got[2], "github.com/m314dev/m314dl") || !strings.Contains(got[3], "gitee.com/aodiansoft/flashcli-tools") {
+		t.Fatalf("without mirrors want github then gitee: %v", got)
 	}
-	if !strings.Contains(got[3], "github.com/m314dev/m314dl") {
-		t.Fatalf("github fallback missing: %v", got)
+
+	// Domestic mirrors on: Gitee first.
+	t.Setenv("FLASHCLI_USE_MIRROR", "1")
+	t.Setenv("FLASHCLI_NO_MIRROR", "0")
+	got = bases("0.3.19")
+	if !strings.Contains(got[2], "gitee.com/aodiansoft/flashcli-tools") || !strings.Contains(got[3], "github.com/m314dev/m314dl") {
+		t.Fatalf("with mirrors want gitee then github: %v", got)
 	}
 }
 

@@ -20,7 +20,7 @@ func Run(goVersion string) []Check {
 		check("python3", "--version"),
 		check("nvidia-smi", "-L"),
 		check("nvcc", "--version"),
-		check("readelf", "--version"),
+		{Name: "elf-inspector", OK: true, Detail: "built-in"},
 	}
 }
 

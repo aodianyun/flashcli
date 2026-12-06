@@ -85,7 +85,7 @@ func gpuManifest(t *testing.T) *manifest.Manifest {
 
 func TestSchedulerSharesStartAndTracksLeases(t *testing.T) {
 	launcher := &recordingLauncher{}
-	refStr := "demo:1"
+	refStr := "xym/demo:1.0.0"
 	s := newTestScheduler(t, launcher,
 		map[string]*manifest.Manifest{refStr: gpuManifest(t)},
 		twoGPUInventory(28<<30),
@@ -214,7 +214,7 @@ func TestSchedulerQueueFull(t *testing.T) {
 
 func TestSchedulerNoCompatibleRuntime(t *testing.T) {
 	launcher := &recordingLauncher{}
-	refStr := "demo:1"
+	refStr := "xym/demo:1.0.0"
 	m := placementManifest(t, []string{"sm86-cu124-linux-x86_64-py312"}, nil)
 	s := newTestScheduler(t, launcher, map[string]*manifest.Manifest{refStr: m}, twoGPUInventory(28<<30), SchedulerOptions{})
 	_, err := s.Acquire(context.Background(), refStr)
@@ -229,7 +229,7 @@ func TestSchedulerNoCompatibleRuntime(t *testing.T) {
 
 func TestSchedulerCPUFallbackDoesNotPinCUDA(t *testing.T) {
 	launcher := &recordingLauncher{}
-	refStr := "demo:1"
+	refStr := "xym/demo:1.0.0"
 	m := placementManifest(t, []string{"cpu-linux-x86_64-py312"}, nil)
 	s := newTestScheduler(t, launcher, map[string]*manifest.Manifest{refStr: m}, twoGPUInventory(28<<30), SchedulerOptions{})
 	lease, err := s.Acquire(context.Background(), refStr)
@@ -244,7 +244,7 @@ func TestSchedulerCPUFallbackDoesNotPinCUDA(t *testing.T) {
 
 func TestSchedulerIdleStopAndRestart(t *testing.T) {
 	launcher := &recordingLauncher{}
-	refStr := "demo:1"
+	refStr := "xym/demo:1.0.0"
 	s := newTestScheduler(t, launcher,
 		map[string]*manifest.Manifest{refStr: gpuManifest(t)},
 		twoGPUInventory(28<<30),
@@ -278,7 +278,7 @@ func TestSchedulerIdleStopAndRestart(t *testing.T) {
 
 func TestSchedulerReconcilesCrashedResident(t *testing.T) {
 	launcher := &recordingLauncher{}
-	refStr := "demo:1"
+	refStr := "xym/demo:1.0.0"
 	s := newTestScheduler(t, launcher,
 		map[string]*manifest.Manifest{refStr: gpuManifest(t)},
 		twoGPUInventory(28<<30),
@@ -305,7 +305,7 @@ func TestSchedulerReconcilesCrashedResident(t *testing.T) {
 
 func TestSchedulerStartFailureIsNotRetriedInALoop(t *testing.T) {
 	launcher := &recordingLauncher{err: errors.New("oom")}
-	refStr := "demo:1"
+	refStr := "xym/demo:1.0.0"
 	s := newTestScheduler(t, launcher,
 		map[string]*manifest.Manifest{refStr: gpuManifest(t)},
 		twoGPUInventory(28<<30),
@@ -353,7 +353,7 @@ func TestSchedulerShutdownCancelsStartingResident(t *testing.T) {
 		endpoint:     "http://127.0.0.1:1",
 		blockHealthy: make(chan struct{}),
 	}
-	refStr := "demo:1"
+	refStr := "xym/demo:1.0.0"
 	s := newTestScheduler(t, launcher,
 		map[string]*manifest.Manifest{refStr: gpuManifest(t)},
 		twoGPUInventory(28<<30),

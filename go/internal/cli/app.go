@@ -94,7 +94,8 @@ func appShowCmd() *cobra.Command {
 			if err != nil {
 				return failed(cmd, err)
 			}
-			m, raw, err := apps.FetchManifest(cmd.Context(), ref)
+			svc := newAppService(cmd)
+			m, raw, err := svc.Manifest(cmd.Context(), ref)
 			if err != nil {
 				return failed(cmd, err)
 			}
@@ -121,7 +122,7 @@ func appShowCmd() *cobra.Command {
 				if b.Default {
 					mark = "  (default)"
 				}
-				fmt.Fprintf(out, "  - %s%s\n", b.Bundle, mark)
+				fmt.Fprintf(out, "  - %s%s\n", b.Ref(), mark)
 			}
 			return nil
 		},
@@ -303,7 +304,7 @@ func appUninstallCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withAppKey(cmd, args[0], func(svc *apps.Service, key string) error {
-				fmt.Fprintf(cmd.OutOrStdout(), "Will stop models and remove the state of %s\n", key)
+				fmt.Fprintf(cmd.OutOrStdout(), "Will remove the state of %s (model caches are kept unless --purge-models)\n", key)
 				if !yes {
 					fmt.Fprint(cmd.OutOrStdout(), "Continue? [y/N]: ")
 					if !readYes(cmd) {

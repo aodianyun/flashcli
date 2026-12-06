@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/host"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 )
 
@@ -26,6 +27,8 @@ const (
 )
 
 type preloadEntry struct {
+	// Model is the external model id; the store is keyed by the internal ref.
+	Model     string    `json:"model,omitempty"`
 	State     string    `json:"state"`
 	JobID     string    `json:"job_id,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -188,6 +191,9 @@ func (s *Server) assetsState(ctx context.Context, refStr string) (known, ready b
 		return false, false
 	}
 	for _, m := range models {
+		if ready, ok := m.RefStates[refStr]; ok {
+			return true, ready
+		}
 		if m.Ref == refStr {
 			return true, preloadedAssets(m)
 		}
@@ -207,6 +213,11 @@ func (s *Server) reconcilePreloads(ctx context.Context) {
 			for _, m := range models {
 				if preloadedAssets(m) {
 					ready[m.Ref] = true
+				}
+				for ref, ok := range m.RefStates {
+					if ok {
+						ready[ref] = true
+					}
 				}
 			}
 		}
@@ -237,8 +248,8 @@ func (s *Server) reconcilePreloads(ctx context.Context) {
 	}
 }
 
-// modelStatus is a management view of one ref: host cache facts plus disk and
-// resident state.
+// modelStatus is a management view of one model: the external model id, the
+// internal bundle ref for display, host cache facts, and disk/resident state.
 type modelStatus struct {
 	host.Model
 	Preload        string     `json:"preload"`
@@ -248,8 +259,14 @@ type modelStatus struct {
 	OwnedBy        string     `json:"owned_by"`
 }
 
+// modelIDForRef maps an internal bundle ref to the external model id using the
+// shared alias cache. It falls back to the ref when no alias is recorded.
+func modelIDForRef(ref string) string {
+	return host.PublicModelID(host.Model{Ref: ref})
+}
+
 // modelViews combines the shared cache view with preload intent and resident
-// state. Refs that are only preloading/unloading still appear.
+// state. Models that are only preloading/unloading still appear.
 func (s *Server) modelViews(ctx context.Context, models []host.Model) []modelStatus {
 	store := s.preloads()
 	states := store.snapshot()
@@ -264,8 +281,31 @@ func (s *Server) modelViews(ctx context.Context, models []host.Model) []modelSta
 		scheduled = s.Scheduler.States()
 	}
 	seen := map[string]bool{}
+	byModel := map[string]int{}
+	// Map every cached ref of a model row back to its external id, so a legacy
+	// preload intent without `model` still merges into the right row.
+	refToModel := map[string]string{}
+	for _, m := range models {
+		id := m.ModelID
+		if id == "" {
+			id = host.PublicModelID(m)
+		}
+		refToModel[m.Ref] = id
+		for _, ref := range m.Refs {
+			refToModel[ref] = id
+		}
+		for ref := range m.RefStates {
+			refToModel[ref] = id
+		}
+	}
 	out := make([]modelStatus, 0, len(models)+len(states))
 	for _, m := range models {
+		if m.ModelID == "" {
+			m.ModelID = host.PublicModelID(m)
+		}
+		if m.BundleRef == "" {
+			m.BundleRef = m.Ref
+		}
 		seen[m.Ref] = true
 		state := preloadAbsent
 		if e, ok := states[m.Ref]; ok && e.State != "" && e.State != preloadAbsent {
@@ -274,52 +314,92 @@ func (s *Server) modelViews(ctx context.Context, models []host.Model) []modelSta
 			state = preloadReady
 		}
 		view := modelStatus{Model: m, Preload: state, Resident: "stopped", OwnedBy: modelOwner}
-		if st, ok := scheduled[m.Ref]; ok {
-			view.Resident = st.State
-			view.ActiveRequests = st.ActiveRequests
-			if !st.LastUsed.IsZero() {
-				t := st.LastUsed
-				view.LastUsed = &t
-			}
-		} else if resident[m.Ref] {
-			view.Resident = "ready"
-		}
+		applyResident(&view, m.Ref, scheduled, resident)
 		if e, ok := states[m.Ref]; ok && !e.LastUsed.IsZero() && view.LastUsed == nil {
 			t := e.LastUsed
 			view.LastUsed = &t
 		}
+		idx := len(out)
 		out = append(out, view)
+		if _, ok := byModel[m.ModelID]; !ok {
+			byModel[m.ModelID] = idx
+		}
 	}
 	for refStr, e := range states {
 		if seen[refStr] || (e.State != preloadLoading && e.State != preloadReady && e.State != preloadUnloading) {
 			continue
 		}
-		view := modelStatus{Model: host.Model{Ref: refStr}, Preload: e.State, Resident: "stopped", OwnedBy: modelOwner}
-		if st, ok := scheduled[refStr]; ok {
-			view.Resident = st.State
-			view.ActiveRequests = st.ActiveRequests
-			if !st.LastUsed.IsZero() {
-				t := st.LastUsed
-				view.LastUsed = &t
-			}
-		} else if resident[refStr] {
-			view.Resident = "ready"
+		modelID := e.Model
+		if modelID == "" {
+			modelID = refToModel[refStr]
 		}
+		if modelID == "" {
+			modelID = modelIDForRef(refStr)
+		}
+		// A leftover intent for another cached ref of the same model must merge
+		// into the single external row, never appear as a duplicate model.
+		if idx, ok := byModel[modelID]; ok {
+			if preloadRank(e.State) > preloadRank(out[idx].Preload) {
+				out[idx].Preload = e.State
+			}
+			applyResident(&out[idx], refStr, scheduled, resident)
+			if !e.LastUsed.IsZero() && out[idx].LastUsed == nil {
+				t := e.LastUsed
+				out[idx].LastUsed = &t
+			}
+			seen[refStr] = true
+			continue
+		}
+		view := modelStatus{Model: host.Model{ModelID: modelID, BundleRef: refStr, Ref: refStr}, Preload: e.State, Resident: "stopped", OwnedBy: modelOwner}
+		applyResident(&view, refStr, scheduled, resident)
+		byModel[modelID] = len(out)
 		out = append(out, view)
+		seen[refStr] = true
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
+	sort.Slice(out, func(i, j int) bool { return out[i].Model.ModelID < out[j].Model.ModelID })
 	return out
 }
 
+// applyResident copies scheduler/resident facts for refStr into view.
+func applyResident(view *modelStatus, refStr string, scheduled map[string]ResidentInfo, resident map[string]bool) {
+	if st, ok := scheduled[refStr]; ok {
+		view.Resident = st.State
+		view.ActiveRequests = st.ActiveRequests
+		if !st.LastUsed.IsZero() {
+			t := st.LastUsed
+			view.LastUsed = &t
+		}
+	} else if resident[refStr] {
+		view.Resident = "ready"
+	}
+}
+
+// preloadRank orders preload states for merging duplicate refs: an active
+// operation wins over a cached intent, which wins over absent.
+func preloadRank(state string) int {
+	switch state {
+	case preloadLoading:
+		return 4
+	case preloadUnloading:
+		return 3
+	case preloadReady:
+		return 2
+	case preloadAbsent:
+		return 1
+	default:
+		return 0
+	}
+}
+
 type preloadRequest struct {
-	Ref string `json:"ref"`
+	Model string `json:"model"`
 	// Force re-downloads the bundle tree/manifest even when the cache marker is
 	// present (the desktop resync repair action). It is rejected while the
 	// model is resident so assets are never replaced under a running process.
 	Force bool `json:"force"`
 	// Refresh re-resolves a FlashHub model id (namespace/model) without the
 	// alias cache, so a resync can pick up a new default bundle version. It is
-	// ignored for a pinned bundle ref or a local path.
+	// ignored for a local dev bundle path.
 	Refresh bool `json:"refresh"`
 	// Repo pins the bundle repository (namespace/name) when a FlashHub model
 	// has more than one bundle. The X-Flashcli-Repo header is the fallback.
@@ -329,7 +409,10 @@ type preloadRequest struct {
 // ensurePreload makes ref ready for inference. It returns ready=true when the
 // assets are complete, or a background job id while preparing. The check is
 // local-first; the job owns any network work.
-func (s *Server) ensurePreload(ctx context.Context, refStr string, force bool) (ready bool, jobID string, err error) {
+func (s *Server) ensurePreload(ctx context.Context, modelID, refStr, modelName, modelVersion, deviceTag string, replace, force bool) (ready bool, jobID string, err error) {
+	if strings.TrimSpace(modelName) != "" && strings.TrimSpace(modelVersion) != "" {
+		modelID = modelName + ":" + modelVersion
+	}
 	store := s.preloads()
 	assetsKnown, assetsReady := s.assetsState(ctx, refStr)
 	if !force && assetsReady {
@@ -360,12 +443,18 @@ func (s *Server) ensurePreload(ctx context.Context, refStr string, force bool) (
 	// Reserve the ref before starting the goroutine so concurrent requests share
 	// one job. Jobs.Start only spawns a goroutine, which blocks on this mutex
 	// when it tries to record completion.
-	store.models[refStr] = &preloadEntry{State: preloadLoading, UpdatedAt: time.Now().UTC()}
+	store.models[refStr] = &preloadEntry{Model: modelID, State: preloadLoading, UpdatedAt: time.Now().UTC()}
 	store.saveLocked()
-	job := s.Jobs.Start(context.Background(), "preload", refStr, func(ctx context.Context, emit func(string, string)) error {
+	job := s.Jobs.Start(context.Background(), "preload", modelID, func(ctx context.Context, emit func(string, string)) error {
 		_, pullErr := puller.Pull(ctx, refStr, host.PullOptions{
 			VerifyWeights: true,
 			Force:         force,
+			ModelID:       modelID,
+			ModelName:     modelName,
+			ModelVersion:  modelVersion,
+			DeviceTag:     deviceTag,
+			Replace:       replace,
+			Busy:          s.modelBusyOrPreloading,
 			Progress: func(ev host.PullEvent) {
 				emit(ev.Phase, ev.Message)
 			},
@@ -378,7 +467,7 @@ func (s *Server) ensurePreload(ctx context.Context, refStr string, force bool) (
 			store.saveLocked()
 			return pullErr
 		}
-		store.models[refStr] = &preloadEntry{State: preloadReady, UpdatedAt: time.Now().UTC()}
+		store.models[refStr] = &preloadEntry{Model: modelID, State: preloadReady, UpdatedAt: time.Now().UTC()}
 		store.saveLocked()
 		return nil
 	})
@@ -386,8 +475,12 @@ func (s *Server) ensurePreload(ctx context.Context, refStr string, force bool) (
 		e.JobID = job.ID
 		store.saveLocked()
 	}
-	fmt.Fprintf(LogSink(), "preload %s: job %s\n", refStr, job.ID)
+	fmt.Fprintf(LogSink(), "preload %s: job %s\n", modelID, job.ID)
 	return false, job.ID, nil
+}
+
+func (s *Server) modelBusyOrPreloading(ref string) bool {
+	return s.modelBusy(ref) || s.preloads().state(ref) == preloadLoading
 }
 
 // checkPreloadVRAM rejects a preload whose declared requirement can never fit
@@ -423,16 +516,36 @@ func (s *Server) checkPreloadVRAM(info BundleInfo) error {
 // reserves VRAM.
 func (s *Server) preloadModel(w http.ResponseWriter, r *http.Request) {
 	var req preloadRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Ref) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Model) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model is required"})
 		return
 	}
-	resolved, fail := s.resolveManagementModelRequest(r.Context(), r, req.Ref, req.Repo, req.Refresh)
-	if fail != nil {
-		fail.write(w)
-		return
+	requested := strings.TrimSpace(req.Model)
+	deviceTag := modelref.DeviceTag(s.deviceQueryID(r.Context()))
+	var resolved ResolvedModel
+	// Local-first: a versioned id must match that version; a versionless id uses
+	// the latest locally ready version. Only a miss (or refresh) asks FlashHub.
+	if !req.Refresh {
+		if local, ok := host.LocalModel(requested, deviceTag); ok {
+			resolved = ResolvedModel{
+				Requested: requested, ModelName: local.ModelName, Ref: local.Ref,
+				Version: local.ModelVersion, Source: "cache",
+			}
+		}
+	}
+	if resolved.Ref == "" {
+		var fail *gatewayFailure
+		resolved, fail = s.resolveManagementModelRequest(r.Context(), r, requested, req.Repo, req.Refresh)
+		if fail != nil {
+			fail.write(w)
+			return
+		}
 	}
 	refStr := resolved.Ref
+	responseID := resolved.Requested
+	if strings.TrimSpace(resolved.ModelName) != "" && strings.TrimSpace(resolved.Version) != "" {
+		responseID = resolved.ModelName + ":" + resolved.Version
+	}
 	info, err := s.inspectRef(refStr)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -446,25 +559,26 @@ func (s *Server) preloadModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, errors.New("unload the model before re-syncing its cache"))
 		return
 	}
-	ready, jobID, err := s.ensurePreload(r.Context(), refStr, req.Force)
+	ready, jobID, err := s.ensurePreload(r.Context(), resolved.Requested, refStr,
+		resolved.ModelName, resolved.Version, deviceTag, req.Refresh || resolved.Source == "flashhub", req.Force)
 	if err != nil {
 		writeError(w, http.StatusNotImplemented, err)
 		return
 	}
 	if ready {
-		fmt.Fprintf(LogSink(), "preload %s: already ready\n", refStr)
+		fmt.Fprintf(LogSink(), "preload %s: already ready\n", responseID)
 		s.invalidateWSSnapshots()
-		writeJSON(w, http.StatusOK, map[string]any{"ref": refStr, "requested_model": resolved.Requested, "preload": preloadReady})
+		writeJSON(w, http.StatusOK, map[string]any{"model": responseID, "preload": preloadReady})
 		return
 	}
 	s.invalidateWSSnapshots()
 	writeJSON(w, http.StatusAccepted, map[string]any{
-		"ref": refStr, "requested_model": resolved.Requested, "preload": preloadLoading, "job_id": jobID, "state": "running",
+		"model": responseID, "preload": preloadLoading, "job_id": jobID, "state": "running",
 	})
 }
 
 type unloadRequest struct {
-	Ref         string `json:"ref"`
+	Model       string `json:"model"`
 	WaitSeconds int    `json:"wait_seconds"`
 	Force       bool   `json:"force"`
 }
@@ -474,11 +588,11 @@ type unloadRequest struct {
 // before its assets are removed.
 func (s *Server) unloadModel(w http.ResponseWriter, r *http.Request) {
 	var req unloadRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Ref) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Model) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model is required"})
 		return
 	}
-	resolved, fail := s.resolveManagementModel(r.Context(), r, req.Ref)
+	resolved, fail := s.resolveManagementModel(r.Context(), r, req.Model)
 	if fail != nil {
 		fail.write(w)
 		return
@@ -491,7 +605,7 @@ func (s *Server) unloadModel(w http.ResponseWriter, r *http.Request) {
 	// to release the cache before continuing.
 	if e, ok := store.entry(refStr); ok && e.State == preloadLoading {
 		if !req.Force {
-			writeModelBusy(w, refStr, "model is being preloaded; cancel the preload job or pass force")
+			writeModelBusy(w, resolved.Requested, "model is being preloaded; cancel the preload job or pass force")
 			return
 		}
 		s.cancelPreloadJob(refStr)
@@ -506,7 +620,7 @@ func (s *Server) unloadModel(w http.ResponseWriter, r *http.Request) {
 			}
 		case req.WaitSeconds > 0:
 			if !s.waitDrained(r.Context(), refStr, time.Duration(req.WaitSeconds)*time.Second) {
-				writeModelBusy(w, refStr, "model still has active requests")
+				writeModelBusy(w, resolved.Requested, "model still has active requests")
 				return
 			}
 			if err := s.stopResident(r.Context(), refStr); err != nil {
@@ -514,7 +628,7 @@ func (s *Server) unloadModel(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		default:
-			writeModelBusy(w, refStr, "model is resident or has active requests; stop it first or pass force")
+			writeModelBusy(w, resolved.Requested, "model is resident or has active requests; stop it first or pass force")
 			return
 		}
 	}
@@ -524,10 +638,10 @@ func (s *Server) unloadModel(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, host.ErrNotCached) {
 			store.remove(refStr)
-			fmt.Fprintf(LogSink(), "unload %s: not cached\n", refStr)
+			fmt.Fprintf(LogSink(), "unload %s: not cached\n", resolved.Requested)
 			s.invalidateWSSnapshots()
 			writeJSON(w, http.StatusOK, map[string]any{
-				"ref": refStr, "requested_model": resolved.Requested, "preload": preloadAbsent, "removed": false,
+				"model": resolved.Requested, "preload": preloadAbsent, "removed": false,
 			})
 			return
 		}
@@ -537,17 +651,16 @@ func (s *Server) unloadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	store.remove(refStr)
 	fmt.Fprintf(LogSink(), "unload %s: removed %d bytes (shared bundle=%t weights=%t runtime=%t)\n",
-		refStr, res.FreedBytes, res.SharedBundle, res.SharedWeights, res.SharedRuntime)
+		resolved.Requested, res.FreedBytes, res.SharedBundle, res.SharedWeights, res.SharedRuntime)
 	s.invalidateWSSnapshots()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ref":             refStr,
-		"requested_model": resolved.Requested,
-		"preload":         preloadAbsent,
-		"removed":         res.Removed,
-		"freed_bytes":     res.FreedBytes,
-		"shared_bundle":   res.SharedBundle,
-		"shared_weights":  res.SharedWeights,
-		"shared_runtime":  res.SharedRuntime,
+		"model":          resolved.Requested,
+		"preload":        preloadAbsent,
+		"removed":        res.Removed,
+		"freed_bytes":    res.FreedBytes,
+		"shared_bundle":  res.SharedBundle,
+		"shared_weights": res.SharedWeights,
+		"shared_runtime": res.SharedRuntime,
 	})
 }
 
@@ -593,13 +706,13 @@ func (s *Server) waitDrained(ctx context.Context, refStr string, timeout time.Du
 	return true
 }
 
-func writeModelBusy(w http.ResponseWriter, refStr, message string) {
+func writeModelBusy(w http.ResponseWriter, modelID, message string) {
 	writeJSON(w, http.StatusConflict, map[string]any{
 		"error": map[string]any{
 			"message": message,
 			"type":    "conflict",
 			"code":    "model_busy",
-			"model":   refStr,
+			"model":   modelID,
 		},
 	})
 }

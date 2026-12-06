@@ -577,7 +577,7 @@ In engine mode, `model` is opaque: the host never guarantees that it equals the 
 | Frontend | `model` value | Bundle behavior |
 |---|---|---|
 | `flashserver` standard OpenAI/Anthropic routes | any value; the host resolves and selects the model | ignore for identity; never validate; responses use `model_id` |
-| `flashserver` custom path (`register_routes`) | forwarded as sent (a FlashHub `namespace/model` or a bundle ref); the `?model=` query is stripped | treat as opaque; never validate; ignore the query selector |
+| `flashserver` custom path (`register_routes`) | forwarded as sent (the selected value is a FlashHub `namespace/model` id); the `?model=` query is stripped | treat as opaque; never validate; ignore the query selector |
 | direct `flashcli serve` | any value; clients may send anything | treat as opaque; never validate; never return `model_not_found` |
 
 See [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2 and §5.0 for the protocol detail.

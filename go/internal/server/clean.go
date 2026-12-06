@@ -8,15 +8,17 @@ import (
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/host"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 )
 
 type cleanRequest struct {
-	Refs []string `json:"refs"`
+	Models []string `json:"models"`
 }
 
+// cleanResult reports one external model id. The resolved bundle ref stays
+// internal.
 type cleanResult struct {
-	Ref           string `json:"ref"`
-	Requested     string `json:"requested_model,omitempty"`
+	Model         string `json:"model"`
 	Removed       bool   `json:"removed"`
 	FreedBytes    int64  `json:"freed_bytes"`
 	Skipped       string `json:"skipped,omitempty"`
@@ -29,16 +31,16 @@ type storageCleanRequest struct {
 }
 
 // cleanModels removes local bundle/weights/runtime caches for the requested
-// refs. Loaded or in-flight models are skipped; shared weights/runtime are kept
-// while another cached ref still references them.
+// model ids. Loaded or in-flight models are skipped; shared weights/runtime are
+// kept while another cached bundle ref still references them.
 func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 	var req cleanRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Refs) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "refs is required"})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Models) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "models is required"})
 		return
 	}
-	if len(req.Refs) > 100 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "too many refs (max 100)"})
+	if len(req.Models) > 100 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "too many models (max 100)"})
 		return
 	}
 	loaded := map[string]bool{}
@@ -46,66 +48,94 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 		loaded[inst.Ref] = true
 	}
 	store := s.preloads()
-	results := make([]cleanResult, 0, len(req.Refs))
+	results := make([]cleanResult, 0, len(req.Models))
 	var total int64
-	for _, raw := range req.Refs {
-		requested := strings.TrimSpace(raw)
-		if requested == "" {
+	for _, raw := range req.Models {
+		modelID := strings.TrimSpace(raw)
+		if modelID == "" {
 			continue
 		}
-		resolved, fail := s.resolveManagementModel(r.Context(), r, requested)
-		if fail != nil {
-			results = append(results, cleanResult{Requested: requested, Skipped: fail.Code})
-			continue
-		}
-		ref := resolved.Ref
-		if s.preloads().state(ref) == preloadLoading {
-			results = append(results, cleanResult{Ref: ref, Requested: requested, Skipped: "preloading"})
-			fmt.Fprintf(LogSink(), "clean %s skipped: preloading\n", ref)
-			continue
-		}
-		if loaded[ref] {
-			results = append(results, cleanResult{Ref: ref, Requested: requested, Skipped: "loaded"})
-			fmt.Fprintf(LogSink(), "clean %s skipped: loaded\n", ref)
-			continue
-		}
-		if s.Manager != nil && s.Manager.Busy(ref) {
-			results = append(results, cleanResult{Ref: ref, Requested: requested, Skipped: "busy"})
-			fmt.Fprintf(LogSink(), "clean %s skipped: busy\n", ref)
-			continue
-		}
-		res, err := host.RemoveCachedRef(ref)
-		if err != nil {
-			if errors.Is(err, host.ErrNotCached) && store.state(ref) != preloadAbsent {
-				// A stale preload intent can outlive its cache and still show
-				// a row in the model view. Cleaning it removes that row.
-				store.remove(ref)
-				results = append(results, cleanResult{Ref: ref, Requested: requested, Removed: true})
-				fmt.Fprintf(LogSink(), "clean %s: dropped stale preload state\n", ref)
+		requested := modelID
+		// Local-first: clean the cached refs for this identity without requiring
+		// the catalog. A versionless id selects every cached version; a
+		// versioned id selects only that version.
+		refs := host.ModelRefs(modelID)
+		if len(refs) == 0 {
+			resolved, fail := s.resolveManagementModel(r.Context(), r, modelID)
+			if fail != nil {
+				results = append(results, cleanResult{Model: modelID, Skipped: fail.Code})
 				continue
 			}
-			results = append(results, cleanResult{Ref: ref, Requested: requested, Skipped: err.Error()})
-			fmt.Fprintf(LogSink(), "clean %s failed: %v\n", ref, err)
+			requested = resolved.Requested
+			refs = []string{resolved.Ref}
+		}
+		skip := ""
+		removed := false
+		var freed int64
+		var sharedBundle, sharedWeights bool
+		for _, ref := range refs {
+			switch {
+			case store.state(ref) == preloadLoading:
+				if skip == "" {
+					skip = "preloading"
+				}
+				continue
+			case loaded[ref]:
+				if skip == "" {
+					skip = "loaded"
+				}
+				continue
+			case s.Manager != nil && s.Manager.Busy(ref):
+				if skip == "" {
+					skip = "busy"
+				}
+				continue
+			}
+			res, err := host.RemoveCachedRef(ref)
+			if err != nil {
+				if errors.Is(err, host.ErrNotCached) && store.state(ref) != preloadAbsent {
+					// A stale preload intent can outlive its cache and still
+					// show a row in the model view. Cleaning it removes that
+					// intent.
+					store.remove(ref)
+					removed = true
+					continue
+				}
+				if skip == "" {
+					skip = err.Error()
+				}
+				continue
+			}
+			store.remove(ref)
+			removed = res.Removed || removed
+			freed += res.FreedBytes
+			sharedBundle = sharedBundle || res.SharedBundle
+			sharedWeights = sharedWeights || res.SharedWeights
+		}
+		if removed {
+			total += freed
+			fmt.Fprintf(LogSink(), "clean %s removed=true freed=%d\n", requested, freed)
+			results = append(results, cleanResult{
+				Model:         modelID,
+				Removed:       true,
+				FreedBytes:    freed,
+				SharedBundle:  sharedBundle,
+				SharedWeights: sharedWeights,
+			})
 			continue
 		}
-		store.remove(ref)
-		total += res.FreedBytes
-		fmt.Fprintf(LogSink(), "clean %s removed=%v freed=%d\n", ref, res.Removed, res.FreedBytes)
-		results = append(results, cleanResult{
-			Ref:           ref,
-			Requested:     requested,
-			Removed:       res.Removed,
-			FreedBytes:    res.FreedBytes,
-			SharedBundle:  res.SharedBundle,
-			SharedWeights: res.SharedWeights,
-		})
+		if skip == "" {
+			skip = "not_cached"
+		}
+		results = append(results, cleanResult{Model: modelID, Skipped: skip})
+		fmt.Fprintf(LogSink(), "clean %s skipped: %s\n", requested, skip)
 	}
 	s.invalidateWSSnapshots()
 	writeJSON(w, http.StatusOK, map[string]any{"results": results, "freed_bytes": total})
 }
 
 // cleanStorage removes the shared cache group (downloads/Python/uv). Model
-// runtimes are removed per ref by cleanModels, matching `flashcli bundle clean`.
+// runtimes are removed per model id by cleanModels, matching `flashcli bundle clean`.
 func (s *Server) cleanStorage(w http.ResponseWriter, r *http.Request) {
 	var req storageCleanRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Targets) == 0 {
@@ -114,11 +144,11 @@ func (s *Server) cleanStorage(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, target := range req.Targets {
 		if target == "runtimes" || target == "all" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model runtimes are removed per ref via /v1/models/clean"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model runtimes are removed per model id via /api/v1/models/clean"})
 			return
 		}
 	}
-	freed, err := host.CleanSharedCaches(req.Targets)
+	freed, err := host.CleanSharedCachesForDevice(req.Targets, modelref.DeviceTag(s.deviceQueryID(r.Context())))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return

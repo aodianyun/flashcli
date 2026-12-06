@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/flashhub"
 )
 
 func optionsTestBundle(t *testing.T) string {
@@ -36,12 +38,32 @@ func optionsTestBundle(t *testing.T) string {
 }
 
 func TestModelOptionsAPI(t *testing.T) {
-	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
 	dir := optionsTestBundle(t)
-	s := &Server{ServeSettings: newServeSettingsStore("")}
-	ref := url.QueryEscape(dir)
+	// A model id resolves to a cached bundle; the external API never receives
+	// the local path or bundle ref.
+	cacheDir := filepath.Join(home, "bundles", "options-test", "1.0.0")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestBlob, err := os.ReadFile(filepath.Join(dir, "flashcli-bundle.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "flashcli-bundle.json"), manifestBlob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	model := "xym/options-test:1.0.0"
+	if err := flashhub.WriteMarker(cacheDir, map[string]any{
+		"source": "flashhub", "repo_url": "https://example.test/api/v1/repos/" + model,
+		"cache_key": "options-test/1.0.0", "bundle_root": cacheDir, "ref": model,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{ServeSettings: newServeSettingsStore(""), Catalog: identityCatalog{}}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/models/options?ref="+ref, nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/models/options?model="+url.QueryEscape(model), nil)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -51,15 +73,15 @@ func TestModelOptionsAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["host"] != "127.0.0.1" {
-		t.Fatalf("default host = %v", got["host"])
+	if got["host"] != "127.0.0.1" || got["model"] != model {
+		t.Fatalf("GET = %v", got)
 	}
 	options, _ := got["options"].([]any)
 	if len(options) != 2 {
 		t.Fatalf("options = %s", rec.Body.String())
 	}
 
-	put := `{"ref":` + quoteJSON(dir) + `,"host":"0.0.0.0","port":0,"options":{"max_seq":"8192","device":"cuda:1"}}`
+	put := `{"model":` + quoteJSON(model) + `,"host":"0.0.0.0","port":0,"options":{"max_seq":"8192","device":"cuda:1"}}`
 	req = httptest.NewRequest(http.MethodPut, "/api/v1/models/options", stringsReader(put))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
@@ -67,13 +89,13 @@ func TestModelOptionsAPI(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT status = %d: %s", rec.Code, rec.Body.String())
 	}
-	saved := s.ServeSettings.Get(dir)
+	saved := s.ServeSettings.Get(model)
 	if saved.Host != "0.0.0.0" || saved.Options["max_seq"] != "8192" {
 		t.Fatalf("saved = %+v", saved)
 	}
 
 	// Invalid values are rejected.
-	bad := `{"ref":` + quoteJSON(dir) + `,"options":{"max_seq":"nope"}}`
+	bad := `{"model":` + quoteJSON(model) + `,"options":{"max_seq":"nope"}}`
 	req = httptest.NewRequest(http.MethodPut, "/api/v1/models/options", stringsReader(bad))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
@@ -82,13 +104,13 @@ func TestModelOptionsAPI(t *testing.T) {
 		t.Fatalf("invalid PUT status = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodDelete, "/api/v1/models/options?ref="+ref, nil)
+	req = httptest.NewRequest(http.MethodDelete, "/api/v1/models/options?model="+url.QueryEscape(model), nil)
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE status = %d", rec.Code)
 	}
-	if got := s.ServeSettings.Get(dir); got.Host != "" || len(got.Options) != 0 {
+	if got := s.ServeSettings.Get(model); got.Host != "" || len(got.Options) != 0 {
 		t.Fatalf("reset settings = %+v", got)
 	}
 }

@@ -13,10 +13,13 @@ integration must update this document and its zh-CN mirror in the same change.
   - `/api/v1/*`: management API.
 - Applications and the desktop call only `/v1/*` for inference. They do **not**
   start, stop, load, unload, or select a device for a model.
-- `model` may be a FlashHub `namespace/model` id or a legacy full bundle ref
-  (`owner/name:version`). flashserver resolves upstream ids to a concrete bundle
-  ref internally; callers never provide or receive `device_id`. The resolved ref
-  is the cache/scheduler/lease identity.
+- `model` must be a FlashHub `namespace/model` id. Full bundle refs are
+  internal cache/routing keys and are not accepted from external requests.
+  flashserver resolves the model id to a concrete bundle ref internally; callers
+  never provide `device_id` or a bundle ref. The only bundle ref a client can
+  see is the display-only `bundle_ref` in the model-list payloads
+  (`GET /api/v1/models` and the `/api/v1/ws` `models` snapshot). The resolved ref
+  is only the internal cache/scheduler/lease identity.
 - Preload/remove are disk operations. Resident start/stop is internal scheduling.
 - Bundle manifests declare supported runtime cells and resource requirements.
   They never select a device, GPU ID, or placement policy.
@@ -56,8 +59,8 @@ sequenceDiagram
   participant S as Scheduler
   participant M as Manager
   participant P as Serve child
-  C->>G: POST /v1/... {model: namespace/model | full ref}
-  G->>G: validate ref + capability
+  C->>G: POST /v1/... {model: namespace/model}
+  G->>G: validate model id + capability
   alt not preloaded
     G-->>C: 503 model_preparing + Retry-After
     Note over G: background preload continues
@@ -129,7 +132,8 @@ Public management status combines both:
 
 ```json
 {
-  "ref": "flashcli-bundle/qwen3_8b_nvfp4:1.0.0",
+  "model": "namespace/model",
+  "bundle_ref": "flashcli-bundle/qwen3_8b_nvfp4:1.0.0",
   "preload": "absent|preloading|preloaded|unloading",
   "resident": "stopped|starting|ready|busy|stopping",
   "active_requests": 0,
@@ -185,10 +189,10 @@ WS     /v1/realtime
 
 - `GET /v1/models` and `GET /v1/models/{id}` are host-owned. The list is the
   FlashHub `/models` catalog filtered by flashserver's internal device id, plus
-  locally preloaded or resident bundle refs. An unbound device
+  locally preloaded or resident model ids. An unbound device
   (`organization_id: 0`) gets no catalog entries, but local preloaded/resident
-  refs are still listed; there is no public-catalog fallback. `device_id` is
-  never exposed. The Anthropic shape is returned when `anthropic-version` is
+  model ids are still listed; there is no public-catalog fallback. `device_id`
+  is never exposed. The Anthropic shape is returned when `anthropic-version` is
   present.
 - Standard routes are available only when the model declares the corresponding
   capability. Unsupported standard routes return the gateway's capability error;
@@ -198,9 +202,9 @@ WS     /v1/realtime
   body, SSE, and binary response unchanged. Custom paths are **not**
   capability-gated; the bundle decides whether the route exists.
 - Custom requests select the model with body `model` (JSON/multipart) or
-  `?model=<model>` (GET/DELETE/HEAD and bodies that omit `model`). The value may
-  be a FlashHub `namespace/model` or a legacy full bundle ref. The gateway
-  resolves it, strips the `model` query before forwarding, and rejects
+  `?model=<model>` (GET/DELETE/HEAD and bodies that omit `model`). The value is
+  a FlashHub `namespace/model` id; bundle refs are internal and rejected. The
+  gateway resolves it, strips the `model` query before forwarding, and rejects
   conflicting selectors with `400 model_conflict`.
 - `/v1/models*`, `/v1/responses/*`, and `/v1/videos/*` are reserved for host
   routes and are never forwarded as custom paths. A known standard path with a
@@ -212,9 +216,11 @@ WS     /v1/realtime
 ### 4.2 Management `/api/v1/*`
 
 ```text
-GET  /api/v1/models                 all known refs and their states
-POST /api/v1/models/preload         {"ref":"...","force":false} -> 202 job
-POST /api/v1/models/unload          {"ref":"...","wait_seconds":0,"force":false}
+GET  /api/v1/models                 all known models and their states
+POST /api/v1/models/preload         {"model":"...","force":false} -> 202 job
+POST /api/v1/models/unload          {"model":"...","wait_seconds":0,"force":false}
+POST /api/v1/models/clean           {"models":["..."]}
+GET/PUT/DELETE /api/v1/models/options?model=...
 GET  /api/v1/devices                device inventory
 GET  /api/v1/scheduler              queue, resident models, reservations
 GET  /api/v1/jobs/{id}              job state/events
@@ -226,7 +232,12 @@ GET  /api/v1/logs                   logs
 ```
 
 - App endpoints do **not** expose model start/stop. `app install`/`prepare`
-  may preload default model refs; inference is always through `/v1`.
+  may preload default model ids; inference is always through `/v1`.
+- `GET /api/v1/models` returns one normalized row per `(model, version)`.
+  A versionless id means latest, a versioned id is exact; one identity has one
+  active ref. `bundle_ref` is the aliased/current ref and `repo` is not part of
+  the identity or cache key. Clean with a version removes that version; clean
+  without a version removes every cached version.
 - Management API requires the flashserver token when configured.
 
 ## 5. Preload and unload
@@ -235,19 +246,27 @@ GET  /api/v1/logs                   logs
 
 ```http
 POST /api/v1/models/preload
-{"ref":"flashcli-bundle/<name>:<version>"}
+{"model":"<namespace>/<model>[:<version>]"}
 ```
 
 - Starts an asynchronous job that invokes `host.Pull`.
+- Admission checks run first: the bundle `flashcli-bundle.json` is read from the
+  cache when present, otherwise fetched alone (without syncing the tree), so
+  VRAM/RAM/GPU-count requirements are rejected before any large download.
+- Local-first: a versioned id uses the exact cached version, a versionless id
+  uses the latest cached version (repairing it if incomplete), and only a miss asks FlashHub.
 - Idempotent: `preloading` or `preloaded` returns the existing state/job.
-- Duplicate concurrent preloads for the same ref share one job.
+- Duplicate concurrent preloads for the same model share one job.
 - `force=true` re-lists/re-downloads the cached bundle tree and weights (cache
   repair). It is rejected with `409` while the model is resident.
 - `refresh=true` with a FlashHub `namespace/model` re-resolves the bundle ref
   through the catalog without the cached alias (the desktop resync option;
-  aliases otherwise persist);
-  `repo` pins the bundle repository when the model has several publishes. The
-  response `ref` is always the resolved bundle ref.
+  aliases otherwise persist). `repo` is an optional advanced resolution hint,
+  never part of the identity or cache key, and normal desktop preload/resync
+  does not send it. A resync that changes the ref for the same identity replaces
+  the old ref only when it is not loaded/busy/preloading. The
+  response and job expose the normalized model id; the resolved bundle ref stays
+  internal (only model-list payloads return it as display-only `bundle_ref`).
 - Failure leaves the job failed and keeps resumable download state.
 - Preload never starts a serve process and never reserves VRAM.
 
@@ -255,7 +274,7 @@ POST /api/v1/models/preload
 
 ```http
 POST /api/v1/models/unload
-{"ref":"...","wait_seconds":0,"force":false}
+{"model":"...","wait_seconds":0,"force":false}
 ```
 
 - If the model is resident or has active requests:
@@ -277,9 +296,9 @@ POST /api/v1/models/unload
 ## 6. Inference request flow
 
 ```text
-client -> /v1/<route> {model: namespace/model | full-ref}
+client -> /v1/<route> {model: namespace/model}
   -> auth
-  -> resolve upstream id to a concrete bundle ref (bundle refs pass through)
+  -> resolve the model id to a concrete bundle ref (no bundle-ref pass-through)
   -> validate capability for the route
   -> if not preloaded: start/reuse auto-pull job
        -> return 503 model_preparing (see Retry-After below)
@@ -298,10 +317,11 @@ client -> /v1/<route> {model: namespace/model | full-ref}
 - Client disconnect cancels the upstream request and releases the lease.
 - Standard routes validate the route capability; custom paths skip that check
   but still take a lease so the model cannot be evicted mid-request.
-- The response `model` field echoes the requested model value for JSON and SSE
+- The response `model` field echoes the requested model id for JSON and SSE
   payloads when it is a string. The resolved bundle ref is used internally and is
-  exposed only as `X-Flashcli-Bundle-Ref` for diagnostics. JSON responses above
-  the gateway body limit are streamed unchanged.
+  never returned by the gateway (no response header). `GET /api/v1/models`
+  exposes it only as the display-only `bundle_ref`. JSON responses above the
+  gateway body limit are streamed unchanged.
 
 ### 6.1 Model selection by request shape
 
@@ -322,9 +342,10 @@ scheduler key, not a display name.
 
 Rules:
 
-- The value may be a FlashHub `namespace/model` or a legacy full bundle ref.
-  Upstream ids are resolved through the FlashHub catalog
-  (`GET /api/v1/catalog/{namespace}/{model}`); bundle refs pass through.
+- The value must be a FlashHub `namespace/model` id. Every request goes through
+  the model catalog (with the device-scoped alias cache), never a bundle-ref
+  pass-through; bundle refs are internal. Identifiers and responses use the
+  model id, never `xym/...`-style bundle repositories.
 - Body/form and query selectors may both be present only if they are identical;
   a mismatch returns `400 model_conflict`.
 - The `model` query is stripped before forwarding; the path and body are
@@ -349,7 +370,7 @@ Error body:
 
 ```json
 {"error":{"message":"model is being preloaded","type":"server_busy",
-  "code":"model_preparing","model":"flashcli-bundle/...","job_id":"..."}}
+  "code":"model_preparing","model":"namespace/model","job_id":"..."}}
 ```
 
 `Retry-After` policy (integer seconds, never `0`):
@@ -470,11 +491,13 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
 
 ## 10. Application and desktop contract
 
-- Applications install or preload full refs; they never start/stop/load/unload
-  models or receive child endpoints.
-- Setup scripts receive `{base_url}`, `{model}` (the first full bundle ref) and
-  `{api_key}` as command-line arguments; `HOME`/`USERPROFILE` point at the
-  configured client home. The daemon does not export `FLASHCLI_API_BASE`.
+- Applications install packages, prepare models, and run setup scripts; they
+  never start/stop/load/unload models or receive child endpoints. The lifecycle
+  is install -> prepare -> configure.
+- Setup scripts receive `{base_url}`, `{model}` (the first app-facing model id,
+  never the internal bundle ref) and `{api_key}` as command-line arguments;
+  `HOME`/`USERPROFILE` point at the configured client home. The daemon does not
+  export `FLASHCLI_API_BASE`.
 - App state does not persist `pid`/child `endpoint` as an inference entry.
 - Desktop management calls use `/api/v1/*`; inference examples use `/v1/*`.
 - Desktop may show preload/unload (disk) and resident status, but offers no
@@ -496,7 +519,7 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
 
 Unit tests:
 
-- Model resolution (upstream id or bundle ref), capability routing, error mapping.
+- Model resolution (FlashHub model id only), capability routing, error mapping.
 - Custom `/v1/*` passthrough: body/query model selection, `model_conflict`,
   stripped selector, method/path/query/body preservation, capability bypass,
   lease release, and custom WebSocket rejection.
@@ -518,6 +541,10 @@ Integration/acceptance:
 - `unload` while busy: 409/waits/force.
 - CPU fallback only when no compatible GPU runtime exists.
 - App install/preload + inference through `/v1` only; no endpoint usage.
+- HTTP-only model disk flow: preload → models list (`model` + display `bundle_ref`)
+  → options → clean; jobs/scheduler/logs use `model`, never `ref`.
+- HTTP-only app lifecycle: install → status → setup (config receives the model
+  id) → uninstall (keep caches) → reinstall → setup.
 
 Real-GPU public acceptance (reproducible):
 
@@ -550,7 +577,7 @@ are fast (`FLASHCLI_SCHEDULER_HOME`, `FLASHCLI_SCHEDULER_FRESH=1` to reset).
 
 - Short names without a namespace, user-defined aliases without an explicit
   mapping, and unbounded `latest` drift. FlashHub `namespace/model` resolution is
-  supported and pins the selected version; legacy bundle refs still pass through.
+  supported and pins the selected version; bundle refs are internal and rejected.
 - iGPU, AMD, Windows-native runtime, removal of WSL.
 - Cross-GPU tensor-parallel topology requirements beyond `gpu_count`.
 - Model-specific parameter schemas; future bundle specs will declare them and

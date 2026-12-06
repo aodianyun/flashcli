@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FlashServer local API
-  version: 1.0.13.20261202
+  version: 1.1.0.20261204
   description: |
     Local, single-user model scheduler served by `flashserver` on
     `http://localhost:8790`. Two namespaces share the port: `/v1/*` is the
@@ -17,12 +17,13 @@ info:
     path, body, SSE, and binary response unchanged. `/v1/models*`,
     `/v1/responses/*`, and `/v1/videos/*` remain host-owned.
 
-    `model` is either a FlashHub `namespace/model` id or a legacy full bundle
-    ref. Upstream ids resolve through the FlashHub catalog, pinned to the
-    selected version; when a model name has multiple publishes, send
-    `X-Flashcli-Repo` and `X-Flashcli-Version` to choose. Responses echo the
-    requested value and expose the resolved bundle ref as
-    `X-Flashcli-Bundle-Ref` for diagnostics. The internal FlashHub `device_id`
+    `model` is a FlashHub `namespace/model` id. Bundle refs are internal
+    cache/routing keys and are never accepted from clients. Model ids resolve
+    through the FlashHub catalog, pinned to the selected version; when a model
+    name has multiple publishes, send `X-Flashcli-Repo` and
+    `X-Flashcli-Version` to choose. Responses echo the requested model id. The
+    only place a client can see a resolved bundle ref is the `bundle_ref` field
+    in `/api/v1/models` (display/diagnostics). The internal FlashHub `device_id`
     is never sent to or returned by clients.
 
     Authentication is disabled by default. When the configuration contains a
@@ -55,11 +56,11 @@ paths:
       summary: OpenAI model list (gateway)
       description: |
         Lists FlashHub model ids (`namespace/model`) for the device-selected
-        catalog plus locally cached bundle refs. An unbound device falls back
-        to the public catalog. Inference requests may use either form; the
-        gateway resolves upstream ids to a concrete bundle ref internally. The
-        device id is never exposed to clients. Cache browsing stays on
-        `/api/v1/models`.
+        catalog plus locally preloaded/resident models. An unbound device gets
+        no catalog entries and there is no public-catalog fallback; local
+        preloaded/resident model ids are still listed. The gateway resolves ids
+        to a concrete bundle ref internally. The device id is never exposed to
+        clients. Cache browsing stays on `/api/v1/models`.
       security:
         - token: []
         - {}
@@ -81,7 +82,7 @@ paths:
                       properties:
                         id:
                           type: string
-                          description: FlashHub `namespace/model` or a legacy full bundle ref.
+                          description: FlashHub `namespace/model` id.
                         object: { type: string, const: model }
                         created: { type: integer, format: int64 }
                         owned_by: { type: string }
@@ -92,9 +93,9 @@ paths:
     get:
       summary: Model detail (gateway)
       description: |
-        Returns one model. `id` is a FlashHub `namespace/model` or a legacy
-        full bundle ref; clients may URL-encode the slashes. Upstream ids are
-        resolved to a concrete bundle ref internally. The OpenAI shape is
+        Returns one model. `id` is a FlashHub `namespace/model` id; clients may
+        URL-encode the slashes. The id is resolved to a concrete bundle ref
+        internally. The OpenAI shape is
         returned by default; an `anthropic-version` header returns the
         Anthropic shape. Unknown ids return `404`.
       parameters:
@@ -111,7 +112,7 @@ paths:
   /v1/chat/completions:
     post:
       summary: Chat completions (gateway)
-      description: Requires capability `openai.chat`. `model` is a FlashHub `namespace/model` or a legacy full bundle ref.
+      description: Requires capability `openai.chat`. `model` is a FlashHub `namespace/model` id (bundle refs are internal).
       requestBody:
         required: true
         content:
@@ -463,7 +464,7 @@ paths:
       - name: model
         in: query
         required: false
-        description: FlashHub `namespace/model` or a legacy full bundle ref. Required for GET/DELETE/HEAD and bodies without `model`; stripped before forwarding.
+        description: FlashHub `namespace/model` id (bundle refs are internal). Required for GET/DELETE/HEAD and bodies without `model`; stripped before forwarding.
         schema: { type: string }
     get:
       summary: Bundle-owned custom GET route
@@ -501,7 +502,7 @@ paths:
   /v1/realtime:
     get:
       summary: Realtime WebSocket (gateway)
-      description: Requires capability `openai.realtime`; `model` is a FlashHub `namespace/model` or a legacy full bundle ref in the query string.
+      description: Requires capability `openai.realtime`; `model` is a FlashHub `namespace/model` id in the query string (bundle refs are internal).
       parameters:
         - name: model
           in: query
@@ -647,7 +648,7 @@ paths:
                     items: { $ref: '#/components/schemas/LoadedModel' }
                   queue:
                     type: array
-                    description: Refs waiting for a lease slot
+                    description: Model ids waiting for a lease slot
                     items: { type: string }
                   reservations:
                     type: array
@@ -655,7 +656,7 @@ paths:
                     items:
                       type: object
                       properties:
-                        ref: { type: string }
+                        model: { type: string, description: External FlashHub model id }
                         state: { type: string, enum: [starting, ready, busy, stopping] }
                         devices:
                           type: array
@@ -672,6 +673,11 @@ paths:
   /api/v1/models:
     get:
       summary: Cached models and loaded instances
+      description: >
+        One row per external FlashHub model id. A model can be served by several
+        published bundle repos and the cache can hold a previous publish next to
+        the current one; `bundle_ref` is the ref the daemon currently routes to
+        and the other cached refs stay internal.
       responses:
         '200':
           description: Model cache
@@ -975,7 +981,7 @@ paths:
   /api/v1/storage:
     get:
       summary: Disk usage (unique allocated bytes)
-      description: "Areas: `bundles`, `models`, `runtimes`, and `cache` (download cache + base Python + uv tools grouped together)."
+      description: "Areas: `bundles`, `models`, `runtimes`, and `cache` (download cache + base Python + uv tools grouped together). `stale_models` is an informational rollup of cached model entries from another device or unidentifiable legacy markers; its bytes are already included in `bundles`/`models`/`runtimes`, so it is displayed separately and must not be added to the total."
       responses:
         '200':
           description: Storage areas
@@ -1020,7 +1026,7 @@ paths:
   /api/v1/storage/clean:
     post:
       summary: Remove the shared cache
-      description: "`cache` removes the download cache, base Python, and uv tools. Model bundles/weights/runtimes are removed per ref via /api/v1/models/clean. Legacy `python`/`tools` targets are accepted for older clients."
+      description: "`cache` removes the download cache, base Python, uv tools, and cached model data from another device or unidentifiable legacy markers (assets still referenced by the current device are kept). `stale_models` removes only that model data. Current model bundles/weights/runtimes are removed per model id via /api/v1/models/clean. Legacy `python`/`tools` targets are accepted for older clients."
       requestBody:
         required: true
         content:
@@ -1033,7 +1039,7 @@ paths:
                   type: array
                   items:
                     type: string
-                    enum: [cache]
+                    enum: [cache, stale_models]
       responses:
         '200':
           description: Removed
@@ -1118,10 +1124,10 @@ paths:
         the saved host/port values, and whether a restart is required because
         the model is currently loaded.
       parameters:
-        - name: ref
+        - name: model
           in: query
           required: true
-          description: FlashHub `namespace/model` or a full bundle ref.
+          description: FlashHub `namespace/model` id (bundle refs are internal).
           schema: { type: string }
       responses:
         '200':
@@ -1150,10 +1156,10 @@ paths:
     delete:
       summary: Reset startup parameters for a model
       parameters:
-        - name: ref
+        - name: model
           in: query
           required: true
-          description: FlashHub `namespace/model` or a full bundle ref.
+          description: FlashHub `namespace/model` id (bundle refs are internal).
           schema: { type: string }
       responses:
         '200':
@@ -1163,36 +1169,44 @@ paths:
               schema:
                 type: object
                 properties:
-                  ref: { type: string }
+                  model: { type: string }
                   state: { type: string, const: defaults }
         '400': { $ref: '#/components/responses/Error' }
   /api/v1/models/preload:
     post:
       summary: Preload a model's disk assets
       description: |
-        Asynchronously downloads the bundle and weights and prepares the
-        runtime/venv. Never starts a serve process or reserves VRAM. Idempotent:
-        a running preload returns its job, and a completed preload returns
-        `preloaded` without a new job. With `force=true` the bundle tree and
-        weights are re-listed/re-downloaded even when cached (the desktop
-        "resync" repair action); the model must not be resident. `ref` accepts
-        a FlashHub `namespace/model`; the response `ref` is the resolved bundle
-        ref and `requested_model` is the caller value. `refresh=true` resolves
-        a `namespace/model` against FlashHub without the cached alias (which otherwise persists until
-        an explicit refresh)
-        (the desktop resync confirmation option), so a new default version is
-        pulled; `repo` pins the bundle repository when the model has several.
+        Asynchronously prepares the bundle, weights, and runtime/venv. Never
+        starts a serve process or reserves VRAM. Admission reads the bundle
+        manifest first: a cached `flashcli-bundle.json` is used directly,
+        otherwise only that file is fetched (the bundle tree is not synced), so
+        VRAM/RAM/GPU-count requirements are rejected before a large download.
+        Local-first: a versioned
+        `namespace/model:version` uses the exact cached version, a versionless id
+        uses the latest cached version (repairing it if incomplete), and only a
+        miss asks FlashHub.
+        Idempotent: a running preload returns its job, and a completed preload
+        returns `preloaded` without a new job. With `force=true` the bundle tree
+        and weights are re-listed/re-downloaded even when cached (the desktop
+        "resync" repair action); the model must not be resident. `model` is the
+        FlashHub model id and the response echoes that id; the resolved bundle
+        ref stays internal. `refresh=true` resolves a `namespace/model` against
+        FlashHub without the cached alias (which otherwise persists until an
+        explicit refresh). `repo` is an optional advanced resolution hint, not
+        part of the identity or cache key; normal desktop preload/resync does not
+        send it. A resync that changes the ref for the same identity replaces the
+        old ref only when it is not loaded/busy/preloading.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [ref]
+              required: [model]
               properties:
-                ref:
+                model:
                   type: string
-                  description: FlashHub `namespace/model` or a full bundle ref.
+                  description: FlashHub `namespace/model[:version]` id (bundle refs are internal).
                 force:
                   type: boolean
                   default: false
@@ -1200,10 +1214,10 @@ paths:
                 refresh:
                   type: boolean
                   default: false
-                  description: Re-resolve a FlashHub `namespace/model` without the alias cache; ignored for a pinned ref or local path.
+                  description: Re-resolve a FlashHub model id without the alias cache; ignored for a local dev bundle path.
                 repo:
                   type: string
-                  description: Bundle repository (`namespace/name`) to pin when the model has several publishes. Also read from the `X-Flashcli-Repo` header.
+                  description: Optional advanced resolution hint (bundle repository `namespace/name`); never part of the model identity or cache key. Also read from the `X-Flashcli-Repo` header.
       responses:
         '200':
           description: Already preloaded
@@ -1212,8 +1226,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  ref: { type: string, description: Resolved bundle ref }
-                  requested_model: { type: string, description: Client-supplied id or ref }
+                  model: { type: string, description: Normalized external model id (namespace/model:version) }
                   preload: { type: string, const: preloaded }
         '202':
           description: Preload job started or already running
@@ -1222,8 +1235,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  ref: { type: string, description: Resolved bundle ref }
-                  requested_model: { type: string, description: Client-supplied id or ref }
+                  model: { type: string, description: Normalized external model id (namespace/model:version) }
                   preload: { type: string, const: preloading }
                   job_id: { type: string }
                   state: { type: string }
@@ -1238,20 +1250,20 @@ paths:
         requests, or is still preloading. `wait_seconds` waits for it to become
         idle; `force` stops the resident (and cancels an in-flight preload)
         before deleting. Shared bundle/weights/runtime stay while another cached
-        ref references them. The call is synchronous and returns the freed and
-        shared asset flags. `ref` accepts a FlashHub `namespace/model`; the
-        response reports the resolved `ref` plus `requested_model`.
+        bundle ref references them. The call is synchronous and returns the freed
+        and shared asset flags. `model` is the FlashHub `namespace/model` id and
+        the resolved bundle ref stays internal.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [ref]
+              required: [model]
               properties:
-                ref:
+                model:
                   type: string
-                  description: FlashHub `namespace/model` or a full bundle ref.
+                  description: FlashHub `namespace/model` id (bundle refs are internal).
                 wait_seconds: { type: integer, minimum: 0, default: 0 }
                 force: { type: boolean, default: false }
       responses:
@@ -1262,8 +1274,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  ref: { type: string, description: Resolved bundle ref }
-                  requested_model: { type: string, description: Client-supplied id or ref }
+                  model: { type: string, description: External FlashHub model id }
                   preload: { type: string, const: absent }
                   removed: { type: boolean }
                   freed_bytes: { type: integer, format: int64 }
@@ -1276,23 +1287,23 @@ paths:
   /api/v1/models/clean:
     post:
       summary: Remove local bundle/weights/runtime cache for models
-      description: "Loaded or in-flight models are skipped. Shared weights/runtime stay while another cached ref still references them (remaining bundle markers are the reference count). Each entry accepts a FlashHub namespace/model or a bundle ref; the result carries both the resolved ref and requested_model."
+      description: "A versioned `namespace/model:version` removes that identity; a versionless `namespace/model` removes every cached version of the model name. Loaded, busy, or preloading refs are skipped. Shared weights/runtime stay while another cached bundle ref still references them (remaining bundle markers are the reference count). Each entry is a FlashHub model id; results echo the requested model id."
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [refs]
+              required: [models]
               properties:
-                refs:
+                models:
                   type: array
                   maxItems: 100
-                  description: FlashHub `namespace/model` ids or full bundle refs.
+                  description: FlashHub `namespace/model` ids (bundle refs are internal).
                   items: { type: string }
       responses:
         '200':
-          description: Per-ref cleanup result
+          description: Per-model cleanup result
           content:
             application/json:
               schema:
@@ -1309,9 +1320,9 @@ paths:
         - name: kind
           in: query
           schema: { type: string, enum: [server, model], default: server }
-        - name: ref
+        - name: model
           in: query
-          description: Required when kind=model
+          description: Required when kind=model (FlashHub model id)
           schema: { type: string }
         - name: lines
           in: query
@@ -1329,7 +1340,7 @@ paths:
                 type: object
                 properties:
                   kind: { type: string }
-                  ref: { type: string }
+                  model: { type: string, description: Present when kind=model }
                   lines:
                     type: array
                     items: { type: string }
@@ -1344,9 +1355,9 @@ paths:
         - name: kind
           in: query
           schema: { type: string, enum: [server, model], default: server }
-        - name: ref
+        - name: model
           in: query
-          description: Required when kind=model
+          description: Required when kind=model (FlashHub model id)
           schema: { type: string }
       responses:
         '200':
@@ -1485,8 +1496,7 @@ components:
     CleanResult:
       type: object
       properties:
-        ref: { type: string, description: Resolved bundle ref }
-        requested_model: { type: string, description: Client-supplied FlashHub id or bundle ref }
+        model: { type: string, description: External FlashHub model id }
         removed: { type: boolean }
         freed_bytes: { type: integer, format: int64 }
         skipped: { type: string }
@@ -1668,7 +1678,7 @@ components:
       properties:
         model:
           type: string
-          description: FlashHub namespace/model or a legacy bundle ref (namespace/name:version)
+          description: FlashHub namespace/model id (bundle refs are internal)
         stream: { type: boolean }
       additionalProperties: true
     GatewayMultipart:
@@ -1677,7 +1687,7 @@ components:
       properties:
         model:
           type: string
-          description: FlashHub namespace/model or a legacy bundle ref (multipart form field)
+          description: FlashHub namespace/model id (multipart form field; bundle refs are internal)
         file:
           type: string
           format: binary
@@ -1699,7 +1709,7 @@ components:
     ResourceRequirement:
       type: object
       properties:
-        ref: { type: string }
+        model: { type: string, description: External FlashHub model id }
         gpu_count: { type: integer, minimum: 1 }
         min_vram_mib: { type: integer }
         min_ram_mib: { type: integer }
@@ -1717,8 +1727,11 @@ components:
     Model:
       type: object
       properties:
-        ref: { type: string }
-        cache_key: { type: string }
+        model: { type: string, description: Normalized external model id (namespace/model:version) }
+        bundle_ref:
+          type: string
+          description: Resolved internal bundle ref. Display/diagnostics only; requests never accept it.
+        cache_key: { type: string, description: Internal cache key }
         variant: { type: string }
         bundle_cached: { type: boolean }
         weights_cached: { type: boolean }
@@ -1749,7 +1762,7 @@ components:
     LoadedModel:
       type: object
       properties:
-        ref: { type: string }
+        model: { type: string, description: External FlashHub model id }
         state: { type: string, enum: [ready] }
         endpoint: { type: string }
         pid: { type: integer }
@@ -1771,8 +1784,7 @@ components:
     ModelOptions:
       type: object
       properties:
-        ref: { type: string, description: Resolved bundle ref }
-        requested_model: { type: string, description: Client-supplied FlashHub id or bundle ref }
+        model: { type: string, description: External FlashHub model id }
         host: { type: string }
         default_host: { type: string }
         public_host: { type: string }
@@ -1783,11 +1795,11 @@ components:
           items: { $ref: '#/components/schemas/ServeOption' }
     ModelOptionsInput:
       type: object
-      required: [ref]
+      required: [model]
       properties:
-        ref:
+        model:
           type: string
-          description: FlashHub `namespace/model` or a full bundle ref.
+          description: FlashHub `namespace/model` id (bundle refs are internal).
         host: { type: string, description: 'Saved host value for compatibility; child serve always binds 127.0.0.1' }
         port: { type: integer, description: Fixed port, 0 = automatic }
         options:
@@ -1850,7 +1862,7 @@ components:
           items:
             type: object
             properties:
-              ref: { type: string }
+              model: { type: string, description: External FlashHub model id }
               id: { type: string }
               port: { type: integer }
               pid: { type: integer }
@@ -1862,13 +1874,17 @@ components:
         name: { type: string }
         path: { type: string }
         bytes: { type: integer, format: int64 }
+        rollup:
+          type: boolean
+          description: Informational; already included in another area, so do not add it to the total.
     Job:
       type: object
       properties:
         id: { type: string }
         type: { type: string, enum: [preload, app-install, app-prepare, app-setup] }
-        ref: { type: string }
-        state: { type: string, enum: [running, done, failed] }
+        model: { type: string, description: External model id for model jobs }
+        app: { type: string, description: Application key for app jobs }
+        state: { type: string, enum: [running, done, failed, canceled] }
         error: { type: string }
         events:
           type: array
@@ -1878,4 +1894,6 @@ components:
       properties:
         time: { type: string, format: date-time }
         phase: { type: string }
-        message: { type: string }
+        message:
+          type: string
+          description: Progress text (model id for model work; never an internal bundle ref)

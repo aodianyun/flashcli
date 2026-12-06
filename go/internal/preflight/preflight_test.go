@@ -1,6 +1,7 @@
 package preflight
 
 import (
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -281,5 +282,19 @@ func TestResolveEnvironmentTable(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDetectGPUWSLFallback(t *testing.T) {
+	if _, err := os.Stat("/usr/lib/wsl/lib/nvidia-smi"); err != nil {
+		return // not a WSL host, nothing to assert
+	}
+	t.Setenv("PATH", t.TempDir())
+	gpu := DetectGPU()
+	if gpu == nil {
+		t.Fatal("DetectGPU should use the WSL nvidia-smi fallback")
+	}
+	if gpu.SM == "" || gpu.CudaTag == "" {
+		t.Fatalf("incomplete GPU info: %+v", gpu)
 	}
 }

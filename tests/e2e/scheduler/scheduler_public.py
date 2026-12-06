@@ -18,10 +18,10 @@ Run it from the repository root:
   bash scripts/build_dev_bins.sh
   bash scripts/test.sh scheduler
 
-Model refs, the home directory, and the runtime cell are environment-overridable:
+Model ids, the home directory, and the runtime cell are environment-overridable:
 
-  FLASHCLI_SCHEDULER_MODEL_A   default xym/hunyuan_05b_instruct_rtx:1.0.0
-  FLASHCLI_SCHEDULER_MODEL_B   default xym/ernie45_0p3b_rtx:1.0.0
+  FLASHCLI_SCHEDULER_MODEL_A   default Tencent-Hunyuan/Hunyuan-0.5B-Instruct:1.0.0
+  FLASHCLI_SCHEDULER_MODEL_B   default PaddlePaddle/ERNIE-4.5-0.3B-PT:1.0.0
   FLASHCLI_SCHEDULER_HOME      default ~/.flashcli/scheduler-acceptance
   FLASHCLI_SCHEDULER_PORT      default 8795 (set another port if it is reserved)
   FLASHCLI_RUNTIME_ENV_KEY     default sm89-cu130-linux-x86_64-py312
@@ -57,8 +57,12 @@ HOME = Path(
     )
 )
 BASE = f"http://127.0.0.1:{int(os.environ.get('FLASHCLI_SCHEDULER_PORT', '8795'))}"
-MODEL_A = os.environ.get("FLASHCLI_SCHEDULER_MODEL_A", "xym/hunyuan_05b_instruct_rtx:1.0.0")
-MODEL_B = os.environ.get("FLASHCLI_SCHEDULER_MODEL_B", "xym/ernie45_0p3b_rtx:1.0.0")
+MODEL_A = os.environ.get(
+    "FLASHCLI_SCHEDULER_MODEL_A", "Tencent-Hunyuan/Hunyuan-0.5B-Instruct:1.0.0"
+)
+MODEL_B = os.environ.get(
+    "FLASHCLI_SCHEDULER_MODEL_B", "PaddlePaddle/ERNIE-4.5-0.3B-PT:1.0.0"
+)
 RUNTIME_CELL = os.environ.get("FLASHCLI_RUNTIME_ENV_KEY", "sm89-cu130-linux-x86_64-py312")
 HOG_MIB = int(os.environ.get("FLASHCLI_SCHEDULER_HOG_MIB", "4000"))
 # Profile runs pass --strict: a missing prerequisite must fail the gate, not
@@ -194,7 +198,7 @@ def wait_preload(ref: str, timeout: int = 1800) -> dict:
     deadline = time.time() + timeout
     while time.time() < deadline:
         _, body = req("GET", "/api/v1/models", timeout=30)
-        model = next((m for m in body["models"] if m["ref"] == ref), None)
+        model = next((m for m in body["models"] if m["model"] == ref), None)
         if model and model.get("preload") == "preloaded":
             return model
         time.sleep(1)
@@ -202,7 +206,7 @@ def wait_preload(ref: str, timeout: int = 1800) -> dict:
 
 
 def preload(ref: str) -> dict:
-    status, body = req("POST", "/api/v1/models/preload", {"ref": ref}, timeout=120)
+    status, body = req("POST", "/api/v1/models/preload", {"model": ref}, timeout=120)
     assert status in (200, 202), body
     if body.get("job_id"):
         wait_job(body["job_id"])
@@ -211,7 +215,7 @@ def preload(ref: str) -> dict:
 
 def reservations() -> dict[str, dict]:
     _, body = req("GET", "/api/v1/scheduler", timeout=30)
-    return {item["ref"]: item for item in body["reservations"]}
+    return {item["model"]: item for item in body["reservations"]}
 
 
 def chat(ref: str, prompt: str = "Say hi.", max_tokens: int = 128, timeout: int = 600):
@@ -429,13 +433,13 @@ def main() -> int:
         log("both resident", {key: value["state"] for key, value in current.items()})
 
         _, resources = req("GET", "/api/v1/resources")
-        loaded = next(item for item in resources["loaded"] if item["ref"] == MODEL_B)
+        loaded = next(item for item in resources["loaded"] if item["model"] == MODEL_B)
         old_pid = loaded["pid"]
         os.kill(old_pid, signal.SIGKILL)
         time.sleep(0.5)
         log("killed child", old_pid, "restart chat:", assert_chat(MODEL_B)[:60])
         _, resources = req("GET", "/api/v1/resources")
-        new_pid = next(item for item in resources["loaded"] if item["ref"] == MODEL_B)["pid"]
+        new_pid = next(item for item in resources["loaded"] if item["model"] == MODEL_B)["pid"]
         assert new_pid != old_pid, (old_pid, new_pid)
         assert len(resources["loaded"]) == 2, resources["loaded"]
         log("crash restart pid", old_pid, "->", new_pid)
@@ -448,7 +452,7 @@ def main() -> int:
         log("chat A:", assert_chat(MODEL_A)[:60])
         wait_no_resident(timeout=30)
         _, models = req("GET", "/api/v1/models")
-        model = next(m for m in models["models"] if m["ref"] == MODEL_A)
+        model = next(m for m in models["models"] if m["model"] == MODEL_A)
         assert model["preload"] == "preloaded" and model["resident"] == "stopped", model
         log("idle stop kept preload")
         log("restart after idle stop:", assert_chat(MODEL_A)[:60])
@@ -495,7 +499,7 @@ def main() -> int:
         assert box["done"].wait(30), "active stream did not end after daemon stop"
         proc = start_daemon("max1", max1_cfg, daemon_env(ld))
         _, models = req("GET", "/api/v1/models")
-        model = next(m for m in models["models"] if m["ref"] == MODEL_B)
+        model = next(m for m in models["models"] if m["model"] == MODEL_B)
         assert model["preload"] == "preloaded" and model["resident"] == "stopped", model
         wait_no_resident(timeout=15)
         log("restart with active stream: preload kept, resident stopped", box["error"])
@@ -507,9 +511,9 @@ def main() -> int:
         box = stream_in_thread(MODEL_B)
         assert box["started"].wait(120), "model B stream did not start"
         wait_active(MODEL_B)
-        status, body = req("POST", "/api/v1/models/unload", {"ref": MODEL_B}, timeout=30)
+        status, body = req("POST", "/api/v1/models/unload", {"model": MODEL_B}, timeout=30)
         assert status == 409 and body["error"]["code"] == "model_busy", (status, body)
-        status, body = req("POST", "/api/v1/models/unload", {"ref": MODEL_B, "wait_seconds": 1}, timeout=30)
+        status, body = req("POST", "/api/v1/models/unload", {"model": MODEL_B, "wait_seconds": 1}, timeout=30)
         # A warm 0.3B model can finish inside the 1 s window; the timeout path
         # itself is covered by the scheduler lifecycle unit test.
         if status == 200:
@@ -518,7 +522,7 @@ def main() -> int:
             log("busy unload 409/200 (stream finished in the wait window)")
         else:
             assert status == 409 and body["error"]["code"] == "model_busy", (status, body)
-            status, body = req("POST", "/api/v1/models/unload", {"ref": MODEL_B, "force": True}, timeout=120)
+            status, body = req("POST", "/api/v1/models/unload", {"model": MODEL_B, "force": True}, timeout=120)
             assert status == 200 and body["preload"] == "absent", (status, body)
             assert box["done"].wait(60), "forced stream did not end"
             log("busy unload 409/409/force ok, stream ended:", box["error"])

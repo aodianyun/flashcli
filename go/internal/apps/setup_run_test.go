@@ -80,10 +80,9 @@ func TestRunSetupScriptPrefersFullModelRef(t *testing.T) {
 	home := t.TempDir()
 	svc := &Service{Out: os.Stdout}
 	conn := Connection{
-		BaseURL:   "http://127.0.0.1:4567/v1",
-		APIKey:    "local",
-		Models:    []string{"hunyuan_05b_instruct_rtx"},
-		ModelRefs: []string{"xym/hunyuan_05b_instruct_rtx:1.0.0"},
+		BaseURL: "http://127.0.0.1:4567/v1",
+		APIKey:  "local",
+		Models:  []string{"xym/hunyuan_05b_instruct_rtx:1.0.0"},
 	}
 	script := SetupScript{
 		Key: "workbuddy", Kind: "python", URL: srv.URL,

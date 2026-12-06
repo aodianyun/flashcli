@@ -175,7 +175,7 @@ func TestGatewayCustomModelSelectionErrors(t *testing.T) {
 		[]byte(`{"model":"flashcli-bundle/other:1.0.0"}`))
 	assertGatewayError(t, rec, http.StatusBadRequest, "model_conflict")
 
-	rec = postGateway(t, s, "/v1/ocr", "application/json", []byte(`{"model":"demo:1"}`))
+	rec = postGateway(t, s, "/v1/ocr", "application/json", []byte(`{"model":"short"}`))
 	assertGatewayError(t, rec, http.StatusBadRequest, "invalid_model")
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/audio/spec", nil)
@@ -390,7 +390,9 @@ func TestGatewayModelsDetailOpenAIAndAnthropic(t *testing.T) {
 		t.Fatalf("invalid anthropic limit = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/v1/models/flashcli-bundle/missing:1.0.0", nil)
+	// A short name is not a valid model id. A valid but unlisted model id is
+	// resolved through the catalog (and may return 200) even when not cached.
+	req = httptest.NewRequest(http.MethodGet, "/v1/models/missing", nil)
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	assertGatewayError(t, rec, http.StatusNotFound, "model_not_found")

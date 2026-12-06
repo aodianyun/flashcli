@@ -261,8 +261,8 @@ func TestPlacementErrorAndEmit(t *testing.T) {
 	s.opts.Notify = func(event string, data map[string]any) {
 		gotEvent, gotData = event, data
 	}
-	s.emit("resident_started", map[string]any{"ref": "a:1"})
-	if gotEvent != "resident_started" || gotData["ref"] != "a:1" {
+	s.emit("resident_started", map[string]any{"model": "a:1"})
+	if gotEvent != "resident_started" || gotData["model"] != "a:1" {
 		t.Fatalf("emit = %q %v", gotEvent, gotData)
 	}
 }

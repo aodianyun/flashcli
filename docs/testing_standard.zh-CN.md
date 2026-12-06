@@ -46,7 +46,6 @@ tests/
 | `e2e/flashhub` | live FlashHub、PyPI、ModelScope、HuggingFace | 仅离线断言 |
 | `e2e/desktop` | 真实 Windows 窗口 + UI Automation | HTML 控制台/mock API |
 | `release` | 发布构建、安装器、安装脚本 | 普通功能断言 |
-| `release-windows` | 真实桌面 release 构建 + Inno Setup 编译 | mock 安装器或预置假产物 |
 
 Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 `//go:build bench` 或 `//go:build github`，不要用环境变量 `t.Skip`。
@@ -67,10 +66,56 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 | 真实 GPU 放置/淘汰 | `e2e/scheduler` | `scripts/test.sh scheduler` |
 | live FlashHub/PyPI 契约 | `e2e/flashhub` | `scripts/test.sh flashhub` |
 | 桌面 UI | `e2e/desktop` | `scripts/test.sh desktop` |
-| 发布产物/安装 | `release`、`release-windows` | `scripts/test.sh release`，然后 `python scripts/test.py release-windows` |
+| 发布产物/安装 | `release` target `gate` | `scripts/test.sh release --target gate` |
+| 平台安装包 | `release` target `linux`、`linux-arm64`、`windows` | `scripts/test.sh release --target <target>` |
 
 如果一个测试同时需要两个层级（例如“真实 daemon + fake GPU”），把它放在拥有该
 环境的较低层级，并给 profile 增加对应能力。
+
+发布流程是单一 `release` profile + target。直接运行 `release` 是当前宿主上最完整的
+运行：Linux 上跑完整门禁 + 原生包；amd64 主机还跑交叉 `linux-arm64`（`gate` +
+`linux` + `linux-arm64`，arm64 主机省略 `linux-arm64`）；Windows 上先在 WSL 跑同样的
+Linux targets，再跑本机 `windows` 打包。`--target` 收窄到
+指定 target，只有包含 `gate` 时才跑门禁。`--gpu` 强制调度矩阵并要求 `gate`（Windows
+会转发给 WSL 门禁）。每个 target 覆盖的模块和证据见
+[release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) §3。
+
+### 应用安装/准备验收
+
+任何涉及 `internal/apps`、`host.Pull`、应用管理接口或桌面应用流程的改动，都必须覆盖
+真实流程，不能只测 mock 的 `Prepare`：
+
+- 全新安装 → 准备 → 每个模型都出现在 `GET /api/v1/models`，`bundle_cached` 和
+  `weights_cached` 均为 true；应用状态为 `prepared`；
+- 应用状态是 `prepared` 但 bundle marker 被截断时重装：`AlreadyReady` 快捷路径必须
+  落到真实准备，`host.Pull` 修复 marker，模型重新可见；
+- 强制重装会重新执行 pull（不能相信之前的 `prepared` 标记）；
+- 取消安装 → `canceled`（不是 `failed`），之后重试成功；
+- 配置过程被中断的 `configuring` 回到 `prepared` 并提示重新配置；
+- uv wheel 缓存损坏能自动恢复（无需手动清缓存）；
+- Windows-only 应用可以在 Linux host 上准备；
+- 卸载默认保留模型缓存（`--purge-models` 才删除）。
+
+### flashserver 接口流程
+
+任何新增或修改的 flashserver 端点、请求字段或响应字段，除了 Go handler 单测，还必须
+通过真实 daemon 的 HTTP 接口驱动验证。验收测试放在 `integration/server` 和
+`integration/apps`，推理流程放在 `e2e/gateway`。按流程覆盖：
+
+- **模型磁盘流程**：preload → `GET /api/v1/models` → serve options → clean/unload。
+  请求使用 `model`；列表行返回规范化的 `model`（`namespace/model:version`）和仅用于展示
+  的 `bundle_ref`；job、调度行、日志、清理结果都使用 `model`；对外 payload 不再出现
+  `ref`/`refs`/`requested_model`。覆盖带版本/不带版本 preload（不带版本 = 本地最新缓存版本（不完整则修复），否则 catalog latest）、带版本 clean（单版本）与不带版本 clean（所有版本），
+  以及 catalog 不可用时的本地优先行为。用同一个 model+version 预置两个缓存 ref，断言
+  列表只返回一行；再用两个版本断言两行。`repo` 是高级解析 hint，不是缓存 key，不能为
+  同一 model+version 创建第二行。声明了不可能满足的 VRAM/RAM/GPU 需求的 preload 必须\n  返回 409 且不在 bundle 缓存中留下任何文件（准入只拉取 manifest）。
+- **应用流程**：安装 → 状态 → 应用配置（`setup.scripts`）→ 卸载（保留缓存）→ 重装 →
+  再配置。所有状态从 `/api/v1/apps*` 读取；应用模型只返回 `model`，setup 脚本收到的
+  是 model id（绝不是内部 bundle ref）。安装/准备 job 事件是用户可见的：事件 message
+  与应用日志行必须使用 model id，绝不包含内部 ref；用 model id 与 bundle ref 不同的
+  假 catalog 断言任何事件 message（以及失败文本）都不含 ref。
+- **推理流程**：用 model id 请求能到达 child 并返回同一 model id；bundle ref 被拒绝；
+  网关不返回 bundle-ref 响应头。
 
 ## 4. 编写测试
 
@@ -159,6 +204,10 @@ dist/test-reports/<profile>.json  profile、commit、要求、计数、耗时
 dist/test-reports/timings.jsonl   每次运行一行（所有 profile，成功和失败）
 ```
 
+`release` 的 `<profile>` 是报告标签：默认运行或显式 `--target gate` 为 `release`；
+显式指定 target 时为 `release-<targets>`（例如 `release-linux` 或
+`release-linux-linux-arm64`）。
+
 报告记录 `duration_s` 和 `phases`（`build`、`gofmt`、`pytest`、`go` 以及每条
 命令）。失败运行也会写报告和耗时行，并带上 `failed_phase`，因此慢的坏阶段同样
 可见。
@@ -178,7 +227,11 @@ bash scripts/test.sh dev --module models   # 或对应模块
 bash scripts/test.sh gateway               # 模块门禁
 bash scripts/test.sh scheduler
 bash scripts/test.sh pr                    # 合并前集成门禁
-bash scripts/test.sh release               # 仅发布前
+bash scripts/test.sh release               # 完整宿主发布：门禁 + 本机可用安装包
+bash scripts/test.sh release --target gate # 只跑门禁
+bash scripts/test.sh release --gpu         # 门禁 + 安装包，强制 GPU 矩阵
+bash scripts/test.sh release --target linux
+bash scripts/test.sh release --target windows
 ```
 
 不要每次改动都重跑 `release`。用 `--timings` 与之前的运行对比；如果简单改动让

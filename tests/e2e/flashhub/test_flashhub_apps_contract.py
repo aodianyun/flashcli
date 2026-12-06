@@ -8,9 +8,12 @@ This file is only collected by the ``flashhub``/``release`` profiles.
 from __future__ import annotations
 
 import json
+import re
 import urllib.request
 
 API = "https://flashhub-api.aodianyun.com/api/v1"
+# namespace/name[:version]; the version is optional and resolves to latest.
+MODEL_REF = re.compile(r"^[^/:]+/[^/:]+(?::[^/:]+)?$")
 
 
 def _get(url: str) -> dict:
@@ -41,9 +44,10 @@ def test_live_app_manifests_match_standard() -> None:
         assert data["model"]["bundles"], (org, name)
 
         for bundle in data["model"]["bundles"]:
-            ref = bundle["bundle"]
-            assert ":" in ref, (org, name, ref)
-            assert ref.count("/") >= 1, (org, name, ref)
+            # `model` is canonical; `bundle` is the legacy v1 alias.
+            ref = bundle.get("model") or bundle.get("bundle")
+            assert ref, (org, name, bundle)
+            assert MODEL_REF.fullmatch(ref), (org, name, ref)
 
         # Defaults must be resolvable (at least one default, or a first fallback).
         defaults = [b for b in data["model"]["bundles"] if b.get("default")]

@@ -24,6 +24,20 @@ func cliOutput(t *testing.T, args ...string) string {
 	return buf.String()
 }
 
+func refVersion(ref string) string {
+	if i := strings.LastIndex(ref, ":"); i >= 0 && i < len(ref)-1 {
+		return ref[i+1:]
+	}
+	return ""
+}
+
+func refName(ref string) string {
+	if i := strings.LastIndex(ref, ":"); i > 0 {
+		return ref[:i]
+	}
+	return ref
+}
+
 func writePresetMarker(t *testing.T, cacheKey, root, ref string) {
 	t.Helper()
 	dir := filepath.Join(os.Getenv("FLASHCLI_HOME"), "bundles", filepath.FromSlash(cacheKey))
@@ -32,6 +46,7 @@ func writePresetMarker(t *testing.T, cacheKey, root, ref string) {
 	}
 	blob, _ := json.Marshal(map[string]any{
 		"ref": ref, "bundle_root": root, "env_key": "sm89-cu124-linux-x86_64-py310",
+		"model_name": refName(ref), "model_version": refVersion(ref),
 	})
 	if err := os.WriteFile(filepath.Join(dir, ".flashcli_bundle.json"), blob, 0o644); err != nil {
 		t.Fatal(err)

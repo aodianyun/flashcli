@@ -20,7 +20,7 @@ MANIFEST = {
     "display_name": "Demo",
     "supported": {"os": ["linux", "darwin", "windows"], "arch": ["x86_64", "arm64"]},
     "install": {"commands": {"linux": MANIFEST_URL, "darwin": MANIFEST_URL, "windows": MANIFEST_URL}},
-    "model": {"bundles": [{"bundle": "a/one:1", "default": True, "serve": {"options": {}}}]},
+    "model": {"bundles": [{"model": "a/one:1", "default": True, "serve": {"options": {}}}]},
     "config": [],
 }
 

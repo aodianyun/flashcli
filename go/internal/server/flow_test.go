@@ -47,6 +47,7 @@ func newFlowServer(t *testing.T, l Launcher) *Server {
 	})
 	return &Server{
 		Source:        fakeSource{},
+		Catalog:       identityCatalog{},
 		Puller:        fakePuller{},
 		Jobs:          NewJobManager(),
 		Manager:       manager,
@@ -91,7 +92,7 @@ func TestModelLifecycleOverHTTP(t *testing.T) {
 	s := newFlowServer(t, &staticLauncher{endpoint: model.URL})
 	h := s.Handler()
 
-	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"ref":"demo:1","async":true}`)
+	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"model":"xym/demo:1.0.0","async":true}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("load = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -107,7 +108,7 @@ func TestModelLifecycleOverHTTP(t *testing.T) {
 	if len(body["loaded"].([]any)) != 0 {
 		t.Fatalf("preload started a resident: %s", rec.Body.String())
 	}
-	if m := findModel(t, body, "demo:1"); m == nil || m["preload"] != preloadReady {
+	if m := findModel(t, body, "xym/demo:1.0.0"); m == nil || m["preload"] != preloadReady {
 		t.Fatalf("model preload state = %v", m)
 	}
 
@@ -115,7 +116,7 @@ func TestModelLifecycleOverHTTP(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("load without ref = %d", rec.Code)
 	}
-	rec, _ = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"ref":"demo:1","force":true}`)
+	rec, _ = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"model":"xym/demo:1.0.0","force":true}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unload = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -129,7 +130,7 @@ func TestSystemLogsAndAssetsOverHTTP(t *testing.T) {
 	s := newFlowServer(t, &staticLauncher{endpoint: "http://127.0.0.1:1"})
 	h := s.Handler()
 
-	logPath := filepath.Join(s.LogDir, serveLogName("demo:1"))
+	logPath := filepath.Join(s.LogDir, serveLogName("xym/demo:1.0.0"))
 	if err := os.WriteFile(logPath, []byte("line1\nline2\nline3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -146,21 +147,21 @@ func TestSystemLogsAndAssetsOverHTTP(t *testing.T) {
 		t.Fatalf("version = %d", rec.Code)
 	}
 
-	rec, body = call(t, h, http.MethodGet, "/api/v1/logs?kind=model&ref=demo:1&lines=2", "")
-	if rec.Code != http.StatusOK || body["kind"] != "model" {
+	rec, body = call(t, h, http.MethodGet, "/api/v1/logs?kind=model&model=xym/demo:1.0.0&lines=2", "")
+	if rec.Code != http.StatusOK || body["kind"] != "model" || body["model"] != "xym/demo:1.0.0" {
 		t.Fatalf("model logs = %d: %s", rec.Code, rec.Body.String())
 	}
 	if lines := body["lines"].([]any); len(lines) != 2 || lines[1] != "line3" {
 		t.Fatalf("model log lines = %v", lines)
 	}
 	if rec, _ := call(t, h, http.MethodGet, "/api/v1/logs?kind=model", ""); rec.Code != http.StatusBadRequest {
-		t.Fatalf("model logs without ref = %d", rec.Code)
+		t.Fatalf("model logs without model = %d", rec.Code)
 	}
 	if rec, _ := call(t, h, http.MethodGet, "/api/v1/logs?kind=server&lines=1", ""); rec.Code != http.StatusOK {
 		t.Fatalf("server logs = %d", rec.Code)
 	}
 
-	rec, _ = call(t, h, http.MethodGet, "/api/v1/logs/download?kind=model&ref=demo:1", "")
+	rec, _ = call(t, h, http.MethodGet, "/api/v1/logs/download?kind=model&model=xym/demo:1.0.0", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "line3") {
 		t.Fatalf("download model log = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -190,7 +191,7 @@ func TestJobsOverHTTP(t *testing.T) {
 	s := newFlowServer(t, &staticLauncher{endpoint: "http://127.0.0.1:1"})
 	h := s.Handler()
 
-	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"ref":"demo:1"}`)
+	rec, body := call(t, h, http.MethodPost, "/api/v1/models/preload", `{"model":"xym/demo:1.0.0"}`)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("preload = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -203,6 +204,12 @@ func TestJobsOverHTTP(t *testing.T) {
 		rec, body = call(t, h, http.MethodGet, "/api/v1/jobs/"+id, "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("job = %d: %s", rec.Code, rec.Body.String())
+		}
+		if body["model"] != "xym/demo:1.0.0" {
+			t.Fatalf("job model = %v", body["model"])
+		}
+		if _, hasRef := body["ref"]; hasRef {
+			t.Fatalf("job must not expose a bundle ref: %s", rec.Body.String())
 		}
 		state, _ := body["state"].(string)
 		if state == "done" || state == "failed" {

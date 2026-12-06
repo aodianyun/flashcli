@@ -17,7 +17,7 @@ func TestRunProbes(t *testing.T) {
 			t.Fatalf("incomplete check: %+v", c)
 		}
 	}
-	for _, want := range []string{"python3", "nvidia-smi", "nvcc", "readelf"} {
+	for _, want := range []string{"python3", "nvidia-smi", "nvcc", "elf-inspector"} {
 		if !names[want] {
 			t.Fatalf("missing probe %q", want)
 		}

@@ -10,7 +10,7 @@
 > `register_routes(app)` 提供原生 `/v1/video/erase` 系列路由。它还会覆盖注册 `/v1/chat/completions` 和
 > `/v1/responses`，以加入 `erase` 扩展和进度 SSE；这些覆盖路由优先于 host 默认路由，并自行负责解析/SSE/错误
 > 形状。host 基础路由仍由 host 持有。flashserver `/v1` 网关会把这些路径（包括任务/文件 URL）透传到模型
-> serve 端点。body 不带 `model` 的自定义路径用 `?model=<full-ref>` 选择模型，见
+> serve 端点。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见
 > [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
 >
 > **通用规则不重复。** manifest/目录/entry/运行时/权重/发布规则见

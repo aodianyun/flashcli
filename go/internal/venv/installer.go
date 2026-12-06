@@ -59,13 +59,31 @@ func (in *Installer) CreateVenv(ctx context.Context, basePython, venvDir string)
 // Install installs pip-style *args* (including any -q / --index-url) into the
 // venv interpreter.
 func (in *Installer) Install(ctx context.Context, python string, args []string) error {
+	return in.install(ctx, python, args, false)
+}
+
+// InstallNoCache is Install with uv's cache disabled. A machine crash can leave
+// a partially written wheel in the uv cache (for example a 0-byte WHEEL file);
+// uv then keeps reusing it and every retry fails with "Invalid Wheel-Version".
+// Bypassing the cache for the retry re-extracts the real wheel from disk.
+func (in *Installer) InstallNoCache(ctx context.Context, python string, args []string) error {
+	return in.install(ctx, python, args, true)
+}
+
+func (in *Installer) install(ctx context.Context, python string, args []string, noCache bool) error {
 	if in.UV != "" {
 		argv := []string{in.UV, "pip", "install", "--python", python}
+		if noCache {
+			argv = append(argv, "--no-cache")
+		}
 		argv = append(argv, args...)
 		argv = append(argv, in.uvIndexArgs(args)...)
 		return in.Runner.Run(ctx, argv, in.env())
 	}
 	argv := []string{python, "-m", "pip", "install"}
+	if noCache {
+		argv = append(argv, "--no-cache-dir")
+	}
 	return in.Runner.Run(ctx, append(argv, args...), in.env())
 }
 

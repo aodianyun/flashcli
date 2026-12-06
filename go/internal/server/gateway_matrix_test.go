@@ -260,7 +260,7 @@ func TestGatewayJSONValidationIncludesOversizeBody(t *testing.T) {
 	rec = postGateway(t, s, "/v1/chat/completions", "application/json", []byte(`{}`))
 	assertGatewayError(t, rec, http.StatusBadRequest, "model_required")
 
-	rec = postGateway(t, s, "/v1/chat/completions", "application/json", []byte(`{"model":"demo:1"}`))
+	rec = postGateway(t, s, "/v1/chat/completions", "application/json", []byte(`{"model":"short"}`))
 	assertGatewayError(t, rec, http.StatusBadRequest, "invalid_model")
 
 	oversize := append([]byte(`{"model":"`+refStr+`","input":"`), bytes.Repeat([]byte("x"), gatewayMaxBody)...)

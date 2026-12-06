@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/errs"
 )
 
 // SetupOptions selects the setup scripts the user confirmed for this run.
@@ -148,15 +151,19 @@ func downloadSetupScript(ctx context.Context, url string) ([]byte, error) {
 	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("download setup script", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download setup script: HTTP %d", resp.StatusCode)
+		msg := fmt.Sprintf("download setup script: HTTP %d", resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return nil, errors.New(msg)
 	}
 	blob, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("read setup script", err)
 	}
 	if len(blob) == 0 {
 		return nil, fmt.Errorf("setup script is empty")
@@ -168,11 +175,9 @@ func downloadSetupScript(ctx context.Context, url string) ([]byte, error) {
 // split into argv tokens (v1 values must not contain spaces).
 func setupArgs(template []string, conn Connection) ([]string, error) {
 	model := ""
-	// Setup scripts must configure the app with the gateway's full bundle ref.
-	// Connection.Models is the short display id; ModelRefs is authoritative.
-	if len(conn.ModelRefs) > 0 {
-		model = conn.ModelRefs[0]
-	} else if len(conn.Models) > 0 {
+	// Setup scripts configure the app with the app-facing model id. Bundle refs
+	// are internal and must never be written into client configuration.
+	if len(conn.Models) > 0 {
 		model = conn.Models[0]
 	}
 	apiKey := conn.APIKey

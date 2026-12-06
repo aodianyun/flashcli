@@ -54,7 +54,7 @@ class _Engine:
 def _client(caps, engine=None):
     import fastapi  # noqa: F401
     import httpx  # noqa: F401
-    import multipart  # noqa: F401
+    import python_multipart  # noqa: F401
     from fastapi.testclient import TestClient
 
     from flashcli_bundle.infer.serve.app import build_app

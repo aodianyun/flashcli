@@ -4,7 +4,7 @@
 
 > **类别补充。** 通用 manifest、目录结构、权重、运行时与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）为准；本页只补充 OCR 专有要求。
 >
-> **网关透传。** OCR bundle 使用 `format_version: 4`、engine 模式、`ServeEngine`，并通过 `register_routes(app)` 提供原生 `/v1/ocr`、`/v1/ocr/batch`、`/v1/ocr/info` 路由。为加入 `ocr` 扩展和 OCR 专有流式语义，bundle 还会覆盖注册 `/v1/chat/completions` 和 `/v1/responses`；这些覆盖路由优先于 host 默认路由，并自行负责解析/SSE/错误形状。host 基础路由仍由 host 持有。flashserver `/v1` 网关会把这些路径透传到模型 serve 端点，因此同一个 base URL 同时暴露标准 OpenAI 路由和原生 OCR 路由。body 不带 `model` 的自定义路径用 `?model=<full-ref>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
+> **网关透传。** OCR bundle 使用 `format_version: 4`、engine 模式、`ServeEngine`，并通过 `register_routes(app)` 提供原生 `/v1/ocr`、`/v1/ocr/batch`、`/v1/ocr/info` 路由。为加入 `ocr` 扩展和 OCR 专有流式语义，bundle 还会覆盖注册 `/v1/chat/completions` 和 `/v1/responses`；这些覆盖路由优先于 host 默认路由，并自行负责解析/SSE/错误形状。host 基础路由仍由 host 持有。flashserver `/v1` 网关会把这些路径透传到模型 serve 端点，因此同一个 base URL 同时暴露标准 OpenAI 路由和原生 OCR 路由。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
 >
 > **通用规则不重复。** manifest/目录/entry/运行时/权重/发布规则见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)；engine 模式的 host 行为（标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。本文只补充 OCR 专有路由、schema、限制和验收。
 

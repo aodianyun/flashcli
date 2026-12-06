@@ -53,7 +53,6 @@ tests/
 | `e2e/flashhub` | live FlashHub, PyPI, ModelScope, HuggingFace | offline-only assertions |
 | `e2e/desktop` | real Windows window + UI Automation | HTML console/mock API |
 | `release` | real release builds, installers, install scripts | ordinary feature assertions |
-| `release-windows` | real desktop release build + Inno Setup compile | mocked installers or pre-baked artifacts |
 
 Go tests stay in the package they cover. Use `//go:build live`,
 `//go:build bench`, or `//go:build github` for opt-in external tests; never an
@@ -75,10 +74,67 @@ environment-variable `t.Skip`.
 | Real GPU placement/eviction | `e2e/scheduler` | `scripts/test.sh scheduler` |
 | Live FlashHub/PyPI contract | `e2e/flashhub` | `scripts/test.sh flashhub` |
 | Desktop UI | `e2e/desktop` | `scripts/test.sh desktop` |
-| Release artifact/install | `release`, `release-windows` | `scripts/test.sh release` then `python scripts/test.py release-windows` |
+| Release artifact/install | `release` target `gate` | `scripts/test.sh release --target gate` |
+| Platform package | `release` target `linux`, `linux-arm64`, `windows` | `scripts/test.sh release --target <target>` |
 
 If a test needs two tiers (for example “real daemon + fake GPU”), put it in the
 lowest tier that owns the environment and add a capability to the profile.
+
+The release workflow is one `release` profile with targets. Plain `release` is
+the most complete run for the current host: on Linux it runs the full gate plus
+the native package and, on an amd64 host, the cross arm64 package (`gate` +
+`linux` + `linux-arm64`; arm64 hosts omit `linux-arm64`); on Windows it runs the
+same Linux targets inside WSL, then the native `windows` package. `--target`
+narrows to exactly the named target(s) and runs the gate only when `gate` is
+included. `--gpu` makes the scheduler matrix mandatory and requires `gate` (on
+Windows it is forwarded to the WSL gate). See
+[release_verification_standard.md](release_verification_standard.md) §3 for the
+exact modules and evidence each target produces.
+
+### App install/prepare acceptance
+
+Any change to `internal/apps`, `host.Pull`, app management endpoints, or the
+desktop app flow must cover the real flow, not only a mocked `Prepare`:
+
+- fresh install → prepare → each model appears in `GET /api/v1/models` with
+  `bundle_cached` and `weights_cached` true; app state is `prepared`;
+- reinstall when app state says `prepared` but the bundle marker is truncated:
+  the `AlreadyReady` shortcut must fall through, `host.Pull` repairs the marker,
+  and the model becomes visible;
+- force reinstall re-runs pull (it must not trust the previous `prepared` flag);
+- cancel install → `canceled` (not `failed`), and a retry succeeds;
+- interrupted `configuring` returns to `prepared` with a retry hint;
+- a corrupted uv wheel cache recovers automatically (no manual cache clean);
+- a Windows-only app can be prepared on the Linux host;
+- uninstall keeps model caches unless `--purge-models` is set.
+
+### flashserver API flows
+
+Any new or changed flashserver endpoint, request field, or response field must
+also be driven through the real daemon over HTTP (not only a Go handler unit
+test). The acceptance tests live in `integration/server` and `integration/apps`;
+inference belongs in `e2e/gateway`. Cover each changed flow:
+
+- **Model disk:** preload → `GET /api/v1/models` → serve options → clean/unload.
+  Requests use `model`; the list row exposes normalized `model`
+  (`namespace/model:version`) plus the display-only `bundle_ref`; jobs, scheduler
+  rows, logs, and clean results use `model`; no `ref`/`refs`/`requested_model`
+  appears in an external payload. Cover versioned and versionless preload
+  (versionless = latest cached version, repaired if incomplete, else catalog latest), versioned clean
+  (one version) and versionless clean (all versions), and local-first behavior
+  when the catalog is unavailable. Seed two cached refs with the same
+  model+version and assert the list returns one row; reseed two versions and
+  assert two rows. `repo` is an advanced resolution hint, not a cache key; a
+  hint must not create a second row for the same model+version. A preload whose\n  manifest declares an impossible VRAM/RAM/GPU requirement must return 409 and\n  leave the bundle cache empty (the manifest is fetched alone for admission).
+- **App lifecycle:** install → status → run configuration (`setup.scripts`) →
+  uninstall (keep caches) → reinstall → configure. All state is read from
+  `/api/v1/apps*`; app models expose `model` only, and the setup script receives
+  the model id (never the internal bundle ref). Install/prepare job events are
+  user-facing: their message text and app log lines name the model id and never
+  the internal ref. Use a fake catalog where the model id differs from the
+  bundle ref, then assert no event message (or failure text) contains the ref.
+- **Inference:** a request by model id reaches the child and returns the model
+  id; a bundle ref is rejected; the gateway returns no bundle-ref header.
 
 ## 4. Writing a test
 
@@ -176,6 +232,10 @@ dist/test-reports/<profile>.json  profile, commit, requirements, counts, timings
 dist/test-reports/timings.jsonl   one line per run (all profiles, both outcomes)
 ```
 
+For `release`, `<profile>` is the report label: `release` for a default run or an
+explicit `--target gate`; `release-<targets>` for explicit target selections
+(for example `release-linux` or `release-linux-linux-arm64`).
+
 Each report records `duration_s` and a `phases` array (`build`, `gofmt`,
 `pytest`, `go`, and every command). A failed run still writes its report and
 timing line, with `failed_phase`, so a slow broken phase is visible too.
@@ -196,7 +256,11 @@ bash scripts/test.sh dev --module models   # or the owning module
 bash scripts/test.sh gateway               # module gate
 bash scripts/test.sh scheduler
 bash scripts/test.sh pr                    # integration gate, before merge
-bash scripts/test.sh release               # release gate only before publishing
+bash scripts/test.sh release               # full host release: gate + host packages
+bash scripts/test.sh release --target gate # gate only
+bash scripts/test.sh release --gpu         # gate + packages, GPU matrix required
+bash scripts/test.sh release --target linux
+bash scripts/test.sh release --target windows
 ```
 
 Do not rerun `release` after every edit. Use `--timings` to compare a change

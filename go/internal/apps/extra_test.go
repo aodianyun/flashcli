@@ -22,15 +22,15 @@ func TestManifestValidationErrors(t *testing.T) {
 		t.Fatalf("valid manifest rejected: %v", errs)
 	}
 	cases := map[string]func(*Manifest){
-		"format":     func(m *Manifest) { m.Format = "x" },
-		"version":    func(m *Manifest) { m.AppFormatVersion = 2 },
-		"name":       func(m *Manifest) { m.Name = "" },
-		"release":    func(m *Manifest) { m.Version = " " },
-		"os":         func(m *Manifest) { m.Supported.OS = nil },
-		"arch":       func(m *Manifest) { m.Supported.Arch = nil },
-		"commands":   func(m *Manifest) { m.Install.Commands = nil },
-		"bundles":    func(m *Manifest) { m.Model.Bundles = nil },
-		"bundle ref": func(m *Manifest) { m.Model.Bundles = []Bundle{{Bundle: ""}} },
+		"format":    func(m *Manifest) { m.Format = "x" },
+		"version":   func(m *Manifest) { m.AppFormatVersion = 2 },
+		"name":      func(m *Manifest) { m.Name = "" },
+		"release":   func(m *Manifest) { m.Version = " " },
+		"os":        func(m *Manifest) { m.Supported.OS = nil },
+		"arch":      func(m *Manifest) { m.Supported.Arch = nil },
+		"commands":  func(m *Manifest) { m.Install.Commands = nil },
+		"bundles":   func(m *Manifest) { m.Model.Bundles = nil },
+		"model ref": func(m *Manifest) { m.Model.Bundles = []Bundle{{}} },
 	}
 	for name, mutate := range cases {
 		m := base()
@@ -50,7 +50,7 @@ func TestInstallPreparesInOrderWithoutStarting(t *testing.T) {
 		mu.Unlock()
 	}}
 	svc, _ := newTestService(t, manifestJSON("a/one:1", "a/two:1"), launcher)
-	svc.Prepare = func(_ context.Context, ref string) error {
+	svc.Prepare = func(_ context.Context, _, ref string) error {
 		mu.Lock()
 		events = append(events, "prepare:"+ref)
 		mu.Unlock()
@@ -85,8 +85,10 @@ func TestInstallForceRerunsWithoutStarting(t *testing.T) {
 	if len(launcher.procs) != 0 {
 		t.Fatalf("install started %d models", len(launcher.procs))
 	}
-	if len(*prepared) != 1 {
-		t.Fatalf("already prepared bundle was pulled again: %v", *prepared)
+	// Force re-verifies the cache and repairs a corrupt bundle marker, so the
+	// model is prepared again (it still never starts a model process).
+	if len(*prepared) != 2 {
+		t.Fatalf("force reinstall prepared %d times, want 2: %v", len(*prepared), *prepared)
 	}
 }
 
