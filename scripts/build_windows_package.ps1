@@ -1,6 +1,7 @@
 param(
     [switch]$SkipClient,
     [switch]$SkipGo,
+    [switch]$ServerOnly,
     [string]$OutDir = "dist\windows",
     [string]$GoBin = ""
 )
@@ -53,7 +54,7 @@ if (-not (Get-Command "go" -ErrorAction SilentlyContinue)) {
 
 Write-Host "flashcli Windows package $Version"
 
-if (-not $SkipClient) {
+if (-not $SkipClient -and -not $ServerOnly) {
     Require-Command "cargo" "install the Rust MSVC toolchain (rustup default stable-x86_64-pc-windows-msvc)"
     Write-Host "[1/3] desktop client ..."
     $runningClient = Get-Process flashcli-desktop -ErrorAction SilentlyContinue
@@ -79,14 +80,16 @@ if (-not $SkipClient) {
         Pop-Location
     }
 }
-if (-not (Test-Path $ClientExe)) {
-    throw "missing $ClientExe; run without -SkipClient"
-}
-$bytes = [System.IO.File]::ReadAllBytes($ClientExe)
-$peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
-$subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
-if ($subsystem -ne 2) {
-    throw "desktop client subsystem is $subsystem; expected 2 (Windows GUI). Rebuild the release client."
+if (-not $ServerOnly) {
+    if (-not (Test-Path $ClientExe)) {
+        throw "missing $ClientExe; run without -SkipClient"
+    }
+    $bytes = [System.IO.File]::ReadAllBytes($ClientExe)
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
+    if ($subsystem -ne 2) {
+        throw "desktop client subsystem is $subsystem; expected 2 (Windows GUI). Rebuild the release client."
+    }
 }
 
 if (-not $SkipGo) {
@@ -127,17 +130,22 @@ if (-not $SkipGo) {
     foreach ($arch in @("amd64", "arm64")) {
         Build-Go "linux" $arch "flashcli" "flashcli-linux-$arch"
         Build-Go "linux" $arch "flashserver" "flashserver-linux-$arch"
+        Build-Go "linux" $arch "flashserver-agent" "flashserver-agent-linux-$arch"
         Build-Go "linux" $arch "flashserver-setup" "flashserver-setup-linux-$arch"
     }
     Build-Go "windows" "amd64" "flashserver-setup" "flashserver-setup-windows-amd64.exe"
+    Build-Go "windows" "amd64" "flashserver-agent" "flashserver-agent-windows-amd64.exe"
 
     $assets = @(
         "flashcli-linux-amd64",
         "flashcli-linux-arm64",
         "flashserver-linux-amd64",
         "flashserver-linux-arm64",
+        "flashserver-agent-linux-amd64",
+        "flashserver-agent-linux-arm64",
         "flashserver-setup-linux-amd64",
         "flashserver-setup-linux-arm64",
+        "flashserver-agent-windows-amd64.exe",
         "flashserver-setup-windows-amd64.exe"
     )
     $lines = foreach ($name in $assets) {
@@ -154,9 +162,55 @@ else {
 
 if (-not (Test-Path $Installer)) { throw "missing $Installer" }
 Write-Host "[3/3] Windows installer ..."
-& $Installer -DistDir "dist\go" -OutDir $OutDir
+& $Installer -DistDir "dist\go" -OutDir $OutDir -ServerOnly:$ServerOnly
 
-$setup = Get-ChildItem (Join-Path $Root $OutDir) -Filter "flashcli-desktop-setup-windows-amd64-v$Version.exe" -File |
+# Host-embed zip: setup + Linux payload + agent, plus the optional UI. Build it
+# once from the UI variant so a later headless build cannot overwrite it with a
+# UI-less zip.
+if (-not $ServerOnly) {
+    Write-Host "[embed] flashserver-embed-windows-amd64.zip ..."
+    $Tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+    if (-not $Tar) { throw "tar.exe not found; Windows 10 1803+ or bsdtar is required" }
+    $Stage = Join-Path $env:TEMP ("flashserver-embed-" + [guid]::NewGuid().ToString("N"))
+    $EmbedRoot = Join-Path $Stage "flashserver-embed-windows-amd64"
+    $Payload = Join-Path $EmbedRoot "payload"
+    try {
+        New-Item -ItemType Directory -Force -Path $Payload | Out-Null
+        Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $EmbedRoot "flashserver-setup.exe")
+        foreach ($name in @("flashcli-linux-amd64", "flashserver-linux-amd64", "flashserver-agent-windows-amd64.exe")) {
+            Copy-Item (Join-Path $GoDist $name) (Join-Path $Payload $name)
+        }
+        . (Join-Path $PSScriptRoot "bundle_wheel.ps1")
+        Build-BundleWheel -SourceDir (Join-Path $Root "flashcli-bundle") -DestDir $Payload | Out-Null
+
+        if (Test-Path $ClientExe) {
+            $Ui = Join-Path $EmbedRoot "ui"
+            New-Item -ItemType Directory -Force -Path $Ui | Out-Null
+            Copy-Item $ClientExe (Join-Path $Ui "flashcli-desktop.exe")
+            Copy-Item (Join-Path $Root "installer\windows\install-ui.ps1") (Join-Path $EmbedRoot "install-ui.ps1")
+        }
+        @"
+flashserver embed $Version (Windows amd64)
+
+1. Run: .\flashserver-setup.exe --backend wsl --bin-dir .\payload --agent
+2. Read %LOCALAPPDATA%\flashcli-desktop\agent\control.json for the control endpoint.
+3. Optional UI is under ui/.
+"@ | Set-Content -Encoding ascii (Join-Path $EmbedRoot "README.txt")
+
+        $EmbedOut = Join-Path $Root "dist\windows-embed"
+        New-Item -ItemType Directory -Force -Path $EmbedOut | Out-Null
+        $Zip = Join-Path $EmbedOut "flashserver-embed-windows-amd64.zip"
+        if (Test-Path $Zip) { Remove-Item $Zip -Force }
+        Compress-Archive -Path $EmbedRoot -DestinationPath $Zip
+        Write-Host "[embed] $Zip"
+    }
+    finally {
+        Remove-Item $Stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
+$setup = Get-ChildItem (Join-Path $Root $OutDir) -Filter $setupName -File |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $setup) { throw "installer output not found in $OutDir" }
 

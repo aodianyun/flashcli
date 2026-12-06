@@ -9,7 +9,11 @@
 # (Linux amd64 + Windows setup assets). -InstallSmoke requires an elevated shell.
 
 param(
-    [switch]$InstallSmoke
+    [switch]$InstallSmoke,
+    [switch]$ServerOnly,
+    [switch]$SkipClient,
+    [string]$OutDir = "",
+    [string]$ServerOutDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,6 +34,7 @@ $GoDist = Join-Path $Root "dist\go"
 $RequiredAssets = @(
     "flashcli-linux-amd64",
     "flashserver-linux-amd64",
+    "flashserver-agent-windows-amd64.exe",
     "flashserver-setup-windows-amd64.exe"
 )
 foreach ($name in $RequiredAssets) {
@@ -50,58 +55,78 @@ foreach ($name in $RequiredAssets) {
     }
 }
 
-$cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
-if (Test-Path $cargoBin) { $env:PATH = "$cargoBin;$env:PATH" }
-if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
-    $rustup = Join-Path $env:USERPROFILE ".rustup\toolchains"
-    if (Test-Path $rustup) {
-        foreach ($toolchain in Get-ChildItem $rustup -Directory) {
-            $bin = Join-Path $toolchain.FullName "bin"
-            if (Test-Path (Join-Path $bin "cargo.exe")) {
-                $env:PATH = "$bin;$env:PATH"
-                break
+# A checksum only proves the files match their own manifest. Verify the
+# injected version too, so a stale dist/go cannot be packaged under a new
+# pyproject version.
+$setupExe = Join-Path $GoDist "flashserver-setup-windows-amd64.exe"
+$goVersion = (& $setupExe --version | Out-String).Trim()
+if ($goVersion -ne $Version) {
+    throw "dist/go was built for $goVersion, expected $Version; rerun bash scripts/build_go.sh"
+}
+
+if (-not $ServerOnly -and -not $SkipClient) {
+    $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+    if (Test-Path $cargoBin) { $env:PATH = "$cargoBin;$env:PATH" }
+    if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
+        $rustup = Join-Path $env:USERPROFILE ".rustup\toolchains"
+        if (Test-Path $rustup) {
+            foreach ($toolchain in Get-ChildItem $rustup -Directory) {
+                $bin = Join-Path $toolchain.FullName "bin"
+                if (Test-Path (Join-Path $bin "cargo.exe")) {
+                    $env:PATH = "$bin;$env:PATH"
+                    break
+                }
             }
         }
     }
-}
-if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
-    throw "cargo not found; install the Rust MSVC toolchain"
-}
+    if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
+        throw "cargo not found; install the Rust MSVC toolchain"
+    }
 
-Write-Host "[1/3] desktop release build ..."
-Push-Location (Join-Path $Root "desktop")
-try {
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
+    Write-Host "[1/3] desktop release build ..."
+    Push-Location (Join-Path $Root "desktop")
     try {
-        & cargo build --release
-        $code = $LASTEXITCODE
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & cargo build --release
+            $code = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $previous
+        }
+        if ($code -ne 0) { throw "cargo build --release failed (exit $code)" }
     }
     finally {
-        $ErrorActionPreference = $previous
+        Pop-Location
     }
-    if ($code -ne 0) { throw "cargo build --release failed (exit $code)" }
-}
-finally {
-    Pop-Location
 }
 $ClientExe = Join-Path $Root "desktop\target\release\flashcli-desktop.exe"
-if (-not (Test-Path $ClientExe)) { throw "missing $ClientExe" }
-$bytes = [System.IO.File]::ReadAllBytes($ClientExe)
-$peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
-$subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
-if ($subsystem -ne 2) {
-    throw "desktop client subsystem is $subsystem; expected 2 (Windows GUI)"
+if (-not $ServerOnly) {
+    if (-not (Test-Path $ClientExe)) { throw "missing $ClientExe" }
+    $bytes = [System.IO.File]::ReadAllBytes($ClientExe)
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
+    if ($subsystem -ne 2) {
+        throw "desktop client subsystem is $subsystem; expected 2 (Windows GUI)"
+    }
 }
 
 Write-Host "[2/3] Inno Setup installer ..."
-$OutDir = "dist\windows"
+if ($ServerOnly -and $ServerOutDir) {
+    $OutDir = $ServerOutDir
+} elseif (-not $ServerOnly -and $OutDir) {
+    # keep the caller-provided UI directory
+} else {
+    $OutDir = if ($ServerOnly) { "dist\windows-server" } else { "dist\windows" }
+}
 $Out = Join-Path $Root $OutDir
 if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
-& (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -OutDir $OutDir
+& (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -SkipClient:$SkipClient -OutDir $OutDir
 if ($LASTEXITCODE -ne 0) { throw "build_windows_package.ps1 failed (exit $LASTEXITCODE)" }
 
-$setup = Get-ChildItem $Out -Filter "flashcli-desktop-setup-windows-amd64-v$Version.exe" -File |
+$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
+$setup = Get-ChildItem $Out -Filter $setupName -File |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $setup) { throw "installer output not found in $OutDir" }
 if ($setup.Length -lt 5MB) { throw "installer is unexpectedly small: $($setup.Length) bytes" }
@@ -122,6 +147,54 @@ Write-Host "Size:    $($setup.Length) bytes"
 Write-Host "SHA256:  $hash"
 Write-Host "Version: $versionText"
 
+$EmbedName = "flashserver-embed-windows-amd64.zip"
+$EmbedPath = Join-Path $Root "dist\windows-embed\$EmbedName"
+$EmbedHash = $null
+if (-not $ServerOnly) {
+    if (-not (Test-Path $EmbedPath)) { throw "missing Windows embed zip: $EmbedPath" }
+    if ((Get-Item $EmbedPath).Length -lt 5MB) { throw "Windows embed zip is unexpectedly small" }
+    $EmbedHash = (Get-FileHash $EmbedPath -Algorithm SHA256).Hash.ToLower()
+    $verifyDir = Join-Path $env:TEMP ("flashcli-embed-verify-" + [guid]::NewGuid().ToString("N"))
+    try {
+        Expand-Archive -Path $EmbedPath -DestinationPath $verifyDir -Force
+        foreach ($rel in @(
+            "flashserver-embed-windows-amd64\flashserver-setup.exe",
+            "flashserver-embed-windows-amd64\payload\flashcli-linux-amd64",
+            "flashserver-embed-windows-amd64\payload\flashserver-linux-amd64",
+            "flashserver-embed-windows-amd64\payload\flashserver-agent-windows-amd64.exe",
+            "flashserver-embed-windows-amd64\install-ui.ps1"
+        )) {
+            if (-not (Test-Path (Join-Path $verifyDir $rel))) { throw "Windows embed zip missing: $rel" }
+        }
+    }
+    finally {
+        Remove-Item $verifyDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Exercise the real setup binary against the exact payload layout the Inno
+# installer creates. This catches renamed-payload regressions without elevation.
+$checkDir = Join-Path $env:TEMP ("flashcli-assets-check-" + [guid]::NewGuid().ToString("N"))
+try {
+    New-Item -ItemType Directory -Force -Path $checkDir | Out-Null
+    Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $checkDir "flashserver-setup.exe")
+    Copy-Item (Join-Path $GoDist "flashserver-agent-windows-amd64.exe") (Join-Path $checkDir "flashserver-agent.exe")
+    Copy-Item (Join-Path $GoDist "flashcli-linux-amd64") (Join-Path $checkDir "flashcli-linux-amd64")
+    Copy-Item (Join-Path $GoDist "flashserver-linux-amd64") (Join-Path $checkDir "flashserver-linux-amd64")
+    $setupCheck = Join-Path $GoDist "flashserver-setup-windows-amd64.exe"
+    $checkOutput = & $setupCheck --check-assets --backend wsl --bin-dir $checkDir --agent 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "setup --check-assets failed: $($checkOutput -join ' ')"
+    }
+    if (-not (($checkOutput -join "`n") -match "assets ok:")) {
+        throw "setup --check-assets did not report success: $($checkOutput -join ' ')"
+    }
+    Write-Host "[ok] payload assets recognized by setup"
+}
+finally {
+    Remove-Item $checkDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 $SmokePassed = $false
 if ($InstallSmoke) {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -131,14 +204,52 @@ if ($InstallSmoke) {
     $InstallDir = Join-Path $env:TEMP ("flashcli-installer-smoke-" + [guid]::NewGuid().ToString("N"))
     Write-Host "Installing into $InstallDir ..."
     $proc = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
-        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=", "/DIR=$InstallDir"
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=", "/DIR=`"$InstallDir`""
     )
     if ($proc.ExitCode -ne 0) { throw "installer exited $($proc.ExitCode)" }
+
+    # The installer only reports success after setup has configured WSL and
+    # started the runtime; verify that path instead of trusting the exit code.
+    $ApiURL = "http://localhost:8790"
+    $apiFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\api-url.txt"
+    if (Test-Path $apiFile) { $ApiURL = (Get-Content $apiFile -Raw).Trim() }
+    $health = $null
+    for ($i = 0; $i -lt 60; $i++) {
+        try { $health = Invoke-RestMethod -Uri "$ApiURL/health" -TimeoutSec 3; break }
+        catch { Start-Sleep -Seconds 2 }
+    }
+    if (-not $health -or $health.status -ne "ok") {
+        throw "runtime health check failed: $ApiURL/health"
+    }
+    $distro = "flashserver_ubuntu"
+    $distroFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\distro.txt"
+    if (Test-Path $distroFile) { $distro = (Get-Content $distroFile -Raw).Trim() }
+    # The Windows backend installs the control plane as a Windows logon task
+    # (`flashserver-agent.exe`); only `flashserver` is a WSL systemd unit. The
+    # agent is verified through its control endpoint below.
+    $state = (& wsl.exe -d $distro -u root systemctl is-active flashserver 2>&1 | Out-String).Trim()
+    if ($state -ne "active") {
+        throw "runtime service flashserver is not active in WSL: $state"
+    }
+    $control = Join-Path $env:LOCALAPPDATA "flashcli-desktop\agent\control.json"
+    for ($i = 0; $i -lt 30 -and -not (Test-Path $control); $i++) { Start-Sleep -Seconds 1 }
+    if (-not (Test-Path $control)) { throw "missing control endpoint: $control" }
+    $ctl = Get-Content $control -Raw | ConvertFrom-Json
+    $runtimeStatus = Invoke-RestMethod -Uri "$($ctl.control_url)/v1/runtime/status" `
+        -Headers @{ "X-Flashcli-Token" = $ctl.token } -TimeoutSec 10
+    if ($runtimeStatus.state -ne "ready") {
+        throw "Agent reports state '$($runtimeStatus.state)' instead of ready"
+    }
+    Write-Host "[ok] runtime ready through the Agent"
+
     $checks = @{
-        "flashcli-desktop.exe" = $ClientExe
         "payload\flashserver-setup.exe" = (Join-Path $GoDist "flashserver-setup-windows-amd64.exe")
+        "payload\flashserver-agent.exe" = (Join-Path $GoDist "flashserver-agent-windows-amd64.exe")
         "payload\flashcli-linux-amd64" = (Join-Path $GoDist "flashcli-linux-amd64")
         "payload\flashserver-linux-amd64" = (Join-Path $GoDist "flashserver-linux-amd64")
+    }
+    if (-not $ServerOnly) {
+        $checks["flashcli-desktop.exe"] = $ClientExe
     }
     foreach ($rel in $checks.Keys) {
         $installed = Join-Path $InstallDir $rel
@@ -147,8 +258,8 @@ if ($InstallSmoke) {
         $got = (Get-FileHash $installed -Algorithm SHA256).Hash.ToLower()
         if ($got -ne $want) { throw "installed payload hash mismatch: $rel" }
     }
-    $bundleTar = Join-Path $InstallDir "payload\flashcli-bundle.tar.gz"
-    if (-not (Test-Path $bundleTar)) { throw "installed payload missing: flashcli-bundle.tar.gz" }
+    $bundleWheel = Get-ChildItem (Join-Path $InstallDir "payload") -Filter "flashcli_bundle-*.whl" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $bundleWheel) { throw "installed payload missing: flashcli_bundle-*.whl" }
     $uninstall = Join-Path $InstallDir "unins000.exe"
     if (Test-Path $uninstall) {
         Start-Process -FilePath $uninstall -Wait -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") | Out-Null
@@ -160,7 +271,7 @@ else {
     Write-Host "[i] installer build verified; pass -InstallSmoke in an elevated shell to install it"
 }
 
-$Evidence = Join-Path $Root "dist\windows-package.json"
+$Evidence = Join-Path $Root $(if ($ServerOnly) { "dist\windows-server-package.json" } else { "dist\windows-package.json" })
 $record = [ordered]@{
     version = $Version
     name = $setup.Name
@@ -168,7 +279,14 @@ $record = [ordered]@{
     install_smoke = $SmokePassed
     built_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 }
+if ($EmbedHash) {
+    $record.embed = [ordered]@{
+        name = $EmbedName
+        sha256 = $EmbedHash
+    }
+}
 [System.IO.File]::WriteAllText($Evidence, ($record | ConvertTo-Json) + "`n")
 Write-Host "Evidence: $Evidence"
 
 Write-Host "[ok] Windows package $Version"
+exit 0

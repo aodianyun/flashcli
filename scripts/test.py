@@ -3,7 +3,11 @@
 
 Profiles select (tier, module) paths and an environment contract. The runner
 preflights required capabilities, runs pytest/go/cargo/commands, and fails when
-a selected test is skipped.
+a selected test is skipped. The `release` profile is one profile with
+`--target gate|linux|linux-arm64|windows` and `--gpu`. Without `--target` it
+runs every target applicable to the current host: Linux runs gate + linux +
+linux-arm64; Windows runs the Linux targets inside WSL, then the native windows
+package. `--target` narrows the run to exactly the named targets.
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ import glob
 import json
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -39,9 +44,21 @@ def load_data() -> dict:
     return json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
 
 
-def resolve_profiles(names: list[str], data: dict) -> list[dict]:
+def host_arch() -> str:
+    raw = platform.machine().lower()
+    if raw in {"x86_64", "amd64"}:
+        return "amd64"
+    if raw in {"aarch64", "arm64"}:
+        return "arm64"
+    return raw
+
+
+def resolve_profiles(
+    names: list[str], data: dict, targets: list[str], gpu: bool
+) -> tuple[list[dict], list[str]]:
     profiles = data["profiles"]
     resolved: list[dict] = []
+    selected_targets: list[str] = []
 
     def merge(base: dict, child: dict) -> dict:
         out = dict(base)
@@ -65,9 +82,213 @@ def resolve_profiles(names: list[str], data: dict) -> list[dict]:
             return merged
         return dict(raw)
 
+    def target_profile(name: str, raw: dict) -> dict:
+        nonlocal selected_targets
+        if targets:
+            unknown = [t for t in targets if t not in raw["targets"]]
+            if unknown:
+                raise ProfileError(
+                    f"unknown release target(s): {', '.join(unknown)}; "
+                    f"choose from {', '.join(raw['targets'])}"
+                )
+            chosen = list(targets)
+        else:
+            current = platform.system().lower()
+            arch = host_arch()
+            chosen = [
+                target
+                for target, block in raw["targets"].items()
+                if (not block.get("platform") or block["platform"] == current)
+                and (not block.get("host_arch") or block["host_arch"] == arch)
+            ]
+            if not chosen:
+                raise ProfileError(
+                    f"the release profile has no target for host {current!r}; "
+                    f"targets: {', '.join(raw['targets'])}"
+                )
+        if gpu and "gate" not in chosen:
+            raise ProfileError("--gpu requires the release `gate` target")
+        merged: dict = {"budget_s": 0}
+        for target in chosen:
+            merged = merge(merged, raw["targets"][target])
+        merged["budget_s"] = max(
+            int(raw["targets"][target].get("budget_s", 0)) for target in chosen
+        )
+        merged["targets"] = chosen
+        platforms = {
+            raw["targets"][target].get("platform")
+            for target in chosen
+            if raw["targets"][target].get("platform")
+        }
+        if len(platforms) > 1:
+            raise ProfileError(
+                "cannot mix release targets for different platforms: "
+                + ", ".join(sorted(platforms))
+            )
+        arches = {
+            raw["targets"][target].get("host_arch")
+            for target in chosen
+            if raw["targets"][target].get("host_arch")
+        }
+        if len(arches) > 1:
+            raise ProfileError(
+                "cannot mix release targets for different host architectures: "
+                + ", ".join(sorted(arches))
+            )
+        if gpu:
+            merged["requires"] = list(
+                dict.fromkeys([*merged.get("requires", []), "gpu", "native_host_abi"])
+            )
+            merged["gpu_required"] = True
+        selected_targets = chosen
+        return merged
+
     for name in names:
-        resolved.append(one(name, set()))
-    return resolved
+        raw = profiles[name]
+        if "targets" in raw:
+            resolved.append(target_profile(name, raw))
+        else:
+            if targets:
+                raise ProfileError("--target is only valid for the release profile")
+            if gpu:
+                raise ProfileError("--gpu is only valid for the release gate")
+            resolved.append(one(name, set()))
+    return resolved, selected_targets
+
+
+def release_target_plan(
+    data: dict, requested: list[str], gpu: bool, host: str
+) -> tuple[list[str], list[str], list[str]]:
+    """Split release targets for a Windows host.
+
+    On Windows the Linux targets must run inside WSL; the windows target runs
+    natively. Linux hosts use the normal single-host resolution path.
+    """
+    raw = data["profiles"]["release"]["targets"]
+    if requested:
+        chosen = list(requested)
+        unknown = [t for t in chosen if t not in raw]
+        if unknown:
+            raise ProfileError(
+                f"unknown release target(s): {', '.join(unknown)}; "
+                f"choose from {', '.join(raw)}"
+            )
+    elif host == "windows":
+        # A Windows release host is expected to have WSL: run the complete
+        # Linux gate/package set there, then the native Windows package.
+        arch = host_arch()
+        chosen = [
+            target
+            for target, block in raw.items()
+            if not block.get("host_arch") or block["host_arch"] == arch
+        ]
+    else:
+        chosen = [
+            target
+            for target, block in raw.items()
+            if not block.get("platform") or block["platform"] == host
+        ]
+    if gpu and "gate" not in chosen:
+        raise ProfileError("--gpu requires the release `gate` target")
+    linux_targets = [t for t in chosen if raw[t].get("platform") == "linux"]
+    windows_targets = [t for t in chosen if raw[t].get("platform") == "windows"]
+    other = [t for t in chosen if not raw[t].get("platform")]
+    if other:
+        raise ProfileError(
+            "release target(s) without a platform cannot be split on Windows: "
+            + ", ".join(other)
+        )
+    return chosen, linux_targets, windows_targets
+
+
+def dedupe_commands(commands: list[list[str]]) -> list[list[str]]:
+    """Run an identical command only once when merged targets share a step."""
+    out: list[list[str]] = []
+    seen: set[tuple[str, ...]] = set()
+    for argv in commands:
+        key = tuple(str(item) for item in argv)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(argv)
+    return out
+
+
+def _preferred_wsl_distro(exe: str) -> str:
+    """Pick the release distro, preferring Ubuntu 24.04 when available."""
+    try:
+        proc = subprocess.run(
+            [exe, "-l", "-q"], capture_output=True, timeout=20
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    text = (proc.stdout or b"").decode("utf-16-le", errors="ignore")
+    names = [
+        line.replace("\ufeff", "").strip().strip("\x00")
+        for line in text.splitlines()
+    ]
+    names = [name for name in names if name]
+    for preferred in ("Ubuntu-24.04", "Ubuntu-22.04"):
+        if preferred in names:
+            return preferred
+    return ""
+
+
+def _wsl_base() -> list[str]:
+    exe = shutil.which("wsl.exe") or shutil.which("wsl")
+    if not exe:
+        raise ProfileError(
+            "Windows release requires WSL; install/enable WSL and retry "
+            "(optionally set FLASHCLI_WSL_DISTRO)"
+        )
+    cmd = [exe]
+    distro = os.environ.get("FLASHCLI_WSL_DISTRO", "").strip()
+    if not distro:
+        # The Windows default WSL distro may be unrelated (for example a
+        # CentOS image); release needs the Ubuntu ABI used by the scheduler
+        # bundles. Prefer Ubuntu 24.04 when it is installed.
+        distro = _preferred_wsl_distro(exe)
+    if distro:
+        cmd.extend(["-d", distro])
+    # Linux package release smoke needs root (dpkg/systemctl). Default the
+    # delegated release child to root; FLASHCLI_WSL_USER can override for a
+    # custom image, but install smoke will then fail unless that user can
+    # install packages.
+    user = os.environ.get("FLASHCLI_WSL_USER", "root").strip()
+    if user:
+        cmd.extend(["-u", user])
+    return cmd
+
+
+def _wsl_path() -> str:
+    cmd = [*_wsl_base(), "-e", "wslpath", "-a", str(ROOT)]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise ProfileError(
+            "cannot translate the repository path for WSL: "
+            + (proc.stderr.strip() or "wslpath failed")
+        )
+    return proc.stdout.strip().splitlines()[-1]
+
+
+def run_release_in_wsl(args, targets: list[str]) -> int:
+    root = _wsl_path()
+    child = (
+        f"cd {shlex.quote(root)} && export PATH=/usr/lib/wsl/lib:$PATH"
+        f" && python3 scripts/test.py release --target {shlex.quote(','.join(targets))}"
+    )
+    if args.gpu:
+        child += " --gpu"
+    if args.no_build:
+        child += " --no-build"
+    if args.allow_skips:
+        child += " --allow-skips"
+    for module in args.module:
+        child += " --module " + shlex.quote(module)
+    cmd = [*_wsl_base(), "-e", "bash", "-lc", child]
+    print("[release] Windows host: delegating Linux targets to WSL: " + ", ".join(targets), flush=True)
+    print("+ " + " ".join(cmd), flush=True)
+    return subprocess.run(cmd, cwd=ROOT).returncode
 
 
 def expand_patterns(patterns: list[str], modules: dict, module_names: list[str]) -> set[Path]:
@@ -154,7 +375,7 @@ def append_timing(report: dict) -> None:
     record = {
         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "commit": report.get("commit", ""),
-        "profile": "-".join(report.get("profile") or []),
+        "profile": report.get("label") or "-".join(report.get("profile") or []),
         "modules": report.get("modules") or [],
         "ok": report.get("ok", False),
         "failed_phase": report.get("failed_phase"),
@@ -185,24 +406,90 @@ def show_timing_history(limit: int = TIMING_HISTORY) -> int:
     return 0
 
 
+def command_phase(argv: list[str]) -> str:
+    """Name a command phase by its script, not the shell it runs under."""
+    script = next((x for x in argv[1:] if x and not x.startswith("-")), "")
+    return "command:" + Path(script or argv[0]).stem
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profiles", nargs="*", help="profile name(s), e.g. pr, gateway scheduler")
     parser.add_argument("--module", action="append", default=[], help="intersect with module globs")
+    parser.add_argument(
+        "--target",
+        action="append",
+        default=[],
+        help="release target: gate, linux, linux-arm64, windows; default is every host-applicable target; repeat or comma-separate",
+    )
+    parser.add_argument(
+        "--gpu",
+        action="store_true",
+        help="require the real GPU scheduler matrix for the release gate",
+    )
     parser.add_argument("--no-build", action="store_true", help="reuse existing dist/go binaries")
     parser.add_argument("--allow-skips", action="store_true", help="do not fail on skipped tests")
     parser.add_argument("--list", action="store_true", help="print selected files and exit")
     parser.add_argument("--timings", action="store_true", help="print recent profile timings and exit")
     args = parser.parse_args()
+    if args.module and "release" in args.profiles and not args.list:
+        parser.error(
+            "--module cannot be combined with the release profile; the release gate must run every selected test"
+        )
 
     if args.timings:
         return show_timing_history()
     if not args.profiles:
         parser.error("at least one profile is required (or use --timings)")
 
+    raw_targets = list(
+        dict.fromkeys(
+            item.strip()
+            for value in args.target
+            for item in value.split(",")
+            if item.strip()
+        )
+    )
     data = load_data()
-    profiles = resolve_profiles(args.profiles, data)
+
+    # Windows release hosts run the Linux gate/packages inside WSL and the
+    # Windows package natively. Linux hosts never attempt Windows targets.
+    local_gpu = args.gpu
+    if (
+        args.profiles == ["release"]
+        and platform.system().lower() == "windows"
+        and not args.list
+    ):
+        _, linux_targets, windows_targets = release_target_plan(
+            data, raw_targets, args.gpu, "windows"
+        )
+        if windows_targets:
+            # Fail before the expensive WSL run when the native Windows
+            # prerequisites (for example an elevated shell) are missing.
+            local_profiles, _ = resolve_profiles(
+                ["release"], data, windows_targets, False
+            )
+            local_missing = missing_requirements(
+                local_profiles[0].get("requires", [])
+            )
+            if local_missing:
+                raise ProfileError("missing requirements: " + "; ".join(local_missing))
+        if linux_targets:
+            code = run_release_in_wsl(args, linux_targets)
+            if code != 0:
+                return code
+        if not windows_targets:
+            return 0
+        raw_targets = windows_targets
+        local_gpu = False
+
+    profiles, release_targets = resolve_profiles(args.profiles, data, raw_targets, local_gpu)
     label = "-".join(args.profiles)
+    if release_targets:
+        if not raw_targets or release_targets == ["gate"]:
+            label = "release"
+        else:
+            label = "release-" + "-".join(release_targets)
     if args.module:
         label += "-" + "-".join(args.module)
 
@@ -280,6 +567,7 @@ def main() -> int:
     modules = list(dict.fromkeys(modules))
     go_packages = list(dict.fromkeys(go_packages)) or ["./..."]
     go_tags = list(dict.fromkeys(go_tags))
+    commands = dedupe_commands(commands)
 
     profile_module_paths: list[str] = []
     for name in modules:
@@ -298,13 +586,23 @@ def main() -> int:
         raise ProfileError("profile selected no tests or commands")
 
     env = dict(os.environ)
+    # WSL exposes the Windows NVIDIA driver here, not always on PATH. Keep the
+    # capability probe and the scheduler/E2E children on the same PATH.
+    env["PATH"] = "/usr/lib/wsl/lib:" + env.get("PATH", "")
     env["FLASHCLI_TEST_PROFILE"] = ",".join(args.profiles)
+    if release_targets:
+        env["FLASHCLI_TEST_TARGET"] = ",".join(release_targets)
     env["FLASHCLI_TEST_STRICT"] = "0" if args.allow_skips else "1"
     env.setdefault("FLASHCLI_ACCEPTANCE_HOME", "/tmp/flashcli-acceptance")
     env.setdefault("PYTHONUNBUFFERED", "1")
 
+    release_gate = "gate" in release_targets
     report: dict = {
         "profile": args.profiles,
+        "label": label,
+        "targets": release_targets,
+        "gpu_required": bool(args.gpu),
+        "release_gate": release_gate,
         "modules": args.module,
         "commit": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
         "platform": platform.platform(),
@@ -353,7 +651,7 @@ def main() -> int:
             print(proc.stdout + proc.stderr, file=sys.stderr)
             return finish(proc.returncode, "build")
 
-    if build_bins:
+    if build_bins and not args.no_build:
         env.setdefault("FLASHCLI_GO_BIN", str(ROOT / "dist" / "go" / "flashcli-linux-amd64"))
         env.setdefault("FLASHSERVER_BIN", str(ROOT / "dist" / "go" / "flashserver-linux-amd64"))
 
@@ -425,12 +723,13 @@ def main() -> int:
         at = time.time()
         proc = run(argv, env, stream=True)
         elapsed = round(time.time() - at, 2)
-        phase("command:" + Path(argv[0]).stem, at)
+        phase_name = command_phase(argv)
+        phase(phase_name, at)
         report["commands"].append({"argv": argv, "exit": proc.returncode, "duration_s": elapsed})
         if proc.returncode != 0:
-            return finish(proc.returncode, "command:" + Path(argv[0]).stem)
+            return finish(proc.returncode, phase_name)
 
-    if ("release" in args.profiles or "release-gpu" in args.profiles) and not args.allow_skips:
+    if release_gate and not args.allow_skips:
         marker = ROOT / "dist" / "e2e-pass.json"
         marker.parent.mkdir(parents=True, exist_ok=True)
         pytest_skipped = (report.get("pytest") or {}).get("skipped", 0)
@@ -443,7 +742,9 @@ def main() -> int:
                     "network": True,
                     "strict": True,
                     "skipped": pytest_skipped + go_skipped,
-                    "profile": label,
+                    "profile": "release",
+                    "targets": release_targets,
+                    "gpu_required": bool(args.gpu),
                     "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 },
                 ensure_ascii=False,

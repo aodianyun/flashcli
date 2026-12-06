@@ -35,6 +35,7 @@ skip；不在 profile 中的测试**不收集**。
 | `flashcli-bundle` 可编辑安装 | `pip install -e "./flashcli-bundle[infer,test]"`。 |
 | Rust MSVC（仅桌面端） | 在 `desktop/` 执行 `cargo test`。 |
 | Linux 或 WSL | 集成和端到端测试运行真实 Linux 二进制。 |
+| root / 管理员 shell | release 打包 target 会安装原生包做强制 smoke；Windows release 使用管理员 shell，WSL 默认以 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。 |
 | NVIDIA GPU（scheduler profile） | `nvidia-smi` 必须能看到设备。 |
 | 网络（flashhub/release） | FlashHub、ModelScope、HuggingFace、PyPI。 |
 
@@ -90,18 +91,16 @@ Go 测试保留在对应 package 下（`go/internal/*`）。聚焦 profile 使�
 | Profile | 选择 | 要求 | 用途 |
 |---|---|---|---|
 | `dev` | `unit/**`、`contract/**` | Go、C 编译器、test extras | 每次修改 |
-| `pr` | unit、contract、integration | Linux、dev 二进制 | PR / 合并 `dev` 前 |
+| `pr` | unit、contract、integration | Linux、Python 3.12、dev 二进制 | PR / 合并 `dev` 前 |
 | `gateway` | gateway 模块 | Linux、dev 二进制 | 网关/API 改动 |
 | `scheduler` | scheduler 模块 + 真实 GPU 脚本 | GPU、dev 二进制 | 调度/网关放置改动 |
-| `heavy` | unit、contract、integration、gateway、bundle | Linux、test extras | 合并 `main` / RC 前 |
+| `heavy` | unit、contract、integration、gateway、bundle | Linux、Python 3.12、test extras | 合并 `main` / RC 前 |
 | `flashhub` | live FlashHub、PyPI、ModelScope、HuggingFace | 网络 | nightly / 发布前 |
 | `github` | uv GitHub release fallback | GitHub 可达 | GitHub fallback 改动 |
 | `runtime` | runtime 矩阵 | root、C 编译器 | 安装/runtime 改动 |
 | `flashrt` | FlashRT ABI echo | FlashRT 头文件 | native ABI 改动 |
 | `desktop` | 真实 Windows UI Automation，拆分为 preload/unload、UI、scheduler 流程（每流程超时） | Windows、已构建 exe、GPU、三个已缓存 serve 模型 | 桌面端改动 |
-| `release-windows` | 真实桌面 release 构建 + Inno Setup 安装包 | Windows、cargo、Inno Setup 6 | Windows 打包门禁 |
-| `release` | unit、contract、integration、gateway、bundle、flashhub、release；检测到 GPU 时自动加入调度矩阵 | 网络 + Linux；GPU 可选 | 发布门禁 |
-| `release-gpu` | `release` 且**强制要求** GPU 调度矩阵 | GPU | GPU 机器上的发布门禁；无 GPU 直接失败 |
+| `release` | 单一 profile + target：`gate`（unit、contract、integration、gateway、bundle、flashhub、release、桌面 `cargo test`，检测到 GPU 时自动加入调度矩阵）；`linux` / `linux-arm64` / `windows`（平台打包）。直接运行 `release` 会跑门禁 + 当前宿主的全部适用打包 target；`--target` 收窄运行范围 | 按 target 决定 | 发布门禁与平台打包 |
 | `bench` | benchmark 辅助 | — | 手动性能工作 |
 | `coverage` | 所有 Go 包 | Go | 高风险改动前的覆盖率审查 |
 
@@ -117,11 +116,47 @@ bash scripts/test.sh flashhub
 bash scripts/test.sh github
 bash scripts/test.sh runtime
 bash scripts/test.sh desktop
-bash scripts/test.sh release
+bash scripts/test.sh release                       # Linux amd64：gate + linux + linux-arm64
+bash scripts/test.sh release --target gate         # 只跑门禁
+bash scripts/test.sh release --gpu                 # 选中 target 必须包含 gate
+bash scripts/test.sh release --target linux
+bash scripts/test.sh release --target linux-arm64
+python scripts/test.py release                     # Windows：WSL 跑 Linux target + 本机 windows
+python scripts/test.py release --target windows    # Windows：只跑本机打包
 bash scripts/test.sh coverage
 bash scripts/test.sh gateway scheduler
 bash scripts/test.sh pr --module gateway
 ```
+
+`release` 是一个 profile，不是一组 profile。直接运行 `release` 是**当前宿主上最完整的
+运行**：
+
+- `release`（Linux amd64）：`gate` + `linux` + `linux-arm64`。先跑完整宿主门禁
+  （检测到 GPU 时自动运行调度矩阵），再构建原生 amd64 包和交叉 arm64 包。
+- `release`（Linux arm64）：`gate` + `linux`；原生 `linux` target 已构建 arm64，
+  因此省略交叉 `linux-arm64` target。
+- `release`（Windows）：先在 WSL 中运行 Linux 的 `gate` + `linux` + `linux-arm64`，
+  再在本机运行 `windows` 打包。Windows 发布机必须有可用的 WSL。`FLASHCLI_WSL_DISTRO`
+  可指定发行版；否则运行器优先使用已安装的 `Ubuntu-24.04`，其次 `Ubuntu-22.04`。
+  缺少 WSL 是硬失败，不会静默跳过 Linux。
+- `release --target gate`：只跑门禁。
+- `release --target linux` / `--target linux-arm64`：只构建对应 Linux 安装包。除非同时
+  选中 `gate`，打包 target **不包含**门禁。
+- `release --target linux,linux-arm64`：两个 Linux 包，不含门禁。
+- `release --target gate,linux`：门禁 + Linux amd64 包。
+
+`--target` 会整体覆盖默认选择，可重复或逗号分隔。Linux 上，target 没有 `platform`
+限制、或 `platform` 为 `linux` 时即为宿主适用；Windows 上 Linux target 通过 WSL
+适用，runner 会拆成 WSL 子进程 + 本机 Windows target。默认选择全部宿主适用的 target。
+
+`release --gpu` 把 GPU 调度矩阵变为**硬要求**，无 GPU 直接失败；且只有选中 target 包含
+`gate` 时才有效。Linux 和 Windows 的直接 `release` 都包含 `gate`（Windows 会把
+`--gpu` 转发给 WSL 门禁），所以两边 `release --gpu` 都可用。若只想强制矩阵而不打包，
+用 `release --target gate --gpu`。
+
+`scheduler` / `release --gpu` 矩阵会加载公共 bundle；GPU 宿主需提供它们要求的
+glibc/libstdc++ 版本（例如 Ubuntu 24.04 或 NVIDIA PyTorch 容器）。构建 Ubuntu
+22.04 安装包不受影响。
 
 `gateway scheduler` 取两个 profile 的并集。`--module` 与当前 profile 取交集，因此
 `pr --module gateway` 只运行既属于 `pr` 又属于 gateway 的路径。
@@ -132,7 +167,8 @@ bash scripts/test.sh pr --module gateway
 |---|---|
 | `verify_e2e.sh` | `pr` |
 | `verify_e2e.sh --heavy` | `heavy` |
-| `verify_e2e.sh --heavy --network` | `release` |
+| `verify_e2e.sh --heavy --network` | `release`（完整宿主） |
+| `verify_e2e.sh --heavy --network --gpu` | `release --gpu` |
 | `verify_e2e.sh --network` | `pr flashhub` |
 
 ## 5. 零 skip 契约
@@ -183,10 +219,12 @@ heavy/network 标志，以及 `dist/e2e-pass.json` 中的 `strict=true` 与 `ski
 - `FLASHCLI_ACCEPTANCE_HOME` 复用 venv/uv 缓存（默认 `/tmp/flashcli-acceptance`）。
 - 默认 `8795` 被占用（例如 Windows Hyper-V 排除端口段）时，用
   `FLASHCLI_SCHEDULER_PORT` 指定调度端口。
-- `release` 在 `nvidia-smi` 检测到 GPU 时自动运行真实 GPU 调度矩阵；没有 GPU
-  时打印提示并回退到非 GPU 门禁。`release-gpu` 把 GPU 矩阵作为硬要求，无 GPU 直接失败。
+- `release` 在 `nvidia-smi` 检测到 GPU 且选中的 target 包含 `gate` 时自动运行真实
+  GPU 调度矩阵；没有 GPU 时打印提示并回退到非 GPU 门禁。`release --gpu` 把 GPU 矩阵
+  作为硬要求，无 GPU 或选中 target 不含 `gate` 时直接失败。
 - Desktop profile：设置 `FLASHCLI_DESKTOP_API_URL`、`FLASHCLI_DESKTOP_MODELS`
-  （前两个用于调度/UI，第三个用于一次性卸载模型）。流程顺序为
+  为 `GET /api/v1/models` 返回的 model id（前两个用于调度/UI，第三个用于一次性卸载
+  模型；bundle ref 会被拒绝）。流程顺序为
   `preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler`；
   每个流程有独立 `FLASHCLI_DESKTOP_FLOW_TIMEOUT`（默认 240 秒），超时即失败，
   不会无限等待。只有 preload/unload 修改缓存；scheduler 流程带 `-NoUnload`。
@@ -198,7 +236,7 @@ heavy/network 标志，以及 `dist/e2e-pass.json` 中的 `strict=true` 与 `ski
 - [ ] API/CLI/daemon/缓存变更通过 `bash scripts/test.sh pr`。
 - [ ] 合并 `main` 或 RC 前通过 `bash scripts/test.sh heavy`。
 - [ ] 调度/网关变更运行 `gateway`；调度/放置变更运行 `scheduler`（GPU 机器上
-      可运行 `release-gpu`）。
+      可运行 `release --gpu`）。
 - [ ] 桌面端变更运行 `cargo test`；`desktop` profile（含默认多模型流程）需要
       GPU 和两个已缓存 serve 模型。
 - [ ] 契约文档和中文镜像已更新；删除的端点返回 404。

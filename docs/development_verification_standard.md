@@ -38,6 +38,7 @@ run is a **failure**, not a skip. A test outside the profile is **not collected*
 | `flashcli-bundle` editable install | `pip install -e "./flashcli-bundle[infer,test]"`. |
 | Rust MSVC (desktop only) | `cargo test` from `desktop/`. |
 | Linux or WSL | Integration and end-to-end tests run the real Linux binaries. |
+| root / elevated shell | The release package targets install native packages for mandatory smoke; Windows release uses an elevated shell and WSL runs as root by default (`FLASHCLI_WSL_USER`). |
 | NVIDIA GPU (scheduler profile) | `nvidia-smi` must see a device. |
 | Network (flashhub/release) | FlashHub, ModelScope, HuggingFace, PyPI. |
 
@@ -95,18 +96,16 @@ required capabilities and the paths or modules it selects.
 | Profile | Selects | Requires | Use |
 |---|---|---|---|
 | `dev` | `unit/**`, `contract/**` | Go, C compiler, test extras | Every edit |
-| `pr` | unit, contract, integration | Linux, dev binaries | Before PR / merge to `dev` |
+| `pr` | unit, contract, integration | Linux, Python 3.12, dev binaries | Before PR / merge to `dev` |
 | `gateway` | gateway module | Linux, dev binaries | Gateway/API changes |
 | `scheduler` | scheduler module + real GPU script | GPU, dev binaries | Scheduler/gateway placement changes |
-| `heavy` | unit, contract, integration, gateway, bundle | Linux, test extras | Before `main` / RC |
+| `heavy` | unit, contract, integration, gateway, bundle | Linux, Python 3.12, test extras | Before `main` / RC |
 | `flashhub` | live FlashHub, PyPI, ModelScope, HuggingFace | Network | Nightly / before release |
 | `github` | uv GitHub release fallback | GitHub reachability | GitHub fallback changes |
 | `runtime` | runtime matrix | root, C compiler | Install/runtime changes |
 | `flashrt` | FlashRT ABI echo | FlashRT headers | Native ABI changes |
 | `desktop` | real Windows UI Automation with separate preload/unload, UI, and scheduler flows (per-flow timeout) | Windows, built exe, GPU, three cached serve models | Desktop changes |
-| `release-windows` | real desktop release build + Inno Setup installer | Windows, cargo, Inno Setup 6 | Windows packaging gate |
-| `release` | unit, contract, integration, gateway, bundle, flashhub, release, plus the GPU scheduler matrix when a GPU is visible | Network + Linux; GPU optional | Publish gate |
-| `release-gpu` | `release` with the GPU scheduler matrix **required** | GPU | Publish gate on a GPU host; fails without a GPU |
+| `release` | one profile with targets `gate` (unit, contract, integration, gateway, bundle, flashhub, release, desktop `cargo test`, plus the GPU scheduler matrix when visible) and `linux` / `linux-arm64` / `windows` (platform packages). Plain `release` runs the gate plus every host-applicable package target; `--target` narrows the run | target-specific | Publish gate and platform packaging |
 | `bench` | benchmark helpers | — | Manual performance work |
 | `coverage` | all Go packages | Go | Coverage review before a risky change |
 
@@ -122,11 +121,52 @@ bash scripts/test.sh flashhub
 bash scripts/test.sh github
 bash scripts/test.sh runtime
 bash scripts/test.sh desktop
-bash scripts/test.sh release
+bash scripts/test.sh release                       # Linux amd64: gate + linux + linux-arm64
+bash scripts/test.sh release --target gate         # gate only
+bash scripts/test.sh release --gpu                 # selected targets must include gate
+bash scripts/test.sh release --target linux
+bash scripts/test.sh release --target linux-arm64
+python scripts/test.py release                     # Windows: Linux targets via WSL + native windows
+python scripts/test.py release --target windows    # Windows: native package only
 bash scripts/test.sh coverage
 bash scripts/test.sh gateway scheduler
 bash scripts/test.sh pr --module gateway
 ```
+
+`release` is one profile, not a family of profiles. Plain `release` is the
+**most complete run for the current host**:
+
+- `release` (Linux amd64): `gate` + `linux` + `linux-arm64`. It runs the full
+  host gate (the GPU scheduler matrix runs automatically when a GPU is visible)
+  and then builds the native amd64 package plus the cross arm64 package.
+- `release` (Linux arm64): `gate` + `linux`; the native `linux` target already
+  builds arm64, so the cross `linux-arm64` target is omitted.
+- `release` (Windows): the Linux targets (`gate` + `linux` + `linux-arm64`)
+  run inside WSL, then the native `windows` package runs on Windows. A Windows
+  release host must have a working WSL distribution.
+- `release --target gate`: the gate only.
+- `release --target linux` / `--target linux-arm64`: that Linux package only.
+  Package targets do **not** run the gate unless `gate` is also selected.
+- `release --target linux,linux-arm64`: both Linux packages, no gate.
+- `release --target gate,linux`: the gate plus the Linux amd64 package.
+
+`--target` overrides the default wholesale and may be repeated or comma-separated.
+On Linux, host-applicable means the target has no `platform` restriction or its
+`platform` is `linux`. On Windows, the Linux targets are host-applicable through
+WSL; `release_target_plan` splits them into a WSL child run followed by the
+native `windows` target. Set `FLASHCLI_WSL_DISTRO` to pick a specific WSL
+distribution; otherwise the runner prefers an installed `Ubuntu-24.04`, then
+`Ubuntu-22.04`. A missing WSL is a hard failure, never a silent skip.
+
+`release --gpu` makes the GPU scheduler matrix **required** and fails without a
+GPU. It is valid only when the selected targets include `gate`: plain `release`
+on either Linux or Windows includes `gate`, so `release --gpu` works on both
+(Linux uses the host GPU; Windows forwards `--gpu` to the WSL gate). To require
+the matrix without running packages use `release --target gate --gpu`.
+
+The `scheduler` / `release --gpu` matrix loads public bundles; use a GPU host
+whose glibc/libstdc++ satisfy those bundles (for example Ubuntu 24.04 or an
+NVIDIA PyTorch container). Ubuntu 22.04 package builds are unaffected.
 
 `gateway scheduler` selects the union of both profiles. `--module` intersects
 with the selected profile, so `pr --module gateway` runs only gateway paths that
@@ -138,7 +178,8 @@ are also part of `pr`.
 |---|---|
 | `verify_e2e.sh` | `pr` |
 | `verify_e2e.sh --heavy` | `heavy` |
-| `verify_e2e.sh --heavy --network` | `release` |
+| `verify_e2e.sh --heavy --network` | `release` (full host) |
+| `verify_e2e.sh --heavy --network --gpu` | `release --gpu` |
 | `verify_e2e.sh --network` | `pr flashhub` |
 
 ## 5. Zero-skip contract
@@ -197,11 +238,13 @@ part of the change.
 - `FLASHCLI_SCHEDULER_PORT` selects the scheduler port when the default `8795`
   is reserved (for example a Windows Hyper-V excluded range).
 - `release` runs the real GPU scheduler matrix automatically when `nvidia-smi`
-  sees a GPU; without one it prints a hint and runs the non-GPU gate.
-  `release-gpu` makes the GPU matrix a hard requirement and fails without a GPU.
+  sees a GPU and the selected targets include `gate`; without one it prints a
+  hint and runs the non-GPU gate.
+  `release --gpu` makes the GPU matrix a hard requirement and fails without a
+  GPU or when the selected targets exclude `gate`.
 - Desktop profile: set `FLASHCLI_DESKTOP_API_URL` and
-  `FLASHCLI_DESKTOP_MODELS` (first two = scheduler/UI pair, third = disposable
-  unload model). Flows run as `preload -> unload -> models -> request -> app ->
+  `FLASHCLI_DESKTOP_MODELS` to model ids from `GET /api/v1/models` (first two =
+  scheduler/UI pair, third = disposable unload model; bundle refs are rejected). Flows run as `preload -> unload -> models -> request -> app ->
   ui -> [hub] -> scheduler`; each has its own
   `FLASHCLI_DESKTOP_FLOW_TIMEOUT` (default 240 s) and a timeout is a failure,
   not an infinite wait. Only preload/unload mutate the cache; the scheduler flow
@@ -213,7 +256,7 @@ part of the change.
 - [ ] `bash scripts/test.sh pr` passes for API/CLI/daemon/cache changes.
 - [ ] `bash scripts/test.sh heavy` passes before `main` or an RC.
 - [ ] Scheduler/gateway changes run `gateway`; scheduler/placement changes run
-      `scheduler` (or `release-gpu` on a GPU host).
+      `scheduler` (or `release --gpu` on a GPU host).
 - [ ] Desktop changes run `cargo test`; the `desktop` profile (including the
       default multi-model flow) needs a GPU and two cached serve models.
 - [ ] Contract docs and zh-CN mirror updated; removed endpoints return 404.
