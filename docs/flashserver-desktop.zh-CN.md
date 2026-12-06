@@ -48,7 +48,8 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
   **安装安装包 -> 准备模型 -> 执行配置**，没有应用启停步骤；安装只负责安装应用并**准备**
   模型，**不会启动**模型；「应用配置」是单独操作，写入 flashserver 网关连接
   （`http://<host>:8790/v1`）并执行 `setup.scripts`，同样不会启动模型。应用配置使用应用层
-  模型 id（如 `google/...`），不会写入内部 bundle ref。守护进程
+  模型 id（如 `google/...`），不会写入内部 bundle ref。详情操作只有「安装/重新安装」
+  「应用配置/重新配置应用」「卸载」，没有应用启停或运行中状态；prepared/ready 都展示网关连接。守护进程
   收到缺少 `install_command`（`client`/`run`/`skip`）的安装请求会拒绝执行。平台校验与
   命令选择使用客户端 OS/arch（`client_os`/`client_arch`）。若 manifest 声明
   `setup.scripts`，应用配置时会弹出确认框选择要执行的脚本；按顺序执行，先校验 `sha256`，
