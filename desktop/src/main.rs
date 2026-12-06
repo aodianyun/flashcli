@@ -1556,8 +1556,10 @@ impl App {
             if let Some(detail) = detail.as_ref() {
                 let (org, name, version) = app_identity(detail);
                 let key = app_reference(&org, &name, &version);
-                if let Some(model) = app_model_ref(detail) {
-                    spawn_app_model_log(self.tx.clone(), ctx.clone(), key, model);
+                if app_model_log_ready(detail_state) {
+                    if let Some(model) = app_model_ref(detail) {
+                        spawn_app_model_log(self.tx.clone(), ctx.clone(), key, model);
+                    }
                 }
             }
         }
@@ -7501,6 +7503,12 @@ fn transitional_verb(state: &str) -> Option<&'static str> {
         "stopping" => Some("停止"),
         _ => None,
     }
+}
+
+/// A model serve log only exists once the app's model is starting/stopping.
+/// Polling it during install/prepare/configuring only produces 404s.
+fn app_model_log_ready(state: &str) -> bool {
+    matches!(state, "starting" | "stopping")
 }
 
 fn app_model_ref(detail: &Value) -> Option<String> {
