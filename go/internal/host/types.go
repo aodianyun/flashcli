@@ -17,7 +17,23 @@ type PullOptions struct {
 	VerifyWeights bool
 	// Force re-downloads the bundle tree/manifest even when the cache marker is
 	// present (model-page 重新同步 for an in-place content refresh).
-	Force    bool
+	Force bool
+	// ModelID is the external FlashHub model id that resolved to this bundle.
+	// It is recorded in the cache marker for /api/v1/models; it is never a
+	// bundle ref.
+	ModelID string
+	// ModelName/ModelVersion are the resolved external identity. The cache
+	// mapping is (ModelName, ModelVersion, DeviceTag) -> bundle ref.
+	ModelName    string
+	ModelVersion string
+	// DeviceTag scopes the mapping to the device that resolved it. It is a hash,
+	// never the device id.
+	DeviceTag string
+	// Replace removes other cached refs for the same identity after this pull
+	// succeeds. It is used by resync and app prepare; Busy prevents replacing a
+	// ref that is still loaded.
+	Replace  bool
+	Busy     func(ref string) bool
 	Progress func(PullEvent)
 }
 

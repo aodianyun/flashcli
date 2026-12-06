@@ -36,7 +36,9 @@ func RemoveCachedRef(ref string) (RemoveResult, error) {
 	}
 	targets, others := splitMarkers(Markers(), ref)
 	if len(targets) == 0 {
-		return RemoveResult{}, fmt.Errorf("%w: %q", ErrNotCached, ref)
+		// Keep the message free of the internal ref: unload/clean expose it to
+		// API clients, which address models by model id.
+		return RemoveResult{}, ErrNotCached
 	}
 
 	bundlesRoot := paths.Bundles()

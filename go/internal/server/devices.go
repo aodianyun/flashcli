@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/gpu"
+	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
@@ -50,7 +51,8 @@ type DeviceInventory struct {
 // answers "can this ref run here, and on which devices?" without starting a
 // process.
 type ResourceRequirement struct {
-	Ref           string   `json:"ref"`
+	Model         string   `json:"model"`
+	Ref           string   `json:"-"`
 	GPUCount      int      `json:"gpu_count"`
 	MinVRAMMiB    int64    `json:"min_vram_mib"`
 	MinRAMMiB     int64    `json:"min_ram_mib"`
@@ -209,8 +211,8 @@ func inventoryFrom(devices []gpu.Device, gpuErr string) DeviceInventory {
 func placementFor(refStr string, m *manifest.Manifest, inv DeviceInventory, cudaTag string, headroomMiB int64) ResourceRequirement {
 	res := m.Resources()
 	req := ResourceRequirement{
-		Ref: refStr, GPUCount: res.GPUCount,
-		MinVRAMMiB: res.MinVRAMMiB, MinRAMMiB: res.MinRAMMiB,
+		Model: host.PublicModelID(host.Model{Ref: refStr}), Ref: refStr,
+		GPUCount: res.GPUCount, MinVRAMMiB: res.MinVRAMMiB, MinRAMMiB: res.MinRAMMiB,
 	}
 	if req.GPUCount < 1 {
 		req.GPUCount = 1
@@ -318,7 +320,7 @@ func (s *Server) placementRequirements(ctx context.Context, inv DeviceInventory)
 		applyCPUPolicy(&req, s.CPUFallback == "disabled")
 		out = append(out, req)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
+	sort.Slice(out, func(i, j int) bool { return out[i].Model < out[j].Model })
 	return out
 }
 
@@ -337,10 +339,15 @@ func (s *Server) scheduler(w http.ResponseWriter, r *http.Request) {
 	if s.Scheduler != nil {
 		snap = s.Scheduler.Snapshot()
 	}
+	queue := make([]string, 0, len(snap.Queue))
+	for _, refStr := range snap.Queue {
+		queue = append(queue, modelIDForRef(refStr))
+	}
+	sort.Strings(queue)
 	writeJSON(w, http.StatusOK, schedulerResponse{
 		Slots:           map[string]int{"used": used, "max": maxLoaded},
 		Resident:        s.loaded(),
-		Queue:           snap.Queue,
+		Queue:           queue,
 		Reservations:    snap.Reservations,
 		ActiveLeases:    snap.ActiveLeases,
 		Waiters:         snap.Waiters,

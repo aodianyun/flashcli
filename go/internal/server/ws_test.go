@@ -58,7 +58,7 @@ func TestWebSocketStreamsSystem(t *testing.T) {
 
 func TestWebSocketModelsIncludeSchedulerState(t *testing.T) {
 	source := matrixSource{models: []host.Model{{
-		Ref: "demo:1", CacheKey: "demo/1", BundleCached: true,
+		Ref: "xym/demo:1.0.0", CacheKey: "demo/1", BundleCached: true,
 		WeightsCached: true, Serve: true,
 	}}}
 	s := &Server{

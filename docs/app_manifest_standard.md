@@ -17,8 +17,9 @@ flowchart LR
   M --> P{"platform supported?"}
   P -- no --> S["stop"]
   P -- yes --> I["install command"]
-  I --> B["prepare default bundles"]
-  B --> D["ready (models start on demand through the gateway)"]
+  I --> B["prepare default models"]
+  B --> C["run configuration (setup.scripts)"]
+  C --> D["ready (models start on demand through the gateway)"]
 ```
 
 ## Format and versioning
@@ -58,9 +59,9 @@ invalid required field is rejected with the field name. An unsupported
 | `supported.os` | yes | `windows`, `linux`, `darwin` |
 | `supported.arch` | yes | `x86_64`, `arm64` (`amd64` is normalized to `x86_64`) |
 | `install.commands` | yes | Map of `<os>` or `<os>/<arch>` → download URL **or** shell command |
-| `model.bundles[]` | yes | Model bundles the application uses |
-| `model.bundles[].bundle` | yes | Model Bundle ref `[namespace/]name:version` |
-| `model.bundles[].default` | no | Prepare this bundle by default (default `false`) |
+| `model.bundles[]` | yes | Models the application uses |
+| `model.bundles[].model` | yes | Canonical **model id** `namespace/name[:version]` (for example `google/gemma-4-E2B-it:1.0.1` or `google/gemma-4-E2B-it`); the namespace is required and the version is optional (latest when omitted). `model.bundles[].bundle` is a deprecated alias with identical model-ref semantics |
+| `model.bundles[].default` | no | Prepare this model by default (default `false`) |
 | `model.bundles[].serve.options` | no | Options passed to `flashcli serve` (must be declared by the bundle) |
 | `config[]` | no | Reserved for configuration rules; empty in v1 |
 | `setup.scripts[]` | no | Client-side configuration scripts run after models are ready |
@@ -81,10 +82,30 @@ invalid required field is rejected with the field name. An unsupported
 
 ## model.bundles
 
-- The host prepares **every** bundle with `default: true` sequentially (bundle
-  tree, venv, weights); `--bundle` overrides the selection. If no bundle is
+- `model.bundles[].model` is a **model id** `namespace/name[:version]`. The
+  namespace is required; a bare name is rejected (there is no search or
+  guessing). The version is optional: `google/gemma-4-E2B-it` resolves to the
+  latest published version, while `google/gemma-4-E2B-it:1.0.1` pins it. The
+  host resolves the model through the FlashHub model endpoint to a concrete
+  bundle repository (`organization/name:version`, for example
+  `xym/gemma4_e2b_it:1.0.1`) before preparing.
+- `model.bundles[].bundle` is a **deprecated alias** for `model`; both keys
+  contain the same thing, a model id. New manifests must use `model`. If both
+  are present, `model` wins.
+- Every model id must resolve through the FlashHub catalog, whether it is
+  written as `model` or the legacy `bundle` alias. There is no separate
+  bundle-ref pass-through: an unresolvable value is an error rather than being
+  guessed or used as a raw bundle reference. Version is optional and resolves to
+  the latest published version.
+- The host prepares **every** model with `default: true` sequentially (bundle
+  tree, venv, weights); `--bundle` overrides the selection. If no entry is
   marked default, the first one is used. Install stops there: models are **not**
   started.
+- Setup scripts receive the app-facing **model id** as `{model}` (for example
+  `google/gemma-4-E2B-it:1.0.1`), never the internal resolved bundle ref. The
+  gateway resolves model ids (using the device alias cache when available) to
+  the installed bundle; applications and their configuration never see
+  `xym/...`-style bundle repositories.
 - Inference starts on demand through the flashserver gateway; the scheduler owns
   resident start/stop. Applications have no model port, child endpoint, or
   `app start` command.
@@ -102,9 +123,9 @@ To update:
 
 1. Publish a new bundle version (for example `xym/demo:1.0.2`) with the new
    content/weights revision.
-2. Update the application manifest's `model.bundles[].bundle` to the new ref
-   (publish a new application version if your process treats app versions as
-   immutable).
+2. Update the application manifest's `model.bundles[].model` to the new model
+   ref; publish a new application version if your process treats app versions
+   as immutable.
 3. Reinstall the application (`重新安装` in the desktop, or
    `flashcli app install <app> --force`).
 
@@ -116,14 +137,14 @@ automatically; use `flashcli bundle clean --all <old-ref>` when they are no
 longer needed.
 
 A new **application** version is a separate app key: install it and uninstall
-the old version. Updating the bundle refs in place under the same
+the old version. Updating the model ids in place under the same
 application version is supported by reinstall, but publishing a new app version
 is the documented/immutable path.
 
 For an in-place cache refresh of the **same** version (for example a mutable
 `main` revision or a repaired cache), the model page exposes **更多 → 重新同步**
 only while the model is not running. It calls
-`POST /api/v1/models/preload {"ref": "...", "force": true}` (CLI:
+`POST /api/v1/models/preload {"model": "...", "force": true}` (CLI:
 `flashcli pull <ref> --force`), re-downloading the bundle tree/manifest and
 re-verifying weights. Treat this as a repair path; normal content updates should
 publish a new bundle version.
@@ -165,7 +186,8 @@ entry).
 Rules:
 
 - Placeholders are exactly `{base_url}`, `{model}`, `{api_key}` (the installed
-  app's connection); unknown placeholders are invalid.
+  app's connection; `{model}` is the app-facing model id); unknown placeholders
+  are invalid.
 - Each `args` entry is appended after substitution. An entry may contain spaces
   and is split into argv tokens (values must not contain spaces in v1). Use
   `"--api-key {api_key}"`, not `"--api-key={api_key}"`.
@@ -177,9 +199,8 @@ Rules:
 - The user confirms the selection during setup/configuration (desktop dialog; a
   prompt per script in the CLI). The confirmed definitions (URL/`sha256`/args),
   keys, and client home are persisted, so a daemon restart restores the app and
-  replays the same scripts after activation (no manifest fetch is needed; the
-  script receives the current `{base_url}`/`{model}`/`{api_key}`). Selecting no
-  scripts clears the saved selection.
+  replays the same scripts without fetching the manifest (the script receives the current `{base_url}`/`{model}`/`{api_key}`). Selecting
+  no scripts clears the saved selection.
 - Scripts run in manifest order; the first failure stops the remaining scripts
   and is reported in the app log. The running app stays `ready`.
 - Download and `sha256` verification happen before execution. A mismatch is
@@ -226,8 +247,8 @@ The manifest deliberately does **not** define:
     "linux": "https://example.com/YaoMuStudio-linux-x64.AppImage"
   }},
   "model": {"bundles": [
-    {"bundle": "YaomuAI/melband-roformer:1.0.11", "default": true, "serve": {"options": {}}},
-    {"bundle": "YaomuAI/qwen3_asr:1.0.1", "default": true, "serve": {"options": {}}}
+    {"model": "YaomuAI/melband-roformer:1.0.11", "default": true, "serve": {"options": {}}},
+    {"model": "YaomuAI/qwen3_asr:1.0.1", "default": true, "serve": {"options": {}}}
   ]},
   "config": []
 }
@@ -250,7 +271,7 @@ The manifest deliberately does **not** define:
     "windows": "irm https://x.ai/cli/install.ps1 | iex"
   }},
   "model": {"bundles": [
-    {"bundle": "xym/gemma4_e2b_it:1.0.1", "default": true, "serve": {"options": {}}}
+    {"model": "google/gemma-4-E2B-it:1.0.1", "default": true, "serve": {"options": {}}}
   ]},
   "config": []
 }
@@ -259,7 +280,16 @@ The manifest deliberately does **not** define:
 ## Compatibility
 
 - Adding optional fields keeps `app_format_version: 1`.
-- Removing or changing the meaning of a field requires `2`; hosts reject newer
+- `model.bundles[].model` accepts model ids (`namespace/name` or
+  `namespace/name:version`) and is the canonical field. The legacy `bundle` key
+  remains readable as an alias with the same model-ref semantics. Hosts resolve
+  every model id through the FlashHub model endpoint (latest when the version is
+  omitted), and an unresolvable ref is an error (no search, guessing, or raw
+  pass-through).
+- `app_format_version` stays `1` for this additive field. A manifest that only
+  sets `model` requires a host that implements this standard; include `bundle`
+  as well while older hosts must read the same manifest.
+- Removing a field or adding a required field requires `2`; hosts reject newer
   versions instead of guessing.
 - Hosts must keep unknown top-level fields and unknown `config[]` entries
   intact when echoing the manifest.

@@ -2,14 +2,19 @@ package weights
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
@@ -100,6 +105,9 @@ type hfTreeEntry struct {
 	Type string `json:"type"`
 	Path string `json:"path"`
 	Size int64  `json:"size"`
+	LFS  *struct {
+		Oid string `json:"oid"`
+	} `json:"lfs,omitempty"`
 }
 
 func listHFTree(ctx context.Context, base, repo, rev string, headers http.Header) ([]remoteFile, error) {
@@ -117,23 +125,30 @@ func listHFTree(ctx context.Context, base, repo, rev string, headers http.Header
 		}
 		resp, err := HTTPClient.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, errs.Wrap("list "+shortURL(url), err)
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			return nil, fmt.Errorf("list %s: HTTP %d", url, resp.StatusCode)
+			return nil, httpStatusError(url, resp.StatusCode)
 		}
 		var entries []hfTreeEntry
 		err = json.NewDecoder(resp.Body).Decode(&entries)
 		next := linkNext(resp.Header.Get("Link"))
 		resp.Body.Close()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list %s: response is not JSON: %w", shortURL(url), err)
 		}
 		for _, e := range entries {
-			if e.Type == "file" {
-				files = append(files, remoteFile{Path: e.Path, Size: e.Size})
+			if e.Type != "file" {
+				continue
 			}
+			sha := ""
+			if e.LFS != nil {
+				if candidate := strings.ToLower(strings.TrimSpace(e.LFS.Oid)); isSHA256Hex(candidate) {
+					sha = candidate
+				}
+			}
+			files = append(files, remoteFile{Path: e.Path, Size: e.Size, SHA256: sha})
 		}
 		url = next
 	}
@@ -159,6 +174,58 @@ func linkNext(header string) string {
 
 func hfResolveURL(base, repo, rev, path string) string {
 	return base + "/" + repo + "/resolve/" + rev + "/" + path
+}
+
+// fileHasProgress reports whether any bytes for target were already written.
+// A committed file, an .incomplete prefix, or a chunk part all count.
+func fileHasProgress(target string) bool {
+	if info, err := os.Stat(target); err == nil && info.Size() > 0 {
+		return true
+	}
+	if info, err := os.Stat(target + ".incomplete"); err == nil && info.Size() > 0 {
+		return true
+	}
+	parts, _ := filepath.Glob(target + ".incomplete.part*")
+	for _, part := range parts {
+		if info, err := os.Stat(part); err == nil && info.Size() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func isSHA256Hex(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for _, ch := range value {
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func fileMatchesSize(target string, size int64) bool {
+	info, err := os.Stat(target)
+	return err == nil && !info.IsDir() && (size == 0 || info.Size() == size)
+}
+
+func verifyFileSHA256(target, want string) error {
+	f, err := os.Open(target)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(got, want) {
+		return fmt.Errorf("sha256 mismatch: got %s, want %s", got, want)
+	}
+	return nil
 }
 
 func downloadHuggingFace(ctx context.Context, spec Spec, dest string, quiet, relist bool) error {
@@ -203,8 +270,8 @@ func downloadHuggingFace(ctx context.Context, spec Spec, dest string, quiet, rel
 		}
 		attempts = append(attempts, fmt.Sprintf("  - %s: %v", label, last))
 	}
-	return fmt.Errorf("Failed to download HuggingFace repo %q -> %s\n  Attempts:\n%s\n"+
-		"  Tip: export HF_ENDPOINT=https://hf-mirror.com before flashcli", spec.Repo, dest, strings.Join(attempts, "\n"))
+	return fmt.Errorf("failed to download HuggingFace repo %q -> %s\n  attempts:\n%s\n"+
+		"  hint: enable domestic mirrors (HF_ENDPOINT=https://hf-mirror.com) or check the network/proxy", spec.Repo, dest, strings.Join(attempts, "\n"))
 }
 
 func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, headers http.Header, rev string, quiet bool, relist bool) error {
@@ -231,13 +298,16 @@ func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 	if err := writeDownloadManifest(dest, spec.Repo, rev, selected); err != nil {
 		return err
 	}
-	if len(manifestMissing(dest, selected)) == 0 {
+	if len(manifestMissing(dest, selected)) == 0 && !relist {
 		if !quiet {
 			fmt.Fprintf(os.Stderr, "Weights already cached: %s\n", dest)
 		}
 		return nil
 	}
 	if err := prepareDest(dest, quiet, spec); err != nil {
+		return err
+	}
+	if err := ensureSpace(dest, missingBytes(dest, selected)); err != nil {
 		return err
 	}
 	st := progress.StartWithSink("weights", spec.Repo, progress.SinkFromContext(ctx))
@@ -249,9 +319,39 @@ func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 
 	for _, f := range selected {
 		target := dest + string(os.PathSeparator) + strings.ReplaceAll(f.Path, "/", string(os.PathSeparator))
-		err := downloadFileWithResume(ctx, hfResolveURL(base, spec.Repo, rev, f.Path), target, f.Size, headers, st.Add)
-		if err != nil {
-			return err
+		complete := fileMatchesSize(target, f.Size)
+		// An explicit pull re-verifies files that already look complete. A
+		// normal run trusts the recorded size to stay offline.
+		if complete && relist && f.SHA256 != "" {
+			progress.NoteCtx(ctx, "verifying %s (sha256) ...", f.Path)
+			if err := verifyFileSHA256(target, f.SHA256); err != nil {
+				_ = os.Remove(target)
+				complete = false
+			}
+		}
+		if !complete {
+			url := hfResolveURL(base, spec.Repo, rev, f.Path)
+			err := downloadFileWithResume(ctx, url, target, f.Size, headers, st.Add)
+			if err != nil && ctx.Err() == nil && !fileHasProgress(target) {
+				// Some HuggingFace mirrors serve the resolve-cache redirect for a
+				// plain resolve URL with 503/timeouts, while the same file works
+				// with ?download=true. Only do this when the first attempt wrote no
+				// bytes: a resumed retry would report the same prefix twice in the
+				// shared progress stage (progress can exceed 100%).
+				if alt := url + "?download=true"; !strings.Contains(url, "?") {
+					err = downloadFileWithResume(ctx, alt, target, f.Size, headers, st.Add)
+				}
+			}
+			if err != nil {
+				return errs.Wrap("download "+f.Path, err)
+			}
+			if f.SHA256 != "" {
+				progress.NoteCtx(ctx, "verifying %s (sha256) ...", f.Path)
+				if err := verifyFileSHA256(target, f.SHA256); err != nil {
+					_ = os.Remove(target)
+					return errs.Wrap("verify "+f.Path, err)
+				}
+			}
 		}
 		st.FileDone()
 	}

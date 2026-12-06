@@ -6,9 +6,11 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
 )
 
-// FetchManifest downloads and validates an application manifest.
-func FetchManifest(ctx context.Context, ref flashhub.AppRef) (*Manifest, []byte, error) {
-	raw, err := flashhub.NewClient().FetchAppManifest(ctx, ref)
+// Manifest downloads and validates an application manifest through the
+// service's Fetch implementation. Both the CLI and flashserver use this path so
+// validation and test injection cannot diverge.
+func (s *Service) Manifest(ctx context.Context, ref flashhub.AppRef) (*Manifest, []byte, error) {
+	raw, err := s.Fetch(ctx, ref)
 	if err != nil {
 		return nil, nil, err
 	}

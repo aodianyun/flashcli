@@ -12,7 +12,7 @@
 > `/v1/responses` to add the `erase` extension and progress SSE; these overrides take priority over the host defaults
 > and own their parsing/SSE/error shape. Host base routes remain host-owned. The flashserver `/v1` gateway forwards
 > these paths, including job and file URLs, to the model's serve endpoint. Custom paths that do not carry
-> `model` in the body use `?model=<full-ref>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
+> `model` in the body use `?model=<namespace/model>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
 >
 > **Generic rules are not repeated.** Manifest/layout/entry/runtime/weights/publishing are defined in
 > [bundle_publish_standard.md](bundle_publish_standard.md); engine-mode host behavior (standard routes, auth,

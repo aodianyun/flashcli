@@ -23,7 +23,7 @@ import (
 type fakeSource struct{}
 
 func (fakeSource) Models(context.Context) ([]host.Model, error) {
-	return []host.Model{{Ref: "demo:1", CacheKey: "demo/1", BundleCached: true}}, nil
+	return []host.Model{{Ref: "xym/demo:1.0.0", CacheKey: "demo/1", BundleCached: true}}, nil
 }
 func (fakeSource) Storage(context.Context) ([]host.Area, error) {
 	return []host.Area{{Name: "models", Bytes: 10}}, nil
@@ -68,7 +68,7 @@ func (fakePuller) Pull(ctx context.Context, ref string, opts host.PullOptions) (
 
 func TestPreloadJob(t *testing.T) {
 	s := newPreloadServer(t, fakePuller{})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", strings.NewReader(`{"ref":"demo:1"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", strings.NewReader(`{"model":"xym/demo:1.0.0"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
@@ -141,7 +141,7 @@ func TestLoadRejectsRunOnly(t *testing.T) {
 			return BundleInfo{Name: "demo", RunOnly: true}, nil
 		},
 	})
-	_, err := m.Load(context.Background(), "demo:1")
+	_, err := m.Load(context.Background(), "xym/demo:1.0.0")
 	if err == nil || !strings.Contains(err.Error(), "run-only") {
 		t.Fatalf("load error = %v, want run-only", err)
 	}
@@ -150,7 +150,7 @@ func TestLoadRejectsRunOnly(t *testing.T) {
 func TestLoadUnload(t *testing.T) {
 	l := &fakeLauncher{}
 	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect})
-	info, err := m.Load(context.Background(), "demo:1")
+	info, err := m.Load(context.Background(), "xym/demo:1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestLoadUnload(t *testing.T) {
 	if len(m.List()) != 1 {
 		t.Fatalf("loaded = %d", len(m.List()))
 	}
-	if err := m.Unload(context.Background(), "demo:1"); err != nil {
+	if err := m.Unload(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	if !l.procs[0].stopped {
@@ -188,11 +188,11 @@ func TestManagerCapacity(t *testing.T) {
 func TestLoadReusesResident(t *testing.T) {
 	l := &fakeLauncher{}
 	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect})
-	a, err := m.Load(context.Background(), "demo:1")
+	a, err := m.Load(context.Background(), "xym/demo:1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := m.Load(context.Background(), "demo:1")
+	b, err := m.Load(context.Background(), "xym/demo:1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestVRAMAdmission(t *testing.T) {
 		},
 		Inspect: func(string) (BundleInfo, error) { return BundleInfo{MinVRAMMiB: 2048}, nil },
 	})
-	if _, err := m.Load(context.Background(), "demo:1"); !errors.Is(err, ErrResourceExhausted) {
+	if _, err := m.Load(context.Background(), "xym/demo:1.0.0"); !errors.Is(err, ErrResourceExhausted) {
 		t.Fatalf("load error = %v", err)
 	}
 }
@@ -295,7 +295,7 @@ func TestVRAMFeasibilityUsesLargestTotal(t *testing.T) {
 					return BundleInfo{MinVRAMMiB: tc.min}, nil
 				},
 			})
-			_, err := m.Load(context.Background(), "demo:1")
+			_, err := m.Load(context.Background(), "xym/demo:1.0.0")
 			if tc.allow && err != nil {
 				t.Fatalf("expected admission, got %v", err)
 			}
@@ -313,7 +313,7 @@ func TestLegacyOOMErrorSuggestsMinVRAM(t *testing.T) {
 	m := NewManagerWithOptions(launcher, ManagerOptions{
 		Inspect: func(string) (BundleInfo, error) { return BundleInfo{}, nil },
 	})
-	_, err := m.Load(context.Background(), "demo:1")
+	_, err := m.Load(context.Background(), "xym/demo:1.0.0")
 	if err == nil || !strings.Contains(err.Error(), "min_vram_mib") {
 		t.Fatalf("error = %v, want min_vram_mib guidance", err)
 	}
@@ -323,7 +323,7 @@ type oomLauncher struct{}
 
 func (oomLauncher) Start(context.Context, string, int) (ServeProcess, error) {
 	return &fakeServe{
-		ref: "demo:1", endpoint: "http://127.0.0.1:1", stopped: true,
+		ref: "xym/demo:1.0.0", endpoint: "http://127.0.0.1:1", stopped: true,
 		healthyErr: errors.New("unhealthy"), lastLog: "CUDA out of memory",
 	}, nil
 }
@@ -335,13 +335,13 @@ func TestManagerUnloadIfLoaded(t *testing.T) {
 		},
 		Inspect: func(string) (BundleInfo, error) { return BundleInfo{}, nil },
 	})
-	if handled, err := m.UnloadIfLoaded(context.Background(), "demo:1"); handled || err != nil {
+	if handled, err := m.UnloadIfLoaded(context.Background(), "xym/demo:1.0.0"); handled || err != nil {
 		t.Fatalf("unknown ref: handled=%v err=%v", handled, err)
 	}
-	if _, err := m.Load(context.Background(), "demo:1"); err != nil {
+	if _, err := m.Load(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	if handled, err := m.UnloadIfLoaded(context.Background(), "demo:1"); !handled || err != nil {
+	if handled, err := m.UnloadIfLoaded(context.Background(), "xym/demo:1.0.0"); !handled || err != nil {
 		t.Fatalf("loaded ref: handled=%v err=%v", handled, err)
 	}
 	if loaded, _ := m.Slots(); loaded != 0 {
@@ -354,11 +354,11 @@ func TestManagerUnloadIfLoaded(t *testing.T) {
 func TestManagerDropsDeadInstances(t *testing.T) {
 	l := &fakeLauncher{}
 	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect})
-	if _, err := m.Load(context.Background(), "demo:1"); err != nil {
+	if _, err := m.Load(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	l.procs[0].stopped = true
-	if _, err := m.Load(context.Background(), "demo:1"); err != nil {
+	if _, err := m.Load(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	if len(l.procs) != 2 {
@@ -375,16 +375,16 @@ func TestManagerDropsDeadInstances(t *testing.T) {
 func TestManagerSharedModelStaysUntilLastOwner(t *testing.T) {
 	l := &fakeLauncher{}
 	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect})
-	if _, err := m.LoadFor(context.Background(), "demo:1", "app:a"); err != nil {
+	if _, err := m.LoadFor(context.Background(), "xym/demo:1.0.0", "app:a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.LoadFor(context.Background(), "demo:1", "app:b"); err != nil {
+	if _, err := m.LoadFor(context.Background(), "xym/demo:1.0.0", "app:b"); err != nil {
 		t.Fatal(err)
 	}
 	if len(l.procs) != 1 {
 		t.Fatalf("processes = %d, want 1 shared", len(l.procs))
 	}
-	handled, err := m.ReleaseFor(context.Background(), "demo:1", "app:a")
+	handled, err := m.ReleaseFor(context.Background(), "xym/demo:1.0.0", "app:a")
 	if !handled || err != nil {
 		t.Fatalf("release a: handled=%v err=%v", handled, err)
 	}
@@ -394,7 +394,7 @@ func TestManagerSharedModelStaysUntilLastOwner(t *testing.T) {
 	if loaded, _ := m.Slots(); loaded != 1 {
 		t.Fatalf("loaded = %d, want 1", loaded)
 	}
-	handled, err = m.ReleaseFor(context.Background(), "demo:1", "app:b")
+	handled, err = m.ReleaseFor(context.Background(), "xym/demo:1.0.0", "app:b")
 	if !handled || err != nil {
 		t.Fatalf("release b: handled=%v err=%v", handled, err)
 	}
@@ -411,19 +411,19 @@ func TestManagerSharedModelStaysUntilLastOwner(t *testing.T) {
 func TestManagerModelPageOwnership(t *testing.T) {
 	l := &fakeLauncher{}
 	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect})
-	if _, err := m.Load(context.Background(), "demo:1"); err != nil {
+	if _, err := m.Load(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.LoadFor(context.Background(), "demo:1", "app:a"); err != nil {
+	if _, err := m.LoadFor(context.Background(), "xym/demo:1.0.0", "app:a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.ReleaseFor(context.Background(), "demo:1", "app:a"); err != nil {
+	if _, err := m.ReleaseFor(context.Background(), "xym/demo:1.0.0", "app:a"); err != nil {
 		t.Fatal(err)
 	}
 	if l.procs[0].stopped {
 		t.Fatal("model page instance stopped by an app release")
 	}
-	if err := m.Unload(context.Background(), "demo:1"); err != nil {
+	if err := m.Unload(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	if !l.procs[0].stopped {
@@ -436,19 +436,19 @@ func TestManagerModelPageOwnership(t *testing.T) {
 func TestManagerClaimOnlyForResidentModels(t *testing.T) {
 	l := &fakeLauncher{}
 	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect})
-	if m.Claim("demo:1", "app:a") {
+	if m.Claim("xym/demo:1.0.0", "app:a") {
 		t.Fatal("claimed a model that is not resident")
 	}
 	if len(l.procs) != 0 {
 		t.Fatalf("claim started %d processes", len(l.procs))
 	}
-	if _, err := m.LoadFor(context.Background(), "demo:1", "app:a"); err != nil {
+	if _, err := m.LoadFor(context.Background(), "xym/demo:1.0.0", "app:a"); err != nil {
 		t.Fatal(err)
 	}
-	if !m.Claim("demo:1", "app:b") {
+	if !m.Claim("xym/demo:1.0.0", "app:b") {
 		t.Fatal("claim on a resident model failed")
 	}
-	if _, err := m.ReleaseFor(context.Background(), "demo:1", "app:a"); err != nil {
+	if _, err := m.ReleaseFor(context.Background(), "xym/demo:1.0.0", "app:a"); err != nil {
 		t.Fatal(err)
 	}
 	if l.procs[0].stopped {
@@ -462,7 +462,7 @@ func TestManagerRestoresModelPageState(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "models.json")
 	l := &fakeLauncher{}
 	m := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect, StatePath: state})
-	if _, err := m.Load(context.Background(), "demo:1"); err != nil {
+	if _, err := m.Load(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.LoadFor(context.Background(), "app:1", "app:a"); err != nil {
@@ -472,7 +472,7 @@ func TestManagerRestoresModelPageState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(blob), "demo:1") {
+	if !strings.Contains(string(blob), "xym/demo:1.0.0") {
 		t.Fatalf("model-page ref not persisted: %s", blob)
 	}
 	if strings.Contains(string(blob), "app:1") {
@@ -484,17 +484,17 @@ func TestManagerRestoresModelPageState(t *testing.T) {
 	if errs := m2.RestoreModels(context.Background()); len(errs) != 0 {
 		t.Fatalf("restore errors: %v", errs)
 	}
-	if _, ok := m2.Endpoint("demo:1"); !ok {
-		t.Fatal("demo:1 not restored")
+	if _, ok := m2.Endpoint("xym/demo:1.0.0"); !ok {
+		t.Fatal("xym/demo:1.0.0 not restored")
 	}
 	if len(l2.procs) != 1 {
 		t.Fatalf("restored processes = %d, want 1", len(l2.procs))
 	}
-	if err := m2.Unload(context.Background(), "demo:1"); err != nil {
+	if err := m2.Unload(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	blob, _ = os.ReadFile(state)
-	if strings.Contains(string(blob), "demo:1") {
+	if strings.Contains(string(blob), "xym/demo:1.0.0") {
 		t.Fatalf("unload did not persist: %s", blob)
 	}
 }
@@ -530,7 +530,7 @@ func TestPreloadForceAndBusy(t *testing.T) {
 	p := &capturePuller{}
 	s := newPreloadServer(t, p)
 	h := s.Handler()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", strings.NewReader(`{"ref":"demo:1","force":true}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", strings.NewReader(`{"model":"xym/demo:1.0.0","force":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -546,11 +546,11 @@ func TestPreloadForceAndBusy(t *testing.T) {
 	}
 
 	m := NewManagerWithOptions(&fakeLauncher{}, ManagerOptions{Inspect: fakeInspect})
-	if _, err := m.Load(context.Background(), "demo:1"); err != nil {
+	if _, err := m.Load(context.Background(), "xym/demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	s.Manager = m
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", strings.NewReader(`{"ref":"demo:1","force":true}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/models/preload", strings.NewReader(`{"model":"xym/demo:1.0.0","force":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

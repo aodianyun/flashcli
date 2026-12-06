@@ -105,20 +105,43 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 
 ## 9. 模型映射
 
-请求 `model` 支持：
+请求 `model` 使用 FlashHub model id：
 
 | 请求 `model` | 行为 |
 |---|---|
-| `owner/name:version` | 旧 bundle ref，直接使用 |
-| `namespace/model` | 通过 FlashHub catalog（`GET /api/v1/catalog/{namespace}/{model}`）解析 |
-| 多发布 | 使用选中/最新发布；可用 `X-Flashcli-Repo` / `X-Flashcli-Version` 显式指定 |
+| `namespace/model[:version]` | 通过 FlashHub catalog（`GET /api/v1/catalog/{namespace}/{model}`）解析 |
+| 多发布 | catalog 选 canonical 发布；显式 `repo` hint 只影响本次解析，不属于模型身份或缓存 key |
 | 不存在 | `404 model_not_found` |
 | 无法解析/非 bundle | `422 model_not_resolvable` |
 | 上游不可用 | `503 catalog_unavailable` |
+| 完整 bundle ref | 拒绝；bundle ref 只在内部使用 |
 
-响应 `model` 回显请求值。解析后的 bundle ref 用于 cache、scheduler、resident、lease 和 preload；需要诊断时通过 `X-Flashcli-Bundle-Ref` 暴露。
+响应 `model` 回显请求的 model id。解析后的 bundle ref 用于 cache、scheduler、resident、
+lease 和 preload；它不能作为输入，也不会出现在响应头中。模型列表 payload
+（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）只以展示字段 `bundle_ref` 暴露。
+
+本地映射为 `(model_name, model_version, device_tag) -> bundle_ref`。不带版本的请求取
+latest，带版本为精确匹配；`/api/v1/models` 每个身份返回一行规范化的
+`namespace/model:version`。`repo`/`X-Flashcli-Repo` 是显式高级操作的解析 hint，绝不
+产生同一身份的第二个映射；桌面正常预加载/重新同步不发送。
 
 ## 10. 缓存
 
-解析器使用内存缓存和版本化 alias 缓存：`$FLASHCLI_HOME/flashserver/model-aliases.json`。alias 缓存不是设备身份，可安全删除；它只存不可逆的 device tag，不存 device_id。缓存 key 包含请求 model 与显式 repo/version；device_id 变化时失效。别名会跨重启保留；`namespace/model` 会一直解析到已存储的
-bundle ref，直到显式 `refresh=true`（桌面重新同步选项）、device_id 变化或删除别名文件。
+网关与应用安装共用同一个解析器和 alias 缓存：`$FLASHCLI_HOME/flashserver/model-aliases.json`。daemon 传入自己派生的 `device_id`；CLI 会推导同一个 id（或使用 `FLASHCLI_DEVICE_ID`）。若某次 CLI 调用拿不到 device id，则禁用缓存，而不是复用没有设备作用域的条目。alias 缓存不是设备身份，可安全删除；它只存不可逆的 device tag，不存 device_id。缓存 key 为规范化 model name + version + device tag；repo hint 只用于诊断，不参与 key；device_id 变化时失效。没有 device tag 的旧 alias 文件会被接受一次，并在下次保存时写入当前 tag；不同且非空的 tag 仍会使其失效。别名会跨重启保留；`namespace/model` 会一直解析到已存储的
+bundle ref，直到显式 `refresh=true`（桌面重新同步选项）、device_id 变化或删除别名文件。一个 model version 只有一个 active bundle ref；`GET /api/v1/models` 每个 `(model_name, version)` 返回一行规范化结果；clean 带版本只删该版本，不带版本删该 model 的所有版本；resync 可以替换同一身份的 ref。列表按当前 device tag 过滤；没有 tag 的旧 marker 视为当前设备，其他 device 的缓存会保留在磁盘上，直到按 model id 清理。
+
+## 11. 从旧版本升级
+
+flashcli/flashserver 升级不会重新下载或让现有缓存整体过期。`bundles/`、`models/`、
+`runtimes/` 原地保留，按需惰性规范化：
+
+- 当前版本写入的 marker（`model_name`、`model_version`、`device_tag`）直接使用，离线也可用。
+- 缺少这些字段的旧 marker 会从记录的 `model_id`/`model_ids` 或 alias 缓存规范化，随后
+  列出并复用，不触发网络下载；下一次成功 pull 会重写 marker。
+- 无法识别的旧 marker 不会伪装成模型行；它进入 `stale_models` 存储 rollup，并由
+  `cache clean`/`stale_models` 或 `flashcli bundle clean` 删除。
+- 其他 device tag 的缓存对当前设备隐藏，计入 `stale_models`，并由同一缓存清理目标删除；
+  仍被当前设备引用的共享资产保留。
+
+只有显式 preload/run 未命中或 resync（`refresh=true`）才会向 FlashHub 请求新解析。满足
+bundle readiness 的完整缓存在升级后仍可离线工作。

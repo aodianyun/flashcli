@@ -14,7 +14,11 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/aodianyun/flashcli/go/internal/controlfile"
+	"github.com/aodianyun/flashcli/go/internal/lockfile"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
+	"github.com/aodianyun/flashcli/go/internal/paths"
+	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
 // ErrRebootRequired reports that Windows must be restarted before WSL2 can be
@@ -24,8 +28,11 @@ var ErrRebootRequired = errors.New("restart required to finish enabling WSL2")
 
 // Options controls installation.
 type Options struct {
+	// Action is install (default), repair, upgrade, upgrade-agent, or uninstall.
+	Action           string
 	Backend          string
 	DryRun           bool
+	CheckAssets      bool
 	BinDir           string
 	Prefix           string
 	Home             string
@@ -39,6 +46,9 @@ type Options struct {
 	ReleaseVersion   string
 	ReleaseBase      string
 	ReleaseAPI       string
+	AllowDowngrade   bool
+	Repair           bool
+	UpgradeAgent     bool
 	Uninstall        bool
 	PurgeModels      bool
 	RemoveCLI        bool
@@ -51,6 +61,23 @@ type Options struct {
 	EnableAutostart  bool
 	DisableAutostart bool
 	PathEnv          string
+	// Agent installs the local control plane (flashserver-agent) alongside the
+	// runtime. Linux registers a systemd unit; Windows installs are handled by
+	// the Windows package layer.
+	Agent                 bool
+	AgentServiceName      string
+	AgentListen           string
+	AgentControlFile      string
+	AgentControlFileMode  string
+	AgentControlFileGroup string
+	AgentAPIURL           string
+	// MinCompatible is forwarded to the Agent so hosts can negotiate a
+	// minimum runtime version.
+	MinCompatible string
+	// LockPath serializes mutations with the control Agent. NoLock is used
+	// when the Agent already holds the lock and invokes setup as a child.
+	LockPath string
+	NoLock   bool
 	// DeviceID is injected into the WSL service environment on Windows so the
 	// internal FlashHub identity survives WSL re-creation. Never persisted.
 	DeviceID string
@@ -59,12 +86,31 @@ type Options struct {
 // Run installs flashserver for the detected platform.
 func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	opts = normalizeOptions(env, opts)
-	opts = resolveDistro(ctx, env, opts)
+	// Reject an unsupported mode before writing the unit/task: the Agent would
+	// otherwise exit at startup after setup had already reported success.
+	if _, err := controlfile.ParseMode(opts.AgentControlFileMode); err != nil {
+		return err
+	}
 	if opts.DryRun {
+		// resolveDistro probes WSL and can boot the distro; --dry-run must not
+		// change (or wake) the host. The CLI prints the plan separately.
 		return nil
+	}
+	opts = resolveDistro(ctx, env, opts)
+	if !opts.NoLock && opts.LockPath != "" {
+		// A manual setup must not block forever behind a long Agent operation;
+		// report BUSY so the caller can retry.
+		lockCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		lock, err := lockfile.Acquire(lockCtx, opts.LockPath, 2*time.Hour)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("acquire runtime lock: %w", err)
+		}
+		defer lock.Release()
 	}
 	stopHeartbeat := startHeartbeat(out, 15*time.Second)
 	defer stopHeartbeat()
+	emitPhase(out, "preparing", 2, opts.Action)
 	if opts.Uninstall {
 		return uninstall(ctx, env, opts, out)
 	}
@@ -80,11 +126,29 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	if opts.StartService {
 		return startService(ctx, env, opts, out)
 	}
-	cleanup, err := ensureAssetBinaries(ctx, env, &opts, out)
-	if err != nil {
+	if opts.Action == "upgrade-agent" {
+		if err := checkUpgradeTarget(opts); err != nil {
+			return err
+		}
+		cleanup, err := ensureAssetBinaries(ctx, env, &opts, out)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		return upgradeAgent(ctx, env, opts, out)
+	}
+	if err := checkUpgradeTarget(opts); err != nil {
 		return err
 	}
-	defer cleanup()
+	// repair and upgrade-agent operate on binaries that are already installed;
+	// downloading release assets would replace them with the setup build.
+	if opts.Action == "install" || opts.Action == "upgrade" {
+		cleanup, err := ensureAssetBinaries(ctx, env, &opts, out)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+	}
 	backend := EffectiveBackend(env, opts.Backend)
 	switch backend {
 	case "native":
@@ -96,7 +160,37 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	}
 }
 
+// checkUpgradeTarget rejects an upgrade to an older release unless the caller
+// opted in. An empty target means "latest" and is resolved when assets are
+// downloaded, so it is accepted here.
+func checkUpgradeTarget(opts Options) error {
+	if opts.Action != "upgrade" && opts.Action != "upgrade-agent" {
+		return nil
+	}
+	target := strings.TrimSpace(opts.ReleaseVersion)
+	if target == "" || target == "latest" || target == "dev" {
+		return nil
+	}
+	if min := strings.TrimSpace(version.MinCompatible); min != "" && version.Compare(target, min) < 0 {
+		return fmt.Errorf("target %s is below min_compatible %s", target, min)
+	}
+	if opts.AllowDowngrade {
+		return nil
+	}
+	current := strings.TrimSpace(version.Version)
+	if current == "" || current == "dev" {
+		return nil
+	}
+	if version.Compare(target, current) < 0 {
+		return fmt.Errorf("refusing to downgrade %s -> %s; pass --allow-downgrade to override", current, target)
+	}
+	return nil
+}
+
 func normalizeOptions(env Env, opts Options) Options {
+	if opts.Action == "" {
+		opts.Action = "install"
+	}
 	if opts.Backend == "" {
 		opts.Backend = "auto"
 	}
@@ -129,6 +223,31 @@ func normalizeOptions(env Env, opts Options) Options {
 	}
 	if opts.ConfigPath == "" {
 		opts.ConfigPath = "/etc/flashserver/config.json"
+	}
+	if opts.AgentServiceName == "" {
+		opts.AgentServiceName = "flashserver-agent"
+	}
+	if opts.AgentListen == "" {
+		opts.AgentListen = "127.0.0.1:0"
+	}
+	if opts.AgentControlFile == "" {
+		opts.AgentControlFile = "/run/flashcli/control.json"
+	}
+	if opts.AgentControlFileMode == "" {
+		opts.AgentControlFileMode = "0644"
+	}
+	if opts.MinCompatible == "" {
+		opts.MinCompatible = version.MinCompatible
+	}
+	if opts.LockPath == "" {
+		// On Windows opts.Home is a path inside WSL. Joining it here would
+		// create a drive-root directory on the host and would not match the
+		// Agent's lock under the Windows user home, so use the host state dir.
+		if env.OS == "windows" {
+			opts.LockPath = filepath.Join(paths.Home(), "runtime.lock")
+		} else {
+			opts.LockPath = filepath.Join(opts.Home, "runtime.lock")
+		}
 	}
 	return opts
 }
@@ -208,6 +327,12 @@ func (i installer) printf(format string, args ...any) {
 	fmt.Fprintf(i.out, format, args...)
 }
 
+// emitPhase writes one machine-readable progress line. The control Agent and
+// the UI installer read these instead of scraping human-friendly text.
+func emitPhase(out io.Writer, phase string, percent int, msg string) {
+	fmt.Fprintf(out, "PHASE %s %d %s\n", phase, percent, msg)
+}
+
 func (i installer) run(ctx context.Context, name string, args ...string) error {
 	if i.opts.DryRun {
 		i.printf("$ %s %s\n", name, strings.Join(args, " "))
@@ -272,9 +397,40 @@ func (i installer) copyBinary(name, dest string) error {
 	if i.opts.DryRun || filepath.Clean(src) == filepath.Clean(dest) {
 		return nil
 	}
+	if err := copyFile(src, dest); err != nil {
+		return fmt.Errorf("%s: %w", src, err)
+	}
+	return nil
+}
+
+// installSetupBinary copies the running setup executable into the install
+// prefix so the Agent can find a sibling flashserver-setup later.
+func (i installer) installSetupBinary(dest string) error {
+	// Prefer the target release's setup binary when one was downloaded;
+	// otherwise install the running setup executable.
+	src := resolveBinary(i.opts.BinDir, "flashserver-setup", i.env.OS, i.env.Arch)
+	if !fileExists(src) {
+		exe, err := os.Executable()
+		if err != nil {
+			i.printf("warn: cannot resolve setup executable: %v\n", err)
+			return nil
+		}
+		src = exe
+	}
+	i.printf("install %s -> %s\n", src, dest)
+	if i.opts.DryRun || filepath.Clean(src) == filepath.Clean(dest) {
+		return nil
+	}
+	if err := copyFile(src, dest); err != nil {
+		return fmt.Errorf("%s: %w", src, err)
+	}
+	return nil
+}
+
+func copyFile(src, dest string) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return fmt.Errorf("%s: %w", src, err)
+		return err
 	}
 	defer in.Close()
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {

@@ -241,13 +241,13 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 	if m.opts.ServeSettings != nil {
 		settings = m.opts.ServeSettings.Get(refStr)
 	}
-	host := strings.TrimSpace(settings.Host)
+	serveHost := strings.TrimSpace(settings.Host)
 	// Child serve endpoints are internal; always bind loopback even if a saved
 	// option asks for a LAN address.
-	switch host {
+	switch serveHost {
 	case "", "127.0.0.1", "localhost", "::1":
 	default:
-		host = "127.0.0.1"
+		serveHost = "127.0.0.1"
 	}
 	port := settings.Port
 	if port > 0 {
@@ -267,7 +267,7 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 	}
 	var proc ServeProcess
 	if ol, ok := m.launcher.(OptionLauncher); ok {
-		proc, err = ol.StartWithOptions(ctx, refStr, LoadOptions{Host: host, Port: port, Flags: flags, Env: mode.env})
+		proc, err = ol.StartWithOptions(ctx, refStr, LoadOptions{Host: serveHost, Port: port, Flags: flags, Env: mode.env})
 	} else {
 		proc, err = m.launcher.Start(ctx, refStr, port)
 	}
@@ -284,12 +284,14 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 	if err != nil {
 		logTail := strings.TrimSpace(proc.LastLog())
 		_ = proc.Stop(context.Background())
+		label := modelIDForRef(refStr)
+		cause := host.RedactRef(err, refStr, label)
 		if bundle.MinVRAMMiB <= 0 && looksLikeOOM(err.Error()+" "+logTail) {
 			return InstanceInfo{}, fmt.Errorf(
 				"serve process for %s failed: %w (the bundle does not declare resources.min_vram_mib; set it to the measured peak VRAM so flashserver can place it safely)",
-				refStr, err)
+				label, cause)
 		}
-		return InstanceInfo{}, fmt.Errorf("serve process for %s: %w", refStr, err)
+		return InstanceInfo{}, fmt.Errorf("serve process for %s: %w", label, cause)
 	}
 	inst := &instance{
 		ref: refStr, process: proc, loadedAt: time.Now().UTC(),
@@ -354,7 +356,9 @@ func (m *Manager) ReleaseFor(ctx context.Context, refStr, owner string) (bool, e
 
 // InstanceInfo is the public view of a resident model.
 type InstanceInfo struct {
-	Ref          string    `json:"ref"`
+	// Model is the external model id; Ref is the internal bundle ref.
+	Model        string    `json:"model"`
+	Ref          string    `json:"-"`
 	State        string    `json:"state"`
 	Endpoint     string    `json:"endpoint"`
 	PID          int       `json:"pid"`
@@ -364,7 +368,8 @@ type InstanceInfo struct {
 
 func infoFor(inst *instance) InstanceInfo {
 	return InstanceInfo{
-		Ref: inst.ref, State: "ready", Endpoint: inst.process.Endpoint(),
+		Model: host.PublicModelID(host.Model{Ref: inst.ref}),
+		Ref:   inst.ref, State: "ready", Endpoint: inst.process.Endpoint(),
 		PID: inst.process.PID(), LoadedAt: inst.loadedAt,
 		Capabilities: append([]string(nil), inst.capabilities...),
 	}
@@ -586,19 +591,11 @@ type BundleInfo struct {
 }
 
 func inspectBundle(refStr string) (BundleInfo, error) {
-	body, variant, err := ref.SplitVariant(refStr)
+	_, variant, err := ref.SplitVariant(refStr)
 	if err != nil {
 		return BundleInfo{}, err
 	}
-	root := body
-	if ref.IsFlashHub(refStr) {
-		var err error
-		root, _, variant, err = host.EnsureBundle(refStr, true, false)
-		if err != nil {
-			return BundleInfo{}, err
-		}
-	}
-	m, err := manifest.Load(root)
+	m, _, err := host.BundleManifest(refStr)
 	if err != nil {
 		return BundleInfo{}, err
 	}

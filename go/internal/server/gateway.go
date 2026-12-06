@@ -19,7 +19,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/aodianyun/flashcli/go/internal/ref"
+	"github.com/aodianyun/flashcli/go/internal/host"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 )
 
 // OpenAIModel is one entry in an OpenAI `GET /v1/models` response.
@@ -119,21 +120,20 @@ func (s *Server) gatewayModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, m)
 		return
 	}
-	// A valid upstream model id may not be in the cached list yet. A missing
-	// bundle ref is still a 404: it must not be resolved through the catalog.
-	if !ref.IsFlashHub(id) {
-		if _, fail := s.resolveModel(r.Context(), id, r.Header.Get("X-Flashcli-Repo"), r.Header.Get("X-Flashcli-Version")); fail == nil {
-			m := OpenAIModel{ID: id, Object: "model", Created: time.Now().Unix(), OwnedBy: modelOwner}
-			if r.Header.Get("anthropic-version") != "" {
-				writeJSON(w, http.StatusOK, anthropicModel(m))
-				return
-			}
-			writeJSON(w, http.StatusOK, m)
-			return
-		} else if fail.Code != "model_not_found" && fail.Code != "invalid_model" {
-			fail.write(w)
+	// A valid model id may not be in the cached list yet. Resolve it through the
+	// catalog; the resolver accepts model ids only, so a raw bundle ref that has
+	// no catalog entry still ends as 404.
+	if _, fail := s.resolveModel(r.Context(), id, r.Header.Get("X-Flashcli-Repo"), r.Header.Get("X-Flashcli-Version")); fail == nil {
+		m := OpenAIModel{ID: id, Object: "model", Created: time.Now().Unix(), OwnedBy: modelOwner}
+		if r.Header.Get("anthropic-version") != "" {
+			writeJSON(w, http.StatusOK, anthropicModel(m))
 			return
 		}
+		writeJSON(w, http.StatusOK, m)
+		return
+	} else if fail.Code != "model_not_found" && fail.Code != "invalid_model" {
+		fail.write(w)
+		return
 	}
 	if r.Header.Get("anthropic-version") != "" {
 		writeAnthropicError(w, http.StatusNotFound, "not_found_error", "model not found")
@@ -164,7 +164,7 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 
 	if s.Manager != nil {
 		for _, inst := range s.Manager.List() {
-			add(inst.Ref, inst.LoadedAt.Unix(), inst.Capabilities)
+			add(inst.Model, inst.LoadedAt.Unix(), inst.Capabilities)
 		}
 	}
 	states := s.preloads().snapshot()
@@ -178,7 +178,7 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 				if !preloadedAssets(m) && state != preloadReady {
 					continue
 				}
-				add(m.Ref, 0, m.Capabilities)
+				add(host.PublicModelID(m), 0, m.Capabilities)
 			}
 		}
 	}
@@ -186,11 +186,13 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 	// (and tests use a fake puller); report the recorded intent too.
 	for refStr, e := range states {
 		if e.State == preloadReady {
-			add(refStr, 0, nil)
+			modelID := e.Model
+			if modelID == "" {
+				modelID = host.PublicModelID(host.Model{Ref: refStr})
+			}
+			add(modelID, 0, nil)
 		}
 	}
-	// The public catalog is the primary model list. Bundle refs that only exist
-	// locally are kept above for backwards compatibility.
 	if s.Catalog != nil {
 		deviceID := s.deviceQueryID(ctx)
 		for page := 1; page <= 20; page++ {
@@ -346,11 +348,15 @@ func (s *Server) serveGateway(w http.ResponseWriter, r *http.Request, capability
 // a request whose model has already been selected.
 func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capability, upstreamPath, rawQuery string, resolved ResolvedModel, body io.Reader, contentLength int64) {
 	refStr := resolved.Ref
-	if fail := s.prepareGateway(r.Context(), refStr, capability); fail != nil {
+	modelID := resolved.Requested
+	if modelID == "" {
+		modelID = modelIDForRef(refStr)
+	}
+	if fail := s.prepareGateway(r.Context(), refStr, modelID, capability); fail != nil {
 		fail.write(w)
 		return
 	}
-	lease, gerr := s.acquireForRequest(r.Context(), refStr)
+	lease, gerr := s.acquireForRequest(r.Context(), refStr, modelID)
 	if gerr != nil {
 		gerr.write(w)
 		return
@@ -360,50 +366,46 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 	endpoint, ok := s.Manager.Endpoint(refStr)
 	if !ok {
 		writeGatewayError(w, http.StatusServiceUnavailable, "model_starting", "server_busy",
-			"model endpoint is not ready", refStr, "", 2)
+			"model endpoint is not ready", modelID, "", 2)
 		return
 	}
-	responseModel := resolved.Requested
-	if responseModel == "" {
-		responseModel = refStr
-	}
-	s.proxyGateway(w, r, endpoint, r.Method, upstreamPath, rawQuery, refStr, responseModel, body, contentLength)
+	s.proxyGateway(w, r, endpoint, r.Method, upstreamPath, rawQuery, refStr, modelID, body, contentLength)
 }
 
 // prepareGateway applies the auto-pull, serve and capability gates shared by
 // JSON, multipart, and WebSocket routes.
-func (s *Server) prepareGateway(ctx context.Context, refStr, capability string) *gatewayFailure {
+func (s *Server) prepareGateway(ctx context.Context, refStr, modelID, capability string) *gatewayFailure {
 	if !s.assetsReady(ctx, refStr) && s.preloads().state(refStr) != preloadReady && !s.AutoPull {
 		return &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
-			Message: "model is not preloaded and auto_pull is disabled", Ref: refStr}
+			Message: "model is not preloaded and auto_pull is disabled", Ref: modelID}
 	}
-	ready, jobID, err := s.ensurePreload(ctx, refStr, false)
+	ready, jobID, err := s.ensurePreload(ctx, modelID, refStr, "", "", modelref.DeviceTag(s.deviceQueryID(ctx)), false, false)
 	if err != nil {
 		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_preparing", Type: "server_busy",
-			Message: err.Error(), Ref: refStr, Retry: 5}
+			Message: err.Error(), Ref: modelID, Retry: 5}
 	}
 	if !ready {
 		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_preparing", Type: "server_busy",
-			Message: "model is being preloaded", Ref: refStr, JobID: jobID, Retry: s.preloadRetryAfter(jobID)}
+			Message: "model is being preloaded", Ref: modelID, JobID: jobID, Retry: s.preloadRetryAfter(jobID)}
 	}
 	info, err := s.inspectRef(refStr)
 	if err != nil {
 		return &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
-			Message: "model is not available: " + err.Error(), Ref: refStr}
+			Message: "model is not available: " + err.Error(), Ref: modelID}
 	}
 	if info.RunOnly {
 		return &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
-			Message: "bundle has no serve entry", Ref: refStr}
+			Message: "bundle has no serve entry", Ref: modelID}
 	}
 	if capability != "" && !hasCapability(info.Capabilities, capability) {
 		return &gatewayFailure{Status: http.StatusBadRequest, Code: "unsupported_capability", Type: "invalid_request_error",
-			Message: fmt.Sprintf("model does not declare %s", capability), Ref: refStr}
+			Message: fmt.Sprintf("model does not declare %s", capability), Ref: modelID}
 	}
 	if s.Scheduler == nil {
 		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
-			Message: "scheduler is not configured", Ref: refStr}
+			Message: "scheduler is not configured", Ref: modelID}
 	}
-	fmt.Fprintf(LogSink(), "gateway ready model=%s capability=%s\n", refStr, capability)
+	fmt.Fprintf(LogSink(), "gateway ready model=%s capability=%s\n", modelID, capability)
 	return nil
 }
 
@@ -424,7 +426,10 @@ func (e *gatewayFailure) write(w http.ResponseWriter) {
 
 // acquireForRequest waits for a resident according to resident_start_wait and
 // the queue timeout, then maps scheduler failures to OpenAI-style errors.
-func (s *Server) acquireForRequest(ctx context.Context, refStr string) (*Lease, *gatewayFailure) {
+func (s *Server) acquireForRequest(ctx context.Context, refStr, modelID string) (*Lease, *gatewayFailure) {
+	if modelID == "" {
+		modelID = modelIDForRef(refStr)
+	}
 	startWait := s.ResidentStartWaitSeconds
 	if startWait <= 0 {
 		startWait = 10
@@ -449,7 +454,7 @@ func (s *Server) acquireForRequest(ctx context.Context, refStr string) (*Lease, 
 		switch pe.Code {
 		case "queue_full":
 			return nil, &gatewayFailure{Status: http.StatusTooManyRequests, Code: "queue_full", Type: "server_busy",
-				Message: "the model queue is full", Ref: refStr, Retry: 5}
+				Message: "the model queue is full", Ref: modelID, Retry: 5}
 		default:
 			retry := 0
 			if pe.Reason == reasonResourceExhausted {
@@ -460,19 +465,19 @@ func (s *Server) acquireForRequest(ctx context.Context, refStr string) (*Lease, 
 				msg += ": " + pe.Reason
 			}
 			return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
-				Message: msg, Ref: refStr, Retry: retry}
+				Message: msg, Ref: modelID, Retry: retry}
 		}
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		if s.Scheduler.Resident(refStr) {
 			return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_starting", Type: "server_busy",
-				Message: "model is starting", Ref: refStr, Retry: 2}
+				Message: "model is starting", Ref: modelID, Retry: 2}
 		}
 		return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
-			Message: "model is waiting for resources", Ref: refStr, Retry: 5}
+			Message: "model is waiting for resources", Ref: modelID, Retry: 5}
 	}
 	return nil, &gatewayFailure{Status: http.StatusBadGateway, Code: "model_start_failed", Type: "server_error",
-		Message: err.Error(), Ref: refStr}
+		Message: err.Error(), Ref: modelID}
 }
 
 // proxyGateway forwards the request to the child serve endpoint and streams the
@@ -509,9 +514,6 @@ func (s *Server) proxyGateway(w http.ResponseWriter, r *http.Request, endpoint, 
 	}
 	defer resp.Body.Close()
 	copyGatewayHeaders(w.Header(), resp.Header)
-	if refStr != "" {
-		w.Header().Set("X-Flashcli-Bundle-Ref", refStr)
-	}
 	w.WriteHeader(resp.StatusCode)
 
 	contentType := resp.Header.Get("Content-Type")
@@ -842,11 +844,15 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refStr := resolved.Ref
-	if fail := s.prepareGateway(r.Context(), refStr, "openai.realtime"); fail != nil {
+	modelID := resolved.Requested
+	if modelID == "" {
+		modelID = modelIDForRef(refStr)
+	}
+	if fail := s.prepareGateway(r.Context(), refStr, modelID, "openai.realtime"); fail != nil {
 		fail.write(w)
 		return
 	}
-	lease, gerr := s.acquireForRequest(r.Context(), refStr)
+	lease, gerr := s.acquireForRequest(r.Context(), refStr, modelID)
 	if gerr != nil {
 		gerr.write(w)
 		return
@@ -855,7 +861,7 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 	endpoint, ok := s.Manager.Endpoint(refStr)
 	if !ok {
 		writeGatewayError(w, http.StatusServiceUnavailable, "model_starting", "server_busy",
-			"model endpoint is not ready", refStr, "", 2)
+			"model endpoint is not ready", modelID, "", 2)
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -867,11 +873,10 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 	target, _, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
 		writeGatewayError(w, http.StatusBadGateway, "proxy_error", "server_error",
-			"cannot reach the model realtime endpoint", refStr, "", 0)
+			"cannot reach the model realtime endpoint", modelID, "", 0)
 		return
 	}
 	defer target.Close(websocket.StatusNormalClosure, "")
-	w.Header().Set("X-Flashcli-Bundle-Ref", refStr)
 	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return

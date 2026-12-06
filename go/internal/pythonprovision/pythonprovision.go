@@ -1,7 +1,7 @@
 // Package pythonprovision resolves (and optionally installs) the interpreter a
 // bundle needs, mirroring src/flashcli/bundle/python_install.py:
 // env override -> provisioned standalone -> system python -> auto-install from
-// the FlashHub python-standalone repo.
+// a Gitee or GitHub python-build-standalone release.
 package pythonprovision
 
 import (
@@ -9,11 +9,14 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,13 +25,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aodianyun/flashcli/go/internal/flashhub"
+	"github.com/aodianyun/flashcli/go/internal/errs"
+	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
 // DefaultStandaloneTag mirrors standalone_release.DEFAULT_STANDALONE_TAG.
 var DefaultStandaloneTag = "20260602"
+
+// DefaultGiteeMirrorBase is the dedicated Gitee tools repository. The %s is
+// the python-build-standalone tag. Gitee's 100 MiB attachment limit is why the
+// mirror publishes install_only_stripped assets (see scripts/mirror_python_standalone.sh).
+const DefaultGiteeMirrorBase = "https://gitee.com/aodiansoft/flashcli-tools/releases/download/tools-python-standalone-v%s"
 
 const manifestName = "python-standalone.json"
 
@@ -175,6 +184,7 @@ type Asset struct {
 	Filename string
 	URL      string
 	MD5      string
+	SHA256   string
 	Size     int64
 }
 
@@ -186,6 +196,7 @@ type manifestFile struct {
 	Filename string `json:"filename"`
 	URL      string `json:"url"`
 	MD5      string `json:"md5"`
+	SHA256   string `json:"sha256"`
 	Size     int64  `json:"size"`
 }
 
@@ -193,82 +204,76 @@ type standaloneManifest struct {
 	Files []manifestFile `json:"files"`
 }
 
-// ResolveAsset resolves a tarball via explicit URL, local manifest, or FlashHub.
-func ResolveAsset(ctx context.Context, abi, triplet, tag, repoURL string) (Asset, error) {
-	if url := strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON_STANDALONE_URL")); url != "" {
-		return Asset{PyMinor: abi, Triplet: triplet, Tag: tag, Filename: filepath.Base(url), URL: url}, nil
+// ResolveAsset resolves a standalone tarball from the Gitee tools mirror or the
+// upstream GitHub python-build-standalone release.
+//
+// Order follows the mirror setting: CN mirrors on -> Gitee then GitHub;
+// otherwise GitHub then Gitee. There is no local-manifest or direct-URL
+// override: `$FLASHCLI_HOME/python` (or a system interpreter) is the offline
+// path, and FLASHCLI_PYTHON_MIRROR_BASE points at a private mirror.
+func ResolveAsset(ctx context.Context, abi, triplet, tag string) (Asset, error) {
+	type source struct {
+		name string
+		fn   func() (Asset, error)
 	}
-	if p := localManifestPath(); p != "" {
-		if asset, err := assetFromManifestFile(p, abi, triplet); err == nil {
+	gitee := source{"Gitee tools mirror", func() (Asset, error) { return assetFromGitee(ctx, abi, triplet, tag) }}
+	github := source{"GitHub python-build-standalone", func() (Asset, error) { return assetFromGitHub(ctx, abi, triplet, tag) }}
+	order := []source{github, gitee}
+	if mirror.Enabled() {
+		order = []source{gitee, github}
+	}
+	var attempts []string
+	for _, s := range order {
+		asset, err := s.fn()
+		if err == nil {
 			return asset, nil
 		}
+		attempts = append(attempts, s.name+": "+err.Error())
 	}
-	if repoURL != "" {
-		if asset, err := assetFromFlashHub(ctx, repoURL, abi, triplet); err == nil {
-			return asset, nil
-		}
-	}
-	return Asset{}, fmt.Errorf("no python-standalone asset for %s/%s (tag %s); set FLASHCLI_PYTHON_STANDALONE_URL or FLASHCLI_PYTHON_STANDALONE_MANIFEST", abi, triplet, tag)
+	return Asset{}, fmt.Errorf("no python-standalone asset for %s/%s (tag %s); tried %s; set FLASHCLI_PYTHON_MIRROR_BASE to use a private mirror", abi, triplet, tag, strings.Join(attempts, "; "))
 }
 
-func localManifestPath() string {
-	if v := strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON_STANDALONE_MANIFEST")); v != "" {
-		if _, err := os.Stat(v); err == nil {
-			return v
-		}
-		return ""
+func giteeMirrorBase(tag string) string {
+	base := strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON_MIRROR_BASE"))
+	if base == "" {
+		base = DefaultGiteeMirrorBase
 	}
-	for _, p := range []string{
-		filepath.Join(paths.Home(), "python-standalone", manifestName),
-		filepath.Join("dist", "python-standalone", manifestName),
-	} {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
+	if strings.Contains(base, "%s") {
+		base = fmt.Sprintf(base, tag)
 	}
-	return ""
+	return strings.TrimRight(base, "/")
 }
 
-func assetFromManifestFile(path, abi, triplet string) (Asset, error) {
-	blob, err := os.ReadFile(path)
+func assetFromGitee(ctx context.Context, abi, triplet, tag string) (Asset, error) {
+	manifestURL := giteeMirrorBase(tag) + "/" + manifestName
+	blob, err := downloadText(ctx, manifestURL, 4<<20)
 	if err != nil {
 		return Asset{}, err
 	}
 	var m standaloneManifest
-	if err := json.Unmarshal(blob, &m); err != nil {
-		return Asset{}, err
+	if err := json.Unmarshal([]byte(blob), &m); err != nil {
+		return Asset{}, fmt.Errorf("parse %s: %w", manifestURL, err)
 	}
-	return matchAsset(m, abi, triplet)
-}
-
-func assetFromFlashHub(ctx context.Context, repoURL, abi, triplet string) (Asset, error) {
-	client := flashhub.NewClient()
-	ix, err := client.FetchIndex(ctx, repoURL, true)
+	asset, err := matchAsset(m, abi, triplet)
 	if err != nil {
 		return Asset{}, err
 	}
-	entry := ix.Find(manifestName)
-	if entry == nil {
-		return Asset{}, fmt.Errorf("no %s in FlashHub repo %q", manifestName, repoURL)
+	if strings.TrimSpace(asset.SHA256) == "" {
+		// The mirror manifest is our own publication; refusing an entry without
+		// a SHA-256 keeps a private/stale mirror from installing an unverified
+		// interpreter (the GitHub fallback always carries SHA256SUMS).
+		return Asset{}, fmt.Errorf("mirror manifest %s has no sha256 for %s", manifestURL, asset.Filename)
 	}
-	dest := filepath.Join(paths.Cache(), "python-standalone", "manifest.json")
-	if err := client.DownloadFile(ctx, *entry, dest, false, true, nil); err != nil {
-		return Asset{}, err
-	}
-	asset, err := assetFromManifestFile(dest, abi, triplet)
-	if err != nil {
-		return Asset{}, err
-	}
-	// Enrich URL from the repo index (CDN) when the manifest points elsewhere.
-	for _, f := range ix.Files {
-		if filepath.Base(f.Path) == asset.Filename {
-			asset.URL = f.URL
-			asset.Size = f.Size
-			if asset.MD5 == "" {
-				asset.MD5 = f.MD5
+	if asset.URL != "" {
+		base, err := url.Parse(manifestURL)
+		if err == nil {
+			if rel, perr := url.Parse(asset.URL); perr == nil {
+				asset.URL = base.ResolveReference(rel).String()
 			}
-			break
 		}
+	}
+	if asset.URL == "" {
+		asset.URL = giteeMirrorBase(tag) + "/" + asset.Filename
 	}
 	return asset, nil
 }
@@ -280,10 +285,117 @@ func matchAsset(m standaloneManifest, abi, triplet string) (Asset, error) {
 			if name == "" {
 				name = filepath.Base(f.Path)
 			}
-			return Asset{PyMinor: abi, Triplet: triplet, Tag: f.Tag, Filename: name, URL: f.URL, MD5: f.MD5, Size: f.Size}, nil
+			return Asset{PyMinor: abi, Triplet: triplet, Tag: f.Tag, Filename: name, URL: f.URL, MD5: f.MD5, SHA256: f.SHA256, Size: f.Size}, nil
 		}
 	}
 	return Asset{}, fmt.Errorf("no %s/%s entry in manifest", abi, triplet)
+}
+
+// assetFromGitHub falls back to the upstream python-build-standalone release
+// when the Gitee tools mirror is unavailable or domestic mirrors are disabled.
+// Release assets carry a SHA256SUMS file, so the download remains
+// integrity-checked.
+func assetFromGitHub(ctx context.Context, abi, triplet, tag string) (Asset, error) {
+	api := strings.TrimRight(strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON_STANDALONE_GITHUB_API")), "/")
+	if api == "" {
+		api = "https://api.github.com"
+	}
+	repo := strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON_STANDALONE_GITHUB_REPO"))
+	if repo == "" {
+		repo = "astral-sh/python-build-standalone"
+	}
+	releaseURL := fmt.Sprintf("%s/repos/%s/releases/tags/%s", api, repo, url.PathEscape(tag))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseURL, nil)
+	if err != nil {
+		return Asset{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "flashcli")
+	resp, err := HTTPClient.Do(req)
+	if err != nil {
+		return Asset{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Asset{}, fmt.Errorf("release %s: HTTP %d", releaseURL, resp.StatusCode)
+	}
+	var release struct {
+		Assets []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+			Size               int64  `json:"size"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&release); err != nil {
+		return Asset{}, err
+	}
+	prefix := "cpython-3." + abi[1:] + "."
+	suffix := "-" + triplet + "-install_only.tar.gz"
+	chosen := ""
+	chosenURL := ""
+	chosenSize := int64(0)
+	sumsURL := ""
+	for _, asset := range release.Assets {
+		if asset.Name == "SHA256SUMS" {
+			sumsURL = asset.BrowserDownloadURL
+		}
+		if !strings.HasPrefix(asset.Name, prefix) || !strings.HasSuffix(asset.Name, suffix) || strings.Contains(asset.Name, "_stripped") {
+			continue
+		}
+		if chosen == "" || asset.Name > chosen {
+			chosen, chosenURL, chosenSize = asset.Name, asset.BrowserDownloadURL, asset.Size
+		}
+	}
+	if chosen == "" {
+		return Asset{}, fmt.Errorf("no %s/%s asset in release %s", abi, triplet, tag)
+	}
+	if sumsURL == "" {
+		return Asset{}, fmt.Errorf("release %s has no SHA256SUMS asset; refusing an unverified Python download", tag)
+	}
+	data, err := downloadText(ctx, sumsURL, 2<<20)
+	if err != nil {
+		return Asset{}, fmt.Errorf("fetch SHA256SUMS: %w", err)
+	}
+	sum := checksumFor(data, chosen)
+	if sum == "" {
+		return Asset{}, fmt.Errorf("SHA256SUMS has no entry for %s", chosen)
+	}
+	return Asset{PyMinor: abi, Triplet: triplet, Tag: tag, Filename: chosen, URL: chosenURL, SHA256: sum, Size: chosenSize}, nil
+}
+
+func downloadText(ctx context.Context, url string, limit int64) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "flashcli")
+	resp, err := HTTPClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func checksumFor(sums, filename string) string {
+	for _, line := range strings.Split(sums, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 2 {
+			continue
+		}
+		name := strings.TrimPrefix(fields[1], "*")
+		if name == filename {
+			return fields[0]
+		}
+	}
+	return ""
 }
 
 // InstallStandalone downloads and extracts standalone Python under Root().
@@ -302,34 +414,44 @@ func InstallStandalone(ctx context.Context, abi string, quiet bool) (string, err
 	if tag == "" {
 		tag = DefaultStandaloneTag
 	}
-	asset, err := ResolveAsset(ctx, abi, triplet, tag, standaloneRepoURL())
+	asset, err := ResolveAsset(ctx, abi, triplet, tag)
 	if err != nil {
 		return "", err
 	}
 
 	cacheDir := filepath.Join(root, ".cache")
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		return "", err
+		return "", errs.Wrap("create "+cacheDir, err)
 	}
 	tarball := filepath.Join(cacheDir, fmt.Sprintf("cpython-%s-%s.tar.gz", mmStr, tag))
 	if !quiet {
 		progress.NoteCtx(ctx, "python: downloading %s (%s)", asset.Filename, progress.FormatBytes(asset.Size))
 	}
 	if err := downloadFile(ctx, asset.URL, tarball, asset.MD5, asset.Size); err != nil {
-		return "", err
+		return "", errs.Wrap("download "+asset.Filename, err)
+	}
+	if asset.SHA256 != "" {
+		got, err := fileSHA256(tarball)
+		if err != nil || !strings.EqualFold(got, asset.SHA256) {
+			_ = os.Remove(tarball)
+			if err != nil {
+				return "", err
+			}
+			return "", fmt.Errorf("python-standalone SHA256 mismatch (expected %s, got %s); retry or switch mirror", asset.SHA256, got)
+		}
 	}
 	if err := os.RemoveAll(dest); err != nil {
-		return "", err
+		return "", errs.Wrap("replace "+dest, err)
 	}
 	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return "", err
+		return "", errs.Wrap("create "+dest, err)
 	}
 	if err := extractPython(tarball, dest); err != nil {
-		return "", err
+		return "", errs.Wrap("extract "+asset.Filename, err)
 	}
 	bin, ok := installedBin(dest, abi)
 	if !ok {
-		return "", fmt.Errorf("standalone extract failed under %s/bin", dest)
+		return "", fmt.Errorf("python-standalone extract produced no Python %s interpreter under %s/bin; remove it and retry", mm(abi), dest)
 	}
 	link := filepath.Join(dest, "bin", "python"+mmStr)
 	if _, err := os.Lstat(link); err != nil {
@@ -409,16 +531,20 @@ func downloadFileOnce(ctx context.Context, url, dest, wantMD5 string, onBytes fu
 	}
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("download python-standalone", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+		msg := fmt.Sprintf("download python-standalone: HTTP %d", resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return errors.New(msg)
 	}
 	tmp := dest + ".part"
 	out, err := os.Create(tmp)
 	if err != nil {
-		return err
+		return errs.Wrap("write "+tmp, err)
 	}
 	buf := make([]byte, 1<<20)
 	for {
@@ -427,7 +553,7 @@ func downloadFileOnce(ctx context.Context, url, dest, wantMD5 string, onBytes fu
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				out.Close()
 				_ = os.Remove(tmp)
-				return werr
+				return errs.Wrap("write "+tmp, werr)
 			}
 			if onBytes != nil {
 				onBytes(n)
@@ -439,12 +565,12 @@ func downloadFileOnce(ctx context.Context, url, dest, wantMD5 string, onBytes fu
 		if rerr != nil {
 			out.Close()
 			_ = os.Remove(tmp)
-			return rerr
+			return errs.Wrap("read python-standalone", rerr)
 		}
 	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(tmp)
-		return err
+		return errs.Wrap("write "+tmp, err)
 	}
 	if wantMD5 != "" {
 		got, err := fileMD5(tmp)
@@ -454,10 +580,13 @@ func downloadFileOnce(ctx context.Context, url, dest, wantMD5 string, onBytes fu
 				size = info.Size()
 			}
 			_ = os.Remove(tmp)
-			return fmt.Errorf("MD5 mismatch for %s: expected %s, got %s (%d bytes)", url, wantMD5, got, size)
+			return fmt.Errorf("python-standalone checksum mismatch (expected %s, got %s, %d bytes); retry or switch mirror", wantMD5, got, size)
 		}
 	}
-	return os.Rename(tmp, dest)
+	if err := os.Rename(tmp, dest); err != nil {
+		return errs.Wrap("rename python-standalone into "+filepath.Dir(dest), err)
+	}
+	return nil
 }
 
 func extractPython(tarball, dest string) error {
@@ -565,12 +694,17 @@ func fileMD5(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func standaloneRepoURL() string {
-	if v := strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON_REPO")); v != "" {
-		return strings.TrimRight(v, "/")
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
 	}
-	base := flashhub.APIBase()
-	return strings.TrimRight(base, "/") + "/flashcli-bundle/python-standalone:1.0.0"
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func expandHome(p string) string {

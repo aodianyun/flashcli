@@ -43,7 +43,7 @@ const queryFields = "index,name,memory.total,memory.used,memory.free,utilization
 func Probe(ctx context.Context) ([]Device, error) {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(c, nvidiaSMI(), "--query-gpu="+queryFields, "--format=csv,noheader,nounits").Output()
+	out, err := exec.CommandContext(c, SMIPath(), "--query-gpu="+queryFields, "--format=csv,noheader,nounits").Output()
 	if err != nil {
 		return nil, fmt.Errorf("nvidia-smi: %w", err)
 	}
@@ -54,7 +54,7 @@ func Probe(ctx context.Context) ([]Device, error) {
 func DriverVersion(ctx context.Context) (string, error) {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(c, nvidiaSMI(), "--query-gpu=driver_version", "--format=csv,noheader").Output()
+	out, err := exec.CommandContext(c, SMIPath(), "--query-gpu=driver_version", "--format=csv,noheader").Output()
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +67,7 @@ func DriverVersion(ctx context.Context) (string, error) {
 func CUDAVersion(ctx context.Context) (string, error) {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(c, nvidiaSMI()).Output()
+	out, err := exec.CommandContext(c, SMIPath()).Output()
 	if err != nil {
 		return "", err
 	}
@@ -94,9 +94,9 @@ func ParseCUDAVersion(out string) string {
 	return ""
 }
 
-// nvidiaSMI resolves the probe binary. Services on WSL2 get a minimal PATH
+// SMIPath resolves the probe binary. Services on WSL2 get a minimal PATH
 // that omits /usr/lib/wsl/lib, so fall back to the standard driver mount.
-func nvidiaSMI() string {
+func SMIPath() string {
 	if p, err := exec.LookPath("nvidia-smi"); err == nil {
 		return p
 	}
@@ -119,7 +119,7 @@ type Process struct {
 func Processes(ctx context.Context) ([]Process, error) {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(c, nvidiaSMI(), "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader,nounits").Output()
+	out, err := exec.CommandContext(c, SMIPath(), "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader,nounits").Output()
 	if err != nil {
 		return nil, fmt.Errorf("nvidia-smi processes: %w", err)
 	}

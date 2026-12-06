@@ -3,6 +3,7 @@ package flashhub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/errs"
 )
 
 // DefaultWebAPIBase is the public FlashHub web API (catalog, tags, versions).
@@ -242,11 +245,15 @@ func (c *Client) PutDevice(ctx context.Context, deviceID, gpuModel, deviceName, 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("FlashHub request", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return errors.New(msg)
 	}
 	var env catalogEnvelope
 	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
@@ -272,11 +279,15 @@ func (c *Client) catalogGet(ctx context.Context, rawURL string, out any) error {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("FlashHub request", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return errors.New(msg)
 	}
 	var env catalogEnvelope
 	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
@@ -288,7 +299,10 @@ func (c *Client) catalogGet(ctx context.Context, rawURL string, out any) error {
 	if len(env.Data) == 0 {
 		return nil
 	}
-	return json.Unmarshal(env.Data, out)
+	if err := json.Unmarshal(env.Data, out); err != nil {
+		return fmt.Errorf("FlashHub response decode: %w", err)
+	}
+	return nil
 }
 
 func normalizeRepo(r *Repository) {

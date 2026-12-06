@@ -143,15 +143,15 @@ Exit criteria:
 
 Deliverables:
 
-- `/v1/models` OpenAI list for preloaded/resident refs.
+- `/v1/models` OpenAI list for preloaded/resident model ids.
 - JSON routes: chat, completions, responses, embeddings, moderations.
-- full-ref `model` validation; capability gate.
+- FlashHub model id validation; reject bundle refs; capability gate.
 - auto-pull: background job + `503 model_preparing` + `Retry-After` +
   `X-Flashcli-Preload-Job`.
 - auto-resident: bounded wait + `503 model_starting` + `Retry-After: 2`.
 - reverse proxy: status, headers, body, client cancellation; no child endpoint
   exposure.
-- response `model` rewrite to the requested full ref (JSON and SSE).
+- response `model` echoes the requested model id (JSON and SSE).
 - OpenAI-shaped errors: `model_not_found`, `model_preparing`,
   `model_starting`, `no_placement`, `resource_exhausted`, `queue_full`,
   `model_busy`.
@@ -199,10 +199,10 @@ Exit criteria:
 
 Deliverables:
 
-- app install/prepare only preloads refs; no model start/stop.
+- app install/prepare only preloads models; no model start/stop.
 - remove app start/stop endpoints and desktop controls.
 - setup scripts receive `{base_url}` (flashserver gateway), `{model}` (first
-  full bundle ref), and `{api_key}` as command-line arguments; the daemon does
+  model id), and `{api_key}` as command-line arguments; the daemon does
   not export `FLASHCLI_API_BASE`.
 - AppState no longer treats child `pid`/`endpoint` as an inference target.
 - desktop management `/api/v1`, inference `/v1`; show preload/resident/device
@@ -245,7 +245,7 @@ Exit criteria:
 
 | Area | Unit | Integration | Acceptance |
 |---|---|---|---|
-| full ref / route | yes | yes | yes |
+| model id / route | yes | yes | yes |
 | preload/unload | yes | yes | yes |
 | active lease / force | yes | yes | yes |
 | auto-pull Retry-After | yes | yes | yes |

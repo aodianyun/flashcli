@@ -7,11 +7,15 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/errs"
+	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
 // Ranged, multi-connection downloads for large files.
@@ -112,9 +116,9 @@ func (w *stallWatch) expired() bool {
 
 func (w *stallWatch) error(url string) error {
 	if w != nil && w.timeout > 0 {
-		return fmt.Errorf("download %s stalled for %s (no bytes received)", url, w.timeout)
+		return fmt.Errorf("download %s stalled for %s with no data (check the network or retry)", shortURL(url), w.timeout)
 	}
-	return fmt.Errorf("download %s stalled", url)
+	return fmt.Errorf("download %s stalled (check the network or retry)", shortURL(url))
 }
 
 type downloadChunk struct {
@@ -122,8 +126,11 @@ type downloadChunk struct {
 	start, end int64
 }
 
-func chunkPath(destPath string, index int) string {
-	return destPath + ".incomplete.part" + strconv.Itoa(index)
+// chunkPath includes the absolute start offset, not the plan index. A part
+// written for a plan that began at 8 GiB must never be reused as chunk 0 of a
+// plan that begins at 0; that silently corrupts the assembled file.
+func chunkPath(destPath string, start int64) string {
+	return destPath + ".incomplete.part" + strconv.FormatInt(start, 10)
 }
 
 func chunkPlan(size, chunk int64) []downloadChunk {
@@ -191,6 +198,7 @@ func downloadFileParallel(
 	if len(chunks) < 2 {
 		return errRangeUnsupported
 	}
+	cleanupOrphanChunks(destPath, chunks)
 	// Resolve the redirect once. HF mirrors redirect to a signed CDN URL;
 	// following that redirect for every chunk adds a round trip per chunk and
 	// caps throughput. aria2c/m314dl resolve once and download all ranges from
@@ -203,7 +211,7 @@ func downloadFileParallel(
 	pending := make([]downloadChunk, 0, len(chunks))
 	for _, part := range chunks {
 		expected := part.end - part.start + 1
-		if st, err := os.Stat(chunkPath(destPath, part.index)); err == nil && st.Size() == expected {
+		if st, err := os.Stat(chunkPath(destPath, part.start)); err == nil && st.Size() == expected {
 			done[part.index] = true
 			if onBytes != nil {
 				onBytes(int(expected))
@@ -279,6 +287,10 @@ func downloadFileParallel(
 	if len(done) != len(chunks) {
 		return fmt.Errorf("download %s: %d/%d chunks complete", url, len(done), len(chunks))
 	}
+	// Merging copies every part into one file. Report it: without a phase
+	// change the UI sits at 99% with no feedback while a multi-GB file is
+	// assembled.
+	progress.NoteCtx(ctx, "assembling %s from %d parts ...", filepath.Base(destPath), len(chunks))
 	return mergeChunks(destPath, chunks, start > 0)
 }
 
@@ -295,7 +307,7 @@ func downloadChunkFile(
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err := fetchChunk(ctx, url, chunkPath(destPath, part.index), part, headers, watch, onBytes)
+		err := fetchChunk(ctx, url, chunkPath(destPath, part.start), part, headers, watch, onBytes)
 		if err == nil {
 			return nil
 		}
@@ -334,7 +346,7 @@ func fetchChunk(
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", part.start, part.end))
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("download "+shortURL(url), err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
@@ -342,12 +354,12 @@ func fetchChunk(
 	case http.StatusOK:
 		return errRangeUnsupported
 	default:
-		return fmt.Errorf("download %s range %d-%d: HTTP %d", url, part.start, part.end, resp.StatusCode)
+		return httpStatusError(url, resp.StatusCode)
 	}
 
 	out, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
-		return err
+		return errs.Wrap("write "+path, err)
 	}
 	buf := make([]byte, 1<<20)
 	var written int64
@@ -357,7 +369,7 @@ func fetchChunk(
 			watch.touch()
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				out.Close()
-				return werr
+				return errs.Wrap("write "+path, werr)
 			}
 			written += int64(n)
 			if onBytes != nil {
@@ -369,14 +381,14 @@ func fetchChunk(
 		}
 		if rerr != nil {
 			out.Close()
-			return rerr
+			return errs.Wrap("read "+shortURL(url), rerr)
 		}
 	}
 	if err := out.Close(); err != nil {
-		return err
+		return errs.Wrap("write "+path, err)
 	}
 	if written != expected {
-		return fmt.Errorf("download %s range %d-%d: got %d bytes, want %d", url, part.start, part.end, written, expected)
+		return fmt.Errorf("download %s range %d-%d: got %d bytes, want %d (retry resumes the range)", shortURL(url), part.start, part.end, written, expected)
 	}
 	return nil
 }
@@ -397,7 +409,7 @@ func mergeChunks(destPath string, chunks []downloadChunk, prefix bool) error {
 	}
 	buf := make([]byte, 1<<20)
 	for _, part := range chunks {
-		in, err := os.Open(chunkPath(destPath, part.index))
+		in, err := os.Open(chunkPath(destPath, part.start))
 		if err != nil {
 			out.Close()
 			return err
@@ -416,16 +428,31 @@ func mergeChunks(destPath string, chunks []downloadChunk, prefix bool) error {
 		return err
 	}
 	for _, part := range chunks {
-		_ = os.Remove(chunkPath(destPath, part.index))
+		_ = os.Remove(chunkPath(destPath, part.start))
 	}
 	return nil
+}
+
+// cleanupOrphanChunks removes part files from a different plan (for example an
+// older run that resumed a contiguous prefix at another offset).
+func cleanupOrphanChunks(destPath string, chunks []downloadChunk) {
+	planned := make(map[string]bool, len(chunks))
+	for _, part := range chunks {
+		planned[chunkPath(destPath, part.start)] = true
+	}
+	matches, _ := filepath.Glob(destPath + ".incomplete.part*")
+	for _, path := range matches {
+		if !planned[path] {
+			_ = os.Remove(path)
+		}
+	}
 }
 
 func removeChunkFiles(destPath string, chunks []downloadChunk) {
 	// Keep .incomplete: with a resumed download it holds the already committed
 	// prefix the sequential fallback continues from.
 	for _, part := range chunks {
-		_ = os.Remove(chunkPath(destPath, part.index))
+		_ = os.Remove(chunkPath(destPath, part.start))
 	}
 }
 

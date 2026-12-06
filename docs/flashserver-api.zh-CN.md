@@ -22,7 +22,7 @@
 
 | 端点 | 说明 |
 |---|---|
-| `GET /v1/models`、`GET /v1/models/{id}` | FlashHub `namespace/model` 与本地已 preload 或 resident 的 bundle ref 列表/详情；带 `anthropic-version` 时返回 Anthropic 结构 |
+| `GET /v1/models`、`GET /v1/models/{id}` | FlashHub `namespace/model` 与本地已 preload/resident 的 model id 列表/详情；带 `anthropic-version` 时返回 Anthropic 结构 |
 | `POST /v1/chat/completions`、`/completions`、`/responses`、`/embeddings`、`/moderations` | 模型声明对应 capability 时才开放 |
 | `GET/DELETE /v1/responses/{id}`、`POST /v1/responses/{id}/cancel` | `openai.responses` 后台响应查询/取消；用 `?model=` 选择模型 |
 | `POST /v1/audio/*`、`/images/*`、`/videos`、`/messages`、`/messages/count_tokens` | 按 capability 开放 |
@@ -30,17 +30,18 @@
 | `<method> /v1/<custom-path>` | bundle `register_routes` 自定义路由透传 |
 | `WS /v1/realtime` | 按 capability 开放 |
 
-- `model` 可以是 FlashHub `namespace/model`，也可以是旧**完整 bundle ref**
-  （`flashcli-bundle/<name>:<version>`）。上游 id 由 flashserver 内部解析，调用方不需要知道解析后的 ref。
+- `model` 必须是 FlashHub `namespace/model` id。bundle ref
+  （`flashcli-bundle/<name>:<version>` 或 `xym/...:version`）是内部缓存/路由 key，
+  对外请求一律拒绝，调用方不需要也不能提供。
 - `device_id` 只存在于 flashserver 内部，不出现在公开请求或响应中。
 - 不支持不带 namespace 的短名、用户 alias 和显式 `latest`；请使用 FlashHub
-  `namespace/model` 或完整 bundle ref。
+  `namespace/model`。
 - 调度器自动准备缺失资产、在内部启停 resident。模型准备/启动过程中网关返回
   `503` + `Retry-After`，不会无限阻塞首个请求。缺失模型会启动后台 preload 并返回
   `503 model_preparing` + `X-Flashcli-Preload-Job`；正在启动的 resident 返回
   `503 model_starting` 与 `Retry-After: 2`。
-- `503 no_placement` 和 `429 queue_full` 表示调度失败；响应中的 `model` 会重写为
-  请求的完整 ref，child serve endpoint 绝不暴露。
+- `503 no_placement` 和 `429 queue_full` 表示调度失败；响应中的 `model` 回显请求的
+  model id，child serve endpoint 和 bundle ref 绝不暴露。
 - multipart 路由（`audio/transcriptions`、`audio/translations`、`images/edits`、
   `images/variations`、JSON 或 multipart 的 `videos`）从表单读取 `model`，上传体按
   `max_upload_bytes`（默认 256 MiB）限制并缓冲。
@@ -62,19 +63,28 @@
 | 健康 / 版本 | `GET /health`、`GET /api/v1/version` | `/health` 不需要鉴权 |
 | 模型 | `GET /api/v1/models`、`POST /api/v1/models/preload`、`POST /api/v1/models/unload`、`POST /api/v1/models/clean` | schema 见 [openapi.yaml](../go/internal/server/openapi.yaml) |
 | 模型参数 | `GET/PUT/DELETE /api/v1/models/options` | `serve_options` + 已保存的 host/port，见 [flashserver-desktop.zh-CN.md](flashserver-desktop.zh-CN.md#启动参数与局域网访问) |
-| 任务 | `GET /api/v1/jobs/{id}`、`GET /api/v1/jobs/{id}/events`、`POST /api/v1/jobs/{id}/cancel` | preload、install/prepare/setup 的异步任务句柄，进度也通过 `/api/v1/ws` 推送 |
+| 任务 | `GET /api/v1/jobs/{id}`、`GET /api/v1/jobs/{id}/events`、`POST /api/v1/jobs/{id}/cancel` | preload、install/prepare/setup 的异步任务句柄；模型任务带 `model`，应用任务带 `app`；进度文本使用 model id（绝不使用内部 bundle ref），也通过 `/api/v1/ws` 推送 |
 | 系统 | `GET /api/v1/system`、`GET /api/v1/gpu`、`GET /api/v1/gpu/history`、`GET /api/v1/system/history`、`GET /api/v1/resources`、`GET /api/v1/devices`、`GET /api/v1/scheduler`、`GET /api/v1/storage` | 遥测、设备盘点与 placement 结果 |
-| 日志 | `GET /api/v1/logs`、`GET /api/v1/logs/download` | `?kind=server\|model&ref=…&lines=N`；服务日志保留 API 调用和每个任务阶段一行，不记录下载/安装进度 |
-| 目录 | `GET /api/v1/catalog`、`GET /api/v1/catalog/tags`、`GET /api/v1/catalog/{namespace}/{model}` | FlashHub 代理；flashserver 内部应用设备过滤，设备未绑定时回退公共目录 |
+| 日志 | `GET /api/v1/logs`、`GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`；服务日志保留 API 调用和每个任务阶段一行，不记录下载/安装进度 |
+| 目录 | `GET /api/v1/catalog`、`GET /api/v1/catalog/tags`、`GET /api/v1/catalog/{namespace}/{model}` | FlashHub 代理；flashserver 内部应用设备过滤，设备未绑定时返回空列表且不回退公共目录 |
 | 设置 | `GET /api/v1/settings`、`PATCH /api/v1/settings` | 类型化全局设置；`writable` 列出可写字段（`mirror.enabled`、`scheduler.idle_stop_seconds`） |
 | 应用 | `GET /api/v1/apps`、`GET /api/v1/apps/installed`、`GET /api/v1/apps/{org}/{name}`、`GET .../status`、`POST .../install`、`POST .../prepare`、`POST .../setup`、`DELETE /api/v1/apps/{org}/{name}` | 安装/准备/配置应用；推理一律走 `/v1`；没有应用级启停 |
 | 实时 / 界面 | `GET /api/v1/ws`、`GET /`、`GET /docs`、`GET /openapi.yaml` | WebSocket 状态与内置控制台；其中 `models` 快照与 `GET /api/v1/models` 使用同一视图，包含 `preload`、`resident`、`active_requests` |
 
-网关模型列表来自 FlashHub `/models`（由 flashserver 内部 `device_id` 过滤），再加上本地已 preload 或 resident 的 bundle ref。FlashHub 返回设备未绑定（`organization_id: 0`）时，catalog 不贡献条目，但本地 preload/resident 的 ref 仍会列出，不回退到公共目录。`model` 既可以是列表中的 `namespace/model`，也可以是旧完整 bundle ref；响应 `model` 回显请求值。详见 [device_identity_spec.zh-CN.md](device_identity_spec.zh-CN.md)。
+网关模型列表来自 FlashHub `/models`（由 flashserver 内部 `device_id` 过滤），再加上本地已 preload/resident 的 model id。FlashHub 返回设备未绑定（`organization_id: 0`）时，catalog 不贡献条目，但本地 preload/resident 的 model id 仍会列出，不回退到公共目录。`model` 必须是列表中的 `namespace/model` id；响应 `model` 回显请求值。详见 [device_identity_spec.zh-CN.md](device_identity_spec.zh-CN.md)。
 
-`GET /api/v1/models` 的模型对象包含 `capabilities` 数组。`null` 表示 host 不拥有该
-serve 条目的路由（script/native 或未知）；`[]` 表示显式关闭 host 推理路由。响应中的
-`loaded` 字段列出 resident 实例。
+`GET /api/v1/models` 的模型对象包含 `model`（规范化的对外 model id
+`namespace/model:version`）与 `bundle_ref`（解析后的内部 bundle ref，仅用于展示/诊断，
+请求不接受该字段），以及 `capabilities` 数组。本地映射身份为
+`(model_name, version, device_tag)`：不带版本表示 latest，带版本精确匹配；同一身份只有
+一个 active ref，因此列表每个 model+version 只返回一行；`bundle_ref` 是当前路由使用的
+ref（别名缓存目标，否则最新的完整缓存 ref）。`repo` 不属于身份或缓存 key。
+列表按当前 device tag 过滤；没有 tag 的旧 marker 视为当前设备，其他 device 的缓存会隐藏
+但仍占用磁盘，直到按 model id 清理。
+`null` 表示 host
+不拥有该 serve 条目的路由（script/native 或未知）；`[]` 表示显式关闭 host 推理路由。
+响应中的 `loaded` 字段列出 resident 实例，同样以 `model` 标识。应用详情/状态只暴露
+`models[].model`；内部保存的 bundle ref 不会由 `/api/v1/apps*` 序列化返回。
 
 `GET /api/v1/settings` 是唯一的类型化全局设置文档。`mirror`、`scheduler`、`server`、
 `paths` 均为生效值；`PATCH` 可写 `mirror.enabled` 和 `scheduler.idle_stop_seconds`
@@ -97,18 +107,27 @@ serve 条目的路由（script/native 或未知）；`[]` 表示显式关闭 hos
 
 ## 缓存模型生命周期
 
-- `POST /api/v1/models/preload` 下载 bundle 和权重、准备运行时/venv，不启动 serve。
-  幂等；运行中返回 job。`force=true` 会重新下载已缓存的 bundle/权重（桌面
-  **重新同步** 修复动作），模型 resident 时返回 409。`refresh=true` 跳过 30 分钟别名缓存
-  重新解析 `namespace/model`（桌面重新同步选项）；`repo` 在模型有多个 bundle 时固定仓库。解析出的别名会跨重启保留，只有
-`refresh=true`（或 device_id 变化）才会重新解析。
-- `POST /api/v1/models/unload` 停止 resident 并删除 bundle、权重、运行时和缓存记录。
-  resident、有 active 请求或仍在 preload 时返回 `409 model_busy`；`wait_seconds`
-  等待，`force` 先停止（preload 中则取消任务并等待）。仍被其他 ref 引用的共享
-  bundle/权重/运行时保留。
-- `POST /api/v1/models/clean` 是多 ref 清理版本；resident 或 preload 进行中的模型会被跳过。
-- 管理接口的 `ref`/`refs` 可以是 FlashHub `namespace/model` 或旧 bundle ref；响应同时返回
-  解析后的 `ref` 与 `requested_model`。
+- `POST /api/v1/models/preload` 接收 `{"model":"namespace/model[:version]"}`，准备
+  bundle、权重和运行时/venv，不启动 serve。准入检查先读取 bundle manifest：本地已有
+  `flashcli-bundle.json` 时直接读取，否则只拉取该文件（不同步 bundle 树），因此
+  VRAM/RAM/GPU 数量不满足时会在下载大文件前被拒绝。它是本地优先的：带版本使用该版本的本地
+  缓存，不带版本使用本地最新缓存版本（不完整则修复），只有未命中才请求 FlashHub。幂等；运行中
+  返回 job，响应和 job 都使用规范化的 model id（`namespace/model:version`）。`force=true` 会重新下载已缓存的
+  bundle/权重（桌面 **重新同步** 修复动作），模型 resident 时返回 409。`refresh=true`
+  跳过别名缓存重新解析。`repo` 是显式高级操作的**解析 hint**，不属于模型身份或缓存
+  key；桌面正常预加载/重新同步不发送。resync 若为同一身份解析出不同 ref，只在旧 ref
+  未 loaded/busy/preloading 时替换。解析出的别名会跨重启保留，只有 `refresh=true`
+  （或 device_id 变化）才会重新解析。
+- `POST /api/v1/models/unload` 接收 `{"model":"namespace/model"}`，停止 resident 并删除
+  bundle、权重、运行时和缓存记录。resident、有 active 请求或仍在 preload 时返回
+  `409 model_busy`；`wait_seconds` 等待，`force` 先停止（preload 中则取消任务并等待）。
+  仍被其他缓存 bundle ref 引用的共享 bundle/权重/运行时保留；响应回显 `model`。
+- `POST /api/v1/models/clean` 是多模型清理版本：
+  `{"models":["namespace/model[:version]", ...]}`；带版本只删除该身份，不带版本删除该
+  model name 的所有缓存版本。resident、busy 或 preload 中的 ref 会跳过，但该身份的
+  其他 ref/marker 仍会修复。每个结果只返回请求的 `model` id，不再返回解析后的 ref 或
+  `requested_model`。
+- `GET/PUT/DELETE /api/v1/models/options` 的 query/body key 与响应均为 `model`。
 
 网关契约在此基础上增加由调度器管理的 resident 启停；见
 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
@@ -118,7 +137,7 @@ serve 条目的路由（script/native 或未知）；`[]` 表示显式关闭 hos
 ```bash
 # 预加载磁盘资产，不启动模型
 curl -H 'Content-Type: application/json' \
-  -d '{"ref":"xym/granite-4.0-h-350m"}' \
+  -d '{"model":"ibm-granite/granite-4.0-h-350m:1.0.0"}' \
   http://127.0.0.1:8790/api/v1/models/preload
 
 # 读取设置 / 切换国内镜像（scheduler idle stop 也可写）
@@ -129,7 +148,7 @@ curl -X PATCH -H 'Content-Type: application/json' \
 
 # 通过网关推理（调度器自动启动 resident）
 curl -H 'Content-Type: application/json' \
-  -d '{"model":"flashcli-bundle/qwen3_8b_nvfp4:1.0.0",
+  -d '{"model":"Qwen/Qwen3-8B:1.0.0",
        "messages":[{"role":"user","content":"Hello"}]}' \
   http://127.0.0.1:8790/v1/chat/completions
 ```
@@ -138,11 +157,17 @@ curl -H 'Content-Type: application/json' \
 
 ## 清理语义
 
-- **共享缓存**（`~/.flashcli/cache`、`python`、`tools`）——
-  `POST /api/v1/storage/clean {"targets":["cache"]}`（CLI：`flashcli cache clean`）。
+- **共享缓存**（`~/.flashcli/cache`、`python`、`tools`，以及旧设备或无法识别旧 marker
+  的模型缓存）—— `POST /api/v1/storage/clean {"targets":["cache"]}`（CLI：
+  `flashcli cache clean`）。`GET /api/v1/storage` 将该部分模型缓存单独列为
+  `stale_models` rollup 行；其字节已包含在 `bundles`/`models`/`runtimes` 中，客户端应单独
+  展示且不重复计入总量。`targets:["stale_models"]` 只删除这部分模型数据；仍被当前设备
+  引用的资产会保留。
 - **模型数据**（Bundle、每个 bundle 的运行时、权重）——
-  `POST /api/v1/models/clean {"refs":[...]}`（CLI：`flashcli bundle clean`）。仍被其他缓存
-  ref 引用的共享权重/运行时保留；两个接口都返回释放字节数。
+  `POST /api/v1/models/clean {"models":[...]}`（CLI：`flashcli bundle clean`）。仍被其他缓存
+  bundle ref 引用的共享权重/运行时保留；两个接口都返回释放字节数。HTTP API 以 model id
+  为键并删除该 id 的所有缓存 ref；`flashcli bundle clean <ref>` 仍是缓存内部的 ref 工具，
+  不解析 model alias。
 
 磁盘统计和清理路径来自共享的 `host` 层，因此 CLI 与 API 始终一致。幂等性、错误码和
 请求/响应结构以 [openapi.yaml](../go/internal/server/openapi.yaml) 为准。

@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/gpu"
 )
 
 // GpuInfo is the detected host GPU/runtime.
@@ -105,10 +107,7 @@ func parseNvidiaSegments(tail string) (string, string) {
 
 // DetectGPU probes nvidia-smi; returns nil when unavailable.
 func DetectGPU() *GpuInfo {
-	path, err := exec.LookPath("nvidia-smi")
-	if err != nil {
-		return nil
-	}
+	path := gpu.SMIPath()
 	out, err := exec.Command(path, "--query-gpu=name,compute_cap,driver_version", "--format=csv,noheader").Output()
 	if err != nil {
 		return nil
@@ -535,10 +534,7 @@ func detectCudaTagFromNvcc() string {
 }
 
 func detectCudaTagFromNvidiaSmi() string {
-	path, err := exec.LookPath("nvidia-smi")
-	if err != nil {
-		return ""
-	}
+	path := gpu.SMIPath()
 	out, err := exec.Command(path).Output()
 	if err != nil {
 		return ""

@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
@@ -260,15 +262,19 @@ func wheels(ctx context.Context) ([]wheel, error) {
 	}
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("fetch "+page, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch %s: HTTP %d", page, resp.StatusCode)
+		msg := fmt.Sprintf("fetch %s: HTTP %d", page, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return nil, errors.New(msg)
 	}
 	blob, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("read "+page, err)
 	}
 	baseURL, err := url.Parse(page)
 	if err != nil {
@@ -391,14 +397,20 @@ func download(ctx context.Context, rawURL string, w io.Writer) error {
 	}
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("download "+rawURL, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("download %s: HTTP %d", rawURL, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return errors.New(msg)
 	}
-	_, err = io.Copy(w, resp.Body)
-	return err
+	if _, err = io.Copy(w, resp.Body); err != nil {
+		return errs.Wrap("download "+rawURL, err)
+	}
+	return nil
 }
 
 func verifyFile(path, wantHex string) error {
@@ -496,13 +508,21 @@ func fetchBytes(ctx context.Context, rawURL string) ([]byte, error) {
 	}
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap("fetch "+rawURL, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("fetch %s: HTTP %d", rawURL, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return nil, errors.New(msg)
 	}
-	return io.ReadAll(resp.Body)
+	blob, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, errs.Wrap("read "+rawURL, err)
+	}
+	return blob, nil
 }
 
 // provisionGitHub downloads the pinned uv release tarball (sha256-verified) and

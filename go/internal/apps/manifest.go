@@ -10,13 +10,24 @@ import (
 	"strings"
 )
 
-// Bundle is one model bundle referenced by an application.
+// Bundle is one model referenced by an application. Model is the canonical
+// field; Bundle is the old v1 spelling and is an alias with identical
+// semantics (both are model refs).
 type Bundle struct {
+	Model   string `json:"model"`
 	Bundle  string `json:"bundle"`
 	Default bool   `json:"default"`
 	Serve   struct {
 		Options map[string]any `json:"options"`
 	} `json:"serve"`
+}
+
+// Ref returns the configured model ref, preferring the canonical model field.
+func (b Bundle) Ref() string {
+	if v := strings.TrimSpace(b.Model); v != "" {
+		return v
+	}
+	return strings.TrimSpace(b.Bundle)
 }
 
 // SetupScript is a client-side configuration script declared by an application.
@@ -91,8 +102,8 @@ func Validate(m *Manifest) []string {
 		errs = append(errs, "model.bundles is required")
 	}
 	for i, b := range m.Model.Bundles {
-		if strings.TrimSpace(b.Bundle) == "" {
-			errs = append(errs, fmt.Sprintf("model.bundles[%d].bundle is required", i))
+		if b.Ref() == "" {
+			errs = append(errs, fmt.Sprintf("model.bundles[%d].model is required (legacy .bundle is accepted)", i))
 		}
 	}
 	seenScripts := map[string]bool{}
@@ -188,8 +199,8 @@ func PlatformCommand(m *Manifest, goos, goarch string) (key, command string, ok 
 	return "", "", false
 }
 
-// DefaultBundles returns the bundles to prepare: explicit overrides when given,
-// otherwise every bundle marked default (falling back to the first one).
+// DefaultBundles returns the models to prepare: explicit overrides when given,
+// otherwise every entry marked default (falling back to the first one).
 func DefaultBundles(m *Manifest, overrides []string) []string {
 	if len(overrides) > 0 {
 		out := make([]string, 0, len(overrides))
@@ -203,11 +214,11 @@ func DefaultBundles(m *Manifest, overrides []string) []string {
 	var out []string
 	for _, b := range m.Model.Bundles {
 		if b.Default {
-			out = append(out, b.Bundle)
+			out = append(out, b.Ref())
 		}
 	}
 	if len(out) == 0 && len(m.Model.Bundles) > 0 {
-		out = append(out, m.Model.Bundles[0].Bundle)
+		out = append(out, m.Model.Bundles[0].Ref())
 	}
 	return out
 }

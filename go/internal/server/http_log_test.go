@@ -33,7 +33,7 @@ func TestRequestLogRedactsSecrets(t *testing.T) {
 	defer InitLogFile("")
 	s := &Server{Source: fakeSource{}}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/preload",
-		strings.NewReader(`{"ref":"demo:1","api_key":"super-secret"}`))
+		strings.NewReader(`{"model":"xym/demo:1.0.0","api_key":"super-secret"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)

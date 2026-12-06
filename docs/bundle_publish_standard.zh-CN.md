@@ -563,7 +563,7 @@ engine 模式下，`model` 是不透明字段：host 从不保证它等于 bundl
 | 前端 | `model` 值 | bundle 行为 |
 |---|---|---|
 | `flashserver` 标准 OpenAI/Anthropic 路由 | 任意值；host 负责解析并选择模型 | 不参与身份判断；不校验；响应使用 `model_id` |
-| `flashserver` 自定义路径（`register_routes`） | 原样转发（FlashHub `namespace/model` 或 bundle ref）；`?model=` query 已剥离 | 视为不透明；不校验；忽略 query 选择器 |
+| `flashserver` 自定义路径（`register_routes`） | 原样转发（选择值是 FlashHub `namespace/model` id）；`?model=` query 已剥离 | 视为不透明；不校验；忽略 query 选择器 |
 | 直连 `flashcli serve` | 任意值；客户端可传任何内容 | 视为不透明；不校验；不返回 `model_not_found` |
 
 协议细节见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2、§5.0。

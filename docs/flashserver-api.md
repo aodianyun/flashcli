@@ -26,7 +26,7 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 
 | Endpoints | Notes |
 |---|---|
-| `GET /v1/models`, `GET /v1/models/{id}` | OpenAI list/detail of FlashHub `namespace/model` ids plus locally preloaded or resident bundle refs; Anthropic shape with `anthropic-version` |
+| `GET /v1/models`, `GET /v1/models/{id}` | OpenAI list/detail of FlashHub `namespace/model` ids, including locally preloaded/resident ones; Anthropic shape with `anthropic-version` |
 | `POST /v1/chat/completions`, `/completions`, `/responses`, `/embeddings`, `/moderations` | Mounted when the requested bundle declares the capability |
 | `GET/DELETE /v1/responses/{id}`, `POST /v1/responses/{id}/cancel` | `openai.responses` background response lookup/cancel; select the model with `?model=` |
 | `POST /v1/audio/*`, `/images/*`, `/videos`, `/messages`, `/messages/count_tokens` | Capability-gated |
@@ -34,10 +34,13 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 | `<method> /v1/<custom-path>` | Bundle-owned `register_routes` passthrough |
 | `WS /v1/realtime` | Capability-gated realtime session |
 
-- `model` may be a FlashHub `namespace/model` id or a legacy **full bundle ref** (`flashcli-bundle/<name>:<version>`). flashserver resolves upstream ids internally; the resolved bundle ref is never required from the caller.
+- `model` must be a FlashHub `namespace/model` id. A bundle ref
+  (`flashcli-bundle/<name>:<version>` or `xym/...:version`) is an internal
+  cache/routing key and is rejected; callers never provide it. flashserver
+  resolves the model id internally.
 - `device_id` is internal to flashserver and never appears in public requests or responses.
 - Short names without a namespace, user aliases, and explicit `latest` are not
-  supported; use a FlashHub `namespace/model` or a full bundle ref.
+  supported; use a FlashHub `namespace/model`.
 - The scheduler preloads missing assets and starts/stops residents internally.
   While a model is preparing or starting, the gateway returns `503` with
   `Retry-After` instead of blocking the first request. An absent model starts a
@@ -72,20 +75,32 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 | Health / version | `GET /health`, `GET /api/v1/version` | `health` is unauthenticated |
 | Models | `GET /api/v1/models`, `POST /api/v1/models/preload`, `POST /api/v1/models/unload`, `POST /api/v1/models/clean` | Schema in [openapi.yaml](../go/internal/server/openapi.yaml) |
 | Model options | `GET/PUT/DELETE /api/v1/models/options` | `serve_options` + saved host/port, see [flashserver-desktop.md](flashserver-desktop.md#startup-parameters-and-lan-access) |
-| Jobs | `GET /api/v1/jobs/{id}`, `GET /api/v1/jobs/{id}/events`, `POST /api/v1/jobs/{id}/cancel` | Async job handles for preload, install/prepare/setup; progress also streams over `/api/v1/ws` |
+| Jobs | `GET /api/v1/jobs/{id}`, `GET /api/v1/jobs/{id}/events`, `POST /api/v1/jobs/{id}/cancel` | Async job handles for preload, install/prepare/setup; model jobs carry `model`, app jobs carry `app`; progress text names the model id (never an internal bundle ref) and also streams over `/api/v1/ws` |
 | System | `GET /api/v1/system`, `GET /api/v1/gpu`, `GET /api/v1/gpu/history`, `GET /api/v1/system/history`, `GET /api/v1/resources`, `GET /api/v1/devices`, `GET /api/v1/scheduler`, `GET /api/v1/storage` | Telemetry, device inventory, and placement answers |
-| Logs | `GET /api/v1/logs`, `GET /api/v1/logs/download` | `?kind=server\|model&ref=…&lines=N`; the server log keeps API calls and one line per job phase, not download/install progress |
+| Logs | `GET /api/v1/logs`, `GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`; the server log keeps API calls and one line per job phase, not download/install progress |
 | Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/tags`, `GET /api/v1/catalog/{namespace}/{model}` | FlashHub proxy; flashserver applies its internal device filter; an unbound device gets an empty list |
 | Settings | `GET /api/v1/settings`, `PATCH /api/v1/settings` | Typed global settings; `writable` lists mutable fields (`mirror.enabled`, `scheduler.idle_stop_seconds`) |
 | Apps | `GET /api/v1/apps`, `GET /api/v1/apps/installed`, `GET /api/v1/apps/{org}/{name}`, `GET .../status`, `POST .../install`, `POST .../prepare`, `POST .../setup`, `DELETE /api/v1/apps/{org}/{name}` | Install/prepare/configure apps; inference always goes through `/v1`; no app start/stop |
 | Live / UI | `GET /api/v1/ws`, `GET /`, `GET /docs`, `GET /openapi.yaml` | WebSocket state; `models` snapshots use the same enriched view as `GET /api/v1/models` (`preload`, `resident`, `active_requests`); embedded console |
 
-The gateway list is the FlashHub `/models` catalog (filtered by flashserver's internal `device_id`) plus locally preloaded or resident bundle refs. When FlashHub reports the device as unbound (`organization_id: 0`), the catalog contributes no entries, but local preloaded/resident refs are still listed; there is no public-catalog fallback. `model` accepts either `namespace/model` from that list or a legacy full bundle ref. The response `model` echoes the request. See [device_identity_spec.md](device_identity_spec.md).
+The gateway list is the FlashHub `/models` catalog (filtered by flashserver's internal `device_id`) plus locally preloaded or resident model ids. When FlashHub reports the device as unbound (`organization_id: 0`), the catalog contributes no entries, but local preloaded/resident model ids are still listed; there is no public-catalog fallback. `model` must be a FlashHub `namespace/model` id from that list. The response `model` echoes the request. See [device_identity_spec.md](device_identity_spec.md).
 
-Model objects in `GET /api/v1/models` include a `capabilities` array. `null`
-means the host does not own routes for that serve entry (script/native or
-unknown); `[]` means host inference routes are disabled. The same payload also
-contains `loaded` (resident instances).
+Model objects in `GET /api/v1/models` include `model` (the normalized external
+model id, `namespace/model:version`) and `bundle_ref` (the resolved internal
+bundle ref, for display and diagnostics only; requests never accept it). The
+local mapping identity is `(model_name, version, device_tag)`; a versionless
+request means latest and a versioned request is exact. One identity has exactly
+one active ref, so the list returns one row per model+version; `bundle_ref` is
+the ref the daemon currently routes to (the alias-cache target, otherwise the
+newest complete cached ref). `repo` is not part of the identity or cache key.
+The list is scoped to the current device tag; legacy markers without a tag are
+accepted as current, and caches from another device are hidden but remain on
+disk until cleaned by model id. They also include a `capabilities`
+array: `null` means the host does not own routes for that serve entry
+(script/native or unknown); `[]` means host inference routes are disabled. The
+same payload also contains `loaded` (resident instances, also keyed by `model`).
+Application detail/status payloads expose `models[].model` only; the stored
+bundle ref is internal and is never serialized by `/api/v1/apps*`.
 
 `GET /api/v1/settings` is the single typed settings document. `mirror`,
 `scheduler`, `server`, and `paths` are effective values; only fields listed in
@@ -114,24 +129,38 @@ Per-model host/port/serve options stay under `/models/options`.
 
 ## Cached model lifecycle
 
-- `POST /api/v1/models/preload` downloads the bundle and weights and prepares
-  the runtime/venv without starting a serve process. It is idempotent and
-  returns a job while running. `force=true` re-downloads cached bundle/weights
+- `POST /api/v1/models/preload` takes `{"model":"namespace/model[:version]"}` and
+  prepares the bundle, weights, and runtime/venv without starting a serve
+  process. Admission reads the bundle manifest first: a cached
+  `flashcli-bundle.json` is used directly, otherwise only that file is fetched
+  (the bundle tree is not synced), so VRAM/RAM/GPU-count requirements are
+  rejected before a large download. It is local-first: a versioned id uses the exact cached version, a
+  versionless id uses the latest cached version (repairing it if incomplete), and only a miss asks
+  FlashHub. It is idempotent and returns a job while running; the preload
+  response and job expose the normalized model id (`namespace/model:version`).
+  `force=true` re-downloads cached bundle/weights
   (the desktop **重新同步** repair action) and is rejected with 409 while the
   model is resident. `refresh=true` re-resolves a `namespace/model` through
-  FlashHub without the alias cache (the desktop resync option); `repo` pins
-  the bundle repository when the model has several publishes. Resolved
-  aliases persist across restarts; only `refresh=true` (or a device change)
-  re-resolves them.
-- `POST /api/v1/models/unload` stops the resident process and deletes bundle,
-  weights, runtime, and cache records. It returns `409 model_busy` while the
-  model is resident, has active requests, or is still preloading; `wait_seconds`
-  waits and `force` stops it first. Shared bundle/weights/runtime are kept while
-  another cached ref references them.
-- `POST /api/v1/models/clean` is the multi-ref cleanup variant; resident and
-  preloading models are skipped.
-- Management `ref`/`refs` values accept a FlashHub `namespace/model` or a legacy
-  bundle ref. Responses report the resolved `ref` plus `requested_model`.
+  FlashHub without the alias cache. `repo` is an optional **resolution hint** for
+  an explicit advanced operation; it is not part of the model identity or cache
+  key and normal desktop preload/resync does not send it. A resync that changes
+  the ref for the same identity replaces the old ref only when it is not
+  loaded/busy/preloading. Resolved aliases persist across restarts; only
+  `refresh=true` (or a device change) re-resolves them.
+- `POST /api/v1/models/unload` takes `{"model":"namespace/model"}` and stops the
+  resident process and deletes bundle, weights, runtime, and cache records. It
+  returns `409 model_busy` while the model is resident, has active requests, or
+  is still preloading; `wait_seconds` waits and `force` stops it first. Shared
+  bundle/weights/runtime are kept while another cached bundle ref references
+  them. The response echoes `model`.
+- `POST /api/v1/models/clean` is the multi-model cleanup variant:
+  `{"models":["namespace/model[:version]", ...]}`. A versioned id removes that
+  identity; a versionless id removes every cached version of the model name.
+  Resident, busy, and preloading refs are skipped, but the identity's other
+  refs/markers are still repaired. Each result carries the requested `model`
+  id; no resolved ref or `requested_model` field is returned.
+- `GET/PUT/DELETE /api/v1/models/options` use `model` as the query/body key and
+  return `model`.
 
 The gateway contract adds scheduler-owned resident start/stop on top of these
 disk primitives; see
@@ -142,7 +171,7 @@ disk primitives; see
 ```bash
 # preload disk assets without starting the model
 curl -H 'Content-Type: application/json' \
-  -d '{"ref":"xym/granite-4.0-h-350m"}' \
+  -d '{"model":"ibm-granite/granite-4.0-h-350m:1.0.0"}' \
   http://127.0.0.1:8790/api/v1/models/preload
 
 # read settings / toggle domestic mirrors (scheduler idle stop is also writable)
@@ -153,7 +182,7 @@ curl -X PATCH -H 'Content-Type: application/json' \
 
 # inference through the gateway (the scheduler starts the resident)
 curl -H 'Content-Type: application/json' \
-  -d '{"model":"flashcli-bundle/qwen3_8b_nvfp4:1.0.0",
+  -d '{"model":"Qwen/Qwen3-8B:1.0.0",
        "messages":[{"role":"user","content":"Hello"}]}' \
   http://127.0.0.1:8790/v1/chat/completions
 ```
@@ -163,12 +192,19 @@ curl -H 'Content-Type: application/json' \
 
 ## Cleanup semantics
 
-- **Shared cache** (`~/.flashcli/cache`, `python`, `tools`) —
+- **Shared cache** (`~/.flashcli/cache`, `python`, `tools`, plus cached model data
+  from another device or unidentifiable legacy markers) —
   `POST /api/v1/storage/clean {"targets":["cache"]}` (CLI: `flashcli cache clean`).
+  `GET /api/v1/storage` reports that model data as its own `stale_models` rollup
+  row; its bytes are already inside `bundles`/`models`/`runtimes`, so clients show
+  it separately and do not add it to the total. `targets:["stale_models"]` removes
+  only that model data; assets still referenced by the current device are kept.
 - **Model data** (bundle, per-bundle runtime, weights) —
-  `POST /api/v1/models/clean {"refs":[...]}` (CLI: `flashcli bundle clean`). Shared
+  `POST /api/v1/models/clean {"models":[...]}` (CLI: `flashcli bundle clean`). Shared
   weights/runtime are kept while another cached ref references them; both calls
-  return freed bytes.
+  return freed bytes. The API is model-id based and removes every cached ref for
+  that id; `flashcli bundle clean <ref>` remains a cache-internal, ref-based tool
+  and does not resolve model aliases.
 
 Disk accounting and cleanup paths come from the shared `host` layer, so the CLI
 and the API always agree. Idempotency, error codes, and payloads are specified in

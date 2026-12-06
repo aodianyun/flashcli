@@ -2,46 +2,32 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
-	"github.com/aodianyun/flashcli/go/internal/paths"
+	"github.com/aodianyun/flashcli/go/internal/host"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/ref"
 )
 
-type modelCacheEntry struct {
-	Requested  string    `json:"requested"`
-	Ref        string    `json:"ref"`
-	Owner      string    `json:"owner,omitempty"`
-	Name       string    `json:"name,omitempty"`
-	Version    string    `json:"version,omitempty"`
-	Repo       string    `json:"repo,omitempty"`
-	ResolvedAt time.Time `json:"resolved_at"`
-}
-
-type modelCacheFile struct {
-	Version   int                        `json:"version"`
-	DeviceTag string                     `json:"device_tag,omitempty"`
-	Models    map[string]modelCacheEntry `json:"models"`
-}
+type modelCacheEntry = modelref.CacheEntry
+type modelCacheFile = modelref.CacheFile
 
 // ResolvedModel separates the client-facing model id from the internal bundle
 // ref used by cache, scheduler, and leases.
 type ResolvedModel struct {
 	Requested string
+	ModelName string
 	Ref       string
 	Owner     string
 	Name      string
 	Version   string
 	Repo      string
-	Source    string // bundle-ref | flashhub | cache
+	Source    string // flashhub | cache
 }
 
 type modelResolveError struct {
@@ -60,60 +46,35 @@ func (e *modelResolveError) gatewayFailure() *gatewayFailure {
 func (e *modelResolveError) Error() string { return e.message }
 
 func modelCachePath() string {
-	return filepath.Join(paths.Home(), "flashserver", "model-aliases.json")
+	return modelref.DefaultCachePath()
 }
 
-func (s *Server) loadModelCacheLocked(deviceID string) {
-	if s.modelCacheLoaded && s.modelCacheDeviceID == deviceID {
-		return
+// modelIdentityForRequest derives the normalized model name/version from a
+// request id and the resolved ref. The request supplies the model name; the ref
+// supplies the resolved version when the request was versionless.
+func modelIdentityForRequest(requested, refStr string) (name, version string) {
+	ns, model, ver, err := modelref.Split(strings.TrimSpace(requested))
+	if err == nil && ns != "" && model != "" {
+		name = ns + "/" + model
+		version = ver
 	}
-	s.modelCacheLoaded = true
-	s.modelCacheDeviceID = deviceID
-	s.modelCache = map[string]modelCacheEntry{}
-	blob, err := os.ReadFile(modelCachePath())
-	if err != nil {
-		return
+	if version == "" {
+		_, _, v, refErr := modelref.Split(strings.TrimSpace(refStr))
+		if refErr == nil {
+			version = v
+		}
 	}
-	var file modelCacheFile
-	if json.Unmarshal(blob, &file) != nil || file.Models == nil {
-		return
-	}
-	if deviceID != "" && file.DeviceTag != "" && file.DeviceTag != deviceCacheTag(deviceID) {
-		return
-	}
-	s.modelCache = file.Models
+	return name, version
 }
 
-func (s *Server) saveModelCacheLocked() {
-	blob, err := json.MarshalIndent(modelCacheFile{
-		Version: 1, DeviceTag: deviceCacheTag(s.modelCacheDeviceID), Models: s.modelCache,
-	}, "", "  ")
-	if err != nil {
-		return
+func (s *Server) aliasCache(deviceID string) *modelref.Cache {
+	s.modelCacheMu.Lock()
+	defer s.modelCacheMu.Unlock()
+	if s.modelCache == nil || s.modelCacheDeviceID != deviceID {
+		s.modelCache = modelref.OpenCache(modelCachePath(), deviceID)
+		s.modelCacheDeviceID = deviceID
 	}
-	path := modelCachePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(blob, '\n'), 0o644); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
-}
-
-func aliasKey(requested, repo, version string) string {
-	return strings.TrimSpace(requested) + "\x00" + strings.TrimSpace(repo) + "\x00" + strings.TrimSpace(version)
-}
-
-// deviceCacheTag lets the alias cache invalidate on a device change without
-// persisting the device id itself.
-func deviceCacheTag(deviceID string) string {
-	if deviceID == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(deviceID))
-	return hex.EncodeToString(sum[:8])
+	return s.modelCache
 }
 
 func (s *Server) resolveModel(ctx context.Context, requested, repo, version string) (ResolvedModel, *gatewayFailure) {
@@ -123,42 +84,63 @@ func (s *Server) resolveModel(ctx context.Context, requested, repo, version stri
 // resolveModelWith is resolveModel with an alias-cache bypass. Aliases persist
 // until an explicit fresh resolution (the desktop resync option), a device
 // change, or removal of the alias file; a fresh resolution always asks
-// FlashHub so it sees the model's current default version.
+// FlashHub so it sees the model's current default version. Only FlashHub model
+// ids are accepted; bundle refs are internal and have no pass-through.
 func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version string, fresh bool) (ResolvedModel, *gatewayFailure) {
 	requested = strings.TrimSpace(requested)
 	if requested == "" {
 		return ResolvedModel{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "model_required", Type: "invalid_request_error", Message: "model is required"}
 	}
-	if ref.IsFlashHub(requested) {
-		return ResolvedModel{Requested: requested, Ref: requested, Source: "bundle-ref"}, nil
+
+	// A resolved model id can have the same namespace/name:version shape as a
+	// bundle ref (google/gemma-4-E2B-it:1.0.1). The alias cache is the only
+	// authoritative way to tell them apart on this device, so consult it
+	// before treating the value as a bundle ref. Otherwise the gateway asks
+	// FlashHub for a repository that does not exist and reports a 404 instead
+	// of routing to the installed bundle.
+	deviceID := s.deviceQueryID(ctx)
+	cache := s.aliasCache(deviceID)
+	cached, hasCache := cache.Get(requested, version)
+	if !fresh && hasCache {
+		return ResolvedModel{Requested: requested, ModelName: cached.ModelName, Ref: cached.Ref, Owner: cached.Owner, Name: cached.Name,
+			Version: cached.Version, Repo: cached.Repo, Source: "cache"}, nil
 	}
-	parts := strings.Split(requested, "/")
-	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+	// Only FlashHub model ids are accepted from external requests. Bundle refs
+	// are internal cache/routing keys and have no pass-through.
+	if _, _, _, err := modelref.Split(requested); err != nil {
 		return ResolvedModel{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "invalid_model", Type: "invalid_request_error",
-			Message: "model must be a full bundle ref or namespace/model", Ref: requested}
+			Message: "model must be a FlashHub namespace/model id", Ref: requested}
 	}
 	if s.Catalog == nil {
 		return ResolvedModel{}, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "catalog_unavailable", Type: "server_error",
 			Message: "FlashHub catalog is not configured", Ref: requested, Retry: 5}
 	}
 
-	deviceID := s.deviceQueryID(ctx)
-	key := aliasKey(requested, repo, version)
-	s.modelCacheMu.Lock()
-	s.loadModelCacheLocked(deviceID)
-	cached, hasCache := s.modelCache[key]
-	s.modelCacheMu.Unlock()
-
-	if !fresh && hasCache {
-		return ResolvedModel{Requested: requested, Ref: cached.Ref, Owner: cached.Owner, Name: cached.Name,
-			Version: cached.Version, Repo: cached.Repo, Source: "cache"}, nil
-	}
-
-	model, err := s.Catalog.GetModel(ctx, parts[0], parts[1], version, repo)
+	resolved, err := modelref.Resolve(ctx, s.Catalog, requested, repo, version)
 	if err != nil {
 		if !fresh && hasCache && !strings.Contains(err.Error(), "HTTP 404") {
-			return ResolvedModel{Requested: requested, Ref: cached.Ref, Owner: cached.Owner, Name: cached.Name,
+			return ResolvedModel{Requested: requested, ModelName: cached.ModelName, Ref: cached.Ref, Owner: cached.Owner, Name: cached.Name,
 				Version: cached.Version, Repo: cached.Repo, Source: "cache"}, nil
+		}
+		var invalid *modelref.InvalidError
+		var incomplete *modelref.IncompleteError
+		var mismatch *modelref.VersionMismatchError
+		switch {
+		case errors.As(err, &invalid):
+			return ResolvedModel{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "invalid_model",
+				Type: "invalid_request_error", Message: err.Error(), Ref: requested}
+		case errors.As(err, &incomplete), errors.As(err, &mismatch):
+			return ResolvedModel{}, &gatewayFailure{Status: http.StatusUnprocessableEntity, Code: "model_not_resolvable",
+				Type: "invalid_request_error", Message: err.Error(), Ref: requested}
+		}
+		// Local-first management: a catalog outage must not block unload, clean,
+		// options, or log access for a model whose cache is present. The marker
+		// set already records the model id, so use it without inventing a ref.
+		if !fresh && !strings.Contains(err.Error(), "HTTP 404") {
+			if ref := host.PreferredModelRef(requested); ref != "" {
+				name, version := modelIdentityForRequest(requested, ref)
+				return ResolvedModel{Requested: requested, ModelName: name, Ref: ref, Version: version, Source: "cache"}, nil
+			}
 		}
 		status := http.StatusServiceUnavailable
 		code := "catalog_unavailable"
@@ -169,27 +151,16 @@ func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version 
 		return ResolvedModel{}, &gatewayFailure{Status: status, Code: code, Type: "invalid_request_error",
 			Message: err.Error(), Ref: requested, Retry: 5}
 	}
-
-	owner := strings.TrimSpace(model.Organization.Name)
-	name := strings.TrimSpace(model.Name)
-	ver := strings.TrimSpace(model.Version)
-	if owner == "" || name == "" || ver == "" {
+	if !ref.IsFlashHub(resolved.Ref) {
 		return ResolvedModel{}, &gatewayFailure{Status: http.StatusUnprocessableEntity, Code: "model_not_resolvable",
-			Type: "invalid_request_error", Message: "model does not resolve to a public bundle version", Ref: requested}
+			Type: "invalid_request_error", Message: "resolved model has no valid bundle identity", Ref: requested}
 	}
-	resolvedRef := owner + "/" + name + ":" + ver
-	if !ref.IsFlashHub(resolvedRef) {
-		return ResolvedModel{}, &gatewayFailure{Status: http.StatusUnprocessableEntity, Code: "model_not_resolvable",
-			Type: "invalid_request_error", Message: "resolved model is not a FlashHub bundle ref: " + resolvedRef, Ref: requested}
-	}
-	out := ResolvedModel{Requested: requested, Ref: resolvedRef, Owner: owner, Name: name, Version: ver,
-		Repo: owner + "/" + name, Source: "flashhub"}
-	s.modelCacheMu.Lock()
-	s.loadModelCacheLocked(deviceID)
-	s.modelCache[key] = modelCacheEntry{Requested: requested, Ref: out.Ref, Owner: owner, Name: name,
-		Version: ver, Repo: out.Repo, ResolvedAt: time.Now().UTC()}
-	s.saveModelCacheLocked()
-	s.modelCacheMu.Unlock()
+	out := ResolvedModel{Requested: requested, ModelName: resolved.ModelName, Ref: resolved.Ref, Owner: resolved.Owner, Name: resolved.Name,
+		Version: resolved.Version, Repo: resolved.Repo, Source: "flashhub"}
+	cache.Put(requested, version, modelref.CacheEntry{
+		Requested: requested, ModelName: out.ModelName, Ref: out.Ref, Owner: out.Owner, Name: out.Name,
+		Version: out.Version, Repo: out.Repo, ResolvedAt: time.Now().UTC(),
+	})
 	return out, nil
 }
 
@@ -203,14 +174,13 @@ func (s *Server) resolveManagementModel(ctx context.Context, r *http.Request, re
 	return s.resolveManagementModelRequest(ctx, r, requested, "", false)
 }
 
-// resolveManagementModelRequest accepts an explicit bundle repo and can bypass
-// the alias cache. A pinned ref still wins, so only namespace/model values are
-// re-resolved against FlashHub.
+// resolveManagementModelRequest accepts an explicit bundle repo hint and can
+// bypass the alias cache. External identifiers are FlashHub model ids only;
+// local paths and legacy bundle/short refs are rejected everywhere.
 func (s *Server) resolveManagementModelRequest(ctx context.Context, r *http.Request, requested, repo string, fresh bool) (ResolvedModel, *gatewayFailure) {
 	requested = strings.TrimSpace(requested)
-	if strings.Contains(requested, ":") && !strings.Contains(requested, "/") {
-		return ResolvedModel{Requested: requested, Ref: requested, Source: "bundle-ref"}, nil
-	}
+	// Local bundle paths are an explicit development/cache-management input,
+	// not a bundle ref. They stay local and are never advertised as model ids.
 	if filepath.IsAbs(requested) || strings.HasPrefix(requested, "~") || strings.HasPrefix(requested, ".") {
 		return ResolvedModel{Requested: requested, Ref: requested, Source: "local-bundle"}, nil
 	}

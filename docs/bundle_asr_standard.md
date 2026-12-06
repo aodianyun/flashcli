@@ -18,7 +18,7 @@ This specification applies to any local ASR model. `qwen3-asr-1.7b` and `moss-tr
 >
 > Declare `openai.audio.transcriptions` in `entry.serve.capabilities`; `/v1/audio/translations` is outside this specification (§12.2).
 >
-> **Gateway passthrough.** The flashserver `/v1` gateway proxies `/v1/audio/transcriptions` (and `/v1/audio/translations` when the host exposes it) and forwards custom paths such as `/v1/audio/spec` to the model's serve endpoint. Extra multipart fields are forwarded, but the model must tolerate them. The richer model declaration lives at `/v1/audio/spec.models[]`. Custom paths that do not carry `model` in the body use `?model=<full-ref>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
+> **Gateway passthrough.** The flashserver `/v1` gateway proxies `/v1/audio/transcriptions` (and `/v1/audio/translations` when the host exposes it) and forwards custom paths such as `/v1/audio/spec` to the model's serve endpoint. Extra multipart fields are forwarded, but the model must tolerate them. The richer model declaration lives at `/v1/audio/spec.models[]`. Custom paths that do not carry `model` in the body use `?model=<namespace/model>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
 
 ## 0. Specification Positioning
 
@@ -88,7 +88,7 @@ Array parameters appear in multipart as **repeated fields with brackets** (`lang
 | Field | Required | Default | Contract |
 |---|---|---|---|
 | `file` | MUST | — | Audio file. The gateway does not require clients to transcode in advance; decoding is the model side's responsibility; the format MUST be within the model's `limits.formats` |
-| `model` | MUST | — | Opaque selector value (a FlashHub `namespace/model` or a bundle ref); never validate it against `model_id` (see `bundle_publish_standard.md` §4.3.1). |
+| `model` | MUST | — | Opaque selector value (a FlashHub `namespace/model` id); never validate it against `model_id` (see `bundle_publish_standard.md` §4.3.1). |
 | `language` | MAY | `auto` | A single language hint, ISO-639-1 (`zh`/`en`/`yue`) |
 | `languages[]` | MAY | `[]` | The set of languages that **may** occur in this audio, ISO-639-1; may coexist with `language`; if the model does not support sets, degrade per §6 |
 | `prompt` | MAY | `""` | **Terminology/context hint**, not an instruction (see §3.2) |

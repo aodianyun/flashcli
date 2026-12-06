@@ -629,14 +629,14 @@ func TestSchedulerStopReleasesLeasesAndAllowsRestart(t *testing.T) {
 func TestUnloadActiveSchedulerLeaseWaitOrForce(t *testing.T) {
 	s := newFlowServer(t, &staticLauncher{endpoint: "http://127.0.0.1:1"})
 	h := s.Handler()
-	refStr := "demo:1"
+	refStr := "xym/demo:1.0.0"
 
 	lease, err := s.Scheduler.Acquire(context.Background(), refStr)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	rec, body := call(t, h, http.MethodPost, "/api/v1/models/unload", `{"ref":"demo:1"}`)
+	rec, body := call(t, h, http.MethodPost, "/api/v1/models/unload", `{"model":"xym/demo:1.0.0"}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("unload busy = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -645,7 +645,7 @@ func TestUnloadActiveSchedulerLeaseWaitOrForce(t *testing.T) {
 	}
 
 	// wait_seconds still times out while the lease is held.
-	rec, _ = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"ref":"demo:1","wait_seconds":1}`)
+	rec, _ = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"model":"xym/demo:1.0.0","wait_seconds":1}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("unload wait = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -655,7 +655,7 @@ func TestUnloadActiveSchedulerLeaseWaitOrForce(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 		lease.Release()
 	}()
-	rec, body = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"ref":"demo:1","wait_seconds":2}`)
+	rec, body = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"model":"xym/demo:1.0.0","wait_seconds":2}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unload after release = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -671,7 +671,7 @@ func TestUnloadActiveSchedulerLeaseWaitOrForce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, _ = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"ref":"demo:1","force":true}`)
+	rec, _ = call(t, h, http.MethodPost, "/api/v1/models/unload", `{"model":"xym/demo:1.0.0","force":true}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("force unload = %d: %s", rec.Code, rec.Body.String())
 	}

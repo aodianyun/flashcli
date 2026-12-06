@@ -124,14 +124,14 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 
 交付：
 
-- `/v1/models` 返回 preloaded/resident refs 的 OpenAI list。
+- `/v1/models` 返回 preloaded/resident model id 的 OpenAI list。
 - JSON 路由：chat、completions、responses、embeddings、moderations。
-- 完整 ref 校验；capability gate。
+- FlashHub model id 校验；拒绝 bundle ref；capability gate。
 - auto-pull：后台 job + `503 model_preparing` + `Retry-After` +
   `X-Flashcli-Preload-Job`。
 - auto-resident：有界等待 + `503 model_starting` + `Retry-After: 2`。
 - 反向代理：状态、头、body、客户端取消；不暴露 child endpoint。
-- 响应 `model` 重写为请求的完整 ref（JSON 和 SSE）。
+- 响应 `model` 回显请求的 model id（JSON 和 SSE）。
 - OpenAI 风格错误：`model_not_found`、`model_preparing`、`model_starting`、
   `no_placement`、`resource_exhausted`、`queue_full`、`model_busy`。
 - Retry-After 严格按规范。
@@ -176,9 +176,9 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 
 交付：
 
-- app install/prepare 只 preload refs，不启停模型。
+- app install/prepare 只 preload 模型，不启停模型。
 - 删除 app start/stop 接口和桌面控件。
-- setup 脚本通过命令行参数接收 `{base_url}`（flashserver 网关）、`{model}`（第一个完整 bundle ref）和 `{api_key}`；守护进程不导出 `FLASHCLI_API_BASE`。
+- setup 脚本通过命令行参数接收 `{base_url}`（flashserver 网关）、`{model}`（第一个 model id）和 `{api_key}`；守护进程不导出 `FLASHCLI_API_BASE`。
 - AppState 不再把 child `pid`/`endpoint` 作为推理入口。
 - 桌面管理 `/api/v1`，推理 `/v1`；显示 preload/resident/device 状态，只保留磁盘
   preload/unload 操作。
@@ -219,7 +219,7 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 
 | 区域 | 单元 | 集成 | 验收 |
 |---|---|---|---|
-| 完整 ref / 路由 | 是 | 是 | 是 |
+| model id / 路由 | 是 | 是 | 是 |
 | preload/unload | 是 | 是 | 是 |
 | active lease / force | 是 | 是 | 是 |
 | auto-pull Retry-After | 是 | 是 | 是 |

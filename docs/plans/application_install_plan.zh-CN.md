@@ -112,12 +112,13 @@ sequenceDiagram
 ### 配置流程（独立操作）
 
 ```text
-SETUP → READY + 网关连接 → SETUP_SCRIPTS（已确认，按 manifest 顺序）
+PREPARED → CONFIGURING + 网关连接 → SETUP_SCRIPTS（已确认，按 manifest 顺序）→ READY
 ```
 
-配置**不会启动模型**：它把应用标为 ready、写入网关连接（`http://<host>:<port>/v1`），
-并按确认结果执行 setup 脚本，`{base_url}` 指向该网关。setup 失败只写日志，应用保持
-`READY`。应用不再有停用状态；卸载即移除。重新安装保留缓存，并把应用恢复到 `PREPARED`。
+配置**不会启动模型**：它写入网关连接（`http://<host>:<port>/v1`），把应用标为
+`CONFIGURING`，按确认结果执行 setup 脚本（`{base_url}` 指向该网关），完成后标为
+`READY`。setup 失败只写日志，应用保持 `READY`。应用不再有停用状态；卸载即移除。
+重新安装保留缓存，并把应用恢复到 `PREPARED`。
 
 ### 状态机
 
@@ -130,24 +131,35 @@ stateDiagram-v2
   PLANNED --> PREPARING: 跳过脚本或页面链接手动安装
   INSTALLING --> PREPARING: 命令成功
   INSTALLING --> FAILED: 命令失败（终止）
-  PREPARING --> PREPARED: 所有 default bundle 就绪
-  PREPARING --> FAILED: 某个 bundle 失败（终止）
-  PREPARED --> READY: 配置（setup 脚本）
+  INSTALLING --> CANCELED: 用户取消
+  PREPARING --> PREPARED: 所有 default model 就绪
+  PREPARING --> FAILED: 某个模型失败（终止）
+  PREPARING --> CANCELED: 用户取消
+  PREPARED --> CONFIGURING: 执行配置（setup 脚本）
+  READY --> CONFIGURING: 重新执行配置
+  CONFIGURING --> READY: 脚本执行完成
+  CONFIGURING --> PREPARED: 配置被中断（可重新配置）
   READY --> [*]: app uninstall
 ```
 
-`status` 返回已记录的配置状态。配置按应用串行化。应用不保存模型 PID 或 child
-endpoint；网关连接稳定，推理在请求时按需启动。
+`status` 返回已记录的状态。配置按应用串行化。应用生命周期是**安装安装包 ->
+准备模型 -> 执行配置（setup 脚本）**，没有应用级启停步骤。应用不保存模型 PID
+或 child endpoint；网关连接稳定，推理在请求时按需启动。setup 脚本失败会写入
+`setup_error`，应用仍保持 `ready`。
 
-daemon 启动时，被中断的 `installing`/`preparing` 变为 `failed` 并提示重新安装；
-应用不再使用 `starting`/`stopping` 启动模型。
+显式取消不是失败：作业以 `canceled` 结束，应用状态变为 `canceled`（不写错误
+文本），之后可以重新安装。如果取消的是已安装应用的刷新，应用保持原有的
+`prepared`/`ready` 状态，因为它的模型仍然可用。daemon 启动时，被中断的
+`installing`/`preparing` 仍变为 `failed`（进程崩溃或丢失，不是用户取消）并提示
+重新安装；被中断的 `configuring` 回到 `prepared` 并写入 setup 错误提示，可直接
+重新配置而无需重装。应用不再使用 `starting`/`stopping` 启动模型。
 
 ### 配置脚本（可选）
 
 配置时，host 按 manifest 顺序执行 `setup.scripts`，只执行用户**本次**确认过的脚本。
 确认点是客户端（桌面端应用配置时的确认框，或 CLI 对每个脚本的提示）。每个脚本都会下载、
 校验 `sha256`，并用显式 argv 模板执行
-（`{base_url}` = flashserver 网关、`{model}`、`{api_key}`）。失败会写入应用 job 日志并
+（`{base_url}` = flashserver 网关、`{model}` = 应用层模型 id、`{api_key}`）。失败会写入应用 job 日志并
 停止后续脚本，但应用保持 `READY`；没有 `setup.scripts` 的应用跳过此步骤。确认的选择
 会持久化，供下一次配置使用。
 
@@ -165,7 +177,7 @@ daemon 启动时，被中断的 `installing`/`preparing` 变为 `failed` 并提�
 flashcli app list   [--json]
 flashcli app show   <key> [--json]
 flashcli app install <key> [--yes|-y] [--dry-run] [--force]
-                     [--bundle REF]... [--no-install] [--no-model]
+                     [--bundle MODEL_ID]... [--no-install] [--no-model]
 flashcli app status <key> [--json]
 flashcli app setup  <key>
 flashcli app logs   <key> [--ref REF] [--lines N] [-f]
@@ -178,6 +190,9 @@ flashcli app uninstall <key> [--yes] [--purge-models]
 - URL 由客户端处理：CLI 只打印链接（不下载）；桌面端在用户确认后下载并运行安装包
   （.exe/.msi → Windows，.dmg/.pkg → macOS），普通页面链接在浏览器打开
 - 应用安装成功后才准备 bundle；安装失败会中止整个流程
+- 模型准备复用 `flashcli pull` 的 `host.Pull` 流程，每次安装/准备都会执行（应用状态
+  不能作为缓存就绪的证明）。Pull 会校验 bundle marker 和权重，只有模型出现在
+  `/api/v1/models` 的本地缓存视图中才算成功
 - 安装/配置按应用串行；桌面端在安装进行中禁用其他应用，并在卡片与页面顶部显示
   该应用的安装进度
 - 推理通过 flashserver 网关按需启动；应用没有自己的模型端口，也没有模型 start/stop 命令
@@ -225,7 +240,8 @@ rename）：
       "installed_at": "2026-11-17T08:00:00Z",
       "install": {"command": "irm … | iex", "executed": true},
       "models": [
-        {"ref": "xym/gemma4_e2b_it:1.0.1", "id": "gemma4_e2b_it",
+        {"model": "google/gemma-4-E2B-it:1.0.1",
+         "ref": "xym/gemma4_e2b_it:1.0.1", "id": "gemma4_e2b_it",
          "prepared": true}
       ],
       "setup_scripts": ["workbuddy"],
@@ -233,14 +249,15 @@ rename）：
       "setup_client_home": "C:\\Users\\…",
       "last_log": ["activating …", "setup workbuddy: done"],
       "connection": {"base_url": "http://127.0.0.1:8790/v1", "api_key": "local",
-                     "models": ["gemma4_e2b_it"],
-                     "model_refs": ["xym/gemma4_e2b_it:1.0.1"]}
+                     "models": ["google/gemma-4-E2B-it:1.0.1"]}
     }
   }
 }
 ```
 
-安装后是 `prepared`，已记录网关连接，没有 `pid`/`endpoint`；应用配置写入 `ready`。
+安装后是 `prepared`，已记录网关连接，没有 `pid`/`endpoint`；应用配置经
+`configuring` 后写入 `ready`。`connection.models` 和 `models[].model` 只包含应用层
+模型 id；`models[].ref` 是 registry 内部使用的 bundle ref，HTTP API 永不序列化。
 应用不拥有模型进程或 child endpoint，也没有 stopped 状态。
 
 ## 模型生命周期
@@ -250,7 +267,7 @@ rename）：
 - 准备是离线优先的：权重缓存与下载清单完整时直接复用，不访问模型 Hub；只有显式
   `flashcli pull` 和桌面端「下载」会强制重新列取远端文件
 - 推理通过 flashserver 网关按需启动；调度器统一负责 `max_loaded`、
-  `resources.min_vram_mib`/placement、lease 与空闲停止。应用只需用完整 bundle ref
+  `resources.min_vram_mib`/placement、lease 与空闲停止。应用只需使用对外 model id
   调 `http://<host>:8790/v1`
 - 声明同一 bundle 的多个应用共享同一个网关模型；没有 per-app owner、child endpoint
   或 pid 记录

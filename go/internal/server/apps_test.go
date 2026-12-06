@@ -102,7 +102,9 @@ func newAppTestServerManifest(t *testing.T, manifest string) (*Server, *httptest
 
 	launcher := &appFakeLauncher{}
 	svc := apps.New(home)
-	svc.Prepare = func(context.Context, string) error { return nil }
+	// Tests exercise app lifecycle offline; model refs are already concrete.
+	svc.Resolve = func(_ context.Context, ref string) (string, error) { return ref, nil }
+	svc.Prepare = func(context.Context, string, string) error { return nil }
 	svc.Fetch = func(ctx context.Context, ref flashhub.AppRef) ([]byte, error) {
 		return []byte(manifest), nil
 	}
@@ -141,7 +143,7 @@ func waitJob(t *testing.T, s *Server, id string) *Job {
 			job.mu.Lock()
 			state := job.State
 			job.mu.Unlock()
-			if state == "done" || state == "failed" {
+			if state == "done" || state == "failed" || state == "canceled" {
 				return job
 			}
 		}
@@ -379,6 +381,10 @@ func TestAppEndpointsLifecycle(t *testing.T) {
 	status, body = appRequest(t, http.MethodGet, base+"/api/v1/apps/xym/demo/status?version=1.0.0", "")
 	if status != 200 || len(body["models"].([]any)) != 1 {
 		t.Fatalf("status = %d %v", status, body)
+	}
+	model, _ := body["models"].([]any)[0].(map[string]any)
+	if model["model"] != "a/one:1" || model["ref"] != nil {
+		t.Fatalf("app model must expose the model id only: %v", model)
 	}
 
 	status, _ = appRequest(t, http.MethodDelete, base+"/api/v1/apps/xym/demo?version=1.0.0", "")

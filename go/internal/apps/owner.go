@@ -4,7 +4,7 @@ import "context"
 
 type ownerKey struct{}
 
-// WithOwner records which application owns the models started or stopped with
+// WithOwner records which application owns the models prepared with
 // ctx. The daemon's scheduler uses it to keep a shared model resident until the
 // last application (or the model page) releases it.
 func WithOwner(ctx context.Context, key string) context.Context {

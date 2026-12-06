@@ -6,12 +6,15 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/errs"
 )
 
 const (
@@ -97,19 +100,25 @@ func download(ctx context.Context, url, dest string) error {
 	}
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return errs.Wrap("download "+url, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+		msg := fmt.Sprintf("download %s: HTTP %d", url, resp.StatusCode)
+		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
+			msg += ": " + hint
+		}
+		return errors.New(msg)
 	}
 	out, err := os.Create(dest)
 	if err != nil {
-		return err
+		return errs.Wrap("write "+dest, err)
 	}
 	defer out.Close()
-	_, err = io.Copy(out, resp.Body)
-	return err
+	if _, err := io.Copy(out, resp.Body); err != nil {
+		return errs.Wrap("write "+dest, err)
+	}
+	return nil
 }
 
 func fileMD5(path string) (string, error) {

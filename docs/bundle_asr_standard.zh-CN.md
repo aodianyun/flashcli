@@ -18,7 +18,7 @@
 >
 > 在 `entry.serve.capabilities` 中声明 `openai.audio.transcriptions`；`/v1/audio/translations` 不在本规范范围内（§12.2）。
 >
-> **网关透传。** flashserver `/v1` 网关会代理 `/v1/audio/transcriptions`（以及 host 暴露时的 `/v1/audio/translations`），并把 `/v1/audio/spec` 等自定义路径透传到模型 serve 端点。额外的 multipart 字段会被转发，但模型必须能容忍。按模型声明的 `parameters` / `limits` 位于 `/v1/audio/spec.models[]`。body 不带 `model` 的自定义路径用 `?model=<full-ref>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
+> **网关透传。** flashserver `/v1` 网关会代理 `/v1/audio/transcriptions`（以及 host 暴露时的 `/v1/audio/translations`），并把 `/v1/audio/spec` 等自定义路径透传到模型 serve 端点。额外的 multipart 字段会被转发，但模型必须能容忍。按模型声明的 `parameters` / `limits` 位于 `/v1/audio/spec.models[]`。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
 
 ## 0. 规范定位
 
@@ -88,7 +88,7 @@
 | 字段 | 必需 | 默认 | 约定 |
 |---|---|---|---|
 | `file` | MUST | — | 音频文件。网关不要求客户端预转码；解码由模型侧负责；格式须在模型的 `limits.formats` 内 |
-| `model` | MUST | — | 不透明选择值（FlashHub `namespace/model` 或 bundle ref）；不得用 `model_id` 校验（见 `bundle_publish_standard.zh-CN.md` §4.3.1）。 |
+| `model` | MUST | — | 不透明选择值（FlashHub `namespace/model` id）；不得用 `model_id` 校验（见 `bundle_publish_standard.zh-CN.md` §4.3.1）。 |
 | `language` | MAY | `auto` | 单个语言提示，ISO-639-1（`zh`/`en`/`yue`） |
 | `languages[]` | MAY | `[]` | 本次音频**可能**包含的语言集合，ISO-639-1；与 `language` 可共存；模型不支持集合时按 §6 降级 |
 | `prompt` | MAY | `""` | **术语/上下文提示**，不是指令（见 §3.2） |

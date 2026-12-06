@@ -12,6 +12,7 @@ import asyncio
 import base64
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -70,6 +71,30 @@ BUNDLES: dict[str, tuple[list[str] | None, str]] = {
 }
 
 CONCURRENCY = {"concurrent": 2}
+
+
+def _python312() -> str:
+    """Return an interpreter matching the fixtures' python_abi=312."""
+    candidates = [
+        os.environ.get("FLASHCLI_TEST_PY312"),
+        sys.executable,
+        shutil.which("python3.12"),
+        "/usr/local/bin/python3.12",
+        "/opt/python3.12/bin/python3.12",
+    ]
+    for candidate in candidates:
+        if not candidate or not os.path.isfile(candidate):
+            continue
+        probe = subprocess.run(
+            [candidate, "-c", "import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)"],
+            capture_output=True,
+        )
+        if probe.returncode == 0:
+            return candidate
+    return sys.executable
+
+
+PYTHON = _python312()
 
 
 def _free_port() -> int:
@@ -151,7 +176,7 @@ def _start(bundle: Path, log_dir: Path) -> dict[str, Any]:
     log_file = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
         [
-            sys.executable,
+            PYTHON,
             "-m",
             "flashcli_bundle.infer",
             "serve",

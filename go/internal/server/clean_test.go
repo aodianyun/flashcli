@@ -22,7 +22,7 @@ func TestCleanModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker, _ := json.Marshal(map[string]any{
-		"ref": "demo:1", "cache_key": key, "bundle_root": bundleDir, "weights_key": "demo/1",
+		"ref": "xym/demo:1.0.0", "cache_key": key, "bundle_root": bundleDir, "weights_key": "demo/1",
 	})
 	if err := os.WriteFile(filepath.Join(bundleDir, flashhub.MarkerName), marker, 0o644); err != nil {
 		t.Fatal(err)
@@ -38,10 +38,10 @@ func TestCleanModels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := &Server{}
+	s := &Server{Catalog: identityCatalog{}}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/clean",
-		strings.NewReader(`{"refs":["demo:1","missing"]}`))
+		strings.NewReader(`{"models":["xym/demo:1.0.0","missing"]}`))
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
@@ -112,7 +112,7 @@ func TestCleanStorage(t *testing.T) {
 func TestCleanModelsKeepsSharedRuntimeAndWeights(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	keys := []string{"a/1.0.0", "b/1.0.0"}
-	refs := []string{"a:1.0.0", "b:1.0.0"}
+	refs := []string{"xym/a:1.0.0", "xym/b:1.0.0"}
 	roots := make([]string, len(keys))
 	for i, key := range keys {
 		roots[i] = filepath.Join(paths.Bundles(), filepath.FromSlash(key))
@@ -142,10 +142,10 @@ func TestCleanModelsKeepsSharedRuntimeAndWeights(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := &Server{}
+	s := &Server{Catalog: identityCatalog{}}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/clean",
-		strings.NewReader(`{"refs":["a:1.0.0"]}`))
+		strings.NewReader(`{"models":["xym/a:1.0.0"]}`))
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
@@ -170,6 +170,62 @@ func TestCleanModelsKeepsSharedRuntimeAndWeights(t *testing.T) {
 	}
 	if _, err := os.Stat(runtimeDir); err != nil {
 		t.Fatalf("shared runtime removed: %v", err)
+	}
+}
+
+func TestCleanModelsRemovesEveryRefForOneModelID(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	const model = "Qwen/Qwen3-ASR-1.7B"
+	refs := []string{"asr/qwen3_asr:1.0.3", "xym/qwen3_asr_17b_rtx:1.0.1"}
+	keys := []string{"asr__qwen3_asr/1.0.3", "xym__qwen3_asr_17b_rtx/1.0.1"}
+	roots := make([]string, len(refs))
+	for i, ref := range refs {
+		roots[i] = filepath.Join(paths.Bundles(), filepath.FromSlash(keys[i]))
+		if err := os.MkdirAll(roots[i], 0o755); err != nil {
+			t.Fatal(err)
+		}
+		marker, _ := json.Marshal(map[string]any{
+			"ref": ref, "model_id": model, "cache_key": keys[i], "bundle_root": roots[i],
+		})
+		if err := os.WriteFile(filepath.Join(roots[i], flashhub.MarkerName), marker, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(roots[i], "payload"), []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := &Server{Catalog: &resolverCatalog{detail: flashhub.Repository{
+		Name: "qwen3_asr", Version: "1.0.3",
+		Organization: struct {
+			Name        string `json:"name"`
+			DisplayName string `json:"display_name"`
+		}{Name: "asr"},
+	}}}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/clean",
+		strings.NewReader(`{"models":["`+model+`"]}`))
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Results []cleanResult `json:"results"`
+		Freed   int64         `json:"freed_bytes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Results) != 1 || !payload.Results[0].Removed {
+		t.Fatalf("results=%+v", payload.Results)
+	}
+	if payload.Freed <= 0 {
+		t.Fatalf("freed=%d", payload.Freed)
+	}
+	for _, root := range roots {
+		if _, err := os.Stat(root); !os.IsNotExist(err) {
+			t.Fatalf("cached ref still exists: %s (%v)", root, err)
+		}
 	}
 }
 

@@ -26,6 +26,9 @@ func (s *Server) appService() *apps.Service {
 		svc.LogDir = s.LogDir
 	}
 	svc.GatewayBaseURL = s.gatewayBaseURL()
+	// App installs must use the same device-scoped alias cache as the gateway.
+	svc.DeviceID = func(ctx context.Context) string { return s.deviceQueryID(ctx) }
+	svc.Busy = func(ref string) bool { return s.modelBusyOrPreloading(ref) }
 	return svc
 }
 
@@ -63,7 +66,7 @@ func (s *Server) appList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := s.appService()
-	installed, _ := svc.Registry.Load()
+	installed, _ := svc.Installed()
 	type item struct {
 		flashhub.AppSummary
 		Installed bool   `json:"installed"`
@@ -85,18 +88,18 @@ func (s *Server) appList(w http.ResponseWriter, r *http.Request) {
 // appManifest serves GET /v1/apps/{org}/{name}: manifest plus local state.
 func (s *Server) appManifest(w http.ResponseWriter, r *http.Request) {
 	ref := flashhub.AppRef{Org: r.PathValue("org"), Name: r.PathValue("name"), Version: r.URL.Query().Get("version")}
-	blob, err := flashhub.NewClient().FetchAppManifest(r.Context(), ref)
+	svc := s.appService()
+	_, raw, err := svc.Manifest(r.Context(), ref)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
 	var manifest map[string]any
-	_ = json.Unmarshal(blob, &manifest)
+	_ = json.Unmarshal(raw, &manifest)
 	resp := map[string]any{"manifest": manifest, "org": ref.Org, "name": ref.Name, "version": ref.Version}
-	svc := s.appService()
 	if key, err := svc.ResolveKey(ref); err == nil {
 		if st, ok, _ := svc.Registry.Get(key); ok {
-			resp["local"] = st
+			resp["local"] = st.Public()
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -130,8 +133,8 @@ func (s *Server) appPrepare(w http.ResponseWriter, r *http.Request) {
 }
 
 // appInstall serves POST /v1/apps/{org}/{name}/install as an async job that
-// runs the platform install command (when the caller allows it), prepares the
-// default bundles, and starts the models.
+// runs the platform install command (when the caller allows it) and prepares
+// the default models. Inference remains gateway/scheduler-owned.
 //
 // A daemon has no terminal, so it never guesses: `install_command` must be
 // "run" (the user confirmed the command in the UI) or "skip" (install without
@@ -216,7 +219,7 @@ func (s *Server) appLifecycle(w http.ResponseWriter, r *http.Request, action str
 		writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "state": job.state()})
 		return
 	}
-	fmt.Fprintf(LogSink(), "app %s %s [start]\n", action, key)
+	fmt.Fprintf(LogSink(), "app %s %s [begin]\n", action, key)
 	svc.Out = io.Discard
 	st, err := runAppLifecycleState(r.Context(), svc, action, key, setup)
 	if err != nil {
@@ -225,7 +228,7 @@ func (s *Server) appLifecycle(w http.ResponseWriter, r *http.Request, action str
 		return
 	}
 	fmt.Fprintf(LogSink(), "app %s %s [done]\n", action, key)
-	writeJSON(w, http.StatusOK, st)
+	writeJSON(w, http.StatusOK, st.Public())
 }
 
 func runAppLifecycle(ctx context.Context, svc *apps.Service, action, key string, setup apps.SetupOptions) error {
@@ -250,7 +253,7 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, st)
+	writeJSON(w, http.StatusOK, st.Public())
 }
 
 // appUninstall serves DELETE /v1/apps/{org}/{name}.
@@ -284,12 +287,12 @@ func (s *Server) appUninstall(w http.ResponseWriter, r *http.Request) {
 
 // appInstalled serves GET /v1/apps/installed.
 func (s *Server) appInstalled(w http.ResponseWriter, r *http.Request) {
-	installed, err := s.appService().Registry.Load()
+	installed, err := s.appService().Installed()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"apps": installed})
+	writeJSON(w, http.StatusOK, map[string]any{"apps": apps.PublicInstalled(installed)})
 }
 
 func (s *Server) resolveAppKey(r *http.Request, svc *apps.Service) (string, error) {

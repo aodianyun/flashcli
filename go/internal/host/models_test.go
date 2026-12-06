@@ -170,3 +170,50 @@ func TestListModelsFindsRuntimeByBundleRoot(t *testing.T) {
 		t.Fatalf("runtime_bytes = %d, want >= 2048", models[0].RuntimeBytes)
 	}
 }
+
+func TestBundleMarkerValid(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, flashhub.MarkerName)
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bundleMarkerValid(path) {
+		t.Fatal("missing/empty marker accepted")
+	}
+	write("")
+	if bundleMarkerValid(path) {
+		t.Fatal("empty marker accepted")
+	}
+	write("{not json")
+	if bundleMarkerValid(path) {
+		t.Fatal("truncated marker accepted")
+	}
+	write(`{"ref":"xym/demo:1.0.0","cache_key":"demo/1.0.0"}`)
+	if bundleMarkerValid(path) {
+		t.Fatal("marker without a bundle root accepted")
+	}
+	write(`{"ref":"xym/demo:1.0.0","cache_key":"demo/1.0.0","bundle_root":"/tmp/demo"}`)
+	if !bundleMarkerValid(path) {
+		t.Fatal("valid marker rejected")
+	}
+}
+
+func TestModelReadyRequiresVisibleMarker(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	if err := ModelReady("xym/demo:1.0.0"); err == nil {
+		t.Fatal("missing cache was reported ready")
+	}
+	dir := filepath.Join(paths.Bundles(), "demo", "1.0.0")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, flashhub.MarkerName), []byte("{truncated"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ModelReady("xym/demo:1.0.0"); err == nil {
+		t.Fatal("truncated marker was reported ready")
+	}
+}

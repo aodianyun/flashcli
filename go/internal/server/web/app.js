@@ -16,7 +16,8 @@
   };
   const canChat = (m) => m.capabilities == null || m.capabilities.includes("openai.chat");
   const capabilityText = (m) => (m.capabilities || []).join(", ");
-  const modelName = (m) => m.weights_repo || m.model_name || m.ref;
+  const modelName = (m) => m.model || m.weights_repo || m.model_name;
+  const bundleRef = (m) => m.bundle_ref || "";
 
   const I18N = {
     zh: {
@@ -41,18 +42,18 @@
       "chat.title": "对话测试", "chat.send": "发送", "chat.maxTokens": "最大 tokens", "chat.temp": "温度",
       "chat.placeholder": "输入消息，Enter 发送，Shift+Enter 换行",
       "chat.none": "没有可对话的 serve 模型",
-      "chat.note": "测试用途：请求直接使用 Bundle ref（正式调用请使用模型 ID namespace/model）。",
+      "chat.note": "测试用途：请求使用模型 ID（namespace/model）；Bundle ref 仅在模型列表中用于展示。",
       "log.title": "日志", "log.server": "服务", "log.model": "模型", "log.auto": "自动刷新",
       "ab.title": "系统信息", "ab.links": "接口入口",
       "ab.api": "/v1/* 是 OpenAI 兼容推理网关；/api/v1/* 是管理 API。模型预加载/卸载是磁盘操作，resident 启停由调度器负责。",
       "ab.notes": "说明",
       "ab.device": "device_id 仅用于 FlashHub 出站请求，不会通过公共 API 暴露；设备身份变化会使模型别名缓存失效。",
-      "ab.alias": "namespace/model 会一直解析到已缓存的 bundle ref；只有「重新同步」勾选从 FlashHub 重新解析才会更新。",
+      "ab.alias": "namespace/model 会解析到已缓存的模型版本；只有「重新同步」勾选从 FlashHub 重新解析才会更新。",
       "ab.authNote": "默认关闭鉴权；配置 token 后，除 /health、/、/docs、/ui/*、/openapi.yaml 外都需要 X-Flashcli-Token 或 Bearer。",
       "ab.auth": "API 鉴权", "ab.authOff": "关闭（本地使用）", "ab.authOn": "开启", "ab.autostart": "开机启动",
       "common.loading": "预加载中", "common.ready": "就绪", "common.missing": "缺失",
       "common.refresh": "刷新", "common.yes": "是", "common.no": "否",
-      "toast.loading": "正在预加载", "toast.loaded": "预加载完成", "toast.unloaded": "已卸载",
+      "toast.loading": "正在预加载", "toast.loaded": "预加载完成", "toast.unloaded": "已卸载", "toast.canceled": "已取消",
       "toast.failed": "操作失败", "toast.copied": "已复制到剪贴板",
       "ov.uptime": "运行时长", "ov.version": "版本", "ov.host": "主机", "ov.kernel": "内核",
       "ov.driver": "驱动", "ov.os": "系统", "ov.auth": "鉴权", "ov.loadedCount": "resident",
@@ -87,18 +88,18 @@
       "chat.title": "Chat test", "chat.send": "Send", "chat.maxTokens": "Max tokens", "chat.temp": "Temperature",
       "chat.placeholder": "Type a message. Enter to send, Shift+Enter for newline.",
       "chat.none": "No serve-capable chat model",
-      "chat.note": "Test only: requests use the bundle ref. Production calls should use the model id (namespace/model).",
+      "chat.note": "Test only: requests use the model id (namespace/model). The bundle ref is display-only in the model list.",
       "log.title": "Logs", "log.server": "Server", "log.model": "Model", "log.auto": "Auto refresh",
       "ab.title": "System", "ab.links": "Endpoints",
       "ab.api": "/v1/* is the OpenAI-compatible gateway; /api/v1/* is the management API. Preload/unload are disk operations; resident start/stop is scheduler-owned.",
       "ab.notes": "Notes",
       "ab.device": "device_id is only used for FlashHub outbound calls and is never exposed by the public API. A device identity change invalidates the model alias cache.",
-      "ab.alias": "namespace/model keeps resolving to the cached bundle ref; only a resync with the FlashHub option re-resolves it.",
+      "ab.alias": "namespace/model resolves to the cached model version; only a resync with the FlashHub option re-resolves it.",
       "ab.authNote": "Auth is off by default. With a token, every path except /health, /, /docs, /ui/*, and /openapi.yaml needs X-Flashcli-Token or Bearer.",
       "ab.auth": "API auth", "ab.authOff": "off (local)", "ab.authOn": "on", "ab.autostart": "Auto-start",
       "common.loading": "preloading", "common.ready": "ready", "common.missing": "missing",
       "common.refresh": "Refresh", "common.yes": "yes", "common.no": "no",
-      "toast.loading": "Preloading", "toast.loaded": "Preload finished", "toast.unloaded": "Unloaded",
+      "toast.loading": "Preloading", "toast.loaded": "Preload finished", "toast.unloaded": "Unloaded", "toast.canceled": "Canceled",
       "toast.failed": "Failed", "toast.copied": "Copied to clipboard",
       "ov.uptime": "Uptime", "ov.version": "Version", "ov.host": "Host", "ov.kernel": "Kernel",
       "ov.driver": "Driver", "ov.os": "OS", "ov.auth": "Auth", "ov.loadedCount": "resident",
@@ -389,19 +390,21 @@
       } else {
         const ready = m.bundle_cached && m.weights_cached;
         if (!ready || !m.resident || m.resident === "stopped") {
-          actions += `<button class="mini" data-preload="${esc(m.ref)}">${t("md.load")}</button>`;
+          actions += `<button class="mini" data-preload="${esc(m.model)}">${t("md.load")}</button>`;
         }
         if (m.resident && m.resident !== "stopped") {
-          actions += `<button class="danger" data-unload="${esc(m.ref)}">停止并卸载</button>`;
+          actions += `<button class="danger" data-unload="${esc(m.model)}">停止并卸载</button>`;
         } else if (m.bundle_cached || m.weights_cached) {
-          actions += `<button class="mini" data-unload="${esc(m.ref)}">卸载</button>`;
+          actions += `<button class="mini" data-unload="${esc(m.model)}">卸载</button>`;
         }
         if (m.serve && canChat(m)) {
-          actions += `<button class="mini" data-chat="${esc(m.ref)}">对话</button>`;
+          actions += `<button class="mini" data-chat="${esc(m.model)}">对话</button>`;
         }
       }
+      const ref = bundleRef(m);
+      const meta = [ref, m.owned_by].filter(Boolean).map(esc).join(" · ");
       return `<tr>
-        <td class="ref">${esc(modelName(m))}${m.owned_by ? `<div class="muted mono small">${esc(m.ref)} · ${esc(m.owned_by)}</div>` : `<div class="muted mono small">${esc(m.ref)}</div>`}</td>
+        <td class="ref">${esc(modelName(m))}${meta ? `<div class="muted mono small">${meta}</div>` : ""}</td>
         <td><span class="badge ${kind}">${esc(status)}</span>${m.active_requests ? ` <span class="muted">${m.active_requests}</span>` : ""}</td>
         <td>${m.bundle_cached ? `<span class="badge ok">${t("common.ready")}</span>` : `<span class="badge bad">${t("common.missing")}</span>`}</td>
         <td>${m.weights_cached ? `<span class="badge ok">${t("common.ready")}</span>` : `<span class="badge bad">${t("common.missing")}</span>`}</td>
@@ -425,7 +428,7 @@
     } else {
       box.innerHTML = resident.map((m) => `<div class="loaded-item">
         <div class="head">
-          <div class="ref">${esc(m.ref)}</div>
+          <div class="ref">${esc(m.model)}</div>
           <div class="actions">
             <span class="badge ${m.state === "busy" ? "warn" : "ok"}">${esc(residentLabel(m.state))}</span>
             ${m.active_requests ? `<span class="muted">${m.active_requests}</span>` : ""}
@@ -464,7 +467,7 @@
           if (r.gpu_compatible) place = `${t("sc.gpu")}${r.gpus && r.gpus.length ? " " + r.gpus.join(",") : ""}`;
           else if (r.cpu_compatible) place = t("sc.cpu");
           return `<tr>
-            <td class="ref">${esc(r.ref)}</td>
+            <td class="ref">${esc(r.model)}</td>
             <td>${r.gpu_count || 1}</td>
             <td>${r.min_vram_mib ? r.min_vram_mib + " MiB" : "—"}</td>
             <td>${esc(place)}${r.cpu_admitted ? ` · ${t("sc.cpu")}` : ""}</td>
@@ -478,17 +481,17 @@
     const prev = sel.value;
     const chatModels = state.models.filter((m) => m.serve && canChat(m));
     sel.innerHTML = chatModels.length
-      ? chatModels.map((m) => `<option value="${esc(m.ref)}">${esc(modelName(m))} · ${esc(m.ref)}</option>`).join("")
+      ? chatModels.map((m) => `<option value="${esc(m.model)}">${esc(modelName(m))}</option>`).join("")
       : `<option value="">${t("chat.none")}</option>`;
-    if (prev && chatModels.some((m) => m.ref === prev)) sel.value = prev;
+    if (prev && chatModels.some((m) => m.model === prev)) sel.value = prev;
   }
 
   function renderLogRefs() {
     const sel = $("#log-ref");
     const prev = sel.value;
-    const refs = state.models.map((m) => m.ref);
-    sel.innerHTML = refs.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
-    if (prev && refs.includes(prev)) sel.value = prev;
+    const models = state.models.map((m) => m.model);
+    sel.innerHTML = models.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
+    if (prev && models.includes(prev)) sel.value = prev;
   }
 
   function renderAbout() {
@@ -525,14 +528,14 @@
     jobBox.innerHTML = `<span class="spinner"></span>${t("toast.loading")} <span class="ref">${esc(refStr)}</span>`;
     $("#btn-load").disabled = true;
     try {
-      const res = await api("/api/v1/models/preload", { method: "POST", body: JSON.stringify({ ref: refStr }) });
+      const res = await api("/api/v1/models/preload", { method: "POST", body: JSON.stringify({ model: refStr }) });
       if (!res.ok) throw new Error(await readError(res));
       const job = await res.json();
       if (job.job_id) {
-        await pollJob(job.job_id, job.ref || refStr);
+        await pollJob(job.job_id, job.model || refStr);
       } else {
-        jobBox.innerHTML = `<span style="color:var(--accent-2)">✓</span> ${t("toast.loaded")} <span class="ref">${esc(job.ref || refStr)}</span>`;
-        toast(t("toast.loaded") + ": " + (job.ref || refStr), "ok");
+        jobBox.innerHTML = `<span style="color:var(--accent-2)">✓</span> ${t("toast.loaded")} <span class="ref">${esc(job.model || refStr)}</span>`;
+        toast(t("toast.loaded") + ": " + (job.model || refStr), "ok");
         setTimeout(() => jobBox.classList.add("hidden"), 4000);
       }
       await refresh();
@@ -557,6 +560,12 @@
         setTimeout(() => jobBox.classList.add("hidden"), 4000);
         return;
       }
+      if (job.state === "canceled") {
+        jobBox.innerHTML = `<span style="color:var(--accent-2)">✓</span> ${t("toast.canceled")} <span class="ref">${esc(refStr)}</span>`;
+        toast(t("toast.canceled") + ": " + refStr, "ok");
+        setTimeout(() => jobBox.classList.add("hidden"), 4000);
+        return;
+      }
       if (job.state === "failed") throw new Error(job.error || "load failed");
       jobBox.innerHTML = `<span class="spinner"></span>${t("toast.loading")} <span class="ref">${esc(refStr)}</span>` +
         (last ? `<div class="muted" style="margin-top:6px">${esc(last.phase)} ${esc(last.message || "")}</div>` : "");
@@ -575,7 +584,7 @@
     try {
       const res = await api("/api/v1/models/unload", {
         method: "POST",
-        body: JSON.stringify({ ref: refStr, force: true }),
+        body: JSON.stringify({ model: refStr, force: true }),
       });
       if (!res.ok) throw new Error(await readError(res));
       toast(t("toast.unloaded") + ": " + refStr, "ok");
@@ -681,7 +690,7 @@
     const kind = $("#log-kind").value;
     const ref = $("#log-ref").value;
     const q = new URLSearchParams({ kind, lines: "300" });
-    if (kind === "model" && ref) q.set("ref", ref);
+    if (kind === "model" && ref) q.set("model", ref);
     try {
       const res = await api("/api/v1/logs?" + q.toString());
       if (!res.ok) throw new Error(await readError(res));

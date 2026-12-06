@@ -11,9 +11,11 @@ placement、桌面/应用对接的改动，都必须在同一次变更中更新�
   - `/v1/*`：OpenAI 兼容网关。
   - `/api/v1/*`：管理 API。
 - 应用和桌面只通过 `/v1/*` 做推理，**不能**启动/停止/加载/卸载模型，也不能选择设备。
-- `model` 可以是 FlashHub `namespace/model`，也可以是旧完整 bundle ref
-  （`owner/name:version`）。flashserver 在内部解析为具体 bundle ref；调用方不发送也不接收
-  `device_id`。解析后的 ref 才是缓存/调度/租约身份。
+- `model` 必须是 FlashHub `namespace/model`。完整 bundle ref 只是内部缓存/路由 key，
+  外部请求不接受。flashserver 在内部解析为具体 bundle ref；调用方不发送
+  `device_id` 或 bundle ref。客户端唯一能看到的 bundle ref 是模型列表 payload
+  （`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）中的展示字段
+  `bundle_ref`。解析后的 ref 只在内部作为缓存/调度/租约身份。
 - preload/remove 是磁盘操作；resident start/stop 是内部调度，不对外暴露。
 - bundle 只声明支持的 runtime cell 和资源需求，不选择设备/GPU ID/placement。
 - host 与模型无关：`go/` 中不得出现具体模型的请求/响应或调度逻辑。
@@ -51,8 +53,8 @@ sequenceDiagram
   participant S as Scheduler
   participant M as Manager
   participant P as Serve child
-  C->>G: POST /v1/... {model: namespace/model | full ref}
-  G->>G: validate ref + capability
+  C->>G: POST /v1/... {model: namespace/model}
+  G->>G: 校验 model id + capability
   alt not preloaded
     G-->>C: 503 model_preparing + Retry-After
     Note over G: background preload continues
@@ -122,7 +124,8 @@ Resident:
 
 ```json
 {
-  "ref": "flashcli-bundle/qwen3_8b_nvfp4:1.0.0",
+  "model": "namespace/model",
+  "bundle_ref": "flashcli-bundle/qwen3_8b_nvfp4:1.0.0",
   "preload": "absent|preloading|preloaded|unloading",
   "resident": "stopped|starting|ready|busy|stopping",
   "active_requests": 0,
@@ -176,9 +179,9 @@ WS     /v1/realtime
 ```
 
 - `/v1/models` 和 `/v1/models/{id}` 由 host 拥有。列表来自 FlashHub `/models`
-  （由 flashserver 内部 device_id 过滤）加上本地已 preload 或 resident 的 bundle ref；
+  （由 flashserver 内部 device_id 过滤）加上本地已 preload/resident 的 model id；
   设备未绑定（`organization_id: 0`）时 catalog 不贡献条目，但本地 preload/resident 的
-  ref 仍会列出，不回退到公共目录。`device_id` 不对外暴露。带 `anthropic-version`
+  model id 仍会列出，不回退到公共目录。`device_id` 不对外暴露。带 `anthropic-version`
   时返回 Anthropic 结构。
 - 标准路由只有在模型声明了对应 capability 时才可用；未声明时返回 capability
   错误，不会静默转发。
@@ -186,9 +189,9 @@ WS     /v1/realtime
   网关原样转发 method、path、剩余 query、body、SSE 和二进制响应。custom path
   **不**做 capability 门控，由 bundle 决定路由是否存在。
 - custom 请求用 body `model`（JSON/multipart）或 `?model=<model>`
-  （GET/DELETE/HEAD 以及 body 不带 `model` 的请求）选择模型。模型可以是
-  FlashHub `namespace/model` 或旧 bundle ref；网关先解析，再剥离 `model` query
-  并转发；两个选择器不一致时返回 `400 model_conflict`。
+  （GET/DELETE/HEAD 以及 body 不带 `model` 的请求）选择模型。值必须是
+  FlashHub `namespace/model` id，bundle ref 只在内部使用并会被拒绝；网关先解析，
+  再剥离 `model` query 并转发；两个选择器不一致时返回 `400 model_conflict`。
 - `/v1/models*`、`/v1/responses/*`、`/v1/videos/*` 保留给 host 路由，永远不会作为
   custom path 转发。已知标准路径的 method 不匹配返回 `405` + `Allow`；保留命名空间
   下的非法路径返回 `404`。
@@ -199,8 +202,10 @@ WS     /v1/realtime
 
 ```text
 GET  /api/v1/models
-POST /api/v1/models/preload         {"ref":"...","force":false} -> 202 job
-POST /api/v1/models/unload          {"ref":"...","wait_seconds":0,"force":false}
+POST /api/v1/models/preload         {"model":"...","force":false} -> 202 job
+POST /api/v1/models/unload          {"model":"...","wait_seconds":0,"force":false}
+POST /api/v1/models/clean           {"models":["..."]}
+GET/PUT/DELETE /api/v1/models/options?model=...
 GET  /api/v1/devices
 GET  /api/v1/scheduler
 GET  /api/v1/jobs/{id}
@@ -213,6 +218,9 @@ GET  /api/v1/logs
 
 - 应用接口**不提供**模型 start/stop；`app install/prepare` 可以 preload 默认模型，
   推理一律走 `/v1`。
+- `GET /api/v1/models` 每个 `(model, version)` 返回一行规范化结果。不带版本表示
+  latest，带版本精确匹配；同一身份只有一个 active ref。`bundle_ref` 是别名/当前 ref，
+  `repo` 不属于身份或缓存 key。clean 带版本只删该版本，不带版本删该 model 的所有版本。
 - 配置 token 后管理 API 需要鉴权。
 
 ## 5. preload 与 unload
@@ -221,17 +229,23 @@ GET  /api/v1/logs
 
 ```http
 POST /api/v1/models/preload
-{"ref":"flashcli-bundle/<name>:<version>"}
+{"model":"<namespace>/<model>[:<version>]"}
 ```
 
 - 启动异步 job，内部调用 `host.Pull`。
+- 先做准入检查：本地已有 `flashcli-bundle.json` 时直接读取，否则只拉取该文件（不同步
+  bundle 树），在下载大文件前拒绝不满足 VRAM/RAM/GPU 数量的模型。
+- 本地优先：带版本使用该版本的本地缓存，不带版本使用本地最新缓存版本（不完整则修复），只有未
+  命中才请求 FlashHub。
 - 幂等：preloading/preloaded 返回已有状态/job。
-- 同一 ref 的并发 preload 共享一个 job。
+- 同一 model 的并发 preload 共享一个 job。
 - `force=true` 重新列取/下载已缓存的 bundle 树和权重（缓存修复）；模型 resident 时
   返回 `409`。
-- `refresh=true` 配合 FlashHub `namespace/model` 时跳过缓存别名、通过目录重新解析（别名默认一直保留）
-  bundle ref（桌面重新同步选项）；模型有多个发布时用 `repo` 固定 bundle 仓库。
-  响应中的 `ref` 始终是解析后的 bundle ref。
+- `refresh=true` 配合 FlashHub `namespace/model` 时跳过缓存别名、通过目录重新解析
+  bundle ref（桌面重新同步选项，别名默认一直保留）。`repo` 是可选高级解析 hint，不
+  属于身份或缓存 key；桌面正常预加载/重新同步不发送。resync 若为同一身份解析出不同
+  ref，只在旧 ref 未 loaded/busy/preloading 时替换。响应和 job 都使用规范化的 model id；
+  解析后的 bundle ref 只在内部使用（仅模型列表 payload 以展示字段 `bundle_ref` 返回）。
 - 失败保留 job 错误和可续传的下载状态。
 - 不启动 serve，不预留显存。
 
@@ -239,7 +253,7 @@ POST /api/v1/models/preload
 
 ```http
 POST /api/v1/models/unload
-{"ref":"...","wait_seconds":0,"force":false}
+{"model":"...","wait_seconds":0,"force":false}
 ```
 
 - 模型 resident 或有 active 请求时：
@@ -256,9 +270,9 @@ POST /api/v1/models/unload
 ## 6. 推理请求流程
 
 ```text
-client -> /v1/<route> {model: namespace/model | full-ref}
+client -> /v1/<route> {model: namespace/model}
   -> auth
-  -> 上游 id 解析为具体 bundle ref（bundle ref 直通）
+  -> model id 解析为具体 bundle ref（没有 bundle ref 直通）
   -> 校验路由 capability
   -> 未 preloaded：启动/复用 auto-pull job
        -> 返回 503 model_preparing（见 Retry-After）
@@ -276,9 +290,9 @@ client -> /v1/<route> {model: namespace/model | full-ref}
 - 客户端断开时取消上游并释放 lease。
 - 标准路由校验路由 capability；custom path 跳过该检查，但仍然获取 lease，
   避免请求进行中模型被驱逐。
-- JSON 和 SSE 响应中的 `model` 为字符串时回显请求值。解析后的 bundle ref 仅在
-  内部使用，并通过 `X-Flashcli-Bundle-Ref` 暴露用于诊断。超过网关 body 上限的
-  JSON 响应会直接流式透传，不再缓冲或截断。
+- JSON 和 SSE 响应中的 `model` 为字符串时回显请求的 model id。解析后的 bundle ref
+  仅在内部使用，网关不通过任何响应头返回；`GET /api/v1/models` 只以展示字段
+  `bundle_ref` 暴露。超过网关 body 上限的 JSON 响应会直接流式透传，不再缓冲或截断。
 
 ### 6.1 按请求形态选择模型
 
@@ -298,8 +312,9 @@ bundle ref 才是缓存 key 和调度 key，不是展示名。
 
 规则：
 
-- 可以是 FlashHub `namespace/model` 或旧完整 bundle ref。上游 id 通过 FlashHub
-  catalog（`GET /api/v1/catalog/{namespace}/{model}`）解析；bundle ref 直通。
+- 必须是 FlashHub `namespace/model`。所有请求都通过模型目录（含设备级别名缓存）解析，
+  没有 bundle ref 直通；bundle ref 只在内部使用。对外标识和响应只使用 model id，
+  不出现 `xym/...` 形式的 bundle 仓库。
 - body/form 和 query 同时出现时必须一致；不一致返回 `400 model_conflict`。
 - 转发前剥离 `model` query；path 和 body（包括 body/form 中原始的 `model`
   值）原样转发。解析后的 ref 只用于缓存、调度、租约和诊断。
@@ -320,7 +335,7 @@ auto-pull 不应无限阻塞首个推理请求：
 
 ```json
 {"error":{"message":"model is being preloaded","type":"server_busy",
-  "code":"model_preparing","model":"flashcli-bundle/...","job_id":"..."}}
+  "code":"model_preparing","model":"namespace/model","job_id":"..."}}
 ```
 
 `Retry-After` 策略（整数秒，不能为 0）：
@@ -423,10 +438,11 @@ GPU runtime 必填：
 
 ## 10. 应用与桌面契约
 
-- 应用只 install/preload 完整 ref；不 start/stop/load/unload 模型，不接收 child endpoint。
-- setup 脚本通过命令行参数获得 `{base_url}`、`{model}`（第一个完整 bundle ref）和
-  `{api_key}`；`HOME`/`USERPROFILE` 指向配置的客户端 home。daemon 不导出
-  `FLASHCLI_API_BASE`。
+- 应用生命周期是安装安装包 -> 准备模型 -> 执行配置；不 start/stop/load/unload
+  模型，不接收 child endpoint。
+- setup 脚本通过命令行参数获得 `{base_url}`、`{model}`（第一个应用层模型 id，绝不是
+  内部 bundle ref）和 `{api_key}`；`HOME`/`USERPROFILE` 指向配置的客户端 home。
+  daemon 不导出 `FLASHCLI_API_BASE`。
 - AppState 不再把 `pid`/child `endpoint` 作为推理入口。
 - 桌面管理调用 `/api/v1/*`，推理示例使用 `/v1/*`。
 - 桌面可显示 preload/unload（磁盘）和 resident 状态，但不提供应用级模型启停。
@@ -445,7 +461,7 @@ GPU runtime 必填：
 
 单元测试：
 
-- 模型解析（上游 id 或 bundle ref）、capability 路由、错误映射。
+- 模型解析（仅 FlashHub model id）、capability 路由、错误映射。
 - custom `/v1/*` 透传：body/query 选模型、`model_conflict`、剥离选择器、
   method/path/query/body 保持、跳过 capability 门控、lease 释放、拒绝 custom
   WebSocket。
@@ -466,6 +482,10 @@ GPU runtime 必填：
 - busy 时 unload：409/等待/force。
 - 只有无兼容 GPU runtime 时才 CPU 回退。
 - 应用 install/preload + 只通过 `/v1` 推理，不使用 endpoint。
+- 纯 HTTP 模型磁盘流程：preload → 模型列表（`model` + 展示用 `bundle_ref`）→
+  options → clean；job、调度、日志都使用 `model`，不出现 `ref`。
+- 纯 HTTP 应用流程：安装 → 状态 → 配置（脚本收到 model id）→ 卸载（保留缓存）→
+  重装 → 再配置。
 
 真实 GPU + 公开模型验收（可复现）：
 
@@ -496,7 +516,8 @@ bash scripts/test.sh scheduler
 ## 13. 不在范围内
 
 - 不带 namespace 的短模型名、没有显式映射的用户 alias、无边界漂移的 `latest`。
-  FlashHub `namespace/model` 解析属于支持范围，并会固定选中版本；旧 bundle ref 继续直通。
+  FlashHub `namespace/model` 解析属于支持范围，并会固定选中版本；bundle ref 只在内部
+  使用，外部请求会被拒绝。
 - iGPU、AMD、Windows native、去掉 WSL。
 - 超出 `gpu_count` 的跨 GPU tensor-parallel 拓扑要求。
 - 模型专属参数 schema；未来由 bundle 规范声明，网关做通用 schema 校验。

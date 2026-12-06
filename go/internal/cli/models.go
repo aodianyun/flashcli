@@ -82,7 +82,7 @@ func modelsListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "REF\tBUNDLE\tBUNDLE SIZE\tRUNTIME\tRUNTIME SIZE\tWEIGHTS\tWEIGHTS SIZE\tDIR")
+			fmt.Fprintln(w, "MODEL\tBUNDLE\tBUNDLE SIZE\tRUNTIME\tRUNTIME SIZE\tWEIGHTS\tWEIGHTS SIZE\tDIR")
 			for _, model := range models {
 				bundleState := "missing"
 				if model.BundleCached {
@@ -94,7 +94,7 @@ func modelsListCmd() *cobra.Command {
 				}
 				dir := filepath.ToSlash(filepath.Join(cacheRootDisplay(), "models", filepath.FromSlash(model.WeightsKey)))
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					model.Ref, bundleState, humanSize(model.BundleBytes),
+					host.PublicModelID(model), bundleState, humanSize(model.BundleBytes),
 					model.RuntimeID, humanSize(model.RuntimeBytes),
 					weightsState, humanSize(model.WeightsBytes), dir)
 			}
@@ -248,7 +248,7 @@ func loadManifestForRef(refStr string, p ref.Parsed) (*manifest.Manifest, error)
 func modelsShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show [ref]",
-		Short: "Show a cached preset, runtime env, and paths (or list cached refs)",
+		Short: "Show a cached preset, runtime env, and paths (or list cached models)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()

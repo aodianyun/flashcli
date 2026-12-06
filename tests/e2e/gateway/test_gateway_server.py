@@ -75,14 +75,31 @@ def _manifest(base: str) -> dict:
 class _Hub(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         base = f"http://127.0.0.1:{self.server.server_port}"
+        manifest_body = json.dumps(_manifest(base)).encode()
+        serve_body = SERVE_PY.encode()
+        engines_body = (SUPPORT_DIR / "serve_fixture_engines.py").read_bytes()
         files = [
-            ("flashcli-bundle.json", 1),
-            ("serve.py", 1),
-            ("serve_fixture_engines.py", 1),
-            ("checkpoint/model.safetensors", 1),
-            ("runtime/test/.keep", 1),
+            ("flashcli-bundle.json", len(manifest_body)),
+            ("serve.py", len(serve_body)),
+            ("serve_fixture_engines.py", len(engines_body)),
+            ("checkpoint/model.safetensors", 0),
+            ("runtime/test/.keep", 0),
         ]
-        if self.path == f"/api/v1/repos/a/{NAME}:{VERSION}":
+        if self.path.startswith(f"/api/v1/models/a/{NAME}"):
+            body = json.dumps(
+                {
+                    "code": 0,
+                    "data": {
+                        "id": 1,
+                        "name": NAME,
+                        "namespace": "a",
+                        "organization": {"name": "a"},
+                        "model_name": f"a/{NAME}",
+                        "version": VERSION,
+                    },
+                }
+            ).encode()
+        elif self.path == f"/api/v1/repos/a/{NAME}:{VERSION}":
             body = json.dumps(
                 {
                     "code": 0,
@@ -100,11 +117,11 @@ class _Hub(BaseHTTPRequestHandler):
                 }
             ).encode()
         elif self.path == "/repo/1/versions/1/flashcli-bundle.json":
-            body = json.dumps(_manifest(base)).encode()
+            body = manifest_body
         elif self.path == "/repo/1/versions/1/serve.py":
-            body = SERVE_PY.encode()
+            body = serve_body
         elif self.path == "/repo/1/versions/1/serve_fixture_engines.py":
-            body = (SUPPORT_DIR / "serve_fixture_engines.py").read_bytes()
+            body = engines_body
         elif self.path == "/repo/1/versions/1/checkpoint/model.safetensors":
             body = b""
         elif self.path == "/repo/1/versions/1/runtime/test/.keep":
@@ -226,7 +243,7 @@ def test_gateway_real_bundle(flashserver_bin, flashcli_bin, cli_env, tmp_path):
     try:
         wait_json(base + "/health", timeout=30)
 
-        status, body = http_json(base + "/api/v1/models/preload", {"ref": REF})
+        status, body = http_json(base + "/api/v1/models/preload", {"model": REF})
         assert status in (200, 202), body
         if job_id := body.get("job_id"):
             _wait_job(base, job_id)
@@ -234,12 +251,13 @@ def test_gateway_real_bundle(flashserver_bin, flashcli_bin, cli_env, tmp_path):
         deadline = time.time() + 120
         while time.time() < deadline:
             _, models = http_json(base + "/api/v1/models")
-            model = next((m for m in models["models"] if m["ref"] == REF), None)
+            model = next((m for m in models["models"] if m["model"] == REF), None)
             if model and model.get("preload") == "preloaded":
                 break
             time.sleep(0.3)
         else:
             raise AssertionError(f"model did not preload: {models}")
+        assert model.get("bundle_ref") == REF, model
 
         # The fixture ships its checkpoint inline; record the shared-store marker
         # that a real downloaded bundle would already have so restart readiness
@@ -267,7 +285,7 @@ def test_gateway_real_bundle(flashserver_bin, flashcli_bin, cli_env, tmp_path):
         proc, base = _start_daemon(flashserver_bin, flashcli_bin, cli_env, tmp_path, hub.server_port)
         wait_json(base + "/health", timeout=30)
         _, models = http_json(base + "/api/v1/models")
-        model = next((m for m in models["models"] if m["ref"] == REF), None)
+        model = next((m for m in models["models"] if m["model"] == REF), None)
         assert model and model.get("preload") == "preloaded", models
 
         # Inference goes through the gateway; the scheduler starts the real
@@ -368,10 +386,10 @@ def test_gateway_real_bundle(flashserver_bin, flashcli_bin, cli_env, tmp_path):
         assert status == 405 and body["error"]["code"] == "method_not_allowed", body
 
         # A resident model is busy for disk removal; force stops it first.
-        status, body = http_json(base + "/api/v1/models/unload", {"ref": REF})
+        status, body = http_json(base + "/api/v1/models/unload", {"model": REF})
         assert status == 409, body
         assert body["error"]["code"] == "model_busy", body
-        status, body = http_json(base + "/api/v1/models/unload", {"ref": REF, "force": True})
+        status, body = http_json(base + "/api/v1/models/unload", {"model": REF, "force": True})
         assert status == 200, body
         assert body["preload"] == "absent"
     finally:

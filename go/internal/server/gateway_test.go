@@ -81,6 +81,7 @@ func gatewayTestServer(t *testing.T, source Source, launcher Launcher, inspect f
 	})
 	srv := &Server{
 		Source:                   source,
+		Catalog:                  identityCatalog{},
 		Manager:                  manager,
 		Scheduler:                scheduler,
 		Jobs:                     NewJobManager(),
@@ -385,7 +386,7 @@ func TestGatewayValidationAndCapabilityErrors(t *testing.T) {
 	launcher := &gatewayLauncher{endpoint: "http://127.0.0.1:1"}
 	s := gatewayTestServer(t, source, launcher, gatewayInspect(source.caps, gpuManifest(t)))
 
-	rec, body := call(t, s.Handler(), http.MethodPost, "/v1/chat/completions", `{"model":"demo:1","messages":[]}`)
+	rec, body := call(t, s.Handler(), http.MethodPost, "/v1/chat/completions", `{"model":"short","messages":[]}`)
 	if rec.Code != http.StatusBadRequest || body["error"].(map[string]any)["code"] != "invalid_model" {
 		t.Fatalf("short model = %d: %v", rec.Code, body)
 	}

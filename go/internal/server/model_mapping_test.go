@@ -49,8 +49,8 @@ func TestGatewayCustomRouteResolvesUpstreamModel(t *testing.T) {
 	if body["model"] != "Qwen/Qwen3-8B" {
 		t.Fatalf("response model = %v", body["model"])
 	}
-	if got := rec.Header().Get("X-Flashcli-Bundle-Ref"); got != refStr {
-		t.Fatalf("resolved ref header = %q", got)
+	if got := rec.Header().Get("X-Flashcli-Bundle-Ref"); got != "" {
+		t.Fatalf("bundle ref must not leak in a response header: %q", got)
 	}
 	mu.Lock()
 	got := upstreamModel
@@ -106,8 +106,8 @@ func TestGatewayForwardsRequestedModelToChild(t *testing.T) {
 	if body["model"] != "Qwen/Qwen3-8B" {
 		t.Fatalf("response model = %v, want requested upstream id", body["model"])
 	}
-	if got := rec.Header().Get("X-Flashcli-Bundle-Ref"); got != refStr {
-		t.Fatalf("resolved ref header = %q, want %q", got, refStr)
+	if got := rec.Header().Get("X-Flashcli-Bundle-Ref"); got != "" {
+		t.Fatalf("bundle ref must not leak in a response header: %q", got)
 	}
 	mu.Lock()
 	got := upstreamModel

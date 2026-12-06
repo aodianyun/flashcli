@@ -121,11 +121,10 @@ def test_catalog_and_gateway_resolution(flashserver_bin, cli_env, home):
         assert status == 200, model
         assert model["id"] == "Qwen/Qwen3-8B"
 
-        status, cleaned = http_json(f"{base}/api/v1/models/clean", {"refs": ["Qwen/Qwen3-8B"]})
+        status, cleaned = http_json(f"{base}/api/v1/models/clean", {"models": ["Qwen/Qwen3-8B"]})
         assert status == 200, cleaned
         result = cleaned["results"][0]
-        assert result["requested_model"] == "Qwen/Qwen3-8B"
-        assert result["ref"] == "xym/qwen3:1.0.0"
+        assert result["model"] == "Qwen/Qwen3-8B"
         assert result["removed"] is False
 
         assert any("device_id=flc_test_device" in item for item in _Hub.requests)

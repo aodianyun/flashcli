@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/gpu"
+	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 	"github.com/aodianyun/flashcli/go/internal/version"
@@ -148,22 +149,23 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"kind": "server", "lines": lines})
 	case "model":
-		refStr := strings.TrimSpace(r.URL.Query().Get("ref"))
-		if refStr == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
+		modelID := strings.TrimSpace(r.URL.Query().Get("model"))
+		if modelID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model is required"})
 			return
 		}
 		if s.LogDir == "" {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "serve log directory is not configured"})
 			return
 		}
+		refStr := s.refForModelRequest(r, modelID)
 		path := filepath.Join(s.LogDir, serveLogName(refStr))
 		lines, err := tailFile(path, n)
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "log not found"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"kind": "model", "ref": refStr, "lines": lines})
+		writeJSON(w, http.StatusOK, map[string]any{"kind": "model", "model": modelID, "lines": lines})
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "kind must be server or model"})
 	}
@@ -171,6 +173,25 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 
 func serveLogName(refStr string) string {
 	return modelrun.LogName(refStr)
+}
+
+// refForModelRequest maps an external model id to its internal bundle ref for
+// log lookup. It prefers the shared resolver (alias cache/catalog) and falls
+// back to the cached model view so logs stay readable offline.
+func (s *Server) refForModelRequest(r *http.Request, modelID string) string {
+	if resolved, fail := s.resolveManagementModel(r.Context(), r, modelID); fail == nil {
+		return resolved.Ref
+	}
+	if s.Source != nil {
+		if models, err := s.Source.Models(r.Context()); err == nil {
+			for _, m := range models {
+				if host.PublicModelID(m) == modelID || m.Ref == modelID {
+					return m.Ref
+				}
+			}
+		}
+	}
+	return modelID
 }
 
 // journalTail reads the service log from journald. The in-memory ring buffer is
@@ -197,16 +218,16 @@ func journalTail(n int, since string) ([]string, error) {
 func (s *Server) downloadLogs(w http.ResponseWriter, r *http.Request) {
 	kind := r.URL.Query().Get("kind")
 	if kind == "model" {
-		refStr := strings.TrimSpace(r.URL.Query().Get("ref"))
-		if refStr == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ref is required"})
+		modelID := strings.TrimSpace(r.URL.Query().Get("model"))
+		if modelID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model is required"})
 			return
 		}
 		if s.LogDir == "" {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "serve log directory is not configured"})
 			return
 		}
-		name := serveLogName(refStr)
+		name := serveLogName(s.refForModelRequest(r, modelID))
 		path := filepath.Join(s.LogDir, name)
 		if _, err := os.Stat(path); err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "log not found"})
