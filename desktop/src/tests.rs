@@ -679,6 +679,16 @@ fn transitional_states_and_model_ref() {
 }
 
 #[test]
+fn model_log_poll_only_runs_once_the_model_can_start() {
+    for state in ["installing", "preparing", "configuring", "ready", ""] {
+        assert!(!app_model_log_ready(state), "{state}");
+    }
+    for state in ["starting", "stopping"] {
+        assert!(app_model_log_ready(state), "{state}");
+    }
+}
+
+#[test]
 fn a_new_action_resets_the_previous_job_verb_and_log() {
     let mut job = AppJobState {
         job_id: String::new(),
