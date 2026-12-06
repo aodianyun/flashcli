@@ -86,22 +86,24 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `host` | **CLI 与 flashserver 共用的缓存/运行时服务层**：marker、bundle 可用性/serve 能力、权重 key/就绪、每 bundle 运行时路径/大小、磁盘统计、ref 路径解析、清理 |
 | `apps` | CLI 与 flashserver 共用的应用安装/准备/setup/激活与状态判断 |
 | `cli` | 面向用户的命令（`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`） |
-| `ref`、`flashhub` | ref 解析、FlashHub index + 树同步 |
+| `ref`、`modelref`、`flashhub` | ref 解析、FlashHub model id 解析 + 设备作用域 alias 缓存、FlashHub index + 树同步 |
 | `weights` | HF/ModelScope 下载、缓存、`post_pull`、`extra_pull`；内置分片下载器与可选的 m314dl 加速/RPC 后端 |
-| `m314dl` | 解析/按需下载固定版本的 m314dl 加速器（Gitee 镜像，再到 GitHub，SHA-256 校验）及其本地 RPC 客户端 |
+| `m314dl` | 解析/按需下载固定版本的 m314dl 加速器（按镜像开关决定 Gitee/GitHub 顺序，SHA-256 校验）及其本地 RPC 客户端 |
 | `preflight`、`native`、`hostabi`、`cuda` | env-key 匹配、native cell 校验、宿主 ABI、CUDA userland |
 | `venv`、`pythonprovision` | bundle venv 创建 + 基础 Python 供应 |
 | `inferexec`、`nativeexec`、`nativeabi` | 执行后端（`entry.kind`） |
 | `manifest` | manifest 解析 + 校验 |
 | `server` | `flashserver` HTTP API（`go/internal/server/openapi.yaml`）+ `/api/v1/ws` 状态流、模型生命周期/任务、内嵌控制台（`go/internal/server/web`） |
+| `runtimecontrol`、`runtimeclient`、`controlfile` | `flashserver-agent` 的 loopback 控制面（状态/安装/升级/日志/SSE、跨进程锁、控制文件发现）及其宿主侧 HTTP 客户端 |
 | `setup` | `flashserver-setup`：Linux systemd 单元、Windows `flashserver_ubuntu` WSL2 发行版 + 登录任务 + 防火墙规则、卸载/清理 |
 | `serveopts`、`gpu`、`system`、`progress`、`mirror` | 已保存的每模型 serve 参数、nvidia-smi 遥测、宿主能力探测、任务进度、镜像环境 |
 | `paths`、`runtime`、`selfupdate`、`postpull`、`version`、`errs` | 支撑 |
 
 `go/cmd/` 下的二进制只做参数解析与组装：`flashcli`（CLI）、`flashserver`
-（守护进程 + 控制台）、`flashserver-setup`（Windows 安装包使用的安装后端）。
-桌面客户端（`desktop/`，Rust/egui）在 Go 模块之外，只通过 HTTP API 通信
-（见 [architecture.zh-CN.md](architecture.zh-CN.md#本地服务栈desktopflashserverflashserver-setup)）。
+（守护进程 + 控制台）、`flashserver-agent`（本地控制面）、`flashserver-setup`
+（安装包使用的安装后端）。桌面客户端（`desktop/`，Rust/egui）在 Go 模块之外，
+只通过 HTTP API 通信（见
+[architecture.zh-CN.md](architecture.zh-CN.md#本地服务栈desktopflashserverflashserver-agentflashserver-setup)）。
 
 ## Infer 模块（`flashcli_bundle/infer/`）
 

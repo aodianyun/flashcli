@@ -20,12 +20,15 @@ every file to its audience and content.
 | [flashserver.md](flashserver.md) | users | **Start here** for the local service: overview, diagram, quick start, doc index |
 | [flashserver-install.md](flashserver-install.md) | users / admins | Install, config, ports, disk, lifecycle, uninstall, troubleshooting |
 | [flashserver-desktop.md](flashserver-desktop.md) | users | Desktop client features, model lifecycle, startup parameters, LAN access |
+| [shared_runtime_agent.md](shared_runtime_agent.md) | integrators / maintainers | Shared flashserver runtime, setup/Agent split, control API, packages, security |
+| [release_assets.md](release_assets.md) | maintainers / integrators | Published installers, embed packages, control binaries, evidence, upload commands |
+| [installer_usage.md](installer_usage.md) | users / integrators | Windows/Linux UI and headless installs, host embedding, control API, uninstall |
 | [flashserver-api.md](flashserver-api.md) | integrators | API endpoint index and examples; schema in [openapi.yaml](../go/internal/server/openapi.yaml) |
 | [../go/internal/server/openapi.yaml](../go/internal/server/openapi.yaml) | integrators | **Authoritative** HTTP contract (embedded; served at `/openapi.yaml`) |
 | [environment.md](environment.md) | users | Environment variables the Go host reads, mirrors, cache paths |
 | [model_bundle_standard.md](model_bundle_standard.md) | integrators | Preset ref syntax + end-user runtime flow |
 | [bundle_publish_standard.md](bundle_publish_standard.md) | bundle authors | **Authoritative** manifest, entry, `.so`, FlashHub layout |
-| [app_manifest_standard.md](app_manifest_standard.md) | app authors / integrators | **Authoritative** FlashHub application manifest (v1): fields, install commands, default bundles |
+| [app_manifest_standard.md](app_manifest_standard.md) | app authors / integrators | **Authoritative** FlashHub application manifest (v1): fields, install commands, default models (model ids) |
 | [plans/application_install_plan.md](plans/application_install_plan.md) | maintainers | `flashcli app` install flow, state machine, rollback, commands, milestones |
 | [bundle_execution_abi.md](bundle_execution_abi.md) | bundle authors | `entry.kind` backends, native process / `.so` contracts, conformance |
 | [bundle_serve_protocols.md](bundle_serve_protocols.md) | bundle authors | **Authoritative** OpenAI/Anthropic serve integration: capabilities, `ServeEngine`, endpoint I/O |

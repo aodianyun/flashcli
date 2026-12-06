@@ -26,7 +26,7 @@ Ref syntax: `flashcli-bundle/<name>:<version>` (FlashHub) or `bundles/<name>` (l
 
 | Month | What's new |
 |-------|------------|
-| **2026-12** | **FlashHub model ids in the gateway** — `/v1` accepts `namespace/model` or a legacy bundle ref and resolves it internally; the model list is the device-selected FlashHub catalog; an internal `device_id` is derived from host/GPU facts (or injected on Windows) and never exposed to clients |
+| **2026-12** | **FlashHub model ids in the gateway** — every external interface uses `namespace/model` ids; `/v1` and management operations reject internal bundle refs (the model list exposes one as display-only `bundle_ref`); the model list is the device-selected FlashHub catalog; an internal `device_id` is derived from host/GPU facts (or injected on Windows) and never exposed to clients |
 | **2026-11** | **FlashServer** — resident scheduler and OpenAI/Anthropic gateway (`/v1`) with on-demand model start/stop, leases, VRAM-aware placement, a local console, live `/api/v1/ws` state, and per-model startup parameters; a dedicated `flashserver_ubuntu` WSL2 distro plus a Windows installer; `cache clean` / `bundle clean` split and a host layer shared by the CLI and the daemon |
 | **2026-10** | **Go-only host** — one static binary (the Python host is gone); **native-exec** / **native-abi** backends run bundles **without Python**; the synced bundle tree and weights cache are **shared across environments** |
 | **2026-06** | Production-grade **Qwen3.6 chat serving** — faster real-world replies (early stop on end-of-text), true streaming, longer outputs, and a lighter install path for HTTP + inference |
@@ -104,10 +104,13 @@ flashcli run bundles/pi05_libero --prompt "pick up the red block"
 ### Local server (`flashserver`)
 
 Run models as a resident local service with a browser console, HTTP API, and a
-Windows desktop client:
+Windows/Linux desktop client. Install the UI version or a headless runtime:
 
-```bash
-flashserver-setup                      # install binaries + service (systemd / WSL2)
+```text
+flashcli-desktop-setup-windows-amd64.exe    Windows UI + shared runtime
+flashcli-server-setup-windows-amd64.exe     Windows headless runtime
+flashcli-desktop-linux-amd64.deb            Linux UI + shared runtime
+flashserver-linux-amd64.deb                 Linux headless runtime
 ```
 
 Then open `http://localhost:8790/`. Overview: [docs/flashserver.md](docs/flashserver.md) ·
@@ -124,7 +127,7 @@ API: [docs/flashserver-api.md](docs/flashserver-api.md).
 | **End user** | This README (install + run) → bundle [README](bundles/README.md) → [environment.md](docs/environment.md) |
 | **Integrator** | [FlashHub](https://flashhub.top) → [model_bundle_standard.md](docs/model_bundle_standard.md) — preset ref syntax |
 | **Bundle author** | [bundle_publish_standard.md](docs/bundle_publish_standard.md) → [flashcli-bundle/README.md](flashcli-bundle/README.md) |
-| **Desktop / local server** | [flashserver.md](docs/flashserver.md) — Windows installer, desktop client, local console, HTTP API ([openapi.yaml](go/internal/server/openapi.yaml)) |
+| **Desktop / local server** | [flashserver.md](docs/flashserver.md) — Windows/Linux installers, desktop client, local console, HTTP API ([openapi.yaml](go/internal/server/openapi.yaml)) |
 
 How the host, bundle venv, and FlashHub sync work: [architecture.md](docs/architecture.md). Full index: [docs/README.md](docs/README.md).
 

@@ -85,23 +85,25 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | `host` | **Shared cache/runtime service layer** for both the CLI and flashserver: markers, bundle usability/serve capability, weights key/readiness, per-bundle runtime paths/sizes, disk accounting, ref-path resolution, cleanup |
 | `apps` | Application install/prepare/setup/activation and state predicates shared by the CLI and flashserver |
 | `cli` | User-facing commands (`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`) |
-| `ref`, `flashhub` | Ref parsing, FlashHub index + tree sync |
+| `ref`, `modelref`, `flashhub` | Ref parsing, FlashHub model-id resolution + device-scoped alias cache, FlashHub index + tree sync |
 | `weights` | HF/ModelScope download, cache, `post_pull`, `extra_pull`; built-in ranged downloader and optional m314dl accelerator/RPC backend |
-| `m314dl` | Resolve/provision the pinned m314dl accelerator (Gitee mirror, then GitHub, SHA-256) and its local RPC client |
+| `m314dl` | Resolve/provision the pinned m314dl accelerator (mirror-aware Gitee/GitHub order, SHA-256) and its local RPC client |
 | `preflight`, `native`, `hostabi`, `cuda` | Env-key match, native cell validation, host ABI, CUDA userland |
 | `venv`, `pythonprovision` | Bundle venv creation + base Python provisioning |
 | `inferexec`, `nativeexec`, `nativeabi` | Execution backends (`entry.kind`) |
 | `manifest` | Manifest parse + validation |
 | `server` | `flashserver` HTTP API (`go/internal/server/openapi.yaml`) + `/api/v1/ws` state stream, model lifecycle/jobs, embedded console (`go/internal/server/web`) |
+| `runtimecontrol`, `runtimeclient`, `controlfile` | `flashserver-agent` loopback control plane (status/install/upgrade/logs/SSE, cross-process lock, control-file discovery) and its host-side HTTP client |
 | `setup` | `flashserver-setup`: Linux systemd unit, Windows `flashserver_ubuntu` WSL2 distro + logon task + firewall rule, uninstall/purge |
 | `serveopts`, `gpu`, `system`, `progress`, `mirror` | Saved per-model serve options, nvidia-smi telemetry, host capability probes, job progress, mirror env |
 | `paths`, `runtime`, `selfupdate`, `postpull`, `version`, `errs` | Support |
 
 Binaries under `go/cmd/` only parse flags and wire these packages:
-`flashcli` (CLI), `flashserver` (daemon + console), `flashserver-setup`
-(installer backend used by the Windows package). The desktop client
-(`desktop/`, Rust/egui) is outside the Go module and speaks only the HTTP API
-([architecture.md](architecture.md#local-service-stack-desktop-flashserver-flashserver-setup)).
+`flashcli` (CLI), `flashserver` (daemon + console), `flashserver-agent` (local
+control plane), `flashserver-setup` (installer backend used by the packages).
+The desktop client (`desktop/`, Rust/egui) is outside the Go module and speaks
+only the HTTP API
+([architecture.md](architecture.md#local-service-stack-desktop-flashserver-flashserver-agent-flashserver-setup)).
 
 ## Infer modules (`flashcli_bundle/infer/`)
 

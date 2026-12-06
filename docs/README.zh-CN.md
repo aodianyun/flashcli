@@ -19,12 +19,15 @@
 | [flashserver.zh-CN.md](flashserver.zh-CN.md) | 用户 | **从这里开始**：本地服务概览、流程图、快速开始、文档索引 |
 | [flashserver-install.zh-CN.md](flashserver-install.zh-CN.md) | 用户 / 管理员 | 安装、配置、端口、磁盘、生命周期、卸载、排障 |
 | [flashserver-desktop.zh-CN.md](flashserver-desktop.zh-CN.md) | 用户 | 桌面客户端功能、模型生命周期、启动参数、局域网访问 |
+| [shared_runtime_agent.zh-CN.md](shared_runtime_agent.zh-CN.md) | 集成方 / 维护者 | 共享 flashserver 运行时、setup/Agent 分工、控制 API、安装包与安全 |
+| [release_assets.zh-CN.md](release_assets.zh-CN.md) | 维护者 / 集成方 | 发布安装包、内嵌包、控制二进制、证据与上传命令 |
+| [installer_usage.zh-CN.md](installer_usage.zh-CN.md) | 用户 / 集成方 | Windows/Linux 带 UI 与无 UI 安装、宿主内嵌、控制 API、卸载 |
 | [flashserver-api.zh-CN.md](flashserver-api.zh-CN.md) | 集成方 | API 端点索引与示例；schema 见 openapi.yaml |
 | [../go/internal/server/openapi.yaml](../go/internal/server/openapi.yaml) | 集成方 | **权威** HTTP 契约（嵌入并通过 `/openapi.yaml` 提供） |
 | [environment.zh-CN.md](environment.zh-CN.md) | 用户 | Go host 读取的环境变量、镜像、缓存路径 |
 | [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) | 集成方 | preset ref 语法 + 终端用户运行时流程 |
 | [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) | bundle 作者 | **权威** manifest、entry、`.so`、FlashHub 布局 |
-| [app_manifest_standard.zh-CN.md](app_manifest_standard.zh-CN.md) | 应用作者 / 集成方 | **权威** FlashHub 应用 manifest（v1）：字段、安装命令、默认 bundle |
+| [app_manifest_standard.zh-CN.md](app_manifest_standard.zh-CN.md) | 应用作者 / 集成方 | **权威** FlashHub 应用 manifest（v1）：字段、安装命令、默认模型（model id） |
 | [plans/application_install_plan.zh-CN.md](plans/application_install_plan.zh-CN.md) | 维护者 | `flashcli app` 安装流程、状态机、回滚、命令、里程碑 |
 | [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) | bundle 作者 | `entry.kind` 后端、原生进程/`.so` 契约、conformance |
 | [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) | bundle 作者 | **权威** OpenAI/Anthropic serve 对接：能力、`ServeEngine`、端点输入输出 |

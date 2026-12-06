@@ -35,7 +35,7 @@ flashcli **distributes and loads** Model Bundles; inference lives in bundle `ent
 |---|---|
 | **Develop** | Branch off `dev` → code → `bash scripts/test.sh dev` (unit + contract) → apply the contract checklist → PR into `dev`. |
 | **Integrate** | Review → `bash scripts/test.sh pr` (offline integration) → rebase/squash into `dev`; run `bash scripts/test.sh heavy` before `main` or a release candidate. |
-| **Release** | Bump versions on `dev` → fast-forward `main` to the gate-validated `dev` commit (maintainer approval) → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` → Windows installer gate → release notes → `release_go.sh --upload` → `verify_release.sh`. |
+| **Release** | Bump versions on `dev` → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` on `dev` (full host gate + host-applicable Linux/Windows packages; Windows host runs Linux targets in WSL, then native Windows) → fast-forward `main` to the gate-validated `dev` commit (maintainer approval) → release notes → `release_go.sh --upload` → `verify_release.sh`. |
 
 Branch exception: local-only, unpushed maintenance explicitly requested by the
 maintainer may be committed directly on `dev`. Shared work uses a feature branch
@@ -71,9 +71,13 @@ bash scripts/test.sh scheduler          # real GPU scheduler matrix
 bash scripts/test.sh heavy              # + real gateway/bundle E2E
 bash scripts/test.sh flashhub           # live FlashHub/PyPI contracts
 bash scripts/test.sh github             # uv GitHub release fallback
-bash scripts/test.sh release            # full release gate (all Go assets, staging, release install)
-bash scripts/test.sh release-gpu        # release + scheduler (GPU host)
-python scripts/test.py release-windows  # Windows: desktop release + real Inno Setup installer
+bash scripts/test.sh release            # full host release: gate + all host-applicable packages
+bash scripts/test.sh release --target gate         # gate only (full gate, all Go assets, staging, release install)
+bash scripts/test.sh release --gpu      # selected targets include gate; scheduler matrix required (GPU host)
+bash scripts/test.sh release --target linux        # Linux amd64 packages only
+bash scripts/test.sh release --target linux-arm64  # Linux arm64 packages only
+python scripts/test.py release          # Windows: Linux targets via WSL, then native windows
+python scripts/test.py release --target windows   # Windows: native package only
 bash scripts/test.sh coverage           # Go coverage report for review
 bash scripts/test.sh desktop            # Windows UI Automation
 ```
@@ -83,7 +87,7 @@ module selection. A selected test that cannot run fails the profile; it is never
 silently skipped. `scripts/verify_e2e.sh` remains a compatibility wrapper
 (`pr`, `--heavy` → `heavy`, `--heavy --network` → `release`).
 
-`scripts/build_go.sh` is **release-only** (Linux amd64/arm64 + Windows setup);
+`scripts/build_go.sh` is **release-only** (Linux amd64/arm64 + Windows assets for `flashcli`, `flashserver`, `flashserver-agent`, and `flashserver-setup`);
 do not use it just to run tests. Profiles that use dev binaries refuse `dist/go`
 binaries older than `go/` sources.
 
@@ -103,9 +107,9 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1
 # reuse already-built Go assets: add -SkipGo
 ```
 
-Layout: `go/cmd/{flashcli,flashserver,flashserver-setup}` (entrypoints),
-`go/internal/server` (daemon API + embedded console), `go/internal/setup`
-(installers), `installer/windows/` (Inno Setup script).
+Layout: `go/cmd/{flashcli,flashserver,flashserver-setup,flashserver-agent}` (entrypoints),
+`go/internal/server` (daemon API + embedded console), `go/internal/runtimecontrol`
+(Agent control API), `go/internal/setup` (installers), `installer/windows/` (Inno Setup script).
 
 ### Shared host code (CLI + flashserver)
 
@@ -222,24 +226,49 @@ Host releases are **incremental**: keep every published release and tag; remove 
 
 1. Bump `[project].version` in `pyproject.toml` (the single source), `version` in `desktop/Cargo.toml` (three-part prefix, e.g. `1.0.9`), and `info.version` in `go/internal/server/openapi.yaml` on `dev`; commit (`chore(release): bump version to X`). Packaging fails if the desktop prefix diverges, and `tests/unit/server/test_version_sync.py` fails if the OpenAPI version does. The host version is `X.Y.Z.YYYYMMDD` (no dots in the date); the release tag is `v<version>` (e.g. `v1.0.9.20261120`).
 2. Check the live FlashHub/PyPI contracts on `dev`: `bash scripts/test.sh flashhub`.
-3. **Gate on the `dev` tip.** Run `bash scripts/test.sh release` (the wrapper form is `bash scripts/verify_e2e.sh --heavy --network`); it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, and `skipped=0`. The release gate builds every published Go asset, stages the release layout, verifies checksums, installs from those assets, and **auto-runs the real GPU scheduler matrix when `nvidia-smi` sees a GPU**. Without a GPU it prints a hint and runs the non-GPU gate; `bash scripts/test.sh release-gpu` makes the GPU matrix a hard requirement and must be used for scheduler/gateway placement changes. If it fails, fix on `dev` and repeat — `main` must never point at an unvalidated commit.
+3. **Gate on the `dev` tip.** Run `bash scripts/test.sh release` (the wrapper form is `bash scripts/verify_e2e.sh --heavy --network`); it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, and `skipped=0`. The `release` profile is one profile: plain `release` runs the full host gate plus every host-applicable package target (on Linux amd64 `gate` + `linux` + `linux-arm64`, on Linux arm64 `gate` + `linux`; on Windows the Linux targets run in WSL, then the native `windows` package). The `gate` target covers unit/contract/integration, `e2e/gateway`, `e2e/bundle`, `e2e/flashhub`, `tests/release`, all Go packages, and **auto-runs the real GPU scheduler matrix when `nvidia-smi` sees a GPU**. Without a GPU it prints a hint and runs the non-GPU gate; `bash scripts/test.sh release --gpu` makes the GPU matrix a hard requirement (the selected targets must include `gate`) and must be used for scheduler/gateway placement changes. `--target` narrows to exactly the named target(s); an explicit package target does not run the gate unless `gate` is included, and it does not replace the gate. If the gate fails, fix on `dev` and repeat — `main` must never point at an unvalidated commit.
 4. **Fast-forward `main`** to that commit: `git switch main && git pull --ff-only origin main && git merge --ff-only dev && git push origin main`. Create an **annotated tag** carrying the release notes and push it: `git tag -a v<version> -F <notes.md> && git push origin v<version>`. Never squash or merge-commit into `main`.
-5. On Windows from `main`, verify packaging and build the installer:
-   `python scripts/test.py release-windows` runs the real desktop release build and
-   Inno Setup installer compile, verifies the artifact, and writes
-   `dist/windows-package.json` evidence. Add `-InstallSmoke` in an elevated shell
-   to install it and compare payload hashes; `release_go.sh --upload` requires
-   this smoke evidence for the installer.
+5. From `main`, verify packaging and build the installers.
+   On Linux, plain `bash scripts/test.sh release` runs the gate and both Linux package
+   targets in one pass; the explicit commands below narrow the run to packaging only.
+   `python scripts/test.py release` on Windows first runs the Linux targets in WSL, then
+   builds the `windows` package target (the UI and headless Inno installers) and writes
+   `dist/windows-package.json` and `dist/windows-server-package.json` evidence
+   (`--target windows` is the native-only form).
+   `bash scripts/test.sh release --target linux`
+   on Ubuntu 22.04 builds the Linux headless/UI/embed packages and writes
+   `dist/linux-package.json`; `bash scripts/test.sh release --target linux-arm64` builds
+   the arm64 UI/headless/embed packages and writes `dist/linux-package-arm64.json`.
+   Release targets pass install smoke by default: Linux amd64 and Windows install/verify
+   the packages (run as root/elevated). The arm64 cross target records package inspection
+   only because it cannot install on an amd64 host.
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
 6. Write release notes per the standard below on **both** platforms. The annotated tag body and the GitHub/Gitee release body use the same text.
 7. On Linux/macOS (or Windows Git Bash) from `main`, publish both hosts in one command:
-   `bash scripts/release_go.sh --upload --notes-file <notes.md> --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe`
-   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus the Windows installer, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
+
+   ```bash
+   FLASHCLI_LINUX_EVIDENCE=dist/linux-package.json:dist/linux-package-arm64.json \
+   bash scripts/release_go.sh --upload \
+     --notes-file <notes.md> \
+     --linux-package dist/linux/flashserver-linux-amd64.deb \
+     --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
+     --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
+     --linux-package dist/linux/flashserver-linux-arm64.deb \
+     --linux-package dist/linux/flashcli-desktop-linux-arm64.deb \
+     --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
+     --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
+     --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe \
+     --windows-embed dist/windows-embed/flashserver-embed-windows-amd64.zip
+   ```
+
+   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus every passed Linux package and Windows UI/headless installer/embed zip, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
    The Linux assets are reproducible; the Inno Setup installer is **not** byte-reproducible, so build it once and do not rebuild it after uploading — GitHub/Gitee display the uploaded asset SHA256.
-   If the pinned **m314dl** version (or its release assets) changed, mirror it to the Gitee tools tag first: `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`). The host falls back to GitHub and then the built-in downloader, but CN users need this mirror for acceleration.
+   If the pinned **m314dl** version (or its release assets) changed, mirror it to the Gitee tools tag first: `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`). The host tries Gitee and GitHub in mirror-aware order, then falls back to the built-in downloader; CN users need this mirror for acceleration.
 8. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.
-9. Sanity-check the published Windows installer name/SHA256 and that `flashcli-linux-{amd64,arm64}` + `flashserver-*` assets are present on both hosts.
+9. Sanity-check the published installer/package names and SHA256, and that
+   `flashcli-linux-{amd64,arm64}`, `flashserver-*`, the Linux `.deb`/embed
+   packages, and both Windows installers/embed zip are present on both hosts.
 10. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
 
 #### Release notes standard
@@ -316,14 +345,28 @@ Any behavior needed by both `go/internal/cli` and `go/internal/server` **must be
 
 | Shared concern | Canonical implementation |
 |---|---|
-| Pull / runtime+venv preparation / weights | `host.Pull`, `host.EnsureRuntime`, `host.ResolveWeights` |
+| Pull / runtime+venv preparation / weights / readiness | `host.Pull`, `host.EnsureRuntime`, `host.ResolveWeights`, `host.ModelReady` |
 | Cache discovery, keys, sizes, cleanup | `host.*` |
 | Serve log name / tail / readiness | `modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy` |
-| App install/setup/state | `apps.Service`, `apps.Registry` |
+| App manifest / installed list / install / setup / state | `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`), `apps.Registry` |
 | Manifest/env/variant/entry resolution | `manifest.*`, `host.ApplyEnv` |
 | GPU / system probes | `gpu.*`, `preflight.*`, `host.EnsureSystemRequirements` |
 
 Before adding code, search for an existing shared function; if the behavior is missing, add it to the shared package first. `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Full rules: [docs/architecture.md → Shared host services](docs/architecture.md#shared-host-services-cli--flashserver).
+
+App management is part of this contract:
+
+- `flashserver`'s `/api/v1/apps*` handlers are thin adapters over `apps.Service`: manifest fetch/validation, installed-list state, install, prepare, setup, status, and uninstall all call the shared methods. Do not fetch/parse manifests or read the registry for a decision in `go/internal/server`.
+- `host.Pull` is the only model preparation and readiness pipeline. It enforces `host.ModelReady` (bundle + weights visible in the same cache view as `/api/v1/models`). App install/preload must call pull and must not add a second readiness check or skip it because app state says "prepared".
+- A crash is a normal failure mode: `host.Pull` must repair an invalid `.flashcli_bundle.json` / `.runtime.json` and a corrupt uv wheel cache must recover automatically (uv `--no-cache` retry). Marker writes are atomic.
+- The desktop is a pure HTTP client. flashserver is authoritative for apps, models, installs, and jobs; the desktop may keep them in memory for display but must not persist or re-derive them. It keeps only client-side connection/UI preferences (`settings.json`, `api-url.txt`, `distro.txt`), never an app/model/install/job database.
+
+**External model identity is one rule:**
+
+- Every flashserver public request field, response field, app manifest entry, app configuration value, job target, scheduler row, and log selector uses the FlashHub **model id** (`namespace/model[:version]`). Never add a `ref`/`refs` request field or a `requested_model` response field for model identity.
+- A resolved **bundle ref** is an internal cache/routing key. It is rejected by `/v1` and by management model operations. The model-list payloads (`GET /api/v1/models` and the `/api/v1/ws` `models` snapshot) are the only external exception: they expose it as the display-only `bundle_ref` field. Do not accept it as input or expose it anywhere else (including response headers). Direct CLI bundle commands (`run`, `serve`, `pull`, `bundle clean`, `models show`) still accept bundle refs or local paths because they operate on cache internals, not the public model API.
+- The local cache identity is `(model_name, model_version, device_tag)`: `/api/v1/models` returns one normalized `namespace/model:version` row per identity, versionless means latest, and one identity has one active ref. `repo`/`X-Flashcli-Repo` is an optional resolution hint for an explicit advanced operation, never part of the identity or a parallel cache key; normal desktop preload/resync must not send it. Preload is local-first; clean with a version removes that version, clean without a version removes every cached version; resync may replace the ref for the same identity.
+- Add or change a flow only with an HTTP-level test that drives it through flashserver (see [docs/testing_standard.md → flashserver API flows](docs/testing_standard.md#flashserver-api-flows)); a shared-function unit test alone is not acceptance.
 
 **Not shared (keep it in the frontend):** HTTP/auth/jobs/websocket, CLI flags/prompts/output formatting, Manager slot/VRAM/owner admission vs. the CLI's single-process launch, daemon restore scheduling/telemetry, desktop UI, and any other frontend-specific orchestration. The test is simple: if both sides must make the *same decision about the same on-disk state or model readiness*, share it; if it is UX, scheduling policy, or presentation, do not force it into a shared package. Adapters (Launcher/Stopper/Log hooks) may differ.
 
