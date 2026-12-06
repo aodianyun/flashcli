@@ -9,8 +9,13 @@
 #   bash scripts/test.sh flashhub
 #   bash scripts/test.sh github
 #   bash scripts/test.sh runtime
-#   bash scripts/test.sh release
-#   bash scripts/test.sh release-gpu
+#   bash scripts/test.sh release                       # gate + host-applicable packages
+#   bash scripts/test.sh release --target gate         # gate only
+#   bash scripts/test.sh release --gpu                 # requires gate in the selection
+#   bash scripts/test.sh release --target linux        # Linux amd64 packages only
+#   bash scripts/test.sh release --target linux-arm64  # Linux arm64 packages only
+#   bash scripts/test.sh release --target windows      # Windows packages only
+#   python scripts/test.py release                     # Windows: Linux targets via WSL, then windows
 #   bash scripts/test.sh coverage
 #   bash scripts/test.sh bench
 #   bash scripts/test.sh gateway scheduler

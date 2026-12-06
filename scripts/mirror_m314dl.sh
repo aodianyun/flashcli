@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Mirror the pinned m314dl release assets to a Gitee release (plan A: the
-# existing flashcli repo, under a tools-* tag). The flashcli host downloads the
-# binary from there first (CN), then from upstream GitHub, and falls back to its
-# built-in downloader when both are unavailable.
+# Mirror the pinned m314dl release assets to the dedicated Gitee tools repo
+# (aodiansoft/flashcli-tools, under a tools-* tag). The flashcli host downloads
+# the binary from there first (CN), then from upstream GitHub, and falls back to
+# its built-in downloader when both are unavailable.
 #
 # Usage:
 #   bash scripts/mirror_m314dl.sh                 # download + verify + index.json
@@ -13,7 +13,7 @@
 #   --version X       Upstream m314dl version (default: DefaultVersion in
 #                     go/internal/m314dl/m314dl.go).
 #   --tag TAG         Gitee tag (default: tools-m314dl-v<version>).
-#   --repo OWNER/REPO Gitee repo (default: $GITEE_REPO or aodiansoft/flashcli).
+#   --repo OWNER/REPO Gitee repo (default: $GITEE_REPO or aodiansoft/flashcli-tools).
 #   --ref REF         Commit/branch the tag points at (default: main).
 #   --out DIR         Output directory (default: dist/tools/m314dl/<version>).
 #   --platforms LIST  Comma list of GOOS/GOARCH to mirror
@@ -27,7 +27,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GITEE_REPO="${GITEE_REPO:-aodiansoft/flashcli}"
+GITEE_REPO="${GITEE_REPO:-aodiansoft/flashcli-tools}"
 VERSION=""
 TAG=""
 REF="${FLASHCLI_M314DL_REF:-main}"
@@ -198,11 +198,17 @@ case "$code" in
     ;;
 esac
 
+# A Gitee release without a real git tag has a 404 release page. Verify the tag
+# is actually present before creating/updating the release object.
+tags="$(curl -sS "${API}/tags?per_page=100&access_token=${GITEE_TOKEN}")"
+printf '%s' "$tags" | grep -q "\"name\":\"${TAG}\"" \
+  || die "Gitee tag ${TAG} is missing after creation; refusing to create an orphan release"
+
 # Gitee JSON is compact and starts with the release object; take its first id.
 json_id() {
   grep -oE '"id"[[:space:]]*:[[:space:]]*[0-9]+' | head -1 | grep -oE '[0-9]+$'
 }
-rid="$(curl -sS "${API}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}" | json_id)"
+rid="$(curl -sS "${API}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}" | json_id || true)"
 if [ -z "$rid" ]; then
   echo "Creating Gitee release ${TAG} ..."
   resp="$(curl -sS -w $'\n%{http_code}' -X POST "${API}/releases" \

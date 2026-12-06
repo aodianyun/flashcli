@@ -1,6 +1,7 @@
 param(
     [string]$DistDir = "dist\go",
-    [string]$OutDir = "dist\windows"
+    [string]$OutDir = "dist\windows",
+    [switch]$ServerOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,11 +44,13 @@ $Payload = Join-Path $env:TEMP ("flashcli-desktop-installer-payload-" + [guid]::
 New-Item -ItemType Directory -Force -Path $Payload | Out-Null
 try {
     Copy-Item $SetupExe (Join-Path $Payload "flashserver-setup-windows-amd64.exe")
-    $ClientExe = Join-Path $Root "desktop\target\release\flashcli-desktop.exe"
-    if (-not (Test-Path $ClientExe)) {
-        throw "missing $ClientExe; run 'cargo build --release' in desktop/ first"
+    if (-not $ServerOnly) {
+        $ClientExe = Join-Path $Root "desktop\target\release\flashcli-desktop.exe"
+        if (-not (Test-Path $ClientExe)) {
+            throw "missing $ClientExe; run 'cargo build --release' in desktop/ first"
+        }
+        Copy-Item $ClientExe (Join-Path $Payload "flashcli-desktop.exe")
     }
-    Copy-Item $ClientExe (Join-Path $Payload "flashcli-desktop.exe")
     # Only amd64 Linux binaries are shipped: the installer is x64-only
     # (ArchitecturesAllowed=x64) and WSL2 on x64 Windows is amd64. Setup picks
     # flashcli-linux-<arch>/flashserver-linux-<arch> from this directory, so no
@@ -59,30 +62,24 @@ try {
         $src = Join-Path $Dist $name
         if (Test-Path $src) { Copy-Item $src (Join-Path $Payload $name) }
     }
-
-    # Bundle the protocol package source so bundle venvs do not need GitHub.
-    $BundleSrc = Join-Path $Root "flashcli-bundle"
-    if (-not (Test-Path (Join-Path $BundleSrc "pyproject.toml"))) {
-        throw "missing $BundleSrc; run from the repository root"
+    $AgentExe = Join-Path $Dist "flashserver-agent-windows-amd64.exe"
+    if (-not (Test-Path $AgentExe)) {
+        throw "missing $AgentExe; run scripts/build_go.sh first"
     }
-    $BundleStage = Join-Path $Payload "flashcli-bundle"
-    New-Item -ItemType Directory -Force -Path $BundleStage | Out-Null
-    Copy-Item (Join-Path $BundleSrc "pyproject.toml") $BundleStage
-    Copy-Item (Join-Path $BundleSrc "README.md") $BundleStage
-    Copy-Item (Join-Path $BundleSrc "src") (Join-Path $BundleStage "src") -Recurse
-    Remove-Item (Join-Path $BundleStage "src\flashcli_bundle.egg-info") -Recurse -Force -ErrorAction SilentlyContinue
-    Get-ChildItem $BundleStage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
-    Get-ChildItem $BundleStage -Recurse -File -Filter "*.pyc" | Remove-Item -Force
-    $Tar = Get-Command tar.exe -ErrorAction SilentlyContinue
-    if (-not $Tar) { throw "tar.exe not found; Windows 10 1803+ or bsdtar is required to package flashcli-bundle" }
-    & $Tar.Source -czf (Join-Path $Payload "flashcli-bundle.tar.gz") -C $Payload "flashcli-bundle"
-    if ($LASTEXITCODE -ne 0) { throw "tar.exe failed with exit code $LASTEXITCODE" }
-    Remove-Item $BundleStage -Recurse -Force
+    Copy-Item $AgentExe (Join-Path $Payload "flashserver-agent-windows-amd64.exe")
+
+    # Bundle the protocol package as a prebuilt wheel so bundle venvs do not
+    # need GitHub and never build inside the root-owned WSL share.
+    . (Join-Path $PSScriptRoot "bundle_wheel.ps1")
+    Build-BundleWheel -SourceDir (Join-Path $Root "flashcli-bundle") -DestDir $Payload | Out-Null
 
     New-Item -ItemType Directory -Force -Path $Out | Out-Null
-    & $Iscc.Source "/DAppVersion=$Version" "/DPayloadDir=$Payload" "/DOutputDir=$Out" $Iss
+    $defines = @("/DAppVersion=$Version", "/DPayloadDir=$Payload", "/DOutputDir=$Out")
+    if ($ServerOnly) { $defines += "/DServerOnly" }
+    & $Iscc.Source @defines $Iss
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-    Get-ChildItem -Path $Out -Filter "flashcli-desktop-setup-windows-amd64-v*.exe" | Select-Object Name, Length
+    $pattern = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
+    Get-ChildItem -Path $Out -Filter $pattern | Select-Object Name, Length
 } finally {
     Remove-Item -Recurse -Force $Payload -ErrorAction SilentlyContinue
 }

@@ -3,7 +3,8 @@
 #
 #   bash scripts/verify_e2e.sh                     -> scripts/test.sh pr
 #   bash scripts/verify_e2e.sh --heavy             -> scripts/test.sh heavy
-#   bash scripts/verify_e2e.sh --heavy --network   -> scripts/test.sh release
+#   bash scripts/verify_e2e.sh --heavy --network   -> scripts/test.sh release (full host)
+#   bash scripts/verify_e2e.sh --heavy --network --gpu -> release --gpu (requires gate)
 #   bash scripts/verify_e2e.sh --no-build          -> reuse dist/go binaries
 #
 # Publishing requires the full gate (--heavy --network): on success this writes
@@ -14,11 +15,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NETWORK=0
 HEAVY=0
+GPU=0
 NO_BUILD=0
 for arg in "$@"; do
   case "$arg" in
     --network) NETWORK=1 ;;
     --heavy) HEAVY=1 ;;
+    --gpu) GPU=1 ;;
     --no-build) NO_BUILD=1 ;;
     -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
@@ -33,6 +36,12 @@ esac
 ARGS=()
 if [ "$HEAVY" = 1 ] && [ "$NETWORK" = 1 ]; then
   ARGS=(release)
+  if [ "$GPU" = 1 ]; then
+    ARGS+=(--gpu)
+  fi
+elif [ "$GPU" = 1 ]; then
+  echo "--gpu requires --heavy --network (the release gate)" >&2
+  exit 2
 elif [ "$HEAVY" = 1 ]; then
   ARGS=(heavy)
 elif [ "$NETWORK" = 1 ]; then
@@ -50,6 +59,6 @@ PY="${PYTHON_BIN:-python3}"
 commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 mkdir -p "$ROOT/dist"
 cat > "$ROOT/dist/e2e-pass.json" <<JSON
-{"commit":"$commit","heavy":$([ "$HEAVY" = 1 ] && echo true || echo false),"network":$([ "$NETWORK" = 1 ] && echo true || echo false),"strict":true,"skipped":0,"profile":"$([ "$HEAVY" = 1 ] && [ "$NETWORK" = 1 ] && echo release || echo verify_e2e)","at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+{"commit":"$commit","heavy":$([ "$HEAVY" = 1 ] && echo true || echo false),"network":$([ "$NETWORK" = 1 ] && echo true || echo false),"strict":true,"skipped":0,"profile":"$([ "$HEAVY" = 1 ] && [ "$NETWORK" = 1 ] && echo release || echo verify_e2e)","targets":$([ "$HEAVY" = 1 ] && [ "$NETWORK" = 1 ] && echo '["gate","linux","linux-arm64"]' || echo '[]'),"gpu_required":$([ "$GPU" = 1 ] && echo true || echo false),"at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
 JSON
 echo "[e2e] wrote dist/e2e-pass.json (commit $commit heavy=$HEAVY network=$NETWORK)"

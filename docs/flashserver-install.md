@@ -7,11 +7,14 @@ How to install, configure, run, and remove the resident scheduler. Start with
 
 ## Install
 
-### Windows installer
+### Windows installers
 
-Use `flashcli-desktop-setup-windows-amd64.exe` (elevated). It drives
-`flashserver-setup` behind a live progress page and then opens the desktop
-client:
+Use `flashcli-desktop-setup-windows-amd64.exe` (elevated) for the desktop UI
+plus the local runtime, or `flashcli-server-setup-windows-amd64.exe` for the
+headless runtime. Both drive
+`flashserver-setup` behind a live progress page. The UI variant opens the
+desktop client after a successful health check; the headless variant does not
+install or launch the client.
 
 ```text
 [1/8] check/enable WSL2  → [2/8] register the distro → [3/8] enable systemd
@@ -22,8 +25,9 @@ client:
 - Exit code **3** means Windows must restart; run the installer again afterwards.
   Re-running is idempotent and repairs the install without duplicating services.
 - If Windows reserves `8790` (Hyper-V/WinNAT), setup picks the next free port and
-  records the URL in `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`; the client,
-  installer, and API docs read that file.
+  records the URL in `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`; the client
+  and installer read that file. The served `/docs` page uses its own static
+  server URL.
 - New installs import the distro as `flashserver_ubuntu`; an existing `Ubuntu`
   that already has `/etc/flashserver/config.json` is reused. The active name is
   in `%LOCALAPPDATA%\flashcli-desktop\distro.txt`.
@@ -33,24 +37,72 @@ client:
   `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`.
 - Windows-side client state lives in `%LOCALAPPDATA%\flashcli-desktop`; an
   upgrade renames the legacy `%LOCALAPPDATA%\FlashServer` directory
-  automatically. A clean install uses `%ProgramFiles%\flashcli-desktop`.
+  automatically. A clean UI install uses `%ProgramFiles%\flashcli-desktop`; the
+  headless installer uses `%ProgramFiles%\flashcli-server`.
 
 ### Linux
 
+Desktop UI plus the shared runtime:
+
 ```bash
-sudo flashserver-setup
+sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
-Installs `/usr/local/bin/{flashcli,flashserver}`, writes
-`/etc/flashserver/config.json` and `flashserver.service`, enables it at boot, and
-checks `/health`.
+Headless runtime:
+
+```bash
+sudo apt install ./flashserver-linux-amd64.deb
+```
+
+The packages install the binaries, the bundled `flashcli-bundle` wheel, the
+`flashserver` service user, `/etc/flashserver/config.json`, and the
+`flashserver`/`flashserver-agent` systemd units. The standalone installer
+remains available:
+
+```bash
+sudo flashserver-setup --agent
+```
+
+The UI and headless packages are mutually exclusive. The service account is
+`flashserver`; its shared cache is `/var/lib/flashserver/.flashcli`.
+
+If `127.0.0.1:8790` is already taken (another flashserver, a WSL mirror, or a
+reserved port range), the Linux installer probes the next free loopback port
+(`18790`, `28790`, `38790`, `48790`), writes the choice to
+`/etc/flashserver/config.json`, and records it in the world-readable
+`/etc/flashserver/api-url`. The desktop client resolves the API URL from
+`FLASHCLI_DESKTOP_API_URL`, `~/.config/flashcli-desktop/api-url.txt`,
+`/etc/flashserver/api-url`, then `http://127.0.0.1:8790`. If the port is taken
+after installation, `flashserver` fails with an explicit "port is already in
+use" message (see `journalctl -u flashserver`) instead of failing silently.
+
+### Containers and hosts without systemd
+
+The installer checks `/run/systemd/system`. If it is absent (typical Docker
+container), it installs the binaries/config and skips the unit with a warning
+instead of failing. The package also prints a prominent final banner with the
+manual commands after setup. Installing the `systemd` package does not help: systemd
+must be PID 1, which requires a systemd host/VM or a container recreated with
+systemd as its init. Start manually:
+
+```bash
+FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
+  --config /etc/flashserver/config.json
+/usr/bin/flashserver-agent --listen 127.0.0.1:0 \
+  --control-file /run/flashcli/control.json --service flashserver \
+  --api-url "$(cat /etc/flashserver/api-url)"
+```
+
+The desktop UI also needs a display server; use a desktop VM or `xvfb-run` for
+headless checks.
 
 ### CLI options
 
 | Flag | Purpose |
 |---|---|
 | `--backend auto\|native\|wsl` | Default `auto` (native on Linux, WSL on Windows) |
-| `--bin-dir DIR` | Use local unversioned build outputs (`flashcli` / `flashserver` or `flashcli-<os>-<arch>`) instead of downloading |
+| `--agent` | Install/upgrade the resident `flashserver-agent` control plane and its unit/task |
+| `--bin-dir DIR` | Use local build outputs instead of downloading: `flashcli`/`flashserver` or `flashcli-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux |
 | `--wsl-dir DIR` | Move the WSL distro to another NTFS drive |
 | `--distro-rootfs FILE` | Import a local rootfs tarball (offline) |
 | `--progress-file FILE` | Machine-readable `[n/8]` lines + `DONE <code>` (0 ready, 3 restart, 2 error) |
@@ -108,9 +160,10 @@ loopback (`--host` is always `127.0.0.1`; a saved LAN host is never used for the
 child) and waits for `/health` before reporting `ready`; unload/shutdown stops
 the child.
 
-Linux uses a systemd unit. WSL uses systemd plus the `flashserver-wsl` logon task,
-which starts the distro and keeps it alive with a hidden `sleep infinity` session
-(otherwise WSL stops the idle distro after about a minute).
+Linux uses a systemd unit (`flashserver.service`; the optional control plane is
+`flashserver-agent.service`). WSL uses systemd plus the `flashserver-wsl` logon
+task, which starts the distro and keeps it alive with a hidden `sleep infinity`
+session (otherwise WSL stops the idle distro after about a minute).
 
 ```powershell
 flashserver-setup.exe --stop-service        # stop service, disable auto-start
@@ -132,12 +185,26 @@ On service start, `flashserver` resumes the previous session:
   file and is retried on the next start);
 - applications keep their stored setup state; they never start models on
   restart. The scheduler starts residents on demand when a `/v1` request uses
-  their bundle ref.
+  their model id.
 
 Restores run in the background and sequentially, so a slow model does not block
 the HTTP API; an app restore failure is logged and marks the app `failed`.
 Auto-start only controls whether the service starts at boot — the client
 application itself (WorkBuddy, Grok CLI, …) keeps its own autostart.
+
+## Repair and upgrade
+
+```bash
+sudo flashserver-setup repair                             # rewrite binaries/service/config
+sudo flashserver-setup upgrade --target-version 1.1.0.20261204    # runtime upgrade
+sudo flashserver-setup upgrade-agent                      # agent binary/unit only
+sudo flashserver-setup upgrade --target-version 1.0.12.20261130 --allow-downgrade
+```
+
+`upgrade` downloads the requested release and refuses to go backwards unless
+`--allow-downgrade` is set. The control Agent exposes the same runtime upgrade
+as `POST /v1/runtime/upgrade`; `upgrade-agent` upgrades only the Agent binary
+and unit, so a running Agent never replaces itself mid-request.
 
 ## Uninstall
 
@@ -147,8 +214,8 @@ sudo flashserver-setup --uninstall          # keeps model caches and the distro
 
 | Flag | Removes |
 |---|---|
-| `--purge-models` | `FLASHCLI_HOME` (bundles, weights, runtimes, caches) and the extracted `flashcli-bundle` |
-| `--remove-cli` | `/usr/local/bin/flashcli` |
+| `--purge-models` | `FLASHCLI_HOME` (bundles, weights, runtimes, caches) and the packaged `flashcli_bundle-*.whl` under `/usr/local/share/flashcli` |
+| `--remove-cli` | `<prefix>/bin/flashcli` (default `/usr/local/bin`; Linux packages install `/usr/bin/flashcli`) |
 | `--purge-settings` | desktop settings and the installer log (`%LOCALAPPDATA%\flashcli-desktop`) |
 | `--purge-distro` | the active WSL distro and its `ext4.vhdx` (all data inside; WSL only) |
 

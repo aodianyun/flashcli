@@ -9,8 +9,9 @@
 
 ### Windows 安装包
 
-使用 `flashcli-desktop-setup-windows-amd64.exe`（管理员）。它以实时进度页驱动
-`flashserver-setup`，完成后打开桌面客户端：
+桌面 UI + 本地运行时使用 `flashcli-desktop-setup-windows-amd64.exe`（管理员）；
+无 UI 运行时使用 `flashcli-server-setup-windows-amd64.exe`。两者都以实时进度页驱动
+`flashserver-setup`；UI 版在健康检查成功后打开桌面客户端，无 UI 版不安装/启动客户端：
 
 ```text
 [1/8] 检查/启用 WSL2 → [2/8] 注册发行版 → [3/8] 启用 systemd
@@ -21,7 +22,8 @@
 - 退出码 **3** 表示需要重启 Windows，重启后再运行一次。重复运行是幂等的，用于修复
   安装，不会重复创建服务。
 - 若 `8790` 被 Windows 保留（Hyper-V/WinNAT），setup 自动选下一个空闲端口并写入
-  `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`；客户端、安装器和 API 文档都读取该文件。
+  `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`；客户端和安装器读取该文件。服务端
+  `/docs` 页面使用自身的静态地址。
 - 新安装把发行版导入为 `flashserver_ubuntu`；已有 `/etc/flashserver/config.json` 的
   旧 `Ubuntu` 会被复用。实际名称在 `%LOCALAPPDATA%\flashcli-desktop\distro.txt`。
 - 新安装默认启用国内镜像，并添加 `FlashServer models` 防火墙规则
@@ -29,23 +31,67 @@
 - 失败对话框只显示 ASCII 日志片段；完整日志在
   `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`。
 - Windows 端客户端状态目录为 `%LOCALAPPDATA%\flashcli-desktop`；升级时会自动重命名
-  旧目录 `%LOCALAPPDATA%\FlashServer`。全新安装目录为 `%ProgramFiles%\flashcli-desktop`。
+  旧目录 `%LOCALAPPDATA%\FlashServer`。全新 UI 安装目录为
+  `%ProgramFiles%\flashcli-desktop`；headless 安装器使用 `%ProgramFiles%\flashcli-server`。
 
 ### Linux
 
+桌面 UI + 共享运行时：
+
 ```bash
-sudo flashserver-setup
+sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
-安装 `/usr/local/bin/{flashcli,flashserver}`，写 `/etc/flashserver/config.json` 和
-`flashserver.service`，设置开机启动并检查 `/health`。
+无 UI 运行时：
+
+```bash
+sudo apt install ./flashserver-linux-amd64.deb
+```
+
+安装包会安装二进制、内置 `flashcli-bundle` wheel、`flashserver` 服务用户、
+`/etc/flashserver/config.json` 以及 `flashserver`/`flashserver-agent` systemd 单元。
+独立安装器仍可用：
+
+```bash
+sudo flashserver-setup --agent
+```
+
+UI 与无 UI 包互斥。服务账户为 `flashserver`，共享缓存在
+`/var/lib/flashserver/.flashcli`。
+
+如果 `127.0.0.1:8790` 已被占用（另一个 flashserver、WSL 镜像或保留端口段），
+Linux 安装器会依次探测 `18790`、`28790`、`38790`、`48790` 直到找到空闲端口，把
+结果写入 `/etc/flashserver/config.json`，并写入所有用户可读的
+`/etc/flashserver/api-url`。桌面端按
+`FLASHCLI_DESKTOP_API_URL` → `~/.config/flashcli-desktop/api-url.txt` →
+`/etc/flashserver/api-url` → `http://127.0.0.1:8790` 的顺序解析地址。若安装后端口
+才被占用，`flashserver` 会明确报 “port is already in use”
+（见 `journalctl -u flashserver`），而不是静默失败。
+
+### 容器 / 没有 systemd 的主机
+
+安装器会检查 `/run/systemd/system`。如果不存在（常见于 Docker 容器），会安装
+二进制和配置，但跳过 systemd 单元并打印警告，而不是直接失败。安装结束时还会打印
+一个醒目的总结横幅和手动启动命令。此时安装 `systemd` 包也不能解决：systemd 必须是
+PID 1，需要 systemd 主机/VM，或用 systemd 作为 init 重建容器。可手动启动：
+
+```bash
+FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
+  --config /etc/flashserver/config.json
+/usr/bin/flashserver-agent --listen 127.0.0.1:0 \
+  --control-file /run/flashcli/control.json --service flashserver \
+  --api-url "$(cat /etc/flashserver/api-url)"
+```
+
+桌面 UI 还需要显示服务；请用桌面 VM，或无头检查时使用 `xvfb-run`。
 
 ### 命令行参数
 
 | 参数 | 说明 |
 |---|---|
 | `--backend auto\|native\|wsl` | 默认 `auto`（Linux 用 native，Windows 用 WSL） |
-| `--bin-dir DIR` | 使用本地未加版本号的构建产物（`flashcli` / `flashserver` 或 `flashcli-<os>-<arch>`），不联网下载 |
+| `--agent` | 安装/升级常驻的 `flashserver-agent` 控制面及其 unit/任务 |
+| `--bin-dir DIR` | 使用本地构建产物，不联网下载：`flashcli`/`flashserver` 或 `flashcli-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>` |
 | `--wsl-dir DIR` | 把 WSL 发行版迁移到其他 NTFS 盘 |
 | `--distro-rootfs FILE` | 导入本地 rootfs 压缩包（离线安装） |
 | `--progress-file FILE` | 机器可读的 `[n/8]` 行 + `DONE <code>`（0 就绪、3 需重启、2 出错） |
@@ -98,7 +144,8 @@ sudo flashserver-setup
 `flashcli serve <ref> --port <allocated>`（`--host` 固定为 `127.0.0.1`，保存的 LAN host 不会用于 child），等 `/health` 通过后才
 报告 `ready`；`unload`/退出会停止该子进程。
 
-Linux 使用 systemd 单元。WSL 使用 systemd 加 `flashserver-wsl` 登录任务：任务启动
+Linux 使用 systemd 单元（`flashserver.service`；可选控制面为
+`flashserver-agent.service`）。WSL 使用 systemd 加 `flashserver-wsl` 登录任务：任务启动
 发行版并用隐藏的 `sleep infinity` 会话保持常驻（否则 WSL 在空闲约一分钟后会停掉
 发行版）。
 
@@ -120,10 +167,23 @@ flashserver-setup.exe --start-service       # 开启开机启动并启动服务
   `~/.flashcli/flashserver/models.json`；本次加载失败的模型会保留在文件中，下次启动
   继续重试）；
 - 应用保留已记录的配置状态，重启时**不会**代其启动模型；调度器在 `/v1` 请求使用
-  对应 bundle ref 时按需启动 resident。
+  对应 model id 时按需启动 resident。
 
 模型恢复在后台按顺序执行，不会阻塞 HTTP API。开机启动只决定服务本身是否随系统启动——客户端应用本体（WorkBuddy、
 Grok CLI 等）仍由它自己的开机启动设置决定。
+
+## 修复与升级
+
+```bash
+sudo flashserver-setup repair                             # 重写二进制/服务/配置
+sudo flashserver-setup upgrade --target-version 1.1.0.20261204    # 运行时升级
+sudo flashserver-setup upgrade-agent                      # 只更新 Agent 二进制/单元
+sudo flashserver-setup upgrade --target-version 1.0.12.20261130 --allow-downgrade
+```
+
+`upgrade` 下载指定版本，未加 `--allow-downgrade` 时拒绝降级。控制 Agent 通过
+`POST /v1/runtime/upgrade` 提供同一运行时升级入口；`upgrade-agent` 只升级 Agent
+二进制和 unit，因此运行中的 Agent 不会在请求中途替换自己。
 
 ## 卸载
 
@@ -133,8 +193,8 @@ sudo flashserver-setup --uninstall          # 保留模型缓存和发行版
 
 | 参数 | 删除内容 |
 |---|---|
-| `--purge-models` | `FLASHCLI_HOME`（bundle、权重、运行时、缓存）以及解压出的 `flashcli-bundle` |
-| `--remove-cli` | `/usr/local/bin/flashcli` |
+| `--purge-models` | `FLASHCLI_HOME`（bundle、权重、运行时、缓存）以及 `/usr/local/share/flashcli` 下打包的 `flashcli_bundle-*.whl` |
+| `--remove-cli` | `<prefix>/bin/flashcli`（默认 `/usr/local/bin`；Linux 安装包为 `/usr/bin/flashcli`） |
 | `--purge-settings` | 桌面设置和安装日志（`%LOCALAPPDATA%\flashcli-desktop`） |
 | `--purge-distro` | 当前 WSL 发行版及其 `ext4.vhdx`（内部数据全部丢失；仅 WSL） |
 

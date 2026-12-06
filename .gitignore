@@ -16,3 +16,4 @@ logs/
 docker/push_auto_install.sh
 .cursorrules
 desktop/target/
+plans

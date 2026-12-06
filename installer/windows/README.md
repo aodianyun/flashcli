@@ -1,8 +1,8 @@
 # Windows installer
 
 `flashcli-desktop-setup-windows-amd64.exe` is the published Windows UI entry point. It bundles the
-Linux payload and invokes the same `flashserver-setup` engine used by the CLI. The local
-build artifact keeps a version suffix; `scripts/release_go.sh` publishes the stable name.
+Linux payload and invokes the same `flashserver-setup` engine used by the CLI. Local builds use
+the same stable file name; version metadata carries the release version.
 
 ## Build
 
@@ -12,19 +12,26 @@ On Windows, build the client, Go assets, and installer in one command:
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1
 ```
 
-Options: `-SkipClient`, `-SkipGo`, `-GoBin <dir>` (when `go` is not on PATH), `-OutDir <dir>`.
+Options: `-SkipClient`, `-SkipGo`, `-ServerOnly`, `-GoBin <dir>` (when `go` is not on PATH), `-OutDir <dir>`.
 
 Requirements (checked by the script):
 
 - Go >= 1.24 and Rust MSVC toolchain (`cargo`)
 - Inno Setup 6 (`ISCC.exe` on PATH or in the default Program Files location)
 
-The output is written to `dist/windows/flashcli-desktop-setup-windows-amd64-v<version>.exe` and printed with its SHA256.
+The UI output is written to `dist/windows/flashcli-desktop-setup-windows-amd64.exe`.
+For the headless installer, pass `-ServerOnly -OutDir dist\windows-server`; that
+writes `dist/windows-server/flashcli-server-setup-windows-amd64.exe`, the layout
+`release_go.sh` expects. Both are printed with their SHA256.
 
-Release packaging is also verified without publishing:
+Release packaging is also verified without publishing. On Windows, plain
+`release` runs the Linux gate/packages inside WSL, then the native `windows`
+package; `--target windows` runs only the native installer:
 
 ```powershell
-python scripts/test.py release-windows
+python scripts/test.py release
+# native package only:
+python scripts/test.py release --target windows
 ```
 
 It builds the real desktop release and installer from `dist/go`, checks the
@@ -33,7 +40,7 @@ artifact name, PE/version metadata, and embedded input checksums, and writes
 `tests/release/windows_package.ps1 -InstallSmoke` from an elevated shell to
 install the result, compare payload hashes, and mark the evidence as
 install-smoke verified. `release_go.sh --upload` rejects an installer whose
-evidence is missing, stale, or lacks install smoke.
+evidence is missing, mismatched, or lacks install smoke.
 
 Manual/low-level path (after the client and `dist/go` assets already exist):
 
@@ -76,14 +83,17 @@ state directory on first run, so existing settings, the API URL, and the distro
 marker are kept. An existing install keeps its previous directory on upgrade
 (`UsePreviousAppDir=yes`); a clean install uses `%ProgramFiles%\flashcli-desktop`.
 
-The payload also contains `flashcli-bundle.tar.gz`. Setup extracts it under
-`/usr/local/share/flashcli/flashcli-bundle` and writes
+The payload also contains a prebuilt `flashcli_bundle-<version>-py3-none-any.whl`.
+Setup copies it to `/usr/local/share/flashcli/` and writes
 `FLASHCLI_BUNDLE_PIP_SPEC` to `~/.flashcli/install.env`; bundle venv creation no
-longer needs a GitHub clone from WSL.
+longer needs a GitHub clone from WSL. A wheel (not a source tree) also means the
+venv install never builds inside the root-owned `/usr/local/share` directory,
+which the `flashserver` service user cannot write.
 
 Payload contents: `flashserver-setup.exe` (the WSL setup engine),
-`flashcli-linux-amd64`, `flashserver-linux-amd64`, and
-`flashcli-bundle.tar.gz`. The installer is x64-only
+`flashcli-linux-amd64`, `flashserver-linux-amd64`,
+`flashserver-agent-windows-amd64.exe` (installed as `flashserver-agent.exe`), and
+the `flashcli_bundle-*.whl` wheel. The installer is x64-only
 (`ArchitecturesAllowed=x64`) and WSL2 on x64 Windows is amd64, so the arm64
 pair and the network checksum file are not bundled; setup only downloads when
 the matching `--bin-dir` assets are absent.
@@ -100,8 +110,9 @@ is lost. The other options only free space inside the VHDX (use `diskpart
 compact` or move the distro to reclaim it). The setup engine runs from
 `CurUninstallStepChanged` because `[UninstallRun]` constants are expanded at
 install time; `--purge-settings` removes `%LOCALAPPDATA%\flashcli-desktop` (client
-settings and `logs\setup.log`) after setup exits. Model caches in
-`%USERPROFILE%\.flashcli` are only removed by `--purge-models`.
+settings and `logs\setup.log`) after setup exits. `--purge-models` removes the
+WSL `FLASHCLI_HOME` (default `/root/.flashcli`); Windows-side state under
+`%LOCALAPPDATA%\flashcli-desktop` is removed by `--purge-settings`.
 
 The install wizard also asks for a **WSL data directory** (default: a sibling of
 the install directory, e.g. `D:\software\flashcli-desktop-wsl` when installing to
