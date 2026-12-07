@@ -14,7 +14,7 @@ import (
 
 // Catalog is the FlashHub catalog method needed to resolve a model.
 type Catalog interface {
-	GetModel(ctx context.Context, namespace, model, version, repo string) (flashhub.Repository, error)
+	GetModel(ctx context.Context, namespace, model, version, repo, deviceID string) (flashhub.Repository, error)
 }
 
 // Result is one resolved model reference.
@@ -55,8 +55,9 @@ func (e *VersionMismatchError) Error() string {
 
 // Resolve resolves namespace/name[:version] through the FlashHub model endpoint.
 // It rejects bare names and never searches the catalog; an unknown model or
-// version is an error.
-func Resolve(ctx context.Context, catalog Catalog, requested, repo, version string) (Result, error) {
+// version is an error. deviceID is optional and lets FlashHub pick the bundle
+// candidate compatible with that device.
+func Resolve(ctx context.Context, catalog Catalog, requested, repo, version, deviceID string) (Result, error) {
 	requested = strings.TrimSpace(requested)
 	if requested == "" {
 		return Result{}, fmt.Errorf("model is required")
@@ -69,7 +70,7 @@ func Resolve(ctx context.Context, catalog Catalog, requested, repo, version stri
 		version = refVersion
 	}
 
-	model, err := catalog.GetModel(ctx, ns, name, version, repo)
+	model, err := catalog.GetModel(ctx, ns, name, version, repo, deviceID)
 	if err != nil {
 		return Result{}, err
 	}

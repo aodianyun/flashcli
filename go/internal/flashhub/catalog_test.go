@@ -12,7 +12,7 @@ import (
 )
 
 func TestListModelsAndGetModel(t *testing.T) {
-	var deviceBody map[string]string
+	var deviceBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/tags":
@@ -37,6 +37,9 @@ func TestListModelsAndGetModel(t *testing.T) {
 			}
 			if got := r.URL.Query().Get("repo"); got != "xym/qwen" {
 				t.Errorf("repo = %q", got)
+			}
+			if got := r.URL.Query().Get("device_id"); got != "flc_test" {
+				t.Errorf("device_id = %q", got)
 			}
 			fmt.Fprint(w, `{"code":0,"data":{"id":9,"name":"qwen3_asr","model_name":"Qwen/Qwen2.5-7B","version":"1.0.5","version_id":11,"version_count":2,"size":12,"file_count":2,"organization":{"name":"xym"},"publishes":[{"owner":"xym","name":"qwen3_asr"}],"files":[{"file_path":"flashcli-bundle.json","file_size":12,"download_url":"http://cdn/x"}]}}`)
 		case "/devices/flc_test":
@@ -72,7 +75,7 @@ func TestListModelsAndGetModel(t *testing.T) {
 		t.Fatalf("repo = %+v", repos[0])
 	}
 
-	repo, err := c.GetModel(ctx, "Qwen", "Qwen2.5-7B", "1.0.5", "xym/qwen")
+	repo, err := c.GetModel(ctx, "Qwen", "Qwen2.5-7B", "1.0.5", "xym/qwen", "flc_test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +83,22 @@ func TestListModelsAndGetModel(t *testing.T) {
 		t.Fatalf("detail = %+v", repo)
 	}
 
-	if err := c.PutDevice(ctx, "flc_test", "sm89-cu130-linux-x86_64", "host", "1.2.3"); err != nil {
+	if err := c.PutDevice(ctx, "flc_test", DeviceReport{
+		GPUModel:       "sm89-cu130-linux-x86_64",
+		DeviceName:     "host",
+		CLIVersion:     "1.2.3",
+		HardwareVendor: "ASUSTeK COMPUTER INC.",
+		HardwareModel:  "ESC4000A-E10",
+		HardwareSerial: "SRV-ASUS-9001",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if deviceBody["gpu_model"] != "sm89-cu130-linux-x86_64" || deviceBody["device_name"] != "host" || deviceBody["cli_version"] != "1.2.3" {
 		t.Fatalf("device body = %+v", deviceBody)
+	}
+	hardware, _ := deviceBody["hardware"].(map[string]any)
+	if hardware["vendor"] != "ASUSTeK COMPUTER INC." || hardware["model"] != "ESC4000A-E10" || hardware["serial"] != "SRV-ASUS-9001" {
+		t.Fatalf("hardware body = %+v", deviceBody["hardware"])
 	}
 }
 
@@ -157,10 +171,10 @@ func TestCatalogAPIError(t *testing.T) {
 	if _, _, _, err := NewClient().ListModels(context.Background(), "", "", 0, "", 1, 5); err == nil {
 		t.Fatal("expected error")
 	}
-	if _, err := NewClient().GetModel(context.Background(), "a", "b", "", ""); err == nil {
+	if _, err := NewClient().GetModel(context.Background(), "a", "b", "", "", ""); err == nil {
 		t.Fatal("expected detail error")
 	}
-	if err := NewClient().PutDevice(context.Background(), "flc_test", "sm89", "host", "1"); err == nil {
+	if err := NewClient().PutDevice(context.Background(), "flc_test", DeviceReport{GPUModel: "sm89", DeviceName: "host", CLIVersion: "1"}); err == nil {
 		t.Fatal("expected device error")
 	}
 }

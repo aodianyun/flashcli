@@ -20,7 +20,7 @@ func (fakeCatalog) ListModels(context.Context, string, string, int, string, int,
 	}}, 1, 7, nil
 }
 
-func (fakeCatalog) GetModel(context.Context, string, string, string, string) (flashhub.Repository, error) {
+func (fakeCatalog) GetModel(context.Context, string, string, string, string, string) (flashhub.Repository, error) {
 	return flashhub.Repository{
 		ID: 5, Name: "pi05_libero", Namespace: "flashcli-bundle", ModelName: "lerobot/pi05",
 		Version: "1.0.4", VersionID: 26, Size: 471834099, FileCount: 52,
@@ -31,7 +31,7 @@ func (fakeCatalog) ListTags(context.Context) ([]flashhub.Tag, error) {
 	return []flashhub.Tag{{ID: 1, Name: "VLA", NameCN: "VLA"}}, nil
 }
 
-func (fakeCatalog) PutDevice(context.Context, string, string, string, string) error { return nil }
+func (fakeCatalog) PutDevice(context.Context, string, flashhub.DeviceReport) error { return nil }
 
 type emptyCatalog struct{}
 
@@ -39,7 +39,7 @@ func (emptyCatalog) ListModels(context.Context, string, string, int, string, int
 	return nil, 0, 0, nil
 }
 
-func (emptyCatalog) GetModel(context.Context, string, string, string, string) (flashhub.Repository, error) {
+func (emptyCatalog) GetModel(context.Context, string, string, string, string, string) (flashhub.Repository, error) {
 	return flashhub.Repository{}, nil
 }
 
@@ -47,7 +47,7 @@ func (emptyCatalog) ListTags(context.Context) ([]flashhub.Tag, error) {
 	return nil, nil
 }
 
-func (emptyCatalog) PutDevice(context.Context, string, string, string, string) error { return nil }
+func (emptyCatalog) PutDevice(context.Context, string, flashhub.DeviceReport) error { return nil }
 
 func TestCatalogEmptyResultIsAnArray(t *testing.T) {
 	s := &Server{Catalog: emptyCatalog{}, DeviceID: "flc_test"}

@@ -40,7 +40,7 @@ func resolveBundleRef(ctx context.Context, refStr, deviceID string) (string, err
 	if entry, ok := cache.Get(raw, ""); ok {
 		return entry.Ref, nil
 	}
-	resolved, err := modelref.Resolve(ctx, flashhub.NewClient(), raw, "", "")
+	resolved, err := modelref.Resolve(ctx, flashhub.NewClient(), raw, "", "", deviceID)
 	if err != nil {
 		return raw, fmt.Errorf("cannot resolve model ref %q: %w", raw, err)
 	}

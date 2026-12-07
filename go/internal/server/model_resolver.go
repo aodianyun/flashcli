@@ -116,7 +116,7 @@ func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version 
 			Message: "FlashHub catalog is not configured", Ref: requested, Retry: 5}
 	}
 
-	resolved, err := modelref.Resolve(ctx, s.Catalog, requested, repo, version)
+	resolved, err := modelref.Resolve(ctx, s.Catalog, requested, repo, version, deviceID)
 	if err != nil {
 		if !fresh && hasCache && !strings.Contains(err.Error(), "HTTP 404") {
 			return ResolvedModel{Requested: requested, ModelName: cached.ModelName, Ref: cached.Ref, Owner: cached.Owner, Name: cached.Name,

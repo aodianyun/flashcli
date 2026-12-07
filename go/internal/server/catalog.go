@@ -12,9 +12,9 @@ import (
 // CatalogSource is the public FlashHub catalog used by /api/v1/catalog.
 type CatalogSource interface {
 	ListModels(context.Context, string, string, int, string, int, int) ([]flashhub.Repository, int, int, error)
-	GetModel(context.Context, string, string, string, string) (flashhub.Repository, error)
+	GetModel(context.Context, string, string, string, string, string) (flashhub.Repository, error)
 	ListTags(context.Context) ([]flashhub.Tag, error)
-	PutDevice(context.Context, string, string, string, string) error
+	PutDevice(context.Context, string, flashhub.DeviceReport) error
 }
 
 func (s *Server) catalogRepos(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +80,7 @@ func (s *Server) catalogModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	repo, err := s.Catalog.GetModel(r.Context(), namespace, model, q.Get("version"), q.Get("repo"))
+	repo, err := s.Catalog.GetModel(r.Context(), namespace, model, q.Get("version"), q.Get("repo"), s.deviceQueryID(r.Context()))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
