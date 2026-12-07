@@ -67,7 +67,7 @@ func chownHome(home, username string) error {
 	if err != nil {
 		return err
 	}
-	// Avoid walking a large model cache on every repair/upgrade. The first
+	// Avoid walking a large model cache on every repair/reinstall. The first
 	// install runs as root and leaves the home root-owned; later runs see the
 	// service user and skip the recursive chown.
 	if info, err := os.Stat(home); err == nil {
@@ -218,47 +218,6 @@ func writeBundleSpecLinux(opts Options, i installer, spec, label string) error {
 	}
 	i.printf("%s: %s\n", label, spec)
 	return nil
-}
-
-// upgradeAgent replaces only the control agent binary/unit and restarts it.
-// The runtime service and its data are left untouched.
-func upgradeAgent(ctx context.Context, env Env, opts Options, out io.Writer) error {
-	i := installer{env: env, opts: opts, out: out}
-	if !opts.DryRun && geteuid() != 0 {
-		return fmt.Errorf("agent upgrade requires root; rerun with sudo")
-	}
-	binDir := filepath.Join(opts.Prefix, "bin")
-	if err := i.installSetupBinary(filepath.Join(binDir, "flashserver-setup")); err != nil {
-		return err
-	}
-	if err := i.copyBinary("flashserver-agent", filepath.Join(binDir, "flashserver-agent")); err != nil {
-		return err
-	}
-	if opts.NoService {
-		i.printf("agent binary upgraded; service install skipped\n")
-		return nil
-	}
-	// The running service's config is authoritative for the port (it may have
-	// been switched away from the default during install).
-	if data, err := os.ReadFile(opts.ConfigPath); err == nil {
-		var cfg struct {
-			Addr string `json:"addr"`
-		}
-		if json.Unmarshal(data, &cfg) == nil && strings.TrimSpace(cfg.Addr) != "" {
-			opts.Addr = strings.TrimSpace(cfg.Addr)
-		}
-	}
-	unit := agentSystemdUnit(opts, binDir)
-	if err := i.writeFile(filepath.Join(systemdUnitDir, opts.AgentServiceName+".service"), []byte(unit), 0o644, "agent systemd service"); err != nil {
-		return err
-	}
-	if err := i.run(ctx, "systemctl", "daemon-reload"); err != nil {
-		return err
-	}
-	if err := i.run(ctx, "systemctl", "enable", opts.AgentServiceName); err != nil {
-		return err
-	}
-	return i.run(ctx, "systemctl", "restart", opts.AgentServiceName)
 }
 
 func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) error {

@@ -1,21 +1,20 @@
 #!/bin/sh
-# Install a flashcli Linux runtime or desktop package.
+# Install the flashcli Linux desktop package.
 #
 #   curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_linux.sh \
-#     | sudo sh -s -- --headless
-#   curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_linux.sh \
-#     | sudo sh -s -- --desktop
+#     | sudo sh
 #
 # Options:
-#   --headless              install flashserver-linux-<arch>.deb
-#   --desktop               install flashcli-desktop-linux-<arch>.deb
+#   --desktop               install flashcli-desktop-linux-<arch>.deb (default)
 #   --version V             release tag without the leading v
 #   --base URL              asset base URL (wins over --version; default: latest GitHub release)
 #   --package FILE          install a local .deb instead of downloading
 #   --print-url             print the resolved package URL and exit (no install)
+#
+# Headless runtimes are shipped as the flashserver-embed packages for
+# third-party hosts; this script only installs the desktop application.
 set -eu
 
-MODE="headless"
 VERSION=""
 BASE="${FLASHCLI_RELEASE_BASE:-https://github.com/aodianyun/flashcli/releases/latest/download}"
 BASE_EXPLICIT=""
@@ -25,8 +24,11 @@ PRINT_URL=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --headless) MODE="headless"; shift ;;
-    --desktop|--ui) MODE="desktop"; shift ;;
+    --desktop|--ui) shift ;;
+    --headless)
+      echo "error: --headless was removed; use the flashserver-embed-linux-<arch>.tar.gz package" >&2
+      exit 2
+      ;;
     --version) VERSION="$2"; shift 2 ;;
     --base) BASE="$2"; BASE_EXPLICIT=1; shift 2 ;;
     --package) PACKAGE="$2"; shift 2 ;;
@@ -49,17 +51,14 @@ case "$(uname -m)" in
   *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
+NAME="flashcli-desktop-linux-${ARCH}.deb"
 if [ -n "$PRINT_URL" ]; then
-  if [ "$MODE" = "desktop" ]; then
-    echo "$BASE/flashcli-desktop-linux-${ARCH}.deb"
-  else
-    echo "$BASE/flashserver-linux-${ARCH}.deb"
-  fi
+  echo "$BASE/$NAME"
   exit 0
 fi
 
 if [ "$(id -u)" != "0" ]; then
-  echo "error: run as root (for example: sudo sh install_linux.sh --headless)" >&2
+  echo "error: run as root (for example: sudo sh install_linux.sh)" >&2
   exit 1
 fi
 
@@ -72,11 +71,6 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 if [ -z "$PACKAGE" ]; then
-  if [ "$MODE" = "desktop" ]; then
-    NAME="flashcli-desktop-linux-${ARCH}.deb"
-  else
-    NAME="flashserver-linux-${ARCH}.deb"
-  fi
   PACKAGE="$work/$NAME"
   echo "Downloading $BASE/$NAME"
   curl -fsSL "$BASE/$NAME" -o "$PACKAGE"
@@ -91,10 +85,4 @@ fi
 
 echo "Installing $PACKAGE"
 apt-get install -y "$PACKAGE"
-if [ "$MODE" = "desktop" ]; then
-  echo "Installed flashcli Desktop. Open it from the application menu."
-else
-  echo "Installed the shared flashserver runtime."
-  echo "Check: systemctl status flashserver flashserver-agent"
-  echo "Health: curl http://127.0.0.1:8790/health"
-fi
+echo "Installed flashcli Desktop. Open it from the application menu."

@@ -59,12 +59,6 @@ type Progress struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// UpgradeRequest is sent to POST /v1/runtime/upgrade.
-type UpgradeRequest struct {
-	Version        string `json:"version"`
-	AllowDowngrade bool   `json:"allow_downgrade"`
-}
-
 // Event is one SSE event from GET /v1/runtime/events.
 type Event struct {
 	Type     string    `json:"type"`
@@ -198,16 +192,6 @@ func (c *Client) Restart(ctx context.Context) (Status, error) {
 	var st Status
 	err := c.do(ctx, http.MethodPost, "/v1/runtime/restart", &st)
 	return st, err
-}
-
-// Upgrade installs the requested runtime release. An empty Version means the
-// latest release. It fails with DOWNGRADE_BLOCKED unless AllowDowngrade is set.
-func (c *Client) Upgrade(ctx context.Context, req UpgradeRequest) (Status, error) {
-	var st Status
-	if err := c.doJSON(ctx, http.MethodPost, "/v1/runtime/upgrade", req, &st); err != nil {
-		return st, err
-	}
-	return st, nil
 }
 
 // Events streams status/progress/heartbeat events until ctx is cancelled or

@@ -34,7 +34,7 @@ flowchart LR
 ## 快速开始
 
 Windows：运行 `flashcli-desktop-setup-windows-amd64.exe`（管理员），随后使用
-它打开的客户端。无 UI 运行时使用 `flashcli-server-setup-windows-amd64.exe`。
+它打开的客户端。
 
 Linux 桌面：
 
@@ -42,11 +42,8 @@ Linux 桌面：
 sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
-Linux 无 UI：
-
-```bash
-sudo apt install ./flashserver-linux-amd64.deb
-```
+第三方应用可通过 `flashserver-embed-*` 包内嵌共享运行时；不再提供单独的无 UI
+安装器。
 
 检查服务：
 

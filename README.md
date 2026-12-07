@@ -104,14 +104,15 @@ flashcli run bundles/pi05_libero --prompt "pick up the red block"
 ### Local server (`flashserver`)
 
 Run models as a resident local service with a browser console, HTTP API, and a
-Windows/Linux desktop client. Install the UI version or a headless runtime:
+Windows/Linux desktop client:
 
 ```text
-flashcli-desktop-setup-windows-amd64.exe    Windows UI + shared runtime
-flashcli-server-setup-windows-amd64.exe     Windows headless runtime
-flashcli-desktop-linux-amd64.deb            Linux UI + shared runtime
-flashserver-linux-amd64.deb                 Linux headless runtime
+flashcli-desktop-setup-windows-amd64.exe    Windows desktop + shared runtime
+flashcli-desktop-linux-amd64.deb            Linux desktop + shared runtime
 ```
+
+Third-party applications can embed the shared runtime with the
+`flashserver-embed-*` packages. See [docs/release_assets.md](docs/release_assets.md).
 
 Then open `http://localhost:8790/`. Overview: [docs/flashserver.md](docs/flashserver.md) ·
 install/ops: [docs/flashserver-install.md](docs/flashserver-install.md) ·

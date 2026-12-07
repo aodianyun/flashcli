@@ -100,14 +100,14 @@ flashcli run bundles/pi05_libero --prompt "pick up the red block"
 ### 本地服务（`flashserver`）
 
 把模型作为常驻本地服务运行，带浏览器控制台、HTTP API 和 Windows/Linux 桌面客户端。
-安装 UI 版或 headless 运行时：
 
 ```text
-flashcli-desktop-setup-windows-amd64.exe    Windows UI + 共享运行时
-flashcli-server-setup-windows-amd64.exe     Windows headless 运行时
-flashcli-desktop-linux-amd64.deb            Linux UI + 共享运行时
-flashserver-linux-amd64.deb                 Linux headless 运行时
+flashcli-desktop-setup-windows-amd64.exe    Windows 桌面端 + 共享运行时
+flashcli-desktop-linux-amd64.deb            Linux 桌面端 + 共享运行时
 ```
+
+第三方应用可用 `flashserver-embed-*` 包内嵌共享运行时。详见
+[docs/release_assets.zh-CN.md](docs/release_assets.zh-CN.md)。
 
 然后打开 `http://localhost:8790/`。概述：[docs/flashserver.zh-CN.md](docs/flashserver.zh-CN.md) ·
 安装运维：[docs/flashserver-install.zh-CN.md](docs/flashserver-install.zh-CN.md) ·

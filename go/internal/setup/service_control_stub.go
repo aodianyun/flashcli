@@ -23,7 +23,3 @@ func enableAutostart(context.Context, Env, Options, io.Writer) error {
 func startService(context.Context, Env, Options, io.Writer) error {
 	return fmt.Errorf("service control is only supported on Linux and Windows")
 }
-
-func upgradeAgent(context.Context, Env, Options, io.Writer) error {
-	return fmt.Errorf("agent upgrade is only supported on Linux and Windows")
-}

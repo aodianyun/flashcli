@@ -7,8 +7,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -307,54 +305,6 @@ func TestInstallLinuxAgentNoService(t *testing.T) {
 	}
 }
 
-func TestUpgradeAgentOnly(t *testing.T) {
-	withRoot(t)
-	calls := fakeSystemctl(t)
-	li := prepareLinuxInstall(t)
-	unitDir := filepath.Join(t.TempDir(), "systemd")
-	oldUnitDir := systemdUnitDir
-	systemdUnitDir = unitDir
-	t.Cleanup(func() { systemdUnitDir = oldUnitDir })
-
-	opts := li.opts
-	opts.NoService = false
-	opts.Agent = true
-	opts.AgentServiceName = "flashserver-agent-unittest"
-	opts.AgentControlFile = filepath.Join(t.TempDir(), "control.json")
-	var out bytes.Buffer
-	if err := upgradeAgent(context.Background(), Env{OS: "linux", Arch: "amd64"}, opts, &out); err != nil {
-		t.Fatalf("upgradeAgent: %v\n%s", err, out.String())
-	}
-	if _, err := os.Stat(filepath.Join(li.prefix, "bin", "flashserver-agent")); err != nil {
-		t.Fatalf("agent binary: %v", err)
-	}
-	unit, err := os.ReadFile(filepath.Join(unitDir, "flashserver-agent-unittest.service"))
-	if err != nil {
-		t.Fatalf("agent unit: %v", err)
-	}
-	for _, want := range []string{
-		"--install-bin-dir " + li.bin,
-		"--prefix " + li.prefix,
-		"--home " + li.home,
-		"--config " + li.config,
-		"--addr 127.0.0.1:18790",
-	} {
-		if !strings.Contains(string(unit), want) {
-			t.Fatalf("agent unit missing %q:\n%s", want, unit)
-		}
-	}
-	log, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatalf("systemctl log: %v", err)
-	}
-	if !strings.Contains(string(log), "restart flashserver-agent-unittest") {
-		t.Fatalf("agent was not restarted:\n%s", log)
-	}
-	if strings.Contains(string(log), "restart flashserver-unittest") {
-		t.Fatalf("runtime service was restarted by upgrade-agent:\n%s", log)
-	}
-}
-
 func TestRepairUsesLocalBinaries(t *testing.T) {
 	withRoot(t)
 	fakeSystemctl(t)
@@ -368,76 +318,6 @@ func TestRepairUsesLocalBinaries(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(li.prefix, "bin", "flashserver")); err != nil {
 		t.Fatalf("runtime missing after repair: %v", err)
-	}
-}
-
-func TestUpgradeAgentDownloadsRelease(t *testing.T) {
-	withRoot(t)
-	fakeSystemctl(t)
-	t.Setenv("FLASHCLI_NO_MIRROR", "1")
-	assets := map[string][]byte{
-		"flashserver-agent-linux-amd64": []byte("agent-1.0.1"),
-		"flashserver-setup-linux-amd64": []byte("setup-1.0.1"),
-	}
-	var sums strings.Builder
-	for name, data := range assets {
-		sum := sha256.Sum256(data)
-		sums.WriteString(hex.EncodeToString(sum[:]) + "  " + name + "\n")
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1.0.1/sha256sums.txt" {
-			_, _ = io.WriteString(w, sums.String())
-			return
-		}
-		data, ok := assets[filepath.Base(r.URL.Path)]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write(data)
-	}))
-	defer srv.Close()
-
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "empty")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	opts := Options{
-		Action:               "upgrade-agent",
-		Backend:              "native",
-		BinDir:               bin,
-		Prefix:               filepath.Join(dir, "prefix"),
-		Home:                 filepath.Join(dir, "home"),
-		User:                 "root",
-		ServiceName:          "flashserver-unittest",
-		AgentServiceName:     "flashserver-agent-unittest",
-		ConfigPath:           filepath.Join(dir, "etc", "config.json"),
-		AgentControlFile:     filepath.Join(dir, "control.json"),
-		ReleaseBase:          srv.URL,
-		ReleaseAPI:           srv.URL + "/api",
-		ReleaseVersion:       "1.0.1",
-		NoService:            true,
-		MinCompatible:        "1.0.0",
-		AgentControlFileMode: "0644",
-	}
-	var out bytes.Buffer
-	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, opts, &out); err != nil {
-		t.Fatalf("upgrade-agent: %v\n%s", err, out.String())
-	}
-	gotAgent, err := os.ReadFile(filepath.Join(opts.Prefix, "bin", "flashserver-agent"))
-	if err != nil {
-		t.Fatalf("agent: %v", err)
-	}
-	if string(gotAgent) != "agent-1.0.1" {
-		t.Fatalf("agent = %q", gotAgent)
-	}
-	gotSetup, err := os.ReadFile(filepath.Join(opts.Prefix, "bin", "flashserver-setup"))
-	if err != nil {
-		t.Fatalf("setup: %v", err)
-	}
-	if string(gotSetup) != "setup-1.0.1" {
-		t.Fatalf("setup = %q", gotSetup)
 	}
 }
 

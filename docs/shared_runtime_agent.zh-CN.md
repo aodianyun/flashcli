@@ -18,11 +18,10 @@
 
 ## 2. 安装与生命周期划分
 
-- 首次安装：`flashserver-setup --agent`（或 `flashserver-setup install`）安装运行时、注册 Agent 服务、启动并检查 `/health`。
-- 运行时控制：`flashserver-agent` 提供 `ensure`、`start`、`stop`、`restart`、`status`、`events`、`logs` 和 `upgrade`。
+- 首次安装：平台安装包/安装器执行 `flashserver-setup install --bin-dir <payload> --agent`，安装运行时、注册 Agent 服务、启动并检查 `/health`。
+- 运行时控制：`flashserver-agent` 提供 `ensure`、`start`、`stop`、`restart`、`status`、`events` 和 `logs`。
 - `ensure` 让运行时进入可用状态。未安装时，Agent 调用已安装的 `flashserver-setup install`；没有 setup 二进制则返回 `NOT_INSTALLED`。Agent 不重复实现安装。
-- `upgrade` 让 Agent 安装目标运行时版本。Agent 调用 `flashserver-setup upgrade` 并上报进度，但不替换自己。
-- setup 子命令：`install`、`repair`、`upgrade`、`upgrade-agent`、`uninstall`。`repair` 用已安装 payload 重写二进制/服务/配置；`upgrade-agent` 只更新 Agent 二进制/单元并重启。
+- setup 子命令：`install`、`repair`、`uninstall`。`repair` 用已安装 payload 重写二进制/服务/配置；更新运行时即安装新版本安装包/安装器，只有 CLI 支持自更新（`flashcli upgrade`）。
 - Agent 不卸载自己；卸载始终由 `flashserver-setup` 执行。
 - Agent 的 Linux 适配器通过 `systemctl` 操作；Linux 第一方客户端使用同一控制 API（桌面端也是调用 `systemctl`）。
 - Windows 上 Agent 是按用户的登录任务，不是机器级服务：WSL 发行版按用户注册，
@@ -38,17 +37,16 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
-POST /v1/runtime/upgrade   {"version":"<release|latest>","allow_downgrade":false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-`ensure` 在 Agent 配置了 setup 二进制时，会通过 `flashserver-setup` 安装缺失的运行时，然后启动并等待 `/health`；没有 setup 二进制则返回 `NOT_INSTALLED`，宿主需先执行一次 `flashserver-setup install`。`upgrade` 要求运行时已安装，非法版本返回 `INVALID_VERSION`，降级默认返回 `DOWNGRADE_BLOCKED`（除非 `allow_downgrade` 为真）。低于 `min_compatible` 的版本始终拒绝。当 setup 以退出码 **3** 结束（Windows 需要重启才能完成 WSL2 启用）时，操作返回 `REBOOT_REQUIRED`，状态为 `reboot_required`，直到运行时恢复健康；宿主应提示用户重启后重试，而不是按安装失败处理。
+`ensure` 在 Agent 配置了 setup 二进制时，会通过 `flashserver-setup` 安装缺失的运行时，然后启动并等待 `/health`；没有 setup 二进制则返回 `NOT_INSTALLED`，宿主需先运行一次平台安装包。当 setup 以退出码 **3** 结束（Windows 需要重启才能完成 WSL2 启用）时，操作返回 `REBOOT_REQUIRED`，状态为 `reboot_required`，直到运行时恢复健康；宿主应提示用户重启后重试，而不是按安装失败处理。
 
 状态：
 
 ```text
-absent / installing / starting / ready / stopping / stopped / upgrading
+absent / installing / starting / ready / stopping / stopped
 failed / reboot_required / incompatible
 ```
 
@@ -103,10 +101,9 @@ Windows 使用共享 WSL 发行版（`flashserver_ubuntu`，或已有 `/etc/flas
 最终用户安装包：
 
 ```text
-flashserver-linux-<arch>.deb             无 UI 运行时
-flashcli-desktop-linux-<arch>.deb        UI 客户端 + 共享运行时
-flashcli-desktop-setup-windows-amd64.exe     UI + 共享运行时
-flashcli-server-setup-windows-amd64.exe      无 UI 运行时
+flashcli-desktop-linux-<arch>.deb        桌面客户端 + 共享运行时
+flashcli-desktop-setup-windows-amd64.exe     桌面客户端 + 共享运行时
+flashcli-linux-<arch>                        CLI 二进制
 ```
 
 宿主内嵌包：

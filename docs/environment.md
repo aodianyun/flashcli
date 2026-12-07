@@ -21,7 +21,7 @@ preflight, weight downloads, the bundle venv, and serve. Anything not listed her
 | `FLASHCLI_FLASHHUB_WEB_API` | `https://flashhub-api.aodianyun.com/api/v1` | FlashHub web API base for catalog/device/model resolution (`/models`, `/devices`, `/tags`). When only `FLASHCLI_FLASHHUB_API` is overridden, it is derived by trimming `/repos`. |
 | `FLASHCLI_DEVICE_ID` | unset | Optional final override for the internal FlashHub device id. Never exposed by the public API and never written to disk by flashserver. |
 | `FLASHCLI_HARDWARE_VENDOR` / `_MODEL` / `_SERIAL` | unset | Optional raw DMI overrides for the device report. Windows-managed WSL setup injects the Windows host values; direct WSL/Linux reads `/sys/class/dmi/id`. Never exposed by the public API. |
-| `FLASHCLI_GO_RELEASE_BASE` | unset | Overrides the release asset root for `install.sh`, `flashserver-setup` asset downloads, and `flashcli upgrade` (for example a local mirror or an acceptance HTTP server). It must contain `v<version>/<asset>` and `v<version>/sha256sums.txt`. |
+| `FLASHCLI_GO_RELEASE_BASE` | unset | Overrides the release asset root for `install.sh` and `flashcli upgrade` (for example a local mirror or an acceptance HTTP server). It must contain `v<version>/<asset>` and `v<version>/sha256sums.txt`. |
 | `FLASHCLI_WSL_DISTRO` | unset → `flashserver_test_ubuntu24` (created/reused under `D:\WSL`) | Explicit WSL distro for Windows test/release runs. Unset lets the runner clone the prepared `Ubuntu-24.04` template into the disposable test distro; see the test harness notes below. |
 | `FLASHCLI_WSL_USER` | `root` | WSL user for the delegated Linux run. Root is required for the mandatory native package install smoke; a custom user must be able to install packages and manage `flashserver`. |
 
@@ -198,7 +198,7 @@ satisfies `python_abi=312`.
 |----------|---------|-------------|
 | `FLASHCLI_QUIET` | `0` | Less output from `run`/`serve`/`pull`/`sync`. |
 | `FLASHCLI_VRAM_HEADROOM_MIB` | `512` | Free VRAM reserved on top of a bundle's `resources.min_vram_mib` by the flashserver scheduler. Bundles without a declared `min_vram_mib` reserve at least 6144 MiB instead; an explicit `0` disables the reservation. Ignored when the config file sets a positive `vram_headroom_mib`. |
-| `FLASHCLI_GO_RELEASE_API` | GitHub release API; Gitee when mirror mode is on | Override the release metadata API used by `flashcli upgrade` and `flashserver-setup`. |
+| `FLASHCLI_GO_RELEASE_API` | GitHub release API; Gitee when mirror mode is on | Override the release metadata API used by `flashcli upgrade`. |
 
 ## flashserver and app helpers
 

@@ -5,7 +5,7 @@
 This page describes the user-facing installation scenarios for the shared
 runtime, the desktop UI, and host-embedded packages.
 
-## 1. Windows with UI
+## 1. Windows desktop
 
 ```powershell
 flashcli-desktop-setup-windows-amd64.exe
@@ -21,26 +21,10 @@ Silent:
 flashcli-desktop-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
-## 2. Windows without UI
+There is no UI-less Windows installer. Host applications that need only the
+runtime use the `flashserver-embed-windows-amd64.zip` package (§3).
 
-```powershell
-flashcli-server-setup-windows-amd64.exe
-```
-
-The wizard installs only the shared WSL runtime and control agent. It does not
-install the desktop client. Control it through the Agent API or the WSL CLI:
-
-```powershell
-wsl -d flashserver_ubuntu -u root flashcli models
-```
-
-Silent:
-
-```powershell
-flashcli-server-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-```
-
-## 3. Linux with UI
+## 2. Linux desktop
 
 ```bash
 sudo apt install ./flashcli-desktop-linux-amd64.deb
@@ -52,29 +36,10 @@ curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_lin
 The package installs the desktop client and ensures the shared runtime. Open
 **flashcli Desktop** from the application menu after installation.
 
-## 4. Linux without UI
+There is no UI-less `.deb`. Host applications use the
+`flashserver-embed-linux-<arch>.tar.gz` package (§3).
 
-```bash
-sudo apt install ./flashserver-linux-amd64.deb
-# or:
-curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_linux.sh \
-  | sudo sh -s -- --headless
-```
-
-The package installs only the shared runtime and control agent:
-
-```bash
-systemctl status flashserver flashserver-agent
-curl http://127.0.0.1:8790/health
-```
-
-The standalone installer remains available:
-
-```bash
-sudo ./flashserver-setup --backend native --agent
-```
-
-## 5. Host application embedding
+## 3. Host application embedding
 
 Unpack the platform embed package and run its setup once:
 
@@ -96,7 +61,7 @@ Read the control endpoint, then use the Agent API:
 The optional `ui/` directory is a client component. It does not install a
 second runtime.
 
-## 6. Control API
+## 4. Control API
 
 ```text
 GET  /v1/runtime/status
@@ -104,33 +69,28 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
-POST /v1/runtime/upgrade
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
 Use the token from the control endpoint file. The endpoint binds loopback only.
-An empty `version` upgrades to the latest release; set `allow_downgrade` only for
-an intentional rollback.
 
-## 7. Upgrade and uninstall
+## 5. Upgrade and uninstall
 
-- Re-run the same installer/package to upgrade; runtime data is preserved.
-- Unattended upgrade: `flashserver-setup upgrade --target-version <release>`
-  (add `--allow-downgrade` only when intentionally rolling back).
-- Repair without downloading: `flashserver-setup repair`.
-- Update only the control agent: `flashserver-setup upgrade-agent`.
-- A host can request the same runtime upgrade through
-  `POST /v1/runtime/upgrade`; the Agent runs setup and reports progress.
+- Update the runtime by installing the new release package/installer; runtime
+  data is preserved.
+- Repair in place: `flashserver-setup repair` from the packaged payload
+  (`--bin-dir`).
+- The CLI self-updates with `flashcli upgrade`. `flashserver-setup` has no
+  `upgrade`/`upgrade-agent` commands and the Agent has no upgrade endpoint.
 - Linux: `apt remove` keeps models; `apt purge` deletes the configuration and
   `/var/lib/flashserver` (models and weights). Use `remove` to keep the shared
   cache; manual installs use `flashserver-setup --uninstall --purge-models` to
   delete data explicitly.
 - Windows: the uninstaller offers model cache, CLI, settings, and WSL distro
   cleanup. Keep the shared models when other applications may still use them.
-- The UI and headless variants are mutually exclusive; install one, not both.
 
-## 8. Ready semantics
+## 6. Ready semantics
 
 An installer reports ready only when the runtime is installed, the service is
 running, and `/health` succeeds. Model bundles and weights are downloaded on

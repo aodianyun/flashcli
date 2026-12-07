@@ -21,8 +21,6 @@ func TestSplitAction(t *testing.T) {
 		{[]string{"--agent"}, "install", []string{"--agent"}},
 		{[]string{"install", "--agent"}, "install", []string{"--agent"}},
 		{[]string{"repair", "--prefix", "/usr"}, "repair", []string{"--prefix", "/usr"}},
-		{[]string{"upgrade", "--target-version", "1.0.14"}, "upgrade", []string{"--target-version", "1.0.14"}},
-		{[]string{"upgrade-agent"}, "upgrade-agent", []string{}},
 		{[]string{"uninstall", "--remove-cli"}, "uninstall", []string{"--remove-cli"}},
 		{[]string{"bogus"}, "", []string{"bogus"}},
 	}

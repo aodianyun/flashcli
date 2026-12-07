@@ -57,8 +57,6 @@ func main() {
 		user          = flag.String("user", "", "service user passed to flashserver-setup")
 		configPath    = flag.String("config", "", "flashserver config path passed to flashserver-setup")
 		addr          = flag.String("addr", "", "flashserver API address passed to flashserver-setup")
-		releaseBase   = flag.String("release-base", "", "release asset base URL passed to flashserver-setup")
-		releaseAPI    = flag.String("release-api", "", "release API URL passed to flashserver-setup")
 		healthTimeout = flag.Duration("health-timeout", 30*time.Second, "maximum time to wait for a lifecycle operation")
 		pollInterval  = flag.Duration("poll-interval", 250*time.Millisecond, "status poll interval")
 		showVersion   = flag.Bool("version", false, "print version")
@@ -102,12 +100,12 @@ func main() {
 	var operator runtimecontrol.Operator
 	if _, err := os.Stat(setup); err != nil {
 		// Keep the Agent usable for lifecycle operations on an existing
-		// install; install/upgrade will report NOT_INSTALLED/UPGRADE_UNSUPPORTED.
-		log.Printf("warn: setup binary %s not found; install/upgrade disabled", setup)
+		// install; install will report NOT_INSTALLED/INSTALL_UNSUPPORTED.
+		log.Printf("warn: setup binary %s not found; install disabled", setup)
 	} else {
 		operator = &runtimecontrol.SetupOperator{
 			SetupPath: setup,
-			BaseArgs:  setupBaseArgs(*installBinDir, *prefix, *home, *user, *configPath, *addr, *releaseBase, *releaseAPI, lock != ""),
+			BaseArgs:  setupBaseArgs(*installBinDir, *prefix, *home, *user, *configPath, *addr, lock != ""),
 		}
 	}
 	srv := runtimecontrol.New(runtimecontrol.Options{
@@ -184,8 +182,8 @@ func defaultSetupPath() string {
 
 // setupBaseArgs forwards the Agent's install layout to flashserver-setup. It
 // deliberately omits --agent: the Agent is already running and must not
-// replace itself during a runtime install/upgrade.
-func setupBaseArgs(binDir, prefix, home, user, configPath, addr, releaseBase, releaseAPI string, noLock bool) []string {
+// replace itself during a runtime install.
+func setupBaseArgs(binDir, prefix, home, user, configPath, addr string, noLock bool) []string {
 	var args []string
 	if noLock {
 		// The Agent already holds the cross-process lock for this operation.
@@ -202,8 +200,6 @@ func setupBaseArgs(binDir, prefix, home, user, configPath, addr, releaseBase, re
 	add("--user", user)
 	add("--config", configPath)
 	add("--addr", addr)
-	add("--release-base", releaseBase)
-	add("--release-api", releaseAPI)
 	return args
 }
 

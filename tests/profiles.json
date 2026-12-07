@@ -370,7 +370,7 @@
           ]
         },
         "linux": {
-          "description": "Linux native-arch packaging: Go assets, desktop release build, headless/UI .deb and embed packages, package inspection, mandatory install smoke.",
+          "description": "Linux native-arch packaging: Go assets, desktop release build, desktop .deb and host-embed package, package inspection, mandatory install smoke.",
           "budget_s": 1200,
           "platform": "linux",
           "requires": [
@@ -416,7 +416,7 @@
           ]
         },
         "linux-arm64": {
-          "description": "Linux arm64 packaging: UI, headless .deb and embed package cross-built from the amd64 host. Cross-arch packages cannot install-smoke on an amd64 host; an arm64 host uses the native `linux` target instead.",
+          "description": "Linux arm64 packaging: desktop .deb and host-embed package cross-built from the amd64 host. Cross-arch packages cannot install-smoke on an amd64 host; an arm64 host uses the native `linux` target instead.",
           "budget_s": 900,
           "platform": "linux",
           "host_arch": "amd64",
@@ -464,7 +464,7 @@
           ]
         },
         "windows": {
-          "description": "Windows packaging: real desktop release build, UI and headless Inno installers, metadata/checksum verification, mandatory elevated install smoke.",
+          "description": "Windows packaging: real desktop release build, Inno installer, host-embed zip, metadata/checksum verification, mandatory elevated install smoke.",
           "budget_s": 900,
           "platform": "windows",
           "requires": [
@@ -489,25 +489,8 @@
               ],
               "outputs": [
                 "dist/windows-package.json",
-                "dist/windows/flashcli-desktop-setup-windows-amd64.exe"
-              ],
-              "timeout_s": 3600,
-              "expected_s": 1800
-            },
-            {
-              "name": "windows-installer-server",
-              "run": [
-                "powershell",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "{root}\\tests\\release\\windows_package.ps1",
-                "-ServerOnly",
-                "-InstallSmoke"
-              ],
-              "outputs": [
-                "dist/windows-server-package.json",
-                "dist/windows-server/flashcli-server-setup-windows-amd64.exe"
+                "dist/windows/flashcli-desktop-setup-windows-amd64.exe",
+                "dist/windows-embed/flashserver-embed-windows-amd64.zip"
               ],
               "timeout_s": 3600,
               "expected_s": 1800

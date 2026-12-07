@@ -20,8 +20,8 @@
 | [flashserver-install.zh-CN.md](flashserver-install.zh-CN.md) | 用户 / 管理员 | 安装、配置、端口、磁盘、生命周期、卸载、排障 |
 | [flashserver-desktop.zh-CN.md](flashserver-desktop.zh-CN.md) | 用户 | 桌面客户端功能、模型生命周期、启动参数、局域网访问 |
 | [shared_runtime_agent.zh-CN.md](shared_runtime_agent.zh-CN.md) | 集成方 / 维护者 | 共享 flashserver 运行时、setup/Agent 分工、控制 API、安装包与安全 |
-| [release_assets.zh-CN.md](release_assets.zh-CN.md) | 维护者 / 集成方 | 发布安装包、内嵌包、控制二进制、证据与上传命令 |
-| [installer_usage.zh-CN.md](installer_usage.zh-CN.md) | 用户 / 集成方 | Windows/Linux 带 UI 与无 UI 安装、宿主内嵌、控制 API、卸载 |
+| [release_assets.zh-CN.md](release_assets.zh-CN.md) | 维护者 / 集成方 | 发布安装包、内嵌包、证据与上传命令 |
+| [installer_usage.zh-CN.md](installer_usage.zh-CN.md) | 用户 / 集成方 | Windows/Linux 桌面端安装、宿主内嵌、控制 API、卸载 |
 | [flashserver-api.zh-CN.md](flashserver-api.zh-CN.md) | 集成方 | API 端点索引与示例；schema 见 openapi.yaml |
 | [../go/internal/server/openapi.yaml](../go/internal/server/openapi.yaml) | 集成方 | **权威** HTTP 契约（嵌入并通过 `/openapi.yaml` 提供） |
 | [environment.zh-CN.md](environment.zh-CN.md) | 用户 | Go host 读取的环境变量、镜像、缓存路径 |

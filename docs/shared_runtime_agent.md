@@ -22,19 +22,18 @@ duplicate install/upgrade ownership.
 
 ## 2. Install and lifecycle split
 
-- First install: `flashserver-setup --agent` (or `flashserver-setup install`)
-  installs the runtime, registers the Agent service, starts it, and verifies
-  `/health`.
+- First install: the platform package/installer runs
+  `flashserver-setup install --bin-dir <payload> --agent`; setup installs the
+  runtime, registers the Agent service, starts it, and verifies `/health`.
 - Runtime control: `flashserver-agent` serves `ensure`, `start`, `stop`,
-  `restart`, `status`, `events`, `logs`, and `upgrade`.
+  `restart`, `status`, `events`, and `logs`.
 - `ensure` makes the runtime ready. When it is absent, the Agent runs the
   installed `flashserver-setup install` for the host; without a setup binary it
   returns `NOT_INSTALLED`. It never reimplements installation.
-- `upgrade` asks the Agent to install a target runtime release. The Agent invokes
-  `flashserver-setup upgrade` and reports progress; it does not replace itself.
-- Setup commands: `install`, `repair`, `upgrade`, `upgrade-agent`, `uninstall`.
-  `repair` rewrites binaries/service/config from the installed payload.
-  `upgrade-agent` updates only the Agent binary/unit and restarts it.
+- Setup commands: `install`, `repair`, `uninstall`. `repair` rewrites
+  binaries/service/config from the installed payload. Updating the runtime means
+  installing the new release package/installer; only the CLI self-updates
+  (`flashcli upgrade`).
 - An Agent never uninstalls itself; uninstall is always `flashserver-setup`.
 - The Agent's Linux adapter drives `systemctl`; first-party Linux clients use the
   same control API (the desktop shells out to `systemctl`). Windows uses the
@@ -53,25 +52,22 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
-POST /v1/runtime/upgrade   {"version":"<release|latest>","allow_downgrade":false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
 `ensure` installs an absent runtime through `flashserver-setup` when the Agent
 was given a setup binary, then starts it and waits for `/health`. Without a setup
-binary it returns `NOT_INSTALLED`; the host must run `flashserver-setup install`
-once. `upgrade` requires an installed runtime, rejects `INVALID_VERSION`, and
-returns `DOWNGRADE_BLOCKED` unless `allow_downgrade` is true. Downgrades below
-`min_compatible` are always rejected. When setup exits **3** (Windows must
-restart to finish enabling WSL2), the operation returns `REBOOT_REQUIRED` and
-the status is `reboot_required` until the runtime becomes healthy; hosts should
-ask the user to restart and retry instead of treating it as a failed install.
+binary it returns `NOT_INSTALLED`; the host must run the platform installer
+once. When setup exits **3** (Windows must restart to finish enabling WSL2), the
+operation returns `REBOOT_REQUIRED` and the status is `reboot_required` until the
+runtime becomes healthy; hosts should ask the user to restart and retry instead
+of treating it as a failed install.
 
 Status states:
 
 ```text
-absent / installing / starting / ready / stopping / stopped / upgrading
+absent / installing / starting / ready / stopping / stopped
 failed / reboot_required / incompatible
 ```
 
@@ -136,10 +132,9 @@ under `%LOCALAPPDATA%\flashcli-desktop` (the Agent endpoint is
 End-user packages:
 
 ```text
-flashserver-linux-<arch>.deb                 headless runtime
-flashcli-desktop-linux-<arch>.deb            UI client + shared runtime
-flashcli-desktop-setup-windows-amd64.exe     UI + shared runtime
-flashcli-server-setup-windows-amd64.exe      headless runtime
+flashcli-desktop-linux-<arch>.deb            desktop client + shared runtime
+flashcli-desktop-setup-windows-amd64.exe     desktop client + shared runtime
+flashcli-linux-<arch>                        CLI binary
 ```
 
 Host-embed packages:

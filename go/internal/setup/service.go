@@ -106,8 +106,8 @@ func agentSystemdUnit(opts Options, binDir string) string {
 	// Do not write --api-token here: the unit is world-readable and the token
 	// grants full management API access. /health is auth-exempt, so the Agent
 	// does not need it.
-	// The Agent orchestrates install/upgrade through the installed setup
-	// binary; forward the install layout so it can run setup unattended.
+	// The Agent orchestrates install through the installed setup binary;
+	// forward the install layout so it can run setup unattended.
 	if opts.BinDir != "" {
 		b.WriteString(" --install-bin-dir " + opts.BinDir)
 	}

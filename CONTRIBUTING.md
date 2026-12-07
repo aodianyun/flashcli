@@ -249,13 +249,12 @@ Host releases are **incremental**: keep every published release and tag; remove 
    On Linux, plain `bash scripts/test.sh release` runs the gate and both Linux package
    targets in one pass; the explicit commands below narrow the run to packaging only.
    `python scripts/test.py release` on Windows first runs the Linux targets in WSL, then
-   builds the `windows` package target (the UI and headless Inno installers) and writes
-   `dist/windows-package.json` and `dist/windows-server-package.json` evidence
-   (`--target windows` is the native-only form).
+   builds the `windows` package target (the desktop Inno installer) and writes
+   `dist/windows-package.json` evidence (`--target windows` is the native-only form).
    `bash scripts/test.sh release --target linux`
-   on Ubuntu 22.04 builds the Linux headless/UI/embed packages and writes
+   on Ubuntu 22.04 builds the Linux desktop/embed packages and writes
    `dist/linux-package.json`; `bash scripts/test.sh release --target linux-arm64` builds
-   the arm64 UI/headless/embed packages and writes `dist/linux-package-arm64.json`.
+   the arm64 desktop/embed packages and writes `dist/linux-package-arm64.json`.
    Release targets pass install smoke by default: Linux amd64 and Windows install/verify
    the packages (run as root/elevated). The arm64 cross target records package inspection
    only because it cannot install on an amd64 host.
@@ -268,24 +267,22 @@ Host releases are **incremental**: keep every published release and tag; remove 
    FLASHCLI_LINUX_EVIDENCE=dist/linux-package.json:dist/linux-package-arm64.json \
    bash scripts/release_go.sh --upload \
      --notes-file <notes.md> \
-     --linux-package dist/linux/flashserver-linux-amd64.deb \
      --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
      --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
-     --linux-package dist/linux/flashserver-linux-arm64.deb \
      --linux-package dist/linux/flashcli-desktop-linux-arm64.deb \
      --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
      --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
-     --windows-server-installer dist/windows-server/flashcli-server-setup-windows-amd64.exe \
      --windows-embed dist/windows-embed/flashserver-embed-windows-amd64.zip
    ```
 
-   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, builds the Linux/Windows Go assets, uploads them plus every passed Linux package and Windows UI/headless installer/embed zip, and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
+   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, uploads the published asset set (CLI binaries, Linux desktop `.deb`/embed packages, Windows desktop installer/embed zip), and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
    The Linux assets are reproducible; the Inno Setup installer is **not** byte-reproducible, so build it once and do not rebuild it after uploading — GitHub/Gitee display the uploaded asset SHA256.
    If the pinned **m314dl** version (or its release assets) changed, mirror it to the Gitee tools tag first: `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`). The host tries Gitee and GitHub in mirror-aware order, then falls back to the built-in downloader; CN users need this mirror for acceleration.
 8. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.
 9. Sanity-check the published installer/package names and SHA256, and that
-   `flashcli-linux-{amd64,arm64}`, `flashserver-*`, the Linux `.deb`/embed
-   packages, and both Windows installers/embed zip are present on both hosts.
+   `flashcli-linux-{amd64,arm64}`, the Linux desktop `.deb`/embed packages,
+   the Windows desktop installer, and the Windows embed zip are present on both
+   hosts.
 10. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
 
 #### Release notes standard

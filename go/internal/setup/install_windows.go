@@ -90,13 +90,6 @@ func ensureModelFirewall(ctx context.Context, i *installer) {
 	}
 }
 
-// upgradeAgent replaces only the Windows control agent and its logon task.
-func upgradeAgent(ctx context.Context, env Env, opts Options, out io.Writer) error {
-	opts.Agent = true
-	i := installer{env: env, opts: opts, out: out}
-	return installWindowsAgent(ctx, opts, &i)
-}
-
 func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	i := installer{env: env, opts: opts, out: out}
 	writeDistroMarker(opts.Distro)
