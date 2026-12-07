@@ -1972,7 +1972,9 @@ def main() -> int:
                     "steps_executed": sum(
                         1 for item in report["steps"] if item.get("status") == "passed"
                     ),
-                    "steps_resumed": report["steps_resumed"],
+                    "steps_resumed": sum(
+                        1 for item in report["steps"] if item.get("status") == "resumed"
+                    ),
                     "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 },
                 ensure_ascii=False,
