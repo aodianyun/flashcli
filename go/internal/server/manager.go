@@ -25,8 +25,8 @@ import (
 // configured slot limit or available GPU memory.
 var ErrResourceExhausted = errors.New("resource exhausted")
 
-// ServeProcess, Launcher, OptionLauncher and LoadOptions are shared with
-// `flashcli app` through internal/modelrun.
+// ServeProcess, Launcher, OptionLauncher and LoadOptions come from the shared
+// internal/modelrun package.
 type ServeProcess = modelrun.ServeProcess
 type Launcher = modelrun.Launcher
 type OptionLauncher = modelrun.OptionLauncher

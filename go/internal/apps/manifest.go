@@ -1,6 +1,6 @@
-// Package apps implements FlashHub application installs and lifecycle for both
-// `flashcli app` (standalone) and flashserver (HTTP). One implementation, two
-// frontends; the manifest is specified in docs/app_manifest_standard.md.
+// Package apps implements FlashHub application installs and lifecycle for
+// flashserver (HTTP). The manifest is specified in
+// docs/app_manifest_standard.md; the CLI has no app commands.
 package apps
 
 import (

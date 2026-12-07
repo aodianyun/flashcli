@@ -59,11 +59,11 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 | 能力 | 共享 API | CLI | flashserver |
 |------|----------|-----|-------------|
 | Pull / 运行时 + venv 准备 / 权重 / 就绪 | `host.Pull`、`host.EnsureRuntime`、`host.ResolveWeights`、`host.ModelReady` | `flashcli pull`、`run`/`serve` | `/api/v1/models/preload`、应用准备、Manager |
-| Serve 日志名 / tail / 就绪 | `modelrun.LogName`、`modelrun.TailLines`、`modelrun.WaitHealthy` | serve 子进程、`app logs` | `/api/v1/logs`、Manager/调度器 |
-| 应用 manifest / 已安装列表 / 安装 / 配置 / 状态 | `apps.Service`（`Manifest`、`Installed`、`Install`、`Setup`、`Status`、`Uninstall`） | `flashcli app ...` | `/api/v1/apps`、网关 setup |
-| model id -> bundle ref + 按 device 失效的 alias 缓存 | `modelref.Resolve`、`modelref.Cache` | 应用安装 | `/v1` 模型解析 |
+| Serve 日志名 / tail / 就绪 | `modelrun.LogName`、`modelrun.TailLines`、`modelrun.WaitHealthy` | serve 子进程 | `/api/v1/logs`、Manager/调度器 |
+| 应用 manifest / 已安装列表 / 安装 / 配置 / 状态 | `apps.Service`（`Manifest`、`Installed`、`Install`、`Setup`、`Status`、`Uninstall`） | — | `/api/v1/apps`、网关 setup |
+| model id -> bundle ref + 按 device 失效的 alias 缓存 | `modelref.Resolve`、`modelref.Cache` | — | `/v1` 模型解析 |
 | 缓存区域 + 唯一分配字节 | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
-| 缓存模型、大小、就绪、运行时字节 | `host.ListModels()` | `flashcli models list` | `GET /api/v1/models` |
+| 缓存模型、大小、就绪、运行时字节 | `host.ListModels()`、`host.ListCachedBundles()` | `flashcli models list`（ref 视图） | `GET /api/v1/models` |
 | Bundle 可用性 / serve 能力 | `host.BundleRootUsable`、`host.ListModels` | `models list/show` | `/api/v1/models` |
 | 权重 key + 就绪 | `host.MarkerWeightsKey`、`host.WeightsInfo`、`host.WeightsCachedForMarker` | `models list/show` | `/api/v1/models` |
 | 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理 |
@@ -76,11 +76,11 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 - **禁止**在 `go/internal/cli` 或 `go/internal/server` 再写 marker 遍历、权重就绪判断、目录大小遍历、清理路径解析、pull 编排、日志名/tail、健康等待循环、应用状态判定。
 - 新行为只在共享包实现一次，再由两个前端暴露；表格、颜色、提示等纯展示逻辑留在前端。
 - **Pull/准备只有一条流水线**：`flashcli pull`、`/api/v1/models/preload`、应用准备都走 `host.Pull`；`host.EnsureRuntime` 负责运行时/venv 准备，必须与 `flashcli serve` 保持一致（系统能力、协议缓存 schema、CUDA）。
-- **Serve 子进程**的日志命名/尾部读取统一用 `modelrun.LogName`/`modelrun.TailLines`，就绪等待统一用 `modelrun.WaitHealthy`。日志目录固定为 `~/.flashcli/logs/serve`（配置 `log_dir` 可覆盖），`flashcli app logs` 与 `/api/v1/logs` 读同一路径。
+- **Serve 子进程**的日志命名/尾部读取统一用 `modelrun.LogName`/`modelrun.TailLines`，就绪等待统一用 `modelrun.WaitHealthy`。日志目录固定为 `~/.flashcli/logs/serve`（配置 `log_dir` 可覆盖），daemon 的 `/api/v1/logs` 读取同一路径。
 - **应用安装/配置/状态判定**只在 `apps`（`Service.Manifest`、`Service.Installed`、`Service.Status`、`Registry`）实现，daemon 和桌面端不得各自推导。
 - **就绪由 pull 证明**：`host.ModelReady` 是唯一的本地缓存就绪判断，由 `host.Pull` 强制执行。应用安装/预加载只能调用 pull，不得另写就绪判断。
 - **flashserver 是桌面的权威数据源**：桌面是纯 HTTP 客户端，应用/模型/安装/任务数据只在内存中用于展示，不得持久化自己的副本；只保存客户端连接/UI 偏好（`settings.json`、`api-url.txt`、`distro.txt`）。操作后和重连时从 `/api/v1/*` 刷新。
-- **对外只有一个模型标识**：所有请求/响应、CLI 参数、应用 manifest/配置、任务目标、调度行、日志选择器都使用 FlashHub **model id**（`namespace/model[:version]`）。解析后的 bundle ref 只在内部使用，`/v1` 和管理端模型操作都拒绝它；模型列表 payload（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）是唯一允许暴露 bundle ref 的对外接口，字段为仅用于展示的 `bundle_ref`，且不得作为输入接受。直接操作缓存的 CLI 命令（`run`、`serve`、`pull`、`bundle clean`、`models show`）仍可接受 bundle ref/本地路径。本地映射为 `(model_name, version, device_tag) -> bundle_ref`：不带版本表示 latest，带版本精确匹配，一个身份只有一个 active ref，`repo` 只是高级解析 hint；preload 本地优先，clean 按版本（不带版本删所有版本），resync 可替换同一身份的 ref。
+- **对外只有一个模型标识**：所有 flashserver 请求/响应字段、应用 manifest/配置、任务目标、调度行、日志选择器都使用 FlashHub **model id**（`namespace/model[:version]`）。解析后的 bundle ref 只在内部使用，`/v1` 和管理端模型操作都拒绝它；模型列表 payload（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）是唯一允许暴露 bundle ref 的 API 接口，字段为仅用于展示的 `bundle_ref`，且不得作为输入接受。CLI 是 bundle 开发/测试工具：`run`/`serve`/`pull`/`bundle sync`/`bundle clean` 接受 bundle ref 或本地路径，不解析 model id；`models list`/`models show` 只显示 bundle ref，CLI 没有 `app` 命令。本地映射为 `(model_name, version, device_tag) -> bundle_ref`：不带版本表示 latest，带版本精确匹配，一个身份只有一个 active ref，`repo` 只是高级解析 hint；preload 本地优先，clean 按版本（不带版本删所有版本），resync 可替换同一身份的 ref。
 - **隔离**：daemon 可以用 Launcher/Stopper 包装共享服务（例如带 owner 的 Manager 准入），但生命周期逻辑仍在 `apps`；CLI 不得另写一份。
 - **范围——只共享真正公共的行为。** 不要把前端特有的行为硬塞进共享包，也不要让一个前端去模拟另一个：
   - CLI：参数、交互提示、人类可读表格/颜色、单进程启动行为。

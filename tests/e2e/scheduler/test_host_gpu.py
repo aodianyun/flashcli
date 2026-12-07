@@ -10,6 +10,6 @@ def test_models_show_reports_this_machine(flashcli_bin, cli_env):
     proc = run_cli(flashcli_bin, cli_env, "models", "show", str(bundle), timeout=120)
     assert proc.returncode == 0, proc.stderr
     out = proc.stdout
-    assert "ref:" in out
+    assert "local_root:" in out
     assert "this machine:" in out
     assert "supported (1)" in out

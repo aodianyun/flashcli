@@ -39,11 +39,11 @@ def test_bundle_validate_all_kinds(flashcli_bin, cli_env, home):
         assert proc.returncode == 0, f"{kind}: {proc.stdout}\n{proc.stderr}"
 
 
-def test_models_show_reports_ref(flashcli_bin, cli_env, home):
+def test_models_show_reports_local_root(flashcli_bin, cli_env, home):
     bundle = FIXTURES / "v4_python_echo"
     proc = run_cli(flashcli_bin, cli_env, "models", "show", str(bundle), timeout=120)
     assert proc.returncode == 0, proc.stderr
-    assert "ref:" in proc.stdout
+    assert "local_root:" in proc.stdout
 
 
 def test_bundle_validate_rejects_broken_manifest(flashcli_bin, cli_env, tmp_path):

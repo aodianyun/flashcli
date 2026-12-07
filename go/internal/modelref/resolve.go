@@ -1,5 +1,5 @@
 // Package modelref resolves a FlashHub model reference to the concrete bundle
-// repository that serves it. The CLI (app install) and the gateway share this
+// repository that serves it. flashserver app install and the gateway share this
 // logic: resolve namespace/name[:version] through the FlashHub model endpoint
 // and never guess by searching.
 package modelref

@@ -1,6 +1,6 @@
-// Package modelrun supervises `flashcli serve` child processes. It is shared by
-// the resident scheduler (flashserver) and by `flashcli app`, so both use the
-// same port allocation, health checks, logging, and stop behavior.
+// Package modelrun supervises `flashcli serve` child processes for the resident
+// scheduler (flashserver): port allocation, health checks, logging, and stop
+// behavior live here.
 package modelrun
 
 import (
@@ -19,9 +19,8 @@ import (
 	"time"
 )
 
-// LogName is the serve log file name for a bundle ref. It is shared by the
-// serve child, `flashcli app logs`, and the daemon log endpoint so the three
-// never disagree about sanitization.
+// LogName is the serve log file name for a bundle ref. The serve child and the
+// daemon log endpoint share it so they never disagree about sanitization.
 func LogName(refStr string) string {
 	return LogNameSuffix(refStr, "")
 }
@@ -32,8 +31,8 @@ func LogNameSuffix(refStr, suffix string) string {
 	return strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(refStr) + suffix + ".log"
 }
 
-// TailLines returns the last n lines of a log file. Shared by `flashcli app
-// logs` and the daemon log endpoint; only the tail window is read.
+// TailLines returns the last n lines of a log file. Used by the daemon log
+// endpoint and the serve launcher; only the tail window is read.
 func TailLines(path string, n int) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {

@@ -68,7 +68,7 @@ type AppState struct {
 	// showing the log and a full-log entry.
 	LastLog []string `json:"last_log,omitempty"`
 
-	// Error keeps the last failure reason for `app status`.
+	// Error keeps the last failure reason for the app status API.
 	Error string `json:"error,omitempty"`
 }
 

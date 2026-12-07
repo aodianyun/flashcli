@@ -496,8 +496,7 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   is install -> prepare -> configure.
 - Setup scripts receive `{base_url}`, `{model}` (the first app-facing model id,
   never the internal bundle ref) and `{api_key}` as command-line arguments;
-  `HOME`/`USERPROFILE` point at the configured client home. The daemon does not
-  export `FLASHCLI_API_BASE`.
+  `HOME`/`USERPROFILE` point at the configured client home.
 - App state does not persist `pid`/child `endpoint` as an inference entry.
 - Desktop management calls use `/api/v1/*`; inference examples use `/v1/*`.
 - Desktop may show preload/unload (disk) and resident status, but offers no

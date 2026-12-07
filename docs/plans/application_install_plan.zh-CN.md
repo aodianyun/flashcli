@@ -4,17 +4,21 @@
 
 > **状态：已实现（v1）。** manifest 规范见
 > [app_manifest_standard.zh-CN.md](../app_manifest_standard.zh-CN.md)（v1，与 FlashHub 实际一致）。
+>
+> **`flashcli app` 命令面已删除。** 应用管理属于 flashserver/桌面端：`/api/v1/apps*`
+> 加桌面「应用」页。下文共享的 `internal/apps` 状态机、registry 和 setup 规则仍然有效；
+> 历史图中的 `CLI` 指现在的桌面/HTTP 客户端。
 
 ## 目标
 
-一条命令完成应用安装、模型准备并保持可用：
+一个动作完成应用安装、模型准备并保持可用（桌面「安装」弹窗或
+`POST /api/v1/apps/{org}/{name}/install`）：
 
-```bash
-flashcli app install xym/workbuddy
+```http
+POST /api/v1/apps/xym/workbuddy/install
 ```
 
-`flashcli` 必须能在**没有** `flashserver` 运行时独立工作；守护进程与 CLI 共用同一套
-Go 实现（`internal/apps`），桌面只通过 HTTP 访问守护进程。
+应用管理由 flashserver 负责，桌面只通过 HTTP 访问；CLI 没有 app 命令。
 
 ## 术语
 
@@ -33,16 +37,13 @@ Go 实现（`internal/apps`），桌面只通过 HTTP 访问守护进程。
 | FlashHub | 应用注册、版本、manifest 校验、元数据 |
 | `internal/apps`（共享） | manifest 使用、安装策略、应用状态、模型准备与生命周期 |
 | `internal/modelrun`（共享） | 监管 `flashcli serve` 子进程（端口、健康、日志、停止） |
-| `flashcli` CLI | 用户交互、确认、退出码、JSON 输出 |
 | `flashserver` | 供桌面使用的 HTTP API；调用同一共享包 |
 | `flashcli-desktop` | 仅 UI；HTTP/WS 访问 `flashserver` |
-
-CLI 的应用操作**不需要**（也不使用）对守护进程的 HTTP 调用。
 
 ## App key
 
 `xym/workbuddy` 解析最新版本；`xym/workbuddy:1.0.0` 固定版本。
-`flashcli app install` 会记录解析出的版本。
+安装接口会记录解析出的版本。
 
 ## Manifest
 
@@ -157,7 +158,7 @@ stateDiagram-v2
 ### 配置脚本（可选）
 
 配置时，host 按 manifest 顺序执行 `setup.scripts`，只执行用户**本次**确认过的脚本。
-确认点是客户端（桌面端应用配置时的确认框，或 CLI 对每个脚本的提示）。每个脚本都会下载、
+确认点是桌面端应用配置时的确认框（每个脚本一次）。每个脚本都会下载、
 校验 `sha256`，并用显式 argv 模板执行
 （`{base_url}` = flashserver 网关、`{model}` = 应用层模型 id、`{api_key}`）。失败会写入应用 job 日志并
 停止后续脚本，但应用保持 `READY`；没有 `setup.scripts` 的应用跳过此步骤。确认的选择
@@ -171,23 +172,24 @@ stateDiagram-v2
 - 重复执行 `app install` 幂等：补齐缺失的准备步骤；只有 `--force` 才会重跑
   安装脚本；安装从不启动模型
 
-## 命令
+## 接口
 
-```bash
-flashcli app list   [--json]
-flashcli app show   <key> [--json]
-flashcli app install <key> [--yes|-y] [--dry-run] [--force]
-                     [--bundle MODEL_ID]... [--no-install] [--no-model]
-flashcli app status <key> [--json]
-flashcli app setup  <key>
-flashcli app logs   <key> [--ref REF] [--lines N] [-f]
-flashcli app uninstall <key> [--yes] [--purge-models]
+历史 `flashcli app ...` 命令已删除，改用 flashserver API 或桌面端：
+
+```text
+GET  /api/v1/apps                          列表
+GET  /api/v1/apps/{org}/{name}             manifest
+POST /api/v1/apps/{org}/{name}/install     安装 / 重新安装
+POST /api/v1/apps/{org}/{name}/setup       配置
+GET  /api/v1/apps/{org}/{name}/status      状态
+POST /api/v1/apps/{org}/{name}/uninstall   卸载
+GET  /api/v1/logs                          模型日志
 ```
 
 规则：
 
 - 任何 shell 执行都要显式确认；`--yes` 免询问；非交互无 `--yes` 时跳过并记 `skipped`
-- URL 由客户端处理：CLI 只打印链接（不下载）；桌面端在用户确认后下载并运行安装包
+- URL 由客户端处理：桌面端在用户确认后下载并运行安装包
   （.exe/.msi → Windows，.dmg/.pkg → macOS），普通页面链接在浏览器打开
 - 应用安装成功后才准备 bundle；安装失败会中止整个流程
 - 模型准备复用 `flashcli pull` 的 `host.Pull` 流程，每次安装/准备都会执行（应用状态
@@ -200,12 +202,11 @@ flashcli app uninstall <key> [--yes] [--purge-models]
 
 ## 入口
 
-CLI、守护进程、桌面端都调用同一个 `internal/apps`，区别只在于「是否执行安装脚本」
+守护进程和桌面端都调用同一个 `internal/apps`，区别只在于「是否执行安装脚本」
 这个决定怎么拿到：
 
 | 入口 | 安装脚本决策 |
 |---|---|
-| `flashcli app install` | 终端上询问 `[y/N]`；`--yes` 直接执行；没有终端且无 `--yes` 时跳过并记录 `skipped` |
 | `flashserver` `POST /api/v1/apps/{org}/{name}/install` | 必须带 `install_command: "run" \| "skip" \| "client"`（否则 400）；作为 `app-install` 作业准备模型，不启动模型 |
 | `flashserver` `POST /api/v1/apps/{org}/{name}/setup` | 写入网关连接、执行 `setup_scripts` + `client_home`（作业 `app-setup`）；不启动模型 |
 | `flashcli-desktop` 应用页 | 「安装」弹窗展示命令：「运行脚本并安装」在**客户端 OS 本地**执行后发 `client`；「跳过脚本安装」发 `skip`；取消则什么也不做。应用配置时询问要执行哪些 setup 脚本；作业进度显示在详情区 |
@@ -216,7 +217,7 @@ CLI、守护进程、桌面端都调用同一个 `internal/apps`，区别只在�
 exe），模型跑在 WSL/守护进程所在主机。因此：
 
 - manifest 的平台校验与命令选择使用**客户端**平台（API 的 `client_os`/`client_arch`，
-  桌面端传自己的 OS/arch）；不传时守护进程回退到自身平台（CLI 行为）。
+  桌面端传自己的 OS/arch）；不传时守护进程回退到自身平台。
 - 安装命令由桌面端自己执行（Windows 用 `powershell -Command`，其他系统用 `sh -c`），
   然后告诉守护进程 `install_command: "client"`；守护进程只记录「已执行」，绝不在
   WSL 里跑客户端 exe。
@@ -228,7 +229,7 @@ exe），模型跑在 WSL/守护进程所在主机。因此：
 
 ## 本地状态
 
-CLI 与守护进程共享 `$FLASHCLI_HOME/flashserver/apps.json`（跨进程文件锁；写入原子
+应用安装与守护进程共享 `$FLASHCLI_HOME/flashserver/apps.json`（跨进程文件锁；写入原子
 rename）：
 
 ```json
@@ -301,5 +302,5 @@ v1 的 manifest 发布 `config: []`，host 不解释它。客户端配置由 `se
 
 ## 里程碑
 
-应用链路已完成：`internal/modelrun`、`internal/apps`、`flashcli app` 命令、
-`/api/v1/apps*` 接口与桌面「应用」页均已实现，并由 T1/T2 和 release gate 覆盖。
+应用链路已完成：`internal/modelrun`、`internal/apps`、`/api/v1/apps*` 接口与桌面
+「应用」页均已实现，并由 T1/T2 和 release gate 覆盖。`flashcli app` 命令已删除。
