@@ -4,18 +4,23 @@
 
 > **Status: implemented (v1).** The manifest schema is specified in
 > [app_manifest_standard.md](../app_manifest_standard.md) (v1, matching FlashHub).
+>
+> **The `flashcli app` command surface was removed.** App management is a
+> flashserver/desktop feature: `/api/v1/apps*` plus the desktop 应用页. The shared
+> `internal/apps` state machine, registry, and setup rules below still apply. In
+> the historical diagrams, `CLI` means the desktop/HTTP client that exists today.
 
 ## Goals
 
-One command installs an application, prepares its models, and leaves them ready:
+One action installs an application, prepares its models, and leaves them ready
+(desktop 安装 dialog or `POST /api/v1/apps/{org}/{name}/install`):
 
-```bash
-flashcli app install xym/workbuddy
+```http
+POST /api/v1/apps/xym/workbuddy/install
 ```
 
-`flashcli` must work **without** a running `flashserver`; the daemon and the CLI
-share one Go implementation (`internal/apps`), and the desktop talks to the
-daemon over HTTP only.
+flashserver owns app management; the desktop talks to it over HTTP only. The
+CLI has no app commands.
 
 ## Terminology
 
@@ -34,16 +39,13 @@ daemon over HTTP only.
 | FlashHub | App registry, versions, manifest validation, metadata |
 | `internal/apps` (shared) | Manifest use, install policy, app state, model preparation and lifecycle |
 | `internal/modelrun` (shared) | Supervising `flashcli serve` children (ports, health, logs, stop) |
-| `flashcli` CLI | User interaction, confirmations, exit codes, JSON output |
 | `flashserver` | HTTP API used by the desktop; calls the same shared package |
 | `flashcli-desktop` | UI only; HTTP/WS to `flashserver` |
-
-No HTTP call from the CLI to the daemon is required (or used) for app operations.
 
 ## App key
 
 `xym/workbuddy` resolves the latest version; `xym/workbuddy:1.0.0` pins it.
-`flashcli app install` records the resolved version.
+The install API records the resolved version.
 
 ## Manifest
 
@@ -169,8 +171,8 @@ used for app models.
 ### Setup scripts (optional)
 
 On setup the host runs the manifest's `setup.scripts` in manifest order for
-the keys the user confirmed **for this run**. The client (the desktop dialog or
-the CLI prompt per script) is the confirmation point. Each script is downloaded,
+the keys the user confirmed **for this run**. The desktop dialog (one
+confirmation per script) is the confirmation point. Each script is downloaded,
 verified against `sha256`, and executed with the explicit argv template
 (`{base_url}` = flashserver gateway, `{model}` = app-facing model id,
 `{api_key}`). A failure is
@@ -187,24 +189,27 @@ persisted for the next setup.
 - Re-running `app install` is idempotent: it fills missing prepare steps and
   only re-runs the install script with `--force`; it never starts models.
 
-## Commands
+## Surfaces
 
-```bash
-flashcli app list   [--json]
-flashcli app show   <key> [--json]
-flashcli app install <key> [--yes|-y] [--dry-run] [--force]
-                     [--bundle MODEL_ID]... [--no-install] [--no-model]
-flashcli app status <key> [--json]
-flashcli app setup  <key>
-flashcli app logs   <key> [--ref REF] [--lines N] [-f]
-flashcli app uninstall <key> [--yes] [--purge-models]
+The historical `flashcli app ...` commands were removed. Use the flashserver
+API or the desktop:
+
+```text
+GET  /api/v1/apps                          list
+GET  /api/v1/apps/{org}/{name}             manifest
+POST /api/v1/apps/{org}/{name}/install     install / reinstall
+POST /api/v1/apps/{org}/{name}/setup       configure
+GET  /api/v1/apps/{org}/{name}/status      state
+POST /api/v1/apps/{org}/{name}/uninstall   uninstall
+GET  /api/v1/logs                          model logs
 ```
 
 Rules:
 
 - Any shell execution requires explicit confirmation; `--yes` runs it without a
   prompt; non-interactive runs without `--yes` skip it and record `skipped`.
-- URLs are handled by the client: the CLI prints the link and never downloads;
+- URLs are handled by the client: the desktop shows the link and never downloads it
+  automatically;
   the desktop, after confirmation, downloads and runs installers
   (.exe/.msi on Windows, .dmg/.pkg on macOS) and opens plain pages in a browser.
 - Bundles are prepared only after the application install succeeded; a failed
@@ -224,12 +229,11 @@ Rules:
 
 ## Entry points
 
-The CLI, the daemon and the desktop all drive the same `internal/apps` service;
-only the way the install-script decision is obtained differs:
+The daemon and the desktop all drive the same `internal/apps` service; only the
+way the install-script decision is obtained differs:
 
 | Entry point | Install-script decision |
 |---|---|
-| `flashcli app install` | asks `[y/N]` on a terminal; `--yes` runs it; no terminal without `--yes` skips and records `skipped` |
 | `flashserver` `POST /api/v1/apps/{org}/{name}/install` | body must carry `install_command: "run" \| "skip" \| "client"` (400 otherwise); runs as job `app-install`, prepares models, never starts them |
 | `flashserver` `POST /api/v1/apps/{org}/{name}/setup` | writes the gateway connection and runs `setup_scripts` + `client_home` (job `app-setup`); never starts a model |
 | `flashcli-desktop` 应用页 | 安装 dialog shows the command; 运行脚本并安装 runs it **on the client OS** and then sends `client`, 跳过脚本安装 sends `skip`, 取消 does nothing; 应用配置 asks which setup scripts to run; job progress is polled into the detail pane |
@@ -242,7 +246,7 @@ run in WSL/the daemon host. Therefore:
 
 - The manifest platform check and command selection use the **client** platform
   (`client_os`/`client_arch` on the API, the desktop's own OS/arch). Without
-  them the daemon falls back to its own platform (CLI behaviour).
+  them the daemon falls back to its own platform.
 - The desktop executes the install command itself (`powershell -Command` on
   Windows, `sh -c` elsewhere) and reports `install_command: "client"`; the
   daemon records the command as executed and never runs a client-side exe.
@@ -256,7 +260,7 @@ installed files.
 
 ## Local state
 
-Shared by the CLI and the daemon at `$FLASHCLI_HOME/flashserver/apps.json`
+Shared by app install and the daemon at `$FLASHCLI_HOME/flashserver/apps.json`
 (cross-process file lock; atomic rename on write):
 
 ```json
@@ -337,5 +341,5 @@ connection. There is no `connection.json` writer.
 ## Milestones
 
 The app pipeline is complete: `internal/modelrun`, `internal/apps`, the
-`flashcli app` commands, the `/api/v1/apps*` handlers and the desktop 应用 page are
-implemented and covered by T1/T2 plus the release gate.
+`/api/v1/apps*` handlers and the desktop 应用 page are implemented and covered by
+T1/T2 plus the release gate. The `flashcli app` commands were removed.

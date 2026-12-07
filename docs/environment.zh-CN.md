@@ -193,7 +193,6 @@ bundle `python_abi` 的解析顺序：
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `FLASHCLI_BIN` | 与 `flashserver` 同目录 | 守护进程启动 serve 子进程时使用的 `flashcli` 二进制；`modelrun` 在二进制不在旁边或 `PATH` 中时也用它。 |
-| `FLASHCLI_API_BASE` | `http://127.0.0.1:8790/v1` | `flashcli app` 写入 setup 的网关地址；仅客户端使用。守护进程通过参数传 `{base_url}`，不导出该变量。 |
 | `FLASHCLI_SETUP_PYTHON` | `python3` / `python` | 运行应用 `setup.scripts` 的解释器；默认解释器无法运行时设置。 |
 
 ## 镜像（国内友好）

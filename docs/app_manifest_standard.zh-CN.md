@@ -109,10 +109,10 @@ bundle 版本是**不可变**的：cache key、marker 和权重 store 都由版�
 1. 发布新的 bundle 版本（例如 `xym/demo:1.0.2`），包含新内容/权重 revision。
 2. 把应用 manifest 的 `model.bundles[].model` 改成新的模型 id；如果流程要求应用
    版本不可变，同时发布新的应用版本。
-3. 重新安装应用（桌面端「重新安装」，或 `flashcli app install <app> --force`）。
+3. 重新安装应用（桌面端「重新安装」，或 `POST /api/v1/apps/{key}/install` 管理接口）。
 
 重新安装会重新拉取 manifest、保留缓存、准备新 bundle；安装**不会启动**模型。随后点
-「应用配置」（或 `flashcli app setup`）针对新的接入地址执行已确认的 setup 脚本；模型
+「应用配置」针对新的接入地址执行已确认的 setup 脚本；模型
 由调度器按需启动。旧缓存不会自动删除，确认不再需要时用
 `flashcli bundle clean --all <old-ref>` 清理。
 
@@ -215,7 +215,7 @@ manifest 刻意**不**定义：
 }
 ```
 
-### CLI 应用（shell 安装）
+### 带 CLI 安装器的应用（shell 安装）
 
 ```json
 {

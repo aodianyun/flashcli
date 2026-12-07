@@ -126,12 +126,12 @@ To update:
 2. Update the application manifest's `model.bundles[].model` to the new model
    ref; publish a new application version if your process treats app versions
    as immutable.
-3. Reinstall the application (`重新安装` in the desktop, or
-   `flashcli app install <app> --force`).
+3. Reinstall the application (`重新安装` in the desktop, or the
+   `POST /api/v1/apps/{key}/install` management endpoint).
 
 Reinstall fetches the current manifest, keeps the caches, and prepares the new
-bundles — install does not start models. Running **应用配置** (`flashcli app
-setup`) afterwards executes the confirmed setup scripts against the gateway;
+bundles — install does not start models. Running **应用配置** afterwards
+executes the confirmed setup scripts against the gateway;
 the scheduler starts models on demand. Old caches are not deleted
 automatically; use `flashcli bundle clean --all <old-ref>` when they are no
 longer needed.
@@ -254,7 +254,7 @@ The manifest deliberately does **not** define:
 }
 ```
 
-### CLI application (shell install)
+### Application with a CLI installer (shell install)
 
 ```json
 {

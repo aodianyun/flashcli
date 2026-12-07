@@ -35,7 +35,7 @@ type CacheFile struct {
 	Models    map[string]CacheEntry `json:"models"`
 }
 
-// DefaultCachePath is shared by the CLI (app install) and flashserver.
+// DefaultCachePath is shared by flashserver app install and the gateway.
 func DefaultCachePath() string {
 	return filepath.Join(paths.Home(), "flashserver", "model-aliases.json")
 }
@@ -318,7 +318,7 @@ func (c *Cache) loadLocked() {
 }
 
 func (c *Cache) saveLocked() {
-	// The daemon and CLI app installs share this file. Merge entries written by
+	// The daemon and app installs share this file. Merge entries written by
 	// another process since this view was loaded instead of replacing them.
 	merged := make(map[string]CacheEntry, len(c.entries))
 	if blob, err := os.ReadFile(c.path); err == nil {

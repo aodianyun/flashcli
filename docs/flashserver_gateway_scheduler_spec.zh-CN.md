@@ -442,7 +442,6 @@ GPU runtime 必填：
   模型，不接收 child endpoint。
 - setup 脚本通过命令行参数获得 `{base_url}`、`{model}`（第一个应用层模型 id，绝不是
   内部 bundle ref）和 `{api_key}`；`HOME`/`USERPROFILE` 指向配置的客户端 home。
-  daemon 不导出 `FLASHCLI_API_BASE`。
 - AppState 不再把 `pid`/child `endpoint` 作为推理入口。
 - 桌面管理调用 `/api/v1/*`，推理示例使用 `/v1/*`。
 - 桌面可显示 preload/unload（磁盘）和 resident 状态，但不提供应用级模型启停。

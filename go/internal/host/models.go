@@ -65,7 +65,8 @@ type Model struct {
 // ModelReady reports whether ref is present in the same local cache view that
 // /api/v1/models serves, with a usable bundle and complete weights. Pull calls
 // this after preparing so a successful pull guarantees the model is visible;
-// callers (CLI pull, app install) do not need their own readiness checks.
+// callers (CLI pull, flashserver app install) do not need their own readiness
+// checks.
 func ModelReady(refStr string) error {
 	return modelReady(refStr, refStr)
 }
@@ -125,6 +126,44 @@ func ListModels() ([]Model, error) {
 		return nil, err
 	}
 	return buildModels(raw), nil
+}
+
+// CachedBundle is one synced bundle for the CLI cache view. The CLI operates on
+// bundle refs only; model identity is a flashserver concept.
+type CachedBundle struct {
+	Ref           string
+	BundleCached  bool
+	WeightsCached bool
+	BundleBytes   int64
+	RuntimeID     string
+	RuntimeBytes  int64
+	WeightsBytes  int64
+	WeightsKey    string
+}
+
+// ListCachedBundles returns one row per cached bundle marker, sorted by bundle
+// ref. Rows are physical caches: there is no model-id grouping and no model
+// identity is exposed, so a bundle synced by ref is always visible.
+func ListCachedBundles() ([]CachedBundle, error) {
+	rows, err := listCachedModels()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CachedBundle, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, CachedBundle{
+			Ref:           m.Ref,
+			BundleCached:  m.BundleCached,
+			WeightsCached: m.WeightsCached,
+			BundleBytes:   m.BundleBytes,
+			RuntimeID:     m.RuntimeID,
+			RuntimeBytes:  m.RuntimeBytes,
+			WeightsBytes:  m.WeightsBytes,
+			WeightsKey:    m.WeightsKey,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
+	return out, nil
 }
 
 // ListModelsForDevice is ListModels restricted to one device tag. Legacy markers

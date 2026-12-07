@@ -29,7 +29,7 @@ every file to its audience and content.
 | [model_bundle_standard.md](model_bundle_standard.md) | integrators | Preset ref syntax + end-user runtime flow |
 | [bundle_publish_standard.md](bundle_publish_standard.md) | bundle authors | **Authoritative** manifest, entry, `.so`, FlashHub layout |
 | [app_manifest_standard.md](app_manifest_standard.md) | app authors / integrators | **Authoritative** FlashHub application manifest (v1): fields, install commands, default models (model ids) |
-| [plans/application_install_plan.md](plans/application_install_plan.md) | maintainers | `flashcli app` install flow, state machine, rollback, commands, milestones |
+| [plans/application_install_plan.md](plans/application_install_plan.md) | maintainers | flashserver/desktop app install flow, state machine, rollback, API, milestones |
 | [bundle_execution_abi.md](bundle_execution_abi.md) | bundle authors | `entry.kind` backends, native process / `.so` contracts, conformance |
 | [bundle_serve_protocols.md](bundle_serve_protocols.md) | bundle authors | **Authoritative** OpenAI/Anthropic serve integration: capabilities, `ServeEngine`, endpoint I/O |
 | [bundle_asr_standard.md](bundle_asr_standard.md) | bundle authors | ASR category supplement: OpenAI-shaped transcription, capability declarations, diarization, limits |

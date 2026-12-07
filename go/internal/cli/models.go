@@ -73,30 +73,30 @@ func modelsListCmd() *cobra.Command {
 		Short: "List locally synced bundles with bundle/runtime/weights disk usage",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
-			models, err := host.ListModels()
+			bundles, err := host.ListCachedBundles()
 			if err != nil {
 				return err
 			}
-			if len(models) == 0 {
-				fmt.Fprintln(out, "No cached presets. Run flashcli run <ref> or flashcli bundle sync <ref>.")
+			if len(bundles) == 0 {
+				fmt.Fprintln(out, "No cached bundles. Run flashcli run <ref> or flashcli bundle sync <ref>.")
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "MODEL\tBUNDLE\tBUNDLE SIZE\tRUNTIME\tRUNTIME SIZE\tWEIGHTS\tWEIGHTS SIZE\tDIR")
-			for _, model := range models {
+			fmt.Fprintln(w, "BUNDLE REF\tBUNDLE\tBUNDLE SIZE\tRUNTIME\tRUNTIME SIZE\tWEIGHTS\tWEIGHTS SIZE\tDIR")
+			for _, bundle := range bundles {
 				bundleState := "missing"
-				if model.BundleCached {
+				if bundle.BundleCached {
 					bundleState = "cached"
 				}
 				weightsState := "missing"
-				if model.WeightsCached {
+				if bundle.WeightsCached {
 					weightsState = "cached"
 				}
-				dir := filepath.ToSlash(filepath.Join(cacheRootDisplay(), "models", filepath.FromSlash(model.WeightsKey)))
+				dir := filepath.ToSlash(filepath.Join(cacheRootDisplay(), "models", filepath.FromSlash(bundle.WeightsKey)))
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					host.PublicModelID(model), bundleState, humanSize(model.BundleBytes),
-					model.RuntimeID, humanSize(model.RuntimeBytes),
-					weightsState, humanSize(model.WeightsBytes), dir)
+					bundle.Ref, bundleState, humanSize(bundle.BundleBytes),
+					bundle.RuntimeID, humanSize(bundle.RuntimeBytes),
+					weightsState, humanSize(bundle.WeightsBytes), dir)
 			}
 			return w.Flush()
 		},
@@ -133,7 +133,7 @@ func modelsEnvsFromMarker(out interface{ Write([]byte) (int, error) }, refStr st
 		fmt.Fprintf(out, "%s: invalid ref — %s\n", refStr, err)
 		return
 	}
-	fmt.Fprintf(out, "%s:\n", refStr)
+	fmt.Fprintf(out, "bundle_ref: %s\n", refStr)
 	fmt.Fprintf(out, "  repo: %s\n", repoURLFor(p))
 
 	br := strOf(marker["bundle_root"])
@@ -288,7 +288,9 @@ func showOne(out interface{ Write([]byte) (int, error) }, refStr string, gpu *pr
 		return err
 	}
 	fmt.Fprintf(out, "flashcli %s\n", version.Version)
-	fmt.Fprintf(out, "ref: %s\n", refStr)
+	if !p.Local {
+		fmt.Fprintf(out, "bundle_ref: %s\n", refStr)
+	}
 	if p.Variant != "" {
 		fmt.Fprintf(out, "variant: %s\n", p.Variant)
 	}

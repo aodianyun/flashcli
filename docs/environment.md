@@ -204,7 +204,6 @@ satisfies `python_abi=312`.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FLASHCLI_BIN` | same directory as `flashserver` | `flashcli` binary the daemon spawns for serve children; also used by `modelrun` when the binary is not beside it or on `PATH`. |
-| `FLASHCLI_API_BASE` | `http://127.0.0.1:8790/v1` | Gateway URL written by `flashcli app` setup; client-side only. The daemon passes `{base_url}` as an argument instead of exporting this variable. |
 | `FLASHCLI_SETUP_PYTHON` | `python3` / `python` | Interpreter used to run application `setup.scripts`; set it when the daemon's default interpreter cannot run the script. |
 
 ## Mirrors (China-friendly)

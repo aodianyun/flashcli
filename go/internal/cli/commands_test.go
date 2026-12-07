@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +29,65 @@ func TestModelsEnvsLocal(t *testing.T) {
 	writeExecBundle(t, bundle)
 	if code := Main([]string{"models", "show", bundle}); code != 0 {
 		t.Fatalf("models show exit = %d", code)
+	}
+}
+
+// The CLI cache view is bundle-ref only: a bundle synced by ref is visible and
+// no model id column is rendered.
+func TestModelsListShowsBundleRefOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	dir := filepath.Join(home, "bundles", "demo", "1.0.0")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker, _ := json.Marshal(map[string]any{"ref": "flashcli-bundle/demo:1.0.0"})
+	if err := os.WriteFile(filepath.Join(dir, ".flashcli_bundle.json"), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := modelsListCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "BUNDLE REF") || !strings.Contains(out, "flashcli-bundle/demo:1.0.0") {
+		t.Fatalf("output is missing the bundle ref:\n%s", out)
+	}
+	if strings.Contains(out, "MODEL") {
+		t.Fatalf("models list must not render a model id column:\n%s", out)
+	}
+}
+
+// models show prints the bundle ref and no model id.
+func TestModelsShowCachedPrintsBundleRef(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	dir := filepath.Join(home, "bundles", "inkling_2_mini", "1.0.0")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker, _ := json.Marshal(map[string]any{
+		"ref":           "flashrt/inkling_2_mini:1.0.0",
+		"model_name":    "thinkingmachines/Inkling-2-Mini",
+		"model_version": "1.0.0",
+	})
+	if err := os.WriteFile(filepath.Join(dir, ".flashcli_bundle.json"), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	if err := showCachedEnvs(&buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "bundle_ref: flashrt/inkling_2_mini:1.0.0") {
+		t.Fatalf("output is missing the bundle ref:\n%s", out)
+	}
+	if strings.Contains(out, "model:") {
+		t.Fatalf("models show must not render a model id:\n%s", out)
 	}
 }
 

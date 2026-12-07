@@ -143,6 +143,28 @@ func TestRecordModelIDKeepsEveryAlias(t *testing.T) {
 	}
 }
 
+// The CLI cache view lists physical bundles by ref, including bundles synced by
+// ref that have no model identity. It never groups by model id.
+func TestListCachedBundlesByRef(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	writeModelMarker(t, "demo/1.0.0", "flashcli-bundle/demo:1.0.0", "")
+	writeModelMarker(t, "inkling_2_mini/1.0.0", "flashrt/inkling_2_mini:1.0.0", "thinkingmachines/Inkling-2-Mini")
+
+	bundles, err := ListCachedBundles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bundles) != 2 {
+		t.Fatalf("bundles = %+v, want one row per cached ref", bundles)
+	}
+	want := []string{"flashcli-bundle/demo:1.0.0", "flashrt/inkling_2_mini:1.0.0"}
+	for i, ref := range want {
+		if bundles[i].Ref != ref {
+			t.Fatalf("bundles[%d] = %q, want %q (rows must be ref-sorted)", i, bundles[i].Ref, ref)
+		}
+	}
+}
+
 func TestModelRefsVersionedAndVersionless(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	const model = "Qwen/Qwen3-ASR-1.7B"

@@ -21,17 +21,5 @@ def test_live_manifest_resolves(flashcli_bin, cli_env, tmp_path):
     proc = run_cli(flashcli_bin, env, "models", "show", REF, timeout=180)
     assert proc.returncode == 0, (proc.stdout + proc.stderr)[-4000:]
     out = proc.stdout
-    assert "ref:" in out
+    assert "bundle_ref:" in out
     assert REF in out
-
-
-def test_live_app_install_dry_run(flashcli_bin, cli_env, tmp_path):
-    env = dict(cli_env)
-    env.pop("FLASHCLI_RUNTIME_ENV_KEY", None)
-    env["FLASHCLI_HOME"] = str(tmp_path / "home")
-    proc = run_cli(flashcli_bin, env, "app", "install", "xym/grok", "--dry-run", timeout=180)
-    assert proc.returncode == 0, (proc.stdout + proc.stderr)[-4000:]
-    out = proc.stdout
-    assert "DRY RUN" in out
-    assert "Models:" in out
-    assert "windows" in out or "linux" in out or "darwin" in out
