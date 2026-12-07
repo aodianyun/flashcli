@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/aodianyun/flashcli/go/internal/device"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
@@ -172,6 +173,12 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 		}
 		if opts.DeviceID == "" {
 			i.printf("warn: could not derive a host device id; WSL will derive it locally\n")
+		}
+		if opts.HardwareVendor == "" && opts.HardwareModel == "" && opts.HardwareSerial == "" {
+			hardware := device.HardwareInfo(ctx)
+			opts.HardwareVendor = hardware.Vendor
+			opts.HardwareModel = hardware.Model
+			opts.HardwareSerial = hardware.Serial
 		}
 		unit := systemdUnit(opts, binDir)
 		if err := writeToWSL(ctx, opts, "/etc/systemd/system/"+opts.ServiceName+".service", []byte(unit), 0o644); err != nil {

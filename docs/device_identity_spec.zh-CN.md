@@ -82,11 +82,16 @@ Windows 负责主机事实并计算最终 ID：
 Windows installer/launcher
   -> 读取 SMBIOS UUID + GPU facts（linux runtime cell key + 物理 GPU UUID）
   -> 计算 device_id
-  -> 写入 WSL service unit 环境 FLASHCLI_DEVICE_ID
+  -> 读取 Windows DMI vendor/model/serial
+  -> 写入 WSL service unit 环境 FLASHCLI_DEVICE_ID 与
+     FLASHCLI_HARDWARE_{VENDOR,MODEL,SERIAL}
 ```
 
 GPU 分量与 WSL 上报的规范化 runtime cell key 一致
 （`sm<cap>-cu<tag>-linux-<arch>`）；当两边能读到同一 host UUID 时，哈希输入与直连 WSL 相同。
+
+WSL 自身的 `/sys/class/dmi/id/*` 是虚拟机 DMI，不是 Windows 主机。Linux 侧优先使用注入的
+`FLASHCLI_HARDWARE_*`；直连 WSL/原生 Linux 才读取本机 DMI。
 
 flashserver 直接使用注入值，不再重算。删除并重装 WSL 发行版后 ID 不变。该 ID 是
 service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需重新运行 setup，让注入
