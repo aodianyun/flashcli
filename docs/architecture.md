@@ -53,14 +53,14 @@ The overview is a hand-laid SVG. Every flow diagram is generated from a Graphviz
 
 **Dependency isolation:** the host never installs into the bundle venv except `flashcli-bundle[infer]` and manifest `python_dependencies`. Weight download runs on the **host** only; the bundle infer subprocess resolves cached or bundle-local paths only (`HF_HUB_OFFLINE=1`).
 
-## Shared host services (CLI + flashserver)
+## Shared host and service modules (CLI + flashserver)
 
-`flashcli` (CLI) and `flashserver` (resident daemon) are two frontends over the same on-disk state. **Any behavior needed by both MUST be implemented once in a shared package and called from both**; a second implementation in `go/internal/cli` or `go/internal/server` is a defect, even if the two copies agree today.
+`flashcli` (CLI) and `flashserver` (resident daemon) are two frontends over the same on-disk state. **Any behavior needed by both MUST be implemented once in a shared package and called from both**; a second implementation in `go/internal/cli` or `go/internal/server` is a defect, even if the two copies agree today. A `—` in the CLI column means the module is server-only and is exposed through flashserver/desktop.
 
 | Capability | Shared API | CLI use | flashserver use |
 |------------|------------|---------|-----------------|
 | Pull / runtime + venv preparation / weights / readiness | `host.Pull`, `host.EnsureRuntime`, `host.ResolveWeights`, `host.ModelReady` | `flashcli pull`, `run`/`serve` | `/api/v1/models/preload`, app prepare, Manager |
-| Serve log name / tail / readiness | `modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy` | serve child | `/api/v1/logs`, Manager/scheduler |
+| Serve log name / tail / readiness | `modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy` | — | `/api/v1/logs`, Manager/scheduler |
 | App manifest / installed list / install / setup / state | `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`) | — | `/api/v1/apps`, gateway setup |
 | Model id -> bundle ref + device-scoped alias cache | `modelref.Resolve`, `modelref.Cache` | — | `/v1` model resolution |
 | Cache areas + unique allocated bytes | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
