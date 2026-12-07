@@ -229,8 +229,9 @@ Per-model parameters come from the bundle's `serve_options` in
 - Empty option values use bundle defaults; non-empty values are appended as
   `--flag value` to `flashcli serve`. Host-level `host`/`ip`/`port` entries are
   represented by the fields above and are not added twice.
-- Values are stored in `$FLASHCLI_HOME/flashserver/serve-options.json` (CLI, API,
-  and desktop share it); saving takes effect on the next resident start.
+- Values are stored in `$FLASHCLI_HOME/flashserver/serve-options.json` (the API
+  and desktop share it; the CLI writes no serve options); saving takes effect on
+  the next resident start.
 
 Only the flashserver gateway (`addr`, `public_host`, optional `token`) is a LAN
 surface. To reach it from other devices:

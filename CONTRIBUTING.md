@@ -120,7 +120,7 @@ Layout: `go/cmd/{flashcli,flashserver,flashserver-setup,flashserver-agent}` (ent
 - Add/extend tests in `go/internal/host` and the relevant CLI command tests (`du`, `models list`, `bundle clean`). `go test ./...` must pass.
 - `flashcli cache clean` removes only the shared cache group (downloads, base Python, uv) and matches `/v1/storage/clean {"targets":["cache"]}`. Model bundles/weights/runtimes belong to `flashcli bundle clean` / `/v1/models/clean`; shared weights/runtime stay while another cached ref references them.
 
-Architecture rule: [docs/architecture.md](docs/architecture.md) → Shared host services; placement checklist: [docs/module_layers.md](docs/module_layers.md).
+Architecture rule: [docs/architecture.md](docs/architecture.md) → Shared host and service modules; placement checklist: [docs/module_layers.md](docs/module_layers.md).
 
 ## Git workflow
 
@@ -362,15 +362,15 @@ Any behavior needed by both `go/internal/cli` and `go/internal/server` **must be
 
 | Shared concern | Canonical implementation |
 |---|---|
-| Pull / runtime+venv preparation / weights / readiness | `host.Pull`, `host.EnsureRuntime`, `host.ResolveWeights`, `host.ModelReady` |
+| Pull / runtime+venv preparation / weights / readiness | `host.Pull`, `host.EnsureRuntime`, `host.EnsureRuntimeForRun`, `host.ResolveWeights`, `host.ModelReady` |
 | Cache discovery, keys, sizes, cleanup | `host.*` |
-| Serve log name / tail / readiness | `modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy` |
+| Serve log name / tail / readiness (flashserver-only) | `modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy` |
 | App manifest / installed list / install / setup / state (flashserver-only) | `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`), `apps.Registry` |
 | Model-id view / cached refs / alias routing (flashserver-only) | `modelview.ListModels`, `modelview.ModelRefs`, `modelview.PreferredModelRef`, `modelview.PublicModelID` |
 | Manifest/env/variant/entry resolution | `manifest.*`, `host.ApplyEnv` |
 | GPU / system probes | `gpu.*`, `preflight.*`, `host.EnsureSystemRequirements` |
 
-Before adding code, search for an existing shared function; if the behavior is missing, add it to the shared package first. `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Full rules: [docs/architecture.md → Shared host services](docs/architecture.md#shared-host-services-cli--flashserver).
+Before adding code, search for an existing shared function; if the behavior is missing, add it to the shared package first. `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Full rules: [docs/architecture.md → Shared host and service modules](docs/architecture.md#shared-host-and-service-modules-cli--flashserver).
 
 App management is part of this contract:
 

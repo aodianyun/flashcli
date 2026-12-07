@@ -31,7 +31,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 3. **manifest-first + 分包下载** — 先拉 manifest → 解析本机对应的 environment → 下载公共文件，以及只下载该 environment 声明的 runtime 目录 → 再 preflight 选中的 cell。
 4. **固定 Python ABI** — 每个 bundle 一个 venv（`python_abi`）；CLI 准备完成后 **re-exec** 进 bundle venv。
 5. **单一 Go 主机** — 主机为 `go/` 静态二进制；bundle venv 仅 pip **`flashcli-bundle[infer]`**（protocol + infer）。
-6. **一条命令** — `flashcli run <preset>` 串联：sync → 权重（主机缺失则下载，含 `post_pull`）→ venv/依赖 → CUDA userland → bundle venv 内离线推理。
+6. **一条命令** — `flashcli run <ref>` 串联：sync → 权重（主机缺失则下载，含 `post_pull`）→ venv/依赖 → CUDA userland → bundle venv 内离线推理。
 7. **单一 host 缓存层** — `go/internal/host` 是缓存发现、权重 key/就绪判断、runtime ID/路径、磁盘统计、ref 路径解析和清理的唯一实现。`flashcli` 与 `flashserver` 只是前端：解析输入、调用 `host`、格式化/传输结果；不得各自重写这些检查。
 
 ### 模块放哪（必读）
@@ -58,14 +58,14 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 
 | 能力 | 共享 API | CLI | flashserver |
 |------|----------|-----|-------------|
-| Pull / 运行时 + venv 准备 / 权重 / 就绪 | `host.Pull`、`host.EnsureRuntime`、`host.ResolveWeights`、`host.ModelReady` | `flashcli pull`、`run`/`serve` | `/api/v1/models/preload`、应用准备、Manager |
+| Pull / 运行时 + venv 准备 / 权重 / 就绪 | `host.Pull`、`host.EnsureRuntime`、`host.EnsureRuntimeForRun`、`host.ResolveWeights`、`host.ModelReady` | `flashcli pull`、`run`/`serve` | `/api/v1/models/preload`、应用准备、Manager |
 | Serve 日志名 / tail / 就绪 | `modelrun.LogName`、`modelrun.TailLines`、`modelrun.WaitHealthy` | — | `/api/v1/logs`、Manager/调度器 |
 | 应用 manifest / 已安装列表 / 安装 / 配置 / 状态 | `apps.Service`（`Manifest`、`Installed`、`Install`、`Setup`、`Status`、`Uninstall`） | — | `/api/v1/apps`、网关 setup |
 | model id -> bundle ref + 按 device 失效的 alias 缓存 | `modelref.Resolve`、`modelref.Cache` | — | `/v1` 模型解析 |
 | 缓存区域 + 唯一分配字节 | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
 | 缓存 bundle 行、大小、就绪、运行时字节 | `host.ListBundleRows()`、`host.ListCachedBundles()` | `flashcli models list`（ref 视图） | `GET /api/v1/models` |
 | model id 视图 / 缓存 ref / alias 路由 | `modelview.ListModels`、`modelview.ModelRefs`、`modelview.PreferredModelRef`、`modelview.PublicModelID` | — | `/api/v1/models`、Manager/调度器 |
-| Bundle 可用性 / serve 能力 | `host.BundleRootUsable`、`host.ListModels` | `models list/show` | `/api/v1/models` |
+| Bundle 可用性 / serve 能力 | `host.BundleRootUsable`，以及 `host.ListBundleRows` 的 `Serve`/`Capabilities` | `models list/show` | `GET /api/v1/models` |
 | 权重 key + 就绪 | `host.MarkerWeightsKey`、`host.WeightsInfo`、`host.WeightsCachedForMarker` | `models list/show` | `/api/v1/models` |
 | 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理 |
 | 清理路径选择 + 删除 | `host.RefPaths`、`host.RuntimePaths`、`host.OrphanPaths`、`host.AllDataPaths`、`host.SharedCachePaths`、`host.RemovePaths` | `flashcli bundle clean`、`flashcli cache clean` | `/api/v1/models/clean`、`/api/v1/storage/clean` |
@@ -76,7 +76,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 
 - **禁止**在 `go/internal/cli` 或 `go/internal/server` 再写 marker 遍历、权重就绪判断、目录大小遍历、清理路径解析、pull 编排、日志名/tail、健康等待循环、应用状态判定。
 - 新行为只在共享包实现一次，再由两个前端暴露；表格、颜色、提示等纯展示逻辑留在前端。
-- **Pull/准备只有一条流水线**：`flashcli pull`、`/api/v1/models/preload`、应用准备都走 `host.Pull`；`host.EnsureRuntime` 负责运行时/venv 准备，必须与 `flashcli serve` 保持一致（系统能力、协议缓存 schema、CUDA）。
+- **Pull/准备只有一条流水线**：`flashcli pull`、`/api/v1/models/preload`、应用准备都走 `host.Pull`；`host.EnsureRuntime` 负责 pull 的运行时/venv 准备，`host.EnsureRuntimeForRun` 是 `flashcli run`/`serve` 立即执行 Python 时的同一步骤（保留 `FLASHCLI_SKIP_VENV_SETUP`/`FLASHCLI_FORCE_VENV` 处理）。二者都必须与 daemon 的 serve 路径保持一致（系统能力、协议缓存 schema、CUDA）。
 - **Serve 子进程**的日志命名/尾部读取统一用 `modelrun.LogName`/`modelrun.TailLines`，就绪等待统一用 `modelrun.WaitHealthy`。日志目录固定为 `~/.flashcli/logs/serve`（配置 `log_dir` 可覆盖），daemon 的 `/api/v1/logs` 读取同一路径。
 - **应用安装/配置/状态判定**只在 `apps`（`Service.Manifest`、`Service.Installed`、`Service.Status`、`Registry`）实现，daemon 和桌面端不得各自推导。
 - **就绪由 pull 证明**：`host.ModelReady` 是唯一的本地缓存就绪判断，由 `host.Pull` 强制执行。应用安装/预加载只能调用 pull，不得另写就绪判断。
