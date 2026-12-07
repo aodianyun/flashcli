@@ -193,7 +193,9 @@ func (c *Client) listModelsOnce(ctx context.Context, deviceID, search string, ta
 }
 
 // GetModel resolves one model_name to a concrete public repository/version.
-func (c *Client) GetModel(ctx context.Context, namespace, model, version, repo string) (Repository, error) {
+// deviceID is optional; when set, FlashHub selects the candidate bundle whose
+// GPU/runtime matches that device.
+func (c *Client) GetModel(ctx context.Context, namespace, model, version, repo, deviceID string) (Repository, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	base := WebAPIBase() + "/models/" + url.PathEscape(strings.Trim(namespace, "/")) + "/" + url.PathEscape(strings.Trim(model, "/"))
@@ -208,6 +210,9 @@ func (c *Client) GetModel(ctx context.Context, namespace, model, version, repo s
 	if repo = strings.TrimSpace(repo); repo != "" {
 		q.Set("repo", repo)
 	}
+	if deviceID = strings.TrimSpace(deviceID); deviceID != "" {
+		q.Set("device_id", deviceID)
+	}
 	u.RawQuery = q.Encode()
 
 	var out Repository
@@ -218,20 +223,46 @@ func (c *Client) GetModel(ctx context.Context, namespace, model, version, repo s
 	return out, nil
 }
 
+// DeviceReport is the PUT /devices/{device_id} payload. Hardware fields are
+// optional; FlashHub only accepts them as a pair (vendor + model).
+type DeviceReport struct {
+	GPUModel       string
+	DeviceName     string
+	CLIVersion     string
+	HardwareVendor string
+	HardwareModel  string
+	HardwareSerial string
+}
+
 // PutDevice reports this host to FlashHub. It is idempotent.
-func (c *Client) PutDevice(ctx context.Context, deviceID, gpuModel, deviceName, cliVersion string) error {
+func (c *Client) PutDevice(ctx context.Context, deviceID string, report DeviceReport) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	body, err := json.Marshal(map[string]string{
-		"gpu_model":   strings.TrimSpace(gpuModel),
-		"device_name": strings.TrimSpace(deviceName),
-		"cli_version": strings.TrimSpace(cliVersion),
-	})
+	body := map[string]any{}
+	if v := strings.TrimSpace(report.GPUModel); v != "" {
+		body["gpu_model"] = v
+	}
+	if v := strings.TrimSpace(report.DeviceName); v != "" {
+		body["device_name"] = v
+	}
+	if v := strings.TrimSpace(report.CLIVersion); v != "" {
+		body["cli_version"] = v
+	}
+	vendor := strings.TrimSpace(report.HardwareVendor)
+	model := strings.TrimSpace(report.HardwareModel)
+	if vendor != "" && model != "" {
+		hardware := map[string]string{"vendor": vendor, "model": model}
+		if serial := strings.TrimSpace(report.HardwareSerial); serial != "" {
+			hardware["serial"] = serial
+		}
+		body["hardware"] = hardware
+	}
+	blob, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
 	rawURL := WebAPIBase() + "/devices/" + url.PathEscape(strings.TrimSpace(deviceID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, rawURL, strings.NewReader(string(body)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, rawURL, strings.NewReader(string(blob)))
 	if err != nil {
 		return err
 	}

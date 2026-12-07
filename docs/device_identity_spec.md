@@ -10,9 +10,10 @@ id mapping used by flashserver. Device identity is never exposed to clients.
 | Name | Visibility | Purpose |
 |---|---|---|
 | `device_uuid` | internal only | stable host identity material; never sent to FlashHub |
-| `device_id` | internal only | opaque `flc_...` id sent to `/devices/{id}` and `/models?device_id=` |
+| `device_id` | internal only | opaque `flc_...` id sent to `/devices/{id}` and the model-catalog `device_id` query |
 | `gpu_uuid` | internal only | physical GPU identity used by the device hash |
 | `gpu_model` | reported | normalized host GPU model, e.g. `sm89-cu130-linux-x86_64` |
+| `hardware` | reported (not identity) | raw DMI vendor/model/serial sent to FlashHub; normalized server-side and never exposed by public APIs |
 
 External clients never send or receive `device_id`. Desktop and OpenAI clients
 call flashserver only; flashserver is the only FlashHub client.
@@ -117,11 +118,14 @@ the direct-WSL path.
 
 - Start: asynchronous `PUT /api/v1/devices/{device_id}` with the runtime key
   (`gpu_model`: GPU cell key, or `cpu-<os>-<arch>` on CPU-only hosts),
-  `device_name`, and `cli_version`.
-- Catalog: `GET /api/v1/models?device_id=<id>`; without an id, call
-  `GET /api/v1/models` without the parameter. When FlashHub reports the device
-  as unbound (`organization_id: 0`), the result is an empty model list; there
-  is no public-catalog fallback.
+  `device_name`, `cli_version`, and the optional raw DMI
+  `hardware: {vendor, model, serial}`. Vendor and model are sent together;
+  serial is optional. FlashHub normalizes the values and uses the whole-machine
+  model before the GPU tag for organization matching.
+- Catalog: `GET /api/v1/models/{namespace}/{model}?device_id=<id>` (plus
+  optional `version`/`repo`); without an id, omit the parameter. When FlashHub
+  reports the device as unbound (`organization_id: 0`), the model list is
+  empty; there is no public-catalog fallback.
 - A report failure never blocks the gateway.
 - A device id change invalidates the model alias cache.
 

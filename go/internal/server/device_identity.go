@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/device"
+	"github.com/aodianyun/flashcli/go/internal/flashhub"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
@@ -99,9 +100,18 @@ func (s *Server) reportDevice(ctx context.Context) {
 	}
 	hostname, _ := os.Hostname()
 	gpuModel := reportModel(identity)
-	if err := s.Catalog.PutDevice(ctx, identity.ID, gpuModel, hostname, version.Version); err != nil {
+	hardware := device.HardwareInfo(ctx)
+	report := flashhub.DeviceReport{
+		GPUModel:       gpuModel,
+		DeviceName:     hostname,
+		CLIVersion:     version.Version,
+		HardwareVendor: hardware.Vendor,
+		HardwareModel:  hardware.Model,
+		HardwareSerial: hardware.Serial,
+	}
+	if err := s.Catalog.PutDevice(ctx, identity.ID, report); err != nil {
 		log.Printf("device report failed: %v", err)
 		return
 	}
-	log.Printf("device report ok id=%s gpu_model=%s", identity.ID, gpuModel)
+	log.Printf("device report ok id=%s gpu_model=%s hardware=%s/%s", identity.ID, gpuModel, hardware.Vendor, hardware.Model)
 }

@@ -17,10 +17,11 @@ import (
 )
 
 type resolverCatalog struct {
-	calls  int
-	err    error
-	detail flashhub.Repository
-	list   []flashhub.Repository
+	calls     int
+	err       error
+	detail    flashhub.Repository
+	list      []flashhub.Repository
+	deviceIDs []string
 }
 
 func (c *resolverCatalog) ListModels(context.Context, string, string, int, string, int, int) ([]flashhub.Repository, int, int, error) {
@@ -29,8 +30,9 @@ func (c *resolverCatalog) ListModels(context.Context, string, string, int, strin
 	}
 	return nil, 0, 0, nil
 }
-func (c *resolverCatalog) GetModel(context.Context, string, string, string, string) (flashhub.Repository, error) {
+func (c *resolverCatalog) GetModel(_ context.Context, _, _, _, _, deviceID string) (flashhub.Repository, error) {
 	c.calls++
+	c.deviceIDs = append(c.deviceIDs, deviceID)
 	if c.err != nil {
 		return flashhub.Repository{}, c.err
 	}
@@ -46,7 +48,7 @@ func (identityCatalog) ListModels(context.Context, string, string, int, string, 
 	return nil, 0, 0, nil
 }
 
-func (identityCatalog) GetModel(_ context.Context, namespace, model, version, _ string) (flashhub.Repository, error) {
+func (identityCatalog) GetModel(_ context.Context, namespace, model, version, _, _ string) (flashhub.Repository, error) {
 	if version == "" {
 		version = "1.0.0"
 	}
@@ -60,12 +62,12 @@ func (identityCatalog) GetModel(_ context.Context, namespace, model, version, _ 
 }
 
 func (identityCatalog) ListTags(context.Context) ([]flashhub.Tag, error) { return nil, nil }
-func (identityCatalog) PutDevice(context.Context, string, string, string, string) error {
+func (identityCatalog) PutDevice(context.Context, string, flashhub.DeviceReport) error {
 	return nil
 }
 
 func (c *resolverCatalog) ListTags(context.Context) ([]flashhub.Tag, error) { return nil, nil }
-func (c *resolverCatalog) PutDevice(context.Context, string, string, string, string) error {
+func (c *resolverCatalog) PutDevice(context.Context, string, flashhub.DeviceReport) error {
 	return nil
 }
 
@@ -88,6 +90,9 @@ func TestResolveModelBundleRefAndUpstream(t *testing.T) {
 	}
 	if catalog.calls != 1 {
 		t.Fatalf("catalog calls = %d", catalog.calls)
+	}
+	if len(catalog.deviceIDs) != 1 || catalog.deviceIDs[0] != "flc_test" {
+		t.Fatalf("catalog device ids = %v", catalog.deviceIDs)
 	}
 
 	got, fail := s.resolveModel(context.Background(), "Qwen/Qwen3-8B", "", "")

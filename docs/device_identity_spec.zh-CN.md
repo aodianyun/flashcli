@@ -9,9 +9,10 @@
 | 名称 | 可见性 | 用途 |
 |---|---|---|
 | `device_uuid` | 仅内部 | 稳定主机身份原料，不发送给 FlashHub |
-| `device_id` | 仅内部 | 不透明的 `flc_...`，用于 `/devices/{id}` 与 `/models?device_id=` |
+| `device_id` | 仅内部 | 不透明的 `flc_...`，用于 `/devices/{id}` 与模型 catalog 的 `device_id` 查询 |
 | `gpu_uuid` | 仅内部 | 物理 GPU 身份，参与 device_id 哈希 |
 | `gpu_model` | 会上报 | 规范化 GPU 型号，如 `sm89-cu130-linux-x86_64` |
+| `hardware` | 会上报（非身份） | 原始 DMI vendor/model/serial，交给 FlashHub 归一；不会通过公开 API 暴露 |
 
 外部客户端不发送、也不接收 `device_id`。desktop 和 OpenAI 客户端只访问 flashserver；只有 flashserver 访问 FlashHub。
 
@@ -97,9 +98,9 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 
 ## 8. 出站行为
 
-- 启动：异步 `PUT /api/v1/devices/{device_id}`，上报运行时 key（`gpu_model`：GPU 运行时 key，纯 CPU 为 `cpu-<os>-<arch>`）、`device_name`、`cli_version`。
-- 目录：`GET /api/v1/models?device_id=<id>`；无 ID 时调用不带参数的 `GET /api/v1/models`。
-  FlashHub 返回设备未绑定（`organization_id: 0`）时返回空模型列表，不回退到公共目录。
+- 启动：异步 `PUT /api/v1/devices/{device_id}`，上报运行时 key（`gpu_model`：GPU 运行时 key，纯 CPU 为 `cpu-<os>-<arch>`）、`device_name`、`cli_version`，以及可选的原始 DMI `hardware: {vendor, model, serial}`。vendor 与 model 必须成对；serial 可选。FlashHub 负责归一，并优先用整机型号、其次用 GPU 标签匹配组织。
+- 目录：`GET /api/v1/models/{namespace}/{model}?device_id=<id>`（可再加 `version`/`repo`）；无 ID 时不带该参数。
+  FlashHub 返回设备未绑定（`organization_id: 0`）时模型列表为空，不回退到公共目录。
 - 上报失败不阻塞网关。
 - device_id 变化时清空模型 alias 缓存。
 
