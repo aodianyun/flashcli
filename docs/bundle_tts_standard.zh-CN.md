@@ -94,12 +94,12 @@ from flashcli_bundle.protocol import SpeechRequest, SpeechResult
 | 请求字段 | 必填 | 规则 | 客户端看到 |
 |---|---|---|---|
 | `input` | **是** | 1–4096 码点，不能为空白 | `400 invalid_value` / `string_above_max_length`，`param: input` |
-| `reference_audio` | **是** | 服务端绝对路径，≤10 MiB，可解码，≤60 秒 | `400 missing_required_parameter`（聚合）· `413 request_too_large` · `400 invalid_value` |
-| `reference_text` | **是** | 1–2000 码点，与音频逐字一致 | `400 missing_required_parameter`（聚合）/ `string_above_max_length` |
-| `language` | **是** | 在模型声明的集合内 | `400 missing_required_parameter`（聚合）/ `invalid_value` |
+| `reference_audio` | **是** | 服务端绝对路径，≤10 MiB，可解码，≤60 秒 | `400 missing_required_parameter`，`param: reference_audio`（与其他缺失项聚合）· `413 request_too_large` · `400 invalid_value` |
+| `reference_text` | **是** | 1–2000 码点，与音频逐字一致 | `400 missing_required_parameter`，`param: reference_text`（聚合）/ `string_above_max_length` |
+| `language` | **是** | 在模型声明的集合内 | `400 missing_required_parameter`，`param: language`（聚合）/ `invalid_value` |
 | `model` | OpenAI：是 | 接受，但从不读取、从不校验 | 始终 `200` |
 | `voice` | OpenAI：是 | 接受并**丢弃**（字符串或对象；不得 `str()`，不得按值记日志） | 始终 `200` |
-| `response_format` | 否（`mp3`） | 六种取值之一（§4） | `400 unsupported_value`，`param: response_format` |
+| `response_format` | 否（`mp3`） | 六种取值之一（§4） | `400 invalid_value`（不在枚举里）/ `400 unsupported_value`（合法但本机不可编码），`param: response_format` |
 | `speed` | 否（`1.0`） | 0.25–4.0，且为有限数 | `400 invalid_value`，`param: speed` |
 | `instructions` | 否 | 非空 → 拒绝 | `400 unsupported_parameter`，`param: instructions` |
 | `stream_format` | 否（`audio`） | `"sse"` → 拒绝 | `400 unsupported_value`，`param: stream_format` |
@@ -108,7 +108,7 @@ from flashcli_bundle.protocol import SpeechRequest, SpeechResult
 规则
 
 1. **必填 = 不可省略**：`input` 与三个扩展字段。`model`/`voice` 虽为 OpenAI 必填，但本服务接受并忽略 —— 对它们严格会让所有标准客户端失败。
-2. **扩展字段是 JSON 顶层成员**；`extra_body` 是 SDK 的参数名，永远不是线上字段。嵌套的 `extras`/`extra_body` 对象会被拒绝，`400` 并指出该键。扩展字段缺失时只返回**一条聚合的** `400 missing_required_parameter`（`param: null`），`message` 中列出全部缺失字段。
+2. **扩展字段是 JSON 顶层成员**；`extra_body` 是 SDK 的参数名，永远不是线上字段。嵌套的 `extras`/`extra_body` 对象会被拒绝，`400` 并指出该键。扩展字段缺失时只返回**一条聚合的** `400 missing_required_parameter`：`param` 为固定顺序 `reference_audio` → `reference_text` → `language` 中的**首个**缺失字段，`message` 列出全部缺失字段。
 3. **绝不能静默忽略“要求了我们不具备的行为”的取值**（`instructions: "nervous"`、`stream_format: "sse"`），必须拒绝。只有当取值与我们的固定行为等价时才可忽略（`stream_format: "audio"`）。
 4. **所有校验都在 `engine.synthesize()` 之前完成**，顺序自便 —— 一个拼写错误不应付出一次生成的代价。
 
@@ -118,7 +118,8 @@ from flashcli_bundle.protocol import SpeechRequest, SpeechResult
 |---|---|---|
 | `instructions` 非空 | 无风格控制能力 | `unsupported_parameter` / `instructions` |
 | `stream_format: "sse"` | 协议 1 只能返回完整音频 | `unsupported_value` / `stream_format` |
-| `response_format` 未知或本机不可编码 | 见 §4 | `unsupported_value` / `response_format` |
+| `response_format` 不在六个取值内 | 属于拼错，不是能力缺失 | `invalid_value` / `response_format` |
+| `response_format` 合法但本机不可编码（无 `ffmpeg`） | 部署限制 | `unsupported_value` / `response_format` |
 | `speed` 超出 0.25–4.0，或 `NaN`/`±Inf` | 按设计不做夹取 | `invalid_value` / `speed` |
 | `language` 不在声明集合内 | 引擎需要封闭集合 | `invalid_value` / `language` |
 
@@ -144,11 +145,12 @@ from flashcli_bundle.protocol import SpeechRequest, SpeechResult
 
    | HTTP | `code` | `param` | 何时 |
    |---|---|---|---|
-   | 400 | `missing_required_parameter` | `null` | 三个扩展字段有任一缺失（**一条**聚合错误，列出全部） |
+   | 400 | `missing_required_parameter` | `reference_audio` · `reference_text` · `language` 中首个缺失项 | 任一扩展字段缺失（**一条**聚合错误，列出全部） |
    | 400 | `invalid_value` | `input` · `speed` · `language` · `reference_audio` | `input` 为空白；`speed` 越界或非有限数；语种未声明；参考音频路径不可用 |
    | 400 | `string_above_max_length` | `input` · `reference_text` | > 4096 / > 2000 码点 |
    | 413 | `request_too_large` | `reference_audio` | 参考音频 > 10 MiB |
-   | 400 | `unsupported_value` | `response_format` · `stream_format` | 格式未知/不可用；`sse` |
+   | 400 | `invalid_value` | `response_format` | 取值不在六值枚举内 |
+   | 400 | `unsupported_value` | `response_format` · `stream_format` | 取值合法但本机不可编码；`sse` |
    | 400 | `unsupported_parameter` | `instructions` | 非空 |
 
    其余 —— `401`、`404 model_not_found`、`429`、`500 server_error`，以及请求体无法解析时的 `400 invalid_json` —— 都由宿主产生，bundle 不产生。两份文档在上表六个 `code` 上重叠，必须保持一致（`TTS_API_REFERENCE.md` §3.4）。
@@ -177,7 +179,7 @@ bundle 必须为六种取值分别返回字节与精确的 MIME 类型。源波�
 
 - `wav`/`flac`/`pcm` 只需 `soundfile`。`mp3`/`opus`/`aac` 需要 `ffmpeg` —— 这是**第三方**依赖：不得随 bundle 携带二进制、不得 `apt-get`、不得 `import ffmpeg`。用 `shutil.which("ffmpeg")` 解析。
 - 没有 `ffmpeg` → 这三种返回 `400 unsupported_value` 并列出可用格式。**绝不**退回 `wav`：否则客户端会把 wav 字节写进 `.mp3` 文件。
-- 两条不同的消息，`code` 相同：名称未知 → `response_format 'x' is not supported. Valid values: …`；名称合法但本机不可用 → `response_format 'mp3' is not available on this server. Available: …`。两者都不得出现 `ffmpeg`、路径或二进制名。
+- 两种不同结果，因为客户端要做的动作不同：名称未知 → `400 invalid_value` + `response_format 'x' is not supported. Valid values: …`（改拼写）；名称合法但本机不可用 → `400 unsupported_value` + `response_format 'mp3' is not available on this server. Available: …`（换格式）。两者都不得出现 `ffmpeg`、路径或二进制名。
 - 可用性在**启动时一次性判定**（记一行日志）；`encode()` 不得每个请求都去 shell 询问。
 - `speed`（保持音高的时间伸缩）在此处应用，绝不在 `engine.py` 中。它只在 `speech()` 里校验一次；`encode()` 信任其输入。
 - 参考音频必须可解码：在 `synthesize()` **之前**探测。不可解码 → `400`，绝不是 `500`（按扩展名/MIME 判断不算校验 —— 要解码内容）。
@@ -342,12 +344,12 @@ file /tmp/t.wav                    # RIFF, 24000 Hz, mono
       一次生成（证明没有发生 GPU 计算）
 - [ ] `instructions: "cheerful"` → `400 unsupported_parameter`；`stream_format: "sse"` →
       `400 unsupported_value`（两者均带 `param`）；`stream_format: "audio"` → `200`
-- [ ] 三个扩展字段全部缺失 → **一条** `400 missing_required_parameter`，`param: null`，
-      `message` 列出全部三个
+- [ ] 三个扩展字段全部缺失 → **一条** `400 missing_required_parameter`，`param: reference_audio`
+      （首个缺失项），`message` 列出全部三个
 - [ ] 多余未知顶层键（`"foo": 1`）→ `200`（未知键正是扩展字段的传输通道）
-- [ ] `response_format: "ogg"` → `is not supported. Valid values: …`；无 `ffmpeg` 时
-      `"mp3"` → `is not available on this server. Available: wav, flac, pcm`，且**绝不**在 `200`
-      下返回 wav 内容
+- [ ] `response_format: "ogg"` → `400 invalid_value` + `is not supported. Valid values: …`；无
+      `ffmpeg` 时 `"mp3"` → `400 unsupported_value` + `is not available on this server. Available: …`，
+      且**绝不**在 `200` 下返回 wav 内容
 - [ ] `response_format: "opus"` → `Content-Type: audio/opus`（不是 `audio/ogg`）；`wav`/`pcm`
       为 24 kHz 单声道
 - [ ] 错误的 `reference_audio`（相对路径 / `~` / URL / 目录 / FIFO / 不可解码 / >60 秒）→ 在任何
@@ -429,6 +431,14 @@ REF_TEXT_MAX = 2000
 REF_MAX_MB = 10
 REF_MAX_SECONDS = 60
 
+#: Languages this model accepts (keep in sync with the bundle doc, §3.1).
+LANGUAGES = ("zh", "en", "ja", "ko", "auto")
+
+
+def _error(status: int, code: str, param: Optional[str], message: str) -> HTTPException:
+    """Error carrying the machine-readable code plus the offending field."""
+    return HTTPException(status, {"message": message, "code": code, "param": param})
+
 
 class ServeEngine:
     """Host-loaded engine: load → warmup → speech()."""
@@ -449,46 +459,65 @@ class ServeEngine:
     def speech(self, request: SpeechRequest) -> SpeechResult:
         text = request.input
         if not text.strip():
-            raise HTTPException(400, "input is required")
+            raise _error(400, "invalid_value", "input", "input is required")
         if len(text) > MAX_INPUT_CHARS:
-            raise HTTPException(400, f"input exceeds {MAX_INPUT_CHARS} characters")
+            raise _error(400, "string_above_max_length", "input",
+                         f"input exceeds {MAX_INPUT_CHARS} characters")
+
         speed = float(request.speed)
         if not math.isfinite(speed) or not 0.25 <= speed <= 4.0:
-            raise HTTPException(400, f"speed must be within 0.25-4.0, got {speed}")
+            raise _error(400, "invalid_value", "speed",
+                         f"speed must be within 0.25-4.0, got {speed}")
 
         extras = request.extras or {}
         ref_audio = str(extras.get("reference_audio") or "").strip()
         ref_text = str(extras.get("reference_text") or "").strip()
-        language = str(extras.get("language") or "").strip()
+        language = str(extras.get("language") or "").strip().lower()
 
-        if not ref_audio:
-            raise HTTPException(400, "reference_audio is required (absolute path)")
+        # One aggregated error, but `param` names the first missing field so that a
+        # client keying on e.param still gets something actionable.
+        missing = [name for name, value in (
+            ("reference_audio", ref_audio),
+            ("reference_text", ref_text),
+            ("language", language),
+        ) if not value]
+        if missing:
+            raise _error(400, "missing_required_parameter", missing[0],
+                         "missing required field(s): " + ", ".join(missing))
+
         path = Path(ref_audio)
         if not path.is_absolute():
-            raise HTTPException(400, "reference_audio must be an absolute path")
+            raise _error(400, "invalid_value", "reference_audio",
+                         "reference_audio must be an absolute path")
         if not path.is_file():
-            raise HTTPException(400, f"reference_audio not found: {path}")
+            raise _error(400, "invalid_value", "reference_audio",
+                         f"reference_audio not found: {path}")
         try:
             size = path.stat().st_size
-        except OSError as exc:
-            raise HTTPException(400, f"reference_audio is unreadable: {exc}") from exc
+        except OSError:
+            raise _error(400, "invalid_value", "reference_audio",
+                         "reference_audio is unreadable") from None
         if size > REF_MAX_MB * 1024 * 1024:
-            raise HTTPException(413, f"reference_audio exceeds {REF_MAX_MB} MiB")
+            raise _error(413, "request_too_large", "reference_audio",
+                         f"reference_audio exceeds {REF_MAX_MB} MiB")
 
-        if not ref_text:
-            raise HTTPException(400, "reference_text is required")
         if len(ref_text) > REF_TEXT_MAX:
-            raise HTTPException(400, f"reference_text must be at most {REF_TEXT_MAX} characters")
-        if not language:
-            raise HTTPException(400, "language is required (e.g. zh / en / auto)")
+            raise _error(400, "string_above_max_length", "reference_text",
+                         f"reference_text must be at most {REF_TEXT_MAX} characters")
+        if language not in LANGUAGES:
+            raise _error(400, "invalid_value", "language",
+                         f"language '{language}' is not supported; "
+                         f"use one of {', '.join(LANGUAGES)}")
 
         try:
             seconds = audio_encode.probe(str(path))
-        except ValueError as exc:
-            raise HTTPException(400, f"reference_audio is not decodable: {exc}") from exc
+        except ValueError:
+            raise _error(400, "invalid_value", "reference_audio",
+                         "reference_audio is not decodable") from None
         if seconds > REF_MAX_SECONDS:
-            raise HTTPException(
-                400, f"reference_audio is {seconds:.1f}s, max {REF_MAX_SECONDS:.0f}s")
+            raise _error(400, "invalid_value", "reference_audio",
+                         f"reference_audio is {seconds:.1f}s, "
+                         f"max {REF_MAX_SECONDS:.0f}s")
 
         wav = engine.synthesize(text, ref_audio=str(path), ref_text=ref_text,
                                 language=language)
@@ -617,7 +646,7 @@ def encode(wav: Any, response_format: str = "mp3",
         raise HTTPException(400, {
             "message": f"response_format '{fmt}' is not supported. "
                        f"Valid values: {', '.join(VALID_FORMATS)}",
-            "code": "unsupported_value", "param": "response_format"})
+            "code": "invalid_value", "param": "response_format"})
     if fmt not in available_formats():
         raise HTTPException(400, {
             "message": f"response_format '{fmt}' is not available on this server. "
