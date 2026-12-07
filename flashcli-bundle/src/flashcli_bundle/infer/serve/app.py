@@ -200,6 +200,8 @@ def build_app(
     async def _validation_error(request: Request, exc: RequestValidationError):
         # Never echo the offending body: FastAPI's ``errors()`` includes the raw
         # ``input`` value, which may be user text or a file path.
+        # A body that cannot be parsed carries neither a param nor a code: that is
+        # what OpenAI returns, and an invented code makes gateways mis-branch.
         first = (exc.errors() or [{}])[0]
         malformed_json = first.get("type") == "json_invalid"
         loc = [
@@ -218,8 +220,8 @@ def build_app(
                         else "The request is not valid for this endpoint."
                     ),
                     "type": "invalid_request_error",
-                    "param": loc[-1] if loc else None,
-                    "code": "invalid_json" if malformed_json else None,
+                    "param": None if malformed_json else (loc[-1] if loc else None),
+                    "code": None,
                 }
             },
         )
