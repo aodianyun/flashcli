@@ -46,6 +46,9 @@ bash scripts/test.sh flashhub   # live FlashHub/PyPI contracts
 bash scripts/test.sh github     # uv GitHub release fallback
 bash scripts/test.sh release    # Linux: full gate + native package + cross arm64 (amd64 host)
 bash scripts/test.sh release --target gate         # gate only
+bash scripts/test.sh release --check-env           # probe the selected release environment only
+bash scripts/test.sh release --list-steps          # print the step plan, timeouts, and outputs
+bash scripts/test.sh release --fresh               # rerun every step, ignoring saved results
 bash scripts/test.sh release --gpu  # selected targets must include gate; GPU matrix required (fails without a GPU)
 bash scripts/test.sh release --target linux        # Linux desktop + headless/UI/embed packages only
 bash scripts/test.sh release --target linux-arm64  # Linux arm64 UI/headless/embed packages only
@@ -59,14 +62,30 @@ bash scripts/verify_cache.sh    # cache-key/cache-hit diagnostic (may report SKI
 
 `pr`/`heavy`/`release` also need a Python 3.12 interpreter for the
 ServeEngine integration fixtures (`FLASHCLI_TEST_PY312` overrides the lookup).
+Release Linux targets run in a **disposable** WSL distro. On Windows the runner
+creates/reuses `flashserver_test_ubuntu24` by cloning the prepared Ubuntu-24.04
+template (or a clean rootfs with `FLASHCLI_TEST_WSL_SOURCE=rootfs`) under
+`D:\WSL` unless `FLASHCLI_WSL_DISTRO` is set (`FLASHCLI_TEST_WSL_ROOT` overrides
+the disk root; `FLASHCLI_TEST_WSL_CREATE=0` disables creation). It refuses the
+host runtime distro `flashserver_ubuntu` (override only with
+`FLASHCLI_ALLOW_HOST_WSL=1`). Windows `-InstallSmoke` uses
+`flashserver_test_win_ubuntu24`, refuses a host that already has
+flashcli-desktop/server installed or a listener on 8790, and still writes
+`%LOCALAPPDATA%\flashcli-desktop` (override only with
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`). The same test distro runs every
+Linux-dependent development profile on Windows (`dev`, `pr`, `gateway`,
+`scheduler`, `heavy`, `flashhub`, `runtime`, `flashrt`, `github`, `coverage`);
+`desktop` and `bench` stay native. `FLASHCLI_TEST_WSL_DISABLE=1` forces native
+execution for debugging (it normally fails the `linux` check).
 Run the smallest profile that owns the change; `release` is the publishing gate,
 not an edit loop. `release` is one profile with `--target`. Plain `release` runs
 the gate plus every host-applicable package target: on Linux that is
 `gate` + `linux` + `linux-arm64` on amd64, or `gate` + `linux` on arm64; on
 Windows the Linux targets run in WSL (root by default via `FLASHCLI_WSL_USER`),
 then the native `windows` package runs. `FLASHCLI_WSL_DISTRO` picks a specific
-WSL distribution; otherwise the runner prefers `Ubuntu-24.04`, then
-`Ubuntu-22.04`. Native Linux/Windows package targets run install
+WSL distribution; otherwise the runner creates/reuses
+`flashserver_test_ubuntu24` under `D:\WSL`. Linux **package** builds still
+require the Ubuntu 22.04 baseline. Native Linux/Windows package targets run install
 smoke by default (root/elevated); the cross arm64 target skips smoke because it
 cannot install on an amd64 host. `--target` narrows to exactly the named
 target(s), and the gate runs only when `gate` is included. `--gpu` makes the

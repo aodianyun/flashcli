@@ -95,16 +95,16 @@ required capabilities and the paths or modules it selects.
 
 | Profile | Selects | Requires | Use |
 |---|---|---|---|
-| `dev` | `unit/**`, `contract/**` | Go, C compiler, test extras | Every edit |
+| `dev` | `unit/**`, `contract/**` | Linux/WSL, Go, C compiler, test extras | Every edit |
 | `pr` | unit, contract, integration | Linux, Python 3.12, dev binaries | Before PR / merge to `dev` |
 | `gateway` | gateway module | Linux, dev binaries | Gateway/API changes |
-| `scheduler` | scheduler module + real GPU script | GPU, dev binaries | Scheduler/gateway placement changes |
-| `heavy` | unit, contract, integration, gateway, bundle | Linux, Python 3.12, test extras | Before `main` / RC |
-| `flashhub` | live FlashHub, PyPI, ModelScope, HuggingFace | Network | Nightly / before release |
+| `scheduler` | scheduler module + real GPU script | GPU, network, host ABI, dev binaries | Scheduler/gateway placement changes |
+| `heavy` | unit, contract, integration, gateway, bundle | Linux, Python 3.12, PyPI index, test extras | Before `main` / RC |
+| `flashhub` | live FlashHub and PyPI | Network, PyPI index | Nightly / before release |
 | `github` | uv GitHub release fallback | GitHub reachability | GitHub fallback changes |
 | `runtime` | runtime matrix | root, C compiler | Install/runtime changes |
 | `flashrt` | FlashRT ABI echo | FlashRT headers | Native ABI changes |
-| `desktop` | real Windows UI Automation with separate preload/unload, UI, and scheduler flows (per-flow timeout) | Windows, built exe, GPU, three cached serve models | Desktop changes |
+| `desktop` | real Windows UI Automation with separate preload/unload, UI, and scheduler flows (per-flow timeout) | Windows, built exe, desktop API + three cached model ids, GPU | Desktop changes |
 | `release` | one profile with targets `gate` (unit, contract, integration, gateway, bundle, flashhub, release, desktop `cargo test`, plus the GPU scheduler matrix when visible) and `linux` / `linux-arm64` / `windows` (platform packages). Plain `release` runs the gate plus every host-applicable package target; `--target` narrows the run | target-specific | Publish gate and platform packaging |
 | `bench` | benchmark helpers | — | Manual performance work |
 | `coverage` | all Go packages | Go | Coverage review before a risky change |
@@ -122,6 +122,8 @@ bash scripts/test.sh github
 bash scripts/test.sh runtime
 bash scripts/test.sh desktop
 bash scripts/test.sh release                       # Linux amd64: gate + linux + linux-arm64
+bash scripts/test.sh release --check-env           # probe the release environment only
+bash scripts/test.sh release --list-steps          # print the executable release plan
 bash scripts/test.sh release --target gate         # gate only
 bash scripts/test.sh release --gpu                 # selected targets must include gate
 bash scripts/test.sh release --target linux
@@ -155,8 +157,10 @@ On Linux, host-applicable means the target has no `platform` restriction or its
 `platform` is `linux`. On Windows, the Linux targets are host-applicable through
 WSL; `release_target_plan` splits them into a WSL child run followed by the
 native `windows` target. Set `FLASHCLI_WSL_DISTRO` to pick a specific WSL
-distribution; otherwise the runner prefers an installed `Ubuntu-24.04`, then
-`Ubuntu-22.04`. A missing WSL is a hard failure, never a silent skip.
+distribution; otherwise the runner creates/reuses the disposable
+`flashserver_test_ubuntu24` distro under `D:\WSL` (see “Windows development
+execution”). A missing WSL is a hard failure, never a silent skip. Linux
+**package** builds still require an Ubuntu 22.04 build host/distro.
 
 `release --gpu` makes the GPU scheduler matrix **required** and fails without a
 GPU. It is valid only when the selected targets include `gate`: plain `release`
@@ -171,6 +175,19 @@ NVIDIA PyTorch container). Ubuntu 22.04 package builds are unaffected.
 `gateway scheduler` selects the union of both profiles. `--module` intersects
 with the selected profile, so `pr --module gateway` runs only gateway paths that
 are also part of `pr`.
+
+### Windows development execution
+
+On Windows, every profile that requires Linux (`dev`, `pr`, `gateway`,
+`scheduler`, `heavy`, `flashhub`, `runtime`, `flashrt`, `github`, `coverage`) is
+delegated to the same disposable test distro used by release
+(`flashserver_test_ubuntu24`, see §7). `desktop` (Windows UI Automation) and
+`bench` stay native. `--list`/`--list-steps` inspect the plan without creating a
+distro. `FLASHCLI_TEST_WSL_DISABLE=1` forces native execution for debugging; it
+will normally fail the `linux` capability check. The runner forwards PyPI/proxy/
+HuggingFace and test-timeout variables into WSL; path-valued variables
+(`FLASHCLI_ACCEPTANCE_HOME`, `FLASHCLI_TEST_PY312`, `FLASHRT_INCLUDE_DIRS`) must
+already be WSL paths. The distro's own `~/.flashcli/mirror.env` also applies.
 
 `scripts/verify_e2e.sh` is a compatibility wrapper:
 
@@ -227,14 +244,36 @@ part of the change.
 
 ## 7. Stale-binary and environment rules
 
-- Profiles that use `dev_bins` refuse binaries older than `go/` sources. With
-  `--no-build`, `scripts/test.py` fails fast instead of silently testing old
-  code.
+- Profiles that use `dev_bins` either build them (the `dev-bins` step) or, when
+  reusing them (`--no-build` or a target that does not build), refuse binaries
+  older than `go/` sources. The runner checks before collection and fails fast
+  with a rebuild command; the pytest fixtures repeat the check for a single-file
+  run.
 - `FLASHCLI_GO_BIN` / `FLASHSERVER_BIN` explicitly set by the caller are
   trusted; the freshness check is skipped.
 - `PYTHON_BIN=/path/to/python` selects the interpreter for the runner.
 - `FLASHCLI_ACCEPTANCE_HOME` reuses the venv/uv cache between runs (default
   `/tmp/flashcli-acceptance`).
+- `FLASHCLI_TEST_PROBE_TIMEOUT_S`, `FLASHCLI_TEST_INDEX_TIMEOUT_S`,
+  `FLASHCLI_TEST_SLOW_PROBE_S`, and `FLASHCLI_TEST_HEARTBEAT_S` tune preflight
+  and step visibility. `python_index` probes the configured PyPI index so a
+  wrong mirror fails preflight instead of stalling the suite.
+- `release --check-env` probes the selected environment and exits; plain
+  `release` runs the same preflight before any build. `release --list-steps`
+  prints the step plan and budgets without requiring the environment.
+- `release` resumes successful steps for the same commit/tree/command/outputs;
+  `--fresh` forces a complete rerun. `--resume` opts other profiles into the
+  same behavior.
+- On Windows, release Linux targets use a dedicated
+  `flashserver_test_ubuntu24` WSL distro cloned once from the prepared
+  `Ubuntu-24.04` template (`FLASHCLI_TEST_WSL_SOURCE=rootfs` for a clean image;
+  `FLASHCLI_WSL_DISTRO` overrides). Its disk and cache default to `D:\WSL`
+  (`FLASHCLI_TEST_WSL_ROOT` overrides). The runner refuses the host runtime
+  distro `flashserver_ubuntu`; use a disposable distro or set
+  `FLASHCLI_ALLOW_HOST_WSL=1` to accept the impact. The Windows installer smoke
+  uses `flashserver_test_win_ubuntu24` and refuses when flashcli-desktop/server
+  is installed; use a disposable host/VM or
+  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`.
 - `FLASHCLI_SCHEDULER_PORT` selects the scheduler port when the default `8795`
   is reserved (for example a Windows Hyper-V excluded range).
 - `release` runs the real GPU scheduler matrix automatically when `nvidia-smi`

@@ -47,10 +47,11 @@ already builds arm64, so the cross `linux-arm64` target is omitted). On Windows
 it runs the Linux targets (`gate` + `linux` + `linux-arm64` on an amd64 host)
 inside WSL, then the native `windows` package. A Windows release host therefore
 needs a working WSL distribution
-(`FLASHCLI_WSL_DISTRO` is optional: the runner prefers an installed
-`Ubuntu-24.04`, then `Ubuntu-22.04`, and falls back to the WSL default; the
-delegated run uses root by default via `FLASHCLI_WSL_USER` because the native
-package install smoke requires it).
+(`FLASHCLI_WSL_DISTRO` is optional: the runner creates/reuses the disposable
+`flashserver_test_ubuntu24` distro under `D:\WSL`; the delegated run uses root by
+default via `FLASHCLI_WSL_USER` because the native package install smoke requires
+it). Linux **package** builds still require the Ubuntu 22.04 baseline; use a
+22.04 build host or an explicit `FLASHCLI_WSL_DISTRO` for those targets.
 `--target` narrows the run to exactly the named target(s) and does not run the
 gate unless `gate` is included.
 
@@ -65,7 +66,7 @@ The `gate` target covers:
 
 - unit, contract, and integration suites;
 - real gateway and bundle E2E (`e2e/gateway`, `e2e/bundle`);
-- live FlashHub/PyPI/ModelScope/HuggingFace contracts (`e2e/flashhub`);
+- live FlashHub/PyPI contracts (`e2e/flashhub`);
 - release-only build/install checks (`tests/release`): build every published Go
   asset (Linux amd64/arm64 `flashcli`/`flashserver`/`flashserver-setup`/
   `flashserver-agent`, Windows `flashserver-setup`/`flashserver-agent`), verify
@@ -82,6 +83,93 @@ Go assets once. Desktop `cargo test` belongs to `gate`, not to the package
 target: it runs once before arch-specific package builds. The amd64 package
 runs the mandatory native install smoke; the arm64 cross package cannot install
 on an amd64 host and records package inspection only.
+
+### Resumable steps, preflight, and timeouts
+
+Every target is an explicit ordered list of steps. Each step declares a hard
+`timeout_s`, an `expected_s` review budget, and the `outputs` (evidence,
+packages, binaries) that prove it ran. The runner records successful steps in
+`dist/test-state/release.json` keyed by a fingerprint of the commit, the exact
+working-tree state, the resolved command, relevant `FLASHCLI_*` environment, the
+host platform, and the declared outputs.
+
+- Rerunning the same tree skips a successful step only when its fingerprint
+  matches and its outputs exist. A failed, interrupted, or output-less step is
+  never reused.
+- A late failure (for example the Windows installer) therefore resumes at the
+  failed step instead of re-running the gate and earlier packages that already
+  passed on this tree. Any code change changes the tree fingerprint, so recorded
+  steps rerun (conservative).
+- `--fresh` executes every step again (use it after changing a global toolchain
+  or cache, or when a step's behavior changed); `--list-steps` prints the plan
+  with timeouts and expected budgets; `--resume` enables the same behavior for
+  non-release profiles.
+- Resumption never bypasses evidence validation: packaging scripts re-hash and
+  re-inspect their artifacts, and `release_go.sh --upload` still verifies the
+  evidence against the supplied files and `install_smoke`.
+- Run `release --check-env` (or plain `release`, which preflights first) before a
+  long run. It probes Go >= 1.24, Python/PyPI index reachability, FlashHub, GPU,
+  cargo/dpkg/Inno Setup, root/admin, and the dev binaries (when the run will
+  not build them) with per-probe timing.
+  On Windows the Linux targets are preflighted inside WSL before the real WSL
+  run. A slow probe prints a warning with the mirror/profile to fix.
+- Each step heartbeats every `FLASHCLI_TEST_HEARTBEAT_S` seconds (default 20) and
+  is killed on timeout (exit 124). Exceeding `expected_s` prints a WARN; the
+  release report and `--timings` list the slowest steps, pytest tests, and Go
+  tests so a slow sub-step is attributable.
+
+### Test-host isolation
+
+Release verification is destructive and must not reconfigure the machine the
+user actually runs:
+
+- Linux targets run in a WSL distro selected by `FLASHCLI_WSL_DISTRO`. On
+  Windows, when that is unset, the runner creates and reuses a dedicated
+  `flashserver_test_ubuntu24` distro and keeps its disk (plus cache/export
+  images) under `D:\WSL` (override with `FLASHCLI_TEST_WSL_ROOT`). The default
+  source is the prepared `Ubuntu-24.04` template (`FLASHCLI_TEST_WSL_SOURCE=auto`
+  clones it once; the export image is removed after import unless
+  `FLASHCLI_TEST_WSL_KEEP_IMAGE=1`). This preserves the installed Go/Rust/Python
+  toolchain; the clone's `/home` and common root secrets/caches are removed after
+  import. Use `FLASHCLI_TEST_WSL_SOURCE=rootfs` for a clean Ubuntu 24.04 cloud
+  rootfs (then provision the toolchain yourself), or
+  `FLASHCLI_TEST_WSL_TEMPLATE` to choose a template. `FLASHCLI_TEST_WSL_CREATE=0` disables creation,
+  `FLASHCLI_TEST_WSL_ROOTFS` points at a local rootfs tar,
+  `FLASHCLI_TEST_WSL_DIR` overrides the distro disk, and
+  `FLASHCLI_TEST_WSL_IMPORT_TIMEOUT_S` / `..._EXPORT_TIMEOUT_S` bound the
+  import/export. `FLASHCLI_TEST_WSL_RESET=1` unregisters and recreates the test
+  distro (for example after updating the template). The runner **refuses** to use `flashserver_ubuntu`, the distro
+  owned by a host-installed flashcli-desktop; set an explicit disposable distro
+  or `FLASHCLI_ALLOW_HOST_WSL=1` if that impact is intentional. The native
+  package target installs system-wide `.deb`s and starts/stops `flashserver`
+  inside the test distro, so never point `FLASHCLI_WSL_DISTRO` at a daily-use
+  distro.
+- On Windows, `flashserver_test_ubuntu24` is for the gate and development
+  profiles. Linux **package** targets still need an Ubuntu 22.04 distro: run the
+  gate first with the 24.04 test distro, then run packages with
+  `FLASHCLI_WSL_DISTRO=<22.04-distro> python scripts/test.py release --target
+  linux,linux-arm64`, or build packages on a Linux 22.04 host. Do not use the
+  24.04 distro for release packages.
+- The Windows `-InstallSmoke` runs the real installer. The test script sets
+  `FLASHCLI_SETUP_DISTRO=flashserver_test_win_ubuntu24` (override
+  `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`), so setup imports/uses a separate
+  disposable distro under `D:\WSL` instead of the host runtime. It also refuses
+  a host that already has `flashcli-desktop`/`flashcli-server` installed or a
+  listener on port 8790; use a disposable Windows host/VM, or
+  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` when the impact is intentional. The
+  installer still writes client state under `%LOCALAPPDATA%\flashcli-desktop`,
+  which is why a disposable host remains the safest option.
+- The same disposable test distro is used by every Windows Linux-dependent
+  development profile (`dev`, `pr`, `gateway`, `scheduler`, `heavy`, `flashhub`,
+  `runtime`, `flashrt`, `github`, `coverage`), so local tests and release share
+  one toolchain and one cache. `desktop` (UI Automation) and `bench` stay
+  native; `--list`/`--list-steps` never create a distro.
+- The `desktop` profile drives a live daemon through UI Automation and mutates
+  that daemon's cache/apps during preload/unload/app flows. Point
+  `FLASHCLI_DESKTOP_API_URL` at a disposable runtime, not the host installation
+  the user depends on.
+- `--check-env` performs the same distro selection/creation and refusal before
+  spending time on probes.
 
 An explicit package target (`linux`, `linux-arm64`, `windows`) does **not** run
 the gate unless `gate` is also selected. To run the gate alone use
@@ -103,6 +191,18 @@ provide the glibc/libstdc++ versions they require (for example Ubuntu 24.04 or
 an NVIDIA PyTorch container). Building the Ubuntu 22.04 packages is unaffected,
 but the scheduler matrix can fail on 22.04 with `GLIBCXX`/`GLIBC` errors.
 
+**Why are host packages still built on the 22.04 baseline?** glibc
+compatibility is backward-only: a binary built on 22.04 (glibc 2.35) runs on
+22.04, 24.04, and newer, while a binary built on 24.04 requires glibc 2.39 and
+will not start on 22.04. The model runtime bundles are separate artifacts with
+their own ABI gate (many need the 24.04 libstdc++/glibc), but that does not
+force the host CLI/daemon/desktop packages onto a newer baseline. Building the
+host on 22.04 therefore maximizes compatibility at no cost to 24.04 users.
+Moving the package baseline to 24.04 is a support-policy change: it must update
+`build_linux_package.sh` dependencies (the cross-UI `libc6 >= 2.35`), package
+inspection, the release host, `test_install_smoke.ps1`, this standard, and the
+release notes; docs alone are not sufficient.
+
 On Windows, plain `python scripts/test.py release` first runs the Linux targets
 in WSL (which produces `dist/go`), then runs the native `windows` package
 target. `--target windows` is the explicit native-only equivalent. It builds
@@ -110,10 +210,11 @@ the real desktop client and Inno Setup installer, verifies the artifact name,
 PE/version metadata, and input checksums, then installs it and compares the
 installed payload hashes. The release target always passes `-InstallSmoke`, so
 the shell must be elevated. A missing WSL distribution is a hard failure for a
-full Windows release; the runner prefers an installed `Ubuntu-24.04`, then
-`Ubuntu-22.04` (or set `FLASHCLI_WSL_DISTRO` to another distribution). Ubuntu
-24.04 also satisfies the GPU scheduler matrix ABI (glibc 2.39 / GLIBCXX
-3.4.32+), so `release --gpu` can run there.
+full Windows release; the runner creates/reuses
+`flashserver_test_ubuntu24` (or uses `FLASHCLI_WSL_DISTRO`). Ubuntu 24.04 also
+satisfies the GPU scheduler matrix ABI (glibc 2.39 / GLIBCXX 3.4.32+), so
+`release --gpu` can run there. Linux package builds still require the Ubuntu
+22.04 baseline.
 
 `scripts/release_go.sh --upload` refuses to publish unless the marker matches
 the exact HEAD, `heavy=true`, `network=true`, `strict=true`, and
@@ -130,7 +231,9 @@ use it for a real release.
    ```
 
 3. **Run the full gate on the `dev` tip** (§3). The marker must name that exact
-   commit. Do not move `main` or publish on a red gate.
+   commit. Do not move `main` or publish on a red gate. After fixing a late
+   failure, rerun `release`; successful steps on the unchanged tree are skipped
+   (use `--fresh` if the failure was environmental and you want a clean rerun).
 4. **Fast-forward `main`** to the validated `dev` commit
    (`git switch main && git merge --ff-only dev`). This requires explicit
    maintainer approval; never squash, never create a merge commit, and do not
@@ -139,7 +242,9 @@ use it for a real release.
 
    On Linux, plain `bash scripts/test.sh release` runs the full gate and both
    Linux package targets in one pass. When the gate already passed on the same
-   commit, narrow the run to packaging only:
+   commit, narrow the run to packaging only: the packaging steps reuse their own
+   recorded success, so a failed package can be retried without rebuilding the
+   others. `release --list-steps` shows the exact order and budgets.
 
    Linux packages must be built on the Ubuntu 22.04 baseline. Build and inspect
    the amd64 packages, then cross-build the arm64 UI/headless/embed packages:

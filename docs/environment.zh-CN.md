@@ -20,10 +20,19 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | `FLASHCLI_FLASHHUB_WEB_API` | `https://flashhub-api.aodianyun.com/api/v1` | FlashHub web API 基址，用于目录/设备/模型解析（`/models`、`/devices`、`/tags`）。只覆盖 `FLASHCLI_FLASHHUB_API` 时，会去掉 `/repos` 自动推导。 |
 | `FLASHCLI_DEVICE_ID` | 未设置 | 可选的内部 FlashHub device_id 最终覆盖值；公开 API 不暴露，flashserver 也不会写盘。 |
 | `FLASHCLI_GO_RELEASE_BASE` | 未设置 | `install.sh`、`flashserver-setup` 资产下载与 `flashcli upgrade` 的 release 资产根地址（用于本地镜像或验收 HTTP 服务），需包含 `v<version>/<asset>` 与 `v<version>/sha256sums.txt`。 |
-| `FLASHCLI_WSL_DISTRO` | Ubuntu-24.04，其次 Ubuntu-22.04，否则 WSL 默认 | Windows release runner 用来执行 Linux `release` target（`gate`、`linux`、`linux-arm64`）的 WSL 发行版。Windows 完整 release 缺少 WSL 时直接失败。 |
-| `FLASHCLI_WSL_USER` | `root` | 委派 Linux release 时使用的 WSL 用户。强制安装 smoke 需要 root 权限；自定义用户必须能够安装软件包并管理 `flashserver`。 |
+| `FLASHCLI_WSL_DISTRO` | 未设置 → `flashserver_test_ubuntu24`（在 `D:\WSL` 下创建/复用） | Windows 测试/release 使用的显式 WSL 发行版。未设置时 runner 会从已准备的 `Ubuntu-24.04` 模板克隆出一次性测试发行版；详见下方测试说明。 |
+| `FLASHCLI_WSL_USER` | `root` | 委派 Linux 运行时使用的 WSL 用户。强制安装 smoke 需要 root 权限；自定义用户必须能够安装软件包并管理 `flashserver`。 |
 
-两个 `FLASHCLI_WSL_*` 变量由 Windows release runner（`scripts/test.py`）读取，Go host 不读取。
+两个 `FLASHCLI_WSL_*` 变量由 Windows 测试 runner（`scripts/test.py`）读取，Go host 不读取。
+
+测试专用变量见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) §5/§9 与
+[release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) §3。
+常用：`FLASHCLI_TEST_WSL_ROOT`（默认 `D:/WSL`）、`FLASHCLI_TEST_WSL_SOURCE`
+（`auto|clone|rootfs`）、`FLASHCLI_TEST_WSL_CREATE`、`FLASHCLI_TEST_WSL_RESET`、
+`FLASHCLI_TEST_WSL_ROOTFS`、`FLASHCLI_TEST_WSL_INSTALLER_DISTRO`、
+`FLASHCLI_ALLOW_HOST_WSL`、`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`、
+`FLASHCLI_TEST_HEARTBEAT_S`。Linux **安装包构建**仍要求 Ubuntu 22.04 基线；请使用
+22.04 Linux/WSL 构建机，或为打包 target 显式设置 `FLASHCLI_WSL_DISTRO`。
 
 `~/.flashcli` 只存运行数据。host 二进制装到 `/usr/local/bin`（root）或
 `~/.local/bin`（普通用户）；`--from-source` 的源码默认在 `~/.flashcli/src`。

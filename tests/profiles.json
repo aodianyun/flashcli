@@ -53,6 +53,7 @@
       "requires": [
         "python",
         "go",
+        "linux",
         "c_compiler",
         "test_extras"
       ],
@@ -110,6 +111,8 @@
         "python",
         "go",
         "linux",
+        "network",
+        "native_host_abi",
         "test_extras",
         "dev_bins",
         "gpu"
@@ -123,15 +126,20 @@
         "./internal/server/..."
       ],
       "commands": [
-        [
-          "{python}",
-          "tests/e2e/scheduler/scheduler_public.py",
-          "--strict"
-        ]
+        {
+          "name": "scheduler-matrix",
+          "run": [
+            "{python}",
+            "tests/e2e/scheduler/scheduler_public.py",
+            "--strict"
+          ],
+          "timeout_s": 1800,
+          "expected_s": 1200
+        }
       ]
     },
     "heavy": {
-      "description": "Full offline suite, including real bundle venvs and the gateway E2E.",
+      "description": "Full suite, including real bundle venvs and the gateway E2E (no live FlashHub).",
       "budget_s": 900,
       "requires": [
         "python",
@@ -139,6 +147,7 @@
         "go",
         "linux",
         "c_compiler",
+        "python_index",
         "test_extras",
         "dev_bins"
       ],
@@ -156,13 +165,14 @@
       "gofmt": true
     },
     "flashhub": {
-      "description": "Live FlashHub, ModelScope, HuggingFace, and PyPI contracts.",
+      "description": "Live FlashHub and PyPI contracts.",
       "budget_s": 900,
       "requires": [
         "python",
         "go",
         "linux",
         "network",
+        "python_index",
         "test_extras",
         "dev_bins"
       ],
@@ -250,26 +260,38 @@
         "windows",
         "cargo",
         "desktop_exe",
+        "desktop_env",
         "network",
+        "python_index",
         "gpu"
       ],
       "modules": [
         "desktop"
       ],
       "commands": [
-        [
-          "cargo",
-          "test",
-          "--manifest-path",
-          "desktop/Cargo.toml"
-        ],
-        [
-          "powershell",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-File",
-          "tests/e2e/desktop/run_desktop_acceptance.ps1"
-        ]
+        {
+          "name": "desktop-cargo-test",
+          "run": [
+            "cargo",
+            "test",
+            "--manifest-path",
+            "desktop/Cargo.toml"
+          ],
+          "timeout_s": 600,
+          "expected_s": 300
+        },
+        {
+          "name": "desktop-acceptance",
+          "run": [
+            "powershell",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "tests/e2e/desktop/run_desktop_acceptance.ps1"
+          ],
+          "timeout_s": 1800,
+          "expected_s": 1200
+        }
       ]
     },
     "release": {
@@ -287,6 +309,7 @@
             "linux",
             "cargo",
             "network",
+            "python_index",
             "c_compiler",
             "test_extras",
             "dev_bins"
@@ -307,12 +330,17 @@
           ],
           "gofmt": true,
           "commands": [
-            [
-              "cargo",
-              "test",
-              "--manifest-path",
-              "desktop/Cargo.toml"
-            ]
+            {
+              "name": "desktop-cargo-test",
+              "run": [
+                "cargo",
+                "test",
+                "--manifest-path",
+                "desktop/Cargo.toml"
+              ],
+              "timeout_s": 900,
+              "expected_s": 300
+            }
           ],
           "optional": [
             {
@@ -325,11 +353,16 @@
                 "scheduler"
               ],
               "commands": [
-                [
-                  "{python}",
-                  "tests/e2e/scheduler/scheduler_public.py",
-                  "--strict"
-                ]
+                {
+                  "name": "scheduler-matrix",
+                  "run": [
+                    "{python}",
+                    "tests/e2e/scheduler/scheduler_public.py",
+                    "--strict"
+                  ],
+                  "timeout_s": 1800,
+                  "expected_s": 1200
+                }
               ],
               "budget_s": 1200,
               "hint": "GPU scheduler prerequisites not met (needs an NVIDIA GPU plus glibc>=2.38 / GLIBCXX>=3.4.32, e.g. Ubuntu 24.04); rerun `bash scripts/test.sh release --gpu` on a supported host for the full publishing gate."
@@ -346,19 +379,40 @@
             "cargo",
             "dpkg",
             "root",
-            "python"
+            "python",
+            "python_index"
           ],
-          "commands": [
-            [
-              "bash",
-              "scripts/build_go.sh"
-            ],
-            [
-              "bash",
-              "tests/release/linux_package.sh",
-              "--all",
-              "--install-smoke"
-            ]
+          "steps": [
+            {
+              "name": "go-assets",
+              "run": [
+                "bash",
+                "scripts/build_go.sh"
+              ],
+              "outputs": [
+                "dist/go/sha256sums.txt",
+                "dist/go/flashcli-linux-amd64",
+                "dist/go/flashserver-linux-amd64",
+                "dist/go/flashcli-linux-arm64",
+                "dist/go/flashserver-linux-arm64"
+              ],
+              "timeout_s": 900,
+              "expected_s": 300
+            },
+            {
+              "name": "linux-package-amd64",
+              "run": [
+                "bash",
+                "tests/release/linux_package.sh",
+                "--all",
+                "--install-smoke"
+              ],
+              "outputs": [
+                "dist/linux-package.json"
+              ],
+              "timeout_s": 1800,
+              "expected_s": 900
+            }
           ]
         },
         "linux-arm64": {
@@ -371,21 +425,42 @@
             "go",
             "cargo",
             "dpkg",
-            "python"
+            "python",
+            "python_index"
           ],
-          "commands": [
-            [
-              "bash",
-              "scripts/build_go.sh"
-            ],
-            [
-              "bash",
-              "tests/release/linux_package.sh",
-              "--all",
-              "--arch",
-              "arm64",
-              "--no-install-smoke"
-            ]
+          "steps": [
+            {
+              "name": "go-assets",
+              "run": [
+                "bash",
+                "scripts/build_go.sh"
+              ],
+              "outputs": [
+                "dist/go/sha256sums.txt",
+                "dist/go/flashcli-linux-amd64",
+                "dist/go/flashserver-linux-amd64",
+                "dist/go/flashcli-linux-arm64",
+                "dist/go/flashserver-linux-arm64"
+              ],
+              "timeout_s": 900,
+              "expected_s": 300
+            },
+            {
+              "name": "linux-package-arm64",
+              "run": [
+                "bash",
+                "tests/release/linux_package.sh",
+                "--all",
+                "--arch",
+                "arm64",
+                "--no-install-smoke"
+              ],
+              "outputs": [
+                "dist/linux-package-arm64.json"
+              ],
+              "timeout_s": 1800,
+              "expected_s": 900
+            }
           ]
         },
         "windows": {
@@ -398,26 +473,45 @@
             "cargo",
             "inno_setup",
             "dev_bins",
-            "python"
+            "python",
+            "python_index"
           ],
-          "commands": [
-            [
-              "powershell",
-              "-ExecutionPolicy",
-              "Bypass",
-              "-File",
-              "{root}\\tests\\release\\windows_package.ps1",
-              "-InstallSmoke"
-            ],
-            [
-              "powershell",
-              "-ExecutionPolicy",
-              "Bypass",
-              "-File",
-              "{root}\\tests\\release\\windows_package.ps1",
-              "-ServerOnly",
-              "-InstallSmoke"
-            ]
+          "steps": [
+            {
+              "name": "windows-installer-ui",
+              "run": [
+                "powershell",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "{root}\\tests\\release\\windows_package.ps1",
+                "-InstallSmoke"
+              ],
+              "outputs": [
+                "dist/windows-package.json",
+                "dist/windows/flashcli-desktop-setup-windows-amd64.exe"
+              ],
+              "timeout_s": 3600,
+              "expected_s": 1800
+            },
+            {
+              "name": "windows-installer-server",
+              "run": [
+                "powershell",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "{root}\\tests\\release\\windows_package.ps1",
+                "-ServerOnly",
+                "-InstallSmoke"
+              ],
+              "outputs": [
+                "dist/windows-server-package.json",
+                "dist/windows-server/flashcli-server-setup-windows-amd64.exe"
+              ],
+              "timeout_s": 3600,
+              "expected_s": 1800
+            }
           ]
         }
       }

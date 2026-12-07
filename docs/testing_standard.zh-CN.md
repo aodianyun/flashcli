@@ -20,6 +20,9 @@
 5. **一个测试只验证一个行为。** 失败信息要能直接指出断言的业务含义。
 6. **状态隔离。** 每个测试使用自己的 home/临时目录和端口，不依赖前一个测试，也不
    依赖开发者的 `~/.flashcli`。
+7. **有界且可审计。** 每个 profile 步骤都有硬超时、心跳；release 步骤还声明预期耗时
+   和产物。镜像或子进程卡住会以可修复的超时失败，不能变成无感知等待。release 步骤
+   只允许在相同 commit/工作树、且声明的产物仍存在时复用。
 
 ## 2. 目录与归属
 
@@ -43,7 +46,7 @@ tests/
 | `e2e/gateway` | 真实 daemon + scheduler + ServeEngine 子进程 | live 外部服务 |
 | `e2e/bundle` | 真实 bundle venv 与推理 | GPU（除非文件在 `e2e/scheduler`） |
 | `e2e/scheduler` | 真实 GPU、真实 VRAM、真实子进程崩溃 | 假 GPU 记账 |
-| `e2e/flashhub` | live FlashHub、PyPI、ModelScope、HuggingFace | 仅离线断言 |
+| `e2e/flashhub` | live FlashHub、PyPI | 仅离线断言 |
 | `e2e/desktop` | 真实 Windows 窗口 + UI Automation | HTML 控制台/mock API |
 | `release` | 发布构建、安装器、安装脚本 | 普通功能断言 |
 
@@ -139,9 +142,20 @@ Linux targets，再跑本机 `windows` 打包。`--target` 收窄到
 - `modules`：命名的路径 glob（`gateway`、`scheduler`、`bundle`……）
 - `profiles`：环境要求 + `include`/`modules` 选择
 
+profile 也可以执行命令或步骤。每条命令/步骤是一个对象，包含 `name`、`run`、
+`timeout_s`、`expected_s`；release 步骤还必须声明 `outputs`。合并 target 后完全相同的
+`run` 会去重；runner 用这些声明做心跳、慢步骤告警和硬超时。
+
 新增环境能力时，在 `tests/support/capabilities.py` 增加检查（例如新的 GPU 厂商或
 外部服务），然后加入所有运行该测试的 profile。缺能力时 preflight 直接失败并给出
 修复提示。
+
+每个能力探测都独立计时并有上限（`FLASHCLI_TEST_PROBE_TIMEOUT_S`、
+`FLASHCLI_TEST_INDEX_TIMEOUT_S`）。`go` 表示 **Go >= 1.24**（解析版本，不只查
+`which go`）；`python_index` 会探测实际使用的 `UV_DEFAULT_INDEX` / `UV_INDEX_URL` /
+`PIP_INDEX_URL`（也读取 `~/.flashcli/mirror.env`；默认 PyPI），索引配错或不可达会在测试
+开始前失败。`--check-env`
+打印带耗时的完整 preflight 表后退出；`--list-steps` 打印可执行计划且不要求环境就绪。
 
 禁止：
 
@@ -163,6 +177,8 @@ pytest.importorskip("fastapi")
 - [ ] 使用共享 `support` 路径/helper 和 `tmp_path`。
 - [ ] 新能力已加入 `support/capabilities.py` 和相关 profile。
 - [ ] 新目录已加入 `tests/profiles.json` 的某个模块。
+- [ ] 新 release 步骤声明 `name`、`timeout_s`、`expected_s` 和用于证明执行过的
+      `outputs`；完全相同的命令会被去重。
 - [ ] 所属 profile 通过且 `skipped == 0`。
 - [ ] `dist/test-reports/<profile>.json` 中能看到新增测试。
 - [ ] 如果测试固化了行为，相关 spec/standard 已更新。
@@ -186,6 +202,8 @@ pytest.importorskip("fastapi")
 - **GPU** 测试使用真实设备；当断言涉及放置、淘汰或 OOM 时，不要用 fake VRAM。
   单元测试可以用 fake allocator 覆盖策略分支。
 - **桌面**测试必须通过 Windows UI Automation 操作真实窗口；UI 行为不接受 mock。
+  测试会修改目标 daemon（preload/unload、应用安装/配置/卸载），因此
+  `FLASHCLI_DESKTOP_API_URL` 必须指向一次性运行时，绝不能指向用户的宿主安装。
   `desktop/src/main.rs` 里的每个按钮都必须登记在
   `tests/e2e/desktop/button_coverage.json`，并写明真实检查、单元/后端测试，或显式的
   `not-reachable` 原因。验收机能够产生的状态**不能**作为 `not-reachable` 理由：删除死分支，
@@ -202,22 +220,47 @@ pytest.importorskip("fastapi")
 dist/test-reports/<profile>.xml   JUnit
 dist/test-reports/<profile>.json  profile、commit、要求、计数、耗时
 dist/test-reports/timings.jsonl   每次运行一行（所有 profile，成功和失败）
+dist/test-state/release.json      成功的 release 步骤记录（恢复状态）
 ```
 
 `release` 的 `<profile>` 是报告标签：默认运行或显式 `--target gate` 为 `release`；
 显式指定 target 时为 `release-<targets>`（例如 `release-linux` 或
 `release-linux-linux-arm64`）。
 
-报告记录 `duration_s` 和 `phases`（`build`、`gofmt`、`pytest`、`go` 以及每条
-命令）。失败运行也会写报告和耗时行，并带上 `failed_phase`，因此慢的坏阶段同样
-可见。
+报告记录 `duration_s`、`steps`（名称、状态、退出码、耗时、声明产物）和 `phases`
+（`dev-bins`、`gofmt`、`pytest`、`go`、cargo 以及每个打包/构建步骤）。失败运行也会写
+报告和耗时行，并带上 `failed_phase`，因此慢的坏阶段同样可见；缺能力会写
+`failed_phase: "preflight"` 的 preflight 报告和带耗时的探测表。`pytest` 使用
+`--durations=10`；报告还保留最慢的 10 个 pytest 和 Go 测试，单个慢测试可直接定位，
+不会被套件总耗时掩盖。
 
-每个 profile 还声明 `budget_s`。超出预算会打印带最慢阶段的 `WARN`；应把它当作
-review 项去调整测试，而不是接受一个慢 profile。查看最近运行：
+每个步骤声明 `timeout_s`（硬杀）以及 release 步骤的 `expected_s`（审查预算）和
+`outputs`（产物）。runner 每 `FLASHCLI_TEST_HEARTBEAT_S` 秒（默认 20）打印心跳，
+等待坏镜像的步骤会明显卡住；超时后杀掉整个进程树并以 124 失败。超过 `expected_s`
+只打印 `WARN` 不失败。每个 profile 还声明 `budget_s`；超出预算会打印带最慢阶段的
+`WARN`。二者都应作为 review 项去调整测试，而不是接受慢 profile。查看最近运行：
 
 ```bash
 python scripts/test.py --timings
 ```
+
+### 可恢复的 release 步骤
+
+`release` 按步骤执行。每个成功步骤记录到 `dist/test-state/release.json`，包含
+commit + 工作树指纹、解析后的命令、相关 `FLASHCLI_*` 环境、宿主平台和声明产物。
+重跑时：
+
+- 只有指纹完全匹配且所有声明产物仍存在时才 **skip**；
+- 失败或中断的步骤不会被记录（执行前先删除旧记录），因此一定会重跑；
+- commit、任意工作树文件、命令、产物或相关环境值变化都会使复用失效（工作树指纹是全局
+  的，所以代码改动会保守地重跑已记录步骤）；
+- `--fresh` 在相同工作树上也强制全部重跑（更换全局工具链/缓存后使用）；`--resume`
+  让非 release profile 也启用同样行为；
+- `--list-steps` 打印步骤名、超时、预期预算和产物。
+
+因此后段安装包失败不会强制重跑整个门禁：如果门禁步骤在该工作树上已通过，重跑从失败
+的打包步骤开始。证据仍会被打包脚本和 `release_go.sh` 重新校验；复用只跳过“输入未变
+且产物仍在”的工作。
 
 **开发循环：** 只运行拥有该变更的最小 profile，再跑模块门禁；完整 `release`
 只在发布前运行：
@@ -227,15 +270,22 @@ bash scripts/test.sh dev --module models   # 或对应模块
 bash scripts/test.sh gateway               # 模块门禁
 bash scripts/test.sh scheduler
 bash scripts/test.sh pr                    # 合并前集成门禁
+bash scripts/test.sh release --check-env   # 只探测发布环境
+bash scripts/test.sh release --list-steps  # 打印可执行发布计划
 bash scripts/test.sh release               # 完整宿主发布：门禁 + 本机可用安装包
 bash scripts/test.sh release --target gate # 只跑门禁
 bash scripts/test.sh release --gpu         # 门禁 + 安装包，强制 GPU 矩阵
 bash scripts/test.sh release --target linux
 bash scripts/test.sh release --target windows
+bash scripts/test.sh release --fresh       # 全部重跑，忽略已保存结果
 ```
 
 不要每次改动都重跑 `release`。用 `--timings` 与之前的运行对比；如果简单改动让
 profile 明显变慢，先定位回退的阶段再合并。
+
+Windows 上要求 Linux 的 profile 会自动交给一次性 `flashserver_test_ubuntu24` WSL
+发行版（见 [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md)
+→ Windows 开发执行）。`desktop` 和 `bench` 保持原生。
 
 不带参数的 `pytest` 只运行 `tests/unit`。开发时可以用
 `pytest tests/<path>` 跑单个文件，但它不能替代 profile 门禁。

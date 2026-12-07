@@ -39,9 +39,10 @@ bash scripts/verify_e2e.sh --heavy --network
 Linux arm64 上为 `gate` + `linux`（原生 target 已构建 arm64，跨架构 `linux-arm64`
 被省略）；Windows（amd64 WSL）上先在 WSL 内运行 Linux 的 `gate` + `linux` +
 `linux-arm64`，再在本机运行 `windows` 打包。Windows 发布机因此必须有可用的 WSL
-（`FLASHCLI_WSL_DISTRO` 可选：运行器优先使用已安装的 `Ubuntu-24.04`，其次
-`Ubuntu-22.04`，否则用 WSL 默认发行版；委派运行默认
-使用 root，可用 `FLASHCLI_WSL_USER` 覆盖，但原生安装 smoke 需要 root 权限）。`--target`
+（`FLASHCLI_WSL_DISTRO` 可选：运行器在 `D:\WSL` 下创建/复用一次性
+`flashserver_test_ubuntu24`；委派运行默认使用 root，可用 `FLASHCLI_WSL_USER`
+覆盖，但原生安装 smoke 需要 root 权限）。Linux **安装包**构建仍要求 Ubuntu 22.04
+基线；请使用 22.04 构建机，或为打包 target 显式设置 `FLASHCLI_WSL_DISTRO`。`--target`
 把运行收窄到指定 target，只有包含 `gate` 时才跑门禁。
 
 | Target | 运行内容 | 证据/产物 |
@@ -55,7 +56,7 @@ Linux arm64 上为 `gate` + `linux`（原生 target 已构建 arm64，跨架构 
 
 - unit、contract、integration 套件；
 - 真实 gateway 与 bundle E2E（`e2e/gateway`、`e2e/bundle`）；
-- live FlashHub/PyPI/ModelScope/HuggingFace 契约（`e2e/flashhub`）；
+- live FlashHub/PyPI 契约（`e2e/flashhub`）；
 - 仅发布使用的构建/安装检查（`tests/release`）：构建全部已发布 Go 资产（Linux
   amd64/arm64 的 `flashcli`/`flashserver`/`flashserver-setup`/`flashserver-agent`，
   Windows 的 `flashserver-setup`/`flashserver-agent`），校验 release 目录与
@@ -69,6 +70,69 @@ Linux arm64 上为 `gate` + `linux`（原生 target 已构建 arm64，跨架构 
 选中两个 target 时 Go 资产只构建一次。桌面 `cargo test` 归属 `gate`，不在打包 target
 重复执行；它在两个架构的包构建前只跑一次。amd64 包强制执行本机安装 smoke；arm64
 交叉包无法在 amd64 主机安装，只记录包检查结果。
+
+### 可恢复步骤、preflight 与超时
+
+每个 target 都是显式有序步骤列表。每个步骤声明硬超时 `timeout_s`、审查预算
+`expected_s`，以及证明其执行过的 `outputs`（证据、安装包、二进制）。runner 把成功
+步骤记录到 `dist/test-state/release.json`，指纹包含 commit、完整工作树状态、解析后的
+命令、相关 `FLASHCLI_*` 环境、宿主平台和声明产物。
+
+- 同一工作树重跑时，只有指纹匹配且产物仍存在才跳过成功步骤；失败、被中断或缺少产物
+  的步骤绝不复用。
+- 后段失败（例如 Windows 安装包）会从失败步骤继续，不再重跑本工作树上已通过的门禁和
+  更早的包。任何代码改动都会改变工作树指纹，因此已记录步骤会保守地重跑。
+- `--fresh` 强制全部重跑（更换全局工具链/缓存，或步骤行为变化后使用）；
+  `--list-steps` 打印计划、超时和预期预算；`--resume` 让非 release profile 也启用。
+- 复用不会绕过证据校验：打包脚本会重新哈希/检查产物，`release_go.sh --upload` 仍会
+  核对证据、文件和 `install_smoke`。
+- 长跑前执行 `release --check-env`（直接 `release` 也会先 preflight）。它会探测
+  Go >= 1.24、Python/PyPI 索引可达性、FlashHub、GPU、cargo/dpkg/Inno Setup、
+  root/admin 和 dev 二进制（若本次运行会自行构建则不要求预先存在），并记录每个探测
+  的耗时。Windows 会在真正的 WSL 运行前先在 WSL 内 preflight Linux target。探测过慢
+  会打印需要修复的镜像/配置提示。
+- 每个步骤每 `FLASHCLI_TEST_HEARTBEAT_S` 秒（默认 20）打印心跳，超时后杀掉整个进程
+  树并以 124 失败。超过 `expected_s` 打印 `WARN`；发布报告和 `--timings` 会列出最慢
+  的步骤、pytest 测试和 Go 测试，慢子步骤可直接定位。
+
+### 测试宿主隔离
+
+发布验证是破坏性操作，不能重新配置用户实际在用的机器：
+
+- Linux target 在 `FLASHCLI_WSL_DISTRO` 指定的发行版中运行。Windows 上未设置时，
+  runner 会创建并复用专用 `flashserver_test_ubuntu24`，磁盘（以及缓存/导出镜像）放在
+  `D:\WSL`（可用 `FLASHCLI_TEST_WSL_ROOT` 覆盖）。默认源是已准备好的
+  `Ubuntu-24.04` 模板（`FLASHCLI_TEST_WSL_SOURCE=auto` 会克隆一次；导入后删除导出
+  镜像，除非 `FLASHCLI_TEST_WSL_KEEP_IMAGE=1`）。这样保留已安装的 Go/Rust/Python
+  工具链；导入后会删除克隆中的 `/home` 和常见 root 密钥/缓存。需要干净镜像时使用
+  `FLASHCLI_TEST_WSL_SOURCE=rootfs`（Ubuntu 24.04 cloud rootfs，工具链需自行安装），或
+  用 `FLASHCLI_TEST_WSL_TEMPLATE` 指定模板。`FLASHCLI_TEST_WSL_CREATE=0` 关闭自动
+  创建，`FLASHCLI_TEST_WSL_ROOTFS` 指向本地 rootfs tar，
+  `FLASHCLI_TEST_WSL_DIR` 覆盖磁盘目录，`FLASHCLI_TEST_WSL_IMPORT_TIMEOUT_S` /
+  `..._EXPORT_TIMEOUT_S` 限制导入/导出时间。`FLASHCLI_TEST_WSL_RESET=1` 会注销并重建
+  测试发行版（例如更新模板后）。runner **拒绝**使用宿主 flashcli-desktop
+  所属的 `flashserver_ubuntu`；请指定一次性发行版，或显式设置
+  `FLASHCLI_ALLOW_HOST_WSL=1` 接受影响。原生安装包 target 会在该发行版内系统级安装
+  `.deb` 并启停 `flashserver`，不要指向日常使用的发行版。
+- Windows 上 `flashserver_test_ubuntu24` 用于 gate 和开发 profile；Linux **安装包**
+  target 仍需要 Ubuntu 22.04 发行版。先使用 24.04 测试发行版跑 gate，再用
+  `FLASHCLI_WSL_DISTRO=<22.04-distro> python scripts/test.py release --target
+  linux,linux-arm64` 打包，或在 Linux 22.04 主机上构建。不要用 24.04 发行版构建发布包。
+- Windows `-InstallSmoke` 运行真实安装器。测试脚本设置
+  `FLASHCLI_SETUP_DISTRO=flashserver_test_win_ubuntu24`（可用
+  `FLASHCLI_TEST_WSL_INSTALLER_DISTRO` 覆盖），让 setup 在 `D:\WSL` 下导入/使用独立的
+  一次性发行版，而不是宿主运行时。它还会拒绝已安装 `flashcli-desktop`/`flashcli-server`
+  或 8790 端口被占用的主机；请使用一次性 Windows 主机/VM，只有明确接受影响时才设置
+  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`。安装器仍会写
+  `%LOCALAPPDATA%\flashcli-desktop` 状态，因此一次性主机仍是最稳妥的选择。
+- Windows 上所有要求 Linux 的开发 profile（`dev`、`pr`、`gateway`、`scheduler`、
+  `heavy`、`flashhub`、`runtime`、`flashrt`、`github`、`coverage`）都使用同一个
+  一次性测试发行版，因此本地测试与发布共享工具链和缓存。`desktop`（UI Automation）
+  和 `bench` 保持原生；`--list`/`--list-steps` 不创建发行版。
+- `desktop` profile 通过 UI Automation 驱动一个真实 daemon，并在 preload/unload/app
+  流程中修改该 daemon 的缓存/应用状态。`FLASHCLI_DESKTOP_API_URL` 应指向一次性运行时，
+  不要指向用户依赖的宿主安装。
+- `--check-env` 在开始耗时探测前执行同样的发行版选择/创建和拒绝检查。
 
 显式指定的打包 target（`linux`、`linux-arm64`、`windows`）**不包含发布门禁**，除非
 同时选中 `gate`。只跑门禁用 `release --target gate`；只构建安装包而不重跑门禁，用显式
@@ -85,15 +149,24 @@ bundle，宿主需提供它们要求的 glibc/libstdc++ 版本（例如 Ubuntu 2
 PyTorch 容器）。构建 Ubuntu 22.04 安装包不受影响，但在 22.04 上运行该矩阵可能因
 `GLIBCXX`/`GLIBC` 版本不足而失败。
 
+**为什么 host 安装包仍以 22.04 为基线？** glibc 兼容性是单向的：在 22.04
+（glibc 2.35）上构建的二进制可在 22.04、24.04 及更新版本运行；在 24.04 上构建则要求
+glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，有自己的 ABI 门禁（很多
+需要 24.04 的 libstdc++/glibc），但这不会强迫 host CLI/daemon/desktop 包也使用新基线。
+在 22.04 上构建 host 包不会降低 24.04 用户的支持，反而最大化兼容范围。若要把安装包
+基线改为 24.04，这是支持策略变更：必须同步修改 `build_linux_package.sh` 的依赖
+（跨架构 UI 的 `libc6 >= 2.35`）、包检查、发布机、`test_install_smoke.ps1`、本规范
+和 release notes；只改文档不够。
+
 Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux 门禁/打包
 （生成 `dist/go`），再执行本机 `windows` 打包 target；`--target windows` 是只跑本机
 打包的显式写法。它构建真实桌面客户端与 Inno Setup 安装包，校验文件名、PE/版本元数据、
 输入校验和，然后真实安装并比对已安装 payload 的哈希；release target 总是传
 `-InstallSmoke`，因此必须在管理员 shell 中运行。Windows 发布机缺少可用 WSL 时是硬失败，
-不会静默跳过 Linux；运行器优先使用已安装的 `Ubuntu-24.04`，其次
-`Ubuntu-22.04`（也可用 `FLASHCLI_WSL_DISTRO` 指向其他发行版）。Ubuntu 24.04 同时满足
-GPU scheduler 矩阵的 ABI（glibc 2.39 / GLIBCXX 3.4.32+），因此可在其中运行
-`release --gpu`。
+不会静默跳过 Linux；运行器创建/复用 `flashserver_test_ubuntu24`（也可用
+`FLASHCLI_WSL_DISTRO` 指定）。Ubuntu 24.04 同时满足 GPU scheduler 矩阵的 ABI
+（glibc 2.39 / GLIBCXX 3.4.32+），因此可在其中运行 `release --gpu`。Linux 安装包构建
+仍要求 Ubuntu 22.04 基线。
 
 `scripts/release_go.sh --upload` 只有在标记与当前 HEAD 完全匹配，且
 `heavy=true`、`network=true`、`strict=true`、`skipped=0` 时才允许发布。
@@ -109,14 +182,16 @@ GPU scheduler 矩阵的 ABI（glibc 2.39 / GLIBCXX 3.4.32+），因此可在其�
    ```
 
 3. **在 `dev` tip 跑完整门禁**（§3），标记必须对应该 commit。门禁未绿不得移动
-   `main`、打 tag 或发布。
+   `main`、打 tag 或发布。修复后段失败后重跑 `release`：未改动工作树上已成功的步骤会
+   被跳过（若失败来自环境且希望干净重跑，用 `--fresh`）。
 4. **将 `main` fast-forward 到已验证的 `dev` 提交**
    （`git switch main && git merge --ff-only dev`）。需要维护者明确批准；
    不要 squash，不要生成 merge commit，未批准不得推送 `main`。
 5. **在 `main` 构建并验证各平台安装包。**
 
    Linux 上直接 `bash scripts/test.sh release` 会一次跑完整门禁和两个 Linux 打包
-   target。若门禁已在同一 commit 通过，可收窄为只打包：
+   target。若门禁已在同一 commit 通过，可收窄为只打包：打包步骤会复用自身记录，因此
+   某个包失败后重试不会重建其他包。`release --list-steps` 显示准确顺序和预算。
 
    Linux 安装包必须在 Ubuntu 22.04 基线上构建。先构建并检查 amd64 包，再交叉
    构建 arm64 的 UI/headless/embed 包：

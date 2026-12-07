@@ -1,18 +1,24 @@
 """Test-profile capability checks.
 
-The runner calls :func:`missing_requirements` before collecting tests. A missing
-capability is a hard error for the selected profile, never a skipped test.
+The runner calls :func:`evaluate_requirements` before collecting tests. A missing
+capability is a hard error for the selected profile, never a skipped test. Every
+probe is bounded so an unreachable mirror or a broken toolchain fails with a
+remediation message instead of hanging the run.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from support.paths import ROOT
@@ -21,9 +27,26 @@ _REQUIRED_MODULES = {
     "test_extras": ("fastapi", "uvicorn", "httpx", "websockets", "multipart"),
 }
 
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
 
-def _has_module(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
+
+# Probe budgets. A wrong PyPI mirror or an unresponsive endpoint must fail (or
+# warn) quickly instead of turning into an invisible multi-minute stall.
+PROBE_TIMEOUT_S = _env_float("FLASHCLI_TEST_PROBE_TIMEOUT_S", 10)
+INDEX_TIMEOUT_S = _env_float("FLASHCLI_TEST_INDEX_TIMEOUT_S", 8)
+SLOW_PROBE_S = _env_float("FLASHCLI_TEST_SLOW_PROBE_S", 3)
+DEFAULT_PYPI_INDEX = "https://pypi.org/simple/"
+
+
+def _run(cmd: list[str], timeout: float = PROBE_TIMEOUT_S) -> subprocess.CompletedProcess | None:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def _nvidia_smi() -> str | None:
@@ -35,14 +58,6 @@ def _nvidia_smi() -> str | None:
     return str(wsl) if wsl.is_file() else None
 
 
-def _has_gpu() -> bool:
-    smi = _nvidia_smi()
-    if smi is None:
-        return False
-    proc = subprocess.run([smi, "-L"], capture_output=True, text=True)
-    return proc.returncode == 0 and "GPU" in proc.stdout
-
-
 def _version_at_least(text: str, want: tuple[int, ...]) -> bool:
     match = re.search(r"(\d+(?:\.\d+)+)", text)
     if not match:
@@ -51,56 +66,192 @@ def _version_at_least(text: str, want: tuple[int, ...]) -> bool:
     return got >= want
 
 
-def _has_native_host_abi() -> bool:
+def _go_binary() -> str | None:
+    explicit = os.environ.get("GO", "").strip()
+    if explicit:
+        return explicit if Path(explicit).is_file() or shutil.which(explicit) else None
+    return shutil.which("go")
+
+
+def _go_version(text: str) -> tuple[int, int, int] | None:
+    match = re.search(r"go(\d+)\.(\d+)(?:\.(\d+))?", text)
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
+
+
+def _check_go() -> tuple[bool, str]:
+    binary = _go_binary()
+    if not binary:
+        return False, "go>=1.24 (not on PATH; set GO=/path/to/go)"
+    proc = _run([binary, "version"])
+    if proc is None or proc.returncode != 0:
+        return False, "go>=1.24 (cannot run `go version`)"
+    version = _go_version(proc.stdout)
+    if version is None:
+        return False, f"go>=1.24 (unrecognized: {proc.stdout.strip()[:80]})"
+    text = ".".join(str(part) for part in version)
+    return version >= (1, 24, 0), f"go {text} ({binary})"
+
+
+def _check_gpu() -> tuple[bool, str]:
+    smi = _nvidia_smi()
+    if smi is None:
+        return False, "NVIDIA GPU visible to nvidia-smi (nvidia-smi not found)"
+    proc = _run([smi, "-L"])
+    if proc is None or proc.returncode != 0 or "GPU" not in proc.stdout:
+        return False, "NVIDIA GPU visible to nvidia-smi (no device reported)"
+    first = next((line.strip() for line in proc.stdout.splitlines() if line.strip()), "GPU")
+    return True, first
+
+
+def _check_native_host_abi() -> tuple[bool, str]:
     """The default scheduler bundles are built against Ubuntu 24.04 libs."""
-    try:
-        glibc = subprocess.run(
-            ["ldd", "--version"], capture_output=True, text=True, timeout=10
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    if glibc.returncode != 0 or not _version_at_least(glibc.stdout, (2, 38)):
-        return False
+    glibc = _run(["ldd", "--version"])
+    if glibc is None or glibc.returncode != 0 or not _version_at_least(glibc.stdout, (2, 38)):
+        return False, "glibc>=2.38 + GLIBCXX>=3.4.32 for the scheduler bundles (Ubuntu 24.04)"
     libstdcxx = Path("/usr/lib/x86_64-linux-gnu/libstdc++.so.6")
     if not libstdcxx.is_file():
-        return False
-    strings = subprocess.run(
-        ["strings", str(libstdcxx)], capture_output=True, text=True, timeout=10
-    )
-    versions = re.findall(r"GLIBCXX_(\d+(?:\.\d+)+)", strings.stdout)
-    return any(
+        return False, "glibc>=2.38 + GLIBCXX>=3.4.32 for the scheduler bundles (missing libstdc++)"
+    strings = _run(["strings", str(libstdcxx)], timeout=15)
+    versions = re.findall(r"GLIBCXX_(\d+(?:\.\d+)+)", strings.stdout if strings else "")
+    ok = any(
         tuple(int(part) for part in version.split(".")) >= (3, 4, 32)
         for version in versions
     )
+    if not ok:
+        return False, "glibc>=2.38 + GLIBCXX>=3.4.32 for the scheduler bundles (old libstdc++)"
+    return True, "glibc>=2.38 + GLIBCXX>=3.4.32"
 
 
-def _has_network() -> bool:
-    import urllib.request
-
+def _probe_url(url: str, timeout: float = PROBE_TIMEOUT_S) -> tuple[bool, str]:
+    request = urllib.request.Request(url, method="GET", headers={"User-Agent": "flashcli-preflight"})
     try:
-        with urllib.request.urlopen("https://flashhub.aodianyun.com/api/v1/models?page=1&page_size=1", timeout=15):
-            return True
-    except Exception:
-        return False
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return True, f"HTTP {response.status}"
+    except urllib.error.HTTPError as exc:
+        # A mirror that answers 401/403/404 is reachable; the test failure will
+        # name the actual missing package instead of a bogus network error. A
+        # 5xx means the index itself is broken.
+        if exc.code >= 500:
+            return False, f"HTTP {exc.code}"
+        return True, f"HTTP {exc.code}"
+    except Exception as exc:  # noqa: BLE001 - report the probe failure verbatim
+        return False, str(exc)[:160] or exc.__class__.__name__
 
 
-def _has_network_github() -> bool:
-    import urllib.request
+def _check_network() -> tuple[bool, str]:
+    url = "https://flashhub.aodianyun.com/api/v1/models?page=1&page_size=1"
+    ok, detail = _probe_url(url, timeout=15)
+    return ok, f"FlashHub reachable ({detail})" if ok else f"FlashHub unreachable ({detail})"
 
+
+def _check_network_github() -> tuple[bool, str]:
+    ok, detail = _probe_url("https://github.com", timeout=15)
+    return ok, f"github.com reachable ({detail})" if ok else f"github.com unreachable ({detail})"
+
+
+def _probe_desktop_health(api: str) -> tuple[bool, str]:
+    url = api.rstrip("/") + "/health"
     try:
-        req = urllib.request.Request("https://github.com", method="HEAD")
-        with urllib.request.urlopen(req, timeout=15):
-            return True
-    except Exception:
-        return False
+        with urllib.request.urlopen(url, timeout=10) as response:
+            payload = json.loads(response.read() or b"{}")
+    except Exception as exc:  # noqa: BLE001 - report the exact readiness failure
+        return False, f"{url}: {str(exc)[:160] or exc.__class__.__name__}"
+    if payload.get("status") != "ok":
+        return False, f"{url}: status={payload.get('status')!r}"
+    return True, url
 
 
-def _has_flashrt() -> bool:
-    raw = os.environ.get("FLASHRT_INCLUDE_DIRS", "/app/FlashRT/runtime/include:/app/FlashRT/exec/include")
-    return any((Path(d) / "flashrt" / "model_runtime.h").is_file() for d in raw.split(":") if d)
+def _check_desktop_env() -> tuple[bool, str]:
+    api = os.environ.get("FLASHCLI_DESKTOP_API_URL", "").strip()
+    models = [
+        item.strip()
+        for item in os.environ.get("FLASHCLI_DESKTOP_MODELS", "").split(",")
+        if item.strip()
+    ]
+    multi = os.environ.get("FLASHCLI_DESKTOP_MULTI", "1") != "0"
+    needed = 3 if multi else 1
+    missing = []
+    if not api:
+        missing.append("FLASHCLI_DESKTOP_API_URL")
+    if len(models) < needed:
+        missing.append(
+            f"FLASHCLI_DESKTOP_MODELS needs {needed} model ids "
+            f"(got {len(models)}; set FLASHCLI_DESKTOP_MULTI=0 for a UI-only run)"
+        )
+    if missing:
+        return False, "; ".join(missing)
+    ok, detail = _probe_desktop_health(api)
+    if not ok:
+        return False, f"desktop API not ready ({detail})"
+    return True, f"{api} ready; {len(models)} model id(s)"
 
 
-def _has_python312() -> bool:
+def _mirror_env_value(keys: tuple[str, ...]) -> str:
+    """Read the install-time mirror file the way test fixtures do."""
+    home = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    if not home:
+        return ""
+    path = Path(home).expanduser() / ".flashcli" / "mirror.env"
+    if not path.is_file():
+        return ""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    values: dict[str, str] = {}
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values.setdefault(key.strip(), value.strip())
+    for key in keys:
+        if values.get(key):
+            return values[key]
+    return ""
+
+
+def python_index_url() -> str:
+    """The pip/uv index the host and bundles will actually use."""
+    keys = ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "PIP_INDEX_URL")
+    for key in keys:
+        value = os.environ.get(key, "").strip()
+        if value:
+            return value
+    from_mirror = _mirror_env_value(keys)
+    if from_mirror:
+        return from_mirror
+    return DEFAULT_PYPI_INDEX
+
+
+def _check_python_index() -> tuple[bool, str]:
+    url = python_index_url()
+    parsed = url.split(":", 1)[0].lower()
+    if parsed not in {"http", "https"}:
+        return True, f"{url} (non-HTTP index; probe skipped)"
+    ok, detail = _probe_url(url, timeout=INDEX_TIMEOUT_S)
+    if not ok:
+        return (
+            False,
+            f"PyPI index {url} unreachable ({detail}); fix UV_INDEX_URL/PIP_INDEX_URL "
+            f"or unset it to use {DEFAULT_PYPI_INDEX}",
+        )
+    return True, f"{url} reachable ({detail})"
+
+
+def _check_flashrt() -> tuple[bool, str]:
+    raw = os.environ.get(
+        "FLASHRT_INCLUDE_DIRS", "/app/FlashRT/runtime/include:/app/FlashRT/exec/include"
+    )
+    dirs = [d for d in raw.split(os.pathsep) if d]
+    if any((Path(d) / "flashrt" / "model_runtime.h").is_file() for d in dirs):
+        return True, "FlashRT headers"
+    return False, "FlashRT headers (set FLASHRT_INCLUDE_DIRS)"
+
+
+def _python312_binary() -> str | None:
     """The ServeEngine integration fixtures declare python_abi=312."""
     candidates = [
         os.environ.get("FLASHCLI_TEST_PY312"),
@@ -112,22 +263,25 @@ def _has_python312() -> bool:
     for candidate in candidates:
         if not candidate or not Path(candidate).is_file():
             continue
-        proc = subprocess.run(
-            [candidate, "-c", "import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)"],
-            capture_output=True,
+        proc = _run(
+            [candidate, "-c", "import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)"]
         )
-        if proc.returncode == 0:
-            return True
-    return False
+        if proc is not None and proc.returncode == 0:
+            return candidate
+    return None
 
 
-def _has_cargo() -> bool:
-    if shutil.which("cargo") is not None:
-        return True
+def _cargo_binary() -> str | None:
+    found = shutil.which("cargo")
+    if found:
+        return found
     home = Path.home()
     candidates = [home / ".cargo" / "bin" / "cargo"]
     candidates += sorted((home / ".rustup" / "toolchains").glob("*/bin/cargo.exe"))
-    return any(path.is_file() for path in candidates)
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    return None
 
 
 def _has_admin() -> bool:
@@ -138,78 +292,135 @@ def _has_admin() -> bool:
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
-def _has_inno_setup() -> bool:
-    if shutil.which("iscc") is not None or shutil.which("ISCC.exe") is not None:
-        return True
+def _iscc() -> str | None:
+    found = shutil.which("iscc") or shutil.which("ISCC.exe")
+    if found:
+        return found
     roots = [os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", "")]
-    return any((Path(root) / "Inno Setup 6" / "ISCC.exe").is_file() for root in roots if root)
+    for root in roots:
+        if not root:
+            continue
+        candidate = Path(root) / "Inno Setup 6" / "ISCC.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def newest_go_source(root: Path = ROOT) -> float:
+    newest = 0.0
+    for path in (root / "go").rglob("*"):
+        if not path.is_file():
+            continue
+        if path.suffix == ".go" or path.name in {"go.mod", "go.sum"}:
+            newest = max(newest, path.stat().st_mtime)
+    return newest
+
+
+def stale_dev_bins(root: Path = ROOT) -> list[str]:
+    """Dev binaries older than go/ sources cannot represent the current code."""
+    newest = newest_go_source(root)
+    stale: list[str] = []
+    for name in ("flashcli-linux-amd64", "flashserver-linux-amd64"):
+        path = root / "dist" / "go" / name
+        if not path.is_file():
+            continue
+        if path.stat().st_mtime < newest:
+            stale.append(path.relative_to(root).as_posix())
+    return stale
+
+
+def _check_requirement(req: str) -> tuple[bool, str]:
+    if req == "python":
+        ok = sys.version_info >= (3, 10)
+        return ok, f"python {platform.python_version()} ({sys.executable})"
+    if req == "go":
+        return _check_go()
+    if req == "linux":
+        return platform.system() == "Linux", f"host {platform.system()}"
+    if req == "windows":
+        return platform.system() == "Windows", f"host {platform.system()}"
+    if req == "root":
+        ok = hasattr(os, "geteuid") and os.geteuid() == 0
+        return ok, "root" if ok else "root (rerun with sudo/root)"
+    if req == "admin":
+        ok = _has_admin()
+        return ok, "administrator/elevated shell" if ok else "administrator/elevated shell required"
+    if req == "gpu":
+        return _check_gpu()
+    if req == "native_host_abi":
+        return _check_native_host_abi()
+    if req == "network":
+        return _check_network()
+    if req == "network_github":
+        return _check_network_github()
+    if req == "desktop_env":
+        return _check_desktop_env()
+    if req == "python_index":
+        return _check_python_index()
+    if req == "c_compiler":
+        found = shutil.which("cc") or shutil.which("gcc") or (
+            shutil.which("cl") if platform.system() == "Windows" else None
+        )
+        return (found is not None), f"C compiler ({found or 'cc/gcc not found'})"
+    if req == "flashrt":
+        return _check_flashrt()
+    if req == "test_extras":
+        absent = [name for name in _REQUIRED_MODULES[req] if importlib.util.find_spec(name) is None]
+        return not absent, ("Python test extras" if not absent else "Python test extras: " + ", ".join(absent))
+    if req == "dev_bins":
+        missing = [
+            f"dist/go/{name}"
+            for name in ("flashcli-linux-amd64", "flashserver-linux-amd64")
+            if not (ROOT / "dist" / "go" / name).is_file()
+        ]
+        return not missing, ("dev binaries" if not missing else ", ".join(missing))
+    if req == "desktop_exe":
+        path = ROOT / "desktop" / "target" / "release" / "flashcli-desktop.exe"
+        return path.is_file(), str(path.relative_to(ROOT))
+    if req == "python312":
+        found = _python312_binary()
+        return found is not None, "Python 3.12" if found else (
+            "Python 3.12 (serve bundle fixtures; set FLASHCLI_TEST_PY312)"
+        )
+    if req == "cargo":
+        found = _cargo_binary()
+        return found is not None, f"cargo ({found or 'not found'})"
+    if req == "dpkg":
+        missing = [tool for tool in ("dpkg-deb", "dpkg-shlibdeps") if shutil.which(tool) is None]
+        return not missing, "dpkg-dev" if not missing else "dpkg-dev: " + ", ".join(missing)
+    if req == "inno_setup":
+        found = _iscc()
+        return found is not None, f"Inno Setup 6 ({found or 'ISCC.exe not found'})"
+    return False, f"unknown capability {req!r}"
+
+
+def evaluate_requirements(requirements: list[str]) -> list[dict]:
+    """Probe every requirement and record its outcome and duration.
+
+    Each probe is independently timed so `--check-env` can name a slow mirror
+    before the main run spends minutes waiting on it.
+    """
+    results: list[dict] = []
+    for req in requirements:
+        started = time.monotonic()
+        try:
+            ok, detail = _check_requirement(req)
+        except Exception as exc:  # noqa: BLE001 - a probe must never crash the runner
+            ok, detail = False, f"probe failed: {exc}"
+        results.append(
+            {
+                "requirement": req,
+                "ok": ok,
+                "detail": detail,
+                "seconds": round(time.monotonic() - started, 2),
+            }
+        )
+    return results
 
 
 def missing_requirements(requirements: list[str]) -> list[str]:
-    missing: list[str] = []
-    for req in requirements:
-        if req == "python":
-            if sys.version_info < (3, 10):
-                missing.append("python>=3.10")
-        elif req == "go":
-            if shutil.which("go") is None:
-                missing.append("go>=1.24")
-        elif req == "linux":
-            if platform.system() != "Linux":
-                missing.append("Linux (use WSL on Windows)")
-        elif req == "windows":
-            if platform.system() != "Windows":
-                missing.append("Windows")
-        elif req == "root":
-            if not hasattr(os, "geteuid") or os.geteuid() != 0:
-                missing.append("root")
-        elif req == "admin":
-            if not _has_admin():
-                missing.append("administrator/elevated shell")
-        elif req == "gpu":
-            if not _has_gpu():
-                missing.append("NVIDIA GPU visible to nvidia-smi")
-        elif req == "native_host_abi":
-            if not _has_native_host_abi():
-                missing.append(
-                    "glibc>=2.38 + GLIBCXX>=3.4.32 for the scheduler bundles (Ubuntu 24.04)"
-                )
-        elif req == "network":
-            if not _has_network():
-                missing.append("network access to FlashHub")
-        elif req == "network_github":
-            if not _has_network_github():
-                missing.append("network access to github.com")
-        elif req == "c_compiler":
-            if not (shutil.which("cc") or shutil.which("gcc")):
-                missing.append("C compiler (cc/gcc)")
-        elif req == "flashrt":
-            if not _has_flashrt():
-                missing.append("FlashRT headers (set FLASHRT_INCLUDE_DIRS)")
-        elif req == "test_extras":
-            absent = [name for name in _REQUIRED_MODULES[req] if not _has_module(name)]
-            if absent:
-                missing.append("Python test extras: " + ", ".join(absent))
-        elif req == "dev_bins":
-            for name in ("flashcli-linux-amd64", "flashserver-linux-amd64"):
-                if not (ROOT / "dist" / "go" / name).is_file():
-                    missing.append(f"dist/go/{name}")
-        elif req == "desktop_exe":
-            if not (ROOT / "desktop" / "target" / "release" / "flashcli-desktop.exe").is_file():
-                missing.append("desktop/target/release/flashcli-desktop.exe")
-        elif req == "python312":
-            if not _has_python312():
-                missing.append("Python 3.12 (serve bundle fixtures; set FLASHCLI_TEST_PY312)")
-        elif req == "cargo":
-            if not _has_cargo():
-                missing.append("cargo")
-        elif req == "dpkg":
-            for tool in ("dpkg-deb", "dpkg-shlibdeps"):
-                if shutil.which(tool) is None:
-                    missing.append(f"{tool} (dpkg-dev)")
-        elif req == "inno_setup":
-            if not _has_inno_setup():
-                missing.append("Inno Setup 6 (ISCC.exe)")
-        else:
-            missing.append(f"unknown capability {req!r}")
-    return missing
+    return [
+        f"{item['requirement']}: {item['detail']}"
+        for item in evaluate_requirements(requirements)
+        if not item["ok"]
+    ]

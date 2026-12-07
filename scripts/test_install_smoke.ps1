@@ -5,12 +5,13 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
 #   ... -SkipLinux | -SkipWindows        # intentional partial packaging
 #
-# Requirements: Windows with Inno Setup 6 + cargo, and WSL distros used below
-# (build: Ubuntu-22.04, smoke: Ubuntu-24.04 with systemd enabled).
+# Requirements: Windows with Inno Setup 6 + cargo, a WSL distro for the Ubuntu
+# 22.04 package baseline (`-BuildDistro`), and `flashserver_test_ubuntu24` for
+# the isolated install smoke (`-SmokeDistro`).
 
 param(
-    [string]$BuildDistro = "Ubuntu-22.04",
-    [string]$SmokeDistro = "Ubuntu-24.04",
+    [string]$BuildDistro = $(if ($env:FLASHCLI_TEST_WSL_BUILD_DISTRO) { $env:FLASHCLI_TEST_WSL_BUILD_DISTRO } else { "Ubuntu-22.04" }),
+    [string]$SmokeDistro = $(if ($env:FLASHCLI_TEST_WSL_DISTRO) { $env:FLASHCLI_TEST_WSL_DISTRO } else { "flashserver_test_ubuntu24" }),
     [switch]$SkipWindows,
     [switch]$SkipLinux,
     [switch]$SkipBuild
@@ -51,6 +52,17 @@ Start-Transcript -Path $Log -Force | Out-Null
 try {
     $wslBase = "export PATH=/root/.cargo/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib; cd '$wslRepo'"
     $fail = $false
+
+    function Test-WslDistro([string]$Name) {
+        $list = (& wsl.exe -l -q 2>$null) -replace "`0", ""
+        return (($list -split "`r?`n") | ForEach-Object { $_.Trim() }) -contains $Name
+    }
+    if (-not $SkipBuild -and -not (Test-WslDistro $BuildDistro)) {
+        throw "WSL build distro '$BuildDistro' not found. Linux packages require the Ubuntu 22.04 baseline; create/import it or pass -BuildDistro."
+    }
+    if (-not $SkipLinux -and -not (Test-WslDistro $SmokeDistro)) {
+        throw "WSL smoke distro '$SmokeDistro' not found. Run the release/profile runner once to create flashserver_test_ubuntu24, or pass -SmokeDistro."
+    }
 
     if (-not $SkipBuild -and (-not $SkipWindows -or -not $SkipLinux)) {
         Write-Host "== build Go + Linux test packages ($BuildDistro) =="
