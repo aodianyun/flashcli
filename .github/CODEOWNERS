@@ -1,0 +1,7 @@
+# Default owners for every path in the repository.
+#
+# GitHub requests a review from every listed owner and accepts an approval from
+# any one of them. A pull request author can never approve their own pull
+# request, so both maintainers are listed: each one can approve the other's
+# changes.
+* @linivivi0 @aodianyun
