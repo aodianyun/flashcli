@@ -162,6 +162,16 @@ if [ "$UPLOAD" = "1" ]; then
   elif [ "$ALLOW_NON_TARGET" != "1" ]; then
     die "cannot fetch origin/${TARGET}; refusing to release an unverified branch"
   fi
+  if [ "$TARGET" = "main" ] && [ "$ALLOW_NON_TARGET" != "1" ]; then
+    if git -C "$ROOT" fetch -q origin dev 2>/dev/null; then
+      main_head="$(git -C "$ROOT" rev-parse "origin/main")"
+      dev_head="$(git -C "$ROOT" rev-parse "origin/dev")"
+      [ "$main_head" = "$dev_head" ] \
+        || die "origin/main is not origin/dev; fast-forward main from dev before publishing"
+    else
+      die "cannot fetch origin/dev; refusing to publish a main that may not come from dev"
+    fi
+  fi
 fi
 
 if [ "$NO_BUILD" != "1" ]; then

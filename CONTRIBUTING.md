@@ -207,6 +207,23 @@ A PR should read as a short series where every commit has one reason to exist â€
   - Do not force-push `dev` once it is shared; replace a commit you just pushed by mistake only with `--force-with-lease`.
 - `dev` â†’ `main`: **fast-forward only** (see Branches). No squash, no `-s ours` record, no merge commit.
 
+### Branch protection
+
+The repository rulesets enforce the rules above; do not rely on convention alone:
+
+- `dev` accepts changes only through a pull request. Force pushes, deletion, and
+  merge commits are rejected; squash and rebase merges are allowed. The two
+  maintainers can merge without a second approval through the ruleset bypass,
+  including their own pull requests.
+- `main` accepts only fast-forward updates; force pushes and deletion are
+  rejected, and pull requests targeting `main` are closed. `release_go.sh
+  --upload` also refuses to publish unless `origin/main` equals `origin/dev`,
+  so a divergent `main` cannot become a release.
+- Tags matching `v*` cannot be deleted or moved.
+- `.github/CODEOWNERS` lists `@linivivi0` and `@aodianyun`; an approval from
+  either one satisfies the code-owner requirement. GitHub does not allow a pull
+  request author to approve their own pull request.
+
 ### Contract changes
 
 Before committing, follow the change-impact table in
