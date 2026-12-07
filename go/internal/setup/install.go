@@ -28,7 +28,7 @@ var ErrRebootRequired = errors.New("restart required to finish enabling WSL2")
 
 // Options controls installation.
 type Options struct {
-	// Action is install (default), repair, upgrade, upgrade-agent, or uninstall.
+	// Action is install (default), repair, or uninstall.
 	Action           string
 	Backend          string
 	DryRun           bool
@@ -43,12 +43,7 @@ type Options struct {
 	ServiceName      string
 	ConfigPath       string
 	NoService        bool
-	ReleaseVersion   string
-	ReleaseBase      string
-	ReleaseAPI       string
-	AllowDowngrade   bool
 	Repair           bool
-	UpgradeAgent     bool
 	Uninstall        bool
 	PurgeModels      bool
 	RemoveCLI        bool
@@ -132,28 +127,10 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	if opts.StartService {
 		return startService(ctx, env, opts, out)
 	}
-	if opts.Action == "upgrade-agent" {
-		if err := checkUpgradeTarget(opts); err != nil {
+	if opts.Action == "install" {
+		if err := requireLocalAssets(env, opts); err != nil {
 			return err
 		}
-		cleanup, err := ensureAssetBinaries(ctx, env, &opts, out)
-		if err != nil {
-			return err
-		}
-		defer cleanup()
-		return upgradeAgent(ctx, env, opts, out)
-	}
-	if err := checkUpgradeTarget(opts); err != nil {
-		return err
-	}
-	// repair and upgrade-agent operate on binaries that are already installed;
-	// downloading release assets would replace them with the setup build.
-	if opts.Action == "install" || opts.Action == "upgrade" {
-		cleanup, err := ensureAssetBinaries(ctx, env, &opts, out)
-		if err != nil {
-			return err
-		}
-		defer cleanup()
 	}
 	backend := EffectiveBackend(env, opts.Backend)
 	switch backend {
@@ -164,33 +141,6 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown backend %q", backend)
 	}
-}
-
-// checkUpgradeTarget rejects an upgrade to an older release unless the caller
-// opted in. An empty target means "latest" and is resolved when assets are
-// downloaded, so it is accepted here.
-func checkUpgradeTarget(opts Options) error {
-	if opts.Action != "upgrade" && opts.Action != "upgrade-agent" {
-		return nil
-	}
-	target := strings.TrimSpace(opts.ReleaseVersion)
-	if target == "" || target == "latest" || target == "dev" {
-		return nil
-	}
-	if min := strings.TrimSpace(version.MinCompatible); min != "" && version.Compare(target, min) < 0 {
-		return fmt.Errorf("target %s is below min_compatible %s", target, min)
-	}
-	if opts.AllowDowngrade {
-		return nil
-	}
-	current := strings.TrimSpace(version.Version)
-	if current == "" || current == "dev" {
-		return nil
-	}
-	if version.Compare(target, current) < 0 {
-		return fmt.Errorf("refusing to downgrade %s -> %s; pass --allow-downgrade to override", current, target)
-	}
-	return nil
 }
 
 func normalizeOptions(env Env, opts Options) Options {
@@ -412,8 +362,8 @@ func (i installer) copyBinary(name, dest string) error {
 // installSetupBinary copies the running setup executable into the install
 // prefix so the Agent can find a sibling flashserver-setup later.
 func (i installer) installSetupBinary(dest string) error {
-	// Prefer the target release's setup binary when one was downloaded;
-	// otherwise install the running setup executable.
+	// Prefer the payload's setup binary; otherwise install the running setup
+	// executable.
 	src := resolveBinary(i.opts.BinDir, "flashserver-setup", i.env.OS, i.env.Arch)
 	if !fileExists(src) {
 		exe, err := os.Executable()

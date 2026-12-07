@@ -48,20 +48,18 @@ Linux arm64 上为 `gate` + `linux`（原生 target 已构建 arm64，跨架构 
 | Target | 运行内容 | 证据/产物 |
 |---|---|---|
 | `gate` | `unit/**`、`contract/**`、`integration/**`、`e2e/gateway/**`、`e2e/bundle/**`、`e2e/flashhub/**`、`release/**`、带 `live` 的 Go `./...`、桌面 `cargo test`，以及可选的 NVIDIA GPU 调度矩阵（仅 Linux） | `dist/test-reports/release.json`、`dist/e2e-pass.json` |
-| `linux` | 原生架构包：`scripts/build_go.sh`、`tests/release/linux_package.sh --all --install-smoke`（headless/UI `.deb`、embed、包检查、强制安装 smoke） | `dist/linux-package.json` |
+| `linux` | 原生架构包：`scripts/build_go.sh`、`tests/release/linux_package.sh --all --install-smoke`（桌面 `.deb`、embed、包检查、强制安装 smoke） | `dist/linux-package.json` |
 | `linux-arm64` | amd64 主机交叉构建 arm64 包：`scripts/build_go.sh`，然后 `tests/release/linux_package.sh --all --arch arm64 --no-install-smoke`（仅包检查） | `dist/linux-package-arm64.json` |
-| `windows` | 真实桌面 release 构建 + UI/无 UI Inno 安装器、元数据/校验和检查、强制管理员安装 smoke | `dist/windows-package.json`、`dist/windows-server-package.json` |
+| `windows` | 真实桌面 release 构建 + 桌面 Inno 安装器 + 宿主内嵌 zip、元数据/校验和检查、强制管理员安装 smoke | `dist/windows-package.json` |
 
 `gate` 覆盖：
 
 - unit、contract、integration 套件；
 - 真实 gateway 与 bundle E2E（`e2e/gateway`、`e2e/bundle`）；
 - live FlashHub/PyPI 契约（`e2e/flashhub`）；
-- 仅发布使用的构建/安装检查（`tests/release`）：构建全部已发布 Go 资产（Linux
-  amd64/arm64 的 `flashcli`/`flashserver`/`flashserver-setup`/`flashserver-agent`，
-  Windows 的 `flashserver-setup`/`flashserver-agent`），校验 release 目录与
-  `sha256sums.txt`，通过本地 HTTP 服务用这些资产执行真实安装，并验证错误校验和/
-  缺失清单条目会被拒绝；
+- 仅发布使用的构建/安装检查（`tests/release`）：构建完整 Go 二进制集（供打包使用），
+  校验 release 目录只包含 CLI 与平台安装包且与 `sha256sums.txt` 一致，通过本地 HTTP
+  服务用这些资产执行真实安装，并验证错误校验和/缺失清单条目会被拒绝；
 - 写入 `dist/e2e-pass.json`，记录当前 commit、`heavy=true`、`network=true`、
   `strict=true`、`skipped=0`。
 
@@ -194,7 +192,7 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
    某个包失败后重试不会重建其他包。`release --list-steps` 显示准确顺序和预算。
 
    Linux 安装包必须在 Ubuntu 22.04 基线上构建。先构建并检查 amd64 包，再交叉
-   构建 arm64 的 UI/headless/embed 包：
+   构建 arm64 的桌面/embed 包：
 
    ```bash
    bash scripts/test.sh release --target linux
@@ -202,8 +200,8 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
    ```
 
    这些 target 会写入 `dist/linux-package.json` 和
-   `dist/linux-package-arm64.json`。amd64 target（root）会真实安装 headless/UI
-   `.deb`，检查 `systemctl is-active` 与 `/health`，并记录 `install_smoke=true`；
+   `dist/linux-package-arm64.json`。amd64 target（root）会真实安装桌面 `.deb`，
+   检查 `systemctl is-active` 与 `/health`，并记录 `install_smoke=true`；
    这是 release target 的强制步骤。arm64 交叉包无法在 amd64 主机安装，只记录包检查。
 
    Windows 打包在 Windows 主机运行。直接 `release` 会先在 WSL 跑 Linux 门禁/包，再跑
@@ -213,19 +211,17 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
    python scripts/test.py release --target windows
    ```
 
-   该 target 构建真实桌面客户端与 Inno Setup 安装包，并校验文件名、PE/版本元数据
-   与内嵌输入校验和。它需要 `dist/go`、`cargo` 和 Inno Setup 6。如果门禁是在独立的
-   `dev` worktree 中跑的，先在 `main` 上执行 `bash scripts/build_go.sh`，让本 worktree
-   也有 `dist/go`；`release_go.sh` 最终仍会从源码重建发布资产。在管理员 shell 中运行
+   该 target 构建真实桌面客户端、Inno Setup 安装包和宿主内嵌 zip，并校验文件名、
+   PE/版本元数据与内嵌输入校验和。它需要 `dist/go`、`cargo` 和 Inno Setup 6。如果门禁
+   是在独立的 `dev` worktree 中跑的，先在 `main` 上执行 `bash scripts/build_go.sh`，让
+   本 worktree 也有 `dist/go`；`release_go.sh` 最终仍会从源码重建发布资产。在管理员
+   shell 中运行
    `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -InstallSmoke`
-   （UI）和
-   `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -ServerOnly -InstallSmoke`
-   （headless）会真实安装、比对 payload 哈希并记录 `install_smoke`。产物与
-   `dist/windows-package.json` / `dist/windows-server-package.json` 证据才是上传对象；
-   `release_go.sh --upload` 会拒绝缺失、不匹配或未做安装验证的证据。
+   会真实安装、比对 payload 哈希并记录 `install_smoke`。产物与
+   `dist/windows-package.json` 证据才是上传对象；`release_go.sh --upload` 会拒绝缺失、
+   不匹配或未做安装验证的证据。
 
-   两个主机各自构建完成后，合并为一个版本目录（Go 二进制 + Linux/Windows
-   安装包 + 证据）：
+   两个主机各自构建完成后，合并为一个版本目录（CLI 二进制 + 桌面/embed 包 + 证据）：
 
    ```bash
    bash scripts/build_release.sh --collect-only
@@ -243,7 +239,7 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
    ```
 
    脚本会校验门禁、`main == origin/main` 且干净，在 HEAD 创建/推送 tag，
-   自动收集并上传 Go、Linux、Windows 全部资产；GitHub 或 Gitee 任一失败即整体失败。
+   收集并上传发布资产集；GitHub 或 Gitee 任一失败即整体失败。
 8. **在干净隔离环境中验证已发布资产：**
 
    ```bash
@@ -252,8 +248,8 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
    ```
 
 9. **检查**发布的安装包/包名称与 SHA256，以及两个平台上的
-   `flashcli-linux-{amd64,arm64}`、`flashserver-*`、Linux `.deb`/embed 包和
-   两个 Windows 安装包是否齐全。
+   `flashcli-linux-{amd64,arm64}`、Linux 桌面 `.deb`/embed 包、Windows 桌面安装包
+   和 Windows embed zip 是否齐全。
 
 ## 5. Release notes 规范
 
@@ -289,22 +285,18 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 
 | 资产 | 用途 |
 |---|---|
-| `flashcli-<os>-<arch>` | CLI：pull/run/serve/models/cache/… |
-| `flashserver-<os>-<arch>` | 常驻调度器 + 本地控制台 |
-| `flashserver-setup-<os>-<arch>` | 安装器后端（Linux systemd、Windows WSL2） |
-| `flashserver-agent-<os>-<arch>` | 本地控制面（Linux systemd / Windows WSL） |
-| `flashserver-linux-<arch>.deb` | Linux 无 UI 运行时包 |
-| `flashcli-desktop-linux-<arch>.deb` | Linux UI + 共享运行时包 |
-| `flashcli-desktop-linux-<arch>.tar.gz` | Linux 便携 UI 二进制 + 启动器 + 图标 |
+| `flashcli-linux-<arch>` | CLI：pull/run/serve/models/cache/… |
+| `flashcli-desktop-linux-<arch>.deb` | Linux 桌面 + 共享运行时包 |
+| `flashcli-desktop-setup-windows-amd64.exe` | Windows 桌面安装包 |
 | `flashserver-embed-linux-<arch>.tar.gz` | Linux 宿主内嵌包 |
 | `flashserver-embed-windows-amd64.zip` | Windows 宿主内嵌包 |
-| `flashcli-server-setup-windows-amd64.exe` | Windows 无 UI 安装器 |
-| `flashcli-desktop-setup-windows-amd64.exe` | Windows 桌面安装包 |
+| `sha256sums.txt` | 每个发布资产的 SHA256 |
 
-- Linux arm64 发布 UI/无 UI 运行时和 embed 包；UI 通过 aarch64 Rust 目标从 amd64 基线交叉构建。
-- Windows UI 与 headless 安装包互斥，安装时会阻止另一变体。
-- `scripts/build_go.sh` 只构建**发布** Go 资产：Linux amd64/arm64 + Windows setup/agent。
-  它不是测试构建。
+- 安装包内置 `flashserver`、`flashserver-setup`、`flashserver-agent` 和 `flashcli` CLI；
+  它们**不再**作为独立资产发布。
+- Linux arm64 发布桌面 `.deb` 和 embed 包；UI 通过 aarch64 Rust 目标从 amd64 基线交叉构建。
+- `scripts/build_go.sh` 构建完整 Go 二进制供打包使用；它不是测试构建。只有
+  `flashcli-linux-<arch>` 单独发布。
 - 发布资产名**稳定且不带版本号**，版本由 tag 表示。不要给 Go 资产加
   `-v<version>`。
 - Linux 资产可复现（`-buildvcs=false`）。Inno Setup 安装包**不是**字节可复现的：
@@ -331,11 +323,10 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 
 - [ ] 发布 commit 的完整门禁已通过（`heavy=true`、`network=true`、`strict=true`、`skipped=0`）。
 - [ ] tag `v<version>` 存在于发布 commit 并已推送。
-- [ ] GitHub 和 Gitee 都有完整 Go 资产、Linux `.deb`/embed 包和 Windows 安装包/embed zip。
+- [ ] GitHub 和 Gitee 都有完整 CLI、Linux 桌面 `.deb`/embed 包和 Windows 桌面安装包/embed zip。
 - [ ] Linux 包由发布 commit 上的 `release --target linux` / `--target linux-arm64` 在 Ubuntu 22.04 构建；`dist/linux-package.json` 和 `dist/linux-package-arm64.json` 的 SHA256 与之一致，并按需记录 `install_smoke`。
 - [ ] Windows 安装包由发布 commit 上的 `release --target windows` 生成；
-      `dist/windows-package.json` 和 `dist/windows-server-package.json` 的 SHA256
-      与之一致并记录 `install_smoke`。
+      `dist/windows-package.json` 的 SHA256 与之一致并记录 `install_smoke`。
 - [ ] `verify_release.sh --version X` 通过（Gitee 加 `--mirror`）。
 - [ ] 两个平台的 release notes 符合 §5。
 - [ ] 稳定下载链接可访问。

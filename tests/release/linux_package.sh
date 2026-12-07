@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Linux package acceptance: build and inspect the headless/UI/embed artifacts.
+# Linux package acceptance: build and inspect the desktop/embed artifacts.
 #
 #   bash tests/release/linux_package.sh --all
 #   bash tests/release/linux_package.sh --all --no-build
 #   sudo bash tests/release/linux_package.sh --all --install-smoke
 #
 # The release profile passes --install-smoke for the native-arch package target.
-# That installs the headless/UI packages, checks systemd + /health, and marks the
+# That installs the desktop package, checks systemd + /health, and marks the
 # evidence install-smoke verified. A cross-arch package (arm64 on amd64) cannot
 # install-smoke locally; its release target passes --no-install-smoke explicitly.
 # The legacy FLASHCLI_LINUX_INSTALL_SMOKE=1 environment variable still selects
@@ -14,13 +14,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MODE="all"
+MODE="ui"
 BUILD=1
 TARGET_ARCH=""
 SMOKE="${FLASHCLI_LINUX_INSTALL_SMOKE:-0}"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --headless|--ui|--all) MODE="${1#--}"; shift ;;
+    --ui|--all) MODE="ui"; shift ;;
+    --headless) echo "error: --headless was removed; Linux ships the desktop .deb and the host-embed package" >&2; exit 2 ;;
     --no-build) BUILD=0; shift ;;
     --install-smoke) SMOKE=1; shift ;;
     --no-install-smoke) SMOKE=0; shift ;;
@@ -54,25 +55,26 @@ if [ "$BUILD" = "1" ]; then
   bash "$ROOT/scripts/build_linux_package.sh" "${args[@]}"
 fi
 
-headless_deb="$out/flashserver-linux-${deb_arch}.deb"
 ui_deb="$out/flashcli-desktop-linux-${deb_arch}.deb"
-portable_tar="$out/flashcli-desktop-linux-${deb_arch}.tar.gz"
 embed_tar="$out/flashserver-embed-linux-${deb_arch}.tar.gz"
 
 check_deb() {
-  local deb="$1" pkg="$2" want_ui="$3"
+  local deb="$1" pkg="$2"
   [ -f "$deb" ] || { echo "missing $deb" >&2; exit 1; }
-  local got_pkg got_arch got_depends got_version
+  local got_pkg got_arch got_depends got_version got_conflicts
   got_pkg="$(dpkg-deb -f "$deb" Package)"
   got_arch="$(dpkg-deb -f "$deb" Architecture)"
   got_depends="$(dpkg-deb -f "$deb" Depends)"
   got_version="$(dpkg-deb -f "$deb" Version)"
+  got_conflicts="$(dpkg-deb -f "$deb" Conflicts)"
   [ "$got_pkg" = "$pkg" ] || { echo "$deb package=$got_pkg" >&2; exit 1; }
   [ "$got_arch" = "$deb_arch" ] || { echo "$deb arch=$got_arch" >&2; exit 1; }
   # --no-build reuses existing packages; never record a stale build as evidence
   # for the current release.
   [ "$got_version" = "$version" ] || { echo "$deb version=$got_version, expected $version (rebuild it)" >&2; exit 1; }
   [ -n "$got_depends" ] || { echo "$deb has no Depends" >&2; exit 1; }
+  # A legacy headless package must be replaced, not left running alongside.
+  echo "$got_conflicts" | grep -q 'flashserver' || { echo "$deb does not conflict with flashserver" >&2; exit 1; }
   local list
   list="$(mktemp)"
   dpkg-deb -c "$deb" >"$list"
@@ -83,47 +85,22 @@ check_deb() {
     echo "$deb must not ship the flashcli-bundle source tree" >&2
     exit 1
   fi
-  if [ "$want_ui" = "1" ]; then
-    grep -q '/usr/bin/flashcli-desktop' "$list" || { echo "$deb missing UI binary" >&2; exit 1; }
-    grep -q '/usr/share/applications/flashcli-desktop.desktop' "$list" || { echo "$deb missing desktop entry" >&2; exit 1; }
-    echo "$got_depends" | grep -q 'libx11' || { echo "$deb missing libx11 dependency" >&2; exit 1; }
-    for dep in systemd pkexec fonts-noto-cjk xdg-utils; do
-      echo "$got_depends" | grep -q "$dep" || { echo "$deb missing $dep dependency" >&2; exit 1; }
-    done
-    if command -v desktop-file-validate >/dev/null 2>&1; then
-      local tmp
-      tmp="$(mktemp -d)"
-      dpkg-deb --fsys-tarfile "$deb" | tar -x -C "$tmp" ./usr/share/applications/flashcli-desktop.desktop
-      desktop-file-validate "$tmp/usr/share/applications/flashcli-desktop.desktop"
-      rm -rf "$tmp"
-    fi
-  else
-    if grep -q '/usr/bin/flashcli-desktop' "$list"; then
-      echo "$deb must not contain the desktop client" >&2
-      exit 1
-    fi
-    if echo "$got_depends" | grep -q 'libx11'; then
-      echo "$deb must not depend on X11" >&2
-      exit 1
-    fi
+  grep -q '/usr/bin/flashcli-desktop' "$list" || { echo "$deb missing UI binary" >&2; exit 1; }
+  grep -q '/usr/share/applications/flashcli-desktop.desktop' "$list" || { echo "$deb missing desktop entry" >&2; exit 1; }
+  echo "$got_depends" | grep -q 'libx11' || { echo "$deb missing libx11 dependency" >&2; exit 1; }
+  for dep in systemd pkexec fonts-noto-cjk xdg-utils; do
+    echo "$got_depends" | grep -q "$dep" || { echo "$deb missing $dep dependency" >&2; exit 1; }
+  done
+  if command -v desktop-file-validate >/dev/null 2>&1; then
+    local tmp
+    tmp="$(mktemp -d)"
+    dpkg-deb --fsys-tarfile "$deb" | tar -x -C "$tmp" ./usr/share/applications/flashcli-desktop.desktop
+    desktop-file-validate "$tmp/usr/share/applications/flashcli-desktop.desktop"
+    rm -rf "$tmp"
   fi
   rm -f "$list"
   [ -f "$deb.sha256" ] || { echo "missing $deb.sha256" >&2; exit 1; }
   ( cd "$out" && sha256sum -c "$(basename "$deb").sha256" >/dev/null )
-}
-
-check_portable() {
-  local tar="$1"
-  [ -f "$tar" ] || { echo "missing $tar" >&2; exit 1; }
-  local list
-  list="$(mktemp)"
-  tar -tzf "$tar" >"$list"
-  grep -q '/flashcli-desktop$' "$list" || { echo "$tar missing UI binary" >&2; exit 1; }
-  grep -q '/flashcli-desktop.desktop$' "$list" || { echo "$tar missing desktop entry" >&2; exit 1; }
-  grep -q '/flashcli-desktop.png$' "$list" || { echo "$tar missing icon" >&2; exit 1; }
-  rm -f "$list"
-  [ -f "$tar.sha256" ] || { echo "missing $tar.sha256" >&2; exit 1; }
-  ( cd "$out" && sha256sum -c "$(basename "$tar").sha256" >/dev/null )
 }
 
 check_embed() {
@@ -134,30 +111,19 @@ check_embed() {
   tar -tzf "$tar" >"$list"
   grep -q '/flashserver-setup$' "$list" || { echo "$tar missing setup" >&2; exit 1; }
   # The documented --bin-dir ./payload command must find setup in the payload
-  # so the embed stays self-contained (no release download).
+  # so the embed stays self-contained.
   grep -q '/payload/flashserver-setup$' "$list" || { echo "$tar missing payload setup" >&2; exit 1; }
   grep -q '/payload/flashserver-agent$' "$list" || { echo "$tar missing agent" >&2; exit 1; }
   grep -q '/payload/flashcli_bundle-.*\.whl$' "$list" || { echo "$tar missing bundle wheel" >&2; exit 1; }
-  if [ "${2:-0}" = "1" ]; then
-    grep -q '/ui/flashcli-desktop$' "$list" || { echo "$tar missing optional UI binary" >&2; exit 1; }
-    grep -q '/install-ui.sh$' "$list" || { echo "$tar missing install-ui.sh" >&2; exit 1; }
-  fi
+  grep -q '/ui/flashcli-desktop$' "$list" || { echo "$tar missing optional UI binary" >&2; exit 1; }
+  grep -q '/install-ui.sh$' "$list" || { echo "$tar missing install-ui.sh" >&2; exit 1; }
   rm -f "$list"
   [ -f "$tar.sha256" ] || { echo "missing $tar.sha256" >&2; exit 1; }
   ( cd "$out" && sha256sum -c "$(basename "$tar").sha256" >/dev/null )
 }
 
-if [ "$MODE" = "all" ] || [ "$MODE" = "headless" ]; then
-  check_deb "$headless_deb" flashserver 0
-  check_embed "$embed_tar" "$([ "$MODE" = "all" ] && echo 1 || echo 0)"
-fi
-ui_mode=0
-if [ "$MODE" = "all" ] || [ "$MODE" = "ui" ]; then
-  ui_mode=1
-  check_deb "$ui_deb" flashcli-desktop 1
-  check_portable "$portable_tar"
-  [ "$MODE" = "ui" ] && check_embed "$embed_tar" 1
-fi
+check_deb "$ui_deb" flashcli-desktop
+check_embed "$embed_tar"
 
 health_url() {
   local api_url=""
@@ -174,7 +140,7 @@ if [ "$SMOKE" = "1" ] && [ "$deb_arch" != "$host_deb_arch" ]; then
   echo "install smoke requires the native architecture ($host_deb_arch); pass --no-install-smoke for a cross build" >&2
   exit 1
 fi
-# The package install smoke installs system-wide .debs and starts/stops the
+# The package install smoke installs the system-wide .deb and starts/stops the
 # flashserver service. Never do that inside the distro owned by the host's
 # installed flashcli-desktop: use a disposable WSL distro (or a dedicated
 # Linux VM/container). The runner checks this before delegation too.
@@ -187,44 +153,37 @@ if [ "$SMOKE" = "1" ] && [ "${WSL_DISTRO_NAME:-}" = "flashserver_ubuntu" ] \
 fi
 if [ "$SMOKE" = "1" ]; then
   [ "$(id -u)" = "0" ] || { echo "install smoke requires root" >&2; exit 1; }
-  # A previous --all run leaves the UI package installed; the two packages
-  # conflict, so clear it before installing the headless one again.
+  # A previous run leaves the package installed; clear it first so this run
+  # proves a clean install. A legacy headless package is replaced by Conflicts.
   dpkg -r flashcli-desktop >/dev/null 2>&1 || true
-  dpkg -i "$headless_deb"
-  systemctl is-active flashserver || { echo "flashserver not active" >&2; exit 1; }
-  curl -fsS "$(health_url)" >/dev/null
-  # Only install the UI package this run built: a stale .deb from an earlier
-  # build must not be reported as this version's smoke evidence.
-  if [ "$ui_mode" = "1" ] && [ -f "$ui_deb" ]; then
-    # The UI package declares desktop-integration dependencies. A minimal
-    # WSL/container image may not have them; install them so the release gate
-    # does not depend on a pre-provisioned host.
-    if ! dpkg -s xdg-utils fonts-noto-cjk >/dev/null 2>&1; then
-      apt-get update -qq
-      apt-get install -y --no-install-recommends xdg-utils fonts-noto-cjk
-    fi
-    dpkg -r flashserver || true
-    dpkg -i "$ui_deb"
-    flashcli-desktop --version
-    systemctl is-active flashserver || { echo "flashserver not active after UI install" >&2; exit 1; }
-    curl -fsS "$(health_url)" >/dev/null
-    ui_smoke=1
+  dpkg -r flashserver >/dev/null 2>&1 || true
+  # The package declares desktop-integration dependencies. A minimal WSL/container
+  # image may not have them; install them so the release gate does not depend on
+  # a pre-provisioned host.
+  if ! dpkg -s xdg-utils fonts-noto-cjk >/dev/null 2>&1; then
+    apt-get update -qq
+    apt-get install -y --no-install-recommends xdg-utils fonts-noto-cjk
   fi
+  dpkg -i "$ui_deb"
+  flashcli-desktop --version
+  systemctl is-active flashserver || { echo "flashserver not active after install" >&2; exit 1; }
+  curl -fsS "$(health_url)" >/dev/null
+  ui_smoke=1
   smoke=1
 fi
 
-python3 - "$version" "$deb_arch" "$out" "$headless_deb" "$ui_deb" "$portable_tar" "$embed_tar" "$smoke" "$ui_smoke" <<'PY'
+python3 - "$version" "$deb_arch" "$out" "$ui_deb" "$embed_tar" "$smoke" "$ui_smoke" <<'PY'
 import hashlib, json, os, sys
-version, arch_deb, out, headless, ui, portable, embed, smoke, ui_smoke = sys.argv[1:]
+version, arch_deb, out, ui, embed, smoke, ui_smoke = sys.argv[1:]
 packages = []
-for kind, path in (("headless", headless), ("ui", ui), ("portable", portable), ("embed", embed)):
+for kind, path in (("ui", ui), ("embed", embed)):
     if not os.path.isfile(path):
         continue
     packages.append({
         "kind": kind,
         "name": os.path.basename(path),
         "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest(),
-        "install_smoke": bool(int(smoke) and (kind == "headless" or (kind == "ui" and int(ui_smoke)))),
+        "install_smoke": bool(int(smoke) and kind == "ui" and int(ui_smoke)),
     })
 record = {"version": version, "arch": arch_deb, "packages": packages}
 name = "linux-package.json" if arch_deb == "amd64" else f"linux-package-{arch_deb}.json"

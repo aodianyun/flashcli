@@ -25,9 +25,7 @@ const (
 
 var (
 	errNotInstalled       = errors.New("runtime is not installed; run flashserver-setup install")
-	errUpgradeUnsupported = errors.New("runtime upgrade is not configured; install flashserver-setup next to flashserver-agent")
-	errDowngradeBlocked   = errors.New("target version is older than the installed version; set allow_downgrade to override")
-	errInvalidVersion     = errors.New("invalid target version")
+	errInstallUnsupported = errors.New("runtime install is not configured; install flashserver-setup next to flashserver-agent")
 	errIncompatible       = errors.New("runtime is below min_compatible; upgrade the runtime")
 )
 
@@ -42,7 +40,7 @@ type Options struct {
 	APIToken      string
 	Token         string
 	HealthTimeout time.Duration
-	// OperationTimeout bounds an install/upgrade after it is detached from the
+	// OperationTimeout bounds an install after it is detached from the
 	// HTTP request, so a client disconnect cannot kill setup mid-write.
 	OperationTimeout  time.Duration
 	PollInterval      time.Duration
@@ -107,7 +105,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/runtime/start", s.auth(s.handleStart))
 	mux.HandleFunc("/v1/runtime/stop", s.auth(s.handleStop))
 	mux.HandleFunc("/v1/runtime/restart", s.auth(s.handleRestart))
-	mux.HandleFunc("/v1/runtime/upgrade", s.auth(s.handleUpgrade))
 	mux.HandleFunc("/v1/runtime/logs", s.auth(s.handleLogs))
 	mux.HandleFunc("/v1/runtime/events", s.auth(s.handleEvents))
 	return mux
@@ -227,28 +224,6 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use POST")
-		return
-	}
-	var req UpgradeRequest
-	if r.Body != nil {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-			writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "body must be {version, allow_downgrade}")
-			return
-		}
-	}
-	ctx, cancel := s.operationContext()
-	defer cancel()
-	st, err := s.upgrade(ctx, req)
-	if err != nil {
-		s.operationError(w, err, st)
-		return
-	}
-	writeJSON(w, http.StatusOK, st)
-}
-
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use GET")
@@ -278,15 +253,9 @@ func (s *Server) operationError(w http.ResponseWriter, err error, st Status) {
 	case errors.Is(err, errNotInstalled):
 		code = "NOT_INSTALLED"
 		status = http.StatusConflict
-	case errors.Is(err, errUpgradeUnsupported):
-		code = "UPGRADE_UNSUPPORTED"
+	case errors.Is(err, errInstallUnsupported):
+		code = "INSTALL_UNSUPPORTED"
 		status = http.StatusNotImplemented
-	case errors.Is(err, errDowngradeBlocked):
-		code = "DOWNGRADE_BLOCKED"
-		status = http.StatusConflict
-	case errors.Is(err, errInvalidVersion):
-		code = "INVALID_VERSION"
-		status = http.StatusBadRequest
 	case errors.Is(err, errIncompatible):
 		code = "INCOMPATIBLE"
 		status = http.StatusConflict
@@ -452,58 +421,6 @@ func (s *Server) restart(ctx context.Context) (Status, error) {
 	}
 	if err := s.opts.Adapter.Restart(ctx); err != nil {
 		return s.fail(err)
-	}
-	return s.waitFor(ctx, func(st Status) bool { return st.State == StateReady })
-}
-
-// upgrade installs the requested runtime release through the configured
-// Operator. It refuses to downgrade unless the caller explicitly opts in and
-// never runs below the Agent's minimum compatible version.
-func (s *Server) upgrade(ctx context.Context, req UpgradeRequest) (Status, error) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	release, err := s.acquire(ctx)
-	if err != nil {
-		st, _ := s.snapshot()
-		return st, err
-	}
-	defer release()
-
-	st, err := s.refresh(ctx)
-	if err != nil {
-		return st, err
-	}
-	if !st.ServiceInstalled {
-		return st, errNotInstalled
-	}
-	// A runtime below min_compatible is exactly what an upgrade must repair;
-	// only the target version is checked against the minimum below.
-	if s.opts.Operator == nil {
-		return st, errUpgradeUnsupported
-	}
-
-	target := strings.TrimSpace(req.Version)
-	if target != "" && !validVersion(target) {
-		return st, fmt.Errorf("%w: %q", errInvalidVersion, target)
-	}
-	// The runtime can be newer than the Agent: setup upgrades do not replace
-	// the Agent, so compare against the running runtime version when known.
-	current := strings.TrimSpace(st.RuntimeVersion)
-	if current == "" {
-		current = strings.TrimSpace(s.opts.Version)
-	}
-	if target != "" && !req.AllowDowngrade && isNumericVersion(current) && version.Compare(target, current) < 0 {
-		return st, fmt.Errorf("%w: %s < %s", errDowngradeBlocked, target, current)
-	}
-	if min := strings.TrimSpace(s.opts.MinCompatible); min != "" && target != "" && version.Compare(target, min) < 0 {
-		return st, fmt.Errorf("%w: %s < min_compatible %s", errDowngradeBlocked, target, min)
-	}
-
-	if err := s.opts.Operator.Upgrade(ctx, req, s.reporter(StateUpgrading)); err != nil {
-		return s.fail(err)
-	}
-	if st, err = s.refresh(ctx); err != nil {
-		return st, err
 	}
 	return s.waitFor(ctx, func(st Status) bool { return st.State == StateReady })
 }
@@ -735,28 +652,6 @@ func compatible(got, min string) bool {
 		return true
 	}
 	return version.AtLeast(got, min)
-}
-
-func validVersion(v string) bool {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return false
-	}
-	for _, r := range v {
-		if (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '+' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
-func isNumericVersion(v string) bool {
-	v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), "v"))
-	if v == "" || v == "dev" || v == "latest" {
-		return false
-	}
-	return v[0] >= '0' && v[0] <= '9'
 }
 
 // reporter returns a progress callback that publishes state + SSE events.

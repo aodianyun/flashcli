@@ -18,13 +18,12 @@ const (
 	StateReady          State = "ready"
 	StateStopping       State = "stopping"
 	StateStopped        State = "stopped"
-	StateUpgrading      State = "upgrading"
 	StateFailed         State = "failed"
 	StateRebootRequired State = "reboot_required"
 	StateIncompatible   State = "incompatible"
 )
 
-// Progress phases are the stable names reported while an install/upgrade runs.
+// Progress phases are the stable names reported while an install runs.
 const (
 	PhasePreparing  = "preparing"
 	PhaseDownload   = "downloading"
@@ -35,7 +34,6 @@ const (
 	PhaseDone       = "done"
 	PhaseFailed     = "failed"
 	PhaseRepair     = "repairing"
-	PhaseAgent      = "upgrading_agent"
 	PhaseNegotiate  = "negotiating"
 	PhaseCompatible = "compatible"
 )
@@ -60,7 +58,7 @@ type Status struct {
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
-// Progress is one install/upgrade progress tick. Percent is 0-100 and Phase is
+// Progress is one install progress tick. Percent is 0-100 and Phase is
 // one of the Phase* constants. Message is optional human-readable detail.
 type Progress struct {
 	Schema    int       `json:"schema"`
@@ -73,32 +71,22 @@ type Progress struct {
 }
 
 // Event is one SSE event. Type is "status" for lifecycle changes, "progress"
-// for install/upgrade ticks, and "heartbeat" for keepalives.
+// for install ticks, and "heartbeat" for keepalives.
 type Event struct {
 	Type     string    `json:"type"`
 	Status   *Status   `json:"status,omitempty"`
 	Progress *Progress `json:"progress,omitempty"`
 }
 
-// UpgradeRequest is the body of POST /v1/runtime/upgrade.
-type UpgradeRequest struct {
-	// Version is the target release. Empty means "latest".
-	Version string `json:"version"`
-	// AllowDowngrade permits installing an older release. Defaults to false.
-	AllowDowngrade bool `json:"allow_downgrade"`
-}
-
-// Reporter receives progress ticks from an install/upgrade implementation.
+// Reporter receives progress ticks from an install implementation.
 type Reporter func(Progress)
 
-// Operator installs and upgrades the runtime on behalf of the Agent. The
-// flashserver-setup process owns the actual mutation; the Agent only
-// orchestrates it so hosts never invoke setup directly.
+// Operator installs the runtime on behalf of the Agent. The flashserver-setup
+// process owns the actual mutation; the Agent only orchestrates it so hosts
+// never invoke setup directly.
 type Operator interface {
 	// Install installs an absent runtime. It is a no-op when already installed.
 	Install(ctx context.Context, report Reporter) error
-	// Upgrade installs the requested version. An empty Version means latest.
-	Upgrade(ctx context.Context, req UpgradeRequest, report Reporter) error
 }
 
 // ErrorResponse is the stable error envelope returned by the control API.

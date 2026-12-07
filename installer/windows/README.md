@@ -12,17 +12,16 @@ On Windows, build the client, Go assets, and installer in one command:
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1
 ```
 
-Options: `-SkipClient`, `-SkipGo`, `-ServerOnly`, `-GoBin <dir>` (when `go` is not on PATH), `-OutDir <dir>`.
+Options: `-SkipClient`, `-SkipGo`, `-GoBin <dir>` (when `go` is not on PATH), `-OutDir <dir>`.
 
 Requirements (checked by the script):
 
 - Go >= 1.24 and Rust MSVC toolchain (`cargo`)
 - Inno Setup 6 (`ISCC.exe` on PATH or in the default Program Files location)
 
-The UI output is written to `dist/windows/flashcli-desktop-setup-windows-amd64.exe`.
-For the headless installer, pass `-ServerOnly -OutDir dist\windows-server`; that
-writes `dist/windows-server/flashcli-server-setup-windows-amd64.exe`, the layout
-`release_go.sh` expects. Both are printed with their SHA256.
+The output is written to `dist/windows/flashcli-desktop-setup-windows-amd64.exe`
+and printed with its SHA256. The headless `-ServerOnly` build remains only as a
+debug switch; headless installs are not published.
 
 Release packaging is also verified without publishing. On Windows, plain
 `release` runs the Linux gate/packages inside WSL, then the native `windows`
@@ -94,9 +93,9 @@ Payload contents: `flashserver-setup.exe` (the WSL setup engine),
 `flashcli-linux-amd64`, `flashserver-linux-amd64`,
 `flashserver-agent-windows-amd64.exe` (installed as `flashserver-agent.exe`), and
 the `flashcli_bundle-*.whl` wheel. The installer is x64-only
-(`ArchitecturesAllowed=x64`) and WSL2 on x64 Windows is amd64, so the arm64
-pair and the network checksum file are not bundled; setup only downloads when
-the matching `--bin-dir` assets are absent.
+(`ArchitecturesAllowed=x64`) and WSL2 on x64 Windows is amd64, so the arm64 pair
+is not bundled. Setup never downloads runtime binaries; it requires the bundled
+`--bin-dir` payload.
 
 Uninstall asks four optional cleanup checkboxes (model caches, the `flashcli`
 CLI, client settings, and the whole flashcli-desktop WSL distro) and passes them to

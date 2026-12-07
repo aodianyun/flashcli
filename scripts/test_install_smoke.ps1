@@ -71,23 +71,18 @@ try {
     }
 
     if (-not $SkipWindows) {
-        Write-Host "== Windows UI InstallSmoke =="
+        Write-Host "== Windows desktop InstallSmoke =="
         & (Join-Path $Root "tests\release\windows_package.ps1") -InstallSmoke
-        if ($LASTEXITCODE -ne 0) { throw "Windows UI InstallSmoke failed" }
-
-        Write-Host "== Windows headless InstallSmoke =="
-        & (Join-Path $Root "tests\release\windows_package.ps1") -ServerOnly -InstallSmoke
-        if ($LASTEXITCODE -ne 0) { throw "Windows headless InstallSmoke failed" }
+        if ($LASTEXITCODE -ne 0) { throw "Windows desktop InstallSmoke failed" }
     }
 
     if (-not $SkipLinux) {
-        Write-Host "== Linux headless + UI InstallSmoke ($SmokeDistro) =="
-        # --all installs headless, checks /health, replaces it with the UI
-        # package, then checks the UI launcher and /health again.
+        Write-Host "== Linux desktop InstallSmoke ($SmokeDistro) =="
+        # Installs the desktop package, then checks the launcher and /health.
         & wsl.exe -d $SmokeDistro -u root -- bash -c "$wslBase && FLASHCLI_LINUX_INSTALL_SMOKE=1 bash tests/release/linux_package.sh --all --no-build"
         if ($LASTEXITCODE -ne 0) { throw "Linux install smoke failed" }
-        # The smoke only validates the packages; remove them from the smoke distro.
-        & wsl.exe -d $SmokeDistro -u root -- bash -c "dpkg -r flashcli-desktop >/dev/null 2>&1 || true; dpkg -r flashserver >/dev/null 2>&1 || true"
+        # The smoke only validates the package; remove it from the smoke distro.
+        & wsl.exe -d $SmokeDistro -u root -- bash -c "dpkg -r flashcli-desktop >/dev/null 2>&1 || true"
     }
 
     if ($SkipWindows -or $SkipLinux) {

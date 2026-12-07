@@ -20,7 +20,7 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | `FLASHCLI_FLASHHUB_WEB_API` | `https://flashhub-api.aodianyun.com/api/v1` | FlashHub web API 基址，用于目录/设备/模型解析（`/models`、`/devices`、`/tags`）。只覆盖 `FLASHCLI_FLASHHUB_API` 时，会去掉 `/repos` 自动推导。 |
 | `FLASHCLI_DEVICE_ID` | 未设置 | 可选的内部 FlashHub device_id 最终覆盖值；公开 API 不暴露，flashserver 也不会写盘。 |
 | `FLASHCLI_HARDWARE_VENDOR` / `_MODEL` / `_SERIAL` | 未设置 | 设备上报的可选原始 DMI 覆盖值。Windows 管理的 WSL 由 setup 注入 Windows 主机值；直连 WSL/Linux 读取 `/sys/class/dmi/id`。公开 API 不暴露。 |
-| `FLASHCLI_GO_RELEASE_BASE` | 未设置 | `install.sh`、`flashserver-setup` 资产下载与 `flashcli upgrade` 的 release 资产根地址（用于本地镜像或验收 HTTP 服务），需包含 `v<version>/<asset>` 与 `v<version>/sha256sums.txt`。 |
+| `FLASHCLI_GO_RELEASE_BASE` | 未设置 | `install.sh` 与 `flashcli upgrade` 的 release 资产根地址（用于本地镜像或验收 HTTP 服务），需包含 `v<version>/<asset>` 与 `v<version>/sha256sums.txt`。 |
 | `FLASHCLI_WSL_DISTRO` | 未设置 → `flashserver_test_ubuntu24`（在 `D:\WSL` 下创建/复用） | Windows 测试/release 使用的显式 WSL 发行版。未设置时 runner 会从已准备的 `Ubuntu-24.04` 模板克隆出一次性测试发行版；详见下方测试说明。 |
 | `FLASHCLI_WSL_USER` | `root` | 委派 Linux 运行时使用的 WSL 用户。强制安装 smoke 需要 root 权限；自定义用户必须能够安装软件包并管理 `flashserver`。 |
 
@@ -187,7 +187,7 @@ bundle `python_abi` 的解析顺序：
 |------|--------|------|
 | `FLASHCLI_QUIET` | `0` | 减少 `run`/`serve`/`pull`/`sync` 输出。 |
 | `FLASHCLI_VRAM_HEADROOM_MIB` | `512` | flashserver 调度器在 bundle `resources.min_vram_mib` 之上额外预留的空闲显存。未声明 `min_vram_mib` 的 bundle 至少预留 6144 MiB；显式设为 `0` 可关闭预留。配置文件中正数 `vram_headroom_mib` 优先。 |
-| `FLASHCLI_GO_RELEASE_API` | GitHub release API；镜像模式开启时为 Gitee | 覆盖 `flashcli upgrade` 与 `flashserver-setup` 使用的 release 元数据 API。 |
+| `FLASHCLI_GO_RELEASE_API` | GitHub release API；镜像模式开启时为 Gitee | 覆盖 `flashcli upgrade` 使用的 release 元数据 API。 |
 
 ## flashserver 与应用辅助
 

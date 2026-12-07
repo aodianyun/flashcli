@@ -10,11 +10,8 @@ How to install, configure, run, and remove the resident scheduler. Start with
 ### Windows installers
 
 Use `flashcli-desktop-setup-windows-amd64.exe` (elevated) for the desktop UI
-plus the local runtime, or `flashcli-server-setup-windows-amd64.exe` for the
-headless runtime. Both drive
-`flashserver-setup` behind a live progress page. The UI variant opens the
-desktop client after a successful health check; the headless variant does not
-install or launch the client.
+plus the local runtime. It drives `flashserver-setup` behind a live progress
+page and opens the desktop client after a successful health check.
 
 ```text
 [1/8] check/enable WSL2  → [2/8] register the distro → [3/8] enable systemd
@@ -37,8 +34,7 @@ install or launch the client.
   `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`.
 - Windows-side client state lives in `%LOCALAPPDATA%\flashcli-desktop`; an
   upgrade renames the legacy `%LOCALAPPDATA%\FlashServer` directory
-  automatically. A clean UI install uses `%ProgramFiles%\flashcli-desktop`; the
-  headless installer uses `%ProgramFiles%\flashcli-server`.
+  automatically. A clean install uses `%ProgramFiles%\flashcli-desktop`.
 
 ### Linux
 
@@ -48,23 +44,24 @@ Desktop UI plus the shared runtime:
 sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
-Headless runtime:
+Third-party applications embed the shared runtime with the
+`flashserver-embed-linux-<arch>.tar.gz` package; there is no separate headless
+installer. Extract the archive and run its `flashserver-setup` with
+`--bin-dir ./payload`.
 
-```bash
-sudo apt install ./flashserver-linux-amd64.deb
-```
-
-The packages install the binaries, the bundled `flashcli-bundle` wheel, the
+The package installs the binaries, the bundled `flashcli-bundle` wheel, the
 `flashserver` service user, `/etc/flashserver/config.json`, and the
-`flashserver`/`flashserver-agent` systemd units. The standalone installer
-remains available:
+`flashserver`/`flashserver-agent` systemd units. It replaces the legacy
+`flashserver` headless package, so an upgrade cannot leave two runtimes running. The packaged installer remains
+available for repair:
 
 ```bash
-sudo flashserver-setup --agent
+sudo /usr/lib/flashserver/flashserver-setup --backend native \
+  --bin-dir /usr/lib/flashserver --prefix /usr --agent
 ```
 
-The UI and headless packages are mutually exclusive. The service account is
-`flashserver`; its shared cache is `/var/lib/flashserver/.flashcli`.
+The service account is `flashserver`; its shared cache is
+`/var/lib/flashserver/.flashcli`.
 
 If `127.0.0.1:8790` is already taken (another flashserver, a WSL mirror, or a
 reserved port range), the Linux installer probes the next free loopback port
@@ -101,8 +98,8 @@ headless checks.
 | Flag | Purpose |
 |---|---|
 | `--backend auto\|native\|wsl` | Default `auto` (native on Linux, WSL on Windows) |
-| `--agent` | Install/upgrade the resident `flashserver-agent` control plane and its unit/task |
-| `--bin-dir DIR` | Use local build outputs instead of downloading: `flashcli`/`flashserver` or `flashcli-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux |
+| `--agent` | Install the resident `flashserver-agent` control plane and its unit/task |
+| `--bin-dir DIR` | Local payload directory: `flashcli`/`flashserver` or `flashcli-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux. Packages and embed archives pass it automatically |
 | `--wsl-dir DIR` | Move the WSL distro to another NTFS drive |
 | `--distro-rootfs FILE` | Import a local rootfs tarball (offline) |
 | `--progress-file FILE` | Machine-readable `[n/8]` lines + `DONE <code>` (0 ready, 3 restart, 2 error) |
@@ -195,21 +192,23 @@ application itself (WorkBuddy, Grok CLI, …) keeps its own autostart.
 ## Repair and upgrade
 
 ```bash
-sudo flashserver-setup repair                             # rewrite binaries/service/config
-sudo flashserver-setup upgrade --target-version 1.1.0.20261204    # runtime upgrade
-sudo flashserver-setup upgrade-agent                      # agent binary/unit only
-sudo flashserver-setup upgrade --target-version 1.0.12.20261130 --allow-downgrade
+# Linux: rewrite binaries/service/config from the packaged payload
+sudo /usr/lib/flashserver/flashserver-setup repair --bin-dir /usr/lib/flashserver
 ```
 
-`upgrade` downloads the requested release and refuses to go backwards unless
-`--allow-downgrade` is set. The control Agent exposes the same runtime upgrade
-as `POST /v1/runtime/upgrade`; `upgrade-agent` upgrades only the Agent binary
-and unit, so a running Agent never replaces itself mid-request.
+Update the runtime by installing the new release package or installer; setup
+replaces the binaries and restarts the service. `flashserver-setup` has no
+standalone `upgrade`/`upgrade-agent` commands and the control Agent has no
+upgrade endpoint. Only the CLI self-updates:
+
+```bash
+flashcli upgrade
+```
 
 ## Uninstall
 
 ```bash
-sudo flashserver-setup --uninstall          # keeps model caches and the distro
+sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr  # keeps model caches and the distro
 ```
 
 | Flag | Removes |

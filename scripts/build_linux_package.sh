@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build Linux runtime and desktop packages.
+# Build the Linux desktop package and the host-embed package.
 #
 # Usage:
-#   bash scripts/build_linux_package.sh [--headless|--ui|--all] [--arch ARCH] [--out DIR]
+#   bash scripts/build_linux_package.sh [--ui|--all] [--arch ARCH] [--out DIR]
 #
 # --arch amd64|arm64 selects the target. arm64 UI builds cross-compile with
 # gcc-aarch64-linux-gnu, the Rust aarch64 target, and arm64 development libs.
@@ -14,27 +14,24 @@
 #   dist/go/flashserver-setup-linux-<arch>
 #
 # Outputs (dist/linux by default):
-#   flashserver-linux-<arch>.deb                 headless runtime
 #   flashcli-desktop-linux-<arch>.deb            UI + shared runtime
 #   flashserver-embed-linux-<arch>.tar.gz        payload + optional UI
-#   flashcli-desktop-linux-<arch>.tar.gz
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/dist/linux"
 GO_DIST="${FLASHCLI_GO_DIST:-$ROOT/dist/go}"
-MODE="all"
+MODE="ui"
 TARGET_ARCH=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --headless) MODE="headless"; shift ;;
-    --ui) MODE="ui"; shift ;;
-    --all) MODE="all"; shift ;;
+    --headless) echo "error: --headless was removed; Linux is distributed as the desktop .deb and the host-embed package" >&2; exit 2 ;;
+    --ui|--all) MODE="ui"; shift ;;
     --arch) TARGET_ARCH="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     -h|--help)
-      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -251,34 +248,24 @@ ui_depends() {
 }
 
 build_deb() {
-  local pkg="$1" with_ui="$2"
+  local pkg="$1"
   local root="$stage/debroot-$pkg"
   local debroot="$root"
   common_payload "$debroot/usr/lib/flashserver"
 
-  local depends="adduser, ca-certificates"
-  local recommends="systemd"
-  local conflicts=""
-  local replaces=""
-  local description="flashserver shared runtime
- The flashserver scheduler and CLI with the local control agent."
-
-  if [ "$with_ui" = "1" ]; then
-    install -Dm755 "$desktop_bin" "$debroot/usr/bin/flashcli-desktop"
-    install -Dm644 "$ROOT/desktop/ui/icon.png" "$debroot/usr/share/icons/hicolor/256x256/apps/flashcli-desktop.png"
-    install -Dm644 "$ROOT/desktop/linux/flashcli-desktop.desktop" "$debroot/usr/share/applications/flashcli-desktop.desktop"
-    # pkexec is a separate package on Ubuntu 24.04; policykit-1 provides it on
-    # 22.04. CJK fonts are required because the UI renders Chinese labels.
-    depends="adduser, ca-certificates, systemd, pkexec | policykit-1, xdg-utils, fonts-noto-cjk, $(ui_depends "$debroot/usr/bin/flashcli-desktop"), libx11-6, libxkbcommon0, libwayland-client0, libgl1, libfontconfig1"
-    recommends="polkitd, desktop-file-utils, xdg-desktop-portal, xdg-desktop-portal-gtk"
-    conflicts="flashserver"
-    replaces="flashserver"
-    description="flashcli desktop client and shared runtime
+  install -Dm755 "$desktop_bin" "$debroot/usr/bin/flashcli-desktop"
+  install -Dm644 "$ROOT/desktop/ui/icon.png" "$debroot/usr/share/icons/hicolor/256x256/apps/flashcli-desktop.png"
+  install -Dm644 "$ROOT/desktop/linux/flashcli-desktop.desktop" "$debroot/usr/share/applications/flashcli-desktop.desktop"
+  # pkexec is a separate package on Ubuntu 24.04; policykit-1 provides it on
+  # 22.04. CJK fonts are required because the UI renders Chinese labels.
+  local depends="adduser, ca-certificates, systemd, pkexec | policykit-1, xdg-utils, fonts-noto-cjk, $(ui_depends "$debroot/usr/bin/flashcli-desktop"), libx11-6, libxkbcommon0, libwayland-client0, libgl1, libfontconfig1"
+  local recommends="polkitd, desktop-file-utils, xdg-desktop-portal, xdg-desktop-portal-gtk"
+  # Replace the legacy headless package so an upgrade cannot leave two runtimes
+  # and two service definitions behind.
+  local conflicts="flashserver"
+  local replaces="flashserver"
+  local description="flashcli desktop client and shared runtime
  The flashcli desktop UI plus the shared flashserver runtime and control agent."
-  else
-    conflicts="flashcli-desktop"
-    replaces="flashcli-desktop"
-  fi
 
   local installed_size
   installed_size="$(du -sk "$debroot" | cut -f1)"
@@ -306,37 +293,30 @@ EOF
 }
 
 build_embed_tar() {
-  # Include the UI whenever a desktop binary was built. Tying this to the mode
-  # made a later `--headless` run overwrite the same archive with a UI-less
-  # variant, so the released embed silently lost the optional UI.
-  local with_ui=0
-  [ -x "$desktop_bin" ] && with_ui=1
   local name="flashserver-embed-linux-${deb_arch}"
   local root="$stage/$name"
   mkdir -p "$root/payload"
   cp "$GO_DIST/flashserver-setup-linux-$deb_arch" "$root/flashserver-setup"
   # The documented `--bin-dir ./payload` command looks for setup there too;
-  # without this the setup downloads release assets instead of staying self-contained.
+  # without this the embed is not self-contained.
   cp "$GO_DIST/flashserver-setup-linux-$deb_arch" "$root/payload/flashserver-setup"
   cp "$GO_DIST/flashcli-linux-$deb_arch" "$root/payload/flashcli"
   cp "$GO_DIST/flashserver-linux-$deb_arch" "$root/payload/flashserver"
   cp "$GO_DIST/flashserver-agent-linux-$deb_arch" "$root/payload/flashserver-agent"
   create_bundle_wheel "$root/payload"
   chmod 755 "$root/flashserver-setup" "$root/payload"/*
-  if [ "$with_ui" = "1" ]; then
-    mkdir -p "$root/ui"
-    cp "$desktop_bin" "$root/ui/"
-    cp "$ROOT/desktop/ui/icon.png" "$root/ui/flashcli-desktop.png"
-    cp "$ROOT/desktop/linux/flashcli-desktop.desktop" "$root/ui/"
-    cp "$ROOT/desktop/linux/install-ui.sh" "$root/"
-    chmod 755 "$root/install-ui.sh"
-  fi
+  mkdir -p "$root/ui"
+  cp "$desktop_bin" "$root/ui/"
+  cp "$ROOT/desktop/ui/icon.png" "$root/ui/flashcli-desktop.png"
+  cp "$ROOT/desktop/linux/flashcli-desktop.desktop" "$root/ui/"
+  cp "$ROOT/desktop/linux/install-ui.sh" "$root/"
+  chmod 755 "$root/install-ui.sh"
   cat >"$root/README.txt" <<EOF
 flashserver embed ${version} (Linux ${arch})
 
 1. Run: sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --agent
 2. Read /run/flashcli/control.json for the control endpoint and token.
-3. Optional UI is under ui/ when present (run ./install-ui.sh).
+3. The UI is under ui/ (run ./install-ui.sh).
 EOF
   local archive="$OUT/$name.tar.gz"
   tar -C "$stage" -czf "$archive" "$name"
@@ -344,42 +324,14 @@ EOF
   echo "Embed:  $archive"
 }
 
-build_portable_ui_tar() {
-  local name="flashcli-desktop-linux-${deb_arch}"
-  local root="$stage/$name"
-  mkdir -p "$root"
-  cp "$desktop_bin" "$root/"
-  cp "$ROOT/desktop/ui/icon.png" "$root/flashcli-desktop.png"
-  cp "$ROOT/desktop/linux/flashcli-desktop.desktop" "$root/"
-  cat >"$root/README.txt" <<EOF
-flashcli Desktop ${version} (Linux ${arch})
-
-The shared runtime is installed separately with flashserver-setup.
-Run ./flashcli-desktop, or install the .desktop/icon for the current user.
-EOF
-  local archive="$OUT/$name.tar.gz"
-  tar -C "$stage" -czf "$archive" "$name"
-  ( cd "$OUT" && sha256sum "$(basename "$archive")" >"$(basename "$archive").sha256" )
-  echo "UI tar: $archive"
-}
-
 echo "flashcli Linux packages $version ($arch)"
-if [ "$MODE" = "ui" ] || [ "$MODE" = "all" ]; then
+if [ "$MODE" = "ui" ]; then
   if [ "$cross_ui" = "1" ]; then
     ( cd "$ROOT/desktop" && cargo build --release --locked --target "$rust_target" )
   else
     ( cd "$ROOT/desktop" && cargo build --release --locked )
   fi
-fi
-if [ "$MODE" = "all" ] || [ "$MODE" = "ui" ]; then
-  build_deb "flashcli-desktop" 1
-  build_portable_ui_tar
-  build_embed_tar
-fi
-if [ "$MODE" = "all" ] || [ "$MODE" = "headless" ]; then
-  build_deb "flashserver" 0
-fi
-if [ "$MODE" = "headless" ]; then
+  build_deb "flashcli-desktop"
   build_embed_tar
 fi
 

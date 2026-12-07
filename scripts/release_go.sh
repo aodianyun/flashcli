@@ -20,17 +20,15 @@
 #   --upload                     Publish to GitHub + Gitee after building.
 #   --notes-file FILE            Release notes body (Markdown) for both hosts.
 #   --windows-installer FILE     Include flashcli-desktop-setup-windows-amd64.exe as an asset.
-#   --windows-server-installer FILE
-#                                Include flashcli-server-setup-windows-amd64.exe as an asset.
 #   --windows-embed FILE         Include flashserver-embed-windows-amd64.zip as an asset.
-#   --linux-package FILE         Include a Linux runtime/desktop/embed package (repeatable).
+#   --linux-package FILE         Include a Linux desktop/embed package (repeatable).
 #   --linux-evidence FILE        Linux package evidence JSON; colon-separated for
 #                                amd64+arm64 (default dist/linux-package.json).
 #   --stage DIR                  Staging directory (default dist/release/v<version>).
 #   --auto-assets                Discover the standard Go/Linux/Windows build outputs.
 #   --linux-only                 Collect Go + Linux only (implies --auto-assets).
 #   --windows-only               Collect Go + Windows only (implies --auto-assets).
-#   --go-only                    Collect Go binaries only (implies --auto-assets).
+#   --go-only                    Collect the CLI binaries only (implies --auto-assets).
 #   --allow-partial              Do not require every platform asset.
 #   --no-build                   Use the existing dist/go binaries (do not rebuild).
 #   --allow-non-target           Allow publishing from a branch other than the target.
@@ -38,8 +36,6 @@
 # Environment:
 #   FLASHCLI_RELEASE_TARGET      Target branch (default main).
 #   FLASHCLI_WINDOWS_INSTALLER   Same as --windows-installer.
-#   FLASHCLI_WINDOWS_SERVER_INSTALLER
-#                                Same as --windows-server-installer.
 #   FLASHCLI_WINDOWS_EMBED       Same as --windows-embed.
 #   FLASHCLI_LINUX_PACKAGES      Colon-separated list; same as repeated --linux-package.
 #   FLASHCLI_LINUX_EVIDENCE      Same as --linux-evidence.
@@ -47,15 +43,18 @@
 #   FLASHCLI_SKIP_E2E_GATE=1     Skip the acceptance gate (tests only).
 #   PYTHON_BIN                   Python for JSON helpers (default python3/python).
 #
-# Artifacts (dist/release/v<version>/):
-#   flashcli-<os>-<arch>                     (stable name; releases/latest/download/<name>)
-#   flashserver-<os>-<arch>                  (stable name)
-#   flashserver-agent-<os>-<arch>            (stable name)
-#   flashserver-setup-<os>-<arch>            (stable name)
-#   *.deb / *.tar.gz / *.exe / *.zip         (Linux/Windows package assets)
-#   evidence/                                (package evidence JSON)
-#   release.json                             (version/commit/asset manifest)
-#   sha256sums.txt                           (every root-level asset)
+# Published assets (dist/release/v<version>/):
+#   flashcli-linux-<arch>                    (CLI binary)
+#   flashcli-desktop-linux-<arch>.deb        (Linux desktop + shared runtime)
+#   flashcli-desktop-setup-windows-amd64.exe (Windows desktop installer)
+#   flashserver-embed-linux-<arch>.tar.gz    (third-party host-embed package)
+#   flashserver-embed-windows-amd64.zip      (third-party host-embed package)
+#   sha256sums.txt                           (every published asset)
+#   evidence/, release.json                  (local verification metadata, not uploaded)
+#
+# Everything else a package needs (flashserver, flashserver-agent,
+# flashserver-setup) travels inside those packages and is not published as a
+# standalone asset.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -68,7 +67,6 @@ UPLOAD=0
 ALLOW_NON_TARGET="${FLASHCLI_ALLOW_NON_TARGET:-0}"
 NOTES_FILE=""
 WINDOWS_INSTALLER="${FLASHCLI_WINDOWS_INSTALLER:-}"
-WINDOWS_SERVER_INSTALLER="${FLASHCLI_WINDOWS_SERVER_INSTALLER:-}"
 LINUX_PACKAGES=()
 LINUX_EVIDENCE="${FLASHCLI_LINUX_EVIDENCE:-$ASSET_ROOT/linux-package.json:$ASSET_ROOT/linux-package-arm64.json}"
 WINDOWS_EMBED="${FLASHCLI_WINDOWS_EMBED:-}"
@@ -101,7 +99,7 @@ sys.exit(0 if d.get("commit")==sys.argv[2] and d.get("heavy") and d.get("network
 }
 
 usage() {
-  sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -109,7 +107,6 @@ while [ $# -gt 0 ]; do
     --upload) UPLOAD=1; shift ;;
     --notes-file) NOTES_FILE="${2:-}"; shift 2 ;;
     --windows-installer) WINDOWS_INSTALLER="${2:-}"; shift 2 ;;
-    --windows-server-installer) WINDOWS_SERVER_INSTALLER="${2:-}"; shift 2 ;;
     --windows-embed) WINDOWS_EMBED="${2:-}"; shift 2 ;;
     --linux-package) LINUX_PACKAGES+=("${2:-}"); shift 2 ;;
     --linux-evidence) LINUX_EVIDENCE="${2:-}"; shift 2 ;;
@@ -182,9 +179,7 @@ discover_linux() {
   local arch name
   for arch in amd64 arm64; do
     for name in \
-      "flashserver-linux-${arch}.deb" \
       "flashcli-desktop-linux-${arch}.deb" \
-      "flashcli-desktop-linux-${arch}.tar.gz" \
       "flashserver-embed-linux-${arch}.tar.gz"; do
       if [ -f "$ASSET_ROOT/linux/$name" ]; then
         LINUX_PACKAGES+=("$ASSET_ROOT/linux/$name")
@@ -196,9 +191,6 @@ discover_linux() {
 discover_windows() {
   if [ -z "$WINDOWS_INSTALLER" ] && [ -f "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-amd64.exe" ]; then
     WINDOWS_INSTALLER="$ASSET_ROOT/windows/flashcli-desktop-setup-windows-amd64.exe"
-  fi
-  if [ -z "$WINDOWS_SERVER_INSTALLER" ] && [ -f "$ASSET_ROOT/windows-server/flashcli-server-setup-windows-amd64.exe" ]; then
-    WINDOWS_SERVER_INSTALLER="$ASSET_ROOT/windows-server/flashcli-server-setup-windows-amd64.exe"
   fi
   if [ -z "$WINDOWS_EMBED" ] && [ -f "$ASSET_ROOT/windows-embed/flashserver-embed-windows-amd64.zip" ]; then
     WINDOWS_EMBED="$ASSET_ROOT/windows-embed/flashserver-embed-windows-amd64.zip"
@@ -228,15 +220,9 @@ if [ "$AUTO_ASSETS" = "1" ]; then
     for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
       go_os="${target%%/*}"
       go_arch="${target##*/}"
-      for cmd in flashcli flashserver flashserver-agent; do
-        go_assets+=("${cmd}-${go_os}-${go_arch}")
-      done
-      setup="flashserver-setup-${go_os}-${go_arch}"
-      [ "$go_os" = "windows" ] && setup="${setup}.exe"
-      go_assets+=("$setup")
+      [ "$go_os" = "linux" ] || continue
+      go_assets+=("flashcli-${go_os}-${go_arch}")
     done
-    # Windows setup/agent are always built for the Windows installers.
-    go_assets+=(flashserver-agent-windows-amd64.exe flashserver-setup-windows-amd64.exe)
     for name in "${go_assets[@]}"; do
       [ -f "$OUT/$name" ] || missing+=("$OUT/$name")
     done
@@ -244,9 +230,7 @@ if [ "$AUTO_ASSETS" = "1" ]; then
       ""|linux)
         for arch in amd64 arm64; do
           for name in \
-            "flashserver-linux-${arch}.deb" \
             "flashcli-desktop-linux-${arch}.deb" \
-            "flashcli-desktop-linux-${arch}.tar.gz" \
             "flashserver-embed-linux-${arch}.tar.gz"; do
             [ -f "$ASSET_ROOT/linux/$name" ] || missing+=("$ASSET_ROOT/linux/$name")
           done
@@ -257,7 +241,6 @@ if [ "$AUTO_ASSETS" = "1" ]; then
       ""|windows)
         for name in \
           "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-amd64.exe" \
-          "$ASSET_ROOT/windows-server/flashcli-server-setup-windows-amd64.exe" \
           "$ASSET_ROOT/windows-embed/flashserver-embed-windows-amd64.zip"; do
           [ -f "$name" ] || missing+=("$name")
         done
@@ -283,14 +266,14 @@ if [ -z "$WINDOWS_INSTALLER" ] && [ -n "${FLASHCLI_WINDOWS_INSTALLER:-}" ]; then
   WINDOWS_INSTALLER="$FLASHCLI_WINDOWS_INSTALLER"
 fi
 # Publish stable, unversioned names so releases/latest/download/<name> always
-# works; the release tag carries the version.
-for f in "$OUT"/flashcli-* "$OUT"/flashserver-*; do
-  [ -f "$f" ] || continue
-  name="$(basename "$f")"
-  if [ -n "$WINDOWS_INSTALLER" ] && [ "$name" = "flashserver-setup-windows-amd64.exe" ]; then
-    continue
-  fi
-  cp "$f" "$STAGE/$name"
+# works; the release tag carries the version. Only the CLI binary is published
+# standalone; the runtime binaries travel inside the desktop/embed packages.
+for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
+  # Only the Linux CLI is a published asset; other GOOS values are build inputs.
+  [ "${target%%/*}" = "linux" ] || continue
+  name="flashcli-${target%%/*}-${target##*/}"
+  [ -f "$OUT/$name" ] || continue
+  cp "$OUT/$name" "$STAGE/$name"
 done
 if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_INSTALLER" ]; then
   [ -f "$WINDOWS_INSTALLER" ] || die "Windows installer not found: $WINDOWS_INSTALLER"
@@ -320,37 +303,6 @@ sys.exit(0 if ok else 1)
 PY
   cp "$WINDOWS_INSTALLER" "$STAGE/$WIN_ASSET"
   echo "Windows installer sha256: $win_sha"
-fi
-
-WIN_SERVER_ASSET="flashcli-server-setup-windows-amd64.exe"
-if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_SERVER_INSTALLER" ]; then
-  [ -f "$WINDOWS_SERVER_INSTALLER" ] || die "Windows server installer not found: $WINDOWS_SERVER_INSTALLER"
-  [ "$(basename "$WINDOWS_SERVER_INSTALLER")" = "$WIN_SERVER_ASSET" ] \
-    || die "Windows server installer must be named $WIN_SERVER_ASSET"
-  if command -v sha256sum >/dev/null 2>&1; then
-    win_server_sha="$(sha256sum "$WINDOWS_SERVER_INSTALLER" | awk '{print $1}')"
-  elif command -v shasum >/dev/null 2>&1; then
-    win_server_sha="$(shasum -a 256 "$WINDOWS_SERVER_INSTALLER" | awk '{print $1}')"
-  else
-    die "neither sha256sum nor shasum is available"
-  fi
-  SERVER_EVIDENCE="${FLASHCLI_WINDOWS_SERVER_EVIDENCE:-$ASSET_ROOT/windows-server-package.json}"
-  [ -f "$SERVER_EVIDENCE" ] || die "missing Windows server package evidence: $SERVER_EVIDENCE"
-  [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows server package evidence"
-  "$PY_BIN" - "$SERVER_EVIDENCE" "$VERSION" "$WIN_SERVER_ASSET" "$win_server_sha" "$UPLOAD" <<'PY' \
-    || die "Windows server package evidence does not match $WIN_SERVER_ASSET or lacks install smoke"
-import json, sys
-record = json.load(open(sys.argv[1], encoding="utf-8"))
-ok = (
-    record.get("version") == sys.argv[2]
-    and record.get("name") == sys.argv[3]
-    and str(record.get("sha256", "")).lower() == sys.argv[4].lower()
-    and (sys.argv[5] != "1" or record.get("install_smoke") is True)
-)
-sys.exit(0 if ok else 1)
-PY
-  cp "$WINDOWS_SERVER_INSTALLER" "$STAGE/$WIN_SERVER_ASSET"
-  echo "Windows server installer sha256: $win_server_sha"
 fi
 
 WIN_EMBED_ASSET="flashserver-embed-windows-amd64.zip"
@@ -383,19 +335,13 @@ if [ "$WANT_LINUX" = "1" ] && [ "${#LINUX_PACKAGES[@]}" -gt 0 ]; then
     [ -f "$pkg" ] || die "Linux package not found: $pkg"
     base="$(basename "$pkg")"
     case "$base" in
-      "flashserver-linux-amd64.deb"|"flashserver-linux-arm64.deb"|\
       "flashcli-desktop-linux-amd64.deb"|"flashcli-desktop-linux-arm64.deb"|\
-      "flashserver-embed-linux-amd64.tar.gz"|"flashserver-embed-linux-arm64.tar.gz"|\
-      "flashcli-desktop-linux-amd64.tar.gz"|"flashcli-desktop-linux-arm64.tar.gz")
+      "flashserver-embed-linux-amd64.tar.gz"|"flashserver-embed-linux-arm64.tar.gz")
         stable="$base" ;;
-      "flashserver_${VERSION}_amd64.deb") stable="flashserver-linux-amd64.deb" ;;
-      "flashserver_${VERSION}_arm64.deb") stable="flashserver-linux-arm64.deb" ;;
       "flashcli-desktop_${VERSION}_amd64.deb") stable="flashcli-desktop-linux-amd64.deb" ;;
       "flashcli-desktop_${VERSION}_arm64.deb") stable="flashcli-desktop-linux-arm64.deb" ;;
       "flashserver-embed-${VERSION}-linux-x86_64.tar.gz") stable="flashserver-embed-linux-amd64.tar.gz" ;;
       "flashserver-embed-${VERSION}-linux-arm64.tar.gz") stable="flashserver-embed-linux-arm64.tar.gz" ;;
-      "flashcli-desktop-${VERSION}-linux-x86_64.tar.gz") stable="flashcli-desktop-linux-amd64.tar.gz" ;;
-      "flashcli-desktop-${VERSION}-linux-arm64.tar.gz") stable="flashcli-desktop-linux-arm64.tar.gz" ;;
       *) die "unexpected Linux package name: $base" ;;
     esac
     cp "$pkg" "$STAGE/$stable"
@@ -444,7 +390,7 @@ PY
   fi
 fi
 
-for f in "$ASSET_ROOT"/linux-package*.json "$ASSET_ROOT"/windows-package.json "$ASSET_ROOT"/windows-server-package.json; do
+for f in "$ASSET_ROOT"/linux-package*.json "$ASSET_ROOT"/windows-package.json; do
   [ -f "$f" ] && cp "$f" "$STAGE/evidence/"
 done
 

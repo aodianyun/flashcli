@@ -25,7 +25,7 @@ func runArgs(argv []string) int {
 	if action == "" {
 		// A mistyped subcommand must not fall through to an install (which
 		// would also drop any flags after it).
-		fmt.Fprintf(os.Stderr, "error: unknown command %q (use install, repair, upgrade, upgrade-agent, or uninstall)\n", args[0])
+		fmt.Fprintf(os.Stderr, "error: unknown command %q (use install, repair, or uninstall)\n", args[0])
 		return 2
 	}
 	var opts setup.Options
@@ -56,14 +56,8 @@ func runArgs(argv []string) int {
 	flag.StringVar(&opts.MinCompatible, "min-compatible", "", "minimum compatible runtime version reported by the agent")
 	flag.StringVar(&opts.LockPath, "lock-file", "", "runtime mutation lock file (default: FLASHCLI_HOME/runtime.lock)")
 	flag.BoolVar(&opts.NoLock, "no-lock", false, "skip the cross-process lock (the parent Agent already holds it)")
-	flag.StringVar(&opts.ReleaseVersion, "release-version", "", "release version to download (default: this setup build; dev uses latest)")
-	flag.StringVar(&opts.ReleaseVersion, "target-version", "", "alias for --release-version (upgrade target)")
-	flag.BoolVar(&opts.AllowDowngrade, "allow-downgrade", false, "with upgrade: allow installing an older release")
-	flag.StringVar(&opts.ReleaseBase, "release-base", "", "release asset base URL")
-	flag.StringVar(&opts.ReleaseAPI, "release-api", "", "release API URL")
 	flag.BoolVar(&opts.Uninstall, "uninstall", false, "remove the flashserver service/config/binary (keeps model caches)")
 	flag.BoolVar(&opts.Repair, "repair", false, "repair an existing install from the installed binaries")
-	flag.BoolVar(&opts.UpgradeAgent, "upgrade-agent", false, "upgrade/restart only the control agent")
 	flag.BoolVar(&opts.PurgeModels, "purge-models", false, "with --uninstall: also delete FLASHCLI_HOME (bundles, weights, runtimes, caches)")
 	flag.BoolVar(&opts.RemoveCLI, "remove-cli", false, "with --uninstall: also delete the flashcli binary")
 	flag.BoolVar(&opts.PurgeSettings, "purge-settings", false, "with --uninstall: also delete the desktop client settings")
@@ -87,15 +81,11 @@ func runArgs(argv []string) int {
 		opts.Uninstall = true
 	case "repair":
 		opts.Repair = true
-	case "upgrade-agent":
-		opts.UpgradeAgent = true
-	case "upgrade", "install":
+	case "install":
 	}
 	switch {
 	case opts.Uninstall:
 		opts.Action = "uninstall"
-	case opts.UpgradeAgent:
-		opts.Action = "upgrade-agent"
 	case opts.Repair:
 		opts.Action = "repair"
 	case opts.Action == "":
@@ -181,7 +171,7 @@ func splitAction(args []string) (string, []string) {
 		return "install", args
 	}
 	switch args[0] {
-	case "install", "repair", "upgrade", "upgrade-agent", "uninstall":
+	case "install", "repair", "uninstall":
 		return args[0], args[1:]
 	default:
 		return "", args

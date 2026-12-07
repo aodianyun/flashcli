@@ -103,7 +103,7 @@ func TestRemoveOwnControlFile(t *testing.T) {
 }
 
 func TestSetupBaseArgs(t *testing.T) {
-	args := setupBaseArgs("/assets", "/usr", "/home", "flashserver", "/etc/config.json", "127.0.0.1:8790", "http://base", "http://api", true)
+	args := setupBaseArgs("/assets", "/usr", "/home", "flashserver", "/etc/config.json", "127.0.0.1:8790", true)
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
 		"--no-lock",
@@ -113,18 +113,16 @@ func TestSetupBaseArgs(t *testing.T) {
 		"--user flashserver",
 		"--config /etc/config.json",
 		"--addr 127.0.0.1:8790",
-		"--release-base http://base",
-		"--release-api http://api",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args missing %q: %s", want, joined)
 		}
 	}
-	if strings.Contains(strings.Join(setupBaseArgs("", "", "", "", "", "", "", "", false), " "), "--no-lock") {
+	if strings.Contains(strings.Join(setupBaseArgs("", "", "", "", "", "", false), " "), "--no-lock") {
 		t.Fatal("--no-lock must only be set when the parent holds the lock")
 	}
 	// setup must never install/replace the Agent from inside an Agent-driven
-	// operation; that would kill the process running the upgrade.
+	// operation; that would kill the process running the operation.
 	if strings.Contains(joined, "--agent") {
 		t.Fatalf("agent setup args must not include --agent: %s", joined)
 	}

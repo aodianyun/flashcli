@@ -58,19 +58,18 @@ gate unless `gate` is included.
 | Target | What it runs | Evidence/artifacts |
 |---|---|---|
 | `gate` | `unit/**`, `contract/**`, `integration/**`, `e2e/gateway/**`, `e2e/bundle/**`, `e2e/flashhub/**`, `release/**`, Go `./...` with `live`, desktop `cargo test`, plus the optional real GPU scheduler matrix (Linux only) | `dist/test-reports/release.json`, `dist/e2e-pass.json` |
-| `linux` | native-arch package: `scripts/build_go.sh`, `tests/release/linux_package.sh --all --install-smoke` (headless/UI `.deb`, embed, package inspection, mandatory install smoke) | `dist/linux-package.json` |
+| `linux` | native-arch package: `scripts/build_go.sh`, `tests/release/linux_package.sh --all --install-smoke` (desktop `.deb`, embed, package inspection, mandatory install smoke) | `dist/linux-package.json` |
 | `linux-arm64` | cross arm64 package from an amd64 host: `scripts/build_go.sh`, then `tests/release/linux_package.sh --all --arch arm64 --no-install-smoke` (package inspection only) | `dist/linux-package-arm64.json` |
-| `windows` | real desktop release build + UI/headless Inno installers, metadata/checksum verification, mandatory elevated install smoke | `dist/windows-package.json`, `dist/windows-server-package.json` |
+| `windows` | real desktop release build + desktop Inno installer + host-embed zip, metadata/checksum verification, mandatory elevated install smoke | `dist/windows-package.json` |
 
 The `gate` target covers:
 
 - unit, contract, and integration suites;
 - real gateway and bundle E2E (`e2e/gateway`, `e2e/bundle`);
 - live FlashHub/PyPI contracts (`e2e/flashhub`);
-- release-only build/install checks (`tests/release`): build every published Go
-  asset (Linux amd64/arm64 `flashcli`/`flashserver`/`flashserver-setup`/
-  `flashserver-agent`, Windows `flashserver-setup`/`flashserver-agent`), verify
-  the staged release layout and `sha256sums.txt`,
+- release-only build/install checks (`tests/release`): build the full Go binary
+  set (the packages consume it), verify that only the CLI binaries and packaged
+  assets are staged in the release layout and listed in `sha256sums.txt`,
   install from those assets through a local HTTP server, and prove a corrupt
   checksum or missing manifest entry is rejected;
 - writes `dist/e2e-pass.json` with the current commit, `heavy=true`,
@@ -247,7 +246,7 @@ use it for a real release.
    others. `release --list-steps` shows the exact order and budgets.
 
    Linux packages must be built on the Ubuntu 22.04 baseline. Build and inspect
-   the amd64 packages, then cross-build the arm64 UI/headless/embed packages:
+   the amd64 packages, then cross-build the arm64 desktop/embed packages:
 
    ```bash
    bash scripts/test.sh release --target linux
@@ -256,10 +255,10 @@ use it for a real release.
 
    These targets write `dist/linux-package.json` and
    `dist/linux-package-arm64.json`. The amd64 target (root) installs the
-   headless/UI `.deb` packages, checks `systemctl is-active` and `/health`, and
-   records `install_smoke=true`; this is mandatory for the release target. The
-   arm64 cross target records package inspection only because those packages
-   cannot install on an amd64 host.
+   desktop `.deb`, checks `systemctl is-active` and `/health`, and records
+   `install_smoke=true`; this is mandatory for the release target. The arm64
+   cross target records package inspection only because those packages cannot
+   install on an amd64 host.
 
    Windows packaging runs on Windows. Plain `release` already includes the WSL
    Linux gate/packages first, then the native Windows package; this explicit
@@ -269,23 +268,20 @@ use it for a real release.
    python scripts/test.py release --target windows
    ```
 
-   This builds the real desktop client and Inno Setup installers and checks the
-   artifact name, PE/version metadata, and embedded input checksums. It needs
-   `dist/go`, `cargo`, and Inno Setup 6. If the gate ran in a separate `dev`
-   worktree, run `bash scripts/build_go.sh` on `main` first so `dist/go` exists
-   in this worktree; `release_go.sh` rebuilds the published assets from source
-   anyway. In an elevated shell, run
+   This builds the real desktop client, the Inno Setup installer, and the
+   host-embed zip, then checks the artifact name, PE/version metadata, and
+   embedded input checksums. It needs `dist/go`, `cargo`, and Inno Setup 6. If
+   the gate ran in a separate `dev` worktree, run `bash scripts/build_go.sh` on
+   `main` first so `dist/go` exists in this worktree; `release_go.sh` rebuilds
+   the published assets from source anyway. In an elevated shell, run
    `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -InstallSmoke`
-   for the UI installer and
-   `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -ServerOnly -InstallSmoke`
-   for the headless installer to install the result, compare payload hashes, and
-   record `install_smoke`. The result and `dist/windows-package.json` /
-   `dist/windows-server-package.json` evidence are the upload artifacts;
+   to install the result, compare payload hashes, and record `install_smoke`.
+   The result and `dist/windows-package.json` evidence are the upload artifacts;
    `release_go.sh` rejects a missing, mismatched, or smoke-less evidence record
    on `--upload`.
 
    After both hosts have built their packages, assemble one versioned release
-   directory (Go binaries + Linux/Windows packages + evidence):
+   directory (CLI binaries + desktop/embed packages + evidence):
 
    ```bash
    bash scripts/build_release.sh --collect-only
@@ -304,8 +300,8 @@ use it for a real release.
    ```
 
    The script verifies the gate, clean `main == origin/main`, creates/pushes the
-   tag at HEAD, stages/uploads every discovered asset (Go, Linux, Windows), and
-   fails if either GitHub or Gitee upload fails.
+   tag at HEAD, stages/uploads the published asset set, and fails if either
+   GitHub or Gitee upload fails.
 8. **Verify the published assets** in a clean, isolated environment:
 
    ```bash
@@ -314,8 +310,8 @@ use it for a real release.
    ```
 
 9. **Sanity-check** the published installer and package names/SHA256, and that
-   `flashcli-linux-{amd64,arm64}`, `flashserver-*`, the Linux `.deb`/embed
-   packages, and both Windows installers exist on both hosts.
+   `flashcli-linux-{amd64,arm64}`, the Linux desktop `.deb` and embed packages,
+   the Windows desktop installer, and the Windows embed zip exist on both hosts.
 
 ## 5. Release notes standard
 
@@ -352,24 +348,19 @@ Rules:
 
 | Artifact | Purpose |
 |---|---|
-| `flashcli-<os>-<arch>` | CLI: pull/run/serve/models/cache/… |
-| `flashserver-<os>-<arch>` | Resident scheduler + local console |
-| `flashserver-setup-<os>-<arch>` | Installer backend (Linux systemd, Windows WSL2) |
-| `flashserver-agent-<os>-<arch>` | Local control plane (Linux systemd / Windows WSL) |
-| `flashserver-linux-<arch>.deb` | Linux headless runtime package |
-| `flashcli-desktop-linux-<arch>.deb` | Linux UI + shared runtime package |
-| `flashcli-desktop-linux-<arch>.tar.gz` | Portable Linux UI binary + launcher + icon |
+| `flashcli-linux-<arch>` | CLI: pull/run/serve/models/cache/… |
+| `flashcli-desktop-linux-<arch>.deb` | Linux desktop + shared runtime package |
+| `flashcli-desktop-setup-windows-amd64.exe` | Windows desktop installer |
 | `flashserver-embed-linux-<arch>.tar.gz` | Linux host-embed package |
 | `flashserver-embed-windows-amd64.zip` | Windows host-embed package |
-| `flashcli-server-setup-windows-amd64.exe` | Windows headless installer |
-| `flashcli-desktop-setup-windows-amd64.exe` | Windows desktop installer |
+| `sha256sums.txt` | SHA256 of every published asset |
 
-- Linux arm64 publishes the UI/headless `.deb` and embed package; the UI is
+- Packages bundle `flashserver`, `flashserver-setup`, `flashserver-agent`, and the
+  `flashcli` CLI; these are **not** published as standalone assets.
+- Linux arm64 publishes the desktop `.deb` and embed package; the UI is
   cross-built from the amd64 baseline with the aarch64 Rust target.
-- Windows UI and headless installers are mutually exclusive and block the other
-  variant at install time.
-- `scripts/build_go.sh` builds **release** Go assets only: Linux amd64/arm64
-  plus the Windows setup and agent binaries. It is not a test build.
+- `scripts/build_go.sh` builds the full Go binary set for packaging; it is not a
+  test build. Only `flashcli-linux-<arch>` is published standalone.
 - Published asset names are **stable and unversioned**; the tag carries the
   version. Do not add `-v<version>` to Go asset names.
 - The Linux assets are reproducible (`-buildvcs=false`). The Inno Setup
@@ -397,11 +388,10 @@ Rules:
 
 - [ ] Full gate passed for the released commit (`heavy=true`, `network=true`, `strict=true`, `skipped=0`).
 - [ ] Tag `v<version>` exists at the release commit and is pushed.
-- [ ] GitHub and Gitee both have all Go assets, Linux `.deb`/embed packages, and the Windows installers/embed zip.
+- [ ] GitHub and Gitee both have all CLI binaries, Linux desktop `.deb`/embed packages, and the Windows desktop installer/embed zip.
 - [ ] Linux packages were built by `release --target linux` / `--target linux-arm64` on the released commit on Ubuntu 22.04; `dist/linux-package.json` and `dist/linux-package-arm64.json` match their SHA256 and record `install_smoke` where required.
 - [ ] Windows installers were built by `release --target windows` on the released commit;
-      `dist/windows-package.json` and `dist/windows-server-package.json` match
-      their SHA256 and record `install_smoke`.
+      `dist/windows-package.json` matches its SHA256 and records `install_smoke`.
 - [ ] `verify_release.sh --version X` passes (and `--mirror` for Gitee).
 - [ ] Release notes follow §5 on both hosts.
 - [ ] Stable download links resolve.

@@ -53,11 +53,8 @@ func helperOperator(log *bytes.Buffer) *SetupOperator {
 
 func TestSetupOperatorUnsupportedWithoutPath(t *testing.T) {
 	op := &SetupOperator{}
-	if err := op.Install(context.Background(), nil); !errors.Is(err, errUpgradeUnsupported) {
-		t.Fatalf("Install error = %v, want errUpgradeUnsupported", err)
-	}
-	if err := op.Upgrade(context.Background(), UpgradeRequest{}, nil); !errors.Is(err, errUpgradeUnsupported) {
-		t.Fatalf("Upgrade error = %v, want errUpgradeUnsupported", err)
+	if err := op.Install(context.Background(), nil); !errors.Is(err, errInstallUnsupported) {
+		t.Fatalf("Install error = %v, want errInstallUnsupported", err)
 	}
 }
 
@@ -66,34 +63,6 @@ func TestSetupOperatorMissingBinary(t *testing.T) {
 	err := op.Install(context.Background(), nil)
 	if err == nil || !strings.Contains(err.Error(), "start flashserver-setup") {
 		t.Fatalf("Install error = %v, want a start error", err)
-	}
-}
-
-func TestSetupOperatorUpgrade(t *testing.T) {
-	t.Setenv("GO_WANT_SETUP_HELPER", "1")
-	var log bytes.Buffer
-	op := helperOperator(&log)
-	var got []Progress
-	err := op.Upgrade(context.Background(), UpgradeRequest{Version: "1.0.14", AllowDowngrade: true}, func(p Progress) {
-		got = append(got, p)
-	})
-	if err != nil {
-		t.Fatalf("Upgrade: %v\n%s", err, log.String())
-	}
-	if !strings.Contains(log.String(), "--target-version 1.0.14") || !strings.Contains(log.String(), "--allow-downgrade") {
-		t.Fatalf("setup args missing target/downgrade:\n%s", log.String())
-	}
-	if len(got) == 0 || got[len(got)-1].Phase != PhaseDone || got[len(got)-1].Percent != 100 {
-		t.Fatalf("progress = %+v", got)
-	}
-	var sawDownload bool
-	for _, p := range got {
-		if p.Phase == PhaseDownload {
-			sawDownload = true
-		}
-	}
-	if !sawDownload {
-		t.Fatalf("no download progress: %+v", got)
 	}
 }
 

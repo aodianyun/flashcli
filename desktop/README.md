@@ -67,13 +67,12 @@ cargo build --release
 cargo test            # pure helper tests, no service/GPU required
 ```
 
-Or build the `.deb` package and portable tarball (binary + launcher entry +
-icon):
+Or build the `.deb` package (desktop client + shared runtime payload):
 
 ```bash
 bash scripts/build_linux_package.sh --all
 # dist/linux/flashcli-desktop-linux-amd64.deb
-# dist/linux/flashcli-desktop-linux-amd64.tar.gz
+# dist/linux/flashserver-embed-linux-amd64.tar.gz
 ```
 
 The UI `.deb` already contains the shared runtime payload and its `postinst`
@@ -86,8 +85,8 @@ desktop application menu:
 sudo apt install ./dist/linux/flashcli-desktop-linux-amd64.deb
 ```
 
-For a standalone payload instead of the package, run
-`/usr/lib/flashserver/flashserver-setup --agent`.
+The embed tarball is the third-party integration package; see
+[docs/release_assets.md](../docs/release_assets.md).
 
 The Linux build is a native client: it has no WSL settings and drives the
 `flashserver` systemd unit directly (`systemctl start|stop flashserver`,

@@ -10,7 +10,8 @@
 #
 # Output:
 #   dist/release/v<version>/  (override with --out DIR)
-#     Go binaries, Linux/Windows packages, evidence/, release.json, sha256sums.txt
+#     CLI binaries, Linux desktop/embed packages, Windows installer/embed zip,
+#     evidence/, release.json, sha256sums.txt
 #
 # Linux packages must be built on Linux/WSL; Windows installers on Windows
 # (or through powershell.exe from WSL). Native package install smoke requires
@@ -84,8 +85,6 @@ if [ "$COLLECT_ONLY" != "1" ]; then
       fi
       powershell.exe -ExecutionPolicy Bypass -File "${win_root}\\tests\\release\\windows_package.ps1" -InstallSmoke \
         || die "Windows UI package build/smoke failed"
-      powershell.exe -ExecutionPolicy Bypass -File "${win_root}\\tests\\release\\windows_package.ps1" -ServerOnly -InstallSmoke \
-        || die "Windows headless package build/smoke failed"
     else
       echo "[i] Windows installers require Windows/PowerShell; using existing dist/windows*" >&2
     fi

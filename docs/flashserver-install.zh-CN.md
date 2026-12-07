@@ -9,9 +9,8 @@
 
 ### Windows 安装包
 
-桌面 UI + 本地运行时使用 `flashcli-desktop-setup-windows-amd64.exe`（管理员）；
-无 UI 运行时使用 `flashcli-server-setup-windows-amd64.exe`。两者都以实时进度页驱动
-`flashserver-setup`；UI 版在健康检查成功后打开桌面客户端，无 UI 版不安装/启动客户端：
+桌面 UI + 本地运行时使用 `flashcli-desktop-setup-windows-amd64.exe`（管理员）。
+它以实时进度页驱动 `flashserver-setup`，健康检查成功后打开桌面客户端：
 
 ```text
 [1/8] 检查/启用 WSL2 → [2/8] 注册发行版 → [3/8] 启用 systemd
@@ -31,8 +30,8 @@
 - 失败对话框只显示 ASCII 日志片段；完整日志在
   `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`。
 - Windows 端客户端状态目录为 `%LOCALAPPDATA%\flashcli-desktop`；升级时会自动重命名
-  旧目录 `%LOCALAPPDATA%\FlashServer`。全新 UI 安装目录为
-  `%ProgramFiles%\flashcli-desktop`；headless 安装器使用 `%ProgramFiles%\flashcli-server`。
+  旧目录 `%LOCALAPPDATA%\FlashServer`。全新安装目录为
+  `%ProgramFiles%\flashcli-desktop`。
 
 ### Linux
 
@@ -42,22 +41,21 @@
 sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
-无 UI 运行时：
-
-```bash
-sudo apt install ./flashserver-linux-amd64.deb
-```
+第三方应用通过 `flashserver-embed-linux-<arch>.tar.gz` 内嵌共享运行时；不再提供
+单独的无 UI 安装器。解压后运行包内的 `flashserver-setup`，并用
+`--bin-dir ./payload` 指向 payload。
 
 安装包会安装二进制、内置 `flashcli-bundle` wheel、`flashserver` 服务用户、
 `/etc/flashserver/config.json` 以及 `flashserver`/`flashserver-agent` systemd 单元。
-独立安装器仍可用：
+安装包会替换旧的 `flashserver` 无 UI 包，升级时不会留下两套运行时。
+包内安装器仍可用于修复：
 
 ```bash
-sudo flashserver-setup --agent
+sudo /usr/lib/flashserver/flashserver-setup --backend native \
+  --bin-dir /usr/lib/flashserver --prefix /usr --agent
 ```
 
-UI 与无 UI 包互斥。服务账户为 `flashserver`，共享缓存在
-`/var/lib/flashserver/.flashcli`。
+服务账户为 `flashserver`，共享缓存在 `/var/lib/flashserver/.flashcli`。
 
 如果 `127.0.0.1:8790` 已被占用（另一个 flashserver、WSL 镜像或保留端口段），
 Linux 安装器会依次探测 `18790`、`28790`、`38790`、`48790` 直到找到空闲端口，把
@@ -90,8 +88,8 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 | 参数 | 说明 |
 |---|---|
 | `--backend auto\|native\|wsl` | 默认 `auto`（Linux 用 native，Windows 用 WSL） |
-| `--agent` | 安装/升级常驻的 `flashserver-agent` 控制面及其 unit/任务 |
-| `--bin-dir DIR` | 使用本地构建产物，不联网下载：`flashcli`/`flashserver` 或 `flashcli-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>` |
+| `--agent` | 安装常驻的 `flashserver-agent` 控制面及其 unit/任务 |
+| `--bin-dir DIR` | 本地 payload 目录：`flashcli`/`flashserver` 或 `flashcli-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>`。安装包与 embed 包会自动传入 |
 | `--wsl-dir DIR` | 把 WSL 发行版迁移到其他 NTFS 盘 |
 | `--distro-rootfs FILE` | 导入本地 rootfs 压缩包（离线安装） |
 | `--progress-file FILE` | 机器可读的 `[n/8]` 行 + `DONE <code>`（0 就绪、3 需重启、2 出错） |
@@ -175,20 +173,22 @@ Grok CLI 等）仍由它自己的开机启动设置决定。
 ## 修复与升级
 
 ```bash
-sudo flashserver-setup repair                             # 重写二进制/服务/配置
-sudo flashserver-setup upgrade --target-version 1.1.0.20261204    # 运行时升级
-sudo flashserver-setup upgrade-agent                      # 只更新 Agent 二进制/单元
-sudo flashserver-setup upgrade --target-version 1.0.12.20261130 --allow-downgrade
+# Linux：用包内 payload 重写二进制/服务/配置
+sudo /usr/lib/flashserver/flashserver-setup repair --bin-dir /usr/lib/flashserver
 ```
 
-`upgrade` 下载指定版本，未加 `--allow-downgrade` 时拒绝降级。控制 Agent 通过
-`POST /v1/runtime/upgrade` 提供同一运行时升级入口；`upgrade-agent` 只升级 Agent
-二进制和 unit，因此运行中的 Agent 不会在请求中途替换自己。
+更新运行时请安装新版本的安装包/安装器；setup 会替换二进制并重启服务。
+`flashserver-setup` 不再提供独立的 `upgrade`/`upgrade-agent` 命令，控制 Agent 也没有
+升级端点。只有 CLI 支持自更新：
+
+```bash
+flashcli upgrade
+```
 
 ## 卸载
 
 ```bash
-sudo flashserver-setup --uninstall          # 保留模型缓存和发行版
+sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr   # 保留模型缓存和发行版
 ```
 
 | 参数 | 删除内容 |

@@ -40,8 +40,7 @@ flowchart LR
 ## Quick start
 
 Windows: run `flashcli-desktop-setup-windows-amd64.exe` (admin) and use the
-client it opens. For a headless runtime, run
-`flashcli-server-setup-windows-amd64.exe`.
+client it opens.
 
 Linux desktop:
 
@@ -49,11 +48,8 @@ Linux desktop:
 sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
-Linux headless:
-
-```bash
-sudo apt install ./flashserver-linux-amd64.deb
-```
+Third-party applications can embed the shared runtime with the
+`flashserver-embed-*` packages; there is no separate headless installer.
 
 Check the service:
 

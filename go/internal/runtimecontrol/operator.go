@@ -36,20 +36,9 @@ func (o *SetupOperator) Install(ctx context.Context, report Reporter) error {
 	return o.run(ctx, append([]string{"install"}, o.BaseArgs...), report)
 }
 
-func (o *SetupOperator) Upgrade(ctx context.Context, req UpgradeRequest, report Reporter) error {
-	args := []string{"upgrade"}
-	if v := strings.TrimSpace(req.Version); v != "" {
-		args = append(args, "--target-version", v)
-	}
-	if req.AllowDowngrade {
-		args = append(args, "--allow-downgrade")
-	}
-	return o.run(ctx, append(args, o.BaseArgs...), report)
-}
-
 func (o *SetupOperator) run(ctx context.Context, args []string, report Reporter) error {
 	if strings.TrimSpace(o.SetupPath) == "" {
-		return errUpgradeUnsupported
+		return errInstallUnsupported
 	}
 	if report != nil {
 		report(Progress{Phase: PhasePreparing, Percent: 0, Message: "starting flashserver-setup"})
@@ -155,7 +144,7 @@ func ParseSetupProgress(line string) (Progress, bool) {
 
 func normalizePhase(phase string) string {
 	switch strings.ToLower(strings.TrimSpace(phase)) {
-	case PhasePreparing, PhaseDownload, PhaseVerify, PhaseInstall, PhaseStart, PhaseHealth, PhaseDone, PhaseFailed, PhaseRepair, PhaseAgent, PhaseNegotiate, PhaseCompatible:
+	case PhasePreparing, PhaseDownload, PhaseVerify, PhaseInstall, PhaseStart, PhaseHealth, PhaseDone, PhaseFailed, PhaseRepair, PhaseNegotiate, PhaseCompatible:
 		return strings.ToLower(strings.TrimSpace(phase))
 	default:
 		return strings.ToLower(strings.TrimSpace(phase))
