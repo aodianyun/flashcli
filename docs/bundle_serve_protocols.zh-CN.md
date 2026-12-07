@@ -93,7 +93,7 @@ bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认�
 错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状（`{"type": "error", "error": {"type", "message"}}`）；`register_routes` 自定义路由自行决定错误形状。
 
 - `type` 仅三种：`invalid_request_error`（4xx）、`rate_limit_error`（429）、`server_error`（5xx）。
-- 请求体非法（空 body / 数组 / `null` / 非法 JSON / 字段类型错）→ `400` + `code: invalid_json`，**不再是 FastAPI 的 `422 {"detail": [...]}`**，且**不回显**请求体中的 `input`。
+- 请求体非法（空 body / 数组 / `null` / 非法 JSON / 字段类型错）→ `400`，**`code: null`、`param: null`** —— 这正是 OpenAI 对无法解析的 body 的返回 —— **不再是 FastAPI 的 `422 {"detail": [...]}`**，且**不回显**请求体中的 `input`。
 - `500` 消息是固定文案，不含异常文本、路径或 traceback；详情只进日志。
 - 每个响应（含 `4xx`/`5xx`）都带 `X-Request-ID`，与日志中的 id 一致。
 - 推理槽位被占时返回 `429`（`type: rate_limit_error`、`code: rate_limit_exceeded`、`Retry-After`）。这是对 OpenAI 过载信号（`503 service_unavailable_error` / `server_is_overloaded`）的**有意偏离**：`429` 让 SDK 抛出 `RateLimitError`，调用方可以直接重试，而不是看到 `InternalServerError`。
@@ -272,7 +272,7 @@ response create/cancel）；提供 handler 时由 bundle 接管完整事件协�
 ### 5.0 通用约定
 
 - `model` 可为任意值；chat/completions/responses 的响应使用 `engine.model_id`。
-- 错误：`400` 非法请求（含 `invalid_json`）、`404` 未知资源、`429` + `Retry-After: 5`
+- 错误：`400` 非法请求（无法解析的 body → `code: null`）、`404` 未知资源、`429` + `Retry-After: 5`
   （推理槽位占用）、`500` 推理异常、`501` host 未实现或防御性缺失 engine 方法。
   状态码不改变信封：一律顶层 `{"error": …}`。
 - SSE 流以 `data: [DONE]` 结束。
