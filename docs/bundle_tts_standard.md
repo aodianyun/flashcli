@@ -169,10 +169,11 @@ The host renders `{"error":{message,type,param,code}}`; the bundle only raises.
    | 400 | `unsupported_value` | `response_format` · `stream_format` | valid value not encodable here; `sse` |
    | 400 | `unsupported_parameter` | `instructions` | non-empty |
 
-   Everything else — `401`, `404 model_not_found`, `429`, `500 server_error`, and `400 invalid_json`
-   for an unparseable body — is produced by the host, never by the bundle. The two documents overlap
+   Everything else — `401`, `404 model_not_found`, `429`, `500 server_error`, and `400` with
+   `code: null` for an unparseable body — is produced by the host, never by the bundle. The two documents overlap
    on the six above and must stay identical (`TTS_API_REFERENCE.md` §3.4).
-5. `/v1/*` never returns `422`; the host maps body-parse failures to `400 invalid_json`.
+5. `/v1/*` never returns `422`; the host maps body-parse failures to `400` with
+   `code: null, param: null` (OpenAI's own shape for an unparsable body).
 
 ## 4. `response_format` encoding
 

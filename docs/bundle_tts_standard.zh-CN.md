@@ -153,8 +153,8 @@ from flashcli_bundle.protocol import SpeechRequest, SpeechResult
    | 400 | `unsupported_value` | `response_format` · `stream_format` | 取值合法但本机不可编码；`sse` |
    | 400 | `unsupported_parameter` | `instructions` | 非空 |
 
-   其余 —— `401`、`404 model_not_found`、`429`、`500 server_error`，以及请求体无法解析时的 `400 invalid_json` —— 都由宿主产生，bundle 不产生。两份文档在上表六个 `code` 上重叠，必须保持一致（`TTS_API_REFERENCE.md` §3.4）。
-5. `/v1/*` 永不返回 `422`；宿主会把请求体解析失败映射为 `400 invalid_json`。
+   其余 —— `401`、`404 model_not_found`、`429`、`500 server_error`，以及请求体无法解析时的 `400`（`code: null`）—— 都由宿主产生，bundle 不产生。两份文档在上表六个 `code` 上重叠，必须保持一致（`TTS_API_REFERENCE.md` §3.4）。
+5. `/v1/*` 永不返回 `422`；宿主把请求体解析失败映射为 `400`，且 `code: null`、`param: null`（OpenAI 对无法解析 body 的原始形状）。
 
 ---
 

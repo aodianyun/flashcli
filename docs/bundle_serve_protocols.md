@@ -99,7 +99,7 @@ A bundle may register a standard path through `register_routes` to **override** 
 Error envelopes are protocol-specific: **OpenAI routes (chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music) return the top-level `{"error": {"message", "type", "param", "code"}}` object**; Anthropic routes keep the Anthropic shape (`{"type": "error", "error": {"type", "message"}}`); a custom `register_routes` route owns its own error shape.
 
 - `type` has exactly three values: `invalid_request_error` (4xx), `rate_limit_error` (429), `server_error` (5xx).
-- A malformed body (empty / array / `null` / invalid JSON / wrong field types) → `400` with `code: invalid_json`, **no longer FastAPI's `422 {"detail": [...]}`**, and the request body's `input` is **not** echoed back.
+- A malformed body (empty / array / `null` / invalid JSON / wrong field types) → `400` with `code: null` and `param: null` — what OpenAI itself returns for an unparsable body — **no longer FastAPI's `422 {"detail": [...]}`**, and the request body's `input` is **not** echoed back.
 - `500` messages are fixed strings: no exception text, path or traceback ever reaches the client; details go to the log.
 - Every response, including `4xx`/`5xx`, carries `X-Request-ID` matching the log line.
 - A busy inference slot returns `429` (`type: rate_limit_error`, `code: rate_limit_exceeded`, `Retry-After`). This is a deliberate deviation from OpenAI's own overload signal (`503 service_unavailable_error` / `server_is_overloaded`): `429` lets SDKs raise `RateLimitError` so callers can retry instead of seeing an `InternalServerError`.
@@ -288,7 +288,7 @@ protocol error.
 ### 5.0 Shared conventions
 
 - `model` may be any value; chat/completions/responses use `engine.model_id` in responses.
-- Errors: `400` invalid request (including `invalid_json`), `404` unknown resource,
+- Errors: `400` invalid request (unparsable body → `code: null`), `404` unknown resource,
   `429` + `Retry-After: 5` when the inference slot is busy, `500` inference error,
   `501` host-unimplemented or defensively missing engine method. The status code never
   changes the envelope: it is always the top-level `{"error": …}` object.
