@@ -101,5 +101,8 @@ func TestCatalogEndpoints(t *testing.T) {
 		if len(payload) == 0 {
 			t.Fatalf("%s: empty payload", path)
 		}
+		if body := rec.Body.String(); strings.Contains(body, "device_id") {
+			t.Fatalf("%s: internal device_id leaked: %s", path, body)
+		}
 	}
 }
