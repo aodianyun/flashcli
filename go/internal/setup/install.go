@@ -81,6 +81,12 @@ type Options struct {
 	// DeviceID is injected into the WSL service environment on Windows so the
 	// internal FlashHub identity survives WSL re-creation. Never persisted.
 	DeviceID string
+	// HardwareVendor/Model/Serial are the Windows host's raw DMI facts. They
+	// are injected into the WSL service environment because WSL's own DMI is
+	// virtual-machine data. Never exposed by the public API.
+	HardwareVendor string
+	HardwareModel  string
+	HardwareSerial string
 }
 
 // Run installs flashserver for the detected platform.

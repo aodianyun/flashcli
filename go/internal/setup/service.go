@@ -24,6 +24,9 @@ func systemdUnit(opts Options, binDir string) string {
 	if opts.DeviceID != "" {
 		b.WriteString("Environment=FLASHCLI_DEVICE_ID=" + opts.DeviceID + "\n")
 	}
+	writeSystemdEnv(&b, "FLASHCLI_HARDWARE_VENDOR", opts.HardwareVendor)
+	writeSystemdEnv(&b, "FLASHCLI_HARDWARE_MODEL", opts.HardwareModel)
+	writeSystemdEnv(&b, "FLASHCLI_HARDWARE_SERIAL", opts.HardwareSerial)
 	pathEnv := opts.PathEnv
 	if pathEnv == "" {
 		// Keep the WSL driver mount visible to nvidia-smi even when the unit is
@@ -42,6 +45,19 @@ func systemdUnit(opts Options, binDir string) string {
 	b.WriteString("[Install]\n")
 	b.WriteString("WantedBy=multi-user.target\n")
 	return b.String()
+}
+
+// writeSystemdEnv writes one quoted Environment= line. DMI values commonly
+// contain spaces, so they must be quoted; %% keeps a literal percent sign.
+func writeSystemdEnv(b *strings.Builder, key, value string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return
+	}
+	value = strings.ReplaceAll(value, "%", "%%")
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `"`, `\"`)
+	b.WriteString("Environment=" + key + `="` + value + "\"\n")
 }
 
 // agentSystemdUnit is the local control plane unit. The agent runs as root so

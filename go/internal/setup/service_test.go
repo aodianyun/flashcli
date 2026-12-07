@@ -46,6 +46,25 @@ func TestSystemdUnit(t *testing.T) {
 	}
 }
 
+func TestSystemdUnitInjectsHardware(t *testing.T) {
+	unit := systemdUnit(Options{
+		Home: "/root/.flashcli", ServiceName: "flashserver",
+		ConfigPath:     "/etc/flashserver/config.json",
+		HardwareVendor: "ASUSTeK COMPUTER INC.",
+		HardwareModel:  "ESC4000A-E10",
+		HardwareSerial: "SRV-ASUS-9001",
+	}, "/usr/local/bin")
+	for _, want := range []string{
+		`Environment=FLASHCLI_HARDWARE_VENDOR="ASUSTeK COMPUTER INC."`,
+		`Environment=FLASHCLI_HARDWARE_MODEL="ESC4000A-E10"`,
+		`Environment=FLASHCLI_HARDWARE_SERIAL="SRV-ASUS-9001"`,
+	} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("unit missing %q:\n%s", want, unit)
+		}
+	}
+}
+
 func TestSystemdUnitInjectsDeviceID(t *testing.T) {
 	unit := systemdUnit(Options{
 		Home: "/root/.flashcli", ServiceName: "flashserver",

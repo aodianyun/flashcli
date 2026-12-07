@@ -94,12 +94,18 @@ Windows owns the host facts and computes the final id:
 Windows installer/launcher
   -> read SMBIOS UUID + GPU facts (the linux runtime cell key + physical GPU UUIDs)
   -> derive device_id
-  -> write FLASHCLI_DEVICE_ID into the WSL service unit environment
+  -> read Windows DMI vendor/model/serial
+  -> write FLASHCLI_DEVICE_ID and FLASHCLI_HARDWARE_{VENDOR,MODEL,SERIAL}
+     into the WSL service unit environment
 ```
 
 The GPU component is the same normalized runtime cell key WSL reports
 (`sm<cap>-cu<tag>-linux-<arch>`), so the hash inputs match the direct-WSL path
 whenever both can read the same host UUID.
+
+WSL's own `/sys/class/dmi/id/*` is virtual-machine data, not the Windows host.
+The injected `FLASHCLI_HARDWARE_*` values take precedence in the Linux reader;
+direct WSL and native Linux read their local DMI instead.
 
 flashserver uses the injected id without recomputing. Deleting and reinstalling
 the WSL distribution therefore keeps the same id. The id is a service environment

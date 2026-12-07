@@ -15,8 +15,17 @@ type Hardware struct {
 }
 
 // HardwareInfo returns the host's raw hardware identity for the FlashHub device
-// report. Unreadable values (permissions, non-DMI platforms) are empty.
+// report. Windows-managed WSL injects the Windows host's DMI values through the
+// service environment because WSL sees only virtual-machine DMI; those values
+// take precedence over the local platform probe.
 func HardwareInfo(ctx context.Context) Hardware {
+	if vendor, model, serial := os.Getenv("FLASHCLI_HARDWARE_VENDOR"), os.Getenv("FLASHCLI_HARDWARE_MODEL"), os.Getenv("FLASHCLI_HARDWARE_SERIAL"); strings.TrimSpace(vendor) != "" || strings.TrimSpace(model) != "" || strings.TrimSpace(serial) != "" {
+		return Hardware{
+			Vendor: strings.TrimSpace(vendor),
+			Model:  strings.TrimSpace(model),
+			Serial: strings.TrimSpace(serial),
+		}
+	}
 	return hostHardware(ctx)
 }
 
