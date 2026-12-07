@@ -35,6 +35,7 @@ class _Hub(BaseHTTPRequestHandler):
                     "id": 5, "name": "qwen3", "model_name": "Qwen/Qwen3-8B",
                     "version": "1.0.0", "version_id": 9, "version_count": 1,
                     "organization": {"name": "xym", "display_name": "xym"},
+                    "device_id": type(self).device_id,
                     "files": [{"file_path": "flashcli-bundle.json", "file_size": 1, "download_url": "http://x"}],
                 },
             }
@@ -47,6 +48,7 @@ class _Hub(BaseHTTPRequestHandler):
                         "id": 5, "name": "qwen3", "model_name": "Qwen/Qwen3-8B",
                         "version": "1.0.0", "version_count": 1,
                         "organization": {"name": "xym", "display_name": "xym"},
+                        "device_id": type(self).device_id,
                     }],
                 },
             }
@@ -108,14 +110,17 @@ def test_catalog_and_gateway_resolution(flashserver_bin, cli_env, home):
         assert status == 200, devices
         assert devices["repos"][0]["model_name"] == "Qwen/Qwen3-8B"
         assert devices["organization_id"] == 7
+        assert "device_id" not in json.dumps(devices), devices
 
         status, detail = http_json(f"{base}/api/v1/catalog/Qwen/Qwen3-8B")
         assert status == 200, detail
         assert detail["repo"]["version"] == "1.0.0"
+        assert "device_id" not in json.dumps(detail), detail
 
         status, models = http_json(f"{base}/v1/models")
         assert status == 200, models
         assert any(item["id"] == "Qwen/Qwen3-8B" for item in models["data"])
+        assert "device_id" not in json.dumps(models), models
 
         status, model = http_json(f"{base}/v1/models/Qwen/Qwen3-8B")
         assert status == 200, model
