@@ -276,6 +276,7 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 - 短条目；不要粘贴原始 commit；不要额外章节。
 - **只用英文**；不要写中文摘要行。
 - 不要重复资产列表或 SHA256。
+- 每个段落/条目保持一行，不要硬换行，避免 GitHub/Gitee 页面右侧出现大段空白。
 - **Feature** 是 `vPREV` 没有的能力；**Fix** 是 `vPREV` 中坏掉、现在修好的行为。
 - 去掉内部改动、无可见影响的 refactor、纯测试/文档工作。
 - 每条都要能用 diff 或实际运行证明。

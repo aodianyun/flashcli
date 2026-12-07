@@ -338,6 +338,7 @@ Rules:
 - Short bullets; no raw commit dump; no extra sections.
 - **English only**; no translated summary lines.
 - Do not repeat the asset list or SHA256.
+- Keep each paragraph/bullet on one line; do not hard-wrap, so GitHub/Gitee use the full page width.
 - A **Feature** is a capability absent from `vPREV`; a **Fix** is behavior that
   was broken in `vPREV`.
 - Drop internal churn, refactors with no visible effect, and test/doc-only work.
