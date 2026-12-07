@@ -82,7 +82,8 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 
 | Package | Role |
 |---------|------|
-| `host` | **Shared cache/runtime service layer** for both the CLI and flashserver: markers, bundle usability/serve capability, weights key/readiness, per-bundle runtime paths/sizes, disk accounting, ref-path resolution, cleanup |
+| `host` | **Shared cache/runtime service layer** for both the CLI and flashserver: markers, bundle rows/usability/serve capability, weights key/readiness, per-bundle runtime paths/sizes, disk accounting, ref-path resolution, cleanup |
+| `modelview` | flashserver model view: model ids, cached-ref grouping, alias routing, readiness rows (never imported by the CLI) |
 | `apps` | Application install/prepare/setup/activation and state predicates (flashserver + desktop; the CLI has no app commands) |
 | `modelrun` | Serve-child supervision for flashserver: log names, tail, readiness |
 | `cli` | User-facing commands (`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`) |

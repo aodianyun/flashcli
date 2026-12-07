@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"io"
 	"log"
 	"net"
@@ -30,7 +31,7 @@ import (
 
 // Source supplies local cached state to the API.
 type Source interface {
-	Models(context.Context) ([]host.Model, error)
+	Models(context.Context) ([]modelview.Model, error)
 	Storage(context.Context) ([]host.Area, error)
 }
 
@@ -38,12 +39,12 @@ type defaultSource struct {
 	DeviceID func(context.Context) string
 }
 
-func (d defaultSource) Models(ctx context.Context) ([]host.Model, error) {
+func (d defaultSource) Models(ctx context.Context) ([]modelview.Model, error) {
 	tag := ""
 	if d.DeviceID != nil {
 		tag = modelref.DeviceTag(d.DeviceID(ctx))
 	}
-	return host.ListModelsForDevice(tag)
+	return modelview.ListModelsForDevice(tag)
 }
 func (d defaultSource) Storage(ctx context.Context) ([]host.Area, error) {
 	tag := ""
@@ -378,7 +379,7 @@ func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) models(w http.ResponseWriter, r *http.Request) {
-	var models []host.Model
+	var models []modelview.Model
 	if s.Source != nil {
 		var err error
 		models, err = s.Source.Models(r.Context())

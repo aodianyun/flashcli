@@ -25,6 +25,7 @@ func TestCLIDoesNotImportServerOnlyServices(t *testing.T) {
 		"github.com/aodianyun/flashcli/go/internal/device":    "device identity belongs to flashserver",
 		"github.com/aodianyun/flashcli/go/internal/modelrun":  "serve supervision belongs to flashserver",
 		"github.com/aodianyun/flashcli/go/internal/serveopts": "serve option translation belongs to flashserver",
+		"github.com/aodianyun/flashcli/go/internal/modelview": "the model-id view belongs to flashserver",
 	}
 	entries, err := os.ReadDir(cliDir)
 	if err != nil {

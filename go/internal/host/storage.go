@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/aodianyun/flashcli/go/internal/modelref"
+	"github.com/aodianyun/flashcli/go/internal/deviceid"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 )
 
@@ -41,7 +41,7 @@ func SharedCachePaths(name string) ([]string, bool) {
 // unique bytes freed. It uses FLASHCLI_DEVICE_ID (when set) to scope old-device
 // model cleanup; the daemon uses CleanSharedCachesForDevice.
 func CleanSharedCaches(targets []string) (int64, error) {
-	return CleanSharedCachesForDevice(targets, modelref.DeviceTag(strings.TrimSpace(os.Getenv("FLASHCLI_DEVICE_ID"))))
+	return CleanSharedCachesForDevice(targets, deviceid.Tag(strings.TrimSpace(os.Getenv("FLASHCLI_DEVICE_ID"))))
 }
 
 // CleanSharedCachesForDevice removes shared caches and, for the `cache` or

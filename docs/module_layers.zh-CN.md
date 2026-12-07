@@ -83,7 +83,8 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 
 | 包 | 职责 |
 |----|------|
-| `host` | **CLI 与 flashserver 共用的缓存/运行时服务层**：marker、bundle 可用性/serve 能力、权重 key/就绪、每 bundle 运行时路径/大小、磁盘统计、ref 路径解析、清理 |
+| `host` | **CLI 与 flashserver 共用的缓存/运行时服务层**：marker、bundle 行/可用性/serve 能力、权重 key/就绪、每 bundle 运行时路径/大小、磁盘统计、ref 路径解析、清理 |
+| `modelview` | flashserver 的模型视图：model id、缓存 ref 分组、alias 路由、就绪行（CLI 不 import） |
 | `apps` | 应用安装/准备/setup/激活与状态判断（flashserver + 桌面端；CLI 无 app 命令） |
 | `modelrun` | flashserver 的 serve 子进程监管：日志名、tail、就绪 |
 | `cli` | 面向用户的命令（`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`） |

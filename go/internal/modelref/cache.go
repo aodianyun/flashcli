@@ -1,8 +1,6 @@
 package modelref
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/deviceid"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 )
 
@@ -41,14 +40,9 @@ func DefaultCachePath() string {
 }
 
 // DeviceTag hashes a device id so the cache can be invalidated on a device
-// change without persisting the id itself.
+// change without persisting the id itself. The hashing lives in deviceid.
 func DeviceTag(deviceID string) string {
-	deviceID = strings.TrimSpace(deviceID)
-	if deviceID == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(deviceID))
-	return hex.EncodeToString(sum[:8])
+	return deviceid.Tag(deviceID)
 }
 
 // Cache is a process-local view of the shared alias cache.

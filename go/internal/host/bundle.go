@@ -199,6 +199,13 @@ func EnsureBundleContext(ctx context.Context, refStr string, quiet, force bool) 
 // marker. Bundle refs stay internal; /api/v1/models exposes model_name:version.
 // model_ids keeps requested aliases for legacy lookup; it is not a cache key.
 func recordModelID(bundleRoot, refStr, modelID, modelName, modelVersion, deviceTag string) error {
+	// The caller owns model-id resolution; the shared host only writes the
+	// identity it is given. CLI pulls pass no identity.
+	modelName = strings.Trim(strings.TrimSpace(modelName), "/")
+	modelVersion = strings.TrimSpace(modelVersion)
+	if modelName == "" || modelVersion == "" {
+		return nil
+	}
 	path := filepath.Join(bundleRoot, flashhub.MarkerName)
 	blob, err := os.ReadFile(path)
 	if err != nil {
@@ -208,26 +215,7 @@ func recordModelID(bundleRoot, refStr, modelID, modelName, modelVersion, deviceT
 	if err := json.Unmarshal(blob, &marker); err != nil {
 		return err
 	}
-	if strings.TrimSpace(modelName) == "" || strings.TrimSpace(modelVersion) == "" {
-		if n, v, ok := splitModelID(modelID); ok {
-			if strings.TrimSpace(modelName) == "" {
-				modelName = n
-			}
-			if strings.TrimSpace(modelVersion) == "" {
-				modelVersion = v
-			}
-		}
-	}
-	if strings.TrimSpace(modelName) == "" || strings.TrimSpace(modelVersion) == "" {
-		n, v := modelIdentity(marker, refStr)
-		if strings.TrimSpace(modelName) == "" {
-			modelName = n
-		}
-		if strings.TrimSpace(modelVersion) == "" {
-			modelVersion = v
-		}
-	}
-	normalized := normalizedModelID(modelName, modelVersion)
+	normalized := modelName + ":" + modelVersion
 	requested := strings.TrimSpace(modelID)
 	if requested == "" {
 		requested = normalized
@@ -271,29 +259,6 @@ func appendUniqueString(items []string, value string) []string {
 		}
 	}
 	return append(items, value)
-}
-
-// markerHasModelID reports whether the marker recorded this model id as its
-// primary id or as one of its aliases.
-func markerHasModelID(marker map[string]any, modelID string) bool {
-	if stringValue(marker["model_id"]) == modelID {
-		return true
-	}
-	switch raw := marker["model_ids"].(type) {
-	case []any:
-		for _, value := range raw {
-			if s, ok := value.(string); ok && s == modelID {
-				return true
-			}
-		}
-	case []string:
-		for _, s := range raw {
-			if s == modelID {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // bundleMarkerValid reports whether a sync marker is complete enough to skip
@@ -522,9 +487,8 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (res PullResult,
 	ctx = progress.WithSink(ctx, sink)
 	// A resync/override may replace the ref for one identity. Fail before
 	// touching the cache if the old ref is still in use.
-	var oldRefs []string
-	if opts.Replace && strings.TrimSpace(opts.ModelName) != "" && strings.TrimSpace(opts.ModelVersion) != "" {
-		oldRefs = ModelRefsFor(opts.ModelName, opts.ModelVersion, opts.DeviceTag)
+	oldRefs := opts.OldRefs
+	if opts.Replace {
 		for _, old := range oldRefs {
 			if old != refStr && opts.Busy != nil && opts.Busy(old) {
 				return PullResult{}, fmt.Errorf("model %s is in use; unload it before switching its cached bundle", label)

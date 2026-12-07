@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/gpu"
-	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
@@ -211,7 +211,7 @@ func inventoryFrom(devices []gpu.Device, gpuErr string) DeviceInventory {
 func placementFor(refStr string, m *manifest.Manifest, inv DeviceInventory, cudaTag string, headroomMiB int64) ResourceRequirement {
 	res := m.Resources()
 	req := ResourceRequirement{
-		Model: host.PublicModelID(host.Model{Ref: refStr}), Ref: refStr,
+		Model: modelview.PublicModelID(modelview.Model{Ref: refStr}), Ref: refStr,
 		GPUCount: res.GPUCount, MinVRAMMiB: res.MinVRAMMiB, MinRAMMiB: res.MinRAMMiB,
 	}
 	if req.GPUCount < 1 {

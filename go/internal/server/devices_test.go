@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -166,8 +167,8 @@ func TestDevicesEndpoint(t *testing.T) {
 
 type serveSource struct{}
 
-func (serveSource) Models(context.Context) ([]host.Model, error) {
-	return []host.Model{{Ref: "xym/demo:1.0.0", CacheKey: "demo/1", Serve: true}}, nil
+func (serveSource) Models(context.Context) ([]modelview.Model, error) {
+	return []modelview.Model{{Ref: "xym/demo:1.0.0", CacheKey: "demo/1", Serve: true}}, nil
 }
 func (serveSource) Storage(context.Context) ([]host.Area, error) { return nil, nil }
 

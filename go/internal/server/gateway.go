@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"io"
 	"math"
 	"mime"
@@ -19,7 +20,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/modelref"
 )
 
@@ -178,7 +178,7 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 				if !preloadedAssets(m) && state != preloadReady {
 					continue
 				}
-				add(host.PublicModelID(m), 0, m.Capabilities)
+				add(modelview.PublicModelID(m), 0, m.Capabilities)
 			}
 		}
 	}
@@ -188,7 +188,7 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 		if e.State == preloadReady {
 			modelID := e.Model
 			if modelID == "" {
-				modelID = host.PublicModelID(host.Model{Ref: refStr})
+				modelID = modelview.PublicModelID(modelview.Model{Ref: refStr})
 			}
 			add(modelID, 0, nil)
 		}

@@ -3,13 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
-	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/ref"
 )
@@ -137,7 +137,7 @@ func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version 
 		// options, or log access for a model whose cache is present. The marker
 		// set already records the model id, so use it without inventing a ref.
 		if !fresh && !strings.Contains(err.Error(), "HTTP 404") {
-			if ref := host.PreferredModelRef(requested); ref != "" {
+			if ref := modelview.PreferredModelRef(requested); ref != "" {
 				name, version := modelIdentityForRequest(requested, ref)
 				return ResolvedModel{Requested: requested, ModelName: name, Ref: ref, Version: version, Source: "cache"}, nil
 			}

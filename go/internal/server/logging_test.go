@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -86,7 +87,7 @@ type countingSource struct {
 	storage int
 }
 
-func (c *countingSource) Models(context.Context) ([]host.Model, error) {
+func (c *countingSource) Models(context.Context) ([]modelview.Model, error) {
 	c.models++
 	return nil, nil
 }

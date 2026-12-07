@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -166,7 +167,7 @@ func (s *Server) preloads() *preloadStore {
 // preloadedAssets reports whether a cached model has everything preload
 // guarantees. Native bundles have no runtime directory; Python bundles keep a
 // non-empty runtime/venv.
-func preloadedAssets(m host.Model) bool {
+func preloadedAssets(m modelview.Model) bool {
 	if !m.BundleCached || !m.WeightsCached {
 		return false
 	}
@@ -251,7 +252,7 @@ func (s *Server) reconcilePreloads(ctx context.Context) {
 // modelStatus is a management view of one model: the external model id, the
 // internal bundle ref for display, host cache facts, and disk/resident state.
 type modelStatus struct {
-	host.Model
+	modelview.Model
 	Preload        string     `json:"preload"`
 	Resident       string     `json:"resident"`
 	ActiveRequests int        `json:"active_requests"`
@@ -262,12 +263,12 @@ type modelStatus struct {
 // modelIDForRef maps an internal bundle ref to the external model id using the
 // shared alias cache. It falls back to the ref when no alias is recorded.
 func modelIDForRef(ref string) string {
-	return host.PublicModelID(host.Model{Ref: ref})
+	return modelview.PublicModelID(modelview.Model{Ref: ref})
 }
 
 // modelViews combines the shared cache view with preload intent and resident
 // state. Models that are only preloading/unloading still appear.
-func (s *Server) modelViews(ctx context.Context, models []host.Model) []modelStatus {
+func (s *Server) modelViews(ctx context.Context, models []modelview.Model) []modelStatus {
 	store := s.preloads()
 	states := store.snapshot()
 	resident := map[string]bool{}
@@ -288,7 +289,7 @@ func (s *Server) modelViews(ctx context.Context, models []host.Model) []modelSta
 	for _, m := range models {
 		id := m.ModelID
 		if id == "" {
-			id = host.PublicModelID(m)
+			id = modelview.PublicModelID(m)
 		}
 		refToModel[m.Ref] = id
 		for _, ref := range m.Refs {
@@ -301,7 +302,7 @@ func (s *Server) modelViews(ctx context.Context, models []host.Model) []modelSta
 	out := make([]modelStatus, 0, len(models)+len(states))
 	for _, m := range models {
 		if m.ModelID == "" {
-			m.ModelID = host.PublicModelID(m)
+			m.ModelID = modelview.PublicModelID(m)
 		}
 		if m.BundleRef == "" {
 			m.BundleRef = m.Ref
@@ -350,7 +351,7 @@ func (s *Server) modelViews(ctx context.Context, models []host.Model) []modelSta
 			seen[refStr] = true
 			continue
 		}
-		view := modelStatus{Model: host.Model{ModelID: modelID, BundleRef: refStr, Ref: refStr}, Preload: e.State, Resident: "stopped", OwnedBy: modelOwner}
+		view := modelStatus{Model: modelview.Model{ModelID: modelID, BundleRef: refStr, Ref: refStr}, Preload: e.State, Resident: "stopped", OwnedBy: modelOwner}
 		applyResident(&view, refStr, scheduled, resident)
 		byModel[modelID] = len(out)
 		out = append(out, view)
@@ -445,6 +446,10 @@ func (s *Server) ensurePreload(ctx context.Context, modelID, refStr, modelName, 
 	// when it tries to record completion.
 	store.models[refStr] = &preloadEntry{Model: modelID, State: preloadLoading, UpdatedAt: time.Now().UTC()}
 	store.saveLocked()
+	var oldRefs []string
+	if replace {
+		oldRefs = modelview.ModelRefsFor(modelName, modelVersion, deviceTag)
+	}
 	job := s.Jobs.Start(context.Background(), "preload", modelID, func(ctx context.Context, emit func(string, string)) error {
 		_, pullErr := puller.Pull(ctx, refStr, host.PullOptions{
 			VerifyWeights: true,
@@ -454,6 +459,7 @@ func (s *Server) ensurePreload(ctx context.Context, modelID, refStr, modelName, 
 			ModelVersion:  modelVersion,
 			DeviceTag:     deviceTag,
 			Replace:       replace,
+			OldRefs:       oldRefs,
 			Busy:          s.modelBusyOrPreloading,
 			Progress: func(ev host.PullEvent) {
 				emit(ev.Phase, ev.Message)
@@ -526,7 +532,7 @@ func (s *Server) preloadModel(w http.ResponseWriter, r *http.Request) {
 	// Local-first: a versioned id must match that version; a versionless id uses
 	// the latest locally ready version. Only a miss (or refresh) asks FlashHub.
 	if !req.Refresh {
-		if local, ok := host.LocalModel(requested, deviceTag); ok {
+		if local, ok := modelview.LocalModel(requested, deviceTag); ok {
 			resolved = ResolvedModel{
 				Requested: requested, ModelName: local.ModelName, Ref: local.Ref,
 				Version: local.ModelVersion, Source: "cache",

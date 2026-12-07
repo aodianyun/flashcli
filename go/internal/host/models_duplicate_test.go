@@ -4,12 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
-	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
-	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 )
 
@@ -33,84 +30,6 @@ func writeModelMarker(t *testing.T, key, ref, modelID string) {
 	}
 }
 
-func writeAliasCache(t *testing.T, entries map[string]modelref.CacheEntry) {
-	t.Helper()
-	path := modelref.DefaultCachePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	blob, err := json.Marshal(modelref.CacheFile{Version: 1, Models: entries})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, blob, 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// One model version can be served by several published bundle repos. The local
-// cache may hold an older publish next to the current one; the external model
-// list must expose exactly one row per (model, version).
-func TestListModelsDedupesSameVersionRefs(t *testing.T) {
-	t.Setenv("FLASHCLI_HOME", t.TempDir())
-	const model = "Qwen/Qwen3-ASR-1.7B"
-	writeModelMarker(t, "xym__qwen3_asr_17b_rtx/1.0.1", "xym/qwen3_asr_17b_rtx:1.0.1", model)
-	writeModelMarker(t, "asr__qwen3_asr/1.0.1", "asr/qwen3_asr:1.0.1", model)
-
-	models, err := ListModels()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(models) != 1 {
-		t.Fatalf("models = %+v, want one row per model+version", models)
-	}
-	got := models[0]
-	if got.ModelID != model+":1.0.1" {
-		t.Fatalf("model id = %q, want %q", got.ModelID, model+":1.0.1")
-	}
-	if got.BundleRef != "asr/qwen3_asr:1.0.1" {
-		t.Fatalf("bundle_ref = %q", got.BundleRef)
-	}
-	wantRefs := []string{"asr/qwen3_asr:1.0.1", "xym/qwen3_asr_17b_rtx:1.0.1"}
-	if !reflect.DeepEqual(got.Refs, wantRefs) {
-		t.Fatalf("refs = %v, want %v", got.Refs, wantRefs)
-	}
-
-	refs := ModelRefs(model)
-	if !reflect.DeepEqual(refs, wantRefs) {
-		t.Fatalf("ModelRefs = %v, want %v", refs, wantRefs)
-	}
-}
-
-// The displayed bundle ref follows the alias cache, because that is the ref a
-// request with this model id routes to.
-func TestListModelsPrefersTheAliasedRef(t *testing.T) {
-	t.Setenv("FLASHCLI_HOME", t.TempDir())
-	const model = "Qwen/Qwen3-ASR-1.7B"
-	writeModelMarker(t, "xym__qwen3_asr_17b_rtx/1.0.1", "xym/qwen3_asr_17b_rtx:1.0.1", model)
-	writeModelMarker(t, "asr__qwen3_asr/1.0.1", "asr/qwen3_asr:1.0.1", model)
-	writeAliasCache(t, map[string]modelref.CacheEntry{
-		"old": {
-			Requested: model, ModelName: model, Version: "1.0.1",
-			Ref:        "xym/qwen3_asr_17b_rtx:1.0.1",
-			ResolvedAt: time.Now().UTC(),
-		},
-		"new": {
-			Requested: model, ModelName: model, Version: "1.0.1",
-			Ref:        "asr/qwen3_asr:1.0.1",
-			ResolvedAt: time.Now().UTC().Add(-time.Hour),
-		},
-	})
-
-	models, err := ListModels()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(models) != 1 || models[0].BundleRef != "xym/qwen3_asr_17b_rtx:1.0.1" {
-		t.Fatalf("models = %+v, want the aliased ref", models)
-	}
-}
-
 func TestRecordModelIDKeepsEveryAlias(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	const key = "a__one/1.0.0"
@@ -129,17 +48,27 @@ func TestRecordModelIDKeepsEveryAlias(t *testing.T) {
 	if err := recordModelID(dir, ref, "model/B", "model/B", "1.0.0", "dev"); err != nil {
 		t.Fatal(err)
 	}
-	for _, modelID := range []string{"model/A", "model/B"} {
-		if refs := ModelRefs(modelID); !reflect.DeepEqual(refs, []string{ref}) {
-			t.Fatalf("ModelRefs(%q) = %v", modelID, refs)
-		}
-	}
-	models, err := ListModels()
+
+	blob, err := os.ReadFile(filepath.Join(dir, flashhub.MarkerName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(models) != 1 || models[0].ModelID != "model/B:1.0.0" {
-		t.Fatalf("models = %+v, active id should be the latest", models)
+	var got map[string]any
+	if err := json.Unmarshal(blob, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["model_id"] != "model/B:1.0.0" {
+		t.Fatalf("primary model_id = %v", got["model_id"])
+	}
+	raw, _ := got["model_ids"].([]any)
+	want := []any{"model/A", "model/A:1.0.0", "model/B", "model/B:1.0.0"}
+	if len(raw) != len(want) {
+		t.Fatalf("model_ids = %v, want %v", raw, want)
+	}
+	for i := range want {
+		if raw[i] != want[i] {
+			t.Fatalf("model_ids = %v, want %v", raw, want)
+		}
 	}
 }
 
@@ -162,21 +91,5 @@ func TestListCachedBundlesByRef(t *testing.T) {
 		if bundles[i].Ref != ref {
 			t.Fatalf("bundles[%d] = %q, want %q (rows must be ref-sorted)", i, bundles[i].Ref, ref)
 		}
-	}
-}
-
-func TestModelRefsVersionedAndVersionless(t *testing.T) {
-	t.Setenv("FLASHCLI_HOME", t.TempDir())
-	const model = "Qwen/Qwen3-ASR-1.7B"
-	writeModelMarker(t, "asr__qwen3_asr/1.0.1", "asr/qwen3_asr:1.0.1", model)
-	writeModelMarker(t, "asr__qwen3_asr/1.0.3", "asr/qwen3_asr:1.0.3", model)
-
-	all := ModelRefs(model)
-	if !reflect.DeepEqual(all, []string{"asr/qwen3_asr:1.0.1", "asr/qwen3_asr:1.0.3"}) {
-		t.Fatalf("versionless refs = %v", all)
-	}
-	one := ModelRefs(model + ":1.0.1")
-	if !reflect.DeepEqual(one, []string{"asr/qwen3_asr:1.0.1"}) {
-		t.Fatalf("versioned refs = %v", one)
 	}
 }

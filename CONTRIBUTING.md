@@ -366,6 +366,7 @@ Any behavior needed by both `go/internal/cli` and `go/internal/server` **must be
 | Cache discovery, keys, sizes, cleanup | `host.*` |
 | Serve log name / tail / readiness | `modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy` |
 | App manifest / installed list / install / setup / state (flashserver-only) | `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`), `apps.Registry` |
+| Model-id view / cached refs / alias routing (flashserver-only) | `modelview.ListModels`, `modelview.ModelRefs`, `modelview.PreferredModelRef`, `modelview.PublicModelID` |
 | Manifest/env/variant/entry resolution | `manifest.*`, `host.ApplyEnv` |
 | GPU / system probes | `gpu.*`, `preflight.*`, `host.EnsureSystemRequirements` |
 
