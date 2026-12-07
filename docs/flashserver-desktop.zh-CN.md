@@ -175,7 +175,7 @@ overlay），再加上端口：
 - `port`：`0` 用任意空闲端口；固定端口会先检查占用。
 - 参数留空表示用 bundle 默认值；非空值以 `--flag value` 追加到 `flashcli serve`。
   `serve_options` 里的 host/ip/port 由上面的字段表示，不会重复追加。
-- 保存在 `$FLASHCLI_HOME/flashserver/serve-options.json`（CLI、API、桌面共用）；
+- 保存在 `$FLASHCLI_HOME/flashserver/serve-options.json`（API 与桌面端共用；CLI 不写 serve 参数）；
   下次 resident 启动时生效。
 
 只有 flashserver 网关（`addr`、`public_host`、可选 `token`）是对外访问面。其他设备访问：

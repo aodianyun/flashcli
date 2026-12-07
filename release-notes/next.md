@@ -31,6 +31,15 @@ Linux/Windows UI/headless installers.
 - **Download feedback**: weight downloads show a windowed transfer rate plus
   aggregated file/byte progress in the CLI, job events, and the desktop status
   card.
+- **Bundle-ref CLI**: `flashcli` is a bundle dev/test tool again. `run`, `serve`,
+  `pull`, `bundle sync`, and `bundle clean` take bundle refs or local paths;
+  model ids and app management live only in flashserver/desktop, so the CLI no
+  longer resolves model ids or exposes app commands.
+- **Device reporting**: flashserver reports the device with DMI
+  vendor/model/serial; Windows-managed WSL passes the Windows values into the
+  service, and direct WSL/Linux reads its local DMI. The internal `device_id`
+  still selects the device catalog and is redacted from errors/logs and never
+  returned by a public API.
 
 ## Fixes
 

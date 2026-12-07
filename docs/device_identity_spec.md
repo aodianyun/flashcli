@@ -167,11 +167,13 @@ Normal desktop preload/resync does not send it.
 ## 10. Caching
 
 The gateway and app installs share one resolver and one alias cache under
-`$FLASHCLI_HOME/flashserver/model-aliases.json`. The daemon passes its derived
-`device_id`; the CLI derives the same id (or uses `FLASHCLI_DEVICE_ID`). If no
-device id is available for a CLI invocation, caching is disabled rather than
-reusing an unscoped entry. The alias cache is not device identity state and can
-be deleted safely. It stores a non-reversible device tag, never the device id.
+`$FLASHCLI_HOME/flashserver/model-aliases.json`. Only flashserver resolves model
+ids, so only the daemon derives `device_id` (or uses `FLASHCLI_DEVICE_ID`) and
+scopes the cache; if no device id is available, caching is disabled rather than
+reusing an unscoped entry. The CLI is bundle-ref based, never resolves model
+ids, and neither reads nor writes this cache. The alias cache is not device
+identity state and can be deleted safely. It stores a non-reversible device
+tag, never the device id.
 Cache entries are keyed by the normalized model name, version, and device tag.
 A repo hint is diagnostics only and never part of the key. A pre-device-tag
 alias file is accepted once and rewritten with the current tag; a different

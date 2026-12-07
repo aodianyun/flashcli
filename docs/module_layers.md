@@ -88,6 +88,7 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | `modelrun` | Serve-child supervision for flashserver: log names, tail, readiness |
 | `cli` | User-facing commands (`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`) |
 | `ref`, `modelref`, `flashhub` | Ref parsing, FlashHub model-id resolution + device-scoped alias cache, FlashHub index + tree sync |
+| `deviceid` | Opaque device tag hash shared by the alias cache and cache cleanup (never persists the raw id) |
 | `weights` | HF/ModelScope download, cache, `post_pull`, `extra_pull`; built-in ranged downloader and optional m314dl accelerator/RPC backend |
 | `m314dl` | Resolve/provision the pinned m314dl accelerator (mirror-aware Gitee/GitHub order, SHA-256) and its local RPC client |
 | `preflight`, `native`, `hostabi`, `cuda` | Env-key match, native cell validation, host ABI, CUDA userland |

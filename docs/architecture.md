@@ -59,14 +59,14 @@ The overview is a hand-laid SVG. Every flow diagram is generated from a Graphviz
 
 | Capability | Shared API | CLI use | flashserver use |
 |------------|------------|---------|-----------------|
-| Pull / runtime + venv preparation / weights / readiness | `host.Pull`, `host.EnsureRuntime`, `host.ResolveWeights`, `host.ModelReady` | `flashcli pull`, `run`/`serve` | `/api/v1/models/preload`, app prepare, Manager |
+| Pull / runtime + venv preparation / weights / readiness | `host.Pull`, `host.EnsureRuntime`, `host.EnsureRuntimeForRun`, `host.ResolveWeights`, `host.ModelReady` | `flashcli pull`, `run`/`serve` | `/api/v1/models/preload`, app prepare, Manager |
 | Serve log name / tail / readiness | `modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy` | — | `/api/v1/logs`, Manager/scheduler |
 | App manifest / installed list / install / setup / state | `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`) | — | `/api/v1/apps`, gateway setup |
 | Model id -> bundle ref + device-scoped alias cache | `modelref.Resolve`, `modelref.Cache` | — | `/v1` model resolution |
 | Cache areas + unique allocated bytes | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
 | Cached bundle rows, sizes, readiness, runtime bytes | `host.ListBundleRows()`, `host.ListCachedBundles()` | `flashcli models list` (ref view) | `GET /api/v1/models` |
 | Model-id view / cached refs / alias routing | `modelview.ListModels`, `modelview.ModelRefs`, `modelview.PreferredModelRef`, `modelview.PublicModelID` | — | `/api/v1/models`, Manager/scheduler |
-| Bundle usability / serve capability | `host.BundleRootUsable`, `host.ListModels` | `models list/show` | `/api/v1/models` |
+| Bundle usability / serve capability | `host.BundleRootUsable`, plus `Serve`/`Capabilities` from `host.ListBundleRows` | `models list/show` | `GET /api/v1/models` |
 | Weights key + readiness | `host.MarkerWeightsKey`, `host.WeightsInfo`, `host.WeightsCachedForMarker` | `models list/show` | `/api/v1/models` |
 | Canonical ref/cache key | `host.RefCacheKey` | ref resolution | cleanup |
 | Cleanup path selection + removal | `host.RefPaths`, `host.RuntimePaths`, `host.OrphanPaths`, `host.AllDataPaths`, `host.SharedCachePaths`, `host.RemovePaths` | `flashcli bundle clean`, `flashcli cache clean` | `/api/v1/models/clean`, `/api/v1/storage/clean` |
@@ -77,7 +77,7 @@ Rules:
 
 - **Do not** add another marker walker, weights-readiness check, directory-size walker, cleanup path resolver, pull orchestration, log-name sanitizer/tailer, readiness loop, or app-state predicate under `go/internal/cli` or `go/internal/server`.
 - Add the behavior once in the shared package, then expose it through both frontends. Presentation-only helpers (tables, colors, prompts) stay in the frontend.
-- **Pull/prepare is one pipeline:** `host.Pull` is used by `flashcli pull`, `/api/v1/models/preload` and app preparation; `host.EnsureRuntime` is the runtime/venv preparation used by pull, and must stay aligned with `flashcli serve` (system requirements, protocol cache schema, CUDA).
+- **Pull/prepare is one pipeline:** `host.Pull` is used by `flashcli pull`, `/api/v1/models/preload` and app preparation; `host.EnsureRuntime` is the runtime/venv preparation used by pull, and `host.EnsureRuntimeForRun` is the same step for an immediate Python exec by `flashcli run`/`serve` (it keeps the `FLASHCLI_SKIP_VENV_SETUP`/`FLASHCLI_FORCE_VENV` handling). Both must stay aligned with the daemon's serve path (system requirements, protocol cache schema, CUDA).
 - **Serve children** use `modelrun.LogName`/`modelrun.TailLines` for log file naming/tailing and `modelrun.WaitHealthy` for readiness. Serve logs live under the canonical `~/.flashcli/logs/serve` (config `log_dir` overrides); the daemon's `/api/v1/logs` reads the same name.
 - **App install/setup/state predicates** live in `apps` (`Service.Manifest`, `Service.Installed`, `Service.Status`, `Registry`); the daemon and the desktop must not re-derive them.
 - **Readiness is proven by pull:** `host.ModelReady` is the single local-cache readiness check, and `host.Pull` enforces it. App install/preload must call pull and must not add a parallel readiness check.
