@@ -410,6 +410,8 @@ for f in "$STAGE"/*; do
   checksum_files+=("$(basename "$f")")
 done
 ( cd "$STAGE" && "${sha_cmd[@]}" "${checksum_files[@]}" > sha256sums.txt )
+# Normalize the binary-mode marker some sha256sum builds emit (`hash *name`).
+sed -i -E 's/^([0-9a-fA-F]{64}) \*/\1  /' "$STAGE/sha256sums.txt"
 
 ASSETS=()
 for f in "$STAGE"/*; do

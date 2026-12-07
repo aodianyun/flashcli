@@ -359,7 +359,7 @@ install_release() {
     || { warn "falling back to alternate release host: ${alt_base}"; \
          fetch_retry "${alt_base}/v${VERSION}/sha256sums.txt" "$tmp/sha256sums.txt" 3; } \
     || die "could not download sha256sums.txt (tried ${base} and ${alt_base})"
-  want="$(awk -v a="$release_asset" '$2==a {print $1}' "$tmp/sha256sums.txt" | head -1)"
+  want="$(awk -v a="$release_asset" '$2==a || $2=="*"a {print $1}' "$tmp/sha256sums.txt" | head -1)"
   [ -n "$want" ] || die "$release_asset not listed in sha256sums.txt"
   have="$($SHA "$tmp/$release_asset" | awk '{print $1}')"
   [ "$have" = "$want" ] || die "checksum mismatch for $release_asset (have $have, want $want)"
