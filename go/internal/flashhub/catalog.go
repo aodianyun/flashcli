@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -276,11 +277,11 @@ func (c *Client) PutDevice(ctx context.Context, deviceID string, report DeviceRe
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return errs.Wrap("FlashHub request", err)
+		return errs.Wrap("FlashHub request", redactedError{msg: redactDeviceID(err.Error()), err: err})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		msg := fmt.Sprintf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("FlashHub %s: HTTP %d", redactDeviceID(rawURL), resp.StatusCode)
 		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
 			msg += ": " + hint
 		}
@@ -310,11 +311,11 @@ func (c *Client) catalogGet(ctx context.Context, rawURL string, out any) error {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return errs.Wrap("FlashHub request", err)
+		return errs.Wrap("FlashHub request", redactedError{msg: redactDeviceID(err.Error()), err: err})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		msg := fmt.Sprintf("FlashHub %s: HTTP %d", rawURL, resp.StatusCode)
+		msg := fmt.Sprintf("FlashHub %s: HTTP %d", redactDeviceID(rawURL), resp.StatusCode)
 		if hint := errs.HTTPHint(resp.StatusCode); hint != "" {
 			msg += ": " + hint
 		}
@@ -334,6 +335,28 @@ func (c *Client) catalogGet(ctx context.Context, rawURL string, out any) error {
 		return fmt.Errorf("FlashHub response decode: %w", err)
 	}
 	return nil
+}
+
+// redactedError replaces an error message while preserving its chain.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e redactedError) Error() string { return e.msg }
+func (e redactedError) Unwrap() error { return e.err }
+
+var (
+	deviceQueryRe = regexp.MustCompile(`device_id=[^&\s"']+`)
+	devicePathRe  = regexp.MustCompile(`/devices/[^/\s"'?]+`)
+)
+
+// redactDeviceID removes the internal device id from an outbound URL or an
+// error string before it appears in a client-facing error or log. The id is
+// sent to FlashHub but must never reach an external surface.
+func redactDeviceID(raw string) string {
+	raw = deviceQueryRe.ReplaceAllString(raw, "device_id=redacted")
+	return devicePathRe.ReplaceAllString(raw, "/devices/redacted")
 }
 
 func normalizeRepo(r *Repository) {

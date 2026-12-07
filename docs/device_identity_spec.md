@@ -133,6 +133,9 @@ the direct-WSL path.
   reports the device as unbound (`organization_id: 0`), the model list is
   empty; there is no public-catalog fallback.
 - A report failure never blocks the gateway.
+- FlashHub URLs embedded in errors/logs redact the internal `device_id`
+  (`device_id=redacted`, `/devices/redacted`). It is never returned by the
+  public API.
 - A device id change invalidates the model alias cache.
 
 ## 9. Model mapping
