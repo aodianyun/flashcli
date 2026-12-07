@@ -113,5 +113,5 @@ func (s *Server) reportDevice(ctx context.Context) {
 		log.Printf("device report failed: %v", err)
 		return
 	}
-	log.Printf("device report ok id=%s gpu_model=%s hardware=%s/%s", identity.ID, gpuModel, hardware.Vendor, hardware.Model)
+	log.Printf("device report ok gpu_model=%s hardware=%s/%s", gpuModel, hardware.Vendor, hardware.Model)
 }

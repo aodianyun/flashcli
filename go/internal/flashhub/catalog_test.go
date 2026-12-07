@@ -162,6 +162,29 @@ func TestListModelsDoesNotFallBackForUnboundDevice(t *testing.T) {
 	}
 }
 
+func TestDeviceIDRedactedFromErrors(t *testing.T) {
+	got := redactDeviceID("GET http://hub/api/v1/models/a/b?device_id=flc_secret failed")
+	if strings.Contains(got, "flc_secret") || !strings.Contains(got, "device_id=redacted") {
+		t.Fatalf("query redaction = %q", got)
+	}
+	got = redactDeviceID("PUT http://hub/api/v1/devices/flc_secret: HTTP 500")
+	if strings.Contains(got, "flc_secret") || !strings.Contains(got, "/devices/redacted") {
+		t.Fatalf("path redaction = %q", got)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	t.Setenv("FLASHCLI_FLASHHUB_WEB_API", srv.URL)
+	if _, err := NewClient().GetModel(context.Background(), "a", "b", "", "", "flc_secret"); err == nil || strings.Contains(err.Error(), "flc_secret") {
+		t.Fatalf("catalog error leaked device id: %v", err)
+	}
+	if err := NewClient().PutDevice(context.Background(), "flc_secret", DeviceReport{GPUModel: "sm89"}); err == nil || strings.Contains(err.Error(), "flc_secret") {
+		t.Fatalf("device error leaked device id: %v", err)
+	}
+}
+
 func TestCatalogAPIError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"code":500,"message":"boom"}`)

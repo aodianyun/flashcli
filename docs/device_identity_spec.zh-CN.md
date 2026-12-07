@@ -107,6 +107,7 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 - 目录：`GET /api/v1/models/{namespace}/{model}?device_id=<id>`（可再加 `version`/`repo`）；无 ID 时不带该参数。
   FlashHub 返回设备未绑定（`organization_id: 0`）时模型列表为空，不回退到公共目录。
 - 上报失败不阻塞网关。
+- 错误/日志里的 FlashHub URL 会脱敏内部 `device_id`（`device_id=redacted`、`/devices/redacted`）；公开 API 永不返回。
 - device_id 变化时清空模型 alias 缓存。
 
 ## 9. 模型映射
