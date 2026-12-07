@@ -14,7 +14,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/aodianyun/flashcli/go/internal/cuda"
 	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/inferexec"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
@@ -22,12 +21,8 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/nativeexec"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/postpull"
-	"github.com/aodianyun/flashcli/go/internal/preflight"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/ref"
-	"github.com/aodianyun/flashcli/go/internal/runtime"
-	"github.com/aodianyun/flashcli/go/internal/venv"
-	"github.com/aodianyun/flashcli/go/internal/weights"
 )
 
 func runCmd() *cobra.Command   { return runServeCmd("run") }
@@ -37,26 +32,11 @@ func serveCmd() *cobra.Command { return runServeCmd("serve") }
 // path is read directly; a FlashHub ref downloads only flashcli-bundle.json
 // (no bundle tree, weights, or runtime).
 func resolveManifestOnly(refStr string) (*manifest.Manifest, string, error) {
-	body, variant, err := ref.SplitVariant(refStr)
+	_, variant, err := ref.SplitVariant(refStr)
 	if err != nil {
 		return nil, "", err
 	}
-	if !ref.IsFlashHub(refStr) {
-		abs, err := filepath.Abs(body)
-		if err != nil {
-			return nil, "", err
-		}
-		m, err := manifest.Load(abs)
-		if err != nil {
-			return nil, "", err
-		}
-		return m, variant, nil
-	}
-	p, err := ref.Parse(refStr)
-	if err != nil {
-		return nil, "", err
-	}
-	m, err := loadManifestForRef(refStr, p)
+	m, _, err := host.BundleManifestForDisplay(refStr)
 	if err != nil {
 		return nil, "", err
 	}
@@ -147,17 +127,6 @@ func runPrelude(capability string, args []string, hf hostFlags) error {
 }
 
 func runPythonBackend(m *manifest.Manifest, root, version, variant, capability string, args []string, hf hostFlags) error {
-	// Bundle venv lives under the sync marker's runtime id (repo-derived) for
-	// FlashHub refs; local paths use the path-derived id.
-	runtimeID := runtime.IDFromPath(root, m.Name)
-	if version != "local" {
-		if marker := runtime.ReadPresetMarker(weights.CacheKeyFor(m, version)); marker != nil {
-			if rid := strOf(marker["runtime_id"]); rid != "" {
-				runtimeID = rid
-			}
-		}
-	}
-
 	quiet := hf.Quiet || envBool("FLASHCLI_QUIET")
 	// The host downloads weights into the documented cache layout
 	// (models/<name>/<version>/<weights_dir>, bundle_publish_standard.md §4.4.1);
@@ -168,40 +137,16 @@ func runPythonBackend(m *manifest.Manifest, root, version, variant, capability s
 	if err != nil {
 		return err
 	}
-	// Check compiler capabilities before venv creation: dependency wheels may
-	// need a compiler during installation. Headers are checked after the venv
-	// exists, using the exact interpreter that will run the entry.
-	if err := ensureSystemRequirements(m, "", quiet); err != nil {
-		return err
-	}
-	python, err := venv.Ensure(context.Background(), runtimeID, m, venv.Options{
-		SkipSetup:     envBool("FLASHCLI_SKIP_VENV_SETUP"),
-		Force:         envBool("FLASHCLI_FORCE_VENV"),
-		Quiet:         quiet,
-		NoAutoInstall: hf.NoAutoInstall,
-	})
+	// Runtime preparation (preflight, system requirements, venv, protocol
+	// schema, CUDA) is one shared pipeline. The loopback readiness switches
+	// (FLASHCLI_SKIP_PREFLIGHT / FLASHCLI_SKIP_VENV_SETUP / FLASHCLI_FORCE_VENV)
+	// are honored inside host.EnsureRuntime, not re-implemented here.
+	runtimeID, python, err := host.EnsureRuntimeForRun(context.Background(), m, root, version, variant, quiet, hf.NoAutoInstall)
 	if err != nil {
 		return err
 	}
-	if !envBool("FLASHCLI_SKIP_VENV_SETUP") {
-		if err := venv.EnsureProtocolCacheSchema(context.Background(), python, venv.Options{
-			Quiet:         quiet,
-			NoAutoInstall: hf.NoAutoInstall,
-		}); err != nil {
-			return err
-		}
-	}
-	if err := ensureSystemRequirements(m, python, quiet); err != nil {
-		return err
-	}
-	if !envBool("FLASHCLI_SKIP_PREFLIGHT") {
-		if envKey := resolveEnvKey(m); envKey != "" {
-			if parsed, perr := preflight.ParseEnvKey(envKey); perr == nil {
-				if err := cuda.Ensure(context.Background(), python, parsed.CudaTag, quiet, !hf.NoAutoInstall, nil); err != nil {
-					return err
-				}
-			}
-		}
+	if python == "" {
+		return fmt.Errorf("bundle %q has no Python runtime", m.Name)
 	}
 
 	// Forward the original argv (ref + flags) to infer, as reexec.py does.

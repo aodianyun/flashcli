@@ -44,7 +44,7 @@ func weightsCachedFor(p ref.Parsed, refStr string) bool {
 		ver = "local"
 	}
 	key := host.RefCacheKey(p)
-	m, err := loadManifestForRef(refStr, p)
+	m, _, err := host.BundleManifestForDisplay(refStr)
 	if err == nil {
 		weightsKey := weights.StoreKeyFor(m, ver)
 		cached, _, _, _ := host.WeightsInfo(m, weightsKey, p.Variant)
@@ -215,36 +215,6 @@ func repoURLFor(p ref.Parsed) string {
 	return u
 }
 
-// loadManifestForRef loads a manifest for a local path, cached bundle, or by
-// downloading the FlashHub manifest (no full sync).
-func loadManifestForRef(refStr string, p ref.Parsed) (*manifest.Manifest, error) {
-	if p.Local {
-		abs, err := filepath.Abs(refStr)
-		if err != nil {
-			return nil, err
-		}
-		return manifest.Load(abs)
-	}
-	cacheKey := weights.TreeKey(p.Name, p.Version)
-	marker := runtime.ReadPresetMarker(cacheKey)
-	if br := strOf(marker["bundle_root"]); br != "" {
-		if m, err := manifest.Load(br); err == nil {
-			return m, nil
-		}
-	}
-	repoURL := repoURLFor(p)
-	if repoURL == "" {
-		return nil, fmt.Errorf("cannot resolve repo for %q", refStr)
-	}
-	client := flashhub.NewClient()
-	dest := filepath.Join(paths.Cache(), "manifest", strings.ReplaceAll(cacheKey, "/", "_")+".json")
-	data, err := client.DownloadManifest(context.Background(), repoURL, dest, false, true)
-	if err != nil {
-		return nil, err
-	}
-	return manifest.LoadData(data, filepath.Dir(dest))
-}
-
 func modelsShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show [ref]",
@@ -309,7 +279,7 @@ func showOne(out interface{ Write([]byte) (int, error) }, refStr string, gpu *pr
 		fmt.Fprintf(out, "runtime_id: %s\n", expectedRID)
 	}
 
-	m, _ := loadManifestForRef(refStr, p)
+	m, _, _ := host.BundleManifestForDisplay(refStr)
 	if gpu == nil {
 		fmt.Fprintln(out, "[!] No NVIDIA GPU detected; cannot match an environment.")
 	} else if m != nil {
