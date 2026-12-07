@@ -16,9 +16,9 @@
 | `flashcli-desktop-linux-arm64.deb` | Linux arm64 | 桌面 UI + 共享运行时 + 控制 Agent（交叉构建） |
 | `flashcli-linux-amd64` | Linux amd64 | CLI（`flashcli`），用于 pull/run/serve/models/cache |
 | `flashcli-linux-arm64` | Linux arm64 | CLI（`flashcli`），用于 pull/run/serve/models/cache |
-| `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | 宿主内嵌包：setup、payload、bundle wheel、可选 UI |
-| `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | 宿主内嵌包：setup、payload、bundle wheel、可选 UI |
-| `flashserver-embed-windows-amd64.zip` | Windows | 宿主内嵌包：setup、Linux payload、Windows Agent、bundle wheel、可选 UI |
+| `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | 宿主内嵌包：setup、payload、bundle wheel、UI |
+| `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | 宿主内嵌包：setup、payload、bundle wheel、UI |
+| `flashserver-embed-windows-amd64.zip` | Windows | 宿主内嵌包：setup、Linux payload、Windows Agent、bundle wheel、UI |
 | `sha256sums.txt` | — | 每个发布资产的 SHA256 |
 
 桌面安装包是最终用户入口，不再提供无 UI 安装包。第三方应用通过

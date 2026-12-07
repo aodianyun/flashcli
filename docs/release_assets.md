@@ -18,9 +18,9 @@ the version):
 | `flashcli-desktop-linux-arm64.deb` | Linux arm64 | Desktop UI + shared runtime + control agent (cross-built) |
 | `flashcli-linux-amd64` | Linux amd64 | CLI (`flashcli`) for pull/run/serve/models/cache |
 | `flashcli-linux-arm64` | Linux arm64 | CLI (`flashcli`) for pull/run/serve/models/cache |
-| `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | Host-embed package: setup, payload, bundle wheel, optional UI |
-| `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | Host-embed package: setup, payload, bundle wheel, optional UI |
-| `flashserver-embed-windows-amd64.zip` | Windows | Host-embed package: setup, Linux payload, Windows agent, bundle wheel, optional UI |
+| `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | Host-embed package: setup, payload, bundle wheel, UI |
+| `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | Host-embed package: setup, payload, bundle wheel, UI |
+| `flashserver-embed-windows-amd64.zip` | Windows | Host-embed package: setup, Linux payload, Windows agent, bundle wheel, UI |
 | `sha256sums.txt` | — | SHA256 of every published asset |
 
 The desktop installers are the end-user route; there is no UI-less installer.
