@@ -23,7 +23,7 @@
 | [shared_runtime_agent.zh-CN.md](shared_runtime_agent.zh-CN.md) | 集成方 / 维护者 | 共享 flashserver 运行时、setup/Agent 分工、控制 API、安装包与安全 |
 | [release_assets.zh-CN.md](release_assets.zh-CN.md) | 维护者 / 集成方 | 发布安装包、内嵌包、证据与上传命令 |
 | [installer_usage.zh-CN.md](installer_usage.zh-CN.md) | 用户 / 集成方 | Windows/Linux 桌面端安装、宿主内嵌、控制 API、卸载 |
-| [flashserver-api.zh-CN.md](flashserver-api.zh-CN.md) | 集成方 | API 端点索引与示例；schema 见 openapi.yaml |
+| [flashserver-api.zh-CN.md](flashserver-api.zh-CN.md) | 集成方 | flashserver 对外 HTTP API 完整参考：网关、管理面、图像/视频/音频生成、ASR/TTS/音频分离/视频擦除/OCR、调度与错误；schema 见 openapi.yaml |
 | [../go/internal/server/openapi.yaml](../go/internal/server/openapi.yaml) | 集成方 | **权威** HTTP 契约（嵌入并通过 `/openapi.yaml` 提供） |
 | [environment.zh-CN.md](environment.zh-CN.md) | 用户 | Go host 读取的环境变量、镜像、缓存路径 |
 | [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) | 集成方 | bundle ref 语法 + 终端用户运行时流程 |
