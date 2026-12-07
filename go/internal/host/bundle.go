@@ -29,6 +29,18 @@ import (
 // flashcli-bundle.json is fetched to a temporary directory, so admission checks
 // (VRAM/RAM/capabilities) can run before a large download.
 func BundleManifest(refStr string) (*manifest.Manifest, string, error) {
+	return bundleManifest(refStr, false)
+}
+
+// BundleManifestForDisplay is BundleManifest for a frontend that keeps using
+// the parsed manifest after the call (help, `models show`). A downloaded
+// manifest and its root are cached under cache/manifest instead of a temporary
+// directory that is removed on return.
+func BundleManifestForDisplay(refStr string) (*manifest.Manifest, string, error) {
+	return bundleManifest(refStr, true)
+}
+
+func bundleManifest(refStr string, persist bool) (*manifest.Manifest, string, error) {
 	body, _, err := ref.SplitVariant(refStr)
 	if err != nil {
 		return nil, "", err
@@ -49,27 +61,47 @@ func BundleManifest(refStr string) (*manifest.Manifest, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	bundleDir := filepath.Join(paths.Bundles(), filepath.FromSlash(weights.TreeKey(p.Name, p.Version)))
+	cacheKey := weights.TreeKey(p.Name, p.Version)
+	bundleDir := filepath.Join(paths.Bundles(), filepath.FromSlash(cacheKey))
 	if bundleMarkerValid(filepath.Join(bundleDir, flashhub.MarkerName)) {
 		m, err := manifest.Load(bundleDir)
 		return m, bundleDir, err
 	}
-	tmp, err := os.MkdirTemp("", "flashcli-manifest-")
-	if err != nil {
-		return nil, "", err
+	// Legacy/synced caches may only have the preset marker; treat it as the
+	// same local cache view the CLI exposes.
+	if marker := runtime.ReadPresetMarker(cacheKey); marker != nil {
+		if root := stringValue(marker["bundle_root"]); root != "" {
+			if m, lerr := manifest.Load(root); lerr == nil {
+				return m, root, nil
+			}
+		}
 	}
-	defer os.RemoveAll(tmp)
+	destDir := ""
+	if persist {
+		destDir = filepath.Join(paths.Cache(), "manifest")
+		if err := os.MkdirAll(destDir, 0o755); err != nil {
+			return nil, "", err
+		}
+	} else {
+		tmp, err := os.MkdirTemp("", "flashcli-manifest-")
+		if err != nil {
+			return nil, "", err
+		}
+		defer os.RemoveAll(tmp)
+		destDir = tmp
+	}
+	dest := filepath.Join(destDir, strings.ReplaceAll(cacheKey, "/", "_")+".json")
 	client := flashhub.NewClient()
 	client.UserAgent = "flashcli/" + version.Version
-	data, err := client.DownloadManifest(context.Background(), repoURL, filepath.Join(tmp, flashhub.ManifestPath), false, true)
+	data, err := client.DownloadManifest(context.Background(), repoURL, dest, false, true)
 	if err != nil {
 		return nil, "", err
 	}
-	m, err := manifest.LoadData(data, tmp)
+	m, err := manifest.LoadData(data, destDir)
 	if err != nil {
 		return nil, "", err
 	}
-	return m, tmp, nil
+	return m, destDir, nil
 }
 
 // EnsureBundle resolves a local path or FlashHub ref to a local bundle root,
@@ -385,6 +417,18 @@ func PreflightBundle(m *manifest.Manifest, root, venvPython string, quiet, autoI
 
 // EnsureRuntime runs preflight, builds the bundle venv, then validates CUDA.
 func EnsureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, variant string, quiet, noAutoInstall bool) (string, string, error) {
+	return ensureRuntime(ctx, m, bundleRoot, ver, variant, quiet, noAutoInstall, false)
+}
+
+// EnsureRuntimeForRun is EnsureRuntime for an immediate Python exec. Under
+// FLASHCLI_SKIP_VENV_SETUP it still returns the existing bundle interpreter (and
+// keeps the remaining checks) instead of reporting "no Python"; callers that
+// only prepare disk state use EnsureRuntime.
+func EnsureRuntimeForRun(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, variant string, quiet, noAutoInstall bool) (string, string, error) {
+	return ensureRuntime(ctx, m, bundleRoot, ver, variant, quiet, noAutoInstall, true)
+}
+
+func ensureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, variant string, quiet, noAutoInstall, requirePython bool) (string, string, error) {
 	var err error
 	m, err = ApplyEnv(m)
 	if err != nil {
@@ -404,7 +448,7 @@ func EnsureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, v
 	if !m.NeedsPythonVenv() {
 		return runtimeID, "", nil
 	}
-	if envBool("FLASHCLI_SKIP_VENV_SETUP") {
+	if envBool("FLASHCLI_SKIP_VENV_SETUP") && !requirePython {
 		return runtimeID, "", nil
 	}
 	if err := EnsureSystemRequirements(m, "", quiet); err != nil {
@@ -419,11 +463,13 @@ func EnsureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, v
 	if err != nil {
 		return "", "", err
 	}
-	if err := venv.EnsureProtocolCacheSchema(ctx, python, venv.Options{
-		Quiet:         quiet,
-		NoAutoInstall: noAutoInstall,
-	}); err != nil {
-		return "", "", err
+	if !envBool("FLASHCLI_SKIP_VENV_SETUP") {
+		if err := venv.EnsureProtocolCacheSchema(ctx, python, venv.Options{
+			Quiet:         quiet,
+			NoAutoInstall: noAutoInstall,
+		}); err != nil {
+			return "", "", err
+		}
 	}
 	if err := EnsureSystemRequirements(m, python, quiet); err != nil {
 		return "", "", err
