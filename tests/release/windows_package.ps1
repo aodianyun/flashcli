@@ -201,6 +201,68 @@ if ($InstallSmoke) {
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw "-InstallSmoke requires an elevated shell (installer PrivilegesRequired=admin)"
     }
+    # The installer configures the shared WSL runtime and writes client state
+    # under %LOCALAPPDATA%\flashcli-desktop. Running it on a host that already
+    # has flashcli-desktop/server installed would reconfigure or restart the
+    # user's runtime. Require a disposable host/VM unless explicitly allowed.
+    $TestDistro = if ($env:FLASHCLI_TEST_WSL_INSTALLER_DISTRO) { $env:FLASHCLI_TEST_WSL_INSTALLER_DISTRO } else { "flashserver_test_win_ubuntu24" }
+    if ($TestDistro -eq "flashserver_ubuntu") {
+        throw "FLASHCLI_TEST_WSL_INSTALLER_DISTRO must not be the host runtime distro flashserver_ubuntu"
+    }
+    if ($env:FLASHCLI_ALLOW_HOST_INSTALL_SMOKE -ne "1") {
+        $hostBases = @($env:ProgramFiles, ${env:ProgramFiles(x86)})
+        if ($env:LOCALAPPDATA) { $hostBases += (Join-Path $env:LOCALAPPDATA "Programs") }
+        $hostPaths = @()
+        foreach ($base in $hostBases) {
+            if (-not $base) { continue }
+            $hostPaths += Join-Path $base "flashcli-desktop\flashcli-desktop.exe"
+            $hostPaths += Join-Path $base "flashcli-server\payload\flashserver-setup.exe"
+        }
+        $hostInstall = $hostPaths | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+        if ($hostInstall) {
+            throw "refusing -InstallSmoke on a host with flashcli-desktop/server installed ($hostInstall); the installer reconfigures the shared WSL runtime and %LOCALAPPDATA%\flashcli-desktop. Run it on a disposable host/VM, or set FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1 if you accept the impact."
+        }
+        $stateDistroFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\distro.txt"
+        if (Test-Path $stateDistroFile) {
+            $stateDistro = (Get-Content $stateDistroFile -Raw).Trim()
+            if ($stateDistro -and $stateDistro -ne $TestDistro) {
+                throw "refusing -InstallSmoke: existing flashcli-desktop state points to WSL distro '$stateDistro'. Use a disposable host/VM, or set FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1 if you accept the impact."
+            }
+        }
+        $uninstallRoots = @(
+            "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+        )
+        foreach ($root in $uninstallRoots) {
+            if (-not (Test-Path $root)) { continue }
+            foreach ($key in Get-ChildItem $root -ErrorAction SilentlyContinue) {
+                $props = Get-ItemProperty $key.PSPath -ErrorAction SilentlyContinue
+                if ($props.DisplayName -match '^flashcli[- ](desktop|server)') {
+                    throw "refusing -InstallSmoke: '$($props.DisplayName)' is installed ($($props.InstallLocation)). Use a disposable host/VM, or set FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1 if you accept the impact."
+                }
+            }
+        }
+    }
+    if (Get-NetTCPConnection -LocalPort 8790 -State Listen -ErrorAction SilentlyContinue) {
+        throw "port 8790 is already in use; the install smoke needs a disposable runtime and must not collide with an existing flashserver"
+    }
+    $env:FLASHCLI_SETUP_DISTRO = $TestDistro
+    $WslRoot = if ($env:FLASHCLI_TEST_WSL_ROOT) { $env:FLASHCLI_TEST_WSL_ROOT } else { "D:\WSL" }
+    $WslVolume = Split-Path -Qualifier $WslRoot
+    if ($WslVolume -and -not (Test-Path ($WslVolume + "\"))) {
+        throw "test WSL root $WslRoot is on $WslVolume, which is not available; set FLASHCLI_TEST_WSL_ROOT to an existing NTFS volume"
+    }
+    New-Item -ItemType Directory -Force -Path $WslRoot | Out-Null
+    $env:FLASHCLI_SETUP_WSL_DIR = Join-Path $WslRoot $TestDistro
+    $rootfs = if ($env:FLASHCLI_TEST_WSL_ROOTFS) { $env:FLASHCLI_TEST_WSL_ROOTFS } else {
+        Join-Path $WslRoot "rootfs\noble-server-cloudimg-amd64-root.tar.xz"
+    }
+    if ($rootfs -and (Test-Path $rootfs)) {
+        $env:FLASHCLI_SETUP_DISTRO_ROOTFS = $rootfs
+        Write-Host "[i] reusing local Ubuntu rootfs: $rootfs"
+    }
+    Write-Host "[i] install smoke uses dedicated WSL distro: $TestDistro"
     $InstallDir = Join-Path $env:TEMP ("flashcli-installer-smoke-" + [guid]::NewGuid().ToString("N"))
     Write-Host "Installing into $InstallDir ..."
     $proc = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
@@ -224,6 +286,9 @@ if ($InstallSmoke) {
     $distro = "flashserver_ubuntu"
     $distroFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\distro.txt"
     if (Test-Path $distroFile) { $distro = (Get-Content $distroFile -Raw).Trim() }
+    if ($distro -ne $TestDistro) {
+        throw "installer used WSL distro '$distro', expected the disposable test distro '$TestDistro'; FLASHCLI_SETUP_DISTRO did not reach flashserver-setup"
+    }
     # The Windows backend installs the control plane as a Windows logon task
     # (`flashserver-agent.exe`); only `flashserver` is a WSL systemd unit. The
     # agent is verified through its control endpoint below.
@@ -264,6 +329,7 @@ if ($InstallSmoke) {
     if (Test-Path $uninstall) {
         Start-Process -FilePath $uninstall -Wait -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") | Out-Null
     }
+    & wsl.exe --terminate $TestDistro 2>&1 | Out-Null
     $SmokePassed = $true
     Write-Host "[ok] install smoke passed"
 }

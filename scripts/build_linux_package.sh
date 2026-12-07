@@ -230,6 +230,9 @@ EOF
 ui_depends() {
   local binary="$1"
   if [ "$cross_ui" = "1" ]; then
+    # Ubuntu 22.04 baseline glibc 2.35. Building the host package on 24.04
+    # would require libc6 >= 2.39 and drop 22.04 compatibility; keep this in
+    # sync with the release standard if the minimum supported Ubuntu changes.
     echo "libc6 (>= 2.35), libgcc-s1 (>= 4.2)"
     return 0
   fi

@@ -174,6 +174,17 @@ if [ "$SMOKE" = "1" ] && [ "$deb_arch" != "$host_deb_arch" ]; then
   echo "install smoke requires the native architecture ($host_deb_arch); pass --no-install-smoke for a cross build" >&2
   exit 1
 fi
+# The package install smoke installs system-wide .debs and starts/stops the
+# flashserver service. Never do that inside the distro owned by the host's
+# installed flashcli-desktop: use a disposable WSL distro (or a dedicated
+# Linux VM/container). The runner checks this before delegation too.
+if [ "$SMOKE" = "1" ] && [ "${WSL_DISTRO_NAME:-}" = "flashserver_ubuntu" ] \
+  && [ "${FLASHCLI_ALLOW_HOST_WSL:-0}" != "1" ]; then
+  echo "refusing install smoke in the host runtime distro flashserver_ubuntu;" >&2
+  echo "set FLASHCLI_WSL_DISTRO to a disposable distro (for example Ubuntu-24.04)," >&2
+  echo "or FLASHCLI_ALLOW_HOST_WSL=1 if you accept the impact." >&2
+  exit 1
+fi
 if [ "$SMOKE" = "1" ]; then
   [ "$(id -u)" = "0" ] || { echo "install smoke requires root" >&2; exit 1; }
   # A previous --all run leaves the UI package installed; the two packages

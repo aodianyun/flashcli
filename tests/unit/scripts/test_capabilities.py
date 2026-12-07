@@ -1,0 +1,141 @@
+"""Capability probes must be bounded, versioned, and explicit about failures."""
+
+from __future__ import annotations
+
+import os
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from support import capabilities
+
+
+def _proc(returncode: int = 0, stdout: str = "") -> SimpleNamespace:
+    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr="")
+
+
+def test_go_requires_the_1_24_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(capabilities, "_go_binary", lambda: "/usr/local/go/bin/go")
+    monkeypatch.setattr(capabilities, "_run", lambda *a, **k: _proc(stdout="go version go1.24.3 linux/amd64"))
+    ok, detail = capabilities._check_requirement("go")
+    assert ok and "1.24.3" in detail
+
+    monkeypatch.setattr(capabilities, "_run", lambda *a, **k: _proc(stdout="go version go1.22.9 linux/amd64"))
+    ok, detail = capabilities._check_requirement("go")
+    assert not ok and "go 1.22.9" in detail
+
+    monkeypatch.setattr(capabilities, "_go_binary", lambda: None)
+    ok, detail = capabilities._check_requirement("go")
+    assert not ok and "GO=" in detail
+
+
+def test_python_index_uses_the_configured_mirror(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PIP_INDEX_URL", "https://mirror.example/simple/")
+    monkeypatch.delenv("UV_INDEX_URL", raising=False)
+    monkeypatch.delenv("UV_DEFAULT_INDEX", raising=False)
+    assert capabilities.python_index_url() == "https://mirror.example/simple/"
+
+    seen: list[str] = []
+
+    def reachable(url: str, timeout: float = 0) -> tuple[bool, str]:
+        seen.append(url)
+        return True, "HTTP 200"
+
+    monkeypatch.setattr(capabilities, "_probe_url", reachable)
+    ok, detail = capabilities._check_requirement("python_index")
+    assert ok and "mirror.example" in detail and seen == ["https://mirror.example/simple/"]
+
+    monkeypatch.setattr(capabilities, "_probe_url", lambda url, timeout=0: (False, "timed out"))
+    ok, detail = capabilities._check_requirement("python_index")
+    assert not ok and "UV_INDEX_URL/PIP_INDEX_URL" in detail
+
+
+def test_python_index_defaults_to_pypi(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("PIP_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    assert capabilities.python_index_url() == capabilities.DEFAULT_PYPI_INDEX
+
+
+def test_desktop_env_requires_models_and_a_ready_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("FLASHCLI_DESKTOP_API_URL", "FLASHCLI_DESKTOP_MODELS", "FLASHCLI_DESKTOP_MULTI"):
+        monkeypatch.delenv(key, raising=False)
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "FLASHCLI_DESKTOP_API_URL" in detail
+
+    monkeypatch.setenv("FLASHCLI_DESKTOP_API_URL", "http://127.0.0.1:8790")
+    monkeypatch.setenv("FLASHCLI_DESKTOP_MODELS", "ns/a,ns/b")
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "needs 3 model ids" in detail
+
+    monkeypatch.setenv("FLASHCLI_DESKTOP_MULTI", "0")
+    monkeypatch.setattr(capabilities, "_probe_desktop_health", lambda api: (True, api + "/health"))
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert ok and "2 model id(s)" in detail
+
+    monkeypatch.setattr(
+        capabilities, "_probe_desktop_health", lambda api: (False, "connection refused")
+    )
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "desktop API not ready" in detail
+
+
+def test_python_index_reads_the_install_mirror_file(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in ("PIP_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX"):
+        monkeypatch.delenv(key, raising=False)
+    mirror = tmp_path / ".flashcli"
+    mirror.mkdir()
+    (mirror / "mirror.env").write_text(
+        "FLASHCLI_USE_MIRROR=1\nPIP_INDEX_URL=https://mirror.example/simple/\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    assert capabilities.python_index_url() == "https://mirror.example/simple/"
+
+    monkeypatch.setenv("UV_DEFAULT_INDEX", "https://uv.example/simple/")
+    assert capabilities.python_index_url() == "https://uv.example/simple/"
+
+
+def test_unknown_capability_is_a_hard_failure() -> None:
+    ok, detail = capabilities._check_requirement("no-such-tool")
+    assert not ok and "unknown capability" in detail
+
+
+def test_evaluate_requirements_reports_time_and_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    def explode(req: str):
+        raise RuntimeError("probe crashed")
+
+    monkeypatch.setattr(capabilities, "_check_requirement", explode)
+    results = capabilities.evaluate_requirements(["python"])
+    assert results[0]["requirement"] == "python"
+    assert results[0]["ok"] is False
+    assert "probe crashed" in results[0]["detail"]
+    assert results[0]["seconds"] >= 0
+
+
+def test_stale_dev_bins_are_detected(tmp_path) -> None:
+    go = tmp_path / "go" / "cmd" / "x"
+    go.mkdir(parents=True)
+    source = go / "main.go"
+    source.write_text("package main\n", encoding="utf-8")
+    bins = tmp_path / "dist" / "go"
+    bins.mkdir(parents=True)
+    for name in ("flashcli-linux-amd64", "flashserver-linux-amd64"):
+        (bins / name).write_bytes(b"bin")
+
+    now = time.time()
+    os.utime(bins / "flashcli-linux-amd64", (now, now))
+    os.utime(bins / "flashserver-linux-amd64", (now, now))
+    os.utime(source, (now - 100, now - 100))
+    assert capabilities.stale_dev_bins(tmp_path) == []
+
+    os.utime(source, (now + 100, now + 100))
+    assert capabilities.stale_dev_bins(tmp_path) == [
+        "dist/go/flashcli-linux-amd64",
+        "dist/go/flashserver-linux-amd64",
+    ]

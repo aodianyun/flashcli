@@ -68,8 +68,9 @@ bash scripts/build_release.sh --collect-only
 powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
 ```
 
-脚本会为 Windows Inno 安装包自动提权，并使用 WSL（`Ubuntu-22.04` 构建、
-`Ubuntu-24.04` + systemd 做 Linux 冒烟）。只有明确发布部分包时才使用
+脚本会为 Windows Inno 安装包自动提权，并使用 WSL（Ubuntu-22.04 构建发行版提供
+安装包基线，`flashserver_test_ubuntu24` 做隔离的 Linux 冒烟）。构建发行版必须存在；
+请创建/导入它，或传 `-BuildDistro`。只有明确发布部分包时才使用
 `-SkipWindows` 或 `-SkipLinux`。统一 `release` target 已对原生包强制传
 `--install-smoke` / `-InstallSmoke`；这个脚本额外按顺序验证两个变体。
 

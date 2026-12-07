@@ -58,7 +58,22 @@ PY="${PYTHON_BIN:-python3}"
 
 commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 mkdir -p "$ROOT/dist"
-cat > "$ROOT/dist/e2e-pass.json" <<JSON
+marker="$ROOT/dist/e2e-pass.json"
+# A full release run already wrote the authoritative marker in test.py (with
+# the actual selected targets and skip counts). Never overwrite it with a
+# hardcoded target list.
+if [ "$HEAVY" = 1 ] && [ "$NETWORK" = 1 ] && [ -f "$marker" ]; then
+  if "$PY" - "$marker" "$commit" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(0 if d.get("commit") == sys.argv[2] and d.get("heavy") and d.get("network") else 1)
+PY
+  then
+    echo "[e2e] reusing authoritative release marker dist/e2e-pass.json (commit $commit)"
+    exit 0
+  fi
+fi
+cat > "$marker" <<JSON
 {"commit":"$commit","heavy":$([ "$HEAVY" = 1 ] && echo true || echo false),"network":$([ "$NETWORK" = 1 ] && echo true || echo false),"strict":true,"skipped":0,"profile":"$([ "$HEAVY" = 1 ] && [ "$NETWORK" = 1 ] && echo release || echo verify_e2e)","targets":$([ "$HEAVY" = 1 ] && [ "$NETWORK" = 1 ] && echo '["gate","linux","linux-arm64"]' || echo '[]'),"gpu_required":$([ "$GPU" = 1 ] && echo true || echo false),"at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
 JSON
 echo "[e2e] wrote dist/e2e-pass.json (commit $commit heavy=$HEAVY network=$NETWORK)"

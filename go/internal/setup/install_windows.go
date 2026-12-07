@@ -355,8 +355,10 @@ func ensureDistro(ctx context.Context, opts Options, i *installer) error {
 		return fmt.Errorf("WSL distro %q is registered but cannot start; run `wsl -d %s -u root true` to inspect it, or export/unregister it before reinstalling", opts.Distro, opts.Distro)
 	}
 	// flashserver_ubuntu is not a Microsoft Store distro name; import the
-	// official Ubuntu rootfs directly under the dedicated name.
-	if opts.Distro == "flashserver_ubuntu" {
+	// official Ubuntu rootfs directly under the dedicated name. Test distros
+	// (flashserver_test_*) are also not Store names; importing avoids a
+	// pointless 90-second `wsl --install` timeout.
+	if opts.Distro == "flashserver_ubuntu" || strings.HasPrefix(opts.Distro, "flashserver_test_") {
 		i.printf("\nimporting the Ubuntu rootfs as %s\n", opts.Distro)
 		return importDistroRootfs(ctx, opts, i)
 	}

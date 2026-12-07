@@ -38,6 +38,7 @@ def _assert_selection(name: str, profile: dict) -> None:
         profile.get("include")
         or profile.get("modules")
         or profile.get("commands")
+        or profile.get("steps")
         or profile.get("go")
         or profile.get("extends")
     ), f"profile {name!r} selects nothing"
@@ -91,7 +92,11 @@ def test_release_runs_gpu_matrix_and_desktop_runs_multi_model() -> None:
         block for block in gate.get("optional", []) if "gpu" in block.get("requires", [])
     ]
     assert gpu_blocks, "release must auto-run the GPU scheduler matrix when a GPU is visible"
-    scheduler_cmds = [cmd for block in gpu_blocks for cmd in block.get("commands", [])]
+    scheduler_cmds = [
+        (cmd.get("run") if isinstance(cmd, dict) else cmd)
+        for block in gpu_blocks
+        for cmd in block.get("commands", [])
+    ]
     assert any("scheduler_public.py" in " ".join(cmd) for cmd in scheduler_cmds)
     assert any("--strict" in cmd for cmd in scheduler_cmds), "GPU matrix must fail, not skip"
 
@@ -115,6 +120,8 @@ def _test_runner():
         "flashcli_test_runner", ROOT / "scripts" / "test.py"
     )
     module = importlib.util.module_from_spec(spec)
+    # dataclasses resolves string annotations through sys.modules.
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -128,6 +135,9 @@ def test_release_default_targets_follow_host(monkeypatch) -> None:
     profiles, targets = runner.resolve_profiles(["release"], data, [], False)
     assert targets == ["gate", "linux", "linux-arm64"]
     assert profiles[0]["targets"] == targets
+    assert profiles[0]["budget_s"] == 900 + 1200 + 900, (
+        "release budgets must add up across sequential targets"
+    )
     assert "gpu" not in profiles[0]["requires"]
 
     monkeypatch.setattr(runner.platform, "machine", lambda: "aarch64")
@@ -152,18 +162,21 @@ def test_release_explicit_targets(monkeypatch) -> None:
 
     linux, targets = runner.resolve_profiles(["release"], data, ["linux"], False)
     assert targets == ["linux"]
-    assert any("linux_package.sh" in " ".join(cmd) for cmd in linux[0]["commands"])
-    assert any("--install-smoke" in cmd for cmd in linux[0]["commands"])
+    linux_steps = runner.step_entries_to_steps(linux[0]["steps"], 1800)
+    assert any("linux_package.sh" in " ".join(step.argv) for step in linux_steps)
+    assert any("--install-smoke" in step.argv for step in linux_steps)
 
     windows, targets = runner.resolve_profiles(["release"], data, ["windows"], False)
     assert targets == ["windows"]
-    assert all("-InstallSmoke" in cmd for cmd in windows[0]["commands"])
+    windows_steps = runner.step_entries_to_steps(windows[0]["steps"], 1800)
+    assert all("-InstallSmoke" in step.argv for step in windows_steps)
 
     # Both Linux package targets declare the Go asset prerequisite; the runner
     # must execute the identical build step only once.
     both, _ = runner.resolve_profiles(["release"], data, ["linux", "linux-arm64"], False)
-    deduped = runner.dedupe_commands(both[0]["commands"])
-    assert sum("scripts/build_go.sh" in " ".join(cmd) for cmd in deduped) == 1
+    deduped = runner.step_entries_to_steps(both[0]["steps"], 1800)
+    assert sum("scripts/build_go.sh" in " ".join(step.argv) for step in deduped) == 1
+    assert any(str(item).endswith("dist/go/flashcli-linux-arm64") for item in deduped[0].outputs)
 
     _, targets = runner.resolve_profiles(["release"], data, ["linux", "linux-arm64"], False)
     assert targets == ["linux", "linux-arm64"]
@@ -277,6 +290,168 @@ def test_release_rejects_module_narrowing(monkeypatch, capsys) -> None:
         runner.main()
     assert exc.value.code == 2
     assert "--module cannot be combined with the release profile" in capsys.readouterr().err
+
+def test_release_steps_declare_limits_and_outputs() -> None:
+    targets = PROFILES["profiles"]["release"]["targets"]
+    for name in ("linux", "linux-arm64", "windows"):
+        steps = targets[name]["steps"]
+        assert steps, f"release target {name!r} has no steps"
+        names = [step["name"] for step in steps]
+        assert len(names) == len(set(names)), f"{name!r} step names are not unique: {names}"
+        for step in steps:
+            assert isinstance(step.get("run"), list) and step["run"], step
+            assert isinstance(step.get("outputs"), list) and step["outputs"], (
+                f"{name}.{step['name']} must declare the artifact that makes it reusable"
+            )
+            assert isinstance(step.get("timeout_s"), int) and step["timeout_s"] > 0, step
+            assert isinstance(step.get("expected_s"), int) and step["expected_s"] > 0, step
+            assert step["expected_s"] <= step["timeout_s"], (
+                f"{name}.{step['name']} expected_s must not exceed timeout_s"
+            )
+
+    gate_commands = targets["gate"]["commands"]
+    assert gate_commands and all(isinstance(cmd, dict) for cmd in gate_commands)
+    assert all(cmd.get("timeout_s") and cmd.get("expected_s") for cmd in gate_commands)
+
+    linux_go = next(step for step in targets["linux"]["steps"] if step["name"] == "go-assets")
+    arm_go = next(step for step in targets["linux-arm64"]["steps"] if step["name"] == "go-assets")
+    assert linux_go["outputs"] == arm_go["outputs"], (
+        "the shared go-assets step must declare identical outputs or a target switch will rerun it"
+    )
+
+
+def test_every_command_has_a_time_budget() -> None:
+    def check(name: str, commands: list) -> None:
+        for cmd in commands:
+            assert isinstance(cmd, dict), f"{name}: command must declare name/timeout_s/expected_s"
+            assert cmd.get("name"), f"{name}: command has no name"
+            assert isinstance(cmd.get("run"), list) and cmd["run"], f"{name}: command has no run"
+            assert isinstance(cmd.get("timeout_s"), int) and cmd["timeout_s"] > 0, name
+            assert isinstance(cmd.get("expected_s"), int) and cmd["expected_s"] > 0, name
+            assert cmd["expected_s"] <= cmd["timeout_s"], name
+
+    for name, profile in PROFILES["profiles"].items():
+        check(name, profile.get("commands", []))
+        for target, block in profile.get("targets", {}).items():
+            check(f"{name}.{target}", block.get("commands", []))
+        for block in profile.get("optional", []):
+            check(f"{name}.optional", block.get("commands", []))
+
+
+def test_release_rejects_allow_skips(monkeypatch, capsys) -> None:
+    runner = _test_runner()
+    monkeypatch.setattr(sys, "argv", ["test.py", "release", "--allow-skips"])
+    with pytest.raises(SystemExit) as exc:
+        runner.main()
+    assert exc.value.code == 2
+    assert "--allow-skips is not allowed" in capsys.readouterr().err
+
+
+def test_command_phase_ignores_flag_values() -> None:
+    runner = _test_runner()
+    assert runner.command_phase(["powershell", "-ExecutionPolicy", "Bypass", "-File", "x.ps1"]) == (
+        "command:x"
+    )
+    assert runner.command_phase(["bash", "scripts/build_go.sh"]) == "command:build_go"
+
+
+def test_release_refuses_the_host_runtime_wsl_distro(monkeypatch) -> None:
+    runner = _test_runner()
+    monkeypatch.delenv("FLASHCLI_ALLOW_HOST_WSL", raising=False)
+    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
+    monkeypatch.setattr(
+        runner,
+        "_release_wsl_distro",
+        lambda exe=None: runner.HOST_RUNTIME_WSL_DISTRO,
+    )
+    with pytest.raises(runner.ProfileError) as exc:
+        runner.require_disposable_wsl()
+    assert "host runtime distro" in str(exc.value)
+
+    monkeypatch.setenv("FLASHCLI_ALLOW_HOST_WSL", "1")
+    assert runner.require_disposable_wsl() == runner.HOST_RUNTIME_WSL_DISTRO
+
+    monkeypatch.setattr(runner, "_release_wsl_distro", lambda exe=None: "Ubuntu-24.04")
+    assert runner.require_disposable_wsl() == "Ubuntu-24.04"
+
+
+def test_windows_linux_profiles_are_delegated_to_the_test_distro() -> None:
+    runner = _test_runner()
+    data = json.loads((TESTS_DIR / "profiles.json").read_text(encoding="utf-8"))
+    for name in ("dev", "pr", "gateway", "scheduler", "heavy", "flashhub", "runtime", "flashrt"):
+        profiles, _ = runner.resolve_profiles([name], data, [], False)
+        assert runner.profiles_need_wsl(profiles), f"{name} must run in the test WSL"
+    for name in ("desktop", "bench"):
+        profiles, _ = runner.resolve_profiles([name], data, [], False)
+        assert not runner.profiles_need_wsl(profiles), f"{name} must stay native"
+
+
+def test_test_wsl_root_defaults_to_the_data_drive(monkeypatch) -> None:
+    runner = _test_runner()
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_ROOT", raising=False)
+    assert runner._test_wsl_root() == Path("D:/WSL")
+    monkeypatch.setenv("FLASHCLI_TEST_WSL_ROOT", "D:/wsl-tests")
+    assert runner._test_wsl_root() == Path("D:/wsl-tests")
+
+
+def test_ensure_test_wsl_reuses_a_dedicated_distro(monkeypatch) -> None:
+    runner = _test_runner()
+    monkeypatch.delenv("FLASHCLI_WSL_DISTRO", raising=False)
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_DISTRO", raising=False)
+    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
+    monkeypatch.setattr(
+        runner, "_wsl_distro_names", lambda exe: [runner.TEST_WSL_DISTRO]
+    )
+    monkeypatch.setattr(runner, "_configure_test_distro", lambda exe, distro: None)
+    assert runner.ensure_test_wsl() == runner.TEST_WSL_DISTRO
+
+
+def test_ensure_test_wsl_rejects_missing_explicit_or_disabled_creation(monkeypatch) -> None:
+    runner = _test_runner()
+    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
+    monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: [])
+    monkeypatch.setenv("FLASHCLI_WSL_DISTRO", "Ubuntu-99")
+    with pytest.raises(runner.ProfileError) as exc:
+        runner.ensure_test_wsl()
+    assert "not a registered WSL distro" in str(exc.value)
+
+    monkeypatch.delenv("FLASHCLI_WSL_DISTRO", raising=False)
+    monkeypatch.setenv("FLASHCLI_TEST_WSL_CREATE", "0")
+    with pytest.raises(runner.ProfileError) as exc:
+        runner.ensure_test_wsl()
+    assert "FLASHCLI_TEST_WSL_CREATE=0" in str(exc.value)
+
+
+def test_ensure_test_wsl_clones_the_prepared_template_by_default(
+    tmp_path, monkeypatch
+) -> None:
+    runner = _test_runner()
+    monkeypatch.delenv("FLASHCLI_WSL_DISTRO", raising=False)
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_DISTRO", raising=False)
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_DIR", raising=False)
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_SOURCE", raising=False)
+    monkeypatch.setenv("FLASHCLI_TEST_WSL_ROOT", str(tmp_path / "WSL"))
+    image = tmp_path / "Ubuntu-24.04.tar"
+    image.write_bytes(b"template")
+    calls: list[list[str]] = []
+
+    def fake_run(argv, env, **kwargs):
+        calls.append([str(item) for item in argv])
+        return runner.StepResult(0, "", "", 0.0)
+
+    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
+    monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: ["Ubuntu-24.04"])
+    monkeypatch.setattr(runner, "_clone_template_image", lambda exe, template: image)
+    monkeypatch.setattr(runner, "_configure_test_distro", lambda exe, distro: None)
+    monkeypatch.setattr(runner, "run_process", fake_run)
+
+    assert runner.ensure_test_wsl() == runner.TEST_WSL_DISTRO
+    import_calls = [call for call in calls if "--import" in call]
+    assert import_calls, calls
+    assert import_calls[0][2] == runner.TEST_WSL_DISTRO
+    assert str(image) in import_calls[0]
+    assert not image.exists(), "the temporary export image is removed after a successful import"
+
 
 def test_wsl_release_prefers_ubuntu_24(monkeypatch) -> None:
     runner = _test_runner()

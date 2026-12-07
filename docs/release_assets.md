@@ -76,8 +76,10 @@ final directory is produced:
 powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
 ```
 
-It self-elevates for the Windows Inno installer and uses WSL (`Ubuntu-22.04` to
-build, `Ubuntu-24.04` with systemd to smoke-test Linux). Use `-SkipWindows` or
+It self-elevates for the Windows Inno installer and uses WSL (an Ubuntu-22.04
+build distro for the package baseline, `flashserver_test_ubuntu24` for the
+isolated Linux install smoke). The build distro must exist; create/import it or
+pass `-BuildDistro`. Use `-SkipWindows` or
 `-SkipLinux` only for an explicit partial release. The unified `release` targets
 already pass `--install-smoke` / `-InstallSmoke` for the native packages; this
 wrapper additionally verifies both variants in one sequence.

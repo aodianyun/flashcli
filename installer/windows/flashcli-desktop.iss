@@ -156,6 +156,45 @@ begin
     Result := Result + ' --purge-distro';
 end;
 
+// Test-only override: tests/release/windows_package.ps1 sets
+// FLASHCLI_SETUP_DISTRO so install-smoke configures a disposable WSL distro
+// instead of the user's flashserver_ubuntu runtime. Production leaves it unset.
+function CustomDistroArg(Param: String): String;
+var
+  Distro: String;
+begin
+  Distro := Trim(GetEnv('FLASHCLI_SETUP_DISTRO'));
+  if Distro <> '' then
+    Result := ' --distro "' + Distro + '"'
+  else
+    Result := '';
+end;
+
+// Test-only: keep the disposable distro disk off the system drive.
+function CustomWSLDirArg(Param: String): String;
+var
+  WSLDir: String;
+begin
+  WSLDir := Trim(GetEnv('FLASHCLI_SETUP_WSL_DIR'));
+  if WSLDir <> '' then
+    Result := ' --wsl-dir "' + WSLDir + '"'
+  else
+    Result := '';
+end;
+
+// Test-only: reuse a local Ubuntu rootfs instead of downloading it again.
+function CustomDistroRootfsArg(Param: String): String;
+var
+  Rootfs: String;
+begin
+  Result := '';
+  if Trim(GetEnv('FLASHCLI_SETUP_DISTRO')) = '' then
+    Exit;
+  Rootfs := Trim(GetEnv('FLASHCLI_SETUP_DISTRO_ROOTFS'));
+  if Rootfs <> '' then
+    Result := ' --distro-rootfs "' + Rootfs + '"';
+end;
+
 procedure ProgressCancelClick(Sender: TObject);
 begin
   ProgressCancelled := True;
@@ -307,7 +346,7 @@ begin
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM flashcli-desktop.exe', '',
       SW_HIDE, ewWaitUntilTerminated, ResultCode);
 #endif
-    Args := '--uninstall' + GetPurgeArgs('');
+    Args := '--uninstall' + GetPurgeArgs('') + CustomDistroArg('');
     if not Exec(ExpandConstant('{app}\payload\flashserver-setup.exe'), Args,
         ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
       MsgBox('Could not start flashserver-setup.exe.', mbError, MB_OK)
@@ -665,9 +704,10 @@ begin
   ProgressPath := ExpandConstant('{tmp}\flashserver-progress.txt');
   LogPath := StateDir + '\logs\setup.log';
   DeleteFile(ProgressPath);
-  WSLArgs := '';
-  if Trim(WSLDirPage.Values[0]) <> '' then
+  WSLArgs := CustomWSLDirArg('');
+  if (WSLArgs = '') and (Trim(WSLDirPage.Values[0]) <> '') then
     WSLArgs := ' --wsl-dir "' + WSLDirPage.Values[0] + '"';
+  WSLArgs := WSLArgs + CustomDistroArg('') + CustomDistroRootfsArg('');
 
   ProgressPage.Msg1Label.Caption :=
     'Preparing the flashcli-desktop environment' + #13#10#13#10 +
