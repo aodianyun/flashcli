@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -68,8 +69,8 @@ func newPreloadServer(t *testing.T, p Puller) *Server {
 
 type duplicateRefSource struct{}
 
-func (duplicateRefSource) Models(context.Context) ([]host.Model, error) {
-	return []host.Model{{
+func (duplicateRefSource) Models(context.Context) ([]modelview.Model, error) {
+	return []modelview.Model{{
 		ModelID:       "Qwen/Qwen3-ASR-1.7B",
 		BundleRef:     "asr/qwen3_asr:1.0.3",
 		Ref:           "asr/qwen3_asr:1.0.3",
@@ -192,8 +193,8 @@ type incompleteSource struct {
 	ref string
 }
 
-func (s incompleteSource) Models(context.Context) ([]host.Model, error) {
-	return []host.Model{{
+func (s incompleteSource) Models(context.Context) ([]modelview.Model, error) {
+	return []modelview.Model{{
 		Ref: s.ref, CacheKey: "demo/1", BundleCached: true, WeightsCached: false,
 	}}, nil
 }

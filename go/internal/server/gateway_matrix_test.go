@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -176,18 +177,18 @@ func TestGatewayMultipartRouteMatrix(t *testing.T) {
 // matrixSource lets the models endpoint see several refs with different
 // readiness.
 type matrixSource struct {
-	models []host.Model
+	models []modelview.Model
 }
 
-func (s matrixSource) Models(context.Context) ([]host.Model, error) { return s.models, nil }
-func (s matrixSource) Storage(context.Context) ([]host.Area, error) { return nil, nil }
+func (s matrixSource) Models(context.Context) ([]modelview.Model, error) { return s.models, nil }
+func (s matrixSource) Storage(context.Context) ([]host.Area, error)      { return nil, nil }
 
 func TestGatewayModelsListsResidentAndPreloadedOnly(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	const resident = "flashcli-bundle/resident:1.0.0"
 	const preloaded = "flashcli-bundle/preloaded:1.0.0"
 	const unavailable = "flashcli-bundle/unavailable:1.0.0"
-	source := matrixSource{models: []host.Model{
+	source := matrixSource{models: []modelview.Model{
 		{Ref: resident, CacheKey: "resident/1", BundleCached: true, WeightsCached: true, Serve: true, Capabilities: []string{"openai.chat"}},
 		{Ref: preloaded, CacheKey: "preloaded/1", BundleCached: true, WeightsCached: true, Serve: true, Capabilities: []string{"openai.chat"}},
 		{Ref: unavailable, CacheKey: "unavailable/1", BundleCached: true, WeightsCached: false, Serve: true},

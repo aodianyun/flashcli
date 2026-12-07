@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"io"
 	"os/exec"
 	"path/filepath"
@@ -106,12 +107,18 @@ func New(home string) *Service {
 		if svc.DeviceID != nil {
 			deviceID = svc.DeviceID(ctx)
 		}
+		deviceTag := modelref.DeviceTag(deviceID)
+		var oldRefs []string
+		if svc.Busy != nil {
+			oldRefs = modelview.ModelRefsFor(name, version, deviceTag)
+		}
 		_, err := host.Pull(ctx, ref, host.PullOptions{
 			ModelID:      modelID,
 			ModelName:    name,
 			ModelVersion: version,
-			DeviceTag:    modelref.DeviceTag(deviceID),
+			DeviceTag:    deviceTag,
 			Replace:      svc.Busy != nil,
+			OldRefs:      oldRefs,
 			Busy:         svc.Busy,
 			Progress: func(ev host.PullEvent) {
 				if svc.Out != nil {
@@ -650,9 +657,9 @@ func (s *Service) Uninstall(ctx context.Context, key string, purgeModels bool) (
 			// one: a previous publish can remain cached after a catalog change.
 			modelID := mdl.Model
 			if strings.TrimSpace(modelID) == "" {
-				modelID = host.PrimaryModelIDForRef(mdl.Ref)
+				modelID = modelview.PrimaryModelIDForRef(mdl.Ref)
 			}
-			refs := host.ModelRefs(modelID)
+			refs := modelview.ModelRefs(modelID)
 			if len(refs) == 0 {
 				refs = []string{mdl.Ref}
 			} else if !containsRef(refs, mdl.Ref) {
@@ -776,7 +783,7 @@ func (s *Service) appModelRef(ctx context.Context, m ModelState) string {
 	if ref == "" {
 		return ""
 	}
-	if id := host.PrimaryModelIDForRef(ref); id != "" {
+	if id := modelview.PrimaryModelIDForRef(ref); id != "" {
 		return id
 	}
 	deviceID := ""

@@ -64,7 +64,8 @@ The overview is a hand-laid SVG. Every flow diagram is generated from a Graphviz
 | App manifest / installed list / install / setup / state | `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`) | — | `/api/v1/apps`, gateway setup |
 | Model id -> bundle ref + device-scoped alias cache | `modelref.Resolve`, `modelref.Cache` | — | `/v1` model resolution |
 | Cache areas + unique allocated bytes | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
-| Cached models, sizes, readiness, runtime bytes | `host.ListModels()`, `host.ListCachedBundles()` | `flashcli models list` (ref view) | `GET /api/v1/models` |
+| Cached bundle rows, sizes, readiness, runtime bytes | `host.ListBundleRows()`, `host.ListCachedBundles()` | `flashcli models list` (ref view) | `GET /api/v1/models` |
+| Model-id view / cached refs / alias routing | `modelview.ListModels`, `modelview.ModelRefs`, `modelview.PreferredModelRef`, `modelview.PublicModelID` | — | `/api/v1/models`, Manager/scheduler |
 | Bundle usability / serve capability | `host.BundleRootUsable`, `host.ListModels` | `models list/show` | `/api/v1/models` |
 | Weights key + readiness | `host.MarkerWeightsKey`, `host.WeightsInfo`, `host.WeightsCachedForMarker` | `models list/show` | `/api/v1/models` |
 | Canonical ref/cache key | `host.RefCacheKey` | ref resolution | cleanup |

@@ -63,7 +63,8 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 | 应用 manifest / 已安装列表 / 安装 / 配置 / 状态 | `apps.Service`（`Manifest`、`Installed`、`Install`、`Setup`、`Status`、`Uninstall`） | — | `/api/v1/apps`、网关 setup |
 | model id -> bundle ref + 按 device 失效的 alias 缓存 | `modelref.Resolve`、`modelref.Cache` | — | `/v1` 模型解析 |
 | 缓存区域 + 唯一分配字节 | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
-| 缓存模型、大小、就绪、运行时字节 | `host.ListModels()`、`host.ListCachedBundles()` | `flashcli models list`（ref 视图） | `GET /api/v1/models` |
+| 缓存 bundle 行、大小、就绪、运行时字节 | `host.ListBundleRows()`、`host.ListCachedBundles()` | `flashcli models list`（ref 视图） | `GET /api/v1/models` |
+| model id 视图 / 缓存 ref / alias 路由 | `modelview.ListModels`、`modelview.ModelRefs`、`modelview.PreferredModelRef`、`modelview.PublicModelID` | — | `/api/v1/models`、Manager/调度器 |
 | Bundle 可用性 / serve 能力 | `host.BundleRootUsable`、`host.ListModels` | `models list/show` | `/api/v1/models` |
 | 权重 key + 就绪 | `host.MarkerWeightsKey`、`host.WeightsInfo`、`host.WeightsCachedForMarker` | `models list/show` | `/api/v1/models` |
 | 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理 |

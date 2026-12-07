@@ -31,8 +31,10 @@ type PullOptions struct {
 	DeviceTag string
 	// Replace removes other cached refs for the same identity after this pull
 	// succeeds. It is used by resync and app prepare; Busy prevents replacing a
-	// ref that is still loaded.
+	// ref that is still loaded. OldRefs are the identity's cached refs, computed
+	// by the caller with modelview (the host does not resolve model ids).
 	Replace  bool
+	OldRefs  []string
 	Busy     func(ref string) bool
 	Progress func(PullEvent)
 }

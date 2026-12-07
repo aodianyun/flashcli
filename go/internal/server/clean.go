@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"strings"
 
@@ -59,7 +60,7 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 		// Local-first: clean the cached refs for this identity without requiring
 		// the catalog. A versionless id selects every cached version; a
 		// versioned id selects only that version.
-		refs := host.ModelRefs(modelID)
+		refs := modelview.ModelRefs(modelID)
 		if len(refs) == 0 {
 			resolved, fail := s.resolveManagementModel(r.Context(), r, modelID)
 			if fail != nil {

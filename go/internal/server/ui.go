@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,7 +15,6 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/gpu"
-	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 	"github.com/aodianyun/flashcli/go/internal/version"
@@ -185,7 +185,7 @@ func (s *Server) refForModelRequest(r *http.Request, modelID string) string {
 	if s.Source != nil {
 		if models, err := s.Source.Models(r.Context()); err == nil {
 			for _, m := range models {
-				if host.PublicModelID(m) == modelID || m.Ref == modelID {
+				if modelview.PublicModelID(m) == modelID || m.Ref == modelID {
 					return m.Ref
 				}
 			}

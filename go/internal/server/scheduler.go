@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/aodianyun/flashcli/go/internal/host"
 )
 
 // Resident lifecycle states (independent of disk preload state).
@@ -640,7 +639,7 @@ func (s *Scheduler) States() map[string]ResidentInfo {
 	out := make(map[string]ResidentInfo, len(s.residents))
 	for ref, r := range s.residents {
 		out[ref] = ResidentInfo{
-			Model: host.PublicModelID(host.Model{Ref: ref}), Ref: ref,
+			Model: modelview.PublicModelID(modelview.Model{Ref: ref}), Ref: ref,
 			State: r.state, Devices: append([]string(nil), r.devices...),
 			ActiveRequests: r.leases, StartedAt: r.startedAt, LastUsed: r.lastUsed,
 		}
@@ -659,7 +658,7 @@ func (s *Scheduler) Snapshot() SchedulerSnapshot {
 	}
 	for ref, r := range s.residents {
 		out.Reservations = append(out.Reservations, ResidentInfo{
-			Model: host.PublicModelID(host.Model{Ref: ref}), Ref: ref,
+			Model: modelview.PublicModelID(modelview.Model{Ref: ref}), Ref: ref,
 			State: r.state, Devices: append([]string(nil), r.devices...),
 			ActiveRequests: r.leases, StartedAt: r.startedAt, LastUsed: r.lastUsed,
 		})

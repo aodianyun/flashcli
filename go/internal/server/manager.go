@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"log"
 	"os"
 	"path/filepath"
@@ -368,7 +369,7 @@ type InstanceInfo struct {
 
 func infoFor(inst *instance) InstanceInfo {
 	return InstanceInfo{
-		Model: host.PublicModelID(host.Model{Ref: inst.ref}),
+		Model: modelview.PublicModelID(modelview.Model{Ref: inst.ref}),
 		Ref:   inst.ref, State: "ready", Endpoint: inst.process.Endpoint(),
 		PID: inst.process.PID(), LoadedAt: inst.loadedAt,
 		Capabilities: append([]string(nil), inst.capabilities...),

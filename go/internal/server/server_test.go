@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,8 +23,8 @@ import (
 
 type fakeSource struct{}
 
-func (fakeSource) Models(context.Context) ([]host.Model, error) {
-	return []host.Model{{Ref: "xym/demo:1.0.0", CacheKey: "demo/1", BundleCached: true}}, nil
+func (fakeSource) Models(context.Context) ([]modelview.Model, error) {
+	return []modelview.Model{{Ref: "xym/demo:1.0.0", CacheKey: "demo/1", BundleCached: true}}, nil
 }
 func (fakeSource) Storage(context.Context) ([]host.Area, error) {
 	return []host.Area{{Name: "models", Bytes: 10}}, nil

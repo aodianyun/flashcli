@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"io"
 	"mime/multipart"
 	"net"
@@ -54,8 +55,8 @@ type flipSource struct {
 	caps  []string
 }
 
-func (s *flipSource) Models(context.Context) ([]host.Model, error) {
-	return []host.Model{{
+func (s *flipSource) Models(context.Context) ([]modelview.Model, error) {
+	return []modelview.Model{{
 		Ref: s.ref, CacheKey: "demo/1", BundleCached: true,
 		WeightsCached: s.ready.Load(), Serve: true, Capabilities: s.caps,
 	}}, nil

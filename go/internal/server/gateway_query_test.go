@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/aodianyun/flashcli/go/internal/host"
 )
 
 const queryTestRef = "flashcli-bundle/demo:1.0.0"
@@ -98,7 +97,7 @@ func TestGatewayNoCompatibleRuntimeMapsTo503(t *testing.T) {
 func TestGatewayQueueFullMapsTo429(t *testing.T) {
 	const a = "flashcli-bundle/a:1.0.0"
 	const b = "flashcli-bundle/b:1.0.0"
-	source := matrixSource{models: []host.Model{
+	source := matrixSource{models: []modelview.Model{
 		{Ref: a, CacheKey: "a/1", BundleCached: true, WeightsCached: true, Serve: true, Capabilities: []string{"openai.chat"}},
 		{Ref: b, CacheKey: "b/1", BundleCached: true, WeightsCached: true, Serve: true, Capabilities: []string{"openai.chat"}},
 	}}
