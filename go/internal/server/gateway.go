@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"io"
 	"math"
 	"mime"
@@ -21,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aodianyun/flashcli/go/internal/modelref"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 )
 
 // OpenAIModel is one entry in an OpenAI `GET /v1/models` response.
