@@ -24,7 +24,7 @@ every file to its audience and content.
 | [shared_runtime_agent.md](shared_runtime_agent.md) | integrators / maintainers | Shared flashserver runtime, setup/Agent split, control API, packages, security |
 | [release_assets.md](release_assets.md) | maintainers / integrators | Published installers, embed packages, evidence, upload commands |
 | [installer_usage.md](installer_usage.md) | users / integrators | Windows/Linux desktop installs, host embedding, control API, uninstall |
-| [flashserver-api.md](flashserver-api.md) | integrators | API endpoint index and examples; schema in [openapi.yaml](../go/internal/server/openapi.yaml) |
+| [flashserver-api.md](flashserver-api.md) | integrators | Complete external HTTP API reference: gateway, management, image/video/audio generation, ASR/TTS/audio separation/video erase/OCR, scheduling and errors; schema in [openapi.yaml](../go/internal/server/openapi.yaml) |
 | [../go/internal/server/openapi.yaml](../go/internal/server/openapi.yaml) | integrators | **Authoritative** HTTP contract (embedded; served at `/openapi.yaml`) |
 | [environment.md](environment.md) | users | Environment variables the Go host reads, mirrors, cache paths |
 | [model_bundle_standard.md](model_bundle_standard.md) | integrators | Bundle ref syntax + end-user runtime flow |
