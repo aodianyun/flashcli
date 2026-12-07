@@ -52,14 +52,14 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 
 **依赖隔离：** 主机除 `flashcli-bundle[infer]` 与 manifest `python_dependencies` 外不向 bundle venv 安装任何东西。权重下载仅在**主机**执行；bundle infer 子进程只解析缓存或 bundle 本地路径（`HF_HUB_OFFLINE=1`）。
 
-## 共用 host 服务（CLI + flashserver）
+## 共用 host 与服务模块（CLI + flashserver）
 
-`flashcli`（CLI）与 `flashserver`（常驻服务）是同一份磁盘状态的两个前端。**两个前端都需要的行为必须在共享包实现一次并由双方调用**；在 `go/internal/cli` 或 `go/internal/server` 再写一份（即使当前行为一致）也视为缺陷。
+`flashcli`（CLI）与 `flashserver`（常驻服务）是同一份磁盘状态的两个前端。**两个前端都需要的行为必须在共享包实现一次并由双方调用**；在 `go/internal/cli` 或 `go/internal/server` 再写一份（即使当前行为一致）也视为缺陷。CLI 列为 `—` 表示该模块是 server-only，只通过 flashserver/桌面端暴露。
 
 | 能力 | 共享 API | CLI | flashserver |
 |------|----------|-----|-------------|
 | Pull / 运行时 + venv 准备 / 权重 / 就绪 | `host.Pull`、`host.EnsureRuntime`、`host.ResolveWeights`、`host.ModelReady` | `flashcli pull`、`run`/`serve` | `/api/v1/models/preload`、应用准备、Manager |
-| Serve 日志名 / tail / 就绪 | `modelrun.LogName`、`modelrun.TailLines`、`modelrun.WaitHealthy` | serve 子进程 | `/api/v1/logs`、Manager/调度器 |
+| Serve 日志名 / tail / 就绪 | `modelrun.LogName`、`modelrun.TailLines`、`modelrun.WaitHealthy` | — | `/api/v1/logs`、Manager/调度器 |
 | 应用 manifest / 已安装列表 / 安装 / 配置 / 状态 | `apps.Service`（`Manifest`、`Installed`、`Install`、`Setup`、`Status`、`Uninstall`） | — | `/api/v1/apps`、网关 setup |
 | model id -> bundle ref + 按 device 失效的 alias 缓存 | `modelref.Resolve`、`modelref.Cache` | — | `/v1` 模型解析 |
 | 缓存区域 + 唯一分配字节 | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |

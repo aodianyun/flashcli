@@ -365,7 +365,7 @@ Any behavior needed by both `go/internal/cli` and `go/internal/server` **must be
 | Pull / runtime+venv preparation / weights / readiness | `host.Pull`, `host.EnsureRuntime`, `host.ResolveWeights`, `host.ModelReady` |
 | Cache discovery, keys, sizes, cleanup | `host.*` |
 | Serve log name / tail / readiness | `modelrun.LogName`, `modelrun.TailLines`, `modelrun.WaitHealthy` |
-| App manifest / installed list / install / setup / state | `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`), `apps.Registry` |
+| App manifest / installed list / install / setup / state (flashserver-only) | `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`), `apps.Registry` |
 | Manifest/env/variant/entry resolution | `manifest.*`, `host.ApplyEnv` |
 | GPU / system probes | `gpu.*`, `preflight.*`, `host.EnsureSystemRequirements` |
 
