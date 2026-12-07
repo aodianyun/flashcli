@@ -78,5 +78,7 @@ else
   exit 1
 fi
 ( cd "$OUT" && "${sha_cmd[@]}" flashcli-* flashserver-* > sha256sums.txt )
+# Normalize the binary-mode marker some sha256sum builds emit (`hash *name`).
+sed -i -E 's/^([0-9a-fA-F]{64}) \*/\1  /' "$OUT/sha256sums.txt"
 echo "artifacts in $OUT:"
 ls -1 "$OUT"

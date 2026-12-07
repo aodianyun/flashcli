@@ -462,6 +462,43 @@ def test_install_sh_downloads_and_verifies_release_assets(
     assert "FLASHCLI_INSTALL_REPO=https://github.com/aodianyun/flashcli.git" in install_env
 
 
+def test_install_sh_accepts_binary_checksum_manifest(
+    tmp_path: Path, release_assets: ReleaseAssets
+) -> None:
+    assert shutil.which("sh"), "release profile requires sh"
+    work = tmp_path / "assets"
+    target = work / f"v{release_assets.version}"
+    target.mkdir(parents=True)
+    for path in release_assets.stage.iterdir():
+        if path.name != "sha256sums.txt":
+            (target / path.name).symlink_to(path)
+    # Older Windows/Git-Bash releases wrote `hash *name`; install.sh must accept
+    # both the standard two-space form and the binary-mode marker.
+    lines = []
+    for line in (release_assets.stage / "sha256sums.txt").read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, name = line.split(maxsplit=1)
+        lines.append(f"{digest} *{name.strip()}")
+    (target / "sha256sums.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    with _AssetServer(work, release_assets.version) as base:
+        env = _install_env(base, release_assets.version, tmp_path)
+        proc = subprocess.run(
+            ["sh", str(ROOT / "install.sh")],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    version = subprocess.run(
+        [str(tmp_path / "bin" / "flashcli"), "version"], capture_output=True, text=True
+    )
+    assert version.stdout.strip() == release_assets.version
+
+
 def test_install_sh_rejects_a_bad_release_checksum(
     tmp_path: Path, release_assets: ReleaseAssets
 ) -> None:

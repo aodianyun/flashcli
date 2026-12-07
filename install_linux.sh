@@ -75,7 +75,7 @@ if [ -z "$PACKAGE" ]; then
   echo "Downloading $BASE/$NAME"
   curl -fsSL "$BASE/$NAME" -o "$PACKAGE"
   curl -fsSL "$BASE/sha256sums.txt" -o "$work/sha256sums.txt"
-  ( cd "$work" && grep "  $NAME$" sha256sums.txt >"$NAME.sha256" )
+  ( cd "$work" && awk -v a="$NAME" '$2==a || $2=="*"a {print}' sha256sums.txt >"$NAME.sha256" )
   if command -v sha256sum >/dev/null 2>&1; then
     ( cd "$work" && sha256sum -c "$NAME.sha256" )
   else
