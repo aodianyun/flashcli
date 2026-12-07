@@ -98,12 +98,12 @@ This table is the contract. Anything not in it is an implementation choice.
 | Request field | Required | Rule | Client sees |
 |---|---|---|---|
 | `input` | **yes** | 1–4096 code points, not blank | `400 invalid_value` / `string_above_max_length`, `param: input` |
-| `reference_audio` | **yes** | server-side absolute path, ≤10 MiB, decodable, ≤60 s | `400 missing_required_parameter` (aggregated) · `413 request_too_large` · `400 invalid_value` |
-| `reference_text` | **yes** | 1–2000 code points, verbatim transcript | `400 missing_required_parameter` (aggregated) / `string_above_max_length` |
-| `language` | **yes** | in the model's declared set | `400 missing_required_parameter` (aggregated) / `invalid_value` |
+| `reference_audio` | **yes** | server-side absolute path, ≤10 MiB, decodable, ≤60 s | `400 missing_required_parameter`, `param: reference_audio` (aggregated with the others) · `413 request_too_large` · `400 invalid_value` |
+| `reference_text` | **yes** | 1–2000 code points, verbatim transcript | `400 missing_required_parameter`, `param: reference_text` (aggregated) / `string_above_max_length` |
+| `language` | **yes** | in the model's declared set | `400 missing_required_parameter`, `param: language` (aggregated) / `invalid_value` |
 | `model` | OpenAI: yes | accepted, never read, never validated | always `200` |
 | `voice` | OpenAI: yes | accepted and **discarded** (string or object; never `str()`, never logged by value) | always `200` |
-| `response_format` | no (`mp3`) | one of the six (§4) | `400 unsupported_value`, `param: response_format` |
+| `response_format` | no (`mp3`) | one of the six (§4) | `400 invalid_value` (not in the enum) / `400 unsupported_value` (valid but not encodable here), `param: response_format` |
 | `speed` | no (`1.0`) | 0.25–4.0, finite | `400 invalid_value`, `param: speed` |
 | `instructions` | no | non-empty → reject | `400 unsupported_parameter`, `param: instructions` |
 | `stream_format` | no (`audio`) | `"sse"` → reject | `400 unsupported_value`, `param: stream_format` |
@@ -115,7 +115,9 @@ Rules
    but accepted-and-ignored here — strictness on them breaks every standard client.
 2. **Extensions are top-level JSON members**; `extra_body` is an SDK argument name, never a wire field.
    A nested `extras`/`extra_body` object is rejected with `400` naming that key. Missing extension
-   fields produce **one** aggregated `400 missing_required_parameter` (`param: null`) naming all of them.
+   fields produce **one** aggregated `400 missing_required_parameter`: `param` is the **first** missing
+   field in the fixed order `reference_audio` → `reference_text` → `language`, and `message` names all
+   of them.
 3. **Never silently ignore a value that asks for behaviour we lack** (`instructions: "nervous"`,
    `stream_format: "sse"`). Reject it. Ignoring is allowed **only** when the value equals our fixed
    behaviour (`stream_format: "audio"`).
@@ -128,7 +130,8 @@ Rules
 |---|---|---|
 | `instructions` non-empty | no style control | `unsupported_parameter` / `instructions` |
 | `stream_format: "sse"` | protocol 1 carries one whole body | `unsupported_value` / `stream_format` |
-| `response_format` unknown or not encodable here | §4 | `unsupported_value` / `response_format` |
+| `response_format` not in the six values | a typo, not a capability gap | `invalid_value` / `response_format` |
+| `response_format` valid but not encodable here (no `ffmpeg`) | deployment limitation | `unsupported_value` / `response_format` |
 | `speed` outside 0.25–4.0, or `NaN`/`±Inf` | never clamped, by design | `invalid_value` / `speed` |
 | `language` outside the declared set | engine needs a closed set | `invalid_value` / `language` |
 
@@ -158,11 +161,12 @@ The host renders `{"error":{message,type,param,code}}`; the bundle only raises.
 
    | HTTP | `code` | `param` | When |
    |---|---|---|---|
-   | 400 | `missing_required_parameter` | `null` | any of the three extensions absent (**one** aggregated error naming all) |
+   | 400 | `missing_required_parameter` | first missing of `reference_audio` · `reference_text` · `language` | any extension absent (**one** aggregated error; `message` names all) |
    | 400 | `invalid_value` | `input` · `speed` · `language` · `reference_audio` | blank input; `speed` out of 0.25–4.0 or non-finite; undeclared language; unusable reference path |
    | 400 | `string_above_max_length` | `input` · `reference_text` | > 4096 / > 2000 code points |
    | 413 | `request_too_large` | `reference_audio` | reference file > 10 MiB |
-   | 400 | `unsupported_value` | `response_format` · `stream_format` | unknown/unavailable format; `sse` |
+   | 400 | `invalid_value` | `response_format` | name not in the six-value enum |
+   | 400 | `unsupported_value` | `response_format` · `stream_format` | valid value not encodable here; `sse` |
    | 400 | `unsupported_parameter` | `instructions` | non-empty |
 
    Everything else — `401`, `404 model_not_found`, `429`, `500 server_error`, and `400 invalid_json`
@@ -197,9 +201,10 @@ compatibility break, not a correction.
   `shutil.which("ffmpeg")`.
 - No `ffmpeg` → those three return `400 unsupported_value` listing what is available. **Never** fall
   back to `wav`: the client would write wav bytes into a `.mp3` file.
-- Two distinct messages, same code: unknown name → `response_format 'x' is not supported. Valid values: …`;
-  known but unavailable here → `response_format 'mp3' is not available on this server. Available: …`.
-  Neither may mention `ffmpeg`, paths or binary names.
+- Two distinct outcomes, because the client must do different things:
+  unknown name → `400 invalid_value`, `response_format 'x' is not supported. Valid values: …` (fix the typo);
+  known but unavailable here → `400 unsupported_value`, `response_format 'mp3' is not available on this
+  server. Available: …` (pick another format). Neither message may mention `ffmpeg`, paths or binary names.
 - Decide availability **once at startup** (log one line); `encode()` must not shell out per request to ask.
 - `speed` (pitch-preserving time-stretch) is applied here, never in `engine.py`. It is validated once in
   `speech()`; `encode()` trusts its input.
@@ -375,12 +380,12 @@ positive cases and still shipped four defects. One `curl` per line.
       comes back far faster than a generation (proves no GPU work happened)
 - [ ] `instructions: "cheerful"` → `400 unsupported_parameter`; `stream_format: "sse"` → `400
       unsupported_value` (both with `param`); `stream_format: "audio"` → `200`
-- [ ] all three extension fields absent → **one** `400 missing_required_parameter`, `param: null`,
-      message naming all three
+- [ ] all three extension fields absent → **one** `400 missing_required_parameter`, `param:
+      reference_audio` (first missing), message naming all three
 - [ ] extra unknown top-level key (`"foo": 1`) → `200` (unknown keys are how the extensions travel)
-- [ ] `response_format: "ogg"` → `is not supported. Valid values: …`; with no `ffmpeg`,
-      `"mp3"` → `is not available on this server. Available: wav, flac, pcm` and **never** a wav body
-      under `200`
+- [ ] `response_format: "ogg"` → `400 invalid_value` + `is not supported. Valid values: …`; with no
+      `ffmpeg`, `"mp3"` → `400 unsupported_value` + `is not available on this server. Available: …` and
+      **never** a wav body under `200`
 - [ ] `response_format: "opus"` → `Content-Type: audio/opus` (not `audio/ogg`); `wav`/`pcm` are
       24 kHz mono
 - [ ] bad `reference_audio` (relative / `~` / URL / directory / FIFO / undecodable / >60 s) → `400`
@@ -465,6 +470,14 @@ REF_TEXT_MAX = 2000
 REF_MAX_MB = 10
 REF_MAX_SECONDS = 60
 
+#: Languages this model accepts (keep in sync with the bundle doc, §3.1).
+LANGUAGES = ("zh", "en", "ja", "ko", "auto")
+
+
+def _error(status: int, code: str, param: Optional[str], message: str) -> HTTPException:
+    """Error carrying the machine-readable code plus the offending field."""
+    return HTTPException(status, {"message": message, "code": code, "param": param})
+
 
 class ServeEngine:
     """Host-loaded engine: load → warmup → speech()."""
@@ -485,46 +498,65 @@ class ServeEngine:
     def speech(self, request: SpeechRequest) -> SpeechResult:
         text = request.input
         if not text.strip():
-            raise HTTPException(400, "input is required")
+            raise _error(400, "invalid_value", "input", "input is required")
         if len(text) > MAX_INPUT_CHARS:
-            raise HTTPException(400, f"input exceeds {MAX_INPUT_CHARS} characters")
+            raise _error(400, "string_above_max_length", "input",
+                         f"input exceeds {MAX_INPUT_CHARS} characters")
+
         speed = float(request.speed)
         if not math.isfinite(speed) or not 0.25 <= speed <= 4.0:
-            raise HTTPException(400, f"speed must be within 0.25-4.0, got {speed}")
+            raise _error(400, "invalid_value", "speed",
+                         f"speed must be within 0.25-4.0, got {speed}")
 
         extras = request.extras or {}
         ref_audio = str(extras.get("reference_audio") or "").strip()
         ref_text = str(extras.get("reference_text") or "").strip()
-        language = str(extras.get("language") or "").strip()
+        language = str(extras.get("language") or "").strip().lower()
 
-        if not ref_audio:
-            raise HTTPException(400, "reference_audio is required (absolute path)")
+        # One aggregated error, but `param` names the first missing field so that a
+        # client keying on e.param still gets something actionable.
+        missing = [name for name, value in (
+            ("reference_audio", ref_audio),
+            ("reference_text", ref_text),
+            ("language", language),
+        ) if not value]
+        if missing:
+            raise _error(400, "missing_required_parameter", missing[0],
+                         "missing required field(s): " + ", ".join(missing))
+
         path = Path(ref_audio)
         if not path.is_absolute():
-            raise HTTPException(400, "reference_audio must be an absolute path")
+            raise _error(400, "invalid_value", "reference_audio",
+                         "reference_audio must be an absolute path")
         if not path.is_file():
-            raise HTTPException(400, f"reference_audio not found: {path}")
+            raise _error(400, "invalid_value", "reference_audio",
+                         f"reference_audio not found: {path}")
         try:
             size = path.stat().st_size
-        except OSError as exc:
-            raise HTTPException(400, f"reference_audio is unreadable: {exc}") from exc
+        except OSError:
+            raise _error(400, "invalid_value", "reference_audio",
+                         "reference_audio is unreadable") from None
         if size > REF_MAX_MB * 1024 * 1024:
-            raise HTTPException(413, f"reference_audio exceeds {REF_MAX_MB} MiB")
+            raise _error(413, "request_too_large", "reference_audio",
+                         f"reference_audio exceeds {REF_MAX_MB} MiB")
 
-        if not ref_text:
-            raise HTTPException(400, "reference_text is required")
         if len(ref_text) > REF_TEXT_MAX:
-            raise HTTPException(400, f"reference_text must be at most {REF_TEXT_MAX} characters")
-        if not language:
-            raise HTTPException(400, "language is required (e.g. zh / en / auto)")
+            raise _error(400, "string_above_max_length", "reference_text",
+                         f"reference_text must be at most {REF_TEXT_MAX} characters")
+        if language not in LANGUAGES:
+            raise _error(400, "invalid_value", "language",
+                         f"language '{language}' is not supported; "
+                         f"use one of {', '.join(LANGUAGES)}")
 
         try:
             seconds = audio_encode.probe(str(path))
-        except ValueError as exc:
-            raise HTTPException(400, f"reference_audio is not decodable: {exc}") from exc
+        except ValueError:
+            raise _error(400, "invalid_value", "reference_audio",
+                         "reference_audio is not decodable") from None
         if seconds > REF_MAX_SECONDS:
-            raise HTTPException(
-                400, f"reference_audio is {seconds:.1f}s, max {REF_MAX_SECONDS:.0f}s")
+            raise _error(400, "invalid_value", "reference_audio",
+                         f"reference_audio is {seconds:.1f}s, "
+                         f"max {REF_MAX_SECONDS:.0f}s")
 
         wav = engine.synthesize(text, ref_audio=str(path), ref_text=ref_text,
                                 language=language)
@@ -653,7 +685,7 @@ def encode(wav: Any, response_format: str = "mp3",
         raise HTTPException(400, {
             "message": f"response_format '{fmt}' is not supported. "
                        f"Valid values: {', '.join(VALID_FORMATS)}",
-            "code": "unsupported_value", "param": "response_format"})
+            "code": "invalid_value", "param": "response_format"})
     if fmt not in available_formats():
         raise HTTPException(400, {
             "message": f"response_format '{fmt}' is not available on this server. "
