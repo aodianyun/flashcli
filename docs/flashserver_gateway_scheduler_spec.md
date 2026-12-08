@@ -355,7 +355,9 @@ Rules:
   acts as a selector. If it is absent, the query selector is required.
 - The child's own `model_id` is not used for routing; the gateway echoes a string
   response `model` back to the requested value.
-- `device_id` is internal to flashserver and never appears in these requests.
+- `device_id` is internal to flashserver and never appears in these requests or
+  inference responses. The loopback-only `GET /api/v1/device-info` returns it for
+  the local desktop diagnostics dialog.
 
 ## 7. Auto-pull and Retry-After
 
@@ -395,6 +397,27 @@ Resident start uses the same pattern:
 
 Queue exhaustion returns `429 queue_full` with `Retry-After` from queue policy.
 OpenAI SDKs already retry `429`/`5xx` and honor `Retry-After`.
+
+### 7.1 Inference concurrency queue
+
+The host queue applies only when a Python engine declares (or defaults to)
+`serve.concurrency == 1`. While that single slot is busy, another inference
+request waits in a FIFO queue instead of being forwarded to the child and
+failing immediately. The wait ends when the slot is released or the client
+disconnects.
+
+With `serve.concurrency > 1`, admission is owned by the bundle's serve gate:
+the gateway forwards requests directly after taking a lease and does not add a
+second host queue.
+
+- The wait queue is bounded by `queue_max` (default `64`) across models. A request
+  that finds the queue full returns `429 queue_full` with `Retry-After: 5`.
+- The queue covers inference POSTs and realtime sessions. Read-only job/status
+  routes still take the normal lease without consuming an inference slot.
+- Native and script serve entries are not host-gated; they own their concurrency.
+- The child process keeps its own gate as a safety net; with the host queue in
+  front of a `concurrency == 1` model, a conforming client does not normally see
+  the child's `429 rate_limit_exceeded`.
 
 ## 8. Resource contract
 
@@ -467,7 +490,7 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "queue_timeout_seconds": 30,
-  "queue_max": 16,
+  "queue_max": 64,
   "auto_pull": true,
   "cpu_fallback": "no-gpu-runtime"
 }
@@ -487,6 +510,9 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   `PATCH /api/v1/settings` (`scheduler.idle_stop_seconds`; 0 disables). The
   override lives in `$FLASHCLI_HOME/flashserver/settings.json` and wins over
   the config, without a restart or root.
+- `queue_max` defaults to 64 and bounds both placement waiters and inference
+  waiters across models; `queue_timeout_seconds` defaults to 30 and applies to
+  placement.
 - Values are validated at startup; invalid values fail fast.
 
 ## 10. Application and desktop contract

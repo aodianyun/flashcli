@@ -3,20 +3,23 @@
 <p align="right"><strong>English</strong> · <a href="device_identity_spec.zh-CN.md">简体中文</a></p>
 
 This document defines the internal FlashHub device identity and the public model
-id mapping used by flashserver. Device identity is never exposed to clients.
+id mapping used by flashserver. Device identity is never sent to FlashHub
+clients; the local desktop may read it from the loopback-only
+`GET /api/v1/device-info` diagnostics endpoint.
 
 ## 1. Two different identifiers
 
 | Name | Visibility | Purpose |
 |---|---|---|
 | `device_uuid` | internal only | stable host identity material; never sent to FlashHub |
-| `device_id` | internal only | opaque `flc_...` id sent to `/devices/{id}` and the model-catalog `device_id` query |
+| `device_id` | internal; local desktop only | opaque `flc_...` id sent to `/devices/{id}` and the model-catalog `device_id` query; returned only by the loopback-only `GET /api/v1/device-info` |
 | `gpu_uuid` | internal only | physical GPU identity used by the device hash |
 | `gpu_model` | reported | normalized host GPU model, e.g. `sm89-cu130-linux-x86_64` |
-| `hardware` | reported (not identity) | raw DMI vendor/model/serial sent to FlashHub; normalized server-side and never exposed by public APIs |
+| `hardware` | reported; local desktop only | raw DMI vendor/model/serial sent to FlashHub; returned only by the loopback-only `GET /api/v1/device-info` diagnostics endpoint (normalized server-side, never sent in inference requests) |
 
-External clients never send or receive `device_id`. Desktop and OpenAI clients
-call flashserver only; flashserver is the only FlashHub client.
+External clients never send `device_id`. The local desktop may read it from the
+loopback-only `GET /api/v1/device-info` diagnostics endpoint; OpenAI clients and
+other remote callers never receive it. Only flashserver talks to FlashHub.
 
 ## 2. device_id derivation
 
@@ -134,8 +137,10 @@ the direct-WSL path.
   empty; there is no public-catalog fallback.
 - A report failure never blocks the gateway.
 - FlashHub URLs embedded in errors/logs redact the internal `device_id`
-  (`device_id=redacted`, `/devices/redacted`). It is never returned by the
-  public API.
+  (`device_id=redacted`, `/devices/redacted`). It is never returned by inference
+  responses; only the loopback-only `GET /api/v1/device-info` returns `device_id`
+  and the exact device-report payload (including optional DMI hardware fields)
+  for the local desktop's diagnostics dialog.
 - A device id change invalidates the model alias cache.
 
 ## 9. Model mapping

@@ -33,7 +33,8 @@
 - `model` 必须是 FlashHub `namespace/model` id。bundle ref
   （`flashcli-bundle/<name>:<version>` 或 `xym/...:version`）是内部缓存/路由 key，
   对外请求一律拒绝，调用方不需要也不能提供。
-- `device_id` 只存在于 flashserver 内部，不出现在公开请求或响应中。
+- `device_id` 只存在于 flashserver 内部，不出现在推理请求或响应中。仅 loopback 可访问的
+  `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回它。
 - 不支持不带 namespace 的短名、用户 alias 和显式 `latest`；请使用 FlashHub
   `namespace/model`。
 - 调度器自动准备缺失资产、在内部启停 resident。模型准备/启动过程中网关返回
@@ -64,7 +65,7 @@
 | 模型 | `GET /api/v1/models`、`POST /api/v1/models/preload`、`POST /api/v1/models/unload`、`POST /api/v1/models/clean` | schema 见 [openapi.yaml](../go/internal/server/openapi.yaml) |
 | 模型参数 | `GET/PUT/DELETE /api/v1/models/options` | `serve_options` + 已保存的 host/port，见 [flashserver-desktop.zh-CN.md](flashserver-desktop.zh-CN.md#启动参数与局域网访问) |
 | 任务 | `GET /api/v1/jobs/{id}`、`GET /api/v1/jobs/{id}/events`、`POST /api/v1/jobs/{id}/cancel` | preload、install/prepare/setup 的异步任务句柄；模型任务带 `model`，应用任务带 `app`；进度文本使用 model id（绝不使用内部 bundle ref），也通过 `/api/v1/ws` 推送 |
-| 系统 | `GET /api/v1/system`、`GET /api/v1/gpu`、`GET /api/v1/gpu/history`、`GET /api/v1/system/history`、`GET /api/v1/resources`、`GET /api/v1/devices`、`GET /api/v1/scheduler`、`GET /api/v1/storage` | 遥测、设备盘点与 placement 结果 |
+| 系统 | `GET /api/v1/system`、`GET /api/v1/gpu`、`GET /api/v1/gpu/history`、`GET /api/v1/system/history`、`GET /api/v1/resources`、`GET /api/v1/devices`、`GET /api/v1/device-info`、`GET /api/v1/scheduler`、`GET /api/v1/storage` | 遥测、设备盘点/身份与 placement 结果 |
 | 日志 | `GET /api/v1/logs`、`GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`；服务日志保留 API 调用和每个任务阶段一行，不记录下载/安装进度 |
 | 目录 | `GET /api/v1/catalog`、`GET /api/v1/catalog/tags`、`GET /api/v1/catalog/{namespace}/{model}` | FlashHub 代理；flashserver 内部应用设备过滤，设备未绑定时返回空列表且不回退公共目录 |
 | 设置 | `GET /api/v1/settings`、`PATCH /api/v1/settings` | 类型化全局设置；`writable` 列出可写字段（`mirror.enabled`、`scheduler.idle_stop_seconds`） |
@@ -97,6 +98,10 @@ ref（别名缓存目标，否则最新的完整缓存 ref）。`repo` 不属于
 
 - `GET /api/v1/devices` 返回 WSL 可见设备：NVIDIA dGPU（`nvidia-smi`）、CPU、内存和
   cgroup 限制。iGPU/AMD/Windows native 不在范围内。
+- `GET /api/v1/device-info` 仅允许 loopback，返回设备身份（`device_id`、`gpu_model`、
+  source/kind）以及完整的 FlashHub device-report 载荷（含可选的 DMI 硬件 vendor/model/
+  serial），供 desktop 设置 → 关于弹窗使用。远程调用返回 `403`；推理请求和响应永不携带
+  这些值。
 - `GET /api/v1/scheduler` 返回 resident 模型、槽位、队列/预留，以及每个已缓存 serve
   bundle 的 `ResourceRequirement`：匹配的 GPU runtime cell、满足 `gpu_count` 与 VRAM 需求
   （`min_vram_mib + vram_headroom_mib`，或 legacy 6144 MiB 下限）的设备、是否存在 CPU

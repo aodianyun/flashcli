@@ -26,7 +26,7 @@ Ref 语法：`flashcli-bundle/<name>:<version>`（FlashHub）或 `bundles/<name>
 
 | 月份 | 亮点 |
 |------|------|
-| **2026-12** | **对外统一使用 FlashHub 模型 id** —— 所有外部接口使用 `namespace/model`；`/v1` 和管理端模型操作拒绝内部 bundle ref（仅模型列表以展示字段 `bundle_ref` 返回）；模型列表来自设备过滤后的 FlashHub 目录；内部 `device_id` 由主机/GPU 事实推导（Windows 安装时注入），不暴露给客户端 |
+| **2026-12** | **对外统一使用 FlashHub 模型 id** —— 所有外部接口使用 `namespace/model`；`/v1` 和管理端模型操作拒绝内部 bundle ref（仅模型列表以展示字段 `bundle_ref` 返回）；模型列表来自设备过滤后的 FlashHub 目录；内部 `device_id` 由主机/GPU 事实推导（Windows 安装时注入），不会出现在推理请求中（仅 loopback 可访问的 `/api/v1/device-info` 为桌面设备信息弹窗返回） |
 | **2026-11** | **FlashServer** —— 常驻调度器 + OpenAI/Anthropic 网关（`/v1`），按需启停模型、lease、按显存放置、本地控制台、`/api/v1/ws` 实时状态、按模型启动参数；专用 `flashserver_ubuntu` WSL2 发行版与 Windows 安装包；`cache clean` / `bundle clean` 拆分，CLI 与服务共用 host 层 |
 | **2026-10** | **Go-only host** —— 单个静态二进制（Python host 已移除）；**native-exec** / **native-abi** 后端让 bundle **无需 Python** 即可运行；同步的 bundle 树与权重缓存**在 environments 间共享** |
 | **2026-06** | **Qwen3.6 对话服务**达到生产可用 —— 回复更快（遇结束符即停）、真流式输出、更长单次生成，HTTP 与推理安装更省心 |
