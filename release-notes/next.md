@@ -1,16 +1,19 @@
-# flashcli 1.1.1.20261207
+# flashcli 1.1.2.20261108
 
-**Device-aware model resolution, a bundle-ref CLI, and a smaller release surface.**
+**Device diagnostics, predictable single-slot inference, and cleaner logs.**
 
 ## Features
 
-- **Device-aware catalog and hardware reporting**: flashserver sends the internal `device_id` when resolving a model id, so FlashHub selects the bundle that matches this device. The device report adds raw DMI vendor/model/serial (vendor+model paired, serial optional); Windows setup forwards the Windows host DMI into WSL. These values are outbound-only and never exposed by public APIs.
-- **Bundle-ref CLI**: `flashcli` takes bundle refs or local paths for `run`/`serve`/`pull`/`bundle sync`/`bundle clean`; `models list`/`models show` display bundle refs only. Model ids and app management live in flashserver/desktop, and the `flashcli app` commands are gone.
-- **Smaller release surface**: releases publish only the CLI binaries, Linux desktop `.deb` packages, the Windows desktop installer, the `flashserver-embed-*` packages, and `sha256sums.txt`. Runtime binaries travel inside the packages; the headless `.deb`/installer and portable UI tarball are gone. The Linux desktop package replaces the legacy `flashserver` package; uninstall the legacy Windows headless installer before installing the desktop installer.
-- **Installer-only runtime updates**: install the new platform package/installer to update the runtime. `flashserver-setup upgrade`/`upgrade-agent` and the Agent upgrade endpoint are removed; only `flashcli upgrade` self-updates the CLI. Setup requires its bundled payload and fails early when it is missing.
+- **Device info dialog**: settings → 关于 → 设备信息 shows `device_id`, `gpu_model` and the exact FlashHub device-report fields (device name, client version, optional DMI hardware) from the loopback-only `GET /api/v1/device-info`. Remote callers get `403`; inference requests and responses still never carry these values.
+- **Single-slot inference queue**: a Python engine with `serve.concurrency == 1` queues extra requests FIFO at the gateway (bounded by `queue_max`, default 64) instead of returning 429 immediately. `serve.concurrency > 1` bypasses the host queue and is admitted by the bundle's serve gate.
+- **Log search and format**: the desktop 日志 page has a case-insensitive search box. Every daemon line uses one timestamp prefix, and API lines use key=value fields (`host`, `method`, `status`, `path`, `duration`, `bytes`, `body`, `resp`).
+- **Linux launcher icon**: the desktop window sets the Wayland `app_id`, and the `.deb` depends on the icon theme/cache tools so the launcher and dock use the installed icon.
 
 ## Fixes
 
-- **Device privacy**: FlashHub errors and logs redact the internal `device_id` in both `device_id=` query strings and `/devices/{id}` paths, and successful device reports no longer log the full id.
+- **Log clear**: clearing the server log then navigating away and back no longer restores the cleared lines; the `since` filter is applied to the in-memory ring.
+- **App install polling**: the desktop no longer probes `/status` for an uninstalled app or while a desktop job is already reporting progress, removing repeated expected 404s.
+- **Model log polling**: serve logs are refreshed only while the model is active; a missing log no longer produces a 404 every second.
+- **Desktop layout and cursor**: action buttons use consistent sizes, constrained panes/table columns stay inside narrow and high-DPI windows, and the OS cursor stays visible while it is over the window.
 
-**Full Changelog**: https://github.com/aodianyun/flashcli/compare/v1.1.0.20261204...v1.1.1.20261207
+**Full Changelog**: https://github.com/aodianyun/flashcli/compare/v1.1.1.20261207...v1.1.2.20261108
