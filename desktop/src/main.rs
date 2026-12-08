@@ -514,6 +514,7 @@ enum Event {
     Storage(Value),
     Mirror(Value),
     Settings(Value),
+    DeviceInfo(Result<Value, String>),
     IdleStopSaved(Result<Value, String>),
     Logs(Option<String>),
     LogLines(Vec<String>),
@@ -749,6 +750,14 @@ enum AppCover {
     Failed,
 }
 
+/// State of the local device-info dialog (Settings → About → 设备信息).
+#[derive(Clone, Default)]
+struct DeviceInfoState {
+    loading: bool,
+    error: String,
+    data: Option<Value>,
+}
+
 pub struct App {
     rx: Receiver<Event>,
     tx: Sender<Event>,
@@ -800,7 +809,9 @@ pub struct App {
     idle_stop_seconds: String,
     cache_dialog: bool,
     cache_selected: HashSet<String>,
+    device_info: Option<DeviceInfoState>,
     logs: String,
+    logs_search: String,
     logs_busy: bool,
     logs_at: Option<Instant>,
     logs_since: Option<u64>,
@@ -898,7 +909,9 @@ impl App {
             idle_stop_seconds: String::new(),
             cache_dialog: false,
             cache_selected: HashSet::new(),
+            device_info: None,
             logs: String::new(),
+            logs_search: String::new(),
             logs_busy: false,
             logs_at: None,
             logs_since: None,
@@ -1008,6 +1021,18 @@ impl App {
                 Event::Settings(v) => {
                     self.idle_stop_seconds = parse_idle_stop(&v);
                 }
+                Event::DeviceInfo(result) => {
+                    if let Some(state) = self.device_info.as_mut() {
+                        state.loading = false;
+                        match result {
+                            Ok(v) => {
+                                state.error.clear();
+                                state.data = Some(v);
+                            }
+                            Err(err) => state.error = err,
+                        }
+                    }
+                }
                 Event::IdleStopSaved(result) => match result {
                     Ok(v) => {
                         self.idle_stop_seconds = parse_idle_stop(&v);
@@ -1018,8 +1043,13 @@ impl App {
                     }
                 },
                 Event::Logs(text) => {
-                    if let Some(text) = text {
-                        self.logs = text;
+                    match text {
+                        Some(text) => self.logs = text,
+                        None => {
+                            if self.logs_ref.is_some() && self.logs.is_empty() {
+                                self.logs_note = "模型日志尚不可用（模型可能未启动）".into();
+                            }
+                        }
                     }
                     self.logs_busy = false;
                     self.logs_at = Some(Instant::now());
@@ -1313,10 +1343,18 @@ impl App {
                     self.app_covers.insert(url, cover);
                 }
                 Event::AppDetail(detail) => {
+                    // The detail response carries the local state. Only probe
+                    // /status for an installed app (live health/repair of an
+                    // interrupted transition); an uninstalled app answers 404
+                    // by contract and would only add log noise.
+                    let installed = detail
+                        .get("local")
+                        .map(|local| !local.is_null())
+                        .unwrap_or(false);
                     self.app_detail = Some(detail);
-                    // Refresh the local state immediately; this also repairs a
-                    // state left as installing/preparing by an interrupted run.
-                    self.refresh_app_state(ctx);
+                    if installed {
+                        self.refresh_app_state(ctx);
+                    }
                 }
                 Event::AppLocal { key, state } => {
                     self.apply_app_local(&key, state);
@@ -1542,7 +1580,15 @@ impl App {
         if !selected_transitional && !list_transitional && !has_running_job {
             return;
         }
-        if (selected_transitional || has_running_job) && self.last_app_poll.elapsed() >= Duration::from_millis(900) {
+        // A desktop job already reports install/prepare progress over its own
+        // /api/v1/jobs polling. Probing /status while that job runs only asks
+        // for an app the daemon has not installed yet (404 noise during the
+        // client-side installer phase). Status polling is for transitions with
+        // no desktop job, such as a daemon restore after a restart.
+        if selected_transitional
+            && !has_running_job
+            && self.last_app_poll.elapsed() >= Duration::from_millis(900)
+        {
             self.last_app_poll = Instant::now();
             self.refresh_app_state(ctx);
         }
@@ -1639,30 +1685,14 @@ impl App {
             .show(ui, |ui| {
                 ui.label(egui::RichText::new("算力资源").small().strong().weak());
                 ui.add_space(8.0);
-                let width = ui.available_width();
-                let half = ((width - 12.0) / 2.0).max(320.0);
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(half);
-                        self.gpu_card(ui);
-                    });
-                    ui.add_space(12.0);
-                    ui.vertical(|ui| {
-                        ui.set_width((width - half - 12.0).max(320.0));
-                        self.cpu_card(ui);
-                    });
+                ui.columns(2, |columns| {
+                    self.gpu_card(&mut columns[0]);
+                    self.cpu_card(&mut columns[1]);
                 });
                 ui.add_space(12.0);
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(half);
-                        self.service_panel(ui);
-                    });
-                    ui.add_space(12.0);
-                    ui.vertical(|ui| {
-                        ui.set_width((width - half - 12.0).max(320.0));
-                        self.storage_panel(ui);
-                    });
+                ui.columns(2, |columns| {
+                    self.service_panel(&mut columns[0]);
+                    self.storage_panel(&mut columns[1]);
                 });
             });
     }
@@ -2066,11 +2096,10 @@ impl App {
                     .vertical_align(egui::Align::Center)
                     .margin(egui::Margin::symmetric(8, 3)),
             );
-            if ui.add_sized([64.0, 26.0], egui::Button::new("搜索")).clicked() {
+            if compact_button(ui, "搜索").clicked() {
                 self.reload_apps(ui.ctx());
             }
-            if ui
-                .add_sized([64.0, 26.0], egui::Button::new("刷新"))
+            if compact_button(ui, "刷新")
                 .on_hover_text("重新拉取应用列表和当前详情（manifest 不落盘缓存）")
                 .clicked()
             {
@@ -2162,8 +2191,8 @@ impl App {
         ui.add_space(6.0);
 
         let height = ui.available_height();
-        let detail_width = (ui.available_width() * 0.34).clamp(380.0, 560.0);
-        let grid_width = (ui.available_width() - detail_width - 16.0).max(320.0);
+        let detail_width = (ui.available_width() * 0.34).clamp(320.0, 560.0);
+        let grid_width = (ui.available_width() - detail_width - 16.0).max(160.0);
         let mut clicked: Option<usize> = None;
         let cards: Vec<(Value, bool, Option<egui::TextureHandle>, Option<AppJobState>)> = self
             .apps
@@ -2218,6 +2247,7 @@ impl App {
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_width(detail_width);
+                ui.set_max_width(detail_width);
                 egui::ScrollArea::vertical()
                     .id_salt("app-detail")
                     .max_height(height)
@@ -2384,10 +2414,10 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let install_label = if installed { "重新安装" } else { "安装" };
             let install = ui
-                .add_enabled(
-                    !blocked && !transitional && supported,
-                    egui::Button::new(install_label),
-                )
+                .add_enabled_ui(!blocked && !transitional && supported, |ui| {
+                    compact_button(ui, install_label)
+                })
+                .inner
                 .on_hover_text("安装会先确认是否执行应用自带的安装脚本")
                 .on_disabled_hover_text(if other_install { wait_hint } else { "" });
             if install.clicked() {
@@ -2395,26 +2425,26 @@ impl App {
             }
             if busy {
                 if let Some(job) = &job {
-                    if !job.job_id.is_empty() && ui.button("取消安装").clicked() {
+                    if !job.job_id.is_empty() && compact_button(ui, "取消安装").clicked() {
                         cancel_job_id = Some(job.job_id.clone());
                     }
                 }
             }
             if ui
-                .add_enabled(
-                    !blocked && !transitional && can_configure,
-                    egui::Button::new("应用配置"),
-                )
+                .add_enabled_ui(!blocked && !transitional && can_configure, |ui| {
+                    compact_button(ui, "应用配置")
+                })
+                .inner
                 .on_disabled_hover_text(if other_install { wait_hint } else { "" })
                 .clicked()
             {
                 action = Some("setup");
             }
             if ui
-                .add_enabled(
-                    !blocked && !transitional && installed,
-                    egui::Button::new(egui::RichText::new("卸载").color(danger)),
-                )
+                .add_enabled_ui(!blocked && !transitional && installed, |ui| {
+                    compact_danger_button(ui, "卸载")
+                })
+                .inner
                 .on_disabled_hover_text(if other_install { wait_hint } else { "" })
                 .clicked()
             {
@@ -2818,11 +2848,10 @@ impl App {
                 .small(),
             );
             if ui
-                .add_enabled(
-                    selected_count > 0,
-                    egui::Button::new(egui::RichText::new("清理所选").color(red(ui)))
-                        .min_size(egui::vec2(110.0, 28.0)),
-                )
+                .add_enabled_ui(selected_count > 0, |ui| {
+                    danger_button(ui, "清理所选")
+                })
+                .inner
                 .clicked()
             {
                 clean_request = Some(self.selected_models.iter().cloned().collect());
@@ -2845,7 +2874,7 @@ impl App {
                 "输入 FlashHub 模型 ID（namespace/model）或本地模型名称；加载时自动解析为缓存中的模型 bundle。",
             );
             let load_clicked = ui
-                .add_enabled_ui(!self.loading, |ui| ui.button("加载"))
+                .add_enabled_ui(!self.loading, |ui| button(ui, "加载"))
                 .inner
                 .clicked();
             if load_clicked {
@@ -2882,13 +2911,13 @@ impl App {
             .striped(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::exact(34.0))
-            .column(Column::remainder().at_least(120.0))
+            .column(Column::remainder().at_least(100.0))
             .column(Column::exact(74.0))
             .column(Column::exact(82.0))
             .column(Column::exact(104.0))
             .column(Column::exact(84.0))
             .column(Column::exact(64.0))
-            .column(Column::exact(150.0))
+            .column(Column::exact(120.0))
             .max_scroll_height(list_height)
             .header(26.0, |mut header| {
                 header.col(|ui| {
@@ -3049,6 +3078,7 @@ impl App {
         if let Some(model) = logs_request {
             self.logs_ref = Some(model);
             self.logs_since = None;
+            self.logs_search.clear();
             self.logs_note.clear();
             self.logs_at = None;
             self.logs_busy = true;
@@ -3140,7 +3170,7 @@ impl App {
                         }
                     }
                 });
-            if ui.button("搜索").clicked() || enter {
+            if compact_button(ui, "搜索").clicked() || enter {
                 run_search = true;
             }
         });
@@ -3365,13 +3395,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("FlashHub 模型详情").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -3461,7 +3485,8 @@ impl App {
                         close = true;
                     }
                     if ui
-                        .add_enabled(!self.loading, egui::Button::new("复制模型名"))
+                        .add_enabled_ui(!self.loading, |ui| button(ui, "复制模型名"))
+                        .inner
                         .clicked()
                     {
                         copy = true;
@@ -3560,13 +3585,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("模型详情").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -3736,7 +3755,8 @@ impl App {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(!self.loading, egui::Button::new("参数"))
+                            .add_enabled_ui(!self.loading, |ui| button(ui, "参数"))
+                            .inner
                             .clicked()
                         {
                             options = true;
@@ -3799,13 +3819,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("重新同步").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -3905,13 +3919,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("启动参数").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -4038,7 +4046,8 @@ impl App {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(!dlg.saving, egui::Button::new("恢复默认"))
+                        .add_enabled_ui(!dlg.saving, |ui| button(ui, "恢复默认"))
+                        .inner
                         .clicked()
                     {
                         reset = true;
@@ -4148,7 +4157,7 @@ impl App {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            if ui.button("×").clicked() {
+                            if close_button(ui).clicked() {
                                 close = true;
                             }
                         },
@@ -4252,9 +4261,10 @@ impl App {
                 ui.add(
                     egui::Label::new(egui::RichText::new(&model).monospace().weak().small()).wrap(),
                 );
-                if ui.button("返回服务日志").clicked() {
+                if button(ui, "返回服务日志").clicked() {
                     self.logs_ref = None;
                     self.logs_since = None;
+                    self.logs_search.clear();
                     self.logs_note.clear();
                     self.logs_at = None;
                     self.logs_busy = true;
@@ -4273,14 +4283,14 @@ impl App {
                 .small(),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("另存为…").clicked() {
+                if button(ui, "另存为…").clicked() {
                     export = true;
                 }
                 if !model_log {
-                    if ui.button("清空").clicked() {
+                    if button(ui, "清空").clicked() {
                         clear = true;
                     }
-                    if self.logs_since.is_some() && ui.button("最新 300 行").clicked() {
+                    if self.logs_since.is_some() && button(ui, "最新 300 行").clicked() {
                         reset = true;
                     }
                 }
@@ -4290,6 +4300,31 @@ impl App {
             ui.add_space(4.0);
             ui.label(egui::RichText::new(&self.logs_note).weak().small());
         }
+        ui.add_space(6.0);
+        let (_, total_lines, matched_lines) = log_lines_matching(&self.logs, &self.logs_search);
+        let search_active = !self.logs_search.trim().is_empty();
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 150.0).max(180.0);
+            ui.add_sized(
+                [width, 26.0],
+                egui::TextEdit::singleline(&mut self.logs_search)
+                    .hint_text("搜索日志内容")
+                    .vertical_align(egui::Align::Center)
+                    .margin(egui::Margin::symmetric(8, 3)),
+            );
+            if search_active && button(ui, "清除搜索").clicked() {
+                self.logs_search.clear();
+            }
+            ui.label(
+                egui::RichText::new(if search_active {
+                    format!("匹配 {matched_lines} / {total_lines} 行")
+                } else {
+                    format!("{total_lines} 行")
+                })
+                .weak()
+                .small(),
+            );
+        });
         if clear {
             self.logs.clear();
             self.logs_since = Some(now_epoch());
@@ -4318,6 +4353,7 @@ impl App {
             }
         }
         ui.add_space(8.0);
+        let (visible_logs, _, _) = log_lines_matching(&self.logs, &self.logs_search);
         card_frame(ui)
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
@@ -4327,12 +4363,16 @@ impl App {
                     .auto_shrink([false, false])
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&self.logs).monospace().size(13.0),
-                            )
-                            .wrap(),
-                        );
+                        if search_active && visible_logs.is_empty() {
+                            ui.label(egui::RichText::new("没有匹配的日志行").weak());
+                        } else {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&visible_logs).monospace().size(13.0),
+                                )
+                                .wrap(),
+                            );
+                        }
                     });
             });
     }
@@ -4486,7 +4526,7 @@ impl App {
                         );
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            if ui.button("应用并重启 WSL").clicked() {
+                            if button(ui, "应用并重启 WSL").clicked() {
                                 apply_wsl = true;
                             }
                             ui.label(egui::RichText::new(&wsl_now).weak().small());
@@ -4623,15 +4663,7 @@ impl App {
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new("清理缓存…").color(red(ui)),
-                                        )
-                                        .min_size(egui::vec2(120.0, 28.0)),
-                                    )
-                                    .clicked()
-                                {
+                                if danger_button(ui, "清理缓存…").clicked() {
                                     self.cache_dialog = true;
                                     self.cache_selected.clear();
                                     self.cache_selected.insert("cache".to_string());
@@ -4665,6 +4697,14 @@ impl App {
                     ui.label(format!("flashcli-desktop v{}", env!("CARGO_PKG_VERSION")));
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
+                        if button(ui, "设备信息").clicked() {
+                            self.device_info = Some(DeviceInfoState {
+                                loading: true,
+                                error: String::new(),
+                                data: None,
+                            });
+                            spawn_device_info(self.tx.clone(), ui.ctx().clone());
+                        }
                         if button(ui, "API 文档").clicked() {
                             let _ = open_external(&format!("{}/docs", api_base()));
                         }
@@ -4693,6 +4733,197 @@ impl App {
                 wsl_ports: self.wsl_ports.clone(),
                 stop_wsl: self.stop_wsl,
             });
+        }
+    }
+
+    fn show_device_info_dialog(&mut self, ctx: &egui::Context) {
+        let Some(state) = self.device_info.clone() else {
+            return;
+        };
+        let dark = ctx.style().visuals.dark_mode;
+        let mut close = false;
+        let mut reload = false;
+        modal_backdrop(ctx, dark, &mut close);
+        egui::Window::new("device_info_dialog")
+            .title_bar(false)
+            .order(egui::Order::Foreground)
+            .frame(dialog_frame(dark))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .collapsible(false)
+            .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .constrain_to(ctx.screen_rect().shrink(16.0))
+            .show(ctx, |ui| {
+                ui.set_width(dialog_width(ui.ctx(), 680.0));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("设备信息").size(16.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if close_button(ui).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                if state.loading {
+                    ui.horizontal(|ui| {
+                        busy_spinner(ui, 14.0);
+                        ui.label("正在读取设备信息…");
+                    });
+                } else if !state.error.is_empty() {
+                    ui.colored_label(red(ui), &state.error);
+                    if button(ui, "重试").clicked() {
+                        reload = true;
+                    }
+                } else if let Some(data) = &state.data {
+                    let text = |key: &str| data[key].as_str().unwrap_or("").to_string();
+                    let section = |ui: &mut egui::Ui, title: &str| {
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new(title).small().strong().weak());
+                        ui.add_space(4.0);
+                    };
+
+                    section(ui, "设备身份");
+                    egui::Grid::new("device-info-identity")
+                        .num_columns(2)
+                        .spacing([16.0, 5.0])
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new("device_id").weak());
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(text("device_id"))
+                                            .monospace()
+                                            .size(12.5),
+                                    )
+                                    .wrap(),
+                                );
+                                let id = text("device_id");
+                                if !id.is_empty() {
+                                    copy_button(ui, "copy-device-id", "复制", &id, "复制 device_id");
+                                }
+                            });
+                            ui.end_row();
+                            kv(ui, "来源", &text("device_id_source"));
+                            kv(ui, "类型", &text("device_kind"));
+                            kv(ui, "gpu_model", &text("gpu_model"));
+                            ui.end_row();
+                        });
+
+                    section(ui, "FlashHub 上报");
+                    let report = &data["flashhub_report"];
+                    egui::Grid::new("device-info-report")
+                        .num_columns(2)
+                        .spacing([16.0, 5.0])
+                        .show(ui, |ui| {
+                            kv(
+                                ui,
+                                "gpu_model",
+                                report["gpu_model"].as_str().unwrap_or("-"),
+                            );
+                            kv(
+                                ui,
+                                "device_name",
+                                report["device_name"].as_str().unwrap_or("-"),
+                            );
+                            kv(
+                                ui,
+                                "cli_version",
+                                report["cli_version"].as_str().unwrap_or("-"),
+                            );
+                            if let Some(hardware) = report["hardware"].as_object() {
+                                kv(
+                                    ui,
+                                    "硬件厂商",
+                                    hardware
+                                        .get("vendor")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("-"),
+                                );
+                                kv(
+                                    ui,
+                                    "硬件型号",
+                                    hardware
+                                        .get("model")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("-"),
+                                );
+                                if let Some(serial) = hardware
+                                    .get("serial")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    kv(ui, "序列号", serial);
+                                }
+                            }
+                        });
+
+                    section(ui, "运行环境");
+                    egui::Grid::new("device-info-host")
+                        .num_columns(2)
+                        .spacing([16.0, 5.0])
+                        .show(ui, |ui| {
+                            kv(ui, "主机名", &text("hostname"));
+                            kv(
+                                ui,
+                                "系统",
+                                &format!("{} / {}", text("os"), text("arch")),
+                            );
+                            kv(ui, "内核", &text("kernel"));
+                            kv(
+                                ui,
+                                "WSL",
+                                if data["wsl"].as_bool().unwrap_or(false) {
+                                    "是"
+                                } else {
+                                    "否"
+                                },
+                            );
+                            kv(ui, "flashserver", &text("version"));
+                        });
+                }
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if button(ui, "刷新").clicked() {
+                        reload = true;
+                    }
+                    if button(ui, "关闭").clicked() {
+                        close = true;
+                    }
+                    if let Some(data) = &state.data {
+                        let pretty = serde_json::to_string_pretty(data).unwrap_or_default();
+                        if !pretty.is_empty() {
+                            copy_button_sized(
+                                ui,
+                                "copy-device-info-json",
+                                "复制全部",
+                                &pretty,
+                                "复制完整设备信息 JSON",
+                                false,
+                            );
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("device_id 仅用于本机诊断，不会发送给模型请求")
+                                .weak()
+                                .small(),
+                        );
+                    });
+                });
+            });
+        if reload {
+            self.device_info = Some(DeviceInfoState {
+                loading: true,
+                error: String::new(),
+                data: None,
+            });
+            spawn_device_info(self.tx.clone(), ctx.clone());
+        }
+        if close {
+            self.device_info = None;
         }
     }
 
@@ -4726,13 +4957,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("清理缓存").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -4792,12 +5017,9 @@ impl App {
                     }
                     ui.add_space(8.0);
                     let enabled = !selected.is_empty();
-                    let response = ui.add_enabled(
-                        enabled,
-                        egui::Button::new(egui::RichText::new("清理").color(egui::Color32::WHITE))
-                            .fill(egui::Color32::from_rgb(176, 54, 48))
-                            .min_size(egui::vec2(96.0, 28.0)),
-                    );
+                    let response = ui
+                        .add_enabled_ui(enabled, |ui| destructive_button(ui, "清理"))
+                        .inner;
                     if response.clicked() {
                         confirm = true;
                     }
@@ -4920,13 +5142,7 @@ impl App {
                         .strong(),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -4994,7 +5210,7 @@ impl App {
                                 .color(egui::Color32::WHITE),
                             )
                             .fill(ui.visuals().widgets.active.bg_fill)
-                            .min_size(egui::vec2(120.0, 28.0)),
+                            .min_size(egui::vec2(BUTTON_MIN_SIZE[0], BUTTON_MIN_SIZE[1])),
                         )
                         .clicked()
                     {
@@ -5072,13 +5288,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("安装应用").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -5210,7 +5420,7 @@ impl App {
                         .add(
                             egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
                                 .fill(fill)
-                                .min_size(egui::vec2(120.0, 28.0)),
+                                .min_size(egui::vec2(BUTTON_MIN_SIZE[0], BUTTON_MIN_SIZE[1])),
                         )
                         .clicked()
                     {
@@ -5297,13 +5507,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("卸载应用").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -5335,16 +5539,7 @@ impl App {
                         close = true;
                     }
                     ui.add_space(8.0);
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("卸载").color(egui::Color32::WHITE),
-                            )
-                            .fill(egui::Color32::from_rgb(176, 54, 48))
-                            .min_size(egui::vec2(96.0, 28.0)),
-                        )
-                        .clicked()
-                    {
+                    if destructive_button(ui, "卸载").clicked() {
                         confirm = true;
                     }
                 });
@@ -5395,13 +5590,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&title).size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -5500,13 +5689,7 @@ impl App {
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -5584,13 +5767,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&title).size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("×").size(18.0))
-                                    .min_size(egui::vec2(28.0, 24.0)),
-                            )
-                            .clicked()
-                        {
+                        if close_button(ui).clicked() {
                             close = true;
                         }
                     });
@@ -5676,6 +5853,12 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Some Windows/Wayland drivers can leave the OS cursor hidden after a
+        // DPI or window change. Nothing in this app hides it, so explicitly keep
+        // it visible while the pointer is over the window.
+        if ctx.input(|i| i.pointer.has_pointer()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
+        }
         self.drain_events(ctx);
         self.poll_transitional_app(ctx);
         if self.health_at.elapsed() >= Duration::from_secs(5) {
@@ -5691,10 +5874,16 @@ impl eframe::App for App {
             self.set_theme(ctx, dark);
         }
         if self.tab == Tab::Logs && !self.logs_busy {
-            let due = if self.logs_ref.is_some() {
-                // Serve logs are files; keep polling only those.
+            let due = if let Some(reference) = self.logs_ref.as_deref() {
+                // Serve logs are files. Only keep refreshing while the model is
+                // active; a stopped model has no log to poll and would otherwise
+                // log a 404 every second.
+                let active = self
+                    .models
+                    .iter()
+                    .any(|m| m.name == reference && m.active());
                 self.logs_at
-                    .map(|t| t.elapsed() >= Duration::from_secs(1))
+                    .map(|t| active && t.elapsed() >= Duration::from_secs(1))
                     .unwrap_or(true)
             } else {
                 // Service log: one initial load, then live WebSocket lines.
@@ -5834,6 +6023,7 @@ impl eframe::App for App {
         });
 
         self.show_use_dialog(ctx);
+        self.show_device_info_dialog(ctx);
         self.show_cache_dialog(ctx);
         self.show_options_dialog(ctx);
         self.show_app_install_dialog(ctx);
@@ -6151,8 +6341,36 @@ fn plot(
         });
 }
 
+const BUTTON_MIN_SIZE: [f32; 2] = [88.0, 28.0];
+const COMPACT_BUTTON_MIN_SIZE: [f32; 2] = [64.0, 28.0];
+const CLOSE_BUTTON_SIZE: [f32; 2] = [28.0, 28.0];
+
 fn button(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.add_sized([96.0, 28.0], egui::Button::new(text))
+    ui.add(egui::Button::new(text).min_size(egui::vec2(BUTTON_MIN_SIZE[0], BUTTON_MIN_SIZE[1])))
+}
+
+fn compact_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(text)
+            .min_size(egui::vec2(COMPACT_BUTTON_MIN_SIZE[0], COMPACT_BUTTON_MIN_SIZE[1])),
+    )
+}
+
+fn compact_danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(egui::RichText::new(text).color(red(ui))).min_size(egui::vec2(
+            COMPACT_BUTTON_MIN_SIZE[0],
+            COMPACT_BUTTON_MIN_SIZE[1],
+        )),
+    )
+}
+
+/// Dialog close button. Kept compact but with the same height as action buttons.
+fn close_button(ui: &mut egui::Ui) -> egui::Response {
+    ui.add(
+        egui::Button::new(egui::RichText::new("×").size(18.0))
+            .min_size(egui::vec2(CLOSE_BUTTON_SIZE[0], CLOSE_BUTTON_SIZE[1])),
+    )
 }
 
 /// Copy button with a transient "已复制" label, so every copy is acknowledged.
@@ -6172,7 +6390,15 @@ fn copy_button_sized(
     if small {
         copy_button_custom(ui, key, label, text, hover, [0.0, 0.0], 0.0)
     } else {
-        copy_button_custom(ui, key, label, text, hover, [96.0, 28.0], 0.0)
+        copy_button_custom(
+            ui,
+            key,
+            label,
+            text,
+            hover,
+            BUTTON_MIN_SIZE,
+            0.0,
+        )
     }
 }
 
@@ -6199,7 +6425,9 @@ fn copy_button_custom(
         } else {
             egui::RichText::new(shown)
         };
-        ui.add_sized(size, egui::Button::new(text))
+        ui.add(
+            egui::Button::new(text).min_size(egui::vec2(size[0], size[1])),
+        )
     };
     let response = if hover.is_empty() {
         response
@@ -6218,24 +6446,25 @@ fn copy_button_custom(
 }
 
 fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.add_sized(
-        [96.0, 28.0],
-        egui::Button::new(egui::RichText::new(text).color(egui::Color32::WHITE)).fill(accent(ui)),
+    ui.add(
+        egui::Button::new(egui::RichText::new(text).color(egui::Color32::WHITE))
+            .fill(accent(ui))
+            .min_size(egui::vec2(BUTTON_MIN_SIZE[0], BUTTON_MIN_SIZE[1])),
     )
 }
 
 fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.add_sized(
-        [96.0, 28.0],
-        egui::Button::new(egui::RichText::new(text).color(red(ui))),
+    ui.add(
+        egui::Button::new(egui::RichText::new(text).color(red(ui)))
+            .min_size(egui::vec2(BUTTON_MIN_SIZE[0], BUTTON_MIN_SIZE[1])),
     )
 }
 
 fn destructive_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.add_sized(
-        [96.0, 28.0],
+    ui.add(
         egui::Button::new(egui::RichText::new(text).color(egui::Color32::WHITE))
-            .fill(egui::Color32::from_rgb(176, 54, 48)),
+            .fill(egui::Color32::from_rgb(176, 54, 48))
+            .min_size(egui::vec2(BUTTON_MIN_SIZE[0], BUTTON_MIN_SIZE[1])),
     )
 }
 
@@ -7404,6 +7633,22 @@ fn app_log_tail(log: &str, count: usize) -> Vec<String> {
     all[start..].iter().map(|l| l.to_string()).collect()
 }
 
+/// Filter the log view by a case-insensitive substring. Returns the visible
+/// text plus (total lines, matched lines); an empty query keeps every line.
+fn log_lines_matching(text: &str, query: &str) -> (String, usize, usize) {
+    let all: Vec<&str> = text.lines().collect();
+    let total = all.len();
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return (text.to_string(), total, total);
+    }
+    let matched: Vec<&str> = all
+        .into_iter()
+        .filter(|line| line.to_lowercase().contains(&needle))
+        .collect();
+    (matched.join("\n"), total, matched.len())
+}
+
 /// Install phase for a progress line (keeps the previous phase when the line
 /// carries no step information).
 /// Status line above the app grid: name the application action first, then the
@@ -8425,6 +8670,37 @@ fn spawn_health(tx: Sender<Event>, ctx: egui::Context) {
     std::thread::spawn(move || {
         let up = get_json_timeout("/health", 2).is_some();
         let _ = tx.send(Event::Health(up));
+        ctx.request_repaint();
+    });
+}
+
+fn spawn_device_info(tx: Sender<Event>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(10))
+            .build();
+        let result = match agent
+            .get(&format!("{}/api/v1/device-info", api_base()))
+            .call()
+        {
+            Ok(resp) => resp
+                .into_json::<Value>()
+                .map_err(|e| format!("解析设备信息失败：{e}")),
+            Err(ureq::Error::Status(code, resp)) => {
+                let detail = resp
+                    .into_string()
+                    .ok()
+                    .map(|text| text.trim().to_string())
+                    .filter(|text| !text.is_empty());
+                Err(match (code, detail) {
+                    (403, Some(detail)) => format!("设备信息仅允许本机访问（HTTP 403）：{detail}"),
+                    (_, Some(detail)) => format!("读取设备信息失败（HTTP {code}）：{detail}"),
+                    (_, None) => format!("读取设备信息失败（HTTP {code}）"),
+                })
+            }
+            Err(err) => Err(format!("无法连接 flashserver：{err}")),
+        };
+        let _ = tx.send(Event::DeviceInfo(result));
         ctx.request_repaint();
     });
 }
@@ -9671,7 +9947,11 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1180.0, 760.0])
         .with_min_inner_size([900.0, 600.0])
-        .with_position([40.0, 40.0]);
+        .with_position([40.0, 40.0])
+        // Wayland matches a window to its .desktop entry through the app_id;
+        // without it the dock/task switcher shows a generic icon even though
+        // the launcher icon is installed. Must match flashcli-desktop.desktop.
+        .with_app_id("flashcli-desktop");
     if let Some(icon) = icon {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
