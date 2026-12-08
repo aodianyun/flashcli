@@ -4,9 +4,9 @@
 
 ## Features
 
-- **Device info dialog**: settings → 关于 → 设备信息 shows `device_id`, `gpu_model` and the exact FlashHub device-report fields (device name, client version, optional DMI hardware) from the loopback-only `GET /api/v1/device-info`. Remote callers get `403`; inference requests and responses still never carry these values.
+- **Device info dialog**: Settings > About > Device info shows `device_id`, `gpu_model` and the exact FlashHub device-report fields (device name, client version, optional DMI hardware) from the loopback-only `GET /api/v1/device-info`. Remote callers get `403`; inference requests and responses still never carry these values.
 - **Single-slot inference queue**: a Python engine with `serve.concurrency == 1` queues extra requests FIFO at the gateway (bounded by `queue_max`, default 64) instead of returning 429 immediately. `serve.concurrency > 1` bypasses the host queue and is admitted by the bundle's serve gate.
-- **Log search and format**: the desktop 日志 page has a case-insensitive search box. Every daemon line uses one timestamp prefix, and API lines use key=value fields (`host`, `method`, `status`, `path`, `duration`, `bytes`, `body`, `resp`).
+- **Log search and format**: the desktop Logs page has a case-insensitive search box. Every daemon line uses one timestamp prefix, and API lines use key=value fields (`host`, `method`, `status`, `path`, `duration`, `bytes`, `body`, `resp`).
 - **Linux launcher icon**: the desktop window sets the Wayland `app_id`, and the `.deb` depends on the icon theme/cache tools so the launcher and dock use the installed icon.
 
 ## Fixes
