@@ -482,7 +482,7 @@ ensure_tag() {
   else
     if [ -n "$NOTES_FILE" ]; then
       [ -f "$NOTES_FILE" ] || die "notes file not found: $NOTES_FILE"
-      git -C "$ROOT" tag -a "$TAG" "$head" -F "$NOTES_FILE"
+      git -C "$ROOT" tag -a "$TAG" "$head" -F "$NOTES_FILE" --cleanup=verbatim
     else
       git -C "$ROOT" tag -a "$TAG" "$head" -m "flashcli $VERSION"
     fi
