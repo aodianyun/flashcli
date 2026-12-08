@@ -481,7 +481,7 @@ func (s *Server) ensurePreload(ctx context.Context, modelID, refStr, modelName, 
 		e.JobID = job.ID
 		store.saveLocked()
 	}
-	fmt.Fprintf(LogSink(), "preload %s: job %s\n", modelID, job.ID)
+	serverLogf("preload %s: job %s", modelID, job.ID)
 	return false, job.ID, nil
 }
 
@@ -572,7 +572,7 @@ func (s *Server) preloadModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ready {
-		fmt.Fprintf(LogSink(), "preload %s: already ready\n", responseID)
+		serverLogf("preload %s: already ready", responseID)
 		s.invalidateWSSnapshots()
 		writeJSON(w, http.StatusOK, map[string]any{"model": responseID, "preload": preloadReady})
 		return
@@ -644,7 +644,7 @@ func (s *Server) unloadModel(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, host.ErrNotCached) {
 			store.remove(refStr)
-			fmt.Fprintf(LogSink(), "unload %s: not cached\n", resolved.Requested)
+			serverLogf("unload %s: not cached", resolved.Requested)
 			s.invalidateWSSnapshots()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"model": resolved.Requested, "preload": preloadAbsent, "removed": false,
@@ -656,7 +656,7 @@ func (s *Server) unloadModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	store.remove(refStr)
-	fmt.Fprintf(LogSink(), "unload %s: removed %d bytes (shared bundle=%t weights=%t runtime=%t)\n",
+	serverLogf("unload %s: removed %d bytes (shared bundle=%t weights=%t runtime=%t)",
 		resolved.Requested, res.FreedBytes, res.SharedBundle, res.SharedWeights, res.SharedRuntime)
 	s.invalidateWSSnapshots()
 	writeJSON(w, http.StatusOK, map[string]any{

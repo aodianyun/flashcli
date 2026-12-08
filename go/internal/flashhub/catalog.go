@@ -235,30 +235,37 @@ type DeviceReport struct {
 	HardwareSerial string
 }
 
-// PutDevice reports this host to FlashHub. It is idempotent.
-func (c *Client) PutDevice(ctx context.Context, deviceID string, report DeviceReport) error {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
+// Payload returns the JSON body sent to FlashHub for this report. Keeping the
+// payload construction here makes the local device-info dialog show exactly
+// what the daemon uploads.
+func (r DeviceReport) Payload() map[string]any {
 	body := map[string]any{}
-	if v := strings.TrimSpace(report.GPUModel); v != "" {
+	if v := strings.TrimSpace(r.GPUModel); v != "" {
 		body["gpu_model"] = v
 	}
-	if v := strings.TrimSpace(report.DeviceName); v != "" {
+	if v := strings.TrimSpace(r.DeviceName); v != "" {
 		body["device_name"] = v
 	}
-	if v := strings.TrimSpace(report.CLIVersion); v != "" {
+	if v := strings.TrimSpace(r.CLIVersion); v != "" {
 		body["cli_version"] = v
 	}
-	vendor := strings.TrimSpace(report.HardwareVendor)
-	model := strings.TrimSpace(report.HardwareModel)
+	vendor := strings.TrimSpace(r.HardwareVendor)
+	model := strings.TrimSpace(r.HardwareModel)
 	if vendor != "" && model != "" {
 		hardware := map[string]string{"vendor": vendor, "model": model}
-		if serial := strings.TrimSpace(report.HardwareSerial); serial != "" {
+		if serial := strings.TrimSpace(r.HardwareSerial); serial != "" {
 			hardware["serial"] = serial
 		}
 		body["hardware"] = hardware
 	}
-	blob, err := json.Marshal(body)
+	return body
+}
+
+// PutDevice reports this host to FlashHub. It is idempotent.
+func (c *Client) PutDevice(ctx context.Context, deviceID string, report DeviceReport) error {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	blob, err := json.Marshal(report.Payload())
 	if err != nil {
 		return err
 	}

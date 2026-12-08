@@ -6,7 +6,7 @@ import (
 )
 
 func TestConfigValidation(t *testing.T) {
-	valid := Config{MaxLoaded: 2, VRAMHeadroomMiB: 512, IdleStopSeconds: 600, QueueTimeoutSeconds: 30, QueueMax: 16, CPUFallback: "no-gpu-runtime"}
+	valid := Config{MaxLoaded: 2, VRAMHeadroomMiB: 512, IdleStopSeconds: 600, QueueTimeoutSeconds: 30, QueueMax: 64, CPUFallback: "no-gpu-runtime"}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 )
@@ -40,6 +41,7 @@ func TestServeLogName(t *testing.T) {
 func TestServerLogRing(t *testing.T) {
 	logRingMu.Lock()
 	logRing = nil
+	logRingAt = nil
 	logRingMu.Unlock()
 	w := LogSink()
 	for _, line := range []string{"a", "b", "c"} {
@@ -48,8 +50,36 @@ func TestServerLogRing(t *testing.T) {
 		}
 	}
 	lines := serverLogLines(2)
-	if got := strings.Join(lines, ","); got != "b,c" {
-		t.Fatalf("lines = %q", got)
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], " b") || !strings.HasSuffix(lines[1], " c") {
+		t.Fatalf("lines = %q", lines)
+	}
+	for _, line := range lines {
+		if _, err := time.Parse(logTimeLayout, line[:len(logTimeLayout)]); err != nil {
+			t.Fatalf("line has no standard timestamp: %q", line)
+		}
+	}
+}
+
+func TestServerLogRingHonorsSince(t *testing.T) {
+	logRingMu.Lock()
+	logRing = []string{"old", "new"}
+	logRingAt = []time.Time{time.Unix(1000, 0), time.Unix(2000, 0)}
+	logRingMu.Unlock()
+	defer func() {
+		logRingMu.Lock()
+		logRing = nil
+		logRingAt = nil
+		logRingMu.Unlock()
+	}()
+
+	if got := strings.Join(serverLogLinesSince(10, 1500), ","); got != "new" {
+		t.Fatalf("since 1500 = %q", got)
+	}
+	if got := strings.Join(serverLogLinesSince(10, 0), ","); got != "old,new" {
+		t.Fatalf("no since = %q", got)
+	}
+	if got := serverLogLinesSince(10, 2500); len(got) != 0 {
+		t.Fatalf("future since = %v", got)
 	}
 }
 

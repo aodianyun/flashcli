@@ -352,9 +352,22 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 	if modelID == "" {
 		modelID = modelIDForRef(refStr)
 	}
-	if fail := s.prepareGateway(r.Context(), refStr, modelID, capability); fail != nil {
+	info, fail := s.prepareGatewayInfo(r.Context(), refStr, modelID, capability)
+	if fail != nil {
 		fail.write(w)
 		return
+	}
+	// Host-owned inference queue: only a Python engine with serve.concurrency=1
+	// queues here. With concurrency > 1 the bundle's own gate owns admission and
+	// the request goes straight through. GET job/status routes keep using the
+	// normal lease path.
+	if r.Method == http.MethodPost && info.InferenceConcurrency == 1 {
+		release, qfail := s.acquireInferenceSlot(r.Context(), refStr, info.InferenceConcurrency, modelID)
+		if qfail != nil {
+			qfail.write(w)
+			return
+		}
+		defer release()
 	}
 	lease, gerr := s.acquireForRequest(r.Context(), refStr, modelID)
 	if gerr != nil {
@@ -375,38 +388,45 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 // prepareGateway applies the auto-pull, serve and capability gates shared by
 // JSON, multipart, and WebSocket routes.
 func (s *Server) prepareGateway(ctx context.Context, refStr, modelID, capability string) *gatewayFailure {
+	_, fail := s.prepareGatewayInfo(ctx, refStr, modelID, capability)
+	return fail
+}
+
+// prepareGatewayInfo is prepareGateway plus the manifest admission metadata
+// (the caller uses InferenceConcurrency for the host inference queue).
+func (s *Server) prepareGatewayInfo(ctx context.Context, refStr, modelID, capability string) (BundleInfo, *gatewayFailure) {
 	if !s.assetsReady(ctx, refStr) && s.preloads().state(refStr) != preloadReady && !s.AutoPull {
-		return &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
+		return BundleInfo{}, &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
 			Message: "model is not preloaded and auto_pull is disabled", Ref: modelID}
 	}
 	ready, jobID, err := s.ensurePreload(ctx, modelID, refStr, "", "", modelref.DeviceTag(s.deviceQueryID(ctx)), false, false)
 	if err != nil {
-		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_preparing", Type: "server_busy",
+		return BundleInfo{}, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_preparing", Type: "server_busy",
 			Message: err.Error(), Ref: modelID, Retry: 5}
 	}
 	if !ready {
-		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_preparing", Type: "server_busy",
+		return BundleInfo{}, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_preparing", Type: "server_busy",
 			Message: "model is being preloaded", Ref: modelID, JobID: jobID, Retry: s.preloadRetryAfter(jobID)}
 	}
 	info, err := s.inspectRef(refStr)
 	if err != nil {
-		return &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
+		return BundleInfo{}, &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
 			Message: "model is not available: " + err.Error(), Ref: modelID}
 	}
 	if info.RunOnly {
-		return &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
+		return BundleInfo{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
 			Message: "bundle has no serve entry", Ref: modelID}
 	}
 	if capability != "" && !hasCapability(info.Capabilities, capability) {
-		return &gatewayFailure{Status: http.StatusBadRequest, Code: "unsupported_capability", Type: "invalid_request_error",
+		return BundleInfo{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "unsupported_capability", Type: "invalid_request_error",
 			Message: fmt.Sprintf("model does not declare %s", capability), Ref: modelID}
 	}
 	if s.Scheduler == nil {
-		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
+		return BundleInfo{}, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
 			Message: "scheduler is not configured", Ref: modelID}
 	}
-	fmt.Fprintf(LogSink(), "gateway ready model=%s capability=%s\n", modelID, capability)
-	return nil
+	serverLogf("gateway ready model=%s capability=%s", modelID, capability)
+	return info, nil
 }
 
 // gatewayFailure is a mapped gateway error.
@@ -637,7 +657,7 @@ func writeGatewayError(w http.ResponseWriter, status int, code, typ, message, mo
 	if jobID != "" {
 		w.Header().Set("X-Flashcli-Preload-Job", jobID)
 	}
-	fmt.Fprintf(LogSink(), "gateway error %d %s model=%s %s\n", status, code, model, message)
+	serverLogf("gateway error %d %s model=%s %s", status, code, model, message)
 	errObj := map[string]any{"message": message, "type": typ, "code": code}
 	if model != "" {
 		errObj["model"] = model
@@ -848,9 +868,18 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 	if modelID == "" {
 		modelID = modelIDForRef(refStr)
 	}
-	if fail := s.prepareGateway(r.Context(), refStr, modelID, "openai.realtime"); fail != nil {
+	info, fail := s.prepareGatewayInfo(r.Context(), refStr, modelID, "openai.realtime")
+	if fail != nil {
 		fail.write(w)
 		return
+	}
+	if info.InferenceConcurrency == 1 {
+		release, qfail := s.acquireInferenceSlot(r.Context(), refStr, info.InferenceConcurrency, modelID)
+		if qfail != nil {
+			qfail.write(w)
+			return
+		}
+		defer release()
 	}
 	lease, gerr := s.acquireForRequest(r.Context(), refStr, modelID)
 	if gerr != nil {

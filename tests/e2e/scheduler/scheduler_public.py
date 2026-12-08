@@ -352,7 +352,7 @@ def common_config() -> dict:
         "log_dir": str(HOME / "logs" / "serve"),
         "resident_start_wait_seconds": 600,
         "queue_timeout_seconds": 3,
-        "queue_max": 16,
+        "queue_max": 64,
         "auto_pull": True,
         "public_host": "127.0.0.1",
     }

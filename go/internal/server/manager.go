@@ -587,6 +587,10 @@ type BundleInfo struct {
 	GPUCount     int
 	ServeOptions []serveopts.Spec
 	Capabilities []string
+	// InferenceConcurrency is the manifest serve.concurrency for a Python engine
+	// serve entry (0 = not host-managed, e.g. native or script). The gateway
+	// queues only when it is exactly 1; > 1 is admitted by the bundle's gate.
+	InferenceConcurrency int
 	// Manifest is the raw parsed manifest, used by scheduler placement.
 	Manifest *manifest.Manifest
 }
@@ -609,15 +613,36 @@ func inspectBundle(refStr string) (BundleInfo, error) {
 	}
 	resourceNeeds := m.Resources()
 	return BundleInfo{
-		Name:         m.Name,
-		RunOnly:      m.EntryFor("serve", variant) == nil,
-		MinVRAMMiB:   resourceNeeds.MinVRAMMiB,
-		MinRAMMiB:    resourceNeeds.MinRAMMiB,
-		GPUCount:     resourceNeeds.GPUCount,
-		ServeOptions: serveopts.FromManifest(m, variant),
-		Capabilities: m.ServeCapabilities(),
-		Manifest:     m,
+		Name:                 m.Name,
+		RunOnly:              m.EntryFor("serve", variant) == nil,
+		MinVRAMMiB:           resourceNeeds.MinVRAMMiB,
+		MinRAMMiB:            resourceNeeds.MinRAMMiB,
+		GPUCount:             resourceNeeds.GPUCount,
+		ServeOptions:         serveopts.FromManifest(m, variant),
+		Capabilities:         m.ServeCapabilities(),
+		InferenceConcurrency: inferenceConcurrency(m, variant),
+		Manifest:             m,
 	}, nil
+}
+
+// inferenceConcurrency returns the manifest serve.concurrency for a Python
+// engine serve entry. The gateway uses it only when the value is exactly 1;
+// native/script serves own their concurrency and return 0.
+func inferenceConcurrency(m *manifest.Manifest, variant string) int {
+	if m == nil {
+		return 0
+	}
+	spec := m.EntryFor("serve", variant)
+	if spec == nil {
+		return 0
+	}
+	if spec.Kind != "" && spec.Kind != "python" {
+		return 0
+	}
+	if spec.Mode != "engine" {
+		return 0
+	}
+	return spec.EffectiveServeConcurrency()
 }
 
 func looksLikeOOM(text string) bool {

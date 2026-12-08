@@ -212,7 +212,7 @@
       <article class="card">
         <h3 data-i18n="ab.notes">说明</h3>
         <ul class="muted small">
-          <li data-i18n="ab.device">device_id 仅用于 FlashHub 出站请求，不会通过公共 API 暴露；设备身份变化会使模型别名缓存失效。</li>
+          <li data-i18n="ab.device">device_id 仅用于 FlashHub 出站请求，不会出现在推理请求中；只有仅 loopback 可访问的 /api/v1/device-info 会为桌面设备信息弹窗返回。设备身份变化会使模型别名缓存失效。</li>
           <li data-i18n="ab.alias">namespace/model 会解析到已缓存的模型版本；只有「重新同步」勾选从 FlashHub 重新解析才会更新。</li>
           <li data-i18n="ab.authNote">默认关闭鉴权；配置 token 后，除 /health、/、/docs、/ui/*、/openapi.yaml 外都需要 X-Flashcli-Token 或 Bearer。</li>
         </ul>

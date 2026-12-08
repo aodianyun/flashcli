@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FlashServer local API
-  version: 1.1.1.20261207
+  version: 1.1.2.20261108
   description: |
     Local, single-user model scheduler served by `flashserver` on
     `http://localhost:8790`. Two namespaces share the port: `/v1/*` is the
@@ -24,7 +24,9 @@ info:
     `X-Flashcli-Version` to choose. Responses echo the requested model id. The
     only place a client can see a resolved bundle ref is the `bundle_ref` field
     in `/api/v1/models` (display/diagnostics). The internal FlashHub `device_id`
-    is never sent to or returned by clients.
+    is never sent in inference requests or returned by inference responses; only
+    the loopback-only `GET /api/v1/device-info` returns it for the local desktop
+    diagnostics dialog.
 
     Authentication is disabled by default. When the configuration contains a
     `token`, every endpoint except `/health`, `/`, `/docs`, `/ui/*`,
@@ -623,6 +625,49 @@ paths:
                   cgroup_memory_used_bytes: { type: integer, format: int64 }
                   cgroup_cpu_cores: { type: number }
                   vram_headroom_mib: { type: integer }
+  /api/v1/device-info:
+    get:
+      summary: Local device identity and hardware diagnostics
+      description: |
+        Loopback-only. This is the only endpoint that returns the internal
+        FlashHub `device_id` and the exact device-report payload the daemon
+        sends to FlashHub (including optional DMI hardware vendor/model/serial);
+        it exists for the desktop Settings → About → 设备信息 dialog. Remote
+        callers receive `403`. Never send these values in inference requests or
+        to FlashHub clients.
+      responses:
+        '200':
+          description: Device identity plus the FlashHub report payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_id: { type: string, description: Internal FlashHub device id (local diagnostics only) }
+                  device_id_source: { type: string, description: configured | env | smbios | machine-id | derived | ... }
+                  device_kind: { type: string, description: gpu | cpu | override }
+                  gpu_model: { type: string, description: Normalized runtime key reported to FlashHub }
+                  hostname: { type: string }
+                  os: { type: string }
+                  arch: { type: string }
+                  kernel: { type: string }
+                  version: { type: string }
+                  wsl: { type: boolean }
+                  flashhub_report:
+                    type: object
+                    description: Exact PUT /devices/{device_id} body (optional fields omitted)
+                    properties:
+                      gpu_model: { type: string }
+                      device_name: { type: string }
+                      cli_version: { type: string }
+                      hardware:
+                        type: object
+                        properties:
+                          vendor: { type: string }
+                          model: { type: string }
+                          serial: { type: string }
+        '403':
+          $ref: '#/components/responses/Error'
   /api/v1/scheduler:
     get:
       summary: Scheduler state and per-ref placement answers
@@ -1461,7 +1506,10 @@ components:
             idle_stop_seconds: { type: integer }
             resident_start_wait_seconds: { type: integer }
             queue_timeout_seconds: { type: integer }
-            queue_max: { type: integer }
+            queue_max:
+              type: integer
+              default: 64
+              description: Maximum queued requests (placement plus inference waiters across models).
             auto_pull: { type: boolean }
             cpu_fallback: { type: string, enum: [no-gpu-runtime, disabled] }
         server:

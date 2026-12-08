@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"strings"
@@ -115,7 +114,7 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 		}
 		if removed {
 			total += freed
-			fmt.Fprintf(LogSink(), "clean %s removed=true freed=%d\n", requested, freed)
+			serverLogf("clean %s removed=true freed=%d", requested, freed)
 			results = append(results, cleanResult{
 				Model:         modelID,
 				Removed:       true,
@@ -129,7 +128,7 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 			skip = "not_cached"
 		}
 		results = append(results, cleanResult{Model: modelID, Skipped: skip})
-		fmt.Fprintf(LogSink(), "clean %s skipped: %s\n", requested, skip)
+		serverLogf("clean %s skipped: %s", requested, skip)
 	}
 	s.invalidateWSSnapshots()
 	writeJSON(w, http.StatusOK, map[string]any{"results": results, "freed_bytes": total})
@@ -154,7 +153,7 @@ func (s *Server) cleanStorage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	fmt.Fprintf(LogSink(), "clean shared %v freed=%d\n", req.Targets, freed)
+	serverLogf("clean shared %v freed=%d", req.Targets, freed)
 	s.invalidateWSSnapshots()
 	writeJSON(w, http.StatusOK, map[string]any{"freed_bytes": freed, "targets": req.Targets})
 }

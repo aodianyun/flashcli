@@ -80,7 +80,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w}
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				fmt.Fprintf(LogSink(), "panic %s %s: %v\n%s\n", r.Method, r.URL.Path, recovered, debug.Stack())
+				serverLogf("panic %s %s: %v\n%s", r.Method, r.URL.Path, recovered, debug.Stack())
 				if rec.status == 0 && !rec.hijacked {
 					http.Error(rec, "internal server error", http.StatusInternalServerError)
 				}
@@ -102,22 +102,29 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && status < http.StatusBadRequest {
 			return
 		}
-		query := ""
+		path := r.URL.Path
 		if r.URL.RawQuery != "" {
-			query = "?" + redactQuery(r.URL.RawQuery)
+			path += "?" + redactQuery(r.URL.RawQuery)
+		}
+		host := r.Host
+		if host == "" {
+			host = "-"
+		}
+		duration := time.Since(start).Round(time.Millisecond)
+		if duration <= 0 {
+			duration = time.Microsecond
 		}
 		line := fmt.Sprintf(
-			"api %s %s%s -> %d (%s, %dB)",
-			r.Method, r.URL.Path, query, status,
-			time.Since(start).Round(time.Millisecond), rec.bytes,
+			"api host=%s method=%s status=%d path=%s duration=%s bytes=%d",
+			host, r.Method, status, path, duration, rec.bytes,
 		)
 		if request != "" {
-			line += " | " + request
+			line += " body=" + request
 		}
-		if status >= http.StatusBadRequest && rec.body.Len() > 0 {
-			line += " | response=" + compactJSON(rec.body.Bytes())
+		if rec.body.Len() > 0 {
+			line += " resp=" + compactJSON(rec.body.Bytes())
 		}
-		fmt.Fprintln(LogSink(), line)
+		serverLogln(line)
 	})
 }
 
