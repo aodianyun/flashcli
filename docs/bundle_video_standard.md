@@ -22,7 +22,7 @@ One bundle serves one video model through one execution implementation. §10 con
 | `POST /v1/videos` JSON + multipart parsing into `VideoRequest` | `ServeEngine.create_video()` — validate, render, persist |
 | `GET /v1/videos`, `GET/DELETE /v1/videos/{id}`, `GET /v1/videos/{id}/content` | `list_videos` / `get_video` / `delete_video` / `download_video` |
 | `limit` validation and list slicing, `object` defaults, `video/mp4` response | Job store on disk, MP4 encoding |
-| Concurrency gate (`429 rate_limit_error`), error envelope | Request extension validation (`400` / `413`) |
+| Inference queue for `serve.concurrency == 1` (`429 queue_full` only when full), error envelope | Request extension validation (`400` / `413`) |
 
 So a video bundle is: **manifest + `serve.py` (`ServeEngine`) + `job_store.py` + `video_encode.py` + `engine.py` (model maths)**.
 
@@ -90,7 +90,7 @@ Facts the bundle must design around:
 Consequences (all intended):
 
 - The gateway lease and the inference slot are held for the whole render, so the scheduler cannot idle-stop or evict the model mid-render and VRAM accounting stays correct.
-- `status: "queued"` is never returned by a conforming bundle; the queue is the host gate (`429 rate_limit_error`, `Retry-After: 5`) and the flashserver scheduler (`429 queue_full`).
+- `status: "queued"` is never returned by a conforming bundle; requests wait in the host FIFO inference queue (bounded by `queue_max`, default 64; a full queue returns `429 queue_full` with `Retry-After: 5`).
 - A client that disconnects or times out does not cancel the render; the finished job is discoverable through `GET /v1/videos`.
 - `GET /v1/videos/{id}` during a render (another connection) returns the persisted `in_progress` job with current `progress`.
 
@@ -177,7 +177,7 @@ Rules: coerce `str` → `int`/`float` (multipart sends strings), out-of-range �
 | Invalid/unsupported field | `HTTPException(400, "…")` | `400` + `{"error": {…, "type": "invalid_request_error"}}` |
 | Oversized reference | `HTTPException(413, "…")` | `413` + `{"error": {…, "code": "request_too_large"}}` |
 | Any other exception escaping `create_video` | — | `500` + `{"error": {…}}` with a fixed message (details go to the log) |
-| Inference slot busy | (host) | `429 rate_limit_error`, `Retry-After: 5` |
+| Inference slot busy | (host) | Queued in the host FIFO queue; `429 queue_full`, `Retry-After: 5` when the queue is full |
 | Unknown id in get/download/delete | `KeyError` | `404` + `{"error": {…, "type": "invalid_request_error"}}` |
 
 Use a plain string `detail`; the host renders the single OpenAI error envelope. Do not invent a second envelope.

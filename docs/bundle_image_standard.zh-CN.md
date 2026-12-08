@@ -22,7 +22,7 @@
 | `POST /v1/images/generations` 的 JSON 与 `POST /v1/images/{edits,variations}` 的 multipart 解析为 `ImageGenerationRequest` | `ServeEngine.generate_images()`——校验、生成 `n` 张图、编码 |
 | 响应结构 `{created, data:[{url\|b64_json, revised_prompt?}], usage}`、`data:` URL 拼装 | 在 `ImageGenerationResult` 中返回编码后的图像字节与媒体类型 |
 | 按路由的能力门控（`400 unsupported_capability`） | 请求字段与扩展字段校验（`400` / `413`） |
-| Concurrency gate (`429 rate_limit_error`), error envelope | — |
+| `serve.concurrency == 1` 推理队列（仅队列满时 `429 queue_full`）、错误封装 | — |
 
 因此，一个图像 bundle 由 **manifest + `serve.py`（`ServeEngine`）+ `image_encode.py` + `engine.py`（模型数学）** 组成。没有任务存储，也没有持久化状态。
 
@@ -88,7 +88,7 @@ bundle 设计必须基于以下事实：
 由此带来的结果（均为预期行为）：
 
 - 租约与推理槽覆盖整个请求，调度器不会在生成过程中空闲停止或驱逐模型，显存核算保持正确。
-- 并发请求在宿主门控（`429 rate_limit_error`，`Retry-After: 5`）与 flashserver 调度器（`429 queue_full`）处排队。不要在生成外再加锁。
+- `serve.concurrency == 1` 时并发请求进入宿主 FIFO 推理队列（上限 `queue_max`，默认 64；仅队列满时返回 `429 queue_full` 与 `Retry-After: 5`）。不要在生成外再加锁。
 - 客户端断开连接不会取消生成，结果被丢弃，之后也无法再取回。
 - 任何从 `generate_images` 抛出的异常（包括 CUDA OOM）都会变成 `500 {"detail": "image generation failed: …"}`。不存在部分结果：要么返回全部 `n` 张图，要么请求失败。
 
@@ -171,7 +171,7 @@ from flashcli_bundle.protocol import ImageGenerationRequest, ImageGenerationResu
 | 输入图像或掩码过大 | `HTTPException(413, "…")` | `413` + `{"error": {…, "code": "request_too_large"}}` |
 | 其他任何从 `generate_images` 抛出的异常 | — | `500` + `{"error": {…}}`，消息固定（详情只进日志） |
 | 返回值不是 `ImageGenerationResult` | （宿主） | `500` |
-| 推理槽忙 | （宿主） | `429 rate_limit_error`，`Retry-After: 5` |
+| 推理槽忙 | （宿主） | 进入宿主 FIFO 队列；队列满时 `429 queue_full`，`Retry-After: 5` |
 | 路由能力未声明 | （网关） | `400 unsupported_capability` |
 | 缺少 `model` | （网关） | `400 model_required` |
 
