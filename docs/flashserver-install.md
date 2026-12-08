@@ -121,7 +121,7 @@ headless checks.
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "queue_timeout_seconds": 30,
-  "queue_max": 16,
+  "queue_max": 64,
   "auto_pull": true,
   "cpu_fallback": "no-gpu-runtime"
 }
@@ -137,7 +137,8 @@ headless checks.
   when configured, still counts starting models. Applications call the gateway
   and share the same scheduler.
 - `idle_stop_seconds` (default 600) stops residents with no leases;
-  `queue_timeout_seconds`/`queue_max` bound waiting; `auto_pull` (default true)
+  `queue_timeout_seconds` bounds placement waiting and `queue_max` (default 64)
+  bounds placement plus per-model inference waiters; `auto_pull` (default true)
   preloads an absent model in the background; `cpu_fallback` is
   `no-gpu-runtime` (default) or `disabled`.
 - WSL defaults: `addr=0.0.0.0:8790`, `public_host=localhost`. `serve_host` is

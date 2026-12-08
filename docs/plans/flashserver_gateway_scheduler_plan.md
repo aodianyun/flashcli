@@ -16,6 +16,9 @@ The only remaining delivery item is a real category bundle that exercises a
 custom `/v1/*` route end to end; the custom-path acceptance currently uses a
 real `ServeEngine` fixture. The milestone text below remains the delivery
 record and the rules new changes must keep following.
+The future resident-affinity/aging scheduling work is tracked separately in
+[model_scheduling_optimization_plan.md](model_scheduling_optimization_plan.md)
+(discussion only).
 
 ## 1. Goal
 

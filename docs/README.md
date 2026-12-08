@@ -43,6 +43,7 @@ every file to its audience and content.
 | [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) | contributors / integrators | **Authoritative** flashserver `/v1` OpenAI gateway, `/api/v1` management, preload/unload, scheduler, placement |
 | [device_identity_spec.md](device_identity_spec.md) | contributors / integrators | **Authoritative** internal FlashHub device identity and upstream model-id to bundle-ref mapping |
 | [plans/flashserver_gateway_scheduler_plan.md](plans/flashserver_gateway_scheduler_plan.md) | maintainers | Delivery plan and mandatory compliance rules for the gateway/scheduler |
+| [plans/model_scheduling_optimization_plan.md](plans/model_scheduling_optimization_plan.md) | maintainers | Future resident-affinity/aging model scheduling policy (discussion only) |
 | [architecture.md](architecture.md) | contributors | Runtime flow, local service stack, host vs bundle, caches, directory layout |
 | [module_layers.md](module_layers.md) | contributors | Host / infer / protocol ownership and the Go package map |
 | [plans/flashhub-download-reliability.md](plans/flashhub-download-reliability.md) | contributors | FlashHub Bundle validation, retries, temporary-file cleanup, and limitations |

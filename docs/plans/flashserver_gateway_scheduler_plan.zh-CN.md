@@ -7,7 +7,7 @@
 
 ## 0. 状态（2026-12-02）
 
-M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 验收覆盖。FlashHub 上游 model id 与内部设备身份见 [../device_identity_spec.zh-CN.md](../device_identity_spec.zh-CN.md) 与 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)。唯一剩余的交付项是发布一个真实分类 bundle，端到端验证自定义 `/v1/*` 路由（当前自定义路径验收使用真实 `ServeEngine` fixture）。下面的章节仍是交付记录，也是后续改动必须遵守的规则。
+M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 验收覆盖。FlashHub 上游 model id 与内部设备身份见 [../device_identity_spec.zh-CN.md](../device_identity_spec.zh-CN.md) 与 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)。唯一剩余的交付项是发布一个真实分类 bundle，端到端验证自定义 `/v1/*` 路由（当前自定义路径验收使用真实 `ServeEngine` fixture）。下面的章节仍是交付记录，也是后续改动必须遵守的规则。后续的 resident 亲和/老化调度工作单独记录在 [model_scheduling_optimization_plan.zh-CN.md](model_scheduling_optimization_plan.zh-CN.md)（仅讨论）。
 
 ## 1. 目标
 

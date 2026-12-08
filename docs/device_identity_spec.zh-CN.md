@@ -2,19 +2,19 @@
 
 <p align="right"><a href="device_identity_spec.md">English</a> · <strong>简体中文</strong></p>
 
-本文定义 flashserver 内部使用的 FlashHub 设备身份，以及对外模型 ID 的映射规则。设备身份不暴露给客户端。
+本文定义 flashserver 内部使用的 FlashHub 设备身份，以及对外模型 ID 的映射规则。设备身份不会发送给 FlashHub 客户端；本机 desktop 可通过仅 loopback 可访问的 `GET /api/v1/device-info` 诊断接口读取。
 
 ## 1. 两个不同概念
 
 | 名称 | 可见性 | 用途 |
 |---|---|---|
 | `device_uuid` | 仅内部 | 稳定主机身份原料，不发送给 FlashHub |
-| `device_id` | 仅内部 | 不透明的 `flc_...`，用于 `/devices/{id}` 与模型 catalog 的 `device_id` 查询 |
+| `device_id` | 仅内部；仅本机 desktop 可读 | 不透明的 `flc_...`，用于 `/devices/{id}` 与模型 catalog 的 `device_id` 查询；只由仅 loopback 可访问的 `GET /api/v1/device-info` 返回 |
 | `gpu_uuid` | 仅内部 | 物理 GPU 身份，参与 device_id 哈希 |
 | `gpu_model` | 会上报 | 规范化 GPU 型号，如 `sm89-cu130-linux-x86_64` |
-| `hardware` | 会上报（非身份） | 原始 DMI vendor/model/serial，交给 FlashHub 归一；不会通过公开 API 暴露 |
+| `hardware` | 会上报；仅本机 desktop 可读 | 原始 DMI vendor/model/serial，交给 FlashHub 归一；只由仅 loopback 可访问的 `GET /api/v1/device-info` 诊断接口返回（不会出现在推理请求/响应中） |
 
-外部客户端不发送、也不接收 `device_id`。desktop 和 OpenAI 客户端只访问 flashserver；只有 flashserver 访问 FlashHub。
+外部客户端不发送 `device_id`。本机 desktop 可通过仅 loopback 可访问的 `GET /api/v1/device-info` 诊断接口读取；OpenAI 客户端及其他远程调用方不会收到。只有 flashserver 访问 FlashHub。
 
 ## 2. device_id 生成
 
@@ -107,7 +107,7 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 - 目录：`GET /api/v1/models/{namespace}/{model}?device_id=<id>`（可再加 `version`/`repo`）；无 ID 时不带该参数。
   FlashHub 返回设备未绑定（`organization_id: 0`）时模型列表为空，不回退到公共目录。
 - 上报失败不阻塞网关。
-- 错误/日志里的 FlashHub URL 会脱敏内部 `device_id`（`device_id=redacted`、`/devices/redacted`）；公开 API 永不返回。
+- 错误/日志里的 FlashHub URL 会脱敏内部 `device_id`（`device_id=redacted`、`/devices/redacted`）；推理响应永不返回。只有仅 loopback 可访问的 `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回 `device_id` 以及完整的 device-report 载荷（含可选的 DMI 硬件字段）。
 - device_id 变化时清空模型 alias 缓存。
 
 ## 9. 模型映射

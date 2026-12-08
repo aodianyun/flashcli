@@ -319,7 +319,8 @@ bundle ref 才是缓存 key 和调度 key，不是展示名。
 - 转发前剥离 `model` query；path 和 body（包括 body/form 中原始的 `model`
   值）原样转发。解析后的 ref 只用于缓存、调度、租约和诊断。
 - custom JSON body 可以是数组或标量；只有对象中的字符串 `model` 才作为选择器。
-- `device_id` 只存在于 flashserver 内部，不出现在这些请求中。
+- `device_id` 只存在于 flashserver 内部，不出现在这些请求或推理响应中。仅 loopback 可访问的
+  `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回它。
 - child 自己的 `model_id` 不参与路由；网关会把字符串响应 `model` 回显为请求值。
 
 ## 7. auto-pull 与 Retry-After
@@ -359,6 +360,23 @@ resident start 同样处理：
 
 队列耗尽返回 `429 queue_full`，`Retry-After` 按队列策略。OpenAI SDK 本身会重试
 `429`/`5xx` 并遵守 `Retry-After`。
+
+### 7.1 推理并发队列
+
+host 推理队列只用于声明了（或默认）`serve.concurrency == 1` 的 Python engine。该唯一槽位
+忙碌时，新的推理请求进入 FIFO 等待队列，而不是立即转发给子进程并失败。槽位释放或客户端
+断开后等待结束。
+
+`serve.concurrency > 1` 时，准入由 bundle 的 serve gate 负责：网关获取 lease 后直接转发，
+不再增加第二层 host 队列。
+
+- 等待队列由 `queue_max` 限制（默认 `64`，跨模型共享）。队列已满时返回
+  `429 queue_full`，`Retry-After: 5`。
+- 队列覆盖推理 POST 和 realtime 会话；只读的 job/status 路由仍正常获取 lease，不占用
+  推理槽位。
+- native / script serve 不由 host 限流，由它们自己管理并发。
+- 子进程仍保留自己的 gate 作为兜底；`concurrency == 1` 时正常请求由 host 队列保护，
+  客户端不应再看到子进程的 `429 rate_limit_exceeded`。
 
 ## 8. 资源契约
 
@@ -418,7 +436,7 @@ GPU runtime 必填：
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "queue_timeout_seconds": 30,
-  "queue_max": 16,
+  "queue_max": 64,
   "auto_pull": true,
   "cpu_fallback": "no-gpu-runtime"
 }
@@ -434,6 +452,8 @@ GPU runtime 必填：
 - `idle_stop_seconds` 默认 600，也可通过 `PATCH /api/v1/settings`
   （`scheduler.idle_stop_seconds`，0 关闭）在运行时修改；覆盖值保存在
   `$FLASHCLI_HOME/flashserver/settings.json`，优先于配置文件，无需重启或 root。
+- `queue_max` 默认 64，同时限制 placement 等待者和跨模型的推理等待者；
+  `queue_timeout_seconds` 默认 30，作用于 placement 等待。
 - 启动时校验配置，非法值直接失败。
 
 ## 10. 应用与桌面契约

@@ -38,7 +38,9 @@ Authentication is off by default. With a token, every path except `/health`, `/`
   (`flashcli-bundle/<name>:<version>` or `xym/...:version`) is an internal
   cache/routing key and is rejected; callers never provide it. flashserver
   resolves the model id internally.
-- `device_id` is internal to flashserver and never appears in public requests or responses.
+- `device_id` is internal to flashserver and never appears in inference requests or
+  responses. The loopback-only `GET /api/v1/device-info` returns it for the local
+  desktop diagnostics dialog.
 - Short names without a namespace, user aliases, and explicit `latest` are not
   supported; use a FlashHub `namespace/model`.
 - The scheduler preloads missing assets and starts/stops residents internally.
@@ -76,7 +78,7 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 | Models | `GET /api/v1/models`, `POST /api/v1/models/preload`, `POST /api/v1/models/unload`, `POST /api/v1/models/clean` | Schema in [openapi.yaml](../go/internal/server/openapi.yaml) |
 | Model options | `GET/PUT/DELETE /api/v1/models/options` | `serve_options` + saved host/port, see [flashserver-desktop.md](flashserver-desktop.md#startup-parameters-and-lan-access) |
 | Jobs | `GET /api/v1/jobs/{id}`, `GET /api/v1/jobs/{id}/events`, `POST /api/v1/jobs/{id}/cancel` | Async job handles for preload, install/prepare/setup; model jobs carry `model`, app jobs carry `app`; progress text names the model id (never an internal bundle ref) and also streams over `/api/v1/ws` |
-| System | `GET /api/v1/system`, `GET /api/v1/gpu`, `GET /api/v1/gpu/history`, `GET /api/v1/system/history`, `GET /api/v1/resources`, `GET /api/v1/devices`, `GET /api/v1/scheduler`, `GET /api/v1/storage` | Telemetry, device inventory, and placement answers |
+| System | `GET /api/v1/system`, `GET /api/v1/gpu`, `GET /api/v1/gpu/history`, `GET /api/v1/system/history`, `GET /api/v1/resources`, `GET /api/v1/devices`, `GET /api/v1/device-info`, `GET /api/v1/scheduler`, `GET /api/v1/storage` | Telemetry, device inventory/identity, and placement answers |
 | Logs | `GET /api/v1/logs`, `GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`; the server log keeps API calls and one line per job phase, not download/install progress |
 | Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/tags`, `GET /api/v1/catalog/{namespace}/{model}` | FlashHub proxy; flashserver applies its internal device filter; an unbound device gets an empty list |
 | Settings | `GET /api/v1/settings`, `PATCH /api/v1/settings` | Typed global settings; `writable` lists mutable fields (`mirror.enabled`, `scheduler.idle_stop_seconds`) |
@@ -116,6 +118,11 @@ Per-model host/port/serve options stay under `/models/options`.
 - `GET /api/v1/devices` returns the WSL-visible inventory: NVIDIA dGPUs
   (`nvidia-smi`), the CPU, RAM, and cgroup limits. iGPU/AMD/Windows-native
   devices are out of scope.
+- `GET /api/v1/device-info` is loopback-only and returns the device identity
+  (`device_id`, `gpu_model`, source/kind) plus the exact FlashHub device-report
+  payload (including optional DMI hardware vendor/model/serial) for the desktop
+  Settings → About dialog. Remote callers get `403`; inference requests and
+  responses never carry these values.
 - `GET /api/v1/scheduler` returns resident models, slot counts,
   queue/reservations, and one `ResourceRequirement` per cached serve bundle:
   which GPU runtime cells match, which devices satisfy `gpu_count` and the

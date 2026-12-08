@@ -111,7 +111,7 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "queue_timeout_seconds": 30,
-  "queue_max": 16,
+  "queue_max": 64,
   "auto_pull": true,
   "cpu_fallback": "no-gpu-runtime"
 }
@@ -124,8 +124,9 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
   （`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留）。若配置了槽位上限，正在启动的模型仍
   计入。应用调用网关，与模型页共享同一调度器。
 - `idle_stop_seconds`（默认 600）停止无 lease 的 resident；
-  `queue_timeout_seconds`/`queue_max` 限制排队；`auto_pull`（默认 true）在后台准备
-  缺失模型；`cpu_fallback` 为 `no-gpu-runtime`（默认）或 `disabled`。
+  `queue_timeout_seconds` 限制 placement 等待，`queue_max`（默认 64）同时限制
+  placement 和单模型推理等待者；`auto_pull`（默认 true）在后台准备缺失模型；
+  `cpu_fallback` 为 `no-gpu-runtime`（默认）或 `disabled`。
 - WSL 默认：`addr=0.0.0.0:8790`、`public_host=localhost`。`serve_host` 为遗留字段，
   已忽略：child serve 始终绑定 loopback，只由网关访问。Windows 通过 localhost 转发
   访问服务。
