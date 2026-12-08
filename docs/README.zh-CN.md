@@ -42,6 +42,7 @@
 | [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) | 贡献者 / 集成方 | **权威** flashserver `/v1` OpenAI 网关、`/api/v1` 管理面、preload/unload、调度与 placement |
 | [device_identity_spec.zh-CN.md](device_identity_spec.zh-CN.md) | 贡献者 / 集成方 | **权威** 内部 FlashHub 设备身份与上游 model id → bundle ref 映射 |
 | [plans/flashserver_gateway_scheduler_plan.zh-CN.md](plans/flashserver_gateway_scheduler_plan.zh-CN.md) | 维护者 | 网关/调度交付计划与强制遵守规则 |
+| [plans/model_startup_speed_plan.zh-CN.md](plans/model_startup_speed_plan.zh-CN.md) | 维护者 / bundle 作者 | 通过 prepared checkpoint 与准备缓存降低模型启动时间的方案 |
 | [plans/model_scheduling_optimization_plan.zh-CN.md](plans/model_scheduling_optimization_plan.zh-CN.md) | 维护者 | 后续模型亲和/老化调度策略（仅讨论） |
 | [architecture.zh-CN.md](architecture.zh-CN.md) | 贡献者 | 运行时流程、本地服务栈、host 与 bundle、缓存、目录布局 |
 | [module_layers.zh-CN.md](module_layers.zh-CN.md) | 贡献者 | host / infer / protocol 归属与 Go 包地图 |
