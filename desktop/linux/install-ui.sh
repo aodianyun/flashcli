@@ -13,4 +13,12 @@ fi
 install -Dm755 "$here/ui/flashcli-desktop" "$prefix/bin/flashcli-desktop"
 install -Dm644 "$here/ui/flashcli-desktop.png" "$prefix/share/icons/hicolor/256x256/apps/flashcli-desktop.png"
 install -Dm644 "$here/ui/flashcli-desktop.desktop" "$prefix/share/applications/flashcli-desktop.desktop"
+# Refresh the launcher/icon caches so a user install shows its icon without a
+# logout. These tools are optional outside a desktop image.
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q "$prefix/share/applications" || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f "$prefix/share/icons/hicolor" || true
+fi
 echo "installed flashcli-desktop into $prefix"

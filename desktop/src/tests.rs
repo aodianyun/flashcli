@@ -861,6 +861,23 @@ fn app_log_tail_returns_the_last_lines() {
 }
 
 #[test]
+fn log_search_filters_case_insensitively_and_counts() {
+    let text = "api GET /api/v1/apps -> 404\napp install done\nNoise line\n";
+    let (all, total, matched) = log_lines_matching(text, "  ");
+    assert_eq!(all, text);
+    assert_eq!((total, matched), (3, 3));
+
+    let (visible, total, matched) = log_lines_matching(text, "INSTALL");
+    assert_eq!(total, 3);
+    assert_eq!(matched, 1);
+    assert_eq!(visible, "app install done");
+
+    let (empty, _, matched) = log_lines_matching(text, "missing");
+    assert!(empty.is_empty());
+    assert_eq!(matched, 0);
+}
+
+#[test]
 fn settings_tolerate_missing_optional_fields() {
     let s: Settings = serde_json::from_str(r#"{"dark":true}"#).unwrap();
     assert!(s.dark);
