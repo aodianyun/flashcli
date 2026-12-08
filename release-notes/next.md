@@ -1,4 +1,4 @@
-# flashcli 1.1.2.20261108
+# flashcli 1.1.2.20261208
 
 **Device diagnostics, predictable single-slot inference, and cleaner logs.**
 
@@ -16,4 +16,4 @@
 - **Model log polling**: serve logs are refreshed only while the model is active; a missing log no longer produces a 404 every second.
 - **Desktop layout and cursor**: action buttons use consistent sizes, constrained panes/table columns stay inside narrow and high-DPI windows, and the OS cursor stays visible while it is over the window.
 
-**Full Changelog**: https://github.com/aodianyun/flashcli/compare/v1.1.1.20261207...v1.1.2.20261108
+**Full Changelog**: https://github.com/aodianyun/flashcli/compare/v1.1.1.20261207...v1.1.2.20261208
