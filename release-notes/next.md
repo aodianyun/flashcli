@@ -1,6 +1,6 @@
 # flashcli 1.1.2.20261208
 
-**Device diagnostics, predictable single-slot inference, and cleaner logs.**
+**Device diagnostics, predictable single-slot inference, cleaner logs, and reliable installer checksums.**
 
 ## Features
 
@@ -15,5 +15,6 @@
 - **App install polling**: the desktop no longer probes `/status` for an uninstalled app or while a desktop job is already reporting progress, removing repeated expected 404s.
 - **Model log polling**: serve logs are refreshed only while the model is active; a missing log no longer produces a 404 every second.
 - **Desktop layout and cursor**: action buttons use consistent sizes, constrained panes/table columns stay inside narrow and high-DPI windows, and the OS cursor stays visible while it is over the window.
+- **Installer checksums**: `install.sh` and `install_linux.sh` accept binary-mode `sha256sum` lines (`hash *name`), and release/build manifests are normalized, so a Windows-built manifest no longer fails installation because the asset is "not listed in sha256sums.txt".
 
 **Full Changelog**: https://github.com/aodianyun/flashcli/compare/v1.1.1.20261207...v1.1.2.20261208
