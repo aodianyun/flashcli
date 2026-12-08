@@ -88,16 +88,16 @@ func (j *Job) emit(phase, message string) {
 	// The full event stream stays available to jobs/SSE/WebSocket clients.
 	switch {
 	case logProgress:
-		fmt.Fprintf(LogSink(), "%s %s [%s] %s\n", j.Type, j.Ref, phase, message)
+		serverLogf("%s %s [%s] %s", j.Type, j.Ref, phase, message)
 	case logPhase:
 		detail := message
 		if looksLikeProgress(detail) {
 			detail = ""
 		}
 		if detail == "" {
-			fmt.Fprintf(LogSink(), "%s %s [%s]\n", j.Type, j.Ref, phase)
+			serverLogf("%s %s [%s]", j.Type, j.Ref, phase)
 		} else {
-			fmt.Fprintf(LogSink(), "%s %s [%s] %s\n", j.Type, j.Ref, phase, detail)
+			serverLogf("%s %s [%s] %s", j.Type, j.Ref, phase, detail)
 		}
 	}
 	if j.onEvent != nil {
@@ -176,7 +176,7 @@ func (j *Job) finish(err error) {
 	}
 	j.subs = nil
 	j.mu.Unlock()
-	fmt.Fprintf(LogSink(), "%s %s [%s] %s\n", j.Type, j.Ref, ev.Phase, oneLine(ev.Message))
+	serverLogf("%s %s [%s] %s", j.Type, j.Ref, ev.Phase, oneLine(ev.Message))
 	if j.onEvent != nil {
 		j.onEvent(state, ev)
 	}
@@ -274,7 +274,7 @@ func (m *JobManager) Start(ctx context.Context, typ, target string, run func(con
 	}
 	m.jobs[j.ID] = j
 	m.mu.Unlock()
-	fmt.Fprintf(LogSink(), "%s %s [start]\n", typ, target)
+	serverLogf("%s %s [start]", typ, target)
 
 	go func() {
 		runCtx, cancel := context.WithCancel(ctx)

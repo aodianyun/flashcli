@@ -7,11 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/aodianyun/flashcli/go/internal/modelview"
-	"io"
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -93,6 +91,9 @@ type Server struct {
 	Scheduler *Scheduler
 	// Inspect optionally overrides bundle admission metadata (tests).
 	Inspect func(string) (BundleInfo, error)
+	// inferenceMu guards the lazily built per-model inference wait queues.
+	inferenceMu sync.Mutex
+	inference   *inferenceQueues
 
 	// Preload persists explicit disk-preload intent across restarts.
 	Preload *preloadStore
@@ -152,7 +153,7 @@ func New(addr string) *Server {
 		IdleStopSeconds:          600,
 		ResidentStartWaitSeconds: 10,
 		QueueTimeoutSeconds:      30,
-		QueueMax:                 16,
+		QueueMax:                 64,
 		AutoPull:                 true,
 		CPUFallback:              "no-gpu-runtime",
 	}
@@ -186,6 +187,9 @@ func (s *Server) buildScheduler() {
 		Inspect:             inspectBundle,
 		Notify:              s.residentEvent,
 	})
+	s.inferenceMu.Lock()
+	s.inference = newInferenceQueues(s.QueueMax)
+	s.inferenceMu.Unlock()
 	if s.idleStopOverride {
 		// NewScheduler maps the zero value to the 600 s default; a stored 0
 		// override means "disabled", so apply it after construction.
@@ -197,7 +201,7 @@ func (s *Server) residentEvent(event string, data map[string]any) {
 	if event == "" {
 		return
 	}
-	fmt.Fprintf(LogSink(), "resident %s %v\n", event, data)
+	serverLogf("resident %s %v", event, data)
 	s.invalidateWSSnapshots()
 	s.broadcastWS(map[string]any{"type": "resident", "event": event, "data": data})
 }
@@ -249,6 +253,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/settings", s.patchSettings)
 	mux.HandleFunc("GET /api/v1/resources", s.resources)
 	mux.HandleFunc("GET /api/v1/devices", s.devices)
+	mux.HandleFunc("GET /api/v1/device-info", s.deviceInfo)
 	mux.HandleFunc("GET /api/v1/scheduler", s.scheduler)
 	mux.HandleFunc("GET /api/v1/gpu", s.gpuStatus)
 	mux.HandleFunc("GET /api/v1/gpu/history", s.gpuHistory)
@@ -310,7 +315,7 @@ func (s *Server) Run(ctx context.Context) error {
 	InitLogFile(filepath.Join(paths.Home(), "logs", "flashserver.log"))
 	// Keep standard-library logs (device identity, manager persistence, panics
 	// recovered by handlers) in the same persisted file the console shows.
-	log.SetOutput(io.MultiWriter(os.Stderr, LogSink()))
+	log.SetOutput(LogWriter())
 	log.SetFlags(log.LstdFlags)
 	s.startGPUHistory(ctx)
 	s.reconcilePreloads(ctx)

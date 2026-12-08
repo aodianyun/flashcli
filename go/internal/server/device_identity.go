@@ -88,6 +88,20 @@ func reportModel(identity deviceIdentity) string {
 	return preflight.HostEnvKeyFor("", "", "")
 }
 
+// deviceReport builds the payload published to FlashHub for this identity.
+func (s *Server) deviceReport(ctx context.Context, identity deviceIdentity) flashhub.DeviceReport {
+	hostname, _ := os.Hostname()
+	hardware := device.HardwareInfo(ctx)
+	return flashhub.DeviceReport{
+		GPUModel:       reportModel(identity),
+		DeviceName:     hostname,
+		CLIVersion:     version.Version,
+		HardwareVendor: hardware.Vendor,
+		HardwareModel:  hardware.Model,
+		HardwareSerial: hardware.Serial,
+	}
+}
+
 // reportDevice publishes this host's binding facts to FlashHub. The id is
 // idempotent; failures are logged and never block the gateway.
 func (s *Server) reportDevice(ctx context.Context) {
@@ -98,20 +112,10 @@ func (s *Server) reportDevice(ctx context.Context) {
 	if identity.ID == "" {
 		return
 	}
-	hostname, _ := os.Hostname()
-	gpuModel := reportModel(identity)
-	hardware := device.HardwareInfo(ctx)
-	report := flashhub.DeviceReport{
-		GPUModel:       gpuModel,
-		DeviceName:     hostname,
-		CLIVersion:     version.Version,
-		HardwareVendor: hardware.Vendor,
-		HardwareModel:  hardware.Model,
-		HardwareSerial: hardware.Serial,
-	}
+	report := s.deviceReport(ctx, identity)
 	if err := s.Catalog.PutDevice(ctx, identity.ID, report); err != nil {
 		log.Printf("device report failed: %v", err)
 		return
 	}
-	log.Printf("device report ok gpu_model=%s hardware=%s/%s", gpuModel, hardware.Vendor, hardware.Model)
+	log.Printf("device report ok gpu_model=%s hardware=%s/%s", report.GPUModel, report.HardwareVendor, report.HardwareModel)
 }

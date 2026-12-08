@@ -139,10 +139,12 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	since := strings.TrimSpace(r.URL.Query().Get("since"))
 	switch kind {
 	case "", "server":
-		lines := serverLogLines(n)
+		sinceUnix, _ := strconv.ParseInt(since, 10, 64)
+		ringEmpty := logRingLen() == 0
+		lines := serverLogLinesSince(n, sinceUnix)
 		// The persisted ring is authoritative (it also receives API and job
 		// lines). journald is only a fallback for an early/uninitialized ring.
-		if len(lines) == 0 {
+		if ringEmpty {
 			if journal, err := journalTail(n, since); err == nil && len(journal) > 0 {
 				lines = journal
 			}

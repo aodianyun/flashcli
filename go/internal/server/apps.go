@@ -219,15 +219,15 @@ func (s *Server) appLifecycle(w http.ResponseWriter, r *http.Request, action str
 		writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "state": job.state()})
 		return
 	}
-	fmt.Fprintf(LogSink(), "app %s %s [begin]\n", action, key)
+	serverLogf("app %s %s [begin]", action, key)
 	svc.Out = io.Discard
 	st, err := runAppLifecycleState(r.Context(), svc, action, key, setup)
 	if err != nil {
-		fmt.Fprintf(LogSink(), "app %s %s [failed] %v\n", action, key, err)
+		serverLogf("app %s %s [failed] %v", action, key, err)
 		writeError(w, http.StatusConflict, err)
 		return
 	}
-	fmt.Fprintf(LogSink(), "app %s %s [done]\n", action, key)
+	serverLogf("app %s %s [done]", action, key)
 	writeJSON(w, http.StatusOK, st.Public())
 }
 
@@ -265,7 +265,7 @@ func (s *Server) appUninstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	purge := r.URL.Query().Get("purge_models") == "1"
-	fmt.Fprintf(LogSink(), "app uninstall %s (purge_models=%t)\n", key, purge)
+	serverLogf("app uninstall %s (purge_models=%t)", key, purge)
 	st, err := svc.Uninstall(r.Context(), key, purge)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -281,7 +281,7 @@ func (s *Server) appUninstall(w http.ResponseWriter, r *http.Request) {
 		}
 		s.invalidateWSSnapshots()
 	}
-	fmt.Fprintf(LogSink(), "app uninstalled %s\n", key)
+	serverLogf("app uninstalled %s", key)
 	writeJSON(w, http.StatusOK, map[string]any{"app": key, "state": "uninstalled", "models": len(st.Models)})
 }
 

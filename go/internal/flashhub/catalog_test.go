@@ -185,6 +185,26 @@ func TestDeviceIDRedactedFromErrors(t *testing.T) {
 	}
 }
 
+func TestDeviceReportPayload(t *testing.T) {
+	report := DeviceReport{
+		GPUModel: "sm89-cu130-linux-x86_64", DeviceName: "host", CLIVersion: "1.1.2",
+		HardwareVendor: "ASUS", HardwareModel: "System Product Name", HardwareSerial: "serial",
+	}
+	body := report.Payload()
+	if body["gpu_model"] != report.GPUModel || body["device_name"] != "host" || body["cli_version"] != "1.1.2" {
+		t.Fatalf("payload = %v", body)
+	}
+	hardware, ok := body["hardware"].(map[string]string)
+	if !ok || hardware["vendor"] != "ASUS" || hardware["model"] != "System Product Name" || hardware["serial"] != "serial" {
+		t.Fatalf("hardware = %v", body["hardware"])
+	}
+	// Vendor/model are optional as a pair; a lone vendor must not be uploaded.
+	lone := DeviceReport{HardwareVendor: "ASUS"}
+	if _, ok := lone.Payload()["hardware"]; ok {
+		t.Fatalf("lone hardware vendor was uploaded: %v", lone.Payload())
+	}
+}
+
 func TestCatalogAPIError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"code":500,"message":"boom"}`)

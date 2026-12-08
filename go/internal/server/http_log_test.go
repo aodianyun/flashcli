@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,13 +13,13 @@ func TestServerLogPersistsAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "flashserver.log")
 	InitLogFile(path)
 	defer InitLogFile("")
-	fmt.Fprintln(LogSink(), "api POST /api/v1/apps/xym/demo/setup -> 202 (1ms, 10B)")
-	fmt.Fprintln(LogSink(), "setup workbuddy: done")
+	serverLogf("api host=example.com method=POST status=202 path=/api/v1/apps/xym/demo/setup duration=1ms bytes=10")
+	serverLogf("setup workbuddy: done")
 
 	// Simulate the next daemon process: re-init from the same file.
 	InitLogFile(path)
 	text := strings.Join(serverLogLines(20), "\n")
-	if !strings.Contains(text, "POST /api/v1/apps/xym/demo/setup") {
+	if !strings.Contains(text, "path=/api/v1/apps/xym/demo/setup") {
 		t.Fatalf("api line lost: %q", text)
 	}
 	if !strings.Contains(text, "setup workbuddy: done") {
@@ -39,8 +38,16 @@ func TestRequestLogRedactsSecrets(t *testing.T) {
 	s.Handler().ServeHTTP(rec, req)
 
 	text := strings.Join(serverLogLines(20), "\n")
-	if !strings.Contains(text, "api POST /api/v1/models/preload") {
-		t.Fatalf("request not logged: %q", text)
+	if !strings.Contains(text, "api host=") || !strings.Contains(text, "method=POST") {
+		t.Fatalf("request line missing host/method: %q", text)
+	}
+	if !strings.Contains(text, "path=/api/v1/models/preload") {
+		t.Fatalf("request path missing: %q", text)
+	}
+	for _, field := range []string{"status=", "duration=", "bytes=", "body=", "resp="} {
+		if !strings.Contains(text, field) {
+			t.Fatalf("request line missing %q: %q", field, text)
+		}
 	}
 	if strings.Contains(text, "super-secret") {
 		t.Fatalf("secret leaked into the log: %q", text)
@@ -54,7 +61,7 @@ func TestRequestLogRedactsSecrets(t *testing.T) {
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	text = strings.Join(serverLogLines(20), "\n")
-	if strings.Contains(text, "GET /api/v1/version") {
+	if strings.Contains(text, "path=/api/v1/version") {
 		t.Fatalf("successful poll was logged: %q", text)
 	}
 }
@@ -64,11 +71,14 @@ func TestLogSubscribersReceiveLines(t *testing.T) {
 	defer InitLogFile("")
 	ch, cancel := SubscribeLogs()
 	defer cancel()
-	fmt.Fprintln(LogSink(), "live line")
+	serverLogf("live line")
 	select {
 	case line := <-ch:
-		if line != "live line" {
+		if !strings.HasSuffix(line, " live line") {
 			t.Fatalf("line = %q", line)
+		}
+		if _, err := time.Parse(logTimeLayout, line[:len(logTimeLayout)]); err != nil {
+			t.Fatalf("line has no standard timestamp: %q", line)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("subscriber did not receive the line")
