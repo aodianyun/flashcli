@@ -21,7 +21,7 @@
 | FastAPI 应用、uvicorn、路由 | 模型加载 + 推理 |
 | `POST /v1/audio/speech` 解析 | `ServeEngine.speech()` |
 | `/v1/models`、`/v1/models/{id}` | `ServeEngine.model_id` |
-| 并发门控（`concurrency`，默认 1）→ `429 rate_limit_error` + `Retry-After: 5` | （无 —— 不加锁） |
+| 推理队列（`serve.concurrency == 1`，仅队列满时 `429 queue_full`）+ `Retry-After: 5` | （无 —— 不加锁） |
 | 协议错误、响应头 | 以 `HTTPException` 抛出 4xx |
 | 权重下载（按 manifest） | 使用传入 `load()` 的 `checkpoint` 路径 |
 
@@ -138,7 +138,7 @@ from flashcli_bundle.protocol import SpeechRequest, SpeechResult
 | `HTTPException(400, {"message","code","param"})` | 使用该 `code`/`param` 的 `400` |
 | 其它任何异常 | `500` + 固定文案 + `X-Request-ID` |
 
-1. `speech()` 只能抛 `400`/`413`；`429 rate_limit_error` 属于宿主的并发门控。
+1. `speech()` 只能抛 `400`/`413`；准入由宿主负责——请求在宿主 FIFO 队列中等待，队列满时返回 `429 queue_full` 与 `Retry-After: 5`。
 2. 可归因于请求的失败必须是 `400`，不能是 `500`（不可解码/超大的参考音频、错误格式、错误 `speed`）。不要用笼统的 `except` 掩盖真实 bug。
 3. 消息中不得出现异常文本、路径、checkpoint 路径或二进制名 —— 记日志代替。
 4. `speech()` 只能附带**以下六个 `code`**，不得使用其它取值：

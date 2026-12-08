@@ -21,7 +21,7 @@ In **engine mode** the FlashCLI host owns HTTP:
 | FastAPI app, uvicorn, routes | model loading + inference |
 | `POST /v1/audio/speech` parsing | `ServeEngine.speech()` |
 | `/v1/models`, `/v1/models/{id}` | `ServeEngine.model_id` |
-| concurrency gate (`concurrency`, default 1) → `429 rate_limit_error` + `Retry-After: 5` | (nothing — no locks) |
+| inference queue for `serve.concurrency == 1` (`429 queue_full` + `Retry-After: 5` only when full) | (nothing — no locks) |
 | protocol errors, response headers | raising `HTTPException` for 4xx |
 | weight download (per manifest) | using the `checkpoint` path passed to `load()` |
 
@@ -153,7 +153,7 @@ The host renders `{"error":{message,type,param,code}}`; the bundle only raises.
 | `HTTPException(400, {"message","code","param"})` | `400` with that `code`/`param` |
 | anything else | `500` + fixed message + `X-Request-ID` |
 
-1. `speech()` raises `400`/`413` **only**; `429 rate_limit_error` belongs to the host's concurrency gate.
+1. `speech()` raises `400`/`413` **only**; admission is host-owned — requests wait in the host FIFO queue, and a full queue returns `429 queue_full` with `Retry-After: 5`.
 2. Request-attributable failures are `400`, never `500` (undecodable/oversized reference, bad format,
    bad speed). No blanket `except` that hides real bugs.
 3. No exception text, path, checkpoint path or binary name in a message — log it instead.
