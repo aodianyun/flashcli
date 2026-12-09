@@ -401,6 +401,18 @@ func (m *Manager) Slots() (int, int) {
 	return len(m.instances) + m.pending, m.opts.MaxLoaded
 }
 
+// SetMaxLoaded changes the resident slot limit at runtime. Zero (or negative)
+// means no limit. A smaller limit never stops a running model; it applies to
+// new starts only.
+func (m *Manager) SetMaxLoaded(limit int) {
+	if limit < 0 {
+		limit = 0
+	}
+	m.mu.Lock()
+	m.opts.MaxLoaded = limit
+	m.mu.Unlock()
+}
+
 // Busy reports whether a reference is loaded or currently being loaded.
 func (m *Manager) Busy(ref string) bool {
 	m.mu.Lock()

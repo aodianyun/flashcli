@@ -532,7 +532,10 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
 ```
 
 - `max_loaded` defaults to `0` (no slot limit); placement is limited by
-  compatible GPUs/CPU and available memory, not an arbitrary model count.
+  compatible GPUs/CPU and available memory, not an arbitrary model count. It is
+  also writable at runtime through `PATCH /api/v1/settings`
+  (`scheduler.max_loaded`); lowering it never stops a running resident and only
+  affects the next start.
 - `vram_headroom_mib` defaults to 512 MiB and can be overridden by
   `FLASHCLI_VRAM_HEADROOM_MIB` (or the config file). Bundles without
   `resources.min_vram_mib` reserve at least 6144 MiB instead;

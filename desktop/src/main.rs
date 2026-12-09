@@ -515,7 +515,7 @@ enum Event {
     Mirror(Value),
     Settings(Value),
     DeviceInfo(Result<Value, String>),
-    IdleStopSaved(Result<Value, String>),
+    SchedulerSaved(Result<Value, String>),
     Logs(Option<String>),
     LogLines(Vec<String>),
     LogsNote(String),
@@ -804,6 +804,7 @@ pub struct App {
     storage_note: String,
     mirror_enabled: Option<bool>,
     idle_stop_seconds: String,
+    max_loaded: String,
     cache_dialog: bool,
     cache_selected: HashSet<String>,
     device_info: Option<DeviceInfoState>,
@@ -904,6 +905,7 @@ impl App {
             storage_note: String::new(),
             mirror_enabled: None,
             idle_stop_seconds: String::new(),
+            max_loaded: String::new(),
             cache_dialog: false,
             cache_selected: HashSet::new(),
             device_info: None,
@@ -1017,6 +1019,7 @@ impl App {
                 }
                 Event::Settings(v) => {
                     self.idle_stop_seconds = parse_idle_stop(&v);
+                    self.max_loaded = parse_max_loaded(&v);
                 }
                 Event::DeviceInfo(result) => {
                     if let Some(state) = self.device_info.as_mut() {
@@ -1030,9 +1033,10 @@ impl App {
                         }
                     }
                 }
-                Event::IdleStopSaved(result) => match result {
+                Event::SchedulerSaved(result) => match result {
                     Ok(v) => {
                         self.idle_stop_seconds = parse_idle_stop(&v);
+                        self.max_loaded = parse_max_loaded(&v);
                         self.op_note = Some(("调度设置已保存".into(), true, Instant::now()));
                     }
                     Err(err) => {
@@ -4631,26 +4635,46 @@ impl App {
                                 .desired_width(90.0),
                         );
                         ui.label(egui::RichText::new("秒（0 = 不自动停止）").weak().small());
-                        if button(ui, "保存调度设置").clicked() {
-                            match self.idle_stop_seconds.trim().parse::<u64>() {
-                                Ok(seconds) => spawn_patch_idle_stop(
-                                    self.tx.clone(),
-                                    ui.ctx().clone(),
-                                    seconds,
-                                ),
-                                Err(_) => {
-                                    self.op_note = Some((
-                                        "空闲停止请输入 0 或正整数秒".into(),
-                                        false,
-                                        Instant::now(),
-                                    ));
-                                }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("最大模型数");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.max_loaded)
+                                .hint_text("0")
+                                .desired_width(90.0),
+                        );
+                        ui.label(egui::RichText::new("个（0 = 不限制）").weak().small());
+                    });
+                    if button(ui, "保存调度设置").clicked() {
+                        match (
+                            self.idle_stop_seconds.trim().parse::<u64>(),
+                            self.max_loaded.trim().parse::<u32>(),
+                        ) {
+                            (Ok(seconds), Ok(maximum)) => spawn_patch_scheduler(
+                                self.tx.clone(),
+                                ui.ctx().clone(),
+                                seconds,
+                                maximum,
+                            ),
+                            (Err(_), _) => {
+                                self.op_note = Some((
+                                    "空闲停止请输入 0 或正整数秒".into(),
+                                    false,
+                                    Instant::now(),
+                                ));
+                            }
+                            (_, Err(_)) => {
+                                self.op_note = Some((
+                                    "最大模型数请输入 0 或正整数".into(),
+                                    false,
+                                    Instant::now(),
+                                ));
                             }
                         }
-                    });
+                    }
                     ui.label(
                         egui::RichText::new(
-                            "只停止 resident，不删除 Bundle/权重/运行时；正在推理的模型会等请求结束。",
+                            "空闲停止只停 resident，不删除 Bundle/权重/运行时；正在推理的模型会等请求结束。最大模型数是驻留数量上限，调小不会停止正在运行的模型，从下一次启动开始生效。",
                         )
                         .weak()
                         .small(),
@@ -5929,7 +5953,9 @@ impl eframe::App for App {
                             // show the current cache state.
                             spawn_models_refresh(self.tx.clone(), ctx.clone());
                         }
-                        if tab == Tab::Settings && self.idle_stop_seconds.is_empty() {
+                        if tab == Tab::Settings
+                            && (self.idle_stop_seconds.is_empty() || self.max_loaded.is_empty())
+                        {
                             spawn_settings(self.tx.clone(), ctx.clone());
                         }
                     }
@@ -8646,11 +8672,18 @@ fn spawn_settings(tx: Sender<Event>, ctx: egui::Context) {
     });
 }
 
-fn spawn_patch_idle_stop(tx: Sender<Event>, ctx: egui::Context, seconds: u64) {
+fn spawn_patch_scheduler(
+    tx: Sender<Event>,
+    ctx: egui::Context,
+    idle_seconds: u64,
+    max_loaded: u32,
+) {
     std::thread::spawn(move || {
-        let body = serde_json::json!({"scheduler": {"idle_stop_seconds": seconds}});
+        let body = serde_json::json!({
+            "scheduler": {"idle_stop_seconds": idle_seconds, "max_loaded": max_loaded}
+        });
         let result = patch_json_timeout("/api/v1/settings", &body, 20);
-        let _ = tx.send(Event::IdleStopSaved(result));
+        let _ = tx.send(Event::SchedulerSaved(result));
         ctx.request_repaint();
     });
 }
@@ -8659,6 +8692,13 @@ fn parse_idle_stop(v: &Value) -> String {
     v["scheduler"]["idle_stop_seconds"]
         .as_i64()
         .unwrap_or(600)
+        .to_string()
+}
+
+fn parse_max_loaded(v: &Value) -> String {
+    v["scheduler"]["max_loaded"]
+        .as_i64()
+        .unwrap_or(0)
         .to_string()
 }
 

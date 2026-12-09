@@ -140,8 +140,10 @@ headless checks.
   block must declare `min_vram_mib` for a GPU runtime; legacy bundles without a
   declaration reserve a conservative 6144 MiB instead
   (`FLASHCLI_VRAM_HEADROOM_MIB=0` disables the reservation). The slot limit,
-  when configured, still counts starting models. Applications call the gateway
-  and share the same scheduler.
+  when configured, still counts starting models. `max_loaded` is also writable
+  at runtime from the desktop settings page (`PATCH /api/v1/settings`); lowering
+  it never stops a running model. Applications call the gateway and share the
+  same scheduler.
 - `idle_stop_seconds` (default 600) stops residents with no leases;
   `queue_timeout_seconds` bounds placement waiting and `queue_max` (default 64)
   bounds placement plus per-model inference waiters; `auto_pull` (default true)

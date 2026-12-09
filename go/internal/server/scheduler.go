@@ -154,6 +154,25 @@ func (s *Scheduler) SetIdleStopSeconds(seconds int) {
 	s.mu.Unlock()
 }
 
+// MaxLoaded returns the current resident slot limit (0 = no limit).
+func (s *Scheduler) MaxLoaded() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.opts.MaxLoaded
+}
+
+// SetMaxLoaded changes the resident slot limit at runtime. Zero or negative
+// means no limit; a smaller limit applies to new starts and never stops a
+// running model.
+func (s *Scheduler) SetMaxLoaded(limit int) {
+	if limit < 0 {
+		limit = 0
+	}
+	s.mu.Lock()
+	s.opts.MaxLoaded = limit
+	s.mu.Unlock()
+}
+
 // Start runs the idle reaper until ctx is cancelled.
 func (s *Scheduler) Start(ctx context.Context) {
 	go func() {

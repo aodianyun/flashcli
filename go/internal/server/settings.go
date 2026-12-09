@@ -43,7 +43,9 @@ func (s *Server) effectiveIdleStopSeconds() int {
 // values from the daemon config and process environment.
 func (s *Server) settingsPayload() map[string]any {
 	maxLoaded := 0
-	if s.Manager != nil {
+	if s.Scheduler != nil {
+		maxLoaded = s.Scheduler.MaxLoaded()
+	} else if s.Manager != nil {
 		_, maxLoaded = s.Manager.Slots()
 	}
 	return map[string]any{
@@ -68,7 +70,7 @@ func (s *Server) settingsPayload() map[string]any {
 			"bundles": paths.Bundles(),
 			"models":  paths.Models(),
 		},
-		"writable": []string{"mirror.enabled", "scheduler.idle_stop_seconds"},
+		"writable": []string{"mirror.enabled", "scheduler.idle_stop_seconds", "scheduler.max_loaded"},
 	}
 }
 
@@ -78,8 +80,8 @@ func (s *Server) getSettings(w http.ResponseWriter, _ *http.Request) {
 
 // patchSettings serves PATCH /api/v1/settings. The body is a partial typed
 // object; unknown or read-only sections are rejected instead of silently
-// ignored. Hot-writable fields: mirror.enabled and scheduler.idle_stop_seconds
-// (0 disables idle stop).
+// ignored. Hot-writable fields: mirror.enabled, scheduler.idle_stop_seconds
+// (0 disables idle stop) and scheduler.max_loaded (0 = no slot limit).
 func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Mirror *struct {
@@ -94,7 +96,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 
 	changed := false
 	idle := 0
+	maxLoaded := 0
 	hasIdle := false
+	hasMaxLoaded := false
 	if len(req.Scheduler) > 0 {
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(req.Scheduler, &raw); err != nil {
@@ -102,27 +106,37 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for key := range raw {
-			if key != "idle_stop_seconds" {
+			if key != "idle_stop_seconds" && key != "max_loaded" {
 				writeJSON(w, http.StatusBadRequest, map[string]any{
-					"error": "only scheduler.idle_stop_seconds is writable; other scheduler settings need a daemon restart",
+					"error": "only scheduler.idle_stop_seconds and scheduler.max_loaded are writable; other scheduler settings need a daemon restart",
 				})
 				return
 			}
 		}
-		value, ok := raw["idle_stop_seconds"]
-		if !ok {
+		if value, ok := raw["idle_stop_seconds"]; ok {
+			if err := json.Unmarshal(value, &idle); err != nil || idle < 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error": "idle_stop_seconds must be an integer >= 0 (0 disables idle stop)",
+				})
+				return
+			}
+			hasIdle = true
+		}
+		if value, ok := raw["max_loaded"]; ok {
+			if err := json.Unmarshal(value, &maxLoaded); err != nil || maxLoaded < 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error": "max_loaded must be an integer >= 0 (0 means no slot limit)",
+				})
+				return
+			}
+			hasMaxLoaded = true
+		}
+		if !hasIdle && !hasMaxLoaded {
 			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error": "send scheduler.idle_stop_seconds",
+				"error": "send scheduler.idle_stop_seconds and/or scheduler.max_loaded",
 			})
 			return
 		}
-		if err := json.Unmarshal(value, &idle); err != nil || idle < 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error": "idle_stop_seconds must be an integer >= 0 (0 disables idle stop)",
-			})
-			return
-		}
-		hasIdle = true
 		changed = true
 	}
 
@@ -136,7 +150,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 
 	if !changed {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": "no writable setting: send mirror.enabled and/or scheduler.idle_stop_seconds",
+			"error": "no writable setting: send mirror.enabled and/or scheduler.idle_stop_seconds/scheduler.max_loaded",
 		})
 		return
 	}
@@ -147,8 +161,25 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 		if s.Scheduler != nil {
 			s.Scheduler.SetIdleStopSeconds(idle)
 		}
+	}
+	if hasMaxLoaded {
+		// Set the scheduler and then the manager. The setters never hold both
+		// locks at once, which keeps the s.mu -> m.mu order used by planLocked.
+		if s.Scheduler != nil {
+			s.Scheduler.SetMaxLoaded(maxLoaded)
+		}
+		if s.Manager != nil {
+			s.Manager.SetMaxLoaded(maxLoaded)
+		}
+	}
+	if hasIdle || hasMaxLoaded {
 		override, _ := loadSettingsOverride()
-		override.IdleStopSeconds = &idle
+		if hasIdle {
+			override.IdleStopSeconds = &idle
+		}
+		if hasMaxLoaded {
+			override.MaxLoaded = &maxLoaded
+		}
 		if err := saveSettingsOverride(override); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
