@@ -9202,8 +9202,372 @@ fn hide(cmd: &mut std::process::Command) {
     cmd.creation_flags(0x08000000);
 }
 
-#[cfg(windows)]
+// ---------- local control agent ----------
+
+/// Endpoint file written by flashserver-agent. The token rotates on every Agent
+/// restart, so it is read fresh for each operation instead of being cached.
+#[derive(Clone, Debug, Deserialize)]
+struct AgentEndpoint {
+    control_url: String,
+    token: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    version: String,
+    #[serde(default)]
+    schema: i64,
+}
+
+#[derive(Clone, Debug)]
+enum AgentError {
+    Missing,
+    Permission,
+    Invalid(String),
+    Unavailable(String),
+    Unauthorized,
+    Unsupported,
+    Busy(String),
+    NotInstalled(String),
+    Incompatible(String),
+    Timeout,
+    Failed(String),
+}
+
+impl AgentError {
+    fn retryable(&self) -> bool {
+        matches!(self, AgentError::Unavailable(_) | AgentError::Unauthorized)
+    }
+
+    /// Whether falling back to systemctl/setup can still work. Busy and
+    /// NotInstalled are deliberate answers, not transport failures; starting a
+    /// second operation while one is running would make things worse.
+    fn fallback_allowed(&self) -> bool {
+        matches!(
+            self,
+            AgentError::Missing
+                | AgentError::Permission
+                | AgentError::Invalid(_)
+                | AgentError::Unavailable(_)
+                | AgentError::Unauthorized
+                | AgentError::Unsupported
+                | AgentError::Timeout
+        )
+    }
+
+    fn hint(&self) -> String {
+        match self {
+            AgentError::Missing => "未找到本地控制代理（flashserver-agent）".into(),
+            AgentError::Permission => {
+                "当前用户无权读取控制代理文件；请执行 sudo usermod -aG flashcli $USER 后重新登录"
+                    .into()
+            }
+            AgentError::Invalid(detail) => format!("控制代理文件无效：{detail}"),
+            AgentError::Unavailable(detail) => format!("控制代理不可达：{detail}"),
+            AgentError::Unauthorized => "控制代理 token 已失效".into(),
+            AgentError::Unsupported => "控制代理不支持该操作".into(),
+            AgentError::Busy(detail) => format!("另一个服务操作正在进行：{detail}"),
+            AgentError::NotInstalled(detail) => format!("运行时未安装：{detail}"),
+            AgentError::Incompatible(detail) => format!("运行时不兼容：{detail}"),
+            AgentError::Timeout => "控制代理响应超时".into(),
+            AgentError::Failed(detail) => detail.clone(),
+        }
+    }
+}
+
+fn agent_control_paths() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        state_dir()
+            .map(|dir| dir.join("agent").join("control.json"))
+            .into_iter()
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        let mut paths = vec![PathBuf::from("/run/flashcli/control.json")];
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+        if let Some(base) = base {
+            paths.push(base.join("flashcli").join("control.json"));
+        }
+        paths
+    }
+}
+
+fn parse_agent_endpoint(raw: &str) -> Result<AgentEndpoint, AgentError> {
+    let endpoint: AgentEndpoint =
+        serde_json::from_str(raw).map_err(|e| AgentError::Invalid(e.to_string()))?;
+    if endpoint.schema != 1 {
+        return Err(AgentError::Invalid(format!(
+            "不支持的控制协议版本 {}",
+            endpoint.schema
+        )));
+    }
+    let url = endpoint.control_url.trim_end_matches('/');
+    let loopback = url.starts_with("http://127.0.0.1:")
+        || url.starts_with("http://localhost:")
+        || url.starts_with("http://[::1]:");
+    if !loopback {
+        return Err(AgentError::Invalid(
+            "控制地址不是回环地址，拒绝连接".into(),
+        ));
+    }
+    if endpoint.token.trim().is_empty() {
+        return Err(AgentError::Invalid("控制代理 token 为空".into()));
+    }
+    Ok(endpoint)
+}
+
+fn read_agent_endpoint() -> Result<AgentEndpoint, AgentError> {
+    let mut last = AgentError::Missing;
+    let mut permission_denied = false;
+    for path in agent_control_paths() {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => return parse_agent_endpoint(&text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                permission_denied = true;
+            }
+            Err(err) => last = AgentError::Unavailable(err.to_string()),
+        }
+    }
+    if permission_denied {
+        return Err(AgentError::Permission);
+    }
+    Err(last)
+}
+
+fn classify_agent_error(status: u16, body: &str) -> AgentError {
+    let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let code = parsed["error"]["code"].as_str().unwrap_or("");
+    let message = parsed["error"]["message"]
+        .as_str()
+        .unwrap_or(body)
+        .trim()
+        .to_string();
+    match code {
+        "UNAUTHORIZED" => AgentError::Unauthorized,
+        "BUSY" => AgentError::Busy(message),
+        "NOT_INSTALLED" => AgentError::NotInstalled(message),
+        "INCOMPATIBLE" => AgentError::Incompatible(message),
+        "AUTOSTART_UNSUPPORTED" | "INSTALL_UNSUPPORTED" => AgentError::Unsupported,
+        "TIMEOUT" => AgentError::Timeout,
+        _ if status == 401 => AgentError::Unauthorized,
+        _ if status == 404 || status == 405 => AgentError::Unsupported,
+        _ => AgentError::Failed(if message.is_empty() {
+            format!("控制代理返回 HTTP {status}")
+        } else {
+            message
+        }),
+    }
+}
+
+fn agent_request(
+    endpoint: &AgentEndpoint,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    secs: u64,
+) -> Result<Value, AgentError> {
+    let client = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(secs))
+        .build();
+    let url = format!("{}{}", endpoint.control_url.trim_end_matches('/'), path);
+    let mut request = match method {
+        "GET" => client.get(&url),
+        "POST" => client.post(&url),
+        _ => return Err(AgentError::Failed(format!("unsupported method {method}"))),
+    };
+    request = request.set("Authorization", &format!("Bearer {}", endpoint.token));
+    let result = match body {
+        Some(body) => request.send_json(body.clone()),
+        None => request.call(),
+    };
+    match result {
+        Ok(resp) => resp
+            .into_json::<Value>()
+            .map_err(|e| AgentError::Failed(e.to_string())),
+        Err(ureq::Error::Status(status, resp)) => {
+            let text = resp.into_string().unwrap_or_default();
+            Err(classify_agent_error(status, &text))
+        }
+        Err(ureq::Error::Transport(err)) => Err(AgentError::Unavailable(err.to_string())),
+    }
+}
+
+/// Read the endpoint fresh and retry once when the Agent restarted underneath
+/// us (new random port + token). A status probe is short; a start can wait for
+/// the Agent's 30s health window.
+fn agent_call(
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    secs: u64,
+) -> Result<Value, AgentError> {
+    let mut last = AgentError::Missing;
+    for attempt in 0..4 {
+        let endpoint = match read_agent_endpoint() {
+            Ok(endpoint) => endpoint,
+            Err(err) => {
+                last = err;
+                break;
+            }
+        };
+        match agent_request(&endpoint, method, path, body, secs) {
+            Ok(value) => return Ok(value),
+            Err(err) => {
+                let retry = err.retryable();
+                last = err;
+                if attempt < 3 && retry {
+                    std::thread::sleep(Duration::from_millis(700));
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    Err(last)
+}
+
+fn wait_api_health(seconds: u64) -> bool {
+    for _ in 0..seconds {
+        if api_healthy() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    false
+}
+
+fn start_service_via_agent() -> Result<String, AgentError> {
+    let value = agent_call(
+        "POST",
+        "/v1/runtime/start",
+        Some(&serde_json::json!({})),
+        40,
+    )?;
+    match value["state"].as_str().unwrap_or("") {
+        "ready" => Ok("服务已启动".into()),
+        "starting" => Ok("服务正在启动".into()),
+        other => Err(AgentError::Failed(format!("控制代理返回状态 {other}"))),
+    }
+}
+
+fn stop_service_via_agent() -> Result<String, AgentError> {
+    let value = agent_call(
+        "POST",
+        "/v1/runtime/stop",
+        Some(&serde_json::json!({})),
+        30,
+    )?;
+    match value["state"].as_str().unwrap_or("") {
+        "stopped" | "absent" => Ok("服务已停止".into()),
+        other => Err(AgentError::Failed(format!("控制代理返回状态 {other}"))),
+    }
+}
+
+fn set_autostart_via_agent(enabled: bool) -> Result<String, AgentError> {
+    let value = agent_call(
+        "POST",
+        "/v1/runtime/autostart",
+        Some(&serde_json::json!({ "enabled": enabled })),
+        15,
+    )?;
+    match value["autostart"].as_bool() {
+        Some(actual) if actual != enabled => Err(AgentError::Failed(
+            "控制代理未应用开机启动设置".into(),
+        )),
+        _ if enabled => Ok("已启用开机启动".into()),
+        _ => Ok("已禁用开机启动".into()),
+    }
+}
+
+/// Start the service. The Agent is the fast path because it already runs as
+/// root and needs no polkit prompt; the platform command remains the fallback
+/// when the Agent is absent, stopped, or too old.
 fn start_service() -> Result<String, String> {
+    match start_service_via_agent() {
+        Ok(message) => {
+            #[cfg(windows)]
+            spawn_keepalive();
+            if wait_api_health(10) {
+                Ok(message)
+            } else {
+                Err("服务启动命令已执行，但健康检查超时".into())
+            }
+        }
+        Err(err) => {
+            // A timeout only means the HTTP call expired; the Agent keeps its
+            // detached operation running. Give it a grace window before
+            // issuing a second start command.
+            if matches!(err, AgentError::Timeout) && wait_api_health(12) {
+                return Ok("服务已启动".into());
+            }
+            if !err.fallback_allowed() {
+                return Err(err.hint());
+            }
+            match start_service_direct() {
+                Ok(message) => Ok(format!("{message}（控制代理不可用，已回退）")),
+                Err(direct) => Err(format!("{direct}；{}", err.hint())),
+            }
+        }
+    }
+}
+
+fn stop_service(stop_wsl: bool) -> Result<String, String> {
+    let mut stopped = false;
+    match stop_service_via_agent() {
+        Ok(_) => stopped = true,
+        Err(err) => {
+            if matches!(err, AgentError::Timeout) {
+                for _ in 0..10 {
+                    if !api_healthy() {
+                        stopped = true;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+            if !stopped {
+                if !err.fallback_allowed() {
+                    return Err(err.hint());
+                }
+                return match stop_service_direct(stop_wsl) {
+                    Ok(message) => Ok(format!("{message}（控制代理不可用，已回退）")),
+                    Err(direct) => Err(format!("{direct}；{}", err.hint())),
+                };
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        // Stopping always ends the keepalive session; closing the WSL distro
+        // is the separate checkbox.
+        let _ = run_wsl(&["pkill", "-f", "sleep infinity"]);
+        if stop_wsl {
+            terminate_wsl();
+            return Ok("服务已停止，WSL 已关闭".into());
+        }
+    }
+    Ok("服务已停止".into())
+}
+
+fn set_autostart(enabled: bool) -> Result<String, String> {
+    match set_autostart_via_agent(enabled) {
+        Ok(message) => Ok(message),
+        Err(err)
+            if err.fallback_allowed() || matches!(err, AgentError::Failed(_)) =>
+        {
+            set_autostart_direct(enabled)
+                .map(|message| format!("{message}（控制代理不可用，已回退）"))
+                .map_err(|direct| format!("{direct}；{}", err.hint()))
+        }
+        Err(err) => Err(err.hint()),
+    }
+}
+
+#[cfg(windows)]
+fn start_service_direct() -> Result<String, String> {
     // 1) Bring the distro up. `wsl --terminate` leaves it stopped; this call
     // starts it and waits for init. Retry because WSL can still be shutting
     // down from a previous session.
@@ -9275,7 +9639,7 @@ fn start_service() -> Result<String, String> {
 
 /// Start the native systemd service (Linux, no WSL).
 #[cfg(not(windows))]
-fn start_service() -> Result<String, String> {
+fn start_service_direct() -> Result<String, String> {
     systemctl_root(&["start", "flashserver"])
         .map_err(|e| format!("启动 FlashServer 失败：{e}"))?;
     for _ in 0..10 {
@@ -9288,29 +9652,35 @@ fn start_service() -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn stop_service(stop_wsl: bool) -> Result<String, String> {
-    run_wsl(&["systemctl", "stop", "flashserver"])?;
+fn terminate_wsl() {
     let _ = run_wsl(&["pkill", "-f", "sleep infinity"]);
+    let distro = wsl_distro();
+    let _ = hidden_command("wsl.exe")
+        .args(["--terminate", distro.as_str()])
+        .status();
+}
+
+#[cfg(windows)]
+fn stop_service_direct(stop_wsl: bool) -> Result<String, String> {
+    run_wsl(&["systemctl", "stop", "flashserver"])?;
     if stop_wsl {
-        let distro = wsl_distro();
-        let _ = hidden_command("wsl.exe")
-            .args(["--terminate", distro.as_str()])
-            .status();
+        terminate_wsl();
         Ok("服务已停止，WSL 已关闭".into())
     } else {
+        let _ = run_wsl(&["pkill", "-f", "sleep infinity"]);
         Ok("服务已停止".into())
     }
 }
 
 /// Stop the native systemd service (Linux, no WSL).
 #[cfg(not(windows))]
-fn stop_service(_stop_wsl: bool) -> Result<String, String> {
+fn stop_service_direct(_stop_wsl: bool) -> Result<String, String> {
     systemctl_root(&["stop", "flashserver"])
         .map_err(|e| format!("停止 FlashServer 失败：{e}"))?;
     Ok("服务已停止".into())
 }
 
-fn set_autostart(enabled: bool) -> Result<String, String> {
+fn set_autostart_direct(enabled: bool) -> Result<String, String> {
     #[cfg(windows)]
     {
         let setup = setup_bin().ok_or_else(|| "找不到 flashserver-setup.exe".to_string())?;

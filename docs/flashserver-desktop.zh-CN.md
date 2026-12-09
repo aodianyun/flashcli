@@ -215,5 +215,13 @@ flashserver（`/api/v1/*`）读取，只在内存中用于展示。下面这些�
   客户端读取 `/etc/flashserver/api-url`，再回退到 `http://127.0.0.1:8790`。
 
 主题默认深色，启动时直接应用（不受 Windows 应用主题影响）。服务状态与开机启动相互
-独立：停止不会关闭开机启动，开自启也不会启停服务。服务按钮走 `wsl.exe`（不需要 UAC）；
-自启变更调用 `flashserver-setup` 并弹 UAC。5 秒健康检查保证显示状态准确。
+独立：停止不会关闭开机启动，开自启也不会启停服务。
+
+服务的启动/停止与开机启动优先走本地 `flashserver-agent`（Linux：
+`/run/flashcli/control.json`，`0640`、组 `flashcli`；Windows：
+`%LOCALAPPDATA%\flashcli-desktop\agent\control.json`）。Agent 每次重启都会换随机端口和
+token，因此桌面端每次操作都重新读取该文件，并在连接失败或 `401` 时重试一次。Agent
+缺失、停止、卡死或版本过旧时，回退到 `systemctl`（Linux 用 `pkexec`，Windows 用
+`wsl.exe -u root`）；开机启动回退到 `flashserver-setup --enable-autostart`。用户不在
+`flashcli` 组时会明确提示重新登录或执行 `usermod -aG flashcli`。5 秒健康检查保证显示
+状态准确。

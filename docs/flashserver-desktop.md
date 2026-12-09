@@ -277,6 +277,15 @@ and UI preferences; the desktop never writes its own app/model database.
 
 Theme is dark by default and applied at startup (independent of the Windows app
 theme). Service state and auto-start are independent: stopping never disables
-auto-start, and toggling auto-start never starts or stops the service. Service
-buttons use `wsl.exe` (no UAC); auto-start changes call `flashserver-setup` and
-prompt for UAC. A 5-second health watchdog keeps the displayed state accurate.
+auto-start, and toggling auto-start never starts or stops the service.
+
+Service start/stop and auto-start go through the local `flashserver-agent` first
+(Linux: `/run/flashcli/control.json`, mode `0640` group `flashcli`; Windows:
+`%LOCALAPPDATA%\flashcli-desktop\agent\control.json`). The desktop re-reads that
+file for every action because the Agent restarts with a new random port and
+token; it retries once on a connection failure or `401`. When the Agent is
+missing, stopped, wedged, or too old, the desktop falls back to `systemctl`
+(`pkexec` on Linux, `wsl.exe -u root` on Windows) and to
+`flashserver-setup --enable-autostart` for auto-start. A user outside the
+`flashcli` group sees an explicit "re-login / usermod -aG flashcli" hint. A
+5-second health watchdog keeps the displayed state accurate.

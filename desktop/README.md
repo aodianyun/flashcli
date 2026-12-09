@@ -90,21 +90,29 @@ sudo apt install ./dist/linux/flashcli-desktop-linux-amd64.deb
 The embed tarball is the third-party integration package; see
 [docs/release_assets.md](../docs/release_assets.md).
 
-The Linux build is a native client: it has no WSL settings and drives the
-`flashserver` systemd unit directly (`systemctl start|stop flashserver`,
-`systemctl enable|disable flashserver`), using `pkexec` for the privileged
-actions and updating `/etc/flashserver/autostart` the same way
-`flashserver-setup` does. Package installers handed out by apps are supported
-for Linux too: `.AppImage` is downloaded and executed, `.deb`/`.rpm` are
-installed through `pkexec`; `.exe`/`.msi` remain Windows-only and `.dmg`/`.pkg`
-macOS-only.
+The Linux build is a native client: it has no WSL settings. Service
+start/stop and auto-start go through the local `flashserver-agent` first
+(`/run/flashcli/control.json`, `0640` group `flashcli`); it falls back to
+`systemctl`/`pkexec` and `flashserver-setup` only when the Agent is unavailable,
+and updates `/etc/flashserver/autostart` the same way `flashserver-setup` does.
+Package installers handed out by apps are supported for Linux too: `.AppImage`
+is downloaded and executed, `.deb`/`.rpm` are installed through `pkexec`;
+`.exe`/`.msi` remain Windows-only and `.dmg`/`.pkg` macOS-only.
 
 ## Run / package
 
 - The Windows installer is produced by `scripts/build_windows_package.ps1` (client + Go assets + Inno Setup) and copies the binary to `{app}\flashcli-desktop.exe`, then opens it after installation.
 - Install the Linux UI `.deb` (it brings the shared runtime) or run the built binary directly and add `desktop/linux/flashcli-desktop.desktop` to your launcher.
 - The Windows client looks for `flashserver-setup.exe` in `payload\flashserver-setup.exe`, `..\payload\flashserver-setup.exe` or next to itself; `FLASHSERVER_SETUP_BIN` overrides the path.
-- Service control is platform-specific. Windows chooses the distro from `%LOCALAPPDATA%\flashcli-desktop\distro.txt` (`flashserver_ubuntu`, or legacy `Ubuntu`) and runs `wsl.exe -d <distro> -u root systemctl ...`; starting boots WSL, waits for systemd, retries the unit, and verifies `/health`. Auto-start changes call `flashserver-setup --enable-autostart/--disable-autostart` (UAC) and never start/stop the service. Linux calls `systemctl` on the installed unit (through `pkexec` when not root) and verifies `/health`. Long operations use a modal progress overlay plus a result toast; the elevated console is hidden.
+- Service control is platform-specific. The desktop first uses the per-user
+  local Agent (`%LOCALAPPDATA%\flashcli-desktop\agent\control.json` on Windows,
+  `/run/flashcli/control.json` on Linux), re-reading the endpoint because the
+  port and token rotate on every Agent restart; it retries once on a connection
+  failure or `401`. When the Agent is unavailable it falls back to
+  `wsl.exe -d <distro> -u root systemctl ...` on Windows or `systemctl` through
+  `pkexec` on Linux, and to `flashserver-setup --enable-autostart/--disable-autostart`
+  for auto-start. Long operations use a modal progress overlay plus a result
+  toast; the elevated console is hidden.
 - Settings live in `%LOCALAPPDATA%\flashcli-desktop\settings.json` on Windows and `~/.config/flashcli-desktop/settings.json` on Linux (theme; Windows also stores `wsl_ports`/`stop_wsl`); a UTF-8 BOM is tolerated.
 
 ## Keyboard
