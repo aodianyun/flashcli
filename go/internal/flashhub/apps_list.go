@@ -25,11 +25,12 @@ func (b AppBundleRef) Ref() string {
 	return strings.TrimSpace(b.Bundle)
 }
 
-// AppOrganization is the publishing organization of an application.
-type AppOrganization struct {
-	Name        string `json:"name"`
+// AppUser is the publishing user of an application. FlashHub no longer models
+// applications as organization-owned; the user is display-only metadata.
+type AppUser struct {
+	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
-	Logo        string `json:"logo"`
+	Avatar      string `json:"avatar"`
 }
 
 // AppSummary is one item from GET /api/v1/apps.
@@ -46,7 +47,7 @@ type AppSummary struct {
 	CoverURL        string            `json:"cover_url"`
 	Status          string            `json:"status"`
 	Downloads       int               `json:"downloads"`
-	Organization    AppOrganization   `json:"organization"`
+	User            AppUser           `json:"user"`
 	SupportedOS     []string          `json:"supported_os"`
 	SupportedArch   []string          `json:"supported_arch"`
 	InstallCommands map[string]string `json:"install_commands"`

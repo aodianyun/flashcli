@@ -34,9 +34,10 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
   （`organization_id=0`）时，页面显示空列表；不回退到
   公共目录。需要设备过滤请在 FlashHub 绑定设备/组织。
 - **应用** —— 左侧独立菜单页：封面卡片网格（上方封面按原图比例完整显示，下方名称、
-  版本 · domain、简介；搜索与 domain 过滤各占一行；分类顺序固定为
+  版本 · domain、简介；应用以 name（`name[:version]`）为键，`user.username` 仅作发布者
+  展示；搜索与 domain 过滤各占一行；分类顺序固定为
   全部、通用Agent、专用Agent、音视频制作，其余 domain 按字母序追加）+ 详情区展示能拿到的信息
-  （组织/下载量/状态、简介、supported OS/arch、各平台安装命令、依赖模型与
+  （发布者/下载量/状态、简介、supported OS/arch、各平台安装命令、依赖模型与
   serve options、本地状态与模型（仅应用层 model id；bundle ref 不对外）、网关接入地址），并支持安装/配置/卸载；数据全部来自
   `flashserver` 的 `/api/v1/apps`。应用列表和 manifest 每次请求都从 FlashHub 实时获取
   （本地不缓存 manifest）；桌面端在内存中保留当前列表/详情，修改 manifest 后请点

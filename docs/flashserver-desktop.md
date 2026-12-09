@@ -57,10 +57,12 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   is no public-catalog fallback. Bind the device/org in FlashHub for a
   device-filtered list.
 - **应用** — a sidebar page for FlashHub apps: a cover-card grid
-  (name, version · domain, description; search and domain filters; category chips
+  (name, version · domain, description; applications are keyed by name
+  (`name[:version]`) and `user.username` is display-only publisher metadata;
+  search and domain filters; category chips
   are ordered 全部, 通用Agent, 专用Agent, 音视频制作, then extra domains
   alphabetically) plus a detail pane with all available metadata —
-  organization/downloads/status, description, supported OS/arch, every platform
+  publisher/downloads/status, description, supported OS/arch, every platform
   install command, dependency models and serve options, local state/models
   (app-facing model ids only; bundle refs stay internal), gateway connection
   URL — and install/setup/uninstall through `/api/v1/apps`. The lifecycle is

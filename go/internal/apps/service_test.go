@@ -75,7 +75,7 @@ func newTestService(t *testing.T, raw []byte, _ *fakeLauncher) (*Service, *[]str
 func TestInstallHappyPath(t *testing.T) {
 	launcher := &fakeLauncher{}
 	svc, prepared := newTestService(t, manifestJSON("a/one:1", "a/two:1"), launcher)
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true})
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestInstallResolvesModelRefs(t *testing.T) {
 	svc.Resolve = func(context.Context, string) (string, error) {
 		return "xym/gemma4_e2b_it:1.0.1", nil
 	}
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true})
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,13 +139,13 @@ func TestInstallResolvesModelRefs(t *testing.T) {
 // crash) is never repaired and the model stays missing from /api/v1/models.
 func TestForceReinstallRepreparesModels(t *testing.T) {
 	svc, prepared := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*prepared) != 1 {
 		t.Fatalf("first install prepared = %v", *prepared)
 	}
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true, Force: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true, Force: true}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*prepared) != 2 {
@@ -160,7 +160,7 @@ func TestPrepareOnlySkipsClientPlatformCheck(t *testing.T) {
 	svc.Resolve = func(context.Context, string) (string, error) {
 		return "xym/gemma4_e2b_it:1.0.1", nil
 	}
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{
 		NoInstall: true, PrepareOnly: true, Force: true,
 	})
 	if err != nil {
@@ -183,7 +183,7 @@ func TestModelAndBundleAliasUseTheSameResolver(t *testing.T) {
 			svc.Resolve = func(context.Context, string) (string, error) {
 				return "xym/resolved:1", nil
 			}
-			if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+			if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 				t.Fatal(err)
 			}
 			if len(*prepared) != 1 || (*prepared)[0] != "xym/resolved:1" {
@@ -201,7 +201,7 @@ func TestUnknownModelFailsForBothFields(t *testing.T) {
 			svc.Resolve = func(context.Context, string) (string, error) {
 				return "", errors.New("no catalog")
 			}
-			if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err == nil {
+			if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err == nil {
 				t.Fatal("unknown model must fail")
 			}
 		})
@@ -210,7 +210,7 @@ func TestUnknownModelFailsForBothFields(t *testing.T) {
 
 func TestInstallSkipsScriptWithoutConfirmation(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{})
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,14 +226,14 @@ func TestInstallScriptFailureAborts(t *testing.T) {
 	raw := []byte(strings.Replace(string(manifestJSON("a/one:1")), "echo install-ok", "exit 3", 1))
 	launcher := &fakeLauncher{}
 	svc, prepared := newTestService(t, raw, launcher)
-	_, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true})
+	_, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true})
 	if err == nil {
 		t.Fatal("expected failure")
 	}
 	if len(*prepared) != 0 || len(launcher.procs) != 0 {
 		t.Fatalf("prepared=%v procs=%d", *prepared, len(launcher.procs))
 	}
-	st, ok, _ := svc.Registry.Get("xym/demo:1.0.0")
+	st, ok, _ := svc.Registry.Get("demo:1.0.0")
 	if !ok || st.State != StateFailed {
 		t.Fatalf("state = %+v ok=%v", st, ok)
 	}
@@ -242,10 +242,10 @@ func TestInstallScriptFailureAborts(t *testing.T) {
 func TestReinstallIsIdempotent(t *testing.T) {
 	launcher := &fakeLauncher{}
 	svc, prepared := newTestService(t, manifestJSON("a/one:1"), launcher)
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true})
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,11 +261,11 @@ func TestReinstallIsIdempotent(t *testing.T) {
 // shared host check fails, fall through to a real prepare/repair.
 func TestReinstallRepairsIncompleteCache(t *testing.T) {
 	svc, prepared := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
 	svc.HostReady = func(string) error { return errors.New("cache incomplete") }
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true})
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestReinstallRepairsIncompleteCache(t *testing.T) {
 	if len(*prepared) != 2 {
 		t.Fatalf("reinstall did not re-prepare: %v", *prepared)
 	}
-	st, ok, _ := svc.Registry.Get("xym/demo:1.0.0")
+	st, ok, _ := svc.Registry.Get("demo:1.0.0")
 	if !ok || st.State != StatePrepared {
 		t.Fatalf("state = %+v ok=%v", st, ok)
 	}
@@ -283,13 +283,13 @@ func TestReinstallRepairsIncompleteCache(t *testing.T) {
 
 func TestReinstallReadyDoesNotRequireCatalog(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
 	svc.Resolve = func(context.Context, string) (string, error) {
 		return "", errors.New("catalog offline")
 	}
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true})
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true})
 	if err != nil {
 		t.Fatalf("reinstall of a ready app must work offline: %v", err)
 	}
@@ -303,13 +303,13 @@ func TestNoModelForcePreservesResolvedRefs(t *testing.T) {
 	svc.Resolve = func(context.Context, string) (string, error) {
 		return "xym/resolved:1", nil
 	}
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true, Force: true, NoModel: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true, Force: true, NoModel: true}); err != nil {
 		t.Fatal(err)
 	}
-	st, ok, err := svc.Registry.Get("xym/demo:1.0.0")
+	st, ok, err := svc.Registry.Get("demo:1.0.0")
 	if err != nil || !ok {
 		t.Fatalf("state = %+v ok=%v err=%v", st, ok, err)
 	}
@@ -320,7 +320,7 @@ func TestNoModelForcePreservesResolvedRefs(t *testing.T) {
 
 func TestTouchRefreshesOnlyTransitionalState(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
-	key := "xym/demo:1.0.0"
+	key := "demo:1.0.0"
 	old := "2000-01-01T00:00:00Z"
 	svc.save(&AppState{Key: key, State: StatePreparing, UpdatedAt: old})
 	svc.touch(key)
@@ -362,12 +362,12 @@ func TestLongPrepareKeepsStateAlive(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true})
+		_, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true})
 		done <- err
 	}()
 	<-started
 	time.Sleep(2500 * time.Millisecond)
-	st, err := svc.Status(context.Background(), "xym/demo:1.0.0")
+	st, err := svc.Status(context.Background(), "demo:1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestLongPrepareKeepsStateAlive(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	st, _, _ = svc.Registry.Get("xym/demo:1.0.0")
+	st, _, _ = svc.Registry.Get("demo:1.0.0")
 	if st.State != StatePrepared {
 		t.Fatalf("final state = %s", st.State)
 	}
@@ -396,7 +396,7 @@ func TestCancelInstallStopsPrepare(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := svc.Install(ctx, "xym/demo", InstallOptions{Yes: true})
+		_, err := svc.Install(ctx, "demo", InstallOptions{Yes: true})
 		done <- err
 	}()
 	<-started
@@ -404,7 +404,7 @@ func TestCancelInstallStopsPrepare(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled install error = %v, want context.Canceled", err)
 	}
-	st, ok, err := svc.Registry.Get("xym/demo:1.0.0")
+	st, ok, err := svc.Registry.Get("demo:1.0.0")
 	if err != nil || !ok {
 		t.Fatalf("state = %+v ok=%v err=%v", st, ok, err)
 	}
@@ -420,17 +420,17 @@ func TestCancelInstallStopsPrepare(t *testing.T) {
 // models that were usable before the operation stay usable.
 func TestCancelInstallKeepsPreviousPreparedState(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
 	// Force re-runs the install command but keeps already-prepared models. Mark
 	// the model unprepared so this test actually reaches Prepare.
 	if err := svc.Registry.Update(func(m map[string]AppState) error {
-		st := m["xym/demo:1.0.0"]
+		st := m["demo:1.0.0"]
 		for i := range st.Models {
 			st.Models[i].Prepared = false
 		}
-		m["xym/demo:1.0.0"] = st
+		m["demo:1.0.0"] = st
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -444,7 +444,7 @@ func TestCancelInstallKeepsPreviousPreparedState(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := svc.Install(ctx, "xym/demo", InstallOptions{Yes: true, Force: true})
+		_, err := svc.Install(ctx, "demo", InstallOptions{Yes: true, Force: true})
 		done <- err
 	}()
 	select {
@@ -457,7 +457,7 @@ func TestCancelInstallKeepsPreviousPreparedState(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
-	st, ok, err := svc.Registry.Get("xym/demo:1.0.0")
+	st, ok, err := svc.Registry.Get("demo:1.0.0")
 	if err != nil || !ok {
 		t.Fatalf("state = %+v ok=%v err=%v", st, ok, err)
 	}
@@ -471,7 +471,7 @@ func TestCancelInstallKeepsPreviousPreparedState(t *testing.T) {
 func TestInterruptedConfigurationRevertsToPrepared(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
 	svc.Now = func() time.Time { return time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) }
-	key := "xym/demo:1.0.0"
+	key := "demo:1.0.0"
 	svc.save(&AppState{Key: key, State: StateConfiguring, UpdatedAt: "2000-01-01T00:00:00Z"})
 	st, err := svc.Status(context.Background(), key)
 	if err != nil {
@@ -490,10 +490,10 @@ func TestInterruptedConfigurationRevertsToPrepared(t *testing.T) {
 
 func TestSetupUninstall(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	st, err := svc.Setup(context.Background(), "xym/demo:1.0.0")
+	st, err := svc.Setup(context.Background(), "demo:1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,27 +507,27 @@ func TestSetupUninstall(t *testing.T) {
 		t.Fatalf("setup recorded a process: %+v", st.Models[0])
 	}
 
-	if _, err := svc.Uninstall(context.Background(), "xym/demo:1.0.0", false); err != nil {
+	if _, err := svc.Uninstall(context.Background(), "demo:1.0.0", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := svc.Registry.Get("xym/demo:1.0.0"); ok {
+	if _, ok, _ := svc.Registry.Get("demo:1.0.0"); ok {
 		t.Fatal("app still registered")
 	}
 }
 
 func TestStatusKeepsFreshTransitionalState(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	st, ok, err := svc.Registry.Get("xym/demo:1.0.0")
+	st, ok, err := svc.Registry.Get("demo:1.0.0")
 	if err != nil || !ok {
 		t.Fatalf("get: ok=%v err=%v", ok, err)
 	}
 	st.State = StateStarting
 	st.UpdatedAt = svc.now().UTC().Format(time.RFC3339)
 	svc.save(&st)
-	got, err := svc.Status(context.Background(), "xym/demo:1.0.0")
+	got, err := svc.Status(context.Background(), "demo:1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -82,7 +82,7 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 | Logs | `GET /api/v1/logs`, `GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`; the server log keeps API calls and one line per job phase, not download/install progress |
 | Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/tags`, `GET /api/v1/catalog/{namespace}/{model}` | FlashHub proxy; flashserver applies its internal device filter; an unbound device gets an empty list |
 | Settings | `GET /api/v1/settings`, `PATCH /api/v1/settings` | Typed global settings; `writable` lists mutable fields (`mirror.enabled`, `scheduler.idle_stop_seconds`) |
-| Apps | `GET /api/v1/apps`, `GET /api/v1/apps/installed`, `GET /api/v1/apps/{org}/{name}`, `GET .../status`, `POST .../install`, `POST .../prepare`, `POST .../setup`, `DELETE /api/v1/apps/{org}/{name}` | Install/prepare/configure apps; inference always goes through `/v1`; no app start/stop |
+| Apps | `GET /api/v1/apps`, `GET /api/v1/apps/installed`, `GET /api/v1/apps/{name}`, `GET .../status`, `POST .../install`, `POST .../prepare`, `POST .../setup`, `DELETE /api/v1/apps/{name}` | Install/prepare/configure apps; applications are keyed by FlashHub name (`name[:version]`); inference always goes through `/v1`; no app start/stop |
 | Live / UI | `GET /api/v1/ws`, `GET /`, `GET /docs`, `GET /openapi.yaml` | WebSocket state; `models` snapshots use the same enriched view as `GET /api/v1/models` (`preload`, `resident`, `active_requests`); embedded console |
 
 The gateway list is the FlashHub `/models` catalog (filtered by flashserver's internal `device_id`) plus locally preloaded or resident model ids. When FlashHub reports the device as unbound (`organization_id: 0`), the catalog contributes no entries, but local preloaded/resident model ids are still listed; there is no public-catalog fallback. `model` must be a FlashHub `namespace/model` id from that list. The response `model` echoes the request. See [device_identity_spec.md](device_identity_spec.md).
@@ -101,8 +101,9 @@ disk until cleaned by model id. They also include a `capabilities`
 array: `null` means the host does not own routes for that serve entry
 (script/native or unknown); `[]` means host inference routes are disabled. The
 same payload also contains `loaded` (resident instances, also keyed by `model`).
-Application detail/status payloads expose `models[].model` only; the stored
-bundle ref is internal and is never serialized by `/api/v1/apps*`.
+Application detail/status `local` payloads expose `models[].model` only; the
+registry-stored bundle ref is internal. The catalog list's `model_bundles`
+entries are FlashHub hints (bundle refs), not executable model ids.
 
 `GET /api/v1/settings` is the single typed settings document. `mirror`,
 `scheduler`, `server`, and `paths` are effective values; only fields listed in

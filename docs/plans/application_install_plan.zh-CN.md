@@ -12,10 +12,10 @@
 ## 目标
 
 一个动作完成应用安装、模型准备并保持可用（桌面「安装」弹窗或
-`POST /api/v1/apps/{org}/{name}/install`）：
+`POST /api/v1/apps/{name}/install`）：
 
 ```http
-POST /api/v1/apps/xym/workbuddy/install
+POST /api/v1/apps/workbuddy/install
 ```
 
 应用管理由 flashserver 负责，桌面只通过 HTTP 访问；CLI 没有 app 命令。
@@ -24,8 +24,8 @@ POST /api/v1/apps/xym/workbuddy/install
 
 | 术语 | 含义 |
 |---|---|
-| **Application** | FlashHub 上发布的外部应用（如 `xym/workbuddy`） |
-| **App key** | `[namespace/]name[:version]` |
+| **Application** | FlashHub 上发布的外部应用（如 `workbuddy`） |
+| **App key** | `name[:version]` |
 | **Manifest** | `flashcli-application` 文档（见规范） |
 | **Model bundle** | 现有 `flashcli-bundle/<name>:<version>` 运行时 |
 | **常驻守护进程** | `flashserver`（调度器、控制台、API，保持不变） |
@@ -42,7 +42,7 @@ POST /api/v1/apps/xym/workbuddy/install
 
 ## App key
 
-`xym/workbuddy` 解析最新版本；`xym/workbuddy:1.0.0` 固定版本。
+`workbuddy` 解析最新版本；`workbuddy:1.0.0` 固定版本。
 安装接口会记录解析出的版本。
 
 ## Manifest
@@ -75,9 +75,9 @@ sequenceDiagram
   participant H as internal/host
   participant REG as apps.json（加锁）
 
-  U->>CLI: app install xym/workbuddy [--yes] [--dry-run]
+  U->>CLI: app install workbuddy [--yes] [--dry-run]
   CLI->>A: Install(ref, opts)
-  A->>FH: GET /api/v1/apps/xym/workbuddy
+  A->>FH: GET /api/v1/apps/workbuddy
   FH-->>A: manifest v1
   A->>A: 校验 + 平台判断（客户端 OS）+ 预检
   alt 不支持或非法
@@ -178,11 +178,11 @@ stateDiagram-v2
 
 ```text
 GET  /api/v1/apps                          列表
-GET  /api/v1/apps/{org}/{name}             manifest
-POST /api/v1/apps/{org}/{name}/install     安装 / 重新安装
-POST /api/v1/apps/{org}/{name}/setup       配置
-GET  /api/v1/apps/{org}/{name}/status      状态
-POST /api/v1/apps/{org}/{name}/uninstall   卸载
+GET  /api/v1/apps/{name}             manifest
+POST /api/v1/apps/{name}/install     安装 / 重新安装
+POST /api/v1/apps/{name}/setup       配置
+GET  /api/v1/apps/{name}/status      状态
+POST /api/v1/apps/{name}/uninstall   卸载
 GET  /api/v1/logs                          模型日志
 ```
 
@@ -207,8 +207,8 @@ GET  /api/v1/logs                          模型日志
 
 | 入口 | 安装脚本决策 |
 |---|---|
-| `flashserver` `POST /api/v1/apps/{org}/{name}/install` | 必须带 `install_command: "run" \| "skip" \| "client"`（否则 400）；作为 `app-install` 作业准备模型，不启动模型 |
-| `flashserver` `POST /api/v1/apps/{org}/{name}/setup` | 写入网关连接、执行 `setup_scripts` + `client_home`（作业 `app-setup`）；不启动模型 |
+| `flashserver` `POST /api/v1/apps/{name}/install` | 必须带 `install_command: "run" \| "skip" \| "client"`（否则 400）；作为 `app-install` 作业准备模型，不启动模型 |
+| `flashserver` `POST /api/v1/apps/{name}/setup` | 写入网关连接、执行 `setup_scripts` + `client_home`（作业 `app-setup`）；不启动模型 |
 | `flashcli-desktop` 应用页 | 「安装」弹窗展示命令：「运行脚本并安装」在**客户端 OS 本地**执行后发 `client`；「跳过脚本安装」发 `skip`；取消则什么也不做。应用配置时询问要执行哪些 setup 脚本；作业进度显示在详情区 |
 
 ### 平台归属
@@ -224,7 +224,7 @@ exe），模型跑在 WSL/守护进程所在主机。因此：
 - 准备 bundle 由守护进程负责，与客户端平台无关；推理通过网关按需启动，启用不会为应用
   启动模型进程。
 
-卸载在三端都可用（`DELETE /api/v1/apps/{org}/{name}`；桌面「卸载」可选 `purge_models`），
+卸载在三端都可用（`DELETE /api/v1/apps/{name}`；桌面「卸载」可选 `purge_models`），
 但都不会卸载应用自身安装的文件。
 
 ## 本地状态
@@ -235,7 +235,7 @@ rename）：
 ```json
 {
   "apps": {
-    "xym/workbuddy:1.0.0": {
+    "workbuddy:1.0.0": {
       "version": "1.0.0",
       "state": "prepared",
       "installed_at": "2026-11-17T08:00:00Z",
@@ -289,7 +289,7 @@ v1 的 manifest 发布 `config: []`，host 不解释它。客户端配置由 `se
 - 本地 API 保持单用户（不做 remote 模式）
 - 桌面端从不自行决定是否执行安装脚本/安装包：点「安装」先展示命令，只有选
   「运行脚本并安装」/「下载并安装」才执行（选「跳过」则只准备模型）。守护进程强制这一点：
-  `POST /api/v1/apps/{org}/{name}/install` 必须带 `install_command: "run" | "skip"`，
+  `POST /api/v1/apps/{name}/install` 必须带 `install_command: "run" | "skip"`，
   缺失即拒绝——daemon 没有终端可以询问用户
 
 ## 测试

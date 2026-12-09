@@ -69,7 +69,7 @@
 | 日志 | `GET /api/v1/logs`、`GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`；服务日志保留 API 调用和每个任务阶段一行，不记录下载/安装进度 |
 | 目录 | `GET /api/v1/catalog`、`GET /api/v1/catalog/tags`、`GET /api/v1/catalog/{namespace}/{model}` | FlashHub 代理；flashserver 内部应用设备过滤，设备未绑定时返回空列表且不回退公共目录 |
 | 设置 | `GET /api/v1/settings`、`PATCH /api/v1/settings` | 类型化全局设置；`writable` 列出可写字段（`mirror.enabled`、`scheduler.idle_stop_seconds`） |
-| 应用 | `GET /api/v1/apps`、`GET /api/v1/apps/installed`、`GET /api/v1/apps/{org}/{name}`、`GET .../status`、`POST .../install`、`POST .../prepare`、`POST .../setup`、`DELETE /api/v1/apps/{org}/{name}` | 安装/准备/配置应用；推理一律走 `/v1`；没有应用级启停 |
+| 应用 | `GET /api/v1/apps`、`GET /api/v1/apps/installed`、`GET /api/v1/apps/{name}`、`GET .../status`、`POST .../install`、`POST .../prepare`、`POST .../setup`、`DELETE /api/v1/apps/{name}` | 安装/准备/配置应用；应用以 FlashHub name（`name[:version]`）为键；推理一律走 `/v1`；没有应用级启停 |
 | 实时 / 界面 | `GET /api/v1/ws`、`GET /`、`GET /docs`、`GET /openapi.yaml` | WebSocket 状态与内置控制台；其中 `models` 快照与 `GET /api/v1/models` 使用同一视图，包含 `preload`、`resident`、`active_requests` |
 
 网关模型列表来自 FlashHub `/models`（由 flashserver 内部 `device_id` 过滤），再加上本地已 preload/resident 的 model id。FlashHub 返回设备未绑定（`organization_id: 0`）时，catalog 不贡献条目，但本地 preload/resident 的 model id 仍会列出，不回退到公共目录。`model` 必须是列表中的 `namespace/model` id；响应 `model` 回显请求值。详见 [device_identity_spec.zh-CN.md](device_identity_spec.zh-CN.md)。
@@ -84,8 +84,9 @@ ref（别名缓存目标，否则最新的完整缓存 ref）。`repo` 不属于
 但仍占用磁盘，直到按 model id 清理。
 `null` 表示 host
 不拥有该 serve 条目的路由（script/native 或未知）；`[]` 表示显式关闭 host 推理路由。
-响应中的 `loaded` 字段列出 resident 实例，同样以 `model` 标识。应用详情/状态只暴露
-`models[].model`；内部保存的 bundle ref 不会由 `/api/v1/apps*` 序列化返回。
+响应中的 `loaded` 字段列出 resident 实例，同样以 `model` 标识。应用详情/状态的 `local`
+只暴露 `models[].model`；registry 内部保存的 bundle ref 不返回。目录列表的
+`model_bundles` 是 FlashHub 提示（bundle ref），不是可执行的 model id。
 
 `GET /api/v1/settings` 是唯一的类型化全局设置文档。`mirror`、`scheduler`、`server`、
 `paths` 均为生效值；`PATCH` 可写 `mirror.enabled` 和 `scheduler.idle_stop_seconds`

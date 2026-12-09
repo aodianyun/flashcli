@@ -82,14 +82,14 @@ func newAppTestServerManifest(t *testing.T, manifest string) (*Server, *httptest
 				"data": map[string]any{
 					"list": []map[string]any{{
 						"id": 1, "name": "demo", "display_name": "Demo", "domain": "通用Agent",
-						"version": "1.0.0", "organization": map[string]string{"name": "xym"},
+						"version": "1.0.0", "user": map[string]string{"username": "xueyueming"},
 						"supported_os": []string{"linux"}, "supported_arch": []string{"x86_64"},
 						"model_bundles": []map[string]any{{"bundle": "a/one:1", "is_default": true}},
 					}},
 					"total": 1, "page": 1, "page_size": 20,
 				},
 			})
-		case "/api/v1/apps/xym/demo":
+		case "/api/v1/apps/demo":
 			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":` + manifest + `}`))
 		default:
 			http.NotFound(w, r)
@@ -175,7 +175,7 @@ func appState(t *testing.T, svc *apps.Service, key string) apps.AppState {
 // app must install from Windows even though the daemon runs in WSL.
 func TestAppInstallUsesClientPlatform(t *testing.T) {
 	s, ts, _ := newAppTestServerManifest(t, appManifestWindowsFixture)
-	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/xym/demo/install",
+	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/demo/install",
 		`{"version":"1.0.0","install_command":"client","client_os":"windows","client_arch":"x86_64","start":false}`)
 	if status != http.StatusAccepted {
 		t.Fatalf("install = %d %v", status, body)
@@ -186,7 +186,7 @@ func TestAppInstallUsesClientPlatform(t *testing.T) {
 			t.Fatalf("daemon ran a client-handled command: %v", ev.Message)
 		}
 	}
-	st := appState(t, s.appService(), "xym/demo:1.0.0")
+	st := appState(t, s.appService(), "demo:1.0.0")
 	if !st.Install.Executed || st.Install.Skipped {
 		t.Fatalf("install state = %+v", st.Install)
 	}
@@ -202,7 +202,7 @@ func TestAppInstallUsesClientPlatform(t *testing.T) {
 // Windows-only app instead of silently installing something unusable.
 func TestAppInstallDaemonPlatformRejectsWindowsOnly(t *testing.T) {
 	s, ts, _ := newAppTestServerManifest(t, appManifestWindowsFixture)
-	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/xym/demo/install",
+	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/demo/install",
 		`{"version":"1.0.0","install_command":"skip"}`)
 	if status != http.StatusAccepted {
 		t.Fatalf("install = %d %v", status, body)
@@ -215,7 +215,7 @@ func TestAppInstallDaemonPlatformRejectsWindowsOnly(t *testing.T) {
 
 func TestAppInstallRequiresScriptDecision(t *testing.T) {
 	s, ts, _ := newAppTestServer(t)
-	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/xym/demo/install", `{"version":"1.0.0"}`)
+	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/demo/install", `{"version":"1.0.0"}`)
 	if status != http.StatusBadRequest {
 		t.Fatalf("install without decision = %d %v", status, body)
 	}
@@ -229,7 +229,7 @@ func TestAppInstallRequiresScriptDecision(t *testing.T) {
 
 func TestAppInstallSkipDoesNotRunScript(t *testing.T) {
 	s, ts, _ := newAppTestServer(t)
-	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/xym/demo/install",
+	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/demo/install",
 		`{"version":"1.0.0","install_command":"skip","start":false}`)
 	if status != http.StatusAccepted {
 		t.Fatalf("install = %d %v", status, body)
@@ -247,7 +247,7 @@ func TestAppInstallSkipDoesNotRunScript(t *testing.T) {
 	if !declined {
 		t.Fatalf("skip install did not report the decision: %+v", job.Events)
 	}
-	st := appState(t, s.appService(), "xym/demo:1.0.0")
+	st := appState(t, s.appService(), "demo:1.0.0")
 	if st.Install.Executed || !st.Install.Skipped {
 		t.Fatalf("skip state = %+v", st.Install)
 	}
@@ -258,7 +258,7 @@ func TestAppInstallSkipDoesNotRunScript(t *testing.T) {
 
 func TestAppInstallRunsConfirmedScript(t *testing.T) {
 	s, ts, launcher := newAppTestServer(t)
-	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/xym/demo/install",
+	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/demo/install",
 		`{"version":"1.0.0","install_command":"run"}`)
 	if status != http.StatusAccepted {
 		t.Fatalf("install = %d %v", status, body)
@@ -273,7 +273,7 @@ func TestAppInstallRunsConfirmedScript(t *testing.T) {
 	if !ran {
 		t.Fatalf("confirmed install did not run the command: %+v", job.Events)
 	}
-	st := appState(t, s.appService(), "xym/demo:1.0.0")
+	st := appState(t, s.appService(), "demo:1.0.0")
 	if !st.Install.Executed || st.Install.Skipped {
 		t.Fatalf("run state = %+v", st.Install)
 	}
@@ -287,7 +287,7 @@ func TestAppInstallRunsConfirmedScript(t *testing.T) {
 
 func TestAppUninstallPurgeClearsPreloadState(t *testing.T) {
 	s, ts, _ := newAppTestServer(t)
-	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/xym/demo/prepare", `{"version":"1.0.0"}`)
+	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/demo/prepare", `{"version":"1.0.0"}`)
 	if status != 202 {
 		t.Fatalf("prepare = %d %v", status, body)
 	}
@@ -314,7 +314,7 @@ func TestAppUninstallPurgeClearsPreloadState(t *testing.T) {
 
 	const ref = "a/one:1"
 	s.preloads().setState(ref, preloadReady, "")
-	status, body = appRequest(t, http.MethodDelete, ts.URL+"/api/v1/apps/xym/demo?version=1.0.0&purge_models=1", "")
+	status, body = appRequest(t, http.MethodDelete, ts.URL+"/api/v1/apps/demo?version=1.0.0&purge_models=1", "")
 	if status != 200 {
 		t.Fatalf("uninstall = %d %v", status, body)
 	}
@@ -332,12 +332,12 @@ func TestAppEndpointsLifecycle(t *testing.T) {
 		t.Fatalf("list = %d %v", status, body)
 	}
 
-	status, body = appRequest(t, http.MethodGet, base+"/api/v1/apps/xym/demo", "")
+	status, body = appRequest(t, http.MethodGet, base+"/api/v1/apps/demo", "")
 	if status != 200 || body["manifest"] == nil {
 		t.Fatalf("manifest = %d %v", status, body)
 	}
 
-	status, body = appRequest(t, http.MethodPost, base+"/api/v1/apps/xym/demo/prepare", `{"version":"1.0.0"}`)
+	status, body = appRequest(t, http.MethodPost, base+"/api/v1/apps/demo/prepare", `{"version":"1.0.0"}`)
 	if status != 202 {
 		t.Fatalf("prepare = %d %v", status, body)
 	}
@@ -362,11 +362,11 @@ func TestAppEndpointsLifecycle(t *testing.T) {
 	}
 
 	status, body = appRequest(t, http.MethodGet, base+"/api/v1/apps/installed", "")
-	if status != 200 || body["apps"].(map[string]any)["xym/demo:1.0.0"] == nil {
+	if status != 200 || body["apps"].(map[string]any)["demo:1.0.0"] == nil {
 		t.Fatalf("installed = %d %v", status, body)
 	}
 
-	status, body = appRequest(t, http.MethodPost, base+"/api/v1/apps/xym/demo/setup?version=1.0.0", "")
+	status, body = appRequest(t, http.MethodPost, base+"/api/v1/apps/demo/setup?version=1.0.0", "")
 	if status != 200 || body["state"] != "ready" {
 		t.Fatalf("setup = %d %v", status, body)
 	}
@@ -378,7 +378,7 @@ func TestAppEndpointsLifecycle(t *testing.T) {
 		t.Fatalf("setup started %d models", len(launcher.procs))
 	}
 
-	status, body = appRequest(t, http.MethodGet, base+"/api/v1/apps/xym/demo/status?version=1.0.0", "")
+	status, body = appRequest(t, http.MethodGet, base+"/api/v1/apps/demo/status?version=1.0.0", "")
 	if status != 200 || len(body["models"].([]any)) != 1 {
 		t.Fatalf("status = %d %v", status, body)
 	}
@@ -387,11 +387,11 @@ func TestAppEndpointsLifecycle(t *testing.T) {
 		t.Fatalf("app model must expose the model id only: %v", model)
 	}
 
-	status, _ = appRequest(t, http.MethodDelete, base+"/api/v1/apps/xym/demo?version=1.0.0", "")
+	status, _ = appRequest(t, http.MethodDelete, base+"/api/v1/apps/demo?version=1.0.0", "")
 	if status != 200 {
 		t.Fatalf("uninstall = %d", status)
 	}
-	status, _ = appRequest(t, http.MethodGet, base+"/api/v1/apps/xym/demo/status?version=1.0.0", "")
+	status, _ = appRequest(t, http.MethodGet, base+"/api/v1/apps/demo/status?version=1.0.0", "")
 	if status != 404 {
 		t.Fatalf("status after uninstall = %d", status)
 	}

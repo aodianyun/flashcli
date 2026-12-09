@@ -834,8 +834,8 @@ fn default_app_bundles_selects_default_entries() {
 
 #[test]
 fn app_reference_matches_the_daemon_format() {
-    assert_eq!(app_reference("xym", "demo", "1.0.0"), "xym/demo:1.0.0");
-    assert_eq!(app_reference("xym", "demo", ""), "xym/demo");
+    assert_eq!(app_reference("demo", "1.0.0"), "demo:1.0.0");
+    assert_eq!(app_reference("demo", ""), "demo");
 }
 
 #[test]

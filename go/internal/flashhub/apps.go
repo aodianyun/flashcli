@@ -15,25 +15,22 @@ func AppsBase() string {
 	return base + "/apps"
 }
 
-// AppRef is a FlashHub application reference: [namespace/]name[:version].
+// AppRef is a FlashHub application reference: name[:version]. Applications are
+// globally keyed by name; the publishing user is display-only metadata.
 type AppRef struct {
-	Org     string
 	Name    string
 	Version string
 }
 
 func (r AppRef) String() string {
 	s := r.Name
-	if r.Org != "" {
-		s = r.Org + "/" + s
-	}
 	if r.Version != "" {
 		s += ":" + r.Version
 	}
 	return s
 }
 
-// ParseAppRef parses [namespace/]name[:version].
+// ParseAppRef parses name[:version].
 func ParseAppRef(raw string) (AppRef, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -44,18 +41,14 @@ func ParseAppRef(raw string) (AppRef, error) {
 		ref.Version = strings.TrimSpace(s[i+1:])
 		s = s[:i]
 	}
-	parts := strings.Split(strings.Trim(s, "/"), "/")
-	switch len(parts) {
-	case 1:
-		ref.Name = parts[0]
-	case 2:
-		ref.Org, ref.Name = parts[0], parts[1]
-	default:
-		return AppRef{}, fmt.Errorf("invalid application ref %q (expected [namespace/]name[:version])", raw)
+	name := strings.TrimSpace(s)
+	if name == "" {
+		return AppRef{}, fmt.Errorf("application ref %q needs a name", raw)
 	}
-	if ref.Name == "" || ref.Org == "" {
-		return AppRef{}, fmt.Errorf("application ref %q needs a namespace (e.g. xym/workbuddy)", raw)
+	if strings.Contains(name, "/") {
+		return AppRef{}, fmt.Errorf("invalid application ref %q (expected name[:version]; namespaces are not supported)", raw)
 	}
+	ref.Name = name
 	return ref, nil
 }
 
@@ -66,12 +59,13 @@ type appEnvelope struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-// FetchAppManifest downloads the application manifest for ref.
+// FetchAppManifest downloads the application manifest for ref. FlashHub keys
+// applications by name only: `apps/{name}` or `apps/{name}:{version}`.
 func (c *Client) FetchAppManifest(ctx context.Context, ref AppRef) ([]byte, error) {
-	if ref.Org == "" || ref.Name == "" {
-		return nil, fmt.Errorf("application %q needs a namespace (e.g. xym/workbuddy)", ref.String())
+	if ref.Name == "" {
+		return nil, fmt.Errorf("application ref needs a name")
 	}
-	path := ref.Org + "/" + ref.Name
+	path := ref.Name
 	if ref.Version != "" {
 		path += ":" + ref.Version
 	}

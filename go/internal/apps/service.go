@@ -694,7 +694,7 @@ func (s *Service) ResolveKey(ref flashhub.AppRef) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	prefix := ref.Org + "/" + ref.Name + ":"
+	prefix := ref.Name + ":"
 	if ref.Version != "" {
 		key := prefix + ref.Version
 		if _, ok := apps[key]; ok {
@@ -709,7 +709,7 @@ func (s *Service) ResolveKey(ref flashhub.AppRef) (string, error) {
 		}
 	}
 	if len(keys) == 0 {
-		return "", fmt.Errorf("application %s/%s is not installed", ref.Org, ref.Name)
+		return "", fmt.Errorf("application %s is not installed", ref.Name)
 	}
 	sort.Strings(keys)
 	return keys[len(keys)-1], nil
