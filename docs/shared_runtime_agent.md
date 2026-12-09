@@ -26,7 +26,7 @@ duplicate install/upgrade ownership.
   `flashserver-setup install --bin-dir <payload> --agent`; setup installs the
   runtime, registers the Agent service, starts it, and verifies `/health`.
 - Runtime control: `flashserver-agent` serves `ensure`, `start`, `stop`,
-  `restart`, `status`, `events`, and `logs`.
+  `restart`, `autostart`, `status`, `events`, and `logs`.
 - `ensure` makes the runtime ready. When it is absent, the Agent runs the
   installed `flashserver-setup install` for the host; without a setup binary it
   returns `NOT_INSTALLED`. It never reimplements installation.
@@ -35,26 +35,36 @@ duplicate install/upgrade ownership.
   installing the new release package/installer; only the CLI self-updates
   (`flashcli upgrade`).
 - An Agent never uninstalls itself; uninstall is always `flashserver-setup`.
-- The Agent's Linux adapter drives `systemctl`; first-party Linux clients use the
-  same control API (the desktop shells out to `systemctl`). Windows uses the
-  Agent because the runtime lives in WSL.
+- The Agent's Linux adapter drives `systemctl`; the desktop uses this control
+  API first (no polkit prompt) and falls back to `systemctl`/`pkexec` only when
+  the Agent is unavailable. Windows uses the Agent because the runtime lives in
+  WSL.
 - On Windows the Agent is a per-user logon task, not a machine service: WSL
   distributions are registered per user, so a SYSTEM service cannot start the
-  user's runtime. The wrapper restarts the Agent if it exits.
+  user's runtime. The wrapper supervises the Agent and restarts it after an exit
+  or a failed `/health` probe.
 
 ## 3. Control API
 
 The Agent writes a loopback endpoint file and serves JSON + SSE:
 
 ```text
+GET  /health                        (unauthenticated liveness, no state)
 GET  /v1/runtime/status
 POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
+POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
+
+`/health` returns only `{status, schema, version, pid}` and never touches
+systemd; it exists so a desktop or a systemd watchdog can detect a wedged Agent
+without holding the control token. `autostart` toggles boot auto-start without
+starting or stopping a running service; `status.autostart` is omitted when the
+adapter cannot report it.
 
 `ensure` installs an absent runtime through `flashserver-setup` when the Agent
 was given a setup binary, then starts it and waits for `/health`. Without a setup
@@ -70,6 +80,18 @@ Status states:
 absent / installing / starting / ready / stopping / stopped
 failed / reboot_required / incompatible
 ```
+
+`status` includes `service_installed`, `service_active`, `health`,
+`autostart` (when known), `runtime_version`, `min_compatible`, `compatible`,
+and the optional `progress` snapshot.
+
+On Linux the Agent unit is `Type=notify` with `WatchdogSec=30` and
+`Restart=always`: it sends `READY=1` after the control file and listener are up,
+then `WATCHDOG=1` every ten seconds. A hung Agent stops heartbeating, so systemd
+kills and restarts it instead of leaving a half-dead control plane. On Windows
+the logon wrapper probes `/health` every ten seconds and restarts the Agent after
+six consecutive failures (about one minute); it still restarts immediately when
+the process exits.
 
 `GET /v1/runtime/events` emits three SSE event types:
 
@@ -154,11 +176,17 @@ API. Optional UI is a client component; it does not install another service.
 - Use a 256-bit random token regenerated on every Agent start (unless an
   explicit `--token` is supplied). Requests with a non-loopback `Origin` are
   rejected so a web page cannot drive the control plane.
-- The endpoint file contains the URL and bearer token. Default mode is `0644`
-  so local host applications can read it; use `--control-file-mode 0640` plus
-  `--control-file-group <group>` to limit it to a host group, or `0600` for
-  root-only control. Group/world-writable modes are rejected.
+- The endpoint file contains the URL and bearer token. The default mode is
+  `0640`; the Linux package creates the `flashcli` group and adds admin users so
+  a desktop can read the token without world access. Use `0600` for root-only
+  control, or `0644` only on a trusted single-user host. Group/world-writable
+  modes are rejected. Group membership applies to new sessions, so a fresh
+  install asks the user to log out and back in once.
 - On Windows the file inherits the per-user `%LOCALAPPDATA%` ACL.
+- A desktop must treat the file as a cache: read it for every operation, retry
+  once after a connection failure or `401` (the Agent restarts with a new random
+  port and token), and fall back to the platform service command when the Agent
+  stays unavailable.
 - Accept only fixed operations, never arbitrary commands or paths.
 - Linux shared scope is machine-wide; Windows shared scope is per-user because
   WSL distributions are registered per user.

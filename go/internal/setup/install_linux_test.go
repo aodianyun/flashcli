@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -70,6 +71,16 @@ func prepareLinuxInstall(t *testing.T) linuxInstall {
 	oldSelect := selectAddrLinux
 	selectAddrLinux = func(addr string) (string, error) { return addr, nil }
 	t.Cleanup(func() { selectAddrLinux = oldSelect })
+	// Never touch the host group database from a unit test.
+	oldLookup, oldCreate := lookupGroup, createGroup
+	lookupGroup = func(name string) (*user.Group, error) {
+		return nil, user.UnknownGroupError(name)
+	}
+	createGroup = func(string) error { return nil }
+	t.Cleanup(func() {
+		lookupGroup = oldLookup
+		createGroup = oldCreate
+	})
 	li.opts = Options{
 		Backend:     "native",
 		BinDir:      bin,
@@ -272,6 +283,11 @@ func TestAgentSystemdUnit(t *testing.T) {
 		"--api-url http://127.0.0.1:8790",
 		"Environment=FLASHCLI_HOME=/var/lib/flashserver/.flashcli",
 		"Environment=HOME=/var/lib/flashserver",
+		"Type=notify",
+		"NotifyAccess=main",
+		"WatchdogSec=30",
+		"Restart=always",
+		"StartLimitIntervalSec=0",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("agent unit missing %q:\n%s", want, unit)
@@ -509,6 +525,45 @@ func TestInstallLinuxReusesConfiguredPort(t *testing.T) {
 	}
 }
 
+func TestEnsureAgentGroupCreatesMissingGroup(t *testing.T) {
+	oldLookup, oldCreate := lookupGroup, createGroup
+	t.Cleanup(func() {
+		lookupGroup = oldLookup
+		createGroup = oldCreate
+	})
+	groupExists := false
+	lookupGroup = func(name string) (*user.Group, error) {
+		if groupExists && name == "flashcli" {
+			return &user.Group{Name: name, Gid: "999"}, nil
+		}
+		return nil, user.UnknownGroupError(name)
+	}
+	var created []string
+	createGroup = func(name string) error {
+		created = append(created, name)
+		groupExists = true
+		return nil
+	}
+
+	opts := Options{Agent: true, AgentControlFileGroup: "flashcli"}
+	if err := ensureAgentGroup(opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureAgentGroup(opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 1 || created[0] != "flashcli" {
+		t.Fatalf("created groups = %v", created)
+	}
+}
+
+func TestEnsureAgentGroupRejectsInvalidName(t *testing.T) {
+	opts := Options{Agent: true, AgentControlFileGroup: "Flash CLI"}
+	if err := ensureAgentGroup(opts); err == nil {
+		t.Fatal("expected an invalid group name to fail")
+	}
+}
+
 func TestInstallLinuxSystemdService(t *testing.T) {
 	withRoot(t)
 	calls := fakeSystemctl(t)
@@ -554,6 +609,10 @@ func TestInstallLinuxSystemdService(t *testing.T) {
 	}
 	if !strings.Contains(string(agentUnit), "--api-url http://"+li.opts.Addr) {
 		t.Fatalf("agent unit does not use %s:\n%s", li.opts.Addr, agentUnit)
+	}
+	if !strings.Contains(string(agentUnit), "--control-file-mode 0640") ||
+		!strings.Contains(string(agentUnit), "--control-file-group flashcli") {
+		t.Fatalf("agent unit does not restrict the control file:\n%s", agentUnit)
 	}
 	if strings.Contains(string(agentUnit), "unit-token") {
 		t.Fatalf("agent unit leaks the API token:\n%s", agentUnit)

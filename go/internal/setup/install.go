@@ -190,7 +190,13 @@ func normalizeOptions(env Env, opts Options) Options {
 		opts.AgentControlFile = "/run/flashcli/control.json"
 	}
 	if opts.AgentControlFileMode == "" {
-		opts.AgentControlFileMode = "0644"
+		// The control file carries a bearer token that can start, stop and
+		// repair the runtime. Keep it group-readable instead of world-readable;
+		// the package adds desktop users to the group.
+		opts.AgentControlFileMode = "0640"
+	}
+	if opts.AgentControlFileGroup == "" && env.OS == "linux" && opts.AgentControlFileMode == "0640" {
+		opts.AgentControlFileGroup = "flashcli"
 	}
 	if opts.MinCompatible == "" {
 		opts.MinCompatible = version.MinCompatible
