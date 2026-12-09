@@ -269,37 +269,15 @@ func placementFor(refStr string, m *manifest.Manifest, inv DeviceInventory, cuda
 	if req.GPUCount < 1 {
 		req.GPUCount = 1
 	}
-	abi := m.PythonABIOrEmpty()
 	needBytes := vramNeedMiB(res.MinVRAMMiB, headroomMiB) * 1024 * 1024
 
-	var compatible []DeviceInfo
-	for _, d := range inv.Devices {
-		var key string
-		if d.Vendor == "amd" || d.Kind == "rocm" {
-			if d.Accel == "" || inv.RuntimeTag == "" {
-				continue
-			}
-			key = preflight.HostEnvKeyForAccel("amd", d.Accel, inv.RuntimeTag, runtime.GOOS, runtime.GOARCH, abi)
-		} else {
-			if d.Kind != "cuda" || d.ComputeCap == "" {
-				continue
-			}
-			key = preflight.HostEnvKeyFor(strings.ReplaceAll(d.ComputeCap, ".", ""), cudaTag, abi)
-		}
-		resolved, err := m.ResolveEnvKey(key)
-		if err != nil || resolved == "" {
-			continue
-		}
-		req.GPUCells = append(req.GPUCells, resolved)
-		compatible = append(compatible, d)
-	}
+	compatible, cells, cpuCompatible := runtimeCells(m, inv, cudaTag)
+	req.GPUCells = cells
 	req.GPUCompatible = len(compatible) > 0
 
 	// CPU compatibility is a fact about the bundle, but CPU is admitted only
 	// when no compatible GPU runtime exists.
-	cpuKey := preflight.HostEnvKey(nil, abi)
-	resolvedCPU, cpuErr := m.ResolveEnvKey(cpuKey)
-	req.CPUCompatible = cpuErr == nil && resolvedCPU != ""
+	req.CPUCompatible = cpuCompatible
 
 	if req.GPUCompatible {
 		for _, d := range compatible {
@@ -332,6 +310,41 @@ func placementFor(refStr string, m *manifest.Manifest, inv DeviceInventory, cuda
 	}
 	req.CPUAdmitted = true
 	return req
+}
+
+// runtimeCells resolves the bundle's runtime environments against the visible
+// devices: the GPU devices whose runtime key matches a cell, the matched cell
+// names, and whether the host CPU key resolves to a cell. It is the single
+// source for the GPU/CPU placement decision used by the scheduler and by
+// preload admission.
+func runtimeCells(m *manifest.Manifest, inv DeviceInventory, cudaTag string) (devices []DeviceInfo, cells []string, cpu bool) {
+	if m == nil {
+		return nil, nil, false
+	}
+	abi := m.PythonABIOrEmpty()
+	for _, d := range inv.Devices {
+		var key string
+		if d.Vendor == "amd" || d.Kind == "rocm" {
+			if d.Accel == "" || inv.RuntimeTag == "" {
+				continue
+			}
+			key = preflight.HostEnvKeyForAccel("amd", d.Accel, inv.RuntimeTag, runtime.GOOS, runtime.GOARCH, abi)
+		} else {
+			if d.Kind != "cuda" || d.ComputeCap == "" {
+				continue
+			}
+			key = preflight.HostEnvKeyFor(strings.ReplaceAll(d.ComputeCap, ".", ""), cudaTag, abi)
+		}
+		resolved, err := m.ResolveEnvKey(key)
+		if err != nil || resolved == "" {
+			continue
+		}
+		cells = append(cells, resolved)
+		devices = append(devices, d)
+	}
+	cpuKey := preflight.HostEnvKey(nil, abi)
+	resolvedCPU, cpuErr := m.ResolveEnvKey(cpuKey)
+	return devices, cells, cpuErr == nil && resolvedCPU != ""
 }
 
 func cpuFreeBytes(inv DeviceInventory) int64 {

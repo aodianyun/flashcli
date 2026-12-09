@@ -514,6 +514,18 @@ func (s *Server) checkPreloadVRAM(info BundleInfo) error {
 	if matches >= gpuCount {
 		return nil
 	}
+	// min_vram_mib is a per-GPU requirement of a GPU runtime. When no GPU
+	// runtime cell matches this host but the bundle declares a CPU cell, the
+	// scheduler places it on the CPU path (min_ram_mib, not VRAM), so preload
+	// must not reject it. Bundles for accelerators the host cannot probe (for
+	// example Iluvatar CoreX) use exactly that fallback: their CPU cell matches
+	// vendor: cpu because no visible GPU exists.
+	if info.Manifest != nil && s.CPUFallback != "disabled" {
+		compatible, _, cpuCompatible := runtimeCells(info.Manifest, inv, inv.CUDATag)
+		if len(compatible) == 0 && cpuCompatible {
+			return nil
+		}
+	}
 	if matches == 0 {
 		return fmt.Errorf("bundle requires %d MiB VRAM per GPU, but no visible GPU has that total memory", info.MinVRAMMiB)
 	}
