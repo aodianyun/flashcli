@@ -14,7 +14,7 @@ clients; the local desktop may read it from the loopback-only
 | `device_uuid` | internal only | stable host identity material; never sent to FlashHub |
 | `device_id` | internal; local desktop only | opaque `flc_...` id sent to `/devices/{id}` and the model-catalog `device_id` query; returned only by the loopback-only `GET /api/v1/device-info` |
 | `gpu_uuid` | internal only | physical GPU identity used by the device hash |
-| `gpu_model` | reported | normalized host GPU model, e.g. `sm89-cu130-linux-x86_64` |
+| `gpu_model` | reported | normalized host GPU model, e.g. `sm89-cu130-linux-x86_64` (NVIDIA) or `gfx1151-rocm102-linux-x86_64` (AMD) |
 | `hardware` | reported; local desktop only | raw DMI vendor/model/serial sent to FlashHub; returned only by the loopback-only `GET /api/v1/device-info` diagnostics endpoint (normalized server-side, never sent in inference requests) |
 
 External clients never send `device_id`. The local desktop may read it from the
@@ -36,6 +36,19 @@ device_id = "flc_" + hex(SHA-256(
 )[:16])
 ```
 
+Integrated GPU without a stable per-GPU UUID (for example an AMD APU):
+
+```text
+device_id = "flc_" + hex(SHA-256(
+  "flashcli-device-v1\n" +
+  "kind=gpu-integrated\n" +
+  "device_uuid_source=" + source + "\n" +
+  "device_uuid=" + normalized(device_uuid) + "\n" +
+  "gpu_model=" + normalized_gpu_model + "\n" +
+  "cpu_model=" + normalized_cpu_model
+)[:16])
+```
+
 CPU-only:
 
 ```text
@@ -49,8 +62,10 @@ device_id = "flc_" + hex(SHA-256(
 ```
 
 `normalized_gpu_model` removes the trailing `-pyNNN` suffix. Changing only the
-Python ABI therefore does not change the device id. CUDA, platform, architecture,
-compute capability, GPU UUID set, device UUID, or CPU model changes do change it.
+Python ABI therefore does not change the device id. CUDA/ROCm, platform,
+architecture (SM or gfx), GPU UUID set, device UUID, or CPU model changes do
+change it. An integrated GPU uses the host UUID, `gpu_model`, and CPU model
+because the driver exposes no stable per-GPU UUID.
 
 The id is 36 characters (`flc_` + 32 hex) and satisfies FlashHub's
 `^[A-Za-z0-9_-]{8,64}$`.
@@ -78,7 +93,9 @@ Use every physical GPU UUID:
 - use parent GPU UUIDs, not MIG instance UUIDs
 
 Adding, removing, or replacing a GPU changes `device_id`. This is intentional:
-the identity is the GPU set of the host.
+the identity is the GPU set of the host. For AMD, read `unique_id` from sysfs or
+`rocm-smi --showuniqueid`; placeholder values such as `0x0` and `GPU-XX` are not
+stable UUIDs, so an APU without one uses the `gpu-integrated` derivation above.
 
 ## 5. CPU-only
 

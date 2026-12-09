@@ -243,9 +243,11 @@ sequenceDiagram
    cell never crosses vendors or gfx/SM architectures.
 
 The host key uses the **driver's** CUDA capability (`nvidia-smi`) before the
-installed `nvcc`. A cell that requires a newer CUDA than the driver reports is
-rejected instead of failing later at `dlopen`, and a cell for a different SM is
-never selected.
+installed `nvcc`. On AMD native Linux the ROCm tag comes from
+`amd-smi`/`rocminfo`. A cell that requires a newer CUDA/ROCm than the host
+reports is rejected instead of failing later at `dlopen`, and a cell for a
+different SM/gfx architecture is never selected. AMD WSL is not detected (it
+uses `/dev/dxg`, not `/dev/kfd`).
 
 ## Weights cache: completeness vs readiness (offline guarantee)
 

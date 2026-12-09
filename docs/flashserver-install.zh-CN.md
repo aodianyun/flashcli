@@ -57,6 +57,10 @@ sudo /usr/lib/flashserver/flashserver-setup --backend native \
 
 服务账户为 `flashserver`，共享缓存在 `/var/lib/flashserver/.flashcli`。
 
+AMD GPU 仅支持**原生 Linux**。安装 ROCm（gfx1151 类 APU 需要 10.2+），确保
+`/dev/kfd` 和 `/dev/dri` 对 `flashserver` 服务账户可见（加入 `video`/`render` 组），
+并使用带 `gfx...-rocm...` cell 的 bundle。AMD WSL 暂不支持。
+
 如果 `127.0.0.1:8790` 已被占用（另一个 flashserver、WSL 镜像或保留端口段），
 Linux 安装器会依次探测 `18790`、`28790`、`38790`、`48790` 直到找到空闲端口，把
 结果写入 `/etc/flashserver/config.json`，并写入所有用户可读的

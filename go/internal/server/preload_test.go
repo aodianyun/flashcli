@@ -479,6 +479,38 @@ func TestPreloadRejectsInsufficientTotalVRAM(t *testing.T) {
 	}
 }
 
+func TestPreloadAcceptsAMDUnifiedMemory(t *testing.T) {
+	p := &blockingPuller{started: make(chan struct{}), release: make(chan struct{})}
+	s := newPreloadServer(t, p)
+	s.GPU = func(context.Context) ([]gpu.Device, error) {
+		return []gpu.Device{{
+			Index: 0, Vendor: "amd", Kind: "rocm", Accel: "gfx1151", UnifiedMemory: true,
+			MemoryTotal: 122 << 30, MemoryFree: 120 << 30,
+		}}, nil
+	}
+	s.Inspect = func(string) (BundleInfo, error) {
+		return BundleInfo{MinVRAMMiB: 24576, GPUCount: 1}, nil
+	}
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/preload",
+		`{"model":"flashcli-bundle/demo:1.0.0"}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("amd preload = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body["preload"] != "preloading" {
+		t.Fatalf("amd preload body = %v", body)
+	}
+	<-p.started
+	close(p.release)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if s.Preload.state("flashcli-bundle/demo:1.0.0") == preloadReady {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("preload did not finish: %s", s.Preload.state("flashcli-bundle/demo:1.0.0"))
+}
+
 func TestUnloadWhilePreloadingRequiresForce(t *testing.T) {
 	p := &blockingPuller{started: make(chan struct{}), release: make(chan struct{})}
 	s := newPreloadServer(t, p)

@@ -142,7 +142,7 @@ API. It opens a temporary `LOCALAPPDATA` so the normal desktop connection state
 is untouched.
 
 Prerequisites: release `desktop/target/release/flashcli-desktop.exe`, a healthy
-`flashserver` with a visible NVIDIA GPU, and **three** cached serve model ids
+`flashserver` with a visible NVIDIA or AMD GPU (AMD: native Linux), and **three** cached serve model ids
 (from `GET /api/v1/models`; never bundle refs):
 the first two are the scheduler/UI pair, the third is a disposable model for the
 unload flow. The first model must be stopped (restart the service or run a

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/device"
@@ -31,24 +32,40 @@ func (s *Server) ensureDeviceIdentity(ctx context.Context) deviceIdentity {
 		}
 		inv := s.inventory(ctx)
 		gpuModel := ""
-		for _, d := range inv.Devices {
-			if d.Kind != "cuda" || d.ID != "0" {
-				continue
+		integrated := false
+		if inv.Vendor == "amd" && inv.Accel != "" {
+			gpuModel = preflight.HostEnvKeyForAccel("amd", inv.Accel, inv.RuntimeTag, runtime.GOOS, runtime.GOARCH, "")
+			integrated = true
+		} else if info := preflight.DetectGPU(); info != nil {
+			gpuModel = preflight.HostEnvKeyForInfo(info, "")
+			integrated = info.Vendor == "amd"
+		}
+		if gpuModel == "" {
+			for _, d := range inv.Devices {
+				if d.Kind != "cuda" || d.ID != "0" {
+					continue
+				}
+				sm := strings.ReplaceAll(d.ComputeCap, ".", "")
+				if sm != "" {
+					gpuModel = preflight.HostEnvKeyFor(sm, inv.CUDATag, "")
+				}
+				break
 			}
-			sm := strings.ReplaceAll(d.ComputeCap, ".", "")
-			if sm != "" {
-				gpuModel = preflight.HostEnvKeyFor(sm, inv.CUDATag, "")
-			}
-			break
 		}
 		if len(inv.GPUUUIDs) > 0 && gpuModel == "" {
 			gpuModel = "unknown"
 		}
+		for _, d := range inv.Devices {
+			if d.UnifiedMemory {
+				integrated = true
+			}
+		}
 		facts := device.Facts{
-			Host:     device.ResolveHostUUID(ctx),
-			GPUModel: gpuModel,
-			GPUUUIDs: inv.GPUUUIDs,
-			CPUModel: inv.CPUModel,
+			Host:       device.ResolveHostUUID(ctx),
+			GPUModel:   gpuModel,
+			GPUUUIDs:   inv.GPUUUIDs,
+			CPUModel:   inv.CPUModel,
+			Integrated: integrated && len(inv.GPUUUIDs) == 0,
 		}
 		result, err := device.Resolve(os.Getenv("FLASHCLI_DEVICE_ID"), facts)
 		if err != nil {

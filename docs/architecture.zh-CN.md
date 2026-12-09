@@ -225,7 +225,7 @@ sequenceDiagram
 2. environment 上显式的 `match` 块（可以忽略 runtime tag）；
 3. 按分数兜底（`preflight.ScoreEnvKeyMatch`），只在 vendor/加速器/OS/arch/Python 一致的 cell 中选，并优先同一 runtime 大版本；不会跨厂商或跨 gfx/SM 架构。
 
-宿主 key 的 CUDA 以**驱动能力**（`nvidia-smi`）优先，其次才是本机安装的 `nvcc`；AMD 在原生 Linux 通过 `amd-smi`/`rocminfo` 检测（AMD WSL 暂不支持）。要求比驱动更新的 CUDA/ROCm 的 cell 会被直接拒绝（不会等到 `dlopen` 才失败）；架构不一致的 cell 永远不会被选中。
+宿主 key 的 CUDA 以**驱动能力**（`nvidia-smi`）优先，其次才是本机安装的 `nvcc`；AMD 在原生 Linux 通过 `amd-smi`/`rocminfo` 检测（AMD WSL 走 `/dev/dxg` 而非 `/dev/kfd`，暂不检测/支持）。要求比驱动更新的 CUDA/ROCm 的 cell 会被直接拒绝（不会等到 `dlopen` 才失败）；架构不一致的 cell 永远不会被选中。
 
 ## 权重缓存：下载完整性 vs 就绪（离线保证）
 

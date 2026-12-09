@@ -7,9 +7,10 @@ import (
 
 func TestNormalizeGPUModel(t *testing.T) {
 	cases := map[string]string{
-		"sm89-cu130-linux-x86_64-py312":   "sm89-cu130-linux-x86_64",
-		" SM89-CU130-LINUX-X86_64-PY311 ": "sm89-cu130-linux-x86_64",
-		"cpu-linux-x86_64":                "cpu-linux-x86_64",
+		"sm89-cu130-linux-x86_64-py312":      "sm89-cu130-linux-x86_64",
+		" SM89-CU130-LINUX-X86_64-PY311 ":    "sm89-cu130-linux-x86_64",
+		"gfx1151-rocm102-linux-x86_64-py312": "gfx1151-rocm102-linux-x86_64",
+		"cpu-linux-x86_64":                   "cpu-linux-x86_64",
 	}
 	for raw, want := range cases {
 		if got := NormalizeGPUModel(raw); got != want {
@@ -72,6 +73,31 @@ func TestDeriveChangesWithFacts(t *testing.T) {
 		if a.DeviceID == b.DeviceID {
 			t.Errorf("%s did not change device id", name)
 		}
+	}
+}
+
+func TestDeriveIntegratedGPUWithoutUUID(t *testing.T) {
+	facts := Facts{
+		Host:       HostUUID{Value: "host-a", Source: "smbios"},
+		GPUModel:   "gfx1151-rocm102-linux-x86_64",
+		CPUModel:   "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+		Integrated: true,
+	}
+	first, err := Derive(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Kind != "gpu-integrated" || first.DeviceID == "" {
+		t.Fatalf("integrated result = %+v", first)
+	}
+	second, err := Derive(facts)
+	if err != nil || second.DeviceID != first.DeviceID {
+		t.Fatalf("integrated id must be deterministic: %v", err)
+	}
+	// Without the integrated flag the historical strictness still applies.
+	facts.Integrated = false
+	if _, err := Derive(facts); err == nil {
+		t.Fatal("GPU without UUID must fail unless integrated")
 	}
 }
 

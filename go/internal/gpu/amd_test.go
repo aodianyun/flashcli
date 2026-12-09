@@ -136,7 +136,7 @@ func TestDeviceFromCardUnified(t *testing.T) {
 	if dev.MemoryTotal != 122<<30 || dev.MemoryFree != 119<<30 {
 		t.Fatalf("memory = total %d free %d", dev.MemoryTotal, dev.MemoryFree)
 	}
-	if dev.Vendor != "amd" || dev.Kind != "rocm" || dev.Accel != "gfx1151" {
+	if dev.Vendor != "amd" || dev.Kind != "rocm" || dev.Accel != "gfx1151" || dev.RuntimeTag != "102" {
 		t.Fatalf("identity = %+v", dev)
 	}
 }

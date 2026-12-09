@@ -16,6 +16,9 @@ func HostFacts(ctx context.Context) Facts {
 	facts := Facts{Host: ResolveHostUUID(ctx), CPUModel: hostCPUModel()}
 	if info := preflight.DetectGPU(); info != nil {
 		facts.GPUModel = preflight.HostEnvKeyForInfo(info, "")
+		if info.Vendor == "amd" {
+			facts.Integrated = true
+		}
 	}
 	devices, err := gpu.Probe(ctx)
 	if err != nil {
@@ -25,6 +28,9 @@ func HostFacts(ctx context.Context) Facts {
 		for _, d := range devices {
 			if strings.TrimSpace(d.UUID) != "" {
 				facts.GPUUUIDs = append(facts.GPUUUIDs, d.UUID)
+			}
+			if d.UnifiedMemory {
+				facts.Integrated = true
 			}
 		}
 	}

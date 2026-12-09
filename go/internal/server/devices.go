@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,11 +17,14 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
-// DeviceInfo is one schedulable device: an NVIDIA GPU or the CPU.
+// DeviceInfo is one schedulable device: an NVIDIA GPU, an AMD GPU, or the CPU.
 type DeviceInfo struct {
-	Kind             string `json:"kind"`
+	Kind             string `json:"kind"` // cuda | rocm | cpu
+	Vendor           string `json:"vendor,omitempty"`
 	ID               string `json:"id"`
 	Name             string `json:"name,omitempty"`
+	Accel            string `json:"accel,omitempty"` // gfx1151 for AMD
+	UnifiedMemory    bool   `json:"unified_memory,omitempty"`
 	MemoryTotalBytes int64  `json:"memory_total_bytes,omitempty"`
 	MemoryUsedBytes  int64  `json:"memory_used_bytes,omitempty"`
 	MemoryFreeBytes  int64  `json:"memory_free_bytes,omitempty"`
@@ -30,11 +34,14 @@ type DeviceInfo struct {
 	Threads          int    `json:"threads,omitempty"`
 }
 
-// DeviceInventory is the WSL-visible device and memory picture. iGPU, AMD, and
-// Windows-native backends are out of scope for this contract.
+// DeviceInventory is the device and memory picture visible to the daemon.
+// Windows-native backends remain out of scope.
 type DeviceInventory struct {
 	Devices                []DeviceInfo `json:"devices"`
 	GPUError               string       `json:"gpu_error,omitempty"`
+	Vendor                 string       `json:"vendor,omitempty"`
+	Accel                  string       `json:"accel,omitempty"`
+	RuntimeTag             string       `json:"runtime_tag,omitempty"`
 	CUDATag                string       `json:"cuda_tag,omitempty"`
 	CPUModel               string       `json:"cpu_model,omitempty"`
 	MemoryTotalBytes       int64        `json:"memory_total_bytes,omitempty"`
@@ -126,8 +133,9 @@ func (s *Server) vramHeadroomMiB() int64 {
 	return defaultVRAMHeadroomMiB
 }
 
-// inventory probes the devices visible to WSL: NVIDIA dGPUs plus CPU/RAM and
-// cgroup limits. A GPU probe failure is reported, not fatal: CPU remains usable.
+// inventory probes the devices visible to the daemon: NVIDIA/AMD GPUs plus
+// CPU/RAM and cgroup limits. A GPU probe failure is reported, not fatal: CPU
+// remains usable.
 func (s *Server) inventory(ctx context.Context) DeviceInventory {
 	var devices []gpu.Device
 	gpuErr := ""
@@ -140,11 +148,38 @@ func (s *Server) inventory(ctx context.Context) DeviceInventory {
 		}
 	}
 	inv := inventoryFrom(devices, gpuErr)
+	amdDevice := false
+	for _, d := range devices {
+		if strings.EqualFold(d.Vendor, "amd") || strings.EqualFold(d.Kind, "rocm") {
+			amdDevice = true
+			inv.Vendor = "amd"
+			if d.Accel != "" {
+				inv.Accel = d.Accel
+			}
+			if d.RuntimeTag != "" {
+				inv.RuntimeTag = d.RuntimeTag
+			}
+			break
+		}
+	}
+	if amdDevice {
+		// The AMD probe already carries the runtime tag; avoid a second
+		// vendor probe pass on the scheduler hot path.
+		for i := range inv.Devices {
+			if inv.Devices[i].Kind == "rocm" && inv.Devices[i].Accel == "" {
+				inv.Devices[i].Accel = inv.Accel
+			}
+		}
+		return inv
+	}
 	info := preflight.DetectGPU()
 	if info != nil {
+		inv.Vendor = info.Vendor
+		inv.Accel = info.Accel
+		inv.RuntimeTag = info.RuntimeTag
 		inv.CUDATag = info.CudaTag
 		for i := range inv.Devices {
-			if inv.Devices[i].Kind == "cuda" && inv.Devices[i].ComputeCap == "" && inv.Devices[i].ID == "0" {
+			if info.Vendor == "nvidia" && inv.Devices[i].Kind == "cuda" && inv.Devices[i].ComputeCap == "" && inv.Devices[i].ID == "0" {
 				inv.Devices[i].ComputeCap = dotSM(info.SM)
 			}
 		}
@@ -155,8 +190,25 @@ func (s *Server) inventory(ctx context.Context) DeviceInventory {
 func inventoryFrom(devices []gpu.Device, gpuErr string) DeviceInventory {
 	inv := DeviceInventory{GPUError: gpuErr}
 	for _, d := range devices {
+		vendor := strings.ToLower(strings.TrimSpace(d.Vendor))
+		if vendor == "" {
+			vendor = "nvidia"
+		}
+		kind := strings.ToLower(strings.TrimSpace(d.Kind))
+		if kind == "" {
+			if vendor == "amd" {
+				kind = "rocm"
+			} else {
+				kind = "cuda"
+			}
+		}
+		accel := strings.TrimSpace(d.Accel)
+		if accel == "" && kind == "rocm" {
+			accel = strings.TrimSpace(d.ComputeCap)
+		}
 		inv.Devices = append(inv.Devices, DeviceInfo{
-			Kind: "cuda", ID: strconv.Itoa(d.Index), Name: d.Name,
+			Kind: kind, Vendor: vendor, ID: strconv.Itoa(d.Index), Name: d.Name,
+			Accel: accel, UnifiedMemory: d.UnifiedMemory,
 			MemoryTotalBytes: d.MemoryTotal, MemoryUsedBytes: d.MemoryUsed, MemoryFreeBytes: d.MemoryFree,
 			ComputeCap: d.ComputeCap, DriverVersion: d.DriverVersion,
 		})
@@ -222,10 +274,18 @@ func placementFor(refStr string, m *manifest.Manifest, inv DeviceInventory, cuda
 
 	var compatible []DeviceInfo
 	for _, d := range inv.Devices {
-		if d.Kind != "cuda" || d.ComputeCap == "" {
-			continue
+		var key string
+		if d.Vendor == "amd" || d.Kind == "rocm" {
+			if d.Accel == "" || inv.RuntimeTag == "" {
+				continue
+			}
+			key = preflight.HostEnvKeyForAccel("amd", d.Accel, inv.RuntimeTag, runtime.GOOS, runtime.GOARCH, abi)
+		} else {
+			if d.Kind != "cuda" || d.ComputeCap == "" {
+				continue
+			}
+			key = preflight.HostEnvKeyFor(strings.ReplaceAll(d.ComputeCap, ".", ""), cudaTag, abi)
 		}
-		key := preflight.HostEnvKeyFor(strings.ReplaceAll(d.ComputeCap, ".", ""), cudaTag, abi)
 		resolved, err := m.ResolveEnvKey(key)
 		if err != nil || resolved == "" {
 			continue

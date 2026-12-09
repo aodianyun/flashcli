@@ -410,13 +410,18 @@ GPU runtime 必填：
 
 ### 8.2 placement（host 内部）
 
-1. 枚举 WSL 可见设备：`nvidia-smi` NVIDIA dGPU，host/cgroup 的 CPU/RAM。
-   iGPU/AMD/Windows native 暂不支持。
-2. 为每个设备和 CPU 构造 runtime 兼容候选。
+1. 枚举可见设备：`nvidia-smi` NVIDIA dGPU；原生 Linux 上通过 `amd-smi`/`rocminfo`
+   检测 AMD GPU；host/cgroup 的 CPU/RAM。AMD WSL 和 Windows native 暂不支持。
+2. 为每个设备和 CPU 构造 runtime 兼容候选；只有 vendor + 加速器架构一致的 cell 才能匹配
+   （例如 `gfx1151` 不会运行 `gfx942` 的 cell）。
 3. 有兼容 GPU runtime 时优先 GPU。
 4. `gpu_count > 1` 时预留同样数量的 GPU，每张都要满足 VRAM 需求：已声明的 bundle 为
    `min_vram_mib + vram_headroom_mib`，未声明 `min_vram_mib` 的 legacy bundle 使用保守的
    6144 MiB 下限（`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留）；全部成功或全部失败。
+   - AMD APU / 统一内存设备按 `VRAM total + GTT total` 计算设备预算；`min_vram_mib`
+     表示模型可用的设备内存，`min_ram_mib` 只用于 CPU placement 准入。
+   - 设备隔离：NVIDIA 用 `CUDA_VISIBLE_DEVICES`，AMD 用
+     `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES`。
 5. 没有兼容 GPU runtime 且 bundle 有 CPU runtime cell 时，CPU 才是候选。
    CPU 准入在声明 `min_ram_mib` 时按其检查；未声明时为 best-effort（不预留 RAM）。
 6. **有 GPU runtime 但显存暂时不足时，不降级 CPU**；先淘汰空闲 resident、排队或 503。
@@ -537,7 +542,7 @@ bash scripts/test.sh scheduler
 - 不带 namespace 的短模型名、没有显式映射的用户 alias、无边界漂移的 `latest`。
   FlashHub `namespace/model` 解析属于支持范围，并会固定选中版本；bundle ref 只在内部
   使用，外部请求会被拒绝。
-- iGPU、AMD、Windows native、去掉 WSL。
+- AMD WSL、Windows native、去掉 WSL。AMD 原生 Linux 已支持（NVIDIA + AMD GPU，CPU fallback）。
 - 超出 `gpu_count` 的跨 GPU tensor-parallel 拓扑要求。
 - 模型专属参数 schema；未来由 bundle 规范声明，网关做通用 schema 校验。
 - 应用级模型启停或 endpoint 访问。

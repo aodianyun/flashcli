@@ -19,6 +19,7 @@ type Device struct {
 	Vendor        string `json:"vendor,omitempty"`
 	Kind          string `json:"kind,omitempty"`
 	Accel         string `json:"accel,omitempty"`
+	RuntimeTag    string `json:"-"`
 	UnifiedMemory bool   `json:"unified_memory,omitempty"`
 	MemoryTotal   int64  `json:"memory_total_bytes"`
 	MemoryUsed    int64  `json:"memory_used_bytes"`
@@ -53,6 +54,30 @@ func Probe(ctx context.Context) ([]Device, error) {
 		return nil, fmt.Errorf("nvidia-smi: %w", err)
 	}
 	return Parse(string(out))
+}
+
+// ProbeHost probes the accelerator visible to the host. It prefers NVIDIA and
+// falls back to AMD on native Linux; a CPU-only host returns the NVIDIA probe
+// error so callers keep the historical "no GPU" behavior.
+func ProbeHost(ctx context.Context) ([]Device, error) {
+	devices, err := Probe(ctx)
+	if err == nil {
+		return devices, nil
+	}
+	if devices, amdErr := ProbeAMD(ctx); amdErr == nil {
+		return devices, nil
+	}
+	return nil, err
+}
+
+// VisibilityEnv returns the vendor-specific device visibility environment used
+// by the scheduler when it starts a resident on selected devices.
+func VisibilityEnv(vendor string, ids []string) []string {
+	joined := strings.Join(ids, ",")
+	if strings.EqualFold(strings.TrimSpace(vendor), "amd") {
+		return []string{"HIP_VISIBLE_DEVICES=" + joined, "ROCR_VISIBLE_DEVICES=" + joined}
+	}
+	return []string{"CUDA_VISIBLE_DEVICES=" + joined}
 }
 
 // DriverVersion returns the installed NVIDIA driver version.

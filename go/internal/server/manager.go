@@ -38,7 +38,7 @@ type ManagerOptions struct {
 	// MaxLoaded is the maximum number of resident models. Zero means no slot
 	// limit; admission then relies on the bundle's resources.min_vram_mib.
 	MaxLoaded int
-	// GPU returns the current GPU inventory. Nil falls back to gpu.Probe.
+	// GPU returns the current accelerator inventory. Nil falls back to gpu.ProbeHost.
 	GPU func(context.Context) ([]gpu.Device, error)
 	// Inspect reads a bundle's admission metadata. Nil uses inspectBundle.
 	Inspect func(string) (BundleInfo, error)
@@ -556,7 +556,7 @@ func (m *Manager) checkCapacityLocked(ctx context.Context, b BundleInfo) error {
 	}
 	probe := m.opts.GPU
 	if probe == nil {
-		probe = gpu.Probe
+		probe = gpu.ProbeHost
 	}
 	devices, err := probe(ctx)
 	if err != nil {

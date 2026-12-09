@@ -504,7 +504,10 @@ func (s *Server) checkPreloadVRAM(info BundleInfo) error {
 	inv := s.inventory(context.Background())
 	matches := 0
 	for _, d := range inv.Devices {
-		if d.Kind == "cuda" && d.MemoryTotalBytes >= need {
+		if d.Kind == "cpu" {
+			continue
+		}
+		if d.MemoryTotalBytes >= need {
 			matches++
 		}
 	}
@@ -512,7 +515,7 @@ func (s *Server) checkPreloadVRAM(info BundleInfo) error {
 		return nil
 	}
 	if matches == 0 {
-		return fmt.Errorf("bundle requires %d MiB VRAM per GPU, but no visible NVIDIA GPU has that total memory", info.MinVRAMMiB)
+		return fmt.Errorf("bundle requires %d MiB VRAM per GPU, but no visible GPU has that total memory", info.MinVRAMMiB)
 	}
 	return fmt.Errorf("bundle requires %d GPU(s) with at least %d MiB total VRAM, but only %d match", gpuCount, info.MinVRAMMiB, matches)
 }

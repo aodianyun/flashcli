@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
@@ -14,6 +15,7 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/paths"
+	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
 func placementManifestData(envs []string, resources map[string]any) map[string]any {
@@ -245,6 +247,94 @@ func TestVRAMNeedUsesDeclaredPeakAndLegacyFloor(t *testing.T) {
 				t.Fatalf("vramNeedMiB(%d, %d) = %d, want %d", tc.minVRAM, tc.headroom, got, tc.want)
 			}
 		})
+	}
+}
+
+func amdInventory() DeviceInventory {
+	inv := inventoryFrom([]gpu.Device{{
+		Index: 0, Name: "Radeon 8060S", Vendor: "amd", Kind: "rocm",
+		Accel: "gfx1151", UnifiedMemory: true,
+		MemoryTotal: 122 << 30, MemoryFree: 120 << 30, MemoryUsed: 2 << 30,
+	}}, "")
+	inv.Vendor, inv.Accel, inv.RuntimeTag = "amd", "gfx1151", "102"
+	return inv
+}
+
+func TestInventoryFromAMDUnified(t *testing.T) {
+	inv := amdInventory()
+	if len(inv.Devices) != 2 {
+		t.Fatalf("devices = %d", len(inv.Devices))
+	}
+	d := inv.Devices[0]
+	if d.Kind != "rocm" || d.Vendor != "amd" || d.Accel != "gfx1151" || !d.UnifiedMemory {
+		t.Fatalf("amd device = %+v", d)
+	}
+	if inv.Vendor != "amd" || inv.Accel != "gfx1151" || inv.RuntimeTag != "102" {
+		t.Fatalf("inventory = %+v", inv)
+	}
+}
+
+func TestPlacementAMDAPUUnifiedMemory(t *testing.T) {
+	envKey := preflight.HostEnvKeyForAccel("amd", "gfx1151", "102", runtime.GOOS, runtime.GOARCH, "312")
+	m := placementManifest(t, []string{envKey}, map[string]any{"min_vram_mib": 24576})
+	req := placementFor("AMD/demo:1.0.0", m, amdInventory(), "", 512)
+	if !req.GPUCompatible || len(req.GPUs) != 1 || req.GPUs[0] != "0" {
+		t.Fatalf("amd placement = %+v", req)
+	}
+	if req.GPUCells[0] != envKey {
+		t.Fatalf("cells = %v", req.GPUCells)
+	}
+	if req.CPUCompatible || req.CPUAdmitted {
+		t.Fatalf("CPU must not be a candidate for an AMD-only bundle: %+v", req)
+	}
+}
+
+func TestPlacementAMDWrongGFX(t *testing.T) {
+	envKey := preflight.HostEnvKeyForAccel("amd", "gfx942", "102", runtime.GOOS, runtime.GOARCH, "312")
+	m := placementManifest(t, []string{envKey}, map[string]any{"min_vram_mib": 4096})
+	req := placementFor("AMD/demo:1.0.0", m, amdInventory(), "", 512)
+	if req.GPUCompatible || req.CPUCompatible {
+		t.Fatalf("wrong gfx placement = %+v", req)
+	}
+	if req.Reason != reasonNoCompatibleRuntime {
+		t.Fatalf("reason = %q", req.Reason)
+	}
+}
+
+func TestDevicesEndpointAMD(t *testing.T) {
+	s := &Server{
+		GPU: func(context.Context) ([]gpu.Device, error) {
+			return []gpu.Device{{
+				Index: 0, Name: "Radeon 8060S", Vendor: "amd", Kind: "rocm",
+				Accel: "gfx1151", UnifiedMemory: true,
+				MemoryTotal: 122 << 30, MemoryFree: 120 << 30,
+			}}, nil
+		},
+	}
+	rec, body := call(t, s.Handler(), http.MethodGet, "/api/v1/devices", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("devices = %d: %s", rec.Code, rec.Body.String())
+	}
+	devices := body["devices"].([]any)
+	first := devices[0].(map[string]any)
+	if first["kind"] != "rocm" || first["vendor"] != "amd" || first["accel"] != "gfx1151" || first["unified_memory"] != true {
+		t.Fatalf("amd device payload = %v", first)
+	}
+}
+
+func TestPlanLockedUsesAMDVisibilityEnv(t *testing.T) {
+	envKey := preflight.HostEnvKeyForAccel("amd", "gfx1151", "102", runtime.GOOS, runtime.GOARCH, "312")
+	m := placementManifest(t, []string{envKey}, map[string]any{"min_vram_mib": 24576})
+	s := &Scheduler{opts: SchedulerOptions{VRAMHeadroomMiB: 512}}
+	plan, err := s.planLocked("AMD/demo:1.0.0", BundleInfo{Manifest: m}, amdInventory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Devices) != 1 || plan.Devices[0] != "0" {
+		t.Fatalf("amd devices = %v", plan.Devices)
+	}
+	if len(plan.Env) != 2 || plan.Env[0] != "HIP_VISIBLE_DEVICES=0" || plan.Env[1] != "ROCR_VISIBLE_DEVICES=0" {
+		t.Fatalf("amd visibility = %v", plan.Env)
 	}
 }
 
