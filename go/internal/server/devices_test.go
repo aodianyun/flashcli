@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"testing"
 
@@ -17,6 +18,27 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
+
+// hostArchToken is the runtime-cell arch token this host reports, mirroring the
+// preflight GOARCH mapping. Fixtures build cells from it so the same manifests
+// describe a runtime the host can select on both amd64 and arm64 hosts.
+func hostArchToken() string {
+	switch runtime.GOARCH {
+	case "amd64":
+		return "x86_64"
+	case "arm64":
+		return "aarch64"
+	}
+	return runtime.GOARCH
+}
+
+// envKeyArchRe matches the arch segment of a runtime environment key.
+var envKeyArchRe = regexp.MustCompile(`-linux-(?:x86_64|aarch64|arm64)-py`)
+
+// hostEnvKey rewrites the arch segment of a fixture env key to this host's arch.
+func hostEnvKey(key string) string {
+	return envKeyArchRe.ReplaceAllString(key, "-linux-"+hostArchToken()+"-py")
+}
 
 func placementManifestData(envs []string, resources map[string]any) map[string]any {
 	defaults := map[string]any{
@@ -31,6 +53,7 @@ func placementManifestData(envs []string, resources map[string]any) map[string]a
 	}
 	envMap := map[string]any{}
 	for _, key := range envs {
+		key = hostEnvKey(key)
 		envMap[key] = map[string]any{"runtime": "runtime/" + key}
 	}
 	return map[string]any{
