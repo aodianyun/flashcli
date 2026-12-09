@@ -19,6 +19,12 @@ type Adapter interface {
 	// SetAutostart enables or disables boot auto-start without starting or
 	// stopping a running service.
 	SetAutostart(ctx context.Context, enabled bool) error
+	// CloseHost optionally shuts down the host that backs the runtime. On
+	// Windows this terminates the WSL distribution; Linux uses the host itself
+	// and treats it as a no-op. The Agent calls it only after the service is
+	// confirmed stopped, because probing a stopped WSL unit would start the
+	// distro again.
+	CloseHost(ctx context.Context) error
 	Logs(ctx context.Context, tail int) (string, error)
 }
 

@@ -118,6 +118,9 @@ func (a *systemdAdapter) SetAutostart(ctx context.Context, enabled bool) error {
 	return nil
 }
 
+// CloseHost is a no-op on native Linux: the service host is the machine.
+func (a *systemdAdapter) CloseHost(context.Context) error { return nil }
+
 func (a *systemdAdapter) Logs(ctx context.Context, tail int) (string, error) {
 	if tail <= 0 {
 		tail = 200

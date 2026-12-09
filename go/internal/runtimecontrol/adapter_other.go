@@ -26,6 +26,7 @@ func (unsupportedAdapter) Autostart(context.Context) (bool, error) {
 func (unsupportedAdapter) SetAutostart(context.Context, bool) error {
 	return errAutostartUnsupported
 }
+func (unsupportedAdapter) CloseHost(context.Context) error { return nil }
 func (unsupportedAdapter) Logs(context.Context, int) (string, error) {
 	return "", errUnsupported
 }

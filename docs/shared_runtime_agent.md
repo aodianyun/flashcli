@@ -53,7 +53,7 @@ GET  /health                        (unauthenticated liveness, no state)
 GET  /v1/runtime/status
 POST /v1/runtime/ensure
 POST /v1/runtime/start
-POST /v1/runtime/stop
+POST /v1/runtime/stop           body optional: {"close_wsl":true|false}
 POST /v1/runtime/restart
 POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
@@ -65,6 +65,11 @@ systemd; it exists so a desktop or a systemd watchdog can detect a wedged Agent
 without holding the control token. `autostart` toggles boot auto-start without
 starting or stopping a running service; `status.autostart` is omitted when the
 adapter cannot report it.
+
+On Windows `stop` always stops the systemd unit and ends the `sleep infinity`
+keepalive; `{"close_wsl":true}` additionally terminates the WSL distribution
+after the stopped state is confirmed (a systemctl probe would otherwise start
+the distro again). On Linux `close_wsl` is a no-op.
 
 `ensure` installs an absent runtime through `flashserver-setup` when the Agent
 was given a setup binary, then starts it and waits for `/health`. Without a setup
@@ -184,9 +189,9 @@ API. Optional UI is a client component; it does not install another service.
   install asks the user to log out and back in once.
 - On Windows the file inherits the per-user `%LOCALAPPDATA%` ACL.
 - A desktop must treat the file as a cache: read it for every operation, retry
-  once after a connection failure or `401` (the Agent restarts with a new random
-  port and token), and fall back to the platform service command when the Agent
-  stays unavailable.
+  briefly after a connection failure or `401` (the Agent restarts with a new
+  random port and token), and fall back to the platform service command when
+  the Agent stays unavailable.
 - Accept only fixed operations, never arbitrary commands or paths.
 - Linux shared scope is machine-wide; Windows shared scope is per-user because
   WSL distributions are registered per user.

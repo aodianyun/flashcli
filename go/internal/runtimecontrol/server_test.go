@@ -35,6 +35,8 @@ type fakeAdapter struct {
 	autostartErr    error
 	setAutostartErr error
 	autostartSet    *bool
+	closeHostCalls  int
+	closeHostErr    error
 }
 
 func (f *fakeAdapter) Installed(context.Context) (bool, error) {
@@ -107,6 +109,13 @@ func (f *fakeAdapter) SetAutostart(_ context.Context, enabled bool) error {
 	f.autostart = enabled
 	f.autostartSet = &enabled
 	return nil
+}
+
+func (f *fakeAdapter) CloseHost(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closeHostCalls++
+	return f.closeHostErr
 }
 
 func newHealthServer(healthy *atomic.Bool) *httptest.Server {
@@ -827,6 +836,145 @@ func TestStatusOmitsUnknownAutostart(t *testing.T) {
 	}
 	if _, ok := st["autostart"]; ok {
 		t.Fatalf("status should omit unknown autostart: %v", st)
+	}
+}
+
+func TestStopCanCloseWSL(t *testing.T) {
+	adapter := &fakeAdapter{installed: true, active: true}
+	srv := New(Options{Adapter: adapter, Service: "flashserver"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	post := func(body string) (int, map[string]any) {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/runtime/stop", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+
+	code, out := post(`{"close_wsl":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("stop status = %d: %v", code, out)
+	}
+	if adapter.stopped != 1 || adapter.closeHostCalls != 1 {
+		t.Fatalf("stopped=%d closeHost=%d", adapter.stopped, adapter.closeHostCalls)
+	}
+	if out["state"] != string(StateStopped) {
+		t.Fatalf("state = %v", out["state"])
+	}
+}
+
+func TestStopWithoutCloseWSLKeepsHost(t *testing.T) {
+	adapter := &fakeAdapter{installed: true, active: true}
+	srv := New(Options{Adapter: adapter, Service: "flashserver"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	for _, body := range []string{"", `{}`, `{"close_wsl":false}`} {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/runtime/stop", strings.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("body %q status = %d", body, resp.StatusCode)
+		}
+	}
+	if adapter.closeHostCalls != 0 {
+		t.Fatalf("closeHost calls = %d", adapter.closeHostCalls)
+	}
+}
+
+func TestStopAlreadyStoppedStillClosesWSL(t *testing.T) {
+	adapter := &fakeAdapter{installed: true, active: false}
+	srv := New(Options{Adapter: adapter, Service: "flashserver"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/runtime/stop",
+		strings.NewReader(`{"close_wsl":true}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stop status = %d", resp.StatusCode)
+	}
+	if adapter.closeHostCalls != 1 {
+		t.Fatalf("closeHost calls = %d", adapter.closeHostCalls)
+	}
+}
+
+func TestStopDoesNotCloseWSLWhenStopFails(t *testing.T) {
+	adapter := &fakeAdapter{
+		installed: true,
+		active:    true,
+		stopErr:   errors.New("stop failed"),
+	}
+	srv := New(Options{Adapter: adapter, Service: "flashserver"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/runtime/stop",
+		strings.NewReader(`{"close_wsl":true}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("stop failure status = %d", resp.StatusCode)
+	}
+	if adapter.closeHostCalls != 0 {
+		t.Fatalf("closed the host after a failed stop: %d", adapter.closeHostCalls)
+	}
+}
+
+func TestStopReportsCloseWSLFailure(t *testing.T) {
+	adapter := &fakeAdapter{
+		installed:    true,
+		active:       true,
+		closeHostErr: errors.New("terminate failed"),
+	}
+	srv := New(Options{Adapter: adapter, Service: "flashserver"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/runtime/stop",
+		strings.NewReader(`{"close_wsl":true}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("close failure status = %d", resp.StatusCode)
+	}
+}
+
+func TestStopRejectsMalformedBody(t *testing.T) {
+	adapter := &fakeAdapter{installed: true, active: true}
+	srv := New(Options{Adapter: adapter, Service: "flashserver"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/runtime/stop",
+		strings.NewReader(`{"close_wsl":`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed body status = %d", resp.StatusCode)
 	}
 }
 
