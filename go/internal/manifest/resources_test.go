@@ -47,6 +47,32 @@ func hasErrorContaining(errors []string, want string) bool {
 	return false
 }
 
+func TestValidateWarnsLegacyCPUMatchForAMD(t *testing.T) {
+	key := "gfx1151-rocm102-linux-x86_64-py312"
+	data := resourceFixture([]string{key}, map[string]any{"min_vram_mib": 4096})
+	envs := data["environments"].(map[string]any)
+	envs[key].(map[string]any)["match"] = map[string]any{
+		"os": "linux", "arch": "x86_64", "python_abi": "312", "vendor": "cpu",
+	}
+	m, err := LoadData(data, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings := ValidateWarnings(m); !hasErrorContaining(warnings, "legacy match.vendor=cpu") {
+		t.Fatalf("warnings = %v", warnings)
+	}
+
+	// A vendor-specific match must not trigger the legacy warning.
+	delete(envs[key].(map[string]any), "match")
+	m, err = LoadData(data, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings := ValidateWarnings(m); len(warnings) != 0 {
+		t.Fatalf("unexpected warnings = %v", warnings)
+	}
+}
+
 func TestResourcesParsing(t *testing.T) {
 	m := loadResourceFixture(t, []string{"sm89-cu124-linux-x86_64-py312"}, map[string]any{
 		"min_vram_mib": 8192, "min_ram_mib": 16384, "gpu_count": 2,

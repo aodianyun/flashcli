@@ -460,7 +460,8 @@ host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。environ
 - 互斥 fallback（如 `vendor: nvidia` 与 `vendor: amd`）允许。
 - CPU fallback 可以省略 `runtime`。
 - AMD fallback 使用 `vendor: amd` 加 `gfx`（如 `gfx1151`）和 `rocm`（如 `102`）。宽松匹配不会跨厂商或跨 gfx 架构。
-- 非 CPU runtime cell 上的 `vendor: cpu` 是首批 AMD bundle 的**历史兼容 workaround**。新 bundle 必须使用精确的 `gfx...-rocm...` key 或 AMD 专用 `match` 块；新 bundle 的打包检查会拒绝 `vendor: cpu`。
+- 非 CPU runtime cell 上的 `vendor: cpu` 是首批 AMD bundle 的**历史兼容 workaround**。新 bundle 必须使用精确的 `gfx...-rocm...` key 或 AMD 专用 `match` 块；`bundle validate` 会对旧写法告警，打包人员不得在新 bundle 中使用。
+- 打包辅助：`flashcli doctor --json --python-abi <abi>` 会输出当前机器检测到的 `vendor`/`accel`/`runtime_tag` 和精确 `env_key`。交叉构建必须显式传目标 key。
 
 ### 3.10 构建溯源（这个 bundle 由哪些源码构建？）
 
