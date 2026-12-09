@@ -1,20 +1,16 @@
-# flashcli 1.1.2.20261208
+# flashcli 1.1.3.20261209
 
-**Device diagnostics, predictable single-slot inference, cleaner logs, and reliable installer checksums.**
+**AMD ROCm support on native Linux, name-keyed FlashHub applications, and host-derived runtime keys.**
 
 ## Features
 
-- **Device info dialog**: Settings > About > Device info shows `device_id`, `gpu_model` and the exact FlashHub device-report fields (device name, client version, optional DMI hardware) from the loopback-only `GET /api/v1/device-info`. Remote callers get `403`; inference requests and responses still never carry these values.
-- **Single-slot inference queue**: a Python engine with `serve.concurrency == 1` queues extra requests FIFO at the gateway (bounded by `queue_max`, default 64) instead of returning 429 immediately. `serve.concurrency > 1` bypasses the host queue and is admitted by the bundle's serve gate.
-- **Log search and format**: the desktop Logs page has a case-insensitive search box. Every daemon line uses one timestamp prefix, and API lines use key=value fields (`host`, `method`, `status`, `path`, `duration`, `bytes`, `body`, `resp`).
-- **Linux launcher icon**: the desktop window sets the Wayland `app_id`, and the `.deb` depends on the icon theme/cache tools so the launcher and dock use the installed icon.
+- **AMD ROCm (native Linux)**: `flashcli` and `flashserver` detect AMD GPUs through `amd-smi`/`rocminfo`/sysfs, select `gfx...-rocm...` runtime cells without crossing vendors or gfx architectures, install from the matching ROCm PyTorch index, and isolate residents with `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES`. AMD APUs budget unified memory (VRAM + GTT), and an integrated GPU without a per-GPU UUID derives a stable `device_id`. `GET /api/v1/devices`, the system snapshot, and the desktop show the vendor, accelerator, and runtime tag. AMD WSL is not supported.
+- **Doctor JSON and host-derived env keys**: `flashcli doctor --json` prints `vendor`, `accel`, `runtime_tag`, and `env_key`; `--python-abi` overrides the suffix for cross-target packaging, and `pack_bundle.sh --env-key-from-host` / `release_bundle.sh --env-key-from-host` use it to select the build host's cell. Optional tool probes are bounded and no longer fail `doctor`.
+- **Legacy AMD manifest warning**: `bundle validate` warns when a non-CPU runtime cell still uses the first-generation `match.vendor: cpu` workaround.
 
 ## Fixes
 
-- **Log clear**: clearing the server log then navigating away and back no longer restores the cleared lines; the `since` filter is applied to the in-memory ring.
-- **App install polling**: the desktop no longer probes `/status` for an uninstalled app or while a desktop job is already reporting progress, removing repeated expected 404s.
-- **Model log polling**: serve logs are refreshed only while the model is active; a missing log no longer produces a 404 every second.
-- **Desktop layout and cursor**: action buttons use consistent sizes, constrained panes/table columns stay inside narrow and high-DPI windows, and the OS cursor stays visible while it is over the window.
-- **Installer checksums**: `install.sh` and `install_linux.sh` accept binary-mode `sha256sum` lines (`hash *name`), and release/build manifests are normalized, so a Windows-built manifest no longer fails installation because the asset is "not listed in sha256sums.txt".
+- **FlashHub applications**: FlashHub now serves applications by name (`apps/{name}[:version]`), and namespaced refs return 400. Application APIs, registry keys, job keys, and the desktop now use `name[:version]`; `user.username` is display-only publisher metadata. Existing namespaced registry entries are migrated on load.
+- **Annotated release tags**: the tag body keeps Markdown headings instead of stripping the leading `#` line.
 
-**Full Changelog**: https://github.com/aodianyun/flashcli/compare/v1.1.1.20261207...v1.1.2.20261208
+**Full Changelog**: https://github.com/aodianyun/flashcli/compare/v1.1.2.20261208...v1.1.3.20261209
