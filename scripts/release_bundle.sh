@@ -50,8 +50,10 @@ DRY_RUN=0
 SKIP_VALIDATE=0
 ONLY_CUDA=""
 CURRENT_ENV_KEY="${FLASHCLI_RUNTIME_ENV_KEY:-}"
+ENV_KEY_FROM_HOST=0
 CURRENT_BUILD_EXTRA="${RELEASE_CURRENT_BUILD_ARGS:-}"
 FLASHCLI_BIN="${FLASHCLI_BIN:-flashcli}"
+export FLASHCLI_BIN
 
 log() { printf '[release] %s\n' "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
@@ -133,6 +135,7 @@ Options:
   --cuda-tag TAG          With --matrix: build one CUDA line only (124 or 130)
   --native                With --matrix: build on host (no Docker)
   --env-key KEY           Current-env runtime cell to pack (default: only staged cell)
+  --env-key-from-host     Derive the current-host cell from 'flashcli doctor --json' when packing
   --clean                 Remove bundle lib/, dist/, .build-matrix/, .native-cache/
   --skip-validate         Skip flashcli bundle validate
   -j, --jobs N            Parallel cmake jobs per cell
@@ -154,6 +157,7 @@ while [[ $# -gt 0 ]]; do
     --matrix) MATRIX=1; shift ;;
     --native) USE_DOCKER=0; shift ;;
     --env-key) CURRENT_ENV_KEY="$2"; shift 2 ;;
+    --env-key-from-host) ENV_KEY_FROM_HOST=1; shift ;;
     --clean) CLEAN=1; shift ;;
     --skip-validate) SKIP_VALIDATE=1; shift ;;
     -j|--jobs) JOBS="$2"; shift 2 ;;
@@ -162,6 +166,13 @@ while [[ $# -gt 0 ]]; do
     *) die "Unknown option: $1" ;;
   esac
 done
+
+if [[ "${ENV_KEY_FROM_HOST}" -eq 1 && -n "${CURRENT_ENV_KEY}" ]]; then
+  die "--env-key and --env-key-from-host are mutually exclusive"
+fi
+if [[ "${ENV_KEY_FROM_HOST}" -eq 1 && "${MATRIX}" -eq 1 ]]; then
+  die "--env-key-from-host is for the current environment, not --matrix"
+fi
 
 if [[ -n "${_ENV_FLASHRT_REPO}" && "${USER_REPO_ROOT}" -eq 0 ]]; then
   REPO_ROOT="${_ENV_FLASHRT_REPO}"
@@ -367,11 +378,12 @@ run_current_build() {
 pack_current() {
   log "Packing ${RELEASE_BUNDLE_NAME} current environment"
   if [[ "${DRY_RUN}" -eq 1 ]]; then
-    log "DRY: pack_bundle.sh --bundle-dir ${BUNDLE_DIR}${CURRENT_ENV_KEY:+ --env-key ${CURRENT_ENV_KEY}}"
+    log "DRY: pack_bundle.sh --bundle-dir ${BUNDLE_DIR}${CURRENT_ENV_KEY:+ --env-key ${CURRENT_ENV_KEY}}${ENV_KEY_FROM_HOST:+ --env-key-from-host}"
     return 0
   fi
   local args=(--bundle-dir "${BUNDLE_DIR}" --repo-root "${REPO_ROOT}")
   [[ -n "${CURRENT_ENV_KEY}" ]] && args+=(--env-key "${CURRENT_ENV_KEY}")
+  [[ "${ENV_KEY_FROM_HOST}" -eq 1 ]] && args+=(--env-key-from-host)
   bash "${PACK_SCRIPT}" "${args[@]}"
 }
 

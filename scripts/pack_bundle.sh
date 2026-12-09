@@ -30,6 +30,7 @@ OUTPUT_DIR=""
 VERIFY_MATRIX=0
 ALL_ENVS=0
 CURRENT_ENV_KEY="${FLASHCLI_RUNTIME_ENV_KEY:-}"
+ENV_KEY_FROM_HOST=0
 OS_NAME="linux"
 ARCH="x86_64"
 
@@ -47,6 +48,9 @@ Outputs under dist/:
 
 Usage:
   bash scripts/pack_bundle.sh [OPTIONS]
+
+  --env-key KEY          Select an explicit runtime cell
+  --env-key-from-host    Derive the current-host cell from 'flashcli doctor --json'
 EOF
 }
 
@@ -90,6 +94,7 @@ while [[ $# -gt 0 ]]; do
     --verify-matrix) VERIFY_MATRIX=1; shift ;;
     --all-envs) ALL_ENVS=1; shift ;;
     --env-key) CURRENT_ENV_KEY="$2"; shift 2 ;;
+    --env-key-from-host) ENV_KEY_FROM_HOST=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown option: $1" ;;
   esac
@@ -110,6 +115,18 @@ PYTHON_ABI="${RELEASE_PYTHON_ABI:-312}"
   PACK_FILES="${RELEASE_PACK_FILES:-}"
   NATIVE_MODULES="${RELEASE_NATIVE_MODULES:-flash_rt_kernels flash_rt_fa2}"
   [[ -n "${PACK_FILES}" ]] || die "RELEASE_PACK_FILES not set in release-matrix.env"
+
+if [[ "${ENV_KEY_FROM_HOST}" == "1" ]]; then
+  [[ "${ALL_ENVS}" -eq 0 ]] || die "--env-key-from-host cannot be combined with --all-envs"
+  [[ -z "${CURRENT_ENV_KEY}" ]] || die "--env-key and --env-key-from-host are mutually exclusive"
+  doctor_bin="${FLASHCLI_BIN:-flashcli}"
+  command -v "${doctor_bin}" >/dev/null 2>&1 || die "--env-key-from-host requires flashcli in PATH or FLASHCLI_BIN"
+  CURRENT_ENV_KEY="$("${doctor_bin}" doctor --json --python-abi "${PYTHON_ABI}" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("env_key", ""))')" \
+    || die "flashcli doctor --json failed"
+  [[ -n "${CURRENT_ENV_KEY}" ]] || die "flashcli doctor did not return an env_key"
+  log "env key from doctor: ${CURRENT_ENV_KEY}"
+fi
 
 native_lib="${BUNDLE_DIR}/lib"
 runtime_root="${BUNDLE_DIR}/runtime"
