@@ -30,6 +30,8 @@ method_map = {
     "openai.images.edits": ("generate_images",),
     "openai.images.variations": ("generate_images",),
     "openai.videos": ("create_video", "list_videos", "get_video", "download_video", "delete_video"),
+    "openai.audios": ("create_audio", "list_audios", "get_audio", "download_audio", "delete_audio"),
+    "openai.music": ("create_music", "list_music", "get_music", "download_music", "delete_music"),
     "anthropic.count_tokens": ("count_tokens",),
 }
 gated_map = {
@@ -42,6 +44,8 @@ gated_map = {
     "openai.images.edits": ("generate_images",),
     "openai.images.variations": ("generate_images",),
     "openai.videos": ("create_video",),
+    "openai.audios": ("create_audio",),
+    "openai.music": ("create_music",),
 }
 
 try:

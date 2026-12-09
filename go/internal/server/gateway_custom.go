@@ -70,7 +70,7 @@ func gatewayReservedMethods(path string) ([]string, bool) {
 			return methods, true
 		}
 	}
-	if path == "/v1/videos" {
+	if _, ok := gatewayJobCollections[path]; ok {
 		return []string{http.MethodPost, http.MethodGet, http.MethodHead}, true
 	}
 	if _, ok := gatewayJSONRoutes[path]; ok {
@@ -88,7 +88,11 @@ func gatewayReservedMethods(path string) ([]string, bool) {
 	if strings.HasPrefix(path, "/v1/models/") {
 		return []string{http.MethodGet, http.MethodHead}, true
 	}
-	if rest, ok := strings.CutPrefix(path, "/v1/videos/"); ok {
+	for collection := range gatewayJobCollections {
+		rest, ok := strings.CutPrefix(path, collection+"/")
+		if !ok {
+			continue
+		}
 		segments := strings.Split(rest, "/")
 		switch {
 		case len(segments) == 1 && segments[0] != "":
@@ -248,16 +252,18 @@ func (s *Server) serveQueryModel(w http.ResponseWriter, r *http.Request, capabil
 		resolved, nil, 0)
 }
 
-func (s *Server) gatewayVideoList(w http.ResponseWriter, r *http.Request) {
-	s.serveQueryModel(w, r, "openai.videos", "/v1/videos")
+// gatewayJobList serves GET <collection> for a job API (gatewayJobCollections).
+func (s *Server) gatewayJobList(capability, path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.serveQueryModel(w, r, capability, path)
+	}
 }
 
-func (s *Server) gatewayVideo(w http.ResponseWriter, r *http.Request) {
-	s.serveQueryModel(w, r, "openai.videos", r.URL.EscapedPath())
-}
-
-func (s *Server) gatewayVideoContent(w http.ResponseWriter, r *http.Request) {
-	s.serveQueryModel(w, r, "openai.videos", r.URL.EscapedPath())
+// gatewayJob serves GET/DELETE <collection>/{id} and GET <collection>/{id}/content.
+func (s *Server) gatewayJob(capability string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.serveQueryModel(w, r, capability, r.URL.EscapedPath())
+	}
 }
 
 func (s *Server) gatewayResponse(w http.ResponseWriter, r *http.Request) {

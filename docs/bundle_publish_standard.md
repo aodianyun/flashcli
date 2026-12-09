@@ -45,6 +45,8 @@ Some model categories have additional serving and packaging rules. A bundle in o
 | TTS | `TTS` | [bundle_tts_standard.md](bundle_tts_standard.md) | engine (`ServeEngine.speech`) |
 | OCR | `VLM` (OCR) | [bundle_ocr_standard.md](bundle_ocr_standard.md) | engine + `register_routes` |
 | Audio separation | `audio-model` | [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md) | engine + `register_routes` |
+| Audio generation (non-TTS) | `audio-model` | [bundle_audio_standard.md](bundle_audio_standard.md) | engine (`openai.audios`) |
+| Music generation | `audio-model` | [bundle_music_standard.md](bundle_music_standard.md) | engine (`openai.music`) |
 | Image generation | `image-model` | [bundle_image_standard.md](bundle_image_standard.md) | engine (`openai.images.*`) |
 | Video generation | `video-model` | [bundle_video_standard.md](bundle_video_standard.md) | engine (`openai.videos`) |
 | Video erase | `video-model` | [bundle_video_erase_standard.md](bundle_video_erase_standard.md) | engine + `register_routes` |
@@ -249,9 +251,9 @@ Script contracts:
 
 A capability has exactly one implementation. Native backends use the sibling `native` block defined in [bundle_execution_abi.md](bundle_execution_abi.md).
 
-`serve.capabilities` controls only host-owned routes (`/health`, `/v1/models`, and `/v1/models/{id}` stay enabled). Current capability IDs are `openai.chat`, `openai.responses`, `openai.completions`, `openai.embeddings`, `openai.moderations`, `openai.audio.*`, `openai.images.*`, `openai.videos`, `openai.realtime`, `anthropic.messages`, `anthropic.count_tokens`, and `anthropic.models`. Unknown or duplicate IDs fail `bundle validate`. `register_routes` remains available for custom routes and keeps its legacy priority over host routes. Capability behavior and the `ServeEngine` contract are specified in [bundle_serve_protocols.md](bundle_serve_protocols.md).
+`serve.capabilities` controls only host-owned routes (`/health`, `/v1/models`, and `/v1/models/{id}` stay enabled). Current capability IDs are `openai.chat`, `openai.responses`, `openai.completions`, `openai.embeddings`, `openai.moderations`, `openai.audio.*`, `openai.images.*`, `openai.videos`, `openai.audios`, `openai.music`, `openai.realtime`, `anthropic.messages`, `anthropic.count_tokens`, and `anthropic.models`. Unknown or duplicate IDs fail `bundle validate`. `register_routes` remains available for custom routes and keeps its legacy priority over host routes. Capability behavior and the `ServeEngine` contract are specified in [bundle_serve_protocols.md](bundle_serve_protocols.md).
 
-`serve.concurrency` sizes the shared host inference gate (default `1`). Every host-owned inference route uses it, including chat, embeddings, moderation, audio, images, and video creation. Values above `1` require async gated methods; synchronous methods are rejected when `concurrency > 1`.
+`serve.concurrency` sizes the shared host inference gate (default `1`). Every host-owned inference route uses it, including chat, embeddings, moderation, audio, images, and video/audio/music job creation. Values above `1` require async gated methods; synchronous methods are rejected when `concurrency > 1`.
 
 `flashcli bundle validate` checks this manifest field, the entry file, and a
 best-effort AST check of directly defined Python `ServeEngine` classes (no venv;
@@ -573,7 +575,7 @@ Script mode must not load `.so` through environment variables or manual `dlopen`
 
 ### 4.3 Engine mode
 
-`RunEngine.load(checkpoint, preset, **options)` loads weights; `RunEngine.predict(...)` runs inference. `ServeEngine` always requires `model_id`, `load`, and `warmup`; chat capabilities require `chat`/`chat_stream` or `chat_async`/`chat_stream_async`. Declared capabilities may add `embed`, `moderate`, `transcribe`, `speech`, `generate_images`, video methods, `count_tokens`, and `realtime_session`. See [bundle_serve_protocols.md](bundle_serve_protocols.md) for the full contract and capability-to-endpoint mapping. Read defaults via `flashcli_bundle` helpers; do not duplicate manifest defaults in code.
+`RunEngine.load(checkpoint, preset, **options)` loads weights; `RunEngine.predict(...)` runs inference. `ServeEngine` always requires `model_id`, `load`, and `warmup`; chat capabilities require `chat`/`chat_stream` or `chat_async`/`chat_stream_async`. Declared capabilities may add `embed`, `moderate`, `transcribe`, `speech`, `generate_images`, video/audio/music job methods, `count_tokens`, and `realtime_session`. See [bundle_serve_protocols.md](bundle_serve_protocols.md) for the full contract and capability-to-endpoint mapping. Read defaults via `flashcli_bundle` helpers; do not duplicate manifest defaults in code.
 
 #### 4.3.1 `model` handling
 

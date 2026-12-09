@@ -22,6 +22,8 @@ const (
 	ServeCapOpenAIImagesEdits       = "openai.images.edits"
 	ServeCapOpenAIImagesVariations  = "openai.images.variations"
 	ServeCapOpenAIVideos            = "openai.videos"
+	ServeCapOpenAIAudios            = "openai.audios"
+	ServeCapOpenAIMusic             = "openai.music"
 	ServeCapOpenAIRealtime          = "openai.realtime"
 	ServeCapAnthropicMessages       = "anthropic.messages"
 	ServeCapAnthropicCountTokens    = "anthropic.count_tokens"
@@ -42,6 +44,8 @@ var ServeCapabilitySet = map[string]bool{
 	ServeCapOpenAIImagesEdits:       true,
 	ServeCapOpenAIImagesVariations:  true,
 	ServeCapOpenAIVideos:            true,
+	ServeCapOpenAIAudios:            true,
+	ServeCapOpenAIMusic:             true,
 	ServeCapOpenAIRealtime:          true,
 	ServeCapAnthropicMessages:       true,
 	ServeCapAnthropicCountTokens:    true,
@@ -66,6 +70,8 @@ var gatedServeCapabilities = map[string]bool{
 	ServeCapOpenAIImagesEdits:       true,
 	ServeCapOpenAIImagesVariations:  true,
 	ServeCapOpenAIVideos:            true,
+	ServeCapOpenAIAudios:            true,
+	ServeCapOpenAIMusic:             true,
 	ServeCapOpenAIRealtime:          true,
 	ServeCapAnthropicMessages:       true,
 }

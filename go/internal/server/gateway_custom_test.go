@@ -289,6 +289,9 @@ func TestGatewayReservedPathsKeepMethodSemantics(t *testing.T) {
 		{http.MethodGet, "/v1/chat/completions", "POST"},
 		{http.MethodPost, "/v1/videos/abc", "GET, HEAD, DELETE"},
 		{http.MethodPost, "/v1/videos/abc/content", "GET, HEAD"},
+		{http.MethodPost, "/v1/audios/abc", "GET, HEAD, DELETE"},
+		{http.MethodPut, "/v1/music/abc/content", "GET, HEAD"},
+		{http.MethodPut, "/v1/music", "POST, GET, HEAD"},
 		{http.MethodGet, "/v1/responses/abc/cancel", "POST"},
 	}
 	for _, tc := range cases {
@@ -307,6 +310,8 @@ func TestGatewayReservedPathsKeepMethodSemantics(t *testing.T) {
 		{http.MethodGet, "/v1/videos/abc/content/extra"},
 		{http.MethodPost, "/v1/chat/completions/"},
 		{http.MethodGet, "/v1/videos/"},
+		{http.MethodGet, "/v1/audios/abc/extra"},
+		{http.MethodGet, "/v1/music/abc/content/extra"},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		rec := httptest.NewRecorder()
@@ -434,46 +439,57 @@ func TestGatewayResponseSubroutes(t *testing.T) {
 	assertGatewayError(t, rec, http.StatusBadRequest, "model_required")
 }
 
-func TestGatewayVideoJobRoutes(t *testing.T) {
-	child, recorded := newCustomGatewayChild(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/content") {
-			w.Header().Set("Content-Type", "video/mp4")
-			_, _ = io.WriteString(w, "video-bytes")
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"model":"child","object":"list","data":[]}`)
-	})
-	s := customGatewayServer(t, child.URL, []string{"openai.videos"})
-	const refStr = "flashcli-bundle/demo:1.0.0"
-	modelQuery := "?model=" + url.QueryEscape(refStr)
+func TestGatewayJobRoutes(t *testing.T) {
+	for collection, capability := range gatewayJobCollections {
+		t.Run(collection, func(t *testing.T) {
+			child, recorded := newCustomGatewayChild(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/content") {
+					w.Header().Set("Content-Type", "application/octet-stream")
+					_, _ = io.WriteString(w, "media-bytes")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"model":"child","object":"list","data":[]}`)
+			})
+			s := customGatewayServer(t, child.URL, []string{capability})
+			const refStr = "flashcli-bundle/demo:1.0.0"
+			modelQuery := "?model=" + url.QueryEscape(refStr)
 
-	cases := []struct {
-		method string
-		path   string
-		query  string
-	}{
-		{http.MethodGet, "/v1/videos", modelQuery + "&limit=5"},
-		{http.MethodGet, "/v1/videos/v1", modelQuery},
-		{http.MethodDelete, "/v1/videos/v1", modelQuery},
-		{http.MethodGet, "/v1/videos/v1/content", modelQuery},
-	}
-	for _, tc := range cases {
-		req := httptest.NewRequest(tc.method, tc.path+tc.query, nil)
-		rec := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s %s = %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
-		}
-		method, path, rawQuery, _, _, _, _ := recorded.snapshot()
-		if method != tc.method || path != tc.path {
-			t.Fatalf("forwarded %s %s, want %s %s", method, path, tc.method, tc.path)
-		}
-		wantQuery := strings.TrimPrefix(tc.query, "?model="+url.QueryEscape(refStr))
-		wantQuery = strings.TrimPrefix(wantQuery, "&")
-		if rawQuery != wantQuery {
-			t.Fatalf("%s %s query = %q, want %q", tc.method, tc.path, rawQuery, wantQuery)
-		}
+			cases := []struct {
+				method string
+				path   string
+				query  string
+			}{
+				{http.MethodGet, collection, modelQuery + "&limit=5"},
+				{http.MethodGet, collection + "/job1", modelQuery},
+				{http.MethodDelete, collection + "/job1", modelQuery},
+				{http.MethodGet, collection + "/job1/content", modelQuery},
+			}
+			for _, tc := range cases {
+				req := httptest.NewRequest(tc.method, tc.path+tc.query, nil)
+				rec := httptest.NewRecorder()
+				s.Handler().ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s %s = %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+				}
+				method, path, rawQuery, _, _, _, _ := recorded.snapshot()
+				if method != tc.method || path != tc.path {
+					t.Fatalf("forwarded %s %s, want %s %s", method, path, tc.method, tc.path)
+				}
+				wantQuery := strings.TrimPrefix(tc.query, "?model="+url.QueryEscape(refStr))
+				wantQuery = strings.TrimPrefix(wantQuery, "&")
+				if rawQuery != wantQuery {
+					t.Fatalf("%s %s query = %q, want %q", tc.method, tc.path, rawQuery, wantQuery)
+				}
+			}
+
+			// A model that declares a different job capability is rejected.
+			other := customGatewayServer(t, child.URL, []string{"openai.chat"})
+			req := httptest.NewRequest(http.MethodGet, collection+"/job1"+modelQuery, nil)
+			rec := httptest.NewRecorder()
+			other.Handler().ServeHTTP(rec, req)
+			assertGatewayError(t, rec, http.StatusBadRequest, "unsupported_capability")
+		})
 	}
 }
 

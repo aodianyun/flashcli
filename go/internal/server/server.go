@@ -228,12 +228,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/responses/{id}", s.gatewayResponse)
 	mux.HandleFunc("DELETE /v1/responses/{id}", s.gatewayResponse)
 	mux.HandleFunc("POST /v1/responses/{id}/cancel", s.gatewayResponseCancel)
-	// Standard video job routes. The model that owns the job is selected with
-	// ?model=<full-ref> because these requests have no JSON body.
-	mux.HandleFunc("GET /v1/videos", s.gatewayVideoList)
-	mux.HandleFunc("GET /v1/videos/{id}", s.gatewayVideo)
-	mux.HandleFunc("DELETE /v1/videos/{id}", s.gatewayVideo)
-	mux.HandleFunc("GET /v1/videos/{id}/content", s.gatewayVideoContent)
+	// Standard job routes (videos, audios, music). The model that owns the job
+	// is selected with ?model=<model> because these requests have no JSON body.
+	for path, capability := range gatewayJobCollections {
+		mux.HandleFunc("GET "+path, s.gatewayJobList(capability, path))
+		mux.HandleFunc("GET "+path+"/{id}", s.gatewayJob(capability))
+		mux.HandleFunc("DELETE "+path+"/{id}", s.gatewayJob(capability))
+		mux.HandleFunc("GET "+path+"/{id}/content", s.gatewayJob(capability))
+	}
 	// Custom bundle-owned routes. ServeMux prefers the more specific host
 	// routes above; only undefined /v1/* paths reach this handler.
 	mux.HandleFunc("/v1/", s.gatewayCustom)

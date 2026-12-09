@@ -41,13 +41,15 @@ host 打印 bundle 端点且不做反向代理，协议完全由 bundle 拥有�
 
 ### 1.1 分类补充规范
 
-LLM、ASR、TTS、OCR、音频分离、图像生成、视频生成、视频擦除 bundle 还有额外的服务要求，需同时遵循对应分类规范：
+LLM、ASR、TTS、OCR、音频分离、音频生成、音乐生成、图像生成、视频生成、视频擦除 bundle 还有额外的服务要求，需同时遵循对应分类规范：
 
 - [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md)
 - [bundle_asr_standard.zh-CN.md](bundle_asr_standard.zh-CN.md)
 - [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md)
 - [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md)
 - [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md)
+- [bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md)
+- [bundle_music_standard.zh-CN.md](bundle_music_standard.zh-CN.md)
 - [bundle_image_standard.zh-CN.md](bundle_image_standard.zh-CN.md)
 - [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md)
 - [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md)
@@ -56,9 +58,9 @@ LLM、ASR、TTS、OCR、音频分离、图像生成、视频生成、视频擦�
 
 ### 1.2 自定义路径与模型选择
 
-host 拥有 `GET /health`、`GET /v1/models`、`GET /v1/models/{id}`，以及 `serve.capabilities` 启用的全部标准 OpenAI/Anthropic 路由：chat、completions、responses（含 job 子路由）、embeddings、moderations、audio、images、videos（含 job 子路由）、messages、`count_tokens`、realtime。这些路由按 capability 门控。
+host 拥有 `GET /health`、`GET /v1/models`、`GET /v1/models/{id}`，以及 `serve.capabilities` 启用的全部标准 OpenAI/Anthropic 路由：chat、completions、responses（含 job 子路由）、embeddings、moderations、audio、images、videos、audios、music（均含 job 子路由）、messages、`count_tokens`、realtime。这些路由按 capability 门控。
 
-`/v1/models*`、`/v1/responses/*`、`/v1/videos/*` 这三个前缀还额外是**保留命名空间**：其中的未知路径由 host 返回 `404`/`405`，永远不会当作 custom path。
+`/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*` 这些前缀还额外是**保留命名空间**：其中的未知路径由 host 返回 `404`/`405`，永远不会当作 custom path。
 
 其他 `/v1/*` 路径才是 **custom path**，会透传到所选模型的 serve 端点。custom path 不做 capability 门控，由 bundle 的 `register_routes` 决定是否存在。
 
@@ -76,7 +78,7 @@ engine 模式下 host 始终提供以下能力；bundle 不实现，分类规范
 | 范围 | host 提供 |
 |---|---|
 | 基础路由 | `GET /health`、`GET /v1/models`、`GET /v1/models/{id}` |
-| 能力路由 | 由 `serve.capabilities` 开启的 OpenAI/Anthropic 路由（chat、completions、responses、embeddings、moderations、audio、images、videos、realtime） |
+| 能力路由 | 由 `serve.capabilities` 开启的 OpenAI/Anthropic 路由（chat、completions、responses、embeddings、moderations、audio、images、videos、audios、music、realtime） |
 | 请求处理 | JSON/multipart 解析与校验、SSE/WebSocket 传输、OpenAI/Anthropic 错误信封、请求日志 |
 | 访问控制 | 配置后的 token/鉴权、能力门、模型选择 |
 | 并发 | `serve.concurrency` 推理槽（默认 `1`）；`N > 1` 时同步 gated 方法被拒绝 |
@@ -86,7 +88,7 @@ engine 模式下 host 始终提供以下能力；bundle 不实现，分类规范
 
 bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认路由（例如 OCR 的 chat/responses 加 `ocr` 扩展、ASR 的转写返回更丰富形状、视频 chat/responses 加 `erase` 扩展）。覆盖路由自行负责该路径的请求解析、SSE 和错误形状；host 的鉴权/日志中间件仍然生效。host 基础路由仍由 host 持有。
 
-错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状（`{"type": "error", "error": {"type", "message"}}`）；`register_routes` 自定义路由自行决定错误形状。
+错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状（`{"type": "error", "error": {"type", "message"}}`）；`register_routes` 自定义路由自行决定错误形状。
 
 - `type` 仅三种：`invalid_request_error`（4xx）、`rate_limit_error`（429）、`server_error`（5xx）。
 - 请求体非法（空 body / 数组 / `null` / 非法 JSON / 字段类型错）→ `400` + `code: invalid_json`，**不再是 FastAPI 的 `422 {"detail": [...]}`**，且**不回显**请求体中的 `input`。
@@ -147,6 +149,8 @@ Engine 模式下 bundle 不得自行启动 `uvicorn`/`FastAPI` 服务。
 | `openai.images.edits` | `POST /v1/images/edits` | `generate_images(mode="edit")` |
 | `openai.images.variations` | `POST /v1/images/variations` | `generate_images(mode="variation")` |
 | `openai.videos` | `GET/POST /v1/videos`；`GET/DELETE /v1/videos/{id}`；`GET /v1/videos/{id}/content` | `create_video` / `list_videos` / `get_video` / `download_video` / `delete_video` |
+| `openai.audios` | `GET/POST /v1/audios`；`GET/DELETE /v1/audios/{id}`；`GET /v1/audios/{id}/content` | `create_audio` / `list_audios` / `get_audio` / `download_audio` / `delete_audio` |
+| `openai.music` | `GET/POST /v1/music`；`GET/DELETE /v1/music/{id}`；`GET /v1/music/{id}/content` | `create_music` / `list_music` / `get_music` / `download_music` / `delete_music` |
 | `openai.realtime` | `WS /v1/realtime` | `realtime_session`（可选） |
 | `anthropic.messages` | `POST /v1/messages` | `chat` / `chat_stream` |
 | `anthropic.count_tokens` | `POST /v1/messages/count_tokens` | `count_tokens` |
@@ -156,7 +160,7 @@ Engine 模式下 `/health`、`GET /v1/models`、`GET /v1/models/{id}` 始终可�
 
 声明能力时必须实现该能力对应的所有 engine 方法。具体来说，`openai.videos`
 需要 `create_video`、`list_videos`、`get_video`、`download_video`、
-`delete_video`；三个 image 能力都需要 `generate_images`；audio 需要
+`delete_video`；`openai.audios` 与 `openai.music` 同样需要各自的五个 job 方法；三个 image 能力都需要 `generate_images`；audio 需要
 `transcribe` / `speech`；`anthropic.count_tokens` 需要 `count_tokens`。这些在
 engine 加载时检查。
 
@@ -173,10 +177,10 @@ class ServeEngine:
 
 所有 host 自有推理路由共用一个由 `serve.concurrency` 决定大小的门限。
 `N > 1` 时，异步引擎方法（`chat_async`、异步 `embed` / `transcribe` /
-`speech` / `generate_images` / 视频方法）可以重叠执行；受门控的同步方法在
+`speech` / `generate_images` / 视频、音频、音乐 job 方法）可以重叠执行；受门控的同步方法在
 `N > 1` 时会被**拒绝**，同步引擎请使用 `N = 1`。
-`/health`、`/v1/models`、`count_tokens` 以及视频的 list/get/download/delete
-属于元数据操作，不占推理槽位；视频创建会占用。
+`/health`、`/v1/models`、`count_tokens` 以及视频/音频/音乐的 list/get/download/delete
+属于元数据操作，不占推理槽位；job 创建会占用。
 
 ### 并发要求（`serve.concurrency > 1`）
 
@@ -184,11 +188,11 @@ class ServeEngine:
 
 - chat 能力实现 `chat_async` / `chat_stream_async`，其它能力使用 `async def`
   实现 `embed`、`moderate`、`transcribe`、`speech`、`generate_images` 及所声明的
-  视频方法；
+  视频/音频/音乐 job 方法；
 - 支持重叠请求与流：不能假设同时只有一个请求，每请求状态相互独立，并为 `N`
   个调用准备足够的 GPU 显存 / KV cache；
 - `load` / `warmup` 不在门限内（host 只调用一次）；
-- 只有 `create_video` 调用占门限；引擎自己的后台渲染在门限之外。
+- 只有 `create_video` / `create_audio` / `create_music` 调用占门限；引擎自己的后台渲染在门限之外。
 
 受门控的同步方法在 `N > 1` 时会被拒绝；同步引擎请使用 `N = 1`。`N` 个槽位都占用时，请求按
 `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` 等待，或返回 `429` + `Retry-After`（`code: rate_limit_exceeded`）。
@@ -212,6 +216,8 @@ class ServeEngine:
 | `POST /v1/images/*` | 是 | `generate_images` | 每请求一次引擎调用；`n` 由引擎处理 |
 | `POST /v1/videos` | 是 | `create_video` | 只有 create 调用占槽位 |
 | `GET/DELETE /v1/videos*`、`/v1/videos/{id}/content` | 否 | — | 任务元数据/下载；引擎后台渲染不在门限内 |
+| `POST /v1/audios`、`POST /v1/music` | 是 | `create_audio` / `create_music` | 只有 create 调用占槽位 |
+| `GET/DELETE /v1/audios*`、`/v1/music*`（含 `/content`） | 否 | — | 任务元数据/下载 |
 | `WS /v1/realtime` | 是 | `realtime_session` 或 `chat_async` | 每次 `response.create` 占一个槽位；`N > 1` 可多会话 |
 | `POST /v1/messages/count_tokens` | 否 | `count_tokens` | 元数据操作 |
 | `register_routes` 自定义端点 | 否 | bundle 自有 | 不受门控 |
@@ -245,6 +251,11 @@ class ServeEngine:
 | `get_video(id)` | job `dict`；未知时抛 `KeyError` |
 | `download_video(id)` | `bytes` |
 | `delete_video(id)` | `bool` |
+| `create_audio(AudioRequest)` / `create_music(MusicRequest)` | 含 `id` 的 job `dict` |
+| `list_audios()` / `list_music()` | job `dict` 列表 |
+| `get_audio(id)` / `get_music(id)` | job `dict`；未知时抛 `KeyError` |
+| `download_audio(id)` / `download_music(id)` | `AudioContent(data, media_type)` |
+| `delete_audio(id)` / `delete_music(id)` | `bool` |
 | `count_tokens(ChatRequest)` | `int` |
 | `realtime_session(websocket, model)` | Realtime 事件协议的 async handler |
 
@@ -364,6 +375,66 @@ response create/cancel）；提供 handler 时由 bundle 接管完整事件协�
 | `GET /v1/videos/{id}/content` | — | `video/mp4` 字节 |
 | `DELETE /v1/videos/{id}` | — | `{id, object:"video.deleted", deleted:bool}` |
 
+### 5.8.1 音频生成与音乐生成 job
+
+OpenAI 没有文生音频或文生音乐 API。`openai.audios` 与 `openai.music` 是
+**flashcli 扩展**，复用 OpenAI 视频 job 的形状（§5.8）：create 返回 job，轮询 job，
+再从 `/content` 下载结果。
+
+它们是 **host 自有的扩展 job 路由**：host 只有在同时满足以下条件时才能拥有——job/请求
+形状统一且与模型无关、不在 host 中声明模型相关字段或默认值、按 capability 门控、使用
+保留命名空间、并在 OpenAPI 契约中标记为扩展。资格规则见
+[flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)
+§4.1。分类规则（渲染、job 存储、校验、输出编码）见
+[bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md) 与
+[bundle_music_standard.zh-CN.md](bundle_music_standard.zh-CN.md)。
+
+| 能力 | 用途 | 示例模型 | 不适用于 |
+|---|---|---|---|
+| `openai.audio.speech` | 文本转语音：用 `voice` 朗读 `input`；同步 | TTS 模型 | 音效、音乐 |
+| `openai.audios` | 文生音频：由 `prompt` 描述的音效、环境声、拟音、循环片段等通用音频 | Stable Audio | 语音、带歌词的歌曲 |
+| `openai.music` | 文生音乐：由风格 `prompt` 和可选 `lyrics` 生成歌曲或纯音乐 | MiniMax Music | 语音、短音效 |
+
+`/v1/audios`、`/v1/music` 与 `/v1/audio/*` 系列（transcriptions、translations、
+speech 以及 custom `/v1/audio/*` 路由）互相独立。
+
+| 端点 | 输入 | 输出 |
+|------|------|------|
+| `POST /v1/audios` | JSON 或 multipart：`prompt`、`model`、`seconds`、`response_format`、可选 `input_reference` 文件 | job `{id, object:"audio", status, created_at, ...}` |
+| `POST /v1/music` | JSON 或 multipart：`prompt`、`lyrics`、`instrumental`、`model`、`seconds`、`response_format`、可选 `input_reference` 文件 | job `{id, object:"music", status, created_at, ...}` |
+| `GET /v1/audios`、`GET /v1/music` | `limit` 1–100（默认 20） | `{object:"list", data:[job], has_more}` |
+| `GET /v1/{audios,music}/{id}` | — | job 或 `404` |
+| `GET /v1/{audios,music}/{id}/content` | — | 音频字节，media type 由 bundle 决定 |
+| `DELETE /v1/{audios,music}/{id}` | — | `{id, object:"audio.deleted" 或 "music.deleted", deleted:bool}` |
+
+host 如何填充 `AudioRequest` / `MusicRequest`
+（`from flashcli_bundle.protocol import AudioRequest, MusicRequest, AudioContent`）：
+
+| 字段 | JSON body | multipart | host 校验 |
+|---|---|---|---|
+| `prompt` | string；非字符串 → `400`；缺失或 `null` → `""` | 表单 `prompt` | 非字符串 → `400`；由 bundle 要求必填 |
+| `model` | `body["model"]`；非字符串 → `400`；`null` → `""` | 表单 `model` | 不透明；`null` 绝不会变成字符串 `"None"` |
+| `seconds` | number | string → `float` | 非数字或 `<= 0` → `400` |
+| `response_format` | string 或 `None` | 表单字段 | 非字符串 → `400`；支持哪些值由 bundle 决定 |
+| `lyrics`（music） | string 或 `None` | 表单字段 | 非字符串 → `400` |
+| `instrumental`（music） | boolean 或 `None` | `true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off` | 其他值 → `400` |
+| `input_reference` | **始终为 `None`**；JSON 值进入 `extras` | 上传文件 → `bytes` | 无 |
+| `extras` | 其他所有非 null 键，保留 JSON 类型 | 其他所有非文件字段，为 `str` | 无 |
+
+其余校验——`prompt` 必填（music 为 `prompt`/`lyrics` 至少一个）、支持的时长与格式、
+未知 `extras`——由 bundle 在创建 job 之前用 `HTTPException(400|413)` 完成。
+
+job 与 content 规则（除特别说明外与视频相同）：
+
+- create 经过推理门限；list/get/download/delete 不经过。
+- host 在 create 结果和 list 项上补默认 `object`（`"audio"` / `"music"`）、`status`
+  （`"queued"`）、`created_at`，在 get 上补默认 `object`。create 结果没有 `id` 时返回 `500`。
+- get/download/delete 抛 `KeyError` → `404`；其他异常 → 固定文案的 `500`。
+- `download_*` 返回 `AudioContent(data, media_type)`；host 用该 media type 发送 `data`。
+  `media_type` 为空返回 `500`；返回普通 `bytes` 可被接受，按
+  `application/octet-stream` 发送。与视频不同，没有固定容器。
+- 与视频不同，`AudioRequest`/`MusicRequest` 中的 `seconds` 是 float。
+
 ### 5.9 `WS /v1/realtime`
 
 若 bundle 实现 `realtime_session(websocket, model)`，由它负责完整事件协议；host 只负责
@@ -449,9 +520,9 @@ tool_result part 上保留。
 
 ```bash
 flashcli bundle validate <bundle-or-dist>
-pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serve_realtime.py tests/unit/serve/test_serve_concurrency.py
+pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serve_realtime.py tests/unit/serve/test_serve_concurrency.py tests/unit/serve/test_serve_audio_music_jobs.py
 
-# 真实 bundle 验收：生成 llm/code/anthropic/asr/tts/audio/image/video/legacy 测试 bundle，
+# 真实 bundle 验收：生成 llm/code/anthropic/asr/tts/audio/image/video/audiogen/legacy 测试 bundle，
 # 通过 flashcli-bundle.infer serve 启动并做真实 socket 请求。
 bash scripts/test.sh pr
 ```
@@ -479,6 +550,7 @@ Anthropic messages 与流式事件、`count_tokens`，以及所有已声明的�
 | Audio | 无流式转写/分块；speech 无流式 |
 | Images | 无 stream/background/output format 控制 |
 | Videos | 无 remix 或游标分页 |
+| Audios / music | 无 cancel、流式或游标分页；flashcli 扩展，没有对应的 OpenAI SDK 资源 |
 | Realtime | 文本状态机；无 TTS/VAD/音频输出；reasoning 不输出 |
 | Anthropic | 无 batches/files/MCP/container/context_management/output_config；`disable_parallel_tool_use` 丢弃 |
 | 平台 API | OpenAI Batch/Files/Fine-tuning/Assistants/Vector Stores 范围外 |

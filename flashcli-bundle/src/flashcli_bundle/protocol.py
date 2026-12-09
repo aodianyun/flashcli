@@ -81,6 +81,40 @@ class VideoJob:
 
 
 @dataclass
+class AudioRequest:
+    """``openai.audios`` create request: text-to-audio (not speech)."""
+
+    prompt: str
+    model: str = ""
+    seconds: float | None = None
+    response_format: str | None = None
+    input_reference: bytes | None = None
+    extras: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class MusicRequest:
+    """``openai.music`` create request: text-to-music."""
+
+    prompt: str = ""
+    model: str = ""
+    lyrics: str | None = None
+    instrumental: bool | None = None
+    seconds: float | None = None
+    response_format: str | None = None
+    input_reference: bytes | None = None
+    extras: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class AudioContent:
+    """Encoded output returned by ``download_audio`` / ``download_music``."""
+
+    data: bytes
+    media_type: str
+
+
+@dataclass
 class AudioTranscriptionRequest:
     task: str = "transcribe"  # transcribe | translate
     file: bytes = b""
@@ -228,6 +262,20 @@ _CAPABILITY_METHODS: dict[str, tuple[str, ...]] = {
         "download_video",
         "delete_video",
     ),
+    "openai.audios": (
+        "create_audio",
+        "list_audios",
+        "get_audio",
+        "download_audio",
+        "delete_audio",
+    ),
+    "openai.music": (
+        "create_music",
+        "list_music",
+        "get_music",
+        "download_music",
+        "delete_music",
+    ),
     "anthropic.count_tokens": ("count_tokens",),
 }
 
@@ -243,6 +291,8 @@ _GATED_METHODS: dict[str, tuple[str, ...]] = {
     "openai.images.edits": ("generate_images",),
     "openai.images.variations": ("generate_images",),
     "openai.videos": ("create_video",),
+    "openai.audios": ("create_audio",),
+    "openai.music": ("create_music",),
 }
 
 _CHAT_METHOD_ALIASES = {

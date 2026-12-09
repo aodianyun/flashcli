@@ -181,6 +181,16 @@ GET    /v1/videos
 GET    /v1/videos/{id}
 DELETE /v1/videos/{id}
 GET    /v1/videos/{id}/content
+POST   /v1/audios
+GET    /v1/audios
+GET    /v1/audios/{id}
+DELETE /v1/audios/{id}
+GET    /v1/audios/{id}/content
+POST   /v1/music
+GET    /v1/music
+GET    /v1/music/{id}
+DELETE /v1/music/{id}
+GET    /v1/music/{id}/content
 POST   /v1/messages
 POST   /v1/messages/count_tokens
 WS     /v1/realtime
@@ -206,7 +216,8 @@ WS     /v1/realtime
   a FlashHub `namespace/model` id; bundle refs are internal and rejected. The
   gateway resolves it, strips the `model` query before forwarding, and rejects
   conflicting selectors with `400 model_conflict`.
-- `/v1/models*`, `/v1/responses/*`, and `/v1/videos/*` are reserved for host
+- `/v1/models*`, `/v1/responses/*`, `/v1/videos/*`, `/v1/audios/*`, and
+  `/v1/music/*` are reserved for host
   routes and are never forwarded as custom paths. A known standard path with a
   wrong method returns `405` with `Allow`; a malformed reserved path returns
   `404`.
@@ -332,9 +343,9 @@ scheduler key, not a display name.
 | Request | Where the gateway reads `model` |
 |---|---|
 | `POST /v1/chat/completions`, `/completions`, `/responses`, `/embeddings`, `/moderations`, `/audio/speech`, `/images/generations`, `/messages`, `/messages/count_tokens` | JSON body `model` |
-| `POST /v1/audio/transcriptions`, `/audio/translations`, `/images/edits`, `/images/variations`, `/v1/videos` | multipart form field `model`; `/v1/videos` also accepts JSON body `model` |
+| `POST /v1/audio/transcriptions`, `/audio/translations`, `/images/edits`, `/images/variations`, `/v1/videos`, `/v1/audios`, `/v1/music` | multipart form field `model`; `/v1/videos`, `/v1/audios`, and `/v1/music` also accept JSON body `model` |
 | `WS /v1/realtime` | `?model=<model>` |
-| `GET /v1/videos`, `GET/DELETE /v1/videos/{id}`, `GET /v1/videos/{id}/content` | `?model=<model>` |
+| `GET /v1/{videos,audios,music}`, `GET/DELETE /v1/{videos,audios,music}/{id}`, `GET /v1/{videos,audios,music}/{id}/content` | `?model=<model>` |
 | `GET/DELETE /v1/responses/{id}`, `POST /v1/responses/{id}/cancel` | `?model=<model>` |
 | custom `/v1/*` JSON/multipart | body/form `model`, or `?model=` when the body intentionally omits it |
 | custom `/v1/*` GET/DELETE/HEAD/other body | `?model=<model>` |

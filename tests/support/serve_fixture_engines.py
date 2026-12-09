@@ -2,7 +2,8 @@
 
 Each class models the public behavior of the corresponding mature service
 family (OpenAI-compatible chat/embedding/moderation, Whisper-like ASR,
-TTS audio, image generation, asynchronous video jobs, code completion) so the
+TTS audio, image generation, asynchronous video/audio/music jobs, code
+completion) so the
 host protocol surface can be exercised with realistic inputs and outputs.
 """
 
@@ -18,6 +19,8 @@ from typing import Any
 from fastapi import Request
 
 from flashcli_bundle.protocol import (
+    AudioContent,
+    AudioRequest,
     AudioTranscriptionRequest,
     AudioTranscriptionResult,
     ChatChunk,
@@ -29,6 +32,7 @@ from flashcli_bundle.protocol import (
     ImageGenerationResult,
     ModerationRequest,
     ModerationResult,
+    MusicRequest,
     SpeechRequest,
     SpeechResult,
     VideoRequest,
@@ -439,3 +443,103 @@ class VideoEngine:
     def delete_video(self, video_id: str) -> bool:
         self.polls.pop(video_id, None)
         return self.jobs.pop(video_id, None) is not None
+
+
+class AudioGenEngine:
+    """Text-to-audio and text-to-music job engine (openai.audios + openai.music).
+
+    Mirrors the standard: create renders synchronously and returns a terminal
+    job; metadata calls never touch the model.
+    """
+
+    model_id = "audiogen-fixture"
+
+    def __init__(self) -> None:
+        self.jobs: dict[str, dict[str, Any]] = {}
+        self.media: dict[str, AudioContent] = {}
+        self.seq = 0
+
+    def load(self, checkpoint, preset, **options) -> None:  # noqa: ANN001
+        pass
+
+    def warmup(self, spec: str | None = None) -> None:
+        pass
+
+    def _create(self, kind: str, request: AudioRequest | MusicRequest, default_format: str) -> dict[str, Any]:
+        from fastapi import HTTPException
+
+        text = request.prompt or getattr(request, "lyrics", None) or ""
+        if not text.strip():
+            raise HTTPException(400, "prompt is required")
+        fmt = request.response_format or default_format
+        if fmt not in AUDIO_MEDIA:
+            raise HTTPException(400, f"response_format must be one of: {', '.join(AUDIO_MEDIA)}")
+        self.seq += 1
+        job_id = f"{kind}_{self.seq:032x}"
+        now = int(time.time())
+        seconds = request.seconds or 1.0
+        payload = _wav_bytes(text) if fmt == "wav" else AUDIO_MAGIC[fmt] + text.encode()
+        self.media[job_id] = AudioContent(data=payload, media_type=AUDIO_MEDIA[fmt])
+        job = {
+            "id": job_id,
+            "object": kind,
+            "model": request.model or self.model_id,
+            "status": "completed",
+            "progress": 100,
+            "created_at": now,
+            "completed_at": now,
+            "expires_at": None,
+            "prompt": request.prompt,
+            "seconds": seconds,
+            "response_format": fmt,
+            "error": None,
+        }
+        self.jobs[job_id] = job
+        return dict(job)
+
+    def _job(self, kind: str, job_id: str) -> dict[str, Any]:
+        job = self.jobs.get(job_id)
+        if job is None or job["object"] != kind:
+            raise KeyError(job_id)
+        return job
+
+    def _list(self, kind: str) -> list[dict[str, Any]]:
+        jobs = [dict(job) for job in self.jobs.values() if job["object"] == kind]
+        return sorted(jobs, key=lambda job: job["id"], reverse=True)
+
+    def _delete(self, kind: str, job_id: str) -> bool:
+        self._job(kind, job_id)
+        self.media.pop(job_id, None)
+        return self.jobs.pop(job_id, None) is not None
+
+    def create_audio(self, request: AudioRequest) -> dict[str, Any]:
+        return self._create("audio", request, "wav")
+
+    def list_audios(self) -> list[dict[str, Any]]:
+        return self._list("audio")
+
+    def get_audio(self, audio_id: str) -> dict[str, Any]:
+        return dict(self._job("audio", audio_id))
+
+    def download_audio(self, audio_id: str) -> AudioContent:
+        self._job("audio", audio_id)
+        return self.media[audio_id]
+
+    def delete_audio(self, audio_id: str) -> bool:
+        return self._delete("audio", audio_id)
+
+    def create_music(self, request: MusicRequest) -> dict[str, Any]:
+        return self._create("music", request, "mp3")
+
+    def list_music(self) -> list[dict[str, Any]]:
+        return self._list("music")
+
+    def get_music(self, music_id: str) -> dict[str, Any]:
+        return dict(self._job("music", music_id))
+
+    def download_music(self, music_id: str) -> AudioContent:
+        self._job("music", music_id)
+        return self.media[music_id]
+
+    def delete_music(self, music_id: str) -> bool:
+        return self._delete("music", music_id)
