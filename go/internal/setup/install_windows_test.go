@@ -305,6 +305,24 @@ func TestResolveDistroKeepsExplicitName(t *testing.T) {
 	}
 }
 
+func TestDefaultDistroAllowsExistingMarker(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	if err := os.MkdirAll(WindowsStateDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(WindowsStateDir(), "distro.txt"), []byte("Ubuntu\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := normalizeOptions(Env{OS: "windows", Arch: "amd64"}, Options{Distro: "flashserver_ubuntu"})
+	if opts.DistroExplicit {
+		t.Fatal("the CLI default distro must remain eligible for an existing marker")
+	}
+	got := resolveDistro(context.Background(), Env{OS: "windows", Arch: "amd64"}, opts)
+	if got.Distro != "Ubuntu" {
+		t.Fatalf("distro = %q, want existing Ubuntu marker", got.Distro)
+	}
+}
+
 func TestInstallWindowsAgentDryRun(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LOCALAPPDATA", dir)

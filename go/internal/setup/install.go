@@ -190,7 +190,7 @@ func normalizeOptions(env Env, opts Options) Options {
 	}
 	if opts.Distro == "" {
 		opts.Distro = "flashserver_ubuntu"
-	} else if !opts.DistroExplicit {
+	} else if opts.Distro != "flashserver_ubuntu" && !opts.DistroExplicit {
 		opts.DistroExplicit = true
 	}
 	if opts.Addr == "" {
