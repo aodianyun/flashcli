@@ -35,7 +35,9 @@ must not be used for new bundles.
 Packaging helper: `flashcli doctor --json --python-abi <abi>` prints the
 detected `vendor`/`accel`/`runtime_tag` and the exact `env_key` (for example
 `gfx1151-rocm102-linux-x86_64-py312`). Use that string as the runtime cell key
-so the build and runtime agree.
+so the build and runtime agree. `pack_bundle.sh --env-key-from-host` (and
+`release_bundle.sh --env-key-from-host`) call the same command with the
+bundle's `python_abi`; set `FLASHCLI_BIN` when `flashcli` is not on `PATH`.
 
 ## Publish layout (`dist/`)
 
