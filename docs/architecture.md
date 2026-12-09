@@ -249,6 +249,15 @@ reports is rejected instead of failing later at `dlopen`, and a cell for a
 different SM/gfx architecture is never selected. AMD WSL is not detected (it
 uses `/dev/dxg`, not `/dev/kfd`).
 
+The NVIDIA probe resolves `nvidia-smi` from `PATH` and falls back to the WSL2
+driver mount (`/usr/lib/wsl/lib/nvidia-smi`), because a WSL2 host may hand the
+process a `PATH` without it. The driver CUDA version is read from either banner
+spelling: classic `CUDA Version:` and the newer `CUDA UMD Version:` that
+Windows/WSL drivers print. The CLI host (`gpu.SMIPath`/`gpu.ParseCUDAVersion`)
+and the bundle runtime (`runtime.detect.nvidia_smi_path`/
+`runtime.detect.parse_cuda_version`) implement the same rule, so a host that
+reports `sm<sm>-cu<cuda>` selects the same cell the bundle later re-detects.
+
 ## Weights cache: completeness vs readiness (offline guarantee)
 
 Two independent checks, deliberately separated:

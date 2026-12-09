@@ -227,6 +227,8 @@ sequenceDiagram
 
 宿主 key 的 CUDA 以**驱动能力**（`nvidia-smi`）优先，其次才是本机安装的 `nvcc`；AMD 在原生 Linux 通过 `amd-smi`/`rocminfo` 检测（AMD WSL 走 `/dev/dxg` 而非 `/dev/kfd`，暂不检测/支持）。要求比驱动更新的 CUDA/ROCm 的 cell 会被直接拒绝（不会等到 `dlopen` 才失败）；架构不一致的 cell 永远不会被选中。
 
+NVIDIA 探测先按 `PATH` 解析 `nvidia-smi`，找不到时回退到 WSL2 驱动挂载点（`/usr/lib/wsl/lib/nvidia-smi`）：WSL2 主机可能给出不含该目录的 `PATH`。驱动 CUDA 版本同时接受两种横幅写法——传统驱动的 `CUDA Version:` 与 Windows/WSL 驱动较新的 `CUDA UMD Version:`。宿主（`gpu.SMIPath`/`gpu.ParseCUDAVersion`）与 bundle 运行时（`runtime.detect.nvidia_smi_path`/`runtime.detect.parse_cuda_version`）遵循同一规则，因此宿主报出的 `sm<sm>-cu<cuda>` 与 bundle 之后自行复检选到的是同一个 cell。
+
 ## 权重缓存：下载完整性 vs 就绪（离线保证）
 
 两项独立检查，刻意分开：
