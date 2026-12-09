@@ -22,6 +22,56 @@ func TestAssetNames(t *testing.T) {
 	if !contains(win, "flashserver-agent-windows-amd64.exe") || contains(win, "flashserver-setup-windows-amd64.exe") {
 		t.Fatalf("windows names = %v", win)
 	}
+	// An arm64 Windows host runs an arm64 WSL2 distro, so the payload it asks
+	// for is the arm64 pair: the Linux binaries must match the Windows agent.
+	winArm := assetNames(Env{OS: "windows", Arch: "arm64"}, Options{Action: "install", Agent: true})
+	for _, want := range []string{"flashcli-linux-arm64", "flashserver-linux-arm64", "flashserver-agent-windows-arm64.exe"} {
+		if !contains(winArm, want) {
+			t.Fatalf("windows/arm64 names missing %q: %v", want, winArm)
+		}
+	}
+}
+
+// The Inno payload renames the Windows setup/agent pair; the alias lookup must
+// work for every Windows arch, not only amd64 (an arm64 install failed with
+// "missing local assets ... flashserver-agent-windows-arm64.exe").
+func TestAssetAliasesCoverEveryWindowsArch(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		agent := "flashserver-agent-windows-" + arch + ".exe"
+		if got := assetAliases(agent); !contains(got, "flashserver-agent.exe") {
+			t.Fatalf("%s aliases = %v, want flashserver-agent.exe", agent, got)
+		}
+		setup := "flashserver-setup-windows-" + arch + ".exe"
+		if got := assetAliases(setup); !contains(got, "flashserver-setup.exe") {
+			t.Fatalf("%s aliases = %v, want flashserver-setup.exe", setup, got)
+		}
+		linux := "flashcli-linux-" + arch
+		if got := assetAliases(linux); !contains(got, "flashcli") {
+			t.Fatalf("%s aliases = %v, want flashcli", linux, got)
+		}
+	}
+}
+
+func TestAssetsPresentAcceptsRenamedPayload(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"flashcli-linux-arm64", "flashserver-linux-arm64", "flashserver-agent.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := assetNames(Env{OS: "windows", Arch: "arm64"}, Options{Action: "install", Agent: true})
+	if missing := missingAssets(dir, names); len(missing) > 0 {
+		t.Fatalf("renamed arm64 payload reported missing: %v", missing)
+	}
+}
+
+func TestUbuntuRootfsNameFollowsHostArch(t *testing.T) {
+	if got := ubuntuRootfsName("arm64"); got != "noble-server-cloudimg-arm64-root.tar.xz" {
+		t.Fatalf("arm64 rootfs = %q", got)
+	}
+	if got := ubuntuRootfsName("amd64"); got != "noble-server-cloudimg-amd64-root.tar.xz" {
+		t.Fatalf("amd64 rootfs = %q", got)
+	}
 }
 
 func contains(list []string, want string) bool {
@@ -83,6 +133,22 @@ func TestRequireLocalAssetsAcceptsShortNames(t *testing.T) {
 	}
 	if err := requireLocalAssets(Env{OS: "linux", Arch: "amd64"}, Options{Action: "install", BinDir: dir}); err != nil {
 		t.Fatalf("requireLocalAssets: %v", err)
+	}
+
+	// The Windows installer payload renames the setup/agent pair, so the check
+	// must accept the short names on every Windows arch (an arm64 install
+	// aborted with "missing local assets ... flashserver-agent-windows-arm64.exe"
+	// when only the amd64 pair was known).
+	win := t.TempDir()
+	for _, name := range []string{"flashcli-linux-arm64", "flashserver-linux-arm64", "flashserver-agent.exe"} {
+		if err := os.WriteFile(filepath.Join(win, name), []byte("local"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	winEnv := Env{OS: "windows", Arch: "arm64"}
+	winOpts := Options{Action: "install", Agent: true, BinDir: win}
+	if err := requireLocalAssets(winEnv, winOpts); err != nil {
+		t.Fatalf("requireLocalAssets(windows/arm64): %v", err)
 	}
 }
 

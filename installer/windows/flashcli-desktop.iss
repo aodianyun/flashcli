@@ -23,20 +23,27 @@
   #endif
 #endif
 
+; Host architecture of the Windows machine this installer targets. The WSL2
+; distro (and therefore the Linux payload) must match it, so arm64 Windows gets
+; the arm64 setup/agent pair and the arm64 Linux binaries.
+#ifndef InstallerArch
+  #define InstallerArch "amd64"
+#endif
+
 [Setup]
 #ifdef ServerOnly
 AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E22}
 AppName=flashcli-server
 DefaultDirName={autopf}\flashcli-server
 DefaultGroupName=flashcli-server
-OutputBaseFilename=flashcli-server-setup-windows-amd64
+OutputBaseFilename=flashcli-server-setup-windows-{#InstallerArch}
 UninstallDisplayIcon={app}\payload\flashserver-setup.exe
 #else
 AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E21}
 AppName=flashcli-desktop
 DefaultDirName={autopf}\flashcli-desktop
 DefaultGroupName=flashcli-desktop
-OutputBaseFilename=flashcli-desktop-setup-windows-amd64
+OutputBaseFilename=flashcli-desktop-setup-windows-{#InstallerArch}
 UninstallDisplayIcon={app}\flashcli-desktop.exe
 #endif
 AppVersion={#AppVersion}
@@ -45,8 +52,13 @@ AppPublisher=FlashHub
 AppPublisherURL=https://flashhub.top
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
+#if InstallerArch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
+#endif
 OutputDir={#OutputDir}
 Compression=lzma
 SolidCompression=yes
@@ -57,15 +69,15 @@ CloseApplications=yes
 RestartApplications=no
 
 [Files]
-Source: "{#PayloadDir}\flashserver-setup-windows-amd64.exe"; DestDir: "{app}\payload"; DestName: "flashserver-setup.exe"; Flags: ignoreversion
-Source: "{#PayloadDir}\flashserver-agent-windows-amd64.exe"; DestDir: "{app}\payload"; DestName: "flashserver-agent.exe"; Flags: ignoreversion
+Source: "{#PayloadDir}\flashserver-setup-windows-{#InstallerArch}.exe"; DestDir: "{app}\payload"; DestName: "flashserver-setup.exe"; Flags: ignoreversion
+Source: "{#PayloadDir}\flashserver-agent-windows-{#InstallerArch}.exe"; DestDir: "{app}\payload"; DestName: "flashserver-agent.exe"; Flags: ignoreversion
 #ifndef ServerOnly
 Source: "{#PayloadDir}\flashcli-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 #endif
 Source: "{#PayloadDir}\flashcli_bundle-*.whl"; DestDir: "{app}\payload"; Flags: ignoreversion
-; x64-only installer: WSL2 is amd64 here, so the arm64 pair is not shipped.
-Source: "{#PayloadDir}\flashcli-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
-Source: "{#PayloadDir}\flashserver-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
+; The WSL2 distro runs Linux for the host architecture, so the payload pins it.
+Source: "{#PayloadDir}\flashcli-linux-{#InstallerArch}"; DestDir: "{app}\payload"; Flags: ignoreversion
+Source: "{#PayloadDir}\flashserver-linux-{#InstallerArch}"; DestDir: "{app}\payload"; Flags: ignoreversion
 
 #ifndef ServerOnly
 [Tasks]

@@ -13,14 +13,16 @@ the version):
 
 | Asset | Platform | Contents |
 |---|---|---|
-| `flashcli-desktop-setup-windows-amd64.exe` | Windows | Desktop UI + shared WSL runtime + control agent |
+| `flashcli-desktop-setup-windows-amd64.exe` | Windows amd64 | Desktop UI + shared WSL runtime + control agent |
+| `flashcli-desktop-setup-windows-arm64.exe` | Windows arm64 | Desktop UI + shared WSL runtime + control agent (arm64 distro payload) |
 | `flashcli-desktop-linux-amd64.deb` | Linux amd64 | Desktop UI + shared runtime + control agent |
 | `flashcli-desktop-linux-arm64.deb` | Linux arm64 | Desktop UI + shared runtime + control agent (cross-built) |
 | `flashcli-linux-amd64` | Linux amd64 | CLI (`flashcli`) for pull/run/serve/models/cache |
 | `flashcli-linux-arm64` | Linux arm64 | CLI (`flashcli`) for pull/run/serve/models/cache |
 | `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | Host-embed package: setup, payload, bundle wheel, UI |
 | `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | Host-embed package: setup, payload, bundle wheel, UI |
-| `flashserver-embed-windows-amd64.zip` | Windows | Host-embed package: setup, Linux payload, Windows agent, bundle wheel, UI |
+| `flashserver-embed-windows-amd64.zip` | Windows amd64 | Host-embed package: setup, Linux payload, Windows agent, bundle wheel, UI |
+| `flashserver-embed-windows-arm64.zip` | Windows arm64 | Same package built for an arm64 Windows host |
 | `sha256sums.txt` | — | SHA256 of every published asset |
 
 The desktop installers are the end-user route; there is no UI-less installer.

@@ -53,8 +53,9 @@ for target in ${targets[*]}; do
 done
 
 # Windows setup needs the Linux binaries in its asset directory; build the
-# Windows installer for the default release architecture as well.
-for target in ${FLASHCLI_SETUP_WINDOWS_TARGETS:-windows/amd64}; do
+# installer backend for every supported Windows host architecture (the WSL2
+# distro it imports must match the host, so arm64 Windows needs arm64 assets).
+for target in ${FLASHCLI_SETUP_WINDOWS_TARGETS:-windows/amd64 windows/arm64}; do
   goos="${target%%/*}"
   goarch="${target##*/}"
   name="flashserver-setup-${goos}-${goarch}.exe"

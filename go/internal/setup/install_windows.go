@@ -360,7 +360,7 @@ func ensureDistro(ctx context.Context, opts Options, i *installer) error {
 	// pointless 90-second `wsl --install` timeout.
 	if opts.Distro == "flashserver_ubuntu" || strings.HasPrefix(opts.Distro, "flashserver_test_") {
 		i.printf("\nimporting the Ubuntu rootfs as %s\n", opts.Distro)
-		return importDistroRootfs(ctx, opts, i)
+		return importDistroRootfs(ctx, i.env, opts, i)
 	}
 	i.printf("\ninstalling Ubuntu with wsl --install (this may take up to 90 seconds)\n")
 	installCtx, cancelInstall := context.WithTimeout(ctx, 90*time.Second)
@@ -376,7 +376,7 @@ func ensureDistro(ctx context.Context, opts Options, i *installer) error {
 		if wslRoot(ctx, opts, "true") == nil {
 			return nil
 		}
-		if ierr := importDistroRootfs(ctx, opts, i); ierr != nil {
+		if ierr := importDistroRootfs(ctx, i.env, opts, i); ierr != nil {
 			return fmt.Errorf("install WSL distro %s: %w (rootfs import: %v)", opts.Distro, err, ierr)
 		}
 		return nil
@@ -395,13 +395,11 @@ func ensureDistro(ctx context.Context, opts Options, i *installer) error {
 		return fmt.Errorf("%w: restart Windows, then run Setup again to finish installing %s", ErrRebootRequired, opts.Distro)
 	}
 	i.printf("WSL distro %s did not become available; importing the Ubuntu rootfs instead\n", opts.Distro)
-	if ierr := importDistroRootfs(ctx, opts, i); ierr != nil {
+	if ierr := importDistroRootfs(ctx, i.env, opts, i); ierr != nil {
 		return fmt.Errorf("WSL distro %s did not become available (rootfs import: %v)", opts.Distro, ierr)
 	}
 	return nil
 }
-
-const ubuntuRootfsName = "noble-server-cloudimg-amd64-root.tar.xz"
 
 // ubuntuRootfsBases are tried in order; the first two are China mirrors.
 var ubuntuRootfsBases = []string{
@@ -413,7 +411,7 @@ var ubuntuRootfsBases = []string{
 // importDistroRootfs registers the distro from an Ubuntu rootfs tarball. It is
 // the fallback for networks where `wsl --install` cannot reach the Store or
 // GitHub. WSL accepts the official .tar.xz directly.
-func importDistroRootfs(ctx context.Context, opts Options, i *installer) error {
+func importDistroRootfs(ctx context.Context, env Env, opts Options, i *installer) error {
 	target := strings.TrimSpace(opts.WSLDir)
 	if target == "" {
 		target = filepath.Join(os.Getenv("LOCALAPPDATA"), "wsl", opts.Distro)
@@ -435,7 +433,7 @@ func importDistroRootfs(ctx context.Context, opts Options, i *installer) error {
 	rootfs := strings.TrimSpace(opts.DistroRootfs)
 	cleanup := func() {}
 	if rootfs == "" {
-		path, done, err := downloadUbuntuRootfs(ctx, i)
+		path, done, err := downloadUbuntuRootfs(ctx, env, i)
 		if err != nil {
 			return err
 		}
@@ -457,17 +455,18 @@ func importDistroRootfs(ctx context.Context, opts Options, i *installer) error {
 	return nil
 }
 
-func downloadUbuntuRootfs(ctx context.Context, i *installer) (string, func(), error) {
+func downloadUbuntuRootfs(ctx context.Context, env Env, i *installer) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "flashserver-ubuntu-rootfs-*")
 	if err != nil {
 		return "", nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	dest := filepath.Join(dir, ubuntuRootfsName)
+	name := ubuntuRootfsName(env.Arch)
+	dest := filepath.Join(dir, name)
 	client := &http.Client{}
 	var lastErr error
 	for _, base := range ubuntuRootfsBases {
-		url := strings.TrimRight(base, "/") + "/" + ubuntuRootfsName
+		url := strings.TrimRight(base, "/") + "/" + name
 		for attempt := 1; attempt <= 2; attempt++ {
 			i.printf("\ndownload Ubuntu rootfs: %s\n", url)
 			if err := fetchRootfs(ctx, client, url, dest, i); err == nil {

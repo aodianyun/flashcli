@@ -97,16 +97,18 @@ func requireLocalAssets(env Env, opts Options) error {
 }
 
 // assetAliases lists names the installer payload uses for the same binary. The
-// Windows Inno script renames the agent/setup payload to short names.
+// Windows Inno script renames the setup/agent payload to short names, and the
+// Linux payload keeps its real name, so match by prefix to stay
+// architecture-agnostic: an arm64 payload renames the pair the same way.
 func assetAliases(name string) []string {
-	switch name {
-	case "flashserver-agent-windows-amd64.exe":
+	switch {
+	case strings.HasPrefix(name, "flashserver-agent"):
 		return []string{"flashserver-agent.exe"}
-	case "flashserver-setup-windows-amd64.exe":
+	case strings.HasPrefix(name, "flashserver-setup"):
 		return []string{"flashserver-setup.exe"}
-	case "flashcli-linux-amd64":
+	case strings.HasPrefix(name, "flashcli-linux-"):
 		return []string{"flashcli"}
-	case "flashserver-linux-amd64":
+	case strings.HasPrefix(name, "flashserver-linux-"):
 		return []string{"flashserver"}
 	default:
 		return nil
