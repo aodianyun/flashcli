@@ -195,6 +195,35 @@ fn settings_max_loaded_defaults_and_zero() {
 }
 
 #[test]
+fn resync_prefers_the_recorded_requested_form() {
+    let versionless = serde_json::json!({"models": [{
+        "model": "ns/model:1.0.0",
+        "requested": "ns/model",
+        "bundle_cached": true,
+        "weights_cached": true
+    }]});
+    let rows = parse_models(&versionless, None);
+    assert_eq!(
+        hub_model_reference(&rows[0]),
+        Some(("ns/model".to_string(), String::new()))
+    );
+
+    let pinned = serde_json::json!({"models": [{
+        "model": "ns/model:1.0.0",
+        "requested": "ns/model:1.0.0",
+        "bundle_cached": true,
+        "weights_cached": true
+    }]});
+    let rows = parse_models(&pinned, None);
+    assert_eq!(
+        hub_model_reference(&rows[0]),
+        Some(("ns/model:1.0.0".to_string(), String::new()))
+    );
+    assert_eq!(model_id_version("ns/model:1.0.0"), "1.0.0");
+    assert_eq!(model_id_version("ns/model"), "");
+}
+
+#[test]
 fn clean_result_reports_real_skip_reasons() {
     let v = serde_json::json!({
         "freed_bytes": 1024.0,

@@ -149,6 +149,58 @@ func storageArea(areas []host.Area, name string) (host.Area, bool) {
 	return host.Area{}, false
 }
 
+func TestListModelsRequestedForm(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	ref := "flashrt/model:1.0.0"
+	writeModelMarker(t, "model/1.0.0", ref, "ns/model:1.0.0")
+	writeAliasCache(t, map[string]modelref.CacheEntry{
+		"k": {Requested: "ns/model", ModelName: "ns/model", Version: "1.0.0", Ref: ref},
+	})
+	models, err := ListModels()
+	if err != nil || len(models) != 1 {
+		t.Fatalf("models = %+v err=%v", models, err)
+	}
+	if models[0].Requested != "ns/model" || models[0].VersionPinned {
+		t.Fatalf("versionless row = %+v", models[0])
+	}
+}
+
+func TestListModelsPinnedRequestedForm(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	writeModelMarker(t, "model/1.0.0", "flashrt/model:1.0.0", "ns/model:1.0.0")
+	models, err := ListModels()
+	if err != nil || len(models) != 1 {
+		t.Fatalf("models = %+v err=%v", models, err)
+	}
+	if models[0].Requested != "ns/model:1.0.0" || !models[0].VersionPinned {
+		t.Fatalf("pinned row = %+v", models[0])
+	}
+}
+
+func TestListModelsPinnedWhenAliasPointsElsewhere(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	writeModelMarker(t, "model/1.0.0", "flashrt/model:1.0.0", "ns/model:1.0.0")
+	writeModelMarker(t, "model/1.0.2", "flashrt/model:1.0.2", "ns/model:1.0.2")
+	// The versionless cursor still points at 1.0.0; the 1.0.2 row was pinned.
+	writeAliasCache(t, map[string]modelref.CacheEntry{
+		"k": {Requested: "ns/model", ModelName: "ns/model", Version: "1.0.0", Ref: "flashrt/model:1.0.0"},
+	})
+	models, err := ListModels()
+	if err != nil || len(models) != 2 {
+		t.Fatalf("models = %+v err=%v", models, err)
+	}
+	byID := map[string]Model{}
+	for _, m := range models {
+		byID[m.ModelID] = m
+	}
+	if row := byID["ns/model:1.0.0"]; row.Requested != "ns/model" || row.VersionPinned {
+		t.Fatalf("cursor row = %+v", row)
+	}
+	if row := byID["ns/model:1.0.2"]; row.Requested != "ns/model:1.0.2" || !row.VersionPinned {
+		t.Fatalf("newer row = %+v", row)
+	}
+}
+
 func TestModelCapabilitiesJSONDistinguishesEmpty(t *testing.T) {
 	blob, err := json.Marshal(Model{Capabilities: []string{}})
 	if err != nil {

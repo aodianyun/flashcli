@@ -83,6 +83,8 @@
 `(model_name, version, device_tag)`：不带版本表示 latest，带版本精确匹配；同一身份只有
 一个 active ref，因此列表每个 model+version 只返回一行；`bundle_ref` 是当前路由使用的
 ref（别名缓存目标，否则最新的完整缓存 ref）。`repo` 不属于身份或缓存 key。
+每行还带 `requested`（最初请求的对外 model id）与 `version_pinned`：重新同步时固定版本
+保持原版本，只有不带版本的 id 才会重新解析到当前默认版本。
 列表按当前 device tag 过滤；没有 tag 的旧 marker 视为当前设备，其他 device 的缓存会隐藏
 但仍占用磁盘，直到按 model id 清理。
 `null` 表示 host

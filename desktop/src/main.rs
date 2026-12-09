@@ -110,9 +110,13 @@ enum ModelTab {
     Hub,
 }
 
+/// Verb used for a resync job; completion uses it to offer old-version cleanup.
+const RESYNC_VERB: &str = "重新同步";
+
 #[derive(Clone, Default)]
 struct ModelRow {
     name: String,
+    requested: String,
     bundle_ref: String,
     model_name: String,
     weights_source: String,
@@ -345,19 +349,35 @@ fn usage_example(model: &ModelRow, gateway_v1: &str) -> String {
 }
 
 /// FlashHub model ids are the upstream model names; the bundle repo is an
-/// internal detail and the server resolves it. Local paths and short
-/// `name:version` refs cannot be re-resolved, so require
-/// `namespace/model:version` and send the model id only.
+/// internal detail and the server resolves it. Use the requested model-id form
+/// (`namespace/model` or `namespace/model:version`) and send the id only.
 fn hub_model_reference(row: &ModelRow) -> Option<(String, String)> {
-    let model = row.name.trim();
-    let (repo, version) = model.rsplit_once(':')?;
-    let parts: Vec<&str> = repo.split('/').collect();
-    if parts.len() != 2 || parts.iter().any(|p| p.is_empty()) || version.is_empty() {
+    // Prefer the form the model id was originally requested with: a versionless
+    // id resyncs to the current default version, a pinned id stays pinned.
+    let model = if row.requested.trim().is_empty() {
+        row.name.trim()
+    } else {
+        row.requested.trim()
+    };
+    let body = model
+        .rsplit_once(':')
+        .map(|(body, _)| body)
+        .unwrap_or(model);
+    let parts: Vec<&str> = body.split('/').collect();
+    if parts.len() != 2 || parts.iter().any(|p| p.is_empty()) {
         return None;
     }
     // The external identifier is the model id; the server resolves the bundle
     // repository itself (repo hint is optional).
     Some((model.to_string(), String::new()))
+}
+
+/// Version segment of an external model id (`""` when absent).
+fn model_id_version(model: &str) -> &str {
+    model
+        .rsplit_once(':')
+        .map(|(_, version)| version)
+        .unwrap_or("")
 }
 
 /// Sum bundle and per-model runtime bytes, counting each shared weights key
@@ -578,13 +598,16 @@ struct DialogState {
     action: Pending,
 }
 
-/// Confirmation for 重新同步. `refresh_hub` re-resolves the FlashHub model id to
-/// its current published version instead of re-pulling the pinned version.
+/// Confirmation for 重新同步. `refresh_hub` re-resolves the recorded model-id
+/// form (versionless -> current default version, pinned -> same version);
+/// `verify` forces a full re-download instead of reusing a ready cache.
 struct ResyncDialog {
     model: ModelRow,
-    /// (FlashHub model id, bundle repo) when the row is a published bundle.
+    /// (requested FlashHub model id, unused repo hint) when the row is published.
     hub: Option<(String, String)>,
     refresh_hub: bool,
+    /// Force a full re-verify/re-download instead of reusing a ready cache.
+    verify: bool,
 }
 
 /// State of one 请求测试, shown in a live modal log window.
@@ -834,6 +857,9 @@ pub struct App {
     model_job_id: String,
     dialog: Option<DialogState>,
     resync_dialog: Option<ResyncDialog>,
+    /// Model id before a resync; compared with the resolved id to offer a
+    /// cleanup of the superseded version.
+    resync_from: Option<String>,
     options_dialog: Option<OptionsDialog>,
     wsl: WslConfig,
     wsl_ports: String,
@@ -935,6 +961,7 @@ impl App {
             model_job_id: String::new(),
             dialog: None,
             resync_dialog: None,
+            resync_from: None,
             options_dialog: None,
             wsl,
             wsl_ports,
@@ -1452,8 +1479,28 @@ impl App {
                 self.load_message.clear();
                 self.load_status = format!("{}完成", job.verb);
                 self.load_status_at = Some(Instant::now());
+                if job.verb == RESYNC_VERB {
+                    if let Some(old) = self.resync_from.take() {
+                        let new = job.reference.trim();
+                        if !new.is_empty()
+                            && new != old
+                            && model_id_version(new) != model_id_version(&old)
+                        {
+                            self.dialog = Some(DialogState {
+                                title: "清理旧版本".into(),
+                                message: format!(
+                                    "已同步到 {new}。旧版本 {old} 仍占用磁盘，是否清理？"
+                                ),
+                                action: Pending::Clean(vec![old]),
+                            });
+                        }
+                    }
+                }
             }
             "failed" => {
+                if job.verb == RESYNC_VERB {
+                    self.resync_from = None;
+                }
                 self.loading = false;
                 self.model_job_id.clear();
                 // The banner shows one concise line; the full error (including
@@ -1467,6 +1514,9 @@ impl App {
                 self.load_status_at = Some(Instant::now());
             }
             "canceled" => {
+                if job.verb == RESYNC_VERB {
+                    self.resync_from = None;
+                }
                 self.loading = false;
                 self.model_job_id.clear();
                 self.load_pct = None;
@@ -3128,6 +3178,7 @@ impl App {
                 model,
                 refresh_hub: hub.is_some(),
                 hub,
+                verify: false,
             });
         }
         if let Some(name) = unload_request {
@@ -3845,7 +3896,7 @@ impl App {
                     );
                 }
                 ui.add_space(8.0);
-                ui.label("将强制重新下载当前版本的 Bundle/权重，并补齐缺失的运行时；模型运行中时不可用。");
+                ui.label("默认只重新解析并复用已就绪的缓存；目标版本未就绪时才下载。");
                 ui.add_space(8.0);
                 if let Some((model_id, repo)) = &dlg.hub {
                     ui.checkbox(
@@ -3860,7 +3911,7 @@ impl App {
                     if dlg.refresh_hub {
                         ui.label(
                             egui::RichText::new(
-                                "如 FlashHub 有新的默认版本，将下载新版本；旧版本缓存会保留，可在列表中清理。",
+                                "不带版本的模型会解析到当前默认版本；固定版本保持原版本。旧版本缓存会保留，可在列表中清理。",
                             )
                             .small(),
                         );
@@ -3872,6 +3923,17 @@ impl App {
                             .small(),
                     );
                 }
+                ui.checkbox(
+                    &mut dlg.verify,
+                    "强制重新校验并重新下载（force）",
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "仅在上次下载不完整或怀疑缓存损坏时需要；正在运行的模型会被拒绝。",
+                    )
+                    .weak()
+                    .small(),
+                );
                 ui.add_space(16.0);
                 ui.separator();
                 ui.add_space(10.0);
@@ -3890,12 +3952,15 @@ impl App {
             return;
         }
         if confirm {
+            let force = dlg.verify;
+            let old = dlg.model.name.clone();
             let model = dlg.model;
+            self.resync_from = Some(old);
             match (dlg.refresh_hub, dlg.hub) {
-                (true, Some((model_id, repo))) => {
-                    self.spawn_job_ui(ctx, model_id, true, "重新同步", Some(repo), true)
+                (true, Some((model_id, _repo))) => {
+                    self.spawn_job_ui(ctx, model_id, force, RESYNC_VERB, None, true)
                 }
-                _ => self.spawn_job_ui(ctx, model.name, true, "重新同步", None, false),
+                _ => self.spawn_job_ui(ctx, model.name, force, RESYNC_VERB, None, false),
             }
             return;
         }
@@ -6622,6 +6687,7 @@ fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
                     let resident_loaded = matches!(resident_state, "ready" | "busy");
                     ModelRow {
                         name,
+                        requested: m["requested"].as_str().unwrap_or("").to_string(),
                         bundle_ref: m["bundle_ref"].as_str().unwrap_or("").to_string(),
                         model_name: m["weights_repo"].as_str().unwrap_or("").to_string(),
                         weights_source: m["weights_source"].as_str().unwrap_or("").to_string(),
