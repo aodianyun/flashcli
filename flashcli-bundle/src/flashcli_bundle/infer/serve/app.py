@@ -20,12 +20,14 @@ from flashcli_bundle.capabilities import (
     ANTHROPIC_MODELS,
     OPENAI_AUDIO_SPEECH,
     OPENAI_AUDIO_TRANSCRIPTIONS,
+    OPENAI_AUDIOS,
     OPENAI_AUDIO_TRANSLATIONS,
     OPENAI_EMBEDDINGS,
     OPENAI_IMAGES_EDITS,
     OPENAI_IMAGES_GENERATIONS,
     OPENAI_IMAGES_VARIATIONS,
     OPENAI_MODERATIONS,
+    OPENAI_MUSIC,
     OPENAI_REALTIME,
     OPENAI_VIDEOS,
     LEGACY_SERVE_CAPABILITIES,
@@ -52,6 +54,10 @@ from flashcli_bundle.infer.serve.protocols.common import (
 from flashcli_bundle.infer.serve.protocols.openai_audio import (
     mount_speech,
     mount_transcriptions,
+)
+from flashcli_bundle.infer.serve.protocols.openai_audio_jobs import (
+    mount_audios,
+    mount_music,
 )
 from flashcli_bundle.infer.serve.protocols.openai_embeddings import (
     mount as mount_embeddings,
@@ -910,6 +916,10 @@ def build_app(
         mount_moderations(app, engine, gate)
     if OPENAI_VIDEOS in capabilities:
         mount_videos(app, engine, gate)
+    if OPENAI_AUDIOS in capabilities:
+        mount_audios(app, engine, gate)
+    if OPENAI_MUSIC in capabilities:
+        mount_music(app, engine, gate)
     if OPENAI_REALTIME in capabilities:
         mount_realtime(app, engine, gate)
     mount_unimplemented(app, capabilities)

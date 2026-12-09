@@ -187,6 +187,17 @@ class _FullModalityEngine(_ModalityEngine):
     def delete_video(self, video_id):  # noqa: ANN001, ANN201
         return True
 
+    def create_audio(self, request):  # noqa: ANN001, ANN201
+        return {"id": "a"}
+
+    def create_music(self, request):  # noqa: ANN001, ANN201
+        return {"id": "m"}
+
+    list_audios = list_music = list_videos
+    get_audio = get_music = get_video
+    download_audio = download_music = download_video
+    delete_audio = delete_music = delete_video
+
     def count_tokens(self, request):  # noqa: ANN001, ANN201
         return 0
 
@@ -215,6 +226,12 @@ class _AsyncFullModalityEngine(_FullModalityEngine):
 
     async def create_video(self, request):  # noqa: ANN001, ANN201
         return {"id": "v"}
+
+    async def create_audio(self, request):  # noqa: ANN001, ANN201
+        return {"id": "a"}
+
+    async def create_music(self, request):  # noqa: ANN001, ANN201
+        return {"id": "m"}
 
 
 def test_engine_contract_depends_on_capabilities() -> None:
@@ -246,6 +263,8 @@ def test_declared_modality_capabilities_require_methods() -> None:
         "openai.images.edits",
         "openai.images.variations",
         "openai.videos",
+        "openai.audios",
+        "openai.music",
         "anthropic.count_tokens",
     ]
     for cap in caps:
@@ -294,6 +313,12 @@ def test_concurrency_requires_async_gated_methods() -> None:
         capabilities=["openai.videos"],
         concurrency=2,
     )
+    for cap in ("openai.audios", "openai.music"):
+        with pytest.raises(TypeError, match="async"):
+            coerce_serve_engine(_FullModalityEngine(), capabilities=[cap], concurrency=2)
+        assert coerce_serve_engine(
+            _AsyncFullModalityEngine(), capabilities=[cap], concurrency=2
+        )
     assert coerce_serve_engine(
         _AsyncFullModalityEngine(),
         capabilities=["openai.realtime"],

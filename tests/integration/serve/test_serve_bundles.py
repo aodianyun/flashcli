@@ -55,6 +55,7 @@ IMAGE_CAPS = [
     "openai.images.variations",
 ]
 VIDEO_CAPS = ["openai.videos"]
+AUDIOGEN_CAPS = ["openai.audios", "openai.music"]
 
 BUNDLES: dict[str, tuple[list[str] | None, str]] = {
     "llm": (LLM_CAPS, "LLMEngine"),
@@ -65,6 +66,7 @@ BUNDLES: dict[str, tuple[list[str] | None, str]] = {
     "audio": (AUDIO_CAPS, "AudioEngine"),
     "image": (IMAGE_CAPS, "ImageEngine"),
     "video": (VIDEO_CAPS, "VideoEngine"),
+    "audiogen": (AUDIOGEN_CAPS, "AudioGenEngine"),
     "embedding": (["openai.embeddings"], "LLMEngine"),
     "concurrent": (["openai.chat"], "AsyncLLMEngine"),
     "legacy": (None, "LLMEngine"),
@@ -800,6 +802,39 @@ def test_video_bundle(serve_bundles) -> None:
         assert client.get(f"{base}/v1/videos", params={"limit": 1}).json()["has_more"] is True
 
 
+def test_audiogen_bundle(serve_bundles) -> None:
+    base = serve_bundles["servers"]["audiogen"]["base"]
+    with httpx.Client(timeout=10.0) as client:
+        for path, obj, body, magic, media in (
+            ("/v1/audios", "audio", {"prompt": "rain", "seconds": 3}, b"RIFF", "audio/wav"),
+            ("/v1/music", "music", {"prompt": "pop", "lyrics": "la"}, b"ID3", "audio/mpeg"),
+        ):
+            created = client.post(f"{base}{path}", json={"model": "acme/m", **body})
+            assert created.status_code == 200, created.text
+            job = created.json()
+            assert (job["object"], job["status"], job["progress"]) == (obj, "completed", 100)
+            job_id = job["id"]
+            assert client.get(f"{base}{path}/{job_id}").json()["id"] == job_id
+            content = client.get(f"{base}{path}/{job_id}/content")
+            assert content.headers["content-type"] == media
+            assert content.content.startswith(magic)
+            multipart = client.post(
+                f"{base}{path}",
+                data={"prompt": "variation", "response_format": "flac"},
+                files={"input_reference": ("ref.wav", b"RIFFref", "audio/wav")},
+            )
+            assert multipart.status_code == 200, multipart.text
+            listing = client.get(f"{base}{path}", params={"limit": 1}).json()
+            assert listing["has_more"] is True
+            assert listing["data"][0]["object"] == obj
+            deleted = client.delete(f"{base}{path}/{job_id}").json()
+            assert deleted == {"id": job_id, "object": f"{obj}.deleted", "deleted": True}
+            assert client.get(f"{base}{path}/{job_id}").status_code == 404
+            assert client.post(f"{base}{path}", json={"prompt": " "}).status_code == 400
+        assert client.post(f"{base}/v1/audio/speech", json={"input": "hi"}).status_code == 404
+        assert client.post(f"{base}/v1/videos", json={"prompt": "x"}).status_code == 404
+
+
 def test_anthropic_only_bundle(serve_bundles) -> None:
     base = serve_bundles["servers"]["anthropic"]["base"]
     headers = {"anthropic-version": "2023-06-01"}
@@ -823,7 +858,7 @@ def test_anthropic_only_bundle(serve_bundles) -> None:
 def test_capability_gating_by_bundle(serve_bundles) -> None:
     chat = {"messages": [{"role": "user", "content": "hi"}]}
     with httpx.Client(timeout=10.0) as client:
-        for kind in ("asr", "tts", "audio", "image", "video", "embedding"):
+        for kind in ("asr", "tts", "audio", "image", "video", "audiogen", "embedding"):
             base = serve_bundles["servers"][kind]["base"]
             assert client.post(f"{base}/v1/chat/completions", json=chat).status_code == 404
             assert client.post(f"{base}/v1/messages", json=chat).status_code == 404

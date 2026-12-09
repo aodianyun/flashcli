@@ -144,6 +144,28 @@ func TestValidateServeMethodsConcurrency(t *testing.T) {
 			"async",
 		},
 		{
+			"audio jobs create async",
+			staticBase + `    async def create_audio(self, request): return None
+    def list_audios(self): return []
+    def get_audio(self, audio_id): return {}
+    def download_audio(self, audio_id): return b""
+    def delete_audio(self, audio_id): return True
+`,
+			[]string{"openai.audios"},
+			"",
+		},
+		{
+			"music jobs create sync",
+			staticBase + `    def create_music(self, request): return None
+    def list_music(self): return []
+    def get_music(self, music_id): return {}
+    def download_music(self, music_id): return b""
+    def delete_music(self, music_id): return True
+`,
+			[]string{"openai.music"},
+			"async",
+		},
+		{
 			"async embed",
 			staticBase + "    async def embed(self, request): return None\n",
 			[]string{"openai.embeddings"},

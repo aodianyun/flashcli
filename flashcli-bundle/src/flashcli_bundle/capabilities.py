@@ -16,6 +16,8 @@ OPENAI_IMAGES_GENERATIONS = "openai.images.generations"
 OPENAI_IMAGES_EDITS = "openai.images.edits"
 OPENAI_IMAGES_VARIATIONS = "openai.images.variations"
 OPENAI_VIDEOS = "openai.videos"
+OPENAI_AUDIOS = "openai.audios"
+OPENAI_MUSIC = "openai.music"
 OPENAI_REALTIME = "openai.realtime"
 ANTHROPIC_MESSAGES = "anthropic.messages"
 ANTHROPIC_COUNT_TOKENS = "anthropic.count_tokens"
@@ -35,6 +37,8 @@ SERVE_CAPABILITIES = frozenset(
         OPENAI_IMAGES_EDITS,
         OPENAI_IMAGES_VARIATIONS,
         OPENAI_VIDEOS,
+        OPENAI_AUDIOS,
+        OPENAI_MUSIC,
         OPENAI_REALTIME,
         ANTHROPIC_MESSAGES,
         ANTHROPIC_COUNT_TOKENS,
@@ -61,6 +65,8 @@ GATED_SERVE_CAPABILITIES = frozenset(
         OPENAI_IMAGES_EDITS,
         OPENAI_IMAGES_VARIATIONS,
         OPENAI_VIDEOS,
+        OPENAI_AUDIOS,
+        OPENAI_MUSIC,
         OPENAI_REALTIME,
         ANTHROPIC_MESSAGES,
     }

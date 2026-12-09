@@ -47,13 +47,15 @@ The remainder of this document describes **only Python engine mode**.
 
 ### 1.1 Category supplements
 
-LLM, ASR, TTS, OCR, audio-separation, image-generation, video-generation, and video-erase bundles have additional serving requirements. Follow the matching supplement in addition to this document:
+LLM, ASR, TTS, OCR, audio-separation, audio-generation, music-generation, image-generation, video-generation, and video-erase bundles have additional serving requirements. Follow the matching supplement in addition to this document:
 
 - [bundle_llm_standard.md](bundle_llm_standard.md)
 - [bundle_asr_standard.md](bundle_asr_standard.md)
 - [bundle_tts_standard.md](bundle_tts_standard.md)
 - [bundle_ocr_standard.md](bundle_ocr_standard.md)
 - [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md)
+- [bundle_audio_standard.md](bundle_audio_standard.md)
+- [bundle_music_standard.md](bundle_music_standard.md)
 - [bundle_image_standard.md](bundle_image_standard.md)
 - [bundle_video_standard.md](bundle_video_standard.md)
 - [bundle_video_erase_standard.md](bundle_video_erase_standard.md)
@@ -62,9 +64,9 @@ These categories may expose native routes through `register_routes` (for example
 
 ### 1.2 Custom paths and model selection
 
-The host owns `GET /health`, `GET /v1/models`, `GET /v1/models/{id}`, and every standard OpenAI/Anthropic route enabled by `serve.capabilities`: chat, completions, responses (including its job subroutes), embeddings, moderations, audio, images, videos (including its job subroutes), messages, `count_tokens`, and realtime. These routes are capability-gated.
+The host owns `GET /health`, `GET /v1/models`, `GET /v1/models/{id}`, and every standard OpenAI/Anthropic route enabled by `serve.capabilities`: chat, completions, responses (including its job subroutes), embeddings, moderations, audio, images, videos, audios, and music (including their job subroutes), messages, `count_tokens`, and realtime. These routes are capability-gated.
 
-The prefixes `/v1/models*`, `/v1/responses/*`, and `/v1/videos/*` are additionally **reserved**: an unknown path under them is a host `404`/`405` and is never treated as a custom path.
+The prefixes `/v1/models*`, `/v1/responses/*`, `/v1/videos/*`, `/v1/audios/*`, and `/v1/music/*` are additionally **reserved**: an unknown path under them is a host `404`/`405` and is never treated as a custom path.
 
 Any other `/v1/*` path is a **custom path** and is forwarded to the selected model's serve endpoint. Custom paths are not capability-gated; the bundle's `register_routes` decides whether they exist.
 
@@ -82,7 +84,7 @@ In engine mode the host always provides the following; bundles do not implement 
 | Area | Provided by the host |
 |---|---|
 | Base routes | `GET /health`, `GET /v1/models`, `GET /v1/models/{id}` |
-| Capability routes | OpenAI/Anthropic routes enabled by `serve.capabilities` (chat, completions, responses, embeddings, moderations, audio, images, videos, realtime) |
+| Capability routes | OpenAI/Anthropic routes enabled by `serve.capabilities` (chat, completions, responses, embeddings, moderations, audio, images, videos, audios, music, realtime) |
 | Request handling | JSON/multipart parsing and validation, SSE and WebSocket transport, OpenAI/Anthropic error envelopes, request logging |
 | Access control | Token/auth (when configured), capability gating, model selection |
 | Concurrency | `serve.concurrency` inference slots (default `1`); sync gated methods are rejected when `N > 1` |
@@ -92,7 +94,7 @@ In engine mode the host always provides the following; bundles do not implement 
 
 A bundle may register a standard path through `register_routes` to **override** the host default (for example OCR chat/responses with an `ocr` extension, ASR transcription with richer response shapes, or video chat/responses with an `erase` extension). The override owns that path's request parsing, SSE and error shape; host auth/logging middleware still applies. The host base routes remain host-owned.
 
-Error envelopes are protocol-specific: **OpenAI routes (chat/completions/responses/embeddings/images/moderations/videos/audio) return the top-level `{"error": {"message", "type", "param", "code"}}` object**; Anthropic routes keep the Anthropic shape (`{"type": "error", "error": {"type", "message"}}`); a custom `register_routes` route owns its own error shape.
+Error envelopes are protocol-specific: **OpenAI routes (chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music) return the top-level `{"error": {"message", "type", "param", "code"}}` object**; Anthropic routes keep the Anthropic shape (`{"type": "error", "error": {"type", "message"}}`); a custom `register_routes` route owns its own error shape.
 
 - `type` has exactly three values: `invalid_request_error` (4xx), `rate_limit_error` (429), `server_error` (5xx).
 - A malformed body (empty / array / `null` / invalid JSON / wrong field types) → `400` with `code: invalid_json`, **no longer FastAPI's `422 {"detail": [...]}`**, and the request body's `input` is **not** echoed back.
@@ -153,6 +155,8 @@ In engine mode bundles must not start their own `uvicorn`/`FastAPI` server.
 | `openai.images.edits` | `POST /v1/images/edits` | `generate_images(mode="edit")` |
 | `openai.images.variations` | `POST /v1/images/variations` | `generate_images(mode="variation")` |
 | `openai.videos` | `GET/POST /v1/videos`; `GET/DELETE /v1/videos/{id}`; `GET /v1/videos/{id}/content` | `create_video` / `list_videos` / `get_video` / `download_video` / `delete_video` |
+| `openai.audios` | `GET/POST /v1/audios`; `GET/DELETE /v1/audios/{id}`; `GET /v1/audios/{id}/content` | `create_audio` / `list_audios` / `get_audio` / `download_audio` / `delete_audio` |
+| `openai.music` | `GET/POST /v1/music`; `GET/DELETE /v1/music/{id}`; `GET /v1/music/{id}/content` | `create_music` / `list_music` / `get_music` / `download_music` / `delete_music` |
 | `openai.realtime` | `WS /v1/realtime` | `realtime_session` (optional) |
 | `anthropic.messages` | `POST /v1/messages` | `chat` / `chat_stream` |
 | `anthropic.count_tokens` | `POST /v1/messages/count_tokens` | `count_tokens` |
@@ -163,7 +167,8 @@ engine mode.
 
 Declaring a capability requires every engine method listed for it. In
 particular, `openai.videos` requires `create_video`, `list_videos`,
-`get_video`, `download_video`, and `delete_video`; the three image capabilities
+`get_video`, `download_video`, and `delete_video`; `openai.audios` and
+`openai.music` require their five job methods in the same way; the three image capabilities
 all require `generate_images`; audio requires `transcribe` / `speech`; and
 `anthropic.count_tokens` requires `count_tokens`. These are checked when the
 engine loads.
@@ -181,7 +186,7 @@ class ServeEngine:
 
 All host-owned inference routes share one gate sized by `serve.concurrency`.
 With `N > 1`, async engine methods (`chat_async`, async `embed` / `transcribe` /
-`speech` / `generate_images` / video methods) can overlap. Sync gated methods are
+`speech` / `generate_images` / video, audio, and music job methods) can overlap. Sync gated methods are
 **rejected** when `N > 1`; use `N = 1` for a synchronous engine.
 
 ### Concurrency requirements (`serve.concurrency > 1`)
@@ -190,13 +195,13 @@ Only async engine methods overlap. A bundle opting into `N > 1` must:
 
 - implement `chat_async` / `chat_stream_async` for chat capabilities, and
   `async def` for `embed`, `moderate`, `transcribe`, `speech`,
-  `generate_images`, and the video methods it declares;
+  `generate_images`, and the video/audio/music job methods it declares;
 - support overlapping requests and streams: no single-in-flight assumption,
   independent per-request state, and enough GPU memory / KV cache for `N`
   calls;
 - keep `load` / `warmup` outside the gate (the host calls them once);
-- treat `create_video` as the gated call; engine-owned background rendering
-  runs outside the gate.
+- treat `create_video` / `create_audio` / `create_music` as the gated call;
+  engine-owned background rendering runs outside the gate.
 
 Synchronous gated methods are rejected when `N > 1`; use `N = 1` for a
 synchronous engine. When all `N` slots are occupied, requests wait or return
@@ -222,12 +227,15 @@ overlap.
 | `POST /v1/images/*` | yes | `generate_images` | One engine call per request; `n` is handled by the engine |
 | `POST /v1/videos` | yes | `create_video` | Only the create call is gated |
 | `GET/DELETE /v1/videos*`, `/v1/videos/{id}/content` | no | — | Job metadata/download; engine background work is outside the gate |
+| `POST /v1/audios`, `POST /v1/music` | yes | `create_audio` / `create_music` | Only the create call is gated |
+| `GET/DELETE /v1/audios*`, `/v1/music*` (including `/content`) | no | — | Job metadata/download |
 | `WS /v1/realtime` | yes | `realtime_session` or `chat_async` | One slot per `response.create`; `N > 1` allows multiple sessions |
 | `POST /v1/messages/count_tokens` | no | `count_tokens` | Metadata operation |
 | `register_routes` custom endpoints | no | Bundle-owned | Not gated |
 | `load` / `warmup` | no | — | Called once by the host before serving |
-`/health`, `/v1/models`, `count_tokens`, and video list/get/download/delete are
-metadata operations and do not take an inference slot; video creation does.
+`/health`, `/v1/models`, `count_tokens`, and video/audio/music
+list/get/download/delete are metadata operations and do not take an inference
+slot; job creation does.
 
 `chat` / `chat_stream` are required only when declaring a chat-based capability
 (`openai.chat`, `openai.completions`, `openai.responses`, `anthropic.messages`)
@@ -257,6 +265,11 @@ Optional capability methods (duck-typed; sync return or awaitable):
 | `get_video(id)` | job `dict`; raise `KeyError` when unknown |
 | `download_video(id)` | `bytes` |
 | `delete_video(id)` | `bool` |
+| `create_audio(AudioRequest)` / `create_music(MusicRequest)` | job `dict` with `id` |
+| `list_audios()` / `list_music()` | list of job `dict`s |
+| `get_audio(id)` / `get_music(id)` | job `dict`; raise `KeyError` when unknown |
+| `download_audio(id)` / `download_music(id)` | `AudioContent(data, media_type)` |
+| `delete_audio(id)` / `delete_music(id)` | `bool` |
 | `count_tokens(ChatRequest)` | `int` |
 | `realtime_session(websocket, model)` | async handler for the Realtime event protocol |
 
@@ -380,6 +393,72 @@ Input: `input` string/string[]. Output: `id`, `model`, `results[]`, `usage`.
 | `GET /v1/videos/{id}/content` | — | `video/mp4` bytes |
 | `DELETE /v1/videos/{id}` | — | `{id, object:"video.deleted", deleted:bool}` |
 
+### 5.8.1 Audio and music generation jobs
+
+OpenAI has no text-to-audio or text-to-music API. `openai.audios` and
+`openai.music` are **flashcli extensions** that reuse the OpenAI video job
+shape (§5.8): create returns a job, the job is polled, the result is
+downloaded from `/content`.
+
+They are **host-owned extension job routes**: the host may own them only because
+they have a uniform, model-agnostic request/job shape, declare no model-specific
+fields or defaults, are capability-gated, use a reserved namespace, and are
+marked as extensions in the OpenAPI contract. The qualification rule is in
+[flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)
+§4.1. Category rules (rendering, job store, validation, output encoding) are in
+[bundle_audio_standard.md](bundle_audio_standard.md) and
+[bundle_music_standard.md](bundle_music_standard.md).
+
+| Capability | Use for | Example models | Not for |
+|---|---|---|---|
+| `openai.audio.speech` | Text-to-speech: read `input` aloud with a `voice`; synchronous | TTS models | Sound effects, music |
+| `openai.audios` | Text-to-audio: sound effects, ambience, foley, loops, general audio described by `prompt` | Stable Audio | Speech, songs with lyrics |
+| `openai.music` | Text-to-music: songs and instrumentals from a style `prompt` and optional `lyrics` | MiniMax Music | Speech, short sound effects |
+
+`/v1/audios` and `/v1/music` are distinct from the `/v1/audio/*` family
+(transcriptions, translations, speech, and custom `/v1/audio/*` routes).
+
+| Endpoint | Input | Output |
+|----------|-------|--------|
+| `POST /v1/audios` | JSON or multipart: `prompt`, `model`, `seconds`, `response_format`, optional `input_reference` file | job `{id, object:"audio", status, created_at, ...}` |
+| `POST /v1/music` | JSON or multipart: `prompt`, `lyrics`, `instrumental`, `model`, `seconds`, `response_format`, optional `input_reference` file | job `{id, object:"music", status, created_at, ...}` |
+| `GET /v1/audios`, `GET /v1/music` | `limit` 1–100 (default 20) | `{object:"list", data:[job], has_more}` |
+| `GET /v1/{audios,music}/{id}` | — | job or `404` |
+| `GET /v1/{audios,music}/{id}/content` | — | audio bytes with the bundle's media type |
+| `DELETE /v1/{audios,music}/{id}` | — | `{id, object:"audio.deleted" or "music.deleted", deleted:bool}` |
+
+How the host fills `AudioRequest` / `MusicRequest`
+(`from flashcli_bundle.protocol import AudioRequest, MusicRequest, AudioContent`):
+
+| Field | JSON body | multipart | Host validation |
+|---|---|---|---|
+| `prompt` | string; non-string → `400`; missing or `null` → `""` | form `prompt` | non-string → `400`; the bundle requires it |
+| `model` | `body["model"]`; non-string → `400`; `null` → `""` | form `model` | opaque; `null` never becomes the string `"None"` |
+| `seconds` | number | string → `float` | non-number or `<= 0` → `400` |
+| `response_format` | string or `None` | form field | non-string → `400`; supported values are bundle-owned |
+| `lyrics` (music) | string or `None` | form field | non-string → `400` |
+| `instrumental` (music) | boolean or `None` | `true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off` | other values → `400` |
+| `input_reference` | **always `None`**; a JSON value arrives in `extras` | uploaded file part → `bytes` | none |
+| `extras` | every other non-null key, original JSON types | every other non-file part, as `str` | none |
+
+Everything else — required `prompt` (or `prompt`/`lyrics` for music),
+supported durations and formats, unknown `extras` — is validated by the bundle
+with `HTTPException(400|413)` before a job exists.
+
+Job and content rules (shared with videos unless stated):
+
+- create runs behind the inference gate; list/get/download/delete do not.
+- The host defaults `object` (`"audio"` / `"music"`), `status` (`"queued"`),
+  and `created_at` on create and list items, and `object` on get. A create
+  result without `id` is a `500`.
+- `KeyError` from get/download/delete → `404`; other exceptions → `500` with
+  the fixed message.
+- `download_*` returns `AudioContent(data, media_type)`; the host sends
+  `data` with that media type. An empty `media_type` is a `500`; returning
+  plain `bytes` is tolerated and sent as `application/octet-stream`. Unlike
+  videos there is no fixed container.
+- Unlike videos, `seconds` in `AudioRequest`/`MusicRequest` is a float.
+
 ### 5.9 `WS /v1/realtime`
 
 If the bundle implements `realtime_session(websocket, model)`, it owns the full
@@ -470,9 +549,9 @@ returns the Anthropic shape with `anthropic-version`.
 
 ```bash
 flashcli bundle validate <bundle-or-dist>
-pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serve_realtime.py tests/unit/serve/test_serve_concurrency.py
+pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serve_realtime.py tests/unit/serve/test_serve_concurrency.py tests/unit/serve/test_serve_audio_music_jobs.py
 
-# Real bundle acceptance: builds llm/code/anthropic/asr/tts/audio/image/video/legacy fixtures,
+# Real bundle acceptance: builds llm/code/anthropic/asr/tts/audio/image/video/audiogen/legacy fixtures,
 # starts each through flashcli-bundle.infer serve, and exercises real sockets.
 bash scripts/test.sh pr
 ```
@@ -506,6 +585,7 @@ implement anything in the bundle.
 | Audio | No streaming transcription/chunking; no streaming speech |
 | Images | No stream/background/output format controls |
 | Videos | No remix or cursor pagination |
+| Audios / music | No cancel, streaming, or cursor pagination; flashcli extensions with no OpenAI SDK resource |
 | Realtime | Text state machine; no TTS/VAD/audio output; reasoning not emitted |
 | Anthropic | No batches/files/MCP/container/context_management/output_config; `disable_parallel_tool_use` dropped |
 | Platform APIs | OpenAI Batch/Files/Fine-tuning/Assistants/Vector Stores are out of scope |

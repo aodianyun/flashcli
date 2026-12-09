@@ -68,6 +68,18 @@ var gatewayMultipartRoutes = map[string]gatewayRoute{
 	"/v1/images/edits":         {"openai.images.edits", "/v1/images/edits"},
 	"/v1/images/variations":    {"openai.images.variations", "/v1/images/variations"},
 	"/v1/videos":               {"openai.videos", "/v1/videos"},
+	"/v1/audios":               {"openai.audios", "/v1/audios"},
+	"/v1/music":                {"openai.music", "/v1/music"},
+}
+
+// gatewayJobCollections are the OpenAI-style asynchronous job APIs. Each one
+// owns POST/GET <path>, GET/DELETE <path>/{id}, and GET <path>/{id}/content;
+// the create route is also a gatewayMultipartRoutes entry (JSON or multipart).
+// The query routes select the model with ?model= because they have no body.
+var gatewayJobCollections = map[string]string{
+	"/v1/videos": "openai.videos",
+	"/v1/audios": "openai.audios",
+	"/v1/music":  "openai.music",
 }
 
 // gatewayJSONHandler builds the handler for one JSON gateway route.
@@ -78,7 +90,8 @@ func (s *Server) gatewayJSONHandler(capability, upstream string) http.HandlerFun
 }
 
 // gatewayMultipartHandler builds the handler for one multipart gateway route.
-// /v1/videos also accepts JSON and delegates to the JSON path.
+// Job create routes (/v1/videos, /v1/audios, /v1/music) also accept JSON and
+// delegate to the JSON path.
 func (s *Server) gatewayMultipartHandler(capability, upstream string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))

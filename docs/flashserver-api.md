@@ -29,11 +29,14 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 | `GET /v1/models`, `GET /v1/models/{id}` | OpenAI list/detail of FlashHub `namespace/model` ids, including locally preloaded/resident ones; Anthropic shape with `anthropic-version` |
 | `POST /v1/chat/completions`, `/completions`, `/responses`, `/embeddings`, `/moderations` | Mounted when the requested bundle declares the capability |
 | `GET/DELETE /v1/responses/{id}`, `POST /v1/responses/{id}/cancel` | `openai.responses` background response lookup/cancel; select the model with `?model=` |
-| `POST /v1/audio/*`, `/images/*`, `/videos`, `/messages`, `/messages/count_tokens` | Capability-gated |
+| `POST /v1/audio/*`, `/images/*`, `/videos`, `/audios`, `/music`, `/messages`, `/messages/count_tokens` | Capability-gated |
 | `GET /v1/videos`, `GET/DELETE /v1/videos/{id}`, `GET /v1/videos/{id}/content` | `openai.videos` job metadata/download; select the model with `?model=` |
+| `GET /v1/audios`, `GET/DELETE /v1/audios/{id}`, `GET /v1/audios/{id}/content` | `openai.audios` (text-to-audio) job metadata/download; select the model with `?model=` |
+| `GET /v1/music`, `GET/DELETE /v1/music/{id}`, `GET /v1/music/{id}/content` | `openai.music` (text-to-music) job metadata/download; select the model with `?model=` |
 | `<method> /v1/<custom-path>` | Bundle-owned `register_routes` passthrough |
 | `WS /v1/realtime` | Capability-gated realtime session |
 
+- `/v1/audios*` and `/v1/music*` are flashcli extensions, not OpenAI endpoints. They are host-owned generic extension job APIs: the qualification rule is in [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) §4.1, and the OpenAPI contract marks their paths with `x-flashcli-extension: true`.
 - `model` must be a FlashHub `namespace/model` id. A bundle ref
   (`flashcli-bundle/<name>:<version>` or `xym/...:version`) is an internal
   cache/routing key and is rejected; callers never provide it. flashserver
@@ -53,7 +56,7 @@ Authentication is off by default. With a token, every path except `/health`, `/`
   response `model` field echoes the requested value, and child
   serve endpoints are never exposed.
 - Multipart routes (`audio/transcriptions`, `audio/translations`,
-  `images/edits`, `images/variations`, JSON-or-multipart `videos`) read `model`
+  `images/edits`, `images/variations`, JSON-or-multipart `videos`/`audios`/`music`) read `model`
   from the form and buffer the upload up to `max_upload_bytes` (default
   256 MiB).
 - `WS /v1/realtime` takes `model` as a query parameter and upgrades only after
@@ -65,7 +68,8 @@ Authentication is off by default. With a token, every path except `/health`, `/`
   `?model=<model>`. The gateway strips that query and forwards the method,
   path, remaining query, body, SSE, and binary response unchanged. Custom paths
   are not capability-gated; the bundle decides whether the route exists.
-- `/v1/models*`, `/v1/responses/*`, and `/v1/videos/*` are host-owned and are
+- `/v1/models*`, `/v1/responses/*`, `/v1/videos/*`, `/v1/audios/*`, and
+  `/v1/music/*` are host-owned and are
   never forwarded as custom paths. A known standard path with the wrong method
   returns `405` with `Allow`. Custom WebSocket routes are not supported; use
   `/v1/realtime`.

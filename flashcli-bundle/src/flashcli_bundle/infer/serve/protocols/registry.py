@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException
 
 from flashcli_bundle.capabilities import (
     OPENAI_AUDIO_SPEECH,
+    OPENAI_AUDIOS,
     OPENAI_AUDIO_TRANSCRIPTIONS,
     OPENAI_AUDIO_TRANSLATIONS,
     OPENAI_CHAT,
@@ -17,6 +18,7 @@ from flashcli_bundle.capabilities import (
     OPENAI_IMAGES_GENERATIONS,
     OPENAI_IMAGES_VARIATIONS,
     OPENAI_MODERATIONS,
+    OPENAI_MUSIC,
     OPENAI_REALTIME,
     OPENAI_RESPONSES,
     OPENAI_VIDEOS,
@@ -37,6 +39,8 @@ IMPLEMENTED = frozenset(
         OPENAI_IMAGES_VARIATIONS,
         OPENAI_MODERATIONS,
         OPENAI_VIDEOS,
+        OPENAI_AUDIOS,
+        OPENAI_MUSIC,
         OPENAI_REALTIME,
         "anthropic.messages",
         "anthropic.count_tokens",

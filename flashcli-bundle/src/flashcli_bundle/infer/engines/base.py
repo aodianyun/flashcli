@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from flashcli_bundle.protocol import (
+    AudioContent,
+    AudioRequest,
     ChatChunk,
     ChatMessage,
     ChatRequest,
@@ -15,6 +17,7 @@ from flashcli_bundle.protocol import (
     ImageGenerationResult,
     ModerationRequest,
     ModerationResult,
+    MusicRequest,
     SpeechRequest,
     SpeechResult,
     VideoJob,
@@ -27,6 +30,8 @@ from flashcli_bundle.protocol import (
 from flashcli_bundle.preset import Preset
 
 __all__ = [
+    "AudioContent",
+    "AudioRequest",
     "ChatChunk",
     "ChatMessage",
     "ChatRequest",
@@ -39,6 +44,7 @@ __all__ = [
     "ImageGenerationResult",
     "ModerationRequest",
     "ModerationResult",
+    "MusicRequest",
     "SpeechRequest",
     "SpeechResult",
     "VideoJob",

@@ -25,11 +25,14 @@
 | `GET /v1/models`、`GET /v1/models/{id}` | FlashHub `namespace/model` 与本地已 preload/resident 的 model id 列表/详情；带 `anthropic-version` 时返回 Anthropic 结构 |
 | `POST /v1/chat/completions`、`/completions`、`/responses`、`/embeddings`、`/moderations` | 模型声明对应 capability 时才开放 |
 | `GET/DELETE /v1/responses/{id}`、`POST /v1/responses/{id}/cancel` | `openai.responses` 后台响应查询/取消；用 `?model=` 选择模型 |
-| `POST /v1/audio/*`、`/images/*`、`/videos`、`/messages`、`/messages/count_tokens` | 按 capability 开放 |
+| `POST /v1/audio/*`、`/images/*`、`/videos`、`/audios`、`/music`、`/messages`、`/messages/count_tokens` | 按 capability 开放 |
 | `GET /v1/videos`、`GET/DELETE /v1/videos/{id}`、`GET /v1/videos/{id}/content` | `openai.videos` 的任务元数据/下载；用 `?model=` 选择模型 |
+| `GET /v1/audios`、`GET/DELETE /v1/audios/{id}`、`GET /v1/audios/{id}/content` | `openai.audios`（文生音频）的任务元数据/下载；用 `?model=` 选择模型 |
+| `GET /v1/music`、`GET/DELETE /v1/music/{id}`、`GET /v1/music/{id}/content` | `openai.music`（文生音乐）的任务元数据/下载；用 `?model=` 选择模型 |
 | `<method> /v1/<custom-path>` | bundle `register_routes` 自定义路由透传 |
 | `WS /v1/realtime` | 按 capability 开放 |
 
+- `/v1/audios*` 与 `/v1/music*` 是 flashcli 扩展，不是 OpenAI 端点。它们属于 host 自有的通用扩展 job API：资格规则见 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) §4.1，OpenAPI 契约中这些路径以 `x-flashcli-extension: true` 标记。
 - `model` 必须是 FlashHub `namespace/model` id。bundle ref
   （`flashcli-bundle/<name>:<version>` 或 `xym/...:version`）是内部缓存/路由 key，
   对外请求一律拒绝，调用方不需要也不能提供。
@@ -44,7 +47,7 @@
 - `503 no_placement` 和 `429 queue_full` 表示调度失败；响应中的 `model` 回显请求的
   model id，child serve endpoint 和 bundle ref 绝不暴露。
 - multipart 路由（`audio/transcriptions`、`audio/translations`、`images/edits`、
-  `images/variations`、JSON 或 multipart 的 `videos`）从表单读取 `model`，上传体按
+  `images/variations`、JSON 或 multipart 的 `videos`/`audios`/`music`）从表单读取 `model`，上传体按
   `max_upload_bytes`（默认 256 MiB）限制并缓冲。
 - `WS /v1/realtime` 通过 query 参数传 `model`，只有校验、preload、准入都成功后才升级。
   Anthropic `messages`/`count_tokens` 使用相同的 ref 与 capability 规则。
@@ -53,7 +56,7 @@
   body 不带 `model` 的请求用 `?model=<model>`。网关剥离该 query 后原样转发
   method、path、剩余 query、body、SSE 和二进制响应。custom path 不做 capability
   门控，由 bundle 决定路由是否存在。
-- `/v1/models*`、`/v1/responses/*`、`/v1/videos/*` 由 host 拥有，永远不会作为 custom
+- `/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*` 由 host 拥有，永远不会作为 custom
   path 转发。已知标准路径的 method 不匹配返回 `405` + `Allow`。不支持 custom
   WebSocket，实时场景使用 `/v1/realtime`。
 

@@ -172,6 +172,16 @@ GET    /v1/videos
 GET    /v1/videos/{id}
 DELETE /v1/videos/{id}
 GET    /v1/videos/{id}/content
+POST   /v1/audios
+GET    /v1/audios
+GET    /v1/audios/{id}
+DELETE /v1/audios/{id}
+GET    /v1/audios/{id}/content
+POST   /v1/music
+GET    /v1/music
+GET    /v1/music/{id}
+DELETE /v1/music/{id}
+GET    /v1/music/{id}/content
 POST   /v1/messages
 POST   /v1/messages/count_tokens
 WS     /v1/realtime
@@ -192,7 +202,8 @@ WS     /v1/realtime
   （GET/DELETE/HEAD 以及 body 不带 `model` 的请求）选择模型。值必须是
   FlashHub `namespace/model` id，bundle ref 只在内部使用并会被拒绝；网关先解析，
   再剥离 `model` query 并转发；两个选择器不一致时返回 `400 model_conflict`。
-- `/v1/models*`、`/v1/responses/*`、`/v1/videos/*` 保留给 host 路由，永远不会作为
+- `/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*`
+  保留给 host 路由，永远不会作为
   custom path 转发。已知标准路径的 method 不匹配返回 `405` + `Allow`；保留命名空间
   下的非法路径返回 `404`。
 - 不支持 custom WebSocket 路由；实时场景使用 `/v1/realtime`。
@@ -302,9 +313,9 @@ bundle ref 才是缓存 key 和调度 key，不是展示名。
 | 请求 | 网关读取 `model` 的位置 |
 |---|---|
 | `POST /v1/chat/completions`、`/completions`、`/responses`、`/embeddings`、`/moderations`、`/audio/speech`、`/images/generations`、`/messages`、`/messages/count_tokens` | JSON body `model` |
-| `POST /v1/audio/transcriptions`、`/audio/translations`、`/images/edits`、`/images/variations`、`/v1/videos` | multipart form 字段 `model`；`/v1/videos` 也接受 JSON body `model` |
+| `POST /v1/audio/transcriptions`、`/audio/translations`、`/images/edits`、`/images/variations`、`/v1/videos`、`/v1/audios`、`/v1/music` | multipart form 字段 `model`；`/v1/videos`、`/v1/audios`、`/v1/music` 也接受 JSON body `model` |
 | `WS /v1/realtime` | `?model=<model>` |
-| `GET /v1/videos`、`GET/DELETE /v1/videos/{id}`、`GET /v1/videos/{id}/content` | `?model=<model>` |
+| `GET /v1/{videos,audios,music}`、`GET/DELETE /v1/{videos,audios,music}/{id}`、`GET /v1/{videos,audios,music}/{id}/content` | `?model=<model>` |
 | `GET/DELETE /v1/responses/{id}`、`POST /v1/responses/{id}/cancel` | `?model=<model>` |
 | custom `/v1/*` JSON/multipart | body/form `model`；body 故意不带时用 `?model=` |
 | custom `/v1/*` GET/DELETE/HEAD/其他 body | `?model=<model>` |

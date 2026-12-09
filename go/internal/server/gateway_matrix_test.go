@@ -151,12 +151,12 @@ func TestGatewayMultipartRouteMatrix(t *testing.T) {
 				t.Fatalf("reply model = %v, want %s", reply["model"], refStr)
 			}
 
-			// /v1/videos also accepts a JSON body.
-			if path == "/v1/videos" {
+			// Job create routes also accept a JSON body.
+			if _, isJob := gatewayJobCollections[path]; isJob {
 				rec = postGateway(t, s, path, "application/json",
 					[]byte(`{"model":"`+refStr+`","prompt":"matrix"}`))
 				if rec.Code != http.StatusOK {
-					t.Fatalf("JSON videos = %d: %s", rec.Code, rec.Body.String())
+					t.Fatalf("JSON %s = %d: %s", path, rec.Code, rec.Body.String())
 				}
 				if got := child.request().path; got != route.Upstream {
 					t.Fatalf("JSON upstream path = %q, want %q", got, route.Upstream)

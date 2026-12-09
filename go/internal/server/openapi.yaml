@@ -15,7 +15,8 @@ info:
     `model`; GET/DELETE/HEAD and bodies without `model` use
     `?model=<model>`. The gateway strips that query and forwards the method,
     path, body, SSE, and binary response unchanged. `/v1/models*`,
-    `/v1/responses/*`, and `/v1/videos/*` remain host-owned.
+    `/v1/responses/*`, `/v1/videos/*`, `/v1/audios/*`, and `/v1/music/*`
+    remain host-owned.
 
     `model` is a FlashHub `namespace/model` id. Bundle refs are internal
     cache/routing keys and are never accepted from clients. Model ids resolve
@@ -451,6 +452,190 @@ paths:
           description: Video bytes
           content:
             video/mp4: { schema: { type: string, format: binary } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/audios:
+    x-flashcli-extension: true
+    post:
+      summary: Audio generation job (gateway)
+      description: Requires capability `openai.audios`; accepts JSON or multipart with a `model` field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayRequest' }
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/GatewayMultipart' }
+      responses:
+        '200': { description: Audio job }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    get:
+      summary: List audio jobs (gateway)
+      description: Requires capability `openai.audios`; `model` selects the resident model and is stripped before forwarding.
+      parameters:
+        - name: model
+          in: query
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200': { description: Audio job list }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/audios/{id}:
+    x-flashcli-extension: true
+    get:
+      summary: Audio job detail (gateway)
+      description: Requires capability `openai.audios`; `model` selects the resident model.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: model
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Audio job }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete an audio job (gateway)
+      description: Requires capability `openai.audios`; `model` selects the resident model.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: model
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Deletion result }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/audios/{id}/content:
+    x-flashcli-extension: true
+    get:
+      summary: Download audio content (gateway)
+      description: Requires capability `openai.audios`; `model` selects the resident model.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: model
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Encoded audio; the bundle sets the media type (for example audio/mpeg or audio/wav)
+          content:
+            audio/*: { schema: { type: string, format: binary } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/music:
+    x-flashcli-extension: true
+    post:
+      summary: Music generation job (gateway)
+      description: Requires capability `openai.music`; accepts JSON or multipart with a `model` field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayRequest' }
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/GatewayMultipart' }
+      responses:
+        '200': { description: Music job }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    get:
+      summary: List music jobs (gateway)
+      description: Requires capability `openai.music`; `model` selects the resident model and is stripped before forwarding.
+      parameters:
+        - name: model
+          in: query
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200': { description: Music job list }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/music/{id}:
+    x-flashcli-extension: true
+    get:
+      summary: Music job detail (gateway)
+      description: Requires capability `openai.music`; `model` selects the resident model.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: model
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Music job }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete a music job (gateway)
+      description: Requires capability `openai.music`; `model` selects the resident model.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: model
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Deletion result }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/music/{id}/content:
+    x-flashcli-extension: true
+    get:
+      summary: Download music content (gateway)
+      description: Requires capability `openai.music`; `model` selects the resident model.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: model
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Encoded audio; the bundle sets the media type (for example audio/mpeg or audio/wav)
+          content:
+            audio/*: { schema: { type: string, format: binary } }
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }

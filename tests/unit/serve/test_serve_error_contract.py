@@ -37,6 +37,8 @@ CAPS = [
     "openai.audio.speech",
     "openai.images.generations",
     "openai.videos",
+    "openai.audios",
+    "openai.music",
     "anthropic.messages",
 ]
 
@@ -105,6 +107,22 @@ class StubEngine:
 
     def delete_video(self, video_id: str) -> bool:
         return False
+
+    def create_audio(self, request):  # noqa: ANN001
+        self._maybe_fail("audio")
+        return {"id": "audio_1", "status": "completed"}
+
+    def create_music(self, request):  # noqa: ANN001
+        self._maybe_fail("music")
+        return {"id": "music_1", "status": "completed"}
+
+    def list_audios(self) -> list[dict]:
+        return []
+
+    list_music = list_audios
+    get_audio = get_music = get_video
+    download_audio = download_music = download_video
+    delete_audio = delete_music = delete_video
 
 
 def make_client(engine=None, caps=None, **kwargs) -> TestClient:
@@ -195,6 +213,8 @@ def _patch_busy(monkeypatch: pytest.MonkeyPatch) -> None:
         ("/v1/audio/speech", {"input": "x"}),
         ("/v1/images/generations", {"prompt": "x"}),
         ("/v1/videos", {"prompt": "x"}),
+        ("/v1/audios", {"prompt": "x"}),
+        ("/v1/music", {"prompt": "x"}),
     ],
 )
 def test_busy_slot_returns_429_on_every_route(
@@ -251,6 +271,8 @@ def test_busy_anthropic_keeps_the_anthropic_shape(
         ("/v1/audio/speech", {"input": "x"}, {}, "speech"),
         ("/v1/images/generations", {"prompt": "x"}, {}, "images"),
         ("/v1/videos", {"prompt": "x"}, {}, "video"),
+        ("/v1/audios", {"prompt": "x"}, {}, "audio"),
+        ("/v1/music", {"prompt": "x"}, {}, "music"),
     ],
 )
 def test_500_never_leaks_exception_text(
