@@ -35,8 +35,17 @@ func Run(goVersion string) []Check {
 // ReportHost probes the host and returns the accelerator/env-key summary used
 // by the CLI (and by bundle packaging scripts through `doctor --json`).
 func ReportHost(goVersion string) Report {
+	return ReportHostWithPython(goVersion, "")
+}
+
+// ReportHostWithPython is ReportHost with an explicit python_abi for the
+// env-key suffix (packaging a bundle whose target Python differs from the host).
+func ReportHostWithPython(goVersion, pythonOverride string) Report {
 	info := preflight.DetectGPU()
-	abi := pythonABI()
+	abi := strings.TrimSpace(pythonOverride)
+	if abi == "" {
+		abi = pythonABI()
+	}
 
 	checks := []Check{
 		{Name: "flashcli-go", OK: true, Detail: goVersion},

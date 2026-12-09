@@ -56,12 +56,13 @@ func versionCmd() *cobra.Command {
 
 func doctorCmd() *cobra.Command {
 	var asJSON bool
+	var pythonABI string
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Probe host capabilities and print the accelerator env-key",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
-			report := doctor.ReportHost(version.Version)
+			report := doctor.ReportHostWithPython(version.Version, pythonABI)
 			if asJSON {
 				return json.NewEncoder(out).Encode(report)
 			}
@@ -88,6 +89,7 @@ func doctorCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit machine-readable JSON (vendor, accel, runtime_tag, env_key)")
+	cmd.Flags().StringVar(&pythonABI, "python-abi", "", "Override the python_abi suffix for env_key (for example 310)")
 	return cmd
 }
 
