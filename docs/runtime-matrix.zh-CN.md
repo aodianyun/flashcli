@@ -110,6 +110,8 @@ bash build.sh --repo-root "$FLASHRT_REPO"
 
 本机环境键示例：NVIDIA `sm120-cu130-linux-x86_64-py312`；AMD `gfx1151-rocm102-linux-x86_64-py312`（`rocm{major}{minor}`，不带小数点）。env key 固定尾部为 `-{os}-{arch}-py{PY}`。host 在原生 Linux 通过 `amd-smi`/`rocminfo` 检测 AMD；AMD WSL 暂不支持。新 bundle 使用精确 cell 或 `match: {vendor: amd, gfx, rocm}`，不要再用 `vendor: cpu` 的旧 workaround。调试新平台仍可设 `FLASHCLI_RUNTIME_ENV_KEY` 强制选中 manifest cell。
 
+打包辅助：`flashcli doctor --json --python-abi <abi>` 会输出检测到的 `vendor`/`accel`/`runtime_tag` 和精确的 `env_key`（例如 `gfx1151-rocm102-linux-x86_64-py312`）。用它作为 runtime cell key，保证构建机与运行机一致。
+
 查看匹配：`flashcli models show flashcli-bundle/pi05_libero:1.0.6`
 
 **不要**用与 manifest `python_abi` 不一致的系统 Python 跑 bundle（会在 venv / preflight 阶段失败）。

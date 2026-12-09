@@ -32,6 +32,11 @@ New bundles declare the exact cell, or a fallback `match` with `vendor: amd`,
 `gfx`, and `rocm`. The old `match.vendor: cpu` workaround is legacy-only and
 must not be used for new bundles.
 
+Packaging helper: `flashcli doctor --json --python-abi <abi>` prints the
+detected `vendor`/`accel`/`runtime_tag` and the exact `env_key` (for example
+`gfx1151-rocm102-linux-x86_64-py312`). Use that string as the runtime cell key
+so the build and runtime agree.
+
 ## Publish layout (`dist/`)
 
 After `pack_bundle.sh`:
