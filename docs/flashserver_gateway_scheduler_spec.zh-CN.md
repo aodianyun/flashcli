@@ -251,7 +251,9 @@ POST /api/v1/models/preload
 
 - 启动异步 job，内部调用 `host.Pull`。
 - 先做准入检查：本地已有 `flashcli-bundle.json` 时直接读取，否则只拉取该文件（不同步
-  bundle 树），在下载大文件前拒绝不满足 VRAM/RAM/GPU 数量的模型。
+  bundle 树），在下载大文件前拒绝不满足 VRAM/RAM/GPU 数量的模型。`min_vram_mib` 只对
+  GPU runtime 生效：本机没有匹配的 GPU runtime cell、但 bundle 声明了 CPU cell 时，按
+  CPU 路径放行（检查 `min_ram_mib`，不要求显存）。
 - 本地优先：带版本使用该版本的本地缓存，不带版本使用本地最新缓存版本（不完整则修复），只有未
   命中才请求 FlashHub。
 - 幂等：preloading/preloaded 返回已有状态/job。
@@ -441,6 +443,8 @@ GPU runtime 必填：
      `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES`。
 5. 没有兼容 GPU runtime 且 bundle 有 CPU runtime cell 时，CPU 才是候选。
    CPU 准入在声明 `min_ram_mib` 时按其检查；未声明时为 best-effort（不预留 RAM）。
+   host 没有对应探测的加速器不会出现在设备列表里；只有 CPU cell 能匹配的 bundle 因此
+   走 CPU 路径，**不做显存预留**。同一张卡上多个这类 bundle 时用 `max_loaded` 限制并发。
 6. **有 GPU runtime 但显存暂时不足时，不降级 CPU**；先淘汰空闲 resident、排队或 503。
 7. 无候选：`503 no_placement`（`no_compatible_runtime` 或 `resource_exhausted`）。
 8. 空闲 LRU 只停止无 lease 的 resident；不删资产，不驱逐 busy 模型。

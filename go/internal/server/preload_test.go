@@ -511,6 +511,50 @@ func TestPreloadAcceptsAMDUnifiedMemory(t *testing.T) {
 	t.Fatalf("preload did not finish: %s", s.Preload.state("flashcli-bundle/demo:1.0.0"))
 }
 
+func TestPreloadAcceptsCPUPlacementWithoutVisibleGPU(t *testing.T) {
+	p := &blockingPuller{started: make(chan struct{}), release: make(chan struct{})}
+	s := newPreloadServer(t, p)
+	s.GPU = func(context.Context) ([]gpu.Device, error) {
+		return nil, errors.New("nvidia-smi: executable file not found in $PATH")
+	}
+	m := placementManifest(t, []string{"cpu-linux-x86_64-py312"}, map[string]any{"min_vram_mib": 27648})
+	s.Inspect = func(string) (BundleInfo, error) {
+		return BundleInfo{MinVRAMMiB: 27648, GPUCount: 1, Manifest: m}, nil
+	}
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/preload",
+		`{"model":"flashcli-bundle/demo:1.0.0"}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("cpu preload = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body["preload"] != "preloading" {
+		t.Fatalf("cpu preload body = %v", body)
+	}
+	<-p.started
+	close(p.release)
+	waitUntil(t, 2*time.Second, "preload ready", func() bool {
+		return s.Preload.state("flashcli-bundle/demo:1.0.0") == preloadReady
+	})
+}
+
+func TestPreloadRejectsVRAMWithoutCPUCell(t *testing.T) {
+	s := newPreloadServer(t, &blockingPuller{})
+	s.GPU = func(context.Context) ([]gpu.Device, error) {
+		return nil, errors.New("nvidia-smi: executable file not found in $PATH")
+	}
+	m := placementManifest(t, []string{"sm89-cu124-linux-x86_64-py312"}, map[string]any{"min_vram_mib": 12288})
+	s.Inspect = func(string) (BundleInfo, error) {
+		return BundleInfo{MinVRAMMiB: 12288, GPUCount: 1, Manifest: m}, nil
+	}
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/preload",
+		`{"model":"flashcli-bundle/demo:1.0.0"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("preload without CPU cell = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(body["error"].(string), "12288 MiB") {
+		t.Fatalf("error = %v", body)
+	}
+}
+
 func TestUnloadWhilePreloadingRequiresForce(t *testing.T) {
 	p := &blockingPuller{started: make(chan struct{}), release: make(chan struct{})}
 	s := newPreloadServer(t, p)

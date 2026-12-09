@@ -274,6 +274,9 @@ POST /api/v1/models/preload
 - Admission checks run first: the bundle `flashcli-bundle.json` is read from the
   cache when present, otherwise fetched alone (without syncing the tree), so
   VRAM/RAM/GPU-count requirements are rejected before any large download.
+  `min_vram_mib` applies only to a GPU runtime: when no GPU runtime cell matches
+  this host but the bundle declares a CPU cell, placement is the CPU path
+  (`min_ram_mib`, no VRAM requirement), so preload is not rejected for VRAM.
 - Local-first: a versioned id uses the exact cached version, a versionless id
   uses the latest cached version (repairing it if incomplete), and only a miss asks FlashHub.
 - Idempotent: `preloading` or `preloaded` returns the existing state/job.
@@ -497,7 +500,10 @@ Optional:
      `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES` for AMD.
 5. If no compatible GPU runtime exists and the bundle has a CPU runtime cell,
    CPU is a candidate. CPU admission uses `min_ram_mib` when declared;
-   otherwise it is best-effort (no RAM reservation).
+   otherwise it is best-effort (no RAM reservation). An accelerator the host
+   cannot probe (no vendor probe) is not enumerated; a bundle whose CPU cell is
+   its only match therefore runs on the CPU path and is **not** VRAM-accounted.
+   Bound concurrency with `max_loaded` when several such bundles share a card.
 6. If a compatible GPU runtime exists but VRAM is temporarily insufficient,
    **do not** fall back to CPU. Evict idle residents, queue, or return 503.
 7. No candidate: `503 no_placement` (`no_compatible_runtime` or
