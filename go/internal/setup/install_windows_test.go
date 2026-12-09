@@ -158,7 +158,7 @@ func TestDistroMarkerAndKeepaliveScript(t *testing.T) {
 	}
 }
 
-func TestAgentWindowsArgs(t *testing.T) {
+func TestAgentWindowsArgList(t *testing.T) {
 	opts := Options{
 		BinDir:                `C:\payload`,
 		Prefix:                "/usr/local",
@@ -170,21 +170,68 @@ func TestAgentWindowsArgs(t *testing.T) {
 		AgentControlFileMode:  "0640",
 		AgentControlFileGroup: "flashserver",
 	}
-	got := agentWindowsArgs(opts, `C:\Program Files\flashcli-desktop\payload\flashserver-setup.exe`)
+	got := strings.Join(agentWindowsArgList(opts,
+		`C:\Program Files\flashcli-desktop\payload\flashserver-setup.exe`), "\n")
 	for _, want := range []string{
-		`--setup-bin 'C:\Program Files\flashcli-desktop\payload\flashserver-setup.exe'`,
-		`--install-bin-dir 'C:\payload'`,
-		`--prefix '/usr/local'`,
-		`--home '/root/.flashcli'`,
-		`--user 'root'`,
-		`--config '/etc/flashserver/config.json'`,
-		`--addr '127.0.0.1:8790'`,
-		`--min-compatible '1.0.0'`,
-		`--control-file-mode '0640'`,
-		`--control-file-group 'flashserver'`,
+		`--setup-bin`,
+		`C:\Program Files\flashcli-desktop\payload\flashserver-setup.exe`,
+		`--install-bin-dir`,
+		`C:\payload`,
+		`--prefix`,
+		`/usr/local`,
+		`--home`,
+		`/root/.flashcli`,
+		`--user`,
+		`root`,
+		`--config`,
+		`/etc/flashserver/config.json`,
+		`--addr`,
+		`127.0.0.1:8790`,
+		`--min-compatible`,
+		`1.0.0`,
+		`--control-file-mode`,
+		`0640`,
+		`--control-file-group`,
+		`flashserver`,
 	} {
 		if !strings.Contains(got, want) {
-			t.Fatalf("agentWindowsArgs missing %q:\n%s", want, got)
+			t.Fatalf("agentWindowsArgList missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestWindowsAgentWatchdogScript(t *testing.T) {
+	script := windowsAgentWatchdogScript(
+		`C:\Program Files\flashcli-desktop\agent\flashserver-agent.exe`,
+		`C:\Users\A B\AppData\Local\flashcli-desktop\agent\control.json`,
+		[]string{"--listen", "127.0.0.1:0", "--setup-bin", `C:\Program Files\flashcli-desktop\flashserver-setup.exe`},
+	)
+	for _, want := range []string{
+		"while ($true)",
+		"Start-Process",
+		"-ArgumentList @(",
+		"Invoke-RestMethod",
+		"/health",
+		"Stop-Process",
+		`"C:\Program Files\flashcli-desktop\flashserver-setup.exe"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("watchdog script missing %q:\n%s", want, script)
+		}
+	}
+}
+
+func TestWinQuoteArg(t *testing.T) {
+	cases := map[string]string{
+		"plain":           "plain",
+		"/root/.flashcli": "/root/.flashcli",
+		`C:\a b\x`:        `"C:\a b\x"`,
+		`C:\x\`:           `"C:\x\\"`,
+		`C:\a"b`:          `"C:\a\"b"`,
+	}
+	for in, want := range cases {
+		if got := winQuoteArg(in); got != want {
+			t.Fatalf("winQuoteArg(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

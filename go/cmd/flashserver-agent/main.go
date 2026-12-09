@@ -41,7 +41,7 @@ func main() {
 	var (
 		listen        = flag.String("listen", "127.0.0.1:0", "loopback listen address")
 		controlPath   = flag.String("control-file", "", "control endpoint file (default: platform state dir)")
-		controlMode   = flag.String("control-file-mode", "0644", "control endpoint file mode (0600/0640/0644)")
+		controlMode   = flag.String("control-file-mode", "0640", "control endpoint file mode (0600/0640/0644)")
 		controlGroup  = flag.String("control-file-group", "", "control endpoint file group (Linux only)")
 		service       = flag.String("service", "flashserver", "systemd service name")
 		distro        = flag.String("distro", "flashserver_ubuntu", "WSL distribution (Windows only)")
@@ -150,9 +150,15 @@ func main() {
 	go func() {
 		errCh <- httpSrv.Serve(ln)
 	}()
+	// Type=notify units wait for READY=1; the listener and the control file are
+	// already up, so clients can connect as soon as systemd reports started.
+	if err := notifyReady(); err != nil {
+		log.Printf("notify ready: %v", err)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	startWatchdog(ctx)
 	select {
 	case <-ctx.Done():
 	case err := <-errCh:
@@ -165,6 +171,32 @@ func main() {
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	removeOwnControlFile(path)
+}
+
+// startWatchdog keeps a systemd WatchdogSec unit alive. A hung Agent stops
+// sending WATCHDOG=1, so systemd kills and restarts it instead of leaving a
+// half-dead control plane behind.
+func startWatchdog(ctx context.Context) {
+	interval := watchdogInterval()
+	if interval <= 0 {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		warned := false
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := notifySystemd("WATCHDOG=1\n"); err != nil && !warned {
+					log.Printf("watchdog notify: %v", err)
+					warned = true
+				}
+			}
+		}
+	}()
 }
 
 // defaultSetupPath resolves flashserver-setup next to the agent binary.

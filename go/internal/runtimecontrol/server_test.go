@@ -29,6 +29,12 @@ type fakeAdapter struct {
 	started    int
 	stopped    int
 	restarted  int
+	autostart  bool
+	// autostartErr makes Autostart fail; setAutostartErr makes the mutation
+	// fail. autostartSet records the last requested value.
+	autostartErr    error
+	setAutostartErr error
+	autostartSet    *bool
 }
 
 func (f *fakeAdapter) Installed(context.Context) (bool, error) {
@@ -81,6 +87,26 @@ func (f *fakeAdapter) Logs(_ context.Context, tail int) (string, error) {
 	defer f.mu.Unlock()
 	f.logTail = tail
 	return f.logs, nil
+}
+
+func (f *fakeAdapter) Autostart(context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.autostartErr != nil {
+		return false, f.autostartErr
+	}
+	return f.autostart, nil
+}
+
+func (f *fakeAdapter) SetAutostart(_ context.Context, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.setAutostartErr != nil {
+		return f.setAutostartErr
+	}
+	f.autostart = enabled
+	f.autostartSet = &enabled
+	return nil
 }
 
 func newHealthServer(healthy *atomic.Bool) *httptest.Server {
@@ -681,6 +707,126 @@ func TestLogsEndpoint(t *testing.T) {
 		if adapter.logTail != want {
 			t.Fatalf("tail=%s -> adapter %d, want %d", query, adapter.logTail, want)
 		}
+	}
+}
+
+func TestHealthIsUnauthenticatedAndCheap(t *testing.T) {
+	adapter := &fakeAdapter{installed: true, active: true}
+	srv := New(Options{
+		Adapter: adapter,
+		Service: "flashserver",
+		Version: "1.0.13",
+		Token:   "secret",
+	})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("health status = %d", resp.StatusCode)
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body["status"] != "ok" || body["version"] != "1.0.13" {
+		t.Fatalf("health body = %v", body)
+	}
+	if _, ok := body["token"]; ok {
+		t.Fatalf("health leaked the token: %v", body)
+	}
+}
+
+func TestAutostartEndpoint(t *testing.T) {
+	adapter := &fakeAdapter{installed: true, active: false}
+	srv := New(Options{Adapter: adapter, Service: "flashserver", Token: "secret"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	do := func(token string, body string) (int, map[string]any) {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/runtime/autostart", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+
+	if got, _ := do("", `{"enabled":true}`); got != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated autostart = %d", got)
+	}
+	if got, _ := do("secret", `{}`); got != http.StatusBadRequest {
+		t.Fatalf("missing enabled = %d", got)
+	}
+	code, out := do("secret", `{"enabled":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("enable status = %d: %v", code, out)
+	}
+	if adapter.autostartSet == nil || !*adapter.autostartSet {
+		t.Fatalf("adapter was not asked to enable autostart")
+	}
+	if out["autostart"] != true {
+		t.Fatalf("status autostart = %v", out["autostart"])
+	}
+}
+
+func TestAutostartUnsupported(t *testing.T) {
+	adapter := &fakeAdapter{
+		installed:       true,
+		setAutostartErr: errAutostartUnsupported,
+	}
+	srv := New(Options{Adapter: adapter, Service: "flashserver", Token: "secret"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/runtime/autostart",
+		strings.NewReader(`{"enabled":false}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotImplemented {
+		t.Fatalf("unsupported autostart = %d", resp.StatusCode)
+	}
+	var body ErrorResponse
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.Code != "AUTOSTART_UNSUPPORTED" {
+		t.Fatalf("error = %+v", body.Error)
+	}
+}
+
+func TestStatusOmitsUnknownAutostart(t *testing.T) {
+	adapter := &fakeAdapter{installed: true, autostartErr: errAutostartUnsupported}
+	srv := New(Options{Adapter: adapter, Service: "flashserver"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/v1/runtime/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var st map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st["autostart"]; ok {
+		t.Fatalf("status should omit unknown autostart: %v", st)
 	}
 }
 

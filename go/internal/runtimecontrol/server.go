@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -24,9 +25,10 @@ const (
 )
 
 var (
-	errNotInstalled       = errors.New("runtime is not installed; run flashserver-setup install")
-	errInstallUnsupported = errors.New("runtime install is not configured; install flashserver-setup next to flashserver-agent")
-	errIncompatible       = errors.New("runtime is below min_compatible; upgrade the runtime")
+	errNotInstalled         = errors.New("runtime is not installed; run flashserver-setup install")
+	errInstallUnsupported   = errors.New("runtime install is not configured; install flashserver-setup next to flashserver-agent")
+	errIncompatible         = errors.New("runtime is below min_compatible; upgrade the runtime")
+	errAutostartUnsupported = errors.New("autostart is not supported by this service adapter")
 )
 
 // Options configures the control-plane HTTP server.
@@ -100,14 +102,34 @@ func New(opts Options) *Server {
 // Handler returns the authenticated JSON/SSE API.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	// Loopback health is deliberately unauthenticated: it exposes no state or
+	// token and lets a systemd watchdog / desktop probe detect a wedged Agent
+	// without reading the control file.
+	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/v1/runtime/status", s.auth(s.handleStatus))
 	mux.HandleFunc("/v1/runtime/ensure", s.auth(s.handleEnsure))
 	mux.HandleFunc("/v1/runtime/start", s.auth(s.handleStart))
 	mux.HandleFunc("/v1/runtime/stop", s.auth(s.handleStop))
 	mux.HandleFunc("/v1/runtime/restart", s.auth(s.handleRestart))
+	mux.HandleFunc("/v1/runtime/autostart", s.auth(s.handleAutostart))
 	mux.HandleFunc("/v1/runtime/logs", s.auth(s.handleLogs))
 	mux.HandleFunc("/v1/runtime/events", s.auth(s.handleEvents))
 	return mux
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use GET")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"schema":  1,
+		"version": s.opts.Version,
+		"pid":     os.Getpid(),
+	})
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -224,6 +246,32 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+// handleAutostart enables or disables boot auto-start without touching a
+// running service. The desktop uses it instead of calling systemctl through
+// pkexec, so a desktop without a polkit authentication agent can still toggle
+// auto-start.
+func (s *Server) handleAutostart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use POST")
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil || req.Enabled == nil {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "body must be {\"enabled\":true|false}")
+		return
+	}
+	ctx, cancel := s.operationContext()
+	defer cancel()
+	st, err := s.setAutostart(ctx, *req.Enabled)
+	if err != nil {
+		s.operationError(w, err, st)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use GET")
@@ -255,6 +303,9 @@ func (s *Server) operationError(w http.ResponseWriter, err error, st Status) {
 		status = http.StatusConflict
 	case errors.Is(err, errInstallUnsupported):
 		code = "INSTALL_UNSUPPORTED"
+		status = http.StatusNotImplemented
+	case errors.Is(err, errAutostartUnsupported):
+		code = "AUTOSTART_UNSUPPORTED"
 		status = http.StatusNotImplemented
 	case errors.Is(err, errIncompatible):
 		code = "INCOMPATIBLE"
@@ -425,6 +476,26 @@ func (s *Server) restart(ctx context.Context) (Status, error) {
 	return s.waitFor(ctx, func(st Status) bool { return st.State == StateReady })
 }
 
+// setAutostart toggles boot auto-start only; it never starts or stops the
+// service, matching the documented "service state and auto-start are
+// independent" contract.
+func (s *Server) setAutostart(ctx context.Context, enabled bool) (Status, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	release, err := s.acquire(ctx)
+	if err != nil {
+		st, _ := s.snapshot()
+		return st, err
+	}
+	defer release()
+
+	if err := s.opts.Adapter.SetAutostart(ctx, enabled); err != nil {
+		st, _ := s.snapshot()
+		return st, err
+	}
+	return s.refresh(ctx)
+}
+
 func (s *Server) fail(err error) (Status, error) {
 	reboot := errors.Is(err, ErrRebootRequired)
 	if reboot {
@@ -510,6 +581,9 @@ func (s *Server) refresh(ctx context.Context) (Status, error) {
 		RebootRequired:   reboot,
 		Progress:         progress,
 		UpdatedAt:        time.Now().UTC(),
+	}
+	if enabled, err := s.opts.Adapter.Autostart(ctx); err == nil {
+		st.Autostart = &enabled
 	}
 
 	switch {

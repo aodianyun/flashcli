@@ -19,6 +19,7 @@ printf 'systemctl %s\n' "$*" >> "$CALL_LOG"
 case "$1" in
   cat) if [ "${CAT_EXIT:-0}" != "0" ]; then echo "${CAT_OUT:-No files found for flashserver.service.}"; fi; exit "${CAT_EXIT:-0}" ;;
   is-active) exit "${ACTIVE_EXIT:-0}" ;;
+  is-enabled) echo "${ENABLED_OUT:-enabled}"; exit "${ENABLED_EXIT:-0}" ;;
   *) exit "${ACTION_EXIT:-0}" ;;
 esac
 `
@@ -35,6 +36,9 @@ echo "line2"
 	}
 	t.Setenv("CALL_LOG", log)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	oldMarker := autostartMarkerPath
+	autostartMarkerPath = filepath.Join(dir, "autostart")
+	t.Cleanup(func() { autostartMarkerPath = oldMarker })
 	return log
 }
 
@@ -55,6 +59,20 @@ func TestSystemdAdapterLifecycle(t *testing.T) {
 			t.Fatalf("lifecycle: %v", err)
 		}
 	}
+	enabled, err := a.Autostart(context.Background())
+	if err != nil || !enabled {
+		t.Fatalf("Autostart = %v, %v", enabled, err)
+	}
+	if err := a.SetAutostart(context.Background(), false); err != nil {
+		t.Fatalf("disable autostart: %v", err)
+	}
+	if err := a.SetAutostart(context.Background(), true); err != nil {
+		t.Fatalf("enable autostart: %v", err)
+	}
+	marker, err := os.ReadFile(autostartMarkerPath)
+	if err != nil || strings.TrimSpace(string(marker)) != "enabled" {
+		t.Fatalf("marker = %q, %v", marker, err)
+	}
 	logs, err := a.Logs(context.Background(), 7)
 	if err != nil || !strings.Contains(logs, "line1") {
 		t.Fatalf("Logs = %q, %v", logs, err)
@@ -69,11 +87,34 @@ func TestSystemdAdapterLifecycle(t *testing.T) {
 		"systemctl start flashserver",
 		"systemctl stop flashserver",
 		"systemctl restart flashserver",
+		"systemctl is-enabled flashserver",
+		"systemctl disable flashserver",
+		"systemctl enable flashserver",
 		"journalctl -u flashserver -n 7 --no-pager",
 	} {
 		if !strings.Contains(string(blob), want) {
 			t.Fatalf("calls missing %q:\n%s", want, blob)
 		}
+	}
+}
+
+func TestSystemdAdapterAutostartStates(t *testing.T) {
+	fakeSystemdTools(t)
+	a := NewAdapter("flashserver", "")
+
+	t.Setenv("ENABLED_OUT", "disabled")
+	t.Setenv("ENABLED_EXIT", "1")
+	if enabled, err := a.Autostart(context.Background()); err != nil || enabled {
+		t.Fatalf("disabled = %v, %v", enabled, err)
+	}
+	t.Setenv("ENABLED_OUT", "static")
+	if enabled, err := a.Autostart(context.Background()); err != nil || enabled {
+		t.Fatalf("static = %v, %v", enabled, err)
+	}
+	t.Setenv("ENABLED_OUT", "weird-state")
+	t.Setenv("ENABLED_EXIT", "0")
+	if _, err := a.Autostart(context.Background()); err == nil {
+		t.Fatal("expected an error for unknown is-enabled output")
 	}
 }
 

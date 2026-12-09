@@ -82,9 +82,15 @@ func agentSystemdUnit(opts Options, binDir string) string {
 	b.WriteString("[Unit]\n")
 	b.WriteString("Description=flashserver local control agent\n")
 	b.WriteString("After=network-online.target flashserver.service\n")
-	b.WriteString("Wants=network-online.target\n\n")
+	b.WriteString("Wants=network-online.target\n")
+	// A control plane that exits is restarted forever; a control plane that
+	// hangs is killed by the watchdog. Neither should leave the desktop without
+	// a fallback for long.
+	b.WriteString("StartLimitIntervalSec=0\n\n")
 	b.WriteString("[Service]\n")
-	b.WriteString("Type=simple\n")
+	b.WriteString("Type=notify\n")
+	b.WriteString("NotifyAccess=main\n")
+	b.WriteString("WatchdogSec=30\n")
 	// The Agent's default lock is $FLASHCLI_HOME/runtime.lock. Without this,
 	// systemd runs it with root's home while setup's --home points at the
 	// service data dir, so the two would not share the cross-process lock.
@@ -130,8 +136,8 @@ func agentSystemdUnit(opts Options, binDir string) string {
 		b.WriteString(" --min-compatible " + opts.MinCompatible)
 	}
 	b.WriteString("\n")
-	b.WriteString("Restart=on-failure\n")
-	b.WriteString("RestartSec=3\n")
+	b.WriteString("Restart=always\n")
+	b.WriteString("RestartSec=2\n")
 	b.WriteString("LimitNOFILE=1048576\n\n")
 	b.WriteString("[Install]\n")
 	b.WriteString("WantedBy=multi-user.target\n")

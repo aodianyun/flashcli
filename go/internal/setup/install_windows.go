@@ -789,16 +789,18 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 	apiURL := agentAPIURL(opts)
 	setupExe, _ := os.Executable()
 	if !opts.DryRun {
-		psQuote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+		args := []string{
+			"--listen", "127.0.0.1:0",
+			"--control-file", control,
+			"--service", opts.ServiceName,
+			"--distro", opts.Distro,
+			"--api-url", apiURL,
+		}
+		args = append(args, agentWindowsArgList(opts, setupExe)...)
 		// Keep the VBScript line short and put the real command in a PowerShell
 		// script. The script is UTF-8 with BOM so Chinese user paths survive.
-		cmdLine := "& " + psQuote(dest) +
-			" --listen 127.0.0.1:0 --control-file " + psQuote(control) +
-			" --service " + psQuote(opts.ServiceName) +
-			" --distro " + psQuote(opts.Distro) +
-			" --api-url " + psQuote(apiURL) +
-			agentWindowsArgs(opts, setupExe) + "\r\n"
-		if err := os.WriteFile(ps1, append([]byte{0xEF, 0xBB, 0xBF}, []byte(cmdLine)...), 0o755); err != nil {
+		script := windowsAgentWatchdogScript(dest, control, args)
+		if err := os.WriteFile(ps1, append([]byte{0xEF, 0xBB, 0xBF}, []byte(script)...), 0o755); err != nil {
 			return err
 		}
 		vbsText := "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
@@ -834,28 +836,93 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 	return nil
 }
 
-// agentWindowsArgs forwards the setup layout to the Windows Agent. The Agent
+// agentWindowsArgList forwards the setup layout to the Windows Agent. The Agent
 // cannot discover a sibling setup binary because it lives under LOCALAPPDATA,
 // so the exact payload path is passed explicitly.
-func agentWindowsArgs(opts Options, setupExe string) string {
-	ps := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-	add := func(flagName, value string) string {
+func agentWindowsArgList(opts Options, setupExe string) []string {
+	var args []string
+	add := func(flagName, value string) {
 		if strings.TrimSpace(value) == "" {
-			return ""
+			return
 		}
-		return " " + flagName + " " + ps(value)
+		args = append(args, flagName, value)
 	}
-	args := add("--setup-bin", setupExe)
-	args += add("--install-bin-dir", opts.BinDir)
-	args += add("--prefix", opts.Prefix)
-	args += add("--home", opts.Home)
-	args += add("--user", opts.User)
-	args += add("--config", opts.ConfigPath)
-	args += add("--addr", opts.Addr)
-	args += add("--min-compatible", opts.MinCompatible)
-	args += add("--control-file-mode", opts.AgentControlFileMode)
-	args += add("--control-file-group", opts.AgentControlFileGroup)
+	add("--setup-bin", setupExe)
+	add("--install-bin-dir", opts.BinDir)
+	add("--prefix", opts.Prefix)
+	add("--home", opts.Home)
+	add("--user", opts.User)
+	add("--config", opts.ConfigPath)
+	add("--addr", opts.Addr)
+	add("--min-compatible", opts.MinCompatible)
+	add("--control-file-mode", opts.AgentControlFileMode)
+	add("--control-file-group", opts.AgentControlFileGroup)
 	return args
+}
+
+// winQuoteArg renders one Windows command-line argument. Start-Process joins
+// -ArgumentList items with spaces and does not quote them itself, so paths such
+// as "C:\Program Files\..." must already carry double quotes.
+func winQuoteArg(arg string) string {
+	if arg == "" {
+		return `""`
+	}
+	if !strings.ContainsAny(arg, " \t\"") {
+		return arg
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	slashes := 0
+	for _, r := range arg {
+		switch r {
+		case '\\':
+			slashes++
+		case '"':
+			b.WriteString(strings.Repeat(`\`, slashes*2+1))
+			b.WriteByte('"')
+			slashes = 0
+		default:
+			b.WriteString(strings.Repeat(`\`, slashes))
+			slashes = 0
+			b.WriteRune(r)
+		}
+	}
+	b.WriteString(strings.Repeat(`\`, slashes*2))
+	b.WriteByte('"')
+	return b.String()
+}
+
+// windowsAgentWatchdogScript supervises the per-user Agent. The old wrapper
+// only restarted an Agent that exited; this loop also probes the loopback
+// /health endpoint and kills an Agent that is alive but wedged.
+func windowsAgentWatchdogScript(exe, control string, args []string) string {
+	ps := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = ps(winQuoteArg(arg))
+	}
+	var b strings.Builder
+	b.WriteString("while ($true) {\r\n")
+	b.WriteString("  $p = Start-Process -FilePath " + ps(exe) +
+		" -ArgumentList @(" + strings.Join(quoted, ", ") +
+		") -PassThru -WindowStyle Hidden\r\n")
+	b.WriteString("  $bad = 0\r\n")
+	b.WriteString("  while (-not $p.HasExited) {\r\n")
+	b.WriteString("    Start-Sleep -Seconds 10\r\n")
+	b.WriteString("    try { $p.Refresh() } catch { break }\r\n")
+	b.WriteString("    if ($p.HasExited) { break }\r\n")
+	b.WriteString("    try {\r\n")
+	b.WriteString("      $c = Get-Content -Raw -LiteralPath " + ps(control) + " | ConvertFrom-Json\r\n")
+	b.WriteString("      Invoke-RestMethod -Uri ($c.control_url + '/health') -TimeoutSec 3 | Out-Null\r\n")
+	b.WriteString("      $bad = 0\r\n")
+	b.WriteString("    } catch { $bad += 1 }\r\n")
+	b.WriteString("    if ($bad -ge 6) {\r\n")
+	b.WriteString("      Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue\r\n")
+	b.WriteString("    }\r\n")
+	b.WriteString("  }\r\n")
+	b.WriteString("  Start-Sleep -Seconds 3\r\n")
+	b.WriteString("}\r\n")
+	return b.String()
 }
 
 // writeUTF16LE writes a Windows Script Host file with a UTF-16LE BOM so paths

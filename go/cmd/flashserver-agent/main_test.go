@@ -16,7 +16,7 @@ func TestParseControlMode(t *testing.T) {
 		want    uint32
 		wantErr bool
 	}{
-		{"", 0o644, false},
+		{"", 0o640, false},
 		{"0600", 0o600, false},
 		{"640", 0o640, false},
 		{"0644", 0o644, false},

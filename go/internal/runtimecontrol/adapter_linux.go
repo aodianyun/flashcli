@@ -5,10 +5,16 @@ package runtimecontrol
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
+
+// autostartMarkerPath mirrors the file read by flashserver's /api/v1/system.
+// It is a variable so tests can redirect it away from /etc.
+var autostartMarkerPath = "/etc/flashserver/autostart"
 
 type systemdAdapter struct {
 	service string
@@ -79,6 +85,35 @@ func (a *systemdAdapter) Stop(ctx context.Context) error {
 func (a *systemdAdapter) Restart(ctx context.Context) error {
 	if out, err := a.run(ctx, "systemctl", "restart", a.service); err != nil {
 		return fmt.Errorf("systemctl restart %s: %w (%s)", a.service, err, string(out))
+	}
+	return nil
+}
+
+func (a *systemdAdapter) Autostart(ctx context.Context) (bool, error) {
+	out, err := a.run(ctx, "systemctl", "is-enabled", a.service)
+	if enabled, known := parseEnabledState(out); known {
+		return enabled, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("systemctl is-enabled %s: %w (%s)", a.service, err, string(out))
+	}
+	return false, fmt.Errorf("systemctl is-enabled %s: unexpected output %q", a.service, strings.TrimSpace(string(out)))
+}
+
+func (a *systemdAdapter) SetAutostart(ctx context.Context, enabled bool) error {
+	action := "disable"
+	marker := "disabled\n"
+	if enabled {
+		action = "enable"
+		marker = "enabled\n"
+	}
+	if out, err := a.run(ctx, "systemctl", action, a.service); err != nil {
+		return fmt.Errorf("systemctl %s %s: %w (%s)", action, a.service, err, string(out))
+	}
+	// The marker only feeds /api/v1/system; a failure here must not undo a
+	// successful systemd change.
+	if err := os.MkdirAll(filepath.Dir(autostartMarkerPath), 0o755); err == nil {
+		_ = os.WriteFile(autostartMarkerPath, []byte(marker), 0o644)
 	}
 	return nil
 }
