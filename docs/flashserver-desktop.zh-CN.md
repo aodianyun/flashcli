@@ -220,8 +220,11 @@ flashserver（`/api/v1/*`）读取，只在内存中用于展示。下面这些�
 服务的启动/停止与开机启动优先走本地 `flashserver-agent`（Linux：
 `/run/flashcli/control.json`，`0640`、组 `flashcli`；Windows：
 `%LOCALAPPDATA%\flashcli-desktop\agent\control.json`）。Agent 每次重启都会换随机端口和
-token，因此桌面端每次操作都重新读取该文件，并在连接失败或 `401` 时重试一次。Agent
-缺失、停止、卡死或版本过旧时，回退到 `systemctl`（Linux 用 `pkexec`，Windows 用
-`wsl.exe -u root`）；开机启动回退到 `flashserver-setup --enable-autostart`。用户不在
-`flashcli` 组时会明确提示重新登录或执行 `usermod -aG flashcli`。5 秒健康检查保证显示
-状态准确。
+token，因此桌面端每次操作都重新读取该文件，并在连接失败或 `401` 时短暂重试。Windows
+上“停止服务时同时关闭 WSL 发行版”会作为
+`POST /v1/runtime/stop {"close_wsl":true|false}` 传给 Agent；停止总会结束 keepalive，
+只有 `close_wsl` 才会终止发行版。Agent 缺失、停止、卡死或版本过旧时，回退到
+`systemctl`（Linux 用 `pkexec`，Windows 用 `wsl.exe -u root`）；开机启动回退到
+`flashserver-setup --enable-autostart`。只有回退路径才会由桌面端自己执行
+`wsl --terminate`。用户不在 `flashcli` 组时会明确提示重新登录或执行
+`usermod -aG flashcli`。5 秒健康检查保证显示状态准确。

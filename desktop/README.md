@@ -107,12 +107,15 @@ is downloaded and executed, `.deb`/`.rpm` are installed through `pkexec`;
 - Service control is platform-specific. The desktop first uses the per-user
   local Agent (`%LOCALAPPDATA%\flashcli-desktop\agent\control.json` on Windows,
   `/run/flashcli/control.json` on Linux), re-reading the endpoint because the
-  port and token rotate on every Agent restart; it retries once on a connection
-  failure or `401`. When the Agent is unavailable it falls back to
-  `wsl.exe -d <distro> -u root systemctl ...` on Windows or `systemctl` through
-  `pkexec` on Linux, and to `flashserver-setup --enable-autostart/--disable-autostart`
-  for auto-start. Long operations use a modal progress overlay plus a result
-  toast; the elevated console is hidden.
+  port and token rotate on every Agent restart; it retries briefly on a connection
+  failure or `401`. On Windows the stop checkbox is forwarded as
+  `POST /v1/runtime/stop {"close_wsl":true|false}`; stopping always ends the
+  keepalive, and only `close_wsl` terminates the distro. When the Agent is
+  unavailable it falls back to `wsl.exe -d <distro> -u root systemctl ...` on
+  Windows or `systemctl` through `pkexec` on Linux, and to
+  `flashserver-setup --enable-autostart/--disable-autostart` for auto-start;
+  only that direct fallback runs `wsl --terminate` itself. Long operations use a
+  modal progress overlay plus a result toast; the elevated console is hidden.
 - Settings live in `%LOCALAPPDATA%\flashcli-desktop\settings.json` on Windows and `~/.config/flashcli-desktop/settings.json` on Linux (theme; Windows also stores `wsl_ports`/`stop_wsl`); a UTF-8 BOM is tolerated.
 
 ## Keyboard

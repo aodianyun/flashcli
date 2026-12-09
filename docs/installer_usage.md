@@ -80,6 +80,8 @@ GET  /v1/runtime/logs
 ```
 
 Use the token from the control endpoint file. The endpoint binds loopback only.
+On Windows `POST /v1/runtime/stop` also accepts `{"close_wsl":true}` to terminate
+the WSL distribution after the service is confirmed stopped.
 
 ## 5. Upgrade and uninstall
 

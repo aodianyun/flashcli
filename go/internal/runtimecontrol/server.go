@@ -221,9 +221,16 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use POST")
 		return
 	}
+	var req struct {
+		CloseWSL bool `json:"close_wsl"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "body must be empty or {\"close_wsl\":true|false}")
+		return
+	}
 	ctx, cancel := s.operationContext()
 	defer cancel()
-	st, err := s.stop(ctx)
+	st, err := s.stop(ctx, req.CloseWSL)
 	if err != nil {
 		s.operationError(w, err, st)
 		return
@@ -427,7 +434,7 @@ func (s *Server) start(ctx context.Context) (Status, error) {
 	return s.waitFor(ctx, func(st Status) bool { return st.State == StateReady })
 }
 
-func (s *Server) stop(ctx context.Context) (Status, error) {
+func (s *Server) stop(ctx context.Context, closeWSL bool) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	release, err := s.acquire(ctx)
@@ -444,13 +451,29 @@ func (s *Server) stop(ctx context.Context) (Status, error) {
 	if !st.ServiceInstalled {
 		return st, errNotInstalled
 	}
-	if !st.ServiceActive {
-		return st, nil
+	if st.ServiceActive {
+		if err := s.opts.Adapter.Stop(ctx); err != nil {
+			return s.fail(err)
+		}
+		st, err = s.waitFor(ctx, func(st Status) bool { return !st.ServiceActive })
+		if err != nil {
+			return st, err
+		}
+	} else {
+		// The service is already stopped, but a stop request still ends the
+		// keepalive session (Stop is idempotent on the unit).
+		if err := s.opts.Adapter.Stop(ctx); err != nil {
+			return s.fail(err)
+		}
 	}
-	if err := s.opts.Adapter.Stop(ctx); err != nil {
-		return s.fail(err)
+	if closeWSL {
+		// Must run after the stopped state is confirmed: any systemctl probe
+		// would start the WSL distro again.
+		if err := s.opts.Adapter.CloseHost(ctx); err != nil {
+			return st, err
+		}
 	}
-	return s.waitFor(ctx, func(st Status) bool { return !st.ServiceActive })
+	return st, nil
 }
 
 func (s *Server) restart(ctx context.Context) (Status, error) {

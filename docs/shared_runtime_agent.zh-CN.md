@@ -37,7 +37,7 @@ GET  /health                        （免鉴权存活检查，不读取服务�
 GET  /v1/runtime/status
 POST /v1/runtime/ensure
 POST /v1/runtime/start
-POST /v1/runtime/stop
+POST /v1/runtime/stop           body 可选：{"close_wsl":true|false}
 POST /v1/runtime/restart
 POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
@@ -47,6 +47,10 @@ GET  /v1/runtime/logs
 `/health` 只返回 `{status, schema, version, pid}`，不调用 systemd；桌面端或 systemd
 watchdog 无需读取 token 即可发现卡死的 Agent。`autostart` 只切换开机启动，不启动或
 停止正在运行的服务；适配器无法报告时 `status.autostart` 会省略。
+
+Windows 上 `stop` 总是停止 systemd unit 并结束 `sleep infinity` keepalive；
+`{"close_wsl":true}` 会在确认服务已停止后额外终止 WSL 发行版（否则后续 systemctl
+探测会把发行版重新拉起）。Linux 上 `close_wsl` 为空操作。
 
 `ensure` 在 Agent 配置了 setup 二进制时，会通过 `flashserver-setup` 安装缺失的运行时，然后启动并等待 `/health`；没有 setup 二进制则返回 `NOT_INSTALLED`，宿主需先运行一次平台安装包。当 setup 以退出码 **3** 结束（Windows 需要重启才能完成 WSL2 启用）时，操作返回 `REBOOT_REQUIRED`，状态为 `reboot_required`，直到运行时恢复健康；宿主应提示用户重启后重试，而不是按安装失败处理。
 
@@ -141,7 +145,7 @@ flashserver-embed-windows-amd64.zip
   仅受信任的单用户主机可使用 `0644`。组/全局可写模式会被拒绝。组成员关系只对新会话
   生效，因此新安装会提示用户注销后重新登录一次。
 - Windows 上文件继承按用户的 `%LOCALAPPDATA%` ACL。
-- 桌面端必须把端点文件当作缓存：每次操作重新读取；连接失败或 `401` 后重读并重试一次
+- 桌面端必须把端点文件当作缓存：每次操作重新读取；连接失败或 `401` 后短暂重读重试
   （Agent 重启会换随机端口和 token）；Agent 持续不可用时回退到平台服务命令。
 - 只接受固定操作，不接受任意命令或路径。
 - Linux 共享范围为整机；Windows 因 WSL 按用户注册，共享范围为当前用户。

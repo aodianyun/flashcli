@@ -90,6 +90,20 @@ func (a *wslAdapter) Stop(ctx context.Context) error {
 	if out, err := a.run(ctx, "systemctl", "stop", a.service); err != nil {
 		return fmt.Errorf("wsl systemctl stop %s: %w (%s)", a.service, err, string(out))
 	}
+	// End the keepalive session so a stopped service does not keep the distro
+	// alive forever. pkill exits non-zero when no keepalive is running.
+	_, _ = a.run(ctx, "pkill", "-f", "sleep infinity")
+	return nil
+}
+
+// CloseHost terminates the WSL distribution. It is called only after the
+// service is confirmed stopped: any systemctl probe would start the distro
+// again.
+func (a *wslAdapter) CloseHost(ctx context.Context) error {
+	out, err := a.runHost(ctx, wslExe(), "--terminate", a.distro)
+	if err != nil {
+		return fmt.Errorf("wsl --terminate %s: %w (%s)", a.distro, err, string(out))
+	}
 	return nil
 }
 

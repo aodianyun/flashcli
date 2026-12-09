@@ -1239,6 +1239,11 @@ fn agent_retry_and_fallback_policy() {
     assert!(AgentError::Unauthorized.retryable());
     assert!(AgentError::Unavailable("x".into()).retryable());
     assert!(!AgentError::Missing.retryable());
+
+    assert!(stop_fallback_allowed(&AgentError::Failed("x".into())));
+    assert!(stop_fallback_allowed(&AgentError::Missing));
+    assert!(!stop_fallback_allowed(&AgentError::Busy("x".into())));
+    assert!(!stop_fallback_allowed(&AgentError::NotInstalled("x".into())));
 }
 
 #[test]

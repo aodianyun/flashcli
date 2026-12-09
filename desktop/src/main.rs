@@ -9395,7 +9395,7 @@ fn agent_request(
     }
 }
 
-/// Read the endpoint fresh and retry once when the Agent restarted underneath
+/// Read the endpoint fresh and retry briefly when the Agent restarted underneath
 /// us (new random port + token). A status probe is short; a start can wait for
 /// the Agent's 30s health window.
 fn agent_call(
@@ -9453,11 +9453,11 @@ fn start_service_via_agent() -> Result<String, AgentError> {
     }
 }
 
-fn stop_service_via_agent() -> Result<String, AgentError> {
+fn stop_service_via_agent(close_wsl: bool) -> Result<String, AgentError> {
     let value = agent_call(
         "POST",
         "/v1/runtime/stop",
-        Some(&serde_json::json!({})),
+        Some(&serde_json::json!({ "close_wsl": close_wsl })),
         30,
     )?;
     match value["state"].as_str().unwrap_or("") {
@@ -9514,22 +9514,33 @@ fn start_service() -> Result<String, String> {
     }
 }
 
+fn stop_fallback_allowed(err: &AgentError) -> bool {
+    // A Failed stop may be a close-WSL or systemctl hiccup; the direct path is
+    // idempotent and can finish the job. Busy/NotInstalled stay deliberate.
+    err.fallback_allowed() || matches!(err, AgentError::Failed(_))
+}
+
 fn stop_service(stop_wsl: bool) -> Result<String, String> {
     let mut stopped = false;
-    match stop_service_via_agent() {
+    match stop_service_via_agent(stop_wsl) {
         Ok(_) => stopped = true,
         Err(err) => {
             if matches!(err, AgentError::Timeout) {
                 for _ in 0..10 {
                     if !api_healthy() {
-                        stopped = true;
+                        // The Agent's operation is detached from the HTTP
+                        // request; a retry is idempotent and makes sure the
+                        // close_wsl decision reaches it.
+                        if stop_service_via_agent(stop_wsl).is_ok() {
+                            stopped = true;
+                        }
                         break;
                     }
                     std::thread::sleep(Duration::from_secs(1));
                 }
             }
             if !stopped {
-                if !err.fallback_allowed() {
+                if !stop_fallback_allowed(&err) {
                     return Err(err.hint());
                 }
                 return match stop_service_direct(stop_wsl) {
@@ -9539,17 +9550,11 @@ fn stop_service(stop_wsl: bool) -> Result<String, String> {
             }
         }
     }
-    #[cfg(windows)]
-    {
-        // Stopping always ends the keepalive session; closing the WSL distro
-        // is the separate checkbox.
-        let _ = run_wsl(&["pkill", "-f", "sleep infinity"]);
-        if stop_wsl {
-            terminate_wsl();
-            return Ok("服务已停止，WSL 已关闭".into());
-        }
+    if cfg!(windows) && stop_wsl {
+        Ok("服务已停止，WSL 已关闭".into())
+    } else {
+        Ok("服务已停止".into())
     }
-    Ok("服务已停止".into())
 }
 
 fn set_autostart(enabled: bool) -> Result<String, String> {

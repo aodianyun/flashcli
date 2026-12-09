@@ -73,7 +73,8 @@ GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-使用控制端点文件中的 token。端点只绑定 loopback。
+使用控制端点文件中的 token。端点只绑定 loopback。Windows 上
+`POST /v1/runtime/stop` 还接受 `{"close_wsl":true}`，在确认服务停止后终止 WSL 发行版。
 
 ## 5. 升级与卸载
 
