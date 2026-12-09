@@ -910,7 +910,8 @@ paths:
         One row per external FlashHub model id. A model can be served by several
         published bundle repos and the cache can hold a previous publish next to
         the current one; `bundle_ref` is the ref the daemon currently routes to
-        and the other cached refs stay internal.
+        and the other cached refs stay internal. `requested`/`version_pinned`
+        expose the model-id form a resync should use.
       responses:
         '200':
           description: Model cache
@@ -1977,6 +1978,12 @@ components:
       type: object
       properties:
         model: { type: string, description: Normalized external model id (namespace/model:version) }
+        requested:
+          type: string
+          description: External model id as originally requested (versionless namespace/model or pinned namespace/model:version). Display-only help for resync; requests must still send a model id.
+        version_pinned:
+          type: boolean
+          description: Whether `requested` carries an explicit version. A versionless row resyncs to the current default version; a pinned row keeps its version.
         bundle_ref:
           type: string
           description: Resolved internal bundle ref. Display/diagnostics only; requests never accept it.

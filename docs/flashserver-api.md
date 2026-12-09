@@ -99,6 +99,9 @@ request means latest and a versioned request is exact. One identity has exactly
 one active ref, so the list returns one row per model+version; `bundle_ref` is
 the ref the daemon currently routes to (the alias-cache target, otherwise the
 newest complete cached ref). `repo` is not part of the identity or cache key.
+Each row also carries `requested` (the external id as originally requested) and
+`version_pinned`, so a resync keeps a pinned version and only re-resolves a
+versionless id to the current default version.
 The list is scoped to the current device tag; legacy markers without a tag are
 accepted as current, and caches from another device are hidden but remain on
 disk until cleaned by model id. They also include a `capabilities`

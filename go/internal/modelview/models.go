@@ -28,6 +28,14 @@ type Model struct {
 	BundleRef string `json:"bundle_ref,omitempty"`
 	// Ref is the internal bundle ref (cache/routing key); never JSON.
 	Ref string `json:"-"`
+	// Requested is the external model id as it was originally requested: the
+	// versionless namespace/model, or the pinned namespace/model:version. It is
+	// display-only help for resync; requests must still use a model id.
+	Requested string `json:"requested,omitempty"`
+	// VersionPinned reports whether Requested carries an explicit version.
+	VersionPinned bool `json:"version_pinned,omitempty"`
+	// Marker is the raw bundle marker, kept for identity/request-form derivation.
+	Marker map[string]any `json:"-"`
 	// Refs lists every cached bundle ref that maps to this external model id.
 	// A FlashHub model can have several published bundle repos (and the local
 	// cache can hold a previous and a current one); the list shows one row per
@@ -95,6 +103,7 @@ func modelRows(rows []host.BundleRow) []Model {
 			DeviceTag:     row.DeviceTag,
 			BundleRef:     row.Ref,
 			Ref:           row.Ref,
+			Marker:        row.Marker,
 			CacheKey:      row.CacheKey,
 			Variant:       row.Variant,
 			BundleCached:  row.BundleCached,
@@ -155,12 +164,42 @@ func buildModels(raw []Model) []Model {
 		best.ModelID = normalizedModelID(key.name, key.version)
 		best.ModelName = key.name
 		best.ModelVersion = key.version
+		best.Requested, best.VersionPinned = requestedForm(best.Marker, key.name, key.version, best.Ref)
 		best.Refs = ordered
 		best.RefStates = states
 		out = append(out, best)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ModelID < out[j].ModelID })
 	return out
+}
+
+// requestedForm returns the external model id as the user originally requested
+// it and whether that id pinned a version. The current versionless alias wins
+// (it shows where the model id routes now); otherwise the marker's recorded
+// requested ids decide, defaulting to the normalized pinned id.
+func requestedForm(marker map[string]any, name, version, ref string) (string, bool) {
+	name = strings.TrimSpace(name)
+	version = strings.TrimSpace(version)
+	if name == "" {
+		return "", false
+	}
+	aliasRef := modelref.LookupRefForRequested(modelref.DefaultCachePath(), name)
+	if aliasRef == "" && version != "" {
+		// No versionless cursor: fall back to the marker's recorded requested
+		// ids (legacy markers have no alias entry).
+		for _, raw := range host.MarkerModelIDs(marker) {
+			if n, v, ok := splitModelID(raw); ok && n == name && v == "" {
+				return name, false
+			}
+		}
+	}
+	if aliasRef == ref && aliasRef != "" {
+		return name, false
+	}
+	if version == "" {
+		return name, true
+	}
+	return name + ":" + version, true
 }
 
 // normalizedModelID joins the external model name and version.

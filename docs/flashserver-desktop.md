@@ -26,14 +26,17 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   model id, bundle ref, upstream model/source/revision mapping, capabilities,
   owned_by, sizes, variant, and cache paths. A cached
   model also offers **更多 → 重新同步**. It asks for confirmation: the
-  default-checked **重新从 FlashHub 解析该模型** option re-resolves
-  the FlashHub model id (bypassing the cached alias, which otherwise persists)
-  and pulls a new
-  default version when one exists; other cached versions stay listed. If the same
-  model+version resolves to a different ref, the old ref is replaced when it is
-  not loaded/busy. Without it,
-  the current model version is force-re-downloaded as a repair for a mutable
-  revision, not as a version update. The **加载** field in
+  default-checked **重新从 FlashHub 解析该模型** option re-resolves the model id
+  using the form it was originally requested with (`requested`): a versionless
+  id resolves to the current default version, a pinned id keeps its version.
+  Other cached versions stay listed. If the same model+version resolves to a
+  different ref, the old ref is replaced when it is not loaded/busy. The
+  **强制重新校验并重新下载（force）** box is off by default; an already-ready
+  target only updates the alias/plan. Without re-resolution, the current model
+  version is re-pulled as a repair for a mutable revision, not as a version
+  update. When a versionless resync moves to a new version, the completion
+  prompt offers to clean the superseded old version (it is never deleted
+  implicitly). The **加载** field in
   the local list takes a FlashHub model id (`namespace/model[:version]`) or a cached
   model name; a cached name resolves to its model id, and unknown
   values go to the server for hub resolution. 使用 → **请求测试**
@@ -196,7 +199,7 @@ process (`-Flow`):
 
 | Flow | What it proves |
 |------|----------------|
-| `preload` | Resync confirmation (forced preload; the default FlashHub option re-resolves the model publish), a real repair pull (one weight file removed, then the detail `加载` button), and manual load by model name. |
+| `preload` | Resync confirmation (force only when the verify box is checked; the default FlashHub option re-resolves the recorded model-id form), a real repair pull (one weight file removed, then the detail `加载` button), and manual load by model name. |
 | `models` | Unloaded model: detail → options (`恢复默认`/`保存`/close). |
 | `unload` | Resident disposable model: unload dialog cancel; a real stop/delete with a non-cancel mode. |
 | `app` | Real application lifecycle: list → select → install (daemon job; the external npm installer is skipped through the product's "skip script" path) → configure (first run) → configure (rerun) → uninstall → reinstall → configure → uninstall. The full-log dialog, setup dialog, and uninstall dialog are all clicked. |
