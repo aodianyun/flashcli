@@ -63,6 +63,47 @@ func TestCacheAcceptsUntaggedLegacyFile(t *testing.T) {
 	}
 }
 
+func TestCacheForgetRefsDropsDanglingAliases(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "model-aliases.json")
+	c := OpenCache(path, "flc_first")
+	c.Put("ns/model", "", CacheEntry{Ref: "flashrt/old:1.0.0", ModelName: "ns/model", Version: "1.0.0"})
+	c.Put("ns/model:1.0.0", "", CacheEntry{Ref: "flashrt/old:1.0.0", ModelName: "ns/model", Version: "1.0.0"})
+	c.Put("ns/other", "", CacheEntry{Ref: "xym/other:1.0.0", ModelName: "ns/other", Version: "1.0.0"})
+
+	if got := c.ForgetRefs("flashrt/old:1.0.0", " "); got != 2 {
+		t.Fatalf("forget removed %d entries, want 2", got)
+	}
+	if _, ok := c.Get("ns/model", ""); ok {
+		t.Fatal("versionless alias still present")
+	}
+	if _, ok := c.Get("ns/model:1.0.0", ""); ok {
+		t.Fatal("versioned alias still present")
+	}
+	if got, ok := c.Get("ns/other", ""); !ok || got.Ref != "xym/other:1.0.0" {
+		t.Fatalf("unrelated alias = %+v ok=%v", got, ok)
+	}
+
+	// A fresh process sees the removal on disk.
+	if got := OpenCache(path, "flc_first").ForgetRefs("flashrt/old:1.0.0"); got != 0 {
+		t.Fatalf("already forgotten = %d", got)
+	}
+}
+
+func TestCacheForgetRefsKeepsAnotherDevicesFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "model-aliases.json")
+	first := OpenCache(path, "flc_first")
+	first.Put("ns/model", "", CacheEntry{Requested: "ns/model", ModelName: "ns/model", Version: "1.0.0", Ref: "xym/old:1.0.0"})
+
+	// A forget from another device must not replace that device's file with an
+	// empty cache written under the wrong tag.
+	if got := OpenCache(path, "flc_second").ForgetRefs("xym/old:1.0.0"); got != 0 {
+		t.Fatalf("foreign forget removed %d entries", got)
+	}
+	if got, ok := OpenCache(path, "flc_first").Get("ns/model", ""); !ok || got.Ref != "xym/old:1.0.0" {
+		t.Fatalf("first device cache = %+v ok=%v", got, ok)
+	}
+}
+
 func TestCacheSeesAnotherWriter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "model-aliases.json")
 	c1 := OpenCache(path, "flc_first")

@@ -254,11 +254,18 @@ GET  /api/v1/logs                   logs
 
 - App endpoints do **not** expose model start/stop. `app install`/`prepare`
   may preload default model ids; inference is always through `/v1`.
+  App-driven preparation uses the same preload job and state as
+  `POST /api/v1/models/preload`: the model appears with `preload: preloading`
+  in `/api/v1/models`, its progress is the same model job, and unload/clean
+  treat it as in progress.
 - `GET /api/v1/models` returns one normalized row per `(model, version)`.
   A versionless id means latest, a versioned id is exact; one identity has one
   active ref. `bundle_ref` is the aliased/current ref and `repo` is not part of
-  the identity or cache key. Clean with a version removes that version; clean
-  without a version removes every cached version.
+  the identity or cache key. Each row also exposes the display-only `requested`
+  (the model-id form originally requested) and `version_pinned`, so a resync
+  keeps a pinned version and only re-resolves a versionless id. Clean with a
+  version removes that version; clean without a version removes every cached
+  version. Clean also drops the model aliases that point at the removed refs.
 - Management API requires the flashserver token when configured.
 
 ## 5. Preload and unload
@@ -314,6 +321,11 @@ POST /api/v1/models/unload
 - Shared bundle trees, weights, and runtime/venv are retained when another
   cached ref still uses them; the response reports `shared_bundle`,
   `shared_weights`, and `shared_runtime`.
+- Unload is local-first: refs come from the cached markers/alias (and a pending
+  preload intent); it never calls FlashHub. A versionless id targets the ref it
+  currently routes to (the alias, otherwise the newest cached version). It also
+  drops the model aliases that point at the deleted ref, so the next prepare
+  resolves the model id through FlashHub instead of recreating the removed ref.
 - Unload is synchronous: the response reports `removed` and `freed_bytes` after
   deletion. A large cache can make the request take a while.
 

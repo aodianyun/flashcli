@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
 	"strings"
 
@@ -58,21 +57,19 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 		requested := modelID
 		// Local-first: clean the cached refs for this identity without requiring
 		// the catalog. A versionless id selects every cached version; a
-		// versioned id selects only that version.
-		refs := modelview.ModelRefs(modelID)
+		// versioned id selects only that version. Pending preload intents are
+		// included even before their marker exists.
+		refs := s.localModelRefs(modelID)
 		if len(refs) == 0 {
-			resolved, fail := s.resolveManagementModel(r.Context(), r, modelID)
-			if fail != nil {
-				results = append(results, cleanResult{Model: modelID, Skipped: fail.Code})
-				continue
-			}
-			requested = resolved.Requested
-			refs = []string{resolved.Ref}
+			results = append(results, cleanResult{Model: modelID, Skipped: "not_cached"})
+			serverLogf("clean %s skipped: not_cached", modelID)
+			continue
 		}
 		skip := ""
 		removed := false
 		var freed int64
 		var sharedBundle, sharedWeights bool
+		removedRefs := make([]string, 0, len(refs))
 		for _, ref := range refs {
 			switch {
 			case store.state(ref) == preloadLoading:
@@ -98,6 +95,7 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 					// show a row in the model view. Cleaning it removes that
 					// intent.
 					store.remove(ref)
+					removedRefs = append(removedRefs, ref)
 					removed = true
 					continue
 				}
@@ -107,11 +105,13 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			store.remove(ref)
+			removedRefs = append(removedRefs, ref)
 			removed = res.Removed || removed
 			freed += res.FreedBytes
 			sharedBundle = sharedBundle || res.SharedBundle
 			sharedWeights = sharedWeights || res.SharedWeights
 		}
+		s.forgetAliases(r.Context(), removedRefs...)
 		if removed {
 			total += freed
 			serverLogf("clean %s removed=true freed=%d", requested, freed)

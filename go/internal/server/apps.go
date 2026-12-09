@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,7 +12,10 @@ import (
 
 	"github.com/aodianyun/flashcli/go/internal/apps"
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
+	"github.com/aodianyun/flashcli/go/internal/host"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/paths"
+	refpkg "github.com/aodianyun/flashcli/go/internal/ref"
 )
 
 // appService returns the shared application service (tests may override it).
@@ -29,7 +33,70 @@ func (s *Server) appService() *apps.Service {
 	// App installs must use the same device-scoped alias cache as the gateway.
 	svc.DeviceID = func(ctx context.Context) string { return s.deviceQueryID(ctx) }
 	svc.Busy = func(ref string) bool { return s.modelBusyOrPreloading(ref) }
+	// Model preparation from an app must go through the same shared preload
+	// flow as the model page: one preload job/state, the same /api/v1/models
+	// display, and the same unload/clean blocking.
+	basePrepare := svc.Prepare
+	svc.Prepare = func(ctx context.Context, modelID, refStr string) error {
+		if !refpkg.IsFlashHub(refStr) {
+			return basePrepare(ctx, modelID, refStr)
+		}
+		return s.prepareAppModel(ctx, svc, modelID, refStr)
+	}
 	return svc
+}
+
+// prepareAppModel runs one app-driven model preparation through the shared
+// preload flow and waits for it. Progress goes to the app job output; the
+// preload store/job makes the model page and management API show the exact same
+// "preloading" state as a manual preload.
+func (s *Server) prepareAppModel(ctx context.Context, svc *apps.Service, modelID, refStr string) error {
+	ns, model, version, err := modelref.Split(strings.TrimSpace(modelID))
+	name := ""
+	if err == nil {
+		name = ns + "/" + model
+	}
+	if version == "" {
+		if _, _, resolvedVersion, refErr := modelref.Split(refStr); refErr == nil {
+			version = resolvedVersion
+		}
+	}
+	deviceID := ""
+	if svc.DeviceID != nil {
+		deviceID = svc.DeviceID(ctx)
+	}
+	deviceTag := modelref.DeviceTag(deviceID)
+	ready, jobID, err := s.ensurePreloadProgress(ctx, modelID, refStr, name, version, deviceTag,
+		svc.Busy != nil, false, func(ev host.PullEvent) {
+			if svc.Out != nil {
+				fmt.Fprintf(svc.Out, "  %-8s %s\n", ev.Phase, ev.Message)
+			}
+		})
+	if err != nil {
+		return err
+	}
+	if ready || jobID == "" {
+		return nil
+	}
+	job, ok := s.Jobs.Get(jobID)
+	if !ok {
+		return nil
+	}
+	select {
+	case <-job.done:
+		if job.state() != "done" {
+			if job.Error != "" {
+				return errors.New(job.Error)
+			}
+			return context.Canceled
+		}
+		return nil
+	case <-ctx.Done():
+		// The app job was canceled: stop the shared preload job instead of
+		// letting it write after the app operation is gone.
+		s.cancelPreloadJob(refStr)
+		return ctx.Err()
+	}
 }
 
 // gatewayBaseURL is the OpenAI gateway URL handed to installed applications.

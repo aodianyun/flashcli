@@ -148,7 +148,7 @@ latest，带版本为精确匹配；`/api/v1/models` 每个身份返回一行规
 ## 10. 缓存
 
 网关与应用安装共用同一个解析器和 alias 缓存：`$FLASHCLI_HOME/flashserver/model-aliases.json`。只有 flashserver 解析 model id，因此只有 daemon 推导 `device_id`（或使用 `FLASHCLI_DEVICE_ID`）并限定缓存作用域；拿不到 device id 时禁用缓存，而不是复用没有设备作用域的条目。CLI 基于 bundle ref、不解析 model id，也不读写该缓存。alias 缓存不是设备身份，可安全删除；它只存不可逆的 device tag，不存 device_id。缓存 key 为规范化 model name + version + device tag；repo hint 只用于诊断，不参与 key；device_id 变化时失效。没有 device tag 的旧 alias 文件会被接受一次，并在下次保存时写入当前 tag；不同且非空的 tag 仍会使其失效。别名会跨重启保留；`namespace/model` 会一直解析到已存储的
-bundle ref，直到显式 `refresh=true`（桌面重新同步选项）、device_id 变化或删除别名文件。一个 model version 只有一个 active bundle ref；`GET /api/v1/models` 每个 `(model_name, version)` 返回一行规范化结果；clean 带版本只删该版本，不带版本删该 model 的所有版本；resync 可以替换同一身份的 ref。列表按当前 device tag 过滤；没有 tag 的旧 marker 视为当前设备，其他 device 的缓存会保留在磁盘上，直到按 model id 清理。
+bundle ref，直到显式 `refresh=true`（桌面重新同步选项）、device_id 变化、删除别名文件，或卸载/清理对应缓存 ref（两者都会清掉指向被删 ref 的别名）。一个 model version 只有一个 active bundle ref；`GET /api/v1/models` 每个 `(model_name, version)` 返回一行规范化结果；clean 带版本只删该版本，不带版本删该 model 的所有版本；resync 可以替换同一身份的 ref。列表按当前 device tag 过滤；没有 tag 的旧 marker 视为当前设备，其他 device 的缓存会保留在磁盘上，直到按 model id 清理。
 
 ## 11. 从旧版本升级
 

@@ -267,6 +267,41 @@ func (c *Cache) Put(requested, version string, entry CacheEntry) {
 	c.saveLocked()
 }
 
+// ForgetRefs removes every alias entry that points at one of refs and returns
+// how many were dropped. Callers run it after deleting a cached bundle ref
+// (unload/clean) so the next resolution goes back to FlashHub instead of
+// returning a dangling ref. A device change already invalidates the whole
+// cache; this covers an explicit removal for the current device.
+func (c *Cache) ForgetRefs(refs ...string) int {
+	if c == nil || c.disabled {
+		return 0
+	}
+	wanted := make(map[string]bool, len(refs))
+	for _, item := range refs {
+		if ref := strings.TrimSpace(item); ref != "" {
+			wanted[ref] = true
+		}
+	}
+	if len(wanted) == 0 {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.loadLocked()
+	removed := 0
+	for key, entry := range c.entries {
+		if wanted[strings.TrimSpace(entry.Ref)] {
+			delete(c.entries, key)
+			removed++
+		}
+	}
+	// The on-disk file is the source of truth: another writer may have added
+	// entries since this view was loaded, so deletion must also filter the
+	// merged result instead of relying on saveLocked's add-only merge.
+	c.saveDroppingLocked(wanted)
+	return removed
+}
+
 func (c *Cache) loadLocked() {
 	if !c.loaded {
 		c.entries = map[string]CacheEntry{}
@@ -312,18 +347,40 @@ func (c *Cache) loadLocked() {
 }
 
 func (c *Cache) saveLocked() {
-	// The daemon and app installs share this file. Merge entries written by
-	// another process since this view was loaded instead of replacing them.
+	c.saveDroppingLocked(nil)
+}
+
+// saveDroppingLocked persists c.entries plus entries written by another process
+// since this view was loaded. Refs in drop are removed from both the in-memory
+// view and the on-disk copy, so an explicit forget survives the merge (the
+// plain merge is add-only).
+func (c *Cache) saveDroppingLocked(drop map[string]bool) {
 	merged := make(map[string]CacheEntry, len(c.entries))
+	diskTag := ""
 	if blob, err := os.ReadFile(c.path); err == nil {
 		var file CacheFile
-		if json.Unmarshal(blob, &file) == nil && (file.DeviceTag == "" || file.DeviceTag == c.deviceTag) {
-			for key, entry := range file.Models {
-				merged[key] = entry
+		if json.Unmarshal(blob, &file) == nil {
+			diskTag = file.DeviceTag
+			if file.DeviceTag == "" || file.DeviceTag == c.deviceTag {
+				for key, entry := range file.Models {
+					if drop[strings.TrimSpace(entry.Ref)] {
+						continue
+					}
+					merged[key] = entry
+				}
 			}
 		}
 	}
+	// A forget must not replace another device's alias file with our (empty)
+	// view: that cache is already invalid for this device and will be rewritten
+	// by the first Put on the new device.
+	if drop != nil && diskTag != "" && diskTag != c.deviceTag {
+		return
+	}
 	for key, entry := range c.entries {
+		if drop[strings.TrimSpace(entry.Ref)] {
+			continue
+		}
 		merged[key] = entry
 	}
 	blob, err := json.MarshalIndent(CacheFile{

@@ -411,6 +411,13 @@ type preloadRequest struct {
 // assets are complete, or a background job id while preparing. The check is
 // local-first; the job owns any network work.
 func (s *Server) ensurePreload(ctx context.Context, modelID, refStr, modelName, modelVersion, deviceTag string, replace, force bool) (ready bool, jobID string, err error) {
+	return s.ensurePreloadProgress(ctx, modelID, refStr, modelName, modelVersion, deviceTag, replace, force, nil)
+}
+
+// ensurePreloadProgress is ensurePreload with an optional progress hook. The
+// hook runs in addition to the preload job's own events; the app prepare flow
+// uses it to keep its job log while sharing the same preload state/job.
+func (s *Server) ensurePreloadProgress(ctx context.Context, modelID, refStr, modelName, modelVersion, deviceTag string, replace, force bool, onEvent func(host.PullEvent)) (ready bool, jobID string, err error) {
 	if strings.TrimSpace(modelName) != "" && strings.TrimSpace(modelVersion) != "" {
 		modelID = modelName + ":" + modelVersion
 	}
@@ -463,6 +470,9 @@ func (s *Server) ensurePreload(ctx context.Context, modelID, refStr, modelName, 
 			Busy:          s.modelBusyOrPreloading,
 			Progress: func(ev host.PullEvent) {
 				emit(ev.Phase, ev.Message)
+				if onEvent != nil {
+					onEvent(ev)
+				}
 			},
 		})
 		store.mu.Lock()
@@ -604,84 +614,220 @@ type unloadRequest struct {
 	Force       bool   `json:"force"`
 }
 
+// localModelRefs returns every cached or preloading bundle ref for a model id
+// without asking FlashHub. A versioned id matches that exact version; a
+// versionless id matches every cached version of the model name.
+func (s *Server) localModelRefs(modelID string) []string {
+	ns, modelName, version, err := modelref.Split(modelID)
+	if err != nil {
+		return nil
+	}
+	name := ns + "/" + modelName
+	seen := map[string]bool{}
+	for _, ref := range modelview.ModelRefs(modelID) {
+		seen[ref] = true
+	}
+	if version != "" {
+		if ref := modelref.LookupRefForRequested(modelref.DefaultCachePath(), name+":"+version); ref != "" {
+			seen[ref] = true
+		}
+	} else if ref := modelref.LookupRefForModel(modelref.DefaultCachePath(), name, ""); ref != "" {
+		seen[ref] = true
+	}
+	for ref, entry := range s.preloads().snapshot() {
+		if strings.TrimSpace(entry.Model) == "" {
+			// A stale intent may predate model identity; its ref is the only key.
+			if ref == name || ref == name+":"+version {
+				seen[ref] = true
+			}
+			continue
+		}
+		ns, entryModel, entryVersion, splitErr := modelref.Split(entry.Model)
+		entryName := ns + "/" + entryModel
+		if splitErr != nil || entryName != name || (version != "" && entryVersion != version) {
+			continue
+		}
+		seen[ref] = true
+	}
+	// Legacy caches written before model identity exist only as a ref (the CLI
+	// cache). Accept a ref equal to the requested id so those rows stay
+	// manageable by model id; newer pulls match through the marker identity.
+	if len(seen) == 0 && version != "" {
+		if rows, listErr := host.ListBundleRefs(); listErr == nil {
+			for _, row := range rows {
+				if row.Ref == name+":"+version {
+					seen[row.Ref] = true
+				}
+			}
+		}
+	}
+	for _, inst := range s.loaded() {
+		if inst.Ref == "" {
+			continue
+		}
+		ns, instModel, instVersion, splitErr := modelref.Split(inst.Model)
+		instName := ns + "/" + instModel
+		if splitErr != nil || instName != name || (version != "" && instVersion != version) {
+			continue
+		}
+		seen[inst.Ref] = true
+	}
+	out := make([]string, 0, len(seen))
+	for ref := range seen {
+		out = append(out, ref)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// localUnloadRefs returns the cached bundle refs an unload targets without
+// asking FlashHub. A versioned model id matches every cached ref of that exact
+// version; a versionless id selects the ref it currently routes to (the alias),
+// falling back to the newest cached version or a pending preload intent.
+func (s *Server) localUnloadRefs(modelID string) []string {
+	ns, modelName, version, err := modelref.Split(modelID)
+	if err != nil {
+		return nil
+	}
+	name := ns + "/" + modelName
+	if version != "" {
+		return s.localModelRefs(modelID)
+	}
+	if ref := modelview.PreferredModelRef(name); ref != "" {
+		return []string{ref}
+	}
+	if ref := modelref.LookupRefForRequested(modelref.DefaultCachePath(), name); ref != "" {
+		return []string{ref}
+	}
+	if ref := modelref.LookupRefForModel(modelref.DefaultCachePath(), name, ""); ref != "" {
+		return []string{ref}
+	}
+	for ref, entry := range s.preloads().snapshot() {
+		if ns, entryModel, _, splitErr := modelref.Split(entry.Model); splitErr == nil && ns+"/"+entryModel == name {
+			return []string{ref}
+		}
+	}
+	for _, inst := range s.loaded() {
+		if ns, instModel, _, splitErr := modelref.Split(inst.Model); splitErr == nil && ns+"/"+instModel == name && inst.Ref != "" {
+			return []string{inst.Ref}
+		}
+	}
+	return nil
+}
+
 // unloadModel serves POST /api/v1/models/unload. Resident stop and disk
 // deletion are one management action: a busy model must be stopped (or forced)
-// before its assets are removed.
+// before its assets are removed. It is local-first: refs come from the
+// markers/alias cache, so a version that is no longer published still unloads.
 func (s *Server) unloadModel(w http.ResponseWriter, r *http.Request) {
 	var req unloadRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Model) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model is required"})
 		return
 	}
-	resolved, fail := s.resolveManagementModel(r.Context(), r, req.Model)
-	if fail != nil {
-		fail.write(w)
+	requested := strings.TrimSpace(req.Model)
+	local := localBundlePath(requested)
+	if !local {
+		if _, _, _, err := modelref.Split(requested); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "model must be a FlashHub namespace/model id"})
+			return
+		}
+	}
+	refs := []string{requested}
+	if !local {
+		refs = s.localUnloadRefs(requested)
+	}
+	if len(refs) == 0 {
+		serverLogf("unload %s: not cached", requested)
+		s.invalidateWSSnapshots()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"model": requested, "preload": preloadAbsent, "removed": false,
+		})
 		return
 	}
-	refStr := resolved.Ref
 	store := s.preloads()
 
 	// Deleting assets while a background preload is still writing them would
-	// race the pull. Refuse by default; force cancels the job and waits for it
-	// to release the cache before continuing.
-	if e, ok := store.entry(refStr); ok && e.State == preloadLoading {
-		if !req.Force {
-			writeModelBusy(w, resolved.Requested, "model is being preloaded; cancel the preload job or pass force")
+	// race the pull. Refuse by default; force cancels the job(s) first.
+	for _, ref := range refs {
+		if store.state(ref) == preloadLoading && !req.Force {
+			writeModelBusy(w, requested, "model is being preloaded; cancel the preload job or pass force")
 			return
 		}
-		s.cancelPreloadJob(refStr)
+	}
+	for _, ref := range refs {
+		if store.state(ref) == preloadLoading {
+			s.cancelPreloadJob(ref)
+		}
 	}
 
-	if s.modelBusy(refStr) {
+	// Stop residents and wait for active leases before deleting.
+	var deadline time.Time
+	if req.WaitSeconds > 0 {
+		deadline = time.Now().Add(time.Duration(req.WaitSeconds) * time.Second)
+	}
+	for _, ref := range refs {
+		if !s.modelBusy(ref) {
+			continue
+		}
 		switch {
 		case req.Force:
-			if err := s.stopResident(r.Context(), refStr); err != nil {
+			if err := s.stopResident(r.Context(), ref); err != nil {
 				writeError(w, http.StatusInternalServerError, err)
 				return
 			}
 		case req.WaitSeconds > 0:
-			if !s.waitDrained(r.Context(), refStr, time.Duration(req.WaitSeconds)*time.Second) {
-				writeModelBusy(w, resolved.Requested, "model still has active requests")
+			remaining := time.Until(deadline)
+			if remaining <= 0 || !s.waitDrained(r.Context(), ref, remaining) {
+				writeModelBusy(w, requested, "model still has active requests")
 				return
 			}
-			if err := s.stopResident(r.Context(), refStr); err != nil {
+			if err := s.stopResident(r.Context(), ref); err != nil {
 				writeError(w, http.StatusInternalServerError, err)
 				return
 			}
 		default:
-			writeModelBusy(w, resolved.Requested, "model is resident or has active requests; stop it first or pass force")
+			writeModelBusy(w, requested, "model is resident or has active requests; stop it first or pass force")
 			return
 		}
 	}
 
-	store.setState(refStr, preloadUnloading, "")
-	res, err := host.RemoveCachedRef(refStr)
-	if err != nil {
-		if errors.Is(err, host.ErrNotCached) {
-			store.remove(refStr)
-			serverLogf("unload %s: not cached", resolved.Requested)
-			s.invalidateWSSnapshots()
-			writeJSON(w, http.StatusOK, map[string]any{
-				"model": resolved.Requested, "preload": preloadAbsent, "removed": false,
-			})
+	var removed bool
+	var freed int64
+	var sharedBundle, sharedWeights, sharedRuntime bool
+	forget := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		store.setState(ref, preloadUnloading, "")
+		res, err := host.RemoveCachedRef(ref)
+		if err != nil {
+			if errors.Is(err, host.ErrNotCached) {
+				store.remove(ref)
+				forget = append(forget, ref)
+				continue
+			}
+			store.setState(ref, preloadAbsent, "")
+			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		store.setState(refStr, preloadAbsent, "")
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		store.remove(ref)
+		forget = append(forget, ref)
+		removed = res.Removed || removed
+		freed += res.FreedBytes
+		sharedBundle = sharedBundle || res.SharedBundle
+		sharedWeights = sharedWeights || res.SharedWeights
+		sharedRuntime = sharedRuntime || res.SharedRuntime
 	}
-	store.remove(refStr)
-	serverLogf("unload %s: removed %d bytes (shared bundle=%t weights=%t runtime=%t)",
-		resolved.Requested, res.FreedBytes, res.SharedBundle, res.SharedWeights, res.SharedRuntime)
+	s.forgetAliases(r.Context(), forget...)
+	serverLogf("unload %s: removed=%t bytes=%d", requested, removed, freed)
 	s.invalidateWSSnapshots()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"model":          resolved.Requested,
+		"model":          requested,
 		"preload":        preloadAbsent,
-		"removed":        res.Removed,
-		"freed_bytes":    res.FreedBytes,
-		"shared_bundle":  res.SharedBundle,
-		"shared_weights": res.SharedWeights,
-		"shared_runtime": res.SharedRuntime,
+		"removed":        removed,
+		"freed_bytes":    freed,
+		"shared_bundle":  sharedBundle,
+		"shared_weights": sharedWeights,
+		"shared_runtime": sharedRuntime,
 	})
 }
 

@@ -75,7 +75,8 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   on Windows, not in WSL) — only after 运行脚本并安装 / 下载并安装; 跳过 installs the
   models without it, and a plain page URL opens in the browser. Install only
   installs the application and **prepares** the model bundles; it does not start
-  them. 应用配置 writes the flashserver gateway connection
+  them. Preparation uses the same shared preload job/state as the model page, so
+  the 模型 page shows the same 准备中 state and progress while the app installs. 应用配置 writes the flashserver gateway connection
   (`http://<host>:8790/v1`) and runs `setup.scripts`; it never starts a model.
   The detail actions are **安装/重新安装**, **应用配置/重新配置应用**, and
   **卸载**; there is no app start/stop or running state. The gateway connection

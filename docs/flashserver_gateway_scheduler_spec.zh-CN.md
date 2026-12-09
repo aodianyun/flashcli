@@ -234,10 +234,14 @@ GET  /api/v1/logs
 ```
 
 - 应用接口**不提供**模型 start/stop；`app install/prepare` 可以 preload 默认模型，
-  推理一律走 `/v1`。
+  推理一律走 `/v1`。应用触发的准备与 `POST /api/v1/models/preload` 使用同一套 preload
+  job/状态：模型在 `/api/v1/models` 中显示 `preload: preloading`，进度就是同一个模型 job，
+  unload/clean 也按“进行中”处理。
 - `GET /api/v1/models` 每个 `(model, version)` 返回一行规范化结果。不带版本表示
   latest，带版本精确匹配；同一身份只有一个 active ref。`bundle_ref` 是别名/当前 ref，
-  `repo` 不属于身份或缓存 key。clean 带版本只删该版本，不带版本删该 model 的所有版本。
+  `repo` 不属于身份或缓存 key。每行还提供仅用于展示的 `requested`（最初请求的 model id
+  形式）与 `version_pinned`，重新同步时固定版本保持原版本、只有不带版本的 id 会重新解析。
+  clean 带版本只删该版本，不带版本删该 model 的所有版本；同时清理指向被删 ref 的模型别名。
 - 配置 token 后管理 API 需要鉴权。
 
 ## 5. preload 与 unload
@@ -284,6 +288,9 @@ POST /api/v1/models/unload
 - preload 任务仍在写缓存时，unload 默认返回 `409 model_busy`；`force` 会取消任务并等待其停止后再删除。多 ref 清理会跳过 preload 进行中的 ref。
 - 共享 bundle/权重/runtime 仍被其他 ref 使用时保留；响应返回
   `shared_bundle` / `shared_weights` / `shared_runtime`。
+- unload 是 local-first：ref 来自本地 marker/别名（以及进行中的 preload intent），不会请求
+  FlashHub；不带版本的 id 跟随当前别名指向（没有别名则取最新缓存版本）。同时清理指向被删
+  ref 的模型别名，下次准备会重新向 FlashHub 解析，而不是用悬空别名把已删的 ref 又拉回来。
 - unload 是同步操作：删除完成后返回 `removed` 与 `freed_bytes`；缓存较大时请求会耗时更久。
 
 ## 6. 推理请求流程

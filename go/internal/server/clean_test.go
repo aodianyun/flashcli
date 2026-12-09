@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/runtime"
 )
@@ -64,6 +65,42 @@ func TestCleanModels(t *testing.T) {
 	}
 	if _, err := os.Stat(bundleDir); !os.IsNotExist(err) {
 		t.Fatalf("bundle dir still exists: %v", err)
+	}
+}
+
+func TestCleanModelsForgetsAliases(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	key := "demo/1"
+	bundleDir := filepath.Join(paths.Bundles(), filepath.FromSlash(key))
+	if err := os.MkdirAll(bundleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker, _ := json.Marshal(map[string]any{
+		"ref": "xym/demo:1.0.0", "cache_key": key, "bundle_root": bundleDir,
+		"model_name": "ns/demo", "model_version": "1.0.0", "model_id": "ns/demo:1.0.0",
+		"model_ids": []string{"ns/demo", "ns/demo:1.0.0"},
+	})
+	if err := os.WriteFile(filepath.Join(bundleDir, flashhub.MarkerName), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &Server{Catalog: identityCatalog{}, DeviceID: "flc_test_device", LogDir: t.TempDir()}
+	cache := modelref.OpenCache(modelref.DefaultCachePath(), "flc_test_device")
+	cache.Put("ns/demo", "", modelref.CacheEntry{Ref: "xym/demo:1.0.0"})
+	cache.Put("ns/demo:1.0.0", "", modelref.CacheEntry{Ref: "xym/demo:1.0.0"})
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/clean",
+		strings.NewReader(`{"models":["ns/demo:1.0.0"]}`))
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if _, ok := cache.Get("ns/demo", ""); ok {
+		t.Fatal("versionless alias survived clean")
+	}
+	if _, ok := cache.Get("ns/demo:1.0.0", ""); ok {
+		t.Fatal("versioned alias survived clean")
 	}
 }
 

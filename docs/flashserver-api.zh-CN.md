@@ -75,6 +75,10 @@
 | 应用 | `GET /api/v1/apps`、`GET /api/v1/apps/installed`、`GET /api/v1/apps/{name}`、`GET .../status`、`POST .../install`、`POST .../prepare`、`POST .../setup`、`DELETE /api/v1/apps/{name}` | 安装/准备/配置应用；应用以 FlashHub name（`name[:version]`）为键；推理一律走 `/v1`；没有应用级启停 |
 | 实时 / 界面 | `GET /api/v1/ws`、`GET /`、`GET /docs`、`GET /openapi.yaml` | WebSocket 状态与内置控制台；其中 `models` 快照与 `GET /api/v1/models` 使用同一视图，包含 `preload`、`resident`、`active_requests` |
 
+`POST /api/v1/apps/{name}/prepare`（以及 `install` 的模型阶段）与
+`POST /api/v1/models/preload` 使用同一套 preload job/状态：模型在 `/api/v1/models`
+中显示 `preload: preloading`，进度就是同一个 preload job，unload/clean 也按“进行中”处理。
+
 网关模型列表来自 FlashHub `/models`（由 flashserver 内部 `device_id` 过滤），再加上本地已 preload/resident 的 model id。FlashHub 返回设备未绑定（`organization_id: 0`）时，catalog 不贡献条目，但本地 preload/resident 的 model id 仍会列出，不回退到公共目录。`model` 必须是列表中的 `namespace/model` id；响应 `model` 回显请求值。详见 [device_identity_spec.zh-CN.md](device_identity_spec.zh-CN.md)。
 
 `GET /api/v1/models` 的模型对象包含 `model`（规范化的对外 model id
@@ -131,17 +135,21 @@ ref（别名缓存目标，否则最新的完整缓存 ref）。`repo` 不属于
   bundle/权重（桌面 **重新同步** 修复动作），模型 resident 时返回 409。`refresh=true`
   跳过别名缓存重新解析。`repo` 是显式高级操作的**解析 hint**，不属于模型身份或缓存
   key；桌面正常预加载/重新同步不发送。resync 若为同一身份解析出不同 ref，只在旧 ref
-  未 loaded/busy/preloading 时替换。解析出的别名会跨重启保留，只有 `refresh=true`
-  （或 device_id 变化）才会重新解析。
+  未 loaded/busy/preloading 时替换。解析出的别名会跨重启保留，只有 `refresh=true`、
+   device_id 变化、删除别名文件、或卸载/清理对应缓存 ref 时才会重新解析。
 - `POST /api/v1/models/unload` 接收 `{"model":"namespace/model"}`，停止 resident 并删除
   bundle、权重、运行时和缓存记录。resident、有 active 请求或仍在 preload 时返回
   `409 model_busy`；`wait_seconds` 等待，`force` 先停止（preload 中则取消任务并等待）。
-  仍被其他缓存 bundle ref 引用的共享 bundle/权重/运行时保留；响应回显 `model`。
+  仍被其他缓存 bundle ref 引用的共享 bundle/权重/运行时保留。unload 是 local-first：
+  ref 来自本地 marker/别名（以及进行中的 preload intent），不会请求 FlashHub；不带版本的
+  id 跟随当前别名指向。同时清理指向被删 ref 的别名，下次准备会重新向 FlashHub 解析。
+  响应回显 `model`。
 - `POST /api/v1/models/clean` 是多模型清理版本：
   `{"models":["namespace/model[:version]", ...]}`；带版本只删除该身份，不带版本删除该
   model name 的所有缓存版本。resident、busy 或 preload 中的 ref 会跳过，但该身份的
-  其他 ref/marker 仍会修复。每个结果只返回请求的 `model` id，不再返回解析后的 ref 或
-  `requested_model`。
+  其他 ref/marker 仍会修复；指向被删 ref 的别名会一并清理，查找同样是 local-first、
+  不请求 FlashHub。每个结果只返回请求的 `model`
+  id，不再返回解析后的 ref 或 `requested_model`。
 - `GET/PUT/DELETE /api/v1/models/options` 的 query/body key 与响应均为 `model`。
 
 网关契约在此基础上增加由调度器管理的 resident 启停；见
