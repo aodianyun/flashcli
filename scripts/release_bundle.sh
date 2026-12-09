@@ -378,7 +378,9 @@ run_current_build() {
 pack_current() {
   log "Packing ${RELEASE_BUNDLE_NAME} current environment"
   if [[ "${DRY_RUN}" -eq 1 ]]; then
-    log "DRY: pack_bundle.sh --bundle-dir ${BUNDLE_DIR}${CURRENT_ENV_KEY:+ --env-key ${CURRENT_ENV_KEY}}${ENV_KEY_FROM_HOST:+ --env-key-from-host}"
+    local from_host=""
+    [[ "${ENV_KEY_FROM_HOST}" -eq 1 ]] && from_host=" --env-key-from-host"
+    log "DRY: pack_bundle.sh --bundle-dir ${BUNDLE_DIR}${CURRENT_ENV_KEY:+ --env-key ${CURRENT_ENV_KEY}}${from_host}"
     return 0
   fi
   local args=(--bundle-dir "${BUNDLE_DIR}" --repo-root "${REPO_ROOT}")
