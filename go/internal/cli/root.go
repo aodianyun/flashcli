@@ -55,17 +55,24 @@ func versionCmd() *cobra.Command {
 }
 
 func doctorCmd() *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Probe host capabilities for running bundles",
+		Short: "Probe host capabilities and print the accelerator env-key",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
+			report := doctor.ReportHost(version.Version)
+			if asJSON {
+				return json.NewEncoder(out).Encode(report)
+			}
 			failed := false
-			for _, c := range doctor.Run(version.Version) {
+			for _, c := range report.Checks {
 				mark := "[ok]"
 				if !c.OK {
 					mark = "[--]"
-					failed = true
+					if !c.Optional {
+						failed = true
+					}
 				}
 				fmt.Fprintf(out, "%s %-12s %s\n", mark, c.Name, c.Detail)
 			}
@@ -80,6 +87,8 @@ func doctorCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit machine-readable JSON (vendor, accel, runtime_tag, env_key)")
+	return cmd
 }
 
 type validateResult struct {

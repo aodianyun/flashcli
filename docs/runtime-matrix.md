@@ -23,6 +23,15 @@ How maintainers build **multi CUDA / SM native artifacts** and publish via **Fla
 
 OS / arch: **linux-x86_64**. Config: `bundles/<name>/release-matrix.env`.
 
+### AMD (ROCm) cells
+
+AMD cells use `gfx{arch}-rocm{major}{minor}-{os}-{arch}-py{PY}` (for example
+`gfx1151-rocm102-linux-x86_64-py312`; no decimal point in the ROCm tag). Native
+Linux AMD detection uses `amd-smi`/`rocminfo`; AMD WSL is not supported yet.
+New bundles declare the exact cell, or a fallback `match` with `vendor: amd`,
+`gfx`, and `rocm`. The old `match.vendor: cpu` workaround is legacy-only and
+must not be used for new bundles.
+
 ## Publish layout (`dist/`)
 
 After `pack_bundle.sh`:

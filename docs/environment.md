@@ -48,7 +48,8 @@ lives under `~/.flashcli/src` unless overridden.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FLASHCLI_CUDA_TAG` | auto | Override detected CUDA tag (`124`/`128`/`130`) for env-key matching and torch index. |
-| `FLASHCLI_RUNTIME_ENV_KEY` | auto | Force the selected runtime directory (e.g. `sm120-cu130-linux-x86_64-py312`). |
+| `FLASHCLI_ROCM_TAG` | auto | Override detected AMD ROCm tag (`63`/`102`/...) for env-key matching and torch index. |
+| `FLASHCLI_RUNTIME_ENV_KEY` | auto | Force the selected runtime directory (e.g. `sm120-cu130-linux-x86_64-py312`, `gfx1151-rocm102-linux-x86_64-py312`). |
 | `FLASHCLI_TORCH_INDEX` | auto | Override torch wheel index name (`cu124`/`cu128`). |
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | Skip `libcublas`/`libcudart` probing/install (host CUDA userland). |
 | `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | Skip host glibc/libstdc++ (`GLIBC_`/`GLIBCXX_`) gate against the selected `.so`. |
@@ -56,10 +57,12 @@ lives under `~/.flashcli/src` unless overridden.
 | `FLASHCLI_WEB_DIR` | unset | Serve `flashserver` console assets from this directory instead of the embedded copy (development/customization). |
 | `FLASHCLI_AUTO_INSTALL_SYSTEM` | `auto` | Install declared bundle system capabilities (`c-compiler`, `cxx-compiler`, `python-headers`) only as root; `never` disables. |
 
-`run`/`serve`/`pull`/`bundle sync` match the host GPU against manifest `runtime` keys, verify the
-selected cell has tagged `.so`, check host glibc/libstdc++, and ensure CUDA userland
+`run`/`serve`/`pull`/`bundle sync` match the host accelerator against manifest `runtime` keys,
+verify the selected cell has tagged `.so`, check host glibc/libstdc++, and ensure CUDA userland
 (`libcublas`/`libcudart`) — using the host loader when already present, else `pip install` the
-matching `nvidia-*` wheels into the bundle venv.
+matching `nvidia-*` wheels into the bundle venv. AMD is detected on native Linux through
+`amd-smi`/`rocminfo`; AMD WSL is not supported yet. `doctor --json` prints the detected
+`vendor`/`accel`/`runtime_tag` and the resulting `env_key`.
 
 For native bundles, host ABI checks parse the ELF `.gnu.version_r` section
 in-process. `readelf`/`objdump`/`binutils` are not required, and the ABI check

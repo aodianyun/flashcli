@@ -180,12 +180,23 @@ func PipExtraArgs() []string {
 	return out
 }
 
-// TorchIndexURL resolves the PyTorch wheel index (Aliyun mirror when enabled).
+// TorchIndexURL resolves the PyTorch wheel index. CUDA uses the configured
+// mirror when enabled; ROCm always uses the official index (the CUDA mirror
+// does not publish ROCm wheels). A full URL is passed through unchanged.
 func TorchIndexURL(index string) string {
 	Apply()
 	name := strings.ToLower(strings.TrimSpace(index))
+	if name == "" {
+		return ""
+	}
+	if strings.Contains(name, "://") {
+		return index
+	}
 	if name == "cpu" {
 		return "https://download.pytorch.org/whl/cpu"
+	}
+	if strings.HasPrefix(name, "rocm") {
+		return OfficialTorchBase + "/" + normalizeROCmIndex(name)
 	}
 	if !strings.HasPrefix(name, "cu") {
 		name = "cu" + name
@@ -194,6 +205,20 @@ func TorchIndexURL(index string) string {
 		return TorchIndexBase + "/" + name + "/"
 	}
 	return OfficialTorchBase + "/" + name
+}
+
+// normalizeROCmIndex accepts both the env-key form (rocm102/rocm63) and the
+// PyTorch index form (rocm10.2/rocm6.3).
+func normalizeROCmIndex(name string) string {
+	name = strings.TrimSpace(name)
+	if strings.Contains(name, ".") {
+		return name
+	}
+	rest := strings.TrimPrefix(name, "rocm")
+	if len(rest) > 1 {
+		return "rocm" + rest[:len(rest)-1] + "." + rest[len(rest)-1:]
+	}
+	return name
 }
 
 // StatusLines mirrors mirror_status_lines() for doctor output.

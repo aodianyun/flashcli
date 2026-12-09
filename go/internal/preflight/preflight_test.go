@@ -298,3 +298,126 @@ func TestDetectGPUWSLFallback(t *testing.T) {
 		t.Fatalf("incomplete GPU info: %+v", gpu)
 	}
 }
+
+func TestParseEnvKeyAMD(t *testing.T) {
+	k, err := ParseEnvKey("gfx1151-rocm102-linux-x86_64-py312")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.Vendor != "amd" || k.Accel != "gfx1151" || k.RuntimeTag != "102" {
+		t.Fatalf("identity = %+v", k)
+	}
+	if k.SM != "" || k.CudaTag != "" {
+		t.Fatalf("NVIDIA fields should stay empty: %+v", k)
+	}
+	if k.Name() != "gfx1151-rocm102-linux-x86_64-py312" {
+		t.Fatalf("roundtrip = %q", k.Name())
+	}
+}
+
+func TestParseEnvKeyIluvatar(t *testing.T) {
+	k, err := ParseEnvKey("ivcore11-corex44-linux-x86_64-py311")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.Vendor != "iluvatar" || k.Accel != "ivcore11" || k.RuntimeTag != "44" {
+		t.Fatalf("identity = %+v", k)
+	}
+}
+
+func TestHostEnvKeyForAccel(t *testing.T) {
+	cases := []struct {
+		vendor, accel, runtime string
+		want                   string
+	}{
+		{"nvidia", "120", "130", "sm120-cu130-linux-x86_64-py312"},
+		{"amd", "gfx1151", "102", "gfx1151-rocm102-linux-x86_64-py312"},
+		{"amd", "gfx942", "63", "gfx942-rocm63-linux-x86_64-py312"},
+		{"cpu", "", "", "cpu-linux-x86_64-py312"},
+	}
+	for _, tc := range cases {
+		if got := HostEnvKeyForAccel(tc.vendor, tc.accel, tc.runtime, "linux", "amd64", "312"); got != tc.want {
+			t.Errorf("HostEnvKeyForAccel(%q,%q,%q) = %q, want %q", tc.vendor, tc.accel, tc.runtime, got, tc.want)
+		}
+	}
+}
+
+func TestHostEnvKeyForInfoAMD(t *testing.T) {
+	info := &GpuInfo{
+		Vendor: "amd", Kind: "rocm", Accel: "gfx1151", RuntimeTag: "102",
+		OSName: "linux", Arch: "x86_64",
+	}
+	if got := HostEnvKeyForInfo(info, "312"); got != "gfx1151-rocm102-linux-x86_64-py312" {
+		t.Fatalf("amd host key = %q", got)
+	}
+}
+
+func TestResolveEnvironmentAMD(t *testing.T) {
+	host, _ := ParseEnvKey("gfx1151-rocm102-linux-x86_64-py312")
+	keys := []string{"gfx1151-rocm102-linux-x86_64-py312"}
+	if got, err := ResolveEnvironment(keys, nil, host, ""); err != nil || got != keys[0] {
+		t.Fatalf("exact amd = %q, %v", got, err)
+	}
+
+	wrongGFX := []string{"gfx942-rocm102-linux-x86_64-py312"}
+	if _, err := ResolveEnvironment(wrongGFX, nil, host, ""); err == nil {
+		t.Fatal("wrong gfx must not match")
+	}
+
+	// A CPU host must not loose-match an accelerator cell.
+	cpu, _ := ParseEnvKey("cpu-linux-x86_64-py312")
+	if _, err := ResolveEnvironment(keys, nil, cpu, ""); err == nil {
+		t.Fatal("cpu host must not select a gfx cell")
+	}
+
+	// Legacy bundles used match.vendor=cpu as a workaround; keep it working.
+	legacy := map[string]map[string]any{
+		keys[0]: {"os": "linux", "arch": "x86_64", "python_abi": "312", "vendor": "cpu"},
+	}
+	if got, err := ResolveEnvironment(keys, legacy, cpu, ""); err != nil || got != keys[0] {
+		t.Fatalf("legacy cpu match = %q, %v", got, err)
+	}
+
+	// A newer ROCm cell is rejected, while an older one runs on a newer runtime.
+	older, _ := ParseEnvKey("gfx1151-rocm63-linux-x86_64-py312")
+	newer := []string{"gfx1151-rocm102-linux-x86_64-py312"}
+	if _, err := ResolveEnvironment(newer, nil, older, ""); err == nil || !strings.Contains(err.Error(), "newer ROCm runtime") {
+		t.Fatalf("newer ROCm error = %v", err)
+	}
+	if got, err := ResolveEnvironment([]string{"gfx1151-rocm63-linux-x86_64-py312"}, nil, host, ""); err != nil || got != "gfx1151-rocm63-linux-x86_64-py312" {
+		t.Fatalf("older ROCm cell = %q, %v", got, err)
+	}
+}
+
+func TestMatchGFXAndROCM(t *testing.T) {
+	host, _ := ParseEnvKey("gfx1151-rocm102-linux-x86_64-py312")
+	ok := map[string]any{
+		"os": "linux", "arch": "x86_64", "python_abi": "312",
+		"vendor": "amd", "gfx": "gfx1151", "rocm": "102",
+	}
+	if !matchHost(ok, host) {
+		t.Fatal("gfx/rocm match should succeed")
+	}
+	bad := map[string]any{
+		"os": "linux", "arch": "x86_64", "python_abi": "312",
+		"vendor": "amd", "gfx": "gfx942", "rocm": "102",
+	}
+	if matchHost(bad, host) {
+		t.Fatal("wrong gfx must not match")
+	}
+}
+
+func TestTorchIndexForRuntime(t *testing.T) {
+	cases := []struct{ vendor, tag, want string }{
+		{"nvidia", "130", "cu128"},
+		{"nvidia", "124", "cu124"},
+		{"amd", "102", "rocm10.2"},
+		{"amd", "63", "rocm6.3"},
+		{"amd", "72", "rocm7.2"},
+	}
+	for _, tc := range cases {
+		if got := TorchIndexForRuntime(tc.vendor, tc.tag); got != tc.want {
+			t.Errorf("TorchIndexForRuntime(%q,%q) = %q, want %q", tc.vendor, tc.tag, got, tc.want)
+		}
+	}
+}

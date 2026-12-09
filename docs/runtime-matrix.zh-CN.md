@@ -108,7 +108,7 @@ bash build.sh --repo-root "$FLASHRT_REPO"
 | `flashcli bundle sync` | FlashHub API → manifest → preflight → 下载公共文件 + 本 env 声明的 runtime 目录 |
 | `flashcli run` | bundle venv 装 torch → 从声明的 runtime 目录加载 `.so` → 权重 → `entry` |
 
-本机环境键示例：`sm120-cu130-linux-x86_64-py312`（NVIDIA）。env key 固定尾部为 `-{os}-{arch}-py{PY}`，前缀 `platform_tail` 可为 opaque（如 `gfx942-rocm611-linux-x86_64-py312`）。host 自动检测仍生成 NVIDIA 风格 key；调试新平台可设 `FLASHCLI_RUNTIME_ENV_KEY` 强制选中 manifest cell。
+本机环境键示例：NVIDIA `sm120-cu130-linux-x86_64-py312`；AMD `gfx1151-rocm102-linux-x86_64-py312`（`rocm{major}{minor}`，不带小数点）。env key 固定尾部为 `-{os}-{arch}-py{PY}`。host 在原生 Linux 通过 `amd-smi`/`rocminfo` 检测 AMD；AMD WSL 暂不支持。新 bundle 使用精确 cell 或 `match: {vendor: amd, gfx, rocm}`，不要再用 `vendor: cpu` 的旧 workaround。调试新平台仍可设 `FLASHCLI_RUNTIME_ENV_KEY` 强制选中 manifest cell。
 
 查看匹配：`flashcli models show flashcli-bundle/pi05_libero:1.0.6`
 

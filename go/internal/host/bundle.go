@@ -346,11 +346,12 @@ func PreflightBundle(m *manifest.Manifest, root, venvPython string, quiet, autoI
 	if envBool("FLASHCLI_SKIP_PREFLIGHT") {
 		return ResolveEnvKey(m), nil
 	}
-	hostKey := preflight.HostEnvKey(preflight.DetectGPU(), m.PythonABIOrEmpty())
+	info := preflight.DetectGPU()
+	hostKey := preflight.HostEnvKey(info, m.PythonABIOrEmpty())
 	envKey, err := m.ResolveEnvKey(hostKey)
 	if err != nil || envKey == "" {
-		if preflight.DetectGPU() == nil {
-			return "", errs.Envf("No NVIDIA GPU detected (nvidia-smi unavailable). Model bundles require a CUDA GPU for inference.")
+		if info == nil {
+			return "", errs.Envf("No supported GPU detected (nvidia-smi/amd-smi unavailable). This bundle requires an accelerator runtime; host environment is %q.", hostKey)
 		}
 		return "", errs.Envf("Bundle %q does not support this machine's runtime environment %q. Supported: %s", m.Name, hostKey, strings.Join(m.EnvironmentKeys(), ", "))
 	}
@@ -371,7 +372,7 @@ func PreflightBundle(m *manifest.Manifest, root, venvPython string, quiet, autoI
 		return "", err
 	}
 	if venvPython != "" {
-		if parsed, perr := preflight.ParseEnvKey(envKey); perr == nil && parsed.CudaTag != "" {
+		if parsed, perr := preflight.ParseEnvKey(envKey); perr == nil && parsed.Vendor == "nvidia" && parsed.CudaTag != "" {
 			if err := cuda.Ensure(context.Background(), venvPython, parsed.CudaTag, quiet, autoInstall, nil); err != nil {
 				return "", err
 			}

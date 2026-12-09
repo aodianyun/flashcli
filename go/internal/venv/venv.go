@@ -26,6 +26,7 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
+	"github.com/aodianyun/flashcli/go/internal/preflight"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/pythonprovision"
 	"github.com/aodianyun/flashcli/go/internal/runtime"
@@ -594,6 +595,9 @@ func TorchIndex(m *manifest.Manifest) string {
 	}
 	if override := strings.TrimSpace(os.Getenv("FLASHCLI_TORCH_INDEX")); override != "" {
 		return override
+	}
+	if info := preflight.DetectGPU(); info != nil && strings.EqualFold(info.Vendor, "amd") {
+		return preflight.TorchIndexForRuntime("amd", info.RuntimeTag)
 	}
 	return torchIndexForTag(detectCudaTag())
 }

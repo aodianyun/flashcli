@@ -4,6 +4,7 @@
 package preflight
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,10 +17,14 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 )
 
-// GpuInfo is the detected host GPU/runtime.
+// GpuInfo is the detected host accelerator/runtime.
 type GpuInfo struct {
-	SM         string
-	CudaTag    string
+	Vendor     string // nvidia | amd | ...
+	Kind       string // cuda | rocm | ...
+	SM         string // NVIDIA compute capability, e.g. "120"
+	CudaTag    string // NVIDIA CUDA tag, e.g. "130"
+	Accel      string // vendor accelerator id, e.g. "gfx1151"
+	RuntimeTag string // vendor runtime tag, e.g. "102"
 	OSName     string
 	Arch       string
 	TorchIndex string
@@ -33,8 +38,13 @@ type EnvKey struct {
 	OSName       string
 	Arch         string
 	PythonMinor  string
-	SM           string
-	CudaTag      string
+	// Vendor, Accel and RuntimeTag are the vendor-neutral accelerator identity.
+	Vendor     string
+	Accel      string
+	RuntimeTag string
+	// SM and CudaTag are kept for NVIDIA compatibility.
+	SM      string
+	CudaTag string
 }
 
 // Name renders the catalog key.
@@ -46,21 +56,122 @@ func (e EnvKey) Name() string {
 	return base
 }
 
-// Vendor derives the accelerator family from the platform tail.
-func (e EnvKey) Vendor() string {
-	tail := strings.ToLower(e.PlatformTail)
-	switch {
-	case e.SM != "" || e.CudaTag != "" || strings.Contains(tail, "nvidia") || strings.Contains(tail, "rtx") || strings.Contains(tail, "sm"):
-		return "nvidia"
-	case strings.Contains(tail, "gfx") || strings.Contains(tail, "rocm") || strings.Contains(tail, "amd"):
-		return "amd"
-	case strings.Contains(tail, "npu") || strings.Contains(tail, "ascend"):
-		return "npu"
-	case strings.Contains(tail, "cpu"):
-		return "cpu"
-	default:
-		return ""
+// VendorName returns the accelerator family for this key.
+func (e EnvKey) VendorName() string {
+	return e.normalized().Vendor
+}
+
+// normalized fills the vendor-neutral accelerator fields. Keys constructed by
+// hand (tests, older callers) only set SM/CudaTag; keys parsed from a catalog
+// set all fields. Keeping this fallback preserves the historical NVIDIA keys.
+func (e EnvKey) normalized() EnvKey {
+	vendor, accel, runtimeTag, sm, cuda := parseAccelSegments(e.PlatformTail)
+	if e.Vendor == "" {
+		e.Vendor = vendor
 	}
+	if e.Accel == "" {
+		if e.SM != "" {
+			e.Accel = e.SM
+		} else {
+			e.Accel = accel
+		}
+	}
+	if e.RuntimeTag == "" {
+		if e.CudaTag != "" {
+			e.RuntimeTag = e.CudaTag
+		} else {
+			e.RuntimeTag = runtimeTag
+		}
+	}
+	if e.SM == "" {
+		e.SM = sm
+	}
+	if e.CudaTag == "" {
+		e.CudaTag = cuda
+	}
+	return e
+}
+
+// parseAccelSegments recognizes the platform-tail tokens used by the host:
+//
+//	NVIDIA    sm{SM}-cu{CUDA}       e.g. sm120-cu130
+//	AMD       gfx{arch}-rocm{ver}   e.g. gfx1151-rocm102
+//	Iluvatar  ivcore{ver}-corex{ver}
+//	CPU       cpu
+//
+// Unknown tokens stay empty so they never match an accelerator cell.
+func parseAccelSegments(tail string) (vendor, accel, runtimeTag, sm, cuda string) {
+	for _, part := range strings.Split(strings.ToLower(strings.TrimSpace(tail)), "-") {
+		if part == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(part, "sm") && len(part) > 2:
+			sm = part[2:]
+			if vendor == "" {
+				vendor = "nvidia"
+			}
+			if accel == "" {
+				accel = sm
+			}
+		case strings.HasPrefix(part, "gfx") && len(part) > 3:
+			if vendor == "" {
+				vendor = "amd"
+			}
+			if accel == "" {
+				accel = part
+			}
+		case strings.HasPrefix(part, "ivcore") && len(part) > 6:
+			if vendor == "" {
+				vendor = "iluvatar"
+			}
+			if accel == "" {
+				accel = part
+			}
+		case strings.HasPrefix(part, "cu") && len(part) > 2:
+			cuda = part[2:]
+			if vendor == "" {
+				vendor = "nvidia"
+			}
+			if runtimeTag == "" {
+				runtimeTag = cuda
+			}
+		case strings.HasPrefix(part, "rocm") && len(part) > 4:
+			if vendor == "" {
+				vendor = "amd"
+			}
+			if runtimeTag == "" {
+				runtimeTag = part[4:]
+			}
+		case strings.HasPrefix(part, "corex") && len(part) > 5:
+			if vendor == "" {
+				vendor = "iluvatar"
+			}
+			if runtimeTag == "" {
+				runtimeTag = part[5:]
+			}
+		case part == "cpu":
+			if vendor == "" {
+				vendor = "cpu"
+			}
+		case part == "nvidia" || part == "rtx":
+			if vendor == "" {
+				vendor = "nvidia"
+			}
+		}
+	}
+	if vendor == "" {
+		lower := strings.ToLower(tail)
+		switch {
+		case strings.Contains(lower, "nvidia") || strings.Contains(lower, "rtx"):
+			vendor = "nvidia"
+		case strings.Contains(lower, "amd") || strings.Contains(lower, "rocm") || strings.Contains(lower, "gfx"):
+			vendor = "amd"
+		case strings.Contains(lower, "npu") || strings.Contains(lower, "ascend"):
+			vendor = "npu"
+		}
+	}
+	return vendor, accel, runtimeTag, sm, cuda
 }
 
 var pySuffixRe = regexp.MustCompile(`^py(3\d{2})$`)
@@ -89,24 +200,37 @@ func ParseEnvKey(name string) (EnvKey, error) {
 	if platformTail == "" {
 		return EnvKey{}, fmt.Errorf("invalid catalog environment key: %q", name)
 	}
-	sm, cuda := parseNvidiaSegments(platformTail)
-	return EnvKey{PlatformTail: platformTail, OSName: osName, Arch: arch, PythonMinor: pythonMinor, SM: sm, CudaTag: cuda}, nil
+	vendor, accel, runtimeTag, sm, cuda := parseAccelSegments(platformTail)
+	return EnvKey{
+		PlatformTail: platformTail, OSName: osName, Arch: arch, PythonMinor: pythonMinor,
+		Vendor: vendor, Accel: accel, RuntimeTag: runtimeTag, SM: sm, CudaTag: cuda,
+	}, nil
 }
 
-func parseNvidiaSegments(tail string) (string, string) {
-	var sm, cuda string
-	for _, part := range strings.Split(tail, "-") {
-		if sm == "" && strings.HasPrefix(part, "sm") && len(part) > 2 {
-			sm = part[2:]
-		} else if cuda == "" && strings.HasPrefix(part, "cu") && len(part) > 2 {
-			cuda = part[2:]
+// DetectGPU probes the host accelerator (NVIDIA first, then AMD on Linux).
+// It returns nil when no supported accelerator is available. The returned
+// vendor-neutral fields are the single source of truth for env-key selection.
+func DetectGPU() *GpuInfo {
+	if info := detectNVIDIA(); info != nil {
+		return info
+	}
+	if acc := gpu.DetectAMD(context.Background()); acc != nil {
+		return &GpuInfo{
+			Vendor:     "amd",
+			Kind:       "rocm",
+			Accel:      acc.Accel,
+			RuntimeTag: acc.RuntimeTag,
+			OSName:     strings.ToLower(runtime.GOOS),
+			Arch:       normalizeArch(runtime.GOARCH),
+			GPUName:    acc.Model,
+			Driver:     acc.Driver,
 		}
 	}
-	return sm, cuda
+	return nil
 }
 
-// DetectGPU probes nvidia-smi; returns nil when unavailable.
-func DetectGPU() *GpuInfo {
+// detectNVIDIA probes nvidia-smi; returns nil when unavailable.
+func detectNVIDIA() *GpuInfo {
 	path := gpu.SMIPath()
 	out, err := exec.Command(path, "--query-gpu=name,compute_cap,driver_version", "--format=csv,noheader").Output()
 	if err != nil {
@@ -144,8 +268,12 @@ func DetectGPU() *GpuInfo {
 		}
 	}
 	return &GpuInfo{
+		Vendor:     "nvidia",
+		Kind:       "cuda",
 		SM:         sm,
 		CudaTag:    cuda,
+		Accel:      sm,
+		RuntimeTag: cuda,
 		OSName:     strings.ToLower(runtime.GOOS),
 		Arch:       normalizeArch(runtime.GOARCH),
 		TorchIndex: TorchIndexForTag(cuda),
@@ -156,14 +284,13 @@ func DetectGPU() *GpuInfo {
 
 // VariantDirName builds the host env key for this machine.
 func VariantDirName(gpu *GpuInfo, pythonABI string) string {
-	return EnvKey{
-		PlatformTail: "sm" + gpu.SM + "-cu" + gpu.CudaTag,
-		OSName:       gpu.OSName,
-		Arch:         gpu.Arch,
-		PythonMinor:  pythonABI,
-		SM:           gpu.SM,
-		CudaTag:      gpu.CudaTag,
-	}.Name()
+	if gpu == nil {
+		return HostEnvKey(nil, pythonABI)
+	}
+	if strings.EqualFold(gpu.Vendor, "amd") {
+		return HostEnvKeyForAccel("amd", gpu.Accel, gpu.RuntimeTag, gpu.OSName, gpu.Arch, pythonABI)
+	}
+	return HostEnvKeyForOS(gpu.SM, gpu.CudaTag, gpu.OSName, gpu.Arch, pythonABI)
 }
 
 // HostEnvKey builds the host env key, including a CPU key when no GPU is
@@ -174,6 +301,7 @@ func HostEnvKey(gpu *GpuInfo, pythonABI string) string {
 	}
 	return EnvKey{
 		PlatformTail: "cpu",
+		Vendor:       "cpu",
 		OSName:       strings.ToLower(runtime.GOOS),
 		Arch:         normalizeArch(runtime.GOARCH),
 		PythonMinor:  pythonABI,
@@ -191,24 +319,71 @@ func HostEnvKeyFor(sm, cudaTag, pythonABI string) string {
 // installer uses it to describe the WSL (linux) cell the host will run.
 func HostEnvKeyForOS(sm, cudaTag, osName, goarch, pythonABI string) string {
 	sm = strings.TrimSpace(sm)
+	if sm == "" {
+		return HostEnvKeyForAccel("cpu", "", "", osName, goarch, pythonABI)
+	}
+	return HostEnvKeyForAccel("nvidia", sm, strings.TrimSpace(cudaTag), osName, goarch, pythonABI)
+}
+
+// HostEnvKeyForAccel builds a host env key from an explicit vendor-neutral
+// accelerator identity. It is shared by CLI, flashserver and the packaging
+// helpers so the build host and the runtime host produce the same key.
+func HostEnvKeyForAccel(vendor, accel, runtimeTag, osName, goarch, pythonABI string) string {
+	vendor = strings.ToLower(strings.TrimSpace(vendor))
+	accel = strings.TrimSpace(accel)
+	runtimeTag = strings.TrimSpace(runtimeTag)
 	osName = strings.ToLower(strings.TrimSpace(osName))
 	arch := normalizeArch(goarch)
-	if sm == "" {
-		return EnvKey{
-			PlatformTail: "cpu",
-			OSName:       osName,
-			Arch:         arch,
-			PythonMinor:  pythonABI,
-		}.Name()
+
+	tail := ""
+	switch vendor {
+	case "nvidia":
+		if accel != "" {
+			tail = "sm" + accel
+			if runtimeTag != "" {
+				tail += "-cu" + runtimeTag
+			}
+		}
+	case "amd":
+		if accel != "" {
+			tail = accel
+			if runtimeTag != "" {
+				tail += "-rocm" + runtimeTag
+			}
+		}
+	case "iluvatar":
+		if accel != "" {
+			tail = accel
+			if runtimeTag != "" {
+				tail += "-corex" + runtimeTag
+			}
+		}
+	}
+	if tail == "" {
+		vendor, accel, runtimeTag = "cpu", "", ""
+		tail = "cpu"
 	}
 	return EnvKey{
-		PlatformTail: "sm" + sm + "-cu" + strings.TrimSpace(cudaTag),
+		PlatformTail: tail,
+		Vendor:       vendor,
+		Accel:        accel,
+		RuntimeTag:   runtimeTag,
 		OSName:       osName,
 		Arch:         arch,
 		PythonMinor:  pythonABI,
-		SM:           sm,
-		CudaTag:      strings.TrimSpace(cudaTag),
 	}.Name()
+}
+
+// HostEnvKeyForInfo renders the host key for a detected accelerator. It is the
+// single helper used by device identity, setup and diagnostics.
+func HostEnvKeyForInfo(info *GpuInfo, pythonABI string) string {
+	if info == nil {
+		return HostEnvKey(nil, pythonABI)
+	}
+	if strings.EqualFold(info.Vendor, "amd") {
+		return HostEnvKeyForAccel("amd", info.Accel, info.RuntimeTag, info.OSName, info.Arch, pythonABI)
+	}
+	return HostEnvKeyForOS(info.SM, info.CudaTag, info.OSName, info.Arch, pythonABI)
 }
 
 // ResolveEnvironment resolves a v4 environment by exact key, then by explicit
@@ -223,6 +398,7 @@ func ResolveEnvironment(keys []string, matches map[string]map[string]any, host E
 		}
 		return "", fmt.Errorf("FLASHCLI_RUNTIME_ENV_KEY %q is not declared in environments", override)
 	}
+	host = host.normalized()
 	for _, key := range keys {
 		if key == host.Name() {
 			return key, nil
@@ -264,11 +440,12 @@ func ResolveEnvironment(keys []string, matches map[string]map[string]any, host E
 }
 
 // resolveEnvironmentLoose scores the declared cells when no exact key or
-// explicit match block fits. A cell must agree on SM/OS/arch/Python (never run
-// an sm89 binary on an sm86 GPU) and must not require a newer CUDA than the
-// driver supports; the remaining cells are ranked with ScoreEnvKeyMatch so the
-// same scoring rules as the v3 resolver apply here too.
+// explicit match block fits. A cell must agree on vendor/accelerator/OS/arch/
+// Python (never run an sm89 binary on an sm86 GPU, or a gfx942 binary on
+// gfx1151) and must not require a newer runtime than the host supports; the
+// remaining cells are ranked with ScoreEnvKeyMatch.
 func resolveEnvironmentLoose(keys []string, host EnvKey) (string, error) {
+	host = host.normalized()
 	bestScore := 0
 	bestKey := ""
 	var ties []string
@@ -278,11 +455,15 @@ func resolveEnvironmentLoose(keys []string, host EnvKey) (string, error) {
 		if err != nil {
 			continue
 		}
-		if artifact.SM != host.SM || artifact.OSName != host.OSName ||
+		artifact = artifact.normalized()
+		if artifact.Vendor != host.Vendor || artifact.OSName != host.OSName ||
 			artifact.Arch != host.Arch || artifact.PythonMinor != host.PythonMinor {
 			continue
 		}
-		if !cudaCompatible(artifact.CudaTag, host.CudaTag) {
+		if host.Vendor != "" && host.Vendor != "cpu" && artifact.Accel != host.Accel {
+			continue
+		}
+		if !runtimeCompatible(artifact.RuntimeTag, host.RuntimeTag) {
 			tooNew = append(tooNew, key)
 			continue
 		}
@@ -305,17 +486,21 @@ func resolveEnvironmentLoose(keys []string, host EnvKey) (string, error) {
 	}
 	if len(tooNew) > 0 {
 		sort.Strings(tooNew)
+		label, hostTag := "NVIDIA driver", host.RuntimeTag
+		if host.Vendor == "amd" {
+			label = "ROCm runtime"
+		}
 		return "", fmt.Errorf(
-			"bundle runtime requires a newer NVIDIA driver (host CUDA %s, cells: %s)",
-			host.CudaTag, strings.Join(tooNew, ", "))
+			"bundle runtime requires a newer %s (host %s %s, cells: %s)",
+			label, host.Vendor, hostTag, strings.Join(tooNew, ", "))
 	}
 	return "", fmt.Errorf("no environment matches host %q", host.Name())
 }
 
-// cudaCompatible reports whether a runtime cell's CUDA userland can load on a
-// driver with the given capability tag. Tags are "<major><minor>" (124, 128,
-// 130), so a numeric comparison works; newer cells need a newer driver.
-func cudaCompatible(cell, host string) bool {
+// runtimeCompatible reports whether a runtime cell can load on a host with the
+// given runtime tag. Tags are "<major><minor>" (CUDA 124/128/130, ROCm 63/102),
+// so a numeric comparison works; newer cells need a newer runtime.
+func runtimeCompatible(cell, host string) bool {
 	cell = strings.TrimSpace(cell)
 	host = strings.TrimSpace(host)
 	if cell == "" || host == "" {
@@ -333,6 +518,7 @@ func cudaCompatible(cell, host string) bool {
 }
 
 func matchHost(match map[string]any, host EnvKey) bool {
+	host = host.normalized()
 	for key, raw := range match {
 		switch strings.ToLower(strings.TrimSpace(key)) {
 		case "os":
@@ -348,7 +534,7 @@ func matchHost(match map[string]any, host EnvKey) bool {
 				return false
 			}
 		case "vendor":
-			if !matchString(raw, host.Vendor()) {
+			if !matchString(raw, host.Vendor) {
 				return false
 			}
 		case "sm":
@@ -357,6 +543,14 @@ func matchHost(match map[string]any, host EnvKey) bool {
 			}
 		case "cuda":
 			if !matchString(raw, host.CudaTag) {
+				return false
+			}
+		case "gfx", "accel":
+			if !matchString(raw, host.Accel) {
+				return false
+			}
+		case "rocm", "runtime":
+			if !matchString(raw, host.RuntimeTag) {
 				return false
 			}
 		default:
@@ -458,25 +652,30 @@ func ResolveRuntimeEnvKey(runtimeMap map[string]string, hostKey string) string {
 
 // ScoreEnvKeyMatch ranks an artifact key against the host key (higher = better).
 func ScoreEnvKeyMatch(artifact, host EnvKey) int {
-	if artifact.PythonMinor != host.PythonMinor ||
+	artifact, host = artifact.normalized(), host.normalized()
+	if artifact.Vendor != host.Vendor ||
+		artifact.PythonMinor != host.PythonMinor ||
 		artifact.OSName != host.OSName || artifact.Arch != host.Arch {
+		return 0
+	}
+	if host.Vendor != "" && host.Vendor != "cpu" && artifact.Accel != host.Accel {
 		return 0
 	}
 	score := 20
 	if artifact.PlatformTail == host.PlatformTail {
 		return score + 15
 	}
-	if artifact.SM != "" && host.SM != "" {
-		if artifact.SM == host.SM {
+	if artifact.Accel != "" && host.Accel != "" {
+		if artifact.Accel == host.Accel {
 			score += 10
 		} else {
 			score += 6
 		}
 	}
-	if artifact.CudaTag != "" && host.CudaTag != "" {
-		if artifact.CudaTag == host.CudaTag {
+	if artifact.RuntimeTag != "" && host.RuntimeTag != "" {
+		if artifact.RuntimeTag == host.RuntimeTag {
 			score += 5
-		} else if cudaFamily(artifact.CudaTag) == cudaFamily(host.CudaTag) {
+		} else if runtimeFamily(artifact.Vendor, artifact.RuntimeTag) == runtimeFamily(host.Vendor, host.RuntimeTag) {
 			score += 3
 		}
 	}
@@ -489,6 +688,40 @@ func TorchIndexForTag(tag string) string {
 		return "cu128"
 	}
 	return "cu124"
+}
+
+// TorchIndexForRuntime maps a vendor runtime tag to a PyTorch wheel index name.
+// NVIDIA keeps the historical cu124/cu128 mapping; AMD maps rocm{XY} to its
+// PyTorch index name (rocm6.3, rocm7.2, rocm10.2, ...).
+func TorchIndexForRuntime(vendor, tag string) string {
+	tag = strings.TrimSpace(tag)
+	if strings.EqualFold(vendor, "amd") {
+		if tag == "" {
+			return ""
+		}
+		if strings.Contains(tag, ".") {
+			return "rocm" + tag
+		}
+		if len(tag) > 1 {
+			return "rocm" + tag[:len(tag)-1] + "." + tag[len(tag)-1:]
+		}
+		return "rocm" + tag
+	}
+	return TorchIndexForTag(tag)
+}
+
+func runtimeFamily(vendor, tag string) string {
+	tag = strings.TrimSpace(tag)
+	if strings.EqualFold(vendor, "amd") {
+		if strings.HasPrefix(tag, "10") {
+			return "10"
+		}
+		if len(tag) >= 2 {
+			return tag[:1]
+		}
+		return tag
+	}
+	return cudaFamily(tag)
 }
 
 func cudaFamily(tag string) string {

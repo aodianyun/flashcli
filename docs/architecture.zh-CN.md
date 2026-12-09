@@ -90,7 +90,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
   - Launcher/Stopper/Log 等适配器允许两端不同。
 - **判断标准：** 只有“两个前端必须对同一份磁盘状态/模型就绪做出相同判断”时才共享（cache key、权重就绪、pull/准备步骤、serve 日志名/就绪、应用状态）。编排、调度策略、UX、展示逻辑留在前端。
 - `flashcli cache clean` 只清理共享缓存（`cache` + 基础 Python + uv），对应 `/api/v1/storage/clean {"targets":["cache"]}`。模型数据/运行时使用 `flashcli bundle clean` / `/api/v1/models/clean`；共享权重/运行时按引用保留。磁盘统计和 ref 路径选择在 `host` 共享。
-- **防跑偏测试**：`go test ./internal/architecture/...` 会拦截机械性重复（直接 `nvidia-smi`、日志名 `NewReplacer`、`filepath.Walk*`、`.flashcli_download.incomplete`）。发现新的重复类型时，把模式补进该测试。
+- **防跑偏测试**：`go test ./internal/architecture/...` 会拦截机械性重复（直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`、日志名 `NewReplacer`、`filepath.Walk*`、`.flashcli_download.incomplete`）。发现新的重复类型时，把模式补进该测试。
 - 测试：`go test ./...`；host 测试覆盖统计/清理，CLI 测试通过 host 函数覆盖 `du`、`models list`、`bundle clean`。详见 [module_layers.zh-CN.md](module_layers.zh-CN.md)。
 
 **协议缓存 schema：** venv 的 fingerprint 只跟踪 manifest `python_dependencies`，**不跟踪** `flashcli-bundle` 的 git ref。当磁盘缓存布局变化（`flashcli_bundle.version.CACHE_SCHEMA_VERSION`）时，`venv.EnsureProtocolCacheSchema` 会在 re-exec 前把已有 venv 里的 `flashcli-bundle` **就地升级**（使用选定的安装器：默认 `uv pip`，回退 `pip`；参数为 `--upgrade --force-reinstall --no-deps`，来源不变），使旧 venv 无需整体重建即可与主机缓存路径保持一致（不重装 torch/依赖）。同一通道也用于分发 `flashcli-bundle` 的行为修复：提升 `CACHE_SCHEMA_VERSION`（以及 `venv.RequiredCacheSchema`）即可让已有 venv 在下次运行时重装该包；重装使用相同的解析结果（内置 wheel、本地源码目录或固定 git ref），因此该来源必须可用。
@@ -221,11 +221,11 @@ sequenceDiagram
 
 **Runtime cell 选择**（`flashcli` 与 `flashserver` 共用）：
 
-1. 本机的精确 `environments` key（`sm<sm>-cu<cuda>-<os>-<arch>-py<abi>`）；
-2. environment 上显式的 `match` 块（可以忽略 CUDA tag）；
-3. 按分数兜底（`preflight.ScoreEnvKeyMatch`），只在 SM/OS/arch/Python 一致的 cell 中选，并优先同一 CUDA 大版本。
+1. 本机的精确 `environments` key（NVIDIA：`sm<sm>-cu<cuda>-<os>-<arch>-py<abi>`；AMD：`gfx<arch>-rocm<tag>-<os>-<arch>-py<abi>`）；
+2. environment 上显式的 `match` 块（可以忽略 runtime tag）；
+3. 按分数兜底（`preflight.ScoreEnvKeyMatch`），只在 vendor/加速器/OS/arch/Python 一致的 cell 中选，并优先同一 runtime 大版本；不会跨厂商或跨 gfx/SM 架构。
 
-宿主 key 的 CUDA 以**驱动能力**（`nvidia-smi`）优先，其次才是本机安装的 `nvcc`。要求比驱动更新的 CUDA 的 cell 会被直接拒绝（不会等到 `dlopen` 才失败）；SM 不一致的 cell 永远不会被选中。
+宿主 key 的 CUDA 以**驱动能力**（`nvidia-smi`）优先，其次才是本机安装的 `nvcc`；AMD 在原生 Linux 通过 `amd-smi`/`rocminfo` 检测（AMD WSL 暂不支持）。要求比驱动更新的 CUDA/ROCm 的 cell 会被直接拒绝（不会等到 `dlopen` 才失败）；架构不一致的 cell 永远不会被选中。
 
 ## 权重缓存：下载完整性 vs 就绪（离线保证）
 

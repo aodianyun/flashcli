@@ -84,6 +84,15 @@ func TestTorchIndexURL(t *testing.T) {
 	if got := TorchIndexURL("cu128"); got != TorchIndexBase+"/cu128/" {
 		t.Fatalf("mirror torch = %q", got)
 	}
+	if got := TorchIndexURL("rocm63"); got != OfficialTorchBase+"/rocm6.3" {
+		t.Fatalf("rocm index = %q", got)
+	}
+	if got := TorchIndexURL("rocm10.2"); got != OfficialTorchBase+"/rocm10.2" {
+		t.Fatalf("rocm dotted index = %q", got)
+	}
+	if got := TorchIndexURL("https://example.test/whl/rocm10.2"); got != "https://example.test/whl/rocm10.2" {
+		t.Fatalf("full URL = %q", got)
+	}
 	t.Setenv("FLASHCLI_USE_MIRROR", "")
 	t.Setenv("FLASHCLI_NO_MIRROR", "1")
 	reset()

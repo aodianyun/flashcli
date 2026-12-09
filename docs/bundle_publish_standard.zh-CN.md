@@ -276,10 +276,12 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
 
 | 键 | 说明 |
 |----|------|
-| `torch` | PyTorch wheel；`index: "auto"` 按宿主 CUDA 选择。不 import torch 的 bundle 设为 `false`：缺省视为安装 `torch`，因此 stub/测试 fixture 必须显式关闭。 |
+| `torch` | PyTorch wheel；`index: "auto"` 按宿主加速器选择。`index` 也接受 `rocm6.4`/`rocm10.2`（或 `rocm64`/`rocm102`）以及完整 index URL。不 import torch 的 bundle 设为 `false`：缺省视为安装 `torch`，因此 stub/测试 fixture 必须显式关闭。 |
 | `pip` | 额外 pip 包 |
 
 environment 定义 `python_dependencies` 时整体替换 defaults。
+
+AMD bundle 如果 import torch，必须显式设置 ROCm `index`（或完整 wheel URL）。host 只有在能检测到 ROCm runtime tag 时才推断 `rocm*` index，不会在 AMD 上猜测 CUDA index。
 
 ### 3.4.1 `defaults.system`（可选）
 
@@ -415,7 +417,7 @@ host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。environ
 | 子字段 | 必填 | 说明 |
 |--------|------|------|
 | `runtime` | 条件 | 共享 runtime 目录的相对路径；纯 Python/CPU 环境可省略，native entry 必填 |
-| `match` | 仅 fallback | 多维 fallback 选择器（`os`、`arch`、`python_abi`，可选 `vendor`、`sm`、`cuda`） |
+| `match` | 仅 fallback | 多维 fallback 选择器（`os`、`arch`、`python_abi`，可选 `vendor`、`sm`、`cuda`、`gfx`/`rocm`，或通用 `accel`/`runtime`） |
 | `entry` | 否 | 平台 entry 覆盖 |
 | `python_abi` | 否 | 平台 Python ABI 覆盖 |
 | `python_dependencies` | 否 | 整体替换 defaults |
@@ -457,6 +459,8 @@ host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。environ
 - 同维度数且可能匹配同一 host 的两个 fallback 非法，必须在 `bundle validate`/`pack` 阶段失败。
 - 互斥 fallback（如 `vendor: nvidia` 与 `vendor: amd`）允许。
 - CPU fallback 可以省略 `runtime`。
+- AMD fallback 使用 `vendor: amd` 加 `gfx`（如 `gfx1151`）和 `rocm`（如 `102`）。宽松匹配不会跨厂商或跨 gfx 架构。
+- 非 CPU runtime cell 上的 `vendor: cpu` 是首批 AMD bundle 的**历史兼容 workaround**。新 bundle 必须使用精确的 `gfx...-rocm...` key 或 AMD 专用 `match` 块；新 bundle 的打包检查会拒绝 `vendor: cpu`。
 
 ### 3.10 构建溯源（这个 bundle 由哪些源码构建？）
 

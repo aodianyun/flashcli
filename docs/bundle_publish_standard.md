@@ -282,10 +282,12 @@ synchronous gated method fails serve startup.
 
 | Key | Description |
 |-----|-------------|
-| `torch` | PyTorch wheel; `index: "auto"` selects the CUDA index from the host. Set `false` for bundles that never import torch: an absent key defaults to `torch`, so stub/fixture bundles must opt out explicitly. |
-| `pip` | Additional pip packages |
+| `torch` | PyTorch wheel; `index: "auto"` selects the accelerator index from the host. `index` also accepts `rocm6.4`/`rocm10.2` (or `rocm64`/`rocm102`) and a full index URL. Set `false` for bundles that never import torch: an absent key defaults to `torch`, so stub/fixture bundles must opt out explicitly. |
+| `pip` | Additional pip packages; direct wheel URLs are allowed (the current AMD bundles install the ROCm SDK wheels this way). |
 
 An environment replaces this block completely when it defines `python_dependencies`.
+
+AMD bundles that import torch must set an explicit ROCm `index` (or a full wheel URL). The host only infers a `rocm*` index when the ROCm runtime tag is available; it does not guess a CUDA index on AMD.
 
 ### 3.4.1 `defaults.system` (optional)
 
@@ -429,7 +431,7 @@ Host-provided flags such as `--checkpoint`, `--host`, and `--port` are not decla
 | Subfield | Required | Description |
 |----------|----------|-------------|
 | `runtime` | conditional | Relative path to a shared runtime directory; optional for pure-Python/CPU environments and required for native entries |
-| `match` | fallback only | Multi-dimensional fallback selector (`os`, `arch`, `python_abi`, optional `vendor`, `sm`, `cuda`) |
+| `match` | fallback only | Multi-dimensional fallback selector (`os`, `arch`, `python_abi`, optional `vendor`, `sm`, `cuda`, `gfx`/`rocm`, or the generic `accel`/`runtime`) |
 | `entry` | no | Platform-specific entry override |
 | `python_abi` | no | Platform Python ABI override |
 | `python_dependencies` | no | Full replacement of defaults |
@@ -471,6 +473,8 @@ An entry without `match` is an exact env key. Multiple exact env keys may point 
 - Two fallbacks with the same specificity that can match the same host are invalid and MUST fail `bundle validate`/`pack`.
 - Mutually exclusive fallbacks (e.g. `vendor: nvidia` vs `vendor: amd`) are allowed.
 - `runtime` may be omitted for a CPU fallback.
+- AMD fallbacks use `vendor: amd` plus `gfx` (for example `gfx1151`) and `rocm` (for example `102`). A loose match never crosses vendors or gfx architectures.
+- `vendor: cpu` on a non-CPU runtime cell is a **legacy compatibility workaround** from the first AMD bundles. New bundles MUST use the exact `gfx...-rocm...` key or an AMD-specific `match` block; `vendor: cpu` is rejected by the packaging checklist for new bundles.
 
 ### 3.10 Build provenance (which sources built this bundle?)
 
