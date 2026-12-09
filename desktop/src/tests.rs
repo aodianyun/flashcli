@@ -1166,6 +1166,89 @@ fn cancel_endpoint_targets_the_job() {
 }
 
 #[test]
+fn parse_agent_endpoint_accepts_loopback_control_file() {
+    let ep = parse_agent_endpoint(
+        r#"{"schema":1,"control_url":"http://127.0.0.1:45777","token":"abc","version":"1.1.3"}"#,
+    )
+    .unwrap();
+    assert_eq!(ep.control_url, "http://127.0.0.1:45777");
+    assert_eq!(ep.token, "abc");
+}
+
+#[test]
+fn parse_agent_endpoint_rejects_bad_files() {
+    for raw in [
+        r#"{"schema":2,"control_url":"http://127.0.0.1:1","token":"abc"}"#,
+        r#"{"schema":1,"control_url":"http://example.com:1","token":"abc"}"#,
+        r#"{"schema":1,"control_url":"http://127.evil.example:1","token":"abc"}"#,
+        r#"{"schema":1,"control_url":"http://127.0.0.1:1","token":""}"#,
+        r#"not json"#,
+    ] {
+        assert!(
+            parse_agent_endpoint(raw).is_err(),
+            "accepted invalid endpoint: {raw}"
+        );
+    }
+}
+
+#[test]
+fn classify_agent_error_maps_structured_codes() {
+    match classify_agent_error(409, r#"{"error":{"code":"BUSY","message":"busy"}}"#) {
+        AgentError::Busy(message) => assert_eq!(message, "busy"),
+        other => panic!("BUSY => {other:?}"),
+    }
+    assert!(matches!(
+        classify_agent_error(409, r#"{"error":{"code":"NOT_INSTALLED","message":"missing"}}"#),
+        AgentError::NotInstalled(_)
+    ));
+    assert!(matches!(
+        classify_agent_error(501, r#"{"error":{"code":"AUTOSTART_UNSUPPORTED","message":"no"}}"#),
+        AgentError::Unsupported
+    ));
+    assert!(matches!(
+        classify_agent_error(504, r#"{"error":{"code":"TIMEOUT","message":"slow"}}"#),
+        AgentError::Timeout
+    ));
+    assert!(matches!(
+        classify_agent_error(401, r#"{"error":{"code":"UNAUTHORIZED","message":"no"}}"#),
+        AgentError::Unauthorized
+    ));
+    assert!(matches!(
+        classify_agent_error(404, "404 page not found"),
+        AgentError::Unsupported
+    ));
+    assert!(matches!(
+        classify_agent_error(500, r#"{"error":{"code":"OPERATION_FAILED","message":"boom"}}"#),
+        AgentError::Failed(_)
+    ));
+}
+
+#[test]
+fn agent_retry_and_fallback_policy() {
+    assert!(AgentError::Missing.fallback_allowed());
+    assert!(AgentError::Permission.fallback_allowed());
+    assert!(AgentError::Unavailable("x".into()).fallback_allowed());
+    assert!(AgentError::Timeout.fallback_allowed());
+    assert!(AgentError::Unsupported.fallback_allowed());
+
+    assert!(!AgentError::Busy("x".into()).fallback_allowed());
+    assert!(!AgentError::NotInstalled("x".into()).fallback_allowed());
+    assert!(!AgentError::Incompatible("x".into()).fallback_allowed());
+    assert!(!AgentError::Failed("x".into()).fallback_allowed());
+
+    assert!(AgentError::Unauthorized.retryable());
+    assert!(AgentError::Unavailable("x".into()).retryable());
+    assert!(!AgentError::Missing.retryable());
+}
+
+#[test]
+fn agent_permission_hint_names_the_group() {
+    let hint = AgentError::Permission.hint();
+    assert!(hint.contains("flashcli"), "hint = {hint}");
+    assert!(hint.contains("重新登录"), "hint = {hint}");
+}
+
+#[test]
 fn parse_storage_counts_rollup_only_for_cache_target() {
     let v = serde_json::json!({
         "areas": [
