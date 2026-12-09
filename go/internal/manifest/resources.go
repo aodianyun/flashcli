@@ -114,15 +114,50 @@ func validateResources(m *Manifest) []string {
 // bundle with no `resources` block is admitted best-effort; adding the block
 // opts into strict validation.
 func ValidateWarnings(m *Manifest) []string {
-	if m == nil || m.Resources().Present {
+	if m == nil {
 		return nil
 	}
-	if !hasGPURuntime(m) {
-		return nil
+	var warnings []string
+	if !m.Resources().Present && hasGPURuntime(m) {
+		warnings = append(warnings, fmt.Sprintf(
+			"Bundle %q has a GPU runtime but no resources block; legacy bundles are admitted without a declared VRAM requirement. New bundles should add resources.min_vram_mib",
+			m.Name))
 	}
-	return []string{fmt.Sprintf(
-		"Bundle %q has a GPU runtime but no resources block; legacy bundles are admitted without a declared VRAM requirement. New bundles should add resources.min_vram_mib",
-		m.Name)}
+	for key, block := range m.Environments {
+		match, _ := block["match"].(map[string]any)
+		if match == nil || !matchHasValue(match["vendor"], "cpu") {
+			continue
+		}
+		env, err := preflight.ParseEnvKey(key)
+		if err != nil || strings.EqualFold(env.VendorName(), "cpu") {
+			continue
+		}
+		warnings = append(warnings, fmt.Sprintf(
+			"Bundle %q environment %s uses the legacy match.vendor=cpu workaround for a non-CPU runtime cell; new bundles must use vendor=amd plus gfx/rocm",
+			m.Name, key))
+	}
+	return warnings
+}
+
+func matchHasValue(raw any, want string) bool {
+	want = strings.ToLower(strings.TrimSpace(want))
+	switch v := raw.(type) {
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), want)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.EqualFold(strings.TrimSpace(s), want) {
+				return true
+			}
+		}
+	case []string:
+		for _, item := range v {
+			if strings.EqualFold(strings.TrimSpace(item), want) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasGPURuntime(m *Manifest) bool {

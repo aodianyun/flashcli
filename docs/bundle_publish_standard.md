@@ -474,7 +474,8 @@ An entry without `match` is an exact env key. Multiple exact env keys may point 
 - Mutually exclusive fallbacks (e.g. `vendor: nvidia` vs `vendor: amd`) are allowed.
 - `runtime` may be omitted for a CPU fallback.
 - AMD fallbacks use `vendor: amd` plus `gfx` (for example `gfx1151`) and `rocm` (for example `102`). A loose match never crosses vendors or gfx architectures.
-- `vendor: cpu` on a non-CPU runtime cell is a **legacy compatibility workaround** from the first AMD bundles. New bundles MUST use the exact `gfx...-rocm...` key or an AMD-specific `match` block; `vendor: cpu` is rejected by the packaging checklist for new bundles.
+- `vendor: cpu` on a non-CPU runtime cell is a **legacy compatibility workaround** from the first AMD bundles. New bundles MUST use the exact `gfx...-rocm...` key or an AMD-specific `match` block; `bundle validate` warns for the legacy form, and packagers must not use it for new bundles.
+- Packaging helper: `flashcli doctor --json --python-abi <abi>` prints the detected `vendor`/`accel`/`runtime_tag` and the exact `env_key` for the current host. Cross-target builds must pass the target key explicitly.
 
 ### 3.10 Build provenance (which sources built this bundle?)
 
