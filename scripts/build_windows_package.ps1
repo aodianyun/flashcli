@@ -210,7 +210,8 @@ flashserver embed $Version (Windows amd64)
 }
 
 $setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
-$setup = Get-ChildItem (Join-Path $Root $OutDir) -Filter $setupName -File |
+$resolvedOut = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
+$setup = Get-ChildItem $resolvedOut -Filter $setupName -File |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $setup) { throw "installer output not found in $OutDir" }
 
