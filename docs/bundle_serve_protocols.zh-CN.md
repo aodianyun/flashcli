@@ -3,8 +3,8 @@
 <p align="right"><a href="bundle_serve_protocols.md">English</a> · <strong>简体中文</strong></p>
 
 **范围：Python `serve` 入口的 `engine` 模式（`ServeEngine`）。** 只有该模式由 host 拥有
-HTTP/WebSocket 接口，并按 `serve.capabilities` 挂载 OpenAI/Anthropic 路由。其他 serve
-入口形式由 bundle 自行接管服务；见 [§1](#1-集成模式先读这里)。
+HTTP/WebSocket 接口，并按 `serve.capabilities` 挂载 OpenAI/Anthropic 路由及已文档化的
+扩展 job 路由。其他 serve 入口形式由 bundle 自行接管服务；见 [§1](#1-集成模式先读这里)。
 
 Manifest、目录与发布规则见
 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)；entry 后端见
@@ -15,7 +15,7 @@ Manifest、目录与发布规则见
 `entry.serve` 可以是 Python 或 native，Python 又分 `engine`/`script`。只有
 **Python + engine** 才获得本文描述的 host 自有协议面。
 
-| `entry.serve` | Host HTTP/WS 服务 | 谁实现 OpenAI/Anthropic | `serve.capabilities` |
+| `entry.serve` | Host HTTP/WS 服务 | 谁实现 OpenAI/Anthropic + 扩展 job | `serve.capabilities` |
 |---------------|-------------------|--------------------------|----------------------|
 | `kind:"python"`、`mode:"engine"` | Host（`build_app` + uvicorn） | Host 路由 + `ServeEngine` 方法 | **有效；本文范围** |
 | `kind:"python"`、`mode:"script"` | 无（bundle 自行启动） | Bundle `main(argv)` | 非法 |
@@ -29,8 +29,8 @@ Manifest、目录与发布规则见
 **Script 模式由 bundle 全接管。** Host 只准备 bundle/权重、注入
 `FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET`，并把剩余 argv
 （含 `--host`/`--port`）透传给 `main(argv)`。脚本必须自行启动并拥有 HTTP 服务、路由、
-SSE/WS、鉴权、错误、`/health` 和模型端点。Host 不会挂载 `/health`、`/v1/models` 或任何
-OpenAI/Anthropic 路由。`serve.capabilities` 在 script 模式下非法（`bundle validate`
+SSE/WS、鉴权、错误、`/health` 和模型端点。Host 不会挂载 `/health`、`/v1/models`、
+OpenAI/Anthropic 路由或扩展 job 路由。`serve.capabilities` 在 script 模式下非法（`bundle validate`
 会拒绝），`serve_options` 仅为文档说明。
 
 **Native serve。** `native-exec` + `transport:"http"` 由 host 启动、等待 ready、随后监管；
@@ -58,7 +58,9 @@ LLM、ASR、TTS、OCR、音频分离、音频生成、音乐生成、图像生�
 
 ### 1.2 自定义路径与模型选择
 
-host 拥有 `GET /health`、`GET /v1/models`、`GET /v1/models/{id}`，以及 `serve.capabilities` 启用的全部标准 OpenAI/Anthropic 路由：chat、completions、responses（含 job 子路由）、embeddings、moderations、audio、images、videos、audios、music（均含 job 子路由）、messages、`count_tokens`、realtime。这些路由按 capability 门控。
+host 拥有 `GET /health`、`GET /v1/models`、`GET /v1/models/{id}`，以及 `serve.capabilities` 启用的全部标准 OpenAI/Anthropic 路由：chat、completions、responses（含 job 子路由）、embeddings、moderations、audio、images、videos（含 job 子路由）、messages、`count_tokens`、realtime。这些路由按 capability 门控。
+
+host 还拥有已文档化的通用扩展 job API `openai.audios` 与 `openai.music`（`/v1/audios*`、`/v1/music*`；§5.8.1）。它们之所以由 host 拥有，是因为具有统一、与模型无关的 job 形状；准入规则见 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) §4.1，所有分类/模型语义仍由 bundle 音频/音乐规范负责。
 
 `/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*` 这些前缀还额外是**保留命名空间**：其中的未知路径由 host 返回 `404`/`405`，永远不会当作 custom path。
 
@@ -78,7 +80,7 @@ engine 模式下 host 始终提供以下能力；bundle 不实现，分类规范
 | 范围 | host 提供 |
 |---|---|
 | 基础路由 | `GET /health`、`GET /v1/models`、`GET /v1/models/{id}` |
-| 能力路由 | 由 `serve.capabilities` 开启的 OpenAI/Anthropic 路由（chat、completions、responses、embeddings、moderations、audio、images、videos、audios、music、realtime） |
+| 能力路由 | 由 `serve.capabilities` 开启的 OpenAI/Anthropic 路由及已文档化的扩展 job 路由（chat、completions、responses、embeddings、moderations、audio、images、videos、audios、music、realtime） |
 | 请求处理 | JSON/multipart 解析与校验、SSE/WebSocket 传输、OpenAI/Anthropic 错误信封、请求日志 |
 | 访问控制 | 配置后的 token/鉴权、能力门、模型选择 |
 | 并发 | `serve.concurrency` 推理槽（默认 `1`）；`N > 1` 时同步 gated 方法被拒绝 |

@@ -253,6 +253,8 @@ A capability has exactly one implementation. Native backends use the sibling `na
 
 `serve.capabilities` controls only host-owned routes (`/health`, `/v1/models`, and `/v1/models/{id}` stay enabled). Current capability IDs are `openai.chat`, `openai.responses`, `openai.completions`, `openai.embeddings`, `openai.moderations`, `openai.audio.*`, `openai.images.*`, `openai.videos`, `openai.audios`, `openai.music`, `openai.realtime`, `anthropic.messages`, `anthropic.count_tokens`, and `anthropic.models`. Unknown or duplicate IDs fail `bundle validate`. `register_routes` remains available for custom routes and keeps its legacy priority over host routes. Capability behavior and the `ServeEngine` contract are specified in [bundle_serve_protocols.md](bundle_serve_protocols.md).
 
+`openai.*` is the OpenAI-style namespace: it includes OpenAI-compatible IDs and the documented flashcli extension job IDs (`openai.audios`, `openai.music`). Their route ownership rule is in [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) §4.1.
+
 `serve.concurrency` sizes the shared host inference gate (default `1`). Every host-owned inference route uses it, including chat, embeddings, moderation, audio, images, and video/audio/music job creation. Values above `1` require async gated methods; synchronous methods are rejected when `concurrency > 1`.
 
 `flashcli bundle validate` checks this manifest field, the entry file, and a
@@ -583,7 +585,7 @@ In engine mode, `model` is opaque: the host never guarantees that it equals the 
 
 | Frontend | `model` value | Bundle behavior |
 |---|---|---|
-| `flashserver` standard OpenAI/Anthropic routes | any value; the host resolves and selects the model | ignore for identity; never validate; responses use `model_id` |
+| `flashserver` host-owned standard routes (OpenAI/Anthropic + documented extension job APIs) | any value; the host resolves and selects the model | ignore for identity; never validate; responses use `model_id` |
 | `flashserver` custom path (`register_routes`) | forwarded as sent (the selected value is a FlashHub `namespace/model` id); the `?model=` query is stripped | treat as opaque; never validate; ignore the query selector |
 | direct `flashcli serve` | any value; clients may send anything | treat as opaque; never validate; never return `model_not_found` |
 
@@ -593,7 +595,7 @@ See [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2 and §5.0 for t
 
 `def main(argv: list[str] | None = None) -> int | None` receives bundle flags; weights come from environment variables. `run_options`/`serve_options` are documentation-only in script mode.
 
-In `serve`, script mode owns the HTTP server, routes, SSE/WS, and protocol; the host does not mount `/health`, `/v1/models`, or OpenAI/Anthropic routes, and `serve.capabilities` is invalid. See [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.
+In `serve`, script mode owns the HTTP server, routes, SSE/WS, and protocol; the host does not mount `/health`, `/v1/models`, OpenAI/Anthropic routes, or extension job routes, and `serve.capabilities` is invalid. See [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.
 
 ### 4.5 Entry environment variables
 

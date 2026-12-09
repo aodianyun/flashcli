@@ -207,6 +207,16 @@ WS     /v1/realtime
 - Standard routes are available only when the model declares the corresponding
   capability. Unsupported standard routes return the gateway's capability error;
   they are never silently forwarded.
+- **Host-owned extension job APIs** are standard routes that are not
+  OpenAI/Anthropic endpoints. A route may join this class only when it has a
+  uniform, model-agnostic job/request shape, declares no model-specific fields
+  or defaults in the host, is capability-gated, uses a reserved namespace, is
+  marked as an extension in `openapi.yaml`, and delegates all category/model
+  semantics to the bundle standards. Extension routes are listed in this
+  section and must not be overridden by `register_routes`; the bundle standards
+  prohibit registering them. `openai.audios` and
+  `openai.music` are the first routes in this class; their category rules are in
+  the bundle audio/music standards.
 - Any other `/v1/*` path is a **custom path** owned by the bundle's
   `register_routes`. The gateway forwards the method, path, remaining query,
   body, SSE, and binary response unchanged. Custom paths are **not**

@@ -252,6 +252,8 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
 
 `serve.capabilities` 只控制 host 自有路由（`/health`、`/v1/models`、`/v1/models/{id}` 始终保留）。当前能力 ID 包括 `openai.chat`、`openai.responses`、`openai.completions`、`openai.embeddings`、`openai.moderations`、`openai.audio.*`、`openai.images.*`、`openai.videos`、`openai.audios`、`openai.music`、`openai.realtime`、`anthropic.messages`、`anthropic.count_tokens`、`anthropic.models`。未知或重复 ID 会使 `bundle validate` 失败。`register_routes` 仍用于自定义路由，并保持优先于 host 路由。能力行为与 `ServeEngine` 契约见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。
 
+`openai.*` 是 OpenAI 风格命名空间：既包含 OpenAI 兼容 ID，也包含已文档化的 flashcli 扩展 job ID（`openai.audios`、`openai.music`）。其路由归属规则见 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) §4.1。
+
 `serve.concurrency` 决定 host 共享推理门限的大小（默认 `1`）。所有 host 自有推理路由共用它，包括 chat、embedding、moderation、音频、图像以及视频/音频/音乐 job 创建。`> 1` 要求受门控方法为异步；`concurrency > 1` 时同步方法会被拒绝。
 
 `flashcli bundle validate` 只检查该 manifest 字段、entry 文件，并对直接定义的 Python `ServeEngine` 类做 best-effort AST 方法检查（不需要 venv；导入/继承/动态类会跳过）。`concurrency > 1` 时同时检查受门控方法是否为异步；声明能力的对应方法还会在 `flashcli serve` / `flashserver` 加载引擎时强制检查；缺少方法或方法非异步会使 serve 启动失败。
@@ -569,7 +571,7 @@ engine 模式下，`model` 是不透明字段：host 从不保证它等于 bundl
 
 | 前端 | `model` 值 | bundle 行为 |
 |---|---|---|
-| `flashserver` 标准 OpenAI/Anthropic 路由 | 任意值；host 负责解析并选择模型 | 不参与身份判断；不校验；响应使用 `model_id` |
+| `flashserver` host 自有标准路由（OpenAI/Anthropic + 已文档化的扩展 job API） | 任意值；host 负责解析并选择模型 | 不参与身份判断；不校验；响应使用 `model_id` |
 | `flashserver` 自定义路径（`register_routes`） | 原样转发（选择值是 FlashHub `namespace/model` id）；`?model=` query 已剥离 | 视为不透明；不校验；忽略 query 选择器 |
 | 直连 `flashcli serve` | 任意值；客户端可传任何内容 | 视为不透明；不校验；不返回 `model_not_found` |
 
@@ -579,7 +581,7 @@ engine 模式下，`model` 是不透明字段：host 从不保证它等于 bundl
 
 `def main(argv: list[str] | None = None) -> int | None` 接收 bundle 参数；权重从环境变量读取。script 模式下 `run_options`/`serve_options` 仅用于帮助文档。
 
-在 `serve` 中，script 模式由 bundle 自行拥有 HTTP 服务、路由、SSE/WS 与协议；host 不挂载 `/health`、`/v1/models` 或 OpenAI/Anthropic 路由，`serve.capabilities` 非法。见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1。
+在 `serve` 中，script 模式由 bundle 自行拥有 HTTP 服务、路由、SSE/WS 与协议；host 不挂载 `/health`、`/v1/models`、OpenAI/Anthropic 路由或扩展 job 路由，`serve.capabilities` 非法。见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1。
 
 ### 4.5 Entry 环境变量
 
