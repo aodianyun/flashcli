@@ -91,7 +91,7 @@ Rules:
   - Adapters (Launcher/Stopper/Log hooks) may differ between frontends.
 - **Decision test:** share it only if both frontends must make the **same decision about the same on-disk state or model readiness** (cache key, weights readiness, pull/prepare steps, serve log name/readiness, app state). If it is orchestration, scheduling policy, UX, or presentation, keep it in the frontend.
 - `flashcli cache clean` removes the shared cache group (`cache` + base Python + uv), matching `/api/v1/storage/clean {"targets":["cache"]}`. Model data/runtimes use `flashcli bundle clean` / `/api/v1/models/clean`; shared weights/runtime are reference-counted and kept. Disk accounting and ref-path selection are shared in `host`.
-- **Guard:** `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Add a pattern there when a new class of duplication is found.
+- **Guard:** `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Add a pattern there when a new class of duplication is found.
 - Tests: `go test ./...`; host tests cover accounting/cleanup, CLI tests exercise `du`, `models list`, and `bundle clean` through the host functions. See [module_layers.md](module_layers.md).
 
 **Protocol cache schema:** the venv fingerprint tracks only manifest `python_dependencies` — it does **not** track the `flashcli-bundle` git ref. When the on-disk cache layout changes (`flashcli_bundle.version.CACHE_SCHEMA_VERSION`), `venv.EnsureProtocolCacheSchema` upgrades `flashcli-bundle` in an existing venv **in place** (through the selected installer — `uv pip` by default, `pip` as the fallback — with `--upgrade --force-reinstall --no-deps`, from the same source) before re-exec, so old venvs keep matching the host's cache paths without a full rebuild (no torch/dependency reinstall). The same channel ships `flashcli-bundle` behaviour fixes: bump `CACHE_SCHEMA_VERSION` (and `venv.RequiredCacheSchema`) so existing venvs reinstall the package on the next run; the reinstall uses the same resolved spec (packaged wheel, local source tree, or pinned git ref), so that source must remain available.
@@ -235,10 +235,12 @@ sequenceDiagram
 
 **Runtime cell selection** (shared by `flashcli` and `flashserver`):
 
-1. exact `environments` key for this host (`sm<sm>-cu<cuda>-<os>-<arch>-py<abi>`);
-2. explicit `match` blocks on an environment (they may ignore the CUDA tag);
+1. exact `environments` key for this host (`sm<sm>-cu<cuda>-<os>-<arch>-py<abi>` for
+   NVIDIA, `gfx<arch>-rocm<tag>-<os>-<arch>-py<abi>` for AMD);
+2. explicit `match` blocks on an environment (they may ignore the runtime tag);
 3. scored fallback (`preflight.ScoreEnvKeyMatch`) over cells that agree on
-   SM/OS/arch/Python, preferring the same CUDA family.
+   vendor/accelerator/OS/arch/Python, preferring the same runtime family. A
+   cell never crosses vendors or gfx/SM architectures.
 
 The host key uses the **driver's** CUDA capability (`nvidia-smi`) before the
 installed `nvcc`. A cell that requires a newer CUDA than the driver reports is

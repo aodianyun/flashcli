@@ -64,6 +64,7 @@ func TestRunNativeExecLocal(t *testing.T) {
 	t.Setenv("FLASHCLI_MODELS_DIR", filepath.Join(home, "models"))
 	t.Setenv("FLASHCLI_SKIP_PREFLIGHT", "1")
 	t.Setenv("FLASHCLI_SKIP_WEIGHTS", "1")
+	t.Setenv("FLASHCLI_RUNTIME_ENV_KEY", "sm89-cu124-linux-x86_64-py310")
 
 	bundle := filepath.Join(home, "demo_exec")
 	writeExecBundle(t, bundle)

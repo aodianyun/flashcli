@@ -50,6 +50,7 @@ def test_go_native_abi_open(go_binary: Path, tmp_path: Path) -> None:
         FLASHCLI_HOME=str(tmp_path / "home"),
         FLASHCLI_SKIP_WEIGHTS="1",
         FLASHCLI_SKIP_PREFLIGHT="1",
+        FLASHCLI_RUNTIME_ENV_KEY="sm89-cu124-linux-x86_64-py310",
         FLASHCLI_SKIP_VENV_SETUP="1",
         FLASHCLI_MODELS_DIR=str(tmp_path / "models"),
     )

@@ -43,17 +43,20 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `FLASHCLI_CUDA_TAG` | 自动 | 覆盖检测到的 CUDA tag（`124`/`128`/`130`），用于 env key 匹配与 torch index。 |
-| `FLASHCLI_RUNTIME_ENV_KEY` | 自动 | 强制选中 runtime 目录（如 `sm120-cu130-linux-x86_64-py312`）。 |
-| `FLASHCLI_TORCH_INDEX` | 自动 | 覆盖 torch wheel index 名（`cu124`/`cu128`）。 |
+| `FLASHCLI_ROCM_TAG` | 自动 | 覆盖检测到的 AMD ROCm tag（`63`/`102`/...），用于 env key 匹配与 torch index。 |
+| `FLASHCLI_RUNTIME_ENV_KEY` | 自动 | 强制选中 runtime 目录（如 `sm120-cu130-linux-x86_64-py312`、`gfx1151-rocm102-linux-x86_64-py312`）。 |
+| `FLASHCLI_TORCH_INDEX` | 自动 | 覆盖 torch wheel index 名（`cu124`/`cu128`/`rocm10.2`）。 |
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | 跳过 `libcublas`/`libcudart` 探测/安装。 |
 | `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | 跳过针对所选 `.so` 的 glibc/libstdc++（`GLIBC_`/`GLIBCXX_`）门禁。 |
 | `FLASHCLI_SKIP_PREFLIGHT` | `0` | 跳过 env key + native cell + host ABI + CUDA 预检（仅调试）。 |
 | `FLASHCLI_WEB_DIR` | 未设置 | `flashserver` 控制台从该目录读取静态资源，替代内嵌副本（开发/定制）。 |
 | `FLASHCLI_AUTO_INSTALL_SYSTEM` | `auto` | 仅 root 下安装 bundle 声明的系统能力（`c-compiler`、`cxx-compiler`、`python-headers`）；`never` 禁用。 |
 
-`run`/`serve`/`pull`/`bundle sync` 会把本机 GPU 与 manifest `runtime` 匹配、校验所选 cell 的
+`run`/`serve`/`pull`/`bundle sync` 会把本机加速器与 manifest `runtime` 匹配、校验所选 cell 的
 `.so`、检查 host glibc/libstdc++，并确保 CUDA userland（`libcublas`/`libcudart`）——宿主已提供则
-直接用宿主 loader，否则把匹配的 `nvidia-*` wheel 装进 bundle venv。
+直接用宿主 loader，否则把匹配的 `nvidia-*` wheel 装进 bundle venv。AMD 在原生 Linux 上通过
+`amd-smi`/`rocminfo` 检测；AMD WSL 暂不支持。`doctor --json` 会输出检测到的
+`vendor`/`accel`/`runtime_tag` 和最终的 `env_key`。
 
 native bundle 的 host ABI 检查在进程内解析 ELF `.gnu.version_r` 段，不依赖
 `readelf`/`objdump`/`binutils`，ABI 检查本身不会执行 `apt-get`（因此时钟漂移或受限的

@@ -131,7 +131,7 @@ func hasGPURuntime(m *Manifest) bool {
 		if err != nil {
 			continue
 		}
-		switch strings.ToLower(env.Vendor()) {
+		switch strings.ToLower(env.VendorName()) {
 		case "", "cpu":
 			if env.SM != "" || env.CudaTag != "" {
 				return true

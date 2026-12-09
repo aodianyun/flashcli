@@ -15,9 +15,13 @@ import (
 func HostFacts(ctx context.Context) Facts {
 	facts := Facts{Host: ResolveHostUUID(ctx), CPUModel: hostCPUModel()}
 	if info := preflight.DetectGPU(); info != nil {
-		facts.GPUModel = preflight.HostEnvKeyFor(info.SM, info.CudaTag, "")
+		facts.GPUModel = preflight.HostEnvKeyForInfo(info, "")
 	}
-	if devices, err := gpu.Probe(ctx); err == nil {
+	devices, err := gpu.Probe(ctx)
+	if err != nil {
+		devices, err = gpu.ProbeAMD(ctx)
+	}
+	if err == nil {
 		for _, d := range devices {
 			if strings.TrimSpace(d.UUID) != "" {
 				facts.GPUUUIDs = append(facts.GPUUUIDs, d.UUID)

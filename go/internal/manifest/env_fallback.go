@@ -48,6 +48,7 @@ func validateEnvironmentFallbacks(envs map[string]map[string]any) error {
 	allowed := map[string]bool{
 		"os": true, "arch": true, "python_abi": true,
 		"vendor": true, "sm": true, "cuda": true,
+		"gfx": true, "rocm": true, "accel": true, "runtime": true,
 	}
 	for key, block := range envs {
 		raw, ok := block["match"]

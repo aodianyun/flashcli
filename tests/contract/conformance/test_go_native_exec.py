@@ -26,6 +26,7 @@ def test_go_native_exec_run(go_binary: Path, tmp_path: Path) -> None:
         FLASHCLI_MODELS_DIR=str(tmp_path / "models"),
         FLASHCLI_SKIP_WEIGHTS="1",
         FLASHCLI_SKIP_PREFLIGHT="1",
+        FLASHCLI_RUNTIME_ENV_KEY="sm89-cu124-linux-x86_64-py310",
     )
     proc = subprocess.run(
         [str(go_binary), "run", str(FIXTURES / "exec_echo"), "--prompt", "hello"],
@@ -47,6 +48,7 @@ def test_go_native_exec_serve_stdio_unsupported(go_binary: Path, tmp_path: Path)
         FLASHCLI_MODELS_DIR=str(tmp_path / "models"),
         FLASHCLI_SKIP_WEIGHTS="1",
         FLASHCLI_SKIP_PREFLIGHT="1",
+        FLASHCLI_RUNTIME_ENV_KEY="sm89-cu124-linux-x86_64-py310",
     )
     proc = subprocess.run(
         [str(go_binary), "serve", str(entry)],
@@ -69,6 +71,7 @@ def test_go_native_exec_serve_http(go_binary: Path, tmp_path: Path) -> None:
         FLASHCLI_MODELS_DIR=str(tmp_path / "models"),
         FLASHCLI_SKIP_WEIGHTS="1",
         FLASHCLI_SKIP_PREFLIGHT="1",
+        FLASHCLI_RUNTIME_ENV_KEY="sm89-cu124-linux-x86_64-py310",
     )
     proc = subprocess.Popen(
         [str(go_binary), "serve", str(fx)],

@@ -18,6 +18,9 @@ var frontendPatterns = []struct {
 	owner  string
 }{
 	{"nvidia-smi", "internal/gpu (or internal/preflight) for GPU probing"},
+	{"amd-smi", "internal/gpu for AMD probing"},
+	{"rocm-smi", "internal/gpu for AMD probing"},
+	{"rocminfo", "internal/gpu for AMD probing"},
 	{
 		`strings.NewReplacer("/", "_", "\\", "_", ":", "_")`,
 		"internal/modelrun.LogName for serve log names",

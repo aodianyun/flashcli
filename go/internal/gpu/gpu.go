@@ -11,13 +11,18 @@ import (
 	"time"
 )
 
-// Device is one NVIDIA GPU visible to the host.
+// Device is one accelerator visible to the host. Vendor/Kind/Accel are set by
+// vendor-specific probes; NVIDIA keeps "nvidia"/"cuda".
 type Device struct {
-	Index       int    `json:"index"`
-	Name        string `json:"name"`
-	MemoryTotal int64  `json:"memory_total_bytes"`
-	MemoryUsed  int64  `json:"memory_used_bytes"`
-	MemoryFree  int64  `json:"memory_free_bytes"`
+	Index         int    `json:"index"`
+	Name          string `json:"name"`
+	Vendor        string `json:"vendor,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Accel         string `json:"accel,omitempty"`
+	UnifiedMemory bool   `json:"unified_memory,omitempty"`
+	MemoryTotal   int64  `json:"memory_total_bytes"`
+	MemoryUsed    int64  `json:"memory_used_bytes"`
+	MemoryFree    int64  `json:"memory_free_bytes"`
 
 	UtilizationGPU    *int     `json:"utilization_gpu_pct,omitempty"`
 	UtilizationMemory *int     `json:"utilization_memory_pct,omitempty"`

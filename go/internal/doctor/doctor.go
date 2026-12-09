@@ -2,26 +2,93 @@
 package doctor
 
 import (
+	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
 // Check is one host capability probe result.
 type Check struct {
-	Name   string
-	OK     bool
-	Detail string
+	Name     string `json:"name"`
+	OK       bool   `json:"ok"`
+	Optional bool   `json:"optional,omitempty"`
+	Detail   string `json:"detail"`
+}
+
+// Report is the machine-readable doctor output.
+type Report struct {
+	Checks     []Check `json:"checks"`
+	Vendor     string  `json:"vendor,omitempty"`
+	Accel      string  `json:"accel,omitempty"`
+	RuntimeTag string  `json:"runtime_tag,omitempty"`
+	EnvKey     string  `json:"env_key,omitempty"`
 }
 
 // Run probes the host for the tools flashcli needs.
 func Run(goVersion string) []Check {
-	return []Check{
+	return ReportHost(goVersion).Checks
+}
+
+// ReportHost probes the host and returns the accelerator/env-key summary used
+// by the CLI (and by bundle packaging scripts through `doctor --json`).
+func ReportHost(goVersion string) Report {
+	info := preflight.DetectGPU()
+	abi := pythonABI()
+
+	checks := []Check{
 		{Name: "flashcli-go", OK: true, Detail: goVersion},
-		check("python3", "--version"),
-		check("nvidia-smi", "-L"),
-		check("nvcc", "--version"),
+		{Name: "python3", OK: true, Detail: pythonDetail()},
+		optional("nvidia-smi", "-L"),
+		optional("nvcc", "--version"),
+		optional("amd-smi", "version"),
+		optional("rocminfo"),
 		{Name: "elf-inspector", OK: true, Detail: "built-in"},
 	}
+
+	vendor, accel, runtimeTag := "", "", ""
+	if info != nil {
+		vendor, accel, runtimeTag = info.Vendor, info.Accel, info.RuntimeTag
+		checks = append(checks, Check{
+			Name: "accelerator", OK: true,
+			Detail: acceleratorDetail(info),
+		})
+	} else {
+		checks = append(checks, Check{
+			Name: "accelerator", OK: false, Optional: true,
+			Detail: "no supported accelerator (CPU/generic fallback)",
+		})
+	}
+
+	envKey := preflight.HostEnvKey(info, abi)
+	checks = append(checks, Check{Name: "env-key", OK: true, Detail: envKey})
+
+	return Report{
+		Checks:     checks,
+		Vendor:     vendor,
+		Accel:      accel,
+		RuntimeTag: runtimeTag,
+		EnvKey:     envKey,
+	}
+}
+
+func acceleratorDetail(info *preflight.GpuInfo) string {
+	tag := info.RuntimeTag
+	if strings.EqualFold(info.Vendor, "nvidia") {
+		return fmt.Sprintf("nvidia %s (CUDA %s)", info.GPUName, tag)
+	}
+	if strings.EqualFold(info.Vendor, "amd") {
+		return fmt.Sprintf("amd %s (ROCm %s)", info.Accel, tag)
+	}
+	return fmt.Sprintf("%s %s (%s)", info.Vendor, info.Accel, tag)
+}
+
+func optional(name string, args ...string) Check {
+	c := check(name, args...)
+	c.Optional = true
+	return c
 }
 
 func check(name string, args ...string) Check {
@@ -30,9 +97,44 @@ func check(name string, args ...string) Check {
 		return Check{Name: name, OK: false, Detail: "not found"}
 	}
 	out, err := exec.Command(path, args...).CombinedOutput()
-	detail := strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]
+	detail := ansiRe.ReplaceAllString(string(out), "")
+	detail = strings.TrimSpace(strings.SplitN(detail, "\n", 2)[0])
 	if err != nil && detail == "" {
 		return Check{Name: name, OK: false, Detail: "found (probe failed): " + err.Error()}
 	}
 	return Check{Name: name, OK: true, Detail: detail}
+}
+
+var (
+	pyVersionRe = regexp.MustCompile(`(?i)Python\s+([0-9]+)\.([0-9]+)`)
+	ansiRe      = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+)
+
+func pythonDetail() string {
+	for _, name := range []string{"python3", "python"} {
+		if out, err := exec.Command(name, "--version").CombinedOutput(); err == nil {
+			line := strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]
+			if line != "" {
+				return line
+			}
+		}
+	}
+	return "not found"
+}
+
+func pythonABI() string {
+	for _, name := range []string{"python3", "python"} {
+		out, err := exec.Command(name, "--version").CombinedOutput()
+		if err != nil {
+			continue
+		}
+		if m := pyVersionRe.FindStringSubmatch(string(out)); m != nil {
+			minor := m[2]
+			if len(minor) == 1 {
+				minor = "0" + minor
+			}
+			return m[1] + minor
+		}
+	}
+	return ""
 }

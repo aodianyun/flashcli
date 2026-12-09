@@ -348,7 +348,11 @@ func runProbe(python, so string) error {
 	// CUDA runtime / generic load failures are environment issues, not bundle errors
 	// (mirrors native_validate.probe_native_so_abi returning None).
 	lower := strings.ToLower(text)
-	for _, marker := range []string{"libcublas", "libcudart", "libcuda", "cannot open shared object"} {
+	for _, marker := range []string{
+		"libcublas", "libcudart", "libcuda",
+		"libamdhip64", "libhsa-runtime64", "libhipblas", "libamd_comgr", "librocblas",
+		"cannot open shared object",
+	} {
 		if strings.Contains(lower, marker) {
 			return nil
 		}

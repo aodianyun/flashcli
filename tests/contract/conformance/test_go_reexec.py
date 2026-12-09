@@ -73,6 +73,7 @@ def test_go_run_reexecs_infer(go_binary: Path, tmp_path: Path) -> None:
         FLASHCLI_RUNTIMES_DIR=str(runtimes),
         FLASHCLI_SKIP_VENV_SETUP="1",
         FLASHCLI_SKIP_PREFLIGHT="1",
+        FLASHCLI_RUNTIME_ENV_KEY="sm89-cu124-linux-x86_64-py310",
         FLASHCLI_SKIP_WEIGHTS="1",
     )
     proc = subprocess.run(
@@ -100,6 +101,7 @@ def test_go_run_rejects_unsupported_capability(go_binary: Path, tmp_path: Path) 
         FLASHCLI_RUNTIMES_DIR=str(runtimes),
         FLASHCLI_SKIP_VENV_SETUP="1",
         FLASHCLI_SKIP_PREFLIGHT="1",
+        FLASHCLI_RUNTIME_ENV_KEY="sm89-cu124-linux-x86_64-py310",
         FLASHCLI_SKIP_WEIGHTS="1",
     )
     proc = subprocess.run(

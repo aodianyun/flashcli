@@ -234,7 +234,7 @@ func modelsShowCmd() *cobra.Command {
 func showCachedEnvs(out interface{ Write([]byte) (int, error) }, gpu *preflight.GpuInfo) error {
 	fmt.Fprintf(out, "FlashHub API: %s\n\n", flashhub.APIBase())
 	if gpu == nil {
-		fmt.Fprintln(out, "[!] No NVIDIA GPU detected; only CPU fallback environments can match.")
+		fmt.Fprintln(out, "[!] No supported accelerator detected; only CPU/generic fallback environments can match.")
 	}
 	markers := bundleMarkers()
 	if len(markers) == 0 {
@@ -280,9 +280,10 @@ func showOne(out interface{ Write([]byte) (int, error) }, refStr string, gpu *pr
 	}
 
 	m, _, _ := host.BundleManifestForDisplay(refStr)
-	if gpu == nil {
-		fmt.Fprintln(out, "[!] No NVIDIA GPU detected; cannot match an environment.")
-	} else if m != nil {
+	if m != nil {
+		if gpu == nil {
+			fmt.Fprintln(out, "[!] No supported accelerator detected; showing CPU/generic fallback matching.")
+		}
 		fmt.Fprintln(out, "runtime env:")
 		modelsEnvBlock(out, m, gpu)
 	}
