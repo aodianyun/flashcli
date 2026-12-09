@@ -222,6 +222,9 @@ def test_release_gpu_requires_gate(monkeypatch) -> None:
     runner = _test_runner()
     data = json.loads((TESTS_DIR / "profiles.json").read_text(encoding="utf-8"))
 
+    # The cross arm64 package is amd64-host only; pin the host arch so the
+    # expected target list does not depend on the machine running the suite.
+    monkeypatch.setattr(runner, "host_arch", lambda: "amd64")
     monkeypatch.setattr(runner.platform, "system", lambda: "Linux")
     default_gpu, targets = runner.resolve_profiles(["release"], data, [], True)
     assert targets == ["gate", "linux", "linux-arm64"]
