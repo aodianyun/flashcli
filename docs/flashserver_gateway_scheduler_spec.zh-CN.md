@@ -469,7 +469,8 @@ GPU runtime 必填：
 ```
 
 - `max_loaded` 默认 `0`（不限制槽位）；placement 由兼容 GPU/CPU 和可用内存决定，而不是
-  任意模型数量。
+  任意模型数量。也可通过 `PATCH /api/v1/settings`（`scheduler.max_loaded`）在运行时修改；
+  调小不会停止已运行的 resident，只影响下一次启动。
 - `vram_headroom_mib` 默认 512 MiB，可用 `FLASHCLI_VRAM_HEADROOM_MIB`（或配置文件）覆盖。
   未声明 `resources.min_vram_mib` 的 bundle 改为至少预留 6144 MiB；
   `FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留。

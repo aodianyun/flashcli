@@ -182,6 +182,19 @@ fn settings_idle_stop_defaults_and_zero() {
 }
 
 #[test]
+fn settings_max_loaded_defaults_and_zero() {
+    assert_eq!(parse_max_loaded(&serde_json::json!({})), "0");
+    assert_eq!(
+        parse_max_loaded(&serde_json::json!({"scheduler": {"max_loaded": 0}})),
+        "0"
+    );
+    assert_eq!(
+        parse_max_loaded(&serde_json::json!({"scheduler": {"max_loaded": 2}})),
+        "2"
+    );
+}
+
+#[test]
 fn clean_result_reports_real_skip_reasons() {
     let v = serde_json::json!({
         "freed_bytes": 1024.0,

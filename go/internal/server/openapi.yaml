@@ -1237,7 +1237,7 @@ paths:
               schema: { $ref: '#/components/schemas/Settings' }
     patch:
       summary: Update writable settings
-      description: "Partial update. Writable: `mirror.enabled` and `scheduler.idle_stop_seconds` (0 disables idle stop; 600 is the default). Other scheduler fields and unknown sections return 400."
+      description: "Partial update. Writable: `mirror.enabled`, `scheduler.idle_stop_seconds` (0 disables idle stop; 600 is the default) and `scheduler.max_loaded` (0 = no slot limit; a smaller limit never stops a running model). Other scheduler fields and unknown sections return 400."
       requestBody:
         required: true
         content:
@@ -1687,7 +1687,7 @@ components:
             max_loaded:
               type: integer
               default: 0
-              description: 0 means no slot limit; admission is driven by compatible GPU/CPU resources and free memory.
+              description: Resident slot limit (0 = no limit). Hot-writable through PATCH; a smaller limit applies to new starts and never stops a running model.
             idle_stop_seconds: { type: integer }
             resident_start_wait_seconds: { type: integer }
             queue_timeout_seconds: { type: integer }
@@ -1726,6 +1726,10 @@ components:
               type: integer
               minimum: 0
               description: Seconds without requests before a resident stops; 0 disables idle stop.
+            max_loaded:
+              type: integer
+              minimum: 0
+              description: Maximum resident models; 0 means no slot limit. Reducing it never stops a running model.
     CleanResult:
       type: object
       properties:

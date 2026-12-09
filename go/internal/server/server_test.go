@@ -631,9 +631,26 @@ func TestBuildSchedulerAppliesIdleOverride(t *testing.T) {
 	}
 }
 
+func TestBuildSchedulerAppliesMaxLoadedOverride(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	two := 2
+	if err := saveSettingsOverride(settingsOverride{MaxLoaded: &two}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Manager: NewManager(nil)}
+	s.buildScheduler()
+	if _, got := s.Manager.Slots(); got != 2 {
+		t.Fatalf("manager max_loaded = %d, want 2", got)
+	}
+	if got := s.Scheduler.MaxLoaded(); got != 2 {
+		t.Fatalf("scheduler max_loaded = %d, want 2", got)
+	}
+}
+
 func TestSettingsAPI(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	s := &Server{Addr: "127.0.0.1:8790"}
+	s.buildScheduler()
 	call := func(method, body string) *httptest.ResponseRecorder {
 		var reader io.Reader
 		if body != "" {
@@ -670,8 +687,23 @@ func TestSettingsAPI(t *testing.T) {
 	if rec := call(http.MethodPatch, `{}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("PATCH empty status = %d, want 400", rec.Code)
 	}
-	if rec := call(http.MethodPatch, `{"scheduler":{"max_loaded":2}}`); rec.Code != http.StatusBadRequest {
+	if rec := call(http.MethodPatch, `{"scheduler":{"queue_max":4}}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("PATCH read-only scheduler status = %d, want 400", rec.Code)
+	}
+	if rec := call(http.MethodPatch, `{"scheduler":{"max_loaded":2}}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH max_loaded status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(call(http.MethodGet, "").Body.String(), `"max_loaded":2`) {
+		t.Fatalf("GET after max_loaded = %s", call(http.MethodGet, "").Body.String())
+	}
+	if got := s.Scheduler.MaxLoaded(); got != 2 {
+		t.Fatalf("scheduler max_loaded = %d, want 2", got)
+	}
+	if rec := call(http.MethodPatch, `{"scheduler":{"max_loaded":-1}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH negative max_loaded status = %d, want 400", rec.Code)
+	}
+	if rec := call(http.MethodPatch, `{"scheduler":{}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH empty scheduler status = %d, want 400", rec.Code)
 	}
 
 	if rec := call(http.MethodPatch, `{"scheduler":{"idle_stop_seconds":30}}`); rec.Code != http.StatusOK {
@@ -695,5 +727,8 @@ func TestSettingsAPI(t *testing.T) {
 	}
 	if override, ok := loadSettingsOverride(); !ok || override.IdleStopSeconds == nil || *override.IdleStopSeconds != 0 {
 		t.Fatalf("persisted idle override = %+v ok=%v", override, ok)
+	}
+	if override, _ := loadSettingsOverride(); override.MaxLoaded == nil || *override.MaxLoaded != 2 {
+		t.Fatalf("persisted max_loaded override = %+v", override)
 	}
 }

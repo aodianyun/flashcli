@@ -85,7 +85,7 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 | System | `GET /api/v1/system`, `GET /api/v1/gpu`, `GET /api/v1/gpu/history`, `GET /api/v1/system/history`, `GET /api/v1/resources`, `GET /api/v1/devices`, `GET /api/v1/device-info`, `GET /api/v1/scheduler`, `GET /api/v1/storage` | Telemetry, device inventory/identity, and placement answers |
 | Logs | `GET /api/v1/logs`, `GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`; the server log keeps API calls and one line per job phase, not download/install progress |
 | Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/tags`, `GET /api/v1/catalog/{namespace}/{model}` | FlashHub proxy; flashserver applies its internal device filter; an unbound device gets an empty list |
-| Settings | `GET /api/v1/settings`, `PATCH /api/v1/settings` | Typed global settings; `writable` lists mutable fields (`mirror.enabled`, `scheduler.idle_stop_seconds`) |
+| Settings | `GET /api/v1/settings`, `PATCH /api/v1/settings` | Typed global settings; `writable` lists mutable fields (`mirror.enabled`, `scheduler.idle_stop_seconds`, `scheduler.max_loaded`) |
 | Apps | `GET /api/v1/apps`, `GET /api/v1/apps/installed`, `GET /api/v1/apps/{name}`, `GET .../status`, `POST .../install`, `POST .../prepare`, `POST .../setup`, `DELETE /api/v1/apps/{name}` | Install/prepare/configure apps; applications are keyed by FlashHub name (`name[:version]`); inference always goes through `/v1`; no app start/stop |
 | Live / UI | `GET /api/v1/ws`, `GET /`, `GET /docs`, `GET /openapi.yaml` | WebSocket state; `models` snapshots use the same enriched view as `GET /api/v1/models` (`preload`, `resident`, `active_requests`); embedded console |
 
@@ -111,11 +111,13 @@ entries are FlashHub hints (bundle refs), not executable model ids.
 
 `GET /api/v1/settings` is the single typed settings document. `mirror`,
 `scheduler`, `server`, and `paths` are effective values; only fields listed in
-`writable` may be changed with `PATCH`: `mirror.enabled` and
-`scheduler.idle_stop_seconds` (0 disables idle stop, 600 is the default). The
-idle value is stored in `$FLASHCLI_HOME/flashserver/settings.json` so it
-applies without root or a daemon-config edit. Other scheduler/server fields
-are read-only and require editing the daemon config plus a restart.
+`writable` may be changed with `PATCH`: `mirror.enabled`,
+`scheduler.idle_stop_seconds` (0 disables idle stop, 600 is the default), and
+`scheduler.max_loaded` (0 means no slot limit). The values are stored in
+`$FLASHCLI_HOME/flashserver/settings.json` so they apply without root or a
+daemon-config edit. A smaller `max_loaded` never stops a running model; it
+applies to the next start. Other scheduler/server fields are read-only and
+require editing the daemon config plus a restart.
 Per-model host/port/serve options stay under `/models/options`.
 
 ## Devices and placement
@@ -188,7 +190,7 @@ curl -H 'Content-Type: application/json' \
   -d '{"model":"ibm-granite/granite-4.0-h-350m:1.0.0"}' \
   http://127.0.0.1:8790/api/v1/models/preload
 
-# read settings / toggle domestic mirrors (scheduler idle stop is also writable)
+# read settings / toggle domestic mirrors (scheduler idle stop and max_loaded are also writable)
 curl http://127.0.0.1:8790/api/v1/settings
 curl -X PATCH -H 'Content-Type: application/json' \
   -d '{"mirror":{"enabled":true}}' \

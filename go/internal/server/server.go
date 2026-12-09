@@ -166,11 +166,16 @@ func New(addr string) *Server {
 // configuration. NewFromConfig calls it after replacing the Manager.
 func (s *Server) buildScheduler() {
 	// A settings-page override wins over the daemon config (including 0 =
-	// disabled). It lives outside the installed config so it is writable
-	// without root; both New and NewFromConfig go through here.
-	if override, ok := loadSettingsOverride(); ok && override.IdleStopSeconds != nil {
-		s.IdleStopSeconds = *override.IdleStopSeconds
-		s.idleStopOverride = true
+	// disabled / unlimited). It lives outside the installed config so it is
+	// writable without root; both New and NewFromConfig go through here.
+	if override, ok := loadSettingsOverride(); ok {
+		if override.IdleStopSeconds != nil {
+			s.IdleStopSeconds = *override.IdleStopSeconds
+			s.idleStopOverride = true
+		}
+		if override.MaxLoaded != nil && s.Manager != nil {
+			s.Manager.SetMaxLoaded(*override.MaxLoaded)
+		}
 	}
 	maxLoaded := 0
 	if s.Manager != nil {

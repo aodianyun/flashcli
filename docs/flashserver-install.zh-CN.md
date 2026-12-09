@@ -126,7 +126,8 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
   `FLASHCLI_VRAM_HEADROOM_MIB` 覆盖）时准入。声明了 `resources` 块的 bundle 若为 GPU
   runtime 必须声明 `min_vram_mib`；没有该块的 legacy bundle 改为预留保守的 6144 MiB
   （`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留）。若配置了槽位上限，正在启动的模型仍
-  计入。应用调用网关，与模型页共享同一调度器。
+  计入。`max_loaded` 也可在桌面设置页运行时修改（`PATCH /api/v1/settings`），调小不会
+  停止正在运行的模型。应用调用网关，与模型页共享同一调度器。
 - `idle_stop_seconds`（默认 600）停止无 lease 的 resident；
   `queue_timeout_seconds` 限制 placement 等待，`queue_max`（默认 64）同时限制
   placement 和单模型推理等待者；`auto_pull`（默认 true）在后台准备缺失模型；

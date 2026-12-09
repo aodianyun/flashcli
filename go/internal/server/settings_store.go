@@ -16,6 +16,10 @@ type settingsOverride struct {
 	// IdleStopSeconds is nil when no override is stored. A stored 0 disables
 	// idle stop (the scheduler treats <= 0 as disabled).
 	IdleStopSeconds *int `json:"idle_stop_seconds,omitempty"`
+	// MaxLoaded is nil when no override is stored. A stored 0 means no slot
+	// limit; a positive value caps resident models without stopping any that
+	// are already running.
+	MaxLoaded *int `json:"max_loaded,omitempty"`
 }
 
 func settingsOverridePath() string {
@@ -31,7 +35,7 @@ func loadSettingsOverride() (settingsOverride, bool) {
 	if json.Unmarshal(blob, &out) != nil {
 		return settingsOverride{}, false
 	}
-	return out, out.IdleStopSeconds != nil
+	return out, out.IdleStopSeconds != nil || out.MaxLoaded != nil
 }
 
 func saveSettingsOverride(out settingsOverride) error {

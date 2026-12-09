@@ -71,7 +71,7 @@
 | 系统 | `GET /api/v1/system`、`GET /api/v1/gpu`、`GET /api/v1/gpu/history`、`GET /api/v1/system/history`、`GET /api/v1/resources`、`GET /api/v1/devices`、`GET /api/v1/device-info`、`GET /api/v1/scheduler`、`GET /api/v1/storage` | 遥测、设备盘点/身份与 placement 结果 |
 | 日志 | `GET /api/v1/logs`、`GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`；服务日志保留 API 调用和每个任务阶段一行，不记录下载/安装进度 |
 | 目录 | `GET /api/v1/catalog`、`GET /api/v1/catalog/tags`、`GET /api/v1/catalog/{namespace}/{model}` | FlashHub 代理；flashserver 内部应用设备过滤，设备未绑定时返回空列表且不回退公共目录 |
-| 设置 | `GET /api/v1/settings`、`PATCH /api/v1/settings` | 类型化全局设置；`writable` 列出可写字段（`mirror.enabled`、`scheduler.idle_stop_seconds`） |
+| 设置 | `GET /api/v1/settings`、`PATCH /api/v1/settings` | 类型化全局设置；`writable` 列出可写字段（`mirror.enabled`、`scheduler.idle_stop_seconds`、`scheduler.max_loaded`） |
 | 应用 | `GET /api/v1/apps`、`GET /api/v1/apps/installed`、`GET /api/v1/apps/{name}`、`GET .../status`、`POST .../install`、`POST .../prepare`、`POST .../setup`、`DELETE /api/v1/apps/{name}` | 安装/准备/配置应用；应用以 FlashHub name（`name[:version]`）为键；推理一律走 `/v1`；没有应用级启停 |
 | 实时 / 界面 | `GET /api/v1/ws`、`GET /`、`GET /docs`、`GET /openapi.yaml` | WebSocket 状态与内置控制台；其中 `models` 快照与 `GET /api/v1/models` 使用同一视图，包含 `preload`、`resident`、`active_requests` |
 
@@ -92,9 +92,11 @@ ref（别名缓存目标，否则最新的完整缓存 ref）。`repo` 不属于
 `model_bundles` 是 FlashHub 提示（bundle ref），不是可执行的 model id。
 
 `GET /api/v1/settings` 是唯一的类型化全局设置文档。`mirror`、`scheduler`、`server`、
-`paths` 均为生效值；`PATCH` 可写 `mirror.enabled` 和 `scheduler.idle_stop_seconds`
-（0 表示关闭空闲停止，默认 600 秒）。空闲设置保存在
-`$FLASHCLI_HOME/flashserver/settings.json`，不需要 root 或修改 daemon 配置。其他
+`paths` 均为生效值；`PATCH` 可写 `mirror.enabled`、
+`scheduler.idle_stop_seconds`（0 表示关闭空闲停止，默认 600 秒）和
+`scheduler.max_loaded`（0 表示不限制驻留数量）。设置保存在
+`$FLASHCLI_HOME/flashserver/settings.json`，不需要 root 或修改 daemon 配置。
+调小 `max_loaded` 不会停止正在运行的模型，从下一次启动开始生效。其他
 调度器/服务字段为只读，需要修改 daemon 配置并重启。每模型的 host/port/serve options
 仍放在 `/models/options`。
 
@@ -151,7 +153,7 @@ curl -H 'Content-Type: application/json' \
   -d '{"model":"ibm-granite/granite-4.0-h-350m:1.0.0"}' \
   http://127.0.0.1:8790/api/v1/models/preload
 
-# 读取设置 / 切换国内镜像（scheduler idle stop 也可写）
+# 读取设置 / 切换国内镜像（scheduler idle stop 与 max_loaded 也可写）
 curl http://127.0.0.1:8790/api/v1/settings
 curl -X PATCH -H 'Content-Type: application/json' \
   -d '{"mirror":{"enabled":true}}' \

@@ -75,7 +75,11 @@ def test_server_settings(flashserver_bin, flashcli_bin, cli_env, home):
         status, settings = http_json(f"{base}/api/v1/settings")
         assert status == 200, settings
         assert set(settings) >= {"mirror", "scheduler", "server", "paths", "writable"}
-        assert settings["writable"] == ["mirror.enabled", "scheduler.idle_stop_seconds"]
+        assert settings["writable"] == [
+            "mirror.enabled",
+            "scheduler.idle_stop_seconds",
+            "scheduler.max_loaded",
+        ]
 
         status, updated = http_json(
             f"{base}/api/v1/settings",
@@ -97,8 +101,16 @@ def test_server_settings(flashserver_bin, flashcli_bin, cli_env, home):
         )
         assert status == 200 and updated["scheduler"]["idle_stop_seconds"] == 600, updated
 
-        status, _ = http_json(
+        status, updated = http_json(
             f"{base}/api/v1/settings", {"scheduler": {"max_loaded": 1}}, method="PATCH"
+        )
+        assert status == 200 and updated["scheduler"]["max_loaded"] == 1, updated
+        status, updated = http_json(
+            f"{base}/api/v1/settings", {"scheduler": {"max_loaded": 0}}, method="PATCH"
+        )
+        assert status == 200 and updated["scheduler"]["max_loaded"] == 0, updated
+        status, _ = http_json(
+            f"{base}/api/v1/settings", {"scheduler": {"queue_max": 4}}, method="PATCH"
         )
         assert status == 400, "other scheduler settings must be read-only"
 
