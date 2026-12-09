@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"sort"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/gpu"
+	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
 // Resident lifecycle states (independent of disk preload state).
@@ -446,7 +448,14 @@ func (s *Scheduler) planLocked(refStr string, info BundleInfo, inv DeviceInvento
 	}
 	plan := placementPlan{Devices: req.GPUs}
 	if len(req.GPUs) > 0 {
-		plan.Env = append(plan.Env, "CUDA_VISIBLE_DEVICES="+strings.Join(req.GPUs, ","))
+		vendor := "nvidia"
+		for _, cell := range req.GPUCells {
+			if parsed, err := preflight.ParseEnvKey(cell); err == nil && parsed.Vendor != "" {
+				vendor = parsed.Vendor
+				break
+			}
+		}
+		plan.Env = append(plan.Env, gpu.VisibilityEnv(vendor, req.GPUs)...)
 		plan.VRAMMiB = vramNeedMiB(info.Manifest.Resources().MinVRAMMiB, s.opts.VRAMHeadroomMiB)
 	}
 	return plan, nil

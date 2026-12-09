@@ -11,7 +11,7 @@
 | `device_uuid` | 仅内部 | 稳定主机身份原料，不发送给 FlashHub |
 | `device_id` | 仅内部；仅本机 desktop 可读 | 不透明的 `flc_...`，用于 `/devices/{id}` 与模型 catalog 的 `device_id` 查询；只由仅 loopback 可访问的 `GET /api/v1/device-info` 返回 |
 | `gpu_uuid` | 仅内部 | 物理 GPU 身份，参与 device_id 哈希 |
-| `gpu_model` | 会上报 | 规范化 GPU 型号，如 `sm89-cu130-linux-x86_64` |
+| `gpu_model` | 会上报 | 规范化 GPU 型号，如 `sm89-cu130-linux-x86_64`（NVIDIA）或 `gfx1151-rocm102-linux-x86_64`（AMD） |
 | `hardware` | 会上报；仅本机 desktop 可读 | 原始 DMI vendor/model/serial，交给 FlashHub 归一；只由仅 loopback 可访问的 `GET /api/v1/device-info` 诊断接口返回（不会出现在推理请求/响应中） |
 
 外部客户端不发送 `device_id`。本机 desktop 可通过仅 loopback 可访问的 `GET /api/v1/device-info` 诊断接口读取；OpenAI 客户端及其他远程调用方不会收到。只有 flashserver 访问 FlashHub。
@@ -31,6 +31,19 @@ device_id = "flc_" + hex(SHA-256(
 )[:16])
 ```
 
+无稳定 GPU UUID 的集成 GPU（如 AMD APU）：
+
+```text
+device_id = "flc_" + hex(SHA-256(
+  "flashcli-device-v1\n" +
+  "kind=gpu-integrated\n" +
+  "device_uuid_source=" + source + "\n" +
+  "device_uuid=" + normalized(device_uuid) + "\n" +
+  "gpu_model=" + normalized_gpu_model + "\n" +
+  "cpu_model=" + normalized_cpu_model
+)[:16])
+```
+
 仅 CPU：
 
 ```text
@@ -43,7 +56,7 @@ device_id = "flc_" + hex(SHA-256(
 )[:16])
 ```
 
-`normalized_gpu_model` 去掉结尾 `-pyNNN`。只改 Python ABI 不改变 device_id；CUDA、平台、架构、compute capability、GPU UUID 集合、device UUID、CPU 型号变化都会改变。
+`normalized_gpu_model` 去掉结尾 `-pyNNN`。只改 Python ABI 不改变 device_id；CUDA/ROCm、平台、架构（SM 或 gfx）、GPU UUID 集合、device UUID、CPU 型号变化都会改变。集成 GPU 因驱动不暴露稳定 per-GPU UUID，使用 host UUID + `gpu_model` + CPU 型号派生。
 
 ID 为 36 字符（`flc_` + 32 hex），满足 FlashHub 的 `^[A-Za-z0-9_-]{8,64}$`。
 
@@ -68,7 +81,7 @@ ID 为 36 字符（`flc_` + 32 hex），满足 FlashHub 的 `^[A-Za-z0-9_-]{8,64
 - 按 UUID 排序，不按 index
 - 使用父 GPU UUID，不使用 MIG instance UUID
 
-增加、移除、更换 GPU 都会改变 `device_id`。这是有意设计：身份代表主机 GPU 集合。
+增加、移除、更换 GPU 都会改变 `device_id`。这是有意设计：身份代表主机 GPU 集合。AMD 从 sysfs `unique_id` 或 `rocm-smi --showuniqueid` 读取；`0x0`、`GPU-XX` 等占位值不是稳定 UUID，APU 没有稳定 UUID 时走上面的 `gpu-integrated` 派生。
 
 ## 5. 仅 CPU
 

@@ -100,7 +100,7 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
 `LOCALAPPDATA`，不会改动正常桌面连接状态。
 
 前置条件：release 版 `desktop/target/release/flashcli-desktop.exe`、健康的
-`flashserver`（可见 NVIDIA GPU），以及**三个**已缓存的可 serve model id（来自
+`flashserver`（可见 NVIDIA 或 AMD GPU；AMD 需原生 Linux），以及**三个**已缓存的可 serve model id（来自
 `GET /api/v1/models`，不是 bundle ref）：前两个用于
 调度/UI，第三个用于卸载流程的一次性模型。第一个模型在开始时必须不是 resident
 （重启服务或使用新服务）。推荐通过 `desktop` profile 执行：

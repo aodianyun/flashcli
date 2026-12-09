@@ -50,10 +50,10 @@ lives under `~/.flashcli/src` unless overridden.
 | `FLASHCLI_CUDA_TAG` | auto | Override detected CUDA tag (`124`/`128`/`130`) for env-key matching and torch index. |
 | `FLASHCLI_ROCM_TAG` | auto | Override detected AMD ROCm tag (`63`/`102`/...) for env-key matching and torch index. |
 | `FLASHCLI_RUNTIME_ENV_KEY` | auto | Force the selected runtime directory (e.g. `sm120-cu130-linux-x86_64-py312`, `gfx1151-rocm102-linux-x86_64-py312`). |
-| `FLASHCLI_TORCH_INDEX` | auto | Override torch wheel index name (`cu124`/`cu128`). |
+| `FLASHCLI_TORCH_INDEX` | auto | Override torch wheel index name (`cu124`/`cu128`/`rocm10.2`). |
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | Skip `libcublas`/`libcudart` probing/install (host CUDA userland). |
 | `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | Skip host glibc/libstdc++ (`GLIBC_`/`GLIBCXX_`) gate against the selected `.so`. |
-| `FLASHCLI_SKIP_PREFLIGHT` | `0` | Skip env-key + native cell + host ABI + CUDA preflight (debug only). |
+| `FLASHCLI_SKIP_PREFLIGHT` | `0` | Skip env-key + native cell + host ABI + CUDA/ROCm preflight (debug only). |
 | `FLASHCLI_WEB_DIR` | unset | Serve `flashserver` console assets from this directory instead of the embedded copy (development/customization). |
 | `FLASHCLI_AUTO_INSTALL_SYSTEM` | `auto` | Install declared bundle system capabilities (`c-compiler`, `cxx-compiler`, `python-headers`) only as root; `never` disables. |
 

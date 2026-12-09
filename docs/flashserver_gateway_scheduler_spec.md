@@ -457,15 +457,23 @@ Optional:
 
 ### 8.2 Scheduler placement (host-only)
 
-1. Enumerate WSL-visible devices: NVIDIA dGPUs via `nvidia-smi`, CPU/RAM via the
-   host/cgroup limits. iGPU/AMD/Windows-native are out of scope.
-2. Build runtime-compatible candidates for each device and the CPU.
+1. Enumerate visible devices: NVIDIA dGPUs via `nvidia-smi`, AMD GPUs via
+   `amd-smi`/`rocminfo` on native Linux, and CPU/RAM via the host/cgroup
+   limits. AMD WSL and Windows-native execution are out of scope.
+2. Build runtime-compatible candidates for each device and the CPU. A device
+   only matches a cell with the same vendor and accelerator architecture (for
+   example `gfx1151` never runs a `gfx942` cell).
 3. Prefer a GPU placement when a compatible GPU runtime exists.
 4. For `gpu_count > 1`, reserve that many GPUs each satisfying
    `vramNeedMiB`: `min_vram_mib + vram_headroom_mib` for declared bundles, or a
    conservative 6144 MiB floor when `min_vram_mib` is absent
    (`FLASHCLI_VRAM_HEADROOM_MIB=0` disables the reservation). Reservation is
    all-or-nothing.
+   - On an AMD APU/unified-memory device, the device budget is
+     `VRAM total + GTT total`; `min_vram_mib` is the usable model memory.
+     `min_ram_mib` is only an admission requirement for CPU placement.
+   - Device isolation uses `CUDA_VISIBLE_DEVICES` for NVIDIA and
+     `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES` for AMD.
 5. If no compatible GPU runtime exists and the bundle has a CPU runtime cell,
    CPU is a candidate. CPU admission uses `min_ram_mib` when declared;
    otherwise it is best-effort (no RAM reservation).
@@ -603,7 +611,8 @@ are fast (`FLASHCLI_SCHEDULER_HOME`, `FLASHCLI_SCHEDULER_FRESH=1` to reset).
 - Short names without a namespace, user-defined aliases without an explicit
   mapping, and unbounded `latest` drift. FlashHub `namespace/model` resolution is
   supported and pins the selected version; bundle refs are internal and rejected.
-- iGPU, AMD, Windows-native runtime, removal of WSL.
+- AMD WSL and Windows-native runtime, removal of WSL. AMD native Linux is
+  supported (NVIDIA and AMD GPUs, CPU fallback).
 - Cross-GPU tensor-parallel topology requirements beyond `gpu_count`.
 - Model-specific parameter schemas; future bundle specs will declare them and
   the gateway will apply generic schema validation.

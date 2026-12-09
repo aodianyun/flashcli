@@ -198,6 +198,7 @@ func deviceFromCard(index int, card drmCard, s amdSection, runtimeTag string) De
 		Vendor:        "amd",
 		Kind:          "rocm",
 		Accel:         gfx,
+		RuntimeTag:    runtimeTag,
 		UnifiedMemory: unified,
 		MemoryTotal:   total,
 		MemoryUsed:    used,

@@ -68,6 +68,17 @@ func TestParseTelemetryUnavailable(t *testing.T) {
 	}
 }
 
+func TestVisibilityEnv(t *testing.T) {
+	amd := VisibilityEnv("amd", []string{"0", "2"})
+	if len(amd) != 2 || amd[0] != "HIP_VISIBLE_DEVICES=0,2" || amd[1] != "ROCR_VISIBLE_DEVICES=0,2" {
+		t.Fatalf("amd visibility = %v", amd)
+	}
+	nv := VisibilityEnv("nvidia", []string{"1"})
+	if len(nv) != 1 || nv[0] != "CUDA_VISIBLE_DEVICES=1" {
+		t.Fatalf("nvidia visibility = %v", nv)
+	}
+}
+
 func TestParseCUDAVersion(t *testing.T) {
 	classic := "| NVIDIA-SMI 535.104.05   Driver Version: 535.104.05   CUDA Version: 12.2 |\n"
 	if got := ParseCUDAVersion(classic); got != "12.2" {

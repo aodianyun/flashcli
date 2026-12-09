@@ -33,6 +33,10 @@ type Facts struct {
 	GPUModel string
 	GPUUUIDs []string
 	CPUModel string
+	// Integrated marks a unified-memory/integrated GPU (for example an AMD
+	// APU) that exposes no stable per-GPU UUID. It allows deriving a device id
+	// from host + gpu_model + cpu_model instead of failing.
+	Integrated bool
 }
 
 // Result describes the derived id and where it came from.
@@ -125,18 +129,30 @@ func Derive(facts Facts) (Result, error) {
 		if gpuModel == "" {
 			return Result{}, errors.New("gpu_model is required when GPU UUIDs are present")
 		}
-		if len(gpuUUIDs) == 0 {
+		switch {
+		case len(gpuUUIDs) > 0:
+			kind = "gpu"
+			material = strings.Join([]string{
+				version,
+				"kind=gpu",
+				"device_uuid_source=" + host.Source,
+				"device_uuid=" + host.Value,
+				"gpu_model=" + gpuModel,
+				"gpu_uuids=" + strings.Join(gpuUUIDs, ","),
+			}, "\n")
+		case facts.Integrated:
+			kind = "gpu-integrated"
+			material = strings.Join([]string{
+				version,
+				"kind=gpu-integrated",
+				"device_uuid_source=" + host.Source,
+				"device_uuid=" + host.Value,
+				"gpu_model=" + gpuModel,
+				"cpu_model=" + cpuModel,
+			}, "\n")
+		default:
 			return Result{}, errors.New("gpu_uuid is required for a GPU device")
 		}
-		kind = "gpu"
-		material = strings.Join([]string{
-			version,
-			"kind=gpu",
-			"device_uuid_source=" + host.Source,
-			"device_uuid=" + host.Value,
-			"gpu_model=" + gpuModel,
-			"gpu_uuids=" + strings.Join(gpuUUIDs, ","),
-		}, "\n")
 	case host.Value != "" && cpuModel != "":
 		kind = "cpu"
 		material = strings.Join([]string{

@@ -603,7 +603,7 @@ paths:
               schema: { $ref: '#/components/schemas/Resources' }
   /api/v1/devices:
     get:
-      summary: Device inventory (WSL-visible NVIDIA GPUs, CPU, RAM, cgroup limits)
+      summary: Device inventory (NVIDIA/AMD GPUs, CPU, RAM, cgroup limits)
       responses:
         '200':
           description: Raw inventory plus the configured VRAM headroom
@@ -616,6 +616,9 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Device' }
                   gpu_error: { type: string }
+                  vendor: { type: string, description: nvidia | amd }
+                  accel: { type: string, description: SM or gfx architecture }
+                  runtime_tag: { type: string, description: CUDA or ROCm tag }
                   cuda_tag: { type: string }
                   cpu_model: { type: string }
                   memory_total_bytes: { type: integer, format: int64 }
@@ -645,7 +648,7 @@ paths:
                 properties:
                   device_id: { type: string, description: Internal FlashHub device id (local diagnostics only) }
                   device_id_source: { type: string, description: configured | env | smbios | machine-id | derived | ... }
-                  device_kind: { type: string, description: gpu | cpu | override }
+                  device_kind: { type: string, description: gpu | gpu-integrated | cpu | override }
                   gpu_model: { type: string, description: Normalized runtime key reported to FlashHub }
                   hostname: { type: string }
                   os: { type: string }
@@ -1625,6 +1628,10 @@ components:
       properties:
         index: { type: integer }
         name: { type: string }
+        vendor: { type: string, description: nvidia | amd }
+        kind: { type: string, description: cuda | rocm }
+        accel: { type: string, description: SM or gfx architecture }
+        unified_memory: { type: boolean }
         memory_total_bytes: { type: integer, format: int64 }
         memory_used_bytes: { type: integer, format: int64 }
         memory_free_bytes: { type: integer, format: int64 }
@@ -1676,8 +1683,13 @@ components:
         hostname: { type: string }
         kernel: { type: string }
         driver_version: { type: string }
+        vendor: { type: string, description: nvidia | amd }
+        accel: { type: string, description: SM or gfx architecture }
+        runtime_tag: { type: string, description: CUDA or ROCm tag }
         cuda_version: { type: string, example: '13.1' }
         cuda_tag: { type: string, example: 'cu130' }
+        rocm_tag: { type: string, example: 'rocm102' }
+        gfx: { type: string, example: 'gfx1151' }
         sm: { type: string, example: '89' }
         torch_index: { type: string, example: 'cu130' }
         started_at: { type: string, format: date-time }
@@ -1744,9 +1756,12 @@ components:
       type: object
       required: [kind, id]
       properties:
-        kind: { type: string, enum: [cuda, cpu] }
+        kind: { type: string, enum: [cuda, rocm, cpu] }
+        vendor: { type: string, description: nvidia | amd }
         id: { type: string }
         name: { type: string }
+        accel: { type: string, description: SM or gfx architecture }
+        unified_memory: { type: boolean, description: APU/unified-memory device }
         memory_total_bytes: { type: integer, format: int64 }
         memory_used_bytes: { type: integer, format: int64 }
         memory_free_bytes: { type: integer, format: int64 }

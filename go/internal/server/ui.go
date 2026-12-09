@@ -77,24 +77,51 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 	if blob, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
 		out["kernel"] = strings.TrimSpace(string(blob))
 	}
+	var devices []gpu.Device
 	if s.GPU != nil {
-		if devices, err := s.GPU(ctx); err == nil {
-			out["gpu"] = devices
+		if probed, err := s.GPU(ctx); err == nil {
+			devices = probed
+			out["gpu"] = probed
 		} else {
 			out["gpu_error"] = err.Error()
 		}
 	}
-	if driver, err := gpu.DriverVersion(ctx); err == nil && driver != "" {
-		out["driver_version"] = driver
+	amdDevice := false
+	for _, d := range devices {
+		if strings.EqualFold(d.Vendor, "amd") || strings.EqualFold(d.Kind, "rocm") {
+			amdDevice = true
+			out["vendor"] = "amd"
+			out["accel"] = d.Accel
+			out["runtime_tag"] = d.RuntimeTag
+			out["gfx"] = d.Accel
+			if d.RuntimeTag != "" {
+				out["rocm_tag"] = "rocm" + d.RuntimeTag
+			}
+			break
+		}
 	}
-	if cuda, err := gpu.CUDAVersion(ctx); err == nil && cuda != "" {
-		out["cuda_version"] = cuda
+	var info *preflight.GpuInfo
+	if !amdDevice {
+		info = preflight.DetectGPU()
+		if info != nil {
+			out["vendor"] = info.Vendor
+			out["accel"] = info.Accel
+			out["runtime_tag"] = info.RuntimeTag
+			if info.Vendor == "nvidia" {
+				out["sm"] = info.SM
+				out["cuda_tag"] = "cu" + info.CudaTag
+				if info.TorchIndex != "" {
+					out["torch_index"] = info.TorchIndex
+				}
+			}
+		}
 	}
-	if info := preflight.DetectGPU(); info != nil {
-		out["sm"] = info.SM
-		out["cuda_tag"] = "cu" + info.CudaTag
-		if info.TorchIndex != "" {
-			out["torch_index"] = info.TorchIndex
+	if !amdDevice && (info == nil || info.Vendor == "nvidia") {
+		if driver, err := gpu.DriverVersion(ctx); err == nil && driver != "" {
+			out["driver_version"] = driver
+		}
+		if cuda, err := gpu.CUDAVersion(ctx); err == nil && cuda != "" {
+			out["cuda_version"] = cuda
 		}
 	}
 	if blob, err := os.ReadFile("/etc/flashserver/autostart"); err == nil {

@@ -133,7 +133,7 @@ func New(addr string) *Server {
 	if addr == "" {
 		addr = "127.0.0.1:8790"
 	}
-	gpuProbe := gpu.Probe
+	gpuProbe := gpu.ProbeHost
 	store := newServeSettingsStore("")
 	logDir := filepath.Join(paths.Home(), "logs", "serve")
 	s := &Server{

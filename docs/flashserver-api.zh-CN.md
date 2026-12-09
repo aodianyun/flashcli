@@ -96,8 +96,10 @@ ref（别名缓存目标，否则最新的完整缓存 ref）。`repo` 不属于
 
 ## 设备与 placement
 
-- `GET /api/v1/devices` 返回 WSL 可见设备：NVIDIA dGPU（`nvidia-smi`）、CPU、内存和
-  cgroup 限制。iGPU/AMD/Windows native 不在范围内。
+- `GET /api/v1/devices` 返回可见设备：NVIDIA dGPU（`nvidia-smi`）、AMD GPU
+  （原生 Linux 的 `amd-smi`/`rocminfo`）、CPU、内存和 cgroup 限制。设备 payload 带
+  `kind`（`cuda`/`rocm`/`cpu`）、`vendor`、`accel`、`unified_memory`。AMD WSL 和
+  Windows native 不在范围内。
 - `GET /api/v1/device-info` 仅允许 loopback，返回设备身份（`device_id`、`gpu_model`、
   source/kind）以及完整的 FlashHub device-report 载荷（含可选的 DMI 硬件 vendor/model/
   serial），供 desktop 设置 → 关于弹窗使用。远程调用返回 `403`；推理请求和响应永不携带

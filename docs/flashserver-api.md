@@ -115,9 +115,11 @@ Per-model host/port/serve options stay under `/models/options`.
 
 ## Devices and placement
 
-- `GET /api/v1/devices` returns the WSL-visible inventory: NVIDIA dGPUs
-  (`nvidia-smi`), the CPU, RAM, and cgroup limits. iGPU/AMD/Windows-native
-  devices are out of scope.
+- `GET /api/v1/devices` returns the visible inventory: NVIDIA dGPUs
+  (`nvidia-smi`), AMD GPUs (`amd-smi`/`rocminfo` on native Linux), the CPU, RAM,
+  and cgroup limits. Device payloads carry `kind` (`cuda`/`rocm`/`cpu`),
+  `vendor`, `accel`, and `unified_memory`. AMD WSL and Windows-native devices
+  are out of scope.
 - `GET /api/v1/device-info` is loopback-only and returns the device identity
   (`device_id`, `gpu_model`, source/kind) plus the exact FlashHub device-report
   payload (including optional DMI hardware vendor/model/serial) for the desktop

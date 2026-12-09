@@ -1706,7 +1706,7 @@ impl App {
             let gpu = &sys["gpu"][0];
             if gpu.is_null() {
                 ui.label(egui::RichText::new("GPU 不可用").strong().color(red(ui)));
-                ui.label(sys["gpu_error"].as_str().unwrap_or("nvidia-smi 不可用"));
+                ui.label(sys["gpu_error"].as_str().unwrap_or("GPU 探测不可用"));
                 return;
             }
             ui.label(
@@ -1738,8 +1738,14 @@ impl App {
                 .spacing([14.0, 4.0])
                 .show(ui, |ui| {
                     let driver = gpu["driver_version"].as_str().unwrap_or("—");
-                    let cuda = sys["cuda_version"].as_str().unwrap_or("—");
-                    kv(ui, "驱动 / CUDA", &format!("{driver} · CUDA {cuda}"));
+                    let vendor = sys["vendor"].as_str().unwrap_or("nvidia");
+                    if vendor == "amd" {
+                        let rocm = sys["runtime_tag"].as_str().unwrap_or("—");
+                        kv(ui, "驱动 / ROCm", &format!("{driver} · ROCm {rocm}"));
+                    } else {
+                        let cuda = sys["cuda_version"].as_str().unwrap_or("—");
+                        kv(ui, "驱动 / CUDA", &format!("{driver} · CUDA {cuda}"));
+                    }
                     let mem_total = gpu["memory_total_bytes"].as_f64().unwrap_or(0.0);
                     let mem_used = gpu["memory_used_bytes"].as_f64().unwrap_or(0.0);
                     let vram = if mem_total > 0.0 {
@@ -1752,10 +1758,14 @@ impl App {
                     } else {
                         "—".to_string()
                     };
-                    kv(ui, "显存", &vram);
+                    let unified = gpu["unified_memory"].as_bool().unwrap_or(false);
+                    kv(ui, if unified { "统一内存" } else { "显存" }, &vram);
+                    let accel = gpu["accel"].as_str().or_else(|| sys["accel"].as_str()).unwrap_or("");
                     let sm = sys["sm"].as_str().unwrap_or("");
                     let cap = gpu["compute_cap"].as_str().unwrap_or("");
-                    let sm_text = if sm.is_empty() {
+                    let sm_text = if !accel.is_empty() {
+                        accel.to_string()
+                    } else if sm.is_empty() {
                         "—".to_string()
                     } else if cap.is_empty() {
                         format!("sm{sm}")
