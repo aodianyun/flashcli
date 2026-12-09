@@ -250,7 +250,7 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
 
 一个 capability 只能有一个实现。native 后端使用 [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) 定义的 `native` 块。
 
-`serve.capabilities` 只控制 host 自有路由（`/health`、`/v1/models`、`/v1/models/{id}` 始终保留）。当前能力 ID 包括 `openai.chat`、`openai.responses`、`openai.completions`、`openai.embeddings`、`openai.moderations`、`openai.audio.*`、`openai.images.*`、`openai.videos`、`openai.audios`、`openai.music`、`openai.realtime`、`anthropic.messages`、`anthropic.count_tokens`、`anthropic.models`。未知或重复 ID 会使 `bundle validate` 失败。`register_routes` 仍用于自定义路由，并保持优先于 host 路由。能力行为与 `ServeEngine` 契约见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。
+`serve.capabilities` 只控制 host 自有路由（`/health`、`/v1/models`、`/v1/models/{id}` 始终保留）。当前能力 ID 包括 `openai.chat`、`openai.responses`、`openai.completions`、`openai.embeddings`、`openai.moderations`、`openai.audio.*`、`openai.images.*`、`openai.videos`、`openai.audios`、`openai.music`、`openai.realtime`、`anthropic.messages`、`anthropic.count_tokens`、`anthropic.models`。未知或重复 ID 会使 `bundle validate` 失败。`register_routes` 仍用于自定义路由，并保持优先于 host 路由；但 host 保留路由（`/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*`）除外，bundle 不得注册它们。能力行为与 `ServeEngine` 契约见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。
 
 `openai.*` 是 OpenAI 风格命名空间：既包含 OpenAI 兼容 ID，也包含已文档化的 flashcli 扩展 job ID（`openai.audios`、`openai.music`）。其路由归属规则见 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) §4.1。
 

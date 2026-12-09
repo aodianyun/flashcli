@@ -86,9 +86,9 @@ engine 模式下 host 始终提供以下能力；bundle 不实现，分类规范
 | 并发 | `serve.concurrency` 推理槽（默认 `1`）；`N > 1` 时同步 gated 方法被拒绝 |
 | Engine 接口 | `model_id`、`load(checkpoint, preset, **options)`、`warmup(spec)`、§4 的能力方法，以及可选的 `register_routes(app)` |
 
-`serve.capabilities` 缺省保持 legacy `["openai.chat"]`；`[]` 不暴露推理路由。`register_routes(app)` 自定义路由挂载在 host 路由之前并保持优先级；它们不替代 host 持有的 health/model/基础路由。各能力的精确请求字段见 §5。
+`serve.capabilities` 缺省保持 legacy `["openai.chat"]`；`[]` 不暴露推理路由。`register_routes(app)` 自定义路由挂载在 host 路由之前并保持优先级（§1.2 中列出的 host 保留路由 `/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*` 除外，bundle 不得注册）；它们不替代 host 持有的 health/model/基础路由。各能力的精确请求字段见 §5。
 
-bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认路由（例如 OCR 的 chat/responses 加 `ocr` 扩展、ASR 的转写返回更丰富形状、视频 chat/responses 加 `erase` 扩展）。覆盖路由自行负责该路径的请求解析、SSE 和错误形状；host 的鉴权/日志中间件仍然生效。host 基础路由仍由 host 持有。
+bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认路由（例如 OCR 的 chat/responses 加 `ocr` 扩展、ASR 的转写返回更丰富形状、视频 chat/responses 加 `erase` 扩展）。覆盖路由自行负责该路径的请求解析、SSE 和错误形状；host 的鉴权/日志中间件仍然生效。host 基础路由仍由 host 持有。§1.2 中的 host 保留路由不可覆盖，bundle 不得注册它们。
 
 错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状（`{"type": "error", "error": {"type", "message"}}`）；`register_routes` 自定义路由自行决定错误形状。
 
