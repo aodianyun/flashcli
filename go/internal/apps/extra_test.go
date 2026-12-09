@@ -56,7 +56,7 @@ func TestInstallPreparesInOrderWithoutStarting(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"prepare:a/one:1", "prepare:a/two:1"}
@@ -76,10 +76,10 @@ func TestInstallPreparesInOrderWithoutStarting(t *testing.T) {
 func TestInstallForceRerunsWithoutStarting(t *testing.T) {
 	launcher := &fakeLauncher{}
 	svc, prepared := newTestService(t, manifestJSON("a/one:1"), launcher)
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{Yes: true, Force: true}); err != nil {
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{Yes: true, Force: true}); err != nil {
 		t.Fatal(err)
 	}
 	if len(launcher.procs) != 0 {
@@ -130,7 +130,7 @@ func TestRegistryConcurrentUpdates(t *testing.T) {
 func TestInstallUsesClientPlatformAndHandlesScript(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "script-ran")
 	svc, _ := newTestService(t, manifestJSONFor("windows", "touch "+marker, "a/one:1"), &fakeLauncher{})
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{
 		OS:            "windows",
 		Arch:          "x86_64",
 		ScriptHandled: true,
@@ -151,7 +151,7 @@ func TestInstallUsesClientPlatformAndHandlesScript(t *testing.T) {
 
 func TestInstallRejectsUnsupportedClientPlatform(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSONFor("windows", "echo x", "a/one:1"), &fakeLauncher{})
-	_, err := svc.Install(context.Background(), "xym/demo", InstallOptions{
+	_, err := svc.Install(context.Background(), "demo", InstallOptions{
 		OS:            "linux",
 		Arch:          "x86_64",
 		ScriptHandled: true,
@@ -165,7 +165,7 @@ func TestInstallHandledUrlIsRecordedAsExecuted(t *testing.T) {
 	// The desktop downloads and runs an installer URL itself; the daemon must
 	// record that instead of marking the URL as skipped.
 	svc, _ := newTestService(t, manifestJSONFor("windows", "https://example.com/workbuddy.exe", "a/one:1"), &fakeLauncher{})
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{
 		OS:            "windows",
 		Arch:          "x86_64",
 		ScriptHandled: true,
@@ -182,7 +182,7 @@ func TestInstallConfirmsThenRuns(t *testing.T) {
 	launcher := &fakeLauncher{}
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), launcher)
 	asked := 0
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{
 		Confirm: func(string) bool { asked++; return true },
 	})
 	if err != nil {
@@ -196,7 +196,7 @@ func TestInstallConfirmsThenRuns(t *testing.T) {
 func TestInstallDeclinedSkipsScript(t *testing.T) {
 	launcher := &fakeLauncher{}
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), launcher)
-	res, err := svc.Install(context.Background(), "xym/demo", InstallOptions{
+	res, err := svc.Install(context.Background(), "demo", InstallOptions{
 		Confirm: func(string) bool { return false },
 	})
 	if err != nil {

@@ -38,13 +38,14 @@ invalid required field is rejected with the field name. An unsupported
 ## App key
 
 ```text
-[namespace/]name[:version]
+name[:version]
 ```
 
-- `namespace` is the FlashHub organization (`xym`, `YaomuAI`, …).
+- `name` is the FlashHub application name; applications are globally keyed by
+  name. The publishing user (`user.username`) is display-only metadata.
 - Omitting `version` resolves the latest version; installs should pin it.
-- `GET /api/v1/apps/{namespace}/{name}` and
-  `GET /api/v1/apps/{namespace}/{name}:{version}` return the manifest.
+- `GET /api/v1/apps/{name}` and `GET /api/v1/apps/{name}:{version}` return the
+  manifest.
 
 ## Fields
 
@@ -127,7 +128,7 @@ To update:
    ref; publish a new application version if your process treats app versions
    as immutable.
 3. Reinstall the application (`重新安装` in the desktop, or the
-   `POST /api/v1/apps/{key}/install` management endpoint).
+   `POST /api/v1/apps/{name}/install` management endpoint).
 
 Reinstall fetches the current manifest, keeps the caches, and prepares the new
 bundles — install does not start models. Running **应用配置** afterwards

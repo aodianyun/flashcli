@@ -15,7 +15,7 @@
 <g id="node1" class="node">
 <title>install</title>
 <path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.3" d="M294,-1091.75C294,-1091.75 12,-1091.75 12,-1091.75 6,-1091.75 0,-1085.75 0,-1079.75 0,-1079.75 0,-1056.75 0,-1056.75 0,-1050.75 6,-1044.75 12,-1044.75 12,-1044.75 294,-1044.75 294,-1044.75 300,-1044.75 306,-1050.75 306,-1056.75 306,-1056.75 306,-1079.75 306,-1079.75 306,-1085.75 300,-1091.75 294,-1091.75"/>
-<text text-anchor="start" x="22" y="-1075.2" font-family="Noto Sans CJK SC" font-weight="bold" font-size="13.50">POST /api/v1/apps/{org}/{name}/install</text>
+<text text-anchor="start" x="22" y="-1075.2" font-family="Noto Sans CJK SC" font-weight="bold" font-size="13.50">POST /api/v1/apps/{name}/install</text>
 <text text-anchor="start" x="46" y="-1064.5" font-family="Noto Sans CJK SC" font-size="10.00">body：version · bundles · install_command</text>
 <text text-anchor="start" x="86" y="-1054.5" font-family="Noto Sans CJK SC" font-size="10.00">client_os / client_arch / force</text>
 </g>
@@ -192,7 +192,7 @@
 <g id="node12" class="node">
 <title>setup</title>
 <path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.3" d="M622.5,-330.75C622.5,-330.75 331.5,-330.75 331.5,-330.75 325.5,-330.75 319.5,-324.75 319.5,-318.75 319.5,-318.75 319.5,-286.75 319.5,-286.75 319.5,-280.75 325.5,-274.75 331.5,-274.75 331.5,-274.75 622.5,-274.75 622.5,-274.75 628.5,-274.75 634.5,-280.75 634.5,-286.75 634.5,-286.75 634.5,-318.75 634.5,-318.75 634.5,-324.75 628.5,-330.75 622.5,-330.75"/>
-<text text-anchor="start" x="359" y="-315" font-family="Noto Sans CJK SC" font-weight="bold" font-size="12.50">POST /api/v1/apps/{org}/{name}/setup</text>
+<text text-anchor="start" x="359" y="-315" font-family="Noto Sans CJK SC" font-weight="bold" font-size="12.50">POST /api/v1/apps/{name}/setup</text>
 <text text-anchor="start" x="341.5" y="-304.5" font-family="Noto Sans CJK SC" font-size="10.00">先置 state=configuring，执行 setup scripts，完成后置 ready</text>
 <text text-anchor="start" x="377.5" y="-294.5" font-family="Noto Sans CJK SC" font-size="10.00">脚本：保存的 plan / SHA&#45;256 校验 / 按序执行</text>
 <text text-anchor="start" x="381" y="-284.5" font-family="Noto Sans CJK SC" font-size="10.00">脚本失败只写 setup_error，状态仍是 ready</text>
@@ -247,7 +247,7 @@
 <g id="node14" class="node">
 <title>uninstall</title>
 <path fill="#ffedd5" stroke="#f97316" stroke-width="1.3" d="M597,-130.75C597,-130.75 357,-130.75 357,-130.75 351,-130.75 345,-124.75 345,-118.75 345,-118.75 345,-86.75 345,-86.75 345,-80.75 351,-74.75 357,-74.75 357,-74.75 597,-74.75 597,-74.75 603,-74.75 609,-80.75 609,-86.75 609,-86.75 609,-118.75 609,-118.75 609,-124.75 603,-130.75 597,-130.75"/>
-<text text-anchor="start" x="371.5" y="-115" font-family="Noto Sans CJK SC" font-weight="bold" font-size="12.50">DELETE /api/v1/apps/{org}/{name}</text>
+<text text-anchor="start" x="371.5" y="-115" font-family="Noto Sans CJK SC" font-weight="bold" font-size="12.50">DELETE /api/v1/apps/{name}</text>
 <text text-anchor="start" x="427" y="-104.5" font-family="Noto Sans CJK SC" font-size="10.00">默认只删 registry 条目</text>
 <text text-anchor="start" x="367" y="-94.5" font-family="Noto Sans CJK SC" font-size="10.00">?purge_models=1 删除其 model id 的所有缓存 ref</text>
 <text text-anchor="start" x="403" y="-84.5" font-family="Noto Sans CJK SC" font-size="10.00">共享资产保留；不自动停 resident</text>

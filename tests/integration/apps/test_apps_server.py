@@ -97,7 +97,7 @@ class _Hub(BaseHTTPRequestHandler):
                                 "display_name": "Demo",
                                 "domain": "通用Agent",
                                 "version": "1.0.0",
-                                "organization": {"name": "xym"},
+                                "user": {"username": "xueyueming"},
                                 "supported_os": ["linux"],
                                 "supported_arch": ["x86_64"],
                                 "model_bundles": [{"model": MODEL, "is_default": True}],
@@ -109,7 +109,7 @@ class _Hub(BaseHTTPRequestHandler):
                     },
                 }
             ).encode()
-        elif self.path.startswith("/api/v1/apps/xym/demo"):
+        elif self.path.startswith("/api/v1/apps/demo"):
             command = getattr(self.server, "command", None)
             supported_os = getattr(self.server, "supported_os", None)
             setup_script = getattr(self.server, "setup_script", None)
@@ -237,11 +237,11 @@ def test_server_apps_list_and_manifest(flashserver_bin, flashcli_bin, cli_env, t
         status, body = http_json(base + "/api/v1/apps?page=1")
         assert status == 200, body
         assert body["apps"][0]["display_name"] == "Demo"
-        status, body = http_json(base + "/api/v1/apps/xym/demo")
+        status, body = http_json(base + "/api/v1/apps/demo")
         assert status == 200, body
         assert body["manifest"]["name"] == "demo"
-        assert body["org"] == "xym"
-        status, _ = http_json(base + "/api/v1/apps/xym/demo/status")
+        assert body["name"] == "demo"
+        status, _ = http_json(base + "/api/v1/apps/demo/status")
         assert status == 404
     finally:
         proc.terminate()
@@ -310,7 +310,7 @@ def test_server_app_prepare_pulls_bundle(flashserver_bin, flashcli_bin, cli_env,
     proc, base = _start_daemon(flashserver_bin, flashcli_bin, cli_env, tmp_path, hub)
     try:
         wait_json(base + "/health", timeout=30)
-        status, body = http_json(base + "/api/v1/apps/xym/demo/prepare", {"version": "1.0.0"})
+        status, body = http_json(base + "/api/v1/apps/demo/prepare", {"version": "1.0.0"})
         assert status == 202, body
         job_id = body["job_id"]
         # A cold uv/venv cache can make the first prepare slower than a warm
@@ -326,7 +326,7 @@ def test_server_app_prepare_pulls_bundle(flashserver_bin, flashcli_bin, cli_env,
         assert state == "done", job.get("error") or job
         _assert_job_events_name_model(job, MODEL, BUNDLE)
 
-        status, st = http_json(base + "/api/v1/apps/xym/demo/status?version=1.0.0")
+        status, st = http_json(base + "/api/v1/apps/demo/status?version=1.0.0")
         assert status == 200, st
         _assert_public_model(st["models"][0], MODEL)
         assert st["models"][0]["prepared"] is True
@@ -378,7 +378,7 @@ def test_server_app_install_requires_script_decision(flashserver_bin, flashcli_b
     with _fake_hub() as hub, _daemon(
         flashserver_bin, flashcli_bin, cli_env, tmp_path, hub
     ) as base:
-        status, body = http_json(base + "/api/v1/apps/xym/demo/install", {"version": "1.0.0"})
+        status, body = http_json(base + "/api/v1/apps/demo/install", {"version": "1.0.0"})
         assert status == 400, body
         assert "install_command" in body["error"]
 
@@ -390,7 +390,7 @@ def test_server_app_install_skip_does_not_run_script(flashserver_bin, flashcli_b
         flashserver_bin, flashcli_bin, cli_env, tmp_path, hub
     ) as base:
         status, body = http_json(
-            base + "/api/v1/apps/xym/demo/install",
+            base + "/api/v1/apps/demo/install",
             {"version": "1.0.0", "install_command": "skip"},
         )
         assert status == 202, body
@@ -399,7 +399,7 @@ def test_server_app_install_skip_does_not_run_script(flashserver_bin, flashcli_b
         _assert_job_events_name_model(job, MODEL, BUNDLE)
         assert not marker.exists()
 
-        status, st = http_json(base + "/api/v1/apps/xym/demo/status?version=1.0.0")
+        status, st = http_json(base + "/api/v1/apps/demo/status?version=1.0.0")
         assert status == 200, st
         assert st["install"]["skipped"] is True
         assert not st["install"].get("executed")
@@ -421,7 +421,7 @@ def test_server_app_install_run_executes_script(flashserver_bin, flashcli_bin, c
         flashserver_bin, flashcli_bin, cli_env, tmp_path, hub
     ) as base:
         status, body = http_json(
-            base + "/api/v1/apps/xym/demo/install",
+            base + "/api/v1/apps/demo/install",
             {"version": "1.0.0", "install_command": "run"},
         )
         assert status == 202, body
@@ -429,7 +429,7 @@ def test_server_app_install_run_executes_script(flashserver_bin, flashcli_bin, c
         assert state == "done", job.get("error") or job
         assert marker.read_text(encoding="utf-8") == "ran"
 
-        status, st = http_json(base + "/api/v1/apps/xym/demo/status?version=1.0.0")
+        status, st = http_json(base + "/api/v1/apps/demo/status?version=1.0.0")
         assert status == 200, st
         assert st["install"]["executed"] is True
         assert not st["install"].get("skipped")
@@ -444,14 +444,14 @@ def test_server_app_install_uninstall_reinstall(
     ) as base:
         for attempt in (1, 2):
             status, body = http_json(
-                base + "/api/v1/apps/xym/demo/install",
+                base + "/api/v1/apps/demo/install",
                 {"version": "1.0.0", "install_command": "skip"},
             )
             assert status == 202, (attempt, body)
             state, job = _wait_job(base, body["job_id"])
             assert state == "done", (attempt, job.get("error") or job)
 
-            status, st = http_json(base + "/api/v1/apps/xym/demo/status?version=1.0.0")
+            status, st = http_json(base + "/api/v1/apps/demo/status?version=1.0.0")
             assert status == 200, st
             assert st["state"] == "prepared"
             _assert_public_model(st["models"][0], MODEL)
@@ -459,11 +459,11 @@ def test_server_app_install_uninstall_reinstall(
 
             if attempt == 1:
                 status, _ = http_json(
-                    base + "/api/v1/apps/xym/demo?version=1.0.0&purge_models=1",
+                    base + "/api/v1/apps/demo?version=1.0.0&purge_models=1",
                     method="DELETE",
                 )
                 assert status == 200
-                status, _ = http_json(base + "/api/v1/apps/xym/demo/status?version=1.0.0")
+                status, _ = http_json(base + "/api/v1/apps/demo/status?version=1.0.0")
                 assert status == 404
                 # Cleaning an already-purged model reports the model id and a
                 # message without the internal bundle ref.
@@ -497,20 +497,20 @@ with open(os.path.join(os.environ["HOME"], "client-config.json"), "w", encoding=
     ) as base:
         for attempt in (1, 2):
             status, body = http_json(
-                base + "/api/v1/apps/xym/demo/install",
+                base + "/api/v1/apps/demo/install",
                 {"version": "1.0.0", "install_command": "skip"},
             )
             assert status == 202, (attempt, body)
             state, job = _wait_job(base, body["job_id"])
             assert state == "done", (attempt, job.get("error") or job)
 
-            status, st = http_json(base + "/api/v1/apps/xym/demo/status?version=1.0.0")
+            status, st = http_json(base + "/api/v1/apps/demo/status?version=1.0.0")
             assert status == 200, st
             assert st["state"] == "prepared"
             _assert_public_model(st["models"][0], MODEL)
 
             status, st = http_json(
-                base + "/api/v1/apps/xym/demo/setup?version=1.0.0",
+                base + "/api/v1/apps/demo/setup?version=1.0.0",
                 {"setup_scripts": ["write-config"], "client_home": str(client_home)},
             )
             assert status == 200, st
@@ -523,11 +523,11 @@ with open(os.path.join(os.environ["HOME"], "client-config.json"), "w", encoding=
 
             if attempt == 1:
                 status, _ = http_json(
-                    base + "/api/v1/apps/xym/demo?version=1.0.0",
+                    base + "/api/v1/apps/demo?version=1.0.0",
                     method="DELETE",
                 )
                 assert status == 200
-                status, _ = http_json(base + "/api/v1/apps/xym/demo/status?version=1.0.0")
+                status, _ = http_json(base + "/api/v1/apps/demo/status?version=1.0.0")
                 assert status == 404
                 # Caches are kept by default, so reinstall can stay offline.
                 _, models = http_json(base + "/api/v1/models")
@@ -544,7 +544,7 @@ def test_server_app_install_uses_the_client_platform(
         flashserver_bin, flashcli_bin, cli_env, tmp_path, hub
     ) as base:
         status, body = http_json(
-            base + "/api/v1/apps/xym/demo/install",
+            base + "/api/v1/apps/demo/install",
             {
                 "version": "1.0.0",
                 "install_command": "client",
@@ -559,7 +559,7 @@ def test_server_app_install_uses_the_client_platform(
         # The daemon must not run a command the client already handled.
         assert not marker.exists()
 
-        status, st = http_json(base + "/api/v1/apps/xym/demo/status?version=1.0.0")
+        status, st = http_json(base + "/api/v1/apps/demo/status?version=1.0.0")
         assert status == 200, st
         assert st["install"]["executed"] is True
         assert st["install"]["command"] == command

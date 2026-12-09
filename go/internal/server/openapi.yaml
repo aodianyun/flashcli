@@ -870,20 +870,19 @@ paths:
       summary: Installed applications (shared registry)
       responses:
         '200':
-          description: Registry keyed by `<org>/<name>:<version>`
+          description: Registry keyed by `<name>:<version>`
           content:
             application/json:
               schema:
                 type: object
                 additionalProperties: true
-  /api/v1/apps/{org}/{name}:
+  /api/v1/apps/{name}:
     parameters:
-      - { name: org, in: path, required: true, schema: { type: string } }
       - { name: name, in: path, required: true, schema: { type: string } }
       - { name: version, in: query, schema: { type: string } }
     get:
       summary: Application manifest plus local state
-      description: Manifest format is specified in docs/app_manifest_standard.md.
+      description: Manifest format is specified in docs/app_manifest_standard.md. Applications are keyed by name only; the version query pins an exact version.
       responses:
         '200':
           description: Manifest and optional local record
@@ -892,6 +891,8 @@ paths:
               schema:
                 type: object
                 properties:
+                  name: { type: string }
+                  version: { type: string }
                   manifest: { type: object, additionalProperties: true }
                   local: { $ref: '#/components/schemas/AppState' }
         '502':
@@ -906,9 +907,8 @@ paths:
           description: Uninstalled
         '404':
           $ref: '#/components/responses/Error'
-  /api/v1/apps/{org}/{name}/status:
+  /api/v1/apps/{name}/status:
     parameters:
-      - { name: org, in: path, required: true, schema: { type: string } }
       - { name: name, in: path, required: true, schema: { type: string } }
       - { name: version, in: query, schema: { type: string } }
     get:
@@ -921,9 +921,8 @@ paths:
               schema: { $ref: '#/components/schemas/AppState' }
         '404':
           $ref: '#/components/responses/Error'
-  /api/v1/apps/{org}/{name}/install:
+  /api/v1/apps/{name}/install:
     parameters:
-      - { name: org, in: path, required: true, schema: { type: string } }
       - { name: name, in: path, required: true, schema: { type: string } }
     post:
       summary: Install an application (async job)
@@ -964,9 +963,8 @@ paths:
               schema: { $ref: '#/components/schemas/JobAccepted' }
         '400':
           $ref: '#/components/responses/Error'
-  /api/v1/apps/{org}/{name}/prepare:
+  /api/v1/apps/{name}/prepare:
     parameters:
-      - { name: org, in: path, required: true, schema: { type: string } }
       - { name: name, in: path, required: true, schema: { type: string } }
     post:
       summary: Prepare default model bundles (async job)
@@ -987,9 +985,8 @@ paths:
               schema: { $ref: '#/components/schemas/JobAccepted' }
         '400':
           $ref: '#/components/responses/Error'
-  /api/v1/apps/{org}/{name}/setup:
+  /api/v1/apps/{name}/setup:
     parameters:
-      - { name: org, in: path, required: true, schema: { type: string } }
       - { name: name, in: path, required: true, schema: { type: string } }
       - { name: version, in: query, schema: { type: string } }
       - name: async
@@ -1872,11 +1869,24 @@ components:
       type: object
       additionalProperties: true
       properties:
+        id: { type: integer }
         name: { type: string }
         display_name: { type: string }
-        domain: { type: string }
+        domain: { type: string, description: Legacy alias of `category` }
+        category: { type: string }
+        description: { type: string }
+        description_en: { type: string }
         version: { type: string }
+        status: { type: string }
+        downloads: { type: integer }
         cover_url: { type: string }
+        user:
+          type: object
+          description: Publishing user (display-only; applications are keyed by name)
+          properties:
+            username: { type: string }
+            display_name: { type: string }
+            avatar: { type: string }
         supported_os: { type: array, items: { type: string } }
         supported_arch: { type: array, items: { type: string } }
         install_commands:

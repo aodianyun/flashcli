@@ -156,13 +156,13 @@ func TestSetupRunsConfirmedSetupScripts(t *testing.T) {
       "args": ["{base_url}", "{model}", "--api-key {api_key}"]
     }`, srv.URL, hex.EncodeToString(sum[:]))
 	svc, _ := newTestService(t, []byte(setupManifest(scriptJSON)), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/workbuddy", InstallOptions{
+	if _, err := svc.Install(context.Background(), "workbuddy", InstallOptions{
 		Yes: true, OS: "windows", Arch: "x86_64",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	started, err := svc.SetupWithSetup(context.Background(), "xym/workbuddy:1.0.0", SetupOptions{
+	started, err := svc.SetupWithSetup(context.Background(), "workbuddy:1.0.0", SetupOptions{
 		Scripts:    []string{"workbuddy"},
 		ClientHome: home,
 		Provided:   true,
@@ -176,7 +176,7 @@ func TestSetupRunsConfirmedSetupScripts(t *testing.T) {
 	if started.SetupClientHome != home {
 		t.Fatalf("setup_client_home = %q, want %q", started.SetupClientHome, home)
 	}
-	saved, _, _ := svc.Registry.Get("xym/workbuddy:1.0.0")
+	saved, _, _ := svc.Registry.Get("workbuddy:1.0.0")
 	log := strings.Join(saved.LastLog, "\n")
 	if !strings.Contains(log, "setup workbuddy: done") {
 		t.Fatalf("last_log = %q", log)
@@ -285,7 +285,7 @@ func TestInstallDoesNotRunSetupScripts(t *testing.T) {
 	launcher := &fakeLauncher{}
 	svc, _ := newTestService(t, []byte(setupManifest(scriptJSON)), launcher)
 	home := t.TempDir()
-	res, err := svc.Install(context.Background(), "xym/workbuddy", InstallOptions{
+	res, err := svc.Install(context.Background(), "workbuddy", InstallOptions{
 		Yes: true, OS: "windows", Arch: "x86_64",
 	})
 	if err != nil {
@@ -328,7 +328,7 @@ func TestSetupReplaysSavedSetupScripts(t *testing.T) {
       "args": ["{base_url}", "{model}", "--api-key {api_key}"]
     }`, srv.URL, hex.EncodeToString(sum[:]))
 	svc, _ := newTestService(t, []byte(setupManifest(scriptJSON)), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/workbuddy", InstallOptions{
+	if _, err := svc.Install(context.Background(), "workbuddy", InstallOptions{
 		Yes: true, OS: "windows", Arch: "x86_64",
 	}); err != nil {
 		t.Fatal(err)
@@ -337,7 +337,7 @@ func TestSetupReplaysSavedSetupScripts(t *testing.T) {
 	// Persisted by the previous start: the confirmed selection and its pinned
 	// definition. No manifest fetch is available on restore.
 	if err := svc.Registry.Update(func(m map[string]AppState) error {
-		st, ok := m["xym/workbuddy:1.0.0"]
+		st, ok := m["workbuddy:1.0.0"]
 		if !ok {
 			t.Fatal("app not installed")
 		}
@@ -348,7 +348,7 @@ func TestSetupReplaysSavedSetupScripts(t *testing.T) {
 			Args:   []string{"{base_url}", "{model}", "--api-key {api_key}"},
 		}}
 		st.SetupClientHome = home
-		m["xym/workbuddy:1.0.0"] = st
+		m["workbuddy:1.0.0"] = st
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -356,7 +356,7 @@ func TestSetupReplaysSavedSetupScripts(t *testing.T) {
 	svc.Fetch = func(context.Context, flashhub.AppRef) ([]byte, error) {
 		return nil, fmt.Errorf("offline: manifest fetch must not be needed on restore")
 	}
-	started, err := svc.Setup(context.Background(), "xym/workbuddy:1.0.0")
+	started, err := svc.Setup(context.Background(), "workbuddy:1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,26 +382,26 @@ func TestSetupFailureIgnoresInterruptedContext(t *testing.T) {
 // A failure from an earlier run is cleared as soon as the app starts again.
 func TestSetupClearsStaleSetupError(t *testing.T) {
 	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/demo", InstallOptions{
+	if _, err := svc.Install(context.Background(), "demo", InstallOptions{
 		Yes: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.Registry.Update(func(m map[string]AppState) error {
-		st, ok := m["xym/demo:1.0.0"]
+		st, ok := m["demo:1.0.0"]
 		if !ok {
 			t.Fatal("app not installed")
 		}
 		st.SetupError = "setup skipped: context canceled"
-		m["xym/demo:1.0.0"] = st
+		m["demo:1.0.0"] = st
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Setup(context.Background(), "xym/demo:1.0.0"); err != nil {
+	if _, err := svc.Setup(context.Background(), "demo:1.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	st, _, _ := svc.Registry.Get("xym/demo:1.0.0")
+	st, _, _ := svc.Registry.Get("demo:1.0.0")
 	if st.SetupError != "" {
 		t.Fatalf("setup_error = %q", st.SetupError)
 	}
@@ -418,13 +418,13 @@ func TestExplicitEmptySetupSelectionClearsSavedPlan(t *testing.T) {
       "args": ["{base_url}"]
     }`
 	svc, _ := newTestService(t, []byte(setupManifest(scriptJSON)), &fakeLauncher{})
-	if _, err := svc.Install(context.Background(), "xym/workbuddy", InstallOptions{
+	if _, err := svc.Install(context.Background(), "workbuddy", InstallOptions{
 		Yes: true, OS: "windows", Arch: "x86_64",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.Registry.Update(func(m map[string]AppState) error {
-		st, ok := m["xym/workbuddy:1.0.0"]
+		st, ok := m["workbuddy:1.0.0"]
 		if !ok {
 			t.Fatal("app not installed")
 		}
@@ -433,17 +433,17 @@ func TestExplicitEmptySetupSelectionClearsSavedPlan(t *testing.T) {
 			Key: "conf", Kind: "python", URL: "https://example.invalid/conf.py",
 			SHA256: strings.Repeat("a", 64),
 		}}
-		m["xym/workbuddy:1.0.0"] = st
+		m["workbuddy:1.0.0"] = st
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SetupWithSetup(context.Background(), "xym/workbuddy:1.0.0", SetupOptions{
+	if _, err := svc.SetupWithSetup(context.Background(), "workbuddy:1.0.0", SetupOptions{
 		Provided: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	st, _, _ := svc.Registry.Get("xym/workbuddy:1.0.0")
+	st, _, _ := svc.Registry.Get("workbuddy:1.0.0")
 	if len(st.SetupScripts) != 0 || len(st.SetupPlan) != 0 {
 		t.Fatalf("explicit empty selection kept scripts=%v plan=%v", st.SetupScripts, st.SetupPlan)
 	}

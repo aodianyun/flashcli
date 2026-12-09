@@ -75,7 +75,7 @@ func (s *Server) appList(w http.ResponseWriter, r *http.Request) {
 	out := make([]item, 0, len(list))
 	for _, a := range list {
 		it := item{AppSummary: a}
-		key := flashhub.AppRef{Org: a.Organization.Name, Name: a.Name, Version: a.Version}.String()
+		key := flashhub.AppRef{Name: a.Name, Version: a.Version}.String()
 		if st, ok := installed[key]; ok {
 			it.Installed = true
 			it.State = st.State
@@ -85,9 +85,9 @@ func (s *Server) appList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out, "total": total})
 }
 
-// appManifest serves GET /v1/apps/{org}/{name}: manifest plus local state.
+// appManifest serves GET /v1/apps/{name}: manifest plus local state.
 func (s *Server) appManifest(w http.ResponseWriter, r *http.Request) {
-	ref := flashhub.AppRef{Org: r.PathValue("org"), Name: r.PathValue("name"), Version: r.URL.Query().Get("version")}
+	ref := flashhub.AppRef{Name: r.PathValue("name"), Version: r.URL.Query().Get("version")}
 	svc := s.appService()
 	_, raw, err := svc.Manifest(r.Context(), ref)
 	if err != nil {
@@ -96,8 +96,22 @@ func (s *Server) appManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	var manifest map[string]any
 	_ = json.Unmarshal(raw, &manifest)
-	resp := map[string]any{"manifest": manifest, "org": ref.Org, "name": ref.Name, "version": ref.Version}
-	if key, err := svc.ResolveKey(ref); err == nil {
+	// FlashHub names are case-insensitive; report the manifest's canonical
+	// spelling so list rows, job keys, and registry keys stay aligned.
+	name := ref.Name
+	if v, ok := manifest["name"].(string); ok && strings.TrimSpace(v) != "" {
+		name = v
+	}
+	version := ref.Version
+	if version == "" {
+		if v, ok := manifest["version"].(string); ok {
+			version = v
+		}
+	}
+	resp := map[string]any{"manifest": manifest, "name": name, "version": version}
+	canonical := ref
+	canonical.Name = name
+	if key, err := svc.ResolveKey(canonical); err == nil {
 		if st, ok, _ := svc.Registry.Get(key); ok {
 			resp["local"] = st.Public()
 		}
@@ -105,7 +119,7 @@ func (s *Server) appManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// appPrepare serves POST /v1/apps/{org}/{name}/prepare as an async job
+// appPrepare serves POST /v1/apps/{name}/prepare as an async job
 // (pulls every default bundle; never runs install scripts).
 func (s *Server) appPrepare(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -113,9 +127,9 @@ func (s *Server) appPrepare(w http.ResponseWriter, r *http.Request) {
 		Bundles []string `json:"bundles"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	ref := flashhub.AppRef{Org: r.PathValue("org"), Name: r.PathValue("name"), Version: body.Version}
-	if ref.Org == "" || ref.Name == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "org and name are required"})
+	ref := flashhub.AppRef{Name: r.PathValue("name"), Version: body.Version}
+	if ref.Name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "name is required"})
 		return
 	}
 	job := s.Jobs.Start(context.Background(), "app-prepare", ref.String(), func(ctx context.Context, emit func(string, string)) error {
@@ -132,7 +146,7 @@ func (s *Server) appPrepare(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "state": job.state()})
 }
 
-// appInstall serves POST /v1/apps/{org}/{name}/install as an async job that
+// appInstall serves POST /v1/apps/{name}/install as an async job that
 // runs the platform install command (when the caller allows it) and prepares
 // the default models. Inference remains gateway/scheduler-owned.
 //
@@ -150,9 +164,9 @@ func (s *Server) appInstall(w http.ResponseWriter, r *http.Request) {
 		Force          bool     `json:"force"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	ref := flashhub.AppRef{Org: r.PathValue("org"), Name: r.PathValue("name"), Version: body.Version}
-	if ref.Org == "" || ref.Name == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "org and name are required"})
+	ref := flashhub.AppRef{Name: r.PathValue("name"), Version: body.Version}
+	if ref.Name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "name is required"})
 		return
 	}
 	var opts apps.InstallOptions
@@ -183,7 +197,7 @@ func (s *Server) appInstall(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "state": job.state()})
 }
 
-// appSetup serves POST /api/v1/apps/{org}/{name}/setup. It records the gateway
+// appSetup serves POST /api/v1/apps/{name}/setup. It records the gateway
 // connection and runs setup scripts; it never starts models.
 func (s *Server) appSetup(w http.ResponseWriter, r *http.Request) {
 	s.appLifecycle(w, r, "setup")
@@ -240,7 +254,7 @@ func runAppLifecycleState(ctx context.Context, svc *apps.Service, action, key st
 	return svc.SetupWithSetup(ctx, key, setup)
 }
 
-// appStatus serves GET /v1/apps/{org}/{name}/status.
+// appStatus serves GET /v1/apps/{name}/status.
 func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 	svc := s.appService()
 	key, err := s.resolveAppKey(r, svc)
@@ -256,7 +270,7 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st.Public())
 }
 
-// appUninstall serves DELETE /v1/apps/{org}/{name}.
+// appUninstall serves DELETE /v1/apps/{name}.
 func (s *Server) appUninstall(w http.ResponseWriter, r *http.Request) {
 	svc := s.appService()
 	key, err := s.resolveAppKey(r, svc)
@@ -296,7 +310,7 @@ func (s *Server) appInstalled(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resolveAppKey(r *http.Request, svc *apps.Service) (string, error) {
-	ref := flashhub.AppRef{Org: r.PathValue("org"), Name: r.PathValue("name"), Version: r.URL.Query().Get("version")}
+	ref := flashhub.AppRef{Name: r.PathValue("name"), Version: r.URL.Query().Get("version")}
 	return svc.ResolveKey(ref)
 }
 

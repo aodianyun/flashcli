@@ -13,13 +13,13 @@ func TestServerLogPersistsAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "flashserver.log")
 	InitLogFile(path)
 	defer InitLogFile("")
-	serverLogf("api host=example.com method=POST status=202 path=/api/v1/apps/xym/demo/setup duration=1ms bytes=10")
+	serverLogf("api host=example.com method=POST status=202 path=/api/v1/apps/demo/setup duration=1ms bytes=10")
 	serverLogf("setup workbuddy: done")
 
 	// Simulate the next daemon process: re-init from the same file.
 	InitLogFile(path)
 	text := strings.Join(serverLogLines(20), "\n")
-	if !strings.Contains(text, "path=/api/v1/apps/xym/demo/setup") {
+	if !strings.Contains(text, "path=/api/v1/apps/demo/setup") {
 		t.Fatalf("api line lost: %q", text)
 	}
 	if !strings.Contains(text, "setup workbuddy: done") {

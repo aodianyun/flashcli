@@ -15,7 +15,7 @@
 <g id="node1" class="node">
 <title>install</title>
 <path fill="#dbeafe" stroke="#3b82f6" stroke-width="1.3" d="M294,-1091.75C294,-1091.75 12,-1091.75 12,-1091.75 6,-1091.75 0,-1085.75 0,-1079.75 0,-1079.75 0,-1056.75 0,-1056.75 0,-1050.75 6,-1044.75 12,-1044.75 12,-1044.75 294,-1044.75 294,-1044.75 300,-1044.75 306,-1050.75 306,-1056.75 306,-1056.75 306,-1079.75 306,-1079.75 306,-1085.75 300,-1091.75 294,-1091.75"/>
-<text text-anchor="start" x="22" y="-1075.2" font-family="Noto Sans CJK SC" font-weight="bold" font-size="13.50">POST /api/v1/apps/{org}/{name}/install</text>
+<text text-anchor="start" x="22" y="-1075.2" font-family="Noto Sans CJK SC" font-weight="bold" font-size="13.50">POST /api/v1/apps/{name}/install</text>
 <text text-anchor="start" x="48.5" y="-1064.5" font-family="Noto Sans CJK SC" font-size="10.00">body: version · bundles · install_command</text>
 <text text-anchor="start" x="86" y="-1054.5" font-family="Noto Sans CJK SC" font-size="10.00">client_os / client_arch / force</text>
 </g>
@@ -192,7 +192,7 @@
 <g id="node12" class="node">
 <title>setup</title>
 <path fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.3" d="M707,-330.75C707,-330.75 425,-330.75 425,-330.75 419,-330.75 413,-324.75 413,-318.75 413,-318.75 413,-286.75 413,-286.75 413,-280.75 419,-274.75 425,-274.75 425,-274.75 707,-274.75 707,-274.75 713,-274.75 719,-280.75 719,-286.75 719,-286.75 719,-318.75 719,-318.75 719,-324.75 713,-330.75 707,-330.75"/>
-<text text-anchor="start" x="448" y="-315" font-family="Noto Sans CJK SC" font-weight="bold" font-size="12.50">POST /api/v1/apps/{org}/{name}/setup</text>
+<text text-anchor="start" x="448" y="-315" font-family="Noto Sans CJK SC" font-weight="bold" font-size="12.50">POST /api/v1/apps/{name}/setup</text>
 <text text-anchor="start" x="435" y="-304.5" font-family="Noto Sans CJK SC" font-size="10.00">set state=configuring, run setup scripts, then state=ready</text>
 <text text-anchor="start" x="454" y="-294.5" font-family="Noto Sans CJK SC" font-size="10.00">scripts: saved plan / SHA&#45;256 verify / ordered run</text>
 <text text-anchor="start" x="451.5" y="-284.5" font-family="Noto Sans CJK SC" font-size="10.00">script failure writes setup_error; state stays ready</text>
@@ -247,7 +247,7 @@
 <g id="node14" class="node">
 <title>uninstall</title>
 <path fill="#ffedd5" stroke="#f97316" stroke-width="1.3" d="M714,-130.75C714,-130.75 418,-130.75 418,-130.75 412,-130.75 406,-124.75 406,-118.75 406,-118.75 406,-86.75 406,-86.75 406,-80.75 412,-74.75 418,-74.75 418,-74.75 714,-74.75 714,-74.75 720,-74.75 726,-80.75 726,-86.75 726,-86.75 726,-118.75 726,-118.75 726,-124.75 720,-130.75 714,-130.75"/>
-<text text-anchor="start" x="460.5" y="-115" font-family="Noto Sans CJK SC" font-weight="bold" font-size="12.50">DELETE /api/v1/apps/{org}/{name}</text>
+<text text-anchor="start" x="460.5" y="-115" font-family="Noto Sans CJK SC" font-weight="bold" font-size="12.50">DELETE /api/v1/apps/{name}</text>
 <text text-anchor="start" x="469.5" y="-104.5" font-family="Noto Sans CJK SC" font-size="10.00">by default removes the registry entry only</text>
 <text text-anchor="start" x="428" y="-94.5" font-family="Noto Sans CJK SC" font-size="10.00">?purge_models=1 removes every cached ref for its model ids</text>
 <text text-anchor="start" x="470.5" y="-84.5" font-family="Noto Sans CJK SC" font-size="10.00">shared assets kept; never stops a resident</text>

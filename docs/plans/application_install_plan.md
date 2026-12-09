@@ -13,10 +13,10 @@
 ## Goals
 
 One action installs an application, prepares its models, and leaves them ready
-(desktop 安装 dialog or `POST /api/v1/apps/{org}/{name}/install`):
+(desktop 安装 dialog or `POST /api/v1/apps/{name}/install`):
 
 ```http
-POST /api/v1/apps/xym/workbuddy/install
+POST /api/v1/apps/workbuddy/install
 ```
 
 flashserver owns app management; the desktop talks to it over HTTP only. The
@@ -26,8 +26,8 @@ CLI has no app commands.
 
 | Term | Meaning |
 |---|---|
-| **Application** | An external app published on FlashHub (`xym/workbuddy`) |
-| **App key** | `[namespace/]name[:version]` |
+| **Application** | An external app published on FlashHub (`workbuddy`) |
+| **App key** | `name[:version]` |
 | **Manifest** | `flashcli-application` document (see the manifest standard) |
 | **Model bundle** | Existing `flashcli-bundle/<name>:<version>` runtime |
 | **Resident daemon** | `flashserver` (unchanged: scheduler, console, API) |
@@ -44,7 +44,7 @@ CLI has no app commands.
 
 ## App key
 
-`xym/workbuddy` resolves the latest version; `xym/workbuddy:1.0.0` pins it.
+`workbuddy` resolves the latest version; `workbuddy:1.0.0` pins it.
 The install API records the resolved version.
 
 ## Manifest
@@ -80,9 +80,9 @@ sequenceDiagram
   participant H as internal/host
   participant REG as apps.json (locked)
 
-  U->>CLI: app install xym/workbuddy [--yes] [--dry-run]
+  U->>CLI: app install workbuddy [--yes] [--dry-run]
   CLI->>A: Install(ref, opts)
-  A->>FH: GET /api/v1/apps/xym/workbuddy
+  A->>FH: GET /api/v1/apps/workbuddy
   FH-->>A: manifest v1
   A->>A: validate + platform (client OS) + preflight
   alt unsupported or invalid
@@ -196,11 +196,11 @@ API or the desktop:
 
 ```text
 GET  /api/v1/apps                          list
-GET  /api/v1/apps/{org}/{name}             manifest
-POST /api/v1/apps/{org}/{name}/install     install / reinstall
-POST /api/v1/apps/{org}/{name}/setup       configure
-GET  /api/v1/apps/{org}/{name}/status      state
-POST /api/v1/apps/{org}/{name}/uninstall   uninstall
+GET  /api/v1/apps/{name}             manifest
+POST /api/v1/apps/{name}/install     install / reinstall
+POST /api/v1/apps/{name}/setup       configure
+GET  /api/v1/apps/{name}/status      state
+POST /api/v1/apps/{name}/uninstall   uninstall
 GET  /api/v1/logs                          model logs
 ```
 
@@ -234,8 +234,8 @@ way the install-script decision is obtained differs:
 
 | Entry point | Install-script decision |
 |---|---|
-| `flashserver` `POST /api/v1/apps/{org}/{name}/install` | body must carry `install_command: "run" \| "skip" \| "client"` (400 otherwise); runs as job `app-install`, prepares models, never starts them |
-| `flashserver` `POST /api/v1/apps/{org}/{name}/setup` | writes the gateway connection and runs `setup_scripts` + `client_home` (job `app-setup`); never starts a model |
+| `flashserver` `POST /api/v1/apps/{name}/install` | body must carry `install_command: "run" \| "skip" \| "client"` (400 otherwise); runs as job `app-install`, prepares models, never starts them |
+| `flashserver` `POST /api/v1/apps/{name}/setup` | writes the gateway connection and runs `setup_scripts` + `client_home` (job `app-setup`); never starts a model |
 | `flashcli-desktop` 应用页 | 安装 dialog shows the command; 运行脚本并安装 runs it **on the client OS** and then sends `client`, 跳过脚本安装 sends `skip`, 取消 does nothing; 应用配置 asks which setup scripts to run; job progress is polled into the detail pane |
 
 ### Platform ownership
@@ -254,7 +254,7 @@ run in WSL/the daemon host. Therefore:
   platform. Inference starts on demand through the gateway; activation never
   starts an app-owned model process.
 
-Uninstall is exposed on both fronts (`DELETE /api/v1/apps/{org}/{name}`,
+Uninstall is exposed on both fronts (`DELETE /api/v1/apps/{name}`,
 desktop 卸载 with an optional `purge_models`); it never removes the app's own
 installed files.
 
@@ -266,7 +266,7 @@ Shared by app install and the daemon at `$FLASHCLI_HOME/flashserver/apps.json`
 ```json
 {
   "apps": {
-    "xym/workbuddy:1.0.0": {
+    "workbuddy:1.0.0": {
       "version": "1.0.0",
       "state": "prepared",
       "installed_at": "2026-11-17T08:00:00Z",
@@ -326,7 +326,7 @@ connection. There is no `connection.json` writer.
 - The desktop never guesses about an install script or installer. 安装 opens a
   dialog that shows the command or URL; a script runs and an installer downloads
   only after 运行脚本并安装 / 下载并安装 (跳过 prepares the models without it). The
-  daemon enforces this: `POST /api/v1/apps/{org}/{name}/install` requires
+  daemon enforces this: `POST /api/v1/apps/{name}/install` requires
   `install_command: "run" | "skip" | "client"` and rejects a missing value, since
   a daemon has no terminal to ask.
 

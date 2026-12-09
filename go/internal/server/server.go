@@ -271,12 +271,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/storage/clean", s.cleanStorage)
 	mux.HandleFunc("GET /api/v1/apps", s.appList)
 	mux.HandleFunc("GET /api/v1/apps/installed", s.appInstalled)
-	mux.HandleFunc("GET /api/v1/apps/{org}/{name}", s.appManifest)
-	mux.HandleFunc("GET /api/v1/apps/{org}/{name}/status", s.appStatus)
-	mux.HandleFunc("POST /api/v1/apps/{org}/{name}/install", s.appInstall)
-	mux.HandleFunc("POST /api/v1/apps/{org}/{name}/prepare", s.appPrepare)
-	mux.HandleFunc("POST /api/v1/apps/{org}/{name}/setup", s.appSetup)
-	mux.HandleFunc("DELETE /api/v1/apps/{org}/{name}", s.appUninstall)
+	mux.HandleFunc("GET /api/v1/apps/{name}", s.appManifest)
+	mux.HandleFunc("GET /api/v1/apps/{name}/status", s.appStatus)
+	mux.HandleFunc("POST /api/v1/apps/{name}/install", s.appInstall)
+	mux.HandleFunc("POST /api/v1/apps/{name}/prepare", s.appPrepare)
+	mux.HandleFunc("POST /api/v1/apps/{name}/setup", s.appSetup)
+	mux.HandleFunc("DELETE /api/v1/apps/{name}", s.appUninstall)
 
 	// Local console assets.
 	mux.HandleFunc("GET /ui/", s.ui)

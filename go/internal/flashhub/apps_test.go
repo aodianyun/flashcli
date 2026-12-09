@@ -11,9 +11,9 @@ import (
 
 func TestParseAppRef(t *testing.T) {
 	ok := map[string]AppRef{
-		"xym/workbuddy":       {Org: "xym", Name: "workbuddy"},
-		"xym/workbuddy:1.0.0": {Org: "xym", Name: "workbuddy", Version: "1.0.0"},
-		"/xym/workbuddy/":     {Org: "xym", Name: "workbuddy"},
+		"workbuddy":         {Name: "workbuddy"},
+		"workbuddy:1.0.0":   {Name: "workbuddy", Version: "1.0.0"},
+		" WorkBuddy:1.0.0 ": {Name: "WorkBuddy", Version: "1.0.0"},
 	}
 	for in, want := range ok {
 		got, err := ParseAppRef(in)
@@ -21,10 +21,31 @@ func TestParseAppRef(t *testing.T) {
 			t.Fatalf("ParseAppRef(%q) = %+v, %v; want %+v", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "workbuddy", "a/b/c", "xym/"} {
+	for _, bad := range []string{"", "xym/workbuddy", "a/b/c", "xym/", "/workbuddy"} {
 		if _, err := ParseAppRef(bad); err == nil {
 			t.Fatalf("ParseAppRef(%q) should fail", bad)
 		}
+	}
+}
+
+func TestFetchAppManifestUsesNameOnly(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": 0,
+			"data": map[string]any{"name": "demo", "version": "1.0.0"},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("FLASHCLI_FLASHHUB_API", srv.URL+"/api/v1/repos")
+
+	client := &Client{HTTP: srv.Client(), CacheDir: t.TempDir(), UserAgent: "test"}
+	if _, err := client.FetchAppManifest(context.Background(), AppRef{Name: "demo", Version: "1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/api/v1/apps/demo:1.0.0" {
+		t.Fatalf("manifest path = %q", gotPath)
 	}
 }
 
@@ -48,7 +69,7 @@ func TestListApps(t *testing.T) {
 			"data": map[string]any{
 				"list": []map[string]any{{
 					"id": 1, "name": "demo", "display_name": "Demo", "category": "专用Agent",
-					"version": "1.0.0", "organization": map[string]string{"name": "xym"},
+					"version": "1.0.0", "user": map[string]string{"username": "xueyueming"},
 					"supported_os": []string{"linux"}, "supported_arch": []string{"x86_64"},
 					"install_commands": map[string]string{"linux": "echo"},
 					"model_bundles":    []map[string]any{{"bundle": "a/b:1", "is_default": true}},
@@ -70,6 +91,9 @@ func TestListApps(t *testing.T) {
 	}
 	if apps[0].InstallCommands["linux"] != "echo" || len(apps[0].ModelBundles) != 1 || !apps[0].ModelBundles[0].IsDefault {
 		t.Fatalf("app = %+v", apps[0])
+	}
+	if apps[0].User.Username != "xueyueming" {
+		t.Fatalf("user = %+v", apps[0].User)
 	}
 	if apps[0].Domain != "专用Agent" || apps[0].Category != "专用Agent" {
 		t.Fatalf("category was not normalized to domain: %+v", apps[0])

@@ -695,7 +695,6 @@ struct AppSetupScript {
 /// A pending start: the user confirms which setup scripts may run afterwards.
 #[derive(Clone)]
 struct AppSetupPrompt {
-    org: String,
     name: String,
     version: String,
     display_name: String,
@@ -708,7 +707,6 @@ struct AppSetupPrompt {
 /// A pending application install: the user must confirm the install script.
 #[derive(Clone)]
 struct AppInstallPrompt {
-    org: String,
     name: String,
     version: String,
     display_name: String,
@@ -720,7 +718,6 @@ struct AppInstallPrompt {
 /// A pending application uninstall.
 #[derive(Clone)]
 struct AppUninstallPrompt {
-    org: String,
     name: String,
     version: String,
     display_name: String,
@@ -794,7 +791,7 @@ pub struct App {
     app_install: Option<AppInstallPrompt>,
     app_setup: Option<AppSetupPrompt>,
     app_uninstall: Option<AppUninstallPrompt>,
-    /// Install/prepare progress per application ref (org/name:version).
+    /// Install/prepare progress per application ref (name:version).
     app_jobs: HashMap<String, AppJobState>,
     last_app_poll: Instant,
     last_apps_poll: Instant,
@@ -1519,8 +1516,8 @@ impl App {
     /// fallback in `app_job_subitem`.
     fn app_job_model_for_key(&self, key: &str) -> Option<String> {
         if let Some(detail) = &self.app_detail {
-            let (org, name, version) = app_identity(detail);
-            if app_reference(&org, &name, &version) == key {
+            let (name, version) = app_identity(detail);
+            if app_reference(&name, &version) == key {
                 return app_model_ref(detail);
             }
         }
@@ -1533,8 +1530,8 @@ impl App {
     /// Merge a fresh local state into the detail pane and the list row.
     fn apply_app_local(&mut self, key: &str, state: Option<Value>) {
         if let Some(detail) = self.app_detail.as_mut() {
-            let (org, name, version) = app_identity(detail);
-            if app_reference(&org, &name, &version) == key {
+            let (name, version) = app_identity(detail);
+            if app_reference(&name, &version) == key {
                 merge_detail_local(detail, state.clone());
             }
         }
@@ -1550,9 +1547,9 @@ impl App {
     /// Fetch only the local state of the selected app (no FlashHub round trip).
     fn refresh_app_state(&self, ctx: &egui::Context) {
         if let Some(detail) = self.app_detail.clone() {
-            let (org, name, version) = app_identity(&detail);
-            if !org.is_empty() && !name.is_empty() {
-                spawn_app_state(self.tx.clone(), ctx.clone(), org, name, version);
+            let (name, version) = app_identity(&detail);
+            if !name.is_empty() {
+                spawn_app_state(self.tx.clone(), ctx.clone(), name, version);
             }
         }
     }
@@ -1631,9 +1628,9 @@ impl App {
     fn refresh_apps_after_action(&mut self, ctx: &egui::Context) {
         self.reload_apps(ctx);
         if let Some(detail) = self.app_detail.clone() {
-            let (org, name, version) = app_identity(&detail);
-            if !org.is_empty() && !name.is_empty() {
-                spawn_app_detail(self.tx.clone(), ctx.clone(), org, name, version);
+            let (name, version) = app_identity(&detail);
+            if !name.is_empty() {
+                spawn_app_detail(self.tx.clone(), ctx.clone(), name, version);
             }
         }
     }
@@ -2115,8 +2112,10 @@ impl App {
             {
                 self.reload_apps(ui.ctx());
                 if let Some(detail) = self.app_detail.clone() {
-                    let (org, name, version) = app_identity(&detail);
-                    spawn_app_detail(self.tx.clone(), ui.ctx().clone(), org, name, version);
+                    let (name, version) = app_identity(&detail);
+                    if !name.is_empty() {
+                        spawn_app_detail(self.tx.clone(), ui.ctx().clone(), name, version);
+                    }
                 }
             }
             if self.apps_loading {
@@ -2278,7 +2277,6 @@ impl App {
                 spawn_app_detail(
                     self.tx.clone(),
                     ui.ctx().clone(),
-                    app["organization"]["name"].as_str().unwrap_or("").to_string(),
                     app["name"].as_str().unwrap_or("").to_string(),
                     app["version"].as_str().unwrap_or("").to_string(),
                 );
@@ -2300,7 +2298,8 @@ impl App {
             .filter(|s| !s.is_empty())
             .or_else(|| manifest["display_name"].as_str().filter(|s| !s.is_empty()))
             .unwrap_or(name);
-        let (org_name, app_name, app_version) = app_identity(detail);
+        let (app_name, app_version) = app_identity(detail);
+        let publisher = row["user"]["username"].as_str().unwrap_or("");
         let local_state = detail["local"]["state"].as_str().unwrap_or("").to_string();
         let installed = !local_state.is_empty();
         let transitional = matches!(
@@ -2351,7 +2350,7 @@ impl App {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string());
-        let job_key = app_reference(&org_name, &app_name, &app_version);
+        let job_key = app_reference(&app_name, &app_version);
         let job = self.app_jobs.get(&job_key).cloned();
         let busy = job.as_ref().map(|j| j.running).unwrap_or(false);
         // The daemon may not have written the app state on the first install
@@ -2385,8 +2384,8 @@ impl App {
                 {
                     meta.push(domain.to_string());
                 }
-                if !org_name.is_empty() {
-                    meta.push(org_name.clone());
+                if !publisher.is_empty() {
+                    meta.push(publisher.to_string());
                 }
                 if let Some(downloads) = row["downloads"].as_i64() {
                     meta.push(format!("{downloads} 次下载"));
@@ -2398,12 +2397,12 @@ impl App {
                     ui.label(egui::RichText::new(meta.join(" · ")).small().weak());
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(format!("{org_name}/{name}")).monospace().small());
+                    ui.label(egui::RichText::new(&job_key).monospace().small());
                     copy_button(
                         ui,
                         &format!("copy-app-key-{job_key}"),
                         "复制",
-                        &format!("{org_name}/{name}"),
+                        &job_key,
                         "复制应用标识",
                     );
                     if !supported {
@@ -2708,7 +2707,7 @@ impl App {
                 ui.label(egui::RichText::new(kind).small().weak());
                 copy_button(
                     ui,
-                    &format!("copy-install-{key}-{org_name}-{name}"),
+                    &format!("copy-install-{key}-{app_name}"),
                     "复制",
                     &command,
                     "",
@@ -2756,7 +2755,6 @@ impl App {
 
         if open_install {
             self.app_install = Some(AppInstallPrompt {
-                org: org_name.clone(),
                 name: app_name.clone(),
                 version: app_version.clone(),
                 display_name: display.to_string(),
@@ -2767,7 +2765,6 @@ impl App {
         }
         if open_uninstall {
             self.app_uninstall = Some(AppUninstallPrompt {
-                org: org_name.clone(),
                 name: app_name.clone(),
                 version: app_version.clone(),
                 display_name: display.to_string(),
@@ -2779,7 +2776,6 @@ impl App {
                 let scripts = app_setup_scripts(manifest);
                 if !scripts.is_empty() {
                     self.app_setup = Some(AppSetupPrompt {
-                        org: org_name,
                         name: app_name,
                         version: app_version,
                         display_name: display.to_string(),
@@ -2794,7 +2790,6 @@ impl App {
             spawn_app_action(
                 self.tx.clone(),
                 ui.ctx().clone(),
-                org_name,
                 app_name,
                 app_version,
                 what,
@@ -2804,11 +2799,11 @@ impl App {
     }
 
     /// Write a state string into the detail and the list row for one app.
-    fn set_app_local_state(&mut self, org: &str, name: &str, version: &str, state: &str) {
-        let key = app_reference(org, name, version);
+    fn set_app_local_state(&mut self, name: &str, version: &str, state: &str) {
+        let key = app_reference(name, version);
         if let Some(detail) = self.app_detail.as_mut() {
-            let (o, n, v) = app_identity(detail);
-            if app_reference(&o, &n, &v) == key {
+            let (n, v) = app_identity(detail);
+            if app_reference(&n, &v) == key {
                 if let Some(obj) = detail.as_object_mut() {
                     if !obj.contains_key("local") {
                         obj.insert("local".to_string(), Value::Object(Default::default()));
@@ -5245,16 +5240,10 @@ impl App {
         }
         if let Some(keys) = configure_with {
             self.app_setup = None;
-            self.set_app_local_state(
-                &prompt.org,
-                &prompt.name,
-                &prompt.version,
-                "configuring",
-            );
+            self.set_app_local_state(&prompt.name, &prompt.version, "configuring");
             spawn_app_action(
                 self.tx.clone(),
                 ctx.clone(),
-                prompt.org,
                 prompt.name,
                 prompt.version,
                 "setup",
@@ -5464,10 +5453,10 @@ impl App {
         }
         if let Some(action) = choice {
             self.app_install = None;
-            let key = app_reference(&prompt.org, &prompt.name, &prompt.version);
+            let key = app_reference(&prompt.name, &prompt.version);
             // Show the install progress immediately; the status card is only
             // rendered for installed applications.
-            self.set_app_local_state(&prompt.org, &prompt.name, &prompt.version, "installing");
+            self.set_app_local_state(&prompt.name, &prompt.version, "installing");
             self.app_jobs.insert(
                 key,
                 AppJobState {
@@ -5483,7 +5472,6 @@ impl App {
             spawn_app_install(
                 self.tx.clone(),
                 ctx.clone(),
-                prompt.org,
                 prompt.name,
                 prompt.version,
                 action,
@@ -5565,11 +5553,10 @@ impl App {
         if confirm {
             self.app_uninstall = None;
             self.app_jobs
-                .remove(&app_reference(&prompt.org, &prompt.name, &prompt.version));
+                .remove(&app_reference(&prompt.name, &prompt.version));
             spawn_app_uninstall(
                 self.tx.clone(),
                 ctx.clone(),
-                prompt.org,
                 prompt.name,
                 prompt.version,
                 purge,
@@ -7278,10 +7265,9 @@ fn csv_list(value: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// Key of an app row from the list response: `org/name:version`.
+/// Key of an app row from the list response: `name:version`.
 fn app_list_key(app: &Value) -> String {
     app_reference(
-        app["organization"]["name"].as_str().unwrap_or(""),
         app["name"].as_str().unwrap_or(""),
         app["version"].as_str().unwrap_or(""),
     )
@@ -7358,7 +7344,7 @@ const APP_CARD_COVER_HEIGHT: f32 = 80.0;
 const APP_CARD_PADDING: f32 = 8.0;
 const APP_COVER_TEXTURE_PX: u32 = 256;
 
-/// One application card: cover, name, version · domain, org / installed badge.
+/// One application card: cover, name, version · domain, installed badge.
 fn app_card(
     ui: &mut egui::Ui,
     app: &Value,
@@ -7606,12 +7592,12 @@ fn merge_list_state(app: &mut Value, installed: bool, state: &str) {
     }
 }
 
-/// Job reference in the same shape the daemon reports: `org/name[:version]`.
-fn app_reference(org: &str, name: &str, version: &str) -> String {
+/// Job reference in the same shape the daemon reports: `name[:version]`.
+fn app_reference(name: &str, version: &str) -> String {
     if version.is_empty() {
-        format!("{org}/{name}")
+        name.to_string()
     } else {
-        format!("{org}/{name}:{version}")
+        format!("{name}:{version}")
     }
 }
 
@@ -7761,16 +7747,21 @@ fn app_model_ref(detail: &Value) -> Option<String> {
         })
 }
 
-fn app_identity(detail: &Value) -> (String, String, String) {
+fn app_identity(detail: &Value) -> (String, String) {
     let manifest = &detail["manifest"];
-    let org = detail["org"].as_str().unwrap_or("").to_string();
-    let name = manifest["name"].as_str().unwrap_or("").to_string();
+    let name = detail["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| manifest["name"].as_str())
+        .unwrap_or("")
+        .to_string();
     let version = detail["version"]
         .as_str()
+        .filter(|s| !s.is_empty())
         .or_else(|| manifest["version"].as_str())
         .unwrap_or("")
         .to_string();
-    (org, name, version)
+    (name, version)
 }
 
 /// Download one cover; the UI thread decodes and uploads it as a texture.
@@ -7835,17 +7826,16 @@ fn spawn_apps(
     });
 }
 
-/// Fetch `/api/v1/apps/{org}/{name}/status` (local only) and update the detail.
+/// Fetch `/api/v1/apps/{name}/status` (local only) and update the detail.
 fn spawn_app_state(
     tx: Sender<Event>,
     ctx: egui::Context,
-    org: String,
     name: String,
     version: String,
 ) {
     std::thread::spawn(move || {
-        let key = app_reference(&org, &name, &version);
-        let mut path = format!("/api/v1/apps/{org}/{name}/status");
+        let key = app_reference(&name, &version);
+        let mut path = format!("/api/v1/apps/{name}/status");
         if !version.is_empty() {
             path.push_str(&format!("?version={version}"));
         }
@@ -7875,15 +7865,14 @@ fn spawn_app_state(
 fn spawn_app_detail(
     tx: Sender<Event>,
     ctx: egui::Context,
-    org: String,
     name: String,
     version: String,
 ) {
     std::thread::spawn(move || {
         let path = if version.is_empty() {
-            format!("/api/v1/apps/{org}/{name}")
+            format!("/api/v1/apps/{name}")
         } else {
-            format!("/api/v1/apps/{org}/{name}?version={version}")
+            format!("/api/v1/apps/{name}?version={version}")
         };
         match get_json(&path) {
             Some(v) => {
@@ -7900,13 +7889,12 @@ fn spawn_app_detail(
 fn spawn_app_action(
     tx: Sender<Event>,
     ctx: egui::Context,
-    org: String,
     name: String,
     version: String,
     action: &'static str,
     setup_scripts: Vec<String>,
 ) {
-    let reference = app_reference(&org, &name, &version);
+    let reference = app_reference(&name, &version);
     let verb = action_label(action).to_string();
     // The application lifecycle is install -> prepare models -> run setup.
     // There is no start/stop step: the gateway scheduler owns resident models.
@@ -7917,7 +7905,7 @@ fn spawn_app_action(
         running: true,
     });
     std::thread::spawn(move || {
-        let path = format!("/api/v1/apps/{org}/{name}/setup?async=1");
+        let path = format!("/api/v1/apps/{name}/setup?async=1");
         let body = serde_json::json!({
             "setup_scripts": setup_scripts,
             "client_home": client_home(),
@@ -7959,7 +7947,6 @@ fn spawn_app_action(
 fn spawn_app_install(
     tx: Sender<Event>,
     ctx: egui::Context,
-    org: String,
     name: String,
     version: String,
     action: AppInstallAction,
@@ -7967,7 +7954,7 @@ fn spawn_app_install(
 ) {
     std::thread::spawn(move || {
         let verb = "安装".to_string();
-        let reference = app_reference(&org, &name, &version);
+        let reference = app_reference(&name, &version);
         let fail = |err: String| {
             // Close the job (so the pane stops spinning) and keep the reason in
             // the log, not only in the transient toast.
@@ -8008,7 +7995,7 @@ fn spawn_app_install(
                 true
             }
         };
-        let path = format!("/api/v1/apps/{org}/{name}/install");
+        let path = format!("/api/v1/apps/{name}/install");
         let body = app_install_body(&version, handled, force);
         match post_json_timeout(&path, &body, 120) {
             Ok(v) => match v["job_id"].as_str().filter(|id| !id.is_empty()) {
@@ -8361,13 +8348,12 @@ fn run_local_command(
 fn spawn_app_uninstall(
     tx: Sender<Event>,
     ctx: egui::Context,
-    org: String,
     name: String,
     version: String,
     purge_models: bool,
 ) {
     std::thread::spawn(move || {
-        let mut path = format!("/api/v1/apps/{org}/{name}");
+        let mut path = format!("/api/v1/apps/{name}");
         let mut params: Vec<String> = Vec::new();
         if !version.is_empty() {
             params.push(format!("version={version}"));
