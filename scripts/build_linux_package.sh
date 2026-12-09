@@ -145,6 +145,20 @@ if ! id -u flashserver >/dev/null 2>&1; then
   adduser --system --group --home /var/lib/flashserver \
     --shell /usr/sbin/nologin flashserver
 fi
+# The local control agent writes a bearer token that can start/stop/repair the
+# runtime. Keep it group-readable; members of the admin group already have root
+# access, so this does not widen the effective privilege boundary.
+if ! getent group flashcli >/dev/null 2>&1; then
+  groupadd --system flashcli || true
+fi
+for member in $(getent group sudo 2>/dev/null | cut -d: -f4 | tr ',' ' '); do
+  if id -u "$member" >/dev/null 2>&1; then
+    usermod -aG flashcli "$member" || true
+  fi
+done
+if [ -n "${SUDO_USER:-}" ] && id -u "$SUDO_USER" >/dev/null 2>&1; then
+  usermod -aG flashcli "$SUDO_USER" || true
+fi
 install -d -o flashserver -g flashserver /var/lib/flashserver/.flashcli
 for group in video render; do
   if getent group "$group" >/dev/null 2>&1; then
@@ -155,15 +169,17 @@ if [ -d /run/systemd/system ]; then
   /usr/lib/flashserver/flashserver-setup --backend native \
     --bin-dir /usr/lib/flashserver --prefix /usr --agent \
     --user flashserver --home /var/lib/flashserver/.flashcli \
-    --agent-control-file /run/flashcli/control.json
+    --agent-control-file /run/flashcli/control.json \
+    --agent-control-file-mode 0640 --agent-control-file-group flashcli
 else
   echo "WARNING: systemd is not running; installing flashcli without a service."
   echo "WARNING: use a systemd host/VM for automatic startup, or start manually:"
   echo "  FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver --config /etc/flashserver/config.json"
-  echo "  /usr/bin/flashserver-agent --listen 127.0.0.1:0 --control-file /run/flashcli/control.json --service flashserver --api-url http://127.0.0.1:8790"
+  echo "  /usr/bin/flashserver-agent --listen 127.0.0.1:0 --control-file /run/flashcli/control.json --control-file-mode 0640 --control-file-group flashcli --service flashserver --api-url http://127.0.0.1:8790"
   /usr/lib/flashserver/flashserver-setup --backend native \
     --bin-dir /usr/lib/flashserver --prefix /usr --agent --no-service \
-    --user flashserver --home /var/lib/flashserver/.flashcli
+    --user flashserver --home /var/lib/flashserver/.flashcli \
+    --agent-control-file-mode 0640 --agent-control-file-group flashcli
 fi
 chown -R flashserver:flashserver /var/lib/flashserver
 if [ ! -d /run/systemd/system ]; then
@@ -176,7 +192,8 @@ if [ ! -d /run/systemd/system ]; then
     FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
       --config /etc/flashserver/config.json
     /usr/bin/flashserver-agent --listen 127.0.0.1:0 \
-      --control-file /run/flashcli/control.json --service flashserver \
+      --control-file /run/flashcli/control.json --control-file-mode 0640 \
+      --control-file-group flashcli --service flashserver \
       --api-url http://127.0.0.1:8790
   For automatic startup use a systemd VM/WSL, or a container with systemd
   as PID 1.
@@ -184,6 +201,8 @@ if [ ! -d /run/systemd/system ]; then
 
 WARN
 fi
+echo "flashcli: users in the 'flashcli' group can control the shared runtime."
+echo "flashcli: log out and back in once after installation for new group membership to apply."
 exit 0
 EOF
 
@@ -217,6 +236,9 @@ if [ "$1" = purge ]; then
   rm -rf /etc/flashserver /run/flashcli /var/lib/flashserver
   if id -u flashserver >/dev/null 2>&1; then
     deluser --system flashserver >/dev/null 2>&1 || true
+  fi
+  if getent group flashcli >/dev/null 2>&1; then
+    groupdel flashcli >/dev/null 2>&1 || true
   fi
 fi
 exit 0

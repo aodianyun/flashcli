@@ -57,11 +57,17 @@ available for repair:
 
 ```bash
 sudo /usr/lib/flashserver/flashserver-setup --backend native \
-  --bin-dir /usr/lib/flashserver --prefix /usr --agent
+  --bin-dir /usr/lib/flashserver --prefix /usr --agent \
+  --agent-control-file-mode 0640 --agent-control-file-group flashcli
 ```
 
 The service account is `flashserver`; its shared cache is
-`/var/lib/flashserver/.flashcli`.
+`/var/lib/flashserver/.flashcli`. The local control agent writes
+`/run/flashcli/control.json` as `0640 root:flashcli`. The package creates the
+`flashcli` group and adds `sudo` group members (and `$SUDO_USER`); group
+membership applies to new sessions, so log out and back in once after
+installation. Use `sudo usermod -aG flashcli <user>` for additional desktop
+users.
 
 AMD GPUs are supported on **native Linux only**. Install a ROCm runtime that
 supports the GPU's `gfx` target (`gfx1151`-class APUs were validated with ROCm
@@ -92,8 +98,9 @@ systemd as its init. Start manually:
 FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
   --config /etc/flashserver/config.json
 /usr/bin/flashserver-agent --listen 127.0.0.1:0 \
-  --control-file /run/flashcli/control.json --service flashserver \
-  --api-url "$(cat /etc/flashserver/api-url)"
+  --control-file /run/flashcli/control.json --control-file-mode 0640 \
+  --control-file-group flashcli \
+  --service flashserver --api-url "$(cat /etc/flashserver/api-url)"
 ```
 
 The desktop UI also needs a display server; use a desktop VM or `xvfb-run` for
@@ -105,6 +112,8 @@ headless checks.
 |---|---|
 | `--backend auto\|native\|wsl` | Default `auto` (native on Linux, WSL on Windows) |
 | `--agent` | Install the resident `flashserver-agent` control plane and its unit/task |
+| `--agent-control-file-mode` | Agent endpoint mode; default `0640` (`0600`/`0640`/`0644`) |
+| `--agent-control-file-group` | Group that owns the endpoint on Linux; default `flashcli` |
 | `--bin-dir DIR` | Local payload directory: `flashcli`/`flashserver` or `flashcli-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux. Packages and embed archives pass it automatically |
 | `--wsl-dir DIR` | Move the WSL distro to another NTFS drive |
 | `--distro-rootfs FILE` | Import a local rootfs tarball (offline) |
@@ -167,9 +176,13 @@ child) and waits for `/health` before reporting `ready`; unload/shutdown stops
 the child.
 
 Linux uses a systemd unit (`flashserver.service`; the optional control plane is
-`flashserver-agent.service`). WSL uses systemd plus the `flashserver-wsl` logon
-task, which starts the distro and keeps it alive with a hidden `sleep infinity`
-session (otherwise WSL stops the idle distro after about a minute).
+`flashserver-agent.service`). The Agent unit is `Type=notify` with
+`WatchdogSec=30` and `Restart=always`, so a hung or crashed control plane is
+restarted without touching a running runtime. WSL uses systemd plus the
+`flashserver-wsl` logon task, which starts the distro and keeps it alive with a
+hidden `sleep infinity` session (otherwise WSL stops the idle distro after about
+a minute). The Windows Agent wrapper probes its `/health` endpoint and restarts a
+wedged Agent.
 
 ```powershell
 flashserver-setup.exe --stop-service        # stop service, disable auto-start

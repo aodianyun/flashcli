@@ -52,10 +52,14 @@ sudo apt install ./flashcli-desktop-linux-amd64.deb
 
 ```bash
 sudo /usr/lib/flashserver/flashserver-setup --backend native \
-  --bin-dir /usr/lib/flashserver --prefix /usr --agent
+  --bin-dir /usr/lib/flashserver --prefix /usr --agent \
+  --agent-control-file-mode 0640 --agent-control-file-group flashcli
 ```
 
-服务账户为 `flashserver`，共享缓存在 `/var/lib/flashserver/.flashcli`。
+服务账户为 `flashserver`，共享缓存在 `/var/lib/flashserver/.flashcli`。本地控制代理把
+`/run/flashcli/control.json` 写为 `0640 root:flashcli`。安装包会创建 `flashcli` 组，并把
+`sudo` 组成员（以及 `$SUDO_USER`）加入该组；组成员关系对新会话生效，安装后需注销并
+重新登录一次。其他桌面用户可执行 `sudo usermod -aG flashcli <user>` 加入。
 
 AMD GPU 仅支持**原生 Linux**。安装支持该 GPU `gfx` 目标的 ROCm（gfx1151 类 APU
 已在 ROCm 10.2 上验证），确保 `/dev/kfd` 和 `/dev/dri` 对 `flashserver` 服务账户可见
@@ -81,8 +85,9 @@ PID 1，需要 systemd 主机/VM，或用 systemd 作为 init 重建容器。可
 FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
   --config /etc/flashserver/config.json
 /usr/bin/flashserver-agent --listen 127.0.0.1:0 \
-  --control-file /run/flashcli/control.json --service flashserver \
-  --api-url "$(cat /etc/flashserver/api-url)"
+  --control-file /run/flashcli/control.json --control-file-mode 0640 \
+  --control-file-group flashcli \
+  --service flashserver --api-url "$(cat /etc/flashserver/api-url)"
 ```
 
 桌面 UI 还需要显示服务；请用桌面 VM，或无头检查时使用 `xvfb-run`。
@@ -93,6 +98,8 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 |---|---|
 | `--backend auto\|native\|wsl` | 默认 `auto`（Linux 用 native，Windows 用 WSL） |
 | `--agent` | 安装常驻的 `flashserver-agent` 控制面及其 unit/任务 |
+| `--agent-control-file-mode` | Agent 端点文件权限；默认 `0640`（可选 `0600`/`0640`/`0644`） |
+| `--agent-control-file-group` | Linux 上端点文件的属组；默认 `flashcli` |
 | `--bin-dir DIR` | 本地 payload 目录：`flashcli`/`flashserver` 或 `flashcli-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>`。安装包与 embed 包会自动传入 |
 | `--wsl-dir DIR` | 把 WSL 发行版迁移到其他 NTFS 盘 |
 | `--distro-rootfs FILE` | 导入本地 rootfs 压缩包（离线安装） |
@@ -149,9 +156,11 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 报告 `ready`；`unload`/退出会停止该子进程。
 
 Linux 使用 systemd 单元（`flashserver.service`；可选控制面为
-`flashserver-agent.service`）。WSL 使用 systemd 加 `flashserver-wsl` 登录任务：任务启动
-发行版并用隐藏的 `sleep infinity` 会话保持常驻（否则 WSL 在空闲约一分钟后会停掉
-发行版）。
+`flashserver-agent.service`）。Agent unit 使用 `Type=notify`、`WatchdogSec=30` 和
+`Restart=always`，卡死或崩溃时会被重启，且不会影响正在运行的运行时。WSL 使用 systemd
+加 `flashserver-wsl` 登录任务：任务启动发行版并用隐藏的 `sleep infinity` 会话保持常驻
+（否则 WSL 在空闲约一分钟后会停掉发行版）。Windows 的 Agent 包装脚本会探测 `/health`
+并重启卡死的 Agent。
 
 ```powershell
 flashserver-setup.exe --stop-service        # 停止服务并关闭开机启动

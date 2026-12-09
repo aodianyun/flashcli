@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-// DefaultMode is the documented default: readable by local host applications.
-const DefaultMode = os.FileMode(0o644)
+// DefaultMode keeps the endpoint file readable to the owning group (the
+// packaged install uses the flashcli group); it is never world-readable.
+const DefaultMode = os.FileMode(0o640)
 
 // ParseMode accepts an octal mode and only allows the documented values.
 func ParseMode(raw string) (os.FileMode, error) {

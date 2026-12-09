@@ -201,8 +201,10 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 
    这些 target 会写入 `dist/linux-package.json` 和
    `dist/linux-package-arm64.json`。amd64 target（root）会真实安装桌面 `.deb`，
-   检查 `systemctl is-active` 与 `/health`，并记录 `install_smoke=true`；
-   这是 release target 的强制步骤。arm64 交叉包无法在 amd64 主机安装，只记录包检查。
+   检查 `flashserver`/`flashserver-agent` 的 `systemctl is-active`、运行时 `/health`、
+   Agent `/health`，以及 `0640 root:flashcli` 的 control file，并记录
+   `install_smoke=true`；这是 release target 的强制步骤。arm64 交叉包无法在 amd64
+   主机安装，只记录包检查。
 
    Windows 打包在 Windows 主机运行。直接 `release` 会先在 WSL 跑 Linux 门禁/包，再跑
    本机 Windows 包；下面的显式写法用于 Linux 门禁已在同一 commit 通过时：

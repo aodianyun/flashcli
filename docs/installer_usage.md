@@ -44,7 +44,8 @@ There is no UI-less `.deb`. Host applications use the
 Unpack the platform embed package and run its setup once:
 
 ```bash
-sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --agent
+sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --agent \
+  --agent-control-file-mode 0640 --agent-control-file-group flashcli
 ```
 
 ```powershell
@@ -54,9 +55,12 @@ sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --ag
 Read the control endpoint, then use the Agent API:
 
 ```text
-/run/flashcli/control.json                    Linux
+/run/flashcli/control.json                    Linux (0640, group flashcli)
 %LOCALAPPDATA%\flashcli-desktop\agent\control.json   Windows
 ```
+
+The endpoint file contains a bearer token; keep it group-readable rather than
+world-readable. Group membership applies to new sessions.
 
 The optional `ui/` directory is a client component. It does not install a
 second runtime.
@@ -64,11 +68,13 @@ second runtime.
 ## 4. Control API
 
 ```text
+GET  /health                        (unauthenticated liveness)
 GET  /v1/runtime/status
 POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
+POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```

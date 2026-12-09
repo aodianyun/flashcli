@@ -255,8 +255,10 @@ use it for a real release.
 
    These targets write `dist/linux-package.json` and
    `dist/linux-package-arm64.json`. The amd64 target (root) installs the
-   desktop `.deb`, checks `systemctl is-active` and `/health`, and records
-   `install_smoke=true`; this is mandatory for the release target. The arm64
+   desktop `.deb`, checks `systemctl is-active` for `flashserver` and
+   `flashserver-agent`, the runtime `/health`, the Agent `/health`, and the
+   `0640 root:flashcli` control file, and records `install_smoke=true`; this is
+   mandatory for the release target. The arm64
    cross target records package inspection only because those packages cannot
    install on an amd64 host.
 

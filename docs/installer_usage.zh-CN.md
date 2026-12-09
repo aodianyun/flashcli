@@ -40,7 +40,8 @@ curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_lin
 解压平台内嵌包并运行一次 setup：
 
 ```bash
-sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --agent
+sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --agent \
+  --agent-control-file-mode 0640 --agent-control-file-group flashcli
 ```
 
 ```powershell
@@ -50,20 +51,24 @@ sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --ag
 读取控制端点，然后使用 Agent API：
 
 ```text
-/run/flashcli/control.json                    Linux
+/run/flashcli/control.json                    Linux（0640，组 flashcli）
 %LOCALAPPDATA%\flashcli-desktop\agent\control.json   Windows
 ```
+
+端点文件包含 bearer token，应保持组可读而不是全局可读。组成员关系对新会话生效。
 
 可选 `ui/` 目录只是客户端组件，不会安装第二套运行时。
 
 ## 4. 控制 API
 
 ```text
+GET  /health                        （免鉴权存活检查）
 GET  /v1/runtime/status
 POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
+POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```

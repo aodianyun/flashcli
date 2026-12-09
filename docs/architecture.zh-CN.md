@@ -102,9 +102,9 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 | 组件 | 源码 | 职责 |
 |------|------|------|
 | `flashserver` | `go/cmd/flashserver`、`go/internal/server` | 常驻调度器 + 本地控制台：OpenAI 网关（`/v1`）、管理 API（`/api/v1`）、磁盘 preload/unload、resident 启停、按 GPU 准入、任务队列、每模型 serve 日志、`GET /health`、`/docs`、`/openapi.yaml`；内嵌控制台页面（`go/internal/server/web`，可用 `FLASHCLI_WEB_DIR` 覆盖） |
-| `flashserver-agent` | `go/cmd/flashserver-agent`、`go/internal/runtimecontrol` | 仅 loopback 的控制面，供宿主安装器使用：状态、带进度的安装、启停/重启、日志与 SSE 事件。持有跨进程运行时锁并驱动 `flashserver-setup`，写出端点文件（`/run/flashcli/control.json`） |
+| `flashserver-agent` | `go/cmd/flashserver-agent`、`go/internal/runtimecontrol` | 仅 loopback 的控制面，供宿主安装器与桌面端使用：状态、带进度的安装、启停/重启/开机启动、日志与 SSE 事件。持有跨进程运行时锁并驱动 `flashserver-setup`，提供免鉴权 `/health`，由 systemd watchdog 监管；写出端点文件（`/run/flashcli/control.json`，`0640`、组 `flashcli`） |
 | `flashserver-setup` | `go/cmd/flashserver-setup`、`go/internal/setup` | 安装后端：Linux 写 `/etc/flashserver/config.json` + `flashserver.service`；Windows 导入 `flashserver_ubuntu` WSL2 发行版、启用 systemd 与国内镜像、创建登录任务与模型防火墙规则。另有 `--start-service` / `--stop-service`、`--enable-autostart` / `--disable-autostart`、`--uninstall`（`--purge-*`）、`--dry-run`、供 UI 读取的 `--progress-file` |
-| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows/Linux GUI：只访问守护进程的 HTTP API 与 `/api/v1/ws`，通过 `wsl.exe` 或 systemd 启停服务，不直接读取缓存内部 |
+| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows/Linux GUI：只访问守护进程的 HTTP API 与 `/api/v1/ws`；启停/开机启动优先走 `flashserver-agent`，Agent 不可用时回退到 `wsl.exe` 或 `systemctl`，不直接读取缓存内部 |
 
 ```mermaid
 flowchart LR

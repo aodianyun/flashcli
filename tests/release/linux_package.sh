@@ -6,9 +6,11 @@
 #   sudo bash tests/release/linux_package.sh --all --install-smoke
 #
 # The release profile passes --install-smoke for the native-arch package target.
-# That installs the desktop package, checks systemd + /health, and marks the
-# evidence install-smoke verified. A cross-arch package (arm64 on amd64) cannot
-# install-smoke locally; its release target passes --no-install-smoke explicitly.
+# That installs the desktop package, checks both systemd units, the runtime and
+# Agent /health endpoints, and the 0640 root:flashcli control file, then marks
+# the evidence install-smoke verified. A cross-arch package (arm64 on amd64)
+# cannot install-smoke locally; its release target passes --no-install-smoke
+# explicitly.
 # The legacy FLASHCLI_LINUX_INSTALL_SMOKE=1 environment variable still selects
 # smoke when no flag is given.
 set -euo pipefail
@@ -167,6 +169,13 @@ if [ "$SMOKE" = "1" ]; then
   dpkg -i "$ui_deb"
   flashcli-desktop --version
   systemctl is-active flashserver || { echo "flashserver not active after install" >&2; exit 1; }
+  systemctl is-active flashserver-agent || { echo "flashserver-agent not active after install" >&2; exit 1; }
+  control=/run/flashcli/control.json
+  [ -f "$control" ] || { echo "missing agent control file: $control" >&2; exit 1; }
+  [ "$(stat -c '%a' "$control")" = "640" ] || { echo "agent control mode is not 0640: $(stat -c '%a' "$control")" >&2; exit 1; }
+  [ "$(stat -c '%G' "$control")" = "flashcli" ] || { echo "agent control group is not flashcli: $(stat -c '%G' "$control")" >&2; exit 1; }
+  agent_health="$(python3 -c 'import json; print(json.load(open("/run/flashcli/control.json"))["control_url"] + "/health")')"
+  curl -fsS "$agent_health" >/dev/null
   curl -fsS "$(health_url)" >/dev/null
   ui_smoke=1
   smoke=1
