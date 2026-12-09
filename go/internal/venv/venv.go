@@ -589,12 +589,17 @@ var cudaTagRe = regexp.MustCompile(`release\s+([0-9]+)\.([0-9]+)`)
 
 // TorchIndex mirrors bundle_torch_index (explicit index, else detected tag).
 func TorchIndex(m *manifest.Manifest) string {
-	_, idx := ParseTorchDependency(m.PythonDependencies()["torch"])
+	pkg, idx := ParseTorchDependency(m.PythonDependencies()["torch"])
 	if idx != "" && !strings.EqualFold(idx, "auto") {
 		return idx
 	}
 	if override := strings.TrimSpace(os.Getenv("FLASHCLI_TORCH_INDEX")); override != "" {
 		return override
+	}
+	if pkg == "" {
+		// torch:false keeps the historical fingerprint value. The index is not
+		// installed, but changing it here would rebuild existing bundle venvs.
+		return torchIndexForTag(detectCudaTag())
 	}
 	if info := preflight.DetectGPU(); info != nil && strings.EqualFold(info.Vendor, "amd") {
 		return preflight.TorchIndexForRuntime("amd", info.RuntimeTag)

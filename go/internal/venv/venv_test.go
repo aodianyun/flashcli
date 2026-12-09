@@ -53,6 +53,16 @@ func TestFingerprintStableAndSensitive(t *testing.T) {
 	}
 }
 
+func TestTorchIndexTorchDisabledKeepsLegacyFingerprint(t *testing.T) {
+	t.Setenv("FLASHCLI_TORCH_INDEX", "")
+	t.Setenv("FLASHCLI_CUDA_TAG", "124")
+	m := testManifest(t)
+	m.Raw["python_dependencies"] = map[string]any{"torch": false}
+	if got := TorchIndex(m); got != "cu124" {
+		t.Fatalf("torch:false index = %q, want legacy cu124", got)
+	}
+}
+
 func TestParseTorchDependency(t *testing.T) {
 	if pkg, idx := ParseTorchDependency(map[string]any{"package": "torch", "index": "auto"}); pkg != "torch" || idx != "auto" {
 		t.Fatalf("dict -> %q %q", pkg, idx)
