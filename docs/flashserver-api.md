@@ -89,6 +89,11 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 | Apps | `GET /api/v1/apps`, `GET /api/v1/apps/installed`, `GET /api/v1/apps/{name}`, `GET .../status`, `POST .../install`, `POST .../prepare`, `POST .../setup`, `DELETE /api/v1/apps/{name}` | Install/prepare/configure apps; applications are keyed by FlashHub name (`name[:version]`); inference always goes through `/v1`; no app start/stop |
 | Live / UI | `GET /api/v1/ws`, `GET /`, `GET /docs`, `GET /openapi.yaml` | WebSocket state; `models` snapshots use the same enriched view as `GET /api/v1/models` (`preload`, `resident`, `active_requests`); embedded console |
 
+`POST /api/v1/apps/{name}/prepare` (and the model stage of `install`) prepares
+models through the same preload job/state as `POST /api/v1/models/preload`: the
+model appears as `preload: preloading` in `/api/v1/models`, its job is the
+shared preload job, and unload/clean treat it as in progress.
+
 The gateway list is the FlashHub `/models` catalog (filtered by flashserver's internal `device_id`) plus locally preloaded or resident model ids. When FlashHub reports the device as unbound (`organization_id: 0`), the catalog contributes no entries, but local preloaded/resident model ids are still listed; there is no public-catalog fallback. `model` must be a FlashHub `namespace/model` id from that list. The response `model` echoes the request. See [device_identity_spec.md](device_identity_spec.md).
 
 Model objects in `GET /api/v1/models` include `model` (the normalized external
@@ -164,19 +169,26 @@ Per-model host/port/serve options stay under `/models/options`.
   an explicit advanced operation; it is not part of the model identity or cache
   key and normal desktop preload/resync does not send it. A resync that changes
   the ref for the same identity replaces the old ref only when it is not
-  loaded/busy/preloading. Resolved aliases persist across restarts; only
-  `refresh=true` (or a device change) re-resolves them.
+  loaded/busy/preloading. Resolved aliases persist across restarts and are
+  re-resolved only by `refresh=true`, a device change, removing the alias file,
+  or unloading/cleaning the cached ref.
 - `POST /api/v1/models/unload` takes `{"model":"namespace/model"}` and stops the
   resident process and deletes bundle, weights, runtime, and cache records. It
   returns `409 model_busy` while the model is resident, has active requests, or
   is still preloading; `wait_seconds` waits and `force` stops it first. Shared
   bundle/weights/runtime are kept while another cached bundle ref references
-  them. The response echoes `model`.
+  them. It is local-first: refs come from the cached markers/alias (and a
+  pending preload intent), FlashHub is not consulted, and a versionless id
+  follows the ref it currently routes to. It also drops the aliases that point
+  at the deleted ref so the next preparation resolves through FlashHub again.
+  The response echoes `model`.
 - `POST /api/v1/models/clean` is the multi-model cleanup variant:
   `{"models":["namespace/model[:version]", ...]}`. A versioned id removes that
   identity; a versionless id removes every cached version of the model name.
   Resident, busy, and preloading refs are skipped, but the identity's other
-  refs/markers are still repaired. Each result carries the requested `model`
+  refs/markers are still repaired. Aliases that point at the removed refs are
+  dropped; the lookup is local-first and never calls FlashHub. Each result
+  carries the requested `model`
   id; no resolved ref or `requested_model` field is returned.
 - `GET/PUT/DELETE /api/v1/models/options` use `model` as the query/body key and
   return `model`.

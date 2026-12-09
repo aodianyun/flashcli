@@ -202,8 +202,10 @@ A repo hint is diagnostics only and never part of the key. A pre-device-tag
 alias file is accepted once and rewritten with the current tag; a different
 non-empty tag still invalidates it. Aliases persist across restarts; a
 `namespace/model` keeps resolving to its stored bundle ref until an explicit
-preload with `refresh=true` (the desktop resync option), a device id change, or
-deletion of the alias file. A model version has exactly one active bundle ref.
+preload with `refresh=true` (the desktop resync option), a device id change,
+deletion of the alias file, or unloading/cleaning the cached ref (both drop the
+aliases that point at the removed ref). A model version has exactly one active
+bundle ref.
 `GET /api/v1/models` returns one normalized row per `(model_name, version)`;
 clean with a version removes that version and clean without a version removes
 every cached version; resync may replace the ref for the same identity. The

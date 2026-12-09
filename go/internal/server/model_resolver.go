@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -75,6 +76,22 @@ func (s *Server) aliasCache(deviceID string) *modelref.Cache {
 		s.modelCacheDeviceID = deviceID
 	}
 	return s.modelCache
+}
+
+// forgetAliases drops cached resolutions that point at refs that were just
+// deleted. Without this a later prepare would resolve the versionless model id
+// through the dangling alias and recreate the removed ref instead of asking
+// FlashHub for the current publish.
+func (s *Server) forgetAliases(ctx context.Context, refs ...string) {
+	if len(refs) == 0 {
+		return
+	}
+	if _, err := os.Stat(modelCachePath()); err != nil {
+		return
+	}
+	if n := s.aliasCache(s.deviceQueryID(ctx)).ForgetRefs(refs...); n > 0 {
+		serverLogf("model aliases: dropped %d entries for removed refs", n)
+	}
 }
 
 func (s *Server) resolveModel(ctx context.Context, requested, repo, version string) (ResolvedModel, *gatewayFailure) {
@@ -174,6 +191,14 @@ func (s *Server) resolveManagementModel(ctx context.Context, r *http.Request, re
 	return s.resolveManagementModelRequest(ctx, r, requested, "", false)
 }
 
+// localBundlePath reports values that are explicit local development inputs,
+// not FlashHub model ids. They stay local and are never resolved through the
+// catalog.
+func localBundlePath(raw string) bool {
+	s := strings.TrimSpace(raw)
+	return filepath.IsAbs(s) || strings.HasPrefix(s, "~") || strings.HasPrefix(s, ".")
+}
+
 // resolveManagementModelRequest accepts an explicit bundle repo hint and can
 // bypass the alias cache. External identifiers are FlashHub model ids only;
 // local paths and legacy bundle/short refs are rejected everywhere.
@@ -181,7 +206,7 @@ func (s *Server) resolveManagementModelRequest(ctx context.Context, r *http.Requ
 	requested = strings.TrimSpace(requested)
 	// Local bundle paths are an explicit development/cache-management input,
 	// not a bundle ref. They stay local and are never advertised as model ids.
-	if filepath.IsAbs(requested) || strings.HasPrefix(requested, "~") || strings.HasPrefix(requested, ".") {
+	if localBundlePath(requested) {
 		return ResolvedModel{Requested: requested, Ref: requested, Source: "local-bundle"}, nil
 	}
 	repo = strings.TrimSpace(repo)

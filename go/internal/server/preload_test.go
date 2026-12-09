@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/aodianyun/flashcli/go/internal/modelview"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/apps"
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 	"github.com/aodianyun/flashcli/go/internal/host"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/runtime"
 )
@@ -552,6 +555,180 @@ func TestPreloadRejectsVRAMWithoutCPUCell(t *testing.T) {
 	}
 	if !strings.Contains(body["error"].(string), "12288 MiB") {
 		t.Fatalf("error = %v", body)
+	}
+}
+
+func TestUnloadForgetsAliases(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	key := "a/1.0.0"
+	root := filepath.Join(paths.Bundles(), filepath.FromSlash(key))
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker, _ := json.Marshal(map[string]any{
+		"ref": "xym/a:1.0.0", "cache_key": key, "bundle_root": root,
+		"model_name": "ns/a", "model_version": "1.0.0", "model_id": "ns/a:1.0.0",
+		"model_ids": []string{"ns/a", "ns/a:1.0.0"},
+	})
+	if err := os.WriteFile(filepath.Join(root, flashhub.MarkerName), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &Server{
+		Preload:  newPreloadStore(filepath.Join(t.TempDir(), "preload.json")),
+		Catalog:  identityCatalog{},
+		DeviceID: "flc_test_device",
+		LogDir:   t.TempDir(),
+	}
+	cache := modelref.OpenCache(modelref.DefaultCachePath(), "flc_test_device")
+	cache.Put("ns/a", "", modelref.CacheEntry{Ref: "xym/a:1.0.0"})
+	cache.Put("ns/a:1.0.0", "", modelref.CacheEntry{Ref: "xym/a:1.0.0"})
+
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/unload", `{"model":"ns/a:1.0.0"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unload = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body["removed"] != true {
+		t.Fatalf("unload body = %v", body)
+	}
+	if _, ok := cache.Get("ns/a", ""); ok {
+		t.Fatal("versionless alias survived unload")
+	}
+	if _, ok := cache.Get("ns/a:1.0.0", ""); ok {
+		t.Fatal("versioned alias survived unload")
+	}
+}
+
+func TestUnloadIsLocalFirstWithoutCatalog(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	key := "a/1.0.0"
+	root := filepath.Join(paths.Bundles(), filepath.FromSlash(key))
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker, _ := json.Marshal(map[string]any{
+		"ref": "xym/a:1.0.0", "cache_key": key, "bundle_root": root,
+		"model_name": "ns/a", "model_version": "1.0.0", "model_id": "ns/a:1.0.0",
+		"model_ids": []string{"ns/a", "ns/a:1.0.0"},
+	})
+	if err := os.WriteFile(filepath.Join(root, flashhub.MarkerName), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// No Catalog: unload must never need FlashHub.
+	s := &Server{
+		Preload:  newPreloadStore(filepath.Join(t.TempDir(), "preload.json")),
+		DeviceID: "flc_test_device",
+		LogDir:   t.TempDir(),
+	}
+	cache := modelref.OpenCache(modelref.DefaultCachePath(), "flc_test_device")
+	cache.Put("ns/a", "", modelref.CacheEntry{Ref: "xym/a:1.0.0"})
+
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/unload", `{"model":"ns/a:1.0.0"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unload = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body["removed"] != true {
+		t.Fatalf("unload body = %v", body)
+	}
+	if _, ok := cache.Get("ns/a", ""); ok {
+		t.Fatal("versionless alias survived unload")
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("bundle dir still exists: %v", err)
+	}
+}
+
+func TestUnloadVersionlessUsesCurrentAlias(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	keys := []string{"a/1.0.0", "a/1.0.2"}
+	refs := []string{"xym/a:1.0.0", "xym/a:1.0.2"}
+	for i, key := range keys {
+		root := filepath.Join(paths.Bundles(), filepath.FromSlash(key))
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		marker, _ := json.Marshal(map[string]any{
+			"ref": refs[i], "cache_key": key, "bundle_root": root,
+			"model_name": "ns/a", "model_version": strings.TrimPrefix(key, "a/"),
+			"model_id": "ns/a:" + strings.TrimPrefix(key, "a/"),
+		})
+		if err := os.WriteFile(filepath.Join(root, flashhub.MarkerName), marker, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := modelref.OpenCache(modelref.DefaultCachePath(), "flc_test_device")
+	// The versionless cursor points at 1.0.0; unload must follow it, not the
+	// newest cached version.
+	cache.Put("ns/a", "", modelref.CacheEntry{
+		Requested: "ns/a", ModelName: "ns/a", Version: "1.0.0", Ref: "xym/a:1.0.0",
+	})
+
+	s := &Server{
+		Preload:  newPreloadStore(filepath.Join(t.TempDir(), "preload.json")),
+		DeviceID: "flc_test_device",
+		LogDir:   t.TempDir(),
+	}
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/unload", `{"model":"ns/a"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unload = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body["removed"] != true {
+		t.Fatalf("unload body = %v", body)
+	}
+	if _, err := os.Stat(filepath.Join(paths.Bundles(), filepath.FromSlash("a/1.0.0"))); !os.IsNotExist(err) {
+		t.Fatalf("aliased version still cached: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(paths.Bundles(), filepath.FromSlash("a/1.0.2"))); err != nil {
+		t.Fatalf("newer version should be kept: %v", err)
+	}
+}
+
+func TestPrepareAppModelSharesPreloadState(t *testing.T) {
+	p := &blockingPuller{started: make(chan struct{}), release: make(chan struct{})}
+	s := newPreloadServer(t, p)
+	svc := &apps.Service{Out: io.Discard}
+	refStr := "xym/a:1.0.0"
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- s.prepareAppModel(context.Background(), svc, "ns/a", refStr)
+	}()
+	<-p.started
+	if got := s.preloads().state(refStr); got != preloadLoading {
+		t.Fatalf("preload state during app prepare = %q", got)
+	}
+	views := s.modelViews(context.Background(), nil)
+	if len(views) != 1 || views[0].Preload != preloadLoading || views[0].Model.ModelID != "ns/a:1.0.0" {
+		t.Fatalf("model view during app prepare = %+v", views)
+	}
+	close(p.release)
+	if err := <-errCh; err != nil {
+		t.Fatalf("prepareAppModel = %v", err)
+	}
+	if got := s.preloads().state(refStr); got != preloadReady {
+		t.Fatalf("preload state after app prepare = %q", got)
+	}
+}
+
+func TestPrepareAppModelClearsStateOnFailure(t *testing.T) {
+	p := &blockingPuller{
+		started: make(chan struct{}), release: make(chan struct{}),
+		err: errors.New("network down"),
+	}
+	s := newPreloadServer(t, p)
+	svc := &apps.Service{Out: io.Discard}
+	refStr := "xym/b:1.0.0"
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- s.prepareAppModel(context.Background(), svc, "ns/b", refStr)
+	}()
+	<-p.started
+	close(p.release)
+	if err := <-errCh; err == nil || !strings.Contains(err.Error(), "network down") {
+		t.Fatalf("prepareAppModel error = %v", err)
+	}
+	if got := s.preloads().state(refStr); got != preloadAbsent {
+		t.Fatalf("preload state after failed app prepare = %q", got)
 	}
 }
 

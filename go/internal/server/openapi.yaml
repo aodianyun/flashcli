@@ -1482,8 +1482,12 @@ paths:
         idle; `force` stops the resident (and cancels an in-flight preload)
         before deleting. Shared bundle/weights/runtime stay while another cached
         bundle ref references them. The call is synchronous and returns the freed
-        and shared asset flags. `model` is the FlashHub `namespace/model` id and
-        the resolved bundle ref stays internal.
+        and shared asset flags. It is local-first: refs come from the cached
+        markers/alias (and a pending preload intent) and FlashHub is not
+        consulted. It also drops the model aliases that point at the deleted
+        ref, so the next preparation re-resolves through FlashHub. `model` is
+        the FlashHub `namespace/model` id and the resolved bundle ref stays
+        internal.
       requestBody:
         required: true
         content:
@@ -1518,7 +1522,7 @@ paths:
   /api/v1/models/clean:
     post:
       summary: Remove local bundle/weights/runtime cache for models
-      description: "A versioned `namespace/model:version` removes that identity; a versionless `namespace/model` removes every cached version of the model name. Loaded, busy, or preloading refs are skipped. Shared weights/runtime stay while another cached bundle ref still references them (remaining bundle markers are the reference count). Each entry is a FlashHub model id; results echo the requested model id."
+      description: "A versioned `namespace/model:version` removes that identity; a versionless `namespace/model` removes every cached version of the model name. Loaded, busy, or preloading refs are skipped. Shared weights/runtime stay while another cached bundle ref still references them (remaining bundle markers are the reference count). Aliases that point at the removed refs are dropped. Each entry is a FlashHub model id; results echo the requested model id."
       requestBody:
         required: true
         content:
