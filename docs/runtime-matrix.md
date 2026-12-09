@@ -30,7 +30,10 @@ AMD cells use `gfx{arch}-rocm{major}{minor}-{os}-{arch}-py{PY}` (for example
 Linux AMD detection uses `amd-smi`/`rocminfo`; AMD WSL is not supported yet.
 New bundles declare the exact cell, or a fallback `match` with `vendor: amd`,
 `gfx`, and `rocm`. The old `match.vendor: cpu` workaround is legacy-only and
-must not be used for new bundles.
+must not be used for new bundles. The ROCm tag uses a **single-digit minor**
+(`102` means ROCm 10.2). A minor >= 10 cannot be encoded unambiguously in the
+key; pin a dotted `python_dependencies.torch.index` (for example `rocm6.11`)
+and declare the cell explicitly when that happens.
 
 Packaging helper: `flashcli doctor --json --python-abi <abi>` prints the
 detected `vendor`/`accel`/`runtime_tag` and the exact `env_key` (for example

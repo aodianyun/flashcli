@@ -132,7 +132,7 @@ func probeAMDDevices(ctx context.Context, runtimeTag string) (gfx, model string,
 			}
 		}
 	}
-	if out, err := runTool(ctx, "rocm-smi", "--showproductname", "--showmeminfo", "vram", "--showuniqueid"); err == nil {
+	if out, err := runTool(ctx, "rocm-smi", "--showproductname"); err == nil {
 		gfx, model = parseROCmSMI(out)
 		if gfx != "" || model != "" || len(cards) > 0 {
 			return gfx, model, devicesFromCards(cards, gfx, model, runtimeTag)
@@ -435,7 +435,12 @@ func decodeGFXTarget(v int) string {
 	major := v / 10000
 	minor := (v / 100) % 100
 	step := v % 100
-	return fmt.Sprintf("gfx%d%d%d", major, minor, step)
+	suffix := strconv.Itoa(step)
+	if step == 10 {
+		// KFD encodes the "a" stepping as 10 (for example gfx90a -> 90010).
+		suffix = "a"
+	}
+	return fmt.Sprintf("gfx%d%d%s", major, minor, suffix)
 }
 
 func readDRMCards() []drmCard {

@@ -93,9 +93,10 @@ Use every physical GPU UUID:
 - use parent GPU UUIDs, not MIG instance UUIDs
 
 Adding, removing, or replacing a GPU changes `device_id`. This is intentional:
-the identity is the GPU set of the host. For AMD, read `unique_id` from sysfs or
-`rocm-smi --showuniqueid`; placeholder values such as `0x0` and `GPU-XX` are not
-stable UUIDs, so an APU without one uses the `gpu-integrated` derivation above.
+the identity is the GPU set of the host. For AMD, read `unique_id` from sysfs
+(`/sys/class/drm/card*/device/unique_id`); placeholder values such as `0x0` and
+`GPU-XX` (some drivers mask the id) are not stable UUIDs, so an APU without one
+uses the `gpu-integrated` derivation above.
 
 ## 5. CPU-only
 

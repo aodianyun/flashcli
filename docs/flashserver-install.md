@@ -63,10 +63,11 @@ sudo /usr/lib/flashserver/flashserver-setup --backend native \
 The service account is `flashserver`; its shared cache is
 `/var/lib/flashserver/.flashcli`.
 
-AMD GPUs are supported on **native Linux only**. Install ROCm (10.2+ for
-gfx1151-class APUs), ensure `/dev/kfd` and `/dev/dri` are visible to the
-`flashserver` service account (add it to the `video`/`render` groups), and use a
-bundle with a `gfx...-rocm...` cell. AMD WSL is not supported yet.
+AMD GPUs are supported on **native Linux only**. Install a ROCm runtime that
+supports the GPU's `gfx` target (`gfx1151`-class APUs were validated with ROCm
+10.2), ensure `/dev/kfd` and `/dev/dri` are visible to the `flashserver` service
+account (add it to the `video`/`render` groups), and use a bundle with a
+`gfx...-rocm...` cell. AMD WSL is not supported yet.
 
 If `127.0.0.1:8790` is already taken (another flashserver, a WSL mirror, or a
 reserved port range), the Linux installer probes the next free loopback port

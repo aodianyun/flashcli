@@ -94,6 +94,7 @@ func TestDecodeGFXTarget(t *testing.T) {
 		110501: "gfx1151",
 		90402:  "gfx942",
 		110000: "gfx1100",
+		90010:  "gfx90a",
 	}
 	for in, want := range cases {
 		if got := decodeGFXTarget(in); got != want {
