@@ -40,22 +40,25 @@ const (
 
 // Status is the snapshot returned by GET /v1/runtime/status and sent over SSE.
 type Status struct {
-	Schema           int       `json:"schema"`
-	State            State     `json:"state"`
-	Version          string    `json:"version,omitempty"`
-	RuntimeVersion   string    `json:"runtime_version,omitempty"`
-	MinCompatible    string    `json:"min_compatible,omitempty"`
-	Compatible       bool      `json:"compatible"`
-	APIURL           string    `json:"api_url,omitempty"`
-	Service          string    `json:"service"`
-	ServiceInstalled bool      `json:"service_installed"`
-	ServiceActive    bool      `json:"service_active"`
-	Health           bool      `json:"health"`
-	RebootRequired   bool      `json:"reboot_required"`
-	Error            string    `json:"error,omitempty"`
-	Progress         *Progress `json:"progress,omitempty"`
-	Seq              uint64    `json:"seq"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	Schema           int    `json:"schema"`
+	State            State  `json:"state"`
+	Version          string `json:"version,omitempty"`
+	RuntimeVersion   string `json:"runtime_version,omitempty"`
+	MinCompatible    string `json:"min_compatible,omitempty"`
+	Compatible       bool   `json:"compatible"`
+	APIURL           string `json:"api_url,omitempty"`
+	Service          string `json:"service"`
+	ServiceInstalled bool   `json:"service_installed"`
+	ServiceActive    bool   `json:"service_active"`
+	Health           bool   `json:"health"`
+	// Autostart is nil when the adapter cannot report it (unsupported or the
+	// query failed); true/false otherwise.
+	Autostart      *bool     `json:"autostart,omitempty"`
+	RebootRequired bool      `json:"reboot_required"`
+	Error          string    `json:"error,omitempty"`
+	Progress       *Progress `json:"progress,omitempty"`
+	Seq            uint64    `json:"seq"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // Progress is one install progress tick. Percent is 0-100 and Phase is

@@ -20,6 +20,12 @@ func (unsupportedAdapter) Active(context.Context) (bool, error)    { return fals
 func (unsupportedAdapter) Start(context.Context) error             { return errUnsupported }
 func (unsupportedAdapter) Stop(context.Context) error              { return errUnsupported }
 func (unsupportedAdapter) Restart(context.Context) error           { return errUnsupported }
+func (unsupportedAdapter) Autostart(context.Context) (bool, error) {
+	return false, errAutostartUnsupported
+}
+func (unsupportedAdapter) SetAutostart(context.Context, bool) error {
+	return errAutostartUnsupported
+}
 func (unsupportedAdapter) Logs(context.Context, int) (string, error) {
 	return "", errUnsupported
 }

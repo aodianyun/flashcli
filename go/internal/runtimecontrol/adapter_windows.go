@@ -11,6 +11,11 @@ import (
 	"strconv"
 )
 
+// autostartTask is the ONLOGON task that starts the WSL distro at login. It is
+// created by flashserver-setup; the Agent toggles it together with the systemd
+// unit so auto-start has one meaning on Windows.
+const autostartTask = "flashserver-wsl"
+
 type wslAdapter struct {
 	service string
 	distro  string
@@ -92,6 +97,46 @@ func (a *wslAdapter) Restart(ctx context.Context) error {
 	if out, err := a.run(ctx, "systemctl", "restart", a.service); err != nil {
 		return fmt.Errorf("wsl systemctl restart %s: %w (%s)", a.service, err, string(out))
 	}
+	return nil
+}
+
+func (a *wslAdapter) runHost(ctx context.Context, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func (a *wslAdapter) Autostart(ctx context.Context) (bool, error) {
+	out, err := a.run(ctx, "systemctl", "is-enabled", a.service)
+	if enabled, known := parseEnabledState(out); known {
+		return enabled, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("wsl systemctl is-enabled %s: %w (%s)", a.service, err, string(out))
+	}
+	return false, fmt.Errorf("wsl systemctl is-enabled %s: unexpected output %q", a.service, string(out))
+}
+
+func (a *wslAdapter) SetAutostart(ctx context.Context, enabled bool) error {
+	action := "disable"
+	taskFlag := "/DISABLE"
+	marker := "disabled"
+	if enabled {
+		action = "enable"
+		taskFlag = "/ENABLE"
+		marker = "enabled"
+	}
+	if out, err := a.run(ctx, "systemctl", action, a.service); err != nil {
+		return fmt.Errorf("wsl systemctl %s %s: %w (%s)", action, a.service, err, string(out))
+	}
+	if out, err := a.runHost(ctx, "schtasks.exe", "/Change", "/TN", autostartTask, taskFlag); err != nil {
+		return fmt.Errorf("schtasks %s %s: %w (%s)", taskFlag, autostartTask, err, string(out))
+	}
+	// The marker only feeds /api/v1/system; do not fail a successful change.
+	_, _ = a.run(ctx, "sh", "-c", "mkdir -p /etc/flashserver && printf '%s\\n' "+marker+" > /etc/flashserver/autostart")
 	return nil
 }
 

@@ -1,6 +1,9 @@
 package runtimecontrol
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // Adapter abstracts the OS service manager. Linux uses systemd; Windows uses
 // WSL + the systemd unit inside the shared distro.
@@ -10,5 +13,24 @@ type Adapter interface {
 	Start(ctx context.Context) error
 	Stop(ctx context.Context) error
 	Restart(ctx context.Context) error
+	// Autostart reports whether the service is enabled at boot. It returns
+	// errAutostartUnsupported when the platform has no separate enable state.
+	Autostart(ctx context.Context) (bool, error)
+	// SetAutostart enables or disables boot auto-start without starting or
+	// stopping a running service.
+	SetAutostart(ctx context.Context, enabled bool) error
 	Logs(ctx context.Context, tail int) (string, error)
+}
+
+// parseEnabledState interprets `systemctl is-enabled` output. known is false
+// when the output is not a state this code understands.
+func parseEnabledState(out []byte) (enabled, known bool) {
+	switch strings.TrimSpace(string(out)) {
+	case "enabled", "enabled-runtime":
+		return true, true
+	case "disabled", "masked", "masked-runtime", "static", "indirect",
+		"generated", "transient", "alias", "linked", "linked-runtime", "not-found":
+		return false, true
+	}
+	return false, false
 }
