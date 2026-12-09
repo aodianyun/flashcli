@@ -27,6 +27,20 @@ func TestRunProbes(t *testing.T) {
 	}
 }
 
+func TestABIFromVersion(t *testing.T) {
+	cases := map[string]string{
+		"Python 3.9.18":   "39",
+		"Python 3.10.2":   "310",
+		"Python 3.12.3":   "312",
+		"no version here": "",
+	}
+	for in, want := range cases {
+		if got := abiFromVersion(in); got != want {
+			t.Errorf("abiFromVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestReportHostPythonABIOverride(t *testing.T) {
 	report := ReportHostWithPython("test", "310")
 	if !strings.HasSuffix(report.EnvKey, "-py310") {
