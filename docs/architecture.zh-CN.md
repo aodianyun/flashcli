@@ -130,7 +130,8 @@ flowchart LR
 
 `flashserver` 在同一端口分离推理流量与管理流量：
 
-- **数据面 `/v1/*`** — OpenAI 兼容网关。应用和桌面在 `model` 中传 FlashHub
+- **数据面 `/v1/*`** — OpenAI 兼容网关，以及已文档化的 host 自有扩展 job API。
+  应用和桌面在 `model` 中传 FlashHub
   `namespace/model` id；bundle ref 只在内部使用，外部请求会被拒绝。flashserver 内部
   解析为具体 ref。调度器自动准备缺失资产、内部启停 resident、每个 active 请求持有
   lease，并把 JSON/SSE/multipart/WebSocket 代理到 loopback child。child endpoint 和
@@ -139,6 +140,11 @@ flowchart LR
   custom path**（`register_routes`）：网关从 body 或 `?model=` 选择模型、剥离选择器，
   原样转发 method、path、body、SSE 和二进制响应。custom path 不做 capability 门控，
   由 bundle 决定路由是否存在。
+- **host 自有扩展 job API** 是已文档化、与模型无关的 job 路由（例如音频/音乐生成）。
+  其准入规则见
+  [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)
+  §4.1，所有分类/模型语义仍由 bundle 规范负责。它们与标准路由一样按 capability 门控
+  并使用保留命名空间，`register_routes` 不得覆盖。
 - **控制面 `/api/v1/*`** — 管理面：缓存/模型列表、磁盘 preload/unload、任务、应用、
   设备/调度遥测、日志和管理 WebSocket。
 

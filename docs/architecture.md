@@ -137,7 +137,8 @@ lives under `$FLASHCLI_HOME/flashserver/` (`serve-options.json`, `preload.json`,
 
 `flashserver` separates inference traffic from management traffic on one port:
 
-- **Data plane `/v1/*`** — OpenAI-compatible gateway. Applications and the
+- **Data plane `/v1/*`** — OpenAI-compatible gateway plus documented
+  host-owned extension job APIs. Applications and the
   desktop send a FlashHub `namespace/model` id in `model`; bundle refs are
   internal and rejected. flashserver resolves the id to a concrete bundle ref
   internally. The scheduler preloads missing assets, starts/stops residents
@@ -149,6 +150,12 @@ lives under `$FLASHCLI_HOME/flashserver/` (`serve-options.json`, `preload.json`,
   model from the body or `?model=`, strips that selector, and forwards the
   method, path, body, SSE, and binary response unchanged. Custom paths are not
   capability-gated; the bundle decides whether the route exists.
+- **Host-owned extension job APIs** are documented, model-agnostic job routes
+  such as audio/music generation. They follow the qualification rules in
+  [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)
+  §4.1 and keep all category/model semantics in the bundle standards. They are
+  capability-gated and reserved like standard routes; `register_routes` must not
+  override them.
 - **Control plane `/api/v1/*`** — management. Cache/model listings, disk
   preload/unload, jobs, applications, devices/scheduler telemetry, logs, and the
   management WebSocket.

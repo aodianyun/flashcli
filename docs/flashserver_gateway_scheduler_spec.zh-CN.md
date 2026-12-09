@@ -195,6 +195,12 @@ WS     /v1/realtime
   时返回 Anthropic 结构。
 - 标准路由只有在模型声明了对应 capability 时才可用；未声明时返回 capability
   错误，不会静默转发。
+- **host 自有扩展 job API** 是并非 OpenAI/Anthropic 端点的标准路由。只有满足
+  以下条件才能归入此类：具有统一、与模型无关的 job/请求形状；host 不声明任何
+  模型特有字段或默认值；按 capability 门控；使用保留命名空间；在 `openapi.yaml`
+  中标记为扩展；所有分类/模型语义都交给 bundle 规范。扩展路由列在本节中，且不得被
+  `register_routes` 覆盖；bundle 规范禁止注册这些路径。`openai.audios` 与
+  `openai.music` 是此类第一批路由，其分类规则见 bundle 音频/音乐规范。
 - 其他 `/v1/*` 路径都是 **custom path**，由 bundle 的 `register_routes` 拥有。
   网关原样转发 method、path、剩余 query、body、SSE 和二进制响应。custom path
   **不**做 capability 门控，由 bundle 决定路由是否存在。

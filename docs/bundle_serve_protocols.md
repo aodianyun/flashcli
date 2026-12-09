@@ -4,8 +4,8 @@
 
 **Scope: Python `serve` entry in `engine` mode (`ServeEngine`).** In this mode
 the host owns the HTTP/WebSocket surface and mounts OpenAI/Anthropic routes
-according to `serve.capabilities`. Other serve entry forms own the server
-themselves; see [§1](#1-integration-modes-read-first).
+and documented extension job routes according to `serve.capabilities`. Other
+serve entry forms own the server themselves; see [§1](#1-integration-modes-read-first).
 
 Manifest, layout, and publishing rules live in
 [bundle_publish_standard.md](bundle_publish_standard.md); entry backends live in
@@ -17,7 +17,7 @@ Manifest, layout, and publishing rules live in
 Only **Python + engine** gets the host-owned protocol surface described in this
 document.
 
-| `entry.serve` | Host HTTP/WS server | Who implements OpenAI/Anthropic | `serve.capabilities` |
+| `entry.serve` | Host HTTP/WS server | Who implements OpenAI/Anthropic + extension jobs | `serve.capabilities` |
 |---------------|---------------------|--------------------------------|----------------------|
 | `kind:"python"`, `mode:"engine"` | Host (`build_app` + uvicorn) | Host routes + `ServeEngine` methods | **Valid; this document** |
 | `kind:"python"`, `mode:"script"` | None (bundle runs its own) | Bundle `main(argv)` | Invalid |
@@ -34,9 +34,9 @@ injects `FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET`, and
 forwards the remaining argv (including `--host`/`--port`) to
 `main(argv)`. The script must start and own its HTTP server, routes, SSE/WS,
 auth, errors, `/health`, and model endpoints. The host does not mount
-`/health`, `/v1/models`, or any OpenAI/Anthropic route. `serve.capabilities` is
-invalid for script mode (`bundle validate` rejects it), and `serve_options` are
-documentation-only.
+`/health`, `/v1/models`, OpenAI/Anthropic routes, or extension job routes.
+`serve.capabilities` is invalid for script mode (`bundle validate` rejects it),
+and `serve_options` are documentation-only.
 
 **Native serve.** `native-exec` with `transport:"http"` is spawned, awaited for
 readiness, then supervised; the host prints the bundle endpoint and does not
@@ -64,7 +64,9 @@ These categories may expose native routes through `register_routes` (for example
 
 ### 1.2 Custom paths and model selection
 
-The host owns `GET /health`, `GET /v1/models`, `GET /v1/models/{id}`, and every standard OpenAI/Anthropic route enabled by `serve.capabilities`: chat, completions, responses (including its job subroutes), embeddings, moderations, audio, images, videos, audios, and music (including their job subroutes), messages, `count_tokens`, and realtime. These routes are capability-gated.
+The host owns `GET /health`, `GET /v1/models`, `GET /v1/models/{id}`, and every standard OpenAI/Anthropic route enabled by `serve.capabilities`: chat, completions, responses (including its job subroutes), embeddings, moderations, audio, images, videos (including its job subroutes), messages, `count_tokens`, and realtime. These routes are capability-gated.
+
+The host also owns the documented generic extension job APIs `openai.audios` and `openai.music` (`/v1/audios*`, `/v1/music*`; §5.8.1). They are host-owned only because they have a uniform, model-agnostic job shape; the qualification rule is in [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) §4.1, and all category/model semantics remain in the bundle audio/music standards.
 
 The prefixes `/v1/models*`, `/v1/responses/*`, `/v1/videos/*`, `/v1/audios/*`, and `/v1/music/*` are additionally **reserved**: an unknown path under them is a host `404`/`405` and is never treated as a custom path.
 
@@ -84,7 +86,7 @@ In engine mode the host always provides the following; bundles do not implement 
 | Area | Provided by the host |
 |---|---|
 | Base routes | `GET /health`, `GET /v1/models`, `GET /v1/models/{id}` |
-| Capability routes | OpenAI/Anthropic routes enabled by `serve.capabilities` (chat, completions, responses, embeddings, moderations, audio, images, videos, audios, music, realtime) |
+| Capability routes | OpenAI/Anthropic routes plus documented extension job routes enabled by `serve.capabilities` (chat, completions, responses, embeddings, moderations, audio, images, videos, audios, music, realtime) |
 | Request handling | JSON/multipart parsing and validation, SSE and WebSocket transport, OpenAI/Anthropic error envelopes, request logging |
 | Access control | Token/auth (when configured), capability gating, model selection |
 | Concurrency | `serve.concurrency` inference slots (default `1`); sync gated methods are rejected when `N > 1` |
