@@ -144,13 +144,19 @@ func pythonABI() string {
 		if err != nil {
 			continue
 		}
-		if m := pyVersionRe.FindStringSubmatch(string(out)); m != nil {
-			minor := m[2]
-			if len(minor) == 1 {
-				minor = "0" + minor
-			}
-			return m[1] + minor
+		if abi := abiFromVersion(string(out)); abi != "" {
+			return abi
 		}
 	}
 	return ""
+}
+
+// abiFromVersion renders "Python 3.12.3" as "312" (and "Python 3.9.18" as
+// "39"). The ABI is the concatenation of major and minor with no padding.
+func abiFromVersion(raw string) string {
+	m := pyVersionRe.FindStringSubmatch(raw)
+	if m == nil {
+		return ""
+	}
+	return m[1] + m[2]
 }
