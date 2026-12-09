@@ -323,6 +323,28 @@ func TestAppUninstallPurgeClearsPreloadState(t *testing.T) {
 	}
 }
 
+// A colon version in the manifest path must resolve local state for that exact
+// version, not whatever version was installed most recently.
+func TestAppManifestColonVersionUsesRequestedLocalState(t *testing.T) {
+	s, ts, _ := newAppTestServer(t)
+	svc := s.appService()
+	if err := svc.Registry.Update(func(m map[string]apps.AppState) error {
+		m["demo:1.0.0"] = apps.AppState{Key: "demo:1.0.0", Version: "1.0.0", State: apps.StateReady, UpdatedAt: "2026-01-01T00:00:00Z"}
+		m["demo:2.0.0"] = apps.AppState{Key: "demo:2.0.0", Version: "2.0.0", State: apps.StateReady, UpdatedAt: "2026-02-01T00:00:00Z"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status, body := appRequest(t, http.MethodGet, ts.URL+"/api/v1/apps/demo:1.0.0", "")
+	if status != http.StatusOK {
+		t.Fatalf("manifest = %d %v", status, body)
+	}
+	local, _ := body["local"].(map[string]any)
+	if local["version"] != "1.0.0" {
+		t.Fatalf("local state = %v, want version 1.0.0", local)
+	}
+}
+
 func TestAppEndpointsLifecycle(t *testing.T) {
 	s, ts, launcher := newAppTestServer(t)
 	base := ts.URL

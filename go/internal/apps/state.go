@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -145,7 +146,48 @@ func (r *Registry) Load() (map[string]AppState, error) {
 	if file.Apps == nil {
 		file.Apps = map[string]AppState{}
 	}
+	migrateLegacyAppKeys(file.Apps)
 	return file.Apps, nil
+}
+
+// migrateLegacyAppKeys rewrites registry keys written before FlashHub removed
+// application namespaces. Those keys were `namespace/name:version`; the current
+// identity is `name:version`. The migration is idempotent and keeps the newest
+// record when both spellings exist. Load applies it in memory; the next Update
+// persists the normalized map.
+func migrateLegacyAppKeys(apps map[string]AppState) {
+	var legacy []string
+	for key, st := range apps {
+		// The stored Key must always match the map key: save writes m[Key].
+		st.Key = key
+		apps[key] = st
+		if strings.Contains(key, "/") {
+			legacy = append(legacy, key)
+		}
+	}
+	// Sort so a merge of two legacy spellings is deterministic.
+	sort.Strings(legacy)
+	for _, key := range legacy {
+		newKey := strings.TrimSpace(key[strings.LastIndex(key, "/")+1:])
+		if newKey == "" || newKey == key {
+			continue
+		}
+		st := apps[key]
+		st.Key = newKey
+		if existing, ok := apps[newKey]; ok {
+			// RFC3339 timestamps sort lexicographically; keep the newer one so
+			// a later canonical record is not replaced by a stale legacy key.
+			existing.Key = newKey
+			if st.UpdatedAt > existing.UpdatedAt {
+				apps[newKey] = st
+			} else {
+				apps[newKey] = existing
+			}
+		} else {
+			apps[newKey] = st
+		}
+		delete(apps, key)
+	}
 }
 
 // Update runs fn against the current state under a lock and persists the result.

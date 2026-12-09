@@ -1,6 +1,8 @@
 package apps
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -144,17 +146,88 @@ func TestRegistryRoundTrip(t *testing.T) {
 	home := t.TempDir()
 	reg := NewRegistry(home)
 	err := reg.Update(func(m map[string]AppState) error {
-		m["a/b:1"] = AppState{Key: "a/b:1", Version: "1", State: StateReady}
+		m["demo:1"] = AppState{Key: "demo:1", Version: "1", State: StateReady}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, ok, err := reg.Get("a/b:1")
+	st, ok, err := reg.Get("demo:1")
 	if err != nil || !ok || st.State != StateReady {
 		t.Fatalf("get = %+v ok=%v err=%v", st, ok, err)
 	}
 	if _, err := reg.Load(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func writeRegistry(t *testing.T, reg *Registry, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(reg.Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reg.Path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 1.1.2 wrote namespaced keys (namespace/name:version). Loading must expose the
+// current name:version identity so installed apps stay reachable after upgrade.
+func TestRegistryMigratesLegacyOrgKeys(t *testing.T) {
+	reg := NewRegistry(t.TempDir())
+	writeRegistry(t, reg, `{"apps":{
+  "xym/demo:1.0.0":{"app":"xym/demo:1.0.0","version":"1.0.0","state":"ready"},
+  "xym/other:2.0.0":{"app":"xym/other:2.0.0","version":"2.0.0","state":"failed"}
+}}`)
+
+	apps, err := reg.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 2 {
+		t.Fatalf("apps = %+v", apps)
+	}
+	for _, key := range []string{"demo:1.0.0", "other:2.0.0"} {
+		st, ok := apps[key]
+		if !ok {
+			t.Fatalf("%s missing after migration: %+v", key, apps)
+		}
+		if st.Key != key {
+			t.Fatalf("%s Key = %q", key, st.Key)
+		}
+	}
+	if _, ok := apps["xym/demo:1.0.0"]; ok {
+		t.Fatalf("legacy key survived: %+v", apps)
+	}
+
+	// The next update persists the normalized keys.
+	if err := reg.Update(func(map[string]AppState) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := os.ReadFile(reg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(blob), "xym/") {
+		t.Fatalf("legacy keys were not persisted away: %s", blob)
+	}
+}
+
+func TestRegistryMigrationKeepsNewerRecord(t *testing.T) {
+	reg := NewRegistry(t.TempDir())
+	writeRegistry(t, reg, `{"apps":{
+  "xym/demo:1.0.0":{"app":"xym/demo:1.0.0","version":"1.0.0","state":"failed","updated_at":"2026-01-01T00:00:00Z"},
+  "demo:1.0.0":{"app":"demo:1.0.0","version":"1.0.0","state":"ready","updated_at":"2026-02-01T00:00:00Z"}
+}}`)
+	apps, err := reg.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 1 {
+		t.Fatalf("apps = %+v", apps)
+	}
+	st := apps["demo:1.0.0"]
+	if st.State != StateReady || st.Key != "demo:1.0.0" {
+		t.Fatalf("merged state = %+v", st)
 	}
 }

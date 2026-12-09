@@ -203,6 +203,9 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 	if ref.Version != "" && ref.Version != m.Version {
 		return InstallResult{}, fmt.Errorf("application ref %q does not match manifest version %q", ref.String(), m.Version)
 	}
+	// Registry keys use the manifest's canonical spelling (FlashHub names are
+	// case-insensitive), so list rows, job keys, and /status lookups agree.
+	ref.Name = m.Name
 	ref.Version = m.Version
 	key := ref.String()
 	unlock := lockApp(key)
