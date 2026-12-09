@@ -200,6 +200,8 @@ begin
   Rootfs := Trim(GetEnv('FLASHCLI_SETUP_DISTRO_ROOTFS'));
   if Rootfs <> '' then
     Result := ' --distro-rootfs "' + Rootfs + '"';
+end;
+
 procedure RequestSetupCancel;
 begin
   if ProgressCancelled then
