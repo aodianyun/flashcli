@@ -108,7 +108,7 @@ bash build.sh --repo-root "$FLASHRT_REPO"
 | `flashcli bundle sync` | FlashHub API → manifest → preflight → 下载公共文件 + 本 env 声明的 runtime 目录 |
 | `flashcli run` | bundle venv 装 torch → 从声明的 runtime 目录加载 `.so` → 权重 → `entry` |
 
-本机环境键示例：NVIDIA `sm120-cu130-linux-x86_64-py312`；AMD `gfx1151-rocm102-linux-x86_64-py312`（`rocm{major}{minor}`，不带小数点）。env key 固定尾部为 `-{os}-{arch}-py{PY}`。host 在原生 Linux 通过 `amd-smi`/`rocminfo` 检测 AMD；AMD WSL 暂不支持。新 bundle 使用精确 cell 或 `match: {vendor: amd, gfx, rocm}`，不要再用 `vendor: cpu` 的旧 workaround。调试新平台仍可设 `FLASHCLI_RUNTIME_ENV_KEY` 强制选中 manifest cell。
+本机环境键示例：NVIDIA `sm120-cu130-linux-x86_64-py312`；AMD `gfx1151-rocm102-linux-x86_64-py312`（`rocm{major}{minor}`，不带小数点，minor 为一位）。env key 固定尾部为 `-{os}-{arch}-py{PY}`。host 在原生 Linux 通过 `amd-smi`/`rocminfo` 检测 AMD；AMD WSL 暂不支持。新 bundle 使用精确 cell 或 `match: {vendor: amd, gfx, rocm}`，不要再用 `vendor: cpu` 的旧 workaround。调试新平台仍可设 `FLASHCLI_RUNTIME_ENV_KEY` 强制选中 manifest cell。ROCm minor >= 10 无法在 key 中无歧义编码（例如 6.11 与 61.1 都是 `611`）；届时请显式声明 cell，并在 `python_dependencies.torch.index` 使用带小数点的索引（如 `rocm6.11`）。
 
 打包辅助：`flashcli doctor --json --python-abi <abi>` 会输出检测到的 `vendor`/`accel`/`runtime_tag` 和精确的 `env_key`（例如 `gfx1151-rocm102-linux-x86_64-py312`）。用它作为 runtime cell key，保证构建机与运行机一致。`pack_bundle.sh --env-key-from-host`（以及 `release_bundle.sh --env-key-from-host`）会用 bundle 的 `python_abi` 调用同一命令；`flashcli` 不在 `PATH` 时设置 `FLASHCLI_BIN`。
 

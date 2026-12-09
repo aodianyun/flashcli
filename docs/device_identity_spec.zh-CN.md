@@ -81,7 +81,7 @@ ID 为 36 字符（`flc_` + 32 hex），满足 FlashHub 的 `^[A-Za-z0-9_-]{8,64
 - 按 UUID 排序，不按 index
 - 使用父 GPU UUID，不使用 MIG instance UUID
 
-增加、移除、更换 GPU 都会改变 `device_id`。这是有意设计：身份代表主机 GPU 集合。AMD 从 sysfs `unique_id` 或 `rocm-smi --showuniqueid` 读取；`0x0`、`GPU-XX` 等占位值不是稳定 UUID，APU 没有稳定 UUID 时走上面的 `gpu-integrated` 派生。
+增加、移除、更换 GPU 都会改变 `device_id`。这是有意设计：身份代表主机 GPU 集合。AMD 从 sysfs 读取 `unique_id`（`/sys/class/drm/card*/device/unique_id`）；`0x0`、`GPU-XX`（部分驱动会掩码）等占位值不是稳定 UUID，APU 没有稳定 UUID 时走上面的 `gpu-integrated` 派生。
 
 ## 5. 仅 CPU
 
