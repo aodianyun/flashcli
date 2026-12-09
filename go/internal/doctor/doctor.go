@@ -2,10 +2,12 @@
 package doctor
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
@@ -42,7 +44,7 @@ func ReportHost(goVersion string) Report {
 // env-key suffix (packaging a bundle whose target Python differs from the host).
 func ReportHostWithPython(goVersion, pythonOverride string) Report {
 	info := preflight.DetectGPU()
-	abi := strings.TrimSpace(pythonOverride)
+	abi := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(pythonOverride)), "py")
 	if abi == "" {
 		abi = pythonABI()
 	}
@@ -105,7 +107,12 @@ func check(name string, args ...string) Check {
 	if err != nil {
 		return Check{Name: name, OK: false, Detail: "not found"}
 	}
-	out, err := exec.Command(path, args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		return Check{Name: name, OK: false, Detail: "probe timed out"}
+	}
 	detail := ansiRe.ReplaceAllString(string(out), "")
 	detail = strings.TrimSpace(strings.SplitN(detail, "\n", 2)[0])
 	if err != nil && detail == "" {
