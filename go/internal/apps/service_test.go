@@ -101,6 +101,16 @@ func TestInstallHappyPath(t *testing.T) {
 	}
 }
 
+func TestInstallUsesManifestCanonicalName(t *testing.T) {
+	svc, _ := newTestService(t, manifestJSON("a/one:1"), &fakeLauncher{})
+	if _, err := svc.Install(context.Background(), "DEMO", InstallOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := svc.Registry.Get("demo:1.0.0"); err != nil || !ok {
+		t.Fatalf("canonical registry key missing: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestInstallResolvesModelRefs(t *testing.T) {
 	svc, prepared := newTestService(t, manifestJSON("google/gemma-4-E2B-it:1.0.1"), &fakeLauncher{})
 	var out strings.Builder

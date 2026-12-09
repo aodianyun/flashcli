@@ -12,7 +12,8 @@ import re
 import urllib.request
 
 API = "https://flashhub-api.aodianyun.com/api/v1"
-# namespace/name[:version]; the version is optional and resolves to latest.
+# Applications are globally keyed by name (the publisher user is display-only).
+# Model ids inside the manifest still use namespace/name[:version].
 MODEL_REF = re.compile(r"^[^/:]+/[^/:]+(?::[^/:]+)?$")
 
 
@@ -28,26 +29,26 @@ def test_live_app_manifests_match_standard() -> None:
     assert apps, "FlashHub returned no applications"
 
     for app in apps:
-        org = app["organization"]["name"]
         name = app["name"]
         version = app["version"]
-        data = _get(f"{API}/apps/{org}/{name}:{version}")["data"]
+        assert app.get("user", {}).get("username"), (name, "publisher missing")
+        data = _get(f"{API}/apps/{name}:{version}")["data"]
 
-        assert data["format"] == "flashcli-application", (org, name)
-        assert data["app_format_version"] == 1, (org, name)
-        assert data["protocol_version"] == 1, (org, name)
-        assert data["name"] == name, (org, name, data.get("name"))
-        assert data["version"] == version, (org, name, data.get("version"))
-        assert data["supported"]["os"], (org, name)
-        assert data["supported"]["arch"], (org, name)
-        assert data["install"]["commands"], (org, name)
-        assert data["model"]["bundles"], (org, name)
+        assert data["format"] == "flashcli-application", (name,)
+        assert data["app_format_version"] == 1, (name,)
+        assert data["protocol_version"] == 1, (name,)
+        assert data["name"] == name, (name, data.get("name"))
+        assert data["version"] == version, (name, data.get("version"))
+        assert data["supported"]["os"], (name,)
+        assert data["supported"]["arch"], (name,)
+        assert data["install"]["commands"], (name,)
+        assert data["model"]["bundles"], (name,)
 
         for bundle in data["model"]["bundles"]:
             # `model` is canonical; `bundle` is the legacy v1 alias.
             ref = bundle.get("model") or bundle.get("bundle")
-            assert ref, (org, name, bundle)
-            assert MODEL_REF.fullmatch(ref), (org, name, ref)
+            assert ref, (name, bundle)
+            assert MODEL_REF.fullmatch(ref), (name, ref)
 
         # Defaults must be resolvable (at least one default, or a first fallback).
         defaults = [b for b in data["model"]["bundles"] if b.get("default")]

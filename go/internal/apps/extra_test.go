@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,7 +103,7 @@ func TestRegistryConcurrentUpdates(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			for j := 0; j < 5; j++ {
-				key := string(rune('a'+i)) + "/x:1"
+				key := fmt.Sprintf("app%d:1", i)
 				if err := reg.Update(func(m map[string]AppState) error {
 					m[key] = AppState{Key: key, State: StateReady}
 					return nil

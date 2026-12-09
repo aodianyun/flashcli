@@ -111,6 +111,7 @@ func (s *Server) appManifest(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"manifest": manifest, "name": name, "version": version}
 	canonical := ref
 	canonical.Name = name
+	canonical.Version = version
 	if key, err := svc.ResolveKey(canonical); err == nil {
 		if st, ok, _ := svc.Registry.Get(key); ok {
 			resp["local"] = st.Public()

@@ -866,7 +866,8 @@ try {
         # list -> select -> install -> configure -> uninstall -> reinstall ->
         # configure -> uninstall. The install itself is a real daemon job; the
         # only fixture is the cleanup precondition below.
-        $appKey = "xym/openhands"
+        # Applications are keyed by name; the publisher is display-only.
+        $appKey = "openhands"
         $appVersion = "1.0.0"
         try {
             Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/apps/$appKey?version=$appVersion") `
@@ -1232,7 +1233,8 @@ try {
                     Check "app install dialog cancelled" ($null -eq (Find-Name $script:T.appStartInstall 2))
                 }
             }
-            $appIdentifier = ([string]$firstApp.organization.name) + "/" + ([string]$firstApp.name)
+            $appIdentifier = [string]$firstApp.name
+            if ([string]$firstApp.version) { $appIdentifier = $appIdentifier + ":" + [string]$firstApp.version }
             Set-Clipboard -Value "flashcli-sentinel"
             $copy = Find-Name $script:T.copyApp 5
             if ($null -ne $copy) {

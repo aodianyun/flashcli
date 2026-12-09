@@ -47,7 +47,8 @@ POST /api/v1/apps/workbuddy/install
 
 ## Manifest
 
-`GET /api/v1/apps/{namespace}/{name}[:version]` 返回 manifest。host 校验
+`GET /api/v1/apps/{name}`（`?version=` 固定版本）返回 manifest；FlashHub 侧
+使用 `apps/{name}:{version}`。host 校验
 `format`、`app_format_version`、`protocol_version`、必填字段，以及 `name`/`version`
 与 key 一致。详见 [app_manifest_standard.zh-CN.md](../app_manifest_standard.zh-CN.md)。
 
@@ -182,7 +183,7 @@ GET  /api/v1/apps/{name}             manifest
 POST /api/v1/apps/{name}/install     安装 / 重新安装
 POST /api/v1/apps/{name}/setup       配置
 GET  /api/v1/apps/{name}/status      状态
-POST /api/v1/apps/{name}/uninstall   卸载
+DELETE /api/v1/apps/{name}          卸载
 GET  /api/v1/logs                          模型日志
 ```
 

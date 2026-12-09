@@ -4,13 +4,13 @@ Native desktop client for `flashserver`, built with Rust + [egui/eframe](https:/
 
 ## Features
 
-- Overview: GPU environment (driver + CUDA on one row, used/total VRAM, compute capability, torch, temperature, clocks, power) with a 0-100 utilization/VRAM chart, CPU info with a 0-100 usage chart, and compact two-row service/disk cards (disk title includes the total). A flat status bar shows GPU/VRAM/CPU/RAM percentages.
+- Overview: GPU environment (driver + CUDA or ROCm on one row, used/total VRAM or unified memory, compute capability/gfx, torch, temperature, clocks, power) with a 0-100 utilization/VRAM chart, CPU info with a 0-100 usage chart, and compact two-row service/disk cards (disk title includes the total). A flat status bar shows GPU/VRAM/CPU/RAM percentages.
 - Models: one page for local and FlashHub sources.
   - Applications: a dedicated 应用 page in the sidebar lists FlashHub apps as
     cover cards (cover image on top at its own aspect ratio, then name,
     version · domain and description; search + domain filter rows),
     with a detail pane that shows everything the manifest and local state carry:
-    organization/downloads/status, description, supported
+    publisher (`user.username`)/downloads/status, description, supported
     OS/arch vs this build, every platform install command (current one
     highlighted, script vs download page), dependency bundles with their
     serve options, install/prepare progress, local state and models, and the

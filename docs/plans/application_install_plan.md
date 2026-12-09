@@ -49,7 +49,8 @@ The install API records the resolved version.
 
 ## Manifest
 
-`GET /api/v1/apps/{namespace}/{name}[:version]` returns the manifest. The host
+`GET /api/v1/apps/{name}` (with `?version=` to pin a version) returns the
+manifest; FlashHub itself serves `apps/{name}:{version}`. The host
 validates `format`, `app_format_version`, `protocol_version`, required fields,
 and that `name`/`version` match the key. See
 [app_manifest_standard.md](../app_manifest_standard.md).
@@ -200,7 +201,7 @@ GET  /api/v1/apps/{name}             manifest
 POST /api/v1/apps/{name}/install     install / reinstall
 POST /api/v1/apps/{name}/setup       configure
 GET  /api/v1/apps/{name}/status      state
-POST /api/v1/apps/{name}/uninstall   uninstall
+DELETE /api/v1/apps/{name}          uninstall
 GET  /api/v1/logs                          model logs
 ```
 
