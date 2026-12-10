@@ -207,6 +207,10 @@ func (l FlashcliLauncher) StartWithOptions(ctx context.Context, refStr string, o
 	args := []string{"serve", refStr, "--host", hostAddr, "--port", strconv.Itoa(opts.Port)}
 	args = append(args, opts.Flags...)
 	cmd := exec.Command(bin, args...)
+	// Give the child its own process group/session. Stopping a model must never
+	// be able to signal the daemon that supervises it, and the daemon's own
+	// shutdown must not have to guess which descendants belong to a model.
+	configureChildProcess(cmd)
 	cmd.Env = append(os.Environ(), l.ExtraEnv...)
 	cmd.Env = mergeEnv(cmd.Env, opts.Env)
 	cmd.Stdout = os.Stderr
@@ -357,7 +361,20 @@ func (p *process) Healthy(ctx context.Context) error {
 	return lastErr
 }
 
-// Stop interrupts the child, then kills it after 15s or when ctx ends.
+// interruptGrace is how long the child gets to exit after SIGINT before SIGKILL.
+const interruptGrace = 15 * time.Second
+
+// reapGrace bounds waiting for the child to be reaped after SIGKILL. A child
+// stuck in an uninterruptible driver call ignores SIGKILL until that call
+// returns, so waiting forever would keep the model's loading latch (and the
+// scheduler's start) blocked for as long as the driver hangs.
+var reapGrace = 10 * time.Second
+
+// errChildNotReaped reports that a killed child did not exit within reapGrace.
+var errChildNotReaped = errors.New("serve process did not exit after SIGKILL")
+
+// Stop interrupts the child, kills it after interruptGrace or when ctx ends, and
+// waits at most reapGrace for it to be reaped.
 func (p *process) Stop(ctx context.Context) error {
 	if p.cmd == nil || p.cmd.Process == nil {
 		return nil
@@ -367,18 +384,29 @@ func (p *process) Stop(ctx context.Context) error {
 		return nil
 	default:
 	}
-	_ = p.cmd.Process.Signal(os.Interrupt)
+	_ = interruptChild(p.cmd.Process)
 	select {
 	case <-p.done:
 		return nil
-	case <-time.After(15 * time.Second):
-		_ = p.cmd.Process.Kill()
-		<-p.done
-		return nil
+	case <-time.After(interruptGrace):
 	case <-ctx.Done():
-		_ = p.cmd.Process.Kill()
-		<-p.done
+	}
+	_ = killChild(p.cmd.Process)
+	if err := waitReaped(p.done, reapGrace); err != nil {
+		return fmt.Errorf("%w (pid %d)", err, p.cmd.Process.Pid)
+	}
+	return nil
+}
+
+// waitReaped waits for the child's Wait() to finish, bounded by grace. Callers
+// report the timeout instead of blocking: the process cannot be reaped while the
+// kernel holds it, and the daemon must stay usable.
+func waitReaped(done <-chan struct{}, grace time.Duration) error {
+	select {
+	case <-done:
 		return nil
+	case <-time.After(grace):
+		return errChildNotReaped
 	}
 }
 
