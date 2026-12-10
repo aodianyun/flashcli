@@ -472,6 +472,7 @@
             "admin",
             "cargo",
             "inno_setup",
+            "go",
             "dev_bins",
             "python",
             "python_index"

@@ -378,13 +378,20 @@ def _check_requirement(req: str) -> tuple[bool, str]:
         powershell = shutil.which("powershell.exe") or shutil.which("powershell")
         if not powershell:
             return False, "Inno Setup 6.6+ (PowerShell unavailable)"
-        result = subprocess.run(
-            [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-             str(ROOT / "scripts" / "check_inno_setup.ps1")],
-            capture_output=True, text=True, timeout=15, check=False,
-        )
+        try:
+            result = subprocess.run(
+                [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                 str(ROOT / "scripts" / "check_inno_setup.ps1")],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "Inno Setup 6.6+ (compiler version check timed out after 15s)"
         if result.returncode != 0:
-            return False, "Inno Setup 6.6+ (" + (result.stderr.strip() or "version check failed") + ")"
+            lines = (result.stderr or result.stdout).splitlines()
+            reason = next((line.strip() for line in lines if line.strip()), "version check failed")
+            if len(reason) > 300:
+                reason = reason[:297] + "..."
+            return False, f"Inno Setup 6.6+ ({reason})"
         try:
             compiler = json.loads(result.stdout)
             return True, f"Inno Setup {compiler['version']} ({compiler['path']})"

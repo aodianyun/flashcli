@@ -106,6 +106,26 @@ def test_unknown_capability_is_a_hard_failure() -> None:
     assert not ok and "unknown capability" in detail
 
 
+def test_inno_capability_handles_timeout_and_bounds_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "powershell.exe" if name == "powershell.exe" else None)
+
+    def timeout(*args, **kwargs):
+        raise capabilities.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(capabilities.subprocess, "run", timeout)
+    ok, detail = capabilities._check_requirement("inno_setup")
+    assert not ok and "timed out after 15s" in detail
+
+    error = "Inno Setup 6.2.1 at C:\\Tools\\ISCC.exe requires 6.6.0 " + "details " * 200
+    monkeypatch.setattr(
+        capabilities.subprocess, "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout="", stderr=error + "\nAt line 1: stack trace"),
+    )
+    ok, detail = capabilities._check_requirement("inno_setup")
+    assert not ok and "6.2.1" in detail and "C:\\Tools\\ISCC.exe" in detail
+    assert len(detail) < 350 and "stack trace" not in detail
+
+
 def test_evaluate_requirements_reports_time_and_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     def explode(req: str):
         raise RuntimeError("probe crashed")

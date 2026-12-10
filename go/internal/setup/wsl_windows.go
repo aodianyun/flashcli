@@ -182,6 +182,9 @@ func ensureWSLWithPolicy(ctx context.Context, opts Options, i *installer, policy
 		i.printf("WSL runtime is available; reusing it without installing or upgrading the WSL package\n")
 		if opts.Distro != "" && distroMarkerOwns(opts.Distro) {
 			if reused, err := checkExistingProductDistro(ctx, opts, i); err != nil {
+				if errors.Is(err, errWSLGuestProbe) {
+					return recoverOwnedWSLGuest(ctx, opts, i, policy, err)
+				}
 				return err
 			} else if reused {
 				i.printf("Verified WSL2 Guest is usable; skipping optional feature queries\n")
@@ -222,6 +225,31 @@ func ensureWSLWithPolicy(ctx context.Context, opts Options, i *installer, policy
 	// WSL help capabilities constrain only the compatibility path. They do
 	// not determine whether the independently verified Store route is usable.
 	return installWSLFromStore(ctx, i, policy, targetSID)
+}
+
+// recoverOwnedWSLGuest repairs only a verified owner's Guest startup path.
+// Package installation remains governed by the existing transaction checks.
+func recoverOwnedWSLGuest(ctx context.Context, opts Options, i *installer, policy wslPolicy, initialErr error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !probeWSLRuntime(ctx, i).ready {
+		return fmt.Errorf("%w: WSL runtime is not confirmed ready for VMP recovery", initialErr)
+	}
+	if err := prepareVMPForWSL2(ctx, i, policy); err != nil {
+		if errors.Is(err, ErrRebootRequired) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		return fmt.Errorf("%w; VMP recovery failed: %v", initialErr, err)
+	}
+	reused, err := checkExistingProductDistro(ctx, opts, i)
+	if err != nil {
+		return fmt.Errorf("WSL2 Guest remains unavailable after VMP verification: %w; initial probe: %v", err, initialErr)
+	}
+	if !reused {
+		return fmt.Errorf("%w: owned distribution disappeared after VMP verification", ErrWSLUnknown)
+	}
+	return nil
 }
 
 func checkMachineWSLHistory(ctx context.Context, opts Options, i *installer, policy wslPolicy, targetSID string, probe wslProbeResult) error {

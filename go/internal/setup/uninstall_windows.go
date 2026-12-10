@@ -83,7 +83,7 @@ func uninstallWSL(ctx context.Context, env Env, opts Options, out io.Writer) err
 }
 
 // removeWindowsUninstallArtifacts clears the per-user logon task, the
-// keepalive helper and (optionally) the desktop settings. The WSL-side files
+// keepalive helper and (optionally) the client API URL. The WSL-side files
 // are handled by the caller.
 func removeWindowsUninstallArtifacts(ctx context.Context, i *installer, opts Options) {
 	task := "flashserver-wsl"
@@ -107,12 +107,15 @@ func removeWindowsUninstallArtifacts(ctx context.Context, i *installer, opts Opt
 	_ = exec.CommandContext(ctx, sysExe("netsh.exe"),
 		"advfirewall", "firewall", "delete", "rule", "name=FlashServer models").Run()
 	if opts.PurgeSettings {
-		// Client URL can be removed independently. Keep ownership markers,
-		// transaction records and diagnostics: deleting the directory could
-		// turn an unresolved Store or Ubuntu operation into a fresh install.
-		if err := os.Remove(WindowsStatePath("api-url.txt")); err != nil && !os.IsNotExist(err) {
-			i.printf("warn: remove client API URL: %v\n", err)
-		}
-		i.printf("WSL ownership and recovery records under %s were preserved for safe reinstall or manual recovery\n", WindowsStateDir())
+		purgeWindowsClientSettings(i)
 	}
+}
+
+func purgeWindowsClientSettings(i *installer) {
+	// Keep ownership markers, transaction records and diagnostics: deleting the
+	// state directory could turn an unresolved operation into a fresh install.
+	if err := os.Remove(WindowsStatePath("api-url.txt")); err != nil && !os.IsNotExist(err) {
+		i.printf("warn: remove client API URL: %v\n", err)
+	}
+	i.printf("WSL ownership and recovery records under %s were preserved for safe reinstall or manual recovery\n", WindowsStateDir())
 }

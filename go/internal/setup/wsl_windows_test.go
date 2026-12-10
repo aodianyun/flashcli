@@ -1610,6 +1610,244 @@ func TestVerifiedWSL2GuestSkipsUnavailableFeatureQueries(t *testing.T) {
 	}
 }
 
+func TestExplicitWSLDirCleanHostListFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query fakeWSLReply
+	}{
+		{"WSL executable absent", fakeWSLReply{err: os.ErrNotExist}},
+		{"Win10 no distributions", fakeWSLReply{output: "Windows Subsystem for Linux has no installed distributions.", err: fakeProcessExit{code: 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+				"wsl --list --quiet": {tc.query},
+				"features":           {{output: "[]"}},
+			}}
+			i := newFakeInstaller(t, runner)
+			opts := Options{Distro: "flashserver_ubuntu", WSLDir: filepath.Join(t.TempDir(), "other-drive")}
+			if err := preflightWSLLocation(context.Background(), opts, i); err != nil {
+				t.Fatalf("clean first install should reach provisioning: %v; calls=%v", err, runner.calls)
+			}
+			if i.targetSID != testTargetSID || containsWSLCall(runner.calls, "--install") {
+				t.Fatalf("preflight changed host or skipped identity: calls=%v sid=%s", runner.calls, i.targetSID)
+			}
+		})
+	}
+}
+
+func TestExplicitWSLDirListFailurePreservesExistingState(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		setup    func(*testing.T, *installer)
+		query    fakeWSLReply
+		registry fakeWSLReply
+	}{
+		{"owned marker", func(t *testing.T, _ *installer) {
+			if err := writeDistroMarker("flashserver_ubuntu"); err != nil {
+				t.Fatal(err)
+			}
+		}, fakeWSLReply{output: "no installed distributions", err: fakeProcessExit{code: 1}}, fakeWSLReply{}},
+		{"pending install", func(t *testing.T, _ *installer) {
+			record, err := newWSLInstallRecord(testTargetSID, "winget-running")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := writeWSLInstallRecord(record); err != nil {
+				t.Fatal(err)
+			}
+		}, fakeWSLReply{output: "no installed distributions", err: fakeProcessExit{code: 1}}, fakeWSLReply{}},
+		{"machine guard", func(t *testing.T, i *installer) {
+			if err := i.writeMachineGuard(wslInstallGuard{Stage: "winget-running"}); err != nil {
+				t.Fatal(err)
+			}
+		}, fakeWSLReply{output: "no installed distributions", err: fakeProcessExit{code: 1}}, fakeWSLReply{}},
+		{"corrupt marker", func(t *testing.T, _ *installer) {
+			if err := os.MkdirAll(WindowsStateDir(), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(WindowsStatePath("distro.txt"), []byte("\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, fakeWSLReply{output: "no installed distributions", err: fakeProcessExit{code: 1}}, fakeWSLReply{}},
+		{"permission error", nil, fakeWSLReply{output: "Access is denied", err: fakeProcessExit{code: 5}}, fakeWSLReply{}},
+		{"unknown failure", nil, fakeWSLReply{err: fakeProcessExit{code: 1}}, fakeWSLReply{}},
+		{"registry denied", nil, fakeWSLReply{output: "no installed distributions", err: fakeProcessExit{code: 1}}, fakeWSLReply{err: os.ErrPermission}},
+		{"target registered", nil, fakeWSLReply{output: "no installed distributions", err: fakeProcessExit{code: 1}}, registrationReply(filepath.Join(t.TempDir(), "existing"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+				"wsl --list --quiet": {tc.query},
+				"features":           {tc.registry},
+			}}
+			i := newFakeInstaller(t, runner)
+			if tc.setup != nil {
+				tc.setup(t, i)
+			}
+			opts := Options{Distro: "flashserver_ubuntu", WSLDir: filepath.Join(t.TempDir(), "requested")}
+			if err := preflightWSLLocation(context.Background(), opts, i); !errors.Is(err, ErrWSLUnknown) {
+				t.Fatalf("err=%v, want protected state; calls=%v", err, runner.calls)
+			}
+			if containsWSLCall(runner.calls, "--install") || containsWSLCall(runner.calls, "--import") {
+				t.Fatalf("started provisioning after uncertain state: %v", runner.calls)
+			}
+		})
+	}
+}
+
+func TestExplicitWSLDirExistingUnownedDistroStillStops(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"wsl --list --quiet": {{output: "OtherUbuntu"}},
+		"features":           {registrationReplyFor("OtherUbuntu", filepath.Join(t.TempDir(), "existing"))},
+	}}
+	i := newFakeInstaller(t, runner)
+	err := preflightWSLLocation(context.Background(), Options{Distro: "OtherUbuntu", WSLDir: filepath.Join(t.TempDir(), "requested")}, i)
+	if !errors.Is(err, ErrWSLUnknown) || containsWSLCall(runner.calls, "--install") {
+		t.Fatalf("unowned distro was not protected: err=%v calls=%v", err, runner.calls)
+	}
+}
+
+func TestCleanExplicitWSLDirReachesTargetImport(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	target := filepath.Join(t.TempDir(), "other-drive")
+	rootfs := filepath.Join(t.TempDir(), "ubuntu.tar.xz")
+	if err := os.WriteFile(rootfs, []byte("fake rootfs"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"wsl --list --quiet": {
+			{output: "Windows Subsystem for Linux has no installed distributions.", err: fakeProcessExit{code: 1}},
+			{output: ""}, {output: ""}, {output: ""}, {output: "flashserver_ubuntu"},
+		},
+		"wsl --status":         {{output: "Default Version: 2"}, {output: "Default Version: 2"}},
+		"wsl --list --verbose": {{output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}, {output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}},
+		"wsl -d flashserver_ubuntu -u root -- true":                                 {{}, {}},
+		"wsl --import flashserver_ubuntu " + target + " " + rootfs + " --version 2": {{}},
+		"features": {{output: "[]"}, featureReply("Enabled", "Enabled"), registrationReply(target), registrationReply(target)},
+	}}
+	runner.onCall = func(key string, _ []string) {
+		if strings.Contains(key, "wsl --import flashserver_ubuntu") {
+			_ = os.WriteFile(filepath.Join(target, "ext4.vhdx"), []byte("disposable"), 0600)
+		}
+	}
+	i := newFakeInstaller(t, runner)
+	var out bytes.Buffer
+	i.out = &out
+	opts := Options{Distro: "flashserver_ubuntu", WSLDir: target, DistroRootfs: rootfs}
+	if err := prepareWSLGuestForInstall(context.Background(), opts, i, &out, 8); err != nil {
+		t.Fatalf("first-install chain: %v; calls=%v", err, runner.calls)
+	}
+	if !containsWSLCall(runner.calls, "--import flashserver_ubuntu "+target) || !distroMarkerOwns(opts.Distro) {
+		t.Fatalf("target import/ownership missing: calls=%v", runner.calls)
+	}
+}
+
+func TestOwnedGuestFailureRestoresVMPRecoveryAtBothEntrypoints(t *testing.T) {
+	for _, entry := range []string{"install step 1", "ensureWSL shortcut"} {
+		for _, tc := range []struct {
+			name       string
+			vmState    string
+			guestAgain fakeWSLReply
+			wantReboot bool
+			wantGuest  bool
+		}{
+			{"VMP disabled", "Disabled", fakeWSLReply{}, true, false},
+			{"VMP enabled Guest still fails", "Enabled", fakeWSLReply{err: fakeProcessExit{code: 1}}, false, true},
+			{"VMP checked Guest recovers", "Enabled", fakeWSLReply{}, false, false},
+		} {
+			t.Run(entry+"/"+tc.name, func(t *testing.T) {
+				t.Setenv("LOCALAPPDATA", t.TempDir())
+				if err := writeDistroMarker("flashserver_ubuntu"); err != nil {
+					t.Fatal(err)
+				}
+				runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+					"wsl --status":                              {{output: "Default Version: 2"}, {output: "Default Version: 2"}},
+					"wsl --list --quiet":                        {{output: "flashserver_ubuntu"}, {output: "flashserver_ubuntu"}, {output: "flashserver_ubuntu"}},
+					"wsl --list --verbose":                      {{output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}, {output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}, {output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}, {output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}},
+					"wsl -d flashserver_ubuntu -u root -- true": {{err: fakeProcessExit{code: 1}}, tc.guestAgain, {}, {}},
+					"features":                                  {featureReply("Enabled", tc.vmState)},
+					"dism /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart": {{}},
+				}}
+				i := newFakeInstaller(t, runner)
+				opts := Options{Distro: "flashserver_ubuntu"}
+				var err error
+				if entry == "install step 1" {
+					var out bytes.Buffer
+					i.out = &out
+					err = prepareWSLGuestForInstall(context.Background(), opts, i, &out, 8)
+				} else {
+					err = ensureWSLWithPolicy(context.Background(), opts, i, testWSLPolicy())
+				}
+				if tc.wantReboot && !errors.Is(err, ErrRebootRequired) {
+					t.Fatalf("err=%v, want reboot; calls=%v", err, runner.calls)
+				}
+				if tc.wantGuest && (!errors.Is(err, errWSLGuestProbe) || !strings.Contains(err.Error(), "initial probe")) {
+					t.Fatalf("err=%v, want combined Guest diagnostic; calls=%v", err, runner.calls)
+				}
+				if !tc.wantReboot && !tc.wantGuest && err != nil {
+					t.Fatalf("recovered Guest: %v; calls=%v", err, runner.calls)
+				}
+				if tc.wantReboot != (countWSLCall(runner.calls, "/enable-feature /featurename:VirtualMachinePlatform") == 1) {
+					t.Fatalf("unexpected DISM recovery: %v", runner.calls)
+				}
+				if containsWSLCall(runner.calls, "--install") || containsWSLCall(runner.calls, "winget") {
+					t.Fatalf("started a second WSL package installer: %v", runner.calls)
+				}
+			})
+		}
+	}
+}
+
+func TestGuestRecoveryRejectsUnknownOwnershipVersionAndCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		owned   bool
+		version string
+		guest   fakeWSLReply
+		cancel  bool
+	}{
+		{"unowned distro", false, "2", fakeWSLReply{}, false},
+		{"WSL1 distro", true, "1", fakeWSLReply{}, false},
+		{"user cancellation", true, "2", fakeWSLReply{block: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			if tc.owned {
+				if err := writeDistroMarker("flashserver_ubuntu"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+				"wsl --status":                              {{output: "Default Version: 2"}},
+				"wsl --list --quiet":                        {{output: "flashserver_ubuntu"}},
+				"wsl --list --verbose":                      {{output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped " + tc.version}},
+				"wsl -d flashserver_ubuntu -u root -- true": {tc.guest},
+			}}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancel {
+				runner.onCall = func(key string, _ []string) {
+					if strings.Contains(key, "-u root -- true") {
+						cancel()
+					}
+				}
+			}
+			i := newFakeInstaller(t, runner)
+			var out bytes.Buffer
+			i.out = &out
+			err := prepareWSLGuestForInstall(ctx, Options{Distro: "flashserver_ubuntu"}, i, &out, 8)
+			if err == nil || containsWSLCall(runner.calls, "dism ") || containsWSLCall(runner.calls, "--install") {
+				t.Fatalf("unsafe recovery after %s: err=%v calls=%v", tc.name, err, runner.calls)
+			}
+			if tc.cancel && !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancel error=%v", err)
+			}
+		})
+	}
+}
+
 func TestExplicitLegacyAndCustomMoveRejectedBeforeInstall(t *testing.T) {
 	for _, name := range []string{"Ubuntu", "CustomUbuntu"} {
 		t.Run(name, func(t *testing.T) {

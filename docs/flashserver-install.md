@@ -187,11 +187,14 @@ After a timeout or an uncertain Store result, inspect
 wait for any deployment to finish. Run `wsl.exe --status` and
 `wsl.exe --list --verbose`, then rerun Setup if WSL is usable. For a
 confirmed idle Store with no usable runtime or registered target distro,
-run the bundled setup executable from an elevated shell as the same Windows
-user:
+run one of these commands from an elevated PowerShell shell as the same Windows
+user. The first name is the extracted release asset in the current directory;
+the second is the executable installed under the wizard's selected directory
+(shown here with the default desktop location):
 
 ```powershell
-flashserver-setup-windows-amd64.exe --backend wsl --reset-wsl-recovery --confirm-store-idle
+.\flashserver-setup-windows-amd64.exe --backend wsl --reset-wsl-recovery --confirm-store-idle
+& "$env:ProgramFiles\flashcli-desktop\payload\flashserver-setup.exe" --backend wsl --reset-wsl-recovery --confirm-store-idle
 ```
 
 The reset refuses active or unverifiable processes, mismatched user or run
@@ -331,7 +334,7 @@ sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr  # keeps m
 |---|---|
 | `--purge-models` | `FLASHCLI_HOME` (bundles, weights, runtimes, caches) and the packaged `flashcli_bundle-*.whl` under `/usr/local/share/flashcli` |
 | `--remove-cli` | `<prefix>/bin/flashcli` (default `/usr/local/bin`; Linux packages install `/usr/bin/flashcli`) |
-| `--purge-settings` | desktop settings and the installer log (`%LOCALAPPDATA%\flashcli-desktop`) |
+| `--purge-settings` | Remove the client API URL only; preserve WSL ownership, recovery records, and installer logs under `%LOCALAPPDATA%\flashcli-desktop` |
 | `--purge-distro` | the active WSL distro and its `ext4.vhdx` (all data inside; WSL only) |
 
 The Windows uninstaller offers the same four cleanups plus select-all; a silent

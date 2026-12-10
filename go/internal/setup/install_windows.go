@@ -178,7 +178,7 @@ func queryWSLDistroRegistered(ctx context.Context, i *installer, name string) (b
 	defer cancel()
 	output, err := i.runDiagOutput(queryCtx, sysExe("wsl.exe"), "--list", "--quiet")
 	if err != nil {
-		return false, err
+		return false, &wslDistroListError{cause: err, output: output}
 	}
 	for _, line := range strings.Split(string(normalizeDiagnostic(output)), "\n") {
 		entry := strings.TrimLeft(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "*")), "\ufeff")
@@ -188,6 +188,47 @@ func queryWSLDistroRegistered(ctx context.Context, i *installer, name string) (b
 	}
 	return false, nil
 }
+
+type wslDistroListError struct {
+	cause  error
+	output []byte
+}
+
+func (e *wslDistroListError) Error() string { return e.cause.Error() }
+func (e *wslDistroListError) Unwrap() error { return e.cause }
+
+// Only recognizable absent-WSL/no-distro failures can use the clean-host
+// registry fallback. A generic exit, timeout, or access error stays unknown.
+func knownEmptyWSLListFailure(err error) bool {
+	var listErr *wslDistroListError
+	if !errors.As(err, &listErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	var exitErr interface{ ExitCode() int }
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() == 0 {
+		return false
+	}
+	output := strings.ToLower(string(listErr.output))
+	for _, phrase := range []string{
+		"no installed distributions",
+		"there are no installed distributions",
+		"no distributions are installed",
+		"windows subsystem for linux has not been enabled",
+		"0x8007019e",
+		"没有已安装的分发版",
+		"未安装任何分发版",
+	} {
+		if strings.Contains(output, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+var errWSLGuestProbe = errors.New("FlashServer WSL2 Guest probe failed")
 
 func verifyOwnedWSLGuest(ctx context.Context, opts Options, i *installer) error {
 	if !distroMarkerOwns(opts.Distro) {
@@ -207,7 +248,10 @@ func verifyOwnedWSLGuest(ctx context.Context, opts Options, i *installer) error 
 	}
 	i.printf("Verifying WSL2 Guest for the FlashServer-owned distribution %s\n", opts.Distro)
 	if err := wslRootWithInstaller(ctx, opts, i, "true"); err != nil {
-		return fmt.Errorf("%w: FlashServer distribution %q is WSL2 but its Guest probe failed: %v; the distribution was left unchanged", ErrWSLUnknown, opts.Distro, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: %w: distribution %q is WSL2 but its Guest probe failed: %w; the distribution was left unchanged", ErrWSLUnknown, errWSLGuestProbe, opts.Distro, err)
 	}
 	return nil
 }
@@ -399,7 +443,13 @@ func prepareWSLGuestForInstall(ctx context.Context, opts Options, i *installer, 
 	if err := stepf(out, 1, total, "Checking WSL", func() error {
 		reused, err := checkExistingProductDistroAfterHistory(ctx, opts, i, defaultWSLPolicy)
 		if err != nil {
-			return err
+			if !errors.Is(err, errWSLGuestProbe) {
+				return err
+			}
+			if err := recoverOwnedWSLGuest(ctx, opts, i, defaultWSLPolicy, err); err != nil {
+				return err
+			}
+			reused = true
 		}
 		if reused {
 			i.printf("Existing FlashServer WSL2 Guest is usable; reusing it without package installation or upgrade\n")
@@ -922,7 +972,17 @@ func preflightWSLLocation(ctx context.Context, opts Options, i *installer) error
 	}
 	registered, err := queryWSLDistroRegistered(ctx, i, opts.Distro)
 	if err != nil {
-		return fmt.Errorf("%w: cannot check WSL registration before evaluating --wsl-dir: %v", ErrWSLUnknown, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !knownEmptyWSLListFailure(err) {
+			return fmt.Errorf("%w: cannot check WSL registration before evaluating --wsl-dir: %v", ErrWSLUnknown, err)
+		}
+		if err := verifyCleanWSLInstallTarget(ctx, opts, i); err != nil {
+			return err
+		}
+		i.printf("WSL registration listing is unavailable on a verified unowned target; continuing first-install provisioning\n")
+		return nil
 	}
 	if !registered {
 		return nil
@@ -942,6 +1002,52 @@ func preflightWSLLocation(ctx context.Context, opts Options, i *installer) error
 		return fmt.Errorf("%w: distribution %s has no trusted FlashServer ownership record; no WSL installation was started", ErrWSLUnknown, opts.Distro)
 	}
 	return nil
+}
+
+// verifyCleanWSLInstallTarget is read-only. A failed WSL listing is not proof
+// that the target is absent; its records and registration must agree first.
+func verifyCleanWSLInstallTarget(ctx context.Context, opts Options, i *installer) error {
+	if err := checkDistroMarker(opts.Distro); err != nil {
+		return fmt.Errorf("%w: WSL ownership marker is unreadable or conflicts with %q: %v", ErrWSLUnknown, opts.Distro, err)
+	}
+	if readDistroMarker() != "" {
+		return fmt.Errorf("%w: an owned WSL distribution is recorded but its registration cannot be listed", ErrWSLUnknown)
+	}
+	keepalive := WindowsStatePath("wsl-keepalive.vbs")
+	if info, err := os.Lstat(keepalive); err == nil {
+		if !info.Mode().IsRegular() || legacyDistroFromKeepalive() == "" {
+			return fmt.Errorf("%w: an existing WSL keepalive record cannot be verified", ErrWSLUnknown)
+		}
+		return fmt.Errorf("%w: a legacy FlashServer distribution is recorded but its registration cannot be listed", ErrWSLUnknown)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("%w: cannot inspect the WSL keepalive record: %v", ErrWSLUnknown, err)
+	}
+	if _, present, err := readWSLInstallRecord(); err != nil || present {
+		return fmt.Errorf("%w: WSL install recovery state exists or cannot be read (read=%v)", ErrWSLUnknown, err)
+	}
+	if _, present, err := readWSLImportIntent(); err != nil || present {
+		return fmt.Errorf("%w: Ubuntu import recovery state exists or cannot be read (read=%v)", ErrWSLUnknown, err)
+	}
+	if _, present, err := readMachineWSLGuard(i); err != nil || present {
+		return fmt.Errorf("%w: machine WSL recovery state exists or cannot be read (read=%v)", ErrWSLUnknown, err)
+	}
+	registered, err := resetTargetDistroRegistered(ctx, i, opts.Distro)
+	if err != nil || registered {
+		return fmt.Errorf("%w: target WSL registration exists or cannot be verified (registered=%v read=%v)", ErrWSLUnknown, registered, err)
+	}
+	sid := i.targetSID
+	if sid == "" {
+		sid, err = validateWSLTargetIdentity(i)
+		if err != nil {
+			return err
+		}
+		i.targetSID = sid
+	}
+	packageState, err := queryWSLAppxState(ctx, i, sid)
+	if err != nil || packageState.present && !packageState.healthy {
+		return fmt.Errorf("%w: WSL package state is unknown or unhealthy (%s, read=%v)", ErrWSLUnknown, packageState.detail, err)
+	}
+	return ctx.Err()
 }
 
 // moveDistro verifies the requested location. It never unregisters a distro.

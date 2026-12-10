@@ -328,7 +328,7 @@ begin
     CbSettings.Left := ScaleX(16);
     CbSettings.Top := ScaleY(148);
     CbSettings.Width := ScaleX(508);
-    CbSettings.Caption := '客户端连接设置（保留 WSL 所有权与恢复记录）';
+    CbSettings.Caption := '客户端 API URL（保留 WSL 所有权、恢复记录与日志）';
     CbSettings.Checked := False;
 
     CbDistro := TCheckBox.Create(UninstallForm);

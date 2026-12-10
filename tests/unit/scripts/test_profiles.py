@@ -168,6 +168,7 @@ def test_release_explicit_targets(monkeypatch) -> None:
 
     windows, targets = runner.resolve_profiles(["release"], data, ["windows"], False)
     assert targets == ["windows"]
+    assert "go" in windows[0]["requires"]
     windows_steps = runner.step_entries_to_steps(windows[0]["steps"], 1800)
     assert windows_steps[0].name == "windows-native-setup-go-tests"
     assert windows_steps[0].argv[:4] == [
