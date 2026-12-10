@@ -93,7 +93,7 @@ bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认�
 错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状（`{"type": "error", "error": {"type", "message"}}`）；`register_routes` 自定义路由自行决定错误形状。
 
 - `type` 仅三种：`invalid_request_error`（4xx）、`rate_limit_error`（429）、`server_error`（5xx）。
-- 请求体非法（空 body / 数组 / `null` / 非法 JSON / 字段类型错）→ `400`，**`code: null`、`param: null`** —— 这正是 OpenAI 对无法解析的 body 的返回 —— **不再是 FastAPI 的 `422 {"detail": [...]}`**，且**不回显**请求体中的 `input`。
+- 请求体不是 JSON 对象（空 body / 数组 / `null` / 非法 JSON）→ `400`，**`code: null`、`param: null`** —— 这正是 OpenAI 对无法解析的 body 的返回 —— **不再是 FastAPI 的 `422 {"detail": [...]}`**，且**不回显**请求体中的 `input`。这只覆盖 body 解析；对合法 JSON 的路由级校验会返回各自的 code，并可能带上 `param`。
 - `500` 消息是固定文案，不含异常文本、路径或 traceback；详情只进日志。
 - 每个响应（含 `4xx`/`5xx`）都带 `X-Request-ID`，与日志中的 id 一致。
 - 推理槽位被占时返回 `429`（`type: rate_limit_error`、`code: rate_limit_exceeded`、`Retry-After`）。这是对 OpenAI 过载信号（`503 service_unavailable_error` / `server_is_overloaded`）的**有意偏离**：`429` 让 SDK 抛出 `RateLimitError`，调用方可以直接重试，而不是看到 `InternalServerError`。

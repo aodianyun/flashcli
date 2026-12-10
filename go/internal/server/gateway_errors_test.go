@@ -62,7 +62,7 @@ func TestCustomGatewayRequestBranches(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/v1/custom?model=flashcli-bundle/a:1", strings.NewReader("{"))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
-	if _, _, _, fail := s.customGatewayRequest(rec, req); fail == nil || fail.Code != "invalid_json" {
+	if _, _, _, fail := s.customGatewayRequest(rec, req); fail == nil || !fail.UnparsableBody || fail.Code != "" {
 		t.Fatalf("invalid JSON = %+v", fail)
 	}
 

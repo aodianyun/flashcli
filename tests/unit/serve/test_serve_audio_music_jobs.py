@@ -260,7 +260,7 @@ def test_create_without_id_is_500() -> None:
 
 
 @pytest.mark.parametrize("api", APIS, ids=[a[0] for a in APIS])
-def test_malformed_json_is_invalid_json(api) -> None:  # noqa: ANN001
+def test_unparsable_body_has_no_code_or_param(api) -> None:  # noqa: ANN001
     with client_for([api[0]]) as client:
         response = client.post(
             api[1],
@@ -269,7 +269,8 @@ def test_malformed_json_is_invalid_json(api) -> None:  # noqa: ANN001
         )
         assert response.status_code == 400
         error = response.json()["error"]
-        assert error["code"] == "invalid_json"
+        assert error["code"] is None
+        assert error["param"] is None
         assert error["type"] == "invalid_request_error"
         assert "oops-secret" not in response.text
         # Only JSON and multipart are documented shapes. A urlencoded body has
@@ -280,7 +281,7 @@ def test_malformed_json_is_invalid_json(api) -> None:  # noqa: ANN001
             headers={"content-type": "application/x-www-form-urlencoded"},
         )
         assert urlencoded.status_code == 400
-        assert urlencoded.json()["error"]["code"] == "invalid_json"
+        assert urlencoded.json()["error"]["code"] is None
 
 
 @pytest.mark.parametrize("api", APIS, ids=[a[0] for a in APIS])

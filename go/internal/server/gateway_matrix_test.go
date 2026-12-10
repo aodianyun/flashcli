@@ -76,6 +76,32 @@ func assertGatewayError(t *testing.T, rec *httptest.ResponseRecorder, wantStatus
 	if errObj["code"] != wantCode {
 		t.Fatalf("error = %v, want code %q", body["error"], wantCode)
 	}
+	if param, ok := errObj["param"]; !ok || param != nil {
+		t.Fatalf("error = %v, want param null", body["error"])
+	}
+}
+
+// assertUnparsableBody checks OpenAI's shape for a body that is not JSON: code
+// and param are both null, so a gateway branches on the status, not a code.
+func assertUnparsableBody(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("invalid error body: %v (%s)", err, rec.Body.String())
+	}
+	errObj, _ := body["error"].(map[string]any)
+	if errObj["type"] != "invalid_request_error" {
+		t.Fatalf("error = %v, want invalid_request_error", body["error"])
+	}
+	if code, ok := errObj["code"]; !ok || code != nil {
+		t.Fatalf("error = %v, want code null", body["error"])
+	}
+	if param, ok := errObj["param"]; !ok || param != nil {
+		t.Fatalf("error = %v, want param null", body["error"])
+	}
 }
 
 func TestGatewayJSONRouteMatrix(t *testing.T) {
@@ -256,7 +282,7 @@ func TestGatewayJSONValidationIncludesOversizeBody(t *testing.T) {
 		gatewayInspect(caps, gpuManifest(t)))
 
 	rec := postGateway(t, s, "/v1/chat/completions", "application/json", []byte(`{"model":`))
-	assertGatewayError(t, rec, http.StatusBadRequest, "invalid_json")
+	assertUnparsableBody(t, rec)
 
 	rec = postGateway(t, s, "/v1/chat/completions", "application/json", []byte(`{}`))
 	assertGatewayError(t, rec, http.StatusBadRequest, "model_required")

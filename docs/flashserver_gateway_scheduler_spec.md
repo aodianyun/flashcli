@@ -373,6 +373,12 @@ client -> /v1/<route> {model: namespace/model}
 - Client disconnect cancels the upstream request and releases the lease.
 - Standard routes validate the route capability; custom paths skip that check
   but still take a lease so the model cannot be evicted mid-request.
+- A body that cannot be parsed as JSON returns `400` with `code: null` and
+  `param: null` (OpenAI's own shape for an unparsable body); the gateway cannot
+  select a model from it, so it stops before model resolution. Every
+  OpenAI-envelope error the gateway writes carries the four keys
+  (`message`/`type`/`param`/`code`, plus `model` and `job_id` when known) and
+  never fills `param`.
 - The response `model` field echoes the requested model id for JSON and SSE
   payloads when it is a string. The resolved bundle ref is used internally and is
   never returned by the gateway (no response header). `GET /api/v1/models`
@@ -428,7 +434,7 @@ Error body:
 
 ```json
 {"error":{"message":"model is being preloaded","type":"server_busy",
-  "code":"model_preparing","model":"namespace/model","job_id":"..."}}
+  "code":"model_preparing","param":null,"model":"namespace/model","job_id":"..."}}
 ```
 
 `Retry-After` policy (integer seconds, never `0`):

@@ -209,7 +209,8 @@ def _mount(app: FastAPI, engine: Any, gate: InferenceGate, api: _JobAPI) -> None
                     400,
                     {
                         "message": "The request body is not valid JSON for this endpoint.",
-                        "code": "invalid_json",
+                        "param": None,
+                        "code": None,
                     },
                 ) from None
             if not isinstance(body, dict):

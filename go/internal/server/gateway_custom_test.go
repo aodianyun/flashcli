@@ -207,7 +207,7 @@ func TestGatewayCustomNonObjectJSONBodyUsesQueryModel(t *testing.T) {
 	}
 
 	rec = postGateway(t, s, "/v1/ocr", "application/json", []byte(`{`))
-	assertGatewayError(t, rec, http.StatusBadRequest, "invalid_json")
+	assertUnparsableBody(t, rec)
 
 	rec = postGateway(t, s, "/v1/ocr", "application/json", []byte(`{"model":123}`))
 	assertGatewayError(t, rec, http.StatusBadRequest, "invalid_model")

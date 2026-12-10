@@ -331,6 +331,10 @@ client -> /v1/<route> {model: namespace/model}
 - 客户端断开时取消上游并释放 lease。
 - 标准路由校验路由 capability；custom path 跳过该检查，但仍然获取 lease，
   避免请求进行中模型被驱逐。
+- 请求体不是合法 JSON 时返回 `400`，**`code: null`、`param: null`**（OpenAI 对无法解析
+  body 的原始形状）；网关无法从中选择模型，因此在模型解析前终止。网关写出的 OpenAI
+  信封错误统一带齐四个键（`message`/`type`/`param`/`code`，已知时附加 `model`、`job_id`），
+  且从不填 `param`。
 - JSON 和 SSE 响应中的 `model` 为字符串时回显请求的 model id。解析后的 bundle ref
   仅在内部使用，网关不通过任何响应头返回；`GET /api/v1/models` 只以展示字段
   `bundle_ref` 暴露。超过网关 body 上限的 JSON 响应会直接流式透传，不再缓冲或截断。
@@ -377,7 +381,7 @@ auto-pull 不应无限阻塞首个推理请求：
 
 ```json
 {"error":{"message":"model is being preloaded","type":"server_busy",
-  "code":"model_preparing","model":"namespace/model","job_id":"..."}}
+  "code":"model_preparing","param":null,"model":"namespace/model","job_id":"..."}}
 ```
 
 `Retry-After` 策略（整数秒，不能为 0）：
