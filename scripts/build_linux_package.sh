@@ -284,7 +284,7 @@ build_deb() {
   # immediately even when an existing icon-theme.cache is present; without them
   # a minimal desktop image can keep showing a generic icon. desktop-file-utils
   # keeps the application database in sync.
-  local depends="adduser, ca-certificates, systemd, pkexec | policykit-1, xdg-utils, desktop-file-utils, hicolor-icon-theme, gtk-update-icon-cache, fonts-noto-cjk, $(ui_depends "$debroot/usr/bin/flashcli-desktop"), libx11-6, libxkbcommon0, libwayland-client0, libgl1, libfontconfig1"
+  local depends="adduser, ca-certificates, systemd, acl, pkexec | policykit-1, xdg-utils, desktop-file-utils, hicolor-icon-theme, gtk-update-icon-cache, fonts-noto-cjk, $(ui_depends "$debroot/usr/bin/flashcli-desktop"), libx11-6, libxkbcommon0, libwayland-client0, libgl1, libfontconfig1"
   local recommends="polkitd, xdg-desktop-portal, xdg-desktop-portal-gtk"
   # Replace the legacy headless package so an upgrade cannot leave two runtimes
   # and two service definitions behind.

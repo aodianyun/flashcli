@@ -61,6 +61,29 @@ sudo /usr/lib/flashserver/flashserver-setup --backend native \
 `sudo` 组成员（以及 `$SUDO_USER`）加入该组；组成员关系对新会话生效，安装后需注销并
 重新登录一次。其他桌面用户可执行 `sudo usermod -aG flashcli <user>` 加入。
 
+### 数据访问
+
+运行时使用独立账户，默认读不到用户 home 里的文件。在本机 Linux 桌面上，**首次启动
+对话框**（以及之后的 **设置 → 数据访问**）会以 POSIX ACL 授权该账户访问。对话框默认
+授权整个用户目录（**读写**）；用户可改为只读、指定目录（每个目录可单独选择只读/读写），
+或暂不授权。授权由桌面端以登录用户身份执行 `setfacl`；`flashserver` 从不修改权限，只
+通过仅 loopback 的 `GET /api/v1/access/capabilities` 与
+`POST /api/v1/access/check` 报告结果。`acl` 包是桌面包的依赖。选择只记录一次，之后
+不再弹窗；后续修改在设置页完成。
+
+- 授权写在用户文件上，包升级和运行时重装都不会丢失；桌面端打开设置页时会复查。
+- 已授权目录下新建的文件会继承默认 ACL；从别处移动进来的文件会保留自己的 ACL，
+  若模型报 `permission denied`，重新应用一次授权。
+- 只修改属于登录用户的条目。`sudo` 留下的 root 文件、以 root 解压的应用等会被跳过，
+  不会让整次授权失败；这些文件仍可能凭自身权限被读取。
+- ACL 需要 ext4/xfs/btrfs 等支持 ACL 的文件系统；exFAT/NTFS 挂载不支持。授权使用
+  `find -xdev`，只作用于同一文件系统。
+- 该功能仅限本机桌面：连接远程 daemon 的客户端不会显示，需改用上传文件。只共享
+  必要的最小目录：任何能调用本机 API 的客户端都能引用已授权路径，模型也能读取其中
+  全部内容。读写授权还会允许模型创建、修改或删除这些文件（包括隐藏配置），因此优先
+  使用只读或专门的数据目录。
+- 撤销设置会立即移除 ACL。
+
 AMD GPU 仅支持**原生 Linux**。安装支持该 GPU `gfx` 目标的 ROCm（gfx1151 类 APU
 已在 ROCm 10.2 上验证），确保 `/dev/kfd` 和 `/dev/dri` 对 `flashserver` 服务账户可见
 （加入 `video`/`render` 组），并使用带 `gfx...-rocm...` cell 的 bundle。AMD WSL 暂不支持。
