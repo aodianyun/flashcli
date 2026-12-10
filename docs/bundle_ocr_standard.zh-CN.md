@@ -593,7 +593,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 400 | `private_image_url` | URL 指向私网/loopback（未开启 allow_private） |
 | 400 | `unsupported_image_type` | 非图片内容类型 |
 | 400 | `image_fetch_failed` | 下载失败/超时 |
-| 400 | `invalid_json` | 请求体不是 JSON 对象 |
+| 400 | `null` | 请求体不是 JSON 对象（`param` 同样为 `null`） |
 | 400 | `unsupported_parameter` | `n`、`tools`、`response_format`、未知 part 等 |
 | 400 | `too_many_images` | 超过 `max_images` |
 | 400 | `batch_too_large` | 超过 `max_batch` |

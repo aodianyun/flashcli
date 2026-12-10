@@ -614,7 +614,7 @@ Unknown `ocr` keys return 400 (so typos never fail silently).
 | 400 | `private_image_url` | URL points to a private/loopback address (allow_private not enabled) |
 | 400 | `unsupported_image_type` | Non-image content type |
 | 400 | `image_fetch_failed` | Download failed/timed out |
-| 400 | `invalid_json` | Request body is not a JSON object |
+| 400 | `null` | Request body is not a JSON object (`param` is also `null`) |
 | 400 | `unsupported_parameter` | `n`, `tools`, `response_format`, unknown part, etc. |
 | 400 | `too_many_images` | Exceeds `max_images` |
 | 400 | `batch_too_large` | Exceeds `max_batch` |

@@ -220,6 +220,7 @@ Gateway scheduling/validation errors use the OpenAI shape:
   "error": {
     "message": "model is being preloaded",
     "type": "server_busy",
+    "param": null,
     "code": "model_preparing",
     "model": "thinkingmachines/Inkling-2-Mini",
     "job_id": "job_..."
@@ -231,7 +232,8 @@ Gateway scheduling/validation errors use the OpenAI shape:
 |---|---|
 | `message` | Human-readable message |
 | `type` | `invalid_request_error` / `server_busy` / `server_error`, etc. |
-| `code` | Machine-readable code |
+| `param` | Always `null` on gateway-written errors: the gateway never points at one field |
+| `code` | Machine-readable code; `null` when the body cannot be parsed (OpenAI's shape) |
 | `model` | The request's model value (may be omitted) |
 | `job_id` | Background job id (may appear with `model_preparing`) |
 
@@ -1202,7 +1204,7 @@ the bundle only raises `400`/`413`.
 | Non-empty `instructions` / `stream_format: "sse"` | 400 | `unsupported_parameter` / `unsupported_value` |
 | Reference audio above 10 MiB | 413 | `request_too_large` |
 | Model/GPU failure | 500 | `server_error` with a fixed message |
-| Unparseable request body | 400 | `invalid_json` (host-produced; the TTS engine never returns `422`) |
+| Unparseable request body | 400 | `code: null`, `param: null` (host-produced; the TTS engine never returns `422`) |
 | Model resolution failure before the bundle | 422 | `model_not_resolvable` (host-produced; see §8.1) |
 
 `429 rate_limit_error` is the host's inference-slot gate; `401`, `404 model_not_found`,
@@ -1799,7 +1801,7 @@ Rules:
 | 400 | `private_image_url` | Private/loopback address not allowed |
 | 400 | `unsupported_image_type` | Non-image content |
 | 400 | `image_fetch_failed` | Download failed/timed out |
-| 400 | `invalid_json` | Body is not a JSON object |
+| 400 | `null` | Body is not a JSON object (`param` is also `null`) |
 | 400 | `unsupported_parameter` | `n`, `tools`, `response_format`, unknown part, etc. |
 | 400 | `too_many_images` | Exceeds `max_images` |
 | 400 | `batch_too_large` | Exceeds `max_batch` |
@@ -2234,7 +2236,7 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 400 | `model_conflict` | Body/form and query `model` differ |
 | 400 | `unsupported_capability` | Model does not declare the route capability |
 | 400 | `model_not_servable` | Bundle has no serve entry |
-| 400 | `invalid_json` | Invalid JSON body |
+| 400 | `null` | Unparsable body (`param` is also `null`; no code is invented) |
 | 400 | `invalid_multipart` | Invalid multipart body |
 | 404 | `model_not_found` | Model unavailable |
 | 404 | `not_found` | Unknown reserved path |
@@ -2263,10 +2265,10 @@ return the child serve's errors, notably `429 rate_limit_exceeded`
 | Image generation | `invalid_request_error` (invalid/unsupported field or extension), `request_too_large`, `rate_limit_error`, generic `500` |
 | Video generation | `invalid_request_error`, `request_too_large`, `404` unknown/expired job, `rate_limit_error`, generic `500` |
 | ASR | `invalid_request_error`, `model_not_found`, `audio_too_long`, `unsupported_parameter`, `inference_failed`, `model_overloaded` |
-| TTS | `missing_required_parameter`, `invalid_value`, `string_above_max_length`, `request_too_large`, `unsupported_value`, `unsupported_parameter`, `invalid_json`, `server_error` (single OpenAI envelope) |
+| TTS | `missing_required_parameter`, `invalid_value`, `string_above_max_length`, `request_too_large`, `unsupported_value`, `unsupported_parameter`, `server_error` (single OpenAI envelope) |
 | Audio separation | `invalid_input`, `unsupported_audio_format`, `unsupported_stem`, `unsupported_separation_capability`, `file_not_found`, `separation_failed` |
 | Video erase | `video_required`, `mask_required`, `unsupported_parameter`, `invalid_video`, `invalid_image`, `invalid_archive`, `invalid_media_url`, `private_media_url`, `local_media_paths_disabled`, `local_media_outside_root`, `invalid_api_key`, `job_not_found`, `file_not_found`, `media_too_large`, `frames_limit_exceeded`, `pixels_limit_exceeded`, `inline_limit_exceeded`, `server_busy`, `not_ready`, `request_timeout`, `internal_error` |
-| OCR | `image_required`, `invalid_image`, `invalid_image_source`, `local_image_paths_disabled`, `local_image_outside_root`, `image_not_found`, `invalid_image_url`, `private_image_url`, `unsupported_image_type`, `image_fetch_failed`, `invalid_json`, `unsupported_parameter`, `too_many_images`, `batch_too_large`, `duplicate_id`, `invalid_api_key`, `image_too_large`, `server_busy`, `not_ready`, `internal_error` |
+| OCR | `image_required`, `invalid_image`, `invalid_image_source`, `local_image_paths_disabled`, `local_image_outside_root`, `image_not_found`, `invalid_image_url`, `private_image_url`, `unsupported_image_type`, `image_fetch_failed`, `unsupported_parameter`, `too_many_images`, `batch_too_large`, `duplicate_id`, `invalid_api_key`, `image_too_large`, `server_busy`, `not_ready`, `internal_error` |
 
 ---
 
