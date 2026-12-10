@@ -42,7 +42,8 @@ Rules:
 ## 3. Authority
 
 - **Specs** in `docs/` describe required behavior. Code, tests, and plans must
-  not contradict them. A behavior change requires a spec update first.
+  not contradict them. A behavior change requires the authoritative spec update
+  in the same change (§7).
 - **Plans** in `docs/plans/` describe delivery order, milestones, tests, and
   exit criteria. They may be adjusted without changing the contract; when a
   plan and a spec disagree, the spec wins.
@@ -78,7 +79,38 @@ Rules:
   criteria, and compliance rules.
 - Do not duplicate a spec inside a plan; link to it.
 
-## 7. Contract documentation sync
+## 7. Behavior and contract documentation sync
+
+An observable behavior change is not complete until its authoritative
+documentation is updated in the same PR. This applies to code, scripts,
+manifests, installers, and desktop behavior, not only HTTP.
+
+| Change | Authoritative docs to update (with `.zh-CN.md` mirrors) |
+|---|---|
+| HTTP gateway/management endpoint, schema, status code, header, or limit | `go/internal/server/openapi.yaml` (single source), `docs/flashserver-api.md`, and the owning spec (for example `docs/flashserver_gateway_scheduler_spec.md`) |
+| CLI command, flag, output, exit code, or cache semantics | `docs/cli_guide.md`, plus `README.md` when user-facing |
+| Scheduler, placement, lifecycle, or admission | `docs/flashserver_gateway_scheduler_spec.md`; update the plan only when delivery order changes |
+| Desktop behavior, preferences, or startup parameters | `docs/flashserver-desktop.md`, `desktop/README.md` |
+| Bundle protocol, serve ABI, manifest, or category behavior | `docs/bundle_serve_protocols.md`, `docs/bundle_publish_standard.md`, the category standard, and bundle `README`/`BUILD` |
+| Device identity, telemetry, or outbound reports | `docs/device_identity_spec.md` |
+| Install/upgrade, port, env var, package, or release asset | `docs/installer_usage.md`, `docs/environment.md`, `docs/release_assets.md` |
+| Architecture, shared modules, or ownership boundary | `docs/architecture.md`, `docs/module_layers.md` |
+| Any other behavior | Its authoritative spec/standard; if none exists, add or extend one |
+
+Rules:
+
+- A behavior change with no authoritative doc update is an incomplete change;
+  do not merge it with only code and tests.
+- Update the English document and its `.zh-CN.md` mirror in the same change;
+  keep headings, tables, and code blocks aligned.
+- Remove or rewrite outdated text instead of layering a contradiction.
+- Do not duplicate a spec in an API reference or guide; link to the owner.
+- When a new public surface is added, add it to this table (or the owning
+  standard) so the next change has an obvious target.
+- Reviewers must check the mapping against the diff; a doc claim that
+  contradicts code is a defect even if the doc was not touched.
+
+### 7.1 HTTP contract
 
 - `go/internal/server/openapi.yaml` is the **single** source of truth for the
   HTTP contract. It is embedded in the daemon and served at `/openapi.yaml`.
@@ -99,6 +131,6 @@ Rules:
 - [ ] `docs/README.md` and `docs/README.zh-CN.md` updated.
 - [ ] Relative links resolve from the file's directory.
 - [ ] Spec/plan authority is clear (§3).
-- [ ] Contract docs synced per §7 (OpenAPI copy, API index, console reference).
+- [ ] Behavior/contract docs synced per §7 (authoritative doc, OpenAPI source, API reference, and zh-CN mirror).
 - [ ] Outdated content removed or corrected.
 - [ ] Links checked; no broken paths.

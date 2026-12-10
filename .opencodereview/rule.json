@@ -58,6 +58,11 @@
       "merge_system_rule": true
     },
     {
+      "path": "{go,flashcli-bundle/src,desktop,scripts,installer,bundles}/**",
+      "rule": "## Observable behavior changes update the authoritative docs\n\n- An observable behavior change (API, CLI, scheduler/placement, desktop, bundle protocol/manifest, device identity, install/env, architecture) is incomplete without an update to its authoritative doc and `.zh-CN.md` mirror in the same PR. Use the mapping in `docs/documentation_standard.md` §7; do not duplicate it here.\n- Review the mapped doc claims against the implementation: status codes, defaults, limits, paths, field names, and error codes. A code/test-only behavior change, or a doc claim that contradicts code, is a required change. Docs-only changes follow `docs/documentation_standard.md` §8.",
+      "merge_system_rule": true
+    },
+    {
       "path": "docs/**/*.md",
       "rule": "## Documentation standard (docs/)\n\n- Every English document needs a same-directory `.zh-CN.md` mirror updated in the same change, except generated or third-party files. Keep structure aligned; translate prose, not identifiers, paths, or command output. A missing mirror or a one-sided edit is a required change.\n- Every document is listed in `docs/README.md` and `docs/README.zh-CN.md` with purpose and audience.\n- Naming is lowercase snake_case, preferring `*_spec.md`, `*_standard.md`, `*_guide.md`, `*-api.md`, `plans/*_plan.md`. Existing exceptions (`architecture.md`, `module_layers.md`, `runtime-matrix.md`, `flashserver-install.md`, `bundle_serve_protocols.md`, ...) are not violations; flag only a new file that matches no documented pattern.\n- `docs/plans/` is matched by `.gitignore` (`plans`): a new plan needs `git add -f` plus its `.zh-CN.md` mirror and index rows.\n- `docs/archive/` is frozen history: do not require updates and do not delete it as \"outdated\".\n- One concept per document, no duplicated spec, the spec wins over code, and relative links resolve from the file's directory and never point at `dist/` or an external clone.",
       "merge_system_rule": true

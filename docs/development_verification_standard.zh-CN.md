@@ -218,12 +218,19 @@ release profile 还要求 HEAD 在 `origin/dev` 上（`dev` 只接受 PR）才�
 
 | 变更 | 必须处理 |
 |---|---|
+| 任何可观察的行为变更 | 在同一次变更中按 [documentation_standard.zh-CN.md](documentation_standard.zh-CN.md#7-行为与契约文档同步) 的映射更新权威文档与 `.zh-CN.md` 镜像；只带代码和测试是不完整的变更。 |
 | HTTP API（`/v1/*`、`/api/v1/*`） | 更新 `go/internal/server/openapi.yaml`（**唯一**契约，嵌入并通过 `/openapi.yaml` 提供）；更新 `docs/flashserver-api.md` + `.zh-CN.md`（`/docs` 会自动渲染契约）、桌面调用方和验收/单元测试；grep 旧路径并确认返回 404。 |
 | CLI 命令/参数 | 命令帮助 + CLI 测试；命令面变化时更新 `tests/contract/conformance/test_command_parity.py`。 |
 | 桌面行为 | `desktop/README.md`、`docs/flashserver-desktop.md` + `.zh-CN.md`、`cargo test`；UI 变化运行 `desktop` profile。 |
 | Bundle manifest / 执行 ABI | 权威 spec + `.zh-CN.md`、bundle `README`/`BUILD`、`flashcli bundle validate`、conformance fixtures。 |
 | 调度 / 网关放置 | `docs/flashserver_gateway_scheduler_spec.md` + `.zh-CN.md`；运行 `gateway`，有硬件时运行 `scheduler`。 |
 | 纯文档 | [documentation_standard.zh-CN.md](documentation_standard.zh-CN.md) 检查清单。 |
+
+不要只带代码和测试提交行为变更：权威文档与中文镜像都属于同一次变更。映射见
+[documentation_standard.zh-CN.md §7](documentation_standard.zh-CN.md#7-行为与契约文档同步)；例如
+CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调度 spec，桌面行为更新
+`docs/flashserver-desktop.md`。Reviewer 必须把文档描述与实现对照（状态码、默认值、限制、
+路径和错误码）；文档与代码矛盾本身就是缺陷，即使本次没有改到该文档。
 
 不要只改 handler 和单元测试就提交 API 变更：OpenAPI 契约、API 索引、控制台参考页、
 桌面调用方和中文镜像都属于同一次变更。
@@ -275,7 +282,7 @@ release profile 还要求 HEAD 在 `origin/dev` 上（`dev` 只接受 PR）才�
       可运行 `release --gpu`）。
 - [ ] 桌面端变更运行 `cargo test`；`desktop` profile（含默认多模型流程）需要
       GPU 和两个已缓存 serve 模型。
-- [ ] 契约文档和中文镜像已更新；删除的端点返回 404。
+- [ ] 每个行为变更都更新了权威文档与中文镜像（documentation_standard §7）；删除的端点返回 404。
 - [ ] 没有提交过期的 `dist/go` 二进制、密钥、权重或构建产物。
 - [ ] 提交是按逻辑拆分的 Conventional Commits；分支已 rebase 到 `dev`。
 - [ ] 文档链接可解析，新文档已加入 `docs/README.md` 索引。
