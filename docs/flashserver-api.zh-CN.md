@@ -187,8 +187,9 @@ curl -H 'Content-Type: application/json' \
 ## 清理语义
 
 - **共享缓存**（`~/.flashcli/cache`、`python`、`tools`，以及旧设备或无法识别旧 marker
-  的模型缓存）—— `POST /api/v1/storage/clean {"targets":["cache"]}`（CLI：
-  `flashcli cache clean`）。`GET /api/v1/storage` 将该部分模型缓存单独列为
+  的模型缓存）—— `POST /api/v1/storage/clean {"targets":["cache"]}`。
+  CLI 的 `flashcli cache clean` 只删除 `cache`/`python`/`tools`：它没有设备身份，
+  因此刻意把 `stale_models` 留给 daemon/API。`GET /api/v1/storage` 将该部分模型缓存单独列为
   `stale_models` rollup 行；其字节已包含在 `bundles`/`models`/`runtimes` 中，客户端应单独
   展示且不重复计入总量。`targets:["stale_models"]` 只删除这部分模型数据；仍被当前设备
   引用的资产会保留。

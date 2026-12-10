@@ -116,7 +116,7 @@ Layout: `go/cmd/{flashcli,flashserver,flashserver-setup,flashserver-agent}` (ent
 - Do **not** add a second marker walker, weights-readiness check, directory-size walker, or cleanup path resolver under `go/internal/cli` or `go/internal/server`.
 - Implement new behavior in `host`, then call it from both frontends. Keep only presentation (flags, tables, prompts, HTTP handlers) in the frontend.
 - Add/extend tests in `go/internal/host` and the relevant CLI command tests (`du`, `models list`, `bundle clean`). `go test ./...` must pass.
-- `flashcli cache clean` removes only the shared cache group (downloads, base Python, uv) and matches `/v1/storage/clean {"targets":["cache"]}`. Model bundles/weights/runtimes belong to `flashcli bundle clean` / `/v1/models/clean`; shared weights/runtime stay while another cached ref references them.
+- `flashcli cache clean` removes only the shared tooling group (downloads, base Python, uv/m314dl). The API target `cache` additionally cleans device-scoped `stale_models`; the CLI has no device identity, so model bundles/weights/runtimes belong to `flashcli bundle clean` / `/v1/models/clean`; shared weights/runtime stay while another cached ref references them.
 
 Architecture rule: [docs/architecture.md](docs/architecture.md) → Shared host and service modules; placement checklist: [docs/module_layers.md](docs/module_layers.md).
 
@@ -346,7 +346,7 @@ Procedure:
 
    Bundle re-exec runs ``python -m flashcli_bundle.infer`` inside the bundle venv. Tests: ``tests/contract/conformance/`` and ``tests/unit/runtime/``. **Do not** prepend host ``site-packages`` or pip-install ``flashcli`` into bundle venvs.
 
-4. **Preset refs** — Upload to [FlashHub](https://flashhub.top); document the ref in the bundle README (and BUILD for maintainers). No bundled catalog file.
+4. **Bundle refs** — Upload to [FlashHub](https://flashhub.top); document the ref in the bundle README (and BUILD for maintainers). No bundled catalog file.
 5. **Docs** — Update English docs when behavior or release workflow changes. Mirror important changes in `*.zh-CN.md` when applicable. Verification is defined by [development_verification_standard.md](docs/development_verification_standard.md) and [release_verification_standard.md](docs/release_verification_standard.md); do not duplicate their tiers or checklists elsewhere.
 6. **Comments** — New code comments and script headers in English.
 7. **Commits** — Follow the [Git workflow](#git-workflow) section: Conventional Commits (`type(scope): imperative`), **one logical change per commit**, no pushed-history rewrites.
@@ -385,7 +385,7 @@ App management is part of this contract:
 
 **Not shared (keep it in the frontend):** HTTP/auth/jobs/websocket, CLI flags/prompts/output formatting, Manager slot/VRAM/owner admission vs. the CLI's single-process launch, daemon restore scheduling/telemetry, desktop UI, and any other frontend-specific orchestration. The test is simple: if both sides must make the *same decision about the same on-disk state or model readiness*, share it; if it is UX, scheduling policy, or presentation, do not force it into a shared package. Adapters (Launcher/Stopper/Log hooks) may differ.
 
-## Adding a new bundle / preset ref
+## Adding a new bundle / bundle ref
 
 1. Copy structure from `bundles/pi05_libero/`, `bundles/groot_n16/`, `bundles/groot_n17/`, or `bundles/higgs_audio/`.
 2. Add a v4 `flashcli-bundle.json` (`format_version: 4`, **protocol_version 1**) with `defaults` + `environments`, entry modules, `release-matrix.env`, `_bundle_build.sh`.

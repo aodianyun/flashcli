@@ -4,7 +4,7 @@
 
 **Production CLI for shipping [FlashRT](https://github.com/flashrt-project/FlashRT) inference.**
 
-One install, one preset name — flashcli resolves the right native runtime for your GPU, fetches a versioned **Model Bundle** from FlashHub, installs its Python dependencies, caches weights, and runs **`run`** (inference) or **`serve`** (OpenAI/Anthropic-compatible HTTP) without hand-wiring FlashRT, CUDA tags, or pip matrices.
+One install, one bundle ref — flashcli resolves the right native runtime for your GPU, fetches a versioned **Model Bundle** from FlashHub, installs its Python dependencies, caches weights, and runs **`run`** (inference) or **`serve`** (OpenAI/Anthropic-compatible HTTP) without hand-wiring FlashRT, CUDA tags, or pip matrices.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install.sh | sh
@@ -125,8 +125,8 @@ API: [docs/flashserver-api.md](docs/flashserver-api.md).
 
 | Role | Read in order |
 |------|----------------|
-| **End user** | This README (install + run) → bundle [README](bundles/README.md) → [environment.md](docs/environment.md) |
-| **Integrator** | [FlashHub](https://flashhub.top) → [model_bundle_standard.md](docs/model_bundle_standard.md) — preset ref syntax |
+| **End user** | This README (install + run) → [cli_guide.md](docs/cli_guide.md) → bundle [README](bundles/README.md) → [environment.md](docs/environment.md) |
+| **Integrator** | [FlashHub](https://flashhub.top) → [model_bundle_standard.md](docs/model_bundle_standard.md) — bundle ref syntax |
 | **Bundle author** | [bundle_publish_standard.md](docs/bundle_publish_standard.md) → [flashcli-bundle/README.md](flashcli-bundle/README.md) |
 | **Desktop / local server** | [flashserver.md](docs/flashserver.md) — Windows/Linux installers, desktop client, local console, HTTP API ([openapi.yaml](go/internal/server/openapi.yaml)) |
 

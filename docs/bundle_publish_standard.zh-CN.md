@@ -178,7 +178,7 @@ native `.so` 直接从 runtime 目录查找，请直接放在该目录下，不�
 | 模型权重 checkpoint | 由 manifest `weights` / `extra_weights` 声明外部拉取 |
 | 顶层 `runtime`、`variants`、`backends`、`entries` | v4 使用 `environments`；这些字段不属于 v4 |
 
-### 2.6 Preset ref（供集成方参考）
+### 2.6 Bundle ref（供集成方参考）
 
 ```text
 flashcli-bundle/<name>:<version>
@@ -635,7 +635,7 @@ engine 模式下，`model` 是不透明字段：host 从不保证它等于 bundl
 |------|------|------|
 | `FLASHCLI_CHECKPOINT` | script | 主权重绝对路径 |
 | `FLASHCLI_BUNDLE_ROOT` | script | bundle 根绝对路径 |
-| `FLASHCLI_PRESET` | script | preset ref 字符串 |
+| `FLASHCLI_PRESET` | script | bundle ref 字符串 |
 | `FLASHCLI_EXTRA_WEIGHT_<KEY>` | script | `extra_weights.<key>` 绝对路径 |
 | manifest `env` / `defaults.env` | engine | 作者定义；支持 `{models_dir}`、`{bundle_root}` |
 

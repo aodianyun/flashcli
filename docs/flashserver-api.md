@@ -233,7 +233,9 @@ curl -H 'Content-Type: application/json' \
 
 - **Shared cache** (`~/.flashcli/cache`, `python`, `tools`, plus cached model data
   from another device or unidentifiable legacy markers) —
-  `POST /api/v1/storage/clean {"targets":["cache"]}` (CLI: `flashcli cache clean`).
+  `POST /api/v1/storage/clean {"targets":["cache"]}`.
+  The CLI's `flashcli cache clean` removes only `cache`/`python`/`tools`: it has
+  no device identity and deliberately leaves `stale_models` to the daemon/API.
   `GET /api/v1/storage` reports that model data as its own `stale_models` rollup
   row; its bytes are already inside `bundles`/`models`/`runtimes`, so clients show
   it separately and do not add it to the total. `targets:["stale_models"]` removes

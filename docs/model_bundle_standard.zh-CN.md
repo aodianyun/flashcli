@@ -1,8 +1,8 @@
-# Model Bundle — preset ref 与运行时流程
+# Model Bundle — bundle ref 与运行时流程
 
 <p align="right"><a href="model_bundle_standard.md">English</a> · <strong>简体中文</strong></p>
 
-面向 **集成方** 对接 preset 与 FlashHub。manifest、entry、`.so` 完整规范 → **[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)**。
+面向 **集成方** 对接 bundle ref 与 FlashHub。manifest、entry、`.so` 完整规范 → **[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)**。
 
 ## 从 FlashHub 发现 bundle
 
@@ -10,7 +10,7 @@
 
 `flashcli models list` 按 bundle ref（`namespace/bundle:version`）显示**本机已缓存**的 bundle 及其 bundle/运行时/权重磁盘占用（在 `run`、`serve`、`pull` 或 `bundle sync` 之后），并标注共享权重。它是 CLI 缓存视图，不是 flashserver 的模型列表。
 
-## Preset ref（FlashHub）
+## Bundle ref（FlashHub）
 
 ```text
 namespace/bundle:version
@@ -72,7 +72,7 @@ host 先匹配精确 `environments.<env>` key；没有精确匹配时，再按 f
 
 `flashcli pull <ref>` 执行步骤 1–6，不进入推理。首次 `flashcli run` / `serve` 在 cache 为空时也会自动执行 1–6。
 
-`flashcli bundle sync <ref>` 仅预拉 FlashHub 目录树（不含权重）。
+`flashcli bundle sync <ref>` 预拉 FlashHub 目录树并准备运行时（不含权重）。
 
 **环境与权重来源**（`flashcli models show <ref>`）：host 从 `flashcli-bundle.json` 中精确 environment 或 fallback 选择；weights 的 `source`/`repo`/`revision` 来自同一 manifest。多个 environment 可共享一个 runtime 目录。
 

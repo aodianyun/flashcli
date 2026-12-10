@@ -183,7 +183,7 @@ Pack/build tooling owns this pruning: bundle build scripts MUST stage a minimal 
 | Model weight checkpoints | Declared in manifest `weights` / `extra_weights`; fetched externally |
 | Top-level `runtime`, `variants`, `backends`, `entries` | v4 uses `environments`; these fields are not part of v4 |
 
-### 2.6 Preset refs (for integrators)
+### 2.6 Bundle refs (for integrators)
 
 ```text
 flashcli-bundle/<name>:<version>
@@ -654,7 +654,7 @@ In `serve`, script mode owns the HTTP server, routes, SSE/WS, and protocol; the 
 |----------|------|-------------|
 | `FLASHCLI_CHECKPOINT` | script | Absolute main-weights directory |
 | `FLASHCLI_BUNDLE_ROOT` | script | Absolute bundle root |
-| `FLASHCLI_PRESET` | script | Preset ref string |
+| `FLASHCLI_PRESET` | script | Bundle ref string |
 | `FLASHCLI_EXTRA_WEIGHT_<KEY>` | script | Absolute path for `extra_weights.<key>` |
 | manifest `env` / `defaults.env` | engine | Author-defined keys; supports `{models_dir}`, `{bundle_root}` |
 

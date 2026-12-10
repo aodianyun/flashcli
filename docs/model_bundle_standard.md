@@ -1,8 +1,8 @@
-# Model Bundle — preset ref and runtime flow
+# Model Bundle — bundle ref and runtime flow
 
 <p align="right"><strong>English</strong> · <a href="model_bundle_standard.zh-CN.md">简体中文</a></p>
 
-For **integrators** wiring presets to FlashHub. Full manifest / entry / `.so` spec → **[bundle_publish_standard.md](bundle_publish_standard.md)**.
+For **integrators** wiring bundle refs to FlashHub. Full manifest / entry / `.so` spec → **[bundle_publish_standard.md](bundle_publish_standard.md)**.
 
 ## Discovering bundles (FlashHub)
 
@@ -10,7 +10,7 @@ Published Model Bundles live on **[FlashHub](https://flashhub.top)**. Pick a rep
 
 `flashcli models list` shows **locally cached** bundles by bundle ref (`namespace/bundle:version`) with bundle/runtime/weights disk usage and shared-weight markers (after `run`, `serve`, `pull`, or `bundle sync`). It is the CLI cache view, not the flashserver model list.
 
-## Preset ref (FlashHub)
+## Bundle ref (FlashHub)
 
 ```text
 namespace/bundle:version
@@ -72,7 +72,7 @@ Weights are **not** in the bundle. v4 uses a readable shared store keyed by `sou
 
 `flashcli pull <ref>` runs steps 1–6 without inference. First `flashcli run` / `serve` also runs 1–6 automatically when cache is cold.
 
-`flashcli bundle sync <ref>` pre-fetches the FlashHub tree only (no weights).
+`flashcli bundle sync <ref>` pre-fetches the FlashHub tree and prepares its runtime (no weights).
 
 **Environment and weights source** (`flashcli models show <ref>`): the host selects an exact environment or matching fallback from `flashcli-bundle.json`; weights `source`/`repo`/`revision` come from the same manifest. Multiple environments may share one runtime directory.
 

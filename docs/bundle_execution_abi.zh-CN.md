@@ -163,6 +163,8 @@ stdin/stdout 上的 NDJSON，UTF-8，每行一个 JSON 对象，行内不含换�
 
 host `dlopen` 一个模型运行时共享库并在**进程内**驱动。这是**库**通道：微秒级调用延迟与活状态 snapshot/restore，代价是共享地址空间与更严的 ABI 耦合。它复用被 FlashRT-Nexus 采纳的 FlashRT `frt_model_runtime_v1` face。
 
+> **CLI 状态：** `flashcli run|serve` 目前只通过 Nexus embedded session（§7.6，`native.session_library`）驱动 `native-abi`。没有 `session_library` 的 bundle 会明确 fail closed；下面的 raw capsule drive face 是 host 契约规范，不会被静默当作 no-op。
+
 ### 7.1 原生 spec
 
 ```jsonc
