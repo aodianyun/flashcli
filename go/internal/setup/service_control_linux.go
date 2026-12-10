@@ -58,6 +58,9 @@ func startService(ctx context.Context, env Env, opts Options, out io.Writer) err
 		return fmt.Errorf("service control requires root; rerun with sudo")
 	}
 	i := installer{env: env, opts: opts, out: out}
+	// Clear a start-limit failure first: `enable --now` is refused otherwise and
+	// the operator would see "start request repeated too quickly".
+	_ = i.run(ctx, "systemctl", "reset-failed", opts.ServiceName)
 	if err := i.run(ctx, "systemctl", "enable", "--now", opts.ServiceName); err != nil {
 		return err
 	}

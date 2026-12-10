@@ -69,6 +69,9 @@ func (a *systemdAdapter) Active(ctx context.Context) (bool, error) {
 }
 
 func (a *systemdAdapter) Start(ctx context.Context) error {
+	// Clear a start-limit failure: a unit that hit StartLimitBurst is refused
+	// otherwise, so an operator (or the desktop) could not start it again.
+	_, _ = a.run(ctx, "systemctl", "reset-failed", a.service)
 	if out, err := a.run(ctx, "systemctl", "start", a.service); err != nil {
 		return fmt.Errorf("systemctl start %s: %w (%s)", a.service, err, string(out))
 	}
@@ -83,6 +86,8 @@ func (a *systemdAdapter) Stop(ctx context.Context) error {
 }
 
 func (a *systemdAdapter) Restart(ctx context.Context) error {
+	// Same reason as Start: restart is refused while the unit is rate limited.
+	_, _ = a.run(ctx, "systemctl", "reset-failed", a.service)
 	if out, err := a.run(ctx, "systemctl", "restart", a.service); err != nil {
 		return fmt.Errorf("systemctl restart %s: %w (%s)", a.service, err, string(out))
 	}
