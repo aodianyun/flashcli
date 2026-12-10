@@ -2,7 +2,7 @@
 
 <p align="right"><strong>English</strong> · <a href="flashserver-api.zh-CN.md">简体中文</a></p>
 
-> Applies to version `1.1.1.20261207`  
+> Applies to version `1.1.3.20261209`
 > Audience: applications, SDKs, desktop clients, and operators that call flashserver over HTTP.  
 > Authoritative contract: [`go/internal/server/openapi.yaml`](../go/internal/server/openapi.yaml). The running service serves that file at `/openapi.yaml` and renders it with the embedded Swagger UI at `/docs`; `info.version` always matches the running flashserver version.
 
@@ -10,7 +10,7 @@ This document consolidates **every public HTTP surface** of flashserver:
 
 - OpenAI / Anthropic compatible inference gateway: `/v1/*`
 - Management API: `/api/v1/*`
-- Standard image/video/audio generation plus five specialized category surfaces: ASR, TTS, audio separation, video erase, OCR
+- Standard image/video/audio generation including the `openai.audios` and `openai.music` extension job APIs, plus five specialized category surfaces: ASR, TTS, audio separation, video erase, OCR
 - Model selection, scheduling, errors, limits, and lifecycle behavior
 
 It is written for callers. Bundle internals, manifests, packaging, and publishing rules live in the category standards.
@@ -61,7 +61,7 @@ Key boundaries:
 - Applications and the desktop **call only `/v1/*` for inference**. They never start, stop, load, or unload a model, and never receive child serve endpoints.
 - preload/unload are **disk operations**; resident start/stop is internal scheduling.
 - Standard `/v1/*` routes are gated by the model's declared `capabilities`; every other `/v1/*` path is a bundle-owned custom route.
-- `device_id` is internal to flashserver and **never appears in a public request or response**.
+- `device_id` is internal to flashserver and **never appears in inference requests or responses**. Only the loopback-only `GET /api/v1/device-info` returns it for the local desktop diagnostics dialog.
 
 ### 1.1 Authentication
 
@@ -163,7 +163,7 @@ Rules:
 
 - **Not supported:** short names without a namespace, user-defined aliases, an explicit `latest`, and internal bundle refs (`flashcli-bundle/<name>:<version>` or a repository-style `owner/name:version`). Bundle refs are cache/routing keys and are rejected with `400 invalid_model`.
 - A versionless id means the latest version; a versioned id is exact. flashserver resolves the id to one concrete bundle ref internally; callers never provide or need it.
-- The only public surface for a resolved bundle ref is the `bundle_ref` display/diagnostics field on `GET /api/v1/models`; it is never returned by the gateway.
+- The only public surface for a resolved bundle ref is the `bundle_ref` display/diagnostics field on `GET /api/v1/models` and the `/api/v1/ws` `models` snapshot; it is never returned by the gateway.
 - A body/form `model` and a `?model=` query may both be present, but they **must match**, otherwise `400 model_conflict`.
 - The response `model` field echoes the requested value.
 - When a model has multiple publishes, send `X-Flashcli-Repo: <owner/name>` and `X-Flashcli-Version: <version>` to choose. `repo` is an optional advanced resolution hint, never part of the model identity or cache key.
@@ -173,9 +173,11 @@ Rules:
 | Request | `model` location |
 |---|---|
 | `POST /v1/chat/completions`, `/completions`, `/responses`, `/embeddings`, `/moderations`, `/audio/speech`, `/images/generations`, `/messages`, `/messages/count_tokens` | JSON body `model` |
-| `POST /v1/audio/transcriptions`, `/audio/translations`, `/images/edits`, `/images/variations`, `/videos` | multipart form field `model`; `/videos` also accepts a JSON body `model` |
+| `POST /v1/audio/transcriptions`, `/audio/translations`, `/images/edits`, `/images/variations`, `/videos`, `/audios`, `/music` | multipart form field `model`; `/videos`, `/audios`, and `/music` also accept a JSON body `model` |
 | `WS /v1/realtime` | `?model=<model>` |
 | `GET /v1/videos`, `GET/DELETE /v1/videos/{id}`, `GET /v1/videos/{id}/content` | `?model=<model>` |
+| `GET /v1/audios`, `GET/DELETE /v1/audios/{id}`, `GET /v1/audios/{id}/content` | `?model=<model>` |
+| `GET /v1/music`, `GET/DELETE /v1/music/{id}`, `GET /v1/music/{id}/content` | `?model=<model>` |
 | `GET/DELETE /v1/responses/{id}`, `POST /v1/responses/{id}/cancel` | `?model=<model>` |
 | Custom `/v1/*` JSON/multipart | body/form `model`; use `?model=` when the body intentionally omits it |
 | Custom `/v1/*` GET/DELETE/HEAD/other body | `?model=<model>` |
@@ -198,14 +200,14 @@ Rules:
 
 | Type | Limit | Behavior |
 |---|---|---|
-| JSON request/response body | 32 MiB | Excess returns `413 request_too_large` |
-| multipart upload | 256 MiB default | Controlled by `max_upload_bytes` |
+| Gateway JSON request/response body | 32 MiB | Excess returns `413 request_too_large` |
+| Gateway multipart upload | 256 MiB default | Controlled by `max_upload_bytes` |
 
 ### 3.5 Streaming (SSE)
 
 - `Content-Type: text/event-stream`.
 - Each event is one `data: <json>` line followed by a blank line.
-- OpenAI Chat Completions / Completions / Responses streams end with `data: [DONE]`.
+- OpenAI Chat Completions and Completions streams end with `data: [DONE]`; Responses streams end with `response.completed` or `response.failed`.
 - Anthropic Messages streams end with a `message_stop` event.
 - The gateway forwards SSE unchanged and rewrites a string `model` field to the requested value. JSON responses above 32 MiB are streamed unchanged without buffering or rewriting.
 
@@ -235,17 +237,23 @@ Gateway scheduling/validation errors use the OpenAI shape:
 
 Bundle-owned custom routes (ASR/TTS/OCR/audio separation/video erase) produce their own error bodies; they follow their category standard's OpenAI-shaped structure and may include `param`, `details`, etc.
 
-Management API errors use a simpler shape:
+Management API errors are usually a string:
 
 ```json
-{"error": "model_busy"}
+{"error": "targets is required"}
+```
+
+A busy/admission conflict (`409`) uses a structured envelope:
+
+```json
+{"error": {"message": "...", "type": "conflict", "code": "model_busy", "model": "..."}}
 ```
 
 ### 3.7 Standard vs. custom routes
 
-- **Standard routes**: OpenAI/Anthropic routes plus model list/detail. Capability-gated; an undeclared capability returns `400 unsupported_capability`.
+- **Standard routes**: OpenAI/Anthropic inference routes plus model list/detail. Inference routes are capability-gated; model list/detail are host-owned and always available. An undeclared capability on an inference route returns `400 unsupported_capability`.
 - **Custom routes**: any other `/v1/*` path, owned by the bundle's `register_routes(app)`. The gateway does **not** capability-gate them; it selects the model, manages lifecycle, takes a lease, and forwards the request unchanged.
-- Reserved prefixes: `/v1/models*`, `/v1/responses/*`, `/v1/videos/*`. Unknown paths under them are never forwarded as custom routes; a wrong method returns `405` + `Allow`, a malformed path returns `404`.
+- Reserved prefixes: `/v1/models*`, `/v1/responses/*`, `/v1/videos/*`, `/v1/audios/*`, and `/v1/music/*`. Unknown paths under them are never forwarded as custom routes; a wrong method returns `405` + `Allow`, a malformed path returns `404`.
 - Custom WebSocket routes are not supported; use `/v1/realtime`.
 
 ---
@@ -277,12 +285,24 @@ Management API errors use a simpler shape:
 | `GET` | `/v1/videos/{id}` | `openai.videos` | Video job detail (`?model=`) |
 | `DELETE` | `/v1/videos/{id}` | `openai.videos` | Delete a video job (`?model=`) |
 | `GET` | `/v1/videos/{id}/content` | `openai.videos` | Download video bytes (`?model=`) |
+| `POST` | `/v1/audios` | `openai.audios` | Text-to-audio job (JSON or multipart) |
+| `GET` | `/v1/audios` | `openai.audios` | Audio job list (`?model=`) |
+| `GET` | `/v1/audios/{id}` | `openai.audios` | Audio job detail (`?model=`) |
+| `DELETE` | `/v1/audios/{id}` | `openai.audios` | Delete an audio job (`?model=`) |
+| `GET` | `/v1/audios/{id}/content` | `openai.audios` | Download audio bytes (`?model=`) |
+| `POST` | `/v1/music` | `openai.music` | Text-to-music job (JSON or multipart) |
+| `GET` | `/v1/music` | `openai.music` | Music job list (`?model=`) |
+| `GET` | `/v1/music/{id}` | `openai.music` | Music job detail (`?model=`) |
+| `DELETE` | `/v1/music/{id}` | `openai.music` | Delete a music job (`?model=`) |
+| `GET` | `/v1/music/{id}/content` | `openai.music` | Download music bytes (`?model=`) |
 | `POST` | `/v1/messages` | `anthropic.messages` | Anthropic Messages |
 | `POST` | `/v1/messages/count_tokens` | `anthropic.count_tokens` | Anthropic token count |
 | `WS` | `/v1/realtime` | `openai.realtime` | Realtime session (`?model=`) |
 | `*` | `/v1/<custom-path>` | — | Bundle custom route |
 
-Every standard route requires an explicit `model` (a FlashHub `namespace/model` id); the gateway never infers one from the route or from the current resident.
+Every standard inference route requires an explicit `model` (a FlashHub `namespace/model` id); the gateway never infers one from the route or from the current resident. `GET /v1/models` and `GET /v1/models/{id}` take no model selector.
+
+`/v1/audios*` and `/v1/music*` are flashcli extensions, not OpenAI endpoints. They are host-owned generic extension job APIs: the qualification rule is in [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) §4.1, and the OpenAPI contract marks their paths with `x-flashcli-extension: true`.
 
 ---
 
@@ -309,7 +329,7 @@ OpenAI list shape:
 
 - The list is the FlashHub `/models` catalog (filtered by flashserver's internal `device_id`) plus locally preloaded/resident model ids.
 - When FlashHub reports the device as unbound (`organization_id: 0`), the catalog contributes no entries; local preloaded/resident model ids are still listed, with no public-catalog fallback.
-- `capabilities` may be omitted or `null` (script/native serve or unknown); `[]` explicitly disables host inference routes.
+- `capabilities` is omitted when the model declares none; otherwise it is a non-empty array of host-owned capabilities. Use `GET /api/v1/models` to distinguish `null` (script/native or unknown) from `[]` (host inference routes disabled).
 
 With an `anthropic-version` header:
 
@@ -350,9 +370,9 @@ Capability: `openai.chat`.
 | `model` | string | yes | — | Model identifier |
 | `messages` | array | yes | — | Non-empty; elements support `role`, `content`, `tool_calls`, `tool_call_id`, `name` |
 | `max_tokens` / `max_completion_tokens` | integer | no | 256 | Maximum generated tokens |
-| `temperature` | number | no | — | Sampling temperature |
-| `top_p` | number | no | — | Nucleus sampling |
-| `top_k` | integer | no | — | Top-k sampling (extension) |
+| `temperature` | number | no | 0 | Sampling temperature |
+| `top_p` | number | no | 1 | Nucleus sampling |
+| `top_k` | integer | no | 0 | Top-k sampling (extension) |
 | `stop` | string / array | no | — | Stop sequences |
 | `seed` | integer | no | — | Random seed |
 | `stream` | boolean | no | false | SSE streaming |
@@ -474,8 +494,12 @@ response.created
 response.in_progress
 response.output_item.added
 response.content_part.added
+response.reasoning_summary_text.delta
+response.reasoning_summary_text.done
 response.output_text.delta
 response.output_text.done
+response.content_part.done
+response.output_item.done
 response.function_call_arguments.done
 response.completed / response.failed
 ```
@@ -566,9 +590,9 @@ Capability: `openai.audio.speech`. JSON body.
 |---|---|---|
 | `input` | yes | Text to synthesize |
 | `model` | yes | Model identifier |
-| `voice` | no | Voice (bundle may ignore) |
-| `response_format` | no | `mp3` / `opus` / `aac` / `flac` / `wav` / `pcm` |
-| `speed` | no | 0.25–4.0 |
+| `voice` | no | Voice (default `alloy`; bundle may ignore) |
+| `response_format` | no | `mp3` (default) / `opus` / `aac` / `flac` / `wav` / `pcm` |
+| `speed` | no | 0.25–4.0 (default `1.0`) |
 | `instructions` | no | Style instruction (bundle may ignore) |
 
 Output: audio bytes with the corresponding media type. TTS extensions are in [6.2](#62-tts).
@@ -683,7 +707,47 @@ unknown/expired job → `404`; inference slot busy → `429` (`rate_limit_error`
 
 ---
 
-### 4.10 Anthropic-compatible routes
+### 4.10 Audio and music generation jobs
+
+Capabilities: `openai.audios` (text-to-audio) and `openai.music` (text-to-music). Both are flashcli extension job APIs that reuse the OpenAI video job shape; the host owns the routes and the bundle implements `create_audio` / `list_audios` / `get_audio` / `download_audio` / `delete_audio` (or the music equivalents).
+
+| Method | Path | Model selector | Notes |
+|---|---|---|---|
+| `POST` | `/v1/audios` | body/form `model` | Create an audio job; JSON or multipart |
+| `GET` | `/v1/audios` | `?model=` | `limit` 1–100 (default 20), newest first; `{object:"list", data:[...], has_more}` |
+| `GET` | `/v1/audios/{id}` | `?model=` | Job detail or `404` |
+| `DELETE` | `/v1/audios/{id}` | `?model=` | `{id, object:"audio.deleted", deleted:bool}` |
+| `GET` | `/v1/audios/{id}/content` | `?model=` | Audio bytes; the bundle sets the media type |
+| `POST` | `/v1/music` | body/form `model` | Create a music job; JSON or multipart |
+| `GET` | `/v1/music` | `?model=` | `limit` 1–100 (default 20), newest first; `{object:"list", data:[...], has_more}` |
+| `GET` | `/v1/music/{id}` | `?model=` | Job detail or `404` |
+| `DELETE` | `/v1/music/{id}` | `?model=` | `{id, object:"music.deleted", deleted:bool}` |
+| `GET` | `/v1/music/{id}/content` | `?model=` | Audio bytes; the bundle sets the media type |
+
+Request fields:
+
+| Field | Applies to | Notes |
+|---|---|---|
+| `prompt` | audios / music | Text description; for music it is the style prompt. The bundle validates the value it requires |
+| `lyrics` | music | String, optional; lines separated by `\n`; section tags such as `[verse]` / `[chorus]` are passed through |
+| `instrumental` | music | Boolean, optional; `true` requests no vocals and cannot be combined with non-empty `lyrics` |
+| `seconds` | audios / music | Number > 0; the bundle validates its supported range. Music may omit it when the model chooses the length |
+| `response_format` | audios / music | Bundle-owned output format (for example `wav` / `mp3`) |
+| `input_reference` | audios / music | Multipart file part; a JSON value arrives in `extras.input_reference` as a data URL or bare base64. Remote URLs and local paths are rejected |
+
+Job object: `{id, object:"audio"|"music", status, progress, created_at, completed_at, expires_at, prompt, seconds, error, ...}`.
+
+- `status`: `in_progress` → `completed` | `failed` (no `queued`).
+- Create takes an inference slot; list/get/download/delete are metadata operations and do not.
+- `GET .../content` returns the encoded bytes with the bundle's media type.
+- `DELETE` on an `in_progress` job returns `deleted:false` without removing it.
+- Job state persists across a daemon restart; category rules (rendering, job store, output encoding) are in [bundle_audio_standard.md](bundle_audio_standard.md) and [bundle_music_standard.md](bundle_music_standard.md).
+
+Errors: invalid field → `400`; oversized reference → `413 request_too_large`; unknown/expired job → `404`; inference slot busy → `429` (`rate_limit_error`, `Retry-After: 5`); other bundle failures → `500`.
+
+---
+
+### 4.11 Anthropic-compatible routes
 
 #### `POST /v1/messages`
 
@@ -727,7 +791,7 @@ Capability: `anthropic.count_tokens`. Same validation as messages; output:
 
 ---
 
-### 4.11 `WS /v1/realtime`
+### 4.12 `WS /v1/realtime`
 
 Capability: `openai.realtime`. Select the model with `?model=<model>`.
 
@@ -744,7 +808,7 @@ Limits: text state machine; no TTS/VAD/audio output; reasoning is not emitted.
 
 ---
 
-### 4.12 Custom routes `/v1/<custom-path>`
+### 4.13 Custom routes `/v1/<custom-path>`
 
 Any `/v1/*` path that is not a standard route is forwarded to the selected model's `register_routes(app)`.
 
@@ -823,7 +887,7 @@ A missing model never blocks indefinitely:
 Resident start:
 
 - Wait up to `resident_start_wait_seconds` (default 10) for health.
-- If not ready, return `503 model_starting` + `Retry-After: 2`; the start continues in the scheduler.
+- If not ready, return `503 model_starting` with a `Retry-After` that follows the remaining start budget (`1..300` s); the start continues in the scheduler.
 - A permanent start failure returns `502`/`503` without a retry hint.
 
 ### 5.3 Scheduling errors
@@ -836,12 +900,13 @@ Resident start:
 | 400 | `unsupported_capability` | `invalid_request_error` | The model does not declare the route capability |
 | 400 | `model_not_servable` | `invalid_request_error` | The bundle has no serve entry |
 | 404 | `model_not_found` | `invalid_request_error` | Model unavailable; or not preloaded with `auto_pull` disabled |
+| 422 | `model_not_resolvable` | `invalid_request_error` | Catalog returned an incomplete/ambiguous model version or an invalid bundle identity |
 | 429 | `queue_full` | `server_busy` | Queue full; `Retry-After: 5` |
 | 499 | `client_closed` | `invalid_request_error` | Client disconnected early (non-standard status) |
 | 502 | `model_start_failed` | `server_error` | Resident start failed |
 | 502 | `proxy_error` | `server_error` | Child serve or realtime endpoint unreachable |
 | 503 | `model_preparing` | `server_busy` | Preloading; includes `Retry-After` and `X-Flashcli-Preload-Job` |
-| 503 | `model_starting` | `server_busy` | Resident starting; `Retry-After: 2` |
+| 503 | `model_starting` | `server_busy` | Resident starting; `Retry-After` follows the remaining start budget (`1..300` s) |
 | 503 | `no_placement` | `server_error` | No usable device/runtime or resources exhausted; may include `Retry-After: 5` |
 | 503 | `catalog_unavailable` | `server_error` | FlashHub catalog unavailable |
 | 413 | `request_too_large` | `invalid_request_error` | JSON/multipart limit exceeded |
@@ -896,7 +961,7 @@ ASR bundles typically declare `openai.audio.transcriptions` (and `openai.audio.t
 | `prompt` | no | `""` | Terminology/context hint, not an instruction |
 | `response_format` | no | `json` | `json` / `text` / `srt` / `verbose_json` / `vtt` / `diarized_json` |
 | `temperature` | no | `0` | Degrades per declaration when non-zero and the model decodes deterministically |
-| `timestamp_granularities[]` | no | `[]` | `word` / `segment` |
+| `timestamp_granularities[]` | no | `["segment"]` | `word` / `segment`; only effective with `response_format=verbose_json` (other formats ignore it) |
 | `stream` | no | `false` | Streaming is not defined by this spec; 422 when unsupported |
 | `include[]` | no | `[]` | Currently only `logprobs` |
 | `keywords[]` | no | `[]` | Hotword/terminology hints |
@@ -1100,9 +1165,9 @@ TTS bundles declare `openai.audio.speech`; the host provides the standard `/v1/a
 |---|---|---|
 | `input` | yes | Text to synthesize |
 | `model` | yes | Model identifier |
-| `voice` | no | Voice; single-model bundles usually ignore it |
-| `response_format` | no | `mp3` / `opus` / `aac` / `flac` / `wav` / `pcm` |
-| `speed` | no | 0.25–4.0, pitch-preserving time stretch |
+| `voice` | no | Voice (default `alloy`); single-model bundles usually ignore it |
+| `response_format` | no | `mp3` (default) / `opus` / `aac` / `flac` / `wav` / `pcm` |
+| `speed` | no | 0.25–4.0 (default `1.0`), pitch-preserving time stretch |
 | `instructions` | no | Style instruction; ignored when unsupported |
 
 #### Cloning TTS extension fields
@@ -1111,7 +1176,7 @@ The current reference implementations (OmniVoice/Chatterbox/CosyVoice/Qwen3-TTS 
 
 | Extra | Required | Contract |
 |---|---|---|
-| `reference_audio` | yes | **Absolute path** to a reference clip; must exist, be readable, and be ≤ 10 MiB |
+| `reference_audio` | yes | **Absolute path** to a reference clip; must exist, be readable, be decodable, be ≤ 10 MiB, and be ≤ 60 s |
 | `reference_text` | yes | Transcript of the reference clip; non-empty, ≤ 2000 characters |
 | `language` | yes | Language hint such as `zh` / `en` / `auto`; non-empty |
 
@@ -1137,7 +1202,8 @@ the bundle only raises `400`/`413`.
 | Non-empty `instructions` / `stream_format: "sse"` | 400 | `unsupported_parameter` / `unsupported_value` |
 | Reference audio above 10 MiB | 413 | `request_too_large` |
 | Model/GPU failure | 500 | `server_error` with a fixed message |
-| Unparseable request body | 400 | `invalid_json` (host-produced; `/v1/*` never returns `422`) |
+| Unparseable request body | 400 | `invalid_json` (host-produced; the TTS engine never returns `422`) |
+| Model resolution failure before the bundle | 422 | `model_not_resolvable` (host-produced; see §8.1) |
 
 `429 rate_limit_error` is the host's inference-slot gate; `401`, `404 model_not_found`,
 and the `500` envelope are also host-produced.
@@ -1812,7 +1878,8 @@ The management API handles cached models, disk preload/unload, jobs, application
 | System | `GET` | `/api/v1/gpu/history?seconds=300` | Recent GPU telemetry (10–900 s) |
 | System | `GET` | `/api/v1/system/history?seconds=300` | GPU + CPU telemetry (alias of `gpu/history`) |
 | System | `GET` | `/api/v1/resources` | Scheduler admission view |
-| System | `GET` | `/api/v1/devices` | WSL-visible devices, CPU, RAM, cgroup limits |
+| System | `GET` | `/api/v1/devices` | Visible devices (NVIDIA/AMD/CPU), RAM, cgroup limits |
+| System | `GET` | `/api/v1/device-info` | Loopback-only device identity and hardware diagnostics |
 | System | `GET` | `/api/v1/scheduler` | Residents, slots, queue, reservations, placement answers |
 | Storage | `GET` | `/api/v1/storage` | Disk usage (bundles/models/runtimes/cache, plus the `stale_models` rollup) |
 | Storage | `POST` | `/api/v1/storage/clean` | Clean the shared cache |
@@ -1821,14 +1888,16 @@ The management API handles cached models, disk preload/unload, jobs, application
 | Catalog | `GET` | `/api/v1/catalog/{namespace}/{model}` | Resolve a model to repository/version |
 | Settings | `GET` | `/api/v1/settings` | Typed global settings |
 | Settings | `PATCH` | `/api/v1/settings` | Update writable fields |
+| Data access | `GET` | `/api/v1/access/capabilities` | Loopback-only runtime account and ACL capability |
+| Data access | `POST` | `/api/v1/access/check` | Loopback-only read/write check for one absolute path |
 | Apps | `GET` | `/api/v1/apps` | FlashHub apps + local state |
 | Apps | `GET` | `/api/v1/apps/installed` | Installed app registry |
-| Apps | `GET` | `/api/v1/apps/{org}/{name}` | App manifest + local state |
-| Apps | `GET` | `/api/v1/apps/{org}/{name}/status` | App state + live health |
-| Apps | `POST` | `/api/v1/apps/{org}/{name}/install` | Install an app (async job) |
-| Apps | `POST` | `/api/v1/apps/{org}/{name}/prepare` | Prepare default bundles (async job) |
-| Apps | `POST` | `/api/v1/apps/{org}/{name}/setup` | Configure an app (never starts a model) |
-| Apps | `DELETE` | `/api/v1/apps/{org}/{name}` | Uninstall app state |
+| Apps | `GET` | `/api/v1/apps/{name}` | App manifest + local state |
+| Apps | `GET` | `/api/v1/apps/{name}/status` | App state + live health |
+| Apps | `POST` | `/api/v1/apps/{name}/install` | Install an app (async job) |
+| Apps | `POST` | `/api/v1/apps/{name}/prepare` | Prepare default bundles (async job) |
+| Apps | `POST` | `/api/v1/apps/{name}/setup` | Configure an app (never starts a model) |
+| Apps | `DELETE` | `/api/v1/apps/{name}` | Uninstall app state |
 | Logs | `GET` | `/api/v1/logs?kind=server&lines=200` | Tail logs |
 | Logs | `GET` | `/api/v1/logs/download` | Download the full log |
 | Live | `GET` | `/api/v1/ws` | System snapshots + job progress WebSocket |
@@ -1841,6 +1910,8 @@ A `models[]` element from `GET /api/v1/models`:
 ```json
 {
   "model": "thinkingmachines/Inkling-2-Mini:1.0.0",
+  "requested": "thinkingmachines/Inkling-2-Mini",
+  "version_pinned": false,
   "bundle_ref": "flashcli-bundle/inkling_2_mini_nvfp4:1.0.0",
   "cache_key": "...",
   "variant": "...",
@@ -1866,6 +1937,7 @@ A `models[]` element from `GET /api/v1/models`:
 
 - `model`: normalized external id (`namespace/model:version`). The cache identity is `(model_name, model_version, device_tag)`; the list returns one row per model+version.
 - `bundle_ref`: the resolved internal ref the daemon currently routes to (display/diagnostics only; requests never accept it). When the cache holds several publishes of one identity, only this ref is shown; the others stay internal.
+- `requested` / `version_pinned`: the external id as originally requested and whether it carries an explicit version. Resync uses them to keep a pinned version and re-resolve only a versionless id to the current default version.
 - `repo` is not part of the identity or cache key. The list is scoped to the current device tag; legacy markers without a tag are accepted as current, caches from another device are hidden but stay on disk until cleaned.
 - `preload`: `absent` / `preloading` / `preloaded` / `unloading` (disk state).
 - `resident`: `stopped` / `starting` / `ready` / `busy` / `stopping` (scheduler state).
@@ -1898,7 +1970,9 @@ Content-Type: application/json
 Local-first: a versioned id uses the exact cached version, a versionless id uses the
 latest cached version (repairing it when incomplete), and only a miss asks FlashHub.
 Admission reads the bundle manifest first, so VRAM/RAM/GPU-count requirements are
-rejected before a large download.
+rejected before a large download. Resolved aliases persist across restarts and are
+re-resolved only by `refresh=true`, a device change, removing the alias file, or
+unloading/cleaning the cached ref.
 
 Response:
 
@@ -1916,8 +1990,7 @@ Response:
 
 A completed preload returns `200` with `{"model": "...", "preload": "preloaded"}`.
 
-Other statuses: `400` invalid request, `409` resync while resident,
-`501` when the bundle form does not support preparation.
+Other statuses: `400` invalid request, `409` resync while resident or admission/resource requirements not met, `501` when the bundle form does not support preparation.
 
 ### 7.4 unload
 
@@ -1933,6 +2006,9 @@ POST /api/v1/models/unload
 - `wait_seconds > 0`: wait for leases to drain; timeout still `409`.
 - `force: true`: stop the process, cancel active requests (and an in-flight preload), then delete.
 - Shared bundle/weights/runtime stay while another cached bundle ref references them.
+- Local-first: refs come from the cached markers/alias (and a pending preload intent);
+  FlashHub is not consulted, and a versionless id follows the ref it currently routes
+  to. Aliases that point at the deleted ref are dropped.
 - Synchronous response:
 
 ```json
@@ -1946,6 +2022,8 @@ POST /api/v1/models/unload
   "shared_runtime": false
 }
 ```
+
+Other statuses: `400` invalid request, `409 model_busy`, `500` cleanup failure.
 
 ### 7.5 clean
 
@@ -1962,6 +2040,9 @@ POST /api/v1/models/clean
 - Resident, busy, and preloading refs are skipped; the identity's other
   refs/markers are still repaired.
 - Shared weights/runtime are retained while another cached bundle ref references them.
+- Aliases that point at the removed refs are dropped; the lookup is local-first and
+  never calls FlashHub. Each result carries the requested model id; no resolved ref
+  or `requested_model` field is returned.
 - Returns `freed_bytes` and `results[]` (each with `model`, `removed`,
   `freed_bytes`, `skipped`, `shared_bundle`, `shared_weights`).
 
@@ -1979,8 +2060,8 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/v1/jobs/{id}` | `{id, type, model?, app?, state, error?, events[]}` |
-| `GET` | `/api/v1/jobs/{id}/events` | SSE, `event: progress` + JSON payload |
+| `GET` | `/api/v1/jobs/{id}` | `{id, type, model?, app?, state, error?, started_at?, events[]}` |
+| `GET` | `/api/v1/jobs/{id}/events` | SSE, `event: progress` + JSON payload, then `event: done` + `{}` |
 | `POST` | `/api/v1/jobs/{id}/cancel` | Cancel; returns `{job_id, state}`; `409` when it cannot be cancelled |
 
 - `type`: `preload` / `app-install` / `app-prepare` / `app-setup`.
@@ -2001,6 +2082,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
     "max_loaded": 0,
     "idle_stop_seconds": 600,
     "resident_start_wait_seconds": 10,
+    "resident_start_timeout_seconds": 120,
     "queue_timeout_seconds": 30,
     "queue_max": 16,
     "auto_pull": true,
@@ -2008,7 +2090,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
   },
   "server": {"addr": "...", "auth_enabled": false, "version": "..."},
   "paths": {"home": "...", "bundles": "...", "models": "..."},
-  "writable": ["mirror.enabled", "scheduler.idle_stop_seconds"]
+  "writable": ["mirror.enabled", "scheduler.idle_stop_seconds", "scheduler.max_loaded"]
 }
 ```
 
@@ -2017,24 +2099,28 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 ```json
 {
   "mirror": {"enabled": true},
-  "scheduler": {"idle_stop_seconds": 0}
+  "scheduler": {"idle_stop_seconds": 0, "max_loaded": 0}
 }
 ```
 
 - `scheduler.idle_stop_seconds`: 0 disables idle stop; default 600; stored in `$FLASHCLI_HOME/flashserver/settings.json`.
+- `scheduler.max_loaded`: 0 means no slot limit; a smaller value never stops a running model and applies to the next start.
 - Other scheduler/server fields are read-only and require editing the daemon config plus a restart. Unknown sections or non-writable fields return `400`.
 
 ### 7.8 System, devices, scheduling, and storage
 
 - `GET /api/v1/version`: `{version}` of the running daemon.
 - `GET /api/v1/system`: `version`, protocol/runtime ABI versions, OS/arch, WSL
-  flag, auth/autostart, host/kernel/driver/CUDA/SM/torch index, start time,
-  uptime, loaded count, `gpu[]` inventory, and CPU/RAM counters.
+  flag, auth/autostart, host/kernel/driver, NVIDIA CUDA/SM/torch index or AMD
+  ROCm/gfx/runtime tag, start time, uptime, loaded count, `gpu[]` inventory, and
+  CPU/RAM counters.
 - `GET /api/v1/gpu`: GPU devices plus CUDA processes.
 - `GET /api/v1/gpu/history?seconds=300` and `GET /api/v1/system/history?seconds=300`:
   recent telemetry samples (`seconds` 10–900; `system/history` is the GPU+CPU alias).
 - `GET /api/v1/resources`: scheduler admission view (`gpu[]`, `loaded[]`, counts).
-- `GET /api/v1/devices`: WSL-visible NVIDIA dGPUs, CPU, RAM, cgroup limits, and `vram_headroom_mib`. iGPU/AMD/Windows-native are out of scope.
+- `GET /api/v1/devices`: visible inventory: NVIDIA dGPUs (`nvidia-smi`), AMD GPUs (`amd-smi`/`rocminfo` on native Linux), the CPU, RAM, cgroup limits, and `vram_headroom_mib`. Device payloads carry `kind` (`cuda`/`rocm`/`cpu`), `vendor`, `accel`, and `unified_memory`. AMD WSL and Windows-native devices are out of scope.
+- `GET /api/v1/device-info`: loopback-only; returns the device identity (`device_id`, `gpu_model`, source/kind) plus the exact FlashHub device-report payload (including optional DMI hardware vendor/model/serial) for the desktop Settings → About dialog. Remote callers get `403`; inference requests and responses never carry these values.
+- `GET /api/v1/access/capabilities` and `POST /api/v1/access/check`: loopback-only diagnostics for the desktop data-access setting. `capabilities` reports the runtime service account and whether the POSIX ACL workflow is available; `check` reports whether that account can read/write an absolute path without changing it. A missing path returns `200` with `readable: false` and a reason.
 - `GET /api/v1/scheduler`:
 
 ```json
@@ -2055,7 +2141,8 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 ```
 
 - `requirements` reports, per cached serve bundle, whether a GPU runtime cell
-  matches, which devices satisfy `gpu_count` and `min_vram_mib + vram_headroom_mib`,
+  matches, which devices satisfy `gpu_count` and the VRAM need
+  (`min_vram_mib + vram_headroom_mib`, or the legacy 6144 MiB floor),
   whether a CPU runtime exists, and the no-placement reason
   (`no_compatible_runtime` / `resource_exhausted`). Placement is host-only;
   bundles never select devices.
@@ -2064,10 +2151,14 @@ Job handles from `POST .../preload`, app install/prepare/setup:
   rollup (`rollup: true`) whose bytes are already inside the other areas, so do
   not add it to the total.
 - `POST /api/v1/storage/clean`: `{"targets":["cache"]}` (or `{"targets":["stale_models"]}`);
-  returns `{freed_bytes, targets}`; may return `409` while models are loaded.
-  Current model bundles/weights/runtimes are removed per model id via
-  `/api/v1/models/clean` (CLI: `flashcli bundle clean`; shared-cache cleanup is
-  `flashcli cache clean`).
+  returns `{freed_bytes, targets}`. `cache` removes the download cache, base
+  Python, uv tools, and cached model data from another device or unidentifiable
+  legacy markers; `stale_models` removes only that model data. Assets still
+  referenced by the current device are kept. `runtimes`/`all` are rejected with
+  `400`: remove current model bundles/weights/runtimes per model id via
+  `/api/v1/models/clean` (CLI: `flashcli bundle clean`). The CLI
+  `flashcli cache clean` removes only `cache`/`python`/`tools` and deliberately
+  leaves `stale_models` to the daemon/API.
 
 ### 7.9 Logs and WebSocket
 
@@ -2075,7 +2166,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
   returns `{kind, model?, lines[]}`, oldest first; `kind` defaults to `server`,
   `model` is required when `kind=model`, and `lines` is 1–2000.
 - `GET /api/v1/logs/download?kind=server|model&model=<model>`: plain-text attachment.
-- `GET /api/v1/ws`: WebSocket; sends `hello`, then a `system` snapshot about every 2 seconds, model/storage snapshots when they change (or on a 30/60-second refresh), and `job` progress messages. The `models` snapshot uses the same enriched view as `GET /api/v1/models`. With a token, pass `?token=`.
+- `GET /api/v1/ws`: WebSocket; sends `hello`, then a `system` snapshot about every 2 seconds, model snapshots about every 2 seconds (cached), storage snapshots about every 60 seconds, `job` progress messages, mirror state, and streamed log lines. The `models` snapshot uses the same enriched view as `GET /api/v1/models`. With a token, pass `?token=`.
 
 ### 7.10 Catalog and apps
 
@@ -2085,18 +2176,26 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 - `GET /api/v1/catalog/tags`: `{tags:[{id,name,name_cn}]}`.
 - `GET /api/v1/catalog/{namespace}/{model}?version=&repo=`: `{repo, versions[], total}`.
 - `GET /api/v1/apps?search=&domain=&page=&page_size=` → `{apps[], total}`;
-  `GET /api/v1/apps/installed` → registry keyed by `<org>/<name>:<version>`.
-- `GET /api/v1/apps/{org}/{name}[?version=]` → `{manifest, local}`;
-  `GET .../status` → `AppState` with live health.
+  `GET /api/v1/apps/installed` → `{apps: {<name>:<version>: AppState}}` (registry keyed by name/version).
+- `GET /api/v1/apps/{name}[?version=]` → `{manifest, name, version, local?}`;
+  `GET .../status` → `AppState` with live health. Applications are keyed by
+  FlashHub name (`name[:version]`); `version` pins an exact version.
 - `POST .../install` requires `{"install_command":"run|skip|client"}` and accepts
   `version`, `bundles`, `client_os`, `client_arch`, `force`; it returns a `202` job.
   It prepares every `default: true` bundle and never starts a model.
-- `POST .../prepare` accepts `version` and `bundles` and returns a `202` job.
+- `POST .../prepare` (and the model stage of `install`) accepts `version` and
+  `bundles` and returns a `202` job. It prepares models through the same preload
+  job/state as `POST /api/v1/models/preload`: the model appears as
+  `preload: preloading` in `/api/v1/models`, its job is the shared preload job,
+  and unload/clean treat it as in progress.
 - `POST .../setup[?async=1]` accepts `setup_scripts` and `client_home`; it runs
-  the confirmed scripts and records the gateway connection.
-- `DELETE /api/v1/apps/{org}/{name}[?purge_models=1]` uninstalls the app state;
+  the confirmed scripts and records the gateway connection. Without `async` it
+  returns the resulting `AppState`; `async=1` returns a `202` job.
+- `DELETE /api/v1/apps/{name}[?purge_models=1]` uninstalls the app state;
   model caches are kept unless `purge_models=1`.
-- App payloads expose `models[].model` only; bundle refs stay internal. Inference
+- Application detail/status `local` payloads expose `models[].model` only; the
+  registry-stored bundle ref is internal. The catalog list's `model_bundles`
+  entries are FlashHub hints (bundle refs), not executable model ids. Inference
   always goes through `/v1`; there is no app-level model start/stop.
 
 ### 7.11 Management examples
@@ -2141,6 +2240,7 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 404 | `not_found` | Unknown reserved path |
 | 405 | `method_not_allowed` | Wrong method on a standard path |
 | 413 | `request_too_large` | Request body too large |
+| 422 | `model_not_resolvable` | Catalog returned an incomplete/ambiguous version or an invalid bundle identity |
 | 429 | `queue_full` | Queue full |
 | 499 | `client_closed` | Client disconnected |
 | 501 | `custom_websocket_unsupported` | Custom WS unsupported |
@@ -2300,6 +2400,8 @@ The OpenAI SDK retries `429`/`5xx` and honors `Retry-After` by default.
 - [bundle_llm_standard.md](bundle_llm_standard.md) — LLM bundle serving standard
 - [bundle_asr_standard.md](bundle_asr_standard.md) — ASR serving standard
 - [bundle_tts_standard.md](bundle_tts_standard.md) — TTS serving standard
+- [bundle_audio_standard.md](bundle_audio_standard.md) — text-to-audio (`openai.audios`) job standard
+- [bundle_music_standard.md](bundle_music_standard.md) — text-to-music (`openai.music`) job standard
 - [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md) — audio separation standard
 - [bundle_image_standard.md](bundle_image_standard.md) — image generation standard
 - [bundle_video_standard.md](bundle_video_standard.md) — video generation standard
