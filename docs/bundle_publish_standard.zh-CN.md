@@ -182,34 +182,33 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
 
 ### 2.7 启动精度等级 `--accuracy-level`
 
-`flashcli run` / `flashcli serve` 允许把启动精度等级透传给 bundle：
+`--accuracy-level` 是 bundle 级选项：`flashcli` 只原样透传，不解释该值。支持精度动态切换的 bundle 必须使用这个统一参数（`accuracy_level`，flag `--accuracy-level`）；该参数必须真正切换推理策略，不能只接收而忽略。该要求由 bundle 评审保证，host 不做运行时校验；等级到策略的映射由 bundle 定义。
 
 | 项 | 说明 |
 |----|------|
-| 取值 | `0 < level ≤ 1.0` |
-| `1.0` | 无精度损失 |
-| `< 1.0` | 允许 bundle 在启动/加载阶段选择更快或更省的路径（更低量化、更小的 prepared 产物等），可能损失精度 |
-| 默认 | `0.99` |
+| 取值 | `0 < level <= 1.0` |
+| `1.0` | bundle 选择最高精度的推理策略 |
+| `< 1.0` | bundle 可选择更快或更低成本的推理策略，可能损失精度 |
+| 默认 | `0.99`（由 bundle 声明为 `default`） |
 
 透传方式：
 
-- **engine 模式**：在 `defaults.run_options` 与 `defaults.serve_options` 同时声明该选项，`flag` 用 `accuracy-level`，`phase` 用 `load`；宿主会把值作为 `accuracy_level` 关键字传给 `RunEngine.load` / `ServeEngine.load`：
+- **engine 模式**：在 bundle 支持的 entry 对应的 `run_options` / `serve_options` 中声明该选项（有 `variants` 时写在 `variants.<name>` 下），`phase` 用 `load`；`flashcli_bundle` 推理进程会把值作为 `accuracy_level` 关键字传给 `RunEngine.load` / `ServeEngine.load`：
 
   ```json
   {
     "name": "accuracy_level",
-    "flag": "accuracy-level",
     "type": "float",
     "default": 0.99,
     "phase": "load",
-    "help": "Startup precision level in (0, 1.0]; 1.0 = lossless."
+    "help": "Startup precision level in (0, 1.0]; 1.0 = highest accuracy."
   }
   ```
 
-- **script 模式**：REF 之后的参数原样传给 `main(argv)`，由 entry 自行解析 `--accuracy-level`。
-- **native `native-exec` / session 模式**：宿主把未声明的 flag 透传给 native 后端选项。
+- **script 模式**：REF 之后的 bundle 参数按原样传给 `main(argv)`（`--checkpoint`、`--no-auto-install` 等宿主参数会被剥离），由 entry 自行解析 `--accuracy-level`。
+- **native 模式**：`native-exec` 和 `native-abi` session 会收到未声明的 `--flag` 字符串选项；纯 `native-abi` 不转发参数。
 
-bundle 必须自行校验取值：`<= 0`、`> 1.0` 或非数字都应拒绝；省略时按 `0.99` 处理。
+bundle 必须自行校验取值：`<= 0`、`> 1.0`、`NaN`、`Inf` 都应拒绝；省略时使用 `0.99`。engine 模式的 argparse 已拒绝非数字输入但不校验范围，script 和 native 路径需自行校验类型与范围。
 
 ---
 
@@ -436,7 +435,7 @@ engine 模式进入 entry 前注入的环境变量；值可用 `{models_dir}`、
 | `phase` | 否 | run: `load`/`predict`；serve: `load`/`warmup` |
 | `flag` | 否 | 长选项名；默认 `name` 的 `_` → `-` |
 
-host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。`--accuracy-level` 是 bundle 级透传选项，需要在这里声明才会被宿主解析（见 §2.7）。environment 可整体替换选项列表。
+host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。`--accuracy-level` 等 bundle 级选项在 engine 模式下需在这些选项列表中声明（见 §2.7；有 `variants` 时写在 `variants.<name>` 下）；script 模式下这些声明仅作文档用途，native 后端会直接收到未声明的 flag。environment 可整体替换选项列表。
 
 ### 3.9 `environments`
 
@@ -703,6 +702,7 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 - [ ] 所有 `weights` / `extra_weights` 的 revision 都是完整不可变 commit SHA（禁止 `main`/`master`/分支/tag）
 - [ ] `flashcli bundle validate` 通过
 - [ ] engine 模式：`model` 视为不透明字段；bundle 不得用 `model_id` 校验（见 §4.3.1）
+- [ ] 支持精度动态切换的 bundle 声明 `accuracy_level` / `--accuracy-level`（见 §2.7）
 - [ ] 在目标 GPU 上 smoke `flashcli run` / `serve`
 - [ ] `dist/` 最小：无开发文件、测试、refs、缓存、未使用的模型/frontend 模块、权重
 - [ ] `flash_rt/` 只含 entry 与 manifest 声明的 option 可触达的模块

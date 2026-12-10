@@ -182,34 +182,33 @@ Full ref syntax: [model_bundle_standard.md](model_bundle_standard.md).
 
 ### 2.7 Startup accuracy level `--accuracy-level`
 
-`flashcli run` / `flashcli serve` pass a startup accuracy level through to the bundle:
+`--accuracy-level` is a bundle-level option: `flashcli` forwards it unchanged and does not interpret it. Bundles that support dynamic precision switching MUST expose it under this canonical name (`accuracy_level`, flag `--accuracy-level`); the declared option MUST actually change the selected inference strategy rather than being accepted and ignored. This is a bundle-review requirement, not a host runtime check; the mapping from level to strategy is bundle-defined.
 
 | Item | Description |
 |------|-------------|
-| Value | `0 < level ≤ 1.0` |
-| `1.0` | No accuracy loss |
-| `< 1.0` | Lets the bundle choose a faster or smaller startup/load path (lower quantization, smaller prepared artifact, etc.); accuracy may drop |
-| Default | `0.99` |
+| Value | `0 < level <= 1.0` |
+| `1.0` | The bundle selects its highest-accuracy inference strategy |
+| `< 1.0` | The bundle may select a faster or lower-cost inference strategy; accuracy may drop |
+| Default | `0.99` (the bundle declares it as its `default`) |
 
 Pass-through rules:
 
-- **Engine mode**: declare the option in both `defaults.run_options` and `defaults.serve_options` with `flag` set to `accuracy-level` and `phase` set to `load`. The host passes the value to `RunEngine.load` / `ServeEngine.load` as the `accuracy_level` keyword:
+- **Engine mode**: declare the option in `run_options` / `serve_options` for each entry the bundle supports (under `variants.<name>` when the bundle has variants), with `phase` set to `load`. The `flashcli_bundle` infer process passes the value to `RunEngine.load` / `ServeEngine.load` as the `accuracy_level` keyword:
 
   ```json
   {
     "name": "accuracy_level",
-    "flag": "accuracy-level",
     "type": "float",
     "default": 0.99,
     "phase": "load",
-    "help": "Startup precision level in (0, 1.0]; 1.0 = lossless."
+    "help": "Startup precision level in (0, 1.0]; 1.0 = highest accuracy."
   }
   ```
 
-- **Script mode**: arguments after REF are forwarded verbatim to `main(argv)`; the entry parses `--accuracy-level` itself.
-- **Native `native-exec` / session entries**: the host forwards undeclared flags to the native backend options.
+- **Script mode**: bundle arguments after REF are forwarded to `main(argv)` (host flags such as `--checkpoint` and `--no-auto-install` are stripped); the entry parses `--accuracy-level` itself.
+- **Native entries**: `native-exec` and `native-abi` session entries receive undeclared `--flags` as string-valued options; a plain `native-abi` entry does not forward flags.
 
-The bundle MUST validate the value and reject `<= 0`, `> 1.0`, or non-numeric input; treat omission as `0.99`.
+The bundle MUST validate the value and reject `<= 0`, `> 1.0`, `NaN`, or `Inf`; when the flag is omitted, use `0.99`. Engine-mode argparse already rejects non-numeric input but does not check the range; script and native paths must validate both.
 
 ---
 
@@ -450,7 +449,7 @@ These are the only source of defaults for bundle-specific CLI flags. `flashcli -
 | `phase` | no | `load` / `predict` (run) or `load` / `warmup` (serve) |
 | `flag` | no | Long CLI name; defaults to `name` with `_` → `-` |
 
-Host-provided flags such as `--checkpoint`, `--host`, and `--port` are not declared here. `--accuracy-level` is a bundle-level pass-through option and must be declared here for the host to parse it (see §2.7). An environment may replace the option list.
+Host-provided flags such as `--checkpoint`, `--host`, and `--port` are not declared here. Bundle-level options such as `--accuracy-level` are declared in these option lists for engine mode (see §2.7; under `variants.<name>` when the bundle has variants); in script mode these entries are documentation-only, and native backends receive undeclared flags directly. An environment may replace the option list.
 
 ### 3.9 `environments`
 
@@ -717,6 +716,7 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 - [ ] Every `weights` and `extra_weights` revision is a full immutable commit SHA (no `main`/`master`/branch/tag)
 - [ ] `flashcli bundle validate` passes
 - [ ] Engine mode: `model` is opaque; the bundle never validates it against `model_id` (see §4.3.1)
+- [ ] Bundles that support dynamic precision switching declare `accuracy_level` / `--accuracy-level` (see §2.7)
 - [ ] Smoke `flashcli run` / `serve` on the target GPU
 - [ ] `dist/` is minimal: no dev artifacts, tests, refs, caches, unused model/frontend modules, or weights
 - [ ] `flash_rt/` contains only modules reachable from the entry and manifest-declared options
