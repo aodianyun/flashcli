@@ -420,7 +420,7 @@ Docs are part of the product and this is a **public repository** — treat them 
 - **One concept, one home.** Do not duplicate a spec across docs — link to the authoritative one. A plan must not redefine behavior; the spec wins.
 - **Prefer tables and small diagrams** over prose when clearer.
 - **Verify relative links** after moving/renaming files (plans refer to root specs as `../<spec>.md`).
-- **When behavior changes**, update together: the authoritative spec (`docs/*.md`), the affected bundle `README`/`BUILD`, and `docs/environment.md` if env vars changed.
+- **When behavior changes**, update the authoritative doc and its `.zh-CN.md` mirror in the same change, using the mapping in [docs/documentation_standard.md §7](docs/documentation_standard.md#7-behavior-and-contract-documentation-sync); also update the affected bundle `README`/`BUILD` and `docs/environment.md` when env vars changed. Code and tests alone are an incomplete change.
 
 ### Architecture and flow diagrams
 

@@ -40,7 +40,7 @@
 ## 3. 权威性
 
 - `docs/` 下的 **spec** 描述必须实现的行为；代码、测试和计划不得与之冲突。
-  行为变更必须先更新 spec。
+  行为变更必须在同一次变更中更新权威 spec（§7）。
 - `docs/plans/` 下的 **plan** 描述交付顺序、里程碑、测试和退出条件，可以在不改变
   契约的前提下调整；plan 与 spec 冲突时以 spec 为准。
 - **标准**（`*_standard.md`）定义格式（manifest、应用、执行 ABI）和贡献流程
@@ -70,7 +70,33 @@
 - 计划必须包含：目标、工作流/里程碑、交付物、测试、退出条件、强制规则。
 - 不要在计划里复制 spec；用链接引用。
 
-## 7. 契约文档同步
+## 7. 行为与契约文档同步
+
+可观察的行为变更在权威文档同步更新之前不算完成。规则适用于代码、脚本、manifest、
+安装器和桌面行为，不限于 HTTP。
+
+| 变更 | 需要更新的权威文档（含 `.zh-CN.md` 镜像） |
+|---|---|
+| HTTP 网关/管理端点、schema、状态码、header 或限制 | `go/internal/server/openapi.yaml`（唯一来源）、`docs/flashserver-api.md`，以及所属 spec（例如 `docs/flashserver_gateway_scheduler_spec.md`） |
+| CLI 命令、参数、输出、退出码或缓存语义 | `docs/cli_guide.md`；面向用户时同时更新 `README.md` |
+| 调度、放置、生命周期或准入 | `docs/flashserver_gateway_scheduler_spec.md`；只有交付顺序变化时才更新 plan |
+| 桌面行为、偏好或启动参数 | `docs/flashserver-desktop.md`、`desktop/README.md` |
+| Bundle 协议、serve ABI、manifest 或分类行为 | `docs/bundle_serve_protocols.md`、`docs/bundle_publish_standard.md`、对应分类标准，以及 bundle `README`/`BUILD` |
+| 设备身份、遥测或对外上报 | `docs/device_identity_spec.md` |
+| 安装/升级、端口、环境变量、安装包或发布资产 | `docs/installer_usage.md`、`docs/environment.md`、`docs/release_assets.md` |
+| 架构、共享模块或职责边界 | `docs/architecture.md`、`docs/module_layers.md` |
+| 其他行为 | 对应的权威 spec/标准；不存在时新增或扩展一个 |
+
+规则：
+
+- 行为变更没有同步权威文档就是不完整的变更；不能只带代码和测试合并。
+- 同一次变更同时更新英文文档与 `.zh-CN.md` 镜像；保持标题、表格和代码块结构一致。
+- 删除或改写过期内容，不要在旧内容上叠加矛盾说法。
+- 不要在 API 参考或指南里复制 spec；链接到所有者文档。
+- 新增公开面时，把它加入本表（或所属标准），让下一次变更知道该改哪里。
+- Reviewer 必须按 diff 检查映射；文档与代码矛盾本身就是缺陷，即使本次没有改到该文档。
+
+### 7.1 HTTP 契约
 
 - `go/internal/server/openapi.yaml` 是 HTTP 契约的**唯一**来源，嵌入 daemon 并通过
   `/openapi.yaml` 提供。不要在 `docs/` 下再存一份。
@@ -87,6 +113,6 @@
 - [ ] `docs/README.md` 与 `docs/README.zh-CN.md` 已更新。
 - [ ] 相对链接从文件所在目录可解析。
 - [ ] spec/plan 的权威性清晰（§3）。
-- [ ] 契约文档已按 §7 同步（OpenAPI 副本、API 索引、控制台参考）。
+- [ ] 行为/契约文档已按 §7 同步（权威文档、OpenAPI 来源、API 参考与中文镜像）。
 - [ ] 过时内容已删除或修正。
 - [ ] 链接检查通过，无断链。

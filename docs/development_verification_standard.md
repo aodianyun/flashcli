@@ -235,12 +235,22 @@ refuses to start unless HEAD is on `origin/dev` (`dev` is PR-only); see
 
 | Change | Required work |
 |---|---|
+| Any observable behavior change | Update the authoritative doc and its `.zh-CN.md` mirror in the same change, using the mapping in [documentation_standard.md](documentation_standard.md#7-behavior-and-contract-documentation-sync). Code and tests alone are an incomplete change. |
 | HTTP API (`/v1/*`, `/api/v1/*`) | Update `go/internal/server/openapi.yaml` (the **single** contract; embedded and served at `/openapi.yaml`). Update `docs/flashserver-api.md` + `.zh-CN.md` (`/docs` renders the contract automatically), the desktop caller, and an acceptance/unit test. Grep the old path and confirm it returns 404. |
 | CLI command/flag | Command help + CLI tests; `tests/contract/conformance/test_command_parity.py` if the command surface changed. |
 | Desktop behavior | `desktop/README.md`, `docs/flashserver-desktop.md` + `.zh-CN.md`, `cargo test`; run the `desktop` profile for UI changes. |
 | Bundle manifest / execution ABI | Authoritative spec + `.zh-CN.md`, bundle `README`/`BUILD`, `flashcli bundle validate`, conformance fixtures. |
 | Scheduler / gateway placement | `docs/flashserver_gateway_scheduler_spec.md` + `.zh-CN.md`; run `gateway` and, when hardware is available, `scheduler`. |
 | Docs only | [documentation_standard.md](documentation_standard.md) checklist. |
+
+Do not land a behavior change with only code and tests: the authoritative doc
+and its zh-CN mirror are part of the change. The mapping is in
+[documentation_standard.md §7](documentation_standard.md#7-behavior-and-contract-documentation-sync);
+examples include `docs/cli_guide.md` for CLI changes, the scheduler spec for
+placement/lifecycle changes, and `docs/flashserver-desktop.md` for desktop
+behavior. Reviewers must check the doc claims against the implementation
+(status codes, defaults, limits, paths, and error codes); a doc that contradicts
+code is a defect even when the doc was not otherwise touched.
 
 Do not land an API change with only the handler and a unit test: the OpenAPI
 contract, API index, console reference, desktop caller, and zh-CN mirror are
@@ -302,7 +312,7 @@ part of the change.
       `scheduler` (or `release --gpu` on a GPU host).
 - [ ] Desktop changes run `cargo test`; the `desktop` profile (including the
       default multi-model flow) needs a GPU and two cached serve models.
-- [ ] Contract docs and zh-CN mirror updated; removed endpoints return 404.
+- [ ] Authoritative docs and zh-CN mirror updated for every behavior change (documentation_standard §7); removed endpoints return 404.
 - [ ] No stale `dist/go` binaries, secrets, weights, or build output committed.
 - [ ] Commits are logical Conventional Commits; branch is rebased on `dev`.
 - [ ] Documentation links resolve and `docs/README.md` indexes new docs.
