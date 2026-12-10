@@ -163,7 +163,11 @@ lives under `$FLASHCLI_HOME/flashserver/` (`serve-options.json`, `preload.json`,
 Disk state (`absent → preloading → preloaded → unloading`) and resident state
 (`stopped → starting → ready ⇄ busy → stopping`) are independent. Preload/unload
 are disk operations; resident start/stop is scheduler-owned. Automatic eviction
-only stops residents and never deletes assets. The authoritative contract is
+only stops residents and never deletes assets. Each `flashcli serve` child runs
+in its own process group, a start is bounded by
+`resident_start_timeout_seconds`, and daemon shutdown stops HTTP, in-flight
+starts, and residents in that order (bounded, logged) before the process exits.
+The authoritative contract is
 [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)
 (zh-CN mirror alongside).
 

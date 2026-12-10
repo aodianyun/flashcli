@@ -154,6 +154,26 @@ Rules:
 - Auto idle eviction only performs resident stop; it never removes disk assets.
 - Daemon shutdown cancels in-flight resident starts and stops residents, so no
   serve child is left behind.
+- A resident start is bounded by `resident_start_timeout_seconds` (default
+  `120`). When it expires the host stops the serve process, emits
+  `resident_start_failed`, and keeps the disk assets. The scheduler holds a
+  second, later deadline (budget + 30 s): a start that never returns is
+  detached, so a model cannot stay `starting` until the next restart.
+- Every serve child runs in its own process group. Stopping a model signals
+  that group only; it can never signal the daemon that supervises it.
+- Shutdown order is HTTP listener, in-flight starts, then residents, bounded by
+  a 45 s budget; each phase is logged (`shutdown: ...`). A child that cannot be
+  reaped after SIGKILL (an uninterruptible driver call) is reported and its
+  model ref is released instead of waiting forever; a later request can retry
+  it.
+- A termination signal is logged and the process exits with the 128+N status
+  (130 for SIGINT, 143 for SIGTERM) instead of 0, so `systemctl show` records how
+  it ended. The unit lists `SuccessExitStatus=130 143`, so a requested
+  `systemctl stop` still completes successfully; recovery from an unrequested
+  stop comes from `Restart=always` (capped by
+  `StartLimitBurst=10`/`StartLimitIntervalSec=300`, and an explicit
+  start/restart clears the limit with `systemctl reset-failed`). The signal line
+  in the service log names the cause.
 
 ## 4. Routes
 
@@ -427,8 +447,10 @@ Error body:
 Resident start uses the same pattern:
 
 - Wait up to `resident_start_wait_seconds` (default `10`) for health.
-- If not ready, return `503 model_starting` with `Retry-After: 2`; the start
-  continues in the scheduler.
+- If not ready, return `503 model_starting` with `Retry-After` set to the
+  remaining start budget (clamped to `1..300`); the start continues in the
+  scheduler. A cold start that legitimately needs a minute is therefore not
+  retried every 41 s.
 - If start fails permanently, return `502`/`503` without a retry hint.
 
 Queue exhaustion returns `429 queue_full` with `Retry-After` from queue policy.
@@ -536,6 +558,7 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   "vram_headroom_mib": 512,
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
+  "resident_start_timeout_seconds": 120,
   "queue_timeout_seconds": 30,
   "queue_max": 64,
   "auto_pull": true,
@@ -560,6 +583,12 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   `PATCH /api/v1/settings` (`scheduler.idle_stop_seconds`; 0 disables). The
   override lives in `$FLASHCLI_HOME/flashserver/settings.json` and wins over
   the config, without a restart or root.
+- `resident_start_timeout_seconds` defaults to `120` and bounds one resident
+  start (process spawn + readiness). It also caps the gateway wait, so a request
+  never waits longer than the start itself. Read-only at
+  `GET /api/v1/settings` (`scheduler.resident_start_timeout_seconds`);
+  `resident_start_wait_seconds` remains how long a single request waits before
+  it gets a `503 model_starting`.
 - `queue_max` defaults to 64 and bounds both placement waiters and inference
   waiters across models; `queue_timeout_seconds` defaults to 30 and applies to
   placement.
@@ -588,6 +617,10 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
 - The gateway strips the client token before forwarding.
 - Log per request: model, capability, preload/resident decision, placement,
   queue wait, upstream status, lease release.
+- Log the received termination signal, every shutdown phase, a failed resident
+  start (elapsed time plus the child's last log line), and a one-time
+  accelerator probe failure. Unhandled panics also go to the service log file
+  (`debug.SetCrashOutput`).
 - Emit preload/unload/start/stop/evict events over `/api/v1/ws`.
 
 ## 12. Validation and acceptance
@@ -604,6 +637,9 @@ Unit tests:
 - Preload/unload idempotency, active lease wait/409/force, shared asset retention.
 - Auto-pull job dedupe, Retry-After policy, retry after completion.
 - Scheduler admission, LRU idle stop, max_loaded, VRAM headroom, queue.
+- Shutdown stops residents before the daemon returns and logs every phase; a
+  wedged start is detached at its deadline; `model_starting` carries the
+  remaining start budget; serve children run in their own process group.
 - Multi-GPU `gpu_count` reservation and CPU runtime fallback.
 - WSL device inventory and no-placement paths.
 
