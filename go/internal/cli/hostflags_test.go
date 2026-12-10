@@ -14,6 +14,12 @@ func TestPeelHostFlags(t *testing.T) {
 	if hf := peelHostFlags([]string{"--help"}); hf.Ref != "" || !hf.WantsHelp {
 		t.Fatalf("help-only: %+v", hf)
 	}
+	if hf := peelHostFlags([]string{"ref", "--quiet=true", "--no-auto-install=true"}); !hf.Quiet || !hf.NoAutoInstall {
+		t.Fatalf("boolean =true flags: %+v", hf)
+	}
+	if hf := peelHostFlags([]string{"--", "bundles/x", "--quiet"}); hf.Ref != "bundles/x" || hf.Quiet {
+		t.Fatalf("-- terminator: %+v", hf)
+	}
 }
 
 func TestParseFlagsSkipsHostFlags(t *testing.T) {
@@ -26,5 +32,24 @@ func TestParseFlagsSkipsHostFlags(t *testing.T) {
 	}
 	if _, ok := got["checkpoint"]; ok {
 		t.Fatalf("checkpoint should be skipped: %v", got)
+	}
+}
+
+func TestParseFlagsValuesAndTerminator(t *testing.T) {
+	got := parseFlags([]string{"ref", "--state", "-1.0", "--prompt", "-hello", "--use-fp8", "-q", "--done", "hi", "--", "--ignored"})
+	if got["state"] != "-1.0" {
+		t.Fatalf("negative numeric value = %v", got["state"])
+	}
+	if got["prompt"] != "-hello" {
+		t.Fatalf("single-dash string value = %v", got["prompt"])
+	}
+	if got["use-fp8"] != true {
+		t.Fatalf("short flag must not become the previous flag value: %v", got)
+	}
+	if got["done"] != "hi" {
+		t.Fatalf("done = %v", got["done"])
+	}
+	if _, ok := got["ignored"]; ok {
+		t.Fatalf("flags after -- must not be parsed: %v", got)
 	}
 }

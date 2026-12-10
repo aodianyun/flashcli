@@ -13,6 +13,6 @@ func preflightBundle(m *manifest.Manifest, root, venvPython string, quiet, autoI
 }
 
 // ensureBundleRuntime delegates to the shared host service.
-func ensureBundleRuntime(m *manifest.Manifest, bundleRoot, version, variant string, quiet, noAutoInstall bool) (string, string, error) {
-	return host.EnsureRuntime(context.Background(), m, bundleRoot, version, variant, quiet, noAutoInstall)
+func ensureBundleRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, version, variant string, quiet, noAutoInstall bool) (string, string, error) {
+	return host.EnsureRuntime(ctx, m, bundleRoot, version, variant, quiet, noAutoInstall)
 }

@@ -221,6 +221,66 @@ func TestBundleCleanConfirmation(t *testing.T) {
 	mustStat(t, run, false)
 }
 
+func TestBundleInstallAppliesV4Environment(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	t.Setenv("FLASHCLI_RUNTIME_ENV_KEY", "test-linux-x86_64-py311")
+	bundle := filepath.Join(home, "v4_env")
+	if err := os.MkdirAll(filepath.Join(bundle, "runtime", "test"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := map[string]any{
+		"format": "flashcli-model-bundle", "format_version": 4, "protocol_version": 1,
+		"name": "v4_env",
+		"defaults": map[string]any{
+			"entry":               map[string]any{"run": map[string]any{"module": "run", "attr": "RunEngine"}},
+			"python_abi":          "310",
+			"python_dependencies": map[string]any{"torch": true},
+		},
+		"environments": map[string]any{
+			"test-linux-x86_64-py311": map[string]any{
+				"runtime":    "runtime/test",
+				"python_abi": "311",
+			},
+		},
+	}
+	blob, _ := json.Marshal(data)
+	if err := os.WriteFile(filepath.Join(bundle, "flashcli-bundle.json"), blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := loadInstallManifest(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.PythonABIOrEmpty(); got != "311" {
+		t.Fatalf("install manifest python_abi = %q, want the environment override 311", got)
+	}
+}
+
+func TestCacheCleanKeepsModelData(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	for _, d := range []string{
+		paths.Cache(),
+		filepath.Join(home, "python"),
+		filepath.Join(home, "tools"),
+		paths.Models(),
+	} {
+		if err := os.MkdirAll(filepath.Join(d, "sample"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := Main([]string{"cache", "clean", "--yes"}); code != 0 {
+		t.Fatalf("cache clean exit = %d", code)
+	}
+	for _, d := range []string{paths.Cache(), filepath.Join(home, "python"), filepath.Join(home, "tools")} {
+		mustStat(t, d, false)
+	}
+	// The CLI has no device identity: stale/other-device model data is cleaned
+	// through flashserver/API, never guessed by `cache clean`.
+	mustStat(t, paths.Models(), true)
+}
+
 func TestCacheCleanRejectsBundleRef(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	if code := Main([]string{"cache", "clean", "flashcli-bundle/pi05_libero:1.0.0", "--all"}); code == 0 {

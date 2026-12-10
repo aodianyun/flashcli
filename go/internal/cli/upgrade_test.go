@@ -3,11 +3,16 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/selfupdate"
 )
 
 func sha256hex(data []byte) string {
@@ -67,6 +72,81 @@ func TestUpgradeRequiresChecksumUnlessInsecure(t *testing.T) {
 	}
 	if code := Main([]string{"upgrade", "--url", srv.URL, "--insecure", "--target", target}); code != 0 {
 		t.Fatalf("insecure install exit = %d", code)
+	}
+}
+
+func TestUpgradePinsInstalledVersion(t *testing.T) {
+	payload := []byte("#!/bin/sh\necho hi\n")
+	asset := selfupdate.AssetName(goruntime.GOOS, goruntime.GOARCH)
+	sums := fmt.Sprintf("%s  %s\n", sha256hex(payload), asset)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.2.3/" + asset:
+			_, _ = w.Write(payload)
+		case "/v1.2.3/sha256sums.txt":
+			_, _ = w.Write([]byte(sums))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	installEnv := filepath.Join(home, "install.env")
+	if err := os.WriteFile(installEnv, []byte("FLASHCLI_INSTALL_REPO=https://github.com/aodianyun/flashcli\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(home, "flashcli")
+	if code := Main([]string{"upgrade", "--version", "v1.2.3", "--base-url", srv.URL, "--target", target}); code != 0 {
+		t.Fatalf("upgrade exit = %d", code)
+	}
+	got, err := os.ReadFile(installEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "FLASHCLI_INSTALL_REF=v1.2.3") {
+		t.Fatalf("install.env was not pinned to the installed release:\n%s", got)
+	}
+}
+
+func TestUpgradeCheck(t *testing.T) {
+	cmd := New()
+	var out strings.Builder
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"upgrade", "--check", "--version", "v9.9.9"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("upgrade --check: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "latest:  v9.9.9") {
+		t.Fatalf("unexpected check output:\n%s", out.String())
+	}
+}
+
+func TestUpgradeExplicitURLDoesNotPinInstallEnv(t *testing.T) {
+	payload := []byte("#!/bin/sh\necho hi\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	installEnv := filepath.Join(home, "install.env")
+	if err := os.WriteFile(installEnv, []byte("FLASHCLI_INSTALL_REPO=https://github.com/aodianyun/flashcli\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(home, "flashcli")
+	if code := Main([]string{"upgrade", "--url", srv.URL, "--sha256", sha256hex(payload), "--target", target}); code != 0 {
+		t.Fatalf("upgrade exit = %d", code)
+	}
+	got, err := os.ReadFile(installEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got), "FLASHCLI_INSTALL_REF=") {
+		t.Fatalf("explicit --url must not pin install.env:\n%s", got)
 	}
 }
 

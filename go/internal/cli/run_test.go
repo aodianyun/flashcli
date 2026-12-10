@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -120,6 +121,17 @@ func writeV4ExecBundle(t *testing.T, root string) {
 	}
 	if err := os.WriteFile(filepath.Join(sub, "libdemo.so"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNativeABINonSessionFailsClosed(t *testing.T) {
+	err := runNativeABI("run")
+	if err == nil || !strings.Contains(err.Error(), "session_library") {
+		t.Fatalf("non-session native-abi run must fail closed, got %v", err)
+	}
+	err = runNativeABI("serve")
+	if err == nil || !strings.Contains(err.Error(), "session_library") {
+		t.Fatalf("non-session native-abi serve must fail closed, got %v", err)
 	}
 }
 

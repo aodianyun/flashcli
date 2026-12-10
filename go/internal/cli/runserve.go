@@ -66,7 +66,7 @@ func runServeCmd(capability string) *cobra.Command {
 				fmt.Fprintf(cmd.OutOrStderr(), "usage: flashcli %s <ref> [OPTIONS]\n", capability)
 				return ErrFailed
 			}
-			if err := runPrelude(capability, args, hf); err != nil {
+			if err := runPrelude(cmd.Context(), capability, args, hf); err != nil {
 				return failed(cmd, err)
 			}
 			return nil
@@ -74,7 +74,7 @@ func runServeCmd(capability string) *cobra.Command {
 	}
 }
 
-func runPrelude(capability string, args []string, hf hostFlags) error {
+func runPrelude(ctx context.Context, capability string, args []string, hf hostFlags) error {
 	quiet := hf.Quiet || envBool("FLASHCLI_QUIET")
 	progress.SetQuiet(quiet)
 	// --help only needs the manifest (no bundle tree / weights / runtime).
@@ -115,25 +115,25 @@ func runPrelude(capability string, args []string, hf hostFlags) error {
 	}
 	switch spec.Kind {
 	case "native-exec":
-		return runNativeExec(m, spec, bundleRoot, version, variant, capability, args, hf)
+		return runNativeExec(ctx, m, spec, bundleRoot, version, variant, capability, args, hf)
 	case "native-abi":
 		if nativeabi.HasSessionLibrary(spec) {
-			return runNativeSession(m, spec, bundleRoot, version, variant, capability, args, hf)
+			return runNativeSession(ctx, m, spec, bundleRoot, version, variant, capability, args, hf)
 		}
-		return runNativeABI(m, spec, bundleRoot, version, variant, capability, hf)
+		return runNativeABI(capability)
 	default:
-		return runPythonBackend(m, bundleRoot, version, variant, capability, args, hf)
+		return runPythonBackend(ctx, m, bundleRoot, version, variant, capability, args, hf)
 	}
 }
 
-func runPythonBackend(m *manifest.Manifest, root, version, variant, capability string, args []string, hf hostFlags) error {
+func runPythonBackend(ctx context.Context, m *manifest.Manifest, root, version, variant, capability string, args []string, hf hostFlags) error {
 	quiet := hf.Quiet || envBool("FLASHCLI_QUIET")
 	// The host downloads weights into the documented cache layout
 	// (models/<name>/<version>/<weights_dir>, bundle_publish_standard.md §4.4.1);
 	// the infer process resolves them from there (FLASHCLI_CHECKPOINT in script
 	// mode, load(checkpoint) in engine mode). Do not inject --checkpoint: it
 	// would break script entries whose argparse does not accept it.
-	_, _, extraEnv, err := resolveWeights(m, root, version, variant, quiet, hf)
+	_, _, extraEnv, err := resolveWeights(ctx, m, root, version, variant, quiet, hf)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func runPythonBackend(m *manifest.Manifest, root, version, variant, capability s
 	// schema, CUDA) is one shared pipeline. The loopback readiness switches
 	// (FLASHCLI_SKIP_PREFLIGHT / FLASHCLI_SKIP_VENV_SETUP / FLASHCLI_FORCE_VENV)
 	// are honored inside host.EnsureRuntime, not re-implemented here.
-	runtimeID, python, err := host.EnsureRuntimeForRun(context.Background(), m, root, version, variant, quiet, hf.NoAutoInstall)
+	runtimeID, python, err := host.EnsureRuntimeForRun(ctx, m, root, version, variant, quiet, hf.NoAutoInstall)
 	if err != nil {
 		return err
 	}
@@ -162,61 +162,16 @@ func runPythonBackend(m *manifest.Manifest, root, version, variant, capability s
 	return inferexec.Exec(python, argv, env)
 }
 
-func runNativeABI(m *manifest.Manifest, entry *manifest.EntrySpec, root, version, variant, capability string, hf hostFlags) error {
+func runNativeABI(capability string) error {
 	if capability == "serve" {
-		return fmt.Errorf("native-abi serve is not implemented yet")
+		return errors.New("native-abi serve requires native.session_library (see docs/bundle_execution_abi.md §7.6)")
 	}
-	key := resolveEnvKey(m)
-	if key == "" {
-		return errors.New("bundle has no matching runtime env key; set FLASHCLI_RUNTIME_ENV_KEY")
-	}
-	rel, ok := m.RuntimeMap()[key]
-	if !ok {
-		return fmt.Errorf("runtime key %q not found in manifest", key)
-	}
-
-	spec, err := nativeabi.SpecFromEntry(entry)
-	if err != nil {
-		return err
-	}
-	checkpoint, extra, env, err := resolveWeights(m, root, version, variant, hf.Quiet, hf)
-	if err != nil {
-		return err
-	}
-	for _, kv := range env {
-		if i := strings.IndexByte(kv, '='); i > 0 {
-			_ = os.Setenv(kv[:i], kv[i+1:])
-		}
-	}
-	ph := nativeexec.Placeholders{
-		Checkpoint: checkpoint,
-		BundleRoot: root,
-		ModelsDir:  paths.Models(),
-		Preset:     m.Name,
-		Variant:    variant,
-		RuntimeDir: filepath.Join(root, filepath.FromSlash(rel)),
-		Extra:      extra,
-	}
-	lib, err := nativeabi.Open(spec, ph)
-	if err != nil {
-		return err
-	}
-	defer lib.Close()
-
-	out := map[string]any{
-		"kind":        "native-abi",
-		"abi_version": lib.ABIVersion,
-		"struct_size": lib.StructSize,
-		"config":      lib.ConfigJSON(),
-	}
-	blob, _ := json.MarshalIndent(out, "", "  ")
-	fmt.Fprintln(os.Stdout, string(blob))
-	return nil
+	return errors.New("native-abi run requires native.session_library; the non-session capsule drive face is not implemented in the CLI yet")
 }
 
 // resolveWeights delegates to the shared host weight preparation.
-func resolveWeights(m *manifest.Manifest, abs, version, variant string, quiet bool, hf hostFlags) (string, map[string]string, []string, error) {
-	checkpoint, extra, env, err := host.ResolveWeights(context.Background(), m, abs, version, variant, quiet, hf.Checkpoint)
+func resolveWeights(ctx context.Context, m *manifest.Manifest, abs, version, variant string, quiet bool, hf hostFlags) (string, map[string]string, []string, error) {
+	checkpoint, extra, env, err := host.ResolveWeights(ctx, m, abs, version, variant, quiet, hf.Checkpoint)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -232,13 +187,13 @@ func mapEnv(env map[string]string) []string {
 	return out
 }
 
-func runNativeExec(m *manifest.Manifest, entry *manifest.EntrySpec, root, version, variant, capability string, args []string, hf hostFlags) error {
+func runNativeExec(ctx context.Context, m *manifest.Manifest, entry *manifest.EntrySpec, root, version, variant, capability string, args []string, hf hostFlags) error {
 	spec, err := nativeexec.SpecFromEntry(entry)
 	if err != nil {
 		return err
 	}
 	quiet := hf.Quiet || envBool("FLASHCLI_QUIET")
-	checkpoint, extra, extraEnv, err := resolveWeights(m, root, version, variant, quiet, hf)
+	checkpoint, extra, extraEnv, err := resolveWeights(ctx, m, root, version, variant, quiet, hf)
 	if err != nil {
 		return err
 	}
@@ -262,7 +217,7 @@ func runNativeExec(m *manifest.Manifest, entry *manifest.EntrySpec, root, versio
 		Extra:      extra,
 		Options:    opts,
 	}
-	process, err := nativeexec.Start(context.Background(), spec, ph, extraEnv)
+	process, err := nativeexec.Start(ctx, spec, ph, extraEnv)
 	if err != nil {
 		return err
 	}
@@ -288,7 +243,7 @@ func runNativeExec(m *manifest.Manifest, entry *manifest.EntrySpec, root, versio
 		return fmt.Errorf("native-exec serve over stdio is not implemented yet")
 	}
 
-	out, err := process.Run(context.Background(), payload)
+	out, err := process.Run(ctx, payload)
 	if err != nil {
 		return err
 	}
@@ -302,6 +257,9 @@ func parseFlags(args []string) map[string]any {
 	out := map[string]any{}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			break
+		}
 		if !strings.HasPrefix(a, "--") {
 			continue
 		}
@@ -313,12 +271,12 @@ func parseFlags(args []string) map[string]any {
 			continue
 		}
 		if hostFlagNames["--"+key] {
-			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
+			if i+1 < len(args) && flagValue(args[i+1]) {
 				i++
 			}
 			continue
 		}
-		if i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
+		if i+1 < len(args) && flagValue(args[i+1]) {
 			out[key] = args[i+1]
 			i++
 		} else {
@@ -326,6 +284,22 @@ func parseFlags(args []string) map[string]any {
 		}
 	}
 	return out
+}
+
+// flagValue distinguishes a value from the next known host short flag. Any
+// other token — including a negative number or a value beginning with a single
+// dash — is a value; `--long` always starts a new flag.
+func flagValue(s string) bool {
+	if s == "" {
+		return false
+	}
+	if !strings.HasPrefix(s, "-") || s == "-" {
+		return true
+	}
+	if strings.HasPrefix(s, "--") {
+		return false
+	}
+	return s != "-q" && s != "-h"
 }
 
 func waitForSignal() {

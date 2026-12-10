@@ -3,8 +3,11 @@ package cli
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/nativeabi"
@@ -107,5 +110,35 @@ func TestInputValuesFromOptionsAndRequest(t *testing.T) {
 	}
 	if rv.Text["prompt"] != "go" || len(rv.F32["state"]) != 3 || len(rv.RGB["image"]) != 1 {
 		t.Fatalf("request values = %+v", rv)
+	}
+}
+
+func TestPredictMessageUsesBundleName(t *testing.T) {
+	got := predictMessage("other_bundle", 1500*time.Millisecond, []int{10, 7})
+	if !strings.Contains(got, "[other_bundle]") {
+		t.Fatalf("predict message must use the bundle name: %q", got)
+	}
+	if strings.Contains(got, "pi05") {
+		t.Fatalf("predict message leaked a hardcoded model name: %q", got)
+	}
+}
+
+func TestSessionServeReturnsListenError(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+
+	err = sessionServe(&nativeabi.Session{}, &manifest.EntrySpec{}, map[string]string{
+		"host": "127.0.0.1",
+		"port": port,
+	})
+	if err == nil {
+		t.Fatal("sessionServe must return the listen error instead of waiting for a signal")
+	}
+	if !strings.Contains(err.Error(), "listen") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

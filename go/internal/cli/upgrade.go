@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -45,9 +44,10 @@ func upgradeCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "upgrade",
-		Short: "Download and install a new flashcli-go binary",
+		Short: "Download and install a new flashcli binary",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
+			ctx := cmd.Context()
 			client := &http.Client{}
 			defaultBase, defaultAPI := releaseDefaults()
 			base := firstNonEmpty(baseURL, os.Getenv("FLASHCLI_GO_RELEASE_BASE"), defaultBase)
@@ -65,7 +65,7 @@ func upgradeCmd() *cobra.Command {
 				latest := targetVersion
 				if latest == "" {
 					var err error
-					latest, err = selfupdate.LatestVersion(context.Background(), client, api)
+					latest, err = selfupdate.LatestVersion(ctx, client, api)
 					if err != nil {
 						return err
 					}
@@ -74,6 +74,7 @@ func upgradeCmd() *cobra.Command {
 				return nil
 			}
 
+			fromRelease := downloadURL == ""
 			asset := ""
 			want := strings.TrimSpace(sha256Hex)
 			url := downloadURL
@@ -81,7 +82,7 @@ func upgradeCmd() *cobra.Command {
 			if url == "" {
 				if ver == "" {
 					var err error
-					ver, err = selfupdate.LatestVersion(context.Background(), client, api)
+					ver, err = selfupdate.LatestVersion(ctx, client, api)
 					if err != nil {
 						return err
 					}
@@ -90,7 +91,7 @@ func upgradeCmd() *cobra.Command {
 				url = selfupdate.ReleaseURL(base, ver, asset)
 				if want == "" {
 					sumsURL := selfupdate.ReleaseURL(base, ver, checksumsAsset)
-					sums, err := selfupdate.Download(context.Background(), client, sumsURL)
+					sums, err := selfupdate.Download(ctx, client, sumsURL)
 					if err != nil {
 						return fmt.Errorf("%w (pass --sha256 or --insecure to override)", err)
 					}
@@ -101,7 +102,7 @@ func upgradeCmd() *cobra.Command {
 				}
 			}
 
-			data, err := selfupdate.Download(context.Background(), client, url)
+			data, err := selfupdate.Download(ctx, client, url)
 			if err != nil {
 				return err
 			}
@@ -115,9 +116,9 @@ func upgradeCmd() *cobra.Command {
 			if err := selfupdate.Replace(target, data); err != nil {
 				return err
 			}
-			if url == "" {
+			if fromRelease {
 				// Keep the bundle protocol pinned to the release we just installed
-				// instead of a moving branch.
+				// instead of a moving branch. Explicit --url installs are left alone.
 				if err := venv.PinInstallRef(ver); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warn: update install.env: %v\n", err)
 				}

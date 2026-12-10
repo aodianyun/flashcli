@@ -72,7 +72,7 @@ func bundleSyncCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "sync <ref>",
-		Short: "Pre-fetch a bundle tree from FlashHub (no weights)",
+		Short: "Pre-fetch a bundle tree and prepare its runtime (no weights)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !ref.IsFlashHub(args[0]) {
@@ -84,7 +84,7 @@ func bundleSyncCmd() *cobra.Command {
 				return failed(cmd, err)
 			}
 			if m, lerr := manifest.Load(bundleRoot); lerr == nil {
-				if _, _, rerr := ensureBundleRuntime(m, bundleRoot, ver, variant, quiet, false); rerr != nil {
+				if _, _, rerr := ensureBundleRuntime(cmd.Context(), m, bundleRoot, ver, variant, quiet, false); rerr != nil {
 					return failed(cmd, rerr)
 				}
 			}
