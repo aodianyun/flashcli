@@ -158,10 +158,13 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 `wsl-store-*.log`，并在 Store 下载页、已安装应用和任务管理器中确认部署已结束。
 运行 `wsl.exe --status` 与 `wsl.exe --list --verbose`；如果 WSL 已可用，直接
 重新运行 Setup。若确认 Store 空闲、Runtime 仍不可用且目标发行版未注册，
-以原 Windows 用户身份在提升权限的终端运行安装包内的 Setup 程序：
+以原 Windows 用户身份在提升权限的 PowerShell 终端运行以下命令之一。第一行适用于
+当前目录中的发布资产；第二行适用于安装后的 payload，示例使用桌面版默认目录，
+如果在向导中改过安装位置，应替换为实际路径：
 
 ```powershell
-flashserver-setup-windows-amd64.exe --backend wsl --reset-wsl-recovery --confirm-store-idle
+.\flashserver-setup-windows-amd64.exe --backend wsl --reset-wsl-recovery --confirm-store-idle
+& "$env:ProgramFiles\flashcli-desktop\payload\flashserver-setup.exe" --backend wsl --reset-wsl-recovery --confirm-store-idle
 ```
 
 重置入口会拒绝仍在运行或无法确认的进程、SID 或事务记录不一致、已有 AppX 注册、
@@ -282,7 +285,7 @@ sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr   # 保留
 |---|---|
 | `--purge-models` | `FLASHCLI_HOME`（bundle、权重、运行时、缓存）以及 `/usr/local/share/flashcli` 下打包的 `flashcli_bundle-*.whl` |
 | `--remove-cli` | `<prefix>/bin/flashcli`（默认 `/usr/local/bin`；Linux 安装包为 `/usr/bin/flashcli`） |
-| `--purge-settings` | 桌面设置和安装日志（`%LOCALAPPDATA%\flashcli-desktop`） |
+| `--purge-settings` | 仅删除客户端 API URL；保留 `%LOCALAPPDATA%\flashcli-desktop` 下的 WSL 所有权、恢复记录和安装日志 |
 | `--purge-distro` | 当前 WSL 发行版及其 `ext4.vhdx`（内部数据全部丢失；仅 WSL） |
 
 Windows 卸载器提供同样的四项清理和全选；静默卸载保留全部数据。卸载时若模型正在

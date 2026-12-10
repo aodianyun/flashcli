@@ -60,7 +60,7 @@ func runArgs(argv []string) int {
 	flag.BoolVar(&opts.Repair, "repair", false, "repair an existing install from the installed binaries")
 	flag.BoolVar(&opts.PurgeModels, "purge-models", false, "with --uninstall: also delete FLASHCLI_HOME (bundles, weights, runtimes, caches)")
 	flag.BoolVar(&opts.RemoveCLI, "remove-cli", false, "with --uninstall: also delete the flashcli binary")
-	flag.BoolVar(&opts.PurgeSettings, "purge-settings", false, "with --uninstall: also delete the desktop client settings")
+	flag.BoolVar(&opts.PurgeSettings, "purge-settings", false, "with --uninstall: remove the client API URL; preserve WSL ownership, recovery records, and logs")
 	flag.BoolVar(&opts.PurgeDistro, "purge-distro", false, "with --uninstall (WSL): unregister the Ubuntu distro and delete its virtual disk (all data inside is lost)")
 	flag.StringVar(&opts.WSLDir, "wsl-dir", "", "with --backend wsl: place or move the distro at this directory")
 	flag.BoolVar(&opts.WSLDirDefault, "wsl-dir-default", false, "treat --wsl-dir as a suggested location for new distributions only")
