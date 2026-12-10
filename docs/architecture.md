@@ -2,7 +2,7 @@
 
 <p align="right"><strong>English</strong> · <a href="architecture.zh-CN.md">简体中文</a></p>
 
-flashcli is the **distribution and runtime host** for FlashRT: it resolves presets, fetches Model Bundles from FlashHub, preflights the host GPU environment, creates a bundle venv, caches weights, and calls `RunEngine` / `ServeEngine` from each bundle’s **`entry`**.
+flashcli is the **distribution and runtime host** for FlashRT: it resolves bundle refs, fetches Model Bundles from FlashHub, preflights the host GPU environment, creates a bundle venv, caches weights, and calls `RunEngine` / `ServeEngine` from each bundle’s **`entry`**.
 
 It does **not** implement model forward passes or CUDA kernels; those live in bundle modules such as `run.py` (and optional `flash_rt/` / `.so` files). A **native-only** bundle may instead drive a native model-runtime ABI with no Python entry (`entry.kind = native-abi|native-exec`; see [bundle_execution_abi.md](bundle_execution_abi.md)).
 
@@ -242,7 +242,7 @@ sequenceDiagram
 
 **Backends**: `entry.kind` selects `python` (re-exec, above), `native-exec` (host spawns), or `native-abi` (host `dlopen`s). See [bundle_execution_abi.md](bundle_execution_abi.md).
 
-**Resolution order**: local positional path (directory with `flashcli-bundle.json`) > synced bundle cache (preset marker under `bundles/<cache-key>/`); FlashHub refs are synced via `bundle sync`.
+**Resolution order**: local positional path (directory with `flashcli-bundle.json`) > synced bundle cache (bundle marker under `bundles/<cache-key>/`); FlashHub refs are synced via `bundle sync`.
 
 **Runtime cell selection** (shared by `flashcli` and `flashserver`):
 
@@ -376,7 +376,7 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
   Every mode prints the affected paths and asks `Continue? [y/N]`; `--yes`
   skips the prompt for scripts.
 - `flashcli bundle clean --orphans` removes stale bundle/model cache entries
-  whose preset marker `bundle_root` no longer exists, plus runtime dirs with no
+  whose bundle marker `bundle_root` no longer exists, plus runtime dirs with no
   valid bundle root. Valid caches are untouched; use it after deleting a local
   bundle or a test cache.
 
