@@ -193,6 +193,11 @@ API. Optional UI is a client component; it does not install another service.
   random port and token), and fall back to the platform service command when
   the Agent stays unavailable.
 - Accept only fixed operations, never arbitrary commands or paths.
+- Data access is owner-driven: on the local Linux desktop the client grants the
+  `flashserver` account POSIX ACL access as the signed-in user (`setfacl`); the
+  daemon never changes permissions and only reports effective access through the
+  loopback-only `/api/v1/access/*` routes. The Agent accepts no grant operation;
+  a remote client uploads files instead.
 - Linux shared scope is machine-wide; Windows shared scope is per-user because
   WSL distributions are registered per user.
 - Private instances, remote UI, RPM/AppImage desktop packages, and macOS are not
