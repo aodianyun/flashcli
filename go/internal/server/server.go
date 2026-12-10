@@ -280,6 +280,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/resources", s.resources)
 	mux.HandleFunc("GET /api/v1/devices", s.devices)
 	mux.HandleFunc("GET /api/v1/device-info", s.deviceInfo)
+	mux.HandleFunc("GET /api/v1/access/capabilities", s.accessCapabilities)
+	mux.HandleFunc("POST /api/v1/access/check", s.accessCheck)
 	mux.HandleFunc("GET /api/v1/scheduler", s.scheduler)
 	mux.HandleFunc("GET /api/v1/gpu", s.gpuStatus)
 	mux.HandleFunc("GET /api/v1/gpu/history", s.gpuHistory)

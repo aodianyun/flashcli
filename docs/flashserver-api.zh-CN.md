@@ -38,6 +38,11 @@
   对外请求一律拒绝，调用方不需要也不能提供。
 - `device_id` 只存在于 flashserver 内部，不出现在推理请求或响应中。仅 loopback 可访问的
   `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回它。
+- `GET /api/v1/access/capabilities` 与 `POST /api/v1/access/check` 仅供本机 desktop
+  的数据访问设置使用，且仅 loopback 可访问。POSIX ACL 只能由文件所有者（或 root）修改，
+  daemon 无法给自己授权：桌面端以登录用户身份执行 `setfacl`，再调用这两个接口确认运行时
+  账户能否读写已授权的路径。`check` 从不写入该路径；路径不存在时返回 `200`，
+  `readable: false` 并附带原因。
 - 不支持不带 namespace 的短名、用户 alias 和显式 `latest`；请使用 FlashHub
   `namespace/model`。
 - 调度器自动准备缺失资产、在内部启停 resident。模型准备/启动过程中网关返回
@@ -72,6 +77,7 @@
 | 日志 | `GET /api/v1/logs`、`GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`；服务日志保留 API 调用和每个任务阶段一行，不记录下载/安装进度 |
 | 目录 | `GET /api/v1/catalog`、`GET /api/v1/catalog/tags`、`GET /api/v1/catalog/{namespace}/{model}` | FlashHub 代理；flashserver 内部应用设备过滤，设备未绑定时返回空列表且不回退公共目录 |
 | 设置 | `GET /api/v1/settings`、`PATCH /api/v1/settings` | 类型化全局设置；`writable` 列出可写字段（`mirror.enabled`、`scheduler.idle_stop_seconds`、`scheduler.max_loaded`） |
+| 数据访问 | `GET /api/v1/access/capabilities`、`POST /api/v1/access/check` | 仅 loopback。返回运行时服务账户以及它对绝对路径的读写能力；POSIX ACL 授权由桌面端以登录用户身份执行，daemon 从不修改权限 |
 | 应用 | `GET /api/v1/apps`、`GET /api/v1/apps/installed`、`GET /api/v1/apps/{name}`、`GET .../status`、`POST .../install`、`POST .../prepare`、`POST .../setup`、`DELETE /api/v1/apps/{name}` | 安装/准备/配置应用；应用以 FlashHub name（`name[:version]`）为键；推理一律走 `/v1`；没有应用级启停 |
 | 实时 / 界面 | `GET /api/v1/ws`、`GET /`、`GET /docs`、`GET /openapi.yaml` | WebSocket 状态与内置控制台；其中 `models` 快照与 `GET /api/v1/models` 使用同一视图，包含 `preload`、`resident`、`active_requests` |
 

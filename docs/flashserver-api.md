@@ -86,6 +86,7 @@ Authentication is off by default. With a token, every path except `/health`, `/`
 | Logs | `GET /api/v1/logs`, `GET /api/v1/logs/download` | `?kind=server\|model&model=…&lines=N`; the server log keeps API calls and one line per job phase, not download/install progress |
 | Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/tags`, `GET /api/v1/catalog/{namespace}/{model}` | FlashHub proxy; flashserver applies its internal device filter; an unbound device gets an empty list |
 | Settings | `GET /api/v1/settings`, `PATCH /api/v1/settings` | Typed global settings; `writable` lists mutable fields (`mirror.enabled`, `scheduler.idle_stop_seconds`, `scheduler.max_loaded`) |
+| Data access | `GET /api/v1/access/capabilities`, `POST /api/v1/access/check` | Loopback-only. Reports the runtime service account and whether it can read/write an absolute path; the desktop performs the POSIX ACL grant as the logged-in user and the daemon never changes permissions |
 | Apps | `GET /api/v1/apps`, `GET /api/v1/apps/installed`, `GET /api/v1/apps/{name}`, `GET .../status`, `POST .../install`, `POST .../prepare`, `POST .../setup`, `DELETE /api/v1/apps/{name}` | Install/prepare/configure apps; applications are keyed by FlashHub name (`name[:version]`); inference always goes through `/v1`; no app start/stop |
 | Live / UI | `GET /api/v1/ws`, `GET /`, `GET /docs`, `GET /openapi.yaml` | WebSocket state; `models` snapshots use the same enriched view as `GET /api/v1/models` (`preload`, `resident`, `active_requests`); embedded console |
 
@@ -140,6 +141,13 @@ Per-model host/port/serve options stay under `/models/options`.
   payload (including optional DMI hardware vendor/model/serial) for the desktop
   Settings → About dialog. Remote callers get `403`; inference requests and
   responses never carry these values.
+- `GET /api/v1/access/capabilities` and `POST /api/v1/access/check` are
+  loopback-only diagnostics for the desktop's data-access setting. Only the file
+  owner (or root) can change POSIX ACLs, so the daemon cannot grant itself
+  access: the desktop runs `setfacl` as the logged-in user and uses these routes
+  to verify that the runtime account can read or write the granted path.
+  `check` never writes to the path; a missing path returns `200` with
+  `readable: false` and a reason.
 - `GET /api/v1/scheduler` returns resident models, slot counts,
   queue/reservations, and one `ResourceRequirement` per cached serve bundle:
   which GPU runtime cells match, which devices satisfy `gpu_count` and the
