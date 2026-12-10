@@ -1617,6 +1617,7 @@ func TestExplicitWSLDirCleanHostListFailures(t *testing.T) {
 	}{
 		{"WSL executable absent", fakeWSLReply{err: os.ErrNotExist}},
 		{"Win10 no distributions", fakeWSLReply{output: "Windows Subsystem for Linux has no installed distributions.", err: fakeProcessExit{code: 1}}},
+		{"WSL feature disabled", fakeWSLReply{output: "The WSL optional component is not enabled. Please enable it and try again. See https://aka.ms/wslinstall for details. Error: 0x8007007e", err: fakeProcessExit{code: 1}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("LOCALAPPDATA", t.TempDir())
@@ -1696,6 +1697,92 @@ func TestExplicitWSLDirListFailurePreservesExistingState(t *testing.T) {
 	}
 }
 
+func TestKnownEmptyWSLListFailureMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		output string
+		code   int
+		want   bool
+	}{
+		{"feature disabled", "The WSL optional component is not enabled. Please enable it and try again. Error: 0x8007007e", 1, true},
+		{"windows subsystem optional component", "The Windows Subsystem for Linux optional component is not enabled. Please enable it and try again.", 1, true},
+		{"requires optional component", "This application requires the Windows Subsystem for Linux Optional Component. The system may need to be restarted.", 1, true},
+		{"generic optional component", "The optional component is not enabled. Please enable it and try again.", 1, true},
+		{"no installed distributions", "Windows Subsystem for Linux has no installed distributions.", 1, true},
+		{"access denied", "Access is denied", 5, false},
+		{"generic failure", "", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &wslDistroListError{cause: fakeProcessExit{code: tc.code}, output: []byte(tc.output)}
+			if got := knownEmptyWSLListFailure(err); got != tc.want {
+				t.Fatalf("knownEmptyWSLListFailure=%v, want %v", got, tc.want)
+			}
+		})
+	}
+	if !knownEmptyWSLListFailure(&wslDistroListError{cause: os.ErrNotExist}) {
+		t.Fatal("missing wsl.exe should be a known-empty failure")
+	}
+	if knownEmptyWSLListFailure(&wslDistroListError{cause: context.Canceled}) {
+		t.Fatal("cancellation must not be treated as a clean host")
+	}
+}
+
+func TestExplicitWSLDirAllowsSafePreflightFailedRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		recordSID   string
+		recordStage string
+		guardSID    string
+		guardStage  string
+		wantErr     bool
+	}{
+		{"record only", testTargetSID, "preflight-failed", "", "", false},
+		{"guard only", "", "", testTargetSID, "preflight-failed", false},
+		{"record and guard", testTargetSID, "preflight-failed", testTargetSID, "preflight-failed", false},
+		{"other user record", "S-1-5-21-200", "preflight-failed", "", "", true},
+		{"other user guard", "", "", "S-1-5-21-200", "preflight-failed", true},
+		{"unresolved record", testTargetSID, "winget-running", testTargetSID, "preflight-failed", true},
+		{"unresolved guard", testTargetSID, "preflight-failed", testTargetSID, "winget-running", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+				"wsl --list --quiet": {{output: "The WSL optional component is not enabled. Please enable it and try again. Error: 0x8007007e", err: fakeProcessExit{code: 1}}},
+				"features":           {{output: "[]"}},
+			}}
+			i := newFakeInstaller(t, runner)
+			if tc.recordStage != "" {
+				record, err := newWSLInstallRecord(tc.recordSID, tc.recordStage)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := writeWSLInstallRecord(record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.guardStage != "" {
+				guard := wslInstallGuard{
+					Version: wslInstallGuardVersion, RunID: "prior", TargetSID: tc.guardSID,
+					Stage: tc.guardStage, UpdatedAt: time.Now().UTC(),
+				}
+				if err := i.writeMachineGuard(guard); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := preflightWSLLocation(context.Background(), Options{
+				Distro: "flashserver_ubuntu",
+				WSLDir: filepath.Join(t.TempDir(), "other-drive"),
+			}, i)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v, wantErr=%v; calls=%v", err, tc.wantErr, runner.calls)
+			}
+			if containsWSLCall(runner.calls, "--install") || containsWSLCall(runner.calls, "--import") {
+				t.Fatalf("preflight started provisioning: %v", runner.calls)
+			}
+		})
+	}
+}
+
 func TestExplicitWSLDirExistingUnownedDistroStillStops(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
@@ -1721,9 +1808,9 @@ func TestCleanExplicitWSLDirReachesTargetImport(t *testing.T) {
 			{output: "Windows Subsystem for Linux has no installed distributions.", err: fakeProcessExit{code: 1}},
 			{output: ""}, {output: ""}, {output: ""}, {output: "flashserver_ubuntu"},
 		},
-		"wsl --status":         {{output: "Default Version: 2"}, {output: "Default Version: 2"}},
-		"wsl --list --verbose": {{output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}, {output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}},
-		"wsl -d flashserver_ubuntu -u root -- true":                                 {{}, {}},
+		"wsl --status":                              {{output: "Default Version: 2"}, {output: "Default Version: 2"}},
+		"wsl --list --verbose":                      {{output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}, {output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}},
+		"wsl -d flashserver_ubuntu -u root -- true": {{}, {}},
 		"wsl --import flashserver_ubuntu " + target + " " + rootfs + " --version 2": {{}},
 		"features": {{output: "[]"}, featureReply("Enabled", "Enabled"), registrationReply(target), registrationReply(target)},
 	}}

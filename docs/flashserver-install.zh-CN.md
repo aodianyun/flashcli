@@ -141,7 +141,7 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 | `--agent-control-file-mode` | Agent 端点文件权限；默认 `0640`（可选 `0600`/`0640`/`0644`） |
 | `--agent-control-file-group` | Linux 上端点文件的属组；默认 `flashcli` |
 | `--bin-dir DIR` | 本地 payload 目录：`flashcli`/`flashserver` 或 `flashcli-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>`。安装包与 embed 包会自动传入 |
-| `--wsl-dir DIR` | 把新发行版放在 DIR；已有且经所有权核验的 `flashserver_ubuntu` 可以迁移。旧版或自定义发行版如位于其他路径，显式迁移请求会在安装 WSL 前失败，已有数据保持不变 |
+| `--wsl-dir DIR` | 把新发行版放在 DIR；已有且经所有权核验的 `flashserver_ubuntu` 可以迁移。旧版或自定义发行版如位于其他路径，显式迁移请求会在安装 WSL 前失败，已有数据保持不变。若仅终止目标发行版后 VHDX 仍被占用，迁移需要 `--allow-global-wsl-shutdown` |
 | `--wsl-dir-default` | 仅供安装器使用：DIR 只是新发行版的建议路径，已有产品发行版按真实 BasePath 原位复用 |
 | `--allow-global-wsl-shutdown` | 仅当产品发行版的定向迁移失败时，允许执行一次全局 WSL 关闭 |
 | `--reset-wsl-recovery --confirm-store-idle` | 人工确认 Store 已空闲后，核查目标 SID、事务记录、安装进程、AppX 注册、WSL Runtime 和发行版注册状态，允许再次尝试 |
@@ -171,7 +171,10 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 可用 Runtime、已注册目标发行版以及未完成的 Ubuntu 导入。它仅把恢复阶段改为
 `preflight-failed`，保留事务 ID 和日志；不会注销发行版、删除 VHDX 或卸载 WSL。
 任何核查不确定时应保留记录继续排查。`--uninstall --purge-settings` 只删除客户端
-API URL，保留 WSL 所有权、恢复记录与日志。
+API URL，保留 WSL 所有权、恢复记录与日志。与目标 SID 一致的 `preflight-failed`
+记录可安全重试，不会再阻止继续；在 WSL CLI 不可用的主机上，`--wsl-dir`
+仍可能在恢复记录检查之前的目录预检处停止。其他未决恢复阶段仍需检查或使用
+`--reset-wsl-recovery`。
 
 ## 配置
 
