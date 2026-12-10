@@ -1695,6 +1695,10 @@ components:
               description: Resident slot limit (0 = no limit). Hot-writable through PATCH; a smaller limit applies to new starts and never stops a running model.
             idle_stop_seconds: { type: integer }
             resident_start_wait_seconds: { type: integer }
+            resident_start_timeout_seconds:
+              type: integer
+              default: 120
+              description: Seconds a model start (process spawn + readiness) may take. A start that exceeds it fails with resident_start_failed and keeps the assets; model_starting reports the remaining budget as Retry-After. Read-only; set it in the daemon config.
             queue_timeout_seconds: { type: integer }
             queue_max:
               type: integer

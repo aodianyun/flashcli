@@ -48,7 +48,15 @@ type ManagerOptions struct {
 	// example after a reboot with autostart enabled) restores it. Empty
 	// disables persistence.
 	StatePath string
+	// StartTimeout bounds one serve start (process spawn + readiness). Zero uses
+	// defaultStartTimeout. The scheduler applies the same budget as a backstop.
+	StartTimeout time.Duration
 }
+
+// defaultStartTimeout is the readiness budget for one model start. It covers
+// interpreter/venv resolution, weight load and graph capture on real hardware;
+// a bundle that needs longer must raise resident_start_timeout_seconds.
+const defaultStartTimeout = 120 * time.Second
 
 // Manager owns resident serve processes.
 type Manager struct {
@@ -277,7 +285,12 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 	}
 	// Shared readiness loop with apps.Service: same 250 ms poll and last-log
 	// error, so a model start behaves the same from the 模型 page and an app.
-	err = modelrun.WaitHealthy(ctx, proc, 120*time.Second, func(line string) {
+	started := time.Now()
+	budget := m.opts.StartTimeout
+	if budget <= 0 {
+		budget = defaultStartTimeout
+	}
+	err = modelrun.WaitHealthy(ctx, proc, budget, func(line string) {
 		if progress != nil {
 			progress("progress", line)
 		}
@@ -287,12 +300,13 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 		_ = proc.Stop(context.Background())
 		label := modelIDForRef(refStr)
 		cause := host.RedactRef(err, refStr, label)
+		detail := startFailureDetail(refStr, label, err, time.Since(started), logTail)
 		if bundle.MinVRAMMiB <= 0 && looksLikeOOM(err.Error()+" "+logTail) {
 			return InstanceInfo{}, fmt.Errorf(
-				"serve process for %s failed: %w (the bundle does not declare resources.min_vram_mib; set it to the measured peak VRAM so flashserver can place it safely)",
-				label, cause)
+				"serve process for %s failed%s: %w (the bundle does not declare resources.min_vram_mib; set it to the measured peak VRAM so flashserver can place it safely)",
+				label, detail, cause)
 		}
-		return InstanceInfo{}, fmt.Errorf("serve process for %s: %w", label, cause)
+		return InstanceInfo{}, fmt.Errorf("serve process for %s failed%s: %w", label, detail, cause)
 	}
 	inst := &instance{
 		ref: refStr, process: proc, loadedAt: time.Now().UTC(),
@@ -465,13 +479,26 @@ func (m *Manager) Endpoint(refStr string) (string, bool) {
 
 // Close stops all resident models.
 func (m *Manager) Close(ctx context.Context) {
+	_, _ = m.CloseWithCount(ctx)
+}
+
+// CloseWithCount stops all residents and reports how many stopped cleanly and
+// how many failed. Stop failures are logged by model id (the bundle ref stays
+// internal); a failure means the child did not exit within the stop context.
+func (m *Manager) CloseWithCount(ctx context.Context) (stopped, failed int) {
 	m.mu.Lock()
 	instances := m.instances
 	m.instances = map[string]*instance{}
 	m.mu.Unlock()
-	for _, inst := range instances {
-		_ = inst.process.Stop(ctx)
+	for ref, inst := range instances {
+		if err := inst.process.Stop(ctx); err != nil {
+			failed++
+			log.Printf("shutdown: stop %s: %v", modelIDForRef(ref), err)
+			continue
+		}
+		stopped++
 	}
+	return stopped, failed
 }
 
 // modelsStateFile is the persisted model-page intent.
@@ -655,6 +682,36 @@ func inferenceConcurrency(m *manifest.Manifest, variant string) int {
 		return 0
 	}
 	return spec.EffectiveServeConcurrency()
+}
+
+// startFailureDetail adds the elapsed time and the child's last log line to a
+// start error. Without it the daemon only said "timeout after 2m0s" and the
+// actual loader state stayed in the per-model serve log.
+func startFailureDetail(refStr, label string, err error, elapsed time.Duration, logTail string) string {
+	detail := fmt.Sprintf(" after %s", elapsed.Round(time.Second))
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "timeout after") {
+		detail += "; raise resident_start_timeout_seconds if this model legitimately needs longer"
+	}
+	if line := lastNonEmptyLine(logTail); line != "" {
+		if len(line) > maxStartDetailLen {
+			line = line[:maxStartDetailLen] + "..."
+		}
+		detail += "; last log: " + host.RedactRef(errors.New(line), refStr, label).Error()
+	}
+	return " (" + detail + ")"
+}
+
+// maxStartDetailLen bounds the serve log line quoted in a start error.
+const maxStartDetailLen = 200
+
+func lastNonEmptyLine(text string) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 func looksLikeOOM(text string) bool {

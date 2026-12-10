@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/paths"
@@ -51,14 +52,15 @@ func (s *Server) settingsPayload() map[string]any {
 	return map[string]any{
 		"mirror": mirrorState(),
 		"scheduler": map[string]any{
-			"vram_headroom_mib":           s.vramHeadroomMiB(),
-			"max_loaded":                  maxLoaded,
-			"idle_stop_seconds":           s.effectiveIdleStopSeconds(),
-			"resident_start_wait_seconds": s.ResidentStartWaitSeconds,
-			"queue_timeout_seconds":       s.QueueTimeoutSeconds,
-			"queue_max":                   s.QueueMax,
-			"auto_pull":                   s.AutoPull,
-			"cpu_fallback":                s.CPUFallback,
+			"vram_headroom_mib":              s.vramHeadroomMiB(),
+			"max_loaded":                     maxLoaded,
+			"idle_stop_seconds":              s.effectiveIdleStopSeconds(),
+			"resident_start_wait_seconds":    s.ResidentStartWaitSeconds,
+			"resident_start_timeout_seconds": int(s.startTimeout() / time.Second),
+			"queue_timeout_seconds":          s.QueueTimeoutSeconds,
+			"queue_max":                      s.QueueMax,
+			"auto_pull":                      s.AutoPull,
+			"cpu_fallback":                   s.CPUFallback,
 		},
 		"server": map[string]any{
 			"addr":         s.Addr,

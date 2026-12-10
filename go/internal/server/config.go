@@ -21,12 +21,13 @@ type Config struct {
 	MaxLoaded       int    `json:"max_loaded,omitempty"`
 	VRAMHeadroomMiB int    `json:"vram_headroom_mib,omitempty"`
 
-	IdleStopSeconds          int    `json:"idle_stop_seconds,omitempty"`
-	ResidentStartWaitSeconds int    `json:"resident_start_wait_seconds,omitempty"`
-	QueueTimeoutSeconds      int    `json:"queue_timeout_seconds,omitempty"`
-	QueueMax                 int    `json:"queue_max,omitempty"`
-	AutoPull                 *bool  `json:"auto_pull,omitempty"`
-	CPUFallback              string `json:"cpu_fallback,omitempty"`
+	IdleStopSeconds             int    `json:"idle_stop_seconds,omitempty"`
+	ResidentStartWaitSeconds    int    `json:"resident_start_wait_seconds,omitempty"`
+	ResidentStartTimeoutSeconds int    `json:"resident_start_timeout_seconds,omitempty"`
+	QueueTimeoutSeconds         int    `json:"queue_timeout_seconds,omitempty"`
+	QueueMax                    int    `json:"queue_max,omitempty"`
+	AutoPull                    *bool  `json:"auto_pull,omitempty"`
+	CPUFallback                 string `json:"cpu_fallback,omitempty"`
 }
 
 // Validate fails fast on invalid configuration.
@@ -42,6 +43,9 @@ func (c Config) Validate() error {
 	}
 	if c.ResidentStartWaitSeconds < 0 {
 		return fmt.Errorf("resident_start_wait_seconds must be >= 0")
+	}
+	if c.ResidentStartTimeoutSeconds < 0 {
+		return fmt.Errorf("resident_start_timeout_seconds must be >= 0")
 	}
 	if c.QueueTimeoutSeconds < 0 {
 		return fmt.Errorf("queue_timeout_seconds must be >= 0")
@@ -80,7 +84,9 @@ func NewFromConfig(cfg Config) *Server {
 	s.FlashcliBin = cfg.FlashcliBin
 	s.ServeHost = cfg.ServeHost
 	s.PublicHost = cfg.PublicHost
-	s.VRAMHeadroomMiB = cfg.VRAMHeadroomMiB
+	// Apply the runtime knobs before building the manager: the manager owns the
+	// readiness budget, which the scheduler mirrors as a backstop.
+	applyRuntimeConfig(s, cfg)
 	if s.Manager != nil {
 		s.Manager = NewManagerWithOptions(modelrun.FlashcliLauncher{
 			// Child serve endpoints are internal to the gateway: always bind
@@ -91,9 +97,9 @@ func NewFromConfig(cfg Config) *Server {
 			GPU:           s.GPU,
 			ServeSettings: s.ServeSettings,
 			StatePath:     filepath.Join(paths.Home(), "flashserver", "models.json"),
+			StartTimeout:  s.startTimeout(),
 		})
 	}
-	applyRuntimeConfig(s, cfg)
 	s.buildScheduler()
 	return s
 }
@@ -107,6 +113,9 @@ func applyRuntimeConfig(s *Server, cfg Config) {
 
 	if cfg.ResidentStartWaitSeconds > 0 {
 		s.ResidentStartWaitSeconds = cfg.ResidentStartWaitSeconds
+	}
+	if cfg.ResidentStartTimeoutSeconds > 0 {
+		s.ResidentStartTimeoutSeconds = cfg.ResidentStartTimeoutSeconds
 	}
 	if cfg.QueueTimeoutSeconds > 0 {
 		s.QueueTimeoutSeconds = cfg.QueueTimeoutSeconds
