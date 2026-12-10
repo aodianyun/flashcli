@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -433,14 +434,23 @@ func TestGatewayModelStartingReturnsRetryAfter(t *testing.T) {
 	launcher := &gatewayLauncher{endpoint: child.URL, blockHealthy: health}
 	s := gatewayTestServer(t, source, launcher, gatewayInspect(source.caps, gpuManifest(t)))
 	s.ResidentStartWaitSeconds = 1
+	// Keep the budget short so the retry hint is predictable: the request waits
+	// ~2 s of a 20 s budget.
+	s.ResidentStartTimeoutSeconds = 20
+	if s.Scheduler != nil {
+		s.Scheduler.SetStartTimeout(20 * time.Second)
+	}
 
 	rec, body := call(t, s.Handler(), http.MethodPost, "/v1/chat/completions",
 		`{"model":"`+refStr+`","messages":[]}`)
 	if rec.Code != http.StatusServiceUnavailable || body["error"].(map[string]any)["code"] != "model_starting" {
 		t.Fatalf("starting = %d: %s", rec.Code, rec.Body.String())
 	}
-	if rec.Header().Get("Retry-After") != "2" {
-		t.Fatalf("Retry-After = %q", rec.Header().Get("Retry-After"))
+	// The hint follows the remaining start budget instead of a fixed 2 s: a cold
+	// start that needs a minute must not be retried every 41 s.
+	retry, err := strconv.Atoi(rec.Header().Get("Retry-After"))
+	if err != nil || retry < 10 || retry > 20 {
+		t.Fatalf("Retry-After = %q, want the remaining 20 s start budget", rec.Header().Get("Retry-After"))
 	}
 
 	close(health)

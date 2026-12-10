@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -80,10 +81,13 @@ type Server struct {
 	IdleStopSeconds          int
 	idleStopOverride         bool
 	ResidentStartWaitSeconds int
-	QueueTimeoutSeconds      int
-	QueueMax                 int
-	AutoPull                 bool
-	CPUFallback              string
+	// ResidentStartTimeoutSeconds bounds one model start (spawn + readiness).
+	// Zero uses the 120 s default; the manager and the scheduler share it.
+	ResidentStartTimeoutSeconds int
+	QueueTimeoutSeconds         int
+	QueueMax                    int
+	AutoPull                    bool
+	CPUFallback                 string
 	// MaxUploadBytes bounds multipart inference uploads. Zero uses 256 MiB.
 	MaxUploadBytes int64
 
@@ -117,6 +121,10 @@ type Server struct {
 	histMu   sync.Mutex
 	history  []GpuSample
 	histOnce sync.Once
+
+	// gpuWarnOnce reports an accelerator probe failure once instead of on every
+	// placement decision (inventory runs on the scheduler hot path).
+	gpuWarnOnce sync.Once
 
 	cpuMu      sync.Mutex
 	cpuPrev    []cpuCounters
@@ -157,6 +165,7 @@ func New(addr string) *Server {
 		AutoPull:                 true,
 		CPUFallback:              "no-gpu-runtime",
 	}
+	s.ResidentStartTimeoutSeconds = int(defaultStartTimeout / time.Second)
 	s.buildScheduler()
 	s.Source = defaultSource{DeviceID: s.deviceQueryID}
 	return s
@@ -185,6 +194,7 @@ func (s *Server) buildScheduler() {
 		MaxLoaded:           maxLoaded,
 		VRAMHeadroomMiB:     s.vramHeadroomMiB(),
 		IdleStopSeconds:     s.IdleStopSeconds,
+		StartTimeout:        s.startTimeout(),
 		QueueTimeoutSeconds: s.QueueTimeoutSeconds,
 		QueueMax:            s.QueueMax,
 		CPUDisabled:         s.CPUFallback == "disabled",
@@ -209,6 +219,15 @@ func (s *Server) residentEvent(event string, data map[string]any) {
 	serverLogf("resident %s %v", event, data)
 	s.invalidateWSSnapshots()
 	s.broadcastWS(map[string]any{"type": "resident", "event": event, "data": data})
+}
+
+// startTimeout is the effective budget for one model start: the configured
+// resident_start_timeout_seconds, or the 120 s default.
+func (s *Server) startTimeout() time.Duration {
+	if s.ResidentStartTimeoutSeconds > 0 {
+		return time.Duration(s.ResidentStartTimeoutSeconds) * time.Second
+	}
+	return defaultStartTimeout
 }
 
 func (s *Server) Handler() http.Handler {
@@ -316,6 +335,11 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 	})
 }
 
+// shutdownBudget bounds the graceful stop. systemd's default TimeoutStopSec is
+// 90 s; the budget leaves room for the child stop escalation (15 s per model)
+// so the daemon always exits on its own terms.
+const shutdownBudget = 45 * time.Second
+
 func (s *Server) Run(ctx context.Context) error {
 	// Persist the service log (API calls, job steps, scripts) so a restart
 	// still shows earlier activity.
@@ -324,6 +348,14 @@ func (s *Server) Run(ctx context.Context) error {
 	// recovered by handlers) in the same persisted file the console shows.
 	log.SetOutput(LogWriter())
 	log.SetFlags(log.LstdFlags)
+	if f := LogFileHandle(); f != nil {
+		// Unhandled panics and fatal runtime errors bypass the log package and
+		// only reach stderr (journald). Dup them into the same file so a crash
+		// leaves a record next to the activity that caused it.
+		if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
+			log.Printf("crash log: %v", err)
+		}
+	}
 	s.startGPUHistory(ctx)
 	s.reconcilePreloads(ctx)
 	s.ensureDeviceIdentity(ctx)
@@ -353,24 +385,63 @@ func (s *Server) Run(ctx context.Context) error {
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
-		if s.Scheduler != nil {
-			s.Scheduler.Shutdown(shutdownCtx)
-		}
-		if s.Manager != nil {
-			s.Manager.Close(shutdownCtx)
-		}
-	}()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
 	log.Printf("flashserver %s listening on http://%s", version.Version, ln.Addr())
-	err = srv.Serve(ln)
-	if errors.Is(err, http.ErrServerClosed) {
+
+	// Run the stop sequence here, synchronously, instead of in a goroutine that
+	// races this return: Serve releases as soon as Shutdown is called, so a
+	// goroutine-based shutdown let the process exit before the scheduler and the
+	// manager had stopped their model children (they were then orphaned and
+	// SIGKILLed by systemd).
+	var runErr error
+	select {
+	case <-ctx.Done():
+		log.Printf("shutdown: stopping")
+	case runErr = <-serveErr:
+		log.Printf("shutdown: http server stopped: %v", runErr)
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownBudget)
+	defer cancel()
+	s.stop(shutdownCtx, srv)
+
+	if runErr == nil {
+		// Shutdown() makes Serve return http.ErrServerClosed; drain it so the
+		// goroutine finishes instead of leaking.
+		<-serveErr
+	}
+	if errors.Is(runErr, http.ErrServerClosed) {
 		return nil
 	}
-	return err
+	return runErr
+}
+
+// stop tears the daemon down in order and records each phase: HTTP first (no
+// new requests), then in-flight starts, then resident model processes. Every
+// phase is bounded by ctx.
+func (s *Server) stop(ctx context.Context, srv *http.Server) {
+	started := time.Now()
+	if srv != nil {
+		t := time.Now()
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Printf("shutdown: http: %v", err)
+		} else {
+			log.Printf("shutdown: http stopped in %s", time.Since(t).Round(time.Millisecond))
+		}
+	}
+	if s.Scheduler != nil {
+		t := time.Now()
+		cancelled := s.Scheduler.Shutdown(ctx)
+		log.Printf("shutdown: scheduler stopped %d starting model(s) in %s",
+			cancelled, time.Since(t).Round(time.Millisecond))
+	}
+	if s.Manager != nil {
+		t := time.Now()
+		stopped, failed := s.Manager.CloseWithCount(ctx)
+		log.Printf("shutdown: %d model process(es) stopped, %d failed, in %s",
+			stopped, failed, time.Since(t).Round(time.Millisecond))
+	}
+	log.Printf("shutdown: complete in %s", time.Since(started).Round(time.Millisecond))
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {

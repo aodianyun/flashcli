@@ -174,6 +174,16 @@ func LogFilePath() string {
 	return logPath
 }
 
+// LogFileHandle returns the open persisted service log, or nil when persistence
+// is not initialized. The daemon passes it to debug.SetCrashOutput so unhandled
+// panics and fatal runtime errors land in the same file as the service log
+// instead of only on stderr.
+func LogFileHandle() *os.File {
+	logRingMu.Lock()
+	defer logRingMu.Unlock()
+	return logFile
+}
+
 func seedLogRingLocked(path string) {
 	blob, err := os.ReadFile(path)
 	if err != nil || len(blob) == 0 {

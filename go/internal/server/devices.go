@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -143,6 +144,13 @@ func (s *Server) inventory(ctx context.Context) DeviceInventory {
 		out, err := s.GPU(ctx)
 		if err != nil {
 			gpuErr = err.Error()
+			// The probe error is otherwise invisible: placement silently falls
+			// back to CPU, which on a machine that does have an accelerator
+			// (a non-NVIDIA vendor, a driver mount missing at boot, a permission
+			// problem) removes VRAM accounting entirely.
+			s.gpuWarnOnce.Do(func() {
+				log.Printf("gpu probe unavailable (%v); scheduling without accelerator telemetry", err)
+			})
 		} else {
 			devices = out
 		}

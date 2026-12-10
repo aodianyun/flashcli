@@ -472,6 +472,11 @@ func (s *Server) acquireForRequest(ctx context.Context, refStr, modelID string) 
 		queueWait = 0
 	}
 	wait := time.Duration(startWait+queueWait+1) * time.Second
+	// Waiting past the model's own start budget cannot succeed: the scheduler
+	// gives up on the start at that point.
+	if budget := s.startTimeout(); budget > 0 && wait > budget {
+		wait = budget
+	}
 	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 
@@ -503,8 +508,14 @@ func (s *Server) acquireForRequest(ctx context.Context, refStr, modelID string) 
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		if s.Scheduler.Resident(refStr) {
+			// Tell the caller when the start is expected to finish instead of a
+			// fixed short backoff: a 15 GB model legitimately needs a minute.
+			retry := s.Scheduler.StartRetrySeconds(refStr)
+			if retry <= 0 {
+				retry = 2
+			}
 			return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_starting", Type: "server_busy",
-				Message: "model is starting", Ref: modelID, Retry: 2}
+				Message: "model is starting", Ref: modelID, Retry: retry}
 		}
 		return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
 			Message: "model is waiting for resources", Ref: modelID, Retry: 5}

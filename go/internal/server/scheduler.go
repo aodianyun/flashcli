@@ -46,9 +46,13 @@ type SchedulerOptions struct {
 	QueueTimeoutSeconds int
 	QueueMax            int
 	CPUDisabled         bool
-	Inventory           func(context.Context) DeviceInventory
-	Inspect             func(string) (BundleInfo, error)
-	Notify              func(event string, data map[string]any)
+	// StartTimeout is the budget a model start gets before the scheduler
+	// force-cancels it. Zero uses the 120 s default; the manager applies the
+	// same budget to its own readiness loop.
+	StartTimeout time.Duration
+	Inventory    func(context.Context) DeviceInventory
+	Inspect      func(string) (BundleInfo, error)
+	Notify       func(event string, data map[string]any)
 }
 
 // ResidentInfo is the scheduler's public view of one model. Ref is the
@@ -79,12 +83,41 @@ type resident struct {
 	startedAt time.Time
 	lastUsed  time.Time
 	leases    int
+	// startDeadline bounds residentStarting. Zero once the start finished or
+	// the scheduler already cancelled it; a start past this point is treated as
+	// wedged and cancelled so the model cannot stay "starting" forever.
+	startDeadline time.Time
 }
+
+// startDeadlineGrace is added to the start budget before the scheduler cancels
+// a start on its own. The manager's readiness loop normally returns first; this
+// backstop exists for a loader stuck inside native code, and covers the child
+// stop escalation (15 s) getting the process out. It is a variable so tests can
+// exercise the deadline without waiting a minute.
+var startDeadlineGrace = 30 * time.Second
+
+// stopResidentWait bounds waiting for a cancelled start to unload its process.
+var stopResidentWait = 20 * time.Second
+
+// errStartTimeout is reported to waiters when the scheduler's deadline backstop
+// ends a start that never returned.
+var errStartTimeout = errors.New("model start exceeded its deadline")
 
 type startCall struct {
 	done   chan struct{}
 	err    error
 	cancel context.CancelFunc
+	once   sync.Once
+}
+
+// finish records the start result and releases waiters exactly once. The start
+// goroutine and the scheduler's deadline backstop can both race to finish a
+// call; closing the channel twice would panic.
+func (c *startCall) finish(err error) {
+	c.once.Do(func() {
+		c.err = err
+		close(c.done)
+	})
 }
 
 type placementPlan struct {
@@ -125,6 +158,9 @@ func NewScheduler(manager *Manager, opts SchedulerOptions) *Scheduler {
 	if opts.VRAMHeadroomMiB < 0 {
 		opts.VRAMHeadroomMiB = 0
 	}
+	if opts.StartTimeout <= 0 {
+		opts.StartTimeout = defaultStartTimeout
+	}
 	return &Scheduler{
 		manager:   manager,
 		opts:      opts,
@@ -151,6 +187,17 @@ func (s *Scheduler) SetIdleStopSeconds(seconds int) {
 	}
 	s.mu.Lock()
 	s.opts.IdleStopSeconds = seconds
+	s.mu.Unlock()
+}
+
+// SetStartTimeout changes the start budget applied to new starts. A shorter
+// budget only affects models started after the change.
+func (s *Scheduler) SetStartTimeout(d time.Duration) {
+	if d <= 0 {
+		d = defaultStartTimeout
+	}
+	s.mu.Lock()
+	s.opts.StartTimeout = d
 	s.mu.Unlock()
 }
 
@@ -191,7 +238,8 @@ func (s *Scheduler) Start(ctx context.Context) {
 
 // Shutdown cancels in-flight starts and waits for them to stop. The daemon calls
 // it before Manager.Close so a start cannot insert a new instance after shutdown.
-func (s *Scheduler) Shutdown(ctx context.Context) {
+// It reports how many starts it had to cancel.
+func (s *Scheduler) Shutdown(ctx context.Context) int {
 	s.mu.Lock()
 	calls := make([]*startCall, 0, len(s.starting))
 	for _, call := range s.starting {
@@ -205,9 +253,10 @@ func (s *Scheduler) Shutdown(ctx context.Context) {
 		select {
 		case <-call.done:
 		case <-ctx.Done():
-			return
+			return len(calls)
 		}
 	}
+	return len(calls)
 }
 
 // Lease is one active inference request holding a resident model.
@@ -327,12 +376,17 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (*Lease, error) 
 			continue
 		}
 
-		startCtx, cancel := context.WithCancel(context.Background())
+		// The start context is bounded like the readiness loop: a loader blocked
+		// outside WaitHealthy (for example on the manager's per-ref loading
+		// latch) must not keep a goroutine and the latch forever.
+		startCtx, cancel := context.WithTimeout(context.Background(), s.opts.StartTimeout+startDeadlineGrace)
 		call := &startCall{done: make(chan struct{}), cancel: cancel}
 		s.starting[refStr] = call
+		now := time.Now().UTC()
 		s.residents[refStr] = &resident{
 			ref: refStr, state: residentStarting, devices: plan.Devices, vramMiB: plan.VRAMMiB,
-			startedAt: time.Now().UTC(), lastUsed: time.Now().UTC(),
+			startedAt: now, lastUsed: now,
+			startDeadline: now.Add(s.opts.StartTimeout + startDeadlineGrace),
 		}
 		s.mu.Unlock()
 
@@ -361,7 +415,6 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 
 	s.mu.Lock()
 	delete(s.starting, refStr)
-	call.err = startErr
 	stopCall := s.stopping[refStr]
 	if startErr != nil {
 		delete(s.residents, refStr)
@@ -370,9 +423,9 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 		}
 		s.broadcastLocked()
 		s.mu.Unlock()
-		close(call.done)
+		call.finish(startErr)
 		if stopCall != nil {
-			close(stopCall.done)
+			stopCall.finish(nil)
 		}
 		s.emit("resident_start_failed", map[string]any{"model": modelIDForRef(refStr), "error": startErr.Error()})
 		return
@@ -386,9 +439,8 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 		s.broadcastLocked()
 		s.mu.Unlock()
 		s.releaseManager(refStr)
-		call.err = errors.New("model was stopped during start")
-		close(call.done)
-		close(stopCall.done)
+		call.finish(errors.New("model was stopped during start"))
+		stopCall.finish(nil)
 		s.emit("resident_stopped", map[string]any{"model": modelIDForRef(refStr)})
 		return
 	}
@@ -400,10 +452,11 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 	r.state = residentReady
 	r.devices = plan.Devices
 	r.vramMiB = plan.VRAMMiB
+	r.startDeadline = time.Time{}
 	r.lastUsed = time.Now().UTC()
 	s.broadcastLocked()
 	s.mu.Unlock()
-	close(call.done)
+	call.finish(nil)
 	s.emit("resident_started", map[string]any{"model": modelIDForRef(refStr), "devices": plan.Devices})
 }
 
@@ -555,11 +608,26 @@ func (s *Scheduler) stopResident(refStr string) {
 	if wasStarting {
 		// Cancel the in-flight load, then wait for startResident to unload the
 		// freshly created process. Waiting here keeps unload from deleting assets
-		// while the child is still loading them.
+		// while the child is still loading them, but it is bounded: a loader
+		// stuck outside the context must not block eviction (or shutdown) forever.
 		if startingCall != nil && startingCall.cancel != nil {
 			startingCall.cancel()
 		}
-		<-call.done
+		select {
+		case <-call.done:
+		case <-time.After(stopResidentWait):
+			s.emit("resident_stop_timeout", map[string]any{"model": modelIDForRef(refStr)})
+			s.mu.Lock()
+			if s.stopping[refStr] == call {
+				delete(s.stopping, refStr)
+			}
+			if r := s.residents[refStr]; r != nil && r.state == residentStopping {
+				delete(s.residents, refStr)
+			}
+			s.broadcastLocked()
+			s.mu.Unlock()
+			call.finish(nil)
+		}
 		return
 	}
 
@@ -572,7 +640,7 @@ func (s *Scheduler) stopResident(refStr string) {
 	delete(s.stopping, refStr)
 	s.broadcastLocked()
 	s.mu.Unlock()
-	close(call.done)
+	call.finish(nil)
 	s.emit("resident_stopped", map[string]any{"model": modelIDForRef(refStr)})
 }
 
@@ -755,8 +823,11 @@ func (s *Scheduler) emit(event string, data map[string]any) {
 	}
 }
 
-// reap stops idle residents after idle_stop_seconds.
+// reap stops idle residents after idle_stop_seconds and force-cancels starts
+// that blew past their deadline.
 func (s *Scheduler) reap() {
+	s.cancelOverdueStarts()
+
 	s.mu.Lock()
 	idle := s.opts.IdleStopSeconds
 	if idle <= 0 {
@@ -775,4 +846,70 @@ func (s *Scheduler) reap() {
 	for _, ref := range refs {
 		s.stopResident(ref)
 	}
+}
+
+// cancelOverdueStarts cancels model starts that exceeded their deadline. The
+// manager reports its own readiness timeout first; this is the backstop for a
+// loader that never returns (a native runtime stuck in an uninterruptible call),
+// which would otherwise keep the resident "starting" until the next restart.
+func (s *Scheduler) cancelOverdueStarts() {
+	now := time.Now()
+	s.mu.Lock()
+	var overdue []string
+	for ref, r := range s.residents {
+		if r.state != residentStarting || r.startDeadline.IsZero() || now.Before(r.startDeadline) {
+			continue
+		}
+		// Detach the resident so the scheduler is usable again: a loader that
+		// never returns would otherwise keep this ref "starting" forever, and
+		// every request for it would burn the full wait budget. The start
+		// goroutine still owns the process; if it ever becomes ready it
+		// re-registers itself in startResident.
+		delete(s.residents, ref)
+		if call := s.starting[ref]; call != nil {
+			delete(s.starting, ref)
+			if call.cancel != nil {
+				call.cancel()
+			}
+			call.finish(errStartTimeout)
+		}
+		overdue = append(overdue, ref)
+	}
+	if len(overdue) > 0 {
+		s.broadcastLocked()
+	}
+	s.mu.Unlock()
+	for _, ref := range overdue {
+		s.emit("resident_start_timeout", map[string]any{"model": modelIDForRef(ref)})
+	}
+}
+
+// StartRetrySeconds reports how long a caller should wait before retrying a
+// model whose start is still in flight. It follows the readiness budget so a
+// cold start that legitimately needs a minute is not bounced every 41 s. Zero
+// means no tracked start.
+func (s *Scheduler) StartRetrySeconds(refStr string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.residents[refStr]
+	if r == nil || r.startDeadline.IsZero() {
+		return 0
+	}
+	// Prefer the manager's own budget: the scheduler's deadline is the later
+	// backstop, and the caller should retry when the readiness loop gives up.
+	deadline := r.startDeadline
+	if !r.startedAt.IsZero() {
+		if budget := r.startedAt.Add(s.opts.StartTimeout); budget.Before(deadline) {
+			deadline = budget
+		}
+	}
+	left := time.Until(deadline)
+	if left <= 0 {
+		return 1
+	}
+	secs := int((left + time.Second - 1) / time.Second)
+	if secs > 300 {
+		secs = 300
+	}
+	return secs
 }
