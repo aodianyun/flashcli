@@ -26,12 +26,15 @@ PYTHON_COMMANDS = {
     "bundle install",
 }
 
+# Python commands folded into a surviving command instead of a separate one.
+PYTHON_COMMANDS_FOLDED = {
+    "models envs": "models show",
+}
+
 # Commands intentionally Go-only (no Python equivalent).
 GO_ONLY_COMMANDS = {
     "version",
     "upgrade",
-    "weights",
-    "weights pull",
     "cache",
     "cache clean",
     "cache prune",
@@ -39,6 +42,7 @@ GO_ONLY_COMMANDS = {
 }
 
 _COBRA_BUILTINS = {"completion", "help"}
+_CLI_DOC = Path(__file__).resolve().parents[3] / "docs" / "cli_guide.md"
 
 
 def _complete(binary: Path, path: list[str]) -> list[str]:
@@ -66,6 +70,12 @@ def _go_commands(binary: Path) -> set[str]:
     return commands
 
 
+def test_folded_python_commands_exist(go_binary: Path) -> None:
+    go_commands = _go_commands(go_binary)
+    for old, target in PYTHON_COMMANDS_FOLDED.items():
+        assert target in go_commands, f"{old} was folded into missing command {target}"
+
+
 def test_go_covers_python_commands(go_binary: Path) -> None:
     go_commands = _go_commands(go_binary)
     missing = sorted(PYTHON_COMMANDS - go_commands)
@@ -76,3 +86,13 @@ def test_go_covers_python_commands(go_binary: Path) -> None:
         f"Go host has commands not accounted for in the surface map: {undocumented}. "
         f"Add them to GO_ONLY_COMMANDS if intentional."
     )
+
+
+def test_cli_guide_documents_all_commands(go_binary: Path) -> None:
+    text = _CLI_DOC.read_text(encoding="utf-8")
+    missing = [cmd for cmd in sorted(_go_commands(go_binary)) if f"flashcli {cmd}" not in text]
+    assert not missing, f"docs/cli_guide.md is missing: {missing}"
+    # Cobra's completion command is intentionally hidden from `flashcli -h`
+    # but still documented and callable.
+    assert "flashcli completion" in text
+    assert "flashcli weights" not in text
