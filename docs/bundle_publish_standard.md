@@ -53,6 +53,27 @@ Some model categories have additional serving and packaging rules. A bundle in o
 
 These documents add to this standard and never override it. The flashserver `/v1` gateway forwards custom category paths (`/v1/ocr*`, `/v1/audio/spec`, `/v1/audio/separations`, `/v1/video/erase*`) to the model's serve endpoint, so they are available through the same base URL as the standard routes.
 
+### 1.2 Local paths in a shared runtime
+
+Some bundles accept or return **server-local paths** as a local-execution
+convenience (for example `audio_path`, `output_directory`, or a local image
+path option). In the flashserver shared runtime the daemon runs as the
+dedicated service account, so such paths only work for directories the
+signed-in user granted through the desktop (Settings → 数据访问); a client on
+another machine has no shared filesystem.
+
+- A bundle that accepts local paths MUST also accept an upload (multipart,
+  base64, or data URL) or an `http(s)` URL, and SHOULD default local paths off
+  or require an explicit root in a shared deployment.
+- Outputs written to a server-local directory MUST be exposed through a
+  download route or returned inline; a response that only names a host path is
+  not usable by a remote client.
+- The bundle never manages the ACL: the desktop grants the service account
+  read (or read-write) access to the selected directories, and the bundle only
+  reads or writes the paths the host exposes.
+- Category standards keep their own option names, defaults, and error codes;
+  this section is the shared deployment rule that applies to all of them.
+
 ---
 
 ## 2. FlashHub publish layout
