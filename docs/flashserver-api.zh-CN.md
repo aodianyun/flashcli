@@ -219,6 +219,7 @@ curl 'http://127.0.0.1:8790/v1/video/erase?model=zibojia/minimax-remover' \
   "error": {
     "message": "model is being preloaded",
     "type": "server_busy",
+    "param": null,
     "code": "model_preparing",
     "model": "thinkingmachines/Inkling-2-Mini",
     "job_id": "job_..."
@@ -232,7 +233,8 @@ curl 'http://127.0.0.1:8790/v1/video/erase?model=zibojia/minimax-remover' \
 |---|---|
 | `message` | 人类可读信息 |
 | `type` | `invalid_request_error` / `server_busy` / `server_error` 等 |
-| `code` | 机器可读错误码 |
+| `param` | 网关产生的错误始终为 `null`：网关不会指向单个字段 |
+| `code` | 机器可读错误码；请求体无法解析时为 `null`（OpenAI 的形状） |
 | `model` | 出错请求的模型值（可能省略） |
 | `job_id` | 后台任务 id（`model_preparing` 时可能出现） |
 
@@ -1205,7 +1207,7 @@ TTS bundle 声明 `openai.audio.speech`，由 host 提供标准路由 `/v1/audio
 | `instructions` 非空 / `stream_format: "sse"` | 400 | `unsupported_parameter` / `unsupported_value` |
 | 参考音频超过 10 MiB | 413 | `request_too_large` |
 | 模型/GPU 失败 | 500 | `server_error`，固定文案 |
-| 请求体无法解析 | 400 | `invalid_json`（宿主产生；TTS 引擎永不返回 `422`） |
+| 请求体无法解析 | 400 | `code: null`、`param: null`（宿主产生；TTS 引擎永不返回 `422`） |
 | bundle 之前的模型解析失败 | 422 | `model_not_resolvable`（宿主产生；见 §8.1） |
 
 `429 rate_limit_error` 是宿主的推理槽位门控；`401`、`404 model_not_found` 和 `500`
@@ -1804,7 +1806,7 @@ OCR bundle 通过 `register_routes` 暴露原生 `/v1/ocr*` 路由，并**覆盖
 | 400 | `private_image_url` | 指向私网/loopback 且未允许 |
 | 400 | `unsupported_image_type` | 非图像内容 |
 | 400 | `image_fetch_failed` | 下载失败/超时 |
-| 400 | `invalid_json` | body 不是 JSON 对象 |
+| 400 | `null` | body 不是 JSON 对象（`param` 同样为 `null`） |
 | 400 | `unsupported_parameter` | `n`、`tools`、`response_format`、未知 part 等 |
 | 400 | `too_many_images` | 超过 `max_images` |
 | 400 | `batch_too_large` | 超过 `max_batch` |
@@ -2219,7 +2221,7 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 400 | `model_conflict` | body/form 与 query 的 `model` 不一致 |
 | 400 | `unsupported_capability` | 模型未声明该路由 capability |
 | 400 | `model_not_servable` | bundle 无 serve entry |
-| 400 | `invalid_json` | JSON body 非法 |
+| 400 | `null` | 请求体无法解析（`param` 同样为 `null`，不发明错误码） |
 | 400 | `invalid_multipart` | multipart 格式非法 |
 | 404 | `model_not_found` | 模型不可用 |
 | 404 | `not_found` | 保留路径不存在 |
@@ -2248,10 +2250,10 @@ bundle 拥有的标准路由（chat、images、videos、audio 等）还可能返
 | 图像生成 | `invalid_request_error`（字段/扩展无效或不受支持）、`request_too_large`、`rate_limit_error`、通用 `500` |
 | 视频生成 | `invalid_request_error`、`request_too_large`、`404` 任务未知/过期、`rate_limit_error`、通用 `500` |
 | ASR | `invalid_request_error`、`model_not_found`、`audio_too_long`、`unsupported_parameter`、`inference_failed`、`model_overloaded` |
-| TTS | `missing_required_parameter`、`invalid_value`、`string_above_max_length`、`request_too_large`、`unsupported_value`、`unsupported_parameter`、`invalid_json`、`server_error`（单一 OpenAI 信封） |
+| TTS | `missing_required_parameter`、`invalid_value`、`string_above_max_length`、`request_too_large`、`unsupported_value`、`unsupported_parameter`、`server_error`（单一 OpenAI 信封） |
 | 音频分离 | `invalid_input`、`unsupported_audio_format`、`unsupported_stem`、`unsupported_separation_capability`、`file_not_found`、`separation_failed` |
 | 视频擦除 | `video_required`、`mask_required`、`unsupported_parameter`、`invalid_video`、`invalid_image`、`invalid_archive`、`invalid_media_url`、`private_media_url`、`local_media_paths_disabled`、`local_media_outside_root`、`invalid_api_key`、`job_not_found`、`file_not_found`、`media_too_large`、`frames_limit_exceeded`、`pixels_limit_exceeded`、`inline_limit_exceeded`、`server_busy`、`not_ready`、`request_timeout`、`internal_error` |
-| OCR | `image_required`、`invalid_image`、`invalid_image_source`、`local_image_paths_disabled`、`local_image_outside_root`、`image_not_found`、`invalid_image_url`、`private_image_url`、`unsupported_image_type`、`image_fetch_failed`、`invalid_json`、`unsupported_parameter`、`too_many_images`、`batch_too_large`、`duplicate_id`、`invalid_api_key`、`image_too_large`、`server_busy`、`not_ready`、`internal_error` |
+| OCR | `image_required`、`invalid_image`、`invalid_image_source`、`local_image_paths_disabled`、`local_image_outside_root`、`image_not_found`、`invalid_image_url`、`private_image_url`、`unsupported_image_type`、`image_fetch_failed`、`unsupported_parameter`、`too_many_images`、`batch_too_large`、`duplicate_id`、`invalid_api_key`、`image_too_large`、`server_busy`、`not_ready`、`internal_error` |
 
 ---
 
