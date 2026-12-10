@@ -180,6 +180,37 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
 
 完整语法：[model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md)。
 
+### 2.7 启动精度等级 `--accuracy-level`
+
+`flashcli run` / `flashcli serve` 允许把启动精度等级透传给 bundle：
+
+| 项 | 说明 |
+|----|------|
+| 取值 | `0 < level ≤ 1.0` |
+| `1.0` | 无精度损失 |
+| `< 1.0` | 允许 bundle 在启动/加载阶段选择更快或更省的路径（更低量化、更小的 prepared 产物等），可能损失精度 |
+| 默认 | `0.99` |
+
+透传方式：
+
+- **engine 模式**：在 `defaults.run_options` 与 `defaults.serve_options` 同时声明该选项，`flag` 用 `accuracy-level`，`phase` 用 `load`；宿主会把值作为 `accuracy_level` 关键字传给 `RunEngine.load` / `ServeEngine.load`：
+
+  ```json
+  {
+    "name": "accuracy_level",
+    "flag": "accuracy-level",
+    "type": "float",
+    "default": 0.99,
+    "phase": "load",
+    "help": "Startup precision level in (0, 1.0]; 1.0 = lossless."
+  }
+  ```
+
+- **script 模式**：REF 之后的参数原样传给 `main(argv)`，由 entry 自行解析 `--accuracy-level`。
+- **native `native-exec` / session 模式**：宿主把未声明的 flag 透传给 native 后端选项。
+
+bundle 必须自行校验取值：`<= 0`、`> 1.0` 或非数字都应拒绝；省略时按 `0.99` 处理。
+
 ---
 
 ## 3. `flashcli-bundle.json` 配置详解
@@ -405,7 +436,7 @@ engine 模式进入 entry 前注入的环境变量；值可用 `{models_dir}`、
 | `phase` | 否 | run: `load`/`predict`；serve: `load`/`warmup` |
 | `flag` | 否 | 长选项名；默认 `name` 的 `_` → `-` |
 
-host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。environment 可整体替换选项列表。
+host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。`--accuracy-level` 是 bundle 级透传选项，需要在这里声明才会被宿主解析（见 §2.7）。environment 可整体替换选项列表。
 
 ### 3.9 `environments`
 

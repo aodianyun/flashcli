@@ -180,6 +180,37 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
 
 Full ref syntax: [model_bundle_standard.md](model_bundle_standard.md).
 
+### 2.7 Startup accuracy level `--accuracy-level`
+
+`flashcli run` / `flashcli serve` pass a startup accuracy level through to the bundle:
+
+| Item | Description |
+|------|-------------|
+| Value | `0 < level ≤ 1.0` |
+| `1.0` | No accuracy loss |
+| `< 1.0` | Lets the bundle choose a faster or smaller startup/load path (lower quantization, smaller prepared artifact, etc.); accuracy may drop |
+| Default | `0.99` |
+
+Pass-through rules:
+
+- **Engine mode**: declare the option in both `defaults.run_options` and `defaults.serve_options` with `flag` set to `accuracy-level` and `phase` set to `load`. The host passes the value to `RunEngine.load` / `ServeEngine.load` as the `accuracy_level` keyword:
+
+  ```json
+  {
+    "name": "accuracy_level",
+    "flag": "accuracy-level",
+    "type": "float",
+    "default": 0.99,
+    "phase": "load",
+    "help": "Startup precision level in (0, 1.0]; 1.0 = lossless."
+  }
+  ```
+
+- **Script mode**: arguments after REF are forwarded verbatim to `main(argv)`; the entry parses `--accuracy-level` itself.
+- **Native `native-exec` / session entries**: the host forwards undeclared flags to the native backend options.
+
+The bundle MUST validate the value and reject `<= 0`, `> 1.0`, or non-numeric input; treat omission as `0.99`.
+
 ---
 
 ## 3. `flashcli-bundle.json` reference
@@ -419,7 +450,7 @@ These are the only source of defaults for bundle-specific CLI flags. `flashcli -
 | `phase` | no | `load` / `predict` (run) or `load` / `warmup` (serve) |
 | `flag` | no | Long CLI name; defaults to `name` with `_` → `-` |
 
-Host-provided flags such as `--checkpoint`, `--host`, and `--port` are not declared here. An environment may replace the option list.
+Host-provided flags such as `--checkpoint`, `--host`, and `--port` are not declared here. `--accuracy-level` is a bundle-level pass-through option and must be declared here for the host to parse it (see §2.7). An environment may replace the option list.
 
 ### 3.9 `environments`
 
