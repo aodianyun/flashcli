@@ -196,6 +196,26 @@ func TestModelsListShowsUsage(t *testing.T) {
 	}
 }
 
+func TestModelsShowLocalVariantUsesVariantlessRoot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	bundle := filepath.Join(home, "demo")
+	if err := os.MkdirAll(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeBundle(t, bundle)
+	out := cliOutput(t, "models", "show", bundle+"@abi")
+	if strings.Contains(out, "local_root: "+bundle+"@abi") {
+		t.Fatalf("local_root must not include the @variant suffix:\n%s", out)
+	}
+	if !strings.Contains(out, "local_root: "+filepath.Clean(bundle)) {
+		t.Fatalf("missing variantless local_root:\n%s", out)
+	}
+	if !strings.Contains(out, "variant: abi") {
+		t.Fatalf("variant was not reported:\n%s", out)
+	}
+}
+
 func TestDUUsage(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("FLASHCLI_HOME", home)

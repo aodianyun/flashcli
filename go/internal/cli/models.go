@@ -103,20 +103,12 @@ func modelsListCmd() *cobra.Command {
 	}
 }
 
-func markerWeightsKey(marker map[string]any, fallback string) string {
-	return host.MarkerWeightsKey(marker, fallback, strOf(marker["bundle_root"]))
-}
-
 func cacheRootDisplay() string {
 	home := paths.Home()
 	if userHome, err := os.UserHomeDir(); err == nil && home == filepath.Join(userHome, ".flashcli") {
 		return "~/.flashcli"
 	}
 	return filepath.ToSlash(home)
-}
-
-func bundleRootUsable(root string) bool {
-	return host.BundleRootUsable(root)
 }
 
 func weightsCachedFromMarker(m map[string]any) bool {
@@ -218,7 +210,7 @@ func repoURLFor(p ref.Parsed) string {
 func modelsShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show [ref]",
-		Short: "Show a cached preset, runtime env, and paths (or list cached models)",
+		Short: "Show a cached bundle, runtime env, and paths (or list cached bundles)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
@@ -238,7 +230,7 @@ func showCachedEnvs(out interface{ Write([]byte) (int, error) }, gpu *preflight.
 	}
 	markers := bundleMarkers()
 	if len(markers) == 0 {
-		fmt.Fprintln(out, "No cached presets. Pass a ref or run flashcli bundle sync <ref> first.")
+		fmt.Fprintln(out, "No cached bundles. Pass a ref or run flashcli bundle sync <ref> first.")
 		return nil
 	}
 	for _, marker := range markers {
@@ -267,7 +259,8 @@ func showOne(out interface{ Write([]byte) (int, error) }, refStr string, gpu *pr
 	key := refCacheKey(p)
 	expectedRID := ""
 	if p.Local {
-		abs, _ := filepath.Abs(refStr)
+		root, _, _ := ref.SplitVariant(refStr)
+		abs, _ := filepath.Abs(root)
 		fmt.Fprintf(out, "local_root: %s\n", abs)
 		expectedRID = runtime.IDFromPath(abs, p.Name)
 	} else {
@@ -299,7 +292,8 @@ func showOne(out interface{ Write([]byte) (int, error) }, refStr string, gpu *pr
 		fmt.Fprintln(out, "cache:")
 		br := strOf(marker["bundle_root"])
 		if p.Local {
-			if abs, _ := filepath.Abs(refStr); filepath.Clean(br) != filepath.Clean(abs) {
+			root, _, _ := ref.SplitVariant(refStr)
+			if abs, _ := filepath.Abs(root); filepath.Clean(br) != filepath.Clean(abs) {
 				fmt.Fprintf(out, "  bundle_root: %s\n", br)
 			}
 		} else if br != "" {

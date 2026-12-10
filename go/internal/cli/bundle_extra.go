@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -36,7 +35,7 @@ func bundleInstallCmd() *cobra.Command {
 			if err != nil {
 				return failed(cmd, err)
 			}
-			m, err := manifest.Load(abs)
+			m, err := loadInstallManifest(abs)
 			if err != nil {
 				return failed(cmd, err)
 			}
@@ -45,7 +44,7 @@ func bundleInstallCmd() *cobra.Command {
 				return nil
 			}
 			runtimeID := runtime.IDFromPath(abs, m.Name)
-			if _, err := venv.Ensure(context.Background(), runtimeID, m, venv.Options{
+			if _, err := venv.Ensure(cmd.Context(), runtimeID, m, venv.Options{
 				Force: force, Quiet: quiet,
 			}); err != nil {
 				return failed(cmd, err)
@@ -57,6 +56,17 @@ func bundleInstallCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&force, "force", false, "Reinstall even if the venv fingerprint matches")
 	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "Suppress progress output")
 	return cmd
+}
+
+// loadInstallManifest loads a local bundle and applies the selected v4
+// environment overlay, so install uses the same python_abi/dependencies and
+// runtime cell as `run`/`serve`.
+func loadInstallManifest(path string) (*manifest.Manifest, error) {
+	m, err := manifest.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	return host.ApplyEnv(m)
 }
 
 func bundleCleanCmd() *cobra.Command {

@@ -12,10 +12,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/manifest"
@@ -29,7 +31,7 @@ import (
 // runNativeSession drives a native-abi bundle through the Nexus embedded session
 // lane (native.session_library) — no Python involved. The host is model-agnostic:
 // ports, payload kinds and defaults are declared by the bundle manifest.
-func runNativeSession(m *manifest.Manifest, entry *manifest.EntrySpec, root, version, variant, capability string, args []string, hf hostFlags) error {
+func runNativeSession(ctx context.Context, m *manifest.Manifest, entry *manifest.EntrySpec, root, version, variant, capability string, args []string, hf hostFlags) error {
 	spec, err := nativeabi.SessionFromEntry(entry)
 	if err != nil {
 		return err
@@ -38,7 +40,7 @@ func runNativeSession(m *manifest.Manifest, entry *manifest.EntrySpec, root, ver
 	if err != nil {
 		return err
 	}
-	checkpoint, extra, env, err := resolveWeights(m, root, version, variant, hf.Quiet, hf)
+	checkpoint, extra, env, err := resolveWeights(ctx, m, root, version, variant, hf.Quiet, hf)
 	if err != nil {
 		return err
 	}
@@ -74,10 +76,10 @@ func runNativeSession(m *manifest.Manifest, entry *manifest.EntrySpec, root, ver
 	if capability == "serve" {
 		return sessionServe(sess, entry, opts)
 	}
-	return sessionRun(sess, entry, opts)
+	return sessionRun(sess, entry, opts, m.Name)
 }
 
-func sessionRun(sess *nativeabi.Session, entry *manifest.EntrySpec, opts map[string]string) error {
+func sessionRun(sess *nativeabi.Session, entry *manifest.EntrySpec, opts map[string]string, bundleName string) error {
 	inputs := nativeabi.InputSpecs(entry)
 	out := nativeabi.OutputSpecFromEntry(entry)
 	vals := inputValuesFromOptions(inputs, opts)
@@ -131,7 +133,7 @@ func sessionRun(sess *nativeabi.Session, entry *manifest.EntrySpec, opts map[str
 		}
 		actions = a
 		if !quiet {
-			fmt.Fprintf(os.Stderr, "[pi05_libero_nexus] predict %.3fs actions shape=%v\n", time.Since(t0).Seconds(), out.Shape)
+			fmt.Fprintf(os.Stderr, "%s\n", predictMessage(bundleName, time.Since(t0), out.Shape))
 		}
 	}
 	_ = actions
@@ -144,6 +146,12 @@ func sessionRun(sess *nativeabi.Session, entry *manifest.EntrySpec, opts map[str
 	blob, _ := json.MarshalIndent(resp, "", "  ")
 	fmt.Fprintln(os.Stdout, string(blob))
 	return nil
+}
+
+// predictMessage is model-agnostic: the bundle name comes from the manifest,
+// never from host code.
+func predictMessage(bundleName string, elapsed time.Duration, shape []int) string {
+	return fmt.Sprintf("[%s] predict %.3fs actions shape=%v", bundleName, elapsed.Seconds(), shape)
 }
 
 func sessionServe(sess *nativeabi.Session, entry *manifest.EntrySpec, opts map[string]string) error {
@@ -226,18 +234,37 @@ func sessionServe(sess *nativeabi.Session, entry *manifest.EntrySpec, opts map[s
 	mux.HandleFunc("/v1/chat/completions", act)
 
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	srv := &http.Server{Addr: addr, Handler: mux}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", addr, err)
+	}
+	srv := &http.Server{Handler: mux}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
 	progress.Note("native serve: listening on http://%s (no Python)", addr)
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			fmt.Fprintf(os.Stderr, "serve error: %v\n", err)
-		}
-	}()
-	waitForSignal()
+	err = waitForSignalOrError(serveErr)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
-	return nil
+	return err
+}
+
+// waitForSignalOrError returns nil on SIGINT/SIGTERM, or the serve error when
+// the listener fails (for example a port already in use) so the command does
+// not hang waiting for a signal.
+func waitForSignalOrError(serveErr <-chan error) error {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(ch)
+	select {
+	case <-ch:
+		return nil
+	case err := <-serveErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
 }
 
 // inputValuesFromOptions resolves declared inputs from CLI options.
