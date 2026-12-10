@@ -2,7 +2,7 @@
 
 <p align="right"><a href="flashserver-api.md">English</a> · <strong>简体中文</strong></p>
 
-> 适用版本：`1.1.3.20261209`
+> 适用版本：`1.2.0.20261210`
 > 适用对象：通过 HTTP 调用 flashserver 的应用、SDK、桌面端与运维脚本。  
 > 权威契约：[`go/internal/server/openapi.yaml`](../go/internal/server/openapi.yaml)。服务运行时在 `/openapi.yaml` 提供该文件，在 `/docs` 提供内嵌 Swagger UI；`info.version` 始终等于正在运行的 flashserver 版本。
 

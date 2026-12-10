@@ -2,7 +2,7 @@
 
 <p align="right"><strong>English</strong> · <a href="flashserver-api.zh-CN.md">简体中文</a></p>
 
-> Applies to version `1.1.3.20261209`
+> Applies to version `1.2.0.20261210`
 > Audience: applications, SDKs, desktop clients, and operators that call flashserver over HTTP.  
 > Authoritative contract: [`go/internal/server/openapi.yaml`](../go/internal/server/openapi.yaml). The running service serves that file at `/openapi.yaml` and renders it with the embedded Swagger UI at `/docs`; `info.version` always matches the running flashserver version.
 
