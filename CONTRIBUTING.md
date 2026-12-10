@@ -48,7 +48,7 @@ cd flashcli
 ./install.sh --from-source          # build+install the Go host
 bash scripts/build_dev_bins.sh      # local test binaries (see "Test binaries")
 pip install -e "./flashcli-bundle"   # protocol (for pytest)
-# To run infer module and HTTP protocol tests locally (pytest/httpx/numpy):
+# To run infer module and HTTP protocol tests locally (pytest/httpx/httpx2/numpy):
 pip install -e "./flashcli-bundle[infer,test]"
 flashcli doctor
 ```
