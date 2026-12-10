@@ -148,5 +148,8 @@ flashserver-embed-windows-amd64.zip
 - 桌面端必须把端点文件当作缓存：每次操作重新读取；连接失败或 `401` 后短暂重读重试
   （Agent 重启会换随机端口和 token）；Agent 持续不可用时回退到平台服务命令。
 - 只接受固定操作，不接受任意命令或路径。
+- 数据访问由文件所有者发起：本机 Linux 桌面以登录用户身份用 `setfacl` 把 POSIX ACL
+  授权给 `flashserver` 账户；daemon 从不修改权限，只通过仅 loopback 的
+  `/api/v1/access/*` 报告实际访问能力。Agent 不提供授权操作；远程客户端改用上传文件。
 - Linux 共享范围为整机；Windows 因 WSL 按用户注册，共享范围为当前用户。
 - 私有实例、远程 UI、RPM/AppImage 桌面包和 macOS 不在本期范围。

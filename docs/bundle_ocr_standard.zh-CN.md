@@ -426,6 +426,9 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
   400 `unsupported_image_type`；
 - 本地路径默认允许进程可读任意文件；公网/多租户部署必须设置
   `local_image_root` 或关闭本地路径；
+- 在 flashserver 共享运行时中，本地路径只能访问登录用户通过桌面「设置 → 数据访问」
+  授权给 `flashserver` 账户的目录；其他机器上的客户端必须上传图片。多用户主机上应
+  设置 `local_image_root` 或关闭本地路径；
 - 支持 JPEG / PNG / WebP / BMP / TIFF / GIF；解码失败返回 400。
 
 ---

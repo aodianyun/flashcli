@@ -384,6 +384,7 @@ Additional requirements:
 ## 9. Security and limits
 
 - **Local paths.** `audio_path` may only access directories the service is authorized to read. `output_directory` must be a writable server-local directory; implementations SHOULD confine both to configured roots (for example an input root and an output root).
+- **Shared runtime.** When flashserver runs as the dedicated service account, only paths the signed-in user granted (desktop Settings → 数据访问) are readable/writable, and a remote client has no shared filesystem. Prefer upload and expose outputs through the API; v1 defines no download endpoint, so restrict this route to local desktop use on shared hosts.
 - **URLs.** Downloads MUST restrict the scheme to `http`/`https`, restrict destination ports, block loopback/private/link-local addresses by default, bound the redirect chain, and re-validate every hop. This prevents access to internal services (SSRF).
 - **Size and duration.** Implementations MUST cap upload size, decoded audio duration, and processing time, and MUST return a client error in the §7 shape when a cap is exceeded (v1 does not fix a dedicated `code` for this case).
 - **Output collisions.** The service MUST write stems directly into `output_directory` and MUST NOT create subdirectories; isolation is caller-controlled through distinct `output_directory` values. Target paths are direct children of that directory, so an existing file at the chosen name may be replaced.

@@ -447,6 +447,10 @@ Rules:
   400 `unsupported_image_type`;
 - by default local paths let the process read any readable file; public/multi-tenant
   deployments must set `local_image_root` or disable local paths;
+- in the flashserver shared runtime, local paths only reach directories the
+  signed-in user granted to the `flashserver` account (desktop Settings →
+  数据访问). A client on another machine must upload the image; keep
+  `local_image_root` set or local paths disabled on multi-user hosts;
 - JPEG / PNG / WebP / BMP / TIFF / GIF are supported; a decode failure returns 400.
 
 ---

@@ -438,6 +438,11 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 `max_frames`（截断）、`width`/`height`、`mask_threshold`；`step_cache` 与
 `attention` 只能启动时设置。
 
+> **共享部署。** `--allow-local-media-paths` 默认 true，面向本地单用户场景。在共享
+> flashserver 主机上，本地路径只能访问登录用户通过桌面「设置 → 数据访问」授权给
+> `flashserver` 账户的文件，远程客户端也没有共享文件系统。向其他用户开放 API 前，
+> 应把 `--local-media-root` 设为授权根目录，或直接关闭本地路径。
+
 ---
 
 ## 14. 精度、性能与显存

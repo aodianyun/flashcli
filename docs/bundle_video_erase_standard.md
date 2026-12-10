@@ -435,6 +435,13 @@ their results are retained and remain pollable.
 Request-level `options` may override `num_inference_steps`, `iterations`, `seed`, `max_frames` (truncation),
 `width`/`height`, and `mask_threshold`; `step_cache` and `attention` can only be set at startup.
 
+> **Shared deployments.** `--allow-local-media-paths` defaults to true for local
+> single-user use. On a shared flashserver host, local paths can only reach files
+> the signed-in user granted to the `flashserver` account (desktop Settings →
+> 数据访问), and a remote client has no shared filesystem. Set
+> `--local-media-root` to the granted root (or disable local paths) before
+> exposing the API to other users.
+
 ---
 
 ## 14. Precision, performance, and memory
