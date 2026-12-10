@@ -1,7 +1,7 @@
 name: Enforce PR Target Dev
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, edited]
 
 permissions:
@@ -29,17 +29,9 @@ jobs:
 
             core.setFailed(`PR target must be dev, current target: ${pr.base.ref}`);
 
-            // A pull_request run from a fork gets a read-only token, so it can
-            // only report the failed check. Same-repository branches can also
-            // comment and close the pull request.
-            const sameRepo =
-              pr.head.repo &&
-              pr.head.repo.full_name === `${context.repo.owner}/${context.repo.repo}`;
-            if (!sameRepo) {
-              core.warning('Fork PR: the token is read-only; comment and close were skipped.');
-              return;
-            }
-
+            // pull_request_target runs from the base branch with a write token,
+            // so fork pull requests can be commented on and closed. This
+            // workflow never checks out or executes pull request code.
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
