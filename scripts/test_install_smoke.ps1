@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
 #   ... -SkipLinux | -SkipWindows        # intentional partial packaging
 #
-# Requirements: Windows with Inno Setup 6 + cargo, a WSL distro for the Ubuntu
+# Requirements: Windows with Inno Setup 6.6+ and cargo, a WSL distro for the Ubuntu
 # 22.04 package baseline (`-BuildDistro`), and `flashserver_test_ubuntu24` for
 # the isolated install smoke (`-SmokeDistro`).
 

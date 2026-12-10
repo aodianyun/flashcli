@@ -34,13 +34,18 @@ DISM 查询回退。只会启用已确认禁用的功能。待完成的更改需
 - 若 `8790` 被 Windows 保留（Hyper-V/WinNAT），setup 自动选下一个空闲端口并写入
   `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`；客户端和安装器读取该文件。服务端
   `/docs` 页面使用自身的静态地址。
-- 新安装把发行版导入为 `flashserver_ubuntu`；已有 `/etc/flashserver/config.json` 的
-  旧 `Ubuntu` 会被复用。实际名称在 `%LOCALAPPDATA%\flashcli-desktop\distro.txt`。
+- 新安装把发行版导入为 `flashserver_ubuntu`。旧版 `Ubuntu` 只有被 FlashServer
+  发行版标记或旧版 keepalive 任务明确识别、且 WSL2 Guest 探针通过后才会复用；
+  保留注册表中的真实 BasePath。实际名称记录在
+  `%LOCALAPPDATA%\flashcli-desktop\distro.txt`。
 - 新安装默认启用国内镜像，并添加 `FlashServer models` 防火墙规则
   （Private/Domain，默认放行所有 TCP 端口）。
 - 错误对话框会指向完整日志
   `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`。每次 Store/WinGet 操作的诊断日志
   也会写在同一目录，文件名为 `wsl-store-*.log`。
+- 不确定的 Store 安装和 Ubuntu 导入状态记录在 `wsl-install-state.json`、
+  `wsl-import-state.json` 以及机器级
+  `HKLM\SOFTWARE\FlashHub\flashcli-desktop\WSLInstallGuard` 中。
 - Windows 端客户端状态目录为 `%LOCALAPPDATA%\flashcli-desktop`；升级时会自动重命名
   旧目录 `%LOCALAPPDATA%\FlashServer`。全新安装目录为
   `%ProgramFiles%\flashcli-desktop`。
@@ -136,12 +141,34 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 | `--agent-control-file-mode` | Agent 端点文件权限；默认 `0640`（可选 `0600`/`0640`/`0644`） |
 | `--agent-control-file-group` | Linux 上端点文件的属组；默认 `flashcli` |
 | `--bin-dir DIR` | 本地 payload 目录：`flashcli`/`flashserver` 或 `flashcli-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>`。安装包与 embed 包会自动传入 |
-| `--wsl-dir DIR` | 把 WSL 发行版迁移到其他 NTFS 盘 |
+| `--wsl-dir DIR` | 把新发行版放在 DIR；已有且经所有权核验的 `flashserver_ubuntu` 可以迁移。旧版或自定义发行版如位于其他路径，显式迁移请求会在安装 WSL 前失败，已有数据保持不变 |
+| `--wsl-dir-default` | 仅供安装器使用：DIR 只是新发行版的建议路径，已有产品发行版按真实 BasePath 原位复用 |
+| `--allow-global-wsl-shutdown` | 仅当产品发行版的定向迁移失败时，允许执行一次全局 WSL 关闭 |
+| `--reset-wsl-recovery --confirm-store-idle` | 人工确认 Store 已空闲后，核查目标 SID、事务记录、安装进程、AppX 注册、WSL Runtime 和发行版注册状态，允许再次尝试 |
 | `--distro-rootfs FILE` | 导入本地 rootfs 压缩包（离线安装） |
 | `--progress-file FILE` | 机器可读的 `[n/8]` 行 + `DONE <code>`（0 就绪、3 需重启、2 出错） |
 | `--no-service` | 只装二进制和配置（容器或无 systemd 环境） |
 | `--dry-run` | 只打印计划，不修改主机 |
 | `--uninstall` / `--purge-*` | 见 [卸载](#卸载) |
+
+### WSL 安装恢复
+
+安装超时或 Store 结果不确定时，先查看
+`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log` 和对应的
+`wsl-store-*.log`，并在 Store 下载页、已安装应用和任务管理器中确认部署已结束。
+运行 `wsl.exe --status` 与 `wsl.exe --list --verbose`；如果 WSL 已可用，直接
+重新运行 Setup。若确认 Store 空闲、Runtime 仍不可用且目标发行版未注册，
+以原 Windows 用户身份在提升权限的终端运行安装包内的 Setup 程序：
+
+```powershell
+flashserver-setup-windows-amd64.exe --backend wsl --reset-wsl-recovery --confirm-store-idle
+```
+
+重置入口会拒绝仍在运行或无法确认的进程、SID 或事务记录不一致、已有 AppX 注册、
+可用 Runtime、已注册目标发行版以及未完成的 Ubuntu 导入。它仅把恢复阶段改为
+`preflight-failed`，保留事务 ID 和日志；不会注销发行版、删除 VHDX 或卸载 WSL。
+任何核查不确定时应保留记录继续排查。`--uninstall --purge-settings` 只删除客户端
+API URL，保留 WSL 所有权、恢复记录与日志。
 
 ## 配置
 

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 )
 
@@ -108,19 +107,12 @@ func removeWindowsUninstallArtifacts(ctx context.Context, i *installer, opts Opt
 	_ = exec.CommandContext(ctx, sysExe("netsh.exe"),
 		"advfirewall", "firewall", "delete", "rule", "name=FlashServer models").Run()
 	if opts.PurgeSettings {
-		// Remove the current directory plus the pre-rename legacy one, in case
-		// the migration never ran.
-		dirs := []string{WindowsStateDir()}
-		if base := os.Getenv("LOCALAPPDATA"); base != "" {
-			dirs = append(dirs, filepath.Join(base, legacyWindowsStateDirName))
+		// Client URL can be removed independently. Keep ownership markers,
+		// transaction records and diagnostics: deleting the directory could
+		// turn an unresolved Store or Ubuntu operation into a fresh install.
+		if err := os.Remove(WindowsStatePath("api-url.txt")); err != nil && !os.IsNotExist(err) {
+			i.printf("warn: remove client API URL: %v\n", err)
 		}
-		for _, dir := range dirs {
-			if dir == "" {
-				continue
-			}
-			if err := os.RemoveAll(dir); err != nil {
-				i.printf("warn: remove %s: %v\n", dir, err)
-			}
-		}
+		i.printf("WSL ownership and recovery records under %s were preserved for safe reinstall or manual recovery\n", WindowsStateDir())
 	}
 }

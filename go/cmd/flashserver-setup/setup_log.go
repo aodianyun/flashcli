@@ -235,6 +235,11 @@ func (l *setupLog) Write(p []byte) (int, error) {
 			l.warn(fmt.Sprintf("diagnostics may not be persisted: write %s: %v", file.Name(), err))
 			continue
 		}
+		// Recovery records use their own durable writes. Flush routine diagnostics
+		// on Close; flush failure and transaction boundary lines immediately.
+		if !criticalSetupLogLine(p) {
+			continue
+		}
 		syncFile := file.Sync
 		if l.syncFile != nil {
 			syncFile = func() error { return l.syncFile(file) }
@@ -244,6 +249,15 @@ func (l *setupLog) Write(p []byte) (int, error) {
 		}
 	}
 	return written, nil
+}
+
+func criticalSetupLogLine(p []byte) bool {
+	line := strings.ToLower(string(p))
+	return strings.Contains(line, "failed") ||
+		strings.Contains(line, "wsl_move_begin") ||
+		strings.Contains(line, "wsl_move_end") ||
+		strings.Contains(line, "unknown") ||
+		strings.Contains(line, "recovery")
 }
 
 func (l *setupLog) Close() error {
@@ -309,18 +323,6 @@ func (l *setupLog) warn(message string) {
 	_, _ = sink.Write(redactSetupLog([]byte("warning: " + message + "\n")))
 }
 
-var setupLogRedactors = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(https?://)[^/@\s]+:[^/@\s]+@`),
-	regexp.MustCompile(`(?i)(authorization\s*:\s*(?:bearer|basic)\s+)[^\s]+`),
-	regexp.MustCompile(`(?i)(\bbearer\s+)[^\s,;]+`),
-	regexp.MustCompile(`(?i)((?:^|[?&\s])(?:access[_-]?token|api[_-]?key|x-api-key|client[_-]?secret|password|passwd|secret|token|sig|signature|si|sip|spr|st|se|sp|sv|sr|srt|ss|sdd|saoid|suoid|scid|skoid|sktid|skt|ske|sks|skv|x-amz-(?:signature|credential|security-token)|x-goog-(?:signature|credential))\s*[:=]\s*)[^&#\s,;"']+`),
-}
-
 func redactSetupLog(p []byte) []byte {
-	text := string(p)
-	text = setupLogRedactors[0].ReplaceAllString(text, `${1}[REDACTED]@`)
-	text = setupLogRedactors[1].ReplaceAllString(text, `${1}[REDACTED]`)
-	text = setupLogRedactors[2].ReplaceAllString(text, `${1}[REDACTED]`)
-	text = setupLogRedactors[3].ReplaceAllString(text, `${1}[REDACTED]`)
-	return []byte(text)
+	return setup.RedactDiagnostic(p)
 }

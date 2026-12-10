@@ -266,26 +266,7 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	if opts.DryRun {
 		total = 7
 	}
-	if err := stepf(out, 1, total, "Checking WSL", func() error {
-		reused, err := checkExistingProductDistroAfterHistory(ctx, opts, &i, defaultWSLPolicy)
-		if err != nil {
-			return err
-		}
-		if reused {
-			i.printf("Existing FlashServer WSL2 Guest is usable; reusing it without package installation or upgrade\n")
-			return nil
-		}
-		return ensureWSL(ctx, opts, &i)
-	}); err != nil {
-		return err
-	}
-	if err := stepf(out, 2, total, "Preparing Ubuntu", func() error { return ensureDistro(ctx, opts, &i) }); err != nil {
-		return err
-	}
-	if err := moveDistro(ctx, opts, &i); err != nil {
-		return err
-	}
-	if err := verifyOwnedWSLGuest(ctx, opts, &i); err != nil {
+	if err := prepareWSLGuestForInstall(ctx, opts, &i, out, total); err != nil {
 		return err
 	}
 	if err := cancellationErr(ctx, opts); err != nil {
@@ -407,6 +388,36 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	}
 	fmt.Fprintf(out, "\nFlashServer is running: %s/health\n", clientAPIURL())
 	fmt.Fprintf(out, "Token/config: /etc/flashserver/config.json (inside WSL)\n")
+	return nil
+}
+
+// prepareWSLGuestForInstall is the WSL portion of installWSL's first two steps.
+func prepareWSLGuestForInstall(ctx context.Context, opts Options, i *installer, out io.Writer, total int) error {
+	if err := preflightWSLLocation(ctx, opts, i); err != nil {
+		return err
+	}
+	if err := stepf(out, 1, total, "Checking WSL", func() error {
+		reused, err := checkExistingProductDistroAfterHistory(ctx, opts, i, defaultWSLPolicy)
+		if err != nil {
+			return err
+		}
+		if reused {
+			i.printf("Existing FlashServer WSL2 Guest is usable; reusing it without package installation or upgrade\n")
+			return nil
+		}
+		return ensureWSL(ctx, opts, i)
+	}); err != nil {
+		return err
+	}
+	if err := stepf(out, 2, total, "Preparing Ubuntu", func() error { return ensureDistro(ctx, opts, i) }); err != nil {
+		return err
+	}
+	if err := moveDistro(ctx, opts, i); err != nil {
+		return err
+	}
+	if err := verifyOwnedWSLGuest(ctx, opts, i); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -592,6 +603,7 @@ func markAndVerifyOwnedWSLGuest(ctx context.Context, opts Options, i *installer)
 	if err := i.writeDistroOwnershipMarker(opts.Distro); err != nil {
 		return fmt.Errorf("record FlashServer ownership after preparing WSL distribution %q: %w", opts.Distro, err)
 	}
+	i.newDistro = true
 	if hasIntent {
 		if err := clearWSLImportIntent(intent.RunID); err != nil {
 			return fmt.Errorf("ownership was recorded for imported WSL distribution %q, but its recovery record could not be cleared: %w", opts.Distro, err)
@@ -903,6 +915,35 @@ func fetchRootfs(ctx context.Context, client *http.Client, url, dest string, i *
 	return nil
 }
 
+// preflightWSLLocation rejects unsupported explicit moves before WSL provisioning.
+func preflightWSLLocation(ctx context.Context, opts Options, i *installer) error {
+	if strings.TrimSpace(opts.WSLDir) == "" || opts.WSLDirDefault || opts.DryRun {
+		return nil
+	}
+	registered, err := queryWSLDistroRegistered(ctx, i, opts.Distro)
+	if err != nil {
+		return fmt.Errorf("%w: cannot check WSL registration before evaluating --wsl-dir: %v", ErrWSLUnknown, err)
+	}
+	if !registered {
+		return nil
+	}
+	current, err := distroBasePath(ctx, i, opts.Distro)
+	if err != nil {
+		return fmt.Errorf("%w: cannot check WSL BasePath before evaluating --wsl-dir: %v", ErrWSLUnknown, err)
+	}
+	target, err := filepath.Abs(strings.TrimSpace(opts.WSLDir))
+	if err != nil {
+		return fmt.Errorf("invalid requested WSL directory: %w", err)
+	}
+	if !equalWSLPath(current, target) && opts.Distro != "flashserver_ubuntu" {
+		return fmt.Errorf("%w: explicit relocation of existing distribution %s is unsupported; current=%s requested=%s; no WSL installation was started", ErrWSLUnknown, opts.Distro, current, target)
+	}
+	if !equalWSLPath(current, target) && !distroMarkerOwns(opts.Distro) {
+		return fmt.Errorf("%w: distribution %s has no trusted FlashServer ownership record; no WSL installation was started", ErrWSLUnknown, opts.Distro)
+	}
+	return nil
+}
+
 // moveDistro verifies the requested location. It never unregisters a distro.
 func moveDistro(ctx context.Context, opts Options, i *installer) error {
 	if strings.TrimSpace(opts.WSLDir) == "" {
@@ -919,8 +960,15 @@ func moveDistro(ctx context.Context, opts Options, i *installer) error {
 	if equalWSLPath(current, target) {
 		return verifyWSLLocation(opts.Distro, current, target, i)
 	}
-	if opts.Distro != "flashserver_ubuntu" {
-		return fmt.Errorf("refusing to move legacy distribution %s automatically; current=%s requested=%s", opts.Distro, current, target)
+	if opts.WSLDirDefault && !i.newDistro {
+		i.printf("Reusing existing WSL distribution %s at BasePath %s; suggested directory %s applies only to new distributions\n", opts.Distro, current, target)
+		return nil
+	}
+	if !i.newDistro && opts.Distro != "flashserver_ubuntu" {
+		return fmt.Errorf("%w: explicit relocation of existing distribution %s is unsupported; current=%s requested=%s", ErrWSLUnknown, opts.Distro, current, target)
+	}
+	if !i.newDistro && !distroMarkerOwns(opts.Distro) {
+		return fmt.Errorf("%w: distribution %s has no trusted FlashServer ownership record; refusing to move it", ErrWSLUnknown, opts.Distro)
 	}
 	if err := i.prepareWSLLocation(target); err != nil {
 		return err
@@ -1366,7 +1414,9 @@ func winQuoteArg(arg string) string {
 	if arg == "" {
 		return `""`
 	}
-	if !strings.ContainsAny(arg, " \t\"") {
+	// Quote a trailing backslash too: it must be doubled before the closing
+	// quote when Start-Process assembles the command line.
+	if !strings.ContainsAny(arg, " \t\"") && !strings.HasSuffix(arg, "\\") {
 		return arg
 	}
 	var b strings.Builder

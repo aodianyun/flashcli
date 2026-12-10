@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1
 #   powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -InstallSmoke
 #
-# Requires: cargo (MSVC), Inno Setup 6, and dist/go produced by scripts/build_go.sh
+# Requires: cargo (MSVC), Inno Setup 6.6+, and dist/go produced by scripts/build_go.sh
 # (Linux amd64 + Windows setup assets). -InstallSmoke requires an elevated shell.
 
 param(

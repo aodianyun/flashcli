@@ -286,7 +286,8 @@ use it for a real release.
 
    This builds the real desktop client, the Inno Setup installer, and the
    host-embed zip, then checks the artifact name, PE/version metadata, and
-   embedded input checksums. It needs `dist/go`, `cargo`, and Inno Setup 6. If
+   embedded input checksums. It runs native Windows setup Go tests first and
+   needs `dist/go`, `cargo`, and Inno Setup 6.6 or newer. If
    the gate ran in a separate `dev` worktree, run `bash scripts/build_go.sh` on
    `main` first so `dist/go` exists in this worktree; `release_go.sh` rebuilds
    the published assets from source anyway. In an elevated shell, run

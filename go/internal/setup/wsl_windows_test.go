@@ -1535,6 +1535,236 @@ func registrationReply(path string) fakeWSLReply {
 	data, _ := json.Marshal(map[string]string{"DistributionName": "flashserver_ubuntu", "BasePath": path})
 	return fakeWSLReply{output: string(data)}
 }
+func registrationReplyFor(name, path string) fakeWSLReply {
+	data, _ := json.Marshal(map[string]string{"DistributionName": name, "BasePath": path})
+	return fakeWSLReply{output: string(data)}
+}
+
+func TestSuggestedWSLDirReusesLegacyBasePath(t *testing.T) {
+	base := t.TempDir()
+	source := filepath.Join(base, "legacy")
+	target := filepath.Join(base, "suggested")
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"features": {registrationReplyFor("Ubuntu", source)},
+	}}
+	i := newFakeInstaller(t, runner)
+	if err := writeDistroMarker("Ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	i.out = &output
+	err := moveDistro(context.Background(), Options{Distro: "Ubuntu", WSLDir: target, WSLDirDefault: true}, i)
+	if err != nil || !strings.Contains(output.String(), source) || containsWSLCall(runner.calls, "--move") {
+		t.Fatalf("err=%v output=%q calls=%v", err, output.String(), runner.calls)
+	}
+}
+
+func TestInstallWSLGuestChainReusesLegacySuggestedPath(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	source := filepath.Join(t.TempDir(), "legacy")
+	target := filepath.Join(t.TempDir(), "suggested")
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"wsl --status":                  {{output: "Default Version: 2"}},
+		"wsl --list --quiet":            {{output: "Ubuntu"}, {output: "Ubuntu"}},
+		"wsl --list --verbose":          {{output: "NAME STATE VERSION\n* Ubuntu Stopped 2"}, {output: "NAME STATE VERSION\n* Ubuntu Stopped 2"}, {output: "NAME STATE VERSION\n* Ubuntu Stopped 2"}},
+		"wsl -d Ubuntu -u root -- true": {{}, {}, {}},
+		"features":                      {registrationReplyFor("Ubuntu", source)},
+	}}
+	i := newFakeInstaller(t, runner)
+	if err := writeDistroMarker("Ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	i.out = &out
+	opts := Options{Distro: "Ubuntu", WSLDir: target, WSLDirDefault: true}
+	if err := prepareWSLGuestForInstall(context.Background(), opts, i, &out, 8); err != nil {
+		t.Fatalf("installWSL guest chain: %v; calls=%v", err, runner.calls)
+	}
+	if !strings.Contains(out.String(), "[2/8] Preparing Ubuntu ... ok") ||
+		!strings.Contains(out.String(), source) || containsWSLCall(runner.calls, "--move") {
+		t.Fatalf("output=%q calls=%v", out.String(), runner.calls)
+	}
+}
+
+func TestVerifiedWSL2GuestSkipsUnavailableFeatureQueries(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	if err := writeDistroMarker("flashserver_ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"wsl --status":                              {{output: "Default Version: 2"}},
+		"wsl --list --quiet":                        {{output: "flashserver_ubuntu"}},
+		"wsl --list --verbose":                      {{output: "NAME STATE VERSION\n* flashserver_ubuntu Stopped 2"}},
+		"wsl -d flashserver_ubuntu -u root -- true": {{}},
+	}}
+	i := newFakeInstaller(t, runner)
+	err := ensureWSLWithPolicy(context.Background(), Options{Distro: "flashserver_ubuntu"}, i, testWSLPolicy())
+	if err != nil {
+		t.Fatalf("verified Guest should not require PowerShell/DISM feature queries: %v; calls=%v", err, runner.calls)
+	}
+	for _, call := range runner.calls {
+		key := fakeWSLCommandKey(call[0], call[1:])
+		if key == "features" || strings.HasPrefix(key, "dism ") {
+			t.Fatalf("unnecessary feature query: %v", runner.calls)
+		}
+	}
+}
+
+func TestExplicitLegacyAndCustomMoveRejectedBeforeInstall(t *testing.T) {
+	for _, name := range []string{"Ubuntu", "CustomUbuntu"} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			source := filepath.Join(base, "existing")
+			target := filepath.Join(base, "requested")
+			runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+				"wsl --list --quiet": {{output: name}},
+				"features":           {registrationReplyFor(name, source)},
+			}}
+			i := newFakeInstaller(t, runner)
+			if err := writeDistroMarker(name); err != nil {
+				t.Fatal(err)
+			}
+			err := preflightWSLLocation(context.Background(), Options{Distro: name, WSLDir: target}, i)
+			if err == nil || !strings.Contains(err.Error(), "unsupported") || containsWSLCall(runner.calls, "--install") {
+				t.Fatalf("err=%v calls=%v", err, runner.calls)
+			}
+		})
+	}
+}
+
+func TestNewCustomDistroMayUseExplicitWSLDir(t *testing.T) {
+	base := t.TempDir()
+	source := filepath.Join(base, "store")
+	target := filepath.Join(base, "requested")
+	if err := os.MkdirAll(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"wsl --list --quiet":           {{output: ""}},
+		"features":                     {registrationReplyFor("CustomUbuntu", source), registrationReplyFor("CustomUbuntu", target)},
+		"wsl --help":                   {{output: "--manage --move"}},
+		"wsl --terminate CustomUbuntu": {{}},
+		"wsl --manage CustomUbuntu --move " + target: {{}},
+	}}
+	runner.onCall = func(key string, _ []string) {
+		if strings.Contains(key, "--manage CustomUbuntu --move") {
+			_ = os.MkdirAll(target, 0700)
+			_ = os.WriteFile(filepath.Join(target, "ext4.vhdx"), []byte("moved"), 0600)
+		}
+	}
+	i := newFakeInstaller(t, runner)
+	opts := Options{Distro: "CustomUbuntu", WSLDir: target}
+	if err := preflightWSLLocation(context.Background(), opts, i); err != nil {
+		t.Fatal(err)
+	}
+	i.newDistro = true
+	if err := moveDistro(context.Background(), opts, i); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnownedNamedDistroCannotMove(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	base := t.TempDir()
+	source := filepath.Join(base, "source")
+	target := filepath.Join(base, "target")
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"wsl --list --quiet": {{output: "flashserver_ubuntu"}},
+		"features":           {registrationReply(source), registrationReply(source)},
+	}}
+	i := newFakeInstaller(t, runner)
+	opts := Options{Distro: "flashserver_ubuntu", WSLDir: target}
+	if err := preflightWSLLocation(context.Background(), opts, i); err == nil || containsWSLCall(runner.calls, "--install") {
+		t.Fatalf("unowned relocation must stop before provisioning: err=%v calls=%v", err, runner.calls)
+	}
+	err := moveDistro(context.Background(), opts, i)
+	if err == nil || containsWSLCall(runner.calls, "--move") || containsWSLCall(runner.calls, "--terminate") {
+		t.Fatalf("err=%v calls=%v", err, runner.calls)
+	}
+}
+
+func TestUnknownBasePathStopsSuggestedReuse(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	if err := writeDistroMarker("Ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"features": {{err: errors.New("registry access denied")}},
+	}}
+	i := newFakeInstaller(t, runner)
+	err := moveDistro(context.Background(), Options{Distro: "Ubuntu", WSLDir: filepath.Join(t.TempDir(), "target"), WSLDirDefault: true}, i)
+	if err == nil || containsWSLCall(runner.calls, "--move") {
+		t.Fatalf("err=%v calls=%v", err, runner.calls)
+	}
+}
+
+func TestManualWSLRecoverySafety(t *testing.T) {
+	for _, tc := range []struct {
+		name, stage string
+		pid         int
+		activity    processActivityState
+		confirm     bool
+		wantReset   bool
+	}{
+		{name: "proven not started", stage: "preflight-failed", confirm: true, wantReset: true},
+		{name: "normal package completion", stage: "package-installed", confirm: true},
+		{name: "still installing", stage: "unknown", pid: 10, activity: processActivityActive, confirm: true},
+		{name: "process cannot be verified", stage: "unknown", pid: 10, activity: processActivityUnknown, confirm: true},
+		{name: "abnormal exit after manual Store check", stage: "unknown", pid: 10, activity: processActivityInactive, confirm: true, wantReset: true},
+		{name: "manual confirmation required", stage: "unknown", pid: 10, activity: processActivityInactive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LOCALAPPDATA", t.TempDir())
+			processKey := fakeWSLCommandKey("powershell.exe", []string{"-NoProfile", "-NonInteractive", "-Command", resetWSLProcessQueryScript})
+			distroKey := fakeWSLCommandKey("powershell.exe", []string{"-NoProfile", "-NonInteractive", "-Command", resetWSLDistroQueryScript})
+			runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+				processKey:           {{output: "[]"}},
+				distroKey:            {{output: "[]"}},
+				"wsl --status":       {{err: fakeProcessExit{code: 1}}},
+				"wsl --list --quiet": {{err: fakeProcessExit{code: 1}}},
+			}}
+			i := newFakeInstaller(t, runner)
+			i.processActivity = func(int, int64) (processActivityState, error) { return tc.activity, nil }
+			record, err := newWSLInstallRecord("S-1-5-21-100", tc.stage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record.PID = tc.pid
+			if err := writeWSLInstallRecord(record); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeMachineWSLGuard(i, machineGuardForRecord(record, tc.stage)); err != nil {
+				t.Fatal(err)
+			}
+			err = resetWSLRecoveryWithInstaller(context.Background(), Options{Distro: "flashserver_ubuntu", ConfirmStoreIdle: tc.confirm}, i)
+			if (err == nil) != tc.wantReset {
+				t.Fatalf("reset err=%v calls=%v", err, runner.calls)
+			}
+			guard, _, err := readMachineWSLGuard(i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantReset {
+				if guard.Stage != "preflight-failed" {
+					t.Fatalf("guard=%+v", guard)
+				}
+				if err := checkMachineWSLHistory(context.Background(), Options{Distro: "flashserver_ubuntu"}, i, testWSLPolicy(), record.TargetSID, wslProbeResult{}); err != nil {
+					t.Fatalf("safe retry blocked: %v", err)
+				}
+			} else if guard.Stage != tc.stage {
+				t.Fatalf("unsafe reset: %+v", guard)
+			}
+		})
+	}
+}
+func newOwnedMoveInstaller(t *testing.T, runner *fakeWSLRunner) *installer {
+	t.Helper()
+	i := newFakeInstaller(t, runner)
+	if err := writeDistroMarker("flashserver_ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	return i
+}
 func TestMoveDistroStateTable(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
@@ -1586,7 +1816,7 @@ func TestMoveDistroStateTable(t *testing.T) {
 					os.WriteFile(filepath.Join(target, "ext4.vhdx"), []byte("moved"), 0600)
 				}
 			}
-			i := newFakeInstaller(t, runner)
+			i := newOwnedMoveInstaller(t, runner)
 			var output bytes.Buffer
 			i.out = &output
 			err := moveDistro(context.Background(), Options{Distro: "flashserver_ubuntu", WSLDir: target, AllowGlobalWSLShutdown: tc.consent}, i)
@@ -1792,7 +2022,7 @@ func TestMoveCancelledNeverShutsDown(t *testing.T) {
 			cancel()
 		}
 	}
-	i := newFakeInstaller(t, runner)
+	i := newOwnedMoveInstaller(t, runner)
 	err := moveDistro(ctx, Options{Distro: "flashserver_ubuntu", WSLDir: target, AllowGlobalWSLShutdown: true}, i)
 	if !errors.Is(err, context.Canceled) || containsWSLCall(runner.calls, "--shutdown") {
 		t.Fatalf("err=%v calls=%v", err, runner.calls)
@@ -1827,7 +2057,7 @@ func TestCancellationDuringMoveWaitsForCommandAndChecksLocation(t *testing.T) {
 			}
 		}
 	}
-	i := newFakeInstaller(t, runner)
+	i := newOwnedMoveInstaller(t, runner)
 	err := moveDistro(ctx, Options{Distro: "flashserver_ubuntu", WSLDir: target, CancelFile: cancelFile, AllowGlobalWSLShutdown: true}, i)
 	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "setup stopped before later steps") {
 		t.Fatalf("err=%v calls=%v", err, runner.calls)
@@ -1844,7 +2074,7 @@ func TestFailedMoveCanRetryWithoutLosingSource(t *testing.T) {
 	os.WriteFile(filepath.Join(source, "ext4.vhdx"), []byte("keep"), 0600)
 	opts := Options{Distro: "flashserver_ubuntu", WSLDir: target}
 	first := &fakeWSLRunner{replies: map[string][]fakeWSLReply{"features": {registrationReply(source), registrationReply(source)}, "wsl --help": {{output: "--manage --move"}}, "wsl --terminate flashserver_ubuntu": {{}}, "wsl --manage flashserver_ubuntu --move " + target: {{err: fakeProcessExit{code: 1}}}}}
-	i := newFakeInstaller(t, first)
+	i := newOwnedMoveInstaller(t, first)
 	if err := moveDistro(context.Background(), opts, i); err == nil {
 		t.Fatal("first move should fail")
 	}
@@ -1857,7 +2087,7 @@ func TestFailedMoveCanRetryWithoutLosingSource(t *testing.T) {
 			os.WriteFile(filepath.Join(target, "ext4.vhdx"), []byte("moved"), 0600)
 		}
 	}
-	i = newFakeInstaller(t, second)
+	i = newOwnedMoveInstaller(t, second)
 	if err := moveDistro(context.Background(), opts, i); err != nil {
 		t.Fatal(err)
 	}

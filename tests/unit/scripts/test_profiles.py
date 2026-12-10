@@ -169,7 +169,13 @@ def test_release_explicit_targets(monkeypatch) -> None:
     windows, targets = runner.resolve_profiles(["release"], data, ["windows"], False)
     assert targets == ["windows"]
     windows_steps = runner.step_entries_to_steps(windows[0]["steps"], 1800)
-    assert all("-InstallSmoke" in step.argv for step in windows_steps)
+    assert windows_steps[0].name == "windows-native-setup-go-tests"
+    assert windows_steps[0].argv[:4] == [
+        "powershell", "-ExecutionPolicy", "Bypass", "-File",
+    ]
+    assert Path(windows_steps[0].argv[4]) == ROOT / "scripts" / "test_windows_setup.ps1"
+    assert windows_steps[0].outputs == ["dist/windows-native-setup-go-tests.json"]
+    assert any("-InstallSmoke" in step.argv for step in windows_steps)
 
     # Both Linux package targets declare the Go asset prerequisite; the runner
     # must execute the identical build step only once.
