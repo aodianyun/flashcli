@@ -438,6 +438,58 @@ def require_disposable_wsl() -> str:
     return distro
 
 
+def release_commit_on_origin_dev(root: Path = ROOT) -> tuple[bool, str]:
+    """Check that HEAD is reachable from origin/dev after fetching it.
+
+    A release is only valid for a commit that is already merged into ``dev``:
+    ``dev`` is PR-only, so a local or unpushed commit has no reviewed history
+    and cannot be the released tip. The caller turns a False result into a hard
+    profile error; tests call this directly with a temporary repository.
+    """
+
+    def run_git(*args: str, timeout: float = 120) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+
+    head = run_git("rev-parse", "HEAD", timeout=30)
+    if head.returncode != 0:
+        return False, "cannot read HEAD: " + (head.stderr.strip() or "git rev-parse failed")
+    sha = head.stdout.strip()
+    fetch = run_git(
+        "fetch",
+        "--quiet",
+        "origin",
+        "+refs/heads/dev:refs/remotes/origin/dev",
+    )
+    if fetch.returncode != 0:
+        detail = fetch.stderr.strip() or fetch.stdout.strip() or "git fetch failed"
+        return False, (
+            f"cannot verify release commit {sha[:12]} against origin/dev: {detail}. "
+            "Configure read access to origin and retry."
+        )
+    ancestor = run_git("merge-base", "--is-ancestor", "HEAD", "origin/dev", timeout=60)
+    if ancestor.returncode != 0:
+        return False, (
+            f"release commit {sha[:12]} is not on origin/dev. dev is PR-only: "
+            "merge the change through a pull request before running the release "
+            "gate (see CONTRIBUTING.md -> Git workflow)."
+        )
+    return True, sha
+
+
+def require_release_commit_on_dev(root: Path = ROOT) -> None:
+    """Refuse the release profile unless HEAD is on origin/dev."""
+
+    ok, detail = release_commit_on_origin_dev(root)
+    if not ok:
+        raise ProfileError(detail)
+    print(f"[ok] release commit {detail[:12]} is on origin/dev", flush=True)
+
+
 def _test_wsl_root() -> Path:
     """Base directory for test distro disks and the rootfs cache.
 
@@ -1441,6 +1493,12 @@ def main() -> int:
         )
     )
     data = load_data()
+
+    # The release profile is the publishing gate, not an edit loop: gate
+    # evidence is only valid for a commit that is already merged into dev (dev
+    # is PR-only). Refuse before any expensive preflight or package build.
+    if "release" in args.profiles and not args.list and not args.list_steps:
+        require_release_commit_on_dev()
 
     # Windows development profiles that need Linux tools run in the same
     # disposable test distro as release. UI Automation (`desktop`) and `bench`
