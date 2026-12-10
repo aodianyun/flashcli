@@ -156,8 +156,8 @@ func (s *Server) customGatewayRequest(w http.ResponseWriter, r *http.Request) (s
 			Model string `json:"model"`
 		}
 		if !json.Valid(body) {
-			return "", nil, 0, &gatewayFailure{Status: http.StatusBadRequest, Code: "invalid_json", Type: "invalid_request_error",
-				Message: "request body must be valid JSON"}
+			return "", nil, 0, &gatewayFailure{Status: http.StatusBadRequest, Type: "invalid_request_error",
+				Message: "request body must be valid JSON", UnparsableBody: true}
 		}
 		// Custom bodies are bundle-owned and may be arrays or scalars. Only an
 		// object `model` string acts as the selector; otherwise the query

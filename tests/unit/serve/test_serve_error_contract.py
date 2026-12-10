@@ -171,16 +171,27 @@ def test_malformed_json_returns_400_and_never_echoes_the_body() -> None:
             content=b'{"messages": [oops-secret-token',
             headers={"content-type": "application/json"},
         )
-        error = assert_envelope(response, 400, code="invalid_json")
+        error = assert_envelope(response, 400)
+        # OpenAI returns neither a code nor a param when the body cannot be parsed.
+        assert error["code"] is None
+        assert error["param"] is None
         assert "oops-secret-token" not in response.text
         assert "not valid JSON" in error["message"]
 
 
-def test_schema_error_does_not_claim_invalid_json() -> None:
+@pytest.mark.parametrize(
+    "body", [b"", b"[]", b"null"], ids=["empty", "array", "null"]
+)
+def test_non_object_body_does_not_claim_invalid_json(body: bytes) -> None:
     with make_client(caps=["openai.audio.speech"]) as client:
-        response = client.post("/v1/audio/speech", json=[])
+        response = client.post(
+            "/v1/audio/speech",
+            content=body,
+            headers={"content-type": "application/json"},
+        )
         error = assert_envelope(response, 400)
         assert error["code"] is None
+        assert error["param"] is None
         assert "not valid JSON" not in error["message"]
 
 

@@ -338,7 +338,9 @@ func (s *Server) serveGateway(w http.ResponseWriter, r *http.Request, capability
 		Model string `json:"model"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		writeGatewayError(w, http.StatusBadRequest, "invalid_json", "invalid_request_error", "request body must be valid JSON", "", "", 0)
+		// OpenAI returns code/param null for a body it cannot parse; an invented
+		// code would make a gateway branch on something the provider never sends.
+		writeGatewayError(w, http.StatusBadRequest, nil, "invalid_request_error", "request body must be valid JSON", "", "", 0)
 		return
 	}
 	requested, fail := selectGatewayModel(parsed.Model, "")
@@ -451,10 +453,17 @@ type gatewayFailure struct {
 	Ref     string
 	JobID   string
 	Retry   int
+	// UnparsableBody reports a body that is not JSON. OpenAI answers it with a
+	// null code and param, so no plugin-facing code is invented for it.
+	UnparsableBody bool
 }
 
 func (e *gatewayFailure) write(w http.ResponseWriter) {
-	writeGatewayError(w, e.Status, e.Code, e.Type, e.Message, e.Ref, e.JobID, e.Retry)
+	var code any = e.Code
+	if e.UnparsableBody {
+		code = nil
+	}
+	writeGatewayError(w, e.Status, code, e.Type, e.Message, e.Ref, e.JobID, e.Retry)
 }
 
 // acquireForRequest waits for a resident according to resident_start_wait and
@@ -674,15 +683,23 @@ func hasCapability(capabilities []string, want string) bool {
 	return false
 }
 
-func writeGatewayError(w http.ResponseWriter, status int, code, typ, message, model, jobID string, retry int) {
+// writeGatewayError writes the OpenAI error envelope. code is nil when the
+// request body could not be parsed: OpenAI returns code/param null there, and a
+// gateway client must not branch on a code the provider never sends. The gateway
+// never points at a single field, so param is always null.
+func writeGatewayError(w http.ResponseWriter, status int, code any, typ, message, model, jobID string, retry int) {
 	if retry > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 	}
 	if jobID != "" {
 		w.Header().Set("X-Flashcli-Preload-Job", jobID)
 	}
-	serverLogf("gateway error %d %s model=%s %s", status, code, model, message)
-	errObj := map[string]any{"message": message, "type": typ, "code": code}
+	codeText := "-"
+	if code != nil {
+		codeText = fmt.Sprint(code)
+	}
+	serverLogf("gateway error %d %s model=%s %s", status, codeText, model, message)
+	errObj := map[string]any{"message": message, "type": typ, "param": nil, "code": code}
 	if model != "" {
 		errObj["model"] = model
 	}
