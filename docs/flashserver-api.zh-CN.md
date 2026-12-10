@@ -43,7 +43,7 @@
 - 调度器自动准备缺失资产、在内部启停 resident。模型准备/启动过程中网关返回
   `503` + `Retry-After`，不会无限阻塞首个请求。缺失模型会启动后台 preload 并返回
   `503 model_preparing` + `X-Flashcli-Preload-Job`；正在启动的 resident 返回
-  `503 model_starting` 与 `Retry-After: 2`。
+  `503 model_starting`，`Retry-After` 取剩余启动预算（`1..300` 秒）。
 - `503 no_placement` 和 `429 queue_full` 表示调度失败；响应中的 `model` 回显请求的
   model id，child serve endpoint 和 bundle ref 绝不暴露。
 - multipart 路由（`audio/transcriptions`、`audio/translations`、`images/edits`、

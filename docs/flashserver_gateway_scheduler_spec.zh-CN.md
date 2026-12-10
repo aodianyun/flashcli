@@ -145,6 +145,21 @@ Resident:
 - `force` 可以停止 busy 模型并取消请求后再 unload。
 - 自动空闲淘汰只做 resident stop，绝不删除磁盘资产。
 - 守护进程退出会取消进行中的 resident start 并停止 resident，不留下 serve 子进程。
+- resident start 受 `resident_start_timeout_seconds`（默认 `120`）约束。超时后宿主会
+  停掉 serve 进程、上报 `resident_start_failed`，并保留磁盘资产。调度器另有一个更晚的
+  兜底期限（预算 + 30 秒）：始终不返回的 start 会被摘除，模型不会一直停在 `starting`
+  直到下次重启。
+- 每个 serve 子进程都在独立进程组中运行。停止一个模型只向该进程组发信号，永远不会
+  波及调度它的守护进程。
+- 退出顺序为 HTTP 监听、进行中的 start、resident，总预算 45 秒；每个阶段都写入日志
+  （`shutdown: ...`）。若子进程在 SIGKILL 后仍无法回收（驱动处于不可中断调用），会记录
+  并释放该模型的 ref，而不是永远等待；后续请求可以重试。
+- 收到终止信号会记录日志，进程以 128+N 状态退出（SIGINT 为 130、SIGTERM 为 143），
+  而不是 0，便于 `systemctl show` 记录结束方式。unit 声明
+  `SuccessExitStatus=130 143`，因此显式的 `systemctl stop` 仍是成功结束；无人请求的
+  停止由 `Restart=always` 恢复（受 `StartLimitBurst=10`/`StartLimitIntervalSec=300`
+  限制，显式启动/重启会先执行 `systemctl reset-failed` 清除限制）。服务日志里的信号行
+  用来指明原因。
 
 ## 4. 路由
 
@@ -381,7 +396,8 @@ auto-pull 不应无限阻塞首个推理请求：
 resident start 同样处理：
 
 - 最多等待 `resident_start_wait_seconds`（默认 `10`）完成 health。
-- 未 ready 返回 `503 model_starting` + `Retry-After: 2`，scheduler 继续启动。
+- 未 ready 返回 `503 model_starting`，`Retry-After` 取剩余启动预算（限制在 `1..300`
+  秒）；scheduler 继续启动。需要一分钟的冷启动不会再每 41 秒被重试一次。
 - 永久失败返回 `502`/`503`，不带重试提示。
 
 队列耗尽返回 `429 queue_full`，`Retry-After` 按队列策略。OpenAI SDK 本身会重试
@@ -468,6 +484,7 @@ GPU runtime 必填：
   "vram_headroom_mib": 512,
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
+  "resident_start_timeout_seconds": 120,
   "queue_timeout_seconds": 30,
   "queue_max": 64,
   "auto_pull": true,
@@ -486,6 +503,10 @@ GPU runtime 必填：
 - `idle_stop_seconds` 默认 600，也可通过 `PATCH /api/v1/settings`
   （`scheduler.idle_stop_seconds`，0 关闭）在运行时修改；覆盖值保存在
   `$FLASHCLI_HOME/flashserver/settings.json`，优先于配置文件，无需重启或 root。
+- `resident_start_timeout_seconds` 默认 `120` 秒，约束一次 resident start（拉起进程 +
+  就绪），同时限制网关等待，请求等待不会超过 start 本身。
+  `GET /api/v1/settings` 只读暴露（`scheduler.resident_start_timeout_seconds`）；
+  `resident_start_wait_seconds` 仍是单个请求自己等待多久后收到 `503 model_starting`。
 - `queue_max` 默认 64，同时限制 placement 等待者和跨模型的推理等待者；
   `queue_timeout_seconds` 默认 30，作用于 placement 等待。
 - 启动时校验配置，非法值直接失败。
@@ -508,6 +529,9 @@ GPU runtime 必填：
 - 网关转发前移除客户端 token。
 - 每个请求记录：model、capability、preload/resident 决策、placement、排队时间、
   上游状态、lease 释放。
+- 记录收到的终止信号、每个退出阶段、失败的 resident start（耗时 + 子进程最后一行
+  日志）以及一次性的加速器探测失败。未捕获的 panic 也会写入服务日志文件
+  （`debug.SetCrashOutput`）。
 - 通过 `/api/v1/ws` 推送 preload/unload/start/stop/evict 事件。
 
 ## 12. 校验与验收
@@ -523,6 +547,8 @@ GPU runtime 必填：
 - preload/unload 幂等、active lease 等待/409/force、共享资产保留。
 - auto-pull job 去重、Retry-After 策略、完成后重试成功。
 - 调度准入、LRU 空闲 stop、max_loaded、VRAM headroom、队列。
+- 退出前停完 resident 并记录每个阶段；卡死的 start 在期限到达时被摘除；
+  `model_starting` 携带剩余启动预算；serve 子进程运行在独立进程组。
 - 多卡 `gpu_count` 预留和 CPU runtime 回退。
 - WSL 设备盘点和 no-placement 路径。
 

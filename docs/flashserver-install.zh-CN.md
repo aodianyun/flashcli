@@ -121,6 +121,7 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
   "vram_headroom_mib": 512,
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
+  "resident_start_timeout_seconds": 120,
   "queue_timeout_seconds": 30,
   "queue_max": 64,
   "auto_pull": true,
@@ -139,6 +140,10 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
   `queue_timeout_seconds` 限制 placement 等待，`queue_max`（默认 64）同时限制
   placement 和单模型推理等待者；`auto_pull`（默认 true）在后台准备缺失模型；
   `cpu_fallback` 为 `no-gpu-runtime`（默认）或 `disabled`。
+- `resident_start_timeout_seconds`（默认 120）约束一次模型启动（拉起进程 + 就绪）。
+  需要更久的慢模型会以 `resident_start_failed` 上报，并附带已耗时和子进程最后一行
+  日志，此时调大该值；`resident_start_wait_seconds`（默认 10）只是单个请求自己等待
+  多久后收到 `503 model_starting`，其 `Retry-After` 跟随剩余启动预算。
 - WSL 默认：`addr=0.0.0.0:8790`、`public_host=localhost`。`serve_host` 为遗留字段，
   已忽略：child serve 始终绑定 loopback，只由网关访问。Windows 通过 localhost 转发
   访问服务。
@@ -156,9 +161,14 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 报告 `ready`；`unload`/退出会停止该子进程。
 
 Linux 使用 systemd 单元（`flashserver.service`；可选控制面为
-`flashserver-agent.service`）。Agent unit 使用 `Type=notify`、`WatchdogSec=30` 和
-`Restart=always`，卡死或崩溃时会被重启，且不会影响正在运行的运行时。WSL 使用 systemd
-加 `flashserver-wsl` 登录任务：任务启动发行版并用隐藏的 `sleep infinity` 会话保持常驻
+`flashserver-agent.service`）。两者都在任何退出后重启（`Restart=always` +
+`RestartSec=3`，并用 `StartLimitBurst=10` / `StartLimitIntervalSec=300` 限制崩溃循环），
+显式的 `systemctl stop` 不会被重启。达到启动上限的单元可以再次启动恢复：
+`flashserver-setup` 和桌面端的启动/重启会先执行 `systemctl reset-failed` 清除失败状态。
+Agent unit 另外使用 `Type=notify` 和 `WatchdogSec=30`，卡死或崩溃时会被重启，且不会影响
+正在运行的运行时。退出时守护进程按 HTTP、进行中的模型启动、resident 的顺序有界地停止并
+记录日志，而不是把模型子进程留给 systemd 去 SIGKILL。WSL 使用 systemd 加
+`flashserver-wsl` 登录任务：任务启动发行版并用隐藏的 `sleep infinity` 会话保持常驻
 （否则 WSL 在空闲约一分钟后会停掉发行版）。Windows 的 Agent 包装脚本会探测 `/health`
 并重启卡死的 Agent。
 

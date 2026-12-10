@@ -135,6 +135,7 @@ headless checks.
   "vram_headroom_mib": 512,
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
+  "resident_start_timeout_seconds": 120,
   "queue_timeout_seconds": 30,
   "queue_max": 64,
   "auto_pull": true,
@@ -158,6 +159,12 @@ headless checks.
   bounds placement plus per-model inference waiters; `auto_pull` (default true)
   preloads an absent model in the background; `cpu_fallback` is
   `no-gpu-runtime` (default) or `disabled`.
+- `resident_start_timeout_seconds` (default 120) bounds one model start
+  (process spawn + readiness). A slow model that needs longer reports
+  `resident_start_failed` with the elapsed time and the child's last log line;
+  raise this value for it. `resident_start_wait_seconds` (default 10) is only how
+  long one request waits before it gets `503 model_starting` with a
+  `Retry-After` that follows the remaining start budget.
 - WSL defaults: `addr=0.0.0.0:8790`, `public_host=localhost`. `serve_host` is
   legacy and ignored: child serve processes always bind loopback and are reached
   only by the gateway. Windows reaches the service through localhost forwarding.
@@ -176,13 +183,20 @@ child) and waits for `/health` before reporting `ready`; unload/shutdown stops
 the child.
 
 Linux uses a systemd unit (`flashserver.service`; the optional control plane is
-`flashserver-agent.service`). The Agent unit is `Type=notify` with
-`WatchdogSec=30` and `Restart=always`, so a hung or crashed control plane is
-restarted without touching a running runtime. WSL uses systemd plus the
-`flashserver-wsl` logon task, which starts the distro and keeps it alive with a
-hidden `sleep infinity` session (otherwise WSL stops the idle distro after about
-a minute). The Windows Agent wrapper probes its `/health` endpoint and restarts a
-wedged Agent.
+`flashserver-agent.service`). Both restart on any exit
+(`Restart=always` + `RestartSec=3`, with a `StartLimitBurst=10` /
+`StartLimitIntervalSec=300` cap so a crash loop stops retrying), and a requested
+`systemctl stop` is never restarted. A unit that hit the start limit is recovered
+by starting it again: `flashserver-setup` and the desktop runtime start/restart
+clear the failure state with `systemctl reset-failed` first. The Agent unit is
+additionally `Type=notify` with `WatchdogSec=30`, so a hung or crashed control
+plane is restarted without touching a running runtime. On shutdown the daemon
+stops HTTP, in-flight model starts, and residents in that order (bounded, logged)
+instead of leaving model children for systemd to SIGKILL. WSL uses systemd plus
+the `flashserver-wsl` logon task, which starts the distro and keeps it alive with
+a hidden `sleep infinity` session (otherwise WSL stops the idle distro after
+about a minute). The Windows Agent wrapper probes its `/health` endpoint and
+restarts a wedged Agent.
 
 ```powershell
 flashserver-setup.exe --stop-service        # stop service, disable auto-start

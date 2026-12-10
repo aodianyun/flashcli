@@ -51,7 +51,7 @@ Authentication is off by default. With a token, every path except `/health`, `/`
   `Retry-After` instead of blocking the first request. An absent model starts a
   background preload and returns `503 model_preparing` plus
   `X-Flashcli-Preload-Job`; a starting resident returns `503 model_starting`
-  with `Retry-After: 2`.
+  with a `Retry-After` that follows the remaining start budget (`1..300` s).
 - `503 no_placement` and `429 queue_full` report scheduling failures; the
   response `model` field echoes the requested value, and child
   serve endpoints are never exposed.

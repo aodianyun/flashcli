@@ -150,7 +150,10 @@ flowchart LR
 
 磁盘状态（`absent → preloading → preloaded → unloading`）与 resident 状态
 （`stopped → starting → ready ⇄ busy → stopping`）相互独立。preload/unload 是磁盘操作；
-resident 启停由调度器负责。自动淘汰只停止 resident，绝不删除资产。权威契约见
+resident 启停由调度器负责。自动淘汰只停止 resident，绝不删除资产。每个
+`flashcli serve` 子进程运行在独立进程组，单次启动受 `resident_start_timeout_seconds`
+约束，守护进程退出前按 HTTP、进行中的 start、resident 的顺序有界地停止并记录日志。
+权威契约见
 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
 
 ```mermaid
