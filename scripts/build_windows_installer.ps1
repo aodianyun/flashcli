@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Dist = Join-Path $Root $DistDir
+$Dist = if ([IO.Path]::IsPathRooted($DistDir)) { $DistDir } else { Join-Path $Root $DistDir }
 $Out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
 $Iss = Join-Path $Root "installer\windows\flashcli-desktop.iss"
 
@@ -26,19 +26,7 @@ if (-not (Test-Path $SetupExe)) {
     throw "missing $SetupExe; run scripts/build_go.sh first"
 }
 
-$Iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
-if (-not $Iscc) {
-    $Candidates = @(
-        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-        "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-    )
-    foreach ($c in $Candidates) {
-        if (Test-Path $c) { $Iscc = Get-Command $c; break }
-    }
-}
-if (-not $Iscc) {
-    throw "Inno Setup 6 (ISCC.exe) not found; install from https://jrsoftware.org/isinfo.php"
-}
+$Iscc = (& (Join-Path $PSScriptRoot 'check_inno_setup.ps1') | ConvertFrom-Json).path
 
 $Payload = Join-Path $env:TEMP ("flashcli-desktop-installer-payload-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Payload | Out-Null
@@ -93,7 +81,7 @@ try {
     New-Item -ItemType Directory -Force -Path $Out | Out-Null
     $defines = @("/DAppVersion=$Version", "/DPayloadDir=$Payload", "/DOutputDir=$Out")
     if ($ServerOnly) { $defines += "/DServerOnly" }
-    & $Iscc.Source @defines $Iss
+    & $Iscc @defines $Iss
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
     $pattern = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
     Get-ChildItem -Path $Out -Filter $pattern | Select-Object Name, Length

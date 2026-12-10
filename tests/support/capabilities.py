@@ -292,20 +292,6 @@ def _has_admin() -> bool:
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
-def _iscc() -> str | None:
-    found = shutil.which("iscc") or shutil.which("ISCC.exe")
-    if found:
-        return found
-    roots = [os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", "")]
-    for root in roots:
-        if not root:
-            continue
-        candidate = Path(root) / "Inno Setup 6" / "ISCC.exe"
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
 def newest_go_source(root: Path = ROOT) -> float:
     newest = 0.0
     for path in (root / "go").rglob("*"):
@@ -389,8 +375,21 @@ def _check_requirement(req: str) -> tuple[bool, str]:
         missing = [tool for tool in ("dpkg-deb", "dpkg-shlibdeps") if shutil.which(tool) is None]
         return not missing, "dpkg-dev" if not missing else "dpkg-dev: " + ", ".join(missing)
     if req == "inno_setup":
-        found = _iscc()
-        return found is not None, f"Inno Setup 6 ({found or 'ISCC.exe not found'})"
+        powershell = shutil.which("powershell.exe") or shutil.which("powershell")
+        if not powershell:
+            return False, "Inno Setup 6.6+ (PowerShell unavailable)"
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+             str(ROOT / "scripts" / "check_inno_setup.ps1")],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if result.returncode != 0:
+            return False, "Inno Setup 6.6+ (" + (result.stderr.strip() or "version check failed") + ")"
+        try:
+            compiler = json.loads(result.stdout)
+            return True, f"Inno Setup {compiler['version']} ({compiler['path']})"
+        except (ValueError, KeyError, TypeError):
+            return False, "Inno Setup 6.6+ (invalid compiler probe result)"
     return False, f"unknown capability {req!r}"
 
 

@@ -31,28 +31,32 @@ var ErrRebootRequired = errors.New("restart required to finish enabling WSL2")
 // Options controls installation.
 type Options struct {
 	// Action is install (default), repair, or uninstall.
-	Action                 string
-	Backend                string
-	DryRun                 bool
-	CheckAssets            bool
-	BinDir                 string
-	Prefix                 string
-	Home                   string
-	User                   string
-	Distro                 string
-	DistroExplicit         bool
-	Addr                   string
-	Token                  string
-	ServiceName            string
-	ConfigPath             string
-	NoService              bool
-	Repair                 bool
-	Uninstall              bool
-	PurgeModels            bool
-	RemoveCLI              bool
-	PurgeSettings          bool
-	PurgeDistro            bool
-	WSLDir                 string
+	Action         string
+	Backend        string
+	DryRun         bool
+	CheckAssets    bool
+	BinDir         string
+	Prefix         string
+	Home           string
+	User           string
+	Distro         string
+	DistroExplicit bool
+	Addr           string
+	Token          string
+	ServiceName    string
+	ConfigPath     string
+	NoService      bool
+	Repair         bool
+	Uninstall      bool
+	PurgeModels    bool
+	RemoveCLI      bool
+	PurgeSettings  bool
+	PurgeDistro    bool
+	WSLDir         string
+	// WSLDirDefault marks a suggested GUI location, not a request to move an existing distro.
+	WSLDirDefault          bool
+	ResetWSLRecovery       bool
+	ConfirmStoreIdle       bool
 	AllowGlobalWSLShutdown bool
 	CancelFile             string
 	DistroRootfs           string
@@ -136,6 +140,9 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	emitPhase(out, "preparing", 2, opts.Action)
 	if opts.Uninstall {
 		return uninstall(ctx, env, opts, out)
+	}
+	if opts.ResetWSLRecovery {
+		return resetWSLRecovery(ctx, env, opts, out)
 	}
 	if opts.EnableAutostart {
 		return enableAutostart(ctx, env, opts, out)
@@ -252,6 +259,7 @@ type installer struct {
 	writeMachineGuard func(wslInstallGuard) error
 	writeDistroMarker func(string) error
 	targetSID         string
+	newDistro         bool
 }
 
 type processActivityState uint8
@@ -466,7 +474,8 @@ var diagnosticRedactors = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)((?:^|[?&\s])(?:access[_-]?token|api[_-]?key|x-api-key|client[_-]?secret|password|passwd|secret|token|sig|signature|si|sip|spr|st|se|sp|sv|sr|srt|ss|sdd|saoid|suoid|scid|skoid|sktid|skt|ske|sks|skv|x-amz-(?:signature|credential|security-token)|x-goog-(?:signature|credential))\s*[:=]\s*)[^&#\s,;"']+`),
 }
 
-func redactDiagnostic(b []byte) []byte {
+// RedactDiagnostic is shared by setup diagnostics and the setup command log.
+func RedactDiagnostic(b []byte) []byte {
 	text := string(b)
 	text = diagnosticRedactors[0].ReplaceAllString(text, `${1}[REDACTED]@`)
 	text = diagnosticRedactors[1].ReplaceAllString(text, `${1}[REDACTED]`)
@@ -474,6 +483,8 @@ func redactDiagnostic(b []byte) []byte {
 	text = diagnosticRedactors[3].ReplaceAllString(text, `${1}[REDACTED]`)
 	return []byte(text)
 }
+
+func redactDiagnostic(b []byte) []byte { return RedactDiagnostic(b) }
 
 func (i installer) pause(ctx context.Context, duration time.Duration) error {
 	if i.wait != nil {

@@ -180,6 +180,14 @@ func ensureWSLWithPolicy(ctx context.Context, opts Options, i *installer, policy
 			i.printf("WSL runtime is usable; the recovery record could not be read and will be preserved: %v\n", recordErr)
 		}
 		i.printf("WSL runtime is available; reusing it without installing or upgrading the WSL package\n")
+		if opts.Distro != "" && distroMarkerOwns(opts.Distro) {
+			if reused, err := checkExistingProductDistro(ctx, opts, i); err != nil {
+				return err
+			} else if reused {
+				i.printf("Verified WSL2 Guest is usable; skipping optional feature queries\n")
+				return nil
+			}
+		}
 		return prepareVMPForWSL2(ctx, i, policy)
 	}
 	i.printf("WSL runtime is not confirmed ready; checking the current user's installed WSL package and install history\n")

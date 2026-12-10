@@ -178,6 +178,8 @@ begin
 end;
 
 // Test-only: keep the disposable distro disk off the system drive.
+function DefaultWSLDir: String; forward;
+
 function CustomWSLDirArg(Param: String): String;
 var
   WSLDir: String;
@@ -301,7 +303,7 @@ begin
     CbAll.Left := ScaleX(16);
     CbAll.Top := ScaleY(46);
     CbAll.Width := ScaleX(508);
-    CbAll.Caption := '全选（删除所有 flashcli-desktop 数据）';
+    CbAll.Caption := '全选可清理项目（保留 WSL 恢复记录）';
     CbAll.Checked := False;
     CbAll.OnClick := @SelectAllClick;
 
@@ -326,7 +328,7 @@ begin
     CbSettings.Left := ScaleX(16);
     CbSettings.Top := ScaleY(148);
     CbSettings.Width := ScaleX(508);
-    CbSettings.Caption := '客户端设置（%LOCALAPPDATA%\flashcli-desktop）';
+    CbSettings.Caption := '客户端连接设置（保留 WSL 所有权与恢复记录）';
     CbSettings.Checked := False;
 
     CbDistro := TCheckBox.Create(UninstallForm);
@@ -388,17 +390,6 @@ begin
       MsgBox('flashserver-setup --uninstall exited with code ' +
         IntToStr(ResultCode) + '.' + #13#10#13#10 +
         'See ' + StateDir + '\logs\setup.log.', mbError, MB_OK);
-  end
-  else if (CurUninstallStep = usPostUninstall) and PurgeSettings then
-  begin
-    // Setup has exited by now, so its setup.log is closed and the Windows-side
-    // client state can go. Model caches (~/.flashcli) are controlled by
-    // --purge-models and must not be removed here.
-    if GetEnv('LOCALAPPDATA') <> '' then
-    begin
-      DelTree(StateDir, True, True, True);
-      DelTree(ExpandConstant('{localappdata}') + '\FlashServer', True, True, True);
-    end;
   end;
 end;
 
@@ -721,7 +712,11 @@ begin
   DeleteFile(ProgressPath);
   WSLArgs := CustomWSLDirArg('');
   if (WSLArgs = '') and (Trim(WSLDirPage.Values[0]) <> '') then
+  begin
     WSLArgs := ' --wsl-dir "' + WSLDirPage.Values[0] + '"';
+    if CompareText(Trim(WSLDirPage.Values[0]), DefaultWSLDir) = 0 then
+      WSLArgs := WSLArgs + ' --wsl-dir-default';
+  end;
   WSLArgs := WSLArgs + CustomDistroArg('') + CustomDistroRootfsArg('');
   if FileExists(CancelPath) or FileExists(ProbePath) or
      (not ForceDirectories(StateDir + '\logs')) or
@@ -925,6 +920,8 @@ begin
 end;
 
 procedure InitializeWizard;
+var
+  ConsentExplanation: TNewStaticText;
 begin
   ProgressPage := CreateOutputProgressPage('Setting up {#ProductName}',
     '{#ProductName} runs inside WSL2. Setup installs Ubuntu and the resident service.');
@@ -954,11 +951,20 @@ begin
   WSLShutdownConsent := TNewCheckBox.Create(WSLDirPage);
   WSLShutdownConsent.Parent := WSLDirPage.Surface;
   WSLShutdownConsent.Left := ScaleX(0);
-  WSLShutdownConsent.Top := ScaleY(190);
+  WSLShutdownConsent.Top := ScaleY(160);
   WSLShutdownConsent.Width := WSLDirPage.Surface.Width;
-  WSLShutdownConsent.Height := ScaleY(55);
-  WSLShutdownConsent.Caption := 'If moving an existing FlashServer distribution requires it, I authorize stopping ALL running WSL distributions. Their running processes will end.';
+  WSLShutdownConsent.Height := ScaleY(26);
+  WSLShutdownConsent.Caption := 'I authorize stopping all running WSL distributions if a move fails.';
   WSLShutdownConsent.Checked := False;
+  ConsentExplanation := TNewStaticText.Create(WSLDirPage);
+  ConsentExplanation.Parent := WSLDirPage.Surface;
+  ConsentExplanation.Left := ScaleX(22);
+  ConsentExplanation.Top := ScaleY(188);
+  ConsentExplanation.Width := WSLDirPage.Surface.Width - ScaleX(22);
+  ConsentExplanation.Height := ScaleY(48);
+  ConsentExplanation.AutoSize := False;
+  ConsentExplanation.WordWrap := True;
+  ConsentExplanation.Caption := 'This can end running processes in other WSL distributions. The option is used only after a target-only move fails.';
 end;
 
 function DefaultWSLDir: String;

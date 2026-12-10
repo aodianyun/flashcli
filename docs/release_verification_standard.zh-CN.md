@@ -226,7 +226,8 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
    ```
 
    该 target 构建真实桌面客户端、Inno Setup 安装包和宿主内嵌 zip，并校验文件名、
-   PE/版本元数据与内嵌输入校验和。它需要 `dist/go`、`cargo` 和 Inno Setup 6。如果门禁
+   PE/版本元数据与内嵌输入校验和。该 target 先运行 Windows 原生 setup Go 测试，
+   需要 `dist/go`、`cargo` 和 Inno Setup 6.6 或更新版本。如果门禁
    是在独立的 `dev` worktree 中跑的，先在 `main` 上执行 `bash scripts/build_go.sh`，让
    本 worktree 也有 `dist/go`；`release_go.sh` 最终仍会从源码重建发布资产。在管理员
    shell 中运行

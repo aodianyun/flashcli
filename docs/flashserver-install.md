@@ -41,14 +41,19 @@ installer.
   records the URL in `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`; the client
   and installer read that file. The served `/docs` page uses its own static
   server URL.
-- New installs import the distro as `flashserver_ubuntu`; an existing `Ubuntu`
-  that already has `/etc/flashserver/config.json` is reused. The active name is
-  in `%LOCALAPPDATA%\flashcli-desktop\distro.txt`.
+- New installs import the distro as `flashserver_ubuntu`. An existing legacy
+  `Ubuntu` is reused only when the recorded FlashServer distro marker or the
+  legacy keepalive task identifies it and its WSL2 Guest probe succeeds. Its
+  actual registered BasePath is kept. The active name is recorded in
+  `%LOCALAPPDATA%\flashcli-desktop\distro.txt`.
 - New installs enable domestic mirrors and add the `FlashServer models` firewall
   rule (Private/Domain, all TCP by default).
 - The error dialog points to the full trace at
   `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`. Per-run Store/WinGet
   diagnostics are saved beside it as `wsl-store-*.log`.
+- Uncertain Store installation and Ubuntu import stages are recorded in
+  `wsl-install-state.json`, `wsl-import-state.json`, and the machine
+  `HKLM\SOFTWARE\FlashHub\flashcli-desktop\WSLInstallGuard` guard.
 - Windows-side client state lives in `%LOCALAPPDATA%\flashcli-desktop`; an
   upgrade renames the legacy `%LOCALAPPDATA%\FlashServer` directory
   automatically. A clean install uses `%ProgramFiles%\flashcli-desktop`.
@@ -164,12 +169,38 @@ headless checks.
 | `--agent-control-file-mode` | Agent endpoint mode; default `0640` (`0600`/`0640`/`0644`) |
 | `--agent-control-file-group` | Group that owns the endpoint on Linux; default `flashcli` |
 | `--bin-dir DIR` | Local payload directory: `flashcli`/`flashserver` or `flashcli-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux. Packages and embed archives pass it automatically |
-| `--wsl-dir DIR` | Move the WSL distro to another NTFS drive |
+| `--wsl-dir DIR` | Place a new distro at DIR; an existing FlashServer-owned `flashserver_ubuntu` can be moved after BasePath and ownership checks. An existing legacy or custom distro at another path is left unchanged and an explicit move request fails before WSL installation |
+| `--wsl-dir-default` | Installer-only: treat DIR as a suggestion for a new distro; reuse any existing owned distro at its registered BasePath |
+| `--allow-global-wsl-shutdown` | Permit one global WSL shutdown only if a target-only move of a FlashServer-owned distro fails |
+| `--reset-wsl-recovery --confirm-store-idle` | Manual WSL package recovery after checking Store activity; verifies the target SID, stored transaction, installer processes, AppX registration, WSL runtime and distro registration before allowing another attempt |
 | `--distro-rootfs FILE` | Import a local rootfs tarball (offline) |
 | `--progress-file FILE` | Machine-readable `[n/8]` lines + `DONE <code>` (0 ready, 3 restart, 2 error) |
 | `--no-service` | Binaries + config only (containers, no systemd) |
 | `--dry-run` | Print the plan, change nothing |
 | `--uninstall` / `--purge-*` | See [Uninstall](#uninstall) |
+
+### WSL install recovery
+
+After a timeout or an uncertain Store result, inspect
+`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log` and the matching
+`wsl-store-*.log`. Check Store downloads, installed apps and Task Manager;
+wait for any deployment to finish. Run `wsl.exe --status` and
+`wsl.exe --list --verbose`, then rerun Setup if WSL is usable. For a
+confirmed idle Store with no usable runtime or registered target distro,
+run the bundled setup executable from an elevated shell as the same Windows
+user:
+
+```powershell
+flashserver-setup-windows-amd64.exe --backend wsl --reset-wsl-recovery --confirm-store-idle
+```
+
+The reset refuses active or unverifiable processes, mismatched user or run
+records, AppX registration, a usable runtime, a registered target distro, and
+pending Ubuntu import. It changes the recovery stage to `preflight-failed`
+and preserves transaction IDs and logs; it never unregisters a distro, removes
+a VHDX, or uninstalls WSL. If any check is inconclusive, preserve the records
+and investigate before retrying. `--uninstall --purge-settings` removes the
+client API URL but preserves WSL ownership, recovery records and logs.
 
 ## Configuration
 

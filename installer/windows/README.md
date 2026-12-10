@@ -17,7 +17,7 @@ Options: `-SkipClient`, `-SkipGo`, `-GoBin <dir>` (when `go` is not on PATH), `-
 Requirements (checked by the script):
 
 - Go >= 1.24 and Rust MSVC toolchain (`cargo`)
-- Inno Setup 6.6+ (`ISCC.exe` on PATH or in the default Program Files location)
+- Inno Setup 6.6+ (`ISCC.exe` on PATH, in its registered install location, or in the default Program Files location; the build checks the compiler engine version)
 
 The output is written to `dist/windows/flashcli-desktop-setup-windows-amd64.exe`
 and printed with its SHA256. The headless `-ServerOnly` build remains only as a
@@ -141,15 +141,21 @@ deletes the virtual disk and frees the space immediately, but everything inside
 is lost. The other options only free space inside the VHDX (use `diskpart
 compact` or move the distro to reclaim it). The setup engine runs from
 `CurUninstallStepChanged` because `[UninstallRun]` constants are expanded at
-install time; `--purge-settings` removes `%LOCALAPPDATA%\flashcli-desktop` (client
-settings and `logs\setup.log`) after setup exits. `--purge-models` removes the
-WSL `FLASHCLI_HOME` (default `/root/.flashcli`); Windows-side state under
-`%LOCALAPPDATA%\flashcli-desktop` is removed by `--purge-settings`.
+install time; `--purge-settings` removes the client API URL but preserves the
+WSL ownership marker, recovery records and diagnostic logs so an uncertain
+Store or import operation cannot be bypassed by uninstalling. `--purge-models`
+removes the WSL `FLASHCLI_HOME` (default `/root/.flashcli`).
 
 The install wizard also asks for a **WSL data directory** (default: a sibling of
 the install directory, e.g. `D:\software\flashcli-desktop-wsl` when installing to
 `D:\software\flashcli-desktop`; `%LOCALAPPDATA%\flashcli-desktop-wsl` when installing under
-`Program Files`) and passes it as `--wsl-dir`. If WSL runtime preparation
+`Program Files`) and passes it as `--wsl-dir`. The unchanged suggested path
+is marked `--wsl-dir-default`: existing owned distributions stay at their
+registered BasePath, while new distributions use the suggestion. A different
+path entered by the user is an explicit request. Existing legacy or custom
+distributions cannot be relocated by Setup; that request fails before WSL
+installation. New custom distributions may be moved after registration and
+ownership verification. If WSL runtime preparation
 cannot complete, setup reports the specific failure and attempted commands in
 the error dialog; review
 `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log` for details. Separately, after the runtime is ready, setup
@@ -159,14 +165,18 @@ tarball for offline distro installation. This rootfs is not the WSL runtime
 installer. Model
 weights and runtimes live inside the FlashServer-owned ext4.vhdx. A new
 flashserver_ubuntu is imported directly into the selected directory with
-wsl --import. An existing dedicated distro at the same location is reused.
-If its location differs, setup attempts a target-only terminate followed by
+wsl --import. An existing dedicated distro is reused at its registered path
+when the wizard's suggested path was not changed. If the user explicitly
+selects a different path for an owned `flashserver_ubuntu`, setup attempts a
+target-only terminate followed by
 wsl --manage <distro> --move <path>, then verifies the registered BasePath and
 ext4.vhdx. If that move fails, setup stops with an error unless the user
 explicitly selected the optional all-WSL shutdown checkbox. With that consent,
 it checks the source and destination again, shuts down all distributions, and
 retries once. A failed or unverified move never reports installation success.
-Existing legacy Ubuntu distributions are not automatically moved. The VHDX
+Existing legacy Ubuntu distributions are reused only through the saved distro
+marker or legacy keepalive record and a successful WSL2 Guest probe; they are
+never automatically moved. The VHDX
 does not shrink when files are deleted later; compact it using WSL tools.
 
 The wizard sends cancellation through a per-run file instead of killing the
