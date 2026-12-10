@@ -69,6 +69,38 @@ membership applies to new sessions, so log out and back in once after
 installation. Use `sudo usermod -aG flashcli <user>` for additional desktop
 users.
 
+### Data access
+
+Because the runtime is a dedicated account, it cannot read files in a user's
+home by default. On a local Linux desktop the **first-run dialog** (and later
+**Settings → 数据访问**) grants the account POSIX ACL access. The dialog defaults
+to the whole home, **read-write**; the user can choose read-only, specific
+directories (each read-only or read-write), or skip. The desktop runs `setfacl`
+as the signed-in user; `flashserver` never changes permissions and only reports
+the result through the loopback-only `GET /api/v1/access/capabilities` and
+`POST /api/v1/access/check`. The `acl` package is a package dependency. The
+decision is recorded once, so the dialog does not reappear; later changes use the
+settings page.
+
+- The grant is written to the user's files, so it survives package upgrades and
+  runtime reinstalls; the desktop re-verifies it when the settings page opens.
+- Files created under a granted directory inherit the default ACL. Files moved
+  in from elsewhere keep their own ACL, so re-apply the grant if a model reports
+  `permission denied`.
+- Only entries owned by the signed-in user are changed. Root-owned leftovers
+  from a `sudo` command (or an app extracted as root) are skipped instead of
+  failing the whole grant; such files may still be readable through their own
+  permissions.
+- ACLs require ext4/xfs/btrfs (or another ACL-capable filesystem); exFAT/NTFS
+  mounts do not support them. `find -xdev` keeps the grant on one filesystem.
+- This is a local-desktop feature: a client connected to a remote daemon does
+  not show it and must upload files instead. Grant the narrowest directory that
+  works: any client that can call the local API can reference the granted paths,
+  and a model can read everything inside them. Read-write additionally lets a
+  model create, modify, or delete those files (including hidden configuration),
+  so prefer read-only or a dedicated data directory.
+- Revoking the setting removes the ACL entries immediately.
+
 AMD GPUs are supported on **native Linux only**. Install a ROCm runtime that
 supports the GPU's `gfx` target (`gfx1151`-class APUs were validated with ROCm
 10.2), ensure `/dev/kfd` and `/dev/dri` are visible to the `flashserver` service
