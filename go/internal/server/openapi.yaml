@@ -856,6 +856,61 @@ paths:
                           serial: { type: string }
         '403':
           $ref: '#/components/responses/Error'
+  /api/v1/access/capabilities:
+    get:
+      summary: Local data-access capabilities
+      description: |
+        Loopback-only. Reports the account the daemon runs as (the account a
+        local desktop must grant access to) and whether the POSIX ACL workflow
+        is available. The daemon never changes permissions itself: only the file
+        owner (or root) can, so the desktop performs the grant as the logged-in
+        user and calls `check` to verify the result.
+      responses:
+        '200':
+          description: Capabilities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  platform: { type: string, description: Runtime OS, for example linux }
+                  service_user: { type: string, description: Account the daemon runs as }
+                  acls: { type: boolean, description: POSIX ACL workflow available (Linux, non-root service) }
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/access/check:
+    post:
+      summary: Check the daemon account's access to one path
+      description: |
+        Loopback-only. Reports whether the running daemon can read/write an
+        absolute path. It never grants or revokes access and never writes to the
+        path. A missing path returns `200` with `readable: false` and a reason.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string, description: Absolute path }
+      responses:
+        '200':
+          description: Effective access
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  path: { type: string }
+                  readable: { type: boolean }
+                  writable: { type: boolean }
+                  is_dir: { type: boolean }
+                  reason: { type: string }
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
   /api/v1/scheduler:
     get:
       summary: Scheduler state and per-ref placement answers
