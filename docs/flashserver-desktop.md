@@ -117,7 +117,10 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   cleanup, scheduler idle stop (`idle_stop_seconds`, 0 disables) and resident slot
   limit (`max_loaded`, 0 = unlimited; lowering it never stops a running model),
   WSL resources and firewall ports, theme (`Ctrl+T`), and the **关于** entry for
-  the device-info dialog, API docs and the local console.
+  the device-info dialog, API docs and the local console. On Linux the page also
+  has **数据访问**: grant the runtime service account read-only or read-write
+  access to the whole home or to specific directories (the first-run dialog
+  defaults to the whole home, read-write).
 
 Destructive actions (stop service, disable auto-start, unload model, quit) ask for
 confirmation; long operations show a progress overlay and a result toast.
@@ -270,10 +273,37 @@ and UI preferences; the desktop never writes its own app/model database.
   ports, stop-WSL behavior; `distro.txt` — the WSL distro the client controls
   (`flashserver_ubuntu`, or a legacy `Ubuntu`); `api-url.txt` — the daemon URL,
   including a non-default port.
-- Linux: `~/.config/flashcli-desktop/settings.json` — theme;
+- Linux: `~/.config/flashcli-desktop/settings.json` — theme, the one-time
+  data-access decision, and the selected directories + read-only/read-write; the
+  grant itself lives in the files' POSIX ACLs, not in this file;
   `~/.config/flashcli-desktop/api-url.txt` — an optional daemon URL. Without it
   the client reads `/etc/flashserver/api-url` and then falls back to
   `http://127.0.0.1:8790`.
+
+### Data access (Linux)
+
+`flashserver` runs as the dedicated `flashserver` system account, so it cannot
+read the signed-in user's files by default. On first launch a dialog asks once:
+the default is the whole home, **read-write**; the user can pick read-only,
+specific directories (each read-only or read-write), or skip. The same choice is
+available later in **设置 → 数据访问**. The desktop runs `setfacl` as the
+signed-in user; the daemon never changes permissions and only reports the result
+through the loopback-only `GET /api/v1/access/capabilities` and
+`POST /api/v1/access/check`. Granting is local-only: a desktop connected to a
+remote daemon hides the panel and must upload files instead.
+
+Files created under a granted directory inherit the default ACL. Files moved in
+from elsewhere keep their own ACL, so re-apply the grant if a model reports
+`permission denied`. Only entries owned by the signed-in user are changed:
+root-owned leftovers from `sudo` (or an app extracted as root) are skipped
+instead of failing the whole grant. The setting survives package upgrades and
+runtime reinstalls (it is on the user's files); the desktop re-verifies it when
+the settings page opens and shows ✓/✗ per path. Revoking removes the entries
+immediately. ACLs require a filesystem that supports them (ext4/xfs/btrfs);
+exFAT/NTFS mounts do not. Granting a directory also lets a model (and any local
+API caller that can reference the path) read that content, so share the narrowest
+directory that works and avoid secrets; read-write additionally allows a model to
+modify or delete those files.
 
 Theme is dark by default and applied at startup (independent of the Windows app
 theme). Service state and auto-start are independent: stopping never disables

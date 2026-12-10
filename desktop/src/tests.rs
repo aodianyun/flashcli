@@ -928,11 +928,19 @@ fn settings_tolerate_missing_optional_fields() {
 }
 
 #[test]
+fn home_grant_uses_the_home_directory() {
+    let grant = home_grant(true).expect("home directory");
+    assert!(grant.write);
+    assert!(std::path::Path::new(&grant.path).is_absolute());
+}
+
+#[test]
 fn settings_roundtrip() {
     let s = Settings {
         dark: false,
         wsl_ports: "18000-18999".into(),
         stop_wsl: true,
+        data_access: data_access::DataAccessSettings::default(),
     };
     let text = serde_json::to_string(&s).unwrap();
     let back: Settings = serde_json::from_str(&text).unwrap();
