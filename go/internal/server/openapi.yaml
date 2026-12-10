@@ -1312,7 +1312,7 @@ paths:
   /api/v1/storage/clean:
     post:
       summary: Remove the shared cache
-      description: "`cache` removes the download cache, base Python, uv tools, and cached model data from another device or unidentifiable legacy markers (assets still referenced by the current device are kept). `stale_models` removes only that model data. Current model bundles/weights/runtimes are removed per model id via /api/v1/models/clean. Legacy `python`/`tools` targets are accepted for older clients."
+      description: "`cache` removes the download cache, base Python, uv tools, and cached model data from another device or unidentifiable legacy markers (assets still referenced by the current device are kept). `stale_models` removes only that model data. `runtimes`/`all` are rejected with `400`; current model bundles/weights/runtimes are removed per model id via /api/v1/models/clean. Legacy `python`/`tools` targets are accepted for older clients."
       requestBody:
         required: true
         content:
@@ -1340,14 +1340,6 @@ paths:
                     items: { type: string }
         '400':
           $ref: '#/components/responses/Error'
-        '409':
-          description: Models are loaded; runtimes cannot be removed
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error: { type: string }
   /api/v1/jobs/{id}:
     get:
       summary: Job state and events
@@ -1664,8 +1656,8 @@ paths:
       summary: Live WebSocket stream (system snapshots + job progress)
       description: |
         Upgrades to WebSocket. The server sends `hello`, then a `system`
-        snapshot about every two seconds, model/storage snapshots when they
-        change (or on a 30/60-second refresh), and `job` progress messages for
+        snapshot about every two seconds, model snapshots about every two
+        seconds (cached), storage snapshots about every 60 seconds, and `job` progress messages for
         preload, install, prepare, and setup jobs. When a token is configured,
         pass `?token=...` because browsers
         cannot set headers on WebSocket handshakes.

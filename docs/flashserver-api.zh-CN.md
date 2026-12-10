@@ -2,7 +2,7 @@
 
 <p align="right"><a href="flashserver-api.md">English</a> · <strong>简体中文</strong></p>
 
-> 适用版本：`1.1.1.20261207`  
+> 适用版本：`1.1.3.20261209`
 > 适用对象：通过 HTTP 调用 flashserver 的应用、SDK、桌面端与运维脚本。  
 > 权威契约：[`go/internal/server/openapi.yaml`](../go/internal/server/openapi.yaml)。服务运行时在 `/openapi.yaml` 提供该文件，在 `/docs` 提供内嵌 Swagger UI；`info.version` 始终等于正在运行的 flashserver 版本。
 
@@ -10,7 +10,7 @@
 
 - OpenAI / Anthropic 兼容推理网关：`/v1/*`
 - 管理 API：`/api/v1/*`
-- 标准图像/视频/音频生成接口，以及五类专用接口：ASR、TTS、音频分离、视频擦除、OCR
+- 标准图像/视频/音频生成接口（含 `openai.audios` 与 `openai.music` 扩展任务 API），以及五类专用接口：ASR、TTS、音频分离、视频擦除、OCR
 - 模型选择、调度、错误码、限流与生命周期行为
 
 本文档面向调用方。bundle 的内部实现、manifest、打包与发布规则见各分类标准。
@@ -61,7 +61,7 @@ Windows 安装器可能选择其他端口；端口记录在 `%LOCALAPPDATA%\flas
 - 应用和桌面端**只通过 `/v1/*` 做推理**，不启动、停止、加载、卸载模型，也拿不到 child serve 端点。
 - preload/unload 是**磁盘操作**；resident 的启动/停止由调度器内部完成。
 - `/v1/*` 中的标准路由按模型声明的 `capabilities` 开放；其他 `/v1/*` 路径是 bundle 自定义路由，由 bundle 决定是否存在。
-- `device_id` 只在 flashserver 内部使用，**不会出现在任何公开请求或响应中**。
+- `device_id` 只在 flashserver 内部使用，**不会出现在推理请求或响应中**。只有 loopback-only 的 `GET /api/v1/device-info` 会为本地桌面诊断对话框返回它。
 
 ### 1.1 鉴权
 
@@ -162,7 +162,7 @@ curl 'http://127.0.0.1:8790/v1/video/erase?model=zibojia/minimax-remover' \
 
 - **不支持**不带 namespace 的短名、用户自定义 alias、显式 `latest`，以及内部 bundle ref（`flashcli-bundle/<name>:<version>` 或仓库风格的 `owner/name:version`）。bundle ref 是缓存/调度键，网关会以 `400 invalid_model` 拒绝。
 - 不带版本表示最新版本，带版本表示精确版本。flashserver 在内部把它解析为一个具体 bundle ref；调用方不提供也不需要它。
-- 解析后的 bundle ref 只通过 `GET /api/v1/models` 的 `bundle_ref` 展示/诊断字段暴露，网关不会返回。
+- 解析后的 bundle ref 只通过 `GET /api/v1/models` 与 `/api/v1/ws` `models` 快照的 `bundle_ref` 展示/诊断字段暴露，网关不会返回它。
 - 同一次请求中，body/form 的 `model` 与 query 的 `?model=` 可以同时出现，但**必须完全一致**，否则返回 `400 model_conflict`。
 - 响应中的 `model` 字段会回显调用方请求的值。
 - 当模型有多个发布仓库时，可发送 `X-Flashcli-Repo: <owner/name>` 和 `X-Flashcli-Version: <version>` 选择。`repo` 只是可选的高级解析提示，从不属于模型身份或缓存键。
@@ -172,9 +172,11 @@ curl 'http://127.0.0.1:8790/v1/video/erase?model=zibojia/minimax-remover' \
 | 请求 | `model` 位置 |
 |---|---|
 | `POST /v1/chat/completions`、`/completions`、`/responses`、`/embeddings`、`/moderations`、`/audio/speech`、`/images/generations`、`/messages`、`/messages/count_tokens` | JSON body `model` |
-| `POST /v1/audio/transcriptions`、`/audio/translations`、`/images/edits`、`/images/variations`、`/videos` | multipart 表单字段 `model`；`/videos` 也接受 JSON body `model` |
+| `POST /v1/audio/transcriptions`、`/audio/translations`、`/images/edits`、`/images/variations`、`/videos`、`/audios`、`/music` | multipart 表单字段 `model`；`/videos`、`/audios`、`/music` 也接受 JSON body `model` |
 | `WS /v1/realtime` | `?model=<model>` |
 | `GET /v1/videos`、`GET/DELETE /v1/videos/{id}`、`GET /v1/videos/{id}/content` | `?model=<model>` |
+| `GET /v1/audios`、`GET/DELETE /v1/audios/{id}`、`GET /v1/audios/{id}/content` | `?model=<model>` |
+| `GET /v1/music`、`GET/DELETE /v1/music/{id}`、`GET /v1/music/{id}/content` | `?model=<model>` |
 | `GET/DELETE /v1/responses/{id}`、`POST /v1/responses/{id}/cancel` | `?model=<model>` |
 | 自定义 `/v1/*` JSON/multipart | body/form `model`；body 刻意不携带时用 `?model=` |
 | 自定义 `/v1/*` GET/DELETE/HEAD/其他 body | `?model=<model>` |
@@ -197,14 +199,14 @@ curl 'http://127.0.0.1:8790/v1/video/erase?model=zibojia/minimax-remover' \
 
 | 类型 | 上限 | 说明 |
 |---|---|---|
-| JSON 请求/响应体 | 32 MiB | 超过返回 `413 request_too_large` |
-| multipart 上传 | 默认 256 MiB | 由 `max_upload_bytes` 配置 |
+| 网关 JSON 请求/响应体 | 32 MiB | 超过返回 `413 request_too_large` |
+| 网关 multipart 上传 | 默认 256 MiB | 由 `max_upload_bytes` 配置 |
 
 ### 3.5 流式响应（SSE）
 
 - `Content-Type: text/event-stream`。
 - 每个事件以 `data: <json>` 行发送，空行分隔。
-- OpenAI Chat Completions / Completions / Responses 流以 `data: [DONE]` 结束。
+- OpenAI Chat Completions 与 Completions 流以 `data: [DONE]` 结束；Responses 流以 `response.completed` 或 `response.failed` 结束。
 - Anthropic Messages 流以 `message_stop` 事件结束。
 - 网关会原样转发 SSE，并改写 payload 中字符串类型的 `model` 字段为调用方请求值；超过 32 MiB 的 JSON 响应不缓冲、不重写，直接透传。
 
@@ -236,17 +238,23 @@ curl 'http://127.0.0.1:8790/v1/video/erase?model=zibojia/minimax-remover' \
 
 bundle 自定义路由（ASR/TTS/OCR/音频分离/视频擦除）由 bundle 自己产生错误体；它们遵循各自标准的 OpenAI 风格结构，可能额外包含 `param`、`details` 等字段。
 
-管理 API 的错误体是简化结构：
+管理 API 的错误体通常是字符串：
 
 ```json
-{"error": "model_busy"}
+{"error": "targets is required"}
+```
+
+busy/准入冲突（`409`）使用结构化 envelope：
+
+```json
+{"error": {"message": "...", "type": "conflict", "code": "model_busy", "model": "..."}}
 ```
 
 ### 3.7 标准路由与自定义路由
 
-- **标准路由**：OpenAI/Anthropic 路由 + 模型列表。按 capability 门控；未声明的 capability 返回 `400 unsupported_capability`。
+- **标准路由**：OpenAI/Anthropic 推理路由 + 模型列表/详情。推理路由按 capability 门控；模型列表/详情由 host 拥有且始终可用。推理路由未声明 capability 时返回 `400 unsupported_capability`。
 - **自定义路由**：任何其他 `/v1/*` 路径，由 bundle `register_routes(app)` 拥有。网关**不做 capability 门控**，只负责模型选择、生命周期、租约和原样转发。
-- 保留路径：`/v1/models*`、`/v1/responses/*`、`/v1/videos/*`。这些路径下的未知路径不会作为自定义路由转发；方法不匹配返回 `405` + `Allow`，畸形路径返回 `404`。
+- 保留路径：`/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*`。这些路径下的未知路径不会作为自定义路由转发；方法不匹配返回 `405` + `Allow`，畸形路径返回 `404`。
 - 不支持自定义 WebSocket 路由；实时场景使用 `/v1/realtime`。
 
 ---
@@ -278,12 +286,24 @@ bundle 自定义路由（ASR/TTS/OCR/音频分离/视频擦除）由 bundle 自�
 | `GET` | `/v1/videos/{id}` | `openai.videos` | 视频任务详情（`?model=`） |
 | `DELETE` | `/v1/videos/{id}` | `openai.videos` | 删除视频任务（`?model=`） |
 | `GET` | `/v1/videos/{id}/content` | `openai.videos` | 下载视频内容（`?model=`） |
+| `POST` | `/v1/audios` | `openai.audios` | 文生音频任务（JSON 或 multipart） |
+| `GET` | `/v1/audios` | `openai.audios` | 音频任务列表（`?model=`） |
+| `GET` | `/v1/audios/{id}` | `openai.audios` | 音频任务详情（`?model=`） |
+| `DELETE` | `/v1/audios/{id}` | `openai.audios` | 删除音频任务（`?model=`） |
+| `GET` | `/v1/audios/{id}/content` | `openai.audios` | 下载音频内容（`?model=`） |
+| `POST` | `/v1/music` | `openai.music` | 文生音乐任务（JSON 或 multipart） |
+| `GET` | `/v1/music` | `openai.music` | 音乐任务列表（`?model=`） |
+| `GET` | `/v1/music/{id}` | `openai.music` | 音乐任务详情（`?model=`） |
+| `DELETE` | `/v1/music/{id}` | `openai.music` | 删除音乐任务（`?model=`） |
+| `GET` | `/v1/music/{id}/content` | `openai.music` | 下载音乐内容（`?model=`） |
 | `POST` | `/v1/messages` | `anthropic.messages` | Anthropic Messages |
 | `POST` | `/v1/messages/count_tokens` | `anthropic.count_tokens` | Anthropic token 计数 |
 | `WS` | `/v1/realtime` | `openai.realtime` | 实时会话（`?model=`） |
 | `*` | `/v1/<custom-path>` | — | bundle 自定义路由 |
 
-所有标准路由都要求显式 `model`（FlashHub `namespace/model` id）；网关不会根据路由或当前 resident 猜测模型。
+所有标准推理路由都要求显式 `model`（FlashHub `namespace/model` id）；网关不会根据路由或当前 resident 猜测模型。`GET /v1/models` 与 `GET /v1/models/{id}` 不需要 model 选择器。
+
+`/v1/audios*` 与 `/v1/music*` 是 flashcli 扩展，不是 OpenAI 端点。它们是 host 自有的通用扩展 job API：归类规则见 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) §4.1，OpenAPI 契约用 `x-flashcli-extension: true` 标记这些路径。
 
 ---
 
@@ -312,7 +332,7 @@ bundle 自定义路由（ASR/TTS/OCR/音频分离/视频擦除）由 bundle 自�
 
 - 列表 = FlashHub `/models` 目录（由 flashserver 内部 `device_id` 过滤）+ 本地已 preload/resident 的 model id。
 - 设备未绑定（FlashHub 返回 `organization_id: 0`）时，目录不贡献条目；本地已 preload/resident 的 model id 仍会列出，不回退公共目录。
-- `capabilities` 可能省略或为 `null`（script/native serve 或未知）；`[]` 表示显式关闭 host 推理路由。
+- `capabilities` 在模型未声明任何能力时省略；否则为非空数组，列出 host 拥有的能力。需要区分 `null`（script/native 或未知）与 `[]`（关闭 host 推理路由）时，请使用 `GET /api/v1/models`。
 
 带 `anthropic-version` 请求头时返回 Anthropic 结构：
 
@@ -353,9 +373,9 @@ Capability：`openai.chat`。
 | `model` | string | 是 | — | 模型标识 |
 | `messages` | array | 是 | — | 非空；元素支持 `role`、`content`、`tool_calls`、`tool_call_id`、`name` |
 | `max_tokens` / `max_completion_tokens` | integer | 否 | 256 | 最大生成 token 数 |
-| `temperature` | number | 否 | — | 采样温度 |
-| `top_p` | number | 否 | — | 核采样 |
-| `top_k` | integer | 否 | — | Top-k 采样（扩展字段） |
+| `temperature` | number | 否 | 0 | 采样温度 |
+| `top_p` | number | 否 | 1 | 核采样 |
+| `top_k` | integer | 否 | 0 | Top-k 采样（扩展字段） |
 | `stop` | string / array | 否 | — | 停止序列 |
 | `seed` | integer | 否 | — | 随机种子 |
 | `stream` | boolean | 否 | false | 是否 SSE 流式 |
@@ -477,8 +497,12 @@ response.created
 response.in_progress
 response.output_item.added
 response.content_part.added
+response.reasoning_summary_text.delta
+response.reasoning_summary_text.done
 response.output_text.delta
 response.output_text.done
+response.content_part.done
+response.output_item.done
 response.function_call_arguments.done
 response.completed / response.failed
 ```
@@ -569,9 +593,9 @@ Capability：`openai.audio.speech`。JSON body。
 |---|---|---|
 | `input` | 是 | 待合成文本 |
 | `model` | 是 | 模型标识 |
-| `voice` | 否 | 音色（bundle 可忽略） |
-| `response_format` | 否 | `mp3` / `opus` / `aac` / `flac` / `wav` / `pcm` |
-| `speed` | 否 | 0.25–4.0 |
+| `voice` | 否 | 音色（默认 `alloy`；bundle 可忽略） |
+| `response_format` | 否 | `mp3`（默认）/ `opus` / `aac` / `flac` / `wav` / `pcm` |
+| `speed` | 否 | 0.25–4.0（默认 `1.0`） |
 | `instructions` | 否 | 风格指令（bundle 可忽略） |
 
 输出：对应媒体类型的音频字节。TTS 专用扩展见 [6.2](#62-tts-语音合成)。
@@ -686,7 +710,47 @@ Capability：`openai.videos`。路由由 host 拥有；bundle 实现
 
 ---
 
-### 4.10 Anthropic 兼容路由
+### 4.10 音频与音乐生成任务
+
+Capability：`openai.audios`（文生音频）与 `openai.music`（文生音乐）。两者都是 flashcli 扩展 job API，复用 OpenAI video job 形状；路由由 host 拥有，bundle 实现 `create_audio` / `list_audios` / `get_audio` / `download_audio` / `delete_audio`（音乐对应方法同理）。
+
+| 方法 | 路径 | 模型选择 | 说明 |
+|---|---|---|---|
+| `POST` | `/v1/audios` | body/form `model` | 创建音频任务；JSON 或 multipart |
+| `GET` | `/v1/audios` | `?model=` | `limit` 1–100（默认 20），最新优先；`{object:"list", data:[...], has_more}` |
+| `GET` | `/v1/audios/{id}` | `?model=` | 任务详情或 `404` |
+| `DELETE` | `/v1/audios/{id}` | `?model=` | `{id, object:"audio.deleted", deleted:bool}` |
+| `GET` | `/v1/audios/{id}/content` | `?model=` | 音频字节；媒体类型由 bundle 设置 |
+| `POST` | `/v1/music` | body/form `model` | 创建音乐任务；JSON 或 multipart |
+| `GET` | `/v1/music` | `?model=` | `limit` 1–100（默认 20），最新优先；`{object:"list", data:[...], has_more}` |
+| `GET` | `/v1/music/{id}` | `?model=` | 任务详情或 `404` |
+| `DELETE` | `/v1/music/{id}` | `?model=` | `{id, object:"music.deleted", deleted:bool}` |
+| `GET` | `/v1/music/{id}/content` | `?model=` | 音频字节；媒体类型由 bundle 设置 |
+
+请求字段：
+
+| 字段 | 适用 | 说明 |
+|---|---|---|
+| `prompt` | audios / music | 文本描述；音乐中为风格 prompt。bundle 校验其必需值 |
+| `lyrics` | music | 字符串，可选；行以 `\n` 分隔；`[verse]` / `[chorus]` 等段落标签原样传递 |
+| `instrumental` | music | 布尔，可选；`true` 表示纯音乐，不能与非空 `lyrics` 同时使用 |
+| `seconds` | audios / music | 大于 0 的数值；bundle 校验支持范围。音乐可省略，由模型决定时长 |
+| `response_format` | audios / music | bundle 定义的输出格式（例如 `wav` / `mp3`） |
+| `input_reference` | audios / music | multipart 文件字段；JSON 值通过 `extras.input_reference` 传递 data URL 或裸 base64。远程 URL 和本地路径会被拒绝 |
+
+任务对象：`{id, object:"audio"|"music", status, progress, created_at, completed_at, expires_at, prompt, seconds, error, ...}`。
+
+- `status`：`in_progress` → `completed` | `failed`（没有 `queued`）。
+- 创建任务占用推理槽位；list/get/download/delete 是元数据操作，不占用。
+- `GET .../content` 返回编码后的字节，媒体类型由 bundle 设置。
+- 对 `in_progress` 任务执行 `DELETE` 返回 `deleted:false`，不删除任务。
+- 任务状态在 daemon 重启后保留；分类规则（渲染、任务存储、输出编码）见 [bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md) 与 [bundle_music_standard.zh-CN.md](bundle_music_standard.zh-CN.md)。
+
+错误：字段无效 → `400`；参考音频过大 → `413 request_too_large`；任务未知/过期 → `404`；推理槽位忙 → `429`（`rate_limit_error`，`Retry-After: 5`）；其他 bundle 失败 → `500`。
+
+---
+
+### 4.11 Anthropic 兼容路由
 
 #### `POST /v1/messages`
 
@@ -730,7 +794,7 @@ Capability：`anthropic.count_tokens`。校验规则与 messages 相同；输出
 
 ---
 
-### 4.11 `WS /v1/realtime`
+### 4.12 `WS /v1/realtime`
 
 Capability：`openai.realtime`。通过 `?model=<model>` 选择模型。
 
@@ -747,7 +811,7 @@ host 状态机事件：
 
 ---
 
-### 4.12 自定义路由 `/v1/<custom-path>`
+### 4.13 自定义路由 `/v1/<custom-path>`
 
 任何不属于标准路由的 `/v1/*` 路径都转发给选中模型的 `register_routes(app)`。
 
@@ -826,7 +890,7 @@ client -> /v1/<route> {model}
 resident 启动：
 
 - 最多等待 `resident_start_wait_seconds`（默认 10 秒）健康检查。
-- 未就绪返回 `503 model_starting` + `Retry-After: 2`；启动在调度器内继续。
+- 未就绪返回 `503 model_starting`，`Retry-After` 按剩余启动预算（`1..300` 秒）返回；启动在调度器内继续。
 - 永久启动失败返回 `502`/`503`，不带重试提示。
 
 ### 5.3 调度错误与 HTTP 状态
@@ -839,12 +903,13 @@ resident 启动：
 | 400 | `unsupported_capability` | `invalid_request_error` | 模型未声明该标准路由的 capability |
 | 400 | `model_not_servable` | `invalid_request_error` | bundle 没有 serve entry |
 | 404 | `model_not_found` | `invalid_request_error` | 模型不可用；或未 preload 且 `auto_pull` 关闭 |
+| 422 | `model_not_resolvable` | `invalid_request_error` | catalog 返回不完整/歧义的模型版本，或 bundle 身份无效 |
 | 429 | `queue_full` | `server_busy` | 队列已满；`Retry-After: 5` |
 | 499 | `client_closed` | `invalid_request_error` | 客户端提前断开（非标准状态码） |
 | 502 | `model_start_failed` | `server_error` | resident 启动失败 |
 | 502 | `proxy_error` | `server_error` | 无法访问 child serve 或实时端点 |
 | 503 | `model_preparing` | `server_busy` | 正在 preload；带 `Retry-After` 和 `X-Flashcli-Preload-Job` |
-| 503 | `model_starting` | `server_busy` | resident 正在启动；`Retry-After: 2` |
+| 503 | `model_starting` | `server_busy` | resident 正在启动；`Retry-After` 按剩余启动预算（`1..300` 秒）返回 |
 | 503 | `no_placement` | `server_error` | 没有可用设备/运行时或资源耗尽；可能带 `Retry-After: 5` |
 | 503 | `catalog_unavailable` | `server_error` | FlashHub 目录不可用 |
 | 413 | `request_too_large` | `invalid_request_error` | JSON/multipart 超过限制 |
@@ -899,7 +964,7 @@ ASR bundle 通常声明 `openai.audio.transcriptions`（支持翻译时声明 `o
 | `prompt` | 否 | `""` | 术语/上下文提示，不是指令 |
 | `response_format` | 否 | `json` | `json` / `text` / `srt` / `verbose_json` / `vtt` / `diarized_json` |
 | `temperature` | 否 | `0` | 非零且模型确定性解码时按声明降级 |
-| `timestamp_granularities[]` | 否 | `[]` | `word` / `segment` |
+| `timestamp_granularities[]` | 否 | `["segment"]` | `word` / `segment`；仅对 `response_format=verbose_json` 生效（其他格式忽略） |
 | `stream` | 否 | `false` | 本规范未定义流式；不支持时 422 |
 | `include[]` | 否 | `[]` | 目前仅 `logprobs` |
 | `keywords[]` | 否 | `[]` | 热词/术语提示 |
@@ -1103,9 +1168,9 @@ TTS bundle 声明 `openai.audio.speech`，由 host 提供标准路由 `/v1/audio
 |---|---|---|
 | `input` | 是 | 待合成文本 |
 | `model` | 是 | 模型标识 |
-| `voice` | 否 | 音色；单模型 bundle 通常忽略 |
-| `response_format` | 否 | `mp3` / `opus` / `aac` / `flac` / `wav` / `pcm` |
-| `speed` | 否 | 0.25–4.0，保持音高的时间伸缩 |
+| `voice` | 否 | 音色（默认 `alloy`）；单模型 bundle 通常忽略 |
+| `response_format` | 否 | `mp3`（默认）/ `opus` / `aac` / `flac` / `wav` / `pcm` |
+| `speed` | 否 | 0.25–4.0（默认 `1.0`），保持音高的时间伸缩 |
 | `instructions` | 否 | 风格指令；无风格能力时忽略 |
 
 #### 克隆类 TTS 扩展字段
@@ -1114,7 +1179,7 @@ TTS bundle 声明 `openai.audio.speech`，由 host 提供标准路由 `/v1/audio
 
 | 扩展字段 | 必填 | 契约 |
 |---|---|---|
-| `reference_audio` | 是 | 参考音频的**绝对路径**；必须存在、可读、≤ 10 MiB |
+| `reference_audio` | 是 | 参考音频的**绝对路径**；必须存在、可读、可解码、≤ 10 MiB，且 ≤ 60 秒 |
 | `reference_text` | 是 | 参考音频转写文本；非空、≤ 2000 字符 |
 | `language` | 是 | 语言提示，如 `zh` / `en` / `auto`；非空 |
 
@@ -1140,7 +1205,8 @@ TTS bundle 声明 `openai.audio.speech`，由 host 提供标准路由 `/v1/audio
 | `instructions` 非空 / `stream_format: "sse"` | 400 | `unsupported_parameter` / `unsupported_value` |
 | 参考音频超过 10 MiB | 413 | `request_too_large` |
 | 模型/GPU 失败 | 500 | `server_error`，固定文案 |
-| 请求体无法解析 | 400 | `invalid_json`（宿主产生；`/v1/*` 永不返回 `422`） |
+| 请求体无法解析 | 400 | `invalid_json`（宿主产生；TTS 引擎永不返回 `422`） |
+| bundle 之前的模型解析失败 | 422 | `model_not_resolvable`（宿主产生；见 §8.1） |
 
 `429 rate_limit_error` 是宿主的推理槽位门控；`401`、`404 model_not_found` 和 `500`
 信封同样由宿主产生。
@@ -1817,7 +1883,8 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 系统 | `GET` | `/api/v1/gpu/history?seconds=300` | 近期 GPU 遥测（10–900 秒） |
 | 系统 | `GET` | `/api/v1/system/history?seconds=300` | GPU + CPU 遥测（`gpu/history` 别名） |
 | 系统 | `GET` | `/api/v1/resources` | 调度准入视图 |
-| 系统 | `GET` | `/api/v1/devices` | WSL 可见设备、CPU、RAM、cgroup 限制 |
+| 系统 | `GET` | `/api/v1/devices` | 可见设备（NVIDIA/AMD/CPU）、RAM、cgroup 限制 |
+| 系统 | `GET` | `/api/v1/device-info` | Loopback-only 设备身份与硬件诊断 |
 | 系统 | `GET` | `/api/v1/scheduler` | resident、槽位、队列、预留、placement 答案 |
 | 存储 | `GET` | `/api/v1/storage` | 磁盘占用（bundles/models/runtimes/cache，含 `stale_models` 汇总） |
 | 存储 | `POST` | `/api/v1/storage/clean` | 清理共享缓存 |
@@ -1826,14 +1893,16 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 目录 | `GET` | `/api/v1/catalog/{namespace}/{model}` | 解析模型到仓库/版本 |
 | 设置 | `GET` | `/api/v1/settings` | 类型化全局设置 |
 | 设置 | `PATCH` | `/api/v1/settings` | 更新可写字段 |
+| 数据访问 | `GET` | `/api/v1/access/capabilities` | Loopback-only 运行时账户与 ACL 能力 |
+| 数据访问 | `POST` | `/api/v1/access/check` | Loopback-only 检查一个绝对路径的读写权限 |
 | 应用 | `GET` | `/api/v1/apps` | FlashHub 应用 + 本地状态 |
 | 应用 | `GET` | `/api/v1/apps/installed` | 已安装应用注册表 |
-| 应用 | `GET` | `/api/v1/apps/{org}/{name}` | 应用 manifest + 本地状态 |
-| 应用 | `GET` | `/api/v1/apps/{org}/{name}/status` | 应用状态 + 实时健康 |
-| 应用 | `POST` | `/api/v1/apps/{org}/{name}/install` | 安装应用（异步 job） |
-| 应用 | `POST` | `/api/v1/apps/{org}/{name}/prepare` | 准备默认 bundle（异步 job） |
-| 应用 | `POST` | `/api/v1/apps/{org}/{name}/setup` | 配置应用（不启动模型） |
-| 应用 | `DELETE` | `/api/v1/apps/{org}/{name}` | 卸载应用状态 |
+| 应用 | `GET` | `/api/v1/apps/{name}` | 应用 manifest + 本地状态 |
+| 应用 | `GET` | `/api/v1/apps/{name}/status` | 应用状态 + 实时健康 |
+| 应用 | `POST` | `/api/v1/apps/{name}/install` | 安装应用（异步 job） |
+| 应用 | `POST` | `/api/v1/apps/{name}/prepare` | 准备默认 bundle（异步 job） |
+| 应用 | `POST` | `/api/v1/apps/{name}/setup` | 配置应用（不启动模型） |
+| 应用 | `DELETE` | `/api/v1/apps/{name}` | 卸载应用状态 |
 | 日志 | `GET` | `/api/v1/logs?kind=server&lines=200` | 尾部日志 |
 | 日志 | `GET` | `/api/v1/logs/download` | 下载完整日志 |
 | 实时 | `GET` | `/api/v1/ws` | 系统快照 + 任务进度 WebSocket |
@@ -1846,6 +1915,8 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 ```json
 {
   "model": "thinkingmachines/Inkling-2-Mini:1.0.0",
+  "requested": "thinkingmachines/Inkling-2-Mini",
+  "version_pinned": false,
   "bundle_ref": "flashcli-bundle/inkling_2_mini_nvfp4:1.0.0",
   "cache_key": "...",
   "variant": "...",
@@ -1871,6 +1942,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 
 - `model`：规范化的对外 id（`namespace/model:version`）。缓存身份是 `(model_name, model_version, device_tag)`；列表每个 model+version 返回一行。
 - `bundle_ref`：守护进程当前路由到的内部 ref（仅展示/诊断；请求永不接受它）。同一身份的多个发布缓存同时存在时只展示这一个 ref，其余保持内部。
+- `requested` / `version_pinned`：最初请求的对外 id，以及是否带显式版本。resync 用它们保留 pinned 版本，只对无版本 id 重新解析到当前默认版本。
 - `repo` 不属于身份或缓存键。列表按当前设备 tag 过滤；无 tag 的 legacy 标记视为当前设备，其他设备的缓存隐藏但保留在磁盘，直到按模型 id 清理。
 - `preload`：`absent` / `preloading` / `preloaded` / `unloading`（磁盘状态）。
 - `resident`：`stopped` / `starting` / `ready` / `busy` / `stopping`（调度器状态）。
@@ -1903,6 +1975,8 @@ Content-Type: application/json
 本地优先：带版本 id 使用精确缓存版本，不带版本使用最新缓存版本（不完整时修复），
 只有未命中才询问 FlashHub。准入先读取 bundle manifest，因此 VRAM/RAM/GPU 数量
 要求会在大下载前被拒绝。
+解析后的别名会跨重启保留，只有 `refresh=true`、设备变化、删除别名文件，或 unload/clean
+相关缓存 ref 时才重新解析。
 
 响应：
 
@@ -1920,7 +1994,7 @@ Content-Type: application/json
 
 已完成的 preload 返回 `200` 和 `{"model": "...", "preload": "preloaded"}`。
 
-其他状态：`400` 请求非法，`409` resident 时重新同步，`501` bundle 形态不支持准备。
+其他状态：`400` 请求非法，`409` resident 时重新同步或准入/资源要求不满足，`501` bundle 形态不支持准备。
 
 ### 7.4 unload
 
@@ -1936,6 +2010,8 @@ POST /api/v1/models/unload
 - `wait_seconds > 0`：等待租约排空；超时仍 `409`。
 - `force: true`：停止进程、取消 active 请求（preload 中则取消任务）后删除。
 - 共享 bundle/权重/运行时在仍有其他缓存 bundle ref 引用时保留。
+- 本地优先：ref 来自缓存标记/别名（以及待处理的 preload 意图），不询问 FlashHub；无版本 id 跟随当前路由的 ref。
+  指向已删除 ref 的别名会被丢弃。
 - 同步返回：
 
 ```json
@@ -1950,6 +2026,8 @@ POST /api/v1/models/unload
 }
 ```
 
+其他状态：`400` 请求非法，`409 model_busy`，`500` 清理失败。
+
 ### 7.5 clean
 
 ```http
@@ -1963,6 +2041,8 @@ POST /api/v1/models/clean
 - 带版本的 id 删除该身份；不带版本的 id 删除该模型名的所有缓存版本。每个请求最多 100 个 id。
 - resident、busy、preloading 的 ref 跳过；该身份的其他 ref/标记仍会被修复。
 - 共享权重/运行时在仍有其他缓存 bundle ref 引用时保留。
+- 指向已删除 ref 的别名会被丢弃；查找本地优先，不调用 FlashHub。每个结果携带请求的 model id；
+  不返回解析后的 ref 或 `requested_model` 字段。
 - 返回 `freed_bytes` 与 `results[]`（每项含 `model`、`removed`、`freed_bytes`、`skipped`、`shared_bundle`、`shared_weights`）。
 
 模型启动参数使用同一个 `model` 键：
@@ -1978,8 +2058,8 @@ POST /api/v1/models/clean
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/v1/jobs/{id}` | `{id, type, model?, app?, state, error?, events[]}` |
-| `GET` | `/api/v1/jobs/{id}/events` | SSE，`event: progress` + JSON payload |
+| `GET` | `/api/v1/jobs/{id}` | `{id, type, model?, app?, state, error?, started_at?, events[]}` |
+| `GET` | `/api/v1/jobs/{id}/events` | SSE，`event: progress` + JSON payload，最后 `event: done` + `{}` |
 | `POST` | `/api/v1/jobs/{id}/cancel` | 取消；返回 `{job_id, state}`；无法取消时 `409` |
 
 - `type`：`preload` / `app-install` / `app-prepare` / `app-setup`。
@@ -2000,6 +2080,7 @@ POST /api/v1/models/clean
     "max_loaded": 0,
     "idle_stop_seconds": 600,
     "resident_start_wait_seconds": 10,
+    "resident_start_timeout_seconds": 120,
     "queue_timeout_seconds": 30,
     "queue_max": 16,
     "auto_pull": true,
@@ -2007,7 +2088,7 @@ POST /api/v1/models/clean
   },
   "server": {"addr": "...", "auth_enabled": false, "version": "..."},
   "paths": {"home": "...", "bundles": "...", "models": "..."},
-  "writable": ["mirror.enabled", "scheduler.idle_stop_seconds"]
+  "writable": ["mirror.enabled", "scheduler.idle_stop_seconds", "scheduler.max_loaded"]
 }
 ```
 
@@ -2016,24 +2097,27 @@ POST /api/v1/models/clean
 ```json
 {
   "mirror": {"enabled": true},
-  "scheduler": {"idle_stop_seconds": 0}
+  "scheduler": {"idle_stop_seconds": 0, "max_loaded": 0}
 }
 ```
 
 - `scheduler.idle_stop_seconds`：0 关闭空闲停止，默认 600；保存在 `$FLASHCLI_HOME/flashserver/settings.json`。
+- `scheduler.max_loaded`：0 表示不限制槽位；调小不会停止正在运行的模型，只影响下一次启动。
 - 其他 scheduler/server 字段只读，需修改 daemon 配置并重启。未知 section 或非可写字段返回 `400`。
 
 ### 7.8 系统、设备、调度与存储
 
 - `GET /api/v1/version`：守护进程 `{version}`。
 - `GET /api/v1/system`：`version`、协议/runtime ABI 版本、OS/arch、WSL 标记、
-  auth/autostart、host/kernel/driver/CUDA/SM/torch index、启动时间、uptime、
+  auth/autostart、host/kernel/driver、NVIDIA CUDA/SM/torch index 或 AMD ROCm/gfx/runtime tag、启动时间、uptime、
   已加载数量、`gpu[]` 盘点，以及 CPU/RAM 计数。
 - `GET /api/v1/gpu`：GPU 设备与 CUDA 进程。
 - `GET /api/v1/gpu/history?seconds=300` 与 `GET /api/v1/system/history?seconds=300`：
   近期遥测采样（`seconds` 10–900；`system/history` 是 GPU+CPU 别名）。
 - `GET /api/v1/resources`：调度准入视图（`gpu[]`、`loaded[]`、计数）。
-- `GET /api/v1/devices`：WSL 可见 NVIDIA dGPU、CPU、RAM、cgroup 限制、`vram_headroom_mib`。iGPU/AMD/Windows native 不在范围。
+- `GET /api/v1/devices`：可见设备：NVIDIA dGPU（`nvidia-smi`）、AMD GPU（native Linux 上的 `amd-smi`/`rocminfo`）、CPU、RAM、cgroup 限制与 `vram_headroom_mib`。设备 payload 带 `kind`（`cuda`/`rocm`/`cpu`）、`vendor`、`accel`、`unified_memory`。AMD WSL 与 Windows native 不在范围。
+- `GET /api/v1/device-info`：loopback-only；返回设备身份（`device_id`、`gpu_model`、来源/类型）以及 flashserver 发给 FlashHub 的完整 device-report payload（含可选的 DMI 硬件 vendor/model/serial），供桌面 Settings → About 对话框使用。远程调用返回 `403`；推理请求和响应不会携带这些值。
+- `GET /api/v1/access/capabilities` 与 `POST /api/v1/access/check`：loopback-only，供桌面数据访问设置使用。`capabilities` 报告运行时服务账户以及 POSIX ACL 流程是否可用；`check` 报告该账户能否读写指定绝对路径且不会修改路径。路径不存在时返回 `200`，`readable: false` 并带原因。
 - `GET /api/v1/scheduler`：
 
 ```json
@@ -2054,16 +2138,18 @@ POST /api/v1/models/clean
 ```
 
 - `requirements` 按每个已缓存 serve bundle 报告：是否有匹配的 GPU runtime cell、
-  哪些设备满足 `gpu_count` 与 `min_vram_mib + vram_headroom_mib`、是否存在 CPU
+  哪些设备满足 `gpu_count` 与显存需求（`min_vram_mib + vram_headroom_mib`，或旧 bundle 的 6144 MiB 下限）、是否存在 CPU
   runtime，以及无 placement 原因（`no_compatible_runtime` / `resource_exhausted`）。
   placement 只由 host 决定，bundle 不选择设备。
 - `GET /api/v1/storage`：`areas[]`，每项 `{name, path, bytes, rollup}`；区域为
   `bundles`、`models`、`runtimes`、`cache`。`stale_models` 是信息性汇总
   （`rollup: true`），其字节已包含在其他区域中，不要重复累加。
-- `POST /api/v1/storage/clean`：`{"targets":["cache"]}`（或
-  `{"targets":["stale_models"]}`）；返回 `{freed_bytes, targets}`；有模型加载时
-  可能 `409`。当前模型的 bundle/权重/runtime 通过 `/api/v1/models/clean` 按模型 id
-  清理（CLI：`flashcli bundle clean`；共享缓存清理为 `flashcli cache clean`）。
+- `POST /api/v1/storage/clean`：`{"targets":["cache"]}`（或 `{"targets":["stale_models"]}`）；
+  返回 `{freed_bytes, targets}`。`cache` 删除下载缓存、base Python、uv 工具，以及其他设备或
+  无法识别 legacy 标记的缓存模型数据；`stale_models` 只删除这部分模型数据。当前设备仍引用的
+  资产会保留。`runtimes`/`all` 返回 `400`：当前模型的 bundle/权重/runtime 通过
+  `/api/v1/models/clean` 按模型 id 清理（CLI：`flashcli bundle clean`）。CLI
+  `flashcli cache clean` 只删除 `cache`/`python`/`tools`，刻意把 `stale_models` 留给 daemon/API。
 
 ### 7.9 日志与 WebSocket
 
@@ -2071,7 +2157,7 @@ POST /api/v1/models/clean
   返回 `{kind, model?, lines[]}`，oldest first；`kind` 默认 `server`，
   `kind=model` 时 `model` 必填，`lines` 为 1–2000。
 - `GET /api/v1/logs/download?kind=server|model&model=<model>`：纯文本附件。
-- `GET /api/v1/ws`：WebSocket，先发 `hello`，随后约每 2 秒发 `system` 快照，模型/存储变化时发快照（30/60 秒刷新），任务进度发 `job` 消息。`models` 快照使用与 `GET /api/v1/models` 相同的增强视图。配置 token 时用 `?token=`。
+- `GET /api/v1/ws`：WebSocket，先发 `hello`，随后约每 2 秒发 `system` 快照、约每 2 秒发模型快照（缓存）、约每 60 秒发存储快照，并推送 `job` 进度、mirror 状态和日志行。`models` 快照使用与 `GET /api/v1/models` 相同的增强视图。配置 token 时用 `?token=`。
 
 ### 7.10 目录与应用
 
@@ -2079,18 +2165,22 @@ POST /api/v1/models/clean
 - `GET /api/v1/catalog/tags`：`{tags:[{id,name,name_cn}]}`。
 - `GET /api/v1/catalog/{namespace}/{model}?version=&repo=`：返回 `{repo, versions[], total}`。
 - `GET /api/v1/apps?search=&domain=&page=&page_size=` → `{apps[], total}`；
-  `GET /api/v1/apps/installed` → 以 `<org>/<name>:<version>` 为键的注册表。
-- `GET /api/v1/apps/{org}/{name}[?version=]` → `{manifest, local}`；
+  `GET /api/v1/apps/installed` → `{apps: {<name>:<version>: AppState}}`（按 name/version 为键的注册表）。
+- `GET /api/v1/apps/{name}[?version=]` → `{manifest, name, version, local?}`；
   `GET .../status` → 带实时健康状态的 `AppState`。
+  应用按 FlashHub 名称（`name[:version]`）为键；`version` 固定精确版本。
 - `POST .../install` 必须提供 `{"install_command":"run|skip|client"}`，可带
   `version`、`bundles`、`client_os`、`client_arch`、`force`；返回 `202` job。
   它只准备所有 `default: true` bundle，绝不启动模型。
-- `POST .../prepare` 接受 `version`、`bundles`，返回 `202` job。
-- `POST .../setup[?async=1]` 接受 `setup_scripts`、`client_home`；运行已确认脚本并
-  记录网关连接。
-- `DELETE /api/v1/apps/{org}/{name}[?purge_models=1]` 卸载应用状态；除非
+- `POST .../prepare`（以及 `install` 的模型阶段）接受 `version`、`bundles`，返回 `202` job。
+  它通过与 `POST /api/v1/models/preload` 相同的 preload job/state 准备模型：模型在
+  `/api/v1/models` 中显示为 `preload: preloading`，其 job 是共享 preload job，unload/clean 会将其视为进行中。
+- `POST .../setup[?async=1]` 接受 `setup_scripts`、`client_home`；运行已确认脚本并记录网关连接。
+  不带 `async` 时返回结果 `AppState`；`async=1` 返回 `202` job。
+- `DELETE /api/v1/apps/{name}[?purge_models=1]` 卸载应用状态；除非
   `purge_models=1`，模型缓存保留。
-- 应用 payload 只暴露 `models[].model`；bundle ref 保持内部。推理始终走 `/v1`；
+- 应用 detail/status 的 `local` payload 只暴露 `models[].model`；注册表保存的 bundle ref 保持内部。
+  catalog 列表的 `model_bundles` 是 FlashHub hint（bundle ref），不是可执行 model id。推理始终走 `/v1`；
   没有应用级模型启停。
 
 ### 7.11 管理 API 示例
@@ -2135,6 +2225,7 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 404 | `not_found` | 保留路径不存在 |
 | 405 | `method_not_allowed` | 标准路径方法不匹配 |
 | 413 | `request_too_large` | 请求体过大 |
+| 422 | `model_not_resolvable` | catalog 返回不完整/歧义的版本，或 bundle 身份无效 |
 | 429 | `queue_full` | 队列满 |
 | 499 | `client_closed` | 客户端断开 |
 | 501 | `custom_websocket_unsupported` | 自定义 WS 不支持 |
@@ -2294,6 +2385,8 @@ OpenAI SDK 默认会重试 `429`/`5xx` 并遵守 `Retry-After`。
 - [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md) — LLM bundle 服务标准
 - [bundle_asr_standard.zh-CN.md](bundle_asr_standard.zh-CN.md) — ASR 服务标准
 - [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md) — TTS 服务标准
+- [bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md) — 文生音频（`openai.audios`）任务标准
+- [bundle_music_standard.zh-CN.md](bundle_music_standard.zh-CN.md) — 文生音乐（`openai.music`）任务标准
 - [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md) — 音频分离标准
 - [bundle_image_standard.zh-CN.md](bundle_image_standard.zh-CN.md) — 图像生成标准
 - [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md) — 视频生成标准
