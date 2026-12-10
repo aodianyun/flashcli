@@ -24,7 +24,7 @@ from pathlib import Path
 from support.paths import ROOT
 
 _REQUIRED_MODULES = {
-    "test_extras": ("fastapi", "uvicorn", "httpx", "websockets", "multipart"),
+    "test_extras": ("fastapi", "uvicorn", "httpx", "httpx2", "websockets", "multipart"),
 }
 
 def _env_float(name: str, default: float) -> float:
