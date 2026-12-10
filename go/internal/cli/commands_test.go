@@ -109,9 +109,47 @@ func TestPullBadRef(t *testing.T) {
 	}
 }
 
-func TestWeightsPullBadPath(t *testing.T) {
+func TestHelpUsesCurrentTerminology(t *testing.T) {
+	for _, args := range [][]string{{"version", "-h"}, {"upgrade", "-h"}, {"models", "show", "-h"}} {
+		cmd := New()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out.String())
+		}
+		for _, stale := range []string{"flashcli-go", "preset"} {
+			if strings.Contains(out.String(), stale) {
+				t.Fatalf("%v still contains %q:\n%s", args, stale, out.String())
+			}
+		}
+	}
+}
+
+func TestCompletionHiddenFromHelpButAvailable(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
-	if code := Main([]string{"weights", "pull", "/no/such/bundle"}); code != 1 {
-		t.Fatalf("weights pull exit = %d, want 1", code)
+	cmd := New()
+	var help bytes.Buffer
+	cmd.SetOut(&help)
+	cmd.SetErr(&help)
+	cmd.SetArgs([]string{"--help"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("help: %v\n%s", err, help.String())
+	}
+	if bytes.Contains(help.Bytes(), []byte("completion")) {
+		t.Fatalf("completion must stay out of top-level help:\n%s", help.String())
+	}
+
+	cmd = New()
+	var script bytes.Buffer
+	cmd.SetOut(&script)
+	cmd.SetErr(&script)
+	cmd.SetArgs([]string{"completion", "bash"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("completion bash: %v\n%s", err, script.String())
+	}
+	if script.Len() == 0 {
+		t.Fatal("completion bash produced no script")
 	}
 }
