@@ -11,6 +11,7 @@ every file to its audience and content.
 | File | Audience | Content |
 |------|----------|---------|
 | [../README.md](../README.md) | users | Install, `run`/`serve`, news, doc entry points |
+| [cli_guide.md](cli_guide.md) | users / integrators | **Authoritative** command map, flags, exit codes, shell completion, cache semantics |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | contributors | Layout, dev setup, git workflow, PR rules, verification doc index |
 | [documentation_standard.md](documentation_standard.md) | contributors | **Authoritative** doc directories, naming, mirrors, index, and review checklist |
 | [development_verification_standard.md](development_verification_standard.md) | contributors | **Authoritative** pre-merge tiers, test binaries, contract checks, PR definition of done |
@@ -26,7 +27,7 @@ every file to its audience and content.
 | [flashserver-api.md](flashserver-api.md) | integrators | API endpoint index and examples; schema in [openapi.yaml](../go/internal/server/openapi.yaml) |
 | [../go/internal/server/openapi.yaml](../go/internal/server/openapi.yaml) | integrators | **Authoritative** HTTP contract (embedded; served at `/openapi.yaml`) |
 | [environment.md](environment.md) | users | Environment variables the Go host reads, mirrors, cache paths |
-| [model_bundle_standard.md](model_bundle_standard.md) | integrators | Preset ref syntax + end-user runtime flow |
+| [model_bundle_standard.md](model_bundle_standard.md) | integrators | Bundle ref syntax + end-user runtime flow |
 | [bundle_publish_standard.md](bundle_publish_standard.md) | bundle authors | **Authoritative** manifest, entry, `.so`, FlashHub layout |
 | [app_manifest_standard.md](app_manifest_standard.md) | app authors / integrators | **Authoritative** FlashHub application manifest (v1): fields, install commands, default models (model ids) |
 | [plans/application_install_plan.md](plans/application_install_plan.md) | maintainers | flashserver/desktop app install flow, state machine, rollback, API, milestones |
@@ -60,9 +61,9 @@ Delivery plans live in [`plans/`](plans/); Chinese mirrors use the same name plu
 
 ## Reading paths
 
-- **End user** — root README (install, `run`/`serve`) → the bundle page on
-  [FlashHub](https://flashhub.top) (ref, model options) → [environment.md](environment.md)
-  for mirrors and cache locations.
+- **End user** — root README (install, `run`/`serve`) → [cli_guide.md](cli_guide.md)
+  → the bundle page on [FlashHub](https://flashhub.top) (ref, model options) →
+  [environment.md](environment.md) for mirrors and cache locations.
 - **Local-service user** — root README → [flashserver.md](flashserver.md) →
   [flashserver-install.md](flashserver-install.md) (deployment) /
   [flashserver-desktop.md](flashserver-desktop.md) (client) →

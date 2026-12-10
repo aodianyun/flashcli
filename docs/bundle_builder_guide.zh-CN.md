@@ -385,7 +385,7 @@ bundles/pi05_libero/dist/
 |------|------|
 | [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) | **对外**发布标准：manifest、entry、.so、FlashHub 目录 |
 | [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) | `entry.kind` 后端与原生契约 |
-| [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) | preset ref 语法 + 运行时流程 |
+| [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) | bundle ref 语法 + 运行时流程 |
 | [architecture.zh-CN.md](architecture.zh-CN.md) | 主机 CLI vs bundle venv vs flashcli-bundle |
 | [environment.zh-CN.md](environment.zh-CN.md) | 环境变量 |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | PR 规范 |

@@ -250,7 +250,7 @@ rely only on the names below; other `FLASHCLI_*` values are internal.
 |----------|----------|-------------|
 | `FLASHCLI_CHECKPOINT` | yes | Main weights directory (absolute, validated). |
 | `FLASHCLI_BUNDLE_ROOT` | yes | Bundle root (absolute). |
-| `FLASHCLI_PRESET` | yes | Preset ref string. |
+| `FLASHCLI_PRESET` | yes | Bundle ref string. |
 | `FLASHCLI_EXTRA_WEIGHT_<KEY>` | no | One per manifest `extra_weights` key (uppercased; non-alphanumeric → `_`). |
 
 ### Engine mode (default)

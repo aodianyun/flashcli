@@ -4,7 +4,7 @@
 
 **用于分发与运行 [FlashRT](https://github.com/flashrt-project/FlashRT) 推理的生产级 CLI。**
 
-安装一次、记住 preset 名称即可：flashcli 按 GPU 解析原生 runtime、从 FlashHub 拉取版本化 **Model Bundle**、安装其 Python 依赖、缓存权重，并执行 **`run`**（推理）或 **`serve`**（OpenAI/Anthropic 兼容 HTTP），无需手工拼接 FlashRT、CUDA 线与 pip 矩阵。
+安装一次、记住 bundle ref 即可：flashcli 按 GPU 解析原生 runtime、从 FlashHub 拉取版本化 **Model Bundle**、安装其 Python 依赖、缓存权重，并执行 **`run`**（推理）或 **`serve`**（OpenAI/Anthropic 兼容 HTTP），无需手工拼接 FlashRT、CUDA 线与 pip 矩阵。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install.sh | sh
@@ -120,8 +120,8 @@ API：[docs/flashserver-api.zh-CN.md](docs/flashserver-api.zh-CN.md)。
 
 | 角色 | 阅读顺序 |
 |------|----------|
-| **终端用户** | 本 README（安装 + 运行）→ bundle [README](bundles/README.zh-CN.md) → [environment.zh-CN.md](docs/environment.zh-CN.md) |
-| **集成方** | [FlashHub](https://flashhub.top) → [model_bundle_standard.zh-CN.md](docs/model_bundle_standard.zh-CN.md) —— preset ref 语法 |
+| **终端用户** | 本 README（安装 + 运行）→ [cli_guide.zh-CN.md](docs/cli_guide.zh-CN.md) → bundle [README](bundles/README.zh-CN.md) → [environment.zh-CN.md](docs/environment.zh-CN.md) |
+| **集成方** | [FlashHub](https://flashhub.top) → [model_bundle_standard.zh-CN.md](docs/model_bundle_standard.zh-CN.md) —— bundle ref 语法 |
 | **Bundle 作者** | [bundle_publish_standard.zh-CN.md](docs/bundle_publish_standard.zh-CN.md) → [flashcli-bundle/README.md](flashcli-bundle/README.md) |
 | **桌面 / 本地服务** | [flashserver.zh-CN.md](docs/flashserver.zh-CN.md) —— Windows/Linux 安装包、桌面客户端、本地控制台、HTTP API（[openapi.yaml](go/internal/server/openapi.yaml)） |
 

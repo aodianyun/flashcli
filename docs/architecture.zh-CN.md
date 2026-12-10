@@ -27,7 +27,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
 ## 核心原则
 
 1. **推理在 bundle 内** — bundle 拥有**全部模型专属逻辑**：前向、预处理/后处理、模态形状与 dtype、输入/输出语义、option→端口映射与默认值。flashcli 只是**通用、与模型无关的驱动器**：解析 ref、准备环境、调用 bundle 提供的接口——`kind=python` 用 `entry`，`native-exec`/`native-abi` 用声明的 model-runtime ABI + manifest `native` 块。**host（`go/`）中不得出现任何模型专属常量、形状或预处理。**
-2. **Preset ref** — 用户使用 `namespace/bundle:version`；`FLASHCLI_FLASHHUB_API` 配置 API 基址。
+2. **Bundle ref** — 用户使用 `namespace/bundle:version`；`FLASHCLI_FLASHHUB_API` 配置 API 基址。
 3. **manifest-first + 分包下载** — 先拉 manifest → 解析本机对应的 environment → 下载公共文件，以及只下载该 environment 声明的 runtime 目录 → 再 preflight 选中的 cell。
 4. **固定 Python ABI** — 每个 bundle 一个 venv（`python_abi`）；CLI 准备完成后 **re-exec** 进 bundle venv。
 5. **单一 Go 主机** — 主机为 `go/` 静态二进制；bundle venv 仅 pip **`flashcli-bundle[infer]`**（protocol + infer）。
@@ -89,7 +89,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 preset、从 FlashHub
   - desktop：全部 UI、弹窗、本地应用/安装器执行。
   - Launcher/Stopper/Log 等适配器允许两端不同。
 - **判断标准：** 只有“两个前端必须对同一份磁盘状态/模型就绪做出相同判断”时才共享（cache key、权重就绪、pull/准备步骤、serve 日志名/就绪、应用状态）。编排、调度策略、UX、展示逻辑留在前端。
-- `flashcli cache clean` 只清理共享缓存（`cache` + 基础 Python + uv），对应 `/api/v1/storage/clean {"targets":["cache"]}`。模型数据/运行时使用 `flashcli bundle clean` / `/api/v1/models/clean`；共享权重/运行时按引用保留。磁盘统计和 ref 路径选择在 `host` 共享。
+- `flashcli cache clean` 只清理共享缓存（`cache` + 基础 Python + uv/m314dl）。API 的 `cache` target 还会清理 `stale_models`；CLI 没有设备身份，模型数据明确留给 `flashcli bundle clean` / flashserver。模型数据/运行时使用 `flashcli bundle clean` / `/api/v1/models/clean`；共享权重/运行时按引用保留。磁盘统计和 ref 路径选择在 `host` 共享。
 - **防跑偏测试**：`go test ./internal/architecture/...` 会拦截机械性重复（直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`、日志名 `NewReplacer`、`filepath.Walk*`、`.flashcli_download.incomplete`）。发现新的重复类型时，把模式补进该测试。
 - 测试：`go test ./...`；host 测试覆盖统计/清理，CLI 测试通过 host 函数覆盖 `du`、`models list`、`bundle clean`。详见 [module_layers.zh-CN.md](module_layers.zh-CN.md)。
 
@@ -186,7 +186,7 @@ bundle venv **不** prepend 主机 `PYTHONPATH`。实现：Go `internal/{inferex
 
 | 职责 | flashcli | Model Bundle |
 |------|----------|----------------|
-| Preset ref / FlashHub | ✓ | |
+| Bundle ref / FlashHub | ✓ | |
 | `flashcli-bundle.json` | | ✓ |
 | FlashHub 拉取 / 本地 `path` | ✓ | |
 | bundle venv、PYTHONPATH、pip | ✓ | `python_dependencies` |
@@ -302,7 +302,7 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 - `UV_CACHE_DIR` 默认 `~/.flashcli/cache/uv`（与 `runtimes/` 同文件系统，uv 用**硬链接**共享 wheel，torch/CUDA 重层只存一份）；`UV_LINK_MODE=hardlink`。
 - `FLASHCLI_VENV_BACKEND=pip` 是显式逃生口（已弃用）；默认 `uv` 在不可用时明确报错。native bundle 不需要 uv。
 - 系统崩溃可能在 uv 缓存里留下写了一半的 wheel。若 uv 报 `WHEEL` 无效/为空，host 会对该安装步骤自动改用 `--no-cache` 重试并重新解包真实 wheel；打包的 bundle wheel 在安装前也会校验完整性。无需手动清缓存即可恢复。
-- venv 建好后即可离线使用（uv 只在安装时需要）；`flashcli cache clean` 只清理共享缓存（`~/.flashcli/cache`、基础 Python、uv 工具），不影响已建 venv、Bundle 和权重；`flashcli cache prune` 清理 uv 中不可达的缓存对象（较保守；`cache clean` 才全部清空）。`flashcli du` 显示 bundles、models、runtimes、cache（含 Python/工具）的唯一分配占用。
+- venv 建好后即可离线使用（uv 只在安装时需要）；`flashcli cache clean` 只清理共享缓存（`~/.flashcli/cache`、基础 Python、uv/m314dl 工具），不影响已建 venv、Bundle、权重，也不清理设备相关的 `stale_models`；`flashcli cache prune` 清理 uv 中不可达的缓存对象（较保守；`cache clean` 才全部清空）。`flashcli du` 显示 bundles、models、runtimes、cache（含 Python/工具）的唯一分配占用。
 - `flashcli bundle clean <ref>` 只删该 ref 的 runtime；加 `--all` 同时删其 bundle 树和权重。共享权重/运行时在还有其他缓存 ref 引用时保留（剩余 bundle marker 即引用计数）。`flashcli bundle clean` 删除所有 runtime；`flashcli bundle clean --all` 重置全部 runtime、bundles 和 models。所有模式先打印受影响路径并询问 `Continue? [y/N]`；脚本用 `--yes` 跳过确认。
 - `flashcli bundle clean --orphans` 清理 preset marker 的 `bundle_root` 已失效的 bundle/model 缓存，以及没有有效 bundle root 的 runtime；有效缓存不动。删除本地 bundle 或测试缓存后使用。
 
@@ -365,6 +365,6 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 ## 相关文档
 
 - [module_layers.md](module_layers.md) — 三层模块归属与 import 规则
-- [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) — preset ref + 运行时流程
+- [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) — bundle ref + 运行时流程
 - [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) — manifest 与 entry 规范
 - [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) — 执行 backend（`entry.kind`）与原生契约

@@ -135,6 +135,6 @@ flashcli run bundles/pi05_libero \
   --image /path/to.jpg
 ```
 
-Preset ref and bundle format: [model_bundle_standard.md](model_bundle_standard.md).
+Bundle ref and bundle format: [model_bundle_standard.md](model_bundle_standard.md).
 
 Local dev trees need `.so` under the selected environment’s declared runtime directory (examples use `runtime/<runtime-dir>/`; `build.sh` → `lib/`, then stage to that directory; see bundle `BUILD.md`).

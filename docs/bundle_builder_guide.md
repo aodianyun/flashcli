@@ -358,7 +358,7 @@ Rules:
 |-----|----------|
 | [bundle_publish_standard.md](bundle_publish_standard.md) | **External** publish contract: manifest, entry, `.so`, FlashHub layout |
 | [bundle_execution_abi.md](bundle_execution_abi.md) | `entry.kind` backends + native contracts |
-| [model_bundle_standard.md](model_bundle_standard.md) | preset ref syntax + runtime flow |
+| [model_bundle_standard.md](model_bundle_standard.md) | bundle ref syntax + runtime flow |
 | [architecture.md](architecture.md) | host CLI vs bundle venv |
 | [environment.md](environment.md) | environment variables |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | PR / git rules |

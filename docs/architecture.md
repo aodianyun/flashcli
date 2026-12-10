@@ -27,7 +27,7 @@ The overview is a hand-laid SVG. Every flow diagram is generated from a Graphviz
 ## Core principles
 
 1. **Inference lives in the bundle** — the bundle owns **all model-specific logic**: the forward pass, preprocessing/postprocessing, modality shapes and dtypes, input/output semantics, and option→port mapping/defaults. flashcli is a **generic, model-agnostic driver**: it resolves the ref, prepares the environment, and invokes the bundle-provided interface — `entry` for `kind=python`, or the declared model-runtime ABI + manifest `native` block for `native-exec`/`native-abi`. **No model-specific constants, shapes, or preprocessing may live in the host** (`go/`).
-2. **Preset ref** — users pass `namespace/bundle:version`; `FLASHCLI_FLASHHUB_API` sets the API base.
+2. **Bundle ref** — users pass `namespace/bundle:version`; `FLASHCLI_FLASHHUB_API` sets the API base.
 3. **Manifest-first + split download** — fetch manifest → resolve the environment for this host → download common files plus only that environment's declared runtime directory → preflight the selected cell.
 4. **Fixed Python ABI** — one venv per bundle (`python_abi`); CLI **re-execs** into that venv after prepare.
 5. **Single Go host** — the host is a static Go binary; bundle venvs pip-install **`flashcli-bundle[infer]`** (never a host `flashcli` package).
@@ -90,7 +90,7 @@ Rules:
   - desktop: all UI, dialogs and local app/installer execution.
   - Adapters (Launcher/Stopper/Log hooks) may differ between frontends.
 - **Decision test:** share it only if both frontends must make the **same decision about the same on-disk state or model readiness** (cache key, weights readiness, pull/prepare steps, serve log name/readiness, app state). If it is orchestration, scheduling policy, UX, or presentation, keep it in the frontend.
-- `flashcli cache clean` removes the shared cache group (`cache` + base Python + uv), matching `/api/v1/storage/clean {"targets":["cache"]}`. Model data/runtimes use `flashcli bundle clean` / `/api/v1/models/clean`; shared weights/runtime are reference-counted and kept. Disk accounting and ref-path selection are shared in `host`.
+- `flashcli cache clean` removes the shared cache group (`cache` + base Python + uv/m314dl). The API target `cache` additionally removes `stale_models`; the CLI has no device identity and deliberately leaves model data to `flashcli bundle clean` / flashserver. Model data/runtimes use `flashcli bundle clean` / `/api/v1/models/clean`; shared weights/runtime are reference-counted and kept. Disk accounting and ref-path selection are shared in `host`.
 - **Guard:** `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Add a pattern there when a new class of duplication is found.
 - Tests: `go test ./...`; host tests cover accounting/cleanup, CLI tests exercise `du`, `models list`, and `bundle clean` through the host functions. See [module_layers.md](module_layers.md).
 
@@ -202,7 +202,7 @@ During `activate_bundle()`, `PYTHONPATH` prepends the **bundle root** so `entry`
 
 | Responsibility | flashcli | Model Bundle |
 |----------------|----------|----------------|
-| Preset ref / FlashHub | ✓ | |
+| Bundle ref / FlashHub | ✓ | |
 | `flashcli-bundle.json` | | ✓ |
 | FlashHub fetch / local `path` | ✓ | |
 | bundle venv, PYTHONPATH, pip | ✓ | `python_dependencies` |
@@ -364,9 +364,10 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
   before installation. No manual cache cleanup is needed to recover.
 - After a venv is created it is offline-usable (uv is only needed when
   installing). `flashcli cache clean` removes only the shared cache
-  (`~/.flashcli/cache`, base Python, uv tools) and does not touch existing
-  venvs, bundles, or weights. `flashcli cache prune` prunes unreachable uv
-  cache objects (conservative; `cache clean` fully clears the cache group).
+  (`~/.flashcli/cache`, base Python, uv/m314dl tools); it does not touch
+  existing venvs, bundles, weights, or device-scoped `stale_models` data.
+  `flashcli cache prune` prunes unreachable uv cache objects (conservative;
+  `cache clean` fully clears the cache group).
 - `flashcli bundle clean <ref>` removes only that ref's runtime; add `--all` to
   also remove its bundle tree and weights. Shared weights/runtime stay while
   another cached ref references them (the remaining bundle markers are the
@@ -436,6 +437,6 @@ See [module_layers.md](module_layers.md) for the authoritative host / infer / pr
 ## Related docs
 
 - [module_layers.md](module_layers.md) — three-layer module ownership and import rules
-- [model_bundle_standard.md](model_bundle_standard.md) — preset ref + runtime flow
+- [model_bundle_standard.md](model_bundle_standard.md) — bundle ref + runtime flow
 - [bundle_publish_standard.md](bundle_publish_standard.md) — manifest and entry spec
 - [bundle_execution_abi.md](bundle_execution_abi.md) — execution backends (`entry.kind`) and native contracts

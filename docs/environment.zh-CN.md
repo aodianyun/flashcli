@@ -236,7 +236,7 @@ venv 的 pip、HF 权重下载、GitHub 下载一并生效。桌面开关会重�
 |------|------|------|
 | `FLASHCLI_CHECKPOINT` | 是 | 主权重目录（绝对路径，已校验）。 |
 | `FLASHCLI_BUNDLE_ROOT` | 是 | bundle 根（绝对路径）。 |
-| `FLASHCLI_PRESET` | 是 | preset ref 字符串。 |
+| `FLASHCLI_PRESET` | 是 | bundle ref 字符串。 |
 | `FLASHCLI_EXTRA_WEIGHT_<KEY>` | 否 | 每个 manifest `extra_weights` key 一个（大写；非字母数字→`_`）。 |
 
 ### Engine 模式（默认）

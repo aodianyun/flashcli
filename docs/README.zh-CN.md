@@ -10,6 +10,7 @@
 | 文档 | 受众 | 内容 |
 |------|------|------|
 | [../README.zh-CN.md](../README.zh-CN.md) | 用户 | 安装、`run`/`serve`、更新动态、文档入口 |
+| [cli_guide.zh-CN.md](cli_guide.zh-CN.md) | 用户 / 集成方 | **权威** 命令表、参数、退出码、shell 补全与缓存语义 |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | 贡献者 | 仓库结构、开发环境、Git 流程、PR 规则、验证文档索引 |
 | [documentation_standard.zh-CN.md](documentation_standard.zh-CN.md) | 贡献者 | **权威** 文档目录、命名、镜像、索引与检查清单 |
 | [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md) | 贡献者 | **权威** 合并前验证分层、测试二进制、契约检查、PR 完成标准 |
@@ -25,7 +26,7 @@
 | [flashserver-api.zh-CN.md](flashserver-api.zh-CN.md) | 集成方 | API 端点索引与示例；schema 见 openapi.yaml |
 | [../go/internal/server/openapi.yaml](../go/internal/server/openapi.yaml) | 集成方 | **权威** HTTP 契约（嵌入并通过 `/openapi.yaml` 提供） |
 | [environment.zh-CN.md](environment.zh-CN.md) | 用户 | Go host 读取的环境变量、镜像、缓存路径 |
-| [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) | 集成方 | preset ref 语法 + 终端用户运行时流程 |
+| [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) | 集成方 | bundle ref 语法 + 终端用户运行时流程 |
 | [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) | bundle 作者 | **权威** manifest、entry、`.so`、FlashHub 布局 |
 | [app_manifest_standard.zh-CN.md](app_manifest_standard.zh-CN.md) | 应用作者 / 集成方 | **权威** FlashHub 应用 manifest（v1）：字段、安装命令、默认模型（model id） |
 | [plans/application_install_plan.zh-CN.md](plans/application_install_plan.zh-CN.md) | 维护者 | flashserver/desktop 应用安装流程、状态机、回滚、API、里程碑 |
@@ -59,7 +60,8 @@
 
 ## 阅读路径
 
-- **终端用户** —— 根 README（安装、`run`/`serve`）→ [FlashHub](https://flashhub.top)
+- **终端用户** —— 根 README（安装、`run`/`serve`）→
+  [cli_guide.zh-CN.md](cli_guide.zh-CN.md) → [FlashHub](https://flashhub.top)
   上对应的 bundle 页面（ref、模型参数）→ [environment.zh-CN.md](environment.zh-CN.md)
   （镜像与缓存位置）。
 - **本地服务用户** —— 根 README → [flashserver.zh-CN.md](flashserver.zh-CN.md)

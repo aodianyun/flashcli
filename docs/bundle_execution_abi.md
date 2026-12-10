@@ -162,6 +162,8 @@ The process binds an endpoint (host/port chosen by the host, passed via env or `
 
 The host `dlopen`s a model-runtime shared library and drives it **in-process**. This is the **library** lane: microsecond call latency and live-state snapshot/restore, at the cost of shared address space and stricter ABI coupling. It reuses the FlashRT `frt_model_runtime_v1` face adopted by FlashRT-Nexus.
 
+> **CLI status:** `flashcli run|serve` currently drives `native-abi` only through the Nexus embedded session (§7.6, `native.session_library`). A bundle without `session_library` fails closed with a clear error; the raw capsule drive face below is the specified host contract, not a silent no-op.
+
 ### 7.1 Native spec
 
 ```jsonc
