@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"syscall"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/server"
@@ -63,11 +61,20 @@ func main() {
 	// bundle/weight download uses PIP_INDEX_URL / HF_ENDPOINT.
 	mirror.Apply()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	log.SetOutput(server.LogWriter())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watch := watchSignals(cancel)
+	defer watch.close()
 	if err := server.NewFromConfig(cfg).Run(ctx); err != nil {
 		log.Fatal(err)
+	}
+	// A stop that came from a signal was not requested by the service manager:
+	// exit by that signal so the unit records how it ended (systemd still treats
+	// SIGTERM/SIGINT as a clean exit; the unit's Restart=always is what recovers
+	// an unrequested stop).
+	if sig := watch.received(); sig != nil {
+		exitFromSignal(sig)
 	}
 }
 

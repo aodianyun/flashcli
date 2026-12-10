@@ -80,6 +80,9 @@ func (a *wslAdapter) Active(ctx context.Context) (bool, error) {
 }
 
 func (a *wslAdapter) Start(ctx context.Context) error {
+	// A unit that hit StartLimitBurst refuses to start until the failure state is
+	// cleared, so the desktop could never recover it without this.
+	_, _ = a.run(ctx, "systemctl", "reset-failed", a.service)
 	if out, err := a.run(ctx, "systemctl", "start", a.service); err != nil {
 		return fmt.Errorf("wsl systemctl start %s: %w (%s)", a.service, err, string(out))
 	}
@@ -108,6 +111,7 @@ func (a *wslAdapter) CloseHost(ctx context.Context) error {
 }
 
 func (a *wslAdapter) Restart(ctx context.Context) error {
+	_, _ = a.run(ctx, "systemctl", "reset-failed", a.service)
 	if out, err := a.run(ctx, "systemctl", "restart", a.service); err != nil {
 		return fmt.Errorf("wsl systemctl restart %s: %w (%s)", a.service, err, string(out))
 	}

@@ -409,6 +409,10 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	if err := i.run(ctx, "systemctl", "enable", opts.ServiceName); err != nil {
 		return err
 	}
+	// A unit that hit its start limit (Restart=always + StartLimitBurst) refuses
+	// to start until the failure state is cleared; an upgrade must not leave the
+	// service stuck in that state.
+	_ = i.run(ctx, "systemctl", "reset-failed", opts.ServiceName)
 	if err := i.run(ctx, "systemctl", "restart", opts.ServiceName); err != nil {
 		return err
 	}
@@ -416,6 +420,7 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		if err := i.run(ctx, "systemctl", "enable", opts.AgentServiceName); err != nil {
 			return err
 		}
+		_ = i.run(ctx, "systemctl", "reset-failed", opts.AgentServiceName)
 		if err := i.run(ctx, "systemctl", "restart", opts.AgentServiceName); err != nil {
 			return err
 		}

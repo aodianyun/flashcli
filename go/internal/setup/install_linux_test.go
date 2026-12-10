@@ -258,10 +258,38 @@ func TestLinuxServiceControlWritesMarker(t *testing.T) {
 		"enable flashserver-unittest",
 		"disable flashserver-unittest",
 		"enable --now flashserver-unittest",
+		"reset-failed flashserver-unittest",
 	} {
 		if !strings.Contains(string(log), want) {
 			t.Fatalf("systemctl calls missing %q:\n%s", want, log)
 		}
+	}
+}
+
+// A termination signal is a clean exit for systemd, so on-failure would never
+// recover an unrequested stop; the unit restarts on any exit instead, with a
+// start limit so a crash loop does not restart forever.
+func TestSystemdUnitRestartsOnAnyExit(t *testing.T) {
+	opts := Options{
+		ConfigPath:  "/etc/flashserver/config.json",
+		Home:        "/var/lib/flashserver/.flashcli",
+		ServiceName: "flashserver",
+	}
+	unit := systemdUnit(opts, "/usr/local/bin")
+	for _, want := range []string{
+		"Restart=always",
+		"RestartSec=3",
+		"SuccessExitStatus=130 143",
+		"StartLimitIntervalSec=300",
+		"StartLimitBurst=10",
+		"ExecStart=/usr/local/bin/flashserver --config /etc/flashserver/config.json",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("flashserver unit missing %q:\n%s", want, unit)
+		}
+	}
+	if strings.Contains(unit, "Restart=on-failure") {
+		t.Fatalf("flashserver unit must not use on-failure:\n%s", unit)
 	}
 }
 

@@ -84,6 +84,7 @@ func TestSystemdAdapterLifecycle(t *testing.T) {
 	for _, want := range []string{
 		"systemctl cat flashserver",
 		"systemctl is-active --quiet flashserver",
+		"systemctl reset-failed flashserver",
 		"systemctl start flashserver",
 		"systemctl stop flashserver",
 		"systemctl restart flashserver",

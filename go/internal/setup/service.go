@@ -14,7 +14,14 @@ func systemdUnit(opts Options, binDir string) string {
 	b.WriteString("[Unit]\n")
 	b.WriteString("Description=flashserver model scheduler\n")
 	b.WriteString("After=network-online.target\n")
-	b.WriteString("Wants=network-online.target\n\n")
+	b.WriteString("Wants=network-online.target\n")
+	// Restart=always, not on-failure: systemd treats a SIGTERM/SIGINT exit as
+	// clean, so an unrequested termination would never be recovered by
+	// Restart=on-failure (a stop job is never restarted either, so an explicit
+	// `systemctl stop` still stays stopped). The start limit stops a crash loop
+	// from restarting forever.
+	b.WriteString("StartLimitIntervalSec=300\n")
+	b.WriteString("StartLimitBurst=10\n\n")
 	b.WriteString("[Service]\n")
 	b.WriteString("Type=simple\n")
 	if opts.User != "" && opts.User != "root" {
@@ -39,8 +46,12 @@ func systemdUnit(opts Options, binDir string) string {
 		b.WriteString("Environment=HOME=" + path.Dir(opts.Home) + "\n")
 	}
 	b.WriteString("ExecStart=" + path.Join(binDir, "flashserver") + " --config " + opts.ConfigPath + "\n")
-	b.WriteString("Restart=on-failure\n")
+	b.WriteString("Restart=always\n")
 	b.WriteString("RestartSec=3\n")
+	// The daemon exits with 128+signal for a handled termination signal (130 for
+	// SIGINT, 143 for SIGTERM) so the status is recorded. Declaring them keeps a
+	// requested stop a success; SIGKILL and crash signals are still failures.
+	b.WriteString("SuccessExitStatus=130 143\n")
 	b.WriteString("LimitNOFILE=1048576\n\n")
 	b.WriteString("[Install]\n")
 	b.WriteString("WantedBy=multi-user.target\n")
