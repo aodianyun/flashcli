@@ -11,6 +11,7 @@ use egui_extras::{Column, TableBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod data_access;
 mod single_instance;
 
 static API_BASE: OnceLock<String> = OnceLock::new();
@@ -81,6 +82,27 @@ fn api_addr() -> &'static str {
     api_base()
         .trim_start_matches("http://")
         .trim_start_matches("https://")
+}
+
+/// Data-access grants only make sense when the desktop reaches the daemon on
+/// this machine over loopback: the access routes are loopback-only and the ACL
+/// must be written to the local filesystem.
+fn api_is_local() -> bool {
+    let addr = api_addr();
+    let host = if let Some(rest) = addr.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(addr)
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DataAccessPreset {
+    HomeReadWrite,
+    HomeReadOnly,
+    Custom,
+    None,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -477,6 +499,8 @@ struct Settings {
     wsl_ports: String,
     #[serde(default)]
     stop_wsl: bool,
+    #[serde(default)]
+    data_access: data_access::DataAccessSettings,
 }
 
 #[derive(Clone)]
@@ -570,6 +594,8 @@ enum Event {
     ModelOptions { reference: String, result: Result<Value, String> },
     ModelOptionsSaved { reference: String, result: Result<Value, String> },
     WslApplied(Result<String, String>),
+    DataAccessDone(Result<data_access::Applied, data_access::Failure>),
+    AccessCapabilities(String),
     Health(bool),
 }
 
@@ -864,6 +890,13 @@ pub struct App {
     wsl: WslConfig,
     wsl_ports: String,
     stop_wsl: bool,
+    data_access: data_access::DataAccessSettings,
+    data_access_busy: bool,
+    data_access_note: Option<(String, bool, Instant)>,
+    data_access_checks: HashMap<String, data_access::AccessCheck>,
+    data_access_service_user: String,
+    data_access_loaded: bool,
+    data_access_preset: DataAccessPreset,
     wsl_pending: Option<WslConfig>,
     wsl_pending_ports: String,
     closing: bool,
@@ -881,6 +914,23 @@ impl App {
         let dark = settings.dark;
         let wsl_ports = settings.wsl_ports.clone();
         let stop_wsl = settings.stop_wsl;
+        let mut data_access = settings.data_access.clone();
+        // A fresh install (or an upgrade from a version without the decision)
+        // starts from the requested default: the whole home, read-write. The
+        // first-run dialog lets the user narrow it before anything is applied.
+        // An upgrade that already has grants keeps them for review.
+        let mut data_access_preset = DataAccessPreset::HomeReadWrite;
+        if !data_access.asked {
+            if data_access.applied.is_empty() {
+                data_access.grants.clear();
+                if let Some(grant) = home_grant(true) {
+                    data_access.grants.push(grant);
+                }
+            } else {
+                data_access.grants = data_access.applied.clone();
+                data_access_preset = DataAccessPreset::Custom;
+            }
+        }
         apply_theme(&cc.egui_ctx, dark);
 
         let (tx, rx) = channel();
@@ -966,6 +1016,13 @@ impl App {
             wsl,
             wsl_ports,
             stop_wsl,
+            data_access,
+            data_access_busy: false,
+            data_access_note: None,
+            data_access_checks: HashMap::new(),
+            data_access_service_user: data_access::DEFAULT_SERVICE_USER.to_string(),
+            data_access_loaded: false,
+            data_access_preset,
             wsl_pending: None,
             wsl_pending_ports: String::new(),
             closing: false,
@@ -1224,6 +1281,65 @@ impl App {
                         Ok(message) => (message, true, Instant::now()),
                         Err(error) => (error, false, Instant::now()),
                     });
+                }
+                Event::DataAccessDone(result) => {
+                    self.data_access_busy = false;
+                    match result {
+                        Ok(out) => {
+                            let skipped = out.skipped;
+                            self.data_access.applied = out.applied;
+                            self.data_access.enabled = !self.data_access.applied.is_empty();
+                            self.data_access_checks = out.checks.into_iter().collect();
+                            if !out.service_user.trim().is_empty() {
+                                self.data_access_service_user = out.service_user;
+                            }
+                            self.persist_settings();
+                            let unreadable =
+                                self.data_access_checks.values().filter(|c| !c.readable).count();
+                            self.data_access_note = Some(if unreadable > 0 {
+                                (
+                                    format!("已应用，但 {unreadable} 个目录仍不可读；请检查路径后重试。"),
+                                    false,
+                                    Instant::now(),
+                                )
+                            } else if skipped > 0 {
+                                (
+                                    format!(
+                                        "授权已应用；{skipped} 项无法修改（挂载点/其他所有者的文件），已跳过。"
+                                    ),
+                                    true,
+                                    Instant::now(),
+                                )
+                            } else {
+                                (
+                                    "授权已应用：运行时可以访问所选目录。".to_string(),
+                                    true,
+                                    Instant::now(),
+                                )
+                            });
+                        }
+                        Err(failure) => {
+                            // A failed revoke keeps `applied` for a retry; a
+                            // failed grant keeps the desired list and stays
+                            // editable.
+                            if failure.revoke {
+                                self.data_access.enabled = false;
+                            } else {
+                                self.data_access.enabled = !self.data_access.grants.is_empty();
+                            }
+                            self.persist_settings();
+                            self.data_access_note = Some((
+                                format!("授权失败: {}", failure.message),
+                                false,
+                                Instant::now(),
+                            ));
+                        }
+                    }
+                }
+                Event::AccessCapabilities(name) => {
+                    if !name.trim().is_empty() {
+                        self.data_access_service_user = name;
+                    }
                 }
                 Event::Health(up) => {
                     if !up {
@@ -4505,13 +4621,14 @@ impl App {
                         .checkbox(&mut self.stop_wsl, "停止服务时同时关闭 WSL 发行版")
                         .changed()
                     {
-                        save_settings(&Settings {
-                            dark: self.dark,
-                            wsl_ports: self.wsl_ports.clone(),
-                            stop_wsl: self.stop_wsl,
-                        });
+                        self.persist_settings();
                     }
                 });
+
+                if cfg!(target_os = "linux") {
+                    ui.add_space(10.0);
+                    self.data_access_panel(ui);
+                }
 
                 #[cfg(windows)]
                 {
@@ -4625,11 +4742,7 @@ impl App {
                                 Instant::now(),
                             ));
                         } else {
-                            save_settings(&Settings {
-                                dark: self.dark,
-                                wsl_ports: self.wsl_ports.clone(),
-                                stop_wsl: self.stop_wsl,
-                            });
+                            self.persist_settings();
                             if service_running {
                                 self.wsl_pending = Some(self.wsl.clone());
                                 self.wsl_pending_ports = self.wsl_ports.trim().to_string();
@@ -4818,16 +4931,419 @@ impl App {
             });
     }
 
+    /// First-run choice for the Linux desktop. The default is the whole home,
+    /// read-write (product decision); the user can pick read-only, specific
+    /// directories, or skip. The decision is stored so it asks once.
+    fn show_data_access_onboarding(&mut self, ctx: &egui::Context) {
+        if !cfg!(target_os = "linux")
+            || self.data_access.asked
+            || self.data_access_busy
+            || self.system.is_none()
+            || !api_is_local()
+        {
+            return;
+        }
+        let dark = ctx.style().visuals.dark_mode;
+        let mut ignore_close = false;
+        let mut apply = false;
+        let mut skip = false;
+        modal_backdrop(ctx, dark, &mut ignore_close);
+        egui::Window::new("data_access_onboarding")
+            .title_bar(false)
+            .order(egui::Order::Foreground)
+            .frame(dialog_frame(dark))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .collapsible(false)
+            .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .constrain_to(ctx.screen_rect().shrink(16.0))
+            .show(ctx, |ui| {
+                ui.set_width(dialog_width(ui.ctx(), 620.0));
+                ui.label(
+                    egui::RichText::new("允许 FlashServer 访问你的文件？")
+                        .size(16.0)
+                        .strong(),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "FlashServer 以独立的服务账户运行，默认读不到你的文件。选择授权范围后立即生效；之后可在 设置 → 数据访问 修改。",
+                    )
+                    .weak()
+                    .small(),
+                );
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                let mut preset = self.data_access_preset;
+                ui.radio_value(
+                    &mut preset,
+                    DataAccessPreset::HomeReadWrite,
+                    "读写整个用户目录（默认）",
+                );
+                ui.radio_value(
+                    &mut preset,
+                    DataAccessPreset::HomeReadOnly,
+                    "只读整个用户目录",
+                );
+                ui.radio_value(&mut preset, DataAccessPreset::Custom, "指定目录");
+                ui.radio_value(&mut preset, DataAccessPreset::None, "暂不授权");
+                if preset != self.data_access_preset {
+                    self.data_access_preset = preset;
+                    match preset {
+                        DataAccessPreset::HomeReadWrite => {
+                            self.data_access.grants.clear();
+                            if let Some(grant) = home_grant(true) {
+                                self.data_access.grants.push(grant);
+                            }
+                        }
+                        DataAccessPreset::HomeReadOnly => {
+                            self.data_access.grants.clear();
+                            if let Some(grant) = home_grant(false) {
+                                self.data_access.grants.push(grant);
+                            }
+                        }
+                        DataAccessPreset::None => self.data_access.grants.clear(),
+                        DataAccessPreset::Custom => {
+                            if self.data_access.grants.is_empty() {
+                                if let Some(grant) = home_grant(false) {
+                                    self.data_access.grants.push(grant);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if preset != DataAccessPreset::None {
+                    ui.add_space(8.0);
+                    let mut edited = false;
+                    let mut remove = None;
+                    for (i, grant) in self.data_access.grants.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&grant.path).monospace())
+                                    .truncate(),
+                            );
+                            if ui.checkbox(&mut grant.write, "可写").changed() {
+                                edited = true;
+                            }
+                            if button(ui, "移除").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove {
+                        self.data_access.grants.remove(i);
+                        edited = true;
+                    }
+                    if button(ui, "添加目录…").clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            let path = data_access::normalize_path(&dir.display().to_string())
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| dir.display().to_string());
+                            if !self.data_access.grants.iter().any(|g| g.path == path) {
+                                self.data_access.grants.push(data_access::Grant {
+                                    path,
+                                    write: false,
+                                });
+                                edited = true;
+                            }
+                        }
+                    }
+                    if edited {
+                        self.data_access_preset = DataAccessPreset::Custom;
+                    }
+                }
+
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(
+                        "读写授权允许模型创建、修改和删除这些文件（包括隐藏配置）；建议只授权模型/数据目录。",
+                    )
+                    .color(egui::Color32::from_rgb(215, 150, 60))
+                    .small(),
+                );
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if button(ui, "稍后设置").clicked() {
+                        skip = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if primary_button(ui, "保存并授权").clicked() {
+                            apply = true;
+                        }
+                    });
+                });
+            });
+
+        if skip {
+            self.data_access.asked = true;
+            // An upgraded profile that already has grants keeps them; a fresh
+            // profile clears the prefilled default.
+            if self.data_access.applied.is_empty() {
+                self.data_access.enabled = false;
+                self.data_access.grants.clear();
+            } else {
+                self.data_access.enabled = true;
+            }
+            self.persist_settings();
+        }
+        if apply {
+            self.data_access.asked = true;
+            self.data_access.enabled = !self.data_access.grants.is_empty();
+            self.persist_settings();
+            if self.data_access.grants.is_empty() {
+                return;
+            }
+            self.data_access_busy = true;
+            self.data_access_note = None;
+            spawn_data_access(
+                self.tx.clone(),
+                ctx.clone(),
+                self.data_access.grants.clone(),
+                self.data_access.applied.clone(),
+            );
+        }
+    }
+
+    /// Linux only: grant the runtime service account ACL access to local
+    /// directories. Only the file owner can write an ACL, so the desktop runs
+    /// `setfacl` as the signed-in user and verifies the result with the daemon.
+    fn data_access_panel(&mut self, ui: &mut egui::Ui) {
+        // The Windows desktop talks to a WSL runtime, where ACLs on the Windows
+        // filesystem do not apply; the feature is local Linux only.
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        if !api_is_local() {
+            panel(ui, "数据访问", |ui| {
+                ui.label(
+                    egui::RichText::new(
+                        "当前连接的是远程 FlashServer。数据访问授权只在同一台机器上可用，请在运行 FlashServer 的本机桌面中授权。",
+                    )
+                    .weak()
+                    .small(),
+                );
+            });
+            return;
+        }
+        panel(ui, "数据访问", |ui| {
+            ui.label(
+                egui::RichText::new(
+                    "FlashServer 以独立的服务账户运行，默认读不到你的文件。勾选后默认授权整个用户目录（读写），可移除后改为单个/多个目录并调整只读/读写；授权后运行在 FlashServer 上的模型可以访问这些文件。",
+                )
+                .weak()
+                .small(),
+            );
+            ui.add_space(6.0);
+
+            let mut dirty = false;
+            let mut enabled = self.data_access.enabled;
+            let toggle_busy = self.data_access_busy;
+            let toggled = ui
+                .add_enabled_ui(!toggle_busy, |ui| {
+                    ui.checkbox(&mut enabled, "允许 FlashServer 访问我的文件")
+                })
+                .inner
+                .changed();
+            if toggled {
+                let home = data_access::home_dir();
+                self.data_access.set_enabled(enabled, home.as_deref());
+                self.data_access.asked = true;
+                dirty = true;
+                self.data_access_note = None;
+                self.data_access_busy = true;
+                if enabled {
+                    // Checking the box authorizes immediately; later edits use
+                    // the apply button.
+                    spawn_data_access(
+                        self.tx.clone(),
+                        ui.ctx().clone(),
+                        self.data_access.grants.clone(),
+                        self.data_access.applied.clone(),
+                    );
+                } else {
+                    let applied = self.data_access.applied.clone();
+                    self.data_access_checks.clear();
+                    spawn_data_access(self.tx.clone(), ui.ctx().clone(), Vec::new(), applied);
+                }
+            }
+
+            if self.data_access.enabled {
+                ui.add_space(6.0);
+                let mut remove = None;
+                for (i, grant) in self.data_access.grants.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&grant.path).monospace())
+                                .truncate(),
+                        );
+                        if ui
+                            .checkbox(&mut grant.write, "允许写入（读写）")
+                            .on_hover_text("勾选后模型可以创建、修改、删除该目录下的文件；默认只读。")
+                            .changed()
+                        {
+                            dirty = true;
+                        }
+                        if button(ui, "移除").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    self.data_access.grants.remove(i);
+                    dirty = true;
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if button(ui, "添加目录…").clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            let path = data_access::normalize_path(&dir.display().to_string())
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| dir.display().to_string());
+                            if !self.data_access.grants.iter().any(|g| g.path == path) {
+                                self.data_access.grants.push(data_access::Grant {
+                                    path,
+                                    write: false,
+                                });
+                                dirty = true;
+                            }
+                        }
+                    }
+                    let busy = self.data_access_busy;
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if primary_button(ui, "应用授权").clicked() && !busy {
+                            self.data_access_busy = true;
+                            self.data_access_note = None;
+                            spawn_data_access(
+                                self.tx.clone(),
+                                ui.ctx().clone(),
+                                self.data_access.grants.clone(),
+                                self.data_access.applied.clone(),
+                            );
+                        }
+                        if button(ui, "重新检查").clicked()
+                            && !busy
+                            && !self.data_access.applied.is_empty()
+                        {
+                            self.data_access_busy = true;
+                            let applied = self.data_access.applied.clone();
+                            spawn_data_access(
+                                self.tx.clone(),
+                                ui.ctx().clone(),
+                                applied.clone(),
+                                applied,
+                            );
+                        }
+                    });
+                });
+                ui.label(
+                    egui::RichText::new(format!(
+                        "运行时账户：{}。只读授权不会让模型修改文件；需要写回时再勾选“允许写入”。",
+                        self.data_access_service_user
+                    ))
+                    .weak()
+                    .small(),
+                );
+            }
+
+            if self.data_access_busy {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("正在应用授权…（目录较大时可能需要几秒）");
+                });
+            }
+            if let Some((note, ok, at)) = &self.data_access_note {
+                if at.elapsed() < Duration::from_secs(30) {
+                    let color = if *ok {
+                        egui::Color32::from_rgb(80, 170, 90)
+                    } else {
+                        egui::Color32::from_rgb(200, 80, 80)
+                    };
+                    ui.label(egui::RichText::new(note).color(color).small());
+                }
+            }
+            if !self.data_access.applied.is_empty()
+                && !self.data_access.enabled
+                && !self.data_access_busy
+            {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("上次撤销未完成：运行时仍可访问已授权目录。")
+                            .color(egui::Color32::from_rgb(200, 80, 80))
+                            .small(),
+                    );
+                    if button(ui, "重试撤销").clicked() {
+                        self.data_access_busy = true;
+                        spawn_data_access(
+                            self.tx.clone(),
+                            ui.ctx().clone(),
+                            Vec::new(),
+                            self.data_access.applied.clone(),
+                        );
+                    }
+                });
+            }
+            if !self.data_access.applied.is_empty() {
+                ui.add_space(4.0);
+                for (path, check) in &self.data_access_checks {
+                    let text = if check.readable {
+                        format!(
+                            "✓ {}（{}{}）",
+                            path,
+                            if check.is_dir { "目录" } else { "文件" },
+                            if check.writable { "，读写" } else { "，只读" }
+                        )
+                    } else if check.reason.is_empty() {
+                        format!("✗ {path}：不可读")
+                    } else {
+                        format!("✗ {path}：{}", check.reason)
+                    };
+                    ui.label(egui::RichText::new(text).weak().small());
+                }
+            }
+
+            if dirty {
+                self.persist_settings();
+            }
+
+            // Verify the persisted grants once when the settings page opens.
+            if !self.data_access_loaded {
+                self.data_access_loaded = true;
+                spawn_access_capabilities(self.tx.clone(), ui.ctx().clone());
+                if !self.data_access.applied.is_empty() && !self.data_access_busy {
+                    self.data_access_busy = true;
+                    spawn_data_access(
+                        self.tx.clone(),
+                        ui.ctx().clone(),
+                        self.data_access.applied.clone(),
+                        self.data_access.applied.clone(),
+                    );
+                }
+            }
+        });
+    }
+
     fn set_theme(&mut self, ctx: &egui::Context, dark: bool) {
         if self.dark != dark {
             self.dark = dark;
             apply_theme(ctx, dark);
-            save_settings(&Settings {
-                dark,
-                wsl_ports: self.wsl_ports.clone(),
-                stop_wsl: self.stop_wsl,
-            });
+            self.persist_settings();
         }
+    }
+
+    /// Write the client-side preferences (never app/model/install state).
+    fn persist_settings(&self) {
+        save_settings(&Settings {
+            dark: self.dark,
+            wsl_ports: self.wsl_ports.clone(),
+            stop_wsl: self.stop_wsl,
+            data_access: self.data_access.clone(),
+        });
     }
 
     fn show_device_info_dialog(&mut self, ctx: &egui::Context) {
@@ -6119,6 +6635,7 @@ impl eframe::App for App {
         self.show_app_uninstall_dialog(ctx);
         self.show_app_log_dialog(ctx);
         self.show_probe_dialog(ctx);
+        self.show_data_access_onboarding(ctx);
         self.show_dialog(ctx);
         self.show_busy_overlay(ctx);
         self.show_toast(ctx);
@@ -10137,6 +10654,95 @@ fn spawn_apply_wsl(
     });
 }
 
+// ---------- data access grants (Linux desktop) ----------
+
+/// The default first-run grant: the whole home, read-only or read-write.
+fn home_grant(write: bool) -> Option<data_access::Grant> {
+    let home = data_access::home_dir()?;
+    let path = data_access::normalize_path(&home.display().to_string()).unwrap_or(home);
+    Some(data_access::Grant {
+        path: path.display().to_string(),
+        write,
+    })
+}
+
+fn spawn_access_capabilities(tx: Sender<Event>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let name = get_json("/api/v1/access/capabilities")
+            .and_then(|value| serde_json::from_value::<data_access::AccessCapabilities>(value).ok())
+            .map(|caps| caps.service_user)
+            .unwrap_or_default();
+        let _ = tx.send(Event::AccessCapabilities(name));
+        ctx.request_repaint();
+    });
+}
+
+fn spawn_data_access(
+    tx: Sender<Event>,
+    ctx: egui::Context,
+    desired: Vec<data_access::Grant>,
+    applied: Vec<data_access::Grant>,
+) {
+    std::thread::spawn(move || {
+        let revoke = desired.is_empty();
+        let result = apply_data_access(desired, applied).map_err(|message| data_access::Failure {
+            message,
+            revoke,
+        });
+        let _ = tx.send(Event::DataAccessDone(result));
+        ctx.request_repaint();
+    });
+}
+
+fn apply_data_access(
+    desired: Vec<data_access::Grant>,
+    applied: Vec<data_access::Grant>,
+) -> Result<data_access::Applied, String> {
+    let caps_value = get_json("/api/v1/access/capabilities")
+        .ok_or_else(|| "无法连接 FlashServer API。".to_string())?;
+    let caps: data_access::AccessCapabilities =
+        serde_json::from_value(caps_value).map_err(|err| err.to_string())?;
+    let service_user = if caps.service_user.trim().is_empty() {
+        data_access::DEFAULT_SERVICE_USER.to_string()
+    } else {
+        caps.service_user.clone()
+    };
+    if !caps.platform.is_empty() && caps.platform != "linux" {
+        return Err(format!(
+            "数据访问授权仅支持 Linux 运行时（当前运行时：{}）。",
+            caps.platform
+        ));
+    }
+    let root_service = service_user == "root";
+    if !desired.is_empty() && !caps.acls && !root_service {
+        return Err(
+            "运行时账户不支持 ACL 授权：服务可能以 root 运行，或本机缺少 acl 包。".to_string(),
+        );
+    }
+    let mut skipped = 0;
+    if !root_service {
+        let plan = data_access::plan(&applied, &desired);
+        skipped =
+            data_access::apply(&service_user, data_access::current_user().as_deref(), &plan)?;
+    }
+    let mut checks = Vec::new();
+    for grant in &desired {
+        let resp = post_json(
+            "/api/v1/access/check",
+            &serde_json::json!({ "path": grant.path }),
+        )?;
+        let check: data_access::AccessCheck =
+            serde_json::from_value(resp).map_err(|err| err.to_string())?;
+        checks.push((grant.path.clone(), check));
+    }
+    Ok(data_access::Applied {
+        applied: desired,
+        checks,
+        service_user,
+        skipped,
+    })
+}
+
 // ---------- settings / fonts / theme ----------
 
 fn settings_path() -> Option<PathBuf> {
@@ -10147,7 +10753,12 @@ fn load_settings() -> Settings {
     settings_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or(Settings { dark: true, wsl_ports: String::new(), stop_wsl: false })
+        .unwrap_or(Settings {
+            dark: true,
+            wsl_ports: String::new(),
+            stop_wsl: false,
+            data_access: Default::default(),
+        })
 }
 
 fn save_settings(s: &Settings) {
