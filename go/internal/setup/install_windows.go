@@ -217,9 +217,18 @@ func knownEmptyWSLListFailure(err error) bool {
 		"there are no installed distributions",
 		"no distributions are installed",
 		"windows subsystem for linux has not been enabled",
+		"the wsl optional component is not enabled",
+		"wsl optional component is not enabled",
+		"windows subsystem for linux optional component is not enabled",
+		"requires the windows subsystem for linux optional component",
+		"optional component is not enabled",
+		"0x8007007e",
 		"0x8007019e",
 		"没有已安装的分发版",
 		"未安装任何分发版",
+		"未启用适用于 linux 的 windows 子系统可选组件",
+		"wsl 可选组件未启用",
+		"可选组件未启用",
 	} {
 		if strings.Contains(output, phrase) {
 			return true
@@ -1007,6 +1016,11 @@ func preflightWSLLocation(ctx context.Context, opts Options, i *installer) error
 // verifyCleanWSLInstallTarget is read-only. A failed WSL listing is not proof
 // that the target is absent; its records and registration must agree first.
 func verifyCleanWSLInstallTarget(ctx context.Context, opts Options, i *installer) error {
+	sid, err := validateWSLTargetIdentity(i)
+	if err != nil {
+		return err
+	}
+	i.targetSID = sid
 	if err := checkDistroMarker(opts.Distro); err != nil {
 		return fmt.Errorf("%w: WSL ownership marker is unreadable or conflicts with %q: %v", ErrWSLUnknown, opts.Distro, err)
 	}
@@ -1022,26 +1036,22 @@ func verifyCleanWSLInstallTarget(ctx context.Context, opts Options, i *installer
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("%w: cannot inspect the WSL keepalive record: %v", ErrWSLUnknown, err)
 	}
-	if _, present, err := readWSLInstallRecord(); err != nil || present {
-		return fmt.Errorf("%w: WSL install recovery state exists or cannot be read (read=%v)", ErrWSLUnknown, err)
+	if record, present, err := readWSLInstallRecord(); err != nil {
+		return fmt.Errorf("%w: WSL install recovery state cannot be read: %v", ErrWSLUnknown, err)
+	} else if present && (record.Stage != "preflight-failed" || !strings.EqualFold(record.TargetSID, sid)) {
+		return fmt.Errorf("%w: WSL install recovery state is unresolved (stage=%s, target=%s)", ErrWSLUnknown, record.Stage, record.TargetSID)
 	}
 	if _, present, err := readWSLImportIntent(); err != nil || present {
 		return fmt.Errorf("%w: Ubuntu import recovery state exists or cannot be read (read=%v)", ErrWSLUnknown, err)
 	}
-	if _, present, err := readMachineWSLGuard(i); err != nil || present {
-		return fmt.Errorf("%w: machine WSL recovery state exists or cannot be read (read=%v)", ErrWSLUnknown, err)
+	if guard, present, err := readMachineWSLGuard(i); err != nil {
+		return fmt.Errorf("%w: machine WSL recovery state cannot be read: %v", ErrWSLUnknown, err)
+	} else if present && (guard.Stage != "preflight-failed" || !strings.EqualFold(guard.TargetSID, sid)) {
+		return fmt.Errorf("%w: machine WSL recovery state is unresolved (stage=%s, target=%s)", ErrWSLUnknown, guard.Stage, guard.TargetSID)
 	}
 	registered, err := resetTargetDistroRegistered(ctx, i, opts.Distro)
 	if err != nil || registered {
 		return fmt.Errorf("%w: target WSL registration exists or cannot be verified (registered=%v read=%v)", ErrWSLUnknown, registered, err)
-	}
-	sid := i.targetSID
-	if sid == "" {
-		sid, err = validateWSLTargetIdentity(i)
-		if err != nil {
-			return err
-		}
-		i.targetSID = sid
 	}
 	packageState, err := queryWSLAppxState(ctx, i, sid)
 	if err != nil || packageState.present && !packageState.healthy {

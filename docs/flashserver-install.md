@@ -169,7 +169,7 @@ headless checks.
 | `--agent-control-file-mode` | Agent endpoint mode; default `0640` (`0600`/`0640`/`0644`) |
 | `--agent-control-file-group` | Group that owns the endpoint on Linux; default `flashcli` |
 | `--bin-dir DIR` | Local payload directory: `flashcli`/`flashserver` or `flashcli-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux. Packages and embed archives pass it automatically |
-| `--wsl-dir DIR` | Place a new distro at DIR; an existing FlashServer-owned `flashserver_ubuntu` can be moved after BasePath and ownership checks. An existing legacy or custom distro at another path is left unchanged and an explicit move request fails before WSL installation |
+| `--wsl-dir DIR` | Place a new distro at DIR; an existing FlashServer-owned `flashserver_ubuntu` can be moved after BasePath and ownership checks. An existing legacy or custom distro at another path is left unchanged and an explicit move request fails before WSL installation. If the VHDX is still held after a target-only terminate, the move requires `--allow-global-wsl-shutdown` |
 | `--wsl-dir-default` | Installer-only: treat DIR as a suggestion for a new distro; reuse any existing owned distro at its registered BasePath |
 | `--allow-global-wsl-shutdown` | Permit one global WSL shutdown only if a target-only move of a FlashServer-owned distro fails |
 | `--reset-wsl-recovery --confirm-store-idle` | Manual WSL package recovery after checking Store activity; verifies the target SID, stored transaction, installer processes, AppX registration, WSL runtime and distro registration before allowing another attempt |
@@ -204,6 +204,11 @@ and preserves transaction IDs and logs; it never unregisters a distro, removes
 a VHDX, or uninstalls WSL. If any check is inconclusive, preserve the records
 and investigate before retrying. `--uninstall --purge-settings` removes the
 client API URL but preserves WSL ownership, recovery records and logs.
+A `preflight-failed` record with the same target SID is safe to retry and is
+accepted instead of blocking the run. On a host without a usable WSL CLI,
+`--wsl-dir` can still stop at the directory preflight before the
+recovery-record check; any other unresolved recovery stage still requires
+inspection or `--reset-wsl-recovery`.
 
 ## Configuration
 
