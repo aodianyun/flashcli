@@ -22,9 +22,11 @@ run is a **failure**, not a skip. A test outside the profile is **not collected*
 
 - Default: branch from `dev` (`feat/<topic>` or `fix/<topic>`), open a PR into
   `dev`.
-- Local-only, unpushed maintenance explicitly requested by the maintainer may be
-  committed directly on `dev`. Do not push those commits until the normal
-  review/verification path is agreed.
+- **Never commit or push directly to `dev`.** `dev` is PR-only, including
+  "local-only" maintenance, version bumps, and release notes. Do the work on a
+  local branch and merge it through a reviewed PR. A commit that is not on
+  `origin/dev` cannot be the release tip: `scripts/test.py release` refuses to
+  start unless HEAD is reachable from `origin/dev`.
 - Never commit directly to `main`. `dev` → `main` is maintainer-approved
   **fast-forward only** — no squash and no merge commit; see
   [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow).
@@ -225,7 +227,9 @@ dist/test-reports/<profile>.json  profile, commit, requirements, counts
 
 The JSON report records `passed`, `failed`, `skipped`, selected modules, and the
 environment. A release gate checks the commit, heavy/network flags,
-`strict=true`, and `skipped=0` in `dist/e2e-pass.json`.
+`strict=true`, and `skipped=0` in `dist/e2e-pass.json`. The release profile also
+refuses to start unless HEAD is on `origin/dev` (`dev` is PR-only); see
+[release_verification_standard.md](release_verification_standard.md) §3.
 
 ## 6. Contract checks by change type
 

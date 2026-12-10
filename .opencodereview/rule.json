@@ -3,7 +3,6 @@
     "AGENTS.md",
     "CONTRIBUTING.md",
     "README*.md",
-    "release-notes/**/*.md",
     "docs/**/*.md",
     "bundles/**/*.md"
   ],
@@ -64,8 +63,8 @@
       "merge_system_rule": true
     },
     {
-      "path": "{AGENTS.md,CONTRIBUTING.md,README*.md,release-notes/**}",
-      "rule": "## Repository-level rule documents (AGENTS / CONTRIBUTING / README* / release-notes)\n\n- These are rules and instructions, not specs. Do not demand a zh-CN mirror for `AGENTS.md` or `CONTRIBUTING.md`; only `README.md` has `README.zh-CN.md` and the pair must stay in sync.\n- They must match the implementation: if a new rule conflicts with `docs/module_layers.md`, `docs/architecture.md`, or `docs/testing_standard.md`, the docs/ document wins and should be named.\n- Do not duplicate docs/: keep process and hard constraints here, link to docs/ for detail, and delete or correct outdated rules.\n- Commands and versions must match the scripts: version `X.Y.Z.YYYYMMDD`, tag `v<version>`, `scripts/build_dev_bins.sh` (test) vs `scripts/build_go.sh` (release), `scripts/run_bg.sh`.\n- `release-notes/*.md`: one-line overview, then Features and/or Fixes for what changed since the previous published release, then Full Changelog. Omit `## Fixes` when nothing was broken; do not dump branch commits.",
+      "path": "{AGENTS.md,CONTRIBUTING.md,README*.md}",
+      "rule": "## Repository-level rule documents (AGENTS / CONTRIBUTING / README*)\n\n- These are rules and instructions, not specs. Do not demand a zh-CN mirror for `AGENTS.md` or `CONTRIBUTING.md`; only `README.md` has `README.zh-CN.md` and the pair must stay in sync.\n- They must match the implementation: if a new rule conflicts with `docs/module_layers.md`, `docs/architecture.md`, or `docs/testing_standard.md`, the docs/ document wins and should be named.\n- Do not duplicate docs/: keep process and hard constraints here, link to docs/ for detail, and delete or correct outdated rules.\n- Commands and versions must match the scripts: version `X.Y.Z.YYYYMMDD`, tag `v<version>`, `scripts/build_dev_bins.sh` (test) vs `scripts/build_go.sh` (release), `scripts/run_bg.sh`.\n- Release notes are release metadata, not repository content: one-line overview, then Features and/or Fixes for what changed since the previous published release, then Full Changelog; omit `## Fixes` when nothing was broken; do not dump branch commits. Keep them in an untracked file passed to `release_go.sh --notes-file`; never add a `release-notes/` file to the tree.",
       "merge_system_rule": true
     },
     {

@@ -15,16 +15,23 @@ release**. Development checks before merge are separate: see
 - Host releases are **incremental**: keep every published release and tag;
   remove only unpublished test/draft releases.
 - The release gate must pass for the exact commit being published.
-- The `dev` tip being released must be the result of a reviewed PR merged with
-  rebase-and-merge (or the local-only maintenance exception in
-  [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow)); a direct push does not
-  become reviewed by cutting a release.
+- `dev` is **PR-only**: never push `dev` directly. The released `dev` tip must be
+  the result of a reviewed PR merged with rebase-and-merge. Version bumps,
+  release notes, and "local-only" maintenance follow the same rule; a commit
+  that is not on `origin/dev` cannot be the release tip, and a direct push does
+  not become reviewed by cutting a release.
+- The gate refuses to start unless HEAD is reachable from `origin/dev`; the
+  runner fetches `origin/dev` before any step (see §3).
+- Release notes are **not committed**: they are release-metadata passed to
+  `release_go.sh --notes-file` and used verbatim for the annotated tag, GitHub,
+  and Gitee.
 
 ## 2. Versioning
 
 - Bump `[project].version` in `pyproject.toml` (the single source), `version`
   in `desktop/Cargo.toml` (three-part prefix, for example `1.0.9`), and
-  `info.version` in `go/internal/server/openapi.yaml` on `dev`. Packaging
+  `info.version` in `go/internal/server/openapi.yaml` on a release branch, then
+  merge that branch into `dev` through a PR. Packaging
   fails if the desktop prefix diverges; `tests/unit/server/test_version_sync.py`
   fails if the OpenAPI version does. The daemon injects its running version
   into the served `/openapi.yaml`, so `/docs` cannot show a stale release.
@@ -39,6 +46,11 @@ bash scripts/test.sh release
 # equivalent compatibility wrapper:
 bash scripts/verify_e2e.sh --heavy --network
 ```
+
+Before any target runs, the runner fetches `origin/dev` and requires HEAD to be an
+ancestor of it. Gate evidence is therefore only produced for a commit that is
+already merged into `dev`; an unmerged local tip must go through a PR first.
+`--list` and `--list-steps` skip this check because they do not execute anything.
 
 `release` is one profile with four targets. Plain `release` runs the **full host
 gate plus every host-applicable package target**: on Linux amd64 that is `gate` +
@@ -222,7 +234,8 @@ use it for a real release.
 
 ## 4. Release sequence
 
-1. **Bump versions on `dev`** (§2) and commit.
+1. **Bump versions on a release branch** (§2) and merge it into `dev` through a
+   PR. The bump must be on `origin/dev` before the gate.
 2. **Check the live FlashHub index contract on `dev`** (index JSON only, a few KiB):
 
    ```bash
@@ -230,9 +243,10 @@ use it for a real release.
    ```
 
 3. **Run the full gate on the `dev` tip** (§3). The marker must name that exact
-   commit. Do not move `main` or publish on a red gate. After fixing a late
-   failure, rerun `release`; successful steps on the unchanged tree are skipped
-   (use `--fresh` if the failure was environmental and you want a clean rerun).
+   commit, and the runner refuses a commit that is not on `origin/dev`. Do not
+   move `main` or publish on a red gate. After fixing a late failure, rerun
+   `release`; successful steps on the unchanged tree are skipped (use `--fresh`
+   if the failure was environmental and you want a clean rerun).
 4. **Fast-forward `main`** to the validated `dev` commit
    (`git switch main && git merge --ff-only dev`). This requires explicit
    maintainer approval; never squash, never create a merge commit, and do not
@@ -293,17 +307,20 @@ use it for a real release.
    If you rebuild one artifact manually, rerun the matching target so the
    evidence matches the new hash (`FLASHCLI_WINDOWS_EVIDENCE` /
    `FLASHCLI_LINUX_EVIDENCE` override the evidence paths).
-6. **Prepare release notes** (§5) against the previous published release.
+6. **Prepare release notes as an untracked file** (for example
+   `dist/release-notes.md`) against the previous published release (§5). Never
+   commit them: `--notes-file` in the next step uses the same text for the
+   annotated tag body, GitHub, and Gitee.
 7. **Publish from `main`:**
 
    ```bash
    bash scripts/release_go.sh --upload --auto-assets \
-     --stage dist/release/v<version> --notes-file <notes.md>
+     --stage dist/release/v<version> --notes-file dist/release-notes.md
    ```
 
    The script verifies the gate, clean `main == origin/main`, creates/pushes the
-   tag at HEAD, stages/uploads the published asset set, and fails if either
-   GitHub or Gitee upload fails.
+   tag at HEAD from `--notes-file`, stages/uploads the published asset set, and
+   fails if either GitHub or Gitee upload fails.
 8. **Verify the published assets** in a clean, isolated environment:
 
    ```bash
@@ -340,6 +357,9 @@ Rules:
 - Short bullets; no raw commit dump; no extra sections.
 - **English only**; no translated summary lines.
 - Do not repeat the asset list or SHA256.
+- Keep the notes in an **untracked file** (for example `dist/release-notes.md`)
+  and pass that file to `release_go.sh --notes-file`; never add or update a
+  `release-notes/` file in the tree.
 - Keep each paragraph/bullet on one line; do not hard-wrap, so GitHub/Gitee use the full page width.
 - A **Feature** is a capability absent from `vPREV`; a **Fix** is behavior that
   was broken in `vPREV`.
@@ -381,6 +401,7 @@ Rules:
 | Situation | Action |
 |---|---|
 | Gate is red | Stop. Fix and rerun; do not tag or publish. |
+| HEAD is not on `origin/dev` | Merge the change through a PR first; never bypass `dev` protection to release an unpublished commit. |
 | `dist/e2e-pass.json` is missing/stale | Rerun the full gate on the exact HEAD. |
 | `main` is dirty or ahead/behind `origin/main` | Resolve, re-verify, and rerun the gate if HEAD changed. |
 | GitHub or Gitee upload fails | The release script fails; rerun after fixing credentials. Do not hand-edit published assets. |
