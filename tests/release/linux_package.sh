@@ -90,7 +90,7 @@ check_deb() {
   grep -q '/usr/bin/flashcli-desktop' "$list" || { echo "$deb missing UI binary" >&2; exit 1; }
   grep -q '/usr/share/applications/flashcli-desktop.desktop' "$list" || { echo "$deb missing desktop entry" >&2; exit 1; }
   echo "$got_depends" | grep -q 'libx11' || { echo "$deb missing libx11 dependency" >&2; exit 1; }
-  for dep in systemd pkexec fonts-noto-cjk xdg-utils; do
+  for dep in systemd acl pkexec fonts-noto-cjk xdg-utils; do
     echo "$got_depends" | grep -q "$dep" || { echo "$deb missing $dep dependency" >&2; exit 1; }
   done
   if command -v desktop-file-validate >/dev/null 2>&1; then
@@ -136,6 +136,24 @@ health_url() {
   printf '%s/health\n' "${api_url%/}"
 }
 
+api_url() {
+  local url=""
+  if [ -f /etc/flashserver/api-url ]; then
+    url="$(tr -d '[:space:]' </etc/flashserver/api-url)"
+  fi
+  [ -n "$url" ] || url="http://127.0.0.1:8790"
+  printf '%s\n' "${url%/}"
+}
+
+# access_readable prints true/false: can the daemon account read *path*?
+access_readable() {
+  local path="$1" base
+  base="$(api_url)"
+  curl -fsS -X POST -H 'Content-Type: application/json' \
+    -d "{\"path\":\"$path\"}" "$base/api/v1/access/check" |
+    python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("readable", False)).lower())'
+}
+
 smoke=0
 ui_smoke=0
 if [ "$SMOKE" = "1" ] && [ "$deb_arch" != "$host_deb_arch" ]; then
@@ -162,9 +180,9 @@ if [ "$SMOKE" = "1" ]; then
   # The package declares desktop-integration dependencies. A minimal WSL/container
   # image may not have them; install them so the release gate does not depend on
   # a pre-provisioned host.
-  if ! dpkg -s xdg-utils fonts-noto-cjk >/dev/null 2>&1; then
+  if ! dpkg -s xdg-utils fonts-noto-cjk acl >/dev/null 2>&1; then
     apt-get update -qq
-    apt-get install -y --no-install-recommends xdg-utils fonts-noto-cjk
+    apt-get install -y --no-install-recommends xdg-utils fonts-noto-cjk acl
   fi
   dpkg -i "$ui_deb"
   flashcli-desktop --version
@@ -177,6 +195,32 @@ if [ "$SMOKE" = "1" ]; then
   agent_health="$(python3 -c 'import json; print(json.load(open("/run/flashcli/control.json"))["control_url"] + "/health")')"
   curl -fsS "$agent_health" >/dev/null
   curl -fsS "$(health_url)" >/dev/null
+  # Data access: the desktop grants the service account ACL read access as the
+  # signed-in user; the service must not read an ungranted 0600 file.
+  probe="$(mktemp -d /var/tmp/flashcli-access-XXXXXX)"
+  printf 'probe\n' >"$probe/secret"
+  chmod 600 "$probe/secret"
+  if setpriv --reuid=flashserver --regid=flashserver --init-groups test -r "$probe/secret"; then
+    echo "flashserver can read an ungranted 0600 file" >&2
+    exit 1
+  fi
+  [ "$(access_readable "$probe/secret")" = "false" ] \
+    || { echo "access check reports an ungranted file as readable" >&2; exit 1; }
+  setfacl -R -m u:flashserver:rX "$probe"
+  setfacl -R -d -m u:flashserver:rX "$probe"
+  setpriv --reuid=flashserver --regid=flashserver --init-groups test -r "$probe/secret" \
+    || { echo "flashserver cannot read the granted file" >&2; exit 1; }
+  [ "$(access_readable "$probe/secret")" = "true" ] \
+    || { echo "access check does not report the granted file as readable" >&2; exit 1; }
+  setfacl -R -x u:flashserver "$probe"
+  setfacl -R -d -x u:flashserver "$probe"
+  if setpriv --reuid=flashserver --regid=flashserver --init-groups test -r "$probe/secret"; then
+    echo "flashserver can still read after revoke" >&2
+    exit 1
+  fi
+  [ "$(access_readable "$probe/secret")" = "false" ] \
+    || { echo "access check still reports the revoked file as readable" >&2; exit 1; }
+  rm -rf "$probe"
   ui_smoke=1
   smoke=1
 fi
