@@ -35,11 +35,9 @@ flashcli **distributes and loads** Model Bundles; inference lives in bundle `ent
 |---|---|
 | **Develop** | Branch off `dev` → code → `bash scripts/test.sh dev` (unit + contract) → apply the contract checklist → PR into `dev`. |
 | **Integrate** | Review → `bash scripts/test.sh pr` (offline integration) → rebase/squash into `dev`; run `bash scripts/test.sh heavy` before `main` or a release candidate. |
-| **Release** | Bump versions on `dev` → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` on `dev` (full host gate + host-applicable Linux/Windows packages; Windows host runs Linux targets in WSL, then native Windows) → fast-forward `main` to the gate-validated `dev` commit (maintainer approval) → release notes → `release_go.sh --upload` → `verify_release.sh`. |
+| **Release** | Bump versions on a release branch and merge them into `dev` by PR → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` on the final `dev` tip (full host gate + host-applicable Linux/Windows packages; the runner refuses a commit that is not on `origin/dev`; Windows host runs Linux targets in WSL, then native Windows) → fast-forward `main` to the gate-validated `dev` commit (maintainer approval) → write the release notes to an untracked file → `release_go.sh --upload --notes-file <file>` (creates/pushes the annotated tag) → `verify_release.sh`. |
 
-Branch exception: local-only, unpushed maintenance explicitly requested by the
-maintainer may be committed directly on `dev`. Shared work uses a feature branch
-and a PR.
+**`dev` is PR-only.** Never commit or push directly to `dev`, including maintenance work, version bumps, and release notes; do the work on a local branch and merge it through a reviewed PR. A commit that is not on `origin/dev` cannot be the release tip, and the release runner refuses to start the gate for it.
 
 Details: [development_verification_standard.md](docs/development_verification_standard.md) · [testing_standard.md](docs/testing_standard.md) · [release_verification_standard.md](docs/release_verification_standard.md) · [Git workflow](#git-workflow).
 
@@ -129,24 +127,24 @@ Architecture rule: [docs/architecture.md](docs/architecture.md) → Shared host 
 | Branch | Purpose |
 |--------|---------|
 | `main` | Release line (default). Only advances by fast-forward to a validated `dev` commit. |
-| `dev` | Integration + validation branch. Day-to-day work lands here as PRs; the release gate runs on its tip. |
+| `dev` | Integration + validation branch. Direct pushes are disabled; day-to-day work lands here as reviewed PRs, and the release gate runs on its tip. |
 | `feat/<topic>`, `fix/<topic>` | Short-lived work branches off `dev`; PR back into `dev`. |
 
 Rules:
 
 - Branch work off `dev`; open PRs **into `dev`**. Do not open PRs against `main`.
+- **Never commit or push directly to `dev`** — it is PR-only. This includes "local-only" maintenance, version bumps, and release notes: do the work on a local branch and merge it through a reviewed PR. A commit that has not been merged into `origin/dev` cannot be the release tip; `scripts/test.py release` refuses to start unless HEAD is reachable from `origin/dev`.
 - **Never rewrite pushed history** — no force-push to `main`/`dev`; fix forward with new commits.
 - Rebase your branch on `dev` before merging; resolve conflicts locally (do not merge `main` into a feature branch just to update it).
 - `main` advances only by **fast-forward** to a `dev` commit that passed the full gate:
 
   ```bash
-  # on dev, with the release bump committed and the gate green
+  # on the final dev tip, with the release bump already merged by PR and the gate green
   bash scripts/test.sh release   # writes dist/e2e-pass.json for dev HEAD
   git switch main && git pull --ff-only origin main
   git merge --ff-only dev
   git push origin main
-  git tag -a "v<version>" -F <release-notes.md>
-  git push origin "v<version>"
+  # release_go.sh --upload creates and pushes the annotated tag from --notes-file
   ```
 
   Never squash into `main`, never create a merge commit on `main`, and never push
@@ -233,7 +231,7 @@ console reference, the desktop caller, and the zh-CN mirror in the same change.
 
 ### Releases
 
-Releases are cut from **`main`**, and `main` only ever points at a `dev` commit that passed the full gate. Do not publish from `dev`, and do not move `main` to an unvalidated commit.
+Releases are cut from **`main`**, and `main` only ever points at a `dev` commit that passed the full gate. Do not publish from `dev`, and do not move `main` to an unvalidated commit. The version bump and every other change reach `dev` through a PR; release notes are **not committed** (they are a file passed to the release script).
 
 Validate host changes on `dev` by building from source — `bash install.sh --from-source --branch dev`, or `bash scripts/build_go.sh` + install the binary. Note `install.sh --branch dev` **without** `--from-source` still installs the latest *published* release, so it does **not** exercise dev host code.
 
@@ -241,10 +239,10 @@ Host releases are **incremental**: keep every published release and tag; remove 
 
 **Host (Go) release checklist:**
 
-1. Bump `[project].version` in `pyproject.toml` (the single source), `version` in `desktop/Cargo.toml` (three-part prefix, e.g. `1.0.9`), and `info.version` in `go/internal/server/openapi.yaml` on `dev`; commit (`chore(release): bump version to X`). Packaging fails if the desktop prefix diverges, and `tests/unit/server/test_version_sync.py` fails if the OpenAPI version does. The host version is `X.Y.Z.YYYYMMDD` (no dots in the date); the release tag is `v<version>` (e.g. `v1.0.9.20261120`).
+1. Bump `[project].version` in `pyproject.toml` (the single source), `version` in `desktop/Cargo.toml` (three-part prefix, e.g. `1.0.9`), and `info.version` in `go/internal/server/openapi.yaml` on a release branch; commit (`chore(release): bump version to X`) and merge it into `dev` through a PR. The bump must be on `origin/dev` before the gate. Packaging fails if the desktop prefix diverges, and `tests/unit/server/test_version_sync.py` fails if the OpenAPI version does. The host version is `X.Y.Z.YYYYMMDD` (no dots in the date); the release tag is `v<version>` (e.g. `v1.0.9.20261120`).
 2. Check the live FlashHub/PyPI contracts on `dev`: `bash scripts/test.sh flashhub`.
-3. **Gate on the `dev` tip.** Run `bash scripts/test.sh release` (the wrapper form is `bash scripts/verify_e2e.sh --heavy --network`); it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, and `skipped=0`. The `release` profile is one profile: plain `release` runs the full host gate plus every host-applicable package target (on Linux amd64 `gate` + `linux` + `linux-arm64`, on Linux arm64 `gate` + `linux`; on Windows the Linux targets run in WSL, then the native `windows` package). The `gate` target covers unit/contract/integration, `e2e/gateway`, `e2e/bundle`, `e2e/flashhub`, `tests/release`, all Go packages, and **auto-runs the real GPU scheduler matrix when `nvidia-smi` sees a GPU**. Without a GPU it prints a hint and runs the non-GPU gate; `bash scripts/test.sh release --gpu` makes the GPU matrix a hard requirement (the selected targets must include `gate`) and must be used for scheduler/gateway placement changes. `--target` narrows to exactly the named target(s); an explicit package target does not run the gate unless `gate` is included, and it does not replace the gate. If the gate fails, fix on `dev` and repeat — `main` must never point at an unvalidated commit.
-4. **Fast-forward `main`** to that commit: `git switch main && git pull --ff-only origin main && git merge --ff-only dev && git push origin main`. Create an **annotated tag** carrying the release notes and push it: `git tag -a v<version> -F <notes.md> && git push origin v<version>`. Never squash or merge-commit into `main`.
+3. **Gate on the `dev` tip.** Run `bash scripts/test.sh release` (the wrapper form is `bash scripts/verify_e2e.sh --heavy --network`); it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, and `skipped=0`. The runner fetches `origin/dev` first and refuses to start unless the gate commit is reachable from it: a local or unpushed tip must be merged through a PR first. The `release` profile is one profile: plain `release` runs the full host gate plus every host-applicable package target (on Linux amd64 `gate` + `linux` + `linux-arm64`, on Linux arm64 `gate` + `linux`; on Windows the Linux targets run in WSL, then the native `windows` package). The `gate` target covers unit/contract/integration, `e2e/gateway`, `e2e/bundle`, `e2e/flashhub`, `tests/release`, all Go packages, and **auto-runs the real GPU scheduler matrix when `nvidia-smi` sees a GPU**. Without a GPU it prints a hint and runs the non-GPU gate; `bash scripts/test.sh release --gpu` makes the GPU matrix a hard requirement (the selected targets must include `gate`) and must be used for scheduler/gateway placement changes. `--target` narrows to exactly the named target(s); an explicit package target does not run the gate unless `gate` is included, and it does not replace the gate. If the gate fails, fix on `dev` through a PR and repeat — `main` must never point at an unvalidated commit.
+4. **Fast-forward `main`** to that commit: `git switch main && git pull --ff-only origin main && git merge --ff-only dev && git push origin main`. Do not create the tag here: `release_go.sh --upload` (step 7) creates and pushes the annotated tag from `--notes-file`. Never squash or merge-commit into `main`.
 5. From `main`, verify packaging and build the installers.
    On Linux, plain `bash scripts/test.sh release` runs the gate and both Linux package
    targets in one pass; the explicit commands below narrow the run to packaging only.
@@ -260,7 +258,7 @@ Host releases are **incremental**: keep every published release and tag; remove 
    only because it cannot install on an amd64 host.
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
-6. Write release notes per the standard below on **both** platforms. The annotated tag body and the GitHub/Gitee release body use the same text.
+6. Write the release notes to an **untracked file** (for example `dist/release-notes.md`) per the standard below; never commit them. `release_go.sh --upload --notes-file <file>` uses the same text for the annotated tag body, GitHub, and Gitee.
 7. On Linux/macOS (or Windows Git Bash) from `main`, publish both hosts in one command:
 
    ```bash
@@ -305,6 +303,8 @@ Concise; **Features** and **Fixes** only. Bold the key terms. Same text on GitHu
 ```
 
 Rules: short bullets, no raw commit dump, no extra sections; **English only** — no Chinese UI labels or translated summary lines; use English action names (Install, Start, Re-sync, Logs, Settings). Do not repeat the asset list or sha256: GitHub/Gitee render the uploaded assets automatically.
+
+The notes are **release metadata, not repository content**. Keep them in an untracked file (for example `dist/release-notes.md`) and pass that file to `release_go.sh --notes-file`; do not add or update a `release-notes/` file in the tree.
 
 **Write against the previous release, not against the commits.** The body is a
 comparison: every bullet must be traceable to a difference between the previous

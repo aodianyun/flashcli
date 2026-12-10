@@ -20,8 +20,10 @@ skip；不在 profile 中的测试**不收集**。
 ## 1. 分支与提交规则
 
 - 默认从 `dev` 拉 `feat/<topic>` 或 `fix/<topic>` 分支，PR 回 `dev`。
-- 维护者明确要求的**本地、未推送**维护工作可以直接提交在 `dev`；在确认正常
-  review/验证路径前不要推送。
+- **绝不直接提交或推送 `dev`。** `dev` 只接受 PR，包括所谓“本地”维护、版本号
+  变更和 release notes。请在本地分支完成改动，经评审后由 PR 合入。不在
+  `origin/dev` 上的提交不能作为发布 tip：`scripts/test.py release` 会拒绝启动
+  门禁，除非 HEAD 可从 `origin/dev` 到达。
 - 绝不直接提交 `main`。`dev` → `main` 由维护者批准并**只做 fast-forward**，
   不 squash、不生成 merge commit；见
   [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow)。
@@ -209,6 +211,8 @@ dist/test-reports/<profile>.json  profile、commit、要求、计数
 
 JSON 报告记录 `passed`、`failed`、`skipped`、选中模块和环境。发布门禁检查 commit、
 heavy/network 标志，以及 `dist/e2e-pass.json` 中的 `strict=true` 与 `skipped=0`。
+release profile 还要求 HEAD 在 `origin/dev` 上（`dev` 只接受 PR）才会启动；见
+[release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) §3。
 
 ## 6. 按变更类型检查契约
 

@@ -11,16 +11,22 @@
 - `main` 必须干净且等于 `origin/main`；发布脚本会强制检查。
 - host 发布是**增量**的：保留所有已发布版本和 tag；只删除未发布的测试/草稿版本。
 - 发布门禁必须针对**即将发布的同一个 commit** 通过。
-- 被发布的 `dev` 提交必须来自已 review 的 PR（rebase-and-merge），或
-  [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow) 中维护者明确要求的本地未推送维护；
-  直接推送不会因为发布而变成已 review。
+- `dev` **只接受 PR**：绝不直接推送 `dev`。被发布的 `dev` 提交必须来自已 review 的
+  PR（rebase-and-merge）。版本号变更、release notes 和所谓“本地”维护同样必须走
+  PR；不在 `origin/dev` 上的提交不能作为发布 tip，直接推送不会因为发布而变成已
+  review。
+- 门禁启动前会 fetch `origin/dev`，只有 HEAD 可从 `origin/dev` 到达才会继续（见
+  §3）。
+- release notes **不提交**：它是发布元数据文件，通过 `release_go.sh --notes-file`
+  传入，并原样用于 annotated tag、GitHub 和 Gitee。
 
 ## 2. 版本号
 
-- 在 `dev` 修改 `pyproject.toml` 的 `[project].version`（唯一来源）、
+- 在 release 分支修改 `pyproject.toml` 的 `[project].version`（唯一来源）、
   `desktop/Cargo.toml` 的 `version`（三段前缀，例如 `1.0.9`）和
-  `go/internal/server/openapi.yaml` 的 `info.version`。桌面前缀不一致会导致打包
-  失败；OpenAPI 版本不一致会让 `tests/unit/server/test_version_sync.py` 失败。
+  `go/internal/server/openapi.yaml` 的 `info.version`，再通过 PR 合入 `dev`。桌面前缀
+  不一致会导致打包失败；OpenAPI 版本不一致会让
+  `tests/unit/server/test_version_sync.py` 失败。
   服务会在 `/openapi.yaml` 中注入当前运行版本，`/docs` 不会显示过期版本。
 - host 版本：`X.Y.Z.YYYYMMDD`（日期不带点）。
 - tag：`v<version>`（例如 `v1.0.9.20261120`）。
@@ -33,6 +39,10 @@ bash scripts/test.sh release
 # 兼容包装：
 bash scripts/verify_e2e.sh --heavy --network
 ```
+
+任何 target 开始前，运行器都会 fetch `origin/dev`，并要求 HEAD 可从 `origin/dev`
+到达。因此门禁证据只对已经合入 `dev` 的 commit 有效；未合并的本地 tip 必须先走
+PR。`--list` 与 `--list-steps` 不执行任何步骤，因此不做该检查。
 
 `release` 是单一 profile，包含四个 target。直接运行 `release` 会执行**完整宿主门禁 +
 当前宿主的全部适用打包 target**：Linux amd64 上为 `gate` + `linux` + `linux-arm64`；
@@ -172,16 +182,18 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 
 ## 4. 发布顺序
 
-1. **在 `dev` 升版本**（§2）并提交。
+1. **在 release 分支升版本**（§2），通过 PR 合入 `dev`。门禁启动前版本号变更必须
+   已在 `origin/dev` 上。
 2. **在 `dev` 检查实时 FlashHub index 契约**（只读 index JSON，几 KiB）：
 
    ```bash
    bash scripts/test.sh flashhub
    ```
 
-3. **在 `dev` tip 跑完整门禁**（§3），标记必须对应该 commit。门禁未绿不得移动
-   `main`、打 tag 或发布。修复后段失败后重跑 `release`：未改动工作树上已成功的步骤会
-   被跳过（若失败来自环境且希望干净重跑，用 `--fresh`）。
+3. **在 `dev` tip 跑完整门禁**（§3），标记必须对应该 commit，且运行器会拒绝不在
+   `origin/dev` 上的提交。门禁未绿不得移动 `main`、打 tag 或发布。修复后段失败后
+   重跑 `release`：未改动工作树上已成功的步骤会被跳过（若失败来自环境且希望干净
+   重跑，用 `--fresh`）。
 4. **将 `main` fast-forward 到已验证的 `dev` 提交**
    （`git switch main && git merge --ff-only dev`）。需要维护者明确批准；
    不要 squash，不要生成 merge commit，未批准不得推送 `main`。
@@ -232,16 +244,18 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 
    若手工重建某个产物，必须重跑对应 target，确保证据与新哈希一致
    （`FLASHCLI_WINDOWS_EVIDENCE` / `FLASHCLI_LINUX_EVIDENCE` 可覆盖证据路径）。
-6. **准备 release notes**（§5），以上一个已发布版本为基准。
+6. **把 release notes 写到未跟踪文件**（例如 `dist/release-notes.md`，§5），以上一个
+   已发布版本为基准。不要提交；下一步的 `--notes-file` 会用同一份文本作为 tag 正文、
+   GitHub 和 Gitee 正文。
 7. **从 `main` 发布：**
 
    ```bash
    bash scripts/release_go.sh --upload --auto-assets \
-     --stage dist/release/v<version> --notes-file <notes.md>
+     --stage dist/release/v<version> --notes-file dist/release-notes.md
    ```
 
-   脚本会校验门禁、`main == origin/main` 且干净，在 HEAD 创建/推送 tag，
-   收集并上传发布资产集；GitHub 或 Gitee 任一失败即整体失败。
+   脚本会校验门禁、`main == origin/main` 且干净，用 `--notes-file` 在 HEAD 创建/推送
+   tag，收集并上传发布资产集；GitHub 或 Gitee 任一失败即整体失败。
 8. **在干净隔离环境中验证已发布资产：**
 
    ```bash
@@ -278,6 +292,8 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 - 短条目；不要粘贴原始 commit；不要额外章节。
 - **只用英文**；不要写中文摘要行。
 - 不要重复资产列表或 SHA256。
+- release notes 放在**未跟踪文件**（例如 `dist/release-notes.md`），通过
+  `release_go.sh --notes-file` 传入；不要在仓库里新增或修改 `release-notes/` 文件。
 - 每个段落/条目保持一行，不要硬换行，避免 GitHub/Gitee 页面右侧出现大段空白。
 - **Feature** 是 `vPREV` 没有的能力；**Fix** 是 `vPREV` 中坏掉、现在修好的行为。
 - 去掉内部改动、无可见影响的 refactor、纯测试/文档工作。
@@ -316,6 +332,7 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 | 情况 | 处理 |
 |---|---|
 | 门禁未绿 | 停止。修复后重跑；不得打 tag 或发布。 |
+| HEAD 不在 `origin/dev` 上 | 先通过 PR 合入；不得绕过 `dev` 保护去发布未合并的提交。 |
 | `dist/e2e-pass.json` 缺失/过期 | 在当前 HEAD 重跑完整门禁。 |
 | `main` 不干净或与 `origin/main` 不一致 | 先解决；HEAD 变化后必须重跑门禁。 |
 | GitHub 或 Gitee 上传失败 | 脚本会失败；修复凭据后重跑。不要手工修改已发布资产。 |
