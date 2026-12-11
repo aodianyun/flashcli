@@ -367,22 +367,14 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 	if modelID == "" {
 		modelID = modelIDForRef(refStr)
 	}
-	info, fail := s.prepareGatewayInfo(r.Context(), refStr, modelID, capability)
+	_, fail := s.prepareGatewayInfo(r.Context(), refStr, modelID, capability)
 	if fail != nil {
 		fail.write(w)
 		return
 	}
-	// Host-owned inference queue: only a Python engine with serve.concurrency=1
-	// queues here. With concurrency > 1 the bundle's own gate owns admission and
-	// the request goes straight through. GET job/status routes keep using the
-	// normal lease path.
-	if r.Method == http.MethodPost && info.InferenceConcurrency == 1 {
-		release, qfail := s.acquireInferenceSlot(r.Context(), refStr, info.InferenceConcurrency, modelID)
-		if qfail != nil {
-			qfail.write(w)
-			return
-		}
-		defer release()
+	if fail := s.fastFailInferenceQueue(w, r, refStr, modelID); fail != nil {
+		fail.write(w)
+		return
 	}
 	lease, gerr := s.acquireForRequest(r.Context(), refStr, modelID)
 	if gerr != nil {
@@ -397,7 +389,64 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 			"model endpoint is not ready", modelID, "", 2)
 		return
 	}
+	if timeout := s.nonGatedTimeout(refStr, r.Method, r.URL.Path); timeout > 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	s.proxyGateway(w, r, endpoint, r.Method, upstreamPath, rawQuery, refStr, modelID, body, contentLength)
+}
+
+// requestIsGated reports whether the route holds an inference slot. Health
+// unknown is treated as gated so a timeout never cuts a long inference short.
+func (s *Server) requestIsGated(refStr, method, path string) bool {
+	if s.Manager == nil {
+		return true
+	}
+	health, ok := s.Manager.Health(refStr)
+	if !ok {
+		return true
+	}
+	for _, route := range health.GatedRoutes {
+		if route.Method == method && route.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// nonGatedTimeout returns a request timeout for routes that do not hold an
+// inference slot. Non-gated work is expected to be quick; a hanging handler
+// must not keep a gateway connection forever.
+func (s *Server) nonGatedTimeout(refStr, method, path string) time.Duration {
+	if s.NonGatedTimeoutSeconds <= 0 || s.requestIsGated(refStr, method, path) {
+		return 0
+	}
+	return time.Duration(s.NonGatedTimeoutSeconds) * time.Second
+}
+
+// fastFailInferenceQueue rejects a gated request when the serve host's queue is
+// already full, without waiting for the child. The child remains authoritative:
+// a stale or missing snapshot falls through to the normal proxy path.
+func (s *Server) fastFailInferenceQueue(w http.ResponseWriter, r *http.Request, refStr, modelID string) *gatewayFailure {
+	if s.Manager == nil {
+		return nil
+	}
+	health, ok := s.Manager.Health(refStr)
+	if !ok || health.QueueMax <= 0 || health.QueueDepth < health.QueueMax {
+		return nil
+	}
+	path := r.URL.Path
+	for _, route := range health.GatedRoutes {
+		if route.Method == r.Method && route.Path == path {
+			return &gatewayFailure{
+				Status: http.StatusTooManyRequests, Code: "queue_full",
+				Type: "rate_limit_error", Message: "the model inference queue is full",
+				Ref: modelID, Retry: 5,
+			}
+		}
+	}
+	return nil
 }
 
 // prepareGateway applies the auto-pull, serve and capability gates shared by
@@ -407,8 +456,7 @@ func (s *Server) prepareGateway(ctx context.Context, refStr, modelID, capability
 	return fail
 }
 
-// prepareGatewayInfo is prepareGateway plus the manifest admission metadata
-// (the caller uses InferenceConcurrency for the host inference queue).
+// prepareGatewayInfo is prepareGateway plus the manifest admission metadata.
 func (s *Server) prepareGatewayInfo(ctx context.Context, refStr, modelID, capability string) (BundleInfo, *gatewayFailure) {
 	if !s.assetsReady(ctx, refStr) && s.preloads().state(refStr) != preloadReady && !s.AutoPull {
 		return BundleInfo{}, &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
@@ -431,6 +479,10 @@ func (s *Server) prepareGatewayInfo(ctx context.Context, refStr, modelID, capabi
 	if info.RunOnly {
 		return BundleInfo{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
 			Message: "bundle has no serve entry", Ref: modelID}
+	}
+	if !info.EngineServe {
+		return BundleInfo{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
+			Message: "bundle serve mode is not engine; flashserver only serves python engine bundles", Ref: modelID}
 	}
 	if capability != "" && !hasCapability(info.Capabilities, capability) {
 		return BundleInfo{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "unsupported_capability", Type: "invalid_request_error",
@@ -559,6 +611,11 @@ func (s *Server) proxyGateway(w http.ResponseWriter, r *http.Request, endpoint, 
 	client := &http.Client{}
 	resp, err := client.Do(up)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			writeGatewayError(w, http.StatusGatewayTimeout, "request_timeout", "server_error",
+				"the non-gated request exceeded its timeout", responseModel, "", 0)
+			return
+		}
 		if r.Context().Err() != nil {
 			return
 		}
@@ -566,6 +623,9 @@ func (s *Server) proxyGateway(w http.ResponseWriter, r *http.Request, endpoint, 
 		return
 	}
 	defer resp.Body.Close()
+	if s.Manager != nil {
+		s.Manager.RecordHealthHeaders(refStr, resp.Header)
+	}
 	copyGatewayHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 
@@ -712,7 +772,8 @@ func writeGatewayError(w http.ResponseWriter, status int, code any, typ, message
 func copyGatewayHeaders(dst, src http.Header) {
 	for name, values := range src {
 		switch strings.ToLower(name) {
-		case "connection", "transfer-encoding", "content-length", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade":
+		case "connection", "transfer-encoding", "content-length", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade",
+			"x-flashcli-active-tasks", "x-flashcli-queue-depth", "x-flashcli-queue-max":
 			continue
 		}
 		for _, v := range values {
@@ -909,18 +970,10 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 	if modelID == "" {
 		modelID = modelIDForRef(refStr)
 	}
-	info, fail := s.prepareGatewayInfo(r.Context(), refStr, modelID, "openai.realtime")
+	_, fail = s.prepareGatewayInfo(r.Context(), refStr, modelID, "openai.realtime")
 	if fail != nil {
 		fail.write(w)
 		return
-	}
-	if info.InferenceConcurrency == 1 {
-		release, qfail := s.acquireInferenceSlot(r.Context(), refStr, info.InferenceConcurrency, modelID)
-		if qfail != nil {
-			qfail.write(w)
-			return
-		}
-		defer release()
 	}
 	lease, gerr := s.acquireForRequest(r.Context(), refStr, modelID)
 	if gerr != nil {

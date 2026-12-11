@@ -86,6 +86,12 @@ type Server struct {
 	ResidentStartTimeoutSeconds int
 	QueueTimeoutSeconds         int
 	QueueMax                    int
+	InferenceQueueMax           int
+	InferenceWaitSeconds        int
+	NonGatedTimeoutSeconds      int
+	MinResidencySeconds         int
+	StarvationSeconds           int
+	SwitchCooldownSeconds       int
 	AutoPull                    bool
 	CPUFallback                 string
 	// MaxUploadBytes bounds multipart inference uploads. Zero uses 256 MiB.
@@ -95,9 +101,6 @@ type Server struct {
 	Scheduler *Scheduler
 	// Inspect optionally overrides bundle admission metadata (tests).
 	Inspect func(string) (BundleInfo, error)
-	// inferenceMu guards the lazily built per-model inference wait queues.
-	inferenceMu sync.Mutex
-	inference   *inferenceQueues
 
 	// Preload persists explicit disk-preload intent across restarts.
 	Preload *preloadStore
@@ -160,8 +163,14 @@ func New(addr string) *Server {
 
 		IdleStopSeconds:          600,
 		ResidentStartWaitSeconds: 10,
-		QueueTimeoutSeconds:      30,
+		QueueTimeoutSeconds:      120,
 		QueueMax:                 64,
+		InferenceQueueMax:        16,
+		InferenceWaitSeconds:     30,
+		NonGatedTimeoutSeconds:   30,
+		MinResidencySeconds:      60,
+		StarvationSeconds:        60,
+		SwitchCooldownSeconds:    60,
 		AutoPull:                 true,
 		CPUFallback:              "no-gpu-runtime",
 	}
@@ -169,6 +178,30 @@ func New(addr string) *Server {
 	s.buildScheduler()
 	s.Source = defaultSource{DeviceID: s.deviceQueryID}
 	return s
+}
+
+// logSchedulerConfig prints the effective scheduling policy once at startup.
+// Diagnostics read these lines instead of guessing from the config file, which
+// may have been overridden by settings.json.
+func (s *Server) logSchedulerConfig() {
+	maxLoaded := 0
+	if s.Scheduler != nil {
+		maxLoaded = s.Scheduler.opts.MaxLoaded
+	}
+	serverLogf("sched config max_loaded=%d (0 = no resident slot limit)", maxLoaded)
+	serverLogf("sched config vram_headroom_mib=%d (placement reserve)", s.vramHeadroomMiB())
+	serverLogf("sched config idle_stop_seconds=%d (stop an idle resident)", s.effectiveIdleStopSeconds())
+	serverLogf("sched config placement_wait_seconds=%d (max placement wait)", s.QueueTimeoutSeconds)
+	serverLogf("sched config inference_wait_seconds=%d (serve-host slot wait)", s.InferenceWaitSeconds)
+	serverLogf("sched config queue_max=%d (placement waiter bound)", s.QueueMax)
+	serverLogf("sched config inference_queue_max=%d (serve-host FIFO bound)", s.InferenceQueueMax)
+	serverLogf("sched config non_gated_timeout_seconds=%d (non-gated request cap)", s.NonGatedTimeoutSeconds)
+	serverLogf("sched config min_residency_seconds=%d (busy preemption service floor)", s.MinResidencySeconds)
+	serverLogf("sched config starvation_seconds=%d (wait before busy preemption)", s.StarvationSeconds)
+	serverLogf("sched config switch_cooldown_seconds=%d (min interval between preemptions)", s.SwitchCooldownSeconds)
+	serverLogf("sched config resident_start_wait_seconds=%d (caller wait for health)", s.ResidentStartWaitSeconds)
+	serverLogf("sched config resident_start_timeout_seconds=%d (start budget)", s.ResidentStartTimeoutSeconds)
+	serverLogf("sched config auto_pull=%t cpu_fallback=%s", s.AutoPull, s.CPUFallback)
 }
 
 // buildScheduler (re)builds the resident scheduler from the current Manager and
@@ -191,20 +224,22 @@ func (s *Server) buildScheduler() {
 		_, maxLoaded = s.Manager.Slots()
 	}
 	s.Scheduler = NewScheduler(s.Manager, SchedulerOptions{
-		MaxLoaded:           maxLoaded,
-		VRAMHeadroomMiB:     s.vramHeadroomMiB(),
-		IdleStopSeconds:     s.IdleStopSeconds,
-		StartTimeout:        s.startTimeout(),
-		QueueTimeoutSeconds: s.QueueTimeoutSeconds,
-		QueueMax:            s.QueueMax,
-		CPUDisabled:         s.CPUFallback == "disabled",
-		Inventory:           s.inventory,
-		Inspect:             inspectBundle,
-		Notify:              s.residentEvent,
+		MaxLoaded:             maxLoaded,
+		VRAMHeadroomMiB:       s.vramHeadroomMiB(),
+		IdleStopSeconds:       s.IdleStopSeconds,
+		StartTimeout:          s.startTimeout(),
+		QueueTimeoutSeconds:   s.QueueTimeoutSeconds,
+		QueueMax:              s.QueueMax,
+		InferenceQueueMax:     s.InferenceQueueMax,
+		InferenceWaitSeconds:  s.InferenceWaitSeconds,
+		MinResidencySeconds:   s.MinResidencySeconds,
+		StarvationSeconds:     s.StarvationSeconds,
+		SwitchCooldownSeconds: s.SwitchCooldownSeconds,
+		CPUDisabled:           s.CPUFallback == "disabled",
+		Inventory:             s.inventory,
+		Inspect:               inspectBundle,
+		Notify:                s.residentEvent,
 	})
-	s.inferenceMu.Lock()
-	s.inference = newInferenceQueues(s.QueueMax)
-	s.inferenceMu.Unlock()
 	if s.idleStopOverride {
 		// NewScheduler maps the zero value to the 600 s default; a stored 0
 		// override means "disabled", so apply it after construction.
@@ -388,6 +423,7 @@ func (s *Server) Run(ctx context.Context) error {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)
+	s.logSchedulerConfig()
 	go func() { serveErr <- srv.Serve(ln) }()
 	log.Printf("flashserver %s listening on http://%s", version.Version, ln.Addr())
 

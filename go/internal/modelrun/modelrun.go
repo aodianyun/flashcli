@@ -5,6 +5,7 @@ package modelrun
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -336,6 +337,61 @@ func (p *process) LastLog() string {
 		}
 	}
 	return ""
+}
+
+// RouteKey identifies one gated HTTP route reported by the serve host.
+type RouteKey struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+}
+
+// ServeHealth is the admission snapshot published on the child's /health.
+// ActiveTasks counts running gated tasks; QueueDepth counts tasks waiting for
+// a slot (including background jobs admitted by the serve host).
+type ServeHealth struct {
+	State         string     `json:"state"`
+	Idle          bool       `json:"idle"`
+	InFlight      int        `json:"in_flight_requests"`
+	ActiveTasks   int        `json:"active_tasks"`
+	QueueDepth    int        `json:"queue_depth"`
+	QueueMax      int        `json:"queue_max"`
+	GatedRoutes   []RouteKey `json:"gated_routes"`
+	InferenceBusy bool       `json:"inference_busy"`
+}
+
+// HealthReporter is implemented by serve processes whose /health exposes the
+// admission snapshot. Native/script backends may not implement it.
+type HealthReporter interface {
+	Health(ctx context.Context) (ServeHealth, error)
+}
+
+// Health reads the serve host admission snapshot from /health.
+func (p *process) Health(ctx context.Context) (ServeHealth, error) {
+	p.adoptReportedEndpoint()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.Endpoint()+"/health", nil)
+	if err != nil {
+		return ServeHealth{}, err
+	}
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return ServeHealth{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ServeHealth{}, fmt.Errorf("/health HTTP %d", resp.StatusCode)
+	}
+	var health ServeHealth
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		return ServeHealth{}, err
+	}
+	if health.ActiveTasks == 0 && health.InferenceBusy {
+		// Older serve hosts only published the boolean.
+		health.ActiveTasks = 1
+	}
+	if health.State == "" && health.ActiveTasks == 0 && health.QueueDepth == 0 && health.InFlight == 0 {
+		health.State = "idle"
+	}
+	return health, nil
 }
 
 // Healthy probes /health then /healthz (native backends).
