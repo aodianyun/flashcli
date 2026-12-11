@@ -69,9 +69,28 @@ func beginOfficialWSLGuard(i *installer) (*wslInstallGuard, error) {
 			return nil, fmt.Errorf("refusing to replace unresolved machine recovery stage %q", guard.Stage)
 		}
 	}
-	record, err := newWSLInstallRecord(i.targetSID, "official-running")
+	// Keep the per-user record on the same RunID as the machine guard. Creating a
+	// fresh record here used to leave the two records disagreeing after a failed
+	// or cancelled official-path attempt, and resetWSLRecovery then refused the
+	// mismatch forever.
+	record, hasRecord, err := readWSLInstallRecord()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read the per-user WSL recovery record: %w", err)
+	}
+	if hasRecord && !strings.EqualFold(record.TargetSID, i.targetSID) {
+		return nil, fmt.Errorf("the per-user WSL recovery record belongs to another target user")
+	}
+	if !hasRecord {
+		record, err = newWSLInstallRecord(i.targetSID, "official-running")
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		record.Stage = "official-running"
+		record.UpdatedAt = time.Now().UTC()
+	}
+	if err := writeWSLInstallRecord(record); err != nil {
+		return nil, fmt.Errorf("persist per-user recovery state before the official WSL path: %w", err)
 	}
 	guard = machineGuardForRecord(record, "official-running")
 	if err := writeMachineWSLGuard(i, guard); err != nil {
@@ -86,6 +105,15 @@ func finishOfficialWSLGuard(i *installer, guard *wslInstallGuard, stage string) 
 	}
 	guard.Stage = stage
 	guard.UpdatedAt = time.Now().UTC()
+	// Update the per-user record first so a failure to write the machine guard
+	// leaves both records on the same RunID and resetWSLRecovery can still run.
+	if record, ok, err := readWSLInstallRecord(); err == nil && ok && strings.EqualFold(record.RunID, guard.RunID) {
+		record.Stage = stage
+		record.UpdatedAt = guard.UpdatedAt
+		if err := writeWSLInstallRecord(record); err != nil {
+			return fmt.Errorf("persist per-user recovery state after the official WSL path: %w", err)
+		}
+	}
 	if err := writeMachineWSLGuard(i, *guard); err != nil {
 		return fmt.Errorf("persist machine recovery state after the official WSL path: %w", err)
 	}

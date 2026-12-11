@@ -41,8 +41,17 @@ func resetWSLRecoveryWithInstaller(ctx context.Context, opts Options, i *install
 	if err != nil {
 		return fmt.Errorf("%w: cannot inspect the per-user WSL install record: %v; nothing was reset", ErrWSLUnknown, err)
 	}
-	if hasRecord && (!strings.EqualFold(record.TargetSID, sid) || !strings.EqualFold(record.RunID, guard.RunID)) {
-		return fmt.Errorf("%w: per-user and machine WSL recovery records disagree; nothing was reset", ErrWSLUnknown)
+	if hasRecord && !strings.EqualFold(record.TargetSID, sid) {
+		return fmt.Errorf("%w: per-user and machine WSL recovery records belong to different users; nothing was reset", ErrWSLUnknown)
+	}
+	reconciled := false
+	if hasRecord && !strings.EqualFold(record.RunID, guard.RunID) {
+		// A failed or cancelled official-path attempt could persist a per-user
+		// record and a newer machine guard with different run IDs. The SID check
+		// above plus the process/Store/runtime/distro checks below are the safety
+		// boundary, so reconcile the run ID instead of blocking recovery forever.
+		record.RunID = guard.RunID
+		reconciled = true
 	}
 	if !hasRecord && !strings.HasPrefix(guard.Stage, "official-") && guard.Stage != "preflight-failed" {
 		return fmt.Errorf("%w: a WinGet machine guard has no matching per-user record; nothing was reset", ErrWSLUnknown)
@@ -95,6 +104,9 @@ func resetWSLRecoveryWithInstaller(ctx context.Context, opts Options, i *install
 		previousUserStage := record.Stage
 		record.Stage = "preflight-failed"
 		record.Detail = "manual recovery from " + previousUserStage + ": target SID, process, Store/AppX, runtime and distro state checked; operator confirmed Store idle"
+		if reconciled {
+			record.Detail += "; reconciled run ID " + record.RunID
+		}
 		record.UpdatedAt = time.Now().UTC()
 		if err := writeWSLInstallRecord(record); err != nil {
 			return fmt.Errorf("%w: could not persist the per-user manual recovery: %v", ErrWSLUnknown, err)

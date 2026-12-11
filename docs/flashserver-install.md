@@ -29,6 +29,9 @@ started, a timeout, nonzero exit, or uncertain package/runtime check is saved
 as an unresolved install; Setup will not start a second installer until the
 Store operation and WSL state have been checked.
 
+The interactive target-user check means Setup must run from that user's desktop
+session; a scheduled task, service, or agent session cannot provision WSL.
+
 WSL2 Windows features are queried separately with bounded PowerShell commands,
 retries, and a read-only DISM fallback. Setup enables only features confirmed
 disabled. A pending change requires a Windows restart and another installer
@@ -49,8 +52,9 @@ installer.
 - New installs enable domestic mirrors and add the `FlashServer models` firewall
   rule (Private/Domain, all TCP by default).
 - The error dialog points to the full trace at
-  `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`. Per-run Store/WinGet
-  diagnostics are saved beside it as `wsl-store-*.log`.
+  `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`. `setup.log` holds the current
+  run; earlier runs are archived beside it as `setup-run-*.log`. Per-run
+  Store/WinGet diagnostics are saved in the same directory as `wsl-store-*.log`.
 - Uncertain Store installation and Ubuntu import stages are recorded in
   `wsl-install-state.json`, `wsl-import-state.json`, and the machine
   `HKLM\SOFTWARE\FlashHub\flashcli-desktop\WSLInstallGuard` guard.
@@ -171,6 +175,8 @@ headless checks.
 | `--bin-dir DIR` | Local payload directory: `flashcli`/`flashserver` or `flashcli-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux. Packages and embed archives pass it automatically |
 | `--wsl-dir DIR` | Place a new distro at DIR; an existing FlashServer-owned `flashserver_ubuntu` can be moved after BasePath and ownership checks. An existing legacy or custom distro at another path is left unchanged and an explicit move request fails before WSL installation. If the VHDX is still held after a target-only terminate, the move requires `--allow-global-wsl-shutdown` |
 | `--wsl-dir-default` | Installer-only: treat DIR as a suggestion for a new distro; reuse any existing owned distro at its registered BasePath |
+| `--distro NAME` | Distribution name to prepare (default `flashserver_ubuntu`) |
+| `--cancel-file FILE` | Installer-only: watch FILE and cancel the running setup when it appears |
 | `--allow-global-wsl-shutdown` | Permit one global WSL shutdown only if a target-only move of a FlashServer-owned distro fails |
 | `--reset-wsl-recovery --confirm-store-idle` | Manual WSL package recovery after checking Store activity; verifies the target SID, stored transaction, installer processes, AppX registration, WSL runtime and distro registration before allowing another attempt |
 | `--distro-rootfs FILE` | Import a local rootfs tarball (offline) |
@@ -197,15 +203,17 @@ the second is the executable installed under the wizard's selected directory
 & "$env:ProgramFiles\flashcli-desktop\payload\flashserver-setup.exe" --backend wsl --reset-wsl-recovery --confirm-store-idle
 ```
 
-The reset refuses active or unverifiable processes, mismatched user or run
-records, AppX registration, a usable runtime, a registered target distro, and
-pending Ubuntu import. It changes the recovery stage to `preflight-failed`
+The reset refuses active or unverifiable processes, a record from another
+user, AppX registration, a usable runtime, a registered target distro, and
+pending Ubuntu import. A same-user run ID mismatch is reconciled instead of
+blocking. It changes the recovery stage to `preflight-failed`
 and preserves transaction IDs and logs; it never unregisters a distro, removes
 a VHDX, or uninstalls WSL. If any check is inconclusive, preserve the records
 and investigate before retrying. `--uninstall --purge-settings` removes the
 client API URL but preserves WSL ownership, recovery records and logs.
-A `preflight-failed` record with the same target SID is safe to retry and is
-accepted instead of blocking the run. On a host without a usable WSL CLI,
+A `preflight-failed` stage is safe to retry because no installer was started;
+the per-user record still enforces the target SID. On a host without a usable
+WSL CLI,
 `--wsl-dir` can still stop at the directory preflight before the
 recovery-record check; any other unresolved recovery stage still requires
 inspection or `--reset-wsl-recovery`.

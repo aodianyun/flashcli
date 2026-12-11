@@ -243,11 +243,7 @@ func verifyOwnedWSLGuest(ctx context.Context, opts Options, i *installer) error 
 	if !distroMarkerOwns(opts.Distro) {
 		return fmt.Errorf("%w: WSL distribution %q is not confirmed as FlashServer-owned; no Guest command was run", ErrWSLUnknown, opts.Distro)
 	}
-	if !strings.EqualFold(readDistroMarker(), opts.Distro) {
-		if err := writeDistroMarker(opts.Distro); err != nil {
-			return fmt.Errorf("%w: the legacy FlashServer distribution %q was identified, but its ownership marker could not be migrated: %v", ErrWSLUnknown, opts.Distro, err)
-		}
-	}
+	migrateMarker := !strings.EqualFold(readDistroMarker(), opts.Distro)
 	version, err := queryWSLDistroVersion(ctx, opts.Distro, i)
 	if err != nil {
 		return fmt.Errorf("%w: could not verify WSL version for FlashServer distribution %q: %v", ErrWSLUnknown, opts.Distro, err)
@@ -261,6 +257,13 @@ func verifyOwnedWSLGuest(ctx context.Context, opts Options, i *installer) error 
 			return ctx.Err()
 		}
 		return fmt.Errorf("%w: %w: distribution %q is WSL2 but its Guest probe failed: %w; the distribution was left unchanged", ErrWSLUnknown, errWSLGuestProbe, opts.Distro, err)
+	}
+	// Migrate the legacy keepalive-only ownership proof only after the Guest has
+	// passed the version and root probes; a failed probe must not leave a marker.
+	if migrateMarker {
+		if err := i.writeDistroOwnershipMarker(opts.Distro); err != nil {
+			return fmt.Errorf("%w: the legacy FlashServer distribution %q was identified, but its ownership marker could not be migrated: %v", ErrWSLUnknown, opts.Distro, err)
+		}
 	}
 	return nil
 }
@@ -597,6 +600,9 @@ func ensureDistro(ctx context.Context, opts Options, i *installer) error {
 	err = i.runDiag(installCtx, sysExe("wsl.exe"), "--install", "-d", opts.Distro, "--no-launch")
 	cancelInstall()
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if !wslStatusOK(ctx) {
 			return fmt.Errorf("%w: WSL2 must be restarted before %s can be used (%v)", ErrRebootRequired, opts.Distro, err)
 		}
