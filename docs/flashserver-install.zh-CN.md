@@ -25,6 +25,9 @@ WinGet，Setup 会再次检查 WSL 状态，再走受支持的 WSL CLI 兼容流
 超时、退出码非零或包/Runtime 状态无法确认，Setup 会保存未决状态；在检查 Store 操作
 和 WSL 状态前，不会启动第二个安装器。
 
+交互式目标用户检查意味着 Setup 必须在该用户的桌面会话中运行；计划任务、服务或 Agent
+会话无法完成 WSL 的准备工作。
+
 Setup 会分别查询 WSL2 所需的 Windows 功能，使用有时限的 PowerShell 命令、重试及只读
 DISM 查询回退。只会启用已确认禁用的功能。待完成的更改需要重启 Windows 后再次运行
 安装器；若功能状态仍未知，Setup 会停止且不启动安装器。
@@ -41,7 +44,8 @@ DISM 查询回退。只会启用已确认禁用的功能。待完成的更改需
 - 新安装默认启用国内镜像，并添加 `FlashServer models` 防火墙规则
   （Private/Domain，默认放行所有 TCP 端口）。
 - 错误对话框会指向完整日志
-  `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`。每次 Store/WinGet 操作的诊断日志
+  `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`。`setup.log` 只保留本次运行；更早的
+  运行会归档为同目录下的 `setup-run-*.log`。每次 Store/WinGet 操作的诊断日志
   也会写在同一目录，文件名为 `wsl-store-*.log`。
 - 不确定的 Store 安装和 Ubuntu 导入状态记录在 `wsl-install-state.json`、
   `wsl-import-state.json` 以及机器级
@@ -143,6 +147,8 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 | `--bin-dir DIR` | 本地 payload 目录：`flashcli`/`flashserver` 或 `flashcli-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>`。安装包与 embed 包会自动传入 |
 | `--wsl-dir DIR` | 把新发行版放在 DIR；已有且经所有权核验的 `flashserver_ubuntu` 可以迁移。旧版或自定义发行版如位于其他路径，显式迁移请求会在安装 WSL 前失败，已有数据保持不变。若仅终止目标发行版后 VHDX 仍被占用，迁移需要 `--allow-global-wsl-shutdown` |
 | `--wsl-dir-default` | 仅供安装器使用：DIR 只是新发行版的建议路径，已有产品发行版按真实 BasePath 原位复用 |
+| `--distro NAME` | 要准备的发行版名称（默认 `flashserver_ubuntu`） |
+| `--cancel-file FILE` | 仅供安装器使用：监视 FILE，出现后取消当前 setup |
 | `--allow-global-wsl-shutdown` | 仅当产品发行版的定向迁移失败时，允许执行一次全局 WSL 关闭 |
 | `--reset-wsl-recovery --confirm-store-idle` | 人工确认 Store 已空闲后，核查目标 SID、事务记录、安装进程、AppX 注册、WSL Runtime 和发行版注册状态，允许再次尝试 |
 | `--distro-rootfs FILE` | 导入本地 rootfs 压缩包（离线安装） |
@@ -167,12 +173,13 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 & "$env:ProgramFiles\flashcli-desktop\payload\flashserver-setup.exe" --backend wsl --reset-wsl-recovery --confirm-store-idle
 ```
 
-重置入口会拒绝仍在运行或无法确认的进程、SID 或事务记录不一致、已有 AppX 注册、
-可用 Runtime、已注册目标发行版以及未完成的 Ubuntu 导入。它仅把恢复阶段改为
+重置入口会拒绝仍在运行或无法确认的进程、来自其他用户的记录、已有 AppX 注册、
+可用 Runtime、已注册目标发行版以及未完成的 Ubuntu 导入；同一用户的运行 ID 不一致会
+被自动对齐而不是阻止恢复。它仅把恢复阶段改为
 `preflight-failed`，保留事务 ID 和日志；不会注销发行版、删除 VHDX 或卸载 WSL。
 任何核查不确定时应保留记录继续排查。`--uninstall --purge-settings` 只删除客户端
-API URL，保留 WSL 所有权、恢复记录与日志。与目标 SID 一致的 `preflight-failed`
-记录可安全重试，不会再阻止继续；在 WSL CLI 不可用的主机上，`--wsl-dir`
+API URL，保留 WSL 所有权、恢复记录与日志。`preflight-failed` 阶段可安全重试，
+因为它没有启动安装器；每用户记录仍会校验目标 SID。在 WSL CLI 不可用的主机上，`--wsl-dir`
 仍可能在恢复记录检查之前的目录预检处停止。其他未决恢复阶段仍需检查或使用
 `--reset-wsl-recovery`。
 

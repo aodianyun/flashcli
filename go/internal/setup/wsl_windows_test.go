@@ -2115,6 +2115,88 @@ func TestManualWSLRecoverySafety(t *testing.T) {
 		})
 	}
 }
+func TestOfficialGuardKeepsPerUserRecordRunID(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	runner := &fakeWSLRunner{t: t}
+	i := newFakeInstaller(t, runner)
+	i.targetSID = testTargetSID
+	record, err := newWSLInstallRecord(testTargetSID, "preflight-failed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWSLInstallRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.writeMachineGuard(machineGuardForRecord(record, "preflight-failed")); err != nil {
+		t.Fatal(err)
+	}
+
+	guard, err := beginOfficialWSLGuard(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if guard == nil || guard.RunID == "" {
+		t.Fatal("official guard was not created")
+	}
+	got, ok, err := readWSLInstallRecord()
+	if err != nil || !ok {
+		t.Fatalf("read record: ok=%v err=%v", ok, err)
+	}
+	if !strings.EqualFold(got.RunID, guard.RunID) || got.Stage != "official-running" {
+		t.Fatalf("per-user record = %+v; machine run = %s", got, guard.RunID)
+	}
+
+	if err := finishOfficialWSLGuard(i, guard, "unknown"); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = readWSLInstallRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(got.RunID, guard.RunID) || got.Stage != "unknown" {
+		t.Fatalf("per-user record after failure = %+v; machine run = %s", got, guard.RunID)
+	}
+}
+
+func TestResetWSLRecoveryReconcilesSameUserRunIDMismatch(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	processKey := fakeWSLCommandKey("powershell.exe", []string{"-NoProfile", "-NonInteractive", "-Command", resetWSLProcessQueryScript})
+	distroKey := fakeWSLCommandKey("powershell.exe", []string{"-NoProfile", "-NonInteractive", "-Command", resetWSLDistroQueryScript})
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		processKey:           {{output: "[]"}},
+		distroKey:            {{output: "[]"}},
+		"wsl --status":       {{err: fakeProcessExit{code: 1}}},
+		"wsl --list --quiet": {{err: fakeProcessExit{code: 1}}},
+	}}
+	i := newFakeInstaller(t, runner)
+	record, err := newWSLInstallRecord("S-1-5-21-100", "preflight-failed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeWSLInstallRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	guard := machineGuardForRecord(record, "preflight-failed")
+	guard.RunID = "official-run-without-a-user-record"
+	if err := i.writeMachineGuard(guard); err != nil {
+		t.Fatal(err)
+	}
+
+	err = resetWSLRecoveryWithInstaller(context.Background(), Options{
+		Distro: "flashserver_ubuntu", ConfirmStoreIdle: true,
+	}, i)
+	if err != nil {
+		t.Fatalf("reset with same-user run ID mismatch: %v", err)
+	}
+	got, ok, err := readWSLInstallRecord()
+	if err != nil || !ok {
+		t.Fatalf("read reconciled record: ok=%v err=%v", ok, err)
+	}
+	if !strings.EqualFold(got.RunID, guard.RunID) || got.Stage != "preflight-failed" {
+		t.Fatalf("reconciled record = %+v; want run %s", got, guard.RunID)
+	}
+}
+
 func newOwnedMoveInstaller(t *testing.T, runner *fakeWSLRunner) *installer {
 	t.Helper()
 	i := newFakeInstaller(t, runner)
