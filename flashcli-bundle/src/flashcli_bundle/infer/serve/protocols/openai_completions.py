@@ -183,7 +183,7 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                                     last["usage"] = dict(chunk.usage)
                                 yield sse(last)
                     finally:
-                        gate.release()
+                        gate.release(request_id)
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(stream(), media_type="text/event-stream")

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import time
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -36,6 +38,15 @@ from flashcli_bundle.capabilities import (
     OPENAI_RESPONSES,
 )
 from flashcli_bundle.infer.engines.base import ChatRequest, ServeEngine
+from flashcli_bundle.infer.serve.gating import (
+    GATED_STANDARD_METHODS,
+    GatedRoutesMiddleware,
+    InFlightMiddleware,
+    collect_overridden_standard,
+    gated_route_payload,
+    parse_declared_routes,
+    validate_declared_routes,
+)
 from flashcli_bundle.infer.serve.inference import GpuBusyError, InferenceGate, iter_on_inference_loop
 from flashcli_bundle.infer.serve.openai_bridge import (
     chat_result_to_completion_payload,
@@ -109,7 +120,22 @@ def build_app(
     except (TypeError, ValueError):
         concurrency = 1
     gate = InferenceGate(limit=concurrency)
-    app = FastAPI(title="flashcli unified serve")
+    gated_routes: set[tuple[str, str]] = set()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            try:
+                drain = float(os.environ.get("FLASHCLI_SERVE_DRAIN_SEC", "10"))
+            except ValueError:
+                drain = 10.0
+            await gate.shutdown(drain)
+
+    app = FastAPI(title="flashcli unified serve", lifespan=lifespan)
+    app.state.inference_gate = gate
+    app.state.gated_routes = gated_routes
 
     def _error_type(status: int) -> str:
         if status == 429:
@@ -242,6 +268,19 @@ def build_app(
             content={"error": server_error_event()["error"]},
         )
 
+    def _add_gate_headers(response: Any) -> None:
+        # The current request is still counted by InFlightMiddleware, so report
+        # the state the host will be in once this response finishes.
+        in_flight = max(0, gate.in_flight_requests - 1)
+        idle = in_flight == 0 and gate.active_tasks == 0 and gate.queue_depth == 0
+        state = gate.state if gate.state == "draining" else ("idle" if idle else "busy")
+        response.headers["x-flashcli-active-tasks"] = str(gate.active_tasks)
+        response.headers["x-flashcli-queue-depth"] = str(gate.queue_depth)
+        response.headers["x-flashcli-queue-max"] = str(gate.queue_max)
+        response.headers["x-flashcli-in-flight"] = str(in_flight)
+        response.headers["x-flashcli-idle"] = "1" if idle else "0"
+        response.headers["x-flashcli-state"] = state
+
     class AccessLogMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):
             req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
@@ -250,6 +289,7 @@ def build_app(
             if request.url.path in ("/health", "/v1/models"):
                 response = await call_next(request)
                 response.headers["x-request-id"] = req_id
+                _add_gate_headers(response)
                 return response
 
             timer = RequestTimer()
@@ -268,6 +308,7 @@ def build_app(
             try:
                 response = await call_next(request)
                 response.headers["x-request-id"] = req_id
+                _add_gate_headers(response)
                 log.info(
                     "← %s %s | id=%s | from=%s | status=%s | %.1f ms",
                     request.method,
@@ -301,10 +342,44 @@ def build_app(
                 )
                 raise
 
+    app.add_middleware(GatedRoutesMiddleware, gate=gate, routes=gated_routes)
     app.add_middleware(AccessLogMiddleware)
+    # Outermost: counts the whole request (including a stream) for /health.idle.
+    app.add_middleware(InFlightMiddleware, gate=gate)
 
+    before_routes = list(app.routes)
+    declared_raw = None
     if hasattr(engine, "register_routes"):
-        engine.register_routes(app)
+        declared_raw = engine.register_routes(app)
+    after_routes = list(app.routes)
+    gated_routes.update(collect_overridden_standard(before_routes, after_routes))
+    declared_routes = parse_declared_routes(declared_raw)
+    validate_declared_routes(app, declared_routes)
+    for route in declared_routes:
+        if (route.method, route.path) in GATED_STANDARD_METHODS:
+            if route.hold == "job":
+                raise ValueError(
+                    f"{route.method} {route.path} is a standard route; "
+                    "register_routes cannot declare it as a job"
+                )
+            # A standard route is already classified by path; the override
+            # above added it. Do not gate it twice.
+            continue
+        if route.hold != "request":
+            # Job-scoped routes hold the slot in their worker, for the whole
+            # job, not for the create request.
+            continue
+        gated_routes.add((route.method, route.path))
+
+    def _effective_gated_routes() -> set[tuple[str, str]]:
+        keys = set(gated_routes)
+        for route in app.routes:
+            path = getattr(route, "path", None)
+            for method in getattr(route, "methods", None) or ():
+                key = (str(method).upper(), str(path))
+                if key in GATED_STANDARD_METHODS:
+                    keys.add(key)
+        return keys
 
     @app.get("/health")
     async def health():
@@ -312,11 +387,28 @@ def build_app(
         payload: dict[str, Any] = {
             "status": "ok",
             "model": engine.model_id,
+            "state": gate.state,
+            "idle": gate.idle,
             "inference_busy": busy,
+            "active_tasks": gate.active_tasks,
+            "in_flight_requests": gate.in_flight_requests,
+            "queue_depth": gate.queue_depth,
+            "queue_max": gate.queue_max,
+            "gated_routes": gated_route_payload(_effective_gated_routes()),
         }
         if busy and gate.busy_holder:
             payload["inference_holder"] = gate.busy_holder
         return payload
+
+    @app.post("/__flashcli/drain")
+    async def drain():
+        gate.begin_drain()
+        return {"status": "draining"}
+
+    @app.post("/__flashcli/resume")
+    async def resume():
+        gate.resume()
+        return {"status": "ready"}
 
     @app.get("/v1/models")
     async def list_models(request: Request):
@@ -678,7 +770,7 @@ def build_app(
                         )
                         yield f"data: {json.dumps(server_error_event())}\n\n"
                     finally:
-                        gate.release()
+                        gate.release(req_id)
                 yield "data: [DONE]\n\n"
 
             return StreamingResponse(
@@ -880,7 +972,7 @@ def build_app(
                         "proxy timeout); releasing GPU slot after stream cleanup",
                         use_warning=True,
                     )
-                gate.release()
+                gate.release(req_id)
 
         return StreamingResponse(
             stream_chunks(),

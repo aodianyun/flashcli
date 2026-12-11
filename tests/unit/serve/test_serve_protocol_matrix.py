@@ -172,11 +172,28 @@ def test_health_openai_models_and_anthropic_models() -> None:
     with make_client(ALL_CAPS) as client:
         health = client.get("/health")
         assert health.status_code == 200
-        assert health.json() == {
+        health_body = health.json()
+        assert {
+            key: health_body[key]
+            for key in (
+                "status",
+                "model",
+                "inference_busy",
+                "active_tasks",
+                "queue_depth",
+                "queue_max",
+            )
+        } == {
             "status": "ok",
             "model": "fake-model",
             "inference_busy": False,
+            "active_tasks": 0,
+            "queue_depth": 0,
+            "queue_max": 16,
         }
+        assert {"method": "POST", "path": "/v1/chat/completions"} in health_body[
+            "gated_routes"
+        ]
 
         openai_list = client.get("/v1/models").json()
         assert openai_list["object"] == "list"
@@ -291,7 +308,7 @@ def test_chat_invalid_and_engine_errors() -> None:
 
 
 def test_chat_gpu_busy_returns_429(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def busy(self, request_id):  # noqa: ANN001
+    async def busy(self, request_id, **kwargs):  # noqa: ANN001
         raise GpuBusyError("busy")
 
     monkeypatch.setattr(InferenceGate, "acquire", busy)

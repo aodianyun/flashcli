@@ -518,7 +518,7 @@ class _RealtimeSession:
             await self.send({"type": "response.done", "response": response})
         finally:
             if acquired:
-                self.gate.release()
+                self.gate.release(response["id"])
 
 
 def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:

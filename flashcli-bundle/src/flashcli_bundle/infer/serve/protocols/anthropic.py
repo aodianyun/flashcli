@@ -362,8 +362,9 @@ def mount_messages(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             block_index = -1
             block_open = False
             block_kind: str | None = None
+            holder_id = request.headers.get("x-request-id", message_id)
             try:
-                await gate.acquire(request.headers.get("x-request-id", message_id))
+                await gate.acquire(holder_id)
             except GpuBusyError:
                 yield _sse(
                     "error",
@@ -524,7 +525,7 @@ def mount_messages(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                     {"type": "error", "error": {"type": "api_error", "message": SERVER_ERROR_MESSAGE}},
                 )
             finally:
-                gate.release()
+                gate.release(holder_id)
 
         return StreamingResponse(
             stream(),
