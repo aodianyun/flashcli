@@ -98,7 +98,7 @@ Local tests use `scripts/build_dev_bins.sh`; release assets use
 
 The desktop client lives in `desktop/` (Rust, egui/eframe) and only uses the
 daemon's HTTP API; see [desktop/README.md](desktop/README.md). Build the Windows
-package (client + Go assets + Inno Setup, requires Rust MSVC and Inno Setup 6):
+package (client + Go assets + Inno Setup, requires Rust MSVC and Inno Setup 6.6+):
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1

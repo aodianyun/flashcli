@@ -120,7 +120,7 @@ if ($ServerOnly -and $ServerOutDir) {
 } else {
     $OutDir = if ($ServerOnly) { "dist\windows-server" } else { "dist\windows" }
 }
-$Out = Join-Path $Root $OutDir
+$Out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
 if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
 & (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -SkipClient:$SkipClient -OutDir $OutDir
 if ($LASTEXITCODE -ne 0) { throw "build_windows_package.ps1 failed (exit $LASTEXITCODE)" }

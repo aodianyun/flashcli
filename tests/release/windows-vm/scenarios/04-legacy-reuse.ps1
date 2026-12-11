@@ -1,7 +1,7 @@
 # Simulates a pre-marker legacy install: a keepalive script that names the
 # registered distribution, but no distro.txt ownership marker. Setup must reuse
 # the existing distribution and migrate the marker instead of reinstalling.
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 
 $stateDir = Join-Path $env:LOCALAPPDATA 'flashcli-desktop'
 $distro = (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
@@ -23,13 +23,20 @@ Test-Path -LiteralPath (Join-Path $stateDir 'distro.txt')
 
 & 'C:\flashcli-test\setup.exe' --backend wsl --bin-dir 'C:\flashcli-test\payload' `
     --progress-file 'C:\flashcli-test\progress-04.txt'
-"setup_exit=$LASTEXITCODE"
+$code = $LASTEXITCODE
+"setup_exit=$code"
+if ($code -ne 0) { exit $code }
 
 '--- marker after ---'
-if (Test-Path -LiteralPath (Join-Path $stateDir 'distro.txt')) {
-    Get-Content -LiteralPath (Join-Path $stateDir 'distro.txt') -Raw
-} else {
-    '<missing>'
+$markerPath = Join-Path $stateDir 'distro.txt'
+if (-not (Test-Path -LiteralPath $markerPath)) {
+    throw 'setup reused the legacy distribution but did not migrate distro.txt'
+}
+$marker = (Get-Content -LiteralPath $markerPath -Raw).Trim()
+Get-Content -LiteralPath $markerPath -Raw
+if ($marker -ne $distro) {
+    throw "distro.txt contains '$marker'; expected the reused legacy distro '$distro'"
 }
 '--- distros ---'
 (& "$env:SystemRoot\System32\wsl.exe" --list --verbose 2>&1 | Out-String).Trim()
+"legacy_reuse_verified=$marker"
