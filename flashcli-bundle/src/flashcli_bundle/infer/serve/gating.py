@@ -11,13 +11,22 @@ The middleware below gates only the request-scoped routes the host learned about
 gating inside their handlers, so nothing is gated twice. Job-scoped custom
 routes are not middleware-gated: their worker holds the slot through
 ``app.state.inference_gate.submit_background`` for the whole job.
+
+Declared custom routes must be literal ``(method, path)`` pairs registered as
+Starlette ``APIRoute`` objects; path templates, wildcards, and routes served
+from a ``Mount`` are rejected at startup because matching is a literal scope
+comparison.
 """
 
 from __future__ import annotations
 
 import json
+import logging
+import uuid
 from dataclasses import dataclass
 from typing import Any, Iterable
+
+log = logging.getLogger(__name__)
 
 # Standard HTTP routes that hold an inference slot (see bundle_serve_protocols
 # §4). WebSocket realtime is gated per response by its own handler. Metadata
@@ -78,6 +87,13 @@ def parse_declared_routes(raw: Any) -> list[GatedRoute]:
         hold = str(parts[2]).strip().lower() if len(parts) == 3 else "request"
         if not method or not path.startswith("/"):
             raise ValueError(f"invalid gated route: {item!r}")
+        # Match is a literal (method, path) comparison on the concrete ASGI
+        # scope, so a template would be published to /health but never gated.
+        if "{" in path or "}" in path or "*" in path:
+            raise ValueError(
+                f"gated route {method} {path} must be a literal path; "
+                "path templates and wildcards are not supported"
+            )
         if hold not in _VALID_HOLDS:
             raise ValueError(
                 f"invalid hold {hold!r} for {method} {path}; use request or job"
@@ -160,6 +176,9 @@ class InFlightMiddleware:
             # A realtime session keeps the model alive even while no response is
             # running; it holds a connection, not an inference slot.
             if self.gate.state == "draining":
+                # ASGI servers reject a pre-accept close with HTTP 403, so accept
+                # first and then send the documented 1013 close code.
+                await send({"type": "websocket.accept"})
                 await send({"type": "websocket.close", "code": 1013})
                 return
             self.gate.enter_request()
@@ -176,8 +195,20 @@ class InFlightMiddleware:
             await self.app(scope, receive, send)
             return
         if self.gate.state == "draining":
-            await _send_draining(send, _header(scope, "x-request-id") or "http")
+            request_id = _header(scope, "x-request-id") or uuid.uuid4().hex[:12]
+            log.warning(
+                "← %s %s | id=%s | status=503 draining",
+                scope.get("method", ""),
+                path,
+                request_id,
+            )
+            await _send_draining(send, request_id)
             return
+        state = scope.get("state")
+        if not isinstance(state, dict):
+            state = {}
+            scope["state"] = state
+        state["in_flight_counted"] = True
         self.gate.enter_request()
         try:
             await self.app(scope, receive, send)

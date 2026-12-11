@@ -331,6 +331,20 @@ def test_declared_route_must_be_registered() -> None:
         build_app(_MissingDeclarationEngine(), serve_capabilities=[])
 
 
+class _TemplateDeclarationEngine(_BaseEngine):
+    def register_routes(self, app) -> None:  # noqa: ANN001
+        @app.post("/v1/jobs/{job_id}/run")
+        async def run_job(job_id: str) -> dict:
+            return {"job_id": job_id}
+
+        return [("POST", "/v1/jobs/{job_id}/run")]
+
+
+def test_declared_route_must_be_a_literal_path() -> None:
+    with pytest.raises(ValueError, match="literal path"):
+        build_app(_TemplateDeclarationEngine(), serve_capabilities=[])
+
+
 class _StandardJobEngine(_BaseEngine):
     def register_routes(self, app) -> None:  # noqa: ANN001
         @app.post("/v1/chat/completions")
@@ -346,6 +360,9 @@ def test_standard_route_cannot_be_declared_as_a_job() -> None:
 
 
 def test_health_publishes_admission_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FLASHCLI_SERVE_QUEUE_MAX", raising=False)
+    monkeypatch.delenv("FLASHCLI_SERVE_BUSY_TIMEOUT_SEC", raising=False)
+
     async def run() -> None:
         app = build_app(_BaseEngine(), serve_capabilities=[])
         async with _client(app, monkeypatch) as client:
@@ -353,6 +370,12 @@ def test_health_publishes_admission_headers(monkeypatch: pytest.MonkeyPatch) -> 
             assert response.headers["x-flashcli-active-tasks"] == "0"
             assert response.headers["x-flashcli-queue-depth"] == "0"
             assert response.headers["x-flashcli-queue-max"] == "16"
+            # /health is exempt from in-flight counting: the headers must match
+            # the body's current counters instead of subtracting a phantom request.
+            assert response.headers["x-flashcli-in-flight"] == str(
+                response.json()["in_flight_requests"]
+            )
+            assert response.headers["x-flashcli-idle"] == "1"
 
     asyncio.run(run())
 
@@ -433,6 +456,47 @@ def test_background_submit_rejects_full_queue(monkeypatch: pytest.MonkeyPatch) -
             assert third.status_code == 429
             assert third.json()["error"]["code"] == "queue_full"
             engine.release.set()
+
+    asyncio.run(run())
+
+
+def test_chat_completion_reports_queue_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every gated route reports queue_full, including host-owned chat."""
+
+    async def run() -> None:
+        monkeypatch.setenv("FLASHCLI_SERVE_BUSY_TIMEOUT_SEC", "10")
+        monkeypatch.setenv("FLASHCLI_SERVE_QUEUE_MAX", "1")
+        engine = _BackgroundEngine()
+        app = build_app(engine, serve_capabilities=["openai.chat"])
+        body = {"messages": [{"role": "user", "content": "hi"}]}
+        async with _client(app, monkeypatch) as client:
+            first = asyncio.create_task(
+                client.post("/v1/chat/completions", json=body)
+            )
+            for _ in range(100):
+                if engine.started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert engine.started.is_set()
+
+            queued = asyncio.create_task(
+                client.post("/v1/chat/completions", json=body)
+            )
+            for _ in range(100):
+                health = (await client.get("/health")).json()
+                if health["queue_depth"] == 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert health["queue_depth"] == 1
+
+            third = await client.post("/v1/chat/completions", json=body)
+            assert third.status_code == 429
+            assert third.json()["error"]["code"] == "queue_full"
+            assert third.headers["retry-after"] == "5"
+
+            engine.release.set()
+            assert (await first).status_code == 200
+            assert (await queued).status_code == 200
 
     asyncio.run(run())
 
