@@ -403,11 +403,11 @@ func (s *Server) requestIsGated(refStr, method, path string) bool {
 	if s.Manager == nil {
 		return true
 	}
-	health, ok := s.Manager.Health(refStr)
+	routes, ok := s.Manager.GatedRoutes(refStr)
 	if !ok {
 		return true
 	}
-	for _, route := range health.GatedRoutes {
+	for _, route := range routes {
 		if route.Method == method && route.Path == path {
 			return true
 		}
@@ -771,9 +771,13 @@ func writeGatewayError(w http.ResponseWriter, status int, code any, typ, message
 
 func copyGatewayHeaders(dst, src http.Header) {
 	for name, values := range src {
-		switch strings.ToLower(name) {
-		case "connection", "transfer-encoding", "content-length", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade",
-			"x-flashcli-active-tasks", "x-flashcli-queue-depth", "x-flashcli-queue-max":
+		lower := strings.ToLower(name)
+		switch lower {
+		case "connection", "transfer-encoding", "content-length", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade":
+			continue
+		}
+		// Internal admission headers belong to the host↔child hop.
+		if strings.HasPrefix(lower, "x-flashcli-") {
 			continue
 		}
 		for _, v := range values {

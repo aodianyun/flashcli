@@ -28,6 +28,9 @@ var errNeedEviction = errors.New("eviction needed")
 const (
 	drainReasonIdle    = "idle"
 	drainReasonPreempt = "preempt"
+	// preemptCheckInterval is how often a queued placement waiter re-checks the
+	// starvation clock while it waits for a busy resident to become preemptable.
+	preemptCheckInterval = time.Second
 )
 
 // PlacementError is an OpenAI-shaped scheduling failure for the gateway.
@@ -156,6 +159,7 @@ type Scheduler struct {
 	waitSince     map[string]time.Time
 	drainWaiters  map[string]int
 	preemptLogged map[string]string
+	evictLogged   map[string]string
 	lastSwitch    time.Time
 	waiters       int
 	notify        chan struct{}
@@ -199,6 +203,7 @@ func NewScheduler(manager *Manager, opts SchedulerOptions) *Scheduler {
 		waitSince:     map[string]time.Time{},
 		drainWaiters:  map[string]int{},
 		preemptLogged: map[string]string{},
+		evictLogged:   map[string]string{},
 		notify:        make(chan struct{}),
 	}
 }
@@ -385,7 +390,7 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (*Lease, error) 
 		if errors.Is(err, errNeedEviction) {
 			s.mu.Unlock()
 			if s.opts.QueueTimeoutSeconds > 0 && time.Now().After(deadline) {
-				return nil, &PlacementError{Code: "queue_full", Reason: reasonResourceExhausted, Ref: refStr}
+				return nil, &PlacementError{Code: "no_placement", Reason: reasonResourceExhausted, Ref: refStr}
 			}
 			s.notePlacementWait(refStr)
 			if !s.evictIdle(refStr) {
@@ -417,23 +422,34 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (*Lease, error) 
 			if first {
 				serverLogf("sched queue model=%s waiters=%d", modelIDForRef(refStr), waitersAfter)
 			}
+			// Start the starvation clock and let a long placement wait preempt a
+			// busy resident; the ticker retries while this request is queued.
+			s.notePlacementWait(refStr)
+			s.maybePreemptBusy(refStr)
 			wait := time.Until(deadline)
 			if wait <= 0 {
 				s.leaveQueue(refStr)
 				return nil, pe
 			}
 			timer := time.NewTimer(wait)
+			ticker := time.NewTicker(preemptCheckInterval)
 			select {
 			case <-notify:
 				timer.Stop()
+				ticker.Stop()
+			case <-ticker.C:
+				s.maybePreemptBusy(refStr)
 			case <-timer.C:
+				ticker.Stop()
 				s.leaveQueue(refStr)
 				return nil, pe
 			case <-ctx.Done():
 				timer.Stop()
+				ticker.Stop()
 				s.leaveQueue(refStr)
 				return nil, ctx.Err()
 			}
+			ticker.Stop()
 			s.leaveQueue(refStr)
 			continue
 		}
@@ -484,6 +500,7 @@ func (s *Scheduler) clearPlacementWait(refStr string) {
 	_, waited := s.waitSince[refStr]
 	delete(s.waitSince, refStr)
 	delete(s.preemptLogged, refStr)
+	delete(s.evictLogged, refStr)
 	s.mu.Unlock()
 	if waited {
 		serverLogf("sched wait end model=%s", modelIDForRef(refStr))
@@ -769,7 +786,9 @@ func (s *Scheduler) planLocked(refStr string, info BundleInfo, inv DeviceInvento
 func (s *Scheduler) activeCountLocked() int {
 	n := 0
 	for _, r := range s.residents {
-		if r.state == residentStarting || r.state == residentReady || r.state == residentBusy {
+		// A draining resident still holds its process and VRAM, so it counts
+		// against max_loaded/placement until the stop completes.
+		if r.state == residentStarting || r.state == residentReady || r.state == residentBusy || r.state == residentDraining {
 			n++
 		}
 	}
@@ -778,7 +797,7 @@ func (s *Scheduler) activeCountLocked() int {
 
 func (s *Scheduler) hasActiveLocked() bool {
 	for _, r := range s.residents {
-		if r.state == residentStarting || r.state == residentBusy {
+		if r.state == residentStarting || r.state == residentBusy || r.state == residentDraining {
 			return true
 		}
 	}
@@ -815,18 +834,33 @@ func (s *Scheduler) evictIdle(exclude string) bool {
 	ref, ok := s.lruIdleLocked(exclude)
 	s.mu.Unlock()
 	if !ok {
-		serverLogf("sched evict none model=%s", modelIDForRef(exclude))
+		s.evictLog(exclude, "none", "sched evict none model=%s", modelIDForRef(exclude))
 		return false
 	}
 	if s.manager != nil && s.manager.InferenceBusy(ref) {
 		// A background job still holds the serve host slot; keep the model.
-		serverLogf("sched evict skip model=%s victim=%s reason=background_busy",
+		s.evictLog(exclude, "background_busy", "sched evict skip model=%s victim=%s reason=background_busy",
 			modelIDForRef(exclude), modelIDForRef(ref))
 		s.touch(ref)
 		return false
 	}
+	s.mu.Lock()
+	delete(s.evictLogged, exclude)
+	s.mu.Unlock()
 	serverLogf("sched evict model=%s victim=%s", modelIDForRef(exclude), modelIDForRef(ref))
 	return s.drainAndStop(ref, drainReasonIdle)
+}
+
+// evictLog records an eviction outcome once per waiting episode. Acquire retries
+// eviction every 50 ms, so logging each attempt would flood the service log.
+func (s *Scheduler) evictLog(exclude, outcome, format string, args ...any) {
+	s.mu.Lock()
+	same := s.evictLogged[exclude] == outcome
+	s.evictLogged[exclude] = outcome
+	s.mu.Unlock()
+	if !same {
+		serverLogf(format, args...)
+	}
 }
 
 // stopResident stops one scheduler-owned resident. It is a no-op when the

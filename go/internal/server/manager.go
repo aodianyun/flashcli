@@ -87,6 +87,10 @@ type instance struct {
 	health      modelrun.ServeHealth
 	healthAt    time.Time
 	healthKnown bool
+	// routesKnown is true once a full /health read populated GatedRoutes. Routes
+	// are static per process generation, so they stay valid after the counts
+	// go stale; only counts are freshness-bounded.
+	routesKnown bool
 }
 
 // ownerModel marks a legacy admin/model-page instance. The daemon no longer
@@ -323,6 +327,7 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 		inst.health = health
 		inst.healthAt = time.Now()
 		inst.healthKnown = true
+		inst.routesKnown = true
 	}
 	m.mu.Lock()
 	if existing, ok := m.instances[refStr]; ok {
@@ -530,9 +535,24 @@ func (m *Manager) ProbeHealth(ctx context.Context, refStr string) (modelrun.Serv
 		inst.health = health
 		inst.healthAt = time.Now()
 		inst.healthKnown = true
+		inst.routesKnown = true
 	}
 	m.mu.Unlock()
 	return health, true
+}
+
+// GatedRoutes returns the cached gated-route set for the current instance.
+// Routes are immutable for one child process, so they are not subject to the
+// health-count freshness window. ok is false until a full /health read has
+// populated them (callers must treat unknown as gated).
+func (m *Manager) GatedRoutes(refStr string) ([]modelrun.RouteKey, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.instances[refStr]
+	if !ok || !inst.routesKnown {
+		return nil, false
+	}
+	return inst.health.GatedRoutes, true
 }
 
 // InferenceBusy reports whether the serve host still has running or queued

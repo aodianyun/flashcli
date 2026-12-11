@@ -1946,7 +1946,7 @@ A `models[]` element from `GET /api/v1/models`:
 - `requested` / `version_pinned`: the external id as originally requested and whether it carries an explicit version. Resync uses them to keep a pinned version and re-resolve only a versionless id to the current default version.
 - `repo` is not part of the identity or cache key. The list is scoped to the current device tag; legacy markers without a tag are accepted as current, caches from another device are hidden but stay on disk until cleaned.
 - `preload`: `absent` / `preloading` / `preloaded` / `unloading` (disk state).
-- `resident`: `stopped` / `starting` / `ready` / `busy` / `stopping` (scheduler state).
+- `resident`: `stopped` / `starting` / `ready` / `busy` / `draining` / `stopping` (scheduler state).
 - `capabilities`: `null` means script/native or unknown; `[]` explicitly disables host inference routes.
 - `loaded[]` lists resident instances (`model`, `state`, `endpoint`, `pid`,
   `loaded_at`, `capabilities`); `GET /api/v1/ws` uses the same enriched view.
@@ -2089,6 +2089,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
     "idle_stop_seconds": 600,
     "resident_start_wait_seconds": 10,
     "resident_start_timeout_seconds": 120,
+    "queue_timeout_seconds": 120,
     "placement_wait_seconds": 120,
     "inference_wait_seconds": 30,
     "queue_max": 64,

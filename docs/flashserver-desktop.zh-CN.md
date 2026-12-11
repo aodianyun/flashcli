@@ -14,7 +14,7 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
 
 - **状态** —— GPU/显存/CPU/内存卡片与 5 分钟曲线、服务与磁盘卡片、当前 API 地址。
 - **模型** —— 本地缓存 + FlashHub 搜索；分开展示 Bundle / 运行时 / 权重大小；
-  磁盘预加载/卸载、磁盘 preload 状态、调度器 resident 状态（`starting`、`ready`、`busy`、`stopping`）
+  磁盘预加载/卸载、磁盘 preload 状态、调度器 resident 状态（`starting`、`ready`、`busy`、`draining`、`stopping`）
   与活动请求数；多选清理。本地行显示规范化的对外 model id（`namespace/model:version`），并以接口返回的展示字段
   `bundle_ref` 作为次要文本；详情展示 model id、bundle ref、上游模型/来源/revision
   的映射关系、能力、owned_by、大小、变体和缓存路径。加载输入框接受 FlashHub 模型 ID（`namespace/model[:version]`）或本地模型名称，本地名称解析为对应 model id，未知值交给服务端按 FlashHub 模型解析。已缓存模型

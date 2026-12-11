@@ -165,7 +165,7 @@ lives under `$FLASHCLI_HOME/flashserver/` (`serve-options.json`, `preload.json`,
   management WebSocket.
 
 Disk state (`absent → preloading → preloaded → unloading`) and resident state
-(`stopped → starting → ready ⇄ busy → stopping`) are independent. Preload/unload
+(`stopped → starting → ready ⇄ busy → draining → stopping`) are independent. Preload/unload
 are disk operations; resident start/stop is scheduler-owned. Automatic eviction
 only stops residents and never deletes assets. Each `flashcli serve` child runs
 in its own process group, a start is bounded by

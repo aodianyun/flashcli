@@ -3,7 +3,9 @@
 <p align="right"><strong>English</strong> · <a href="model_scheduling_optimization_plan.zh-CN.md">简体中文</a></p>
 
 Status: **baseline implemented; adaptive/fair-share work remains**. The current
-baseline is on `fix/standard-route-override-gating`; §§1–6 remain the original
+baseline is described by
+[../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md)
+§§7–9; §§1–6 remain the original
 discussion, §§7–10 record what is implemented, the verification matrix, the
 actual flow and the backlog. The authoritative contract is still
 [../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md).
