@@ -10,6 +10,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
+import signal
 import subprocess
 import threading
 import time
@@ -218,14 +220,46 @@ def _start_daemon(flashserver_bin, flashcli_bin, cli_env, tmp_path, hub):
     env["FLASHCLI_RUNTIME_ENV_KEY"] = CELL
     env["FLASHCLI_SKIP_CUDA_USERLAND"] = "1"
     env["FLASHCLI_SKIP_WEIGHTS"] = "1"
+    # Never capture the daemon on an undrained pipe: a verbose runtime install
+    # (uv progress for a cold cache) can fill it and block the daemon, its
+    # child, and the prepare/install job forever. The daemon's own serve log
+    # under tmp_path/logs keeps the diagnostics.
+    # start_new_session makes the daemon a process-group leader so teardown can
+    # stop the runtime installer (script/uv) with it; otherwise an orphaned
+    # installer keeps the shared uv cache locks and fails the next test.
     proc = subprocess.Popen(
         [str(flashserver_bin), "--config", str(cfg)],
         env=env,
-        stdout=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
         text=True,
+        start_new_session=True,
     )
     return proc, f"http://127.0.0.1:{port}"
+
+
+def _stop_daemon(proc) -> None:
+    """Stop the daemon and every child it spawned (script/uv installs)."""
+    # start_new_session makes pid the process-group id; keep using it after the
+    # leader exits so surviving children are still stopped.
+    pgid = proc.pid
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.wait(timeout=10)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
 
 
 def test_server_apps_list_and_manifest(flashserver_bin, flashcli_bin, cli_env, tmp_path):
@@ -244,11 +278,7 @@ def test_server_apps_list_and_manifest(flashserver_bin, flashcli_bin, cli_env, t
         status, _ = http_json(base + "/api/v1/apps/demo/status")
         assert status == 404
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        _stop_daemon(proc)
         hub.shutdown()
 
 
@@ -297,11 +327,7 @@ def _daemon(flashserver_bin, flashcli_bin, cli_env, tmp_path, hub):
         wait_json(base + "/health", timeout=30)
         yield base
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        _stop_daemon(proc)
 
 
 def test_server_app_prepare_pulls_bundle(flashserver_bin, flashcli_bin, cli_env, tmp_path):
@@ -313,16 +339,10 @@ def test_server_app_prepare_pulls_bundle(flashserver_bin, flashcli_bin, cli_env,
         status, body = http_json(base + "/api/v1/apps/demo/prepare", {"version": "1.0.0"})
         assert status == 202, body
         job_id = body["job_id"]
-        # A cold uv/venv cache can make the first prepare slower than a warm
-        # run; leave enough headroom without hiding a real hang.
-        deadline = time.time() + 120
-        state = ""
-        while time.time() < deadline:
-            _, job = http_json(f"{base}/api/v1/jobs/{job_id}")
-            state = job.get("state", "")
-            if state in ("done", "failed"):
-                break
-            time.sleep(0.2)
+        # A cold uv/venv cache on a slow link (the first prepare builds the whole
+        # [infer] stack) needs more than the old 120 s budget; keep a generous
+        # but still bounded wait so a real hang fails the test.
+        state, job = _wait_job(base, job_id, timeout=300)
         assert state == "done", job.get("error") or job
         _assert_job_events_name_model(job, MODEL, BUNDLE)
 
@@ -331,11 +351,7 @@ def test_server_app_prepare_pulls_bundle(flashserver_bin, flashcli_bin, cli_env,
         _assert_public_model(st["models"][0], MODEL)
         assert st["models"][0]["prepared"] is True
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        _stop_daemon(proc)
         hub.shutdown()
 
 
