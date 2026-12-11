@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"github.com/aodianyun/flashcli/go/internal/ref"
 	"github.com/aodianyun/flashcli/go/internal/serveopts"
 )
@@ -80,6 +82,11 @@ type instance struct {
 	// so two applications using the same bundle do not kill each other's model.
 	owners       map[string]struct{}
 	capabilities []string
+	// health is the last admission snapshot read from the child's /health (or
+	// updated from its response headers). healthAt is when it was recorded.
+	health      modelrun.ServeHealth
+	healthAt    time.Time
+	healthKnown bool
 }
 
 // ownerModel marks a legacy admin/model-page instance. The daemon no longer
@@ -312,6 +319,11 @@ func (m *Manager) load(ctx context.Context, refStr string, progress func(phase, 
 		ref: refStr, process: proc, loadedAt: time.Now().UTC(),
 		capabilities: append([]string(nil), bundle.Capabilities...),
 	}
+	if health, err := readServeHealth(ctx, proc); err == nil {
+		inst.health = health
+		inst.healthAt = time.Now()
+		inst.healthKnown = true
+	}
 	m.mu.Lock()
 	if existing, ok := m.instances[refStr]; ok {
 		info := infoFor(existing)
@@ -388,6 +400,18 @@ func infoFor(inst *instance) InstanceInfo {
 		PID: inst.process.PID(), LoadedAt: inst.loadedAt,
 		Capabilities: append([]string(nil), inst.capabilities...),
 	}
+}
+
+// readServeHealth reads the admission snapshot from a serve child. Backends
+// that do not publish /health (native/script) report no snapshot.
+func readServeHealth(ctx context.Context, proc ServeProcess) (modelrun.ServeHealth, error) {
+	reporter, ok := proc.(modelrun.HealthReporter)
+	if !ok {
+		return modelrun.ServeHealth{}, errors.New("serve process does not report health")
+	}
+	hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return reporter.Health(hctx)
 }
 
 // Claim registers an owner on an already resident model without starting one.
@@ -475,6 +499,139 @@ func (m *Manager) Endpoint(refStr string) (string, bool) {
 		return "", false
 	}
 	return inst.process.Endpoint(), true
+}
+
+// Health returns the cached admission snapshot when it is fresh enough to
+// fast-fail without asking the child.
+func (m *Manager) Health(refStr string) (modelrun.ServeHealth, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.instances[refStr]
+	if !ok || !inst.healthKnown || time.Since(inst.healthAt) > 2*time.Second {
+		return modelrun.ServeHealth{}, false
+	}
+	return inst.health, true
+}
+
+// ProbeHealth refreshes the admission snapshot from the child's /health.
+func (m *Manager) ProbeHealth(ctx context.Context, refStr string) (modelrun.ServeHealth, bool) {
+	m.mu.Lock()
+	inst := m.instances[refStr]
+	m.mu.Unlock()
+	if inst == nil || inst.process == nil || !inst.process.Running() {
+		return modelrun.ServeHealth{}, false
+	}
+	health, err := readServeHealth(ctx, inst.process)
+	if err != nil {
+		return modelrun.ServeHealth{}, false
+	}
+	m.mu.Lock()
+	if cur := m.instances[refStr]; cur == inst {
+		inst.health = health
+		inst.healthAt = time.Now()
+		inst.healthKnown = true
+	}
+	m.mu.Unlock()
+	return health, true
+}
+
+// InferenceBusy reports whether the serve host still has running or queued
+// gated work. It uses a fresh cache when possible, otherwise a short probe; an
+// unreachable child reports not busy so the caller can stop a dead process.
+func (m *Manager) InferenceBusy(refStr string) bool {
+	m.mu.Lock()
+	inst := m.instances[refStr]
+	fresh := inst != nil && inst.healthKnown && time.Since(inst.healthAt) < 2*time.Second
+	var health modelrun.ServeHealth
+	if fresh {
+		health = inst.health
+	}
+	m.mu.Unlock()
+	if !fresh {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		probed, ok := m.ProbeHealth(ctx, refStr)
+		cancel()
+		if !ok {
+			return false
+		}
+		health = probed
+	}
+	if health.State != "" {
+		return health.State != "idle"
+	}
+	return health.ActiveTasks > 0 || health.QueueDepth > 0 || health.InFlight > 0
+}
+
+// RecordHealthHeaders updates the cached snapshot from a proxied response.
+// It keeps fast-fail data fresh without polling every resident.
+func (m *Manager) RecordHealthHeaders(refStr string, header http.Header) {
+	active, aerr := strconv.Atoi(header.Get("X-Flashcli-Active-Tasks"))
+	queued, qerr := strconv.Atoi(header.Get("X-Flashcli-Queue-Depth"))
+	if aerr != nil || qerr != nil {
+		return
+	}
+	health := modelrun.ServeHealth{ActiveTasks: active, QueueDepth: queued}
+	if max, err := strconv.Atoi(header.Get("X-Flashcli-Queue-Max")); err == nil {
+		health.QueueMax = max
+	}
+	if inFlight, err := strconv.Atoi(header.Get("X-Flashcli-In-Flight")); err == nil {
+		health.InFlight = inFlight
+	}
+	if state := header.Get("X-Flashcli-State"); state != "" {
+		health.State = state
+	}
+	if idle := header.Get("X-Flashcli-Idle"); idle != "" {
+		health.Idle = idle == "1"
+	}
+	m.mu.Lock()
+	if inst := m.instances[refStr]; inst != nil {
+		health.GatedRoutes = inst.health.GatedRoutes
+		health.QueueMax = max(health.QueueMax, inst.health.QueueMax)
+		health.InferenceBusy = health.ActiveTasks > 0
+		inst.health = health
+		inst.healthAt = time.Now()
+		inst.healthKnown = true
+	}
+	m.mu.Unlock()
+}
+
+// Drain asks the serve host to stop accepting new requests while in-flight
+// work finishes. Returns an error when the host does not expose the control
+// endpoint (older bundle package) or is unreachable.
+func (m *Manager) Drain(ctx context.Context, refStr string) error {
+	return m.serveControl(ctx, refStr, "/__flashcli/drain")
+}
+
+// Resume clears a drain when the stop decision was abandoned.
+func (m *Manager) Resume(ctx context.Context, refStr string) error {
+	return m.serveControl(ctx, refStr, "/__flashcli/resume")
+}
+
+func (m *Manager) serveControl(ctx context.Context, refStr, path string) error {
+	m.mu.Lock()
+	inst := m.instances[refStr]
+	m.mu.Unlock()
+	if inst == nil || inst.process == nil || !inst.process.Running() {
+		return errors.New("serve process is not running")
+	}
+	if _, ok := inst.process.(modelrun.HealthReporter); !ok {
+		return errors.New("serve process does not support drain control")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodPost, inst.process.Endpoint()+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s HTTP %d", path, resp.StatusCode)
+	}
+	return nil
 }
 
 // Close stops all resident models.
@@ -621,15 +778,12 @@ func (m *Manager) checkCapacityLocked(ctx context.Context, b BundleInfo) error {
 type BundleInfo struct {
 	Name         string
 	RunOnly      bool
+	EngineServe  bool
 	MinVRAMMiB   int64
 	MinRAMMiB    int64
 	GPUCount     int
 	ServeOptions []serveopts.Spec
 	Capabilities []string
-	// InferenceConcurrency is the manifest serve.concurrency for a Python engine
-	// serve entry (0 = not host-managed, e.g. native or script). The gateway
-	// queues only when it is exactly 1; > 1 is admitted by the bundle's gate.
-	InferenceConcurrency int
 	// Manifest is the raw parsed manifest, used by scheduler placement.
 	Manifest *manifest.Manifest
 }
@@ -651,37 +805,18 @@ func inspectBundle(refStr string) (BundleInfo, error) {
 		return BundleInfo{}, err
 	}
 	resourceNeeds := m.Resources()
+	serveSpec := m.EntryFor("serve", variant)
 	return BundleInfo{
-		Name:                 m.Name,
-		RunOnly:              m.EntryFor("serve", variant) == nil,
-		MinVRAMMiB:           resourceNeeds.MinVRAMMiB,
-		MinRAMMiB:            resourceNeeds.MinRAMMiB,
-		GPUCount:             resourceNeeds.GPUCount,
-		ServeOptions:         serveopts.FromManifest(m, variant),
-		Capabilities:         m.ServeCapabilities(),
-		InferenceConcurrency: inferenceConcurrency(m, variant),
-		Manifest:             m,
+		Name:         m.Name,
+		RunOnly:      serveSpec == nil,
+		EngineServe:  serveSpec != nil && serveSpec.Kind == "python" && serveSpec.Mode == "engine",
+		MinVRAMMiB:   resourceNeeds.MinVRAMMiB,
+		MinRAMMiB:    resourceNeeds.MinRAMMiB,
+		GPUCount:     resourceNeeds.GPUCount,
+		ServeOptions: serveopts.FromManifest(m, variant),
+		Capabilities: m.ServeCapabilities(),
+		Manifest:     m,
 	}, nil
-}
-
-// inferenceConcurrency returns the manifest serve.concurrency for a Python
-// engine serve entry. The gateway uses it only when the value is exactly 1;
-// native/script serves own their concurrency and return 0.
-func inferenceConcurrency(m *manifest.Manifest, variant string) int {
-	if m == nil {
-		return 0
-	}
-	spec := m.EntryFor("serve", variant)
-	if spec == nil {
-		return 0
-	}
-	if spec.Kind != "" && spec.Kind != "python" {
-		return 0
-	}
-	if spec.Mode != "engine" {
-		return 0
-	}
-	return spec.EffectiveServeConcurrency()
 }
 
 // startFailureDetail adds the elapsed time and the child's last log line to a

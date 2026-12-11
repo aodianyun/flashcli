@@ -25,7 +25,14 @@ type Config struct {
 	ResidentStartWaitSeconds    int    `json:"resident_start_wait_seconds,omitempty"`
 	ResidentStartTimeoutSeconds int    `json:"resident_start_timeout_seconds,omitempty"`
 	QueueTimeoutSeconds         int    `json:"queue_timeout_seconds,omitempty"`
+	PlacementWaitSeconds        int    `json:"placement_wait_seconds,omitempty"`
+	InferenceWaitSeconds        int    `json:"inference_wait_seconds,omitempty"`
 	QueueMax                    int    `json:"queue_max,omitempty"`
+	InferenceQueueMax           int    `json:"inference_queue_max,omitempty"`
+	NonGatedTimeoutSeconds      int    `json:"non_gated_timeout_seconds,omitempty"`
+	MinResidencySeconds         int    `json:"min_residency_seconds,omitempty"`
+	StarvationSeconds           int    `json:"starvation_seconds,omitempty"`
+	SwitchCooldownSeconds       int    `json:"switch_cooldown_seconds,omitempty"`
 	AutoPull                    *bool  `json:"auto_pull,omitempty"`
 	CPUFallback                 string `json:"cpu_fallback,omitempty"`
 }
@@ -50,8 +57,29 @@ func (c Config) Validate() error {
 	if c.QueueTimeoutSeconds < 0 {
 		return fmt.Errorf("queue_timeout_seconds must be >= 0")
 	}
+	if c.PlacementWaitSeconds < 0 {
+		return fmt.Errorf("placement_wait_seconds must be >= 0")
+	}
+	if c.InferenceWaitSeconds < 0 {
+		return fmt.Errorf("inference_wait_seconds must be >= 0")
+	}
 	if c.QueueMax < 0 {
 		return fmt.Errorf("queue_max must be >= 0")
+	}
+	if c.InferenceQueueMax < 0 {
+		return fmt.Errorf("inference_queue_max must be >= 0")
+	}
+	if c.NonGatedTimeoutSeconds < 0 {
+		return fmt.Errorf("non_gated_timeout_seconds must be >= 0")
+	}
+	if c.MinResidencySeconds < 0 {
+		return fmt.Errorf("min_residency_seconds must be >= 0")
+	}
+	if c.StarvationSeconds < 0 {
+		return fmt.Errorf("starvation_seconds must be >= 0")
+	}
+	if c.SwitchCooldownSeconds < 0 {
+		return fmt.Errorf("switch_cooldown_seconds must be >= 0")
 	}
 	switch c.CPUFallback {
 	case "", "no-gpu-runtime", "disabled":
@@ -120,8 +148,29 @@ func applyRuntimeConfig(s *Server, cfg Config) {
 	if cfg.QueueTimeoutSeconds > 0 {
 		s.QueueTimeoutSeconds = cfg.QueueTimeoutSeconds
 	}
+	if cfg.PlacementWaitSeconds > 0 {
+		s.QueueTimeoutSeconds = cfg.PlacementWaitSeconds
+	}
+	if cfg.InferenceWaitSeconds > 0 {
+		s.InferenceWaitSeconds = cfg.InferenceWaitSeconds
+	}
 	if cfg.QueueMax > 0 {
 		s.QueueMax = cfg.QueueMax
+	}
+	if cfg.InferenceQueueMax > 0 {
+		s.InferenceQueueMax = cfg.InferenceQueueMax
+	}
+	if cfg.NonGatedTimeoutSeconds > 0 {
+		s.NonGatedTimeoutSeconds = cfg.NonGatedTimeoutSeconds
+	}
+	if cfg.MinResidencySeconds > 0 {
+		s.MinResidencySeconds = cfg.MinResidencySeconds
+	}
+	if cfg.StarvationSeconds > 0 {
+		s.StarvationSeconds = cfg.StarvationSeconds
+	}
+	if cfg.SwitchCooldownSeconds > 0 {
+		s.SwitchCooldownSeconds = cfg.SwitchCooldownSeconds
 	}
 	if cfg.AutoPull != nil {
 		s.AutoPull = *cfg.AutoPull

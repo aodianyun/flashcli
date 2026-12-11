@@ -851,16 +851,24 @@ func (s *Server) stopResident(ctx context.Context, refStr string) error {
 	return nil
 }
 
-// waitDrained waits for active leases to finish. A ready resident with no
-// leases is already drained and may be stopped by the caller.
+// waitDrained waits for active leases and serve-host background work to
+// finish. A ready resident with no leases and no running/queued task is already
+// drained and may be stopped by the caller.
 func (s *Server) waitDrained(ctx context.Context, refStr string, timeout time.Duration) bool {
-	if s.Scheduler == nil {
+	if s.Scheduler == nil && s.Manager == nil {
 		return true
 	}
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	for !s.Scheduler.Drained(refStr) {
+	for {
+		drained := s.Scheduler == nil || s.Scheduler.Drained(refStr)
+		if drained && s.Manager != nil {
+			drained = !s.Manager.InferenceBusy(refStr)
+		}
+		if drained {
+			return true
+		}
 		if time.Now().After(deadline) {
 			return false
 		}
@@ -870,7 +878,6 @@ func (s *Server) waitDrained(ctx context.Context, refStr string, timeout time.Du
 		case <-ticker.C:
 		}
 	}
-	return true
 }
 
 func writeModelBusy(w http.ResponseWriter, modelID, message string) {

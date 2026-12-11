@@ -66,7 +66,7 @@ func (s *flipSource) Storage(context.Context) ([]host.Area, error) { return nil,
 
 func gatewayInspect(caps []string, m *manifest.Manifest) func(string) (BundleInfo, error) {
 	return func(string) (BundleInfo, error) {
-		return BundleInfo{Name: "demo", Manifest: m, Capabilities: caps}, nil
+		return BundleInfo{Name: "demo", EngineServe: true, Manifest: m, Capabilities: caps}, nil
 	}
 }
 

@@ -20,7 +20,14 @@ func TestConfigValidation(t *testing.T) {
 		{"idle", Config{IdleStopSeconds: -1}, "idle_stop_seconds"},
 		{"start wait", Config{ResidentStartWaitSeconds: -1}, "resident_start_wait_seconds"},
 		{"queue timeout", Config{QueueTimeoutSeconds: -1}, "queue_timeout_seconds"},
+		{"placement wait", Config{PlacementWaitSeconds: -1}, "placement_wait_seconds"},
+		{"inference wait", Config{InferenceWaitSeconds: -1}, "inference_wait_seconds"},
 		{"queue max", Config{QueueMax: -1}, "queue_max"},
+		{"inference queue max", Config{InferenceQueueMax: -1}, "inference_queue_max"},
+		{"non gated timeout", Config{NonGatedTimeoutSeconds: -1}, "non_gated_timeout_seconds"},
+		{"min residency", Config{MinResidencySeconds: -1}, "min_residency_seconds"},
+		{"starvation", Config{StarvationSeconds: -1}, "starvation_seconds"},
+		{"switch cooldown", Config{SwitchCooldownSeconds: -1}, "switch_cooldown_seconds"},
 		{"cpu fallback", Config{CPUFallback: "always"}, "cpu_fallback"},
 	}
 	for _, tc := range cases {
@@ -71,5 +78,34 @@ func TestConfigDefaultMaxLoadedIsUnlimited(t *testing.T) {
 	if limited.Manager.opts.MaxLoaded != 2 || limited.Scheduler.opts.MaxLoaded != 2 {
 		t.Fatalf("configured limit = manager %d scheduler %d, want 2",
 			limited.Manager.opts.MaxLoaded, limited.Scheduler.opts.MaxLoaded)
+	}
+}
+
+func TestApplyRuntimeConfigSplitsAdmissionSettings(t *testing.T) {
+	s := &Server{}
+	applyRuntimeConfig(s, Config{
+		QueueTimeoutSeconds:    30,
+		PlacementWaitSeconds:   120,
+		InferenceWaitSeconds:   25,
+		InferenceQueueMax:      12,
+		NonGatedTimeoutSeconds: 20,
+		MinResidencySeconds:    70,
+		StarvationSeconds:      80,
+		SwitchCooldownSeconds:  90,
+	})
+	if s.QueueTimeoutSeconds != 120 || s.InferenceWaitSeconds != 25 {
+		t.Fatalf("waits = placement %d inference %d", s.QueueTimeoutSeconds, s.InferenceWaitSeconds)
+	}
+	if s.InferenceQueueMax != 12 || s.NonGatedTimeoutSeconds != 20 {
+		t.Fatalf("bounds = queue %d non-gated %d", s.InferenceQueueMax, s.NonGatedTimeoutSeconds)
+	}
+	if s.MinResidencySeconds != 70 || s.StarvationSeconds != 80 || s.SwitchCooldownSeconds != 90 {
+		t.Fatalf("preemption = %d/%d/%d", s.MinResidencySeconds, s.StarvationSeconds, s.SwitchCooldownSeconds)
+	}
+
+	legacy := &Server{}
+	applyRuntimeConfig(legacy, Config{QueueTimeoutSeconds: 33})
+	if legacy.QueueTimeoutSeconds != 33 {
+		t.Fatalf("legacy placement wait = %d", legacy.QueueTimeoutSeconds)
 	}
 }

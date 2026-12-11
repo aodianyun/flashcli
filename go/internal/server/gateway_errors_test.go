@@ -117,6 +117,12 @@ func TestPrepareGatewayErrorBranches(t *testing.T) {
 		t.Fatalf("run-only = %+v", fail)
 	}
 
+	s.Inspect = func(string) (BundleInfo, error) { return BundleInfo{EngineServe: false, Manifest: gpuManifest(t)}, nil }
+	if fail := s.prepareGateway(context.Background(), refStr, refStr, "openai.chat"); fail == nil || fail.Code != "model_not_servable" ||
+		!strings.Contains(fail.Message, "not engine") {
+		t.Fatalf("non-engine = %+v", fail)
+	}
+
 	s.Inspect = gatewayInspect(source.caps, gpuManifest(t))
 	s.Scheduler = nil
 	if fail := s.prepareGateway(context.Background(), refStr, refStr, "openai.chat"); fail == nil || fail.Code != "no_placement" {
