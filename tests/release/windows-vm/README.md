@@ -4,7 +4,9 @@ This directory contains the reproducible Hyper-V based acceptance environment fo
 the Windows installer. It creates a clean Windows 11 Enterprise evaluation guest
 with **no WSL**, then runs the installer scenarios against it.
 
-The host WSL installation is never modified: the test guest is isolated.
+The test guest is isolated: the setup scenarios never touch the host WSL
+installation. Only answer-ISO creation uses host WSL, and it installs
+`genisoimage` there if it is missing.
 
 ## Why this design
 
@@ -87,8 +89,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-acceptance.ps1
 - Restores the checkpoint for each scenario, copies the setup/payload, runs the
   phase scripts in the guest, asserts exit codes, and writes evidence plus the
   append-only ledger.
-- Reruns skip every completed scenario; only failed/unfinished scenarios run.
-  Use `-RetryFailed` to rerun a scenario recorded as failed.
+- Reruns skip every scenario recorded as passed; failed/unfinished scenarios
+  run again. Use `-RetryFailed` to rerun scenarios recorded as passed as well.
 - `-ValidateOnly` prints the setup binary's reported version, checkpoints and
   ledger status without elevation or VM changes.
 
@@ -111,7 +113,7 @@ outside git.
 | `flashserver-setup.exe` + bin payload | optional | required |
 | Official App Installer MSIX + x64 dependencies | optional | required |
 | Official WSL MSI | optional | required |
-| Ubuntu rootfs tarball | optional (the installer can download it) | optional |
+| Ubuntu rootfs tarball | optional (required for scenario 06) | optional |
 
 Running the test matrix additionally requires `-SetupExe` and `-PayloadDir`; the
 baseline column describes what `-WithBaseline` needs. `New-AnswerIso.ps1` builds
@@ -226,7 +228,7 @@ install; `scripts/run-acceptance.ps1` restores them before each scenario):
 | `clean-no-wsl-v2` | Windows installed, no WSL, features disabled |
 | `installed-logon` | default install succeeded (WSL runtime + distro + flashserver) |
 | `wsl-ready-logon` | WSL runtime installed, features enabled, no distro |
-| `clean-no-wsl-rootfs` (optional) | clean baseline plus an Ubuntu rootfs tarball at `C:\flashcli-test\ubuntu-rootfs.tar.xz` |
+| `wsl-ready-logon` with `-UbuntuRootfs` | the same checkpoint plus `C:\flashcli-test\ubuntu-rootfs.tar.xz` for scenario 06 |
 
 The `-logon` checkpoints were captured with `AutoAdminLogon=1`, so restoring
 them boots into an interactive `vagrant` session. A checkpoint captured after
@@ -364,8 +366,8 @@ The test procedure used here:
 - **UAC canceled**: approve the single prompt raised by `New-Environment.ps1` or
   `run-acceptance.ps1`; the per-step scripts must be started from an elevated
   PowerShell.
-- **Default Switch not found**: create a NAT switch or pass the correct
-  `-SwitchName`.
+- **Default Switch not found**: create a switch named `Default Switch`; the harness
+  scripts currently hardcode it.
 - **PowerShell Direct fails**: confirm the guest is fully booted, the local
   `vagrant` admin exists, and integration services are running.
 - **OOBE stops**: attach `vmconnect` and complete language/account/network

@@ -5,7 +5,8 @@
 本目录提供 Windows 安装器的可复现 Hyper-V 验收环境：创建一个干净的
 Windows 11 Enterprise 评估版 guest，**不包含 WSL**，然后在该环境中运行安装器场景。
 
-不会修改宿主机的 WSL：测试 guest 完全隔离。
+测试 guest 完全隔离：安装器场景不会修改宿主机的 WSL。只有生成 answer ISO 会使用
+宿主机 WSL，并在缺少 `genisoimage` 时安装它。
 
 ## 设计理由
 
@@ -77,8 +78,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-acceptance.ps1
   `flashserver-embed-windows-amd64.zip`、桌面安装包中获取，或按对应 tag 构建。
 - 为每个场景恢复 checkpoint、复制 setup/payload、在 guest 内执行阶段脚本、
   校验退出码，并写入证据和追加式 ledger。
-- 重跑跳过已完成场景，只跑失败/未完成场景；用 `-RetryFailed` 重跑已记录为
-  失败的场景。
+- 重跑跳过已记录为通过的场景，并重跑失败/未完成场景；用 `-RetryFailed` 连同已记录为
+  通过的场景一起重跑。
 - `-ValidateOnly` 不提权、不改 VM，只打印 setup 二进制报告的版本、checkpoint
   和 ledger 状态。
 
@@ -100,7 +101,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-acceptance.ps1
 | `flashserver-setup.exe` + bin payload | 可选 | 必需 |
 | 官方 App Installer MSIX + x64 依赖 | 可选 | 必需 |
 | 官方 WSL MSI | 可选 | 必需 |
-| Ubuntu rootfs 压缩包 | 可选（安装器可自行下载） | 可选 |
+| Ubuntu rootfs 压缩包 | 可选（场景 06 必需） | 可选 |
 
 运行测试矩阵另外需要 `-SetupExe` 与 `-PayloadDir`；基线列描述
 `-WithBaseline` 所需资源。`New-AnswerIso.ps1` 通过宿主 WSL 生成 answer ISO；
@@ -213,7 +214,7 @@ App Installer、`wsl --status`/`--list` 输出。
 | `clean-no-wsl-v2` | 已安装 Windows，无 WSL，功能关闭 |
 | `installed-logon` | 默认安装成功（WSL 运行时 + 发行版 + flashserver） |
 | `wsl-ready-logon` | WSL 运行时已安装、功能已启用、无发行版 |
-| `clean-no-wsl-rootfs`（可选） | 干净基线 + `C:\flashcli-test\ubuntu-rootfs.tar.xz` |
+| `wsl-ready-logon`（配合 `-UbuntuRootfs`） | 同上，并暂存 `C:\flashcli-test\ubuntu-rootfs.tar.xz` 供场景 06 使用 |
 
 带 `-logon` 的 checkpoint 在 `AutoAdminLogon=1` 时创建，恢复后会直接进入
 `vagrant` 交互式会话；若 checkpoint 是在自动登录计数耗尽后创建，恢复后停在
@@ -334,7 +335,8 @@ Microsoft 签名时，安装器通过 WinGet/Microsoft Store 安装 WSL；否则
 
 - **UAC 被取消**：批准 `New-Environment.ps1` 或 `run-acceptance.ps1` 弹出的
   单次提权请求；分步脚本需要在管理员 PowerShell 中运行。
-- **Default Switch 不存在**：创建 NAT 交换机或传正确的 `-SwitchName`。
+- **Default Switch 不存在**：创建名为 `Default Switch` 的交换机；当前 harness 脚本
+  硬编码该名称。
 - **PowerShell Direct 失败**：确认 guest 已完成启动、`vagrant` 本地管理员存在、
   集成服务运行。
 - **OOBE 停住**：用 `vmconnect` 完成语言/账户/网络提示，再运行等待脚本。

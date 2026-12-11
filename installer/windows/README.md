@@ -66,8 +66,9 @@ UI installer (admin)
 
 The progress page streams the setup engine's recent lines (current step, a
 heartbeat during long WSL waits, and Ubuntu rootfs download progress) and has a
-Cancel button. Cancelling signals the setup engine through its per-run cancel
-file. Ubuntu import is allowed to finish before setup exits; a running Store
+Cancel button. Cancelling signals the setup engine through a per-run temporary
+cancel file. Closing the wizard during setup is intercepted instead of exiting.
+Ubuntu import is allowed to finish before setup exits; a running Store
 operation is left running when its completion is uncertain, and its state is
 saved so a second WSL package installer is not started. If the engine does not
 acknowledge cancellation within five minutes, the wizard leaves it running and
@@ -98,7 +99,8 @@ timeouts and retries. If PowerShell cannot confirm a state, setup uses a
 read-only DISM query; conflicting or unknown results stop installation. DISM
 enables only confirmed disabled features. Exit code 3010 requests a Windows
 restart; setup never restarts Windows. The error dialog points to the full
-`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`; per-run Store diagnostics are
+`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log` (the current run; earlier runs
+are archived as `setup-run-*.log`); per-run Store diagnostics are
 saved as `wsl-store-*.log` in the same directory. Setup does not open a browser
 or download/install an MSI.
 
@@ -124,14 +126,16 @@ which the `flashserver` service user cannot write.
 
 Payload contents: `flashserver-setup.exe` (the WSL setup engine),
 `flashcli-linux-amd64`, `flashserver-linux-amd64`,
-`flashserver-agent-windows-amd64.exe` (installed as `flashserver-agent.exe`), and
+`flashserver-agent-windows-amd64.exe` (installed as `flashserver-agent.exe`),
+`sha256sums.txt` (a build-time subset manifest for the bundled binaries, not a
+full payload manifest), and
 the `flashcli_bundle-*.whl` wheel. The installer is x64-only
 (`ArchitecturesAllowed=x64`) and WSL2 on x64 Windows is amd64, so the arm64 pair
 is not bundled. Setup never downloads runtime binaries; it requires the bundled
 `--bin-dir` payload.
 
 Uninstall asks four optional cleanup checkboxes (model caches, the `flashcli`
-CLI, client settings, and the whole flashcli-desktop WSL distro) and passes them to
+CLI, the client API URL, and the whole flashcli-desktop WSL distro) and passes them to
 `flashserver-setup --uninstall` (`--purge-models`, `--remove-cli`,
 `--purge-settings`, `--purge-distro`). A select-all checkbox toggles all four;
 selecting the distro forces (and disables) the model/CLI options because they

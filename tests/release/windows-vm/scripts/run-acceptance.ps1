@@ -211,7 +211,7 @@ $results = @()
 foreach ($name in $selected) {
     if ($ledger.ContainsKey($name)) {
         $previous = $ledger[$name]
-        if ($previous.status -eq 'PASS' -or -not $RetryFailed) {
+        if ($previous.status -eq 'PASS' -and -not $RetryFailed) {
             "=== $name SKIP (already $($previous.status)) ==="
             $results += [pscustomobject]@{
                 Scenario = $name

@@ -464,7 +464,7 @@
           ]
         },
         "windows": {
-          "description": "Windows packaging: real desktop release build, Inno installer, host-embed zip, metadata/checksum verification, mandatory elevated install smoke.",
+          "description": "Windows packaging: native Windows setup Go tests, real desktop release build, Inno installer, host-embed zip, metadata/checksum verification, mandatory elevated install smoke.",
           "budget_s": 900,
           "platform": "windows",
           "requires": [

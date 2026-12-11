@@ -705,7 +705,10 @@ begin
   ProgressPath := ExpandConstant('{tmp}\flashserver-progress-') +
     IntToStr(SetupGetCurrentProcessId) + '.txt';
   LogPath := StateDir + '\logs\setup.log';
-  CancelPath := StateDir + '\logs\cancel-' +
+  // Keep the cancellation channel outside the state directory: creating
+  // %LOCALAPPDATA%\flashcli-desktop here would suppress the setup engine's
+  // one-time migration from the legacy %LOCALAPPDATA%\FlashServer directory.
+  CancelPath := ExpandConstant('{tmp}\flashcli-cancel-') +
     GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-' +
     IntToStr(SetupGetCurrentProcessId) + '.txt';
   ProbePath := CancelPath + '.probe';
@@ -719,10 +722,9 @@ begin
   end;
   WSLArgs := WSLArgs + CustomDistroArg('') + CustomDistroRootfsArg('');
   if FileExists(CancelPath) or FileExists(ProbePath) or
-     (not ForceDirectories(StateDir + '\logs')) or
      (not SaveStringToFile(ProbePath, 'probe', False)) then
   begin
-    SetupError := 'Cannot create the setup cancellation channel under ' + StateDir + '\logs.';
+    SetupError := 'Cannot create the setup cancellation channel in the temporary directory.';
     Exit;
   end;
   DeleteFile(ProbePath);
