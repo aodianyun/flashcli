@@ -104,7 +104,7 @@ Error envelopes are protocol-specific: chat/completions/responses and Anthropic 
 
 In engine mode bundles must not start their own `uvicorn`/`FastAPI` server.
 
-**Event-loop rule.** Engine-mode handlers run on the host's server event loop. Bundle code MUST NOT block that loop: synchronous inference, decoding, file conversion, or a blocking lock wait inside an HTTP handler (including a `register_routes` override or custom route) MUST be offloaded to a worker thread (for example `run_in_threadpool` / `asyncio.to_thread`) or implemented as non-blocking async work. A wait for a busy resource MUST be bounded and return the documented `429` busy response instead of holding the request indefinitely. A blocked handler stalls `/health`, `/v1/models`, and every other route in the same serve process. Host-owned routes already satisfy this by running gated engine methods on a dedicated inference loop; `register_routes` code runs directly on the server loop and must provide the same isolation.
+**Event-loop rule.** An `async def` handler runs on the host's server event loop; a plain `def` handler is offloaded by Starlette to its threadpool. Never block the server loop inside `async def`: synchronous inference, decoding, file conversion, or a blocking lock wait in a `register_routes` override or custom route MUST be offloaded to a worker thread (`run_in_threadpool` / `asyncio.to_thread`) or implemented as non-blocking async work; a job-scoped custom route should submit its work through `app.state.inference_gate.submit_background`. The host gate already bounds admission for the routes it gates (§4), so do not add a second unbounded gate; if the handler takes an internal lock, bound that wait and return the route's documented `429` busy response instead of holding the request indefinitely. A blocked `async def` handler stalls `/health`, `/v1/models`, and every other route in the same serve process; a blocked `def` handler can exhaust the shared threadpool. Host-owned gated routes already satisfy the loop rule: gated engine calls and host background tasks run on a dedicated inference loop, and the HTTP handler only awaits the result. Metadata methods (`count_tokens`, job list/get/download/delete) are called directly on the server loop; keep them lightweight and non-blocking.
 
 ## 3. Capability declaration (engine mode)
 
@@ -199,7 +199,7 @@ synchronous engine. When all `N` slots are occupied, requests wait or return
 
 ### Per-API concurrency behavior
 
-This async requirement covers host-owned routes. A `register_routes` override or custom route runs on the server event loop; if it performs synchronous engine work or a blocking lock wait, it MUST follow the event-loop rule in §1.3.
+The `N > 1` async-method requirement is about the engine methods declared capabilities require, not the `register_routes` handler. A standard route overridden through `register_routes`, or a custom route the bundle declares as gated, is still gated by the host; an undeclared custom route is bundle-owned. In every case the handler must follow the event-loop rule in §2 and must not add a second unbounded gate.
 
 The gate is **per serve process**. `n` choices, prompt arrays, and other work
 inside one request are sequential; `concurrency` allows different requests to
