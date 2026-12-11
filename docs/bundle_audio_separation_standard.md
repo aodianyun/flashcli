@@ -37,7 +37,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 - The API is OpenAI-*shaped* (resource naming, JSON parameters, error object), but OpenAI has no native audio-separation endpoint; this path and its fields are local extensions, and the design does not imply official OpenAI support.
 - The model MUST provide the semantics defined in §3. Renaming the outputs of a generic vocal/accompaniment separator is **not** conformance; if the capability is missing, the service reports it (§7).
 - Execution is synchronous. v1 defines no streaming response and no asynchronous job or status-polling API. The response `id` identifies the request only; it is not a job id.
-- Audio separation bundles are packaged in **engine mode** and expose this route as a custom route. The host mounts custom routes from `register_routes(app)` ahead of its own routes and keeps the standard routes host-owned. Because the route is not a host capability, it is outside the host inference gate: the bundle MUST validate requests, serialize GPU work, and enforce its own limits, while still following the host's auth and logging behavior described in [bundle_serve_protocols.md](bundle_serve_protocols.md).
+- Audio separation bundles are packaged in **engine mode** and expose this route as a custom route. The host mounts custom routes from `register_routes(app)` ahead of its own routes and keeps the standard routes host-owned. The bundle declares the route as gated (`return [("POST", "/v1/audio/separations")]`), so the host treats it like any other inference route and serializes it through the shared gate; the bundle still validates requests, enforces its own limits, and follows the host's auth and logging behavior described in [bundle_serve_protocols.md](bundle_serve_protocols.md).
 
 ---
 
@@ -374,7 +374,7 @@ Additional requirements:
 - `output_directory` may be created automatically when missing (the directory and its parents only); the service MUST NOT create any directory beneath it.
 - A synchronous request MUST wait until every requested stem is written before returning success.
 - Every returned stem path MUST be a direct child of `output_directory` (`<output_directory>/<stem>.<ext>`). The service MUST NOT synthesize per-request or per-job subdirectories; callers that need isolation pass a distinct `output_directory` for each job and avoid concurrent requests against the same directory. An existing target file may be overwritten.
-- Audio separation is GPU-bound: the bundle SHOULD run one inference at a time per device. The custom route is outside the host inference gate, so serialization is the bundle's responsibility.
+- Audio separation is GPU-bound: the host gate serializes the declared route against other gated routes. The bundle SHOULD still run one inference at a time per device internally (for work it starts itself) and MUST enforce its own request limits.
 - `voice` MUST NOT contain singing or harmonies; `ambience` MUST contain all remaining sound without instrument-level classification.
 - If the model cannot meet the speech-versus-singing requirement, report `unsupported_separation_capability`; never silently downgrade and return a semantically wrong stem.
 - If the model does not support `prompt`, ignore it rather than returning a parameter error.
@@ -432,6 +432,7 @@ Additional requirements:
 - [ ] Execution is synchronous: no streaming, no async job id, and success waits for all requested stems.
 - [ ] Local paths are confined, URL fetches are SSRF-guarded, and size/duration/timeout caps are enforced.
 - [ ] On the flashserver gateway the service works with `?model=` stripped; no `model` field exists in the body or the response.
+- [ ] `register_routes` declares the inference route as request-gated (`return [("POST", "/v1/audio/separations")]`), so the host serializes it with other gated routes.
 - [ ] The published tree passes `flashcli bundle validate` and the checklist above through `flashcli serve`.
 
 ---

@@ -4,7 +4,7 @@
 
 > **类别补充。** 通用 manifest、目录结构、权重、运行时与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）为准；本页只补充 OCR 专有要求。
 >
-> **网关透传。** OCR bundle 使用 `format_version: 4`、engine 模式、`ServeEngine`，并通过 `register_routes(app)` 提供原生 `/v1/ocr`、`/v1/ocr/batch`、`/v1/ocr/info` 路由。为加入 `ocr` 扩展和 OCR 专有流式语义，bundle 还会覆盖注册 `/v1/chat/completions` 和 `/v1/responses`；这些覆盖路由优先于 host 默认路由，并自行负责解析/SSE/错误形状。host 基础路由仍由 host 持有。flashserver `/v1` 网关会把这些路径透传到模型 serve 端点，因此同一个 base URL 同时暴露标准 OpenAI 路由和原生 OCR 路由。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
+> **网关透传。** OCR bundle 使用 `format_version: 4`、engine 模式、`ServeEngine`，并通过 `register_routes(app)` 提供原生 `/v1/ocr`、`/v1/ocr/batch`、`/v1/ocr/info` 路由。为加入 `ocr` 扩展和 OCR 专有流式语义，bundle 还会覆盖注册 `/v1/chat/completions` 和 `/v1/responses`；这些覆盖路由优先于 host 默认路由，保留标准路径的槽位分类，并自行负责解析/SSE/错误形状。host 基础路由仍由 host 持有。flashserver `/v1` 网关会把这些路径透传到模型 serve 端点，因此同一个 base URL 同时暴露标准 OpenAI 路由和原生 OCR 路由。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
 >
 > **通用规则不重复。** manifest/目录/entry/运行时/权重/发布规则见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)；engine 模式的 host 行为（标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。本文只补充 OCR 专有路由、schema、限制和验收。
 
@@ -148,7 +148,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080 --api-key <key>
 
 通用 manifest schema、entry、依赖和权重见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)。这里只列 OCR 专有的 serve_options 和资源要求。
 
-- `entry.serve.capabilities` MUST 包含 `openai.chat` 和 `openai.responses`，网关才会路由被覆盖的 chat/responses 路径。不需要单独的 OCR capability；`/v1/ocr*` 是自定义路径。
+- `entry.serve.capabilities` MUST 包含 `openai.chat` 和 `openai.responses`，网关才会路由被覆盖的 chat/responses 路径。不需要单独的 OCR capability；`/v1/ocr*` 是自定义路径。`register_routes` MUST 把推理类自定义路由声明为 request 级门控，例如 `return [("POST", "/v1/ocr"), ("POST", "/v1/ocr/batch")]`；`/v1/ocr/info`（GET）是元数据，不占槽。
 
 ### 4.3 统一的 serve_options（所有 OCR bundle 必须提供，名字与语义一致）
 
@@ -213,7 +213,7 @@ class ServeEngine(OcrServeEngine):
 
 - `model_id` / `load` / `warmup` / `chat` / `chat_stream`（flashcli
   `ServeEngine` 协议）；
-- `register_routes(app)`：鉴权、日志、FIFO 队列、全部 HTTP 路由；
+- `register_routes(app)`：全部 OCR HTTP 路由及其请求/响应接线；鉴权、日志和共享门控准入由 host 负责；
 - 请求解析、结果塑形、SSE、批量与错误处理。
 
 ### 5.2 后端契约
@@ -504,7 +504,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 7 | `/v1/ocr/batch` | 顺序/id/格式正确；单项失败隔离；`skipped` 语义 |
 | 8 | 本地路径 | 绝对/相对/`file://` 成功；root 外与关闭时 400 |
 | 9 | 错误与限制 | 无图、超大图、私网 URL、tools、n>1、坏 JSON |
-| 10 | 并发/排队 | 单槽位串行；超过队列 503 |
+| 10 | 并发/排队 | host gate 串行化声明路由；队满 `429 queue_full`，超时 `429 rate_limit_exceeded` |
 | 11 | 精度 | 与 `flashcli run` / 优化回执逐行一致 |
 | 12 | 包内容 | 无权重、无校准数据、无测试图片/缓存；`.so` 为必需最小集 |
 | 13 | 清理 | 运行缓存、日志、`__pycache__` 不进包 |

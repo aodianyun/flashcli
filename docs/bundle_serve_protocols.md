@@ -96,13 +96,15 @@ In engine mode the host always provides the following; bundles do not implement 
 
 A bundle may register a standard path through `register_routes` to **override** the host default (for example OCR chat/responses with an `ocr` extension, ASR transcription with richer response shapes, or video chat/responses with an `erase` extension). The override owns that path's request parsing, SSE and error shape; host auth/logging middleware still applies. The host base routes remain host-owned. The reserved host-owned routes in §1.2 cannot be overridden; bundles must not register them.
 
+**Gating class is decided by path, not by how the route was registered.** An overridden standard path keeps that standard route's class automatically; the host holds its slot for the request (or the whole SSE stream). A custom path is not gated unless `register_routes` declares it by returning a list of `(method, path)` or `(method, path, hold)` tuples, where `hold` is `request` (default) or `job`. `request` routes are gated by the host for the HTTP request; `job` routes are gated by the bundle's worker, which holds the slot from job start to terminal state through `app.state.inference_gate.submit_background` and maps a `GpuQueueFullError` to `429 queue_full`. Declared routes are validated at startup: a declaration that was not registered fails the serve start. Only the submit method (normally `POST`) is gated; status, list, download, and cancel methods are not.
+
 Error envelopes are protocol-specific: **OpenAI routes (chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music) return the top-level `{"error": {"message", "type", "param", "code"}}` object**; Anthropic routes keep the Anthropic shape (`{"type": "error", "error": {"type", "message"}}`); a custom `register_routes` route owns its own error shape.
 
 - `type` has exactly three values: `invalid_request_error` (4xx), `rate_limit_error` (429), `server_error` (5xx).
 - A body that is not a JSON object (empty / array / `null` / invalid JSON) → `400` with `code: null` and `param: null` — what OpenAI itself returns for an unparsable body — **no longer FastAPI's `422 {"detail": [...]}`**, and the request body's `input` is **not** echoed back. This covers body parsing only; route-level validation of a well-formed body returns its own code and may set `param`.
 - `500` messages are fixed strings: no exception text, path or traceback ever reaches the client; details go to the log.
 - Every response, including `4xx`/`5xx`, carries `X-Request-ID` matching the log line.
-- A busy inference slot returns `429` (`type: rate_limit_error`, `code: rate_limit_exceeded`, `Retry-After`). This is a deliberate deviation from OpenAI's own overload signal (`503 service_unavailable_error` / `server_is_overloaded`): `429` lets SDKs raise `RateLimitError` so callers can retry instead of seeing an `InternalServerError`.
+- A busy inference slot returns `429` (`type: rate_limit_error`; `code: rate_limit_exceeded` when the wait times out, `code: queue_full` when the bounded queue is full; `Retry-After`). This is a deliberate deviation from OpenAI's own overload signal (`503 service_unavailable_error` / `server_is_overloaded`): `429` lets SDKs raise `RateLimitError` so callers can retry instead of seeing an `InternalServerError`.
 - Declared-but-unimplemented host endpoints return `501` with `type: server_error` and `code: not_implemented` (`capability_not_implemented` for planned capabilities).
 
 ## 2. Ownership (engine mode)
@@ -165,7 +167,17 @@ In engine mode bundles must not start their own `uvicorn`/`FastAPI` server.
 | `anthropic.models` | `GET /v1/models` (with `anthropic-version`); `GET /v1/models/{id}` | `model_id` |
 
 `/health`, `GET /v1/models`, and `GET /v1/models/{id}` are always available in
-engine mode.
+engine mode. `/health` also reports the admission snapshot used by flashserver:
+`state` (`idle`/`busy`/`draining`), `idle`, `in_flight_requests` (all HTTP
+requests except `/health` and the `/v1/models*` metadata reads, plus open
+realtime WebSocket connections, including non-gated work), `active_tasks`
+(running gated tasks), `queue_depth` (waiting tasks, including admitted
+background jobs), `queue_max`, the current `inference_busy`/holder, and
+`gated_routes` (the request-scoped `{method, path}` set). `POST
+/__flashcli/drain` stops accepting new requests while in-flight work finishes
+(`503` for HTTP, WebSocket close `1013`); `POST /__flashcli/resume` clears it.
+The same counters are returned in the `X-Flashcli-*` response headers so a
+gateway can fast-fail a full queue without polling.
 
 Declaring a capability requires every engine method listed for it. In
 particular, `openai.videos` requires `create_video`, `list_videos`,
@@ -186,10 +198,14 @@ class ServeEngine:
     def warmup(self, spec: str | None) -> None: ...
 ```
 
-All host-owned inference routes share one gate sized by `serve.concurrency`.
-With `N > 1`, async engine methods (`chat_async`, async `embed` / `transcribe` /
-`speech` / `generate_images` / video, audio, and music job methods) can overlap. Sync gated methods are
-**rejected** when `N > 1`; use `N = 1` for a synchronous engine.
+Every gated route shares one bounded FIFO task queue and one gate sized by
+`serve.concurrency`: host-owned routes, standard routes overridden through
+`register_routes`, and custom routes the bundle declares as gated. A task that
+can start takes a slot immediately; otherwise it waits in FIFO order (it holds a
+queue position, not a slot). `queue_max` (default `16`) bounds waiters and
+`FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` (default `30`) bounds a synchronous wait; a full queue returns
+`429 queue_full`, and a timed-out waiter returns `429 rate_limit_exceeded`, both
+with `Retry-After: 5`. With `N > 1`, async engine methods can overlap.
 
 ### Concurrency requirements (`serve.concurrency > 1`)
 
@@ -231,13 +247,21 @@ overlap.
 | `GET/DELETE /v1/videos*`, `/v1/videos/{id}/content` | no | — | Job metadata/download; engine background work is outside the gate |
 | `POST /v1/audios`, `POST /v1/music` | yes | `create_audio` / `create_music` | Only the create call is gated |
 | `GET/DELETE /v1/audios*`, `/v1/music*` (including `/content`) | no | — | Job metadata/download |
-| `WS /v1/realtime` | yes | `realtime_session` or `chat_async` | One slot per `response.create`; `N > 1` allows multiple sessions |
+| `WS /v1/realtime` | yes | `realtime_session` or `chat_async` | One slot per `response.create`; the connection itself holds no slot; `N > 1` allows multiple sessions |
 | `POST /v1/messages/count_tokens` | no | `count_tokens` | Metadata operation |
-| `register_routes` custom endpoints | no | Bundle-owned | Not gated |
+| Standard path overridden via `register_routes` | yes | bundle handler | Keeps the standard route's class; the host gates the request/stream |
+| Custom path declared `request` | yes | bundle handler | Declared from `register_routes`; host gates the request |
+| Custom path declared `job` | yes | bundle worker | Submit returns `202`/`queued`; the worker holds the slot until the job reaches a terminal state |
+| Custom path not declared | no | Bundle-owned | The bundle manages its own GPU admission |
 | `load` / `warmup` | no | — | Called once by the host before serving |
 `/health`, `/v1/models`, `count_tokens`, and video/audio/music
 list/get/download/delete are metadata operations and do not take an inference
-slot; job creation does.
+slot; job creation does. A realtime WebSocket connection also does not take a
+slot by itself: each `response.create` acquires one and releases it when that
+response finishes, so an idle session keeps the connection but not the GPU.
+flashserver holds a scheduler lease for the connection, so idle stop or LRU
+eviction does not close an open session. Custom WebSocket routes are not
+supported; use `/v1/realtime`.
 
 `chat` / `chat_stream` are required only when declaring a chat-based capability
 (`openai.chat`, `openai.completions`, `openai.responses`, `anthropic.messages`)
@@ -542,7 +566,8 @@ returns the Anthropic shape with `anthropic-version`.
 
 - Legacy manifests without `serve.capabilities` keep only `openai.chat`.
 - `[]` keeps only health/models; no inference routes.
-- `register_routes` custom endpoints are not gated.
+- A standard path overridden by `register_routes` keeps its standard gating class.
+- A custom path is gated only when `register_routes` declares it (see §1.3); undeclared custom paths are bundle-owned.
 - Unknown capability IDs fail validation.
 - Script and native serve entries do not use this gating model; they own their
   own endpoints.
@@ -551,7 +576,7 @@ returns the Anthropic shape with `anthropic-version`.
 
 ```bash
 flashcli bundle validate <bundle-or-dist>
-pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serve_realtime.py tests/unit/serve/test_serve_concurrency.py tests/unit/serve/test_serve_audio_music_jobs.py
+pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serve_realtime.py tests/unit/serve/test_serve_concurrency.py tests/unit/serve/test_serve_gate_queue.py tests/unit/serve/test_serve_audio_music_jobs.py
 
 # Real bundle acceptance: builds llm/code/anthropic/asr/tts/audio/image/video/audiogen/legacy fixtures,
 # starts each through flashcli-bundle.infer serve, and exercises real sockets.

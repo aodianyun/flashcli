@@ -149,7 +149,11 @@ lives under `$FLASHCLI_HOME/flashserver/` (`serve-options.json`, `preload.json`,
   a **bundle-owned custom route** (`register_routes`): the gateway selects the
   model from the body or `?model=`, strips that selector, and forwards the
   method, path, body, SSE, and binary response unchanged. Custom paths are not
-  capability-gated; the bundle decides whether the route exists.
+  capability-gated; the bundle decides whether the route exists. A custom route
+  that uses the GPU is declared gated by `register_routes` (`(method, path)` for
+  a request, `(method, path, "job")` for a job); the serve host then schedules it
+  through the same FIFO queue and slots as standard inference routes. Standard
+  paths overridden by `register_routes` keep their gating class automatically.
 - **Host-owned extension job APIs** are documented, model-agnostic job routes
   such as audio/music generation. They follow the qualification rules in
   [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)

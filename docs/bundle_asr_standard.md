@@ -13,7 +13,7 @@ This specification applies to any local ASR model. `qwen3-asr-1.7b` and `moss-tr
 >
 > **FlashCLI integration.** A new ASR bundle uses `format_version: 4`. It may use either form:
 >
-> - **engine mode (full contract)**: use `register_routes(app)` for `/v1/audio/transcriptions` and `/v1/audio/spec`; translations are outside this specification (see §12.2). Custom routes take priority over the host defaults. The host's default `ServeEngine.transcribe` route only exposes the standard OpenAI transcription subset, not the richer contract below;
+> - **engine mode (full contract)**: use `register_routes(app)` for `/v1/audio/transcriptions` and `/v1/audio/spec`; translations are outside this specification (see §12.2). The override takes priority over the host default and keeps the standard route's inference-slot class, so concurrent transcription requests are admitted by the host gate (`429` when the queue is full or the wait times out). The host's default `ServeEngine.transcribe` route only exposes the standard OpenAI transcription subset, not the richer contract below;
 > - **script mode**: the bundle owns the HTTP server and implements the complete contract below.
 >
 > Declare `openai.audio.transcriptions` in `entry.serve.capabilities`; `/v1/audio/translations` is outside this specification (§12.2).
@@ -562,6 +562,8 @@ Uniform OpenAI shape:
 | `audio_too_long` | 413 | Exceeds `max_audio_seconds` or `max_timestamped_audio_seconds` |
 | `unsupported_parameter` | 422 | Request value not in `values` enum and `on_unsupported=reject`; `support=unsupported` and `on_unsupported=reject`; `strict=true` upgrades `degrade`; streaming request |
 | `inference_failed` | 500 | Model exception; **stack traces are not passed through** |
+| `rate_limit_exceeded` | 429 | Host inference slot wait timed out (`Retry-After: 5`) |
+| `queue_full` | 429 | Host inference queue is full (`Retry-After: 5`) |
 | `model_overloaded` | 503 | Queue full (reserved) |
 
 ---

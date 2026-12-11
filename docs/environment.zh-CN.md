@@ -258,7 +258,9 @@ engine 模式**不**设置 `FLASHCLI_CHECKPOINT`（权重经 `RunEngine.load(...
 | `HF_DATASETS_OFFLINE` | `1`（host 设置） | 同上（`datasets`）。 |
 | `FLASHCLI_SERVE_LOG_LEVEL` | `INFO` | `flashcli serve` 应用日志级别。 |
 | `FLASHCLI_UVICORN_LOG_LEVEL` | `info` | Uvicorn 日志级别。 |
-| `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` | `0` | 引擎忙时等待空闲推理槽位的最长秒数；超时返回 `429`（`0` = 忙时立即失败）。 |
+| `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` | `30` | 引擎忙时等待空闲推理槽位的最长秒数；超时返回 `429`（`0` = 忙时立即失败）。flashserver 启动 resident 时注入自己的 `inference_wait_seconds`（默认 `30`）。 |
+| `FLASHCLI_SERVE_QUEUE_MAX` | `16` | 等待推理槽位的任务上限；队满返回 `429 queue_full`。flashserver 启动 resident 时注入自己的 `inference_queue_max`。 |
+| `FLASHCLI_SERVE_DRAIN_SEC` | `10` | 关闭时 serve host 等待运行中门控任务结束的最长秒数。 |
 
 ## 内部（entry 代码不要依赖）
 

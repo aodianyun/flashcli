@@ -50,7 +50,7 @@ MiniMax-Remover 是 **mask 引导**的视频修复模型：输入一段视频（
 
 ## 2. 架构与 host 边界
 
-engine 模式下 host 构建 FastAPI，并负责基础路由、鉴权、请求日志和进程生命周期；host 调用 `ServeEngine.register_routes(app)`，视频擦除 bundle 注册原生 `/v1/video/erase*` 路由，并**覆盖** `/v1/chat/completions` / `/v1/responses` 以加入 `erase` 扩展和进度 SSE；这些覆盖路由优先，并自行负责解析/SSE/错误形状。声明 `openai.chat` 和 `openai.responses` 让网关路由这些覆盖路径；只有同时实现标准视频路由时才声明 `openai.videos`。host 契约见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)；本文只补充视频擦除路由、媒体契约、任务和限制。
+engine 模式下 host 构建 FastAPI，并负责基础路由、鉴权、请求日志和进程生命周期；host 调用 `ServeEngine.register_routes(app)`，视频擦除 bundle 注册原生 `/v1/video/erase*` 路由，并**覆盖** `/v1/chat/completions` / `/v1/responses` 以加入 `erase` 扩展和进度 SSE；这些覆盖路由优先，保留标准路径的槽位分类，并自行负责解析/SSE/错误形状。原生 `POST /v1/video/erase` 声明为 job 级门控（`return [("POST", "/v1/video/erase", "job")]`）：create 返回 `202`/`queued`，bundle worker 通过 `app.state.inference_gate.submit_background` 从 job 开始持有共享槽位到终态；状态/列表/下载/取消不占槽。声明 `openai.chat` 和 `openai.responses` 让网关路由这些覆盖路径；只有同时实现标准视频路由时才声明 `openai.videos`。host 契约见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)；本文只补充视频擦除路由、媒体契约、任务和限制。
 
 ## 3. 启动与生命周期
 
@@ -58,7 +58,7 @@ host 负责模型加载/预热、就绪判定和 serve 生命周期，见 [bundl
 
 ## 4. 鉴权与通用约定
 
-host 负责鉴权、并发门、请求日志和 JSON 错误信封，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。视频擦除的媒体限制、输出规则和安全校验属于分类专有内容，见 §5 与 §13–§15。
+host 负责鉴权、并发门、请求日志和 JSON 错误信封，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。擦除 worker 为整个 job（而不只是 create 请求）持有门控，因此状态/列表/下载/取消不消耗槽位。视频擦除的媒体限制、输出规则和安全校验属于分类专有内容，见 §5 与 §13–§15。
 
 ## 5. 媒体输入规范
 
@@ -393,7 +393,8 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 | 401 | `invalid_api_key` | 鉴权失败 |
 | 404 | `job_not_found` / `file_not_found` | 任务/文件不存在 |
 | 413 | `media_too_large` / `frames_limit_exceeded` / `pixels_limit_exceeded` / `inline_limit_exceeded` | 超出限制 |
-| 503 | `server_busy` / `not_ready` | 队列满 / 未加载 |
+| 429 | `queue_full` / `rate_limit_exceeded` | host 推理队列已满或等待超时（`Retry-After: 5`） |
+| 503 | `server_busy` / `not_ready` | 内部 job 队列满 / 未加载 |
 | 504 | `request_timeout` | 同步等待超时（任务继续） |
 | 500 | `internal_error` | 推理失败（含 CUDA OOM） |
 

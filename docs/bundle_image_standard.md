@@ -22,7 +22,7 @@ One bundle serves one image model through one execution implementation. §9 cont
 | `POST /v1/images/generations` JSON and `POST /v1/images/{edits,variations}` multipart parsing into `ImageGenerationRequest` | `ServeEngine.generate_images()` — validate, generate `n` images, encode |
 | Response shape `{created, data:[{url\|b64_json, revised_prompt?}], usage}`, `data:` URL building | Encoded image bytes + media type in `ImageGenerationResult` |
 | Capability gating per route (`400 unsupported_capability`) | Request field and extension validation (`400` / `413`) |
-| Inference queue for `serve.concurrency == 1` (`429 queue_full` only when full), error envelope | — |
+| Inference queue beyond the `serve.concurrency` slots (`429 queue_full` only when full), error envelope | — |
 
 So an image bundle is: **manifest + `serve.py` (`ServeEngine`) + `image_encode.py` + `engine.py` (model maths)**. There is no job store and no persistent state.
 
@@ -88,7 +88,7 @@ Facts the bundle must design around:
 Consequences (all intended):
 
 - The lease and the inference slot cover the whole request, so the scheduler cannot idle-stop or evict the model mid-generation and VRAM accounting stays correct.
-- Concurrent requests wait in the host FIFO inference queue when `serve.concurrency == 1` (bounded by `queue_max`, default 64; only a full queue returns `429 queue_full` with `Retry-After: 5`). Do not add locks around generation.
+- Concurrent requests beyond the `serve.concurrency` slots wait in the serve host's FIFO inference queue (bounded by `FLASHCLI_SERVE_QUEUE_MAX`, default 16; only a full queue returns `429 queue_full` with `Retry-After: 5`). Do not add locks around generation.
 - A client that disconnects does not cancel generation; the result is discarded. There is no way to fetch it later.
 - Any exception escaping `generate_images` (including CUDA OOM) becomes `500 {"detail": "image generation failed: …"}`. There is no partial result: either all `n` images are returned or the request fails.
 

@@ -22,7 +22,7 @@ This standard has the same job model, job store, and output encoding as [bundle_
 | `POST /v1/music` JSON + multipart parsing into `MusicRequest` | `ServeEngine.create_music()` — validate, render, persist |
 | `GET /v1/music`, `GET/DELETE /v1/music/{id}`, `GET /v1/music/{id}/content` | `list_music` / `get_music` / `delete_music` / `download_music` |
 | `seconds` / `response_format` / `lyrics` / `instrumental` type checks, `limit`, `object` defaults | Job store on disk, audio encoding, media type |
-| Inference queue for `serve.concurrency == 1`, error envelope | Request validation (`400` / `413`) |
+| Inference queue beyond the `serve.concurrency` slots, error envelope | Request validation (`400` / `413`) |
 
 So a music bundle is: **manifest + `serve.py` (`ServeEngine`) + `job_store.py` + `audio_encode.py` + `engine.py` (model maths)**. `job_store.py` and `audio_encode.py` are copied unchanged from [bundle_audio_standard.md](bundle_audio_standard.md) §10.2 and §10.3.
 

@@ -462,26 +462,72 @@ Resident start uses the same pattern:
 Queue exhaustion returns `429 queue_full` with `Retry-After` from queue policy.
 OpenAI SDKs already retry `429`/`5xx` and honor `Retry-After`.
 
-### 7.1 Inference concurrency queue
+### 7.1 Inference admission and queue
 
-The host queue applies only when a Python engine declares (or defaults to)
-`serve.concurrency == 1`. While that single slot is busy, another inference
-request waits in a FIFO queue instead of being forwarded to the child and
-failing immediately. The wait ends when the slot is released or the client
-disconnects.
+Admission lives in the serve host (the child process), not in flashserver.
+flashserver takes a lease, forwards the request, and lets the child's bounded
+FIFO task queue schedule it through the `serve.concurrency` slots. This keeps
+direct `flashcli serve` and flashserver behavior identical and lets background
+tasks (a `responses` background run or a declared `job` route) hold a slot until
+the job reaches a terminal state.
 
-With `serve.concurrency > 1`, admission is owned by the bundle's serve gate:
-the gateway forwards requests directly after taking a lease and does not add a
-second host queue.
-
-- The wait queue is bounded by `queue_max` (default `64`) across models. A request
-  that finds the queue full returns `429 queue_full` with `Retry-After: 5`.
-- The queue covers inference POSTs and realtime sessions. Read-only job/status
-  routes still take the normal lease without consuming an inference slot.
-- Native and script serve entries are not host-gated; they own their concurrency.
-- The child process keeps its own gate as a safety net; with the host queue in
-  front of a `concurrency == 1` model, a conforming client does not normally see
-  the child's `429 rate_limit_exceeded`.
+- The child queue is bounded by `inference_queue_max` (default `16`) and a
+  synchronous wait is bounded by `inference_wait_seconds` (default `30`).
+  flashserver injects them as `FLASHCLI_SERVE_QUEUE_MAX` /
+  `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` when it starts the child.
+- A full child queue returns `429 queue_full`; a timed-out wait returns
+  `429 rate_limit_exceeded`; both carry `Retry-After: 5`.
+- flashserver fast-fails a **gated** request when its freshest health snapshot
+  shows the child's `queue_depth >= queue_max`; otherwise it forwards and lets
+  the child decide. The snapshot comes from `/health` at start and is refreshed
+  from the `X-Flashcli-Active-Tasks` / `X-Flashcli-Queue-Depth` /
+  `X-Flashcli-Queue-Max` response headers. A stale snapshot never fast-fails.
+- flashserver holds one lease per forwarded request. For gated routes the child
+  admits at most `serve.concurrency + inference_queue_max` tasks (running plus
+  waiting); overflow returns `429 queue_full` immediately, so flashserver does
+  not accumulate an unbounded inference wait. Placement waits are bounded by
+  `queue_max`.
+- Non-gated requests are not queued. flashserver caps them at
+  `non_gated_timeout_seconds` (default `30`) and returns `504 request_timeout`
+  when they do not finish; gated routes are exempt. Non-gated work should be
+  short (metadata or a quick custom route).
+- Only gated routes participate in the inference queue. Metadata routes (job
+  status/list/download, `count_tokens`, `/health`, `/v1/models`) never consume a
+  slot and are never fast-failed by it. `WS /v1/realtime` holds a scheduler lease
+  for the connection (so idle stop does not close it) but no inference slot; each
+  `response.create` is gated by the serve host.
+- `placement_wait_seconds` bounds placement waiting; `inference_wait_seconds`
+  bounds a synchronous inference wait. The legacy `queue_timeout_seconds` is a
+  placement alias.
+- A model waiting for placement can preempt a busy resident after
+  `starvation_seconds` (default `60`) if no idle victim exists and the victim has
+  been resident for at least `min_residency_seconds` (default `60`). The LRU
+  ready/busy resident is marked draining: new requests for it wait (they are not
+  answered with 503), its in-flight requests finish, and then it is stopped so
+  the waiting model can start. `switch_cooldown_seconds` (default `60`) prevents
+  two models from preempting each other in a tight loop. An in-flight request is
+  never interrupted; if the victim cannot drain within the bounded window, the
+  preemption is abandoned and the victim resumes.
+- `min_residency_seconds` gates **busy-resident preemption only**. A ready
+  resident with no leases is still evicted immediately by LRU when another model
+  needs the resources, and idle stop uses `idle_stop_seconds`. The residency
+  clock starts when the resident becomes ready, not when its process starts, so
+  a slow startup does not consume the service window.
+- `switch_cooldown_seconds` is a global cooldown between preemption switches, not
+  an idle-eviction delay. It gives the model started by the previous switch a
+  window before another preemption can begin.
+- flashserver only starts and serves Python **engine** entries. Script and native
+  serve entries are rejected with `400 model_not_servable`; use the CLI for those
+  deployment shapes.
+- Idle stop and LRU eviction probe the child `/health` before stopping a model.
+  Only `state: "idle"` (no gated task, no queued task, and no in-flight request,
+  including non-gated ones) allows a stop. The scheduler then calls
+  `POST /__flashcli/drain`, waits for `/health.idle`, and only then stops the
+  process; if a lease appears or the host is not idle, it calls
+  `POST /__flashcli/resume` and keeps the model. New HTTP requests during drain
+  get `503`; new WebSocket sessions are closed with `1013`. Force unload skips
+  drain and the probe. An older child without the drain endpoint falls back to the normal
+  lease-guarded stop.
 
 ## 8. Resource contract
 
@@ -565,8 +611,14 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "resident_start_timeout_seconds": 120,
-  "queue_timeout_seconds": 30,
+  "placement_wait_seconds": 120,
+  "inference_wait_seconds": 30,
   "queue_max": 64,
+  "inference_queue_max": 16,
+  "non_gated_timeout_seconds": 30,
+  "min_residency_seconds": 60,
+  "starvation_seconds": 60,
+  "switch_cooldown_seconds": 60,
   "auto_pull": true,
   "cpu_fallback": "no-gpu-runtime"
 }
@@ -595,9 +647,15 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   `GET /api/v1/settings` (`scheduler.resident_start_timeout_seconds`);
   `resident_start_wait_seconds` remains how long a single request waits before
   it gets a `503 model_starting`.
-- `queue_max` defaults to 64 and bounds both placement waiters and inference
-  waiters across models; `queue_timeout_seconds` defaults to 30 and applies to
-  placement.
+- `queue_max` defaults to 64 and bounds flashserver's placement waiters.
+  `inference_queue_max` defaults to 16 and is injected into each resident as
+  `FLASHCLI_SERVE_QUEUE_MAX`; it bounds that serve host's FIFO inference queue.
+  `non_gated_timeout_seconds` defaults to 30 and caps requests that do not hold
+  an inference slot (metadata, undeclared custom paths); gated routes are
+  exempt. `min_residency_seconds`, `starvation_seconds`, and
+  `switch_cooldown_seconds` default to 60 and control busy-resident preemption.
+  `placement_wait_seconds` defaults to 120 and `inference_wait_seconds` to 30;
+  the legacy `queue_timeout_seconds` is a placement alias.
 - Values are validated at startup; invalid values fail fast.
 
 ## 10. Application and desktop contract
@@ -623,6 +681,15 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
 - The gateway strips the client token before forwarding.
 - Log per request: model, capability, preload/resident decision, placement,
   queue wait, upstream status, lease release.
+- At startup, log the effective scheduler policy once as `sched config ...`
+  lines (one per setting with a short explanation) so diagnostics do not have to
+  infer it from the config file plus `settings.json` overrides.
+- Scheduling decisions use `sched ...` lines with the external model id and
+  stable fields: `wait begin/end`, `queue`, `evict`, `preempt` (`waited_s`,
+  `resident_s`), `drain` (`reason`), `resume` (`reason`), `stop`, `start`
+  (`devices`). Log one line per decision or state transition, not per 50 ms
+  retry; do not log every lease or duplicate the gateway request line. Never put
+  request payloads or bundle refs in these lines.
 - Log the received termination signal, every shutdown phase, a failed resident
   start (elapsed time plus the child's last log line), and a one-time
   accelerator probe failure. Unhandled panics also go to the service log file

@@ -13,7 +13,7 @@
 >
 > **FlashCLI 集成方式。** 新 ASR bundle 使用 `format_version: 4`，可采用以下任一形式：
 >
-> - **engine 模式（完整契约）**：用 `register_routes(app)` 注册 `/v1/audio/transcriptions` 和 `/v1/audio/spec`；翻译不在本规范范围内（见 §12.2）。自定义路由优先于 host 默认路由。host 默认的 `ServeEngine.transcribe` 路由只提供标准 OpenAI 转写子集，不提供下面的完整契约；
+> - **engine 模式（完整契约）**：用 `register_routes(app)` 注册 `/v1/audio/transcriptions` 和 `/v1/audio/spec`；翻译不在本规范范围内（见 §12.2）。覆盖路由优先于 host 默认路由，并保留标准路由的推理槽位分类，因此并发转写由 host gate 准入（队满或等待超时返回 `429`）。host 默认的 `ServeEngine.transcribe` 路由只提供标准 OpenAI 转写子集，不提供下面的完整契约；
 > - **script 模式**：由 bundle 自己启动 HTTP 服务，完整实现下面的契约。
 >
 > 在 `entry.serve.capabilities` 中声明 `openai.audio.transcriptions`；`/v1/audio/translations` 不在本规范范围内（§12.2）。
@@ -562,6 +562,8 @@
 | `audio_too_long` | 413 | 超过 `max_audio_seconds` 或 `max_timestamped_audio_seconds` |
 | `unsupported_parameter` | 422 | 请求值不在 `values` 枚举中且 `on_unsupported=reject`；`support=unsupported` 且 `on_unsupported=reject`；`strict=true` 将 `degrade` 升级；流式请求 |
 | `inference_failed` | 500 | 模型异常；**不透传堆栈** |
+| `rate_limit_exceeded` | 429 | host 推理槽位等待超时（`Retry-After: 5`） |
+| `queue_full` | 429 | host 推理队列已满（`Retry-After: 5`） |
 | `model_overloaded` | 503 | 队列满（预留） |
 
 ---

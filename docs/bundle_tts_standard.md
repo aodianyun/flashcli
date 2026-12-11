@@ -21,7 +21,7 @@ In **engine mode** the FlashCLI host owns HTTP:
 | FastAPI app, uvicorn, routes | model loading + inference |
 | `POST /v1/audio/speech` parsing | `ServeEngine.speech()` |
 | `/v1/models`, `/v1/models/{id}` | `ServeEngine.model_id` |
-| inference queue for `serve.concurrency == 1` (`429 queue_full` + `Retry-After: 5` only when full) | (nothing — no locks) |
+| inference queue beyond the `serve.concurrency` slots (`429 queue_full` + `Retry-After: 5` only when full) | (nothing — no locks) |
 | protocol errors, response headers | raising `HTTPException` for 4xx |
 | weight download (per manifest) | using the `checkpoint` path passed to `load()` |
 

@@ -22,7 +22,7 @@
 | `POST /v1/videos` 的 JSON + multipart 解析为 `VideoRequest` | `ServeEngine.create_video()`——校验、渲染、持久化 |
 | `GET /v1/videos`、`GET/DELETE /v1/videos/{id}`、`GET /v1/videos/{id}/content` | `list_videos` / `get_video` / `delete_video` / `download_video` |
 | `limit` 校验与列表截断、`object` 默认值、`video/mp4` 响应 | 磁盘任务存储、MP4 编码 |
-| `serve.concurrency == 1` 推理队列（仅队列满时 `429 queue_full`）、错误封装 | 请求扩展字段校验（`400` / `413`） |
+| 超出 `serve.concurrency` 槽位的推理队列（仅队列满时 `429 queue_full`）、错误封装 | 请求扩展字段校验（`400` / `413`） |
 
 因此，一个视频 bundle 由 **manifest + `serve.py`（`ServeEngine`）+ `job_store.py` + `video_encode.py` + `engine.py`（模型数学）** 组成。
 
@@ -90,7 +90,7 @@ bundle 设计必须基于以下事实：
 由此带来的结果（均为有意设计）：
 
 - 整个渲染期间网关租约与推理槽都被持有，调度器不会在渲染中途空闲停止或驱逐模型，显存核算保持正确。
-- 合规 bundle 永远不会返回 `status: "queued"`；请求在宿主 FIFO 推理队列中等待（上限 `queue_max`，默认 64；队列满时返回 `429 queue_full` 与 `Retry-After: 5`）。
+- 合规 bundle 永远不会返回 `status: "queued"`；请求在宿主 FIFO 推理队列中等待（上限 `FLASHCLI_SERVE_QUEUE_MAX`，默认 16；队列满时返回 `429 queue_full` 与 `Retry-After: 5`）。
 - 客户端断开或超时不会取消渲染；完成的任务可通过 `GET /v1/videos` 找到。
 - 渲染期间（其他连接）调用 `GET /v1/videos/{id}` 返回已持久化的 `in_progress` 任务及当前 `progress`。
 

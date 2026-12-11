@@ -22,7 +22,7 @@ One bundle serves one audio model through one execution implementation. §10 con
 | `POST /v1/audios` JSON + multipart parsing into `AudioRequest` | `ServeEngine.create_audio()` — validate, render, persist |
 | `GET /v1/audios`, `GET/DELETE /v1/audios/{id}`, `GET /v1/audios/{id}/content` | `list_audios` / `get_audio` / `delete_audio` / `download_audio` |
 | `seconds` / `response_format` type checks, `limit` validation and list slicing, `object` defaults | Job store on disk, audio encoding, media type |
-| Inference queue for `serve.concurrency == 1` (`429 queue_full` only when full), error envelope | Request validation (`400` / `413`) |
+| Inference queue beyond the `serve.concurrency` slots (`429 queue_full` only when full), error envelope | Request validation (`400` / `413`) |
 
 So an audio bundle is: **manifest + `serve.py` (`ServeEngine`) + `job_store.py` + `audio_encode.py` + `engine.py` (model maths)**.
 
