@@ -661,6 +661,10 @@ This specification also applies to deployments where "one local model comes with
 
 - `gpt-transcribe` itself does not support diarization; speaker diarization on the OpenAI side still relies on the deprecated `gpt-4o-transcribe-diarize`. This specification therefore does not assume all models have speaker capability; instead, it declares and handles it per model based on whether `parameters.response_format.values` contains `diarized_json` and on `x_gateway.provider.diarization`.
 
+## 13. Engine-mode event-loop rule
+
+The engine-mode `register_routes` transcription override runs on the host's server event loop. It MUST NOT block that loop: offload the synchronous native transcription (or use a non-blocking async implementation), and bound lock waits so they return the documented busy response. See [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.3 for the generic rule.
+
 ---
 
 ## Related documents

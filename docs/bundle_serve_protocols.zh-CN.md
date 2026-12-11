@@ -111,6 +111,8 @@ bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认�
 
 Engine 模式下 bundle 不得自行启动 `uvicorn`/`FastAPI` 服务。
 
+**事件循环规则。** engine 模式的 handler 运行在 host 的服务端事件循环上。bundle 代码**不得**阻塞该事件循环：HTTP handler（包括 `register_routes` 覆盖路由或自定义路由）中的同步推理、解码、文件转换或阻塞式锁等待，必须 offload 到工作线程（例如 `run_in_threadpool` / `asyncio.to_thread`）或实现为非阻塞的 async 工作。等待忙资源必须有界，并返回文档化的 `429` busy 响应，而不是无限期占用请求。被阻塞的 handler 会同时卡住 `/health`、`/v1/models` 以及同一 serve 进程内的所有其他路由。host 自有路由已经把受门控的 engine 方法放到专用 inference loop 上执行；`register_routes` 代码直接运行在服务端事件循环上，必须自行提供同样的隔离。
+
 ## 3. 能力声明（engine 模式）
 
 ```json
@@ -212,6 +214,8 @@ host 自有路由、通过 `register_routes` 覆盖的标准路由，以及 bund
 `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` 等待，或返回 `429` + `Retry-After`（`code: rate_limit_exceeded`）。
 
 ### 各 API 的并发行为
+
+上述 async 要求针对 host 自有路由。`register_routes` 覆盖路由或自定义路由运行在服务端事件循环上；如果它执行同步 engine 工作或阻塞式锁等待，必须遵守 §1.3 的事件循环规则。
 
 门限是**每个 serve 进程**独立。单个请求内部的 `n`、prompt 数组等仍是串行；
 `concurrency` 只让不同请求重叠。

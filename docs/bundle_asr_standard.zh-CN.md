@@ -661,6 +661,10 @@
 
 - `gpt-transcribe` 本身不支持 diarization；OpenAI 侧说话人分离仍依赖已标记弃用的 `gpt-4o-transcribe-diarize`。本规范不据此假设所有模型都具备说话人能力，而是按 `parameters.response_format.values` 是否包含 `diarized_json`、以及 `x_gateway.provider.diarization` 逐模型声明与实际处理。
 
+## 13. Engine 模式的 event-loop 规则
+
+engine 模式下 `register_routes` 的转写覆盖路由运行在 host 的服务端事件循环上。该路由不得阻塞事件循环：同步原生转写必须 offload（或使用非阻塞 async 实现），锁等待必须有界并返回文档化的 busy 响应。通用规则见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.3。
+
 ---
 
 ## 相关文档

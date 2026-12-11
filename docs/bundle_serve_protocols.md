@@ -117,6 +117,8 @@ Error envelopes are protocol-specific: **OpenAI routes (chat/completions/respons
 
 In engine mode bundles must not start their own `uvicorn`/`FastAPI` server.
 
+**Event-loop rule.** Engine-mode handlers run on the host's server event loop. Bundle code MUST NOT block that loop: synchronous inference, decoding, file conversion, or a blocking lock wait inside an HTTP handler (including a `register_routes` override or custom route) MUST be offloaded to a worker thread (for example `run_in_threadpool` / `asyncio.to_thread`) or implemented as non-blocking async work. A wait for a busy resource MUST be bounded and return the documented `429` busy response instead of holding the request indefinitely. A blocked handler stalls `/health`, `/v1/models`, and every other route in the same serve process. Host-owned routes already satisfy this by running gated engine methods on a dedicated inference loop; `register_routes` code runs directly on the server loop and must provide the same isolation.
+
 ## 3. Capability declaration (engine mode)
 
 ```json
@@ -226,6 +228,8 @@ synchronous engine. When all `N` slots are occupied, requests wait or return
 `429` with `Retry-After` according to `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` (`code: rate_limit_exceeded`).
 
 ### Per-API concurrency behavior
+
+This async requirement covers host-owned routes. A `register_routes` override or custom route runs on the server event loop; if it performs synchronous engine work or a blocking lock wait, it MUST follow the event-loop rule in §1.3.
 
 The gate is **per serve process**. `n` choices, prompt arrays, and other work
 inside one request are sequential; `concurrency` allows different requests to
