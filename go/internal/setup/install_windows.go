@@ -1096,8 +1096,10 @@ func moveDistro(ctx context.Context, opts Options, i *installer) error {
 		i.printf("$ wsl.exe --terminate %s; wsl.exe --manage %s --move %s\n", opts.Distro, opts.Distro, target)
 		return nil
 	}
-	help, err := i.runDiagOutput(ctx, sysExe("wsl.exe"), "--help")
-	if err != nil || !hasHelpOption(help, "--manage") || !hasHelpOption(help, "--move") {
+	// WSL 3.x exits non-zero from `wsl --help` while still printing the full
+	// command list, so the command list is the source of truth for support.
+	help, _ := i.runDiagOutput(ctx, sysExe("wsl.exe"), "--help")
+	if !hasHelpOption(help, "--manage") || !hasHelpOption(help, "--move") {
 		return fmt.Errorf("WSL CLI does not confirm --manage --move support; current=%s requested=%s", current, target)
 	}
 	if err := i.runDiag(ctx, sysExe("wsl.exe"), "--terminate", opts.Distro); err != nil {

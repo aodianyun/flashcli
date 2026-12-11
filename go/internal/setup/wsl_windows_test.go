@@ -1988,6 +1988,39 @@ func TestNewCustomDistroMayUseExplicitWSLDir(t *testing.T) {
 	}
 }
 
+// WSL 3.x exits non-zero from `wsl --help` while still printing the full
+// command list; the move must use the parsed list instead of the exit code.
+func TestMoveAcceptsHelpWhenWSLExitsNonZero(t *testing.T) {
+	base := t.TempDir()
+	source := filepath.Join(base, "store")
+	target := filepath.Join(base, "requested")
+	if err := os.MkdirAll(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeWSLRunner{replies: map[string][]fakeWSLReply{
+		"wsl --list --quiet":           {{output: ""}},
+		"features":                     {registrationReplyFor("CustomUbuntu", source), registrationReplyFor("CustomUbuntu", target)},
+		"wsl --help":                   {{output: "--manage --move", err: fakeProcessExit{code: 1}}},
+		"wsl --terminate CustomUbuntu": {{}},
+		"wsl --manage CustomUbuntu --move " + target: {{}},
+	}}
+	runner.onCall = func(key string, _ []string) {
+		if strings.Contains(key, "--manage CustomUbuntu --move") {
+			_ = os.MkdirAll(target, 0700)
+			_ = os.WriteFile(filepath.Join(target, "ext4.vhdx"), []byte("moved"), 0600)
+		}
+	}
+	i := newFakeInstaller(t, runner)
+	opts := Options{Distro: "CustomUbuntu", WSLDir: target}
+	if err := preflightWSLLocation(context.Background(), opts, i); err != nil {
+		t.Fatal(err)
+	}
+	i.newDistro = true
+	if err := moveDistro(context.Background(), opts, i); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUnownedNamedDistroCannotMove(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	base := t.TempDir()
