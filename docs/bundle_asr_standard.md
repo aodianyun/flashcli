@@ -663,7 +663,7 @@ This specification also applies to deployments where "one local model comes with
 
 ## 13. Engine-mode event-loop rule
 
-The engine-mode `register_routes` transcription override runs on the host's server event loop. It MUST NOT block that loop: offload the synchronous native transcription (or use a non-blocking async implementation), and bound lock waits so they return the documented busy response. See [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.3 for the generic rule.
+The engine-mode `register_routes` transcription override is bundle code. When declared `async def`, it runs on the host's server event loop; a plain `def` handler is offloaded by Starlette. Never run synchronous native transcription, decoding, or a blocking lock wait inside the `async def` handler: offload it to a worker thread (`run_in_threadpool` / `asyncio.to_thread`) or use a non-blocking async implementation. The host gate already bounds admission for this standard path (see the note at the top of this document and [bundle_serve_protocols.md](bundle_serve_protocols.md) §2 and §4); do not add a second unbounded gate. If the handler takes an internal lock, bound that wait and return the documented `429` busy response.
 
 ---
 

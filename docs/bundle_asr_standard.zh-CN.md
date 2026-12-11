@@ -663,7 +663,7 @@
 
 ## 13. Engine 模式的 event-loop 规则
 
-engine 模式下 `register_routes` 的转写覆盖路由运行在 host 的服务端事件循环上。该路由不得阻塞事件循环：同步原生转写必须 offload（或使用非阻塞 async 实现），锁等待必须有界并返回文档化的 busy 响应。通用规则见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.3。
+engine 模式下 `register_routes` 的转写覆盖路由属于 bundle 代码。声明为 `async def` 时，它运行在 host 的服务端事件循环上；普通 `def` handler 由 Starlette 放到线程池执行。不得在 `async def` handler 中执行同步原生转写、解码或阻塞式锁等待：必须 offload 到工作线程（`run_in_threadpool` / `asyncio.to_thread`）或使用非阻塞 async 实现。该标准路径已由 host gate 提供有界准入（见本文顶部说明及 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §2、§4），不要再叠加一层无界 gate。如果 handler 内部需要加锁，锁等待必须有界，并返回文档化的 `429` busy 响应。
 
 ---
 
