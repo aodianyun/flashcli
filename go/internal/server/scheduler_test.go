@@ -197,6 +197,77 @@ func TestSchedulerQueuesUntilLeaseReleased(t *testing.T) {
 	}
 }
 
+func TestSchedulerPreemptsBusyResidentAfterStarvation(t *testing.T) {
+	launcher := &recordingLauncher{}
+	a, b := "a:1", "b:1"
+	manifests := map[string]*manifest.Manifest{a: gpuManifest(t), b: gpuManifest(t)}
+	s := newTestScheduler(t, launcher, manifests, twoGPUInventory(28<<30), SchedulerOptions{
+		MaxLoaded: 1, QueueTimeoutSeconds: 10,
+		StarvationSeconds: 1, SwitchCooldownSeconds: 1, MinResidencySeconds: 1,
+	})
+	defer s.Stop(context.Background(), a)
+	defer s.Stop(context.Background(), b)
+
+	leaseA, err := s.Acquire(context.Background(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Make the victim old enough to be preempted without waiting a minute.
+	s.mu.Lock()
+	if r := s.residents[a]; r != nil {
+		r.readyAt = time.Now().Add(-time.Hour)
+		r.startedAt = r.readyAt
+	}
+	s.mu.Unlock()
+
+	type acquired struct {
+		lease *Lease
+		err   error
+	}
+	done := make(chan acquired, 1)
+	go func() {
+		lease, err := s.Acquire(context.Background(), b)
+		done <- acquired{lease: lease, err: err}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		r := s.residents[a]
+		draining := r != nil && r.state == residentDraining
+		s.mu.Unlock()
+		if draining {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a busy resident was never preempted after the starvation window")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// A draining resident still holds its process and VRAM: the waiting model
+	// must not start until the victim is actually stopped.
+	select {
+	case res := <-done:
+		if res.err == nil {
+			res.lease.Release()
+		}
+		t.Fatal("second model started while the preempted resident was still draining")
+	default:
+	}
+
+	leaseA.Release()
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatalf("acquire after preemption: %v", res.err)
+		}
+		res.lease.Release()
+	case <-time.After(10 * time.Second):
+		t.Fatal("waiting model did not start after the victim stopped")
+	}
+}
+
 func TestSchedulerQueueFull(t *testing.T) {
 	s := NewScheduler(nil, SchedulerOptions{QueueMax: 1})
 	s.mu.Lock()

@@ -1951,7 +1951,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 - `requested` / `version_pinned`：最初请求的对外 id，以及是否带显式版本。resync 用它们保留 pinned 版本，只对无版本 id 重新解析到当前默认版本。
 - `repo` 不属于身份或缓存键。列表按当前设备 tag 过滤；无 tag 的 legacy 标记视为当前设备，其他设备的缓存隐藏但保留在磁盘，直到按模型 id 清理。
 - `preload`：`absent` / `preloading` / `preloaded` / `unloading`（磁盘状态）。
-- `resident`：`stopped` / `starting` / `ready` / `busy` / `stopping`（调度器状态）。
+- `resident`：`stopped` / `starting` / `ready` / `busy` / `draining` / `stopping`（调度器状态）。
 - `capabilities`：`null` 表示 script/native 或未知；`[]` 表示显式关闭 host 推理路由。
 - `loaded[]` 列出 resident 实例（`model`、`state`、`endpoint`、`pid`、
   `loaded_at`、`capabilities`）；`GET /api/v1/ws` 使用同一份增强视图。
@@ -2087,6 +2087,7 @@ POST /api/v1/models/clean
     "idle_stop_seconds": 600,
     "resident_start_wait_seconds": 10,
     "resident_start_timeout_seconds": 120,
+    "queue_timeout_seconds": 120,
     "placement_wait_seconds": 120,
     "inference_wait_seconds": 30,
     "queue_max": 64,

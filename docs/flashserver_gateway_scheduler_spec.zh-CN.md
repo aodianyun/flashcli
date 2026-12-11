@@ -117,7 +117,7 @@ desktop 通过轮询 `/api/v1/jobs/{id}` 跟随模型任务：任务完成后清
   absent -> preloading -> preloaded -> unloading -> absent
 
 Resident:
-  stopped -> starting -> ready <-> busy -> stopping -> stopped
+  stopped -> starting -> ready <-> busy -> draining -> stopping -> stopped
 ```
 
 管理状态示例：
@@ -127,7 +127,7 @@ Resident:
   "model": "namespace/model",
   "bundle_ref": "flashcli-bundle/qwen3_8b_nvfp4:1.0.0",
   "preload": "absent|preloading|preloaded|unloading",
-  "resident": "stopped|starting|ready|busy|stopping",
+  "resident": "stopped|starting|ready|busy|draining|stopping",
   "active_requests": 0,
   "last_used": "2026-11-25T10:00:00Z",
   "capabilities": ["openai.chat"]
@@ -449,8 +449,9 @@ flashserver 行为一致，后台任务（`responses` background 或声明为 `j
 - idle stop 与 LRU 驱逐在停止模型前探测子进程 `/health`。只有 `state: "idle"`
   （无门控任务、无排队任务、且无在途请求，包括不占槽请求）才允许停止。scheduler 随后调用
   `POST /__flashcli/drain`，等待 `/health.idle`，然后才停止进程；若期间出现 lease 或 host
-  不再空闲，则调用 `POST /__flashcli/resume` 并保留模型。drain 期间新 HTTP 请求返回
-  `503`，新 WebSocket 会话以 `1013` 关闭。force 卸载跳过 drain 和探测。
+  不再空闲，则调用 `POST /__flashcli/resume` 并保留模型。drain 期间新到的 HTTP 请求会
+  等待 stop 调用完成，然后重新启动模型，而不是返回 `503`；WebSocket 会话若到达仍在
+  drain 的 child，则以 `1013` 关闭。force 卸载跳过 drain 和探测。
   没有 drain 端点的旧 child 回退到原有的 lease 保护停止流程。
 
 ## 8. 资源契约
@@ -518,6 +519,7 @@ GPU runtime 必填：
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "resident_start_timeout_seconds": 120,
+  "queue_timeout_seconds": 120,
   "placement_wait_seconds": 120,
   "inference_wait_seconds": 30,
   "queue_max": 64,

@@ -19,7 +19,7 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   cards, current API URL.
 - **Models** — local cache plus FlashHub search; per-model Bundle / runtime /
   weights sizes; disk **preload/unload**; disk preload state and scheduler
-  resident state (`starting`, `ready`, `busy`, `stopping`) with the active
+  resident state (`starting`, `ready`, `busy`, `draining`, `stopping`) with the active
   request count; multi-select cache cleanup. Local rows show the normalized
   external model id (`namespace/model:version`) and the API's display-only
   `bundle_ref` as secondary text; 详情 shows the

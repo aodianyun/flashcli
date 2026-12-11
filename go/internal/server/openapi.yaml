@@ -945,7 +945,7 @@ paths:
                       type: object
                       properties:
                         model: { type: string, description: External FlashHub model id }
-                        state: { type: string, enum: [starting, ready, busy, stopping] }
+                        state: { type: string, enum: [starting, ready, busy, draining, stopping] }
                         devices:
                           type: array
                           items: { type: string }
@@ -1746,11 +1746,42 @@ components:
               type: integer
               default: 120
               description: Seconds a model start (process spawn + readiness) may take. A start that exceeds it fails with resident_start_failed and keeps the assets; model_starting reports the remaining budget as Retry-After. Read-only; set it in the daemon config.
-            queue_timeout_seconds: { type: integer }
+            queue_timeout_seconds:
+              type: integer
+              default: 120
+              description: Legacy alias for placement_wait_seconds; GET returns both with the same value.
+            placement_wait_seconds:
+              type: integer
+              default: 120
+              description: Seconds a request may wait for placement (resident slot or VRAM). Expiry returns 503 no_placement with Retry-After 5.
+            inference_wait_seconds:
+              type: integer
+              default: 30
+              description: Seconds a gated request may wait in the serve host's FIFO queue; 0 rejects immediately.
             queue_max:
               type: integer
               default: 64
-              description: Maximum queued requests (placement plus inference waiters across models).
+              description: Maximum placement waiters across models (duration is bounded by placement_wait_seconds).
+            inference_queue_max:
+              type: integer
+              default: 16
+              description: Serve-host FIFO bound injected as FLASHCLI_SERVE_QUEUE_MAX; a full queue returns 429 queue_full.
+            non_gated_timeout_seconds:
+              type: integer
+              default: 30
+              description: Cap for requests that do not hold an inference slot; expiry returns 504 request_timeout.
+            min_residency_seconds:
+              type: integer
+              default: 60
+              description: Minimum ready-resident age before busy-resident preemption may select it.
+            starvation_seconds:
+              type: integer
+              default: 60
+              description: Placement wait before a waiting model may preempt a busy resident.
+            switch_cooldown_seconds:
+              type: integer
+              default: 60
+              description: Global cooldown between preemption switches.
             auto_pull: { type: boolean }
             cpu_fallback: { type: string, enum: [no-gpu-runtime, disabled] }
         server:
@@ -2066,7 +2097,7 @@ components:
           description: Disk preload state (independent of resident state)
         resident:
           type: string
-          enum: [stopped, starting, ready, busy, stopping]
+          enum: [stopped, starting, ready, busy, draining, stopping]
           description: Resident lifecycle state owned by the scheduler
         active_requests: { type: integer }
         last_used: { type: string, format: date-time }

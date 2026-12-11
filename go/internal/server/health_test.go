@@ -34,6 +34,7 @@ func newHealthManager(ref string, health modelrun.ServeHealth) *Manager {
 			health:      health,
 			healthAt:    time.Now(),
 			healthKnown: true,
+			routesKnown: true,
 		},
 	}}
 }
@@ -127,6 +128,18 @@ func TestNonGatedTimeoutClassification(t *testing.T) {
 	}
 	if got := s.nonGatedTimeout("unknown:1", http.MethodPost, "/v1/sessions"); got != 0 {
 		t.Fatalf("unknown health timeout = %v", got)
+	}
+
+	// Counts go stale after 2 s, but routes are static for one child process:
+	// a non-gated route must still get its timeout and a gated route must not.
+	m := newHealthManager(ref, health)
+	m.instances[ref].healthAt = time.Now().Add(-10 * time.Second)
+	s = &Server{Manager: m, NonGatedTimeoutSeconds: 30}
+	if got := s.nonGatedTimeout(ref, http.MethodPost, "/v1/chat/completions"); got != 0 {
+		t.Fatalf("stale gated timeout = %v", got)
+	}
+	if got := s.nonGatedTimeout(ref, http.MethodPost, "/v1/sessions"); got != 30*time.Second {
+		t.Fatalf("stale non-gated timeout = %v", got)
 	}
 }
 

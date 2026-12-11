@@ -2,8 +2,9 @@
 
 <p align="right"><a href="model_scheduling_optimization_plan.md">English</a> · <strong>简体中文</strong></p>
 
-状态：**基线已实现，自适应/公平调度仍待后续**。基线在
-`fix/standard-route-override-gating` 分支；§§1–6 保留原始讨论，§§7–10 记录已实现内容、
+状态：**基线已实现，自适应/公平调度仍待后续**。当前基线见
+[../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)
+§§7–9；§§1–6 保留原始讨论，§§7–10 记录已实现内容、
 验证矩阵、真实流程和待办。权威契约仍以
 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)
 为准。

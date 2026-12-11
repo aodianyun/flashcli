@@ -125,7 +125,7 @@ Disk:
   absent -> preloading -> preloaded -> unloading -> absent
 
 Resident:
-  stopped -> starting -> ready <-> busy -> stopping -> stopped
+  stopped -> starting -> ready <-> busy -> draining -> stopping -> stopped
 ```
 
 Public management status combines both:
@@ -135,7 +135,7 @@ Public management status combines both:
   "model": "namespace/model",
   "bundle_ref": "flashcli-bundle/qwen3_8b_nvfp4:1.0.0",
   "preload": "absent|preloading|preloaded|unloading",
-  "resident": "stopped|starting|ready|busy|stopping",
+  "resident": "stopped|starting|ready|busy|draining|stopping",
   "active_requests": 0,
   "last_used": "2026-11-25T10:00:00Z",
   "capabilities": ["openai.chat"]
@@ -485,8 +485,9 @@ the job reaches a terminal state.
 - flashserver holds one lease per forwarded request. For gated routes the child
   admits at most `serve.concurrency + inference_queue_max` tasks (running plus
   waiting); overflow returns `429 queue_full` immediately, so flashserver does
-  not accumulate an unbounded inference wait. Placement waits are bounded by
-  `queue_max`.
+  not accumulate an unbounded inference wait. The number of placement waiters
+  is bounded by `queue_max`; each placement wait is bounded by
+  `placement_wait_seconds`.
 - Non-gated requests are not queued. flashserver caps them at
   `non_gated_timeout_seconds` (default `30`) and returns `504 request_timeout`
   when they do not finish; gated routes are exempt. Non-gated work should be
@@ -524,8 +525,10 @@ the job reaches a terminal state.
   including non-gated ones) allows a stop. The scheduler then calls
   `POST /__flashcli/drain`, waits for `/health.idle`, and only then stops the
   process; if a lease appears or the host is not idle, it calls
-  `POST /__flashcli/resume` and keeps the model. New HTTP requests during drain
-  get `503`; new WebSocket sessions are closed with `1013`. Force unload skips
+  `POST /__flashcli/resume` and keeps the model. New HTTP requests that arrive
+  while a model is draining wait for the stop call, then start the model again;
+  they are not answered with `503`. New WebSocket sessions are closed with
+  `1013` if they reach a child that is still draining. Force unload skips
   drain and the probe. An older child without the drain endpoint falls back to the normal
   lease-guarded stop.
 
@@ -611,6 +614,7 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "resident_start_timeout_seconds": 120,
+  "queue_timeout_seconds": 120,
   "placement_wait_seconds": 120,
   "inference_wait_seconds": 30,
   "queue_max": 64,
