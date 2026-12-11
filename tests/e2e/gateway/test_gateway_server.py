@@ -22,9 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from support.acceptance import free_port, http_json, wait_json
+from support.host import host_cell
 from support.paths import SUPPORT_DIR
 
-CELL = "sm89-cu124-linux-x86_64-py312"
+CELL = host_cell("sm89-cu124", "312")
 REF = "a/echo:1.0.0"
 NAME = "echo"
 VERSION = "1.0.0"

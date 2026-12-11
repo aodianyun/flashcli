@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from support.host import dev_bin_names
 from support.paths import ROOT
 
 _REQUIRED_MODULES = {
@@ -320,7 +321,7 @@ def stale_dev_bins(root: Path = ROOT) -> list[str]:
     """Dev binaries older than go/ sources cannot represent the current code."""
     newest = newest_go_source(root)
     stale: list[str] = []
-    for name in ("flashcli-linux-amd64", "flashserver-linux-amd64"):
+    for name in dev_bin_names():
         path = root / "dist" / "go" / name
         if not path.is_file():
             continue
@@ -370,7 +371,7 @@ def _check_requirement(req: str) -> tuple[bool, str]:
     if req == "dev_bins":
         missing = [
             f"dist/go/{name}"
-            for name in ("flashcli-linux-amd64", "flashserver-linux-amd64")
+            for name in dev_bin_names()
             if not (ROOT / "dist" / "go" / name).is_file()
         ]
         return not missing, ("dev binaries" if not missing else ", ".join(missing))

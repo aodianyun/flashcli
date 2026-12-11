@@ -14,6 +14,8 @@ TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
+from support.acceptance import CELL  # noqa: E402
+from support.host import dev_bin_names  # noqa: E402
 from support.paths import ROOT  # noqa: E402
 
 _MIRROR_ENV_KEYS = (
@@ -107,12 +109,12 @@ def _binary(env_name: str, name: str) -> Path:
 
 @pytest.fixture(scope="session")
 def flashcli_bin() -> Path:
-    return _binary("FLASHCLI_GO_BIN", "flashcli-linux-amd64")
+    return _binary("FLASHCLI_GO_BIN", dev_bin_names()[0])
 
 
 @pytest.fixture(scope="session")
 def flashserver_bin() -> Path:
-    return _binary("FLASHSERVER_BIN", "flashserver-linux-amd64")
+    return _binary("FLASHSERVER_BIN", dev_bin_names()[1])
 
 
 @pytest.fixture(scope="session")
@@ -155,7 +157,7 @@ def cli_env(home: Path) -> dict[str, str]:
             "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
             "FLASHCLI_SKIP_CUDA_USERLAND": "1",
             "FLASHCLI_SKIP_WEIGHTS": "1",
-            "FLASHCLI_RUNTIME_ENV_KEY": "sm89-cu124-linux-x86_64-py312",
+            "FLASHCLI_RUNTIME_ENV_KEY": CELL,
         }
     )
     if not env.get("FLASHCLI_PY312_BIN"):

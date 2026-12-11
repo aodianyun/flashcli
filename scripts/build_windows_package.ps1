@@ -10,7 +10,14 @@ $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $GoDist = Join-Path $Root "dist\go"
 $Installer = Join-Path $Root "scripts\build_windows_installer.ps1"
-$ClientExe = Join-Path $Root "desktop\target\release\flashcli-desktop.exe"
+$ClientExe = if ($env:FLASHCLI_DESKTOP_EXE) { $env:FLASHCLI_DESKTOP_EXE } else { Join-Path $Root "desktop\target\release\flashcli-desktop.exe" }
+
+# The Windows installer targets the host architecture: the WSL2 distro it
+# imports runs Linux for the same arch, and the desktop client is built natively.
+$WinArch = switch ($env:PROCESSOR_ARCHITECTURE) {
+    "ARM64" { "arm64" }
+    default { "amd64" }
+}
 
 $VersionLine = Select-String -Path (Join-Path $Root "pyproject.toml") -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
 if (-not $VersionLine) { throw "cannot read version from pyproject.toml" }
@@ -133,8 +140,10 @@ if (-not $SkipGo) {
         Build-Go "linux" $arch "flashserver-agent" "flashserver-agent-linux-$arch"
         Build-Go "linux" $arch "flashserver-setup" "flashserver-setup-linux-$arch"
     }
-    Build-Go "windows" "amd64" "flashserver-setup" "flashserver-setup-windows-amd64.exe"
-    Build-Go "windows" "amd64" "flashserver-agent" "flashserver-agent-windows-amd64.exe"
+    foreach ($arch in @("amd64", "arm64")) {
+        Build-Go "windows" $arch "flashserver-setup" "flashserver-setup-windows-$arch.exe"
+        Build-Go "windows" $arch "flashserver-agent" "flashserver-agent-windows-$arch.exe"
+    }
 
     $assets = @(
         "flashcli-linux-amd64",
@@ -146,7 +155,9 @@ if (-not $SkipGo) {
         "flashserver-setup-linux-amd64",
         "flashserver-setup-linux-arm64",
         "flashserver-agent-windows-amd64.exe",
-        "flashserver-setup-windows-amd64.exe"
+        "flashserver-setup-windows-amd64.exe",
+        "flashserver-agent-windows-arm64.exe",
+        "flashserver-setup-windows-arm64.exe"
     )
     $lines = foreach ($name in $assets) {
         $path = Join-Path $GoDist $name
@@ -162,22 +173,29 @@ else {
 
 if (-not (Test-Path $Installer)) { throw "missing $Installer" }
 Write-Host "[3/3] Windows installer ..."
-& $Installer -DistDir "dist\go" -OutDir $OutDir -ServerOnly:$ServerOnly
+$installerArgs = @{
+    DistDir = "dist\go"
+    OutDir  = $OutDir
+    Arch    = $WinArch
+    ServerOnly = $ServerOnly
+}
+if (-not $ServerOnly) { $installerArgs.ClientExe = $ClientExe }
+& $Installer @installerArgs
 
 # Host-embed zip: setup + Linux payload + agent, plus the optional UI. Build it
 # once from the UI variant so a later headless build cannot overwrite it with a
 # UI-less zip.
 if (-not $ServerOnly) {
-    Write-Host "[embed] flashserver-embed-windows-amd64.zip ..."
+    Write-Host "[embed] flashserver-embed-windows-$WinArch.zip ..."
     $Tar = Get-Command tar.exe -ErrorAction SilentlyContinue
     if (-not $Tar) { throw "tar.exe not found; Windows 10 1803+ or bsdtar is required" }
     $Stage = Join-Path $env:TEMP ("flashserver-embed-" + [guid]::NewGuid().ToString("N"))
-    $EmbedRoot = Join-Path $Stage "flashserver-embed-windows-amd64"
+    $EmbedRoot = Join-Path $Stage "flashserver-embed-windows-$WinArch"
     $Payload = Join-Path $EmbedRoot "payload"
     try {
         New-Item -ItemType Directory -Force -Path $Payload | Out-Null
-        Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $EmbedRoot "flashserver-setup.exe")
-        foreach ($name in @("flashcli-linux-amd64", "flashserver-linux-amd64", "flashserver-agent-windows-amd64.exe")) {
+        Copy-Item (Join-Path $GoDist "flashserver-setup-windows-$WinArch.exe") (Join-Path $EmbedRoot "flashserver-setup.exe")
+        foreach ($name in @("flashcli-linux-$WinArch", "flashserver-linux-$WinArch", "flashserver-agent-windows-$WinArch.exe")) {
             Copy-Item (Join-Path $GoDist $name) (Join-Path $Payload $name)
         }
         . (Join-Path $PSScriptRoot "bundle_wheel.ps1")
@@ -190,7 +208,7 @@ if (-not $ServerOnly) {
             Copy-Item (Join-Path $Root "installer\windows\install-ui.ps1") (Join-Path $EmbedRoot "install-ui.ps1")
         }
         @"
-flashserver embed $Version (Windows amd64)
+flashserver embed $Version (Windows $WinArch)
 
 1. Run: .\flashserver-setup.exe --backend wsl --bin-dir .\payload --agent
 2. Read %LOCALAPPDATA%\flashcli-desktop\agent\control.json for the control endpoint.
@@ -199,7 +217,7 @@ flashserver embed $Version (Windows amd64)
 
         $EmbedOut = Join-Path $Root "dist\windows-embed"
         New-Item -ItemType Directory -Force -Path $EmbedOut | Out-Null
-        $Zip = Join-Path $EmbedOut "flashserver-embed-windows-amd64.zip"
+        $Zip = Join-Path $EmbedOut "flashserver-embed-windows-$WinArch.zip"
         if (Test-Path $Zip) { Remove-Item $Zip -Force }
         Compress-Archive -Path $EmbedRoot -DestinationPath $Zip
         Write-Host "[embed] $Zip"
@@ -209,7 +227,7 @@ flashserver embed $Version (Windows amd64)
     }
 }
 
-$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
+$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-$WinArch.exe" } else { "flashcli-desktop-setup-windows-$WinArch.exe" }
 $setup = Get-ChildItem (Join-Path $Root $OutDir) -Filter $setupName -File |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $setup) { throw "installer output not found in $OutDir" }

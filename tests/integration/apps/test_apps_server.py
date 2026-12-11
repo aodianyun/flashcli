@@ -16,13 +16,14 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from support.acceptance import free_port, http_json, wait_json
+from support.host import host_cell
 
 BUNDLE = "a/one:1.0.0"
 # The external model id is deliberately different from the bundle ref so the
 # tests can prove that HTTP payloads (including job progress text) never leak
 # the internal ref.
 MODEL = "a/one-model:1.0.0"
-CELL = "sm89-cu124-linux-x86_64-py312"
+CELL = host_cell("sm89-cu124", "312")
 
 BUNDLE_MANIFEST = {
     "format": "flashcli-model-bundle",

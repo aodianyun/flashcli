@@ -1723,8 +1723,8 @@ def main() -> int:
             timeout_s=600,
             expected_s=120,
             outputs=[
-                "dist/go/flashcli-linux-amd64",
-                "dist/go/flashserver-linux-amd64",
+                f"dist/go/flashcli-linux-{host_arch()}",
+                f"dist/go/flashserver-linux-{host_arch()}",
             ],
         )
 
@@ -1771,8 +1771,8 @@ def main() -> int:
         # Keep the fingerprint stable across target selections: a package-only
         # run sees the same binary pointers as a full gate run. The files are
         # produced by the dev-bins/go-assets step before any test consumes them.
-        env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / "flashcli-linux-amd64"))
-        env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / "flashserver-linux-amd64"))
+        env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / f"flashcli-linux-{host_arch()}"))
+        env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / f"flashserver-linux-{host_arch()}"))
 
     release_gate = "gate" in release_targets
     report: dict = {
@@ -1863,8 +1863,8 @@ def main() -> int:
         result = execute(dev_bins_step)
         if result.returncode != 0:
             return finish(result.returncode, "dev-bins")
-        env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / "flashcli-linux-amd64"))
-        env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / "flashserver-linux-amd64"))
+        env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / f"flashcli-linux-{host_arch()}"))
+        env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / f"flashserver-linux-{host_arch()}"))
 
     if gofmt:
         step = Step(

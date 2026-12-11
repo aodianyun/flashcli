@@ -11,10 +11,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from support.host import host_cell
 from support.paths import CONFORMANCE_FIXTURES
 
 FIXTURES = CONFORMANCE_FIXTURES
-CELL = "sm89-cu124-linux-x86_64-py312"
+CELL = host_cell("sm89-cu124", "312")
 PY_ABI = "312"
 
 

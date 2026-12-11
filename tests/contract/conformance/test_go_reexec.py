@@ -15,6 +15,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from support.host import host_arch_token
+
 _SAFE = re.compile(r"[^A-Za-z0-9._+\-]+")
 
 
@@ -154,7 +156,7 @@ def _make_v4_runtime_less_bundle(tmp_path: Path) -> Path:
                     "cpu-fallback": {
                         "match": {
                             "os": "linux",
-                            "arch": "x86_64",
+                            "arch": host_arch_token(),
                             "python_abi": "310",
                         }
                     }

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from support import capabilities
+from support.host import dev_bin_names
 
 
 def _proc(returncode: int = 0, stdout: str = "") -> SimpleNamespace:
@@ -125,17 +126,18 @@ def test_stale_dev_bins_are_detected(tmp_path) -> None:
     source.write_text("package main\n", encoding="utf-8")
     bins = tmp_path / "dist" / "go"
     bins.mkdir(parents=True)
-    for name in ("flashcli-linux-amd64", "flashserver-linux-amd64"):
+    # The dev binaries are host-targeted, so the expected names follow the host.
+    names = dev_bin_names()
+    for name in names:
         (bins / name).write_bytes(b"bin")
 
     now = time.time()
-    os.utime(bins / "flashcli-linux-amd64", (now, now))
-    os.utime(bins / "flashserver-linux-amd64", (now, now))
+    for name in names:
+        os.utime(bins / name, (now, now))
     os.utime(source, (now - 100, now - 100))
     assert capabilities.stale_dev_bins(tmp_path) == []
 
     os.utime(source, (now + 100, now + 100))
     assert capabilities.stale_dev_bins(tmp_path) == [
-        "dist/go/flashcli-linux-amd64",
-        "dist/go/flashserver-linux-amd64",
+        f"dist/go/{name}" for name in names
     ]

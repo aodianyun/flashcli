@@ -41,13 +41,50 @@ def torch_index_for_cuda_tag(cuda_tag: str) -> str:
     return "cu124"
 
 
+#: Driver mounts probed when nvidia-smi is not on PATH. WSL2 exposes the
+#: Windows driver under /usr/lib/wsl/lib; the host re-execs the bundle with the
+#: inherited PATH, which may omit it (mirrors go/internal/gpu.SMIPath).
+NVIDIA_SMI_FALLBACKS = ("/usr/lib/wsl/lib/nvidia-smi",)
+
+
+def nvidia_smi_path() -> str | None:
+    """Resolve the nvidia-smi probe binary, or None when no driver is present."""
+    found = shutil.which("nvidia-smi")
+    if found:
+        return found
+    for candidate in NVIDIA_SMI_FALLBACKS:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def parse_cuda_version(stdout: str) -> tuple[int, int] | None:
+    """Read the driver CUDA version from the nvidia-smi banner.
+
+    Classic drivers print ``CUDA Version: 12.4``; newer Windows/WSL drivers
+    print ``CUDA UMD Version: 13.4`` instead (mirrors
+    go/internal/gpu.ParseCUDAVersion).
+    """
+    for line in stdout.splitlines():
+        for key in ("CUDA UMD Version:", "CUDA Version:"):
+            idx = line.find(key)
+            if idx < 0:
+                continue
+            rest = line[idx + len(key) :].strip().strip("|").strip()
+            match = re.match(r"([0-9]+)\.([0-9]+)", rest)
+            if match:
+                return int(match.group(1)), int(match.group(2))
+    return None
+
+
 def detect_cuda_tag_from_nvidia_smi() -> str | None:
     """Map driver-reported max CUDA (nvidia-smi banner) to runtime cuda_tag."""
-    if shutil.which("nvidia-smi") is None:
+    smi = nvidia_smi_path()
+    if smi is None:
         return None
     try:
         out = subprocess.run(
-            ["nvidia-smi"],
+            [smi],
             capture_output=True,
             text=True,
             check=True,
@@ -55,10 +92,10 @@ def detect_cuda_tag_from_nvidia_smi() -> str | None:
         )
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return None
-    match = re.search(r"CUDA Version:\s*([0-9]+)\.([0-9]+)", out.stdout)
-    if not match:
+    version = parse_cuda_version(out.stdout)
+    if version is None:
         return None
-    major, minor = int(match.group(1)), int(match.group(2))
+    major, minor = version
     if major >= 13:
         return "130"
     if major == 12:
@@ -100,12 +137,13 @@ def detect_cuda_tag_from_nvcc() -> str | None:
 
 
 def detect_gpu() -> GpuInfo | None:
-    if shutil.which("nvidia-smi") is None:
+    smi = nvidia_smi_path()
+    if smi is None:
         return None
     try:
         out = subprocess.run(
             [
-                "nvidia-smi",
+                smi,
                 "--query-gpu=name,compute_cap,driver_version",
                 "--format=csv,noheader",
             ],
