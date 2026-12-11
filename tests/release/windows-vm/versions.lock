@@ -1,0 +1,74 @@
+{
+  "windows": {
+    "edition": "Windows 11 Enterprise Evaluation",
+    "architecture": "amd64",
+    "language": "zh-CN",
+    "image_index": 1,
+    "iso": {
+      "url": "https://go.microsoft.com/fwlink/?LinkId=2382601&clcid=0x409&culture=en-us&country=us",
+      "direct_url": "https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_zh-cn.iso",
+      "size_bytes": 8548628480,
+      "sha256": "b37a06d5121eee017826c0b133250bbd21bec694c2d607c60edd29090e667a84"
+    }
+  },
+  "vm": {
+    "generation": 2,
+    "tpm": true,
+    "secure_boot": true,
+    "nested_virtualization": true,
+    "cpus": 4,
+    "memory_gb": 8,
+    "disk_gb": 128,
+    "switch": "Default Switch"
+  },
+  "answer_file": {
+    "based_on": "StefanScherer/packer-windows answer_files/11/Autounattend.xml",
+    "changes": [
+      "zh-CN UI/input/system/user locale",
+      "Enterprise Evaluation image index 1",
+      "removed product key",
+      "kept UAC enabled",
+      "removed debloat/Defender/update-disabling",
+      "local administrator vagrant for PowerShell Direct"
+    ]
+  },
+  "test_assets": {
+    "app_installer": {
+      "version": "1.30.320",
+      "source": "https://github.com/microsoft/winget-cli/releases/tag/v1.30.320",
+      "file": "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle",
+      "size_bytes": 219133260,
+      "sha256": "b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c",
+      "why": "The Evaluation image ships App Installer 1.21 whose winget.exe is unsigned, so the installer rejects it. The baseline updates App Installer before the default-install scenario."
+    },
+    "app_installer_dependencies": {
+      "file": "DesktopAppInstaller_Dependencies.zip",
+      "size_bytes": 97803581,
+      "files_used": [
+        "x64/Microsoft.VCLibs.140.00.UWPDesktop_14.0.33728.0_x64.appx",
+        "x64/Microsoft.VCLibs.140.00_14.0.33519.0_x64.appx",
+        "x64/Microsoft.WindowsAppRuntime.1.8_8000.616.304.0_x64.appx"
+      ]
+    },
+    "wsl_msi": {
+      "version": "3.0.5.0",
+      "source": "https://github.com/microsoft/WSL/releases/tag/3.0.5",
+      "file": "wsl.3.0.5.0.x64.msi",
+      "size_bytes": 367788032,
+      "sha256": "2313efc5873e3f8552f42e77f950fabd913c0289078fa89d2100f3421a525eaa",
+      "why": "Microsoft Store WSL deployment repeatedly stalled in this network (winget waited 30 minutes and timed out). The signed MSI provides the same official WSL runtime offline."
+    }
+  },
+  "golden": {
+    "file": "clean-no-wsl.vhdx",
+    "captured_at": "clean-no-wsl-v2",
+    "size_bytes": 25908215808,
+    "sha256": "c58a68537892df260d80b3e25bac0e16313c9134e7f8149cb69dbabbc4a35870",
+    "validated": "FLASHTEST-VHD: 11/11 stages, three checkpoints (2026-12-11)"
+  },
+  "notes": [
+    "Test-only evaluation VM; do not use the vagrant credentials outside the VM.",
+    "The ISO is reusable; the installed 90-day evaluation starts at installation.",
+    "Golden VHDX: copy the base .vhdx captured at clean-no-wsl-v2 and pass it with New-Environment -VhdxPath; keep it local or internal."
+  ]
+}
