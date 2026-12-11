@@ -47,7 +47,12 @@ from flashcli_bundle.infer.serve.gating import (
     parse_declared_routes,
     validate_declared_routes,
 )
-from flashcli_bundle.infer.serve.inference import GpuBusyError, InferenceGate, iter_on_inference_loop
+from flashcli_bundle.infer.serve.inference import (
+    GpuBusyError,
+    GpuQueueFullError,
+    InferenceGate,
+    iter_on_inference_loop,
+)
 from flashcli_bundle.infer.serve.openai_bridge import (
     chat_result_to_completion_payload,
     parse_chat_completions_body,
@@ -59,6 +64,8 @@ from flashcli_bundle.infer.serve.protocols.anthropic import (
 from flashcli_bundle.infer.serve.protocols.common import (
     gpu_busy,
     gpu_busy_event,
+    gpu_queue_full,
+    gpu_queue_full_event,
     server_error,
     server_error_event,
 )
@@ -268,10 +275,11 @@ def build_app(
             content={"error": server_error_event()["error"]},
         )
 
-    def _add_gate_headers(response: Any) -> None:
-        # The current request is still counted by InFlightMiddleware, so report
-        # the state the host will be in once this response finishes.
-        in_flight = max(0, gate.in_flight_requests - 1)
+    def _add_gate_headers(response: Any, *, counted: bool) -> None:
+        # Report the state the host will be in once this response finishes.
+        # Exempt paths (/health, /v1/models*, drain/resume) were never counted,
+        # so subtracting one would understate in-flight work.
+        in_flight = max(0, gate.in_flight_requests - (1 if counted else 0))
         idle = in_flight == 0 and gate.active_tasks == 0 and gate.queue_depth == 0
         state = gate.state if gate.state == "draining" else ("idle" if idle else "busy")
         response.headers["x-flashcli-active-tasks"] = str(gate.active_tasks)
@@ -289,7 +297,7 @@ def build_app(
             if request.url.path in ("/health", "/v1/models"):
                 response = await call_next(request)
                 response.headers["x-request-id"] = req_id
-                _add_gate_headers(response)
+                _add_gate_headers(response, counted=False)
                 return response
 
             timer = RequestTimer()
@@ -308,7 +316,12 @@ def build_app(
             try:
                 response = await call_next(request)
                 response.headers["x-request-id"] = req_id
-                _add_gate_headers(response)
+                _add_gate_headers(
+                    response,
+                    counted=bool(
+                        (request.scope.get("state") or {}).get("in_flight_counted")
+                    ),
+                )
                 log.info(
                     "← %s %s | id=%s | from=%s | status=%s | %.1f ms",
                     request.method,
@@ -578,6 +591,15 @@ def build_app(
                 results = [
                     await gate.run(req_id, _chat_result(req)) for _ in range(n)
                 ]
+            except GpuQueueFullError:
+                log.warning(
+                    "chat END | id=%s | from=%s | status=429 queue_full | %.1f ms | %s",
+                    req_id,
+                    client,
+                    timer.elapsed_ms,
+                    summary,
+                )
+                raise gpu_queue_full() from None
             except GpuBusyError:
                 log.warning(
                     "chat END | id=%s | from=%s | status=429 rate_limit_exceeded | %.1f ms | %s",
@@ -650,6 +672,10 @@ def build_app(
                 for index in range(n):
                     try:
                         await gate.acquire(req_id)
+                    except GpuQueueFullError:
+                        yield f"data: {json.dumps(gpu_queue_full_event())}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
                     except GpuBusyError:
                         yield f"data: {json.dumps(gpu_busy_event())}\n\n"
                         yield "data: [DONE]\n\n"
@@ -785,6 +811,15 @@ def build_app(
 
         try:
             await gate.acquire(req_id)
+        except GpuQueueFullError:
+            log.warning(
+                "chat END | id=%s | from=%s | status=429 queue_full | %.1f ms | %s",
+                req_id,
+                client,
+                timer.elapsed_ms,
+                summary,
+            )
+            raise gpu_queue_full() from None
         except GpuBusyError:
             log.warning(
                 "chat END | id=%s | from=%s | status=429 rate_limit_exceeded | %.1f ms | %s",

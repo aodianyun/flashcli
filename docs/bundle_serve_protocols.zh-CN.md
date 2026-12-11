@@ -90,7 +90,7 @@ engine 模式下 host 始终提供以下能力；bundle 不实现，分类规范
 
 bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认路由（例如 OCR 的 chat/responses 加 `ocr` 扩展、ASR 的转写返回更丰富形状、视频 chat/responses 加 `erase` 扩展）。覆盖路由自行负责该路径的请求解析、SSE 和错误形状；host 的鉴权/日志中间件仍然生效。host 基础路由仍由 host 持有。§1.2 中的 host 保留路由不可覆盖，bundle 不得注册它们。
 
-**门控分类由路径决定，与注册方式无关。** 被覆盖的标准路径自动保留该标准路由的分类；host 会为请求（或整个 SSE 流）持有槽位。custom path 默认不占槽，除非 `register_routes` 返回 `(method, path)` 或 `(method, path, hold)` 元组来声明它；`hold` 为 `request`（默认）或 `job`。`request` 路由由 host 按 HTTP 请求门控；`job` 路由由 bundle worker 通过 `app.state.inference_gate.submit_background` 从 job 开始持有到终态，并将 `GpuQueueFullError` 映射为 `429 queue_full`。声明会在启动时校验：声明了但未注册会导致 serve 启动失败。只有提交方法（通常是 `POST`）占槽；状态、列表、下载、取消都不占槽。
+**门控分类由路径决定，与注册方式无关。** 被覆盖的标准路径自动保留该标准路由的分类；host 会为请求（或整个 SSE 流）持有槽位。custom path 默认不占槽，除非 `register_routes` 返回 `(method, path)` 或 `(method, path, hold)` 元组来声明它；`hold` 为 `request`（默认）或 `job`。`request` 路由由 host 按 HTTP 请求门控；`job` 路由由 bundle worker 从 create handler 调用 `app.state.inference_gate.submit_background(request_id, coro_factory)` 提交：它同步预留队列位置，在接纳 job 之前抛出 `GpuQueueFullError` 或 `GpuBusyError`，并返回一个必须被 await 或保留的 `asyncio.Task`；后台 job 按 FIFO 等待，没有 busy 超时。声明会在启动时校验：声明了但未注册会导致 serve 启动失败。声明必须是注册为 `APIRoute` 的字面路径：路径模板（`{...}`）、通配符以及挂在 `Mount` 下的路由都会在启动时被拒绝，因为门控是按 `(method, path)` 做字面匹配。只有提交方法（通常是 `POST`）占槽；状态、列表、下载、取消都不占槽。已被 host 门控的路由不得为自己的工作调用 `inference_gate.acquire`/`run` 或 `common.chat_once`/`call_engine`：host 已经持有槽位，第二次获取在槽位繁忙时会自锁。
 
 错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状（`{"type": "error", "error": {"type", "message"}}`）；`register_routes` 自定义路由自行决定错误形状。
 
@@ -98,7 +98,7 @@ bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认�
 - 请求体不是 JSON 对象（空 body / 数组 / `null` / 非法 JSON）→ `400`，**`code: null`、`param: null`** —— 这正是 OpenAI 对无法解析的 body 的返回 —— **不再是 FastAPI 的 `422 {"detail": [...]}`**，且**不回显**请求体中的 `input`。这只覆盖 body 解析；对合法 JSON 的路由级校验会返回各自的 code，并可能带上 `param`。
 - `500` 消息是固定文案，不含异常文本、路径或 traceback；详情只进日志。
 - 每个响应（含 `4xx`/`5xx`）都带 `X-Request-ID`，与日志中的 id 一致。
-- 推理槽位被占时返回 `429`（`type: rate_limit_error`、`code: rate_limit_exceeded`、`Retry-After`）。这是对 OpenAI 过载信号（`503 service_unavailable_error` / `server_is_overloaded`）的**有意偏离**：`429` 让 SDK 抛出 `RateLimitError`，调用方可以直接重试，而不是看到 `InternalServerError`。
+- 推理槽位被占时返回 `429`（`type: rate_limit_error`；等待超时为 `code: rate_limit_exceeded`，有界队列已满为 `code: queue_full`；带 `Retry-After`）。这是对 OpenAI 过载信号（`503 service_unavailable_error` / `server_is_overloaded`）的**有意偏离**：`429` 让 SDK 抛出 `RateLimitError`，调用方可以直接重试，而不是看到 `InternalServerError`。
 - 已声明但本宿主尚未实现的端点返回 `501`，`type: server_error`，`code: not_implemented`（计划中的能力为 `capability_not_implemented`）。
 
 ## 2. 职责归属（engine 模式）
@@ -111,7 +111,7 @@ bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认�
 
 Engine 模式下 bundle 不得自行启动 `uvicorn`/`FastAPI` 服务。
 
-**事件循环规则。** `async def` handler 运行在 host 的服务端事件循环上；普通 `def` handler 由 Starlette 放到线程池执行。不得在 `async def` 中阻塞服务端事件循环：`register_routes` 覆盖路由或自定义路由中的同步推理、解码、文件转换或阻塞式锁等待，必须 offload 到工作线程（`run_in_threadpool` / `asyncio.to_thread`）或实现为非阻塞的 async 工作；`hold` 为 `job` 的 custom 路由应通过 `app.state.inference_gate.submit_background` 提交工作。host 已为它门控的路由提供有界准入（§4），不要再叠加一层无界 gate；如果 handler 内部需要加锁，锁等待必须有界，并返回该路由文档化的 `429` busy 响应，而不是无限期占用请求。阻塞的 `async def` handler 会同时阻塞 `/health`、`/v1/models` 以及同一 serve 进程内的所有其他路由；阻塞的 `def` handler 可能耗尽共享线程池。host 自有的门控路由已满足该规则：受门控的 engine 调用和 host 后台任务运行在专用 inference loop 上，HTTP handler 只 await 结果。元数据方法（`count_tokens`、job 的 list/get/download/delete）由 host 直接在服务端事件循环上调用，必须保持轻量、非阻塞。
+**事件循环规则。** `async def` handler 运行在 host 的服务端事件循环上；普通 `def` handler 由 Starlette 放到线程池执行。不得在 `async def` 中阻塞服务端事件循环：`register_routes` 覆盖路由或自定义路由中的同步推理、解码、文件转换或阻塞式锁等待，必须 offload 到工作线程（`run_in_threadpool` / `asyncio.to_thread`）或实现为非阻塞的 async 工作；`hold` 为 `job` 的 custom 路由应通过 `app.state.inference_gate.submit_background` 提交工作。host 已为它门控的路由提供有界准入（§4），不要再叠加一层无界 gate；如果 handler 内部需要加锁，锁等待必须有界，并返回该路由文档化的 `429` busy 响应，而不是无限期占用请求。已被 host 门控的路由不得为自己的工作调用 `inference_gate.acquire`/`run` 或 `common.chat_once`/`call_engine`，因为 host 已经持有它的槽位：第二次获取在槽位繁忙时会自锁。阻塞的 `async def` handler 会同时阻塞 `/health`、`/v1/models` 以及同一 serve 进程内的所有其他路由；阻塞的 `def` handler 可能耗尽共享线程池。host 自有的门控路由已满足该规则：受门控的 engine 调用和 host 后台任务运行在专用 inference loop 上，HTTP handler 只 await 结果。元数据方法（`count_tokens`、job 的 list/get/download/delete）由 host 直接在服务端事件循环上调用，必须保持轻量、非阻塞。
 
 ## 3. 能力声明（engine 模式）
 
@@ -164,13 +164,15 @@ Engine 模式下 bundle 不得自行启动 `uvicorn`/`FastAPI` 服务。
 
 Engine 模式下 `/health`、`GET /v1/models`、`GET /v1/models/{id}` 始终可用。
 `/health` 还报告 flashserver 使用的准入快照：`state`（`idle`/`busy`/`draining`）、
-`idle`、`in_flight_requests`（除 `/health` 和 `/v1/models*` 元数据读取外的所有 HTTP
-请求 + 打开的 realtime WebSocket 连接，包括不占槽的请求）、
+`idle`、`in_flight_requests`（除 `/health`、`/v1/models*`、`/__flashcli/drain`
+和 `/__flashcli/resume` 外的所有 HTTP 请求 + 打开的 realtime WebSocket 连接，
+包括不占槽的请求）、
 `active_tasks`（running 的门控任务）、`queue_depth`（等待中的任务，含已接纳的后台 job）、
 `queue_max`、当前的 `inference_busy`/holder，以及 `gated_routes`（request 级
 `{method, path}` 集合）。`POST /__flashcli/drain` 停止接受新请求并等待在途工作完成
-（HTTP 返回 `503`，WebSocket 关闭码 `1013`）；`POST /__flashcli/resume` 取消 drain。同样的计数会放在 `X-Flashcli-*` 响应头中，
-网关无需轮询即可 fast-fail 队满。
+（HTTP 返回 `503`，WebSocket 在握手后以关闭码 `1013` 关闭）；`POST /__flashcli/resume` 取消 drain。同样的计数会放在 `X-Flashcli-*` 响应头中，
+网关无需轮询即可 fast-fail 队满；响应头描述当前响应结束后的状态，元数据/控制类豁免路径
+返回当前计数。
 
 声明能力时必须实现该能力对应的所有 engine 方法。具体来说，`openai.videos`
 需要 `create_video`、`list_videos`、`get_video`、`download_video`、
@@ -191,12 +193,11 @@ class ServeEngine:
 
 所有门控路由共用一个有界 FIFO 任务队列和一个由 `serve.concurrency` 决定大小的门限：
 host 自有路由、通过 `register_routes` 覆盖的标准路由，以及 bundle 声明为 gated 的 custom 路由。
-能立即开始的任务直接占槽；否则按 FIFO 等待（只占队列位置，不占槽位）。`queue_max`（默认 `16`）限制等待者数量，
-`FLASHCLI_SERVE_BUSY_TIMEOUT_SEC`（默认 `30`）限制同步等待时间；队满返回 `429 queue_full`，等待超时返回
-`429 rate_limit_exceeded`，都带 `Retry-After: 5`。`N > 1` 时异步引擎方法可以重叠执行。
-受门控的同步方法在 `N > 1` 时会被**拒绝**，同步引擎请使用 `N = 1`。
-`/health`、`/v1/models`、`count_tokens` 以及视频/音频/音乐的 list/get/download/delete
-属于元数据操作，不占推理槽位；job 创建会占用。
+能立即开始的任务直接占槽；否则按 FIFO 等待（只占队列位置，不占槽位）。`FLASHCLI_SERVE_QUEUE_MAX`
+（默认 `16`；`0` = 不限制）限制等待者数量，
+`FLASHCLI_SERVE_BUSY_TIMEOUT_SEC`（默认 `30`；`0` = 立即拒绝）限制同步等待时间；队满返回 `429 queue_full`，等待超时返回
+`429 rate_limit_exceeded`，都带 `Retry-After: 5`。所有门控路由（包括被覆盖的
+`/v1/chat/completions`）的队满都返回 `queue_full`。`N > 1` 时异步引擎方法可以重叠执行。
 
 ### 并发要求（`serve.concurrency > 1`）
 
@@ -244,6 +245,8 @@ host 自有路由、通过 `register_routes` 覆盖的标准路由，以及 bund
 | 未声明的 custom 路由 | 否 | bundle 自有 | bundle 自行管理 GPU 准入 |
 | `load` / `warmup` | 否 | — | host 在开始服务前调用一次 |
 
+`/health`、`/v1/models`、`count_tokens` 以及视频/音频/音乐的
+list/get/download/delete 属于元数据操作，不占推理槽位；job 创建会占用。
 realtime WebSocket 连接本身不占槽：每次 `response.create` 占一个槽位，并在该 response
 结束时释放，因此空闲会话保留连接但不占 GPU。flashserver 会为连接持有 scheduler lease，
 所以 idle stop / LRU 驱逐不会关闭已打开的会话。不支持自定义 WebSocket 路由；请使用

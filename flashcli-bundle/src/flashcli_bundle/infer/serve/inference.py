@@ -222,6 +222,13 @@ class InferenceGate:
         Runs synchronously (no awaits), so the bookkeeping is atomic on the
         serve event loop. Returns ``None`` when a slot was taken.
         """
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            raise RuntimeError(
+                "InferenceGate must be used from the serve event loop; "
+                "offload blocking work to a worker instead of calling it from a thread"
+            ) from None
         if self._closed:
             raise GpuBusyError("The serve host is shutting down.")
         if self._active < self.limit and not self._waiters:

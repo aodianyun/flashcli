@@ -96,7 +96,7 @@ In engine mode the host always provides the following; bundles do not implement 
 
 A bundle may register a standard path through `register_routes` to **override** the host default (for example OCR chat/responses with an `ocr` extension, ASR transcription with richer response shapes, or video chat/responses with an `erase` extension). The override owns that path's request parsing, SSE and error shape; host auth/logging middleware still applies. The host base routes remain host-owned. The reserved host-owned routes in §1.2 cannot be overridden; bundles must not register them.
 
-**Gating class is decided by path, not by how the route was registered.** An overridden standard path keeps that standard route's class automatically; the host holds its slot for the request (or the whole SSE stream). A custom path is not gated unless `register_routes` declares it by returning a list of `(method, path)` or `(method, path, hold)` tuples, where `hold` is `request` (default) or `job`. `request` routes are gated by the host for the HTTP request; `job` routes are gated by the bundle's worker, which holds the slot from job start to terminal state through `app.state.inference_gate.submit_background` and maps a `GpuQueueFullError` to `429 queue_full`. Declared routes are validated at startup: a declaration that was not registered fails the serve start. Only the submit method (normally `POST`) is gated; status, list, download, and cancel methods are not.
+**Gating class is decided by path, not by how the route was registered.** An overridden standard path keeps that standard route's class automatically; the host holds its slot for the request (or the whole SSE stream). A custom path is not gated unless `register_routes` declares it by returning a list of `(method, path)` or `(method, path, hold)` tuples, where `hold` is `request` (default) or `job`. `request` routes are gated by the host for the HTTP request; `job` routes are gated by the bundle's worker, which calls `app.state.inference_gate.submit_background(request_id, coro_factory)` from the create handler. `submit_background` reserves a queue position synchronously, raises `GpuQueueFullError` or `GpuBusyError` before accepting the job, and returns an `asyncio.Task` that must be awaited or retained; a background job waits in FIFO without a busy timeout. Declared routes are validated at startup: a declaration that was not registered fails the serve start. Declarations must be literal paths registered as `APIRoute` objects: path templates (`{...}`), wildcards, and routes served from a `Mount` are rejected at startup because gating is a literal `(method, path)` scope match. Only the submit method (normally `POST`) is gated; status, list, download, and cancel methods are not. A host-gated route must not call `inference_gate.acquire`/`run` or `common.chat_once`/`call_engine` for its own work: the host already holds the slot, so a second acquisition self-blocks when the slot is busy.
 
 Error envelopes are protocol-specific: **OpenAI routes (chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music) return the top-level `{"error": {"message", "type", "param", "code"}}` object**; Anthropic routes keep the Anthropic shape (`{"type": "error", "error": {"type", "message"}}`); a custom `register_routes` route owns its own error shape.
 
@@ -117,7 +117,7 @@ Error envelopes are protocol-specific: **OpenAI routes (chat/completions/respons
 
 In engine mode bundles must not start their own `uvicorn`/`FastAPI` server.
 
-**Event-loop rule.** An `async def` handler runs on the host's server event loop; a plain `def` handler is offloaded by Starlette to its threadpool. Never block the server loop inside `async def`: synchronous inference, decoding, file conversion, or a blocking lock wait in a `register_routes` override or custom route MUST be offloaded to a worker thread (`run_in_threadpool` / `asyncio.to_thread`) or implemented as non-blocking async work; a job-scoped custom route should submit its work through `app.state.inference_gate.submit_background`. The host gate already bounds admission for the routes it gates (§4), so do not add a second unbounded gate; if the handler takes an internal lock, bound that wait and return the route's documented `429` busy response instead of holding the request indefinitely. A blocked `async def` handler stalls `/health`, `/v1/models`, and every other route in the same serve process; a blocked `def` handler can exhaust the shared threadpool. Host-owned gated routes already satisfy the loop rule: gated engine calls and host background tasks run on a dedicated inference loop, and the HTTP handler only awaits the result. Metadata methods (`count_tokens`, job list/get/download/delete) are called directly on the server loop; keep them lightweight and non-blocking.
+**Event-loop rule.** An `async def` handler runs on the host's server event loop; a plain `def` handler is offloaded by Starlette to its threadpool. Never block the server loop inside `async def`: synchronous inference, decoding, file conversion, or a blocking lock wait in a `register_routes` override or custom route MUST be offloaded to a worker thread (`run_in_threadpool` / `asyncio.to_thread`) or implemented as non-blocking async work; a job-scoped custom route should submit its work through `app.state.inference_gate.submit_background`. The host gate already bounds admission for the routes it gates (§4), so do not add a second unbounded gate; if the handler takes an internal lock, bound that wait and return the route's documented `429` busy response instead of holding the request indefinitely. A host-gated route must not call `inference_gate.acquire`/`run` or `common.chat_once`/`call_engine` for its own work, because the host already holds its slot: a second acquisition self-blocks when the slot is busy. A blocked `async def` handler stalls `/health`, `/v1/models`, and every other route in the same serve process; a blocked `def` handler can exhaust the shared threadpool. Host-owned gated routes already satisfy the loop rule: gated engine calls and host background tasks run on a dedicated inference loop, and the HTTP handler only awaits the result. Metadata methods (`count_tokens`, job list/get/download/delete) are called directly on the server loop; keep them lightweight and non-blocking.
 
 ## 3. Capability declaration (engine mode)
 
@@ -171,15 +171,19 @@ In engine mode bundles must not start their own `uvicorn`/`FastAPI` server.
 `/health`, `GET /v1/models`, and `GET /v1/models/{id}` are always available in
 engine mode. `/health` also reports the admission snapshot used by flashserver:
 `state` (`idle`/`busy`/`draining`), `idle`, `in_flight_requests` (all HTTP
-requests except `/health` and the `/v1/models*` metadata reads, plus open
-realtime WebSocket connections, including non-gated work), `active_tasks`
+requests except `/health`, `/v1/models*`, `/__flashcli/drain`, and
+`/__flashcli/resume`, plus open realtime WebSocket connections, including
+non-gated work), `active_tasks`
 (running gated tasks), `queue_depth` (waiting tasks, including admitted
 background jobs), `queue_max`, the current `inference_busy`/holder, and
 `gated_routes` (the request-scoped `{method, path}` set). `POST
 /__flashcli/drain` stops accepting new requests while in-flight work finishes
-(`503` for HTTP, WebSocket close `1013`); `POST /__flashcli/resume` clears it.
+(`503` for HTTP, WebSocket close `1013` after the handshake); `POST
+/__flashcli/resume` clears it.
 The same counters are returned in the `X-Flashcli-*` response headers so a
-gateway can fast-fail a full queue without polling.
+gateway can fast-fail a full queue without polling. The header value describes
+the state after the current response finishes; exempt metadata/control paths
+report the current counters unchanged.
 
 Declaring a capability requires every engine method listed for it. In
 particular, `openai.videos` requires `create_video`, `list_videos`,
@@ -204,10 +208,14 @@ Every gated route shares one bounded FIFO task queue and one gate sized by
 `serve.concurrency`: host-owned routes, standard routes overridden through
 `register_routes`, and custom routes the bundle declares as gated. A task that
 can start takes a slot immediately; otherwise it waits in FIFO order (it holds a
-queue position, not a slot). `queue_max` (default `16`) bounds waiters and
-`FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` (default `30`) bounds a synchronous wait; a full queue returns
+queue position, not a slot). `FLASHCLI_SERVE_QUEUE_MAX` (default `16`; `0` =
+unlimited) bounds waiters and
+`FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` (default `30`; `0` = reject immediately)
+bounds a synchronous wait; a full queue returns
 `429 queue_full`, and a timed-out waiter returns `429 rate_limit_exceeded`, both
-with `Retry-After: 5`. With `N > 1`, async engine methods can overlap.
+with `Retry-After: 5`. A full queue is reported as `queue_full` on every gated
+route, including an overridden `/v1/chat/completions`. With `N > 1`, async
+engine methods can overlap.
 
 ### Concurrency requirements (`serve.concurrency > 1`)
 
@@ -564,7 +572,7 @@ returns the Anthropic shape with `anthropic-version`.
 | Reasoning | `reasoning_content` on results; `thinking` blocks / `reasoning` items on output |
 | `n > 1` | Chat and completions support streaming and non-streaming; usage merged |
 | Usage | Chat/responses derive from engine usage; missing keys default to 0 |
-| Busy | `serve.concurrency` inference slots; `429` (`rate_limit_error`) with `Retry-After: 5` |
+| Busy | `serve.concurrency` inference slots; `429` (`rate_limit_error`) with `Retry-After: 5` (`rate_limit_exceeded` on wait timeout, `queue_full` when the bounded queue is full) |
 
 ## 8. Compatibility and gating (engine mode)
 

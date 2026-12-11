@@ -168,7 +168,11 @@ def make_client(caps, engine=None) -> TestClient:
 # --------------------------------------------------------------------------- #
 
 
-def test_health_openai_models_and_anthropic_models() -> None:
+def test_health_openai_models_and_anthropic_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FLASHCLI_SERVE_QUEUE_MAX", raising=False)
+    monkeypatch.delenv("FLASHCLI_SERVE_BUSY_TIMEOUT_SEC", raising=False)
     with make_client(ALL_CAPS) as client:
         health = client.get("/health")
         assert health.status_code == 200

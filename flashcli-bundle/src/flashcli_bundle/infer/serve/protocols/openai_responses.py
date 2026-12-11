@@ -415,8 +415,6 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                     "total_tokens": 0,
                 },
             }
-            entry = store.put(response_id, list(req.messages), shell)
-
             try:
                 gate_task = gate.submit_background(
                     response_id, lambda: chat_once_ungated(engine, req)
@@ -425,6 +423,9 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                 raise gpu_queue_full() from None
             except GpuBusyError:
                 raise gpu_busy(engine.model_id) from None
+            # Publish the shell only after admission: a rejected background
+            # request must not leave a permanent in_progress entry in the store.
+            entry = store.put(response_id, list(req.messages), shell)
 
             async def run_background() -> None:
                 try:
