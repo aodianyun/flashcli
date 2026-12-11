@@ -14,11 +14,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from flashcli_bundle.infer.engines.base import ChatMessage, ChatRequest, ChatResult
-from flashcli_bundle.infer.serve.inference import GpuBusyError, InferenceGate
+from flashcli_bundle.infer.serve.inference import GpuBusyError, GpuQueueFullError, InferenceGate
 from flashcli_bundle.infer.serve.protocols.common import (
     chat_chunks,
     chat_once,
+    chat_once_ungated,
+    gpu_busy,
     gpu_busy_event,
+    gpu_queue_full,
     new_id,
     now,
     server_error,
@@ -414,11 +417,21 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             }
             entry = store.put(response_id, list(req.messages), shell)
 
+            try:
+                gate_task = gate.submit_background(
+                    response_id, lambda: chat_once_ungated(engine, req)
+                )
+            except GpuQueueFullError:
+                raise gpu_queue_full() from None
+            except GpuBusyError:
+                raise gpu_busy(engine.model_id) from None
+
             async def run_background() -> None:
                 try:
-                    result = await chat_once(gate, engine, response_id, req)
+                    result = await gate_task
                 except asyncio.CancelledError:
                     entry.response["status"] = "cancelled"
+                    gate_task.cancel()
                     raise
                 except Exception:
                     log.exception("background response failed")
@@ -468,8 +481,9 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             return response
 
         async def stream():
+            holder_id = request.headers.get("x-request-id", response_id)
             try:
-                await gate.acquire(request.headers.get("x-request-id", response_id))
+                await gate.acquire(holder_id)
             except GpuBusyError:
                 yield _sse("response.failed", {"type": "response.failed", "response": {
                     "id": response_id, "object": "response", "status": "failed",
@@ -635,7 +649,7 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                     },
                 })
             finally:
-                gate.release()
+                gate.release(holder_id)
 
         return StreamingResponse(
             stream(),

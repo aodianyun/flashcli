@@ -12,7 +12,13 @@ from typing import Any
 from fastapi import HTTPException
 
 from flashcli_bundle.infer.engines.base import ChatChunk, ChatRequest, ChatResult
-from flashcli_bundle.infer.serve.inference import GpuBusyError, InferenceGate, iter_on_inference_loop
+from flashcli_bundle.infer.serve.inference import (
+    QUEUE_FULL_MESSAGE,
+    GpuBusyError,
+    GpuQueueFullError,
+    InferenceGate,
+    iter_on_inference_loop,
+)
 
 
 def new_id(prefix: str) -> str:
@@ -67,6 +73,31 @@ def gpu_busy_event() -> dict[str, Any]:
     }
 
 
+def gpu_queue_full() -> HTTPException:
+    """Bounded inference queue exhausted (before the request was accepted)."""
+    return HTTPException(
+        status_code=429,
+        detail={
+            "message": QUEUE_FULL_MESSAGE,
+            "code": "queue_full",
+            "param": None,
+        },
+        headers={"Retry-After": "5"},
+    )
+
+
+def gpu_queue_full_event() -> dict[str, Any]:
+    """SSE/background payload for a full inference queue."""
+    return {
+        "error": {
+            "message": QUEUE_FULL_MESSAGE,
+            "type": "rate_limit_error",
+            "param": None,
+            "code": "queue_full",
+        }
+    }
+
+
 def server_error(code: str = "server_error") -> HTTPException:
     """Fixed-text ``500`` so internal exception text never reaches the client."""
     return HTTPException(
@@ -88,18 +119,26 @@ def server_error_event() -> dict[str, Any]:
 
 
 async def chat_once(gate: InferenceGate, engine: Any, request_id: str, req: ChatRequest) -> ChatResult:
-    async def _run() -> ChatResult:
-        if hasattr(engine, "chat_async"):
-            return await engine.chat_async(req)
-        result = engine.chat(req)
-        if inspect.isawaitable(result):
-            result = await result
-        return result
-
     try:
-        return await gate.run(request_id, _run())
+        return await gate.run(request_id, chat_once_ungated(engine, req))
+    except GpuQueueFullError:
+        raise gpu_queue_full() from None
     except GpuBusyError:
         raise gpu_busy(engine.model_id) from None
+
+
+async def chat_once_ungated(engine: Any, req: ChatRequest) -> ChatResult:
+    """Run one chat call on the inference loop without acquiring the gate.
+
+    Used by background jobs: the caller already holds a slot through
+    ``InferenceGate.submit_background`` for the whole job.
+    """
+    if hasattr(engine, "chat_async"):
+        return await engine.chat_async(req)
+    result = engine.chat(req)
+    if inspect.isawaitable(result):
+        result = await result
+    return result
 
 
 async def call_engine(
@@ -126,6 +165,8 @@ async def call_engine(
 
     try:
         return await gate.run(request_id, _call())
+    except GpuQueueFullError:
+        raise gpu_queue_full() from None
     except GpuBusyError:
         raise gpu_busy(engine.model_id) from None
 

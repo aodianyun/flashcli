@@ -207,7 +207,7 @@ def test_unknown_route_uses_the_envelope() -> None:
 
 
 def _patch_busy(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def busy(self, request_id):  # noqa: ANN001
+    async def busy(self, request_id, **kwargs):  # noqa: ANN001
         raise GpuBusyError("busy")
 
     monkeypatch.setattr(InferenceGate, "acquire", busy)
