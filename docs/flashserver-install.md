@@ -224,8 +224,14 @@ inspection or `--reset-wsl-recovery`.
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "resident_start_timeout_seconds": 120,
-  "queue_timeout_seconds": 30,
+  "placement_wait_seconds": 120,
+  "inference_wait_seconds": 30,
   "queue_max": 64,
+  "inference_queue_max": 16,
+  "non_gated_timeout_seconds": 30,
+  "min_residency_seconds": 60,
+  "starvation_seconds": 60,
+  "switch_cooldown_seconds": 60,
   "auto_pull": true,
   "cpu_fallback": "no-gpu-runtime"
 }
@@ -243,8 +249,14 @@ inspection or `--reset-wsl-recovery`.
   it never stops a running model. Applications call the gateway and share the
   same scheduler.
 - `idle_stop_seconds` (default 600) stops residents with no leases;
-  `queue_timeout_seconds` bounds placement waiting and `queue_max` (default 64)
-  bounds placement plus per-model inference waiters; `auto_pull` (default true)
+  `placement_wait_seconds` (default 120) bounds placement waiting;
+  `inference_wait_seconds` (default 30) is injected into each resident as its
+  inference wait; `queue_max` (default 64) bounds
+  placement waiters; `inference_queue_max` (default 16) is injected into each
+  resident as the serve-host FIFO queue bound; `non_gated_timeout_seconds`
+  (default 30) caps requests that do not hold a slot; `min_residency_seconds`,
+  `starvation_seconds`, and `switch_cooldown_seconds` (default 60) control
+  busy-resident preemption; `auto_pull` (default true)
   preloads an absent model in the background; `cpu_fallback` is
   `no-gpu-runtime` (default) or `disabled`.
 - `resident_start_timeout_seconds` (default 120) bounds one model start

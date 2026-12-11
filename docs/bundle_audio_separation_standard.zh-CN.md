@@ -37,7 +37,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 - API 仅在**风格上**与 OpenAI 对齐（资源命名、JSON 参数、error 对象），OpenAI 并没有原生音频分离端点；该路径及其字段属于本地扩展，不代表 OpenAI 官方支持。
 - 模型 MUST 提供 §3 定义的语义。仅把通用“人声/伴奏”分离器的输出改名**不构成**符合规范；能力不足时服务必须报告（§7）。
 - 执行是同步的。v1 不定义流式响应，也不定义异步任务或状态轮询。响应中的 `id` 仅标识本次请求，不是任务 ID。
-- 音频分离 bundle 统一以 **engine 模式**打包，并把该路由作为自定义路由提供。宿主通过 `register_routes(app)` 挂载自定义路由，且其优先级高于宿主路由；标准路由仍由宿主提供。该路由不是宿主能力，因此不在宿主的推理闸门内：bundle MUST 自行校验请求、串行化 GPU 调用并实施自身限制，同时遵循 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 描述的宿主鉴权与日志行为。
+- 音频分离 bundle 统一以 **engine 模式**打包，并把该路由作为自定义路由提供。宿主通过 `register_routes(app)` 挂载自定义路由，且其优先级高于宿主路由；标准路由仍由宿主提供。bundle 声明该路由占槽（`return [("POST", "/v1/audio/separations")]`），因此宿主会像其他推理路由一样通过共享 gate 串行化它；bundle 仍需自行校验请求、实施自身限制，并遵循 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 描述的宿主鉴权与日志行为。
 
 ---
 
@@ -374,7 +374,7 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 - `output_directory` 不存在时可以自动创建（仅限该目录及其父目录）；服务 MUST NOT 在其下创建任何目录。
 - 同步请求 MUST 等待所有请求的音轨写入完成后再返回成功。
 - 响应中的每个音轨路径 MUST 是 `output_directory` 的直接子项（`<output_directory>/<stem>.<ext>`）。服务 MUST NOT 自行创建按请求或按任务的子目录；需要隔离的调用方为每个任务传入独立的 `output_directory`，并避免对同一目录发起并发请求。目标文件已存在时允许覆盖。
-- 音频分离受 GPU 约束：bundle SHOULD 在单设备上一次只执行一个推理。自定义路由不在宿主推理闸门内，因此串行化由 bundle 负责。
+- 音频分离受 GPU 约束：宿主 gate 会把声明的路由与其他门控路由串行化。bundle SHOULD 对自身启动的工作在单设备上一次只执行一个推理，并 MUST 实施自身的请求限制。
 - `voice` MUST NOT 包含演唱或和声；`ambience` MUST 包含其余全部声音，且不做乐器级分类。
 - 模型无法满足“对话语音与演唱”区分要求时，必须报告 `unsupported_separation_capability`；不得静默降级并返回语义错误的音轨。
 - 模型不支持 `prompt` 时忽略该参数，不得因此返回参数错误。
@@ -432,6 +432,7 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 - [ ] 执行是同步的：没有流式、没有异步任务 ID，成功返回前等待全部请求音轨。
 - [ ] 本地路径受限，URL 抓取具备 SSRF 防护，大小/时长/超时限制生效。
 - [ ] 在 flashserver 网关上，`?model=` 被移除后服务工作正常；请求体与响应中均无 `model` 字段。
+- [ ] `register_routes` 把推理路由声明为 request 级门控（`return [("POST", "/v1/audio/separations")]`），host 会与其他门控路由串行化。
 - [ ] 发布目录通过 `flashcli bundle validate`，并通过 `flashcli serve` 完成上述检查。
 
 ---

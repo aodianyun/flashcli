@@ -255,6 +255,7 @@ A busy/admission conflict (`409`) uses a structured envelope:
 
 - **Standard routes**: OpenAI/Anthropic inference routes plus model list/detail. Inference routes are capability-gated; model list/detail are host-owned and always available. An undeclared capability on an inference route returns `400 unsupported_capability`.
 - **Custom routes**: any other `/v1/*` path, owned by the bundle's `register_routes(app)`. The gateway does **not** capability-gate them; it selects the model, manages lifecycle, takes a lease, and forwards the request unchanged.
+- **Gated custom routes**: `register_routes` may return `(method, path)` or `(method, path, hold)` tuples to declare inference routes. The serve host then holds the inference slot for the request (`hold=request`) or for the whole job (`hold=job`). Undeclared custom routes are bundle-owned and are not gated. Standard paths overridden by `register_routes` keep their standard gating class automatically.
 - Reserved prefixes: `/v1/models*`, `/v1/responses/*`, `/v1/videos/*`, `/v1/audios/*`, and `/v1/music/*`. Unknown paths under them are never forwarded as custom routes; a wrong method returns `405` + `Allow`, a malformed path returns `404`.
 - Custom WebSocket routes are not supported; use `/v1/realtime`.
 
@@ -900,13 +901,16 @@ Resident start:
 | 400 | `invalid_model` | `invalid_request_error` | `model` is not a FlashHub `namespace/model` id (for example an internal bundle ref) |
 | 400 | `model_conflict` | `invalid_request_error` | Body/form and query `model` differ |
 | 400 | `unsupported_capability` | `invalid_request_error` | The model does not declare the route capability |
-| 400 | `model_not_servable` | `invalid_request_error` | The bundle has no serve entry |
+| 400 | `model_not_servable` | `invalid_request_error` | The bundle has no serve entry or its serve mode is not a Python engine |
 | 404 | `model_not_found` | `invalid_request_error` | Model unavailable; or not preloaded with `auto_pull` disabled |
 | 422 | `model_not_resolvable` | `invalid_request_error` | Catalog returned an incomplete/ambiguous model version or an invalid bundle identity |
-| 429 | `queue_full` | `server_busy` | Queue full; `Retry-After: 5` |
+| 429 | `queue_full` | `server_busy` | Placement queue full; `Retry-After: 5` |
+| 429 | `queue_full` | `rate_limit_error` | Serve-host inference queue full; `Retry-After: 5` |
+| 429 | `rate_limit_exceeded` | `rate_limit_error` | Inference slot wait timed out; `Retry-After: 5` |
 | 499 | `client_closed` | `invalid_request_error` | Client disconnected early (non-standard status) |
 | 502 | `model_start_failed` | `server_error` | Resident start failed |
 | 502 | `proxy_error` | `server_error` | Child serve or realtime endpoint unreachable |
+| 504 | `request_timeout` | `server_error` | A non-gated request exceeded `non_gated_timeout_seconds` |
 | 503 | `model_preparing` | `server_busy` | Preloading; includes `Retry-After` and `X-Flashcli-Preload-Job` |
 | 503 | `model_starting` | `server_busy` | Resident starting; `Retry-After` follows the remaining start budget (`1..300` s) |
 | 503 | `no_placement` | `server_error` | No usable device/runtime or resources exhausted; may include `Retry-After: 5` |
@@ -2005,7 +2009,7 @@ POST /api/v1/models/unload
 ```
 
 - Resident, active requests, or still preloading → `409 model_busy`.
-- `wait_seconds > 0`: wait for leases to drain; timeout still `409`.
+- `wait_seconds > 0`: wait for leases and serve-host background work to drain; timeout still `409`.
 - `force: true`: stop the process, cancel active requests (and an in-flight preload), then delete.
 - Shared bundle/weights/runtime stay while another cached bundle ref references them.
 - Local-first: refs come from the cached markers/alias (and a pending preload intent);
@@ -2085,8 +2089,14 @@ Job handles from `POST .../preload`, app install/prepare/setup:
     "idle_stop_seconds": 600,
     "resident_start_wait_seconds": 10,
     "resident_start_timeout_seconds": 120,
-    "queue_timeout_seconds": 30,
-    "queue_max": 16,
+    "placement_wait_seconds": 120,
+    "inference_wait_seconds": 30,
+    "queue_max": 64,
+    "inference_queue_max": 16,
+    "non_gated_timeout_seconds": 30,
+    "min_residency_seconds": 60,
+    "starvation_seconds": 60,
+    "switch_cooldown_seconds": 60,
     "auto_pull": true,
     "cpu_fallback": "no-gpu-runtime"
   },
@@ -2235,7 +2245,7 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 400 | `invalid_model` | `model` is not a FlashHub `namespace/model` id |
 | 400 | `model_conflict` | Body/form and query `model` differ |
 | 400 | `unsupported_capability` | Model does not declare the route capability |
-| 400 | `model_not_servable` | Bundle has no serve entry |
+| 400 | `model_not_servable` | Bundle has no serve entry or its serve mode is not a Python engine |
 | 400 | `null` | Unparsable body (`param` is also `null`; no code is invented) |
 | 400 | `invalid_multipart` | Invalid multipart body |
 | 404 | `model_not_found` | Model unavailable |

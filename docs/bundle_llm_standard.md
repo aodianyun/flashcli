@@ -322,7 +322,7 @@ assigns each rule to the layer that must implement it.
 | Engine mode; `--host`/`--port` provided by the host | Host + bundle | Publish standard; consistent with other bundles |
 | Serve both OpenAI (chat / responses / completions) and Anthropic (messages / count_tokens) | Host routes + bundle capabilities | Claude Code speaks Anthropic; opencode and the Agents SDK speak OpenAI |
 | The request `model` may be any value; responses use `engine.model_id` (see `bundle_publish_standard.md` §4.3.1) | Host | Agents often hard-code a model name |
-| Concurrency/queueing | Host | `serve.concurrency` inference slots; with `concurrency == 1` extra requests wait in the host FIFO queue (`queue_max`, default 64; full → `429 queue_full`/`Retry-After`). There is no bundle `max_queue`. |
+| Concurrency/queueing | Host | `serve.concurrency` inference slots; requests beyond those slots wait in the serve host's FIFO queue (`FLASHCLI_SERVE_QUEUE_MAX`, default 16; full → `429 queue_full`/`Retry-After`). There is no bundle `max_queue`. |
 | Reasoning is returned separately: `reasoning_content` / `thinking` block / `reasoning` item | Bundle | Standard client fields; `<think>` tags MUST NOT leak into the answer |
 | Reasoning budget: default 8192; `reasoning_effort=low` is 2048; never more than `max_tokens − max(256, max_tokens/4)` | Bundle | Open-ended agent turns can circle in reasoning and occupy a single GPU; over-budget turns are closed with `</think>` and generation continues |
 | Greedy decoding for requests that carry tools and set no temperature (`tool_temperature=0`) | Bundle | Low-bit models occasionally misread file paths from context when sampling |

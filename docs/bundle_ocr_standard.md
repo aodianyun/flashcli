@@ -162,7 +162,7 @@ The host-side `ServeEngine` protocol and engine-mode routing are specified in
 
 The generic manifest schema, entry rules, dependencies and weights are defined in [bundle_publish_standard.md](bundle_publish_standard.md). Only the OCR-specific serve options and resource requirements are listed here.
 
-- `entry.serve.capabilities` MUST include `openai.chat` and `openai.responses` so the gateway routes the overridden chat/responses paths. No separate OCR capability is required; `/v1/ocr*` are custom paths.
+- `entry.serve.capabilities` MUST include `openai.chat` and `openai.responses` so the gateway routes the overridden chat/responses paths. No separate OCR capability is required; `/v1/ocr*` are custom paths. `register_routes` MUST declare the inference custom routes as request-gated, for example `return [("POST", "/v1/ocr"), ("POST", "/v1/ocr/batch")]`; `/v1/ocr/info` (GET) is metadata and is not gated.
 
 ### 4.3 Shared serve_options (required in every OCR bundle, identical names and semantics)
 
@@ -228,7 +228,7 @@ class ServeEngine(OcrServeEngine):
 
 - `model_id` / `load` / `warmup` / `chat` / `chat_stream` (the flashcli
   `ServeEngine` protocol);
-- `register_routes(app)`: auth, logging, FIFO queue and all HTTP routes;
+- `register_routes(app)`: all OCR HTTP routes and their request/response wiring; the host owns auth/logging and the shared gated-request admission;
 - request parsing, result shaping, SSE, batching and error handling.
 
 ### 5.2 Backend contract
@@ -525,7 +525,7 @@ All of the following must be completed before publishing:
 | 7 | `/v1/ocr/batch` | Order/id/format correct; per-item failure isolation; `skipped` semantics |
 | 8 | Local paths | Absolute/relative/`file://` succeed; 400 outside the root and when disabled |
 | 9 | Errors and limits | No image, oversized image, private URL, tools, n>1, bad JSON |
-| 10 | Concurrency/queueing | Single slot serializes; 503 beyond the queue |
+| 10 | Concurrency/queueing | Host gate serializes declared routes; full queue → `429 queue_full`, timeout → `429 rate_limit_exceeded` |
 | 11 | Accuracy | Line-by-line identical to `flashcli run` / the optimization receipt |
 | 12 | Package contents | No weights, no calibration data, no test images/caches; `.so` is the required minimal set |
 | 13 | Cleanup | Runtime caches, logs and `__pycache__` do not enter the package |

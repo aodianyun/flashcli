@@ -22,7 +22,7 @@ One bundle serves one video model through one execution implementation. §10 con
 | `POST /v1/videos` JSON + multipart parsing into `VideoRequest` | `ServeEngine.create_video()` — validate, render, persist |
 | `GET /v1/videos`, `GET/DELETE /v1/videos/{id}`, `GET /v1/videos/{id}/content` | `list_videos` / `get_video` / `delete_video` / `download_video` |
 | `limit` validation and list slicing, `object` defaults, `video/mp4` response | Job store on disk, MP4 encoding |
-| Inference queue for `serve.concurrency == 1` (`429 queue_full` only when full), error envelope | Request extension validation (`400` / `413`) |
+| Inference queue beyond the `serve.concurrency` slots (`429 queue_full` only when full), error envelope | Request extension validation (`400` / `413`) |
 
 So a video bundle is: **manifest + `serve.py` (`ServeEngine`) + `job_store.py` + `video_encode.py` + `engine.py` (model maths)**.
 
@@ -90,7 +90,7 @@ Facts the bundle must design around:
 Consequences (all intended):
 
 - The gateway lease and the inference slot are held for the whole render, so the scheduler cannot idle-stop or evict the model mid-render and VRAM accounting stays correct.
-- `status: "queued"` is never returned by a conforming bundle; requests wait in the host FIFO inference queue (bounded by `queue_max`, default 64; a full queue returns `429 queue_full` with `Retry-After: 5`).
+- `status: "queued"` is never returned by a conforming bundle; requests wait in the host FIFO inference queue (bounded by `FLASHCLI_SERVE_QUEUE_MAX`, default 16; a full queue returns `429 queue_full` with `Retry-After: 5`).
 - A client that disconnects or times out does not cancel the render; the finished job is discoverable through `GET /v1/videos`.
 - `GET /v1/videos/{id}` during a render (another connection) returns the persisted `in_progress` job with current `progress`.
 

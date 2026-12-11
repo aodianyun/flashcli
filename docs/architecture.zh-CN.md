@@ -139,7 +139,9 @@ flowchart LR
 - 标准路由由 host 拥有并按 capability 门控。其他 `/v1/*` 路径都是 **bundle 拥有的
   custom path**（`register_routes`）：网关从 body 或 `?model=` 选择模型、剥离选择器，
   原样转发 method、path、body、SSE 和二进制响应。custom path 不做 capability 门控，
-  由 bundle 决定路由是否存在。
+  由 bundle 决定路由是否存在。使用 GPU 的 custom 路由必须由 `register_routes` 声明为门控
+  （请求级 `(method, path)`，job 级 `(method, path, "job")`）；serve host 随后用与标准推理
+  路由相同的 FIFO 队列和槽位调度它。被 `register_routes` 覆盖的标准路径自动保留其门控分类。
 - **host 自有扩展 job API** 是已文档化、与模型无关的 job 路由（例如音频/音乐生成）。
   其准入规则见
   [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)

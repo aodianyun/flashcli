@@ -22,7 +22,7 @@
 | 把 `POST /v1/music` 的 JSON + multipart 解析为 `MusicRequest` | `ServeEngine.create_music()`——校验、渲染、持久化 |
 | `GET /v1/music`、`GET/DELETE /v1/music/{id}`、`GET /v1/music/{id}/content` | `list_music` / `get_music` / `delete_music` / `download_music` |
 | `seconds` / `response_format` / `lyrics` / `instrumental` 类型检查、`limit`、`object` 默认值 | 磁盘 job 存储、音频编码、media type |
-| `serve.concurrency == 1` 的推理队列、错误信封 | 请求校验（`400` / `413`） |
+| 超出 `serve.concurrency` 槽位的推理队列、错误信封 | 请求校验（`400` / `413`） |
 
 因此一个音乐 bundle 是：**manifest + `serve.py`（`ServeEngine`）+ `job_store.py` + `audio_encode.py` + `engine.py`（模型计算）**。`job_store.py` 与 `audio_encode.py` 原样复制自 [bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md) §10.2 与 §10.3。
 

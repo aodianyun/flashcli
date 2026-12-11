@@ -190,8 +190,14 @@ API URL，保留 WSL 所有权、恢复记录与日志。与目标 SID 一致的
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "resident_start_timeout_seconds": 120,
-  "queue_timeout_seconds": 30,
+  "placement_wait_seconds": 120,
+  "inference_wait_seconds": 30,
   "queue_max": 64,
+  "inference_queue_max": 16,
+  "non_gated_timeout_seconds": 30,
+  "min_residency_seconds": 60,
+  "starvation_seconds": 60,
+  "switch_cooldown_seconds": 60,
   "auto_pull": true,
   "cpu_fallback": "no-gpu-runtime"
 }
@@ -205,8 +211,14 @@ API URL，保留 WSL 所有权、恢复记录与日志。与目标 SID 一致的
   计入。`max_loaded` 也可在桌面设置页运行时修改（`PATCH /api/v1/settings`），调小不会
   停止正在运行的模型。应用调用网关，与模型页共享同一调度器。
 - `idle_stop_seconds`（默认 600）停止无 lease 的 resident；
-  `queue_timeout_seconds` 限制 placement 等待，`queue_max`（默认 64）同时限制
-  placement 和单模型推理等待者；`auto_pull`（默认 true）在后台准备缺失模型；
+  `placement_wait_seconds`（默认 120）限制 placement 等待，
+  `inference_wait_seconds`（默认 30）注入每个 resident 作为推理等待；
+  `queue_max`（默认 64）只限制 placement 等待者；`inference_queue_max`（默认 16）作为
+  `FLASHCLI_SERVE_QUEUE_MAX` 注入每个 resident，限制 serve host 的 FIFO 推理队列；
+  `non_gated_timeout_seconds`（默认 30）限制不占槽请求的总耗时；
+  `min_residency_seconds` / `starvation_seconds` / `switch_cooldown_seconds`
+  （默认 60）控制 busy resident 抢占；
+  `auto_pull`（默认 true）在后台准备缺失模型；
   `cpu_fallback` 为 `no-gpu-runtime`（默认）或 `disabled`。
 - `resident_start_timeout_seconds`（默认 120）约束一次模型启动（拉起进程 + 就绪）。
   需要更久的慢模型会以 `resident_start_failed` 上报，并附带已耗时和子进程最后一行

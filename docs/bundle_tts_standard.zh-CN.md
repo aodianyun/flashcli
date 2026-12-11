@@ -21,7 +21,7 @@
 | FastAPI 应用、uvicorn、路由 | 模型加载 + 推理 |
 | `POST /v1/audio/speech` 解析 | `ServeEngine.speech()` |
 | `/v1/models`、`/v1/models/{id}` | `ServeEngine.model_id` |
-| 推理队列（`serve.concurrency == 1`，仅队列满时 `429 queue_full`）+ `Retry-After: 5` | （无 —— 不加锁） |
+| 超出 `serve.concurrency` 槽位的推理队列（仅队列满时 `429 queue_full`）+ `Retry-After: 5` | （无 —— 不加锁） |
 | 协议错误、响应头 | 以 `HTTPException` 抛出 4xx |
 | 权重下载（按 manifest） | 使用传入 `load()` 的 `checkpoint` 路径 |
 

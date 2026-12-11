@@ -407,22 +407,51 @@ resident start 同样处理：
 队列耗尽返回 `429 queue_full`，`Retry-After` 按队列策略。OpenAI SDK 本身会重试
 `429`/`5xx` 并遵守 `Retry-After`。
 
-### 7.1 推理并发队列
+### 7.1 推理准入与队列
 
-host 推理队列只用于声明了（或默认）`serve.concurrency == 1` 的 Python engine。该唯一槽位
-忙碌时，新的推理请求进入 FIFO 等待队列，而不是立即转发给子进程并失败。槽位释放或客户端
-断开后等待结束。
+准入在 serve host（子进程）内完成，不在 flashserver。flashserver 只获取 lease、转发请求，
+由子进程的有界 FIFO 任务队列按 `serve.concurrency` 槽位调度。这样直连 `flashcli serve` 与
+flashserver 行为一致，后台任务（`responses` background 或声明为 `job` 的路由）也能从 job
+开始一直持有槽位到终态。
 
-`serve.concurrency > 1` 时，准入由 bundle 的 serve gate 负责：网关获取 lease 后直接转发，
-不再增加第二层 host 队列。
+- 子进程队列由 `inference_queue_max`（默认 `16`）限制，同步等待由
+  `inference_wait_seconds`（默认 `30`）限制；flashserver 启动子进程时通过
+  `FLASHCLI_SERVE_QUEUE_MAX` / `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` 注入。
+- 子进程队满返回 `429 queue_full`；等待超时返回 `429 rate_limit_exceeded`；都带
+  `Retry-After: 5`。
+- flashserver 在最新健康快照显示 `queue_depth >= queue_max` 时，只对**门控**请求做
+  fast-fail；否则正常转发，由子进程决定。快照来自启动时的 `/health`，并通过
+  `X-Flashcli-Active-Tasks` / `X-Flashcli-Queue-Depth` / `X-Flashcli-Queue-Max`
+  响应头刷新；过期快照不会触发 fast-fail。
+- 只有门控路由参与。元数据路由（job status/list/download、`count_tokens`、`/health`、
+  `/v1/models`）不占槽，也不会被推理队列 fast-fail。`WS /v1/realtime` 为连接持有
+  scheduler lease（因此 idle stop 不会关闭它），但不占推理槽；每次 `response.create`
+  由 serve host 门控。
+- 不占槽请求不排队。flashserver 用 `non_gated_timeout_seconds`（默认 `30`）限制其总耗时，
+  超时返回 `504 request_timeout`；门控路由不受影响。不占槽工作应保持短小（元数据或快速
+  custom 路由）。
+- `placement_wait_seconds` 限制 placement 等待，`inference_wait_seconds` 限制同步推理等待；
+  `queue_timeout_seconds` 作为 placement 的兼容别名保留。
+- 等待 placement 的模型在超过 `starvation_seconds`（默认 `60`）且没有 idle victim、
+  并且 victim 已驻留至少 `min_residency_seconds`（默认 `60`）时，可以抢占一个 busy
+  resident。scheduler 选择 LRU 的 ready/busy resident 标记为 draining：它的新请求改为
+  等待（不会收到 503），在途请求完成后停止它，让等待的模型启动。
+  `switch_cooldown_seconds`（默认 `60`）避免两个模型来回抢占。在途请求永不打断；若 victim
+  在有界窗口内无法 drain，则放弃抢占并 resume。
+- `min_residency_seconds` **只约束 busy resident 的抢占**。无 lease 的 ready resident 仍会
+  在别的模型需要资源时被 LRU 立即驱逐；idle stop 使用 `idle_stop_seconds`。驻留计时从
+  resident 变为 ready 时开始，而不是进程启动时，慢启动不会吃掉服务窗口。
+- `switch_cooldown_seconds` 是**抢占切换之间的全局冷却**，不是 idle 驱逐延迟。它让上一次
+  切换启动的模型获得一个窗口，之后才允许新的抢占开始。
 
-- 等待队列由 `queue_max` 限制（默认 `64`，跨模型共享）。队列已满时返回
-  `429 queue_full`，`Retry-After: 5`。
-- 队列覆盖推理 POST 和 realtime 会话；只读的 job/status 路由仍正常获取 lease，不占用
-  推理槽位。
-- native / script serve 不由 host 限流，由它们自己管理并发。
-- 子进程仍保留自己的 gate 作为兜底；`concurrency == 1` 时正常请求由 host 队列保护，
-  客户端不应再看到子进程的 `429 rate_limit_exceeded`。
+- flashserver 只启动并服务 Python **engine** entry。script / native serve entry 返回
+  `400 model_not_servable`；这些部署形态请使用 CLI。
+- idle stop 与 LRU 驱逐在停止模型前探测子进程 `/health`。只有 `state: "idle"`
+  （无门控任务、无排队任务、且无在途请求，包括不占槽请求）才允许停止。scheduler 随后调用
+  `POST /__flashcli/drain`，等待 `/health.idle`，然后才停止进程；若期间出现 lease 或 host
+  不再空闲，则调用 `POST /__flashcli/resume` 并保留模型。drain 期间新 HTTP 请求返回
+  `503`，新 WebSocket 会话以 `1013` 关闭。force 卸载跳过 drain 和探测。
+  没有 drain 端点的旧 child 回退到原有的 lease 保护停止流程。
 
 ## 8. 资源契约
 
@@ -489,8 +518,14 @@ GPU runtime 必填：
   "idle_stop_seconds": 600,
   "resident_start_wait_seconds": 10,
   "resident_start_timeout_seconds": 120,
-  "queue_timeout_seconds": 30,
+  "placement_wait_seconds": 120,
+  "inference_wait_seconds": 30,
   "queue_max": 64,
+  "inference_queue_max": 16,
+  "non_gated_timeout_seconds": 30,
+  "min_residency_seconds": 60,
+  "starvation_seconds": 60,
+  "switch_cooldown_seconds": 60,
   "auto_pull": true,
   "cpu_fallback": "no-gpu-runtime"
 }
@@ -511,8 +546,13 @@ GPU runtime 必填：
   就绪），同时限制网关等待，请求等待不会超过 start 本身。
   `GET /api/v1/settings` 只读暴露（`scheduler.resident_start_timeout_seconds`）；
   `resident_start_wait_seconds` 仍是单个请求自己等待多久后收到 `503 model_starting`。
-- `queue_max` 默认 64，同时限制 placement 等待者和跨模型的推理等待者；
-  `queue_timeout_seconds` 默认 30，作用于 placement 等待。
+- `queue_max` 默认 64，限制 flashserver 的 placement 等待者。
+  `inference_queue_max` 默认 16，会作为 `FLASHCLI_SERVE_QUEUE_MAX` 注入每个 resident，
+  限制该 serve host 的 FIFO 推理队列。`non_gated_timeout_seconds` 默认 30，限制不占槽
+  请求（元数据、未声明 custom path）的总耗时；门控路由不受影响。`min_residency_seconds`、
+  `starvation_seconds`、`switch_cooldown_seconds` 默认 60，控制 busy resident 抢占。
+  `placement_wait_seconds` 默认 120，`inference_wait_seconds` 默认 30；
+  `queue_timeout_seconds` 作为 placement 的兼容别名保留。
 - 启动时校验配置，非法值直接失败。
 
 ## 10. 应用与桌面契约
@@ -533,6 +573,13 @@ GPU runtime 必填：
 - 网关转发前移除客户端 token。
 - 每个请求记录：model、capability、preload/resident 决策、placement、排队时间、
   上游状态、lease 释放。
+- 启动时用 `sched config ...` 逐项打印生效的调度策略（每项带简短说明），避免排障时
+  还要结合 config 文件和 `settings.json` 覆盖去推断。
+- 调度决策使用 `sched ...` 行，带外部 model id 和稳定字段：`wait begin/end`、`queue`、
+  `evict`、`preempt`（`waited_s`、`resident_s`）、`drain`（`reason`）、`resume`
+  （`reason`）、`stop`、`start`（`devices`）。每次决策/状态变化一行，不能按 50ms
+  重试循环重复打印；不要记录每个 lease，也不要重复 gateway 请求行。禁止写入请求体或
+  bundle ref。
 - 记录收到的终止信号、每个退出阶段、失败的 resident start（耗时 + 子进程最后一行
   日志）以及一次性的加速器探测失败。未捕获的 panic 也会写入服务日志文件
   （`debug.SetCrashOutput`）。

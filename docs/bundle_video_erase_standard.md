@@ -51,7 +51,7 @@ How the serving mode differs from OCR / LLM bundles:
 
 ## 2. Architecture and host boundaries
 
-Engine mode: the host builds FastAPI and owns the base routes, authentication, request logging and the process lifecycle. It calls `ServeEngine.register_routes(app)`; the video-erase bundle registers the native `/v1/video/erase*` routes **and overrides** `/v1/chat/completions` / `/v1/responses` to add the `erase` extension and progress SSE. These overrides take priority and own their parsing/SSE/error shape. Declare `openai.chat` and `openai.responses` so the gateway routes those overridden paths; declare `openai.videos` only if the standard video routes are also implemented. The host contract is defined in [bundle_serve_protocols.md](bundle_serve_protocols.md); this page adds only the video-erase routes, media contract, jobs, and limits.
+Engine mode: the host builds FastAPI and owns the base routes, authentication, request logging and the process lifecycle. It calls `ServeEngine.register_routes(app)`; the video-erase bundle registers the native `/v1/video/erase*` routes **and overrides** `/v1/chat/completions` / `/v1/responses` to add the `erase` extension and progress SSE. These overrides take priority and own their parsing/SSE/error shape; because they are standard paths, the host keeps their inference-slot class automatically. The native `POST /v1/video/erase` route is declared job-scoped (`return [("POST", "/v1/video/erase", "job")]`): the create request returns `202`/`queued`, and the bundle's worker holds the shared slot from job start to terminal state through `app.state.inference_gate.submit_background`. Job status/list/download/cancel routes are not gated. Declare `openai.chat` and `openai.responses` so the gateway routes those overridden paths; declare `openai.videos` only if the standard video routes are also implemented. The host contract is defined in [bundle_serve_protocols.md](bundle_serve_protocols.md); this page adds only the video-erase routes, media contract, jobs, and limits.
 
 ## 3. Startup and lifecycle
 
@@ -59,7 +59,7 @@ The host owns model load/warmup, readiness and the serve lifecycle; see [bundle_
 
 ## 4. Authentication and general conventions
 
-The host owns authentication, the concurrency gate, request logging and the JSON error envelope; see [bundle_serve_protocols.md](bundle_serve_protocols.md). Video-erase media limits, output rules and security checks are category-specific and are defined in §5 and §13–§15.
+The host owns authentication, the concurrency gate, request logging and the JSON error envelope; see [bundle_serve_protocols.md](bundle_serve_protocols.md). The erase worker holds the gate for the whole job (not just the create request), so status/list/download/cancel never consume a slot. Video-erase media limits, output rules and security checks are category-specific and are defined in §5 and §13–§15.
 
 ## 5. Media input specification
 
@@ -391,7 +391,8 @@ their results are retained and remain pollable.
 | 401 | `invalid_api_key` | authentication failure |
 | 404 | `job_not_found` / `file_not_found` | job/file not found |
 | 413 | `media_too_large` / `frames_limit_exceeded` / `pixels_limit_exceeded` / `inline_limit_exceeded` | limit exceeded |
-| 503 | `server_busy` / `not_ready` | queue full / not loaded |
+| 429 | `queue_full` / `rate_limit_exceeded` | host inference queue full or wait timed out (`Retry-After: 5`) |
+| 503 | `server_busy` / `not_ready` | internal job queue full / not loaded |
 | 504 | `request_timeout` | synchronous wait timed out (job continues) |
 | 500 | `internal_error` | inference failure (including CUDA OOM) |
 

@@ -256,6 +256,7 @@ busy/准入冲突（`409`）使用结构化 envelope：
 
 - **标准路由**：OpenAI/Anthropic 推理路由 + 模型列表/详情。推理路由按 capability 门控；模型列表/详情由 host 拥有且始终可用。推理路由未声明 capability 时返回 `400 unsupported_capability`。
 - **自定义路由**：任何其他 `/v1/*` 路径，由 bundle `register_routes(app)` 拥有。网关**不做 capability 门控**，只负责模型选择、生命周期、租约和原样转发。
+- **门控自定义路由**：`register_routes` 可返回 `(method, path)` 或 `(method, path, hold)` 元组把推理路由声明为占槽。serve host 会为请求（`hold=request`）或整个 job（`hold=job`）持有推理槽位；未声明的自定义路由由 bundle 自管、不门控。被 `register_routes` 覆盖的标准路径自动保留标准分类。
 - 保留路径：`/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*`。这些路径下的未知路径不会作为自定义路由转发；方法不匹配返回 `405` + `Allow`，畸形路径返回 `404`。
 - 不支持自定义 WebSocket 路由；实时场景使用 `/v1/realtime`。
 
@@ -903,13 +904,16 @@ resident 启动：
 | 400 | `invalid_model` | `invalid_request_error` | `model` 不是 FlashHub `namespace/model` id（例如内部 bundle ref） |
 | 400 | `model_conflict` | `invalid_request_error` | body/form 与 query 的 `model` 不一致 |
 | 400 | `unsupported_capability` | `invalid_request_error` | 模型未声明该标准路由的 capability |
-| 400 | `model_not_servable` | `invalid_request_error` | bundle 没有 serve entry |
+| 400 | `model_not_servable` | `invalid_request_error` | bundle 没有 serve entry，或 serve 模式不是 Python engine |
 | 404 | `model_not_found` | `invalid_request_error` | 模型不可用；或未 preload 且 `auto_pull` 关闭 |
 | 422 | `model_not_resolvable` | `invalid_request_error` | catalog 返回不完整/歧义的模型版本，或 bundle 身份无效 |
-| 429 | `queue_full` | `server_busy` | 队列已满；`Retry-After: 5` |
+| 429 | `queue_full` | `server_busy` | placement 队列已满；`Retry-After: 5` |
+| 429 | `queue_full` | `rate_limit_error` | serve host 推理队列已满；`Retry-After: 5` |
+| 429 | `rate_limit_exceeded` | `rate_limit_error` | 推理槽位等待超时；`Retry-After: 5` |
 | 499 | `client_closed` | `invalid_request_error` | 客户端提前断开（非标准状态码） |
 | 502 | `model_start_failed` | `server_error` | resident 启动失败 |
 | 502 | `proxy_error` | `server_error` | 无法访问 child serve 或实时端点 |
+| 504 | `request_timeout` | `server_error` | 不占槽请求超过 `non_gated_timeout_seconds` |
 | 503 | `model_preparing` | `server_busy` | 正在 preload；带 `Retry-After` 和 `X-Flashcli-Preload-Job` |
 | 503 | `model_starting` | `server_busy` | resident 正在启动；`Retry-After` 按剩余启动预算（`1..300` 秒）返回 |
 | 503 | `no_placement` | `server_error` | 没有可用设备/运行时或资源耗尽；可能带 `Retry-After: 5` |
@@ -2009,7 +2013,7 @@ POST /api/v1/models/unload
 ```
 
 - resident、有 active 请求或仍在 preloading → `409 model_busy`。
-- `wait_seconds > 0`：等待租约排空；超时仍 `409`。
+- `wait_seconds > 0`：等待租约和 serve host 后台工作排空；超时仍 `409`。
 - `force: true`：停止进程、取消 active 请求（preload 中则取消任务）后删除。
 - 共享 bundle/权重/运行时在仍有其他缓存 bundle ref 引用时保留。
 - 本地优先：ref 来自缓存标记/别名（以及待处理的 preload 意图），不询问 FlashHub；无版本 id 跟随当前路由的 ref。
@@ -2083,8 +2087,14 @@ POST /api/v1/models/clean
     "idle_stop_seconds": 600,
     "resident_start_wait_seconds": 10,
     "resident_start_timeout_seconds": 120,
-    "queue_timeout_seconds": 30,
-    "queue_max": 16,
+    "placement_wait_seconds": 120,
+    "inference_wait_seconds": 30,
+    "queue_max": 64,
+    "inference_queue_max": 16,
+    "non_gated_timeout_seconds": 30,
+    "min_residency_seconds": 60,
+    "starvation_seconds": 60,
+    "switch_cooldown_seconds": 60,
     "auto_pull": true,
     "cpu_fallback": "no-gpu-runtime"
   },
@@ -2220,7 +2230,7 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 400 | `invalid_model` | `model` 不是 FlashHub `namespace/model` id |
 | 400 | `model_conflict` | body/form 与 query 的 `model` 不一致 |
 | 400 | `unsupported_capability` | 模型未声明该路由 capability |
-| 400 | `model_not_servable` | bundle 无 serve entry |
+| 400 | `model_not_servable` | bundle 无 serve entry，或 serve 模式不是 Python engine |
 | 400 | `null` | 请求体无法解析（`param` 同样为 `null`，不发明错误码） |
 | 400 | `invalid_multipart` | multipart 格式非法 |
 | 404 | `model_not_found` | 模型不可用 |

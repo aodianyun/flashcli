@@ -90,6 +90,8 @@ engine 模式下 host 始终提供以下能力；bundle 不实现，分类规范
 
 bundle 可通过 `register_routes` 注册标准路径来**覆盖** host 默认路由（例如 OCR 的 chat/responses 加 `ocr` 扩展、ASR 的转写返回更丰富形状、视频 chat/responses 加 `erase` 扩展）。覆盖路由自行负责该路径的请求解析、SSE 和错误形状；host 的鉴权/日志中间件仍然生效。host 基础路由仍由 host 持有。§1.2 中的 host 保留路由不可覆盖，bundle 不得注册它们。
 
+**门控分类由路径决定，与注册方式无关。** 被覆盖的标准路径自动保留该标准路由的分类；host 会为请求（或整个 SSE 流）持有槽位。custom path 默认不占槽，除非 `register_routes` 返回 `(method, path)` 或 `(method, path, hold)` 元组来声明它；`hold` 为 `request`（默认）或 `job`。`request` 路由由 host 按 HTTP 请求门控；`job` 路由由 bundle worker 通过 `app.state.inference_gate.submit_background` 从 job 开始持有到终态，并将 `GpuQueueFullError` 映射为 `429 queue_full`。声明会在启动时校验：声明了但未注册会导致 serve 启动失败。只有提交方法（通常是 `POST`）占槽；状态、列表、下载、取消都不占槽。
+
 错误信封按协议区分：**OpenAI 路由（chat/completions/responses/embeddings/images/moderations/videos/audio/audios/music）统一返回顶层 `{"error": {"message", "type", "param", "code"}}`**；Anthropic 路由保持 Anthropic 的错误形状（`{"type": "error", "error": {"type", "message"}}`）；`register_routes` 自定义路由自行决定错误形状。
 
 - `type` 仅三种：`invalid_request_error`（4xx）、`rate_limit_error`（429）、`server_error`（5xx）。
@@ -159,6 +161,14 @@ Engine 模式下 bundle 不得自行启动 `uvicorn`/`FastAPI` 服务。
 | `anthropic.models` | `GET /v1/models`（带 `anthropic-version`）；`GET /v1/models/{id}` | `model_id` |
 
 Engine 模式下 `/health`、`GET /v1/models`、`GET /v1/models/{id}` 始终可用。
+`/health` 还报告 flashserver 使用的准入快照：`state`（`idle`/`busy`/`draining`）、
+`idle`、`in_flight_requests`（除 `/health` 和 `/v1/models*` 元数据读取外的所有 HTTP
+请求 + 打开的 realtime WebSocket 连接，包括不占槽的请求）、
+`active_tasks`（running 的门控任务）、`queue_depth`（等待中的任务，含已接纳的后台 job）、
+`queue_max`、当前的 `inference_busy`/holder，以及 `gated_routes`（request 级
+`{method, path}` 集合）。`POST /__flashcli/drain` 停止接受新请求并等待在途工作完成
+（HTTP 返回 `503`，WebSocket 关闭码 `1013`）；`POST /__flashcli/resume` 取消 drain。同样的计数会放在 `X-Flashcli-*` 响应头中，
+网关无需轮询即可 fast-fail 队满。
 
 声明能力时必须实现该能力对应的所有 engine 方法。具体来说，`openai.videos`
 需要 `create_video`、`list_videos`、`get_video`、`download_video`、
@@ -177,10 +187,12 @@ class ServeEngine:
     def warmup(self, spec: str | None) -> None: ...
 ```
 
-所有 host 自有推理路由共用一个由 `serve.concurrency` 决定大小的门限。
-`N > 1` 时，异步引擎方法（`chat_async`、异步 `embed` / `transcribe` /
-`speech` / `generate_images` / 视频、音频、音乐 job 方法）可以重叠执行；受门控的同步方法在
-`N > 1` 时会被**拒绝**，同步引擎请使用 `N = 1`。
+所有门控路由共用一个有界 FIFO 任务队列和一个由 `serve.concurrency` 决定大小的门限：
+host 自有路由、通过 `register_routes` 覆盖的标准路由，以及 bundle 声明为 gated 的 custom 路由。
+能立即开始的任务直接占槽；否则按 FIFO 等待（只占队列位置，不占槽位）。`queue_max`（默认 `16`）限制等待者数量，
+`FLASHCLI_SERVE_BUSY_TIMEOUT_SEC`（默认 `30`）限制同步等待时间；队满返回 `429 queue_full`，等待超时返回
+`429 rate_limit_exceeded`，都带 `Retry-After: 5`。`N > 1` 时异步引擎方法可以重叠执行。
+受门控的同步方法在 `N > 1` 时会被**拒绝**，同步引擎请使用 `N = 1`。
 `/health`、`/v1/models`、`count_tokens` 以及视频/音频/音乐的 list/get/download/delete
 属于元数据操作，不占推理槽位；job 创建会占用。
 
@@ -220,10 +232,18 @@ class ServeEngine:
 | `GET/DELETE /v1/videos*`、`/v1/videos/{id}/content` | 否 | — | 任务元数据/下载；引擎后台渲染不在门限内 |
 | `POST /v1/audios`、`POST /v1/music` | 是 | `create_audio` / `create_music` | 只有 create 调用占槽位 |
 | `GET/DELETE /v1/audios*`、`/v1/music*`（含 `/content`） | 否 | — | 任务元数据/下载 |
-| `WS /v1/realtime` | 是 | `realtime_session` 或 `chat_async` | 每次 `response.create` 占一个槽位；`N > 1` 可多会话 |
+| `WS /v1/realtime` | 是 | `realtime_session` 或 `chat_async` | 每次 `response.create` 占一个槽位；连接本身不占槽；`N > 1` 可多会话 |
 | `POST /v1/messages/count_tokens` | 否 | `count_tokens` | 元数据操作 |
-| `register_routes` 自定义端点 | 否 | bundle 自有 | 不受门控 |
+| 通过 `register_routes` 覆盖的标准路径 | 是 | bundle handler | 保留标准路由分类；host 为请求/流持有槽位 |
+| 声明为 `request` 的 custom 路由 | 是 | bundle handler | 由 `register_routes` 声明；host 为请求持有槽位 |
+| 声明为 `job` 的 custom 路由 | 是 | bundle worker | 提交返回 `202`/`queued`；worker 持有槽位到 job 终态 |
+| 未声明的 custom 路由 | 否 | bundle 自有 | bundle 自行管理 GPU 准入 |
 | `load` / `warmup` | 否 | — | host 在开始服务前调用一次 |
+
+realtime WebSocket 连接本身不占槽：每次 `response.create` 占一个槽位，并在该 response
+结束时释放，因此空闲会话保留连接但不占 GPU。flashserver 会为连接持有 scheduler lease，
+所以 idle stop / LRU 驱逐不会关闭已打开的会话。不支持自定义 WebSocket 路由；请使用
+`/v1/realtime`。
 
 仅当声明对话类能力（`openai.chat`、`openai.completions`、`openai.responses`、
 `anthropic.messages`），或声明 `openai.realtime` 但 bundle 未提供
@@ -508,13 +528,14 @@ tool_result part 上保留。
 | 推理 | 结果用 `reasoning_content`；输出为 `thinking` 块 / `reasoning` item |
 | `n > 1` | chat 与 completions 的流式/非流式均支持；usage 合并 |
 | Usage | chat/responses 由 engine usage 推导；缺失字段默认 0 |
-| Busy | 由 `serve.concurrency` 决定的推理槽位；`429`（`rate_limit_error`）+ `Retry-After: 5` |
+| Busy | `serve.concurrency` 推理槽位；`429`（`rate_limit_error`；超时为 `rate_limit_exceeded`，队满为 `queue_full`）+ `Retry-After: 5` |
 
 ## 8. 兼容与门控（engine 模式）
 
 - 无 `serve.capabilities` 的旧 manifest 仅保留 `openai.chat`。
 - `[]` 仅保留 health/models，无推理路由。
-- `register_routes` 自定义端点不受门控影响。
+- 通过 `register_routes` 覆盖的标准路径保留其标准门控分类。
+- custom 路径只有在 `register_routes` 中声明后才门控（见 §1.3）；未声明的 custom 路径由 bundle 自管。
 - 未知能力 ID 校验失败。
 - Script 与 native serve 不使用该门控模型，由自身实现端点。
 
@@ -522,7 +543,7 @@ tool_result part 上保留。
 
 ```bash
 flashcli bundle validate <bundle-or-dist>
-pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serve_realtime.py tests/unit/serve/test_serve_concurrency.py tests/unit/serve/test_serve_audio_music_jobs.py
+pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serve_realtime.py tests/unit/serve/test_serve_concurrency.py tests/unit/serve/test_serve_gate_queue.py tests/unit/serve/test_serve_audio_music_jobs.py
 
 # 真实 bundle 验收：生成 llm/code/anthropic/asr/tts/audio/image/video/audiogen/legacy 测试 bundle，
 # 通过 flashcli-bundle.infer serve 启动并做真实 socket 请求。

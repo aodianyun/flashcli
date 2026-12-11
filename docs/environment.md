@@ -272,7 +272,9 @@ Engine mode does **not** set `FLASHCLI_CHECKPOINT` (weights are passed to `RunEn
 | `HF_DATASETS_OFFLINE` | `1` (set by host) | Same for `datasets`. |
 | `FLASHCLI_SERVE_LOG_LEVEL` | `INFO` | Application log level for `flashcli serve`. |
 | `FLASHCLI_UVICORN_LOG_LEVEL` | `info` | Uvicorn access/error level. |
-| `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` | `0` | How long a request waits for a free inference slot before `429` (`0` = fail immediately when busy). |
+| `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` | `30` | How long a request waits for a free inference slot before `429` (`0` = fail immediately when busy). flashserver injects its `inference_wait_seconds` (default `30`) when it starts a resident. |
+| `FLASHCLI_SERVE_QUEUE_MAX` | `16` | Bound on tasks waiting for an inference slot; a full queue returns `429 queue_full`. flashserver injects `inference_queue_max` when it starts a resident. |
+| `FLASHCLI_SERVE_DRAIN_SEC` | `10` | On shutdown, how long the serve host waits for running gated tasks before exiting. |
 
 ## Internal (do not rely on in entry code)
 
