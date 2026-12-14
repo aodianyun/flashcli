@@ -215,7 +215,6 @@ class InferenceGate:
         request_id: str,
         *,
         wait: bool,
-        timeout: float | None,
     ) -> _Waiter | None:
         """Take a slot immediately or enqueue one waiter.
 
@@ -273,7 +272,7 @@ class InferenceGate:
                 wait = True
                 if timeout is None:
                     timeout = self._busy_timeout
-        waiter = self._reserve(request_id, wait=wait, timeout=timeout)
+        waiter = self._reserve(request_id, wait=wait)
         if waiter is None:
             return
         try:
@@ -326,7 +325,7 @@ class InferenceGate:
         response immediately. Raises ``GpuQueueFullError`` when the queue is
         full, before the job is accepted.
         """
-        waiter = self._reserve(request_id, wait=True, timeout=None)
+        waiter = self._reserve(request_id, wait=True)
 
         async def runner() -> T:
             acquired = False

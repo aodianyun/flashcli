@@ -907,12 +907,8 @@ func (s *Scheduler) stopResidentFor(id, refStr string) {
 	if call == nil {
 		call = &startCall{done: make(chan struct{})}
 	}
-	if r.state == residentDraining {
-		// beginStop already stored the call and made new requests wait.
-		s.stopping[refStr] = call
-	} else {
-		s.stopping[refStr] = call
-	}
+	// beginStop may have stored this call already when the resident is draining.
+	s.stopping[refStr] = call
 	r.state = residentStopping
 	s.broadcastLocked()
 	s.mu.Unlock()
