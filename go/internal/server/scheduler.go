@@ -33,6 +33,18 @@ const (
 	preemptCheckInterval = time.Second
 )
 
+// Drain deadlines are variables so tests can exercise every branch quickly.
+// Production values are fixed by the scheduler policy.
+var (
+	drainLeaseWait        = 5 * time.Second
+	drainPreemptLeaseWait = 30 * time.Second
+	drainIdleWait         = 5 * time.Second
+	// drainAfterLeaseWait is a test seam for the narrow race between the lease
+	// wait returning and the pre-drain cancellation check. It is nil in
+	// production.
+	drainAfterLeaseWait func()
+)
+
 // PlacementError is an OpenAI-shaped scheduling failure for the gateway.
 type PlacementError struct {
 	Code   string `json:"code"`
@@ -122,10 +134,11 @@ var stopResidentWait = 20 * time.Second
 var errStartTimeout = errors.New("model start exceeded its deadline")
 
 type startCall struct {
-	done   chan struct{}
-	err    error
-	cancel context.CancelFunc
-	once   sync.Once
+	done      chan struct{}
+	err       error
+	cancel    context.CancelFunc
+	requestID string
+	once      sync.Once
 }
 
 // finish records the start result and releases waiters exactly once. The start
@@ -157,6 +170,7 @@ type Scheduler struct {
 	stopping      map[string]*startCall
 	waiting       map[string]int
 	waitSince     map[string]time.Time
+	waitIDs       map[string]string
 	drainWaiters  map[string]int
 	preemptLogged map[string]string
 	evictLogged   map[string]string
@@ -201,6 +215,7 @@ func NewScheduler(manager *Manager, opts SchedulerOptions) *Scheduler {
 		stopping:      map[string]*startCall{},
 		waiting:       map[string]int{},
 		waitSince:     map[string]time.Time{},
+		waitIDs:       map[string]string{},
 		drainWaiters:  map[string]int{},
 		preemptLogged: map[string]string{},
 		evictLogged:   map[string]string{},
@@ -285,6 +300,7 @@ func (s *Scheduler) Shutdown(ctx context.Context) int {
 		}
 	}
 	s.mu.Unlock()
+	serverLogf("sched shutdown id=shutdown outcome=stopping starts=%d", len(calls))
 	for _, call := range calls {
 		select {
 		case <-call.done:
@@ -316,11 +332,14 @@ func (l *Lease) Release() {
 
 // Acquire ensures a resident and takes one lease. It waits for an in-flight
 // start, evicts idle residents when needed, and queues while placement is busy.
-func (s *Scheduler) Acquire(ctx context.Context, refStr string) (*Lease, error) {
+func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, err error) {
+	id := schedulerRequestID(ctx)
+	started := time.Now()
+	defer func() { s.logAcquire(id, refStr, lease, err, started) }()
+	defer s.clearPlacementWait(refStr, started)
 	if s.manager == nil {
 		return nil, errors.New("scheduler has no model manager")
 	}
-	defer s.clearPlacementWait(refStr)
 	deadline := time.Now().Add(time.Duration(s.opts.QueueTimeoutSeconds) * time.Second)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -392,7 +411,7 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (*Lease, error) 
 			if s.opts.QueueTimeoutSeconds > 0 && time.Now().After(deadline) {
 				return nil, &PlacementError{Code: "no_placement", Reason: reasonResourceExhausted, Ref: refStr}
 			}
-			s.notePlacementWait(refStr)
+			s.notePlacementWait(id, refStr)
 			if !s.evictIdle(refStr) {
 				s.maybePreemptBusy(refStr)
 				time.Sleep(50 * time.Millisecond)
@@ -420,11 +439,12 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (*Lease, error) 
 				return nil, qerr
 			}
 			if first {
-				serverLogf("sched queue model=%s waiters=%d", modelIDForRef(refStr), waitersAfter)
+				serverLogf("sched queue id=%s model=%s waiters=%d queue_max=%d reason=resource_exhausted",
+					logID(id), modelIDForRef(refStr), waitersAfter, s.opts.QueueMax)
 			}
 			// Start the starvation clock and let a long placement wait preempt a
 			// busy resident; the ticker retries while this request is queued.
-			s.notePlacementWait(refStr)
+			s.notePlacementWait(id, refStr)
 			s.maybePreemptBusy(refStr)
 			wait := time.Until(deadline)
 			if wait <= 0 {
@@ -458,7 +478,7 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (*Lease, error) 
 		// outside WaitHealthy (for example on the manager's per-ref loading
 		// latch) must not keep a goroutine and the latch forever.
 		startCtx, cancel := context.WithTimeout(context.Background(), s.opts.StartTimeout+startDeadlineGrace)
-		call := &startCall{done: make(chan struct{}), cancel: cancel}
+		call := &startCall{done: make(chan struct{}), cancel: cancel, requestID: id}
 		s.starting[refStr] = call
 		now := time.Now().UTC()
 		s.residents[refStr] = &resident{
@@ -484,26 +504,33 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (*Lease, error) 
 }
 
 // notePlacementWait records the first time a model had to wait for placement.
-func (s *Scheduler) notePlacementWait(refStr string) {
+func (s *Scheduler) notePlacementWait(id, refStr string) {
 	s.mu.Lock()
 	if _, ok := s.waitSince[refStr]; !ok {
 		s.waitSince[refStr] = time.Now()
+		s.waitIDs[refStr] = id
+		waiting := s.waiting[refStr]
+		waiters := s.waiters
 		s.mu.Unlock()
-		serverLogf("sched wait begin model=%s reason=resource_exhausted", modelIDForRef(refStr))
+		serverLogf("sched wait begin id=%s model=%s reason=resource_exhausted waiting=%d waiters=%d",
+			logID(id), modelIDForRef(refStr), waiting, waiters)
 		return
 	}
 	s.mu.Unlock()
 }
 
-func (s *Scheduler) clearPlacementWait(refStr string) {
+func (s *Scheduler) clearPlacementWait(refStr string, started time.Time) {
 	s.mu.Lock()
+	id := s.waitIDs[refStr]
 	_, waited := s.waitSince[refStr]
 	delete(s.waitSince, refStr)
+	delete(s.waitIDs, refStr)
 	delete(s.preemptLogged, refStr)
 	delete(s.evictLogged, refStr)
 	s.mu.Unlock()
 	if waited {
-		serverLogf("sched wait end model=%s", modelIDForRef(refStr))
+		serverLogf("sched wait end id=%s model=%s waited_ms=%.1f",
+			logID(id), modelIDForRef(refStr), millisecondsSince(started))
 	}
 }
 
@@ -513,6 +540,7 @@ func (s *Scheduler) clearPlacementWait(refStr string) {
 func (s *Scheduler) maybePreemptBusy(exclude string) {
 	now := time.Now()
 	s.mu.Lock()
+	id := s.waitIDs[exclude]
 	since, waiting := s.waitSince[exclude]
 	if !waiting || now.Sub(since) < time.Duration(s.opts.StarvationSeconds)*time.Second {
 		s.mu.Unlock()
@@ -557,8 +585,8 @@ func (s *Scheduler) maybePreemptBusy(exclude string) {
 			s.lastSwitch = now
 			delete(s.preemptLogged, exclude)
 			s.mu.Unlock()
-			serverLogf("sched preempt model=%s victim=%s waited_s=%.1f resident_s=%.1f",
-				modelIDForRef(exclude), modelIDForRef(victim), now.Sub(since).Seconds(), residentFor.Seconds())
+			serverLogf("sched preempt id=%s model=%s victim=%s waited_s=%.1f resident_s=%.1f",
+				logID(id), modelIDForRef(exclude), modelIDForRef(victim), now.Sub(since).Seconds(), residentFor.Seconds())
 			go s.drainAndStop(victim, drainReasonPreempt)
 			return
 		}
@@ -566,8 +594,8 @@ func (s *Scheduler) maybePreemptBusy(exclude string) {
 	if s.preemptLogged[exclude] != blocked {
 		s.preemptLogged[exclude] = blocked
 		s.mu.Unlock()
-		serverLogf("sched preempt defer model=%s reason=%s waited_s=%.1f",
-			modelIDForRef(exclude), blocked, now.Sub(since).Seconds())
+		serverLogf("sched preempt defer id=%s model=%s reason=%s waited_s=%.1f",
+			logID(id), modelIDForRef(exclude), blocked, now.Sub(since).Seconds())
 		return
 	}
 	s.mu.Unlock()
@@ -578,6 +606,7 @@ func (s *Scheduler) maybePreemptBusy(exclude string) {
 // so a new request is queued/restarted rather than hitting a 503.
 func (s *Scheduler) beginStop(refStr, reason string) (*startCall, bool) {
 	s.mu.Lock()
+	id := s.waitIDs[refStr]
 	r := s.residents[refStr]
 	if r == nil {
 		s.mu.Unlock()
@@ -595,9 +624,11 @@ func (s *Scheduler) beginStop(refStr, reason string) (*startCall, bool) {
 	call := &startCall{done: make(chan struct{})}
 	s.stopping[refStr] = call
 	r.state = residentDraining
+	leases := r.leases
 	s.broadcastLocked()
 	s.mu.Unlock()
-	serverLogf("sched drain model=%s reason=%s", modelIDForRef(refStr), reason)
+	serverLogf("sched drain id=%s model=%s reason=%s state=%s leases=%d",
+		logID(id), modelIDForRef(refStr), reason, residentDraining, leases)
 	return call, true
 }
 
@@ -627,7 +658,10 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 	if call.cancel != nil {
 		defer call.cancel()
 	}
-	serverLogf("sched start model=%s devices=%v", modelIDForRef(refStr), plan.Devices)
+	id := call.requestID
+	started := time.Now()
+	serverLogf("sched start id=%s model=%s outcome=starting devices=%v elapsed_ms=0.0",
+		logID(id), modelIDForRef(refStr), plan.Devices)
 	env := append([]string(nil), plan.Env...)
 	// Admission lives in the serve host. Hand it the gateway's wait policy and
 	// the serve-host queue bound; placement queueing keeps using QueueMax.
@@ -654,6 +688,8 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 			stopCall.finish(nil)
 		}
 		s.emit("resident_start_failed", map[string]any{"model": modelIDForRef(refStr), "error": startErr.Error()})
+		serverLogf("sched start id=%s model=%s outcome=error elapsed_ms=%.1f devices=%v",
+			logID(id), modelIDForRef(refStr), millisecondsSince(started), plan.Devices)
 		return
 	}
 	if stopCall != nil {
@@ -668,6 +704,8 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 		call.finish(errors.New("model was stopped during start"))
 		stopCall.finish(nil)
 		s.emit("resident_stopped", map[string]any{"model": modelIDForRef(refStr)})
+		serverLogf("sched start id=%s model=%s outcome=stopped elapsed_ms=%.1f devices=%v",
+			logID(id), modelIDForRef(refStr), millisecondsSince(started), plan.Devices)
 		return
 	}
 	r := s.residents[refStr]
@@ -681,16 +719,18 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 	r.vramMiB = plan.VRAMMiB
 	r.startDeadline = time.Time{}
 	r.lastUsed = time.Now().UTC()
-	s.broadcastLocked()
-	s.mu.Unlock()
-	call.finish(nil)
 	elapsedMs := int64(0)
 	if !r.startedAt.IsZero() {
 		elapsedMs = time.Since(r.startedAt).Milliseconds()
 	}
+	s.broadcastLocked()
+	s.mu.Unlock()
+	call.finish(nil)
 	s.emit("resident_started", map[string]any{
 		"model": modelIDForRef(refStr), "devices": plan.Devices, "elapsed_ms": elapsedMs,
 	})
+	serverLogf("sched start id=%s model=%s outcome=ready elapsed_ms=%d devices=%v",
+		logID(id), modelIDForRef(refStr), elapsedMs, plan.Devices)
 }
 
 // reservedInventoryLocked subtracts VRAM reservations for residents that are
@@ -813,24 +853,25 @@ func (s *Scheduler) lruIdleLocked(exclude string) (string, bool) {
 
 // evictIdle stops one idle resident (LRU) and reports whether it did.
 func (s *Scheduler) evictIdle(exclude string) bool {
+	id := logID(s.waitRequestID(exclude))
 	s.mu.Lock()
 	ref, ok := s.lruIdleLocked(exclude)
 	s.mu.Unlock()
 	if !ok {
-		s.evictLog(exclude, "none", "sched evict none model=%s", modelIDForRef(exclude))
+		s.evictLog(exclude, "none", "sched evict id=%s model=%s outcome=none", id, modelIDForRef(exclude))
 		return false
 	}
 	if s.manager != nil && s.manager.InferenceBusy(ref) {
 		// A background job still holds the serve host slot; keep the model.
-		s.evictLog(exclude, "background_busy", "sched evict skip model=%s victim=%s reason=background_busy",
-			modelIDForRef(exclude), modelIDForRef(ref))
+		s.evictLog(exclude, "background_busy", "sched evict id=%s model=%s victim=%s outcome=skip reason=background_busy",
+			id, modelIDForRef(exclude), modelIDForRef(ref))
 		s.touch(ref)
 		return false
 	}
 	s.mu.Lock()
 	delete(s.evictLogged, exclude)
 	s.mu.Unlock()
-	serverLogf("sched evict model=%s victim=%s", modelIDForRef(exclude), modelIDForRef(ref))
+	serverLogf("sched evict id=%s model=%s victim=%s outcome=stop", id, modelIDForRef(exclude), modelIDForRef(ref))
 	return s.drainAndStop(ref, drainReasonIdle)
 }
 
@@ -849,6 +890,10 @@ func (s *Scheduler) evictLog(exclude, outcome, format string, args ...any) {
 // stopResident stops one scheduler-owned resident. It is a no-op when the
 // resident has active leases.
 func (s *Scheduler) stopResident(refStr string) {
+	s.stopResidentFor("", refStr)
+}
+
+func (s *Scheduler) stopResidentFor(id, refStr string) {
 	s.mu.Lock()
 	r := s.residents[refStr]
 	if r == nil || r.leases > 0 || r.state == residentStopping {
@@ -908,6 +953,10 @@ func (s *Scheduler) stopResident(refStr string) {
 	s.mu.Unlock()
 	call.finish(nil)
 	s.emit("resident_stopped", map[string]any{"model": modelIDForRef(refStr)})
+	if id == "" {
+		id = s.waitRequestID(refStr)
+	}
+	serverLogf("sched stopped id=%s model=%s outcome=stopped", logID(id), modelIDForRef(refStr))
 }
 
 // releaseManager drops the scheduler's claim on a resident. Production
@@ -941,12 +990,13 @@ func (s *Scheduler) release(refStr string, res *resident) {
 // Stop stops a resident (used by force unload). Active requests lose their
 // lease; the gateway must treat them as cancelled.
 func (s *Scheduler) Stop(ctx context.Context, refStr string) error {
+	serverLogf("sched unload id=unload model=%s outcome=stopping", modelIDForRef(refStr))
 	s.mu.Lock()
 	if r := s.residents[refStr]; r != nil {
 		r.leases = 0
 	}
 	s.mu.Unlock()
-	s.stopResident(refStr)
+	s.stopResidentFor("unload", refStr)
 	if s.manager != nil {
 		return s.manager.Unload(ctx, refStr)
 	}
@@ -1113,9 +1163,11 @@ func (s *Scheduler) reap() {
 		if s.manager != nil && s.manager.InferenceBusy(ref) {
 			// Background work (for example a responses background run) outlives
 			// the HTTP request, so leases alone cannot keep the model alive.
+			serverLogf("sched idle id=reaper model=%s outcome=keep reason=background_busy", modelIDForRef(ref))
 			s.touch(ref)
 			continue
 		}
+		serverLogf("sched idle id=reaper model=%s outcome=stop reason=idle_stop", modelIDForRef(ref))
 		s.drainAndStop(ref, drainReasonIdle)
 	}
 }
@@ -1126,32 +1178,36 @@ func (s *Scheduler) reap() {
 // lease-guarded stop. If a lease appears during the drain, the stop is
 // abandoned and the host resumes.
 func (s *Scheduler) drainAndStop(refStr, reason string) bool {
+	id := s.waitRequestID(refStr)
 	call, ok := s.beginStop(refStr, reason)
 	if !ok {
 		return false
 	}
 	// Let requests that already hold a lease finish before asking the child to
 	// drain. New requests now wait on the stop call instead of taking a lease.
-	leaseWait := 5 * time.Second
+	leaseWait := drainLeaseWait
 	if reason == drainReasonPreempt {
 		// A busy victim is only preemptable at a request boundary; give it time
 		// to reach one without holding the waiting model past its placement
 		// budget.
-		leaseWait = 30 * time.Second
+		leaseWait = drainPreemptLeaseWait
 	}
 	if !s.waitLeasesZeroCancelable(refStr, reason, leaseWait) {
 		s.resumeStop(refStr, call)
-		serverLogf("sched resume model=%s reason=lease_wait", modelIDForRef(refStr))
+		serverLogf("sched resume id=%s model=%s reason=lease_wait outcome=abandoned", logID(id), modelIDForRef(refStr))
 		return false
+	}
+	if drainAfterLeaseWait != nil {
+		drainAfterLeaseWait()
 	}
 	if s.drainCanceled(refStr, reason) {
 		s.resumeStop(refStr, call)
-		serverLogf("sched resume model=%s reason=canceled", modelIDForRef(refStr))
+		serverLogf("sched resume id=%s model=%s reason=canceled outcome=abandoned", logID(id), modelIDForRef(refStr))
 		return false
 	}
 	if s.manager != nil {
 		if err := s.manager.Drain(context.Background(), refStr); err == nil {
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(drainIdleWait)
 			drained := false
 			for time.Now().Before(deadline) {
 				if s.drainCanceled(refStr, reason) {
@@ -1167,7 +1223,11 @@ func (s *Scheduler) drainAndStop(refStr, reason string) bool {
 			if !drained {
 				_ = s.manager.Resume(context.Background(), refStr)
 				s.resumeStop(refStr, call)
-				serverLogf("sched resume model=%s reason=not_idle", modelIDForRef(refStr))
+				if s.drainCanceled(refStr, reason) {
+					serverLogf("sched resume id=%s model=%s reason=canceled outcome=abandoned", logID(id), modelIDForRef(refStr))
+				} else {
+					serverLogf("sched resume id=%s model=%s reason=not_idle outcome=abandoned", logID(id), modelIDForRef(refStr))
+				}
 				return false
 			}
 		}
@@ -1177,11 +1237,11 @@ func (s *Scheduler) drainAndStop(refStr, reason string) bool {
 			_ = s.manager.Resume(context.Background(), refStr)
 		}
 		s.resumeStop(refStr, call)
-		serverLogf("sched resume model=%s reason=canceled", modelIDForRef(refStr))
+		serverLogf("sched resume id=%s model=%s reason=canceled outcome=abandoned", logID(id), modelIDForRef(refStr))
 		return false
 	}
-	serverLogf("sched stop model=%s reason=%s", modelIDForRef(refStr), reason)
-	s.stopResident(refStr)
+	serverLogf("sched stop id=%s model=%s reason=%s outcome=stopping", logID(id), modelIDForRef(refStr), reason)
+	s.stopResidentFor(id, refStr)
 	if s.residentStoppingOrGone(refStr) {
 		return true
 	}
@@ -1189,7 +1249,7 @@ func (s *Scheduler) drainAndStop(refStr, reason string) bool {
 		_ = s.manager.Resume(context.Background(), refStr)
 	}
 	s.resumeStop(refStr, call)
-	serverLogf("sched resume model=%s reason=stop_aborted", modelIDForRef(refStr))
+	serverLogf("sched resume id=%s model=%s reason=stop_aborted outcome=abandoned", logID(id), modelIDForRef(refStr))
 	return false
 }
 
@@ -1254,7 +1314,12 @@ func (s *Scheduler) touch(refStr string) {
 func (s *Scheduler) cancelOverdueStarts() {
 	now := time.Now()
 	s.mu.Lock()
-	var overdue []string
+	type overdueStart struct {
+		ref       string
+		id        string
+		startedAt time.Time
+	}
+	var overdue []overdueStart
 	for ref, r := range s.residents {
 		if r.state != residentStarting || r.startDeadline.IsZero() || now.Before(r.startDeadline) {
 			continue
@@ -1265,21 +1330,25 @@ func (s *Scheduler) cancelOverdueStarts() {
 		// goroutine still owns the process; if it ever becomes ready it
 		// re-registers itself in startResident.
 		delete(s.residents, ref)
+		id := ""
 		if call := s.starting[ref]; call != nil {
+			id = call.requestID
 			delete(s.starting, ref)
 			if call.cancel != nil {
 				call.cancel()
 			}
 			call.finish(errStartTimeout)
 		}
-		overdue = append(overdue, ref)
+		overdue = append(overdue, overdueStart{ref: ref, id: id, startedAt: r.startedAt})
 	}
 	if len(overdue) > 0 {
 		s.broadcastLocked()
 	}
 	s.mu.Unlock()
-	for _, ref := range overdue {
-		s.emit("resident_start_timeout", map[string]any{"model": modelIDForRef(ref)})
+	for _, item := range overdue {
+		s.emit("resident_start_timeout", map[string]any{"model": modelIDForRef(item.ref)})
+		serverLogf("sched start id=%s model=%s outcome=error code=deadline_exceeded elapsed_ms=%.1f",
+			logID(item.id), modelIDForRef(item.ref), millisecondsSince(item.startedAt))
 	}
 }
 

@@ -367,17 +367,28 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 	if modelID == "" {
 		modelID = modelIDForRef(refStr)
 	}
+	reqID := strings.TrimSpace(r.Header.Get("X-Request-Id"))
+	if reqID == "" {
+		reqID = newGatewayRequestID()
+	}
+	r = r.WithContext(withSchedulerRequestID(r.Context(), reqID))
+	if r.Header.Get("X-Request-Id") == "" {
+		r.Header.Set("X-Request-Id", reqID)
+	}
 	_, fail := s.prepareGatewayInfo(r.Context(), refStr, modelID, capability)
 	if fail != nil {
+		serverLogf("sched admit id=%s model=%s outcome=error status=%d code=%v", reqID, modelID, fail.Status, fail.Code)
 		fail.write(w)
 		return
 	}
 	if fail := s.fastFailInferenceQueue(w, r, refStr, modelID); fail != nil {
+		serverLogf("sched admit id=%s model=%s outcome=error status=%d code=%v", reqID, modelID, fail.Status, fail.Code)
 		fail.write(w)
 		return
 	}
 	lease, gerr := s.acquireForRequest(r.Context(), refStr, modelID)
 	if gerr != nil {
+		serverLogf("sched admit id=%s model=%s outcome=error status=%d code=%v", reqID, modelID, gerr.Status, gerr.Code)
 		gerr.write(w)
 		return
 	}
@@ -385,6 +396,7 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 
 	endpoint, ok := s.Manager.Endpoint(refStr)
 	if !ok {
+		serverLogf("sched admit id=%s model=%s outcome=error status=503 code=model_starting", reqID, modelID)
 		writeGatewayError(w, http.StatusServiceUnavailable, "model_starting", "server_busy",
 			"model endpoint is not ready", modelID, "", 2)
 		return
@@ -439,6 +451,8 @@ func (s *Server) fastFailInferenceQueue(w http.ResponseWriter, r *http.Request, 
 	path := r.URL.Path
 	for _, route := range health.GatedRoutes {
 		if route.Method == r.Method && route.Path == path {
+			serverLogf("sched fastfail id=%s model=%s route=%s queue_depth=%d queue_max=%d outcome=reject",
+				logID(schedulerRequestID(r.Context())), modelID, r.Method+" "+path, health.QueueDepth, health.QueueMax)
 			return &gatewayFailure{
 				Status: http.StatusTooManyRequests, Code: "queue_full",
 				Type: "rate_limit_error", Message: "the model inference queue is full",
@@ -519,7 +533,7 @@ func (e *gatewayFailure) write(w http.ResponseWriter) {
 }
 
 // acquireForRequest waits for a resident according to resident_start_wait and
-// the queue timeout, then maps scheduler failures to OpenAI-style errors.
+// the placement timeout, then maps scheduler failures to OpenAI-style errors.
 func (s *Server) acquireForRequest(ctx context.Context, refStr, modelID string) (*Lease, *gatewayFailure) {
 	if modelID == "" {
 		modelID = modelIDForRef(refStr)
@@ -612,6 +626,8 @@ func (s *Server) proxyGateway(w http.ResponseWriter, r *http.Request, endpoint, 
 	resp, err := client.Do(up)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			serverLogf("sched nongated id=%s model=%s route=%s outcome=timeout",
+				logID(schedulerRequestID(r.Context())), responseModel, method+" "+upstreamPath)
 			writeGatewayError(w, http.StatusGatewayTimeout, "request_timeout", "server_error",
 				"the non-gated request exceeded its timeout", responseModel, "", 0)
 			return
