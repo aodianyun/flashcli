@@ -3,7 +3,8 @@
 
 This is an opt-in, reproducible check of the behaviours that cannot be covered
 with fake launchers: real VRAM accounting, two public models on one GPU, LRU
-eviction, queue timeout, child crash, idle stop, busy unload, and daemon restart.
+eviction, placement timeout, child crash, idle stop, busy unload, daemon
+restart, and serve-host admission.
 
 It needs:
   * Linux/WSL with an NVIDIA GPU visible to nvidia-smi
@@ -48,6 +49,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+BUNDLE_SRC = ROOT / "flashcli-bundle"
 SERVER_BIN = Path(os.environ.get("FLASHSERVER_BIN", ROOT / "dist" / "go" / "flashserver-linux-amd64"))
 CLI_BIN = Path(os.environ.get("FLASHCLI_BIN", ROOT / "dist" / "go" / "flashcli-linux-amd64"))
 HOME = Path(
@@ -102,12 +104,52 @@ def daemon_env(extra_ld: str = "") -> dict[str, str]:
     env.setdefault("FLASHCLI_SKIP_CUDA_USERLAND", "1")
     if "FLASHCLI_BUNDLE_PIP_SPEC" not in env:
         installed = Path("/usr/local/share/flashcli/flashcli-bundle")
-        env["FLASHCLI_BUNDLE_PIP_SPEC"] = (
-            f"{installed}[infer]" if installed.is_dir() else f"{ROOT / 'flashcli-bundle'}[infer]"
-        )
+        if (BUNDLE_SRC / "pyproject.toml").is_file():
+            env["FLASHCLI_BUNDLE_PIP_SPEC"] = f"{BUNDLE_SRC}[infer]"
+        elif installed.is_dir():
+            env["FLASHCLI_BUNDLE_PIP_SPEC"] = f"{installed}[infer]"
+        else:
+            env["FLASHCLI_BUNDLE_PIP_SPEC"] = f"{ROOT / 'flashcli-bundle'}[infer]"
     if extra_ld:
         env["LD_LIBRARY_PATH"] = extra_ld + ":" + env.get("LD_LIBRARY_PATH", "")
     return env
+
+
+def install_local_bundle() -> None:
+    """Install this checkout's flashcli-bundle into the cached model venvs.
+
+    Public bundle venvs may have been created from a previously installed
+    flashcli-bundle, which would hide serve-host gate changes from this
+    acceptance run. Reinstall the local source into every existing venv (no
+    dependencies, so torch is untouched); new venvs use the same spec through
+    daemon_env().
+    """
+    if not (BUNDLE_SRC / "pyproject.toml").is_file():
+        log("local flashcli-bundle not found; keeping the venv package")
+        return
+    uv = shutil.which("uv")
+    if not uv:
+        candidates = sorted(
+            glob.glob(str(Path.home() / ".flashcli" / "tools" / "uv" / "*" / "uv"))
+        )
+        uv = candidates[-1] if candidates else None
+    venvs = sorted(glob.glob(str(HOME / "runtimes" / "*" / "venv" / "bin" / "python")))
+    if not venvs:
+        log("no cached model venv yet; the next start uses the local bundle spec")
+        return
+    for python in venvs:
+        log("installing local flashcli-bundle into", python)
+        if uv:
+            cmd = [uv, "pip", "install", "--python", python, "--no-deps",
+                   "--reinstall", str(BUNDLE_SRC)]
+        else:
+            cmd = [python, "-m", "pip", "install", "--quiet", "--no-deps",
+                   "--force-reinstall", str(BUNDLE_SRC)]
+        result = subprocess.run(cmd, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        if result.returncode != 0:
+            log("local bundle install failed:", result.stdout[-800:])
+            raise RuntimeError("cannot install the local flashcli-bundle into the acceptance venv")
 
 
 def start_daemon(name: str, cfg: dict, env: dict[str, str]) -> subprocess.Popen:
@@ -313,12 +355,12 @@ def wait_state(ref: str, state: str, timeout: int = 60) -> dict:
     raise RuntimeError(f"{ref} never reached {state}: {reservations()}")
 
 
-def chat_in_thread(ref: str, max_tokens: int = 32) -> dict:
+def chat_in_thread(ref: str, max_tokens: int = 32, prompt: str = "Say hi.") -> dict:
     box = {"done": threading.Event(), "status": None, "reply": None, "error": None}
 
     def run():
         try:
-            box["status"], box["reply"] = chat(ref, max_tokens=max_tokens, timeout=600)
+            box["status"], box["reply"] = chat(ref, prompt=prompt, max_tokens=max_tokens, timeout=600)
         except Exception as exc:
             box["error"] = repr(exc)
         finally:
@@ -351,7 +393,7 @@ def common_config() -> dict:
         "flashcli_bin": str(CLI_BIN),
         "log_dir": str(HOME / "logs" / "serve"),
         "resident_start_wait_seconds": 600,
-        "queue_timeout_seconds": 3,
+        "placement_wait_seconds": 3,
         "queue_max": 64,
         "auto_pull": True,
         "public_host": "127.0.0.1",
@@ -376,6 +418,7 @@ def main() -> int:
     finally:
         stop_daemon(proc)
 
+    install_local_bundle()
     ld = lib_paths()
     assert ld, "no CUDA userland libs in bundle venvs"
     log("LD_LIBRARY_PATH entries:", ld)
@@ -459,8 +502,70 @@ def main() -> int:
     finally:
         stop_daemon(proc)
 
-    log("== B: max_loaded=1, queue timeout, LRU eviction, restart with active stream ==")
-    max1_cfg = {**common_config(), "max_loaded": 1, "idle_stop_seconds": 30, "queue_timeout_seconds": 5}
+    log("== A3: serve-host admission: queue full, busy timeout, gateway fast-fail ==")
+    admission_cfg = {
+        **common_config(),
+        "idle_stop_seconds": 600,
+        "inference_wait_seconds": 1,
+        "inference_queue_max": 1,
+    }
+    proc = start_daemon("admission", admission_cfg, daemon_env(ld))
+    try:
+        assert_chat(MODEL_A)
+        long_prompt = "Count from 1 to 1000, separated by commas."
+        long = chat_in_thread(MODEL_A, max_tokens=1024, prompt=long_prompt)
+        wait_active(MODEL_A)
+        results: list[tuple[int, dict]] = []
+        results_lock = threading.Lock()
+
+        def burst_one() -> None:
+            status, body = chat(MODEL_A, max_tokens=16, timeout=30)
+            with results_lock:
+                results.append((status, body))
+
+        threads = [threading.Thread(target=burst_one, daemon=True) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        rejected = [body for status, body in results if status == 429]
+        assert rejected, results
+        codes = {body.get("error", {}).get("code") for body in rejected}
+        assert codes & {"queue_full", "rate_limit_exceeded"}, rejected
+        log("admission burst rejected", len(rejected), "of", len(results), codes)
+        assert long["done"].wait(120), "admission request did not finish"
+        assert long["status"] == 200, long
+    finally:
+        stop_daemon(proc)
+
+    log("== A4: busy-resident preemption ==")
+    preempt_cfg = {
+        **common_config(),
+        "max_loaded": 1,
+        "idle_stop_seconds": 600,
+        "starvation_seconds": 1,
+        "min_residency_seconds": 1,
+        "switch_cooldown_seconds": 1,
+        "placement_wait_seconds": 30,
+    }
+    proc = start_daemon("preempt", preempt_cfg, daemon_env(ld))
+    try:
+        assert_chat(MODEL_A)
+        box = stream_in_thread(MODEL_A, max_tokens=1024, delay=0.2)
+        assert box["started"].wait(120), "preemption stream did not start"
+        wait_active(MODEL_A)
+        blocked = chat_in_thread(MODEL_B, max_tokens=16)
+        assert blocked["done"].wait(90), "preempting request did not finish"
+        assert blocked["status"] == 200, blocked
+        assert MODEL_A not in reservations(), reservations()
+        daemon_log = (HOME / "preempt.log").read_text(encoding="utf-8", errors="replace")
+        assert "sched preempt" in daemon_log, daemon_log[-2000:]
+        log("busy preemption verified")
+    finally:
+        stop_daemon(proc)
+
+    log("== B: max_loaded=1, placement timeout, LRU eviction, restart with active stream ==")
+    max1_cfg = {**common_config(), "max_loaded": 1, "idle_stop_seconds": 30, "placement_wait_seconds": 5}
     proc = start_daemon("max1", max1_cfg, daemon_env(ld))
     try:
         # Start A and issue B while A is still starting: max_loaded=1 must queue

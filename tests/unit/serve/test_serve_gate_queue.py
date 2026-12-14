@@ -75,6 +75,23 @@ def test_gate_queue_full_rejects_before_waiting() -> None:
     asyncio.run(run())
 
 
+def test_gate_queue_max_zero_is_unlimited() -> None:
+    async def run() -> None:
+        gate = InferenceGate(limit=1, busy_timeout=10.0, queue_max=0)
+        await gate.acquire("a")
+        tasks = [asyncio.create_task(gate.acquire(f"q{i}")) for i in range(20)]
+        await asyncio.sleep(0)
+        assert gate.queue_depth == 20
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        assert gate.queue_depth == 0
+        gate.release("a")
+        assert gate.active_tasks == 0
+
+    asyncio.run(run())
+
+
 def test_gate_zero_timeout_does_not_enqueue() -> None:
     async def run() -> None:
         gate = InferenceGate(limit=1, busy_timeout=0, queue_max=4)
