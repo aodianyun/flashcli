@@ -19,7 +19,7 @@ func TestConfigValidation(t *testing.T) {
 		{"headroom", Config{VRAMHeadroomMiB: -1}, "vram_headroom_mib"},
 		{"idle", Config{IdleStopSeconds: -1}, "idle_stop_seconds"},
 		{"start wait", Config{ResidentStartWaitSeconds: -1}, "resident_start_wait_seconds"},
-		{"queue timeout", Config{QueueTimeoutSeconds: -1}, "queue_timeout_seconds"},
+		{"placement wait", Config{QueueTimeoutSeconds: -1}, "queue_timeout_seconds"},
 		{"placement wait", Config{PlacementWaitSeconds: -1}, "placement_wait_seconds"},
 		{"inference wait", Config{InferenceWaitSeconds: -1}, "inference_wait_seconds"},
 		{"queue max", Config{QueueMax: -1}, "queue_max"},
