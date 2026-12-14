@@ -279,7 +279,13 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 - [ ] API/CLI/daemon/缓存变更通过 `bash scripts/test.sh pr`。
 - [ ] 合并 `main` 或 RC 前通过 `bash scripts/test.sh heavy`。
 - [ ] 调度/网关变更运行 `gateway`；调度/放置变更运行 `scheduler`（GPU 机器上
-      可运行 `release --gpu`）。
+      可运行 `release --gpu`）。`scheduler` profile 包含
+      `scripts/check_scheduler_coverage.py` 与真实 GPU 矩阵。
+- [ ] 调度关键变更连续 3 次通过 `go test -race ./internal/server`；偶发的时序/等待
+      测试要修复，不能靠重试。
+- [ ] 新的调度状态转换遵循 [logging_standard.zh-CN.md](logging_standard.zh-CN.md)，
+      并有断言稳定事件/字段的测试。
+- [ ] 删除调度机制时，同一次变更删除其旧测试，并在新边界补齐替代覆盖。
 - [ ] 桌面端变更运行 `cargo test`；`desktop` profile（含默认多模型流程）需要
       GPU 和两个已缓存 serve 模型。
 - [ ] 每个行为变更都更新了权威文档与中文镜像（documentation_standard §7）；删除的端点返回 404。
@@ -297,3 +303,30 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 | 新端点返回 405 而不是 404 | 检查路由顺序/兜底 pattern；把该路径加入验收测试。 |
 | 文档/API 不一致 | 先改权威契约，再改索引、控制台和中文镜像。 |
 | 偶发或仅环境相关的失败 | 用同一 profile 复现；在 PR 中记录命令和环境。没有实际通过就不得标记为 green。 |
+
+## 10. 调度关键变更
+
+`go/internal/server/scheduler.go`、网关准入路径（`serveModelRequest`、
+`acquireForRequest`、`fastFailInferenceQueue`、`nonGatedTimeout`）、Manager 的
+drain/health 路径，以及 serve-host 推理门控属于**调度关键**代码。变更必须同时满足：
+
+1. **流程清单。** PR 列出受影响的全部流程：acquire → wait/queue →
+   evict/preempt → drain/resume → stop/start；fast-fail；非门控超时；客户端取消；
+   子进程崩溃；idle stop；shutdown。
+2. **分支测试。** 每个决策/失败分支都有确定性的单元测试。防御性的竞态/超时分支必须
+   使用受控时序或文档化的测试 seam，不能以“例外”为由跳过。
+3. **真实 GPU 验收。** 影响放置、准入、驱逐或抢占的变更运行
+   `bash scripts/test.sh scheduler`（或 `release --gpu`）；该 profile 运行真实 GPU
+   矩阵和覆盖率门禁。
+4. **竞态证明。** `go test -race ./internal/server` 连续 3 次通过。
+5. **日志契约。** 新状态转换遵循 [logging_standard.zh-CN.md](logging_standard.zh-CN.md)
+   的 `sched` schema；测试断言事件和稳定的 `key=value` 字段，而不是原始错误文本。
+6. **旧方案清理。** 删除或替换调度机制时，同一次变更删除其测试，并在新边界补齐
+   替代覆盖。host FIFO 删除后不得保留 host FIFO 测试。
+7. **契约同步。** 每个行为变更更新
+   [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)
+   以及 OpenAPI/API 契约。
+
+`scheduler` profile 的 `scheduler-coverage` 步骤强制 `scheduler.go`、
+`scheduler_log.go` 以及所列准入、drain、驱逐、抢占、启动函数达到 100% 语句覆盖。
+缺少这些步骤的绿色结果不构成调度验收。

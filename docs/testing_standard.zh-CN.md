@@ -314,3 +314,57 @@ go tool cover -func=dist/test-reports/go-cover.out
 | 有结构化字段却断言日志文本 | 脆弱且难以定位 |
 | 一个巨大 E2E 测试覆盖十个行为 | 失败无法定位回归 |
 | 把 helper 复制进测试文件 | 与共享 host 行为漂移 |
+
+## 11. 调度关键验收
+
+修改 `go/internal/server/scheduler.go`、网关准入、Manager drain/health 或
+serve-host 推理门控时，需要同时具备四层：
+
+1. **分支单元测试**：每个决策和失败分支都有。
+2. **流程测试**：驱动真实转换（排队后释放、drain 后 resume、抢占后重启），
+   不能只调用 helper。
+3. **真实 GPU 验收**：`bash scripts/test.sh scheduler`（或 `release --gpu`）。
+   该 profile 运行 `scripts/check_scheduler_coverage.py` 和
+   `tests/e2e/scheduler/scheduler_public.py`；覆盖率门禁要求
+   `scheduler.go`、`scheduler_log.go` 以及关键准入/drain/启动函数达到 100%。
+4. **竞态与日志证明**：连续 3 次 `go test -race ./internal/server`，以及断言
+   文档化 `sched` 事件/字段的测试。
+
+### 必需分支矩阵
+
+- **Acquire**：已有 ready/busy lease；starting/stopping/draining 等待；启动失败；
+  context 取消；placement 成功；驱逐；busy 抢占；入队；队满；等待超时；启动失败；
+  scheduler shutdown。
+- **Placement**：max_loaded、显存不足、CPU fallback、CPU disabled、无兼容 runtime、
+  无 manifest 元数据、启动中显存预留。
+- **驱逐/drain**：LRU idle victim、后台 busy 跳过、drain 端点失败、非 idle resume、
+  drain 中取消、stop 前 lease 竞态、stop 超时、force unload。
+- **抢占**：starvation、`readyAt` 的 min residency、cooldown、无 victim、defer 原因、
+  victim drain/resume、draining 计入 active。
+- **重启/崩溃/idle**：持有 lease 时子进程崩溃、idle stop、按需重启、daemon shutdown、
+  流被切断。
+- **准入/fast-fail**：子进程队满、busy 超时、stale snapshot、非门控超时、
+  `X-Request-Id` 透传。
+- **日志**：每次调用一条 `sched acquire`，每次等待一条 `wait begin/end`，每次
+  drain/preempt/stop/start 一条转换；不能每 50ms 重复。
+
+### 测试机制
+
+- 不要用 `time.Sleep` 做同步或断言；用有超时的状态/事件/日志等待。
+- 使用线程安全的日志 sink；后台 start/drain goroutine 可能在调用方返回后继续写日志。
+- drain/lease 等待在测试中可覆盖（包级变量），并用 `t.Cleanup` 恢复。
+- 测试不能因为后台分支没跑到而“通过”；必须断言转换。
+
+### 旧方案清理
+
+删除调度机制（例如 host FIFO 推理队列）时，同一次变更删除其测试，并在新边界
+（serve-host gate、gateway fast-fail、Manager drain）补齐替代测试。仍断言已删除机制的
+旧测试属于缺陷，即使它能通过。
+
+### 命令
+
+```bash
+bash scripts/test.sh scheduler            # 覆盖率门禁 + 真实 GPU 矩阵
+go test -race -count=1 ./internal/server  # 连续运行 3 次
+python scripts/check_scheduler_coverage.py
+```

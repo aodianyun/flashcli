@@ -688,12 +688,18 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
 - At startup, log the effective scheduler policy once as `sched config ...`
   lines (one per setting with a short explanation) so diagnostics do not have to
   infer it from the config file plus `settings.json` overrides.
-- Scheduling decisions use `sched ...` lines with the external model id and
-  stable fields: `wait begin/end`, `queue`, `evict`, `preempt` (`waited_s`,
-  `resident_s`), `drain` (`reason`), `resume` (`reason`), `stop`, `start`
-  (`devices`). Log one line per decision or state transition, not per 50 ms
-  retry; do not log every lease or duplicate the gateway request line. Never put
-  request payloads or bundle refs in these lines.
+- Scheduling decisions use `sched ...` lines with the external model id and the
+  fields defined in [logging_standard.md](logging_standard.md): `id` (the
+  forwarded or generated request id), `model`, `outcome`, `code`/`reason`,
+  `state`, `leases`, `waiting`, `waiters`, `queue_depth`, `queue_max`,
+  durations, `victim`, and `devices`. Events: `acquire`, `wait begin/end`,
+  `queue`, `evict`, `preempt`, `drain`, `resume`, `stop`, `stopped`, `start`,
+  `idle`, `fastfail`, `nongated`, `admit`, `unload`, `shutdown`, and `config`.
+  Every `Acquire` emits
+  exactly one `sched acquire` outcome; every drain/preemption/stop/start
+  transition emits one line. Do not log per 50 ms retry, per lease, or duplicate
+  the gateway request line. Never put request payloads, bundle refs, device
+  ids/UUIDs, or secrets in these lines.
 - Log the received termination signal, every shutdown phase, a failed resident
   start (elapsed time plus the child's last log line), and a one-time
   accelerator probe failure. Unhandled panics also go to the service log file

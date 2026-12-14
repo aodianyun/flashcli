@@ -110,7 +110,7 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 - LRU 只淘汰空闲，不淘汰 busy。
 - max_loaded/VRAM 准入、headroom。
 - 多 GPU 预留；CPU 回退规则。
-- 队列超时 429、资源不足 503。
+- placement 等待超时返回 `503 no_placement`（`resource_exhausted`）。
 - 空闲 stop 保持 preloaded，下次请求再启动。
 - 崩溃/OOM 只重载一次，不循环。
 

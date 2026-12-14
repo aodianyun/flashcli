@@ -309,7 +309,14 @@ part of the change.
 - [ ] `bash scripts/test.sh pr` passes for API/CLI/daemon/cache changes.
 - [ ] `bash scripts/test.sh heavy` passes before `main` or an RC.
 - [ ] Scheduler/gateway changes run `gateway`; scheduler/placement changes run
-      `scheduler` (or `release --gpu` on a GPU host).
+      `scheduler` (or `release --gpu` on a GPU host). The `scheduler` profile
+      includes `scripts/check_scheduler_coverage.py` and the real GPU matrix.
+- [ ] Scheduler-critical changes run `go test -race ./internal/server` three
+      consecutive times; flaky timing/wait tests are fixed, not retried.
+- [ ] New scheduler transitions follow [logging_standard.md](logging_standard.md)
+      and have tests that assert the stable event/fields.
+- [ ] Removed scheduler mechanisms have their old tests removed in the same
+      change and replacement coverage at the new boundary.
 - [ ] Desktop changes run `cargo test`; the `desktop` profile (including the
       default multi-model flow) needs a GPU and two cached serve models.
 - [ ] Authoritative docs and zh-CN mirror updated for every behavior change (documentation_standard §7); removed endpoints return 404.
@@ -327,3 +334,36 @@ part of the change.
 | New endpoint returns 405 instead of 404 | Check route ordering/catch-all patterns; add the path to an acceptance test. |
 | Docs/API drift | Fix the authoritative contract first, then the index/console/mirror. |
 | Flaky or environment-only failure | Reproduce with the same profile; record the command and environment in the PR. Do not mark green without a run. |
+
+## 10. Scheduler-critical changes
+
+`go/internal/server/scheduler.go`, the gateway admission path
+(`serveModelRequest`, `acquireForRequest`, `fastFailInferenceQueue`,
+`nonGatedTimeout`), the Manager drain/health path, and the serve-host inference
+gate are **scheduler-critical**. A change there is incomplete unless all of the
+following are true.
+
+1. **Flow inventory.** The PR lists every affected flow: acquire → wait/queue →
+   evict/preempt → drain/resume → stop/start; fast-fail; non-gated timeout;
+   client cancel; child crash; idle stop; shutdown.
+2. **Branch tests.** Every decision and failure branch has a deterministic unit
+   test. A defensive race/deadline branch must use a controlled ordering or a
+   documented test seam; it is not left as an exception.
+3. **Real GPU acceptance.** Placement, admission, eviction, or preemption changes
+   run `bash scripts/test.sh scheduler` (or `release --gpu`). The profile runs the
+   real GPU matrix and the coverage gate.
+4. **Race proof.** `go test -race ./internal/server` passes three consecutive
+   runs.
+5. **Log contract.** New transitions use the `sched` schema in
+   [logging_standard.md](logging_standard.md); tests assert the event and stable
+   `key=value` fields, not raw error text.
+6. **Old-scheme cleanup.** Deleting or replacing a scheduler mechanism deletes
+   its tests and adds replacement coverage at the new boundary in the same
+   change. No host-FIFO test may remain after the host FIFO is removed.
+7. **Contracts.** Update [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)
+   + `.zh-CN.md` and the OpenAPI/API contract for every behavior change.
+
+The `scheduler` profile's `scheduler-coverage` step enforces 100% statement
+coverage for `scheduler.go`, `scheduler_log.go`, and the listed admission,
+drain, eviction, preemption, and start functions. A green run without these
+steps is not scheduler acceptance.
