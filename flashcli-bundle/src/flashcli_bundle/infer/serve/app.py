@@ -45,6 +45,7 @@ from flashcli_bundle.infer.serve.gating import (
     collect_overridden_standard,
     gated_route_payload,
     parse_declared_routes,
+    strip_host_owned_routes,
     validate_declared_routes,
 )
 from flashcli_bundle.infer.serve.inference import (
@@ -364,6 +365,9 @@ def build_app(
     declared_raw = None
     if hasattr(engine, "register_routes"):
         declared_raw = engine.register_routes(app)
+    removed = strip_host_owned_routes(app, before_routes)
+    for path in removed:
+        log.warning("serve host ignored bundle route %s: the host owns this route", path)
     after_routes = list(app.routes)
     gated_routes.update(collect_overridden_standard(before_routes, after_routes))
     declared_routes = parse_declared_routes(declared_raw)

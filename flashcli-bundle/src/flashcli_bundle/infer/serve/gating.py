@@ -144,6 +144,48 @@ def gated_route_payload(routes: Iterable[tuple[str, str]]) -> list[dict[str, str
     ]
 
 
+# Host-owned routes that a bundle may not shadow. Standard inference routes may
+# be overridden through register_routes, but these base/control routes carry the
+# host contract (health admission snapshot, model list, job subroutes).
+_HOST_OWNED_EXACT = frozenset({"/health", "/v1/models"})
+_HOST_OWNED_PREFIXES = (
+    "/v1/models/",
+    "/v1/responses/",
+    "/v1/videos/",
+    "/v1/audios/",
+    "/v1/music/",
+)
+
+
+def host_owned_path(path: str) -> bool:
+    return path in _HOST_OWNED_EXACT or any(path.startswith(p) for p in _HOST_OWNED_PREFIXES)
+
+
+def strip_host_owned_routes(app: Any, before: list[Any]) -> list[str]:
+    """Remove host-owned routes registered by a bundle.
+
+    The host mounts its base routes after ``register_routes``; a custom
+    ``/health`` would otherwise win route matching and hide the admission
+    snapshot from flashserver. Keep compatibility (ignore the bundle route)
+    instead of failing an older bundle at startup, and report it once.
+    """
+    before_ids = {id(route) for route in before}
+    removed: list[str] = []
+    kept: list[Any] = []
+    for route in list(getattr(app, "routes", ())):
+        if id(route) in before_ids:
+            kept.append(route)
+            continue
+        path = getattr(route, "path", None)
+        if path and host_owned_path(str(path)):
+            removed.append(str(path))
+            continue
+        kept.append(route)
+    if removed:
+        app.router.routes[:] = kept
+    return removed
+
+
 def _header(scope: dict[str, Any], name: str) -> str | None:
     target = name.lower().encode()
     for key, value in scope.get("headers", ()):

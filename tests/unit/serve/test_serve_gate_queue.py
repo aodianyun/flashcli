@@ -345,6 +345,32 @@ def test_declared_route_must_be_a_literal_path() -> None:
         build_app(_TemplateDeclarationEngine(), serve_capabilities=[])
 
 
+class _HostRouteShadowEngine(_BaseEngine):
+    def register_routes(self, app) -> None:  # noqa: ANN001
+        @app.get("/health")
+        async def health() -> dict:
+            return {"status": "shadow"}
+
+        @app.get("/v1/models")
+        async def models() -> dict:
+            return {"object": "shadow", "data": []}
+
+        return None
+
+
+def test_bundle_cannot_shadow_host_health_and_models() -> None:
+    from fastapi.testclient import TestClient
+
+    app = build_app(_HostRouteShadowEngine(), serve_capabilities=[])
+    with TestClient(app) as client:
+        health = client.get("/health").json()
+        assert health["status"] == "ok"
+        assert "idle" in health and "active_tasks" in health
+        models = client.get("/v1/models").json()
+        assert models["object"] == "list"
+        assert models["data"][0]["id"] == "m"
+
+
 class _StandardJobEngine(_BaseEngine):
     def register_routes(self, app) -> None:  # noqa: ANN001
         @app.post("/v1/chat/completions")
