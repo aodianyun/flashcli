@@ -105,7 +105,7 @@
       ]
     },
     "scheduler": {
-      "description": "Scheduler placement, leases, eviction, unload, and real GPU acceptance.",
+      "description": "Scheduler-critical acceptance: coverage gate, unit branch matrix, real GPU admission/drain/preemption/eviction matrix, and host GPU reporting.",
       "budget_s": 600,
       "requires": [
         "python",
@@ -126,6 +126,15 @@
         "./internal/server/..."
       ],
       "commands": [
+        {
+          "name": "scheduler-coverage",
+          "run": [
+            "{python}",
+            "scripts/check_scheduler_coverage.py"
+          ],
+          "timeout_s": 900,
+          "expected_s": 300
+        },
         {
           "name": "scheduler-matrix",
           "run": [

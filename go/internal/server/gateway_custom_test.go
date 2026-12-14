@@ -57,6 +57,47 @@ func customGatewayServer(t *testing.T, endpoint string, caps []string) *Server {
 	return gatewayTestServer(t, source, &gatewayLauncher{endpoint: endpoint}, gatewayInspect(caps, gpuManifest(t)))
 }
 
+func TestGatewayForwardsRequestID(t *testing.T) {
+	child, recorded := newCustomGatewayChild(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"child","text":"ok"}`)
+	})
+	s := customGatewayServer(t, child.URL, []string{"openai.chat"})
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"flashcli-bundle/demo:1.0.0","messages":[]}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Request-Id", "trace-1")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chat = %d: %s", rec.Code, rec.Body.String())
+	}
+	_, _, _, _, header, _, _ := recorded.snapshot()
+	if got := header.Get("X-Request-Id"); got != "trace-1" {
+		t.Fatalf("forwarded X-Request-Id = %q", got)
+	}
+}
+
+func TestGatewayGeneratesRequestIDWhenMissing(t *testing.T) {
+	child, recorded := newCustomGatewayChild(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"child","text":"ok"}`)
+	})
+	s := customGatewayServer(t, child.URL, []string{"openai.chat"})
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"flashcli-bundle/demo:1.0.0","messages":[]}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chat = %d: %s", rec.Code, rec.Body.String())
+	}
+	_, _, _, _, header, _, _ := recorded.snapshot()
+	if got := header.Get("X-Request-Id"); !strings.HasPrefix(got, "gw-") {
+		t.Fatalf("generated X-Request-Id = %q", got)
+	}
+}
+
 func TestGatewayCustomJSONPathUsesBodyModel(t *testing.T) {
 	child, recorded := newCustomGatewayChild(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

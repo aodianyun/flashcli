@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/gpu"
+	"github.com/aodianyun/flashcli/go/internal/modelrun"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
@@ -1209,11 +1210,15 @@ func (s *Scheduler) drainAndStop(refStr, reason string) bool {
 		if err := s.manager.Drain(context.Background(), refStr); err == nil {
 			deadline := time.Now().Add(drainIdleWait)
 			drained := false
+			var lastHealth modelrun.ServeHealth
 			for time.Now().Before(deadline) {
 				if s.drainCanceled(refStr, reason) {
 					break
 				}
 				health, ok := s.manager.ProbeHealth(context.Background(), refStr)
+				if ok {
+					lastHealth = health
+				}
 				if ok && health.Idle {
 					drained = true
 					break
@@ -1226,7 +1231,8 @@ func (s *Scheduler) drainAndStop(refStr, reason string) bool {
 				if s.drainCanceled(refStr, reason) {
 					serverLogf("sched resume id=%s model=%s reason=canceled outcome=abandoned", logID(id), modelIDForRef(refStr))
 				} else {
-					serverLogf("sched resume id=%s model=%s reason=not_idle outcome=abandoned", logID(id), modelIDForRef(refStr))
+					serverLogf("sched resume id=%s model=%s reason=not_idle outcome=abandoned active_tasks=%d queue_depth=%d in_flight=%d state=%s",
+						logID(id), modelIDForRef(refStr), lastHealth.ActiveTasks, lastHealth.QueueDepth, lastHealth.InFlight, logValue(lastHealth.State))
 				}
 				return false
 			}
