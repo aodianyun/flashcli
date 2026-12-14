@@ -272,11 +272,23 @@ if ($InstallSmoke) {
     }
     Write-Host "[i] install smoke uses dedicated WSL distro: $TestDistro"
     $InstallDir = Join-Path $env:TEMP ("flashcli-installer-smoke-" + [guid]::NewGuid().ToString("N"))
+    $InstallerLog = Join-Path $env:TEMP ("flashcli-installer-smoke-" + [guid]::NewGuid().ToString("N") + ".log")
     Write-Host "Installing into $InstallDir ..."
     $proc = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
-        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=", "/DIR=`"$InstallDir`""
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=",
+        "/DIR=`"$InstallDir`"", "/LOG=`"$InstallerLog`""
     )
     if ($proc.ExitCode -ne 0) { throw "installer exited $($proc.ExitCode)" }
+    if (-not (Test-Path $InstallerLog)) {
+        throw "installer log missing: $InstallerLog"
+    }
+    $installerLogText = Get-Content $InstallerLog -Raw
+    if ($installerLogText -notmatch 'flashcli-progress step=[1-9][0-9]*/[1-9][0-9]* done=[01]') {
+        throw "installer never reported an intermediate progress step; progress UI parsing regressed (log: $InstallerLog)"
+    }
+    if ($installerLogText -notmatch 'flashcli-progress step=[1-9][0-9]*/[1-9][0-9]* done=0') {
+        throw "installer did not report in-progress (not yet done) step state; progress UI would stay blank (log: $InstallerLog)"
+    }
 
     # The installer only reports success after setup has configured WSL and
     # started the runtime; verify that path instead of trusting the exit code.
@@ -339,6 +351,7 @@ if ($InstallSmoke) {
     }
     & wsl.exe --terminate $TestDistro 2>&1 | Out-Null
     & wsl.exe --unregister $TestDistro 2>&1 | Out-Null
+    Remove-Item $InstallerLog -ErrorAction SilentlyContinue
     $SmokePassed = $true
     Write-Host "[ok] install smoke passed"
 }

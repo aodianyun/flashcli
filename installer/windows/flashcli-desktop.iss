@@ -584,21 +584,22 @@ function LoadProgress(const Path: String; var Step, Total: Integer;
 var
   S: String;
   A: AnsiString;
+  NewStep, NewTotal, NewDoneCode: Integer;
+  NewStepText: String;
+  NewStepDone, NewHasDone: Boolean;
 begin
-  Step := 0;
-  Total := 0;
-  StepText := '';
-  StepDone := False;
-  HasDone := False;
-  DoneCode := -1;
-  LogText := '';
   Result := LoadStringFromFile(Path, A);
-  if Result then
-  begin
-    S := A;
-    ParseProgress(S, Step, Total, StepText, StepDone, HasDone, DoneCode);
-    LogText := ProgressTail(S, 7);
-  end;
+  if not Result then
+    Exit;
+  S := A;
+  ParseProgress(S, NewStep, NewTotal, NewStepText, NewStepDone, NewHasDone, NewDoneCode);
+  Step := NewStep;
+  Total := NewTotal;
+  StepText := NewStepText;
+  StepDone := NewStepDone;
+  HasDone := NewHasDone;
+  DoneCode := NewDoneCode;
+  LogText := ProgressTail(S, 7);
 end;
 
 function Utf8ToUnicode(const A: AnsiString): String;
@@ -687,6 +688,11 @@ var
   StepText, Detail, ProgressPath, DonePath, LogPath, ProgressLog, LastLog: String;
   ProbePath: String;
   StepDone, HasDone, Started, LastDone, CancelWaitTimedOut: Boolean;
+  DStep, DTotal, DDoneCode: Integer;
+  DStepText, DLogText, DoneFlag: String;
+  DStepDone, DHasDone: Boolean;
+  LastTraceStep: Integer;
+  LastTraceDone: Boolean;
   LastStep: Integer;
   LastText: String;
   WSLArgs: String;
@@ -754,17 +760,42 @@ begin
     begin
       SetupRunning := True;
       Attempts := 0;
+      Step := 0;
+      Total := 0;
+      StepText := '';
+      StepDone := False;
+      HasDone := False;
+      DoneCode := -1;
+      ProgressLog := '';
       LastStep := 0;
       LastText := '';
       LastLog := '';
       LastDone := False;
+      LastTraceStep := -1;
+      LastTraceDone := False;
       while True do
       begin
         LoadProgress(ProgressPath, Step, Total, StepText, StepDone, HasDone,
           DoneCode, ProgressLog);
         if not HasDone then
-          LoadProgress(DonePath, Step, Total, StepText, StepDone, HasDone,
-            DoneCode, ProgressLog);
+        begin
+          DStep := 0;
+          DTotal := 0;
+          DStepText := '';
+          DStepDone := False;
+          DHasDone := False;
+          DDoneCode := -1;
+          DLogText := '';
+          LoadProgress(DonePath, DStep, DTotal, DStepText, DStepDone, DHasDone,
+            DDoneCode, DLogText);
+          if DHasDone then
+          begin
+            HasDone := True;
+            DoneCode := DDoneCode;
+            if DLogText <> '' then
+              ProgressLog := DLogText;
+          end;
+        end;
         if HasDone then
           Break;
         if CancelWaitStarted then
@@ -791,6 +822,17 @@ begin
         Elapsed := Attempts div 4;
         if (Step > 0) and (Total > 0) then
         begin
+          if (Step <> LastTraceStep) or (StepDone <> LastTraceDone) then
+          begin
+            if StepDone then
+              DoneFlag := '1'
+            else
+              DoneFlag := '0';
+            Log('flashcli-progress step=' + IntToStr(Step) + '/' + IntToStr(Total) +
+              ' done=' + DoneFlag);
+            LastTraceStep := Step;
+            LastTraceDone := StepDone;
+          end;
           if (Step <> LastStep) or (StepText <> LastText) or
              (StepDone <> LastDone) or (ProgressLog <> LastLog) or
              (Elapsed <> LastElapsed) then
