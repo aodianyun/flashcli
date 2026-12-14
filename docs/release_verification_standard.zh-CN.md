@@ -62,6 +62,10 @@ Linux arm64 上为 `gate` + `linux`（原生 target 已构建 arm64，跨架构 
 | `linux-arm64` | amd64 主机交叉构建 arm64 包：`scripts/build_go.sh`，然后 `tests/release/linux_package.sh --all --arch arm64 --no-install-smoke`（仅包检查） | `dist/linux-package-arm64.json` |
 | `windows` | 真实桌面 release 构建 + 桌面 Inno 安装器 + 宿主内嵌 zip、元数据/校验和检查、强制管理员安装 smoke | `dist/windows-package.json` |
 
+Windows 安装 smoke 使用 Inno `/LOG` 运行安装器，并断言完成前出现中间
+`flashcli-progress step=...` 追踪行。即使安装最终成功，进度页空白、停滞或没有更新
+也会使 gate 失败；仅通过退出码、health 和 payload 哈希不算验收。
+
 `gate` 覆盖：
 
 - unit、contract、integration 套件；

@@ -28,10 +28,15 @@ release gating is in
 6. **Isolated state.** Every test gets its own home/temp directory and ports.
    Tests must not depend on a previous test or on the developer's `~/.flashcli`.
 7. **Bounded and auditable.** Every profile step has a hard timeout, a heartbeat,
-   and, for release steps, an expected duration and declared outputs. A stalled
-   mirror or subprocess is a timed failure with a remediation message, never an
-   invisible wait. Release steps are resumable only for the same commit/tree and
-   only when their declared outputs still exist.
+   and, for release steps, an expected duration and declared outputs. Every test
+   that runs a subprocess or network call sets an explicit timeout; the committed
+   pytest timeout (600 s) and the runner no-output stall bound (default 600 s)
+   are backstops, not substitutes. A stalled mirror or subprocess is a
+   timed failure with a remediation message, never an invisible wait. Release
+   steps are resumable only for the same commit/tree and only when their declared
+   outputs still exist. Long-running installer/setup acceptance must assert
+   observable progress (for example the Inno progress trace in the installer
+   log), not only exit code, health, or payload hashes.
 
 ## 2. Layout and ownership
 
