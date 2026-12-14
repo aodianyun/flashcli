@@ -308,7 +308,7 @@
       "budget_s": 3600,
       "targets": {
         "gate": {
-          "description": "Full host release gate: unit, contract, integration, heavy gateway/bundle, live FlashHub, published Go assets, staged install, and release builds.",
+          "description": "Full host release gate: unit, contract, integration, heavy gateway/bundle, live FlashHub, published Go assets, staged install, release builds, and the scheduler coverage gate.",
           "budget_s": 900,
           "platform": "linux",
           "requires": [
@@ -349,17 +349,29 @@
               ],
               "timeout_s": 900,
               "expected_s": 300
+            },
+            {
+              "name": "scheduler-coverage",
+              "run": [
+                "{python}",
+                "scripts/check_scheduler_coverage.py"
+              ],
+              "timeout_s": 900,
+              "expected_s": 300
             }
           ],
           "optional": [
             {
-              "description": "Real GPU scheduler matrix (auto-run when an NVIDIA GPU and a supported host ABI are present).",
+              "description": "Real GPU scheduler matrix and scheduler module tests (auto-run when an NVIDIA GPU and a supported host ABI are present).",
               "requires": [
                 "gpu",
                 "native_host_abi"
               ],
               "modules": [
                 "scheduler"
+              ],
+              "include": [
+                "e2e/scheduler/**"
               ],
               "commands": [
                 {

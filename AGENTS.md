@@ -40,7 +40,7 @@ pytest                       # bare pytest = tests/unit only, no external servic
 bash scripts/test.sh dev     # unit + contract (Go + Python + gofmt)
 bash scripts/test.sh pr      # + offline integration with real dev binaries
 bash scripts/test.sh gateway # gateway module only
-bash scripts/test.sh scheduler  # real GPU scheduler matrix
+bash scripts/test.sh scheduler  # scheduler coverage gate + real GPU matrix
 bash scripts/test.sh heavy   # + real gateway/bundle E2E
 bash scripts/test.sh flashhub   # live FlashHub/PyPI contracts
 bash scripts/test.sh github     # uv GitHub release fallback
@@ -88,8 +88,9 @@ WSL distribution; otherwise the runner creates/reuses
 require the Ubuntu 22.04 baseline. Native Linux/Windows package targets run install
 smoke by default (root/elevated); the cross arm64 target skips smoke because it
 cannot install on an amd64 host. `--target` narrows to exactly the named
-target(s), and the gate runs only when `gate` is included. `--gpu` makes the
-scheduler matrix mandatory and is valid only when the selected targets include
+target(s), and the gate runs only when `gate` is included. Every `gate` run
+includes the scheduler coverage gate; `--gpu` makes the scheduler matrix and
+`e2e/scheduler` module mandatory and is valid only when the selected targets include
 `gate`. Every profile records `duration_s`/`phases`
 in `dist/test-reports/<profile>.json` and appends to
 `dist/test-reports/timings.jsonl`; `python scripts/test.py --timings` prints the

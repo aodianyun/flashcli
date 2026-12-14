@@ -69,7 +69,7 @@ gate unless `gate` is included.
 
 | Target | What it runs | Evidence/artifacts |
 |---|---|---|
-| `gate` | `unit/**`, `contract/**`, `integration/**`, `e2e/gateway/**`, `e2e/bundle/**`, `e2e/flashhub/**`, `release/**`, Go `./...` with `live`, desktop `cargo test`, plus the optional real GPU scheduler matrix (Linux only) | `dist/test-reports/release.json`, `dist/e2e-pass.json` |
+| `gate` | `unit/**`, `contract/**`, `integration/**`, `e2e/gateway/**`, `e2e/bundle/**`, `e2e/flashhub/**`, `release/**`, Go `./...` with `live`, desktop `cargo test`, always `scripts/check_scheduler_coverage.py`, and (when GPU + ABI are present) `e2e/scheduler/**` plus the real GPU matrix | `dist/test-reports/release.json`, `dist/e2e-pass.json` |
 | `linux` | native-arch package: `scripts/build_go.sh`, `tests/release/linux_package.sh --all --install-smoke` (desktop `.deb`, embed, package inspection, mandatory install smoke) | `dist/linux-package.json` |
 | `linux-arm64` | cross arm64 package from an amd64 host: `scripts/build_go.sh`, then `tests/release/linux_package.sh --all --arch arm64 --no-install-smoke` (package inspection only) | `dist/linux-package-arm64.json` |
 | `windows` | real desktop release build + desktop Inno installer + host-embed zip, metadata/checksum verification, mandatory elevated install smoke | `dist/windows-package.json` |
@@ -191,11 +191,13 @@ On Windows, plain `release` delegates `gate`/`linux`/`linux-arm64` to WSL and
 then runs the native `windows` target; `--target windows` runs only the native
 package.
 
-`--gpu` makes the GPU scheduler matrix mandatory and is valid only when the
-selected targets include `gate`; it fails without a GPU, a compatible host ABI,
-or when the selection excludes `gate`. Plain `release` on Linux and Windows
-includes `gate` (Windows forwards `--gpu` to the WSL gate), so `release --gpu`
-works on both. Plain `release` auto-runs the matrix only when the host ABI can
+`--gpu` makes the GPU scheduler matrix and `e2e/scheduler` module mandatory and
+is valid only when the selected targets include `gate`; it fails without a GPU, a
+compatible host ABI, or when the selection excludes `gate`. Plain `release` on
+Linux and Windows includes `gate` (Windows forwards `--gpu` to the WSL gate), so
+`release --gpu` works on both. Every `gate` run also executes the scheduler
+coverage gate; plain `release` auto-runs the matrix and scheduler module only when
+the host ABI can
 load the public bundles; otherwise it prints a hint and continues.
 The matrix loads public bundles, so the host must
 provide the glibc/libstdc++ versions they require (for example Ubuntu 24.04 or

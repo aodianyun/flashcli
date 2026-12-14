@@ -57,7 +57,7 @@ Linux arm64 上为 `gate` + `linux`（原生 target 已构建 arm64，跨架构 
 
 | Target | 运行内容 | 证据/产物 |
 |---|---|---|
-| `gate` | `unit/**`、`contract/**`、`integration/**`、`e2e/gateway/**`、`e2e/bundle/**`、`e2e/flashhub/**`、`release/**`、带 `live` 的 Go `./...`、桌面 `cargo test`，以及可选的 NVIDIA GPU 调度矩阵（仅 Linux） | `dist/test-reports/release.json`、`dist/e2e-pass.json` |
+| `gate` | `unit/**`、`contract/**`、`integration/**`、`e2e/gateway/**`、`e2e/bundle/**`、`e2e/flashhub/**`、`release/**`、带 `live` 的 Go `./...`、桌面 `cargo test`、始终运行 `scripts/check_scheduler_coverage.py`；GPU + ABI 满足时还运行 `e2e/scheduler/**` 与真实 GPU 矩阵 | `dist/test-reports/release.json`、`dist/e2e-pass.json` |
 | `linux` | 原生架构包：`scripts/build_go.sh`、`tests/release/linux_package.sh --all --install-smoke`（桌面 `.deb`、embed、包检查、强制安装 smoke） | `dist/linux-package.json` |
 | `linux-arm64` | amd64 主机交叉构建 arm64 包：`scripts/build_go.sh`，然后 `tests/release/linux_package.sh --all --arch arm64 --no-install-smoke`（仅包检查） | `dist/linux-package-arm64.json` |
 | `windows` | 真实桌面 release 构建 + 桌面 Inno 安装器 + 宿主内嵌 zip、元数据/校验和检查、强制管理员安装 smoke | `dist/windows-package.json` |
@@ -148,10 +148,11 @@ Linux arm64 上为 `gate` + `linux`（原生 target 已构建 arm64，跨架构 
 Windows 上直接 `release` 会先把 `gate`/`linux`/`linux-arm64` 交给 WSL，再跑本机
 `windows`；`--target windows` 只跑本机打包。
 
-`--gpu` 把 GPU 调度矩阵变为硬要求，且只有选中 target 包含 `gate` 时才有效；无 GPU、
-宿主 ABI 不兼容或选择不含 `gate` 时失败。Linux 和 Windows 的直接 `release` 都包含
-`gate`（Windows 会把 `--gpu` 转发给 WSL 门禁），所以两边的 `release --gpu` 都可用。
-直接 `release` 只在宿主 ABI 能加载公共 bundle 时自动运行该矩阵，否则打印提示并继续。
+`--gpu` 把 GPU 调度矩阵和 `e2e/scheduler` 模块变为硬要求，且只有选中 target 包含
+`gate` 时才有效；无 GPU、宿主 ABI 不兼容或选择不含 `gate` 时失败。Linux 和 Windows 的
+直接 `release` 都包含 `gate`（Windows 会把 `--gpu` 转发给 WSL 门禁），所以两边的
+`release --gpu` 都可用。每次 `gate` 都会运行调度覆盖率门禁；直接 `release` 只在宿主 ABI
+能加载公共 bundle 时自动运行矩阵和调度模块，否则打印提示并继续。
 该矩阵会加载公共
 bundle，宿主需提供它们要求的 glibc/libstdc++ 版本（例如 Ubuntu 24.04 或 NVIDIA
 PyTorch 容器）。构建 Ubuntu 22.04 安装包不受影响，但在 22.04 上运行该矩阵可能因

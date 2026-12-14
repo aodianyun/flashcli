@@ -372,11 +372,12 @@ drain/health, or the serve-host inference gate needs all four layers:
 1. **Branch unit tests** for every decision and failure branch.
 2. **Flow tests** that drive the real transition (queue then release, drain then
    resume, preempt then restart) rather than only calling helpers.
-3. **Real GPU acceptance**: `bash scripts/test.sh scheduler` (or
-   `release --gpu`). The profile runs `scripts/check_scheduler_coverage.py` and
-   `tests/e2e/scheduler/scheduler_public.py`; the coverage gate requires 100% on
-   `scheduler.go`, `scheduler_log.go`, and the critical admission/drain/start
-   functions.
+3. **Real GPU acceptance**: the release `gate` always runs
+   `scripts/check_scheduler_coverage.py` and the scheduler Go tests; when GPU +
+   native ABI are present it also runs `e2e/scheduler/**` and
+   `tests/e2e/scheduler/scheduler_public.py`. `release --gpu` makes the matrix and
+   scheduler module mandatory. Locally, `bash scripts/test.sh scheduler` runs the
+   same coverage gate plus the scheduler profile.
 4. **Race and log proof**: `go test -race ./internal/server` three consecutive
    runs, plus tests that assert the documented `sched` event/fields.
 

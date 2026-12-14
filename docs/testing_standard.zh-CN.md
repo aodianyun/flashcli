@@ -323,10 +323,11 @@ serve-host 推理门控时，需要同时具备四层：
 1. **分支单元测试**：每个决策和失败分支都有。
 2. **流程测试**：驱动真实转换（排队后释放、drain 后 resume、抢占后重启），
    不能只调用 helper。
-3. **真实 GPU 验收**：`bash scripts/test.sh scheduler`（或 `release --gpu`）。
-   该 profile 运行 `scripts/check_scheduler_coverage.py` 和
-   `tests/e2e/scheduler/scheduler_public.py`；覆盖率门禁要求
-   `scheduler.go`、`scheduler_log.go` 以及关键准入/drain/启动函数达到 100%。
+3. **真实 GPU 验收**：release `gate` 始终运行
+   `scripts/check_scheduler_coverage.py` 和调度 Go 测试；GPU + native ABI 满足时
+   还运行 `e2e/scheduler/**` 与 `tests/e2e/scheduler/scheduler_public.py`。
+   `release --gpu` 把矩阵和调度模块变为硬要求。本地运行
+   `bash scripts/test.sh scheduler`，包含同一覆盖率门禁和 scheduler profile。
 4. **竞态与日志证明**：连续 3 次 `go test -race ./internal/server`，以及断言
    文档化 `sched` 事件/字段的测试。
 
