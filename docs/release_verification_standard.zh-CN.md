@@ -103,6 +103,22 @@ Linux arm64 上为 `gate` + `linux`（原生 target 已构建 arm64，跨架构 
   树并以 124 失败。超过 `expected_s` 打印 `WARN`；发布报告和 `--timings` 会列出最慢
   的步骤、pytest 测试和 Go 测试，慢子步骤可直接定位。
 
+### 不允许向 gate 注入输入
+
+gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。只有 `origin/dev` 上的准确
+commit 和未修改的调用方式才产生有效结果。
+
+- **禁止**注入环境变量、替换 git remote、挑选/排除测试、预置缓存或状态、宿主
+  专属覆盖来让失败步骤通过。`PIP_INDEX_URL`、`GIT_CONFIG_*`、`PYTEST_ADDOPTS`、
+  `FLASHCLI_TEST_STALL_S`，以及替换 `origin` URL 都不属于 gate 调用。
+- 超时、stall 检测和进度输出必须是 `pyproject.toml`、`tests/profiles.json` 或 runner
+  中的提交配置，不能用 shell 包装器注入。
+- 宿主前提（网络可达、DNS/IPv4、包索引、GPU、工具链、root/admin）在 gate 之外配置，
+  并由 `release --check-env` / preflight 检查。前提损坏时 gate 失败并报告，不能用
+  覆盖绕过。
+- 步骤挂起时，只允许依赖已提交的单用例超时和 step 超时。修复测试或宿主后，用完全
+  相同的命令重跑。
+
 ### 测试宿主隔离
 
 发布验证是破坏性操作，不能重新配置用户实际在用的机器：

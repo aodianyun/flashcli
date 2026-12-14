@@ -129,6 +129,27 @@ host platform, and the declared outputs.
   release report and `--timings` list the slowest steps, pytest tests, and Go
   tests so a slow sub-step is attributable.
 
+### No injected gate inputs
+
+The gate must run the checked-in commands and profiles unchanged from a clean
+checkout. A release result is valid only for the exact commit on `origin/dev`
+and an unmodified invocation.
+
+- Do **not** inject environment variables, alternate git remotes, test
+  selectors, pre-seeded caches/state, or host-specific overrides to make a
+  failing step pass. `PIP_INDEX_URL`, `GIT_CONFIG_*`, `PYTEST_ADDOPTS`,
+  `FLASHCLI_TEST_STALL_S`, and a replaced `origin` URL are not part of the gate
+  invocation.
+- Timeouts, stall detection, and progress reporting must be committed
+  configuration in `pyproject.toml`, `tests/profiles.json`, or the runner, not a
+  shell wrapper around the gate.
+- Host prerequisites (network reachability, DNS/IPv4, package index, GPU,
+  toolchain, admin/root) are configured outside the gate and verified by
+  `release --check-env` / preflight. A broken prerequisite fails the gate and is
+  reported; it is never bypassed with an override.
+- If a step hangs, the committed per-test timeout and the step timeout are the
+  only permitted bounds. Fix the test or the host, then rerun the same command.
+
 ### Test-host isolation
 
 Release verification is destructive and must not reconfigure the machine the
