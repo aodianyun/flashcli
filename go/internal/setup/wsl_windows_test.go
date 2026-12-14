@@ -442,12 +442,19 @@ func TestMismatchedImportedBasePathIsNotAdopted(t *testing.T) {
 	}
 }
 
-func TestPendingUnregisteredImportBlocksSecondImport(t *testing.T) {
+func TestPendingUnregisteredImportWithDataBlocksSecondImport(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", filepath.Join(t.TempDir(), "LocalAppData"))
 	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{"wsl --list --quiet": {{output: ""}}}}
 	i := newFakeInstaller(t, runner)
 	i.targetSID = testTargetSID
-	intent, err := newWSLImportIntent(testTargetSID, "flashserver_ubuntu", filepath.Join(t.TempDir(), "wsl-target"))
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	if err := os.MkdirAll(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "ext4.vhdx"), []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := newWSLImportIntent(testTargetSID, "flashserver_ubuntu", target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,6 +471,39 @@ func TestPendingUnregisteredImportBlocksSecondImport(t *testing.T) {
 	}
 	if containsWSLCall(runner.calls, "--import") {
 		t.Fatalf("pending import triggered a second import: %v", runner.calls)
+	}
+	if _, ok, err := readWSLImportIntent(); err != nil || !ok {
+		t.Fatalf("partial import record was not preserved: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestStartingUnregisteredImportWithEmptyTargetCanBeRetried(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", filepath.Join(t.TempDir(), "LocalAppData"))
+	runner := &fakeWSLRunner{t: t, replies: map[string][]fakeWSLReply{"wsl --list --quiet": {{output: ""}}}}
+	i := newFakeInstaller(t, runner)
+	i.targetSID = testTargetSID
+	target := filepath.Join(t.TempDir(), "wsl-target")
+	intent, err := newWSLImportIntent(testTargetSID, "flashserver_ubuntu", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := beginUbuntuImportGuard(i, intent); err != nil {
+		t.Fatal(err)
+	}
+	intent.Stage = "import-starting"
+	if err := writeWSLImportIntent(intent); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := recoverInterruptedDistroImport(context.Background(), Options{Distro: "flashserver_ubuntu"}, i)
+	if err != nil || recovered {
+		t.Fatalf("recovered=%v err=%v; a killed import with an untouched target must be clearable", recovered, err)
+	}
+	if _, ok, err := readWSLImportIntent(); err != nil || ok {
+		t.Fatalf("safe import-starting record remains: ok=%v err=%v", ok, err)
+	}
+	guard, ok, err := readMachineWSLGuard(i)
+	if err != nil || !ok || guard.Stage != "wsl-runtime-ready" {
+		t.Fatalf("guard not cleared safely: ok=%v guard=%+v err=%v", ok, guard, err)
 	}
 }
 
