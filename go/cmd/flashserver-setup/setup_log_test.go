@@ -335,6 +335,28 @@ func TestSetupLogAbruptExit(t *testing.T) {
 type failedOutput struct{}
 
 func (failedOutput) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+func TestProgressResultWritesDoneSentinel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "progress.txt")
+	writeProgressResult(path, 2, "setup failed token=example-secret")
+	for _, name := range []string{path, path + ".done"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		text := string(data)
+		if !strings.Contains(text, "DONE 2") {
+			t.Fatalf("%s missing DONE marker: %q", name, text)
+		}
+		if !strings.Contains(text, "setup failed") {
+			t.Fatalf("%s missing error detail: %q", name, text)
+		}
+		if strings.Contains(text, "example-secret") {
+			t.Fatalf("%s leaked a secret: %q", name, text)
+		}
+	}
+}
+
 func TestBrokenConsoleStillWritesHistoryAndProgress(t *testing.T) {
 	var history, progress bytes.Buffer
 	output := &syncWriter{w: bestEffortOutput{failedOutput{}, &history, &progress}}

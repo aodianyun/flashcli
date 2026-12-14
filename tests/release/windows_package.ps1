@@ -248,6 +248,14 @@ if ($InstallSmoke) {
         throw "port 8790 is already in use; the install smoke needs a disposable runtime and must not collide with an existing flashserver"
     }
     $env:FLASHCLI_SETUP_DISTRO = $TestDistro
+    $existingTestDistros = @(& wsl.exe --list --quiet 2>$null |
+        ForEach-Object { ($_ -replace "`0", "").Trim() } |
+        Where-Object { $_ })
+    if ($existingTestDistros -contains $TestDistro) {
+        Write-Host "[i] unregistering stale test distro $TestDistro"
+        & wsl.exe --unregister $TestDistro 2>&1 | Out-Null
+        Start-Sleep -Seconds 2
+    }
     $WslRoot = if ($env:FLASHCLI_TEST_WSL_ROOT) { $env:FLASHCLI_TEST_WSL_ROOT } else { "D:\WSL" }
     $WslVolume = Split-Path -Qualifier $WslRoot
     if ($WslVolume -and -not (Test-Path ($WslVolume + "\"))) {
@@ -330,6 +338,7 @@ if ($InstallSmoke) {
         Start-Process -FilePath $uninstall -Wait -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") | Out-Null
     }
     & wsl.exe --terminate $TestDistro 2>&1 | Out-Null
+    & wsl.exe --unregister $TestDistro 2>&1 | Out-Null
     $SmokePassed = $true
     Write-Host "[ok] install smoke passed"
 }
