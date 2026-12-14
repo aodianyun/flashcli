@@ -962,9 +962,9 @@ def run_process(
             heartbeat = 20.0
     heartbeat = max(0.5, heartbeat)
     try:
-        stall_s = float(os.environ.get("FLASHCLI_TEST_STALL_S", "0") or 0)
+        stall_s = float(os.environ.get("FLASHCLI_TEST_STALL_S", "600") or 0)
     except ValueError:
-        stall_s = 0.0
+        stall_s = 600.0
     stall_s = max(0.0, stall_s)
     print("+ " + " ".join(str(x) for x in argv), flush=True)
     started = time.monotonic()
