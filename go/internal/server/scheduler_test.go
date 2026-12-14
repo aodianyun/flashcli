@@ -268,7 +268,7 @@ func TestSchedulerPreemptsBusyResidentAfterStarvation(t *testing.T) {
 	}
 }
 
-func TestSchedulerQueueFull(t *testing.T) {
+func TestSchedulerPlacementQueueFull(t *testing.T) {
 	s := NewScheduler(nil, SchedulerOptions{QueueMax: 1})
 	s.mu.Lock()
 	if _, err := s.enqueueLocked("a"); err != nil {

@@ -93,8 +93,8 @@ func TestGatewayNoCompatibleRuntimeMapsTo503(t *testing.T) {
 	}
 }
 
-// A full bounded queue must map to 429 queue_full instead of waiting forever.
-func TestGatewayQueueFullMapsTo429(t *testing.T) {
+// A full placement queue must map to 429 queue_full instead of waiting forever.
+func TestGatewayPlacementQueueFullMapsTo429(t *testing.T) {
 	const a = "flashcli-bundle/a:1.0.0"
 	const b = "flashcli-bundle/b:1.0.0"
 	source := matrixSource{models: []modelview.Model{
