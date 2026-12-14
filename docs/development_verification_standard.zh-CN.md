@@ -315,9 +315,10 @@ drain/health 路径，以及 serve-host 推理门控属于**调度关键**代码
    子进程崩溃；idle stop；shutdown。
 2. **分支测试。** 每个决策/失败分支都有确定性的单元测试。防御性的竞态/超时分支必须
    使用受控时序或文档化的测试 seam，不能以“例外”为由跳过。
-3. **真实 GPU 验收。** 影响放置、准入、驱逐或抢占的变更运行
-   `bash scripts/test.sh scheduler`（或 `release --gpu`）；该 profile 运行真实 GPU
-   矩阵和覆盖率门禁。
+3. **真实 GPU 验收。** release `gate` 始终运行
+   `scripts/check_scheduler_coverage.py` 和全部调度 Go 测试；GPU + native ABI 满足时
+   还运行 `e2e/scheduler/**` 与真实矩阵。`release --gpu` 把矩阵和调度模块变为硬要求。
+   本地开发运行 `bash scripts/test.sh scheduler`，包含同一覆盖率门禁和 scheduler profile。
 4. **竞态证明。** `go test -race ./internal/server` 连续 3 次通过。
 5. **日志契约。** 新状态转换遵循 [logging_standard.zh-CN.md](logging_standard.zh-CN.md)
    的 `sched` schema；测试断言事件和稳定的 `key=value` 字段，而不是原始错误文本。

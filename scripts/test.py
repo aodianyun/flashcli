@@ -1692,6 +1692,8 @@ def main() -> int:
             continue
         entries.extend(block.get("steps", []))
         entries.extend(block.get("commands", []))
+        include.extend(block.get("include", []))
+        modules.extend(block.get("modules", []))
         go_packages.extend(block.get("go_packages", []))
         go_tags.extend(block.get("go_tags", []))
         if block.get("budget_s"):

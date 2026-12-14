@@ -349,9 +349,12 @@ following are true.
 2. **Branch tests.** Every decision and failure branch has a deterministic unit
    test. A defensive race/deadline branch must use a controlled ordering or a
    documented test seam; it is not left as an exception.
-3. **Real GPU acceptance.** Placement, admission, eviction, or preemption changes
-   run `bash scripts/test.sh scheduler` (or `release --gpu`). The profile runs the
-   real GPU matrix and the coverage gate.
+3. **Real GPU acceptance.** The release `gate` always runs
+   `scripts/check_scheduler_coverage.py` and all scheduler Go tests; when GPU +
+   native ABI are present it also runs `e2e/scheduler/**` and the real matrix.
+   `release --gpu` makes the matrix and scheduler module mandatory.
+   `bash scripts/test.sh scheduler` runs the same coverage gate plus the
+   scheduler profile for local work.
 4. **Race proof.** `go test -race ./internal/server` passes three consecutive
    runs.
 5. **Log contract.** New transitions use the `sched` schema in
