@@ -119,7 +119,7 @@ Exit criteria:
 Deliverables:
 
 - `LoadScheduled(ref)` distinct from admin preload; does not persist/pin.
-- resident state machine: stopped/starting/ready/busy/stopping.
+- resident state machine: stopped/starting/ready/busy/draining/stopping.
 - lease increment/release; no eviction/unload with active leases.
 - `max_loaded`, LRU idle stop, `idle_stop_seconds`, `queue_*`.
 - placement selection, eviction, VRAM release wait, retry.

@@ -80,6 +80,7 @@
 | HTTP 网关/管理端点、schema、状态码、header 或限制 | `go/internal/server/openapi.yaml`（唯一来源）、`docs/flashserver-api.md`，以及所属 spec（例如 `docs/flashserver_gateway_scheduler_spec.md`） |
 | CLI 命令、参数、输出、退出码或缓存语义 | `docs/cli_guide.md`；面向用户时同时更新 `README.md` |
 | 调度、放置、生命周期或准入 | `docs/flashserver_gateway_scheduler_spec.md`；只有交付顺序变化时才更新 plan |
+| 日志事件、级别、关联 id 或字段 schema | `docs/logging_standard.md`（以及所属 spec 的可观测性章节） |
 | 桌面行为、偏好或启动参数 | `docs/flashserver-desktop.md`、`desktop/README.md` |
 | Bundle 协议、serve ABI、manifest 或分类行为 | `docs/bundle_serve_protocols.md`、`docs/bundle_publish_standard.md`、对应分类标准，以及 bundle `README`/`BUILD` |
 | 设备身份、遥测或对外上报 | `docs/device_identity_spec.md` |

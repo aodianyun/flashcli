@@ -162,7 +162,7 @@ The host-side `ServeEngine` protocol and engine-mode routing are specified in
 
 The generic manifest schema, entry rules, dependencies and weights are defined in [bundle_publish_standard.md](bundle_publish_standard.md). Only the OCR-specific serve options and resource requirements are listed here.
 
-- `entry.serve.capabilities` MUST include `openai.chat` and `openai.responses` so the gateway routes the overridden chat/responses paths. No separate OCR capability is required; `/v1/ocr*` are custom paths. `register_routes` MUST declare the inference custom routes as request-gated, for example `return [("POST", "/v1/ocr"), ("POST", "/v1/ocr/batch")]`; `/v1/ocr/info` (GET) is metadata and is not gated.
+- `entry.serve.capabilities` MUST include `openai.chat` and `openai.responses` so the gateway routes the overridden chat/responses paths. No separate OCR capability is required; `/v1/ocr*` are custom paths. `register_routes` MUST declare the inference custom routes as request-gated, for example `return [("POST", "/v1/ocr"), ("POST", "/v1/ocr/batch")]`; `/v1/ocr/info` (GET) is metadata and is not gated. Overridden `/v1/chat/completions` and `/v1/responses` keep the standard path's slot classification (request-gated) even though the handler is bundle-owned.
 
 ### 4.3 Shared serve_options (required in every OCR bundle, identical names and semantics)
 
@@ -174,10 +174,6 @@ The generic manifest schema, entry rules, dependencies and weights are defined i
    "help": "Require this key on /v1/* as 'Authorization: Bearer <key>' or 'x-api-key: <key>'."},
   {"name": "device", "type": "string", "default": "cuda", "phase": "load",
    "help": "CUDA device string."},
-  {"name": "max_queue", "type": "integer", "default": 32, "phase": "load",
-   "help": "Requests allowed to wait for the single GPU slot (FIFO); beyond it 503 (0 = unlimited)."},
-  {"name": "max_wait_sec", "type": "float", "default": 60.0, "phase": "load",
-   "help": "Longest time a request may wait for the GPU slot before 503 (0 = forever)."},
   {"name": "max_images", "type": "integer", "default": 8, "phase": "load",
    "help": "Maximum images per request (or per batch item)."},
   {"name": "max_batch", "type": "integer", "default": 32, "phase": "load",
@@ -201,6 +197,9 @@ The generic manifest schema, entry rules, dependencies and weights are defined i
 
 - Model-specific parameters (thresholds, input size limits, graph-capture limits, etc.)
   follow after these and are read by `load(**options)`.
+- Host admission owns queueing (`bundle_serve_protocols.md` §4): there is no bundle
+  `max_queue` or `max_wait_sec`. Older manifests may still declare them; the host
+  ignores those options.
 - `warmup` has phase=`warmup`; the host calls `ServeEngine.warmup(spec)` after loading.
 - `run_options` are declared per the publishing standard (`image`, `output`, `json_output`,
   `device`, etc.).
@@ -459,7 +458,7 @@ Rules:
 | --- | --- |
 | OpenAI Chat Completions + Responses + native OCR | Clients reuse the OpenAI SDK directly; the native endpoints serve batch processing |
 | `model` in a request may be any value (see `bundle_publish_standard.md` §4.3.1) | Clients often hardcode a model name |
-| Single GPU, single slot, batch=1 FIFO; 503 only beyond `max_queue` | OCR forward passes occupy the GPU exclusively |
+| Single GPU, single slot; host FIFO admission (`429 queue_full` when full, `429 rate_limit_exceeded` on wait timeout) | OCR forward passes occupy the GPU exclusively |
 | No calibration at startup; no calibration data in the bundle | Avoids startup cost and data leakage |
 | Image URLs to private/loopback are rejected by default; local paths can be sandboxed | SSRF / arbitrary file read protection |
 | Multi-image results follow input order, content joined with blank lines | Predictable multi-image semantics |
@@ -621,7 +620,8 @@ Unknown `ocr` keys return 400 (so typos never fail silently).
 | 400 | `duplicate_id` | Duplicate batch item id |
 | 401 | `invalid_api_key` | API key missing or mismatched |
 | 413 | `image_too_large` | Image exceeds `max_image_bytes` |
-| 503 | `server_busy` | Queue full or wait timed out |
+| 429 | `queue_full` | Host inference queue is full (`Retry-After: 5`) |
+| 429 | `rate_limit_exceeded` | Inference wait timed out (`Retry-After: 5`) |
 | 503 | `not_ready` | Model not fully loaded |
 | 500 | `internal_error` | Inference/internal exception |
 

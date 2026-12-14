@@ -304,7 +304,7 @@
       ]
     },
     "release": {
-      "description": "Unified release workflow. Plain `release` runs the full host gate plus every host-applicable package target (Linux amd64: gate + linux + linux-arm64; Linux arm64: gate + linux; Windows amd64: the Linux targets via WSL, then windows natively). `--target` narrows to exactly the named target(s); `--gpu` makes the scheduler matrix mandatory and requires `gate`.",
+      "description": "Unified release workflow. Plain `release` runs the full host gate plus every host-applicable package target (Linux amd64: gate + linux + linux-arm64; Linux arm64: gate + linux; Windows amd64: the Linux targets via WSL, then windows natively). `--target` narrows to exactly the named target(s); `--gpu` makes the scheduler matrix and scheduler module mandatory and requires `gate`.",
       "budget_s": 3600,
       "targets": {
         "gate": {

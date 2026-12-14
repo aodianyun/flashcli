@@ -4,7 +4,7 @@
 
 状态：**基线已实现，自适应/公平调度仍待后续**。当前基线见
 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)
-§§7–9；§§1–6 保留原始讨论，§§7–10 记录已实现内容、
+§§7–9；§§1–6 保留原始讨论，§§7–9 记录已实现内容、
 验证矩阵、真实流程和待办。权威契约仍以
 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)
 为准。
@@ -97,7 +97,7 @@ quantum      = max(1, ceil(switch_cost / p95_inference_ms(候选模型)))
 |---|---:|---|
 | `queue_max` | `64` | placement 等待者 |
 | `inference_queue_max` | `16` | serve host 推理等待者 |
-| `queue_timeout_seconds` | `30` | 现有配置；冷模型场景应大于预期启动 + 推理时间 |
+| `queue_timeout_seconds` | `30` | 原始建议；已被 §7 取代（`placement_wait_seconds` 默认 120） |
 | `starvation_floor_seconds` | `30`–`60` | 允许其他模型抢占前的最低等待时间 |
 | `starvation_factor` | `1.5` | 乘以候选模型的实测启动代价 |
 | `switch_cooldown_seconds` | `0` = 自适应 | `max(floor, p95_startup)` |

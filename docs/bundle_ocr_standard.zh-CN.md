@@ -160,10 +160,6 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080 --api-key <key>
    "help": "Require this key on /v1/* as 'Authorization: Bearer <key>' or 'x-api-key: <key>'."},
   {"name": "device", "type": "string", "default": "cuda", "phase": "load",
    "help": "CUDA device string."},
-  {"name": "max_queue", "type": "integer", "default": 32, "phase": "load",
-   "help": "Requests allowed to wait for the single GPU slot (FIFO); beyond it 503 (0 = unlimited)."},
-  {"name": "max_wait_sec", "type": "float", "default": 60.0, "phase": "load",
-   "help": "Longest time a request may wait for the GPU slot before 503 (0 = forever)."},
   {"name": "max_images", "type": "integer", "default": 8, "phase": "load",
    "help": "Maximum images per request (or per batch item)."},
   {"name": "max_batch", "type": "integer", "default": 32, "phase": "load",
@@ -187,6 +183,8 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080 --api-key <key>
 
 - 模型专有参数（阈值、输入尺寸上限、图捕获上限等）接在后面，由
   `load(**options)` 读取。
+- 排队由 host 准入负责（`bundle_serve_protocols.zh-CN.md` §4）：bundle 不再有
+  `max_queue` 或 `max_wait_sec`。旧 manifest 可以保留这两个选项，但 host 会忽略。
 - `warmup` 是 phase=`warmup`；host 会在加载后调用 `ServeEngine.warmup(spec)`。
 - `run_options` 按发布标准声明（`image`、`output`、`json_output`、`device` 等）。
 
@@ -438,7 +436,7 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
 | --- | --- |
 | OpenAI Chat Completions + Responses + 原生 OCR | 客户端直接复用 OpenAI SDK；原生接口给批处理 |
 | 请求中的 `model` 可为任意值（见 `bundle_publish_standard.zh-CN.md` §4.3.1） | 客户端常写死模型名 |
-| 单 GPU 单槽位，batch=1 FIFO；超过 `max_queue` 才 503 | OCR 前向独占 GPU |
+| 单 GPU 单槽位；host FIFO 准入（队满 `429 queue_full`，等待超时 `429 rate_limit_exceeded`） | OCR 前向独占 GPU |
 | 启动不校准；bundle 无校准数据 | 避免启动耗时与数据泄漏 |
 | 图片 URL 私网/loopback 默认拒绝；本地路径可沙箱 | SSRF / 任意文件读取防护 |
 | 多图按输入顺序返回，content 按空行拼接 | 可预测的多图语义 |
@@ -600,7 +598,8 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 400 | `duplicate_id` | 批量项 id 重复 |
 | 401 | `invalid_api_key` | API key 缺失或不匹配 |
 | 413 | `image_too_large` | 图片超过 `max_image_bytes` |
-| 503 | `server_busy` | 队列满或等待超时 |
+| 429 | `queue_full` | host 推理队列已满（`Retry-After: 5`） |
+| 429 | `rate_limit_exceeded` | 推理等待超时（`Retry-After: 5`） |
 | 503 | `not_ready` | 模型未加载完成 |
 | 500 | `internal_error` | 推理/内部异常 |
 

@@ -97,7 +97,7 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 交付：
 
 - `LoadScheduled(ref)` 与管理员 preload 分离；不持久化、不 pin。
-- resident 状态：stopped/starting/ready/busy/stopping。
+- resident 状态：stopped/starting/ready/busy/draining/stopping。
 - lease 增减；有 lease 不 evict/unload。
 - `max_loaded`、LRU 空闲 stop、`idle_stop_seconds`、`queue_*`。
 - placement、eviction、显存释放等待、重试。

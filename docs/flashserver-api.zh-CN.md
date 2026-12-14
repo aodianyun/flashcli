@@ -2387,7 +2387,7 @@ OpenAI SDK 默认会重试 `429`/`5xx` 并遵守 `Retry-After`。
 | 并发 | `serve.concurrency > 1` 要求异步 gated 方法；同步方法会被拒绝 |
 | 调度 | placement 只由 host 决定；bundle 不能选择设备 |
 | 视频擦除 | A100/H100/Hopper 不支持；SM86/SM89/SM120 |
-| OCR | 单 GPU 单槽 FIFO；超 `max_queue` 返回 503 |
+| OCR | 单 GPU 单槽，host FIFO 准入；`429 queue_full` / `rate_limit_exceeded` |
 
 ---
 

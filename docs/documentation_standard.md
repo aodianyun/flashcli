@@ -90,6 +90,7 @@ manifests, installers, and desktop behavior, not only HTTP.
 | HTTP gateway/management endpoint, schema, status code, header, or limit | `go/internal/server/openapi.yaml` (single source), `docs/flashserver-api.md`, and the owning spec (for example `docs/flashserver_gateway_scheduler_spec.md`) |
 | CLI command, flag, output, exit code, or cache semantics | `docs/cli_guide.md`, plus `README.md` when user-facing |
 | Scheduler, placement, lifecycle, or admission | `docs/flashserver_gateway_scheduler_spec.md`; update the plan only when delivery order changes |
+| Log event, level, correlation id, or field schema | `docs/logging_standard.md` (plus the owning spec's observability section) |
 | Desktop behavior, preferences, or startup parameters | `docs/flashserver-desktop.md`, `desktop/README.md` |
 | Bundle protocol, serve ABI, manifest, or category behavior | `docs/bundle_serve_protocols.md`, `docs/bundle_publish_standard.md`, the category standard, and bundle `README`/`BUILD` |
 | Device identity, telemetry, or outbound reports | `docs/device_identity_spec.md` |
