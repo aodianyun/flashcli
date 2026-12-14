@@ -144,6 +144,7 @@ func runArgs(argv []string) int {
 		// Inno reads this file during setup. The UI supplies a unique path so a
 		// second installer cannot overwrite the active run's progress.
 		_ = os.Remove(*progressPath)
+		_ = os.Remove(*progressPath + ".done")
 		out = bestEffortOutput{out, progressWriter}
 	}
 	// The startup probe must be covered by both the unique run log and the
@@ -158,6 +159,7 @@ func runArgs(argv []string) int {
 	if opts.CheckAssets {
 		if err := setup.CheckAssets(env, opts, out); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			writeProgressDone(*progressPath, 2, err.Error())
 			return 2
 		}
 		return 0
@@ -177,6 +179,7 @@ func runArgs(argv []string) int {
 			fmt.Fprintf(os.Stderr, "error: %s\n", redactSetupLog([]byte(err.Error())))
 			if *progressPath != "" {
 				fmt.Fprintf(out, "DONE 2\n")
+				writeProgressDone(*progressPath, 2, err.Error())
 			}
 			return 2
 		}
@@ -186,7 +189,9 @@ func runArgs(argv []string) int {
 		fmt.Fprintln(out)
 	}
 	code := 0
+	message := ""
 	if err := setup.Run(ctx, env, opts, out); err != nil {
+		message = err.Error()
 		fmt.Fprintf(out, "error: %s\n", redactSetupLog([]byte(err.Error())))
 		fmt.Fprintf(os.Stderr, "error: %s\n", redactSetupLog([]byte(err.Error())))
 		if errors.Is(err, setup.ErrRebootRequired) {
@@ -199,10 +204,12 @@ func runArgs(argv []string) int {
 	}
 	if ctx.Err() != nil && code == 0 {
 		fmt.Fprintln(out, "error: setup was cancelled; no further installation steps will run")
+		message = "setup was cancelled; no further installation steps will run"
 		code = 2
 	}
 	if *progressPath != "" {
 		fmt.Fprintf(out, "DONE %d\n", code)
+		writeProgressDone(*progressPath, code, message)
 	}
 	return code
 }
@@ -250,7 +257,25 @@ func writeProgressResult(path string, code int, message string) {
 	_ = os.Remove(path)
 	w := &appendFile{path: path}
 	if message != "" {
-		_, _ = fmt.Fprintf(w, "error: %s\n", message)
+		_, _ = fmt.Fprintf(w, "error: %s\n", redactSetupLog([]byte(message)))
+	}
+	_, _ = fmt.Fprintf(w, "DONE %d\n", code)
+	writeProgressDone(path, code, message)
+}
+
+// writeProgressDone writes the exit marker to a sibling file. The Inno UI holds
+// the progress file open while it polls, so the engine's append can be denied
+// exactly when the final DONE line is written. The UI reads this separate file
+// as a fallback so a failed setup cannot leave the wizard waiting forever.
+func writeProgressDone(path string, code int, message string) {
+	if path == "" {
+		return
+	}
+	done := path + ".done"
+	_ = os.Remove(done)
+	w := &appendFile{path: done}
+	if message != "" {
+		_, _ = fmt.Fprintf(w, "error: %s\n", redactSetupLog([]byte(message)))
 	}
 	_, _ = fmt.Fprintf(w, "DONE %d\n", code)
 }

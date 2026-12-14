@@ -684,7 +684,7 @@ end;
 function RunEnvironmentSetup: Boolean;
 var
   ResultCode, Step, Total, DoneCode, Attempts, CancelWaitAttempts: Integer;
-  StepText, Detail, ProgressPath, LogPath, ProgressLog, LastLog: String;
+  StepText, Detail, ProgressPath, DonePath, LogPath, ProgressLog, LastLog: String;
   ProbePath: String;
   StepDone, HasDone, Started, LastDone, CancelWaitTimedOut: Boolean;
   LastStep: Integer;
@@ -704,6 +704,7 @@ begin
   LastElapsed := -1;
   ProgressPath := ExpandConstant('{tmp}\flashserver-progress-') +
     IntToStr(SetupGetCurrentProcessId) + '.txt';
+  DonePath := ProgressPath + '.done';
   LogPath := StateDir + '\logs\setup.log';
   // Keep the cancellation channel outside the state directory: creating
   // %LOCALAPPDATA%\flashcli-desktop here would suppress the setup engine's
@@ -713,6 +714,7 @@ begin
     IntToStr(SetupGetCurrentProcessId) + '.txt';
   ProbePath := CancelPath + '.probe';
   DeleteFile(ProgressPath);
+  DeleteFile(DonePath);
   WSLArgs := CustomWSLDirArg('');
   if (WSLArgs = '') and (Trim(WSLDirPage.Values[0]) <> '') then
   begin
@@ -760,6 +762,9 @@ begin
       begin
         LoadProgress(ProgressPath, Step, Total, StepText, StepDone, HasDone,
           DoneCode, ProgressLog);
+        if not HasDone then
+          LoadProgress(DonePath, Step, Total, StepText, StepDone, HasDone,
+            DoneCode, ProgressLog);
         if HasDone then
           Break;
         if CancelWaitStarted then
@@ -866,7 +871,10 @@ begin
     ProgressCancelButton.Visible := False;
     ProgressPage.Hide;
     if ProgressPath <> '' then
+    begin
       DeleteFile(ProgressPath);
+      DeleteFile(DonePath);
+    end;
   end;
 
   if CancelWaitTimedOut then
