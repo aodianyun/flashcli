@@ -1,6 +1,8 @@
 package server
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -78,6 +80,40 @@ func TestConfigDefaultMaxLoadedIsUnlimited(t *testing.T) {
 	if limited.Manager.opts.MaxLoaded != 2 || limited.Scheduler.opts.MaxLoaded != 2 {
 		t.Fatalf("configured limit = manager %d scheduler %d, want 2",
 			limited.Manager.opts.MaxLoaded, limited.Scheduler.opts.MaxLoaded)
+	}
+}
+
+func TestLoadConfigHonorsExplicitZeroAdmissionSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flashserver.json")
+	body := `{"addr":"127.0.0.1:8790","inference_wait_seconds":0,"inference_queue_max":0}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewFromConfig(cfg)
+	if s.InferenceWaitSeconds != 0 || s.InferenceQueueMax != 0 {
+		t.Fatalf("explicit zero lost: wait=%d queue_max=%d", s.InferenceWaitSeconds, s.InferenceQueueMax)
+	}
+	if s.Scheduler.opts.InferenceWaitSeconds != 0 || s.Scheduler.opts.InferenceQueueMax != 0 {
+		t.Fatalf("scheduler zero lost: %+v", s.Scheduler.opts)
+	}
+}
+
+func TestLoadConfigKeepsAdmissionDefaultsWhenAbsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flashserver.json")
+	if err := os.WriteFile(path, []byte(`{"addr":"127.0.0.1:8790"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewFromConfig(cfg)
+	if s.InferenceWaitSeconds != 30 || s.InferenceQueueMax != 16 {
+		t.Fatalf("defaults lost: wait=%d queue_max=%d", s.InferenceWaitSeconds, s.InferenceQueueMax)
 	}
 }
 

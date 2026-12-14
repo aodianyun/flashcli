@@ -1765,7 +1765,7 @@ components:
             inference_queue_max:
               type: integer
               default: 16
-              description: Serve-host FIFO bound injected as FLASHCLI_SERVE_QUEUE_MAX; a full queue returns 429 queue_full.
+              description: Serve-host FIFO bound injected as FLASHCLI_SERVE_QUEUE_MAX; a full queue returns 429 queue_full. 0 means unlimited.
             non_gated_timeout_seconds:
               type: integer
               default: 30
