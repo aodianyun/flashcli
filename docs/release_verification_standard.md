@@ -74,6 +74,11 @@ gate unless `gate` is included.
 | `linux-arm64` | cross arm64 package from an amd64 host: `scripts/build_go.sh`, then `tests/release/linux_package.sh --all --arch arm64 --no-install-smoke` (package inspection only) | `dist/linux-package-arm64.json` |
 | `windows` | real desktop release build + desktop Inno installer + host-embed zip, metadata/checksum verification, mandatory elevated install smoke | `dist/windows-package.json` |
 
+The Windows install smoke runs the installer with Inno `/LOG` and asserts
+intermediate `flashcli-progress step=...` trace lines before completion. A
+blank, stalled, or skipped progress display fails the gate even when the install
+eventually succeeds; exit code, health, and payload hashes alone are not enough.
+
 The `gate` target covers:
 
 - unit, contract, and integration suites;
