@@ -149,7 +149,7 @@ func TestSchedulerStartResidentCreatesOrphanRecord(t *testing.T) {
 	s.stopResident(refStr)
 }
 
-func TestSchedulerQueueAccountingMultipleWaiters(t *testing.T) {
+func TestSchedulerPlacementQueueAccountingMultipleWaiters(t *testing.T) {
 	s := NewScheduler(nil, SchedulerOptions{QueueMax: 0})
 	s.mu.Lock()
 	if _, err := s.enqueueLocked("b:1"); err != nil {

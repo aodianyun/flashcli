@@ -135,16 +135,18 @@ func TestPreemptDrainResumesWhenNoModelWaits(t *testing.T) {
 	}
 }
 
-func TestWaitLeasesZeroWaitsForRelease(t *testing.T) {
+func TestWaitLeasesZeroCancelableWaitsForRelease(t *testing.T) {
 	ref := "xym/demo:1.0.0"
 	s := NewScheduler(nil, SchedulerOptions{})
 	s.residents[ref] = &resident{ref: ref, state: residentBusy, leases: 1}
 	done := make(chan bool, 1)
-	go func() { done <- s.waitLeasesZero(ref, time.Second) }()
+	go func() {
+		done <- s.waitLeasesZeroCancelable(ref, drainReasonIdle, time.Second)
+	}()
 	time.Sleep(100 * time.Millisecond)
 	select {
 	case <-done:
-		t.Fatal("waitLeasesZero returned while a lease was held")
+		t.Fatal("waitLeasesZeroCancelable returned while a lease was held")
 	default:
 	}
 	s.mu.Lock()
@@ -154,9 +156,9 @@ func TestWaitLeasesZeroWaitsForRelease(t *testing.T) {
 	select {
 	case ok := <-done:
 		if !ok {
-			t.Fatal("waitLeasesZero did not observe the release")
+			t.Fatal("waitLeasesZeroCancelable did not observe the release")
 		}
 	case <-time.After(time.Second):
-		t.Fatal("waitLeasesZero did not finish")
+		t.Fatal("waitLeasesZeroCancelable did not finish")
 	}
 }

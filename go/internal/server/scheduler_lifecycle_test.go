@@ -251,7 +251,7 @@ func TestSchedulerReservesVRAMWhileStarting(t *testing.T) {
 	}
 }
 
-func TestSchedulerQueueTimeoutReturnsResourceError(t *testing.T) {
+func TestSchedulerPlacementTimeoutReturnsNoPlacement(t *testing.T) {
 	launcher := &lifecycleLauncher{}
 	a, b := "a:1", "b:1"
 	manifests := map[string]*manifest.Manifest{a: vramManifest(t, 1024), b: vramManifest(t, 1024)}
@@ -284,7 +284,7 @@ func TestSchedulerQueueTimeoutReturnsResourceError(t *testing.T) {
 	}
 }
 
-func TestSchedulerQueueFullWhileResidentIsBusy(t *testing.T) {
+func TestSchedulerPlacementQueueFullWhileResidentIsBusy(t *testing.T) {
 	launcher := &lifecycleLauncher{}
 	a, b, c := "a:1", "b:1", "c:1"
 	manifests := map[string]*manifest.Manifest{

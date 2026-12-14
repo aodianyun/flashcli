@@ -621,23 +621,6 @@ func (s *Scheduler) resumeStop(refStr string, call *startCall) {
 	}
 }
 
-func (s *Scheduler) waitLeasesZero(refStr string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for {
-		s.mu.Lock()
-		r := s.residents[refStr]
-		zero := r == nil || (r.leases == 0 && r.state != residentStarting)
-		s.mu.Unlock()
-		if zero {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
 // startResident performs the actual serve start and publishes the result. It
 // runs with a background context so a client deadline does not cancel it.
 func (s *Scheduler) startResident(ctx context.Context, refStr string, plan placementPlan, call *startCall) {
