@@ -9,11 +9,16 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from flashcli_bundle.infer.engines.base import ChatMessage, ChatRequest
-from flashcli_bundle.infer.serve.inference import InferenceGate
+from flashcli_bundle.infer.serve.inference import (
+    GpuBusyError,
+    GpuQueueFullError,
+    InferenceGate,
+)
 from flashcli_bundle.infer.serve.protocols.common import (
     chat_chunks,
     chat_once,
     gpu_busy_event,
+    gpu_queue_full_event,
     new_id,
     now,
     server_error,
@@ -135,6 +140,14 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
                     index = prompt_index * n + choice_index
                     try:
                         await gate.acquire(request_id)
+                    except GpuQueueFullError:
+                        yield sse(gpu_queue_full_event())
+                        yield "data: [DONE]\n\n"
+                        return
+                    except GpuBusyError:
+                        yield sse(gpu_busy_event())
+                        yield "data: [DONE]\n\n"
+                        return
                     except Exception:
                         yield sse(gpu_busy_event())
                         yield "data: [DONE]\n\n"

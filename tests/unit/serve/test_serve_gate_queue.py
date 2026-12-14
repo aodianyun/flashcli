@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -18,8 +19,10 @@ from flashcli_bundle.infer.serve.inference import (
     GpuBusyError,
     GpuQueueFullError,
     InferenceGate,
+    default_busy_timeout_sec,
+    default_queue_max,
 )
-from flashcli_bundle.protocol import ChatResult
+from flashcli_bundle.protocol import ChatChunk, ChatResult
 
 
 class _BaseEngine:
@@ -372,6 +375,10 @@ class _HostRouteShadowEngine(_BaseEngine):
         async def models() -> dict:
             return {"object": "shadow", "data": []}
 
+        @app.get("/v1/models/{model_id}")
+        async def model(model_id: str) -> dict:
+            return {"shadow": model_id}
+
         return None
 
 
@@ -386,6 +393,10 @@ def test_bundle_cannot_shadow_host_health_and_models() -> None:
         models = client.get("/v1/models").json()
         assert models["object"] == "list"
         assert models["data"][0]["id"] == "m"
+        single = client.get("/v1/models/m")
+        assert single.status_code == 200
+        assert single.json().get("id") == "m", single.json()
+        assert "shadow" not in single.json()
 
 
 class _StandardJobEngine(_BaseEngine):
@@ -675,3 +686,201 @@ def test_job_scoped_route_is_not_request_gated(monkeypatch: pytest.MonkeyPatch) 
             assert health["queue_depth"] == 0
 
     asyncio.run(run())
+
+
+def test_gate_defaults_recover_from_invalid_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FLASHCLI_SERVE_BUSY_TIMEOUT_SEC", "not-a-number")
+    monkeypatch.setenv("FLASHCLI_SERVE_QUEUE_MAX", "not-a-number")
+    assert default_busy_timeout_sec() == 30.0
+    assert default_queue_max() == 16
+
+
+def test_shutdown_cancels_queued_waiters() -> None:
+    async def run() -> None:
+        gate = InferenceGate(limit=1, busy_timeout=10.0, queue_max=4)
+        await gate.acquire("a")
+        queued = asyncio.create_task(gate.acquire("b"))
+        await asyncio.sleep(0)
+        assert gate.queue_depth == 1
+        await gate.shutdown(timeout=0.1)
+        with pytest.raises(asyncio.CancelledError):
+            await queued
+        assert gate.queue_depth == 0
+        gate.release("a")
+
+    asyncio.run(run())
+
+
+class _DeclaredQueueEngine(_BaseEngine):
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    def register_routes(self, app) -> None:  # noqa: ANN001
+        @app.post("/v1/custom")
+        async def custom() -> dict:
+            self.started.set()
+            await self.release.wait()
+            return {"ok": True}
+
+        return [("POST", "/v1/custom")]
+
+
+def test_declared_route_reports_queue_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def run() -> None:
+        monkeypatch.setenv("FLASHCLI_SERVE_BUSY_TIMEOUT_SEC", "10")
+        monkeypatch.setenv("FLASHCLI_SERVE_QUEUE_MAX", "1")
+        engine = _DeclaredQueueEngine()
+        app = build_app(engine, serve_capabilities=[])
+        async with _client(app, monkeypatch) as client:
+            first = asyncio.create_task(client.post("/v1/custom"))
+            await asyncio.wait_for(engine.started.wait(), timeout=1.0)
+            queued = asyncio.create_task(client.post("/v1/custom"))
+            for _ in range(100):
+                health = (await client.get("/health")).json()
+                if health["queue_depth"] == 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert health["queue_depth"] == 1
+            third = await client.post("/v1/custom")
+            assert third.status_code == 429
+            assert third.json()["error"]["code"] == "queue_full"
+            assert third.headers["retry-after"] == "5"
+            engine.release.set()
+            assert (await asyncio.wait_for(first, timeout=1.0)).status_code == 200
+            assert (await asyncio.wait_for(queued, timeout=1.0)).status_code == 200
+
+    asyncio.run(run())
+
+
+class _HoldStreamEngine(_BaseEngine):
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def chat_stream(self, request):  # noqa: ANN001
+        del request
+        self.started.set()
+        while not self.release.is_set():
+            time.sleep(0.01)
+        yield ChatChunk(content_delta="hello", finish_reason="stop")
+
+    def chat(self, request) -> ChatResult:  # noqa: ANN001
+        del request
+        return ChatResult(content="hello", usage={"prompt_tokens": 1})
+
+
+async def _consume_stream(client, path: str, body: dict) -> str:
+    async with client.stream("POST", path, json=body) as response:
+        assert response.status_code == 200
+        return b"".join([chunk async for chunk in response.aiter_raw()]).decode()
+
+
+def _fill_stream_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FLASHCLI_SERVE_BUSY_TIMEOUT_SEC", "10")
+    monkeypatch.setenv("FLASHCLI_SERVE_QUEUE_MAX", "1")
+
+
+def test_chat_stream_reports_queue_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def run() -> None:
+        _fill_stream_queue(monkeypatch)
+        engine = _HoldStreamEngine()
+        app = build_app(engine, serve_capabilities=["openai.chat"])
+        body = {"messages": [{"role": "user", "content": "hi"}], "stream": True}
+        async with _client(app, monkeypatch) as client:
+            first = asyncio.create_task(_consume_stream(client, "/v1/chat/completions", body))
+            for _ in range(100):
+                if engine.started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert engine.started.is_set()
+            queued = asyncio.create_task(_consume_stream(client, "/v1/chat/completions", body))
+            for _ in range(100):
+                if (await client.get("/health")).json()["queue_depth"] == 1:
+                    break
+                await asyncio.sleep(0.01)
+            third = await client.post("/v1/chat/completions", json=body)
+            assert third.status_code == 429
+            assert third.json()["error"]["code"] == "queue_full"
+            engine.release.set()
+            assert '"content": "hello"' in await asyncio.wait_for(first, timeout=2.0)
+            assert '"content": "hello"' in await asyncio.wait_for(queued, timeout=2.0)
+
+    asyncio.run(run())
+
+
+def test_completions_stream_reports_queue_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def run() -> None:
+        _fill_stream_queue(monkeypatch)
+        engine = _HoldStreamEngine()
+        app = build_app(engine, serve_capabilities=["openai.completions"])
+        body = {"prompt": "hi", "stream": True}
+        async with _client(app, monkeypatch) as client:
+            first = asyncio.create_task(_consume_stream(client, "/v1/completions", body))
+            for _ in range(100):
+                if engine.started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert engine.started.is_set()
+            queued = asyncio.create_task(_consume_stream(client, "/v1/completions", body))
+            for _ in range(100):
+                if (await client.get("/health")).json()["queue_depth"] == 1:
+                    break
+                await asyncio.sleep(0.01)
+            third = await _consume_stream(client, "/v1/completions", body)
+            assert '"code": "queue_full"' in third
+            engine.release.set()
+            assert '"text": "hello"' in await asyncio.wait_for(first, timeout=2.0)
+            assert '"text": "hello"' in await asyncio.wait_for(queued, timeout=2.0)
+
+    asyncio.run(run())
+
+
+def test_responses_stream_reports_queue_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def run() -> None:
+        _fill_stream_queue(monkeypatch)
+        engine = _HoldStreamEngine()
+        app = build_app(engine, serve_capabilities=["openai.responses"])
+        body = {"input": "hi", "stream": True}
+        async with _client(app, monkeypatch) as client:
+            first = asyncio.create_task(_consume_stream(client, "/v1/responses", body))
+            for _ in range(100):
+                if engine.started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert engine.started.is_set()
+            queued = asyncio.create_task(_consume_stream(client, "/v1/responses", body))
+            for _ in range(100):
+                if (await client.get("/health")).json()["queue_depth"] == 1:
+                    break
+                await asyncio.sleep(0.01)
+            third = await _consume_stream(client, "/v1/responses", body)
+            assert '"code": "queue_full"' in third
+            engine.release.set()
+            assert "response.completed" in await asyncio.wait_for(first, timeout=2.0)
+            assert "response.completed" in await asyncio.wait_for(queued, timeout=2.0)
+
+    asyncio.run(run())
+
+
+class _BadDeclarationEngine(_BaseEngine):
+    def __init__(self, declared) -> None:  # noqa: ANN001
+        self.declared = declared
+
+    def register_routes(self, app) -> None:  # noqa: ANN001
+        del app
+        return self.declared
+
+
+@pytest.mark.parametrize(
+    ("declared", "match"),
+    [
+        ("POST /v1/custom", "must return None"),
+        ([("POST",)], "must be \\(method, path\\)"),
+        ([("POST", "relative")], "invalid gated route"),
+        ([("POST", "/v1/custom", "forever")], "invalid hold"),
+    ],
+)
+def test_invalid_declared_routes_fail_startup(declared, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        build_app(_BadDeclarationEngine(declared), serve_capabilities=[])
