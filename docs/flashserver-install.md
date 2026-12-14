@@ -211,6 +211,12 @@ and preserves transaction IDs and logs; it never unregisters a distro, removes
 a VHDX, or uninstalls WSL. If any check is inconclusive, preserve the records
 and investigate before retrying. `--uninstall --purge-settings` removes the
 client API URL but preserves WSL ownership, recovery records and logs.
+If Setup was interrupted during `wsl --import` and the record is stuck at
+`import-starting`, rerun Setup (not reset): an unregistered import whose target
+is empty is cleared automatically (the same proof covers `prepared`,
+`import-starting`, and `import-finished`), while a non-empty target is preserved
+for inspection. `--reset-wsl-recovery` intentionally does not clear import
+records.
 A `preflight-failed` stage is safe to retry because no installer was started;
 the per-user record still enforces the target SID. On a host without a usable
 WSL CLI,

@@ -178,7 +178,10 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 被自动对齐而不是阻止恢复。它仅把恢复阶段改为
 `preflight-failed`，保留事务 ID 和日志；不会注销发行版、删除 VHDX 或卸载 WSL。
 任何核查不确定时应保留记录继续排查。`--uninstall --purge-settings` 只删除客户端
-API URL，保留 WSL 所有权、恢复记录与日志。`preflight-failed` 阶段可安全重试，
+API URL，保留 WSL 所有权、恢复记录与日志。如果 Setup 在 `wsl --import` 期间被杀，
+记录停在 `import-starting`，请重新运行 Setup（不要用 reset）：未注册且目标目录为空的
+导入会自动清除（`prepared`、`import-starting`、`import-finished` 使用同一安全性证明），
+目标目录非空则保留供人工检查；`--reset-wsl-recovery` 有意不清理导入记录。`preflight-failed` 阶段可安全重试，
 因为它没有启动安装器；每用户记录仍会校验目标 SID。在 WSL CLI 不可用的主机上，`--wsl-dir`
 仍可能在恢复记录检查之前的目录预检处停止。其他未决恢复阶段仍需检查或使用
 `--reset-wsl-recovery`。

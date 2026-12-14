@@ -168,11 +168,12 @@ func recoverInterruptedDistroImport(ctx context.Context, opts Options, i *instal
 		return false, fmt.Errorf("%w: could not check registration while recovering Ubuntu import %q: %v; preserve the import record and inspect WSL state", ErrWSLUnknown, opts.Distro, err)
 	}
 	if !registered {
-		if intent.Stage != "prepared" && intent.Stage != "import-finished" {
-			return false, fmt.Errorf("%w: Ubuntu import %q is unregistered at stage %s; the import may have started. Preserve %s and inspect the target path %s before retrying", ErrWSLUnknown, opts.Distro, intent.Stage, wslImportIntentPath(), intent.TargetPath)
-		}
+		// Any stage may be recovered when the target is provably untouched:
+		// stage import-starting means the guard was written before wsl --import
+		// could run, and a killed import that wrote nothing leaves an empty
+		// target. A non-empty target is preserved for manual inspection.
 		if err := confirmEmptyImportTarget(intent.TargetPath); err != nil {
-			return false, fmt.Errorf("%w: Ubuntu import %q is unregistered, but its target cannot be proven untouched: %v. Preserve the recovery record and inspect the path manually", ErrWSLUnknown, opts.Distro, err)
+			return false, fmt.Errorf("%w: Ubuntu import %q is unregistered at stage %s, but its target cannot be proven untouched: %v. Preserve the recovery record and inspect the path manually", ErrWSLUnknown, opts.Distro, intent.Stage, err)
 		}
 		if err := clearWSLImportIntent(intent.RunID); err != nil {
 			return false, fmt.Errorf("%w: no distro registration or target data was found, but the import record could not be cleared: %v", ErrWSLUnknown, err)

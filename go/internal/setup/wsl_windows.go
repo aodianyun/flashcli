@@ -1097,15 +1097,6 @@ func wslFeatureStateName(state wslFeatureState) string {
 	}
 }
 
-func hasFeatureState(states map[string]wslFeatureState, wanted wslFeatureState) bool {
-	for _, name := range wslFeatures {
-		if states[name] == wanted {
-			return true
-		}
-	}
-	return false
-}
-
 func finishWSLInstallFailure(ctx context.Context, i *installer, policy wslPolicy, defaultAttempt wslInstallAttempt, webAttempt *wslInstallAttempt) error {
 	webSummary := "not available"
 	if webAttempt != nil {
