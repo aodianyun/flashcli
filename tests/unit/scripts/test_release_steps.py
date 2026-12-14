@@ -98,6 +98,23 @@ def test_run_process_enforces_timeout_and_reports_it() -> None:
     assert result.duration_s < 15
 
 
+def test_run_process_kills_a_stalled_step_without_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _runner()
+    monkeypatch.setenv("FLASHCLI_TEST_STALL_S", "0.6")
+    result = runner.run_process(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        dict(os.environ),
+        timeout=30,
+        heartbeat_s=0.2,
+    )
+    assert result.stalled
+    assert not result.timed_out
+    assert result.returncode == 124
+    assert result.duration_s < 15
+
+
 def test_check_env_does_not_execute_steps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

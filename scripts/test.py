@@ -126,6 +126,7 @@ class StepResult:
     stderr: str
     duration_s: float
     timed_out: bool = False
+    stalled: bool = False
     resumed: bool = False
 
 
@@ -960,6 +961,11 @@ def run_process(
         except ValueError:
             heartbeat = 20.0
     heartbeat = max(0.5, heartbeat)
+    try:
+        stall_s = float(os.environ.get("FLASHCLI_TEST_STALL_S", "0") or 0)
+    except ValueError:
+        stall_s = 0.0
+    stall_s = max(0.0, stall_s)
     print("+ " + " ".join(str(x) for x in argv), flush=True)
     started = time.monotonic()
     kwargs: dict = {
@@ -978,6 +984,9 @@ def run_process(
         return StepResult(127, "", str(exc), round(time.monotonic() - started, 2))
 
     timed_out = False
+    stalled = False
+    last_size = 0
+    last_change = time.monotonic()
     while True:
         elapsed = time.monotonic() - started
         wait = heartbeat
@@ -992,6 +1001,15 @@ def run_process(
             proc.wait(timeout=wait)
             break
         except subprocess.TimeoutExpired:
+            if stall_s and log is not None:
+                size = os.fstat(log.fileno()).st_size
+                if size != last_size:
+                    last_size = size
+                    last_change = time.monotonic()
+                elif time.monotonic() - last_change >= stall_s:
+                    stalled = True
+                    _kill_tree(proc)
+                    break
             elapsed = time.monotonic() - started
             if timeout and elapsed >= timeout:
                 timed_out = True
@@ -1000,6 +1018,23 @@ def run_process(
             limit = f" / {timeout:.0f}s" if timeout else ""
             print(f"[step] still running after {elapsed:.0f}s{limit}", flush=True)
 
+    if stalled:
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        tail = ""
+        if log is not None:
+            log.seek(0)
+            lines = log.read().splitlines()
+            tail = "\n".join(lines[-40:])
+        print(
+            f"[step] STALL after {stall_s:.0f}s without new output; child process tree killed",
+            flush=True,
+        )
+        if tail:
+            print(tail, flush=True)
     if timed_out:
         try:
             proc.wait(timeout=10)
@@ -1014,11 +1049,12 @@ def run_process(
         output = log.read()
         log.close()
     return StepResult(
-        returncode=124 if timed_out else int(proc.returncode or 0),
+        returncode=124 if timed_out or stalled else int(proc.returncode or 0),
         stdout=output,
         stderr="",
         duration_s=duration,
         timed_out=timed_out,
+        stalled=stalled,
     )
 
 
@@ -1189,8 +1225,13 @@ def run_step(
         "exit": result.returncode,
         "duration_s": result.duration_s,
         "timed_out": result.timed_out,
+        "stalled": result.stalled,
         "outputs": step.outputs,
     }
+    if result.stalled:
+        entry["status"] = "stalled"
+        report["steps"].append(entry)
+        return result
     if result.timed_out:
         entry["status"] = "timeout"
         report["steps"].append(entry)
@@ -2002,10 +2043,18 @@ def main() -> int:
                 "exit": result.returncode,
                 "duration_s": result.duration_s,
                 "timed_out": result.timed_out,
+                "stalled": result.stalled,
             }
         )
         if result.returncode != 0:
-            if result.timed_out:
+            if result.stalled:
+                print(
+                    f"[test-profile] {step.name} produced no output for "
+                    f"{os.environ.get('FLASHCLI_TEST_STALL_S', '?')}s; the process tree was killed. "
+                    "Inspect the last output above; raise FLASHCLI_TEST_STALL_S only for a known slow step.",
+                    file=sys.stderr,
+                )
+            elif result.timed_out:
                 print(
                     f"[test-profile] {step.name} exceeded {step.timeout_s:.0f}s; "
                     "the process tree was killed. Check the mirror/network/tool it was waiting on.",
