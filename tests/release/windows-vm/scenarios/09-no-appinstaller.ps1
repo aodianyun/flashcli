@@ -16,4 +16,6 @@ foreach ($pkg in $pkgs) {
 & 'C:\flashcli-test\setup.exe' --backend wsl --bin-dir 'C:\flashcli-test\payload' `
     --distro-rootfs 'C:\flashcli-test\ubuntu-rootfs.tar.xz' `
     --progress-file 'C:\flashcli-test\progress-09.txt'
-"setup_exit=$LASTEXITCODE"
+$code = $LASTEXITCODE
+"setup_exit=$code"
+exit $code
