@@ -980,6 +980,14 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, http.StatusBadRequest, "model_required", "invalid_request_error", "model is required", "", "", 0)
 		return
 	}
+	reqID := strings.TrimSpace(r.Header.Get("X-Request-Id"))
+	if reqID == "" {
+		reqID = newGatewayRequestID()
+	}
+	r = r.WithContext(withSchedulerRequestID(r.Context(), reqID))
+	if r.Header.Get("X-Request-Id") == "" {
+		r.Header.Set("X-Request-Id", reqID)
+	}
 	resolved, fail := s.resolveRequestModel(r.Context(), r, requested)
 	if fail != nil {
 		fail.write(w)
