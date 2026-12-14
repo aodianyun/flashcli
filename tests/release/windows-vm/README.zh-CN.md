@@ -299,7 +299,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-acceptance.ps1
 | `06-cancel-install` | `wsl-ready-logon` | 导入中取消 | `2`，无新发行版 |
 | `07-uninstall-purge` | `installed-logon` | `--uninstall --purge-settings` | `0`，保留 WSL |
 | `08-clean-host-messages` | `clean-no-wsl-v2` | zh-CN 干净主机 | `3` |
-| `09-no-appinstaller`（可选） | `wsl-ready-logon` | 删除 App Installer 后导入 rootfs | 可删除时 `0`；评估版为 `N/A` |
+| `09-no-appinstaller`（可选） | `wsl-ready-logon` | 删除 App Installer 后导入 rootfs | Setup 退出码（回退路径仍须安装成功） |
 
 `all` 只运行 01–08。09 为可选项：评估版把 Microsoft App Installer 作为 Windows
 系统组件，`Remove-AppxPackage` 返回 `0x80070032`，无法建立“无 App Installer”
@@ -328,8 +328,9 @@ Microsoft 签名时，安装器通过 WinGet/Microsoft Store 安装 WSL；否则
    Authenticode 签名；`wsl --version` 应为 3.x。
 3. 若 `--reset-wsl-recovery` 因运行时已健康仍拒绝，用
    `scenarios/10b-manual-reset.ps1` 只清理过期记录。
-4. 重新运行 Setup。发行版步骤在 `wsl --install` 90 秒失败后会回退到
-   TUNA/USTC rootfs 镜像，不依赖 Store。
+4. 重新运行 Setup。默认名称 `flashserver_ubuntu` 直接使用 TUNA/USTC 镜像导入
+   Ubuntu rootfs，不依赖 Store；只有自定义 `--distro` 才走 `wsl --install -d`，
+   并在 90 秒后回退到该 rootfs。
 
 ## 排障
 

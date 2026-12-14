@@ -262,9 +262,10 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
   `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`。
 - 默认 `8795` 被占用（例如 Windows Hyper-V 排除端口段）时，用
   `FLASHCLI_SCHEDULER_PORT` 指定调度端口。
-- `release` 在 `nvidia-smi` 检测到 GPU 且选中的 target 包含 `gate` 时自动运行真实
-  GPU 调度矩阵；没有 GPU 时打印提示并回退到非 GPU 门禁。`release --gpu` 把 GPU 矩阵
-  作为硬要求，无 GPU 或选中 target 不含 `gate` 时直接失败。
+- 每次 `gate` 都会运行调度覆盖率门禁；`nvidia-smi` 检测到 GPU 且选中的 target
+  包含 `gate` 时，还会自动运行真实 GPU 调度矩阵和 `e2e/scheduler`；没有 GPU 时打印
+  提示并回退到非 GPU 门禁。`release --gpu` 把矩阵和调度模块作为硬要求，无 GPU、
+  native ABI 不兼容或选中 target 不含 `gate` 时直接失败。
 - Desktop profile：设置 `FLASHCLI_DESKTOP_API_URL`、`FLASHCLI_DESKTOP_MODELS`
   为 `GET /api/v1/models` 返回的 model id（前两个用于调度/UI，第三个用于一次性卸载
   模型；bundle ref 会被拒绝）。流程顺序为
@@ -313,18 +314,18 @@ drain/health 路径，以及 serve-host 推理门控属于**调度关键**代码
 1. **流程清单。** PR 列出受影响的全部流程：acquire → wait/queue →
    evict/preempt → drain/resume → stop/start；fast-fail；非门控超时；客户端取消；
    子进程崩溃；idle stop；shutdown。
-2. **分支测试。** 每个决策/失败分支都有确定性的单元测试。防御性的竞态/超时分支必须
-   使用受控时序或文档化的测试 seam，不能以“例外”为由跳过。
-3. **真实 GPU 验收。** release `gate` 始终运行
-   `scripts/check_scheduler_coverage.py` 和全部调度 Go 测试；GPU + native ABI 满足时
-   还运行 `e2e/scheduler/**` 与真实矩阵。`release --gpu` 把矩阵和调度模块变为硬要求。
-   本地开发运行 `bash scripts/test.sh scheduler`，包含同一覆盖率门禁和 scheduler profile。
-4. **竞态证明。** `go test -race ./internal/server` 连续 3 次通过。
-5. **日志契约。** 新状态转换遵循 [logging_standard.zh-CN.md](logging_standard.zh-CN.md)
+2. **验证。** 按 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) §11 执行：
+   每个决策分支的单元测试、流程测试、真实 GPU/scheduler profile、连续 3 次
+   `go test -race ./internal/server`，以及日志契约测试。release `gate` 始终运行覆盖率
+   门禁；`release --gpu` 把矩阵和调度模块变为硬要求。
+3. **覆盖率门禁。** `bash scripts/test.sh scheduler` 必须保持绿色：`scheduler.go`、
+   `scheduler_log.go` 以及所列准入/drain/启动/驱逐/抢占函数达到 100% 语句覆盖。
+   新分支必须有确定性测试或文档化的测试 seam。
+4. **日志契约。** 新状态转换遵循 [logging_standard.zh-CN.md](logging_standard.zh-CN.md)
    的 `sched` schema；测试断言事件和稳定的 `key=value` 字段，而不是原始错误文本。
-6. **旧方案清理。** 删除或替换调度机制时，同一次变更删除其测试，并在新边界补齐
+5. **旧方案清理。** 删除或替换调度机制时，同一次变更删除其测试，并在新边界补齐
    替代覆盖。host FIFO 删除后不得保留 host FIFO 测试。
-7. **契约同步。** 每个行为变更更新
+6. **契约同步。** 每个行为变更更新
    [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)
    以及 OpenAPI/API 契约。
 

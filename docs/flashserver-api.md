@@ -2402,7 +2402,7 @@ The OpenAI SDK retries `429`/`5xx` and honors `Retry-After` by default.
 | Concurrency | `serve.concurrency > 1` requires async gated methods; sync methods are rejected |
 | Scheduling | Placement is host-only; bundles never choose devices |
 | Video erase | A100/H100/Hopper unsupported; SM86/SM89/SM120 |
-| OCR | Single GPU, single-slot FIFO; 503 beyond `max_queue` |
+| OCR | Single GPU, single slot, host FIFO admission; `429 queue_full` / `rate_limit_exceeded` |
 
 ---
 

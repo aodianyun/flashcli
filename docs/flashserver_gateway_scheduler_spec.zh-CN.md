@@ -423,6 +423,10 @@ flashserver 行为一致，后台任务（`responses` background 或声明为 `j
   fast-fail；否则正常转发，由子进程决定。快照来自启动时的 `/health`，并通过
   `X-Flashcli-Active-Tasks` / `X-Flashcli-Queue-Depth` / `X-Flashcli-Queue-Max`
   响应头刷新；过期快照不会触发 fast-fail。
+- flashserver 为每个转发的请求持有一个 lease。门控路由下，子进程最多接纳
+  `serve.concurrency + inference_queue_max` 个任务（运行中 + 等待中）；溢出立即返回
+  `429 queue_full`，因此 flashserver 不会累积无界的推理等待。placement 等待者数量由
+  `queue_max` 限制，每次 placement 等待由 `placement_wait_seconds` 限制。
 - 只有门控路由参与。元数据路由（job status/list/download、`count_tokens`、`/health`、
   `/v1/models`）不占槽，也不会被推理队列 fast-fail。`WS /v1/realtime` 为连接持有
   scheduler lease（因此 idle stop 不会关闭它），但不占推理槽；每次 `response.create`

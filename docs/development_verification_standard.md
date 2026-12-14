@@ -290,11 +290,13 @@ part of the change.
   `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`.
 - `FLASHCLI_SCHEDULER_PORT` selects the scheduler port when the default `8795`
   is reserved (for example a Windows Hyper-V excluded range).
-- `release` runs the real GPU scheduler matrix automatically when `nvidia-smi`
-  sees a GPU and the selected targets include `gate`; without one it prints a
-  hint and runs the non-GPU gate.
-  `release --gpu` makes the GPU matrix a hard requirement and fails without a
-  GPU or when the selected targets exclude `gate`.
+- `release` runs the scheduler coverage gate on every `gate`, and the real GPU
+  scheduler matrix plus `e2e/scheduler` when `nvidia-smi` sees a GPU and the
+  selected targets include `gate`; without one it prints a hint and runs the
+  non-GPU gate.
+  `release --gpu` makes the matrix and scheduler module hard requirements and
+  fails without a GPU, a compatible host ABI, or when the selected targets
+  exclude `gate`.
 - Desktop profile: set `FLASHCLI_DESKTOP_API_URL` and
   `FLASHCLI_DESKTOP_MODELS` to model ids from `GET /api/v1/models` (first two =
   scheduler/UI pair, third = disposable unload model; bundle refs are rejected). Flows run as `preload -> unload -> models -> request -> app ->
@@ -346,24 +348,22 @@ following are true.
 1. **Flow inventory.** The PR lists every affected flow: acquire → wait/queue →
    evict/preempt → drain/resume → stop/start; fast-fail; non-gated timeout;
    client cancel; child crash; idle stop; shutdown.
-2. **Branch tests.** Every decision and failure branch has a deterministic unit
-   test. A defensive race/deadline branch must use a controlled ordering or a
-   documented test seam; it is not left as an exception.
-3. **Real GPU acceptance.** The release `gate` always runs
-   `scripts/check_scheduler_coverage.py` and all scheduler Go tests; when GPU +
-   native ABI are present it also runs `e2e/scheduler/**` and the real matrix.
-   `release --gpu` makes the matrix and scheduler module mandatory.
-   `bash scripts/test.sh scheduler` runs the same coverage gate plus the
-   scheduler profile for local work.
-4. **Race proof.** `go test -race ./internal/server` passes three consecutive
-   runs.
-5. **Log contract.** New transitions use the `sched` schema in
+2. **Verification.** Follow [testing_standard.md](testing_standard.md) §11: branch
+   tests for every decision, flow tests, the real GPU/scheduler profile, three
+   consecutive `go test -race ./internal/server` runs, and log-contract tests.
+   The release `gate` always runs the coverage gate; `release --gpu` makes the
+   matrix and scheduler module mandatory.
+3. **Coverage gate.** `bash scripts/test.sh scheduler` must stay green: 100%
+   statement coverage for `scheduler.go`, `scheduler_log.go`, and the listed
+   admission/drain/start/evict/preempt functions. A new branch needs a
+   deterministic test or a documented test seam.
+4. **Log contract.** New transitions use the `sched` schema in
    [logging_standard.md](logging_standard.md); tests assert the event and stable
    `key=value` fields, not raw error text.
-6. **Old-scheme cleanup.** Deleting or replacing a scheduler mechanism deletes
+5. **Old-scheme cleanup.** Deleting or replacing a scheduler mechanism deletes
    its tests and adds replacement coverage at the new boundary in the same
    change. No host-FIFO test may remain after the host FIFO is removed.
-7. **Contracts.** Update [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)
+6. **Contracts.** Update [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)
    + `.zh-CN.md` and the OpenAPI/API contract for every behavior change.
 
 The `scheduler` profile's `scheduler-coverage` step enforces 100% statement

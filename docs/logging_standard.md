@@ -1,9 +1,11 @@
 # Logging standard
 
+<p align="right"><strong>English</strong> · <a href="logging_standard.zh-CN.md">简体中文</a></p>
+
 Applies to every host process (`flashcli`, `flashserver`, `flashserver-setup`,
 `flashserver-agent`) and to the bundle serve host where it emits protocol logs.
 The scheduler contract below is also part of
-[flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) §10.
+[flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) §11.
 
 ## 1. Principles
 
@@ -39,7 +41,7 @@ apply.
 | `model` | External model id. Never a bundle ref. |
 | `outcome` | `lease`, `error`, `starting`, `ready`, `stopped`, `stopping`, `reject`, `timeout`, `stop`, `keep`, `skip`, `none`, `abandoned`. |
 | `code` | Stable failure code: `queue_full`, `no_placement`, `deadline_exceeded`, `canceled`, `error`. |
-| `reason` | Low-cardinality cause: `resource_exhausted`, `idle`, `preempt`, `lease_wait`, `canceled`, `not_idle`, `stop_aborted`, `background_busy`, `idle_stop`. |
+| `reason` | Low-cardinality cause: `resource_exhausted`, `queue_full`, `idle`, `preempt`, `lease_wait`, `canceled`, `not_idle`, `stop_aborted`, `background_busy`, `idle_stop`, `cooldown`, `min_residency`, `no_victim`. |
 | `state` | Resident state at the decision: `starting`, `ready`, `busy`, `draining`, `stopping`, `-`. |
 | `leases` | Active leases on the resident. |
 | `waiting` | Placement waiters for this model. |

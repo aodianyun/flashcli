@@ -1,8 +1,10 @@
 # 日志规范
 
+<p align="right"><a href="logging_standard.md">English</a> · <strong>简体中文</strong></p>
+
 适用于所有宿主进程（`flashcli`、`flashserver`、`flashserver-setup`、
 `flashserver-agent`），以及 bundle serve host 输出协议日志的部分。下面的调度契约
-同时属于 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) §10。
+同时属于 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) §11。
 
 ## 1. 原则
 
@@ -31,7 +33,7 @@
 | `model` | 外部模型 id，绝不使用 bundle ref。 |
 | `outcome` | `lease`、`error`、`starting`、`ready`、`stopped`、`stopping`、`reject`、`timeout`、`stop`、`keep`、`skip`、`none`、`abandoned`。 |
 | `code` | 稳定失败码：`queue_full`、`no_placement`、`deadline_exceeded`、`canceled`、`error`。 |
-| `reason` | 低基数原因：`resource_exhausted`、`idle`、`preempt`、`lease_wait`、`canceled`、`not_idle`、`stop_aborted`、`background_busy`、`idle_stop`。 |
+| `reason` | 低基数原因：`resource_exhausted`、`queue_full`、`idle`、`preempt`、`lease_wait`、`canceled`、`not_idle`、`stop_aborted`、`background_busy`、`idle_stop`、`cooldown`、`min_residency`、`no_victim`。 |
 | `state` | 决策时的 resident 状态：`starting`、`ready`、`busy`、`draining`、`stopping`、`-`。 |
 | `leases` | resident 上活动的 lease 数。 |
 | `waiting` | 该模型的 placement 等待者数。 |

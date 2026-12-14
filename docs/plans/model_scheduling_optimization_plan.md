@@ -6,7 +6,7 @@ Status: **baseline implemented; adaptive/fair-share work remains**. The current
 baseline is described by
 [../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md)
 §§7–9; §§1–6 remain the original
-discussion, §§7–10 record what is implemented, the verification matrix, the
+discussion, §§7–9 record what is implemented, the verification matrix, the
 actual flow and the backlog. The authoritative contract is still
 [../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md).
 
@@ -115,7 +115,7 @@ Suggested initial configuration (to be tuned with measurements):
 |---|---:|---|
 | `queue_max` | `64` | placement waiters |
 | `inference_queue_max` | `16` | serve-host inference waiters |
-| `queue_timeout_seconds` | `30` | existing; must exceed expected startup + inference for cold models |
+| `queue_timeout_seconds` | `30` | original suggestion; superseded by §7 (`placement_wait_seconds` defaults to 120) |
 | `starvation_floor_seconds` | `30`–`60` | lower bound before a competing model may preempt |
 | `starvation_factor` | `1.5` | multiply the candidate's measured startup cost |
 | `switch_cooldown_seconds` | `0` = adaptive | `max(floor, p95_startup)` |

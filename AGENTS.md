@@ -49,7 +49,7 @@ bash scripts/test.sh release --target gate         # gate only
 bash scripts/test.sh release --check-env           # probe the selected release environment only
 bash scripts/test.sh release --list-steps          # print the step plan, timeouts, and outputs
 bash scripts/test.sh release --fresh               # rerun every step, ignoring saved results
-bash scripts/test.sh release --gpu  # selected targets must include gate; GPU matrix required (fails without a GPU)
+bash scripts/test.sh release --gpu  # gate required; GPU matrix + scheduler module mandatory
 bash scripts/test.sh release --target linux        # Linux desktop + embed packages only
 bash scripts/test.sh release --target linux-arm64  # Linux arm64 desktop/embed packages only
 python scripts/test.py release  # Windows: Linux targets via WSL, then native windows package

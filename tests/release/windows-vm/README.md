@@ -1,5 +1,7 @@
 # Windows VM acceptance (clean, no WSL)
 
+<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+
 This directory contains the reproducible Hyper-V based acceptance environment for
 the Windows installer. It creates a clean Windows 11 Enterprise evaluation guest
 with **no WSL**, then runs the installer scenarios against it.
@@ -324,7 +326,7 @@ logs, WinGet logs, progress files, recovery records).
 | `06-cancel-install` | `wsl-ready-logon` | cancel file mid-import | `2`, no new distro |
 | `07-uninstall-purge` | `installed-logon` | `--uninstall --purge-settings` | `0`, WSL preserved |
 | `08-clean-host-messages` | `clean-no-wsl-v2` | zh-CN clean host | `3` |
-| `09-no-appinstaller` (opt-in) | `wsl-ready-logon` | remove App Installer, import rootfs | `0` where removal works; `N/A` on the Evaluation image |
+| `09-no-appinstaller` (opt-in) | `wsl-ready-logon` | remove App Installer, import rootfs | Setup exit code (the fallback path must still install) |
 
 `all` runs scenarios 01–08. Scenario 09 is opt-in because the Evaluation image
 ships Microsoft App Installer as a Windows system component:
@@ -357,9 +359,10 @@ The test procedure used here:
 3. If `--reset-wsl-recovery` still refuses because the runtime is already
    healthy, clear only the stale records with
    `scenarios/10b-manual-reset.ps1`.
-4. Rerun Setup. The distro step falls back from `wsl --install` to the
-   TUNA/USTC rootfs mirrors after 90 seconds, so it does not depend on the
-   Store.
+4. Rerun Setup. For the default `flashserver_ubuntu` name the distro step
+   imports the Ubuntu rootfs directly from the TUNA/USTC mirrors, so it does
+   not depend on the Store; only a custom `--distro` uses `wsl --install -d`
+   with the 90-second fallback to that rootfs.
 
 ## Troubleshooting
 
