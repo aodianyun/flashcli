@@ -35,6 +35,36 @@ type Config struct {
 	SwitchCooldownSeconds       int    `json:"switch_cooldown_seconds,omitempty"`
 	AutoPull                    *bool  `json:"auto_pull,omitempty"`
 	CPUFallback                 string `json:"cpu_fallback,omitempty"`
+
+	// present records the JSON keys that were explicitly set. Zero is a
+	// meaningful value for the admission knobs (inference_wait_seconds=0
+	// rejects immediately, inference_queue_max=0 is an unlimited queue), so
+	// applying the config must distinguish "absent" from "explicit zero".
+	present map[string]struct{}
+}
+
+// UnmarshalJSON records explicit keys so applyRuntimeConfig can honor zero.
+func (c *Config) UnmarshalJSON(data []byte) error {
+	type plain Config
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return err
+	}
+	*c = Config(decoded)
+	c.present = make(map[string]struct{}, len(keys))
+	for key := range keys {
+		c.present[key] = struct{}{}
+	}
+	return nil
+}
+
+func (c Config) has(key string) bool {
+	_, ok := c.present[key]
+	return ok
 }
 
 // Validate fails fast on invalid configuration.
@@ -151,13 +181,13 @@ func applyRuntimeConfig(s *Server, cfg Config) {
 	if cfg.PlacementWaitSeconds > 0 {
 		s.QueueTimeoutSeconds = cfg.PlacementWaitSeconds
 	}
-	if cfg.InferenceWaitSeconds > 0 {
+	if cfg.InferenceWaitSeconds > 0 || cfg.has("inference_wait_seconds") {
 		s.InferenceWaitSeconds = cfg.InferenceWaitSeconds
 	}
 	if cfg.QueueMax > 0 {
 		s.QueueMax = cfg.QueueMax
 	}
-	if cfg.InferenceQueueMax > 0 {
+	if cfg.InferenceQueueMax > 0 || cfg.has("inference_queue_max") {
 		s.InferenceQueueMax = cfg.InferenceQueueMax
 	}
 	if cfg.NonGatedTimeoutSeconds > 0 {

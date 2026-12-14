@@ -550,7 +550,7 @@ GPU runtime 必填：
   `resident_start_wait_seconds` 仍是单个请求自己等待多久后收到 `503 model_starting`。
 - `queue_max` 默认 64，限制 flashserver 的 placement 等待者。
   `inference_queue_max` 默认 16，会作为 `FLASHCLI_SERVE_QUEUE_MAX` 注入每个 resident，
-  限制该 serve host 的 FIFO 推理队列。`non_gated_timeout_seconds` 默认 30，限制不占槽
+  限制该 serve host 的 FIFO 推理队列（`0` = 不限制）。`non_gated_timeout_seconds` 默认 30，限制不占槽
   请求（元数据、未声明 custom path）的总耗时；门控路由不受影响。`min_residency_seconds`、
   `starvation_seconds`、`switch_cooldown_seconds` 默认 60，控制 busy resident 抢占。
   `placement_wait_seconds` 默认 120，`inference_wait_seconds` 默认 30；

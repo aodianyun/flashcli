@@ -115,8 +115,9 @@ func TestSchedulerSharesStartAndTracksLeases(t *testing.T) {
 		t.Fatalf("resident = %+v", info)
 	}
 	env := launcher.env(refStr)
-	if len(env) != 2 || env[0] != "CUDA_VISIBLE_DEVICES=0" ||
-		env[1] != "FLASHCLI_SERVE_BUSY_TIMEOUT_SEC=0" {
+	if len(env) != 3 || env[0] != "CUDA_VISIBLE_DEVICES=0" ||
+		env[1] != "FLASHCLI_SERVE_BUSY_TIMEOUT_SEC=0" ||
+		env[2] != "FLASHCLI_SERVE_QUEUE_MAX=0" {
 		t.Fatalf("env = %v", env)
 	}
 
@@ -310,7 +311,8 @@ func TestSchedulerCPUFallbackDoesNotPinCUDA(t *testing.T) {
 	}
 	lease.Release()
 	env := launcher.env(refStr)
-	if len(env) != 1 || env[0] != "FLASHCLI_SERVE_BUSY_TIMEOUT_SEC=0" {
+	if len(env) != 2 || env[0] != "FLASHCLI_SERVE_BUSY_TIMEOUT_SEC=0" ||
+		env[1] != "FLASHCLI_SERVE_QUEUE_MAX=0" {
 		t.Fatalf("CPU placement set unexpected env: %v", env)
 	}
 }

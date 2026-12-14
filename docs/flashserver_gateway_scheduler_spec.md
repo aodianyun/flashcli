@@ -653,7 +653,8 @@ Telemetry is exposed at `/api/v1/devices` and `/api/v1/scheduler`.
   it gets a `503 model_starting`.
 - `queue_max` defaults to 64 and bounds flashserver's placement waiters.
   `inference_queue_max` defaults to 16 and is injected into each resident as
-  `FLASHCLI_SERVE_QUEUE_MAX`; it bounds that serve host's FIFO inference queue.
+  `FLASHCLI_SERVE_QUEUE_MAX`; it bounds that serve host's FIFO inference queue
+  (`0` = unlimited).
   `non_gated_timeout_seconds` defaults to 30 and caps requests that do not hold
   an inference slot (metadata, undeclared custom paths); gated routes are
   exempt. `min_residency_seconds`, `starvation_seconds`, and

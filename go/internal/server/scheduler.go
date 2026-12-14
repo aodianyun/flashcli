@@ -666,12 +666,12 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 	env := append([]string(nil), plan.Env...)
 	// Admission lives in the serve host. Hand it the gateway's wait policy and
 	// the serve-host queue bound; placement queueing keeps using QueueMax.
+	// Zero is meaningful (0 wait = reject immediately, 0 max = unlimited), so
+	// both are always injected.
 	env = append(env,
 		fmt.Sprintf("FLASHCLI_SERVE_BUSY_TIMEOUT_SEC=%d", s.opts.InferenceWaitSeconds),
+		fmt.Sprintf("FLASHCLI_SERVE_QUEUE_MAX=%d", s.opts.InferenceQueueMax),
 	)
-	if s.opts.InferenceQueueMax > 0 {
-		env = append(env, fmt.Sprintf("FLASHCLI_SERVE_QUEUE_MAX=%d", s.opts.InferenceQueueMax))
-	}
 	_, startErr := s.manager.LoadScheduled(ctx, refStr, env)
 
 	s.mu.Lock()

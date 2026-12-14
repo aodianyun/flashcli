@@ -758,6 +758,24 @@ func TestSchedulerInjectsInferenceQueueMax(t *testing.T) {
 	}
 }
 
+func TestSchedulerInjectsUnlimitedQueueWhenZero(t *testing.T) {
+	launcher := &recordingLauncher{}
+	ref := "a:1"
+	manifests := map[string]*manifest.Manifest{ref: gpuManifest(t)}
+	s := newTestScheduler(t, launcher, manifests, twoGPUInventory(28<<30), SchedulerOptions{
+		InferenceQueueMax: 0,
+	})
+	lease, err := s.Acquire(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.Release()
+	env := strings.Join(launcher.env(ref), " ")
+	if !strings.Contains(env, "FLASHCLI_SERVE_QUEUE_MAX=0") {
+		t.Fatalf("child env missing unlimited queue: %s", env)
+	}
+}
+
 func TestSchedulerLogHelpers(t *testing.T) {
 	ctx := context.Background()
 	if got := withSchedulerRequestID(ctx, "  "); got != ctx {
