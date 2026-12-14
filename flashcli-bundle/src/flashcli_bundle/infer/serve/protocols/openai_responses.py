@@ -14,7 +14,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from flashcli_bundle.infer.engines.base import ChatMessage, ChatRequest, ChatResult
-from flashcli_bundle.infer.serve.inference import GpuBusyError, GpuQueueFullError, InferenceGate
+from flashcli_bundle.infer.serve.inference import (
+    GpuBusyError,
+    GpuQueueFullError,
+    InferenceGate,
+)
 from flashcli_bundle.infer.serve.protocols.common import (
     chat_chunks,
     chat_once,
@@ -22,6 +26,7 @@ from flashcli_bundle.infer.serve.protocols.common import (
     gpu_busy,
     gpu_busy_event,
     gpu_queue_full,
+    gpu_queue_full_event,
     new_id,
     now,
     server_error,
@@ -485,6 +490,12 @@ def mount(app: FastAPI, engine: Any, gate: InferenceGate) -> None:
             holder_id = request.headers.get("x-request-id", response_id)
             try:
                 await gate.acquire(holder_id)
+            except GpuQueueFullError:
+                yield _sse("response.failed", {"type": "response.failed", "response": {
+                    "id": response_id, "object": "response", "status": "failed",
+                    "error": gpu_queue_full_event()["error"],
+                }})
+                return
             except GpuBusyError:
                 yield _sse("response.failed", {"type": "response.failed", "response": {
                     "id": response_id, "object": "response", "status": "failed",
