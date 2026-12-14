@@ -15,6 +15,7 @@
 | [documentation_standard.zh-CN.md](documentation_standard.zh-CN.md) | 贡献者 | **权威** 文档目录、命名、镜像、索引与检查清单 |
 | [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md) | 贡献者 | **权威** 合并前验证分层、测试二进制、契约检查、PR 完成标准 |
 | [testing_standard.zh-CN.md](testing_standard.zh-CN.md) | 贡献者 | **权威** 新增/修改测试：tier/module 布局、profile、零 skip、fixture、review 清单 |
+| [logging_standard.zh-CN.md](logging_standard.zh-CN.md) | 贡献者 | **权威** 日志级别、关联 id、调度事件 schema、脱敏与日志契约测试 |
 | [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) | 维护者 | **权威** 发布门禁、版本号、资产、发布、说明与发布后检查 |
 | [images/](images/) | 所有人 | 架构图与流程图：手工排版总览 SVG、Graphviz `.dot` 流程源文件、渲染后的 SVG/PNG |
 | [flashserver.zh-CN.md](flashserver.zh-CN.md) | 用户 | **从这里开始**：本地服务概览、流程图、快速开始、文档索引 |
@@ -86,4 +87,5 @@
   [FlashHub 下载可靠性](plans/flashhub-download-reliability.zh-CN.md) →
   [testing_standard.zh-CN.md](testing_standard.zh-CN.md) →
   [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md) →
+  [logging_standard.zh-CN.md](logging_standard.zh-CN.md) →
   [../CONTRIBUTING.md](../CONTRIBUTING.md)。

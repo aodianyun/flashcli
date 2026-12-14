@@ -16,6 +16,7 @@ every file to its audience and content.
 | [documentation_standard.md](documentation_standard.md) | contributors | **Authoritative** doc directories, naming, mirrors, index, and review checklist |
 | [development_verification_standard.md](development_verification_standard.md) | contributors | **Authoritative** pre-merge tiers, test binaries, contract checks, PR definition of done |
 | [testing_standard.md](testing_standard.md) | contributors | **Authoritative** adding/changing tests: tier/module layout, profiles, zero-skip, fixtures, review checklist |
+| [logging_standard.md](logging_standard.md) | contributors | **Authoritative** log levels, correlation ids, scheduler event schema, redaction, and log-contract tests |
 | [release_verification_standard.md](release_verification_standard.md) | maintainers | **Authoritative** release gate, versioning, artifacts, publish, notes, post-release checks |
 | [images/](images/) | everyone | Architecture and flow diagrams: hand-laid overview SVG, Graphviz `.dot` flow sources, rendered SVG/PNG |
 | [flashserver.md](flashserver.md) | users | **Start here** for the local service: overview, diagram, quick start, doc index |
@@ -88,4 +89,5 @@ Delivery plans live in [`plans/`](plans/); Chinese mirrors use the same name plu
   [FlashHub download reliability](plans/flashhub-download-reliability.md) →
   [testing_standard.md](testing_standard.md) →
   [development_verification_standard.md](development_verification_standard.md) →
+  [logging_standard.md](logging_standard.md) →
   [../CONTRIBUTING.md](../CONTRIBUTING.md).

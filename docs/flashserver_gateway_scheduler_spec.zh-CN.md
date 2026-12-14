@@ -577,11 +577,15 @@ GPU runtime 必填：
   上游状态、lease 释放。
 - 启动时用 `sched config ...` 逐项打印生效的调度策略（每项带简短说明），避免排障时
   还要结合 config 文件和 `settings.json` 覆盖去推断。
-- 调度决策使用 `sched ...` 行，带外部 model id 和稳定字段：`wait begin/end`、`queue`、
-  `evict`、`preempt`（`waited_s`、`resident_s`）、`drain`（`reason`）、`resume`
-  （`reason`）、`stop`、`start`（`devices`）。每次决策/状态变化一行，不能按 50ms
-  重试循环重复打印；不要记录每个 lease，也不要重复 gateway 请求行。禁止写入请求体或
-  bundle ref。
+- 调度决策使用 `sched ...` 行，带外部 model id 和
+  [logging_standard.zh-CN.md](logging_standard.zh-CN.md) 定义的字段：`id`
+  （转发或生成的 request id）、`model`、`outcome`、`code`/`reason`、`state`、
+  `leases`、`waiting`、`waiters`、`queue_depth`、`queue_max`、耗时、`victim` 和
+  `devices`。事件包括 `acquire`、`wait begin/end`、`queue`、`evict`、`preempt`、
+  `drain`、`resume`、`stop`、`stopped`、`start`、`idle`、`fastfail`、`nongated`、
+  `admit`、`unload`、`shutdown`、`config`。每次 `Acquire` 恰好一行 `sched acquire` outcome；每次
+  drain/抢占/stop/start 转换一行。不能按 50ms 重试循环重复打印，不要记录每个 lease，
+  也不要重复 gateway 请求行。禁止写入请求体、bundle ref、device id/UUID 或密钥。
 - 记录收到的终止信号、每个退出阶段、失败的 resident start（耗时 + 子进程最后一行
   日志）以及一次性的加速器探测失败。未捕获的 panic 也会写入服务日志文件
   （`debug.SetCrashOutput`）。

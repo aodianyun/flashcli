@@ -363,3 +363,64 @@ changes should inspect uncovered branches in `internal/server` before merging.
 | Asserting on log text when a structured field exists | Brittle and hard to diagnose |
 | One giant E2E test covering ten behaviors | A failure does not identify the regression |
 | Copying helpers into a test file | Diverges from the shared host behavior |
+
+## 11. Scheduler-critical acceptance
+
+A change to `go/internal/server/scheduler.go`, gateway admission, Manager
+drain/health, or the serve-host inference gate needs all four layers:
+
+1. **Branch unit tests** for every decision and failure branch.
+2. **Flow tests** that drive the real transition (queue then release, drain then
+   resume, preempt then restart) rather than only calling helpers.
+3. **Real GPU acceptance**: `bash scripts/test.sh scheduler` (or
+   `release --gpu`). The profile runs `scripts/check_scheduler_coverage.py` and
+   `tests/e2e/scheduler/scheduler_public.py`; the coverage gate requires 100% on
+   `scheduler.go`, `scheduler_log.go`, and the critical admission/drain/start
+   functions.
+4. **Race and log proof**: `go test -race ./internal/server` three consecutive
+   runs, plus tests that assert the documented `sched` event/fields.
+
+### Required branch matrix
+
+- **Acquire**: existing ready/busy lease; starting/stopping/draining wait; start
+  error; context cancel; placement success; eviction; busy preemption; enqueue;
+  queue full; wait timeout; start failure; scheduler shutdown.
+- **Placement**: max_loaded, VRAM shortage, CPU fallback, CPU disabled, no
+  compatible runtime, no manifest metadata, reserved inventory.
+- **Eviction/drain**: LRU idle victim, background-busy skip, drain endpoint
+  error, not-idle resume, cancel during drain, lease race before stop, stop
+  timeout, force unload.
+- **Preemption**: starvation, min residency from `readyAt`, cooldown, no victim,
+  defer reasons, victim drain/resume, draining counted as active.
+- **Restart/crash/idle**: child crash with a lease, idle stop, restart on demand,
+  daemon shutdown, stream cut.
+- **Admission/fast-fail**: child queue full, busy timeout, stale snapshot,
+  non-gated timeout, `X-Request-Id` propagation.
+- **Logs**: one `sched acquire` per call, one `wait begin/end` per wait, one
+  transition per drain/preempt/stop/start, no 50 ms repetition.
+
+### Mechanics
+
+- Do not use `time.Sleep` as the synchronization or assertion. Wait on state,
+  an event, or a log line with a bounded timeout.
+- Use thread-safe log sinks; background start/drain goroutines may log after the
+  caller returns.
+- Make drain/lease waits overridable in tests (they are package variables) and
+  restore them with `t.Cleanup`.
+- A test that passes only because a background branch did not run is not
+  coverage; assert the transition.
+
+### Old-scheme cleanup
+
+When a scheduler mechanism is removed (for example the host FIFO inference
+queue), delete its tests in the same change and add replacement tests at the
+new boundary (serve-host gate, gateway fast-fail, Manager drain). A stale test
+that still asserts the removed mechanism is a defect, even if it passes.
+
+### Commands
+
+```bash
+bash scripts/test.sh scheduler            # coverage gate + real GPU matrix
+go test -race -count=1 ./internal/server  # run three times
+python scripts/check_scheduler_coverage.py
+```

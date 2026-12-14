@@ -132,7 +132,7 @@ Tests:
 - LRU evicts idle, never busy.
 - max_loaded and VRAM admission; headroom.
 - multi-GPU reservation; CPU fallback rules.
-- queue timeout/429 and resource_exhausted 503.
+- placement wait timeout returns `503 no_placement` (`resource_exhausted`).
 - idle stop keeps `preloaded`; next request starts again.
 - crash/OOM recovery reloads once, no loop.
 
