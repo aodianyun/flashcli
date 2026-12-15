@@ -170,7 +170,10 @@ Engine 模式下 `/health`、`GET /v1/models`、`GET /v1/models/{id}` 始终可�
 `active_tasks`（running 的门控任务）、`queue_depth`（等待中的任务，含已接纳的后台 job）、
 `queue_max`、当前的 `inference_busy`/holder，以及 `gated_routes`（request 级
 `{method, path}` 集合）。`POST /__flashcli/drain` 停止接受新请求并等待在途工作完成
-（HTTP 返回 `503`，WebSocket 在握手后以关闭码 `1013` 关闭）；`POST /__flashcli/resume` 取消 drain。同样的计数会放在 `X-Flashcli-*` 响应头中，
+（HTTP 返回 `503`，WebSocket 在握手后以关闭码 `1013` 关闭）；`POST /__flashcli/resume` 取消 drain。
+`POST /__flashcli/drain?wait=1&timeout_ms=<N>`（默认 `5000`，上限 60 秒）会等待
+host 变为 idle 或超时，并返回当前准入快照加 `"drained": true|false`；不带 `wait=1`
+时立即返回旧的 `{"status":"draining"}`，保持旧客户端和旧 host 兼容。同样的计数会放在 `X-Flashcli-*` 响应头中，
 网关无需轮询即可 fast-fail 队满；响应头描述当前响应结束后的状态，元数据/控制类豁免路径
 返回当前计数。
 

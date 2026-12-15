@@ -179,7 +179,11 @@ background jobs), `queue_max`, the current `inference_busy`/holder, and
 `gated_routes` (the request-scoped `{method, path}` set). `POST
 /__flashcli/drain` stops accepting new requests while in-flight work finishes
 (`503` for HTTP, WebSocket close `1013` after the handshake); `POST
-/__flashcli/resume` clears it.
+/__flashcli/resume` clears it. `POST /__flashcli/drain?wait=1&timeout_ms=<N>`
+(default `5000`, bounded to 60 s) waits until the host is idle or the timeout
+expires and returns the current admission snapshot plus `"drained": true|false`;
+without `wait=1` the legacy `{"status":"draining"}` response is returned
+immediately so older clients and hosts remain compatible.
 The same counters are returned in the `X-Flashcli-*` response headers so a
 gateway can fast-fail a full queue without polling. The header value describes
 the state after the current response finishes; exempt metadata/control paths

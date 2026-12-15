@@ -450,13 +450,20 @@ flashserver 行为一致，后台任务（`responses` background 或声明为 `j
 
 - flashserver 只启动并服务 Python **engine** entry。script / native serve entry 返回
   `400 model_not_servable`；这些部署形态请使用 CLI。
-- idle stop 与 LRU 驱逐在停止模型前探测子进程 `/health`。只有 `state: "idle"`
-  （无门控任务、无排队任务、且无在途请求，包括不占槽请求）才允许停止。scheduler 随后调用
-  `POST /__flashcli/drain`，等待 `/health.idle`，然后才停止进程；若期间出现 lease 或 host
-  不再空闲，则调用 `POST /__flashcli/resume` 并保留模型。drain 期间新到的 HTTP 请求会
-  等待 stop 调用完成，然后重新启动模型，而不是返回 `503`；WebSocket 会话若到达仍在
-  drain 的 child，则以 `1013` 关闭。force 卸载跳过 drain 和探测。
-  没有 drain 端点的旧 child 回退到原有的 lease 保护停止流程。
+- idle stop 与 LRU 驱逐在停止模型前先 drain 子进程。只有子进程 idle（`state: "idle"`：
+  无门控任务、无排队任务、且无在途请求，包括不占槽请求）才允许停止。scheduler 先把
+  resident 标记为 draining，通过事件唤醒等待 scheduler lease 清零（新请求会等待并取消
+  drain），然后调用 `POST /__flashcli/drain?wait=1&timeout_ms=<drainIdleWait>`，仅在返回
+  快照为 idle 时停止进程；若期间出现 lease 或 host 不再空闲，则调用
+  `POST /__flashcli/resume` 并保留模型。lease 释放、drain 取消或 resident 状态变化会立即
+  唤醒等待者，不再使用固定 50/100ms 轮询。drain 期间新到的 HTTP 请求会等待 stop 调用完成，
+  然后重新启动模型，而不是返回 `503`；WebSocket 会话若到达仍在 drain 的 child，则以
+  `1013` 关闭。force 卸载跳过 drain 和探测。忽略 wait 参数（或返回旧 drain 响应）的 child
+  回退到带指数退避的有界 `/health` 探测；没有 drain 端点的旧 child 回退到原有的 lease
+  保护停止流程。
+- ready resident 走快路径：对 `ready`/`busy` resident 的请求直接增加 lease 并返回，不做
+  manifest 解析、GPU inventory 探测或磁盘/preload 检查。准入元数据按 bundle ref 缓存，并用
+  本地 manifest 文件身份（size/mtime）和当前 GPU 环境校验；pull/resync/clean 显式失效缓存。
 
 ## 8. 资源契约
 
@@ -490,8 +497,12 @@ GPU runtime 必填：
 
 ### 8.2 placement（host 内部）
 
-1. 枚举可见设备：`nvidia-smi` NVIDIA dGPU；原生 Linux 上通过 `amd-smi`/`rocminfo`
-   检测 AMD GPU；host/cgroup 的 CPU/RAM。AMD WSL 和 Windows native 暂不支持。
+1. 枚举可见设备：NVIDIA dGPU 使用进程内 NVML（失败时回退 `nvidia-smi` 子进程）；原生
+   Linux 上通过 sysfs 加 `amd-smi`/`rocminfo` 检测 AMD GPU；host/cgroup 的 CPU/RAM。
+   动态显存每次 placement 都重新读取；静态 GPU 元数据（身份、总显存、compute capability、
+   driver/runtime tag）按有界 TTL 缓存，并在动态探测发现设备变化或失败时失效。
+   scheduler、设备 API、GPU 状态和遥测采样共用同一个 GPU probe 模块。AMD WSL 和
+   Windows native 暂不支持。
 2. 为每个设备和 CPU 构造 runtime 兼容候选；只有 vendor + 加速器架构一致的 cell 才能匹配
    （例如 `gfx1151` 不会运行 `gfx942` 的 cell）。
 3. 有兼容 GPU runtime 时优先 GPU。
@@ -508,7 +519,9 @@ GPU runtime 必填：
    走 CPU 路径，**不做显存预留**。同一张卡上多个这类 bundle 时用 `max_loaded` 限制并发。
 6. **有 GPU runtime 但显存暂时不足时，不降级 CPU**；先淘汰空闲 resident、排队或 503。
 7. 无候选：`503 no_placement`（`no_compatible_runtime` 或 `resource_exhausted`）。
-8. 空闲 LRU 只停止无 lease 的 resident；不删资产，不驱逐 busy 模型。
+8. 空闲 LRU 只停止无 lease 的 resident；不删资产，不驱逐 busy 模型。驱逐后等待请求立即
+   重新探测动态 inventory，一旦可见显存满足准入就立刻放行，使用短时间有界退避而不是固定
+   宽限睡眠；若仍无可用容量则进入正常 placement 队列。
    生产环境的 resident 统一归**调度器**所有：应用只准备磁盘资产，模型页不启动进程，
    因此空闲停止适用于所有无 lease 的 resident，不存在应用/模型页持有而长期不退出的情况。
 
