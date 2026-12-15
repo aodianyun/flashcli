@@ -269,6 +269,7 @@ engine 模式**不**设置 `FLASHCLI_CHECKPOINT`（权重经 `RunEngine.load(...
 | `FLASHCLI_RUNTIME_ID` | re-exec 时的 runtime id。 |
 | `FLASHCLI_IN_BUNDLE_VENV` | infer 子进程内为 `1`。 |
 | `FLASHCLI_BUNDLE_ROOT` | re-exec 时的 bundle 根。 |
+| `FLASHCLI_STARTUP_T0_MS` | host `flashcli serve` 的启动时间（Unix 毫秒）；infer 进程据此在启动行中报告 `total_ms`。 |
 | `VIRTUAL_ENV` | bundle venv（Python 标准）。 |
 | `LD_LIBRARY_PATH` | 追加 venv 的 nvidia lib 目录（`cuda`）。 |
 

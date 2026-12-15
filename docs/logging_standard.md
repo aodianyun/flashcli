@@ -70,7 +70,7 @@ Required events:
 | `sched drain` | Resident marked draining | `id`, `model`, `reason`, `state`, `leases` |
 | `sched resume` | Drain abandoned | `id`, `model`, `reason`, `outcome=abandoned` |
 | `sched stop` | Stop decision | `id`, `model`, `reason`, `outcome=stopping` |
-| `sched stopped` | Resident process removed | `id`, `model`, `outcome=stopped` |
+| `sched stopped` | Resident process removed | `id`, `model`, `outcome=stopped`, `elapsed_ms` (stop duration) |
 | `sched unload` | Force unload decision | `id=unload`, `model`, `outcome=stopping` |
 | `sched shutdown` | Scheduler shutdown | `id=shutdown`, `outcome=stopping`, `starts` |
 | `sched start` | Start begins | `id`, `model`, `outcome=starting`, `devices` |
@@ -80,6 +80,20 @@ Required events:
 | `sched nongated` | Non-gated timeout | `id`, `model`, `route`, `outcome=timeout` |
 | `sched admit` | Gateway admission error | `id`, `model`, `outcome=error`, `status`, `code` |
 | `sched config` | Startup policy snapshot | The effective values, once per daemon start |
+
+### Serve start phases
+
+Each Python serve start writes two lines to the per-model serve log (unless
+`--quiet`), so a slow start can be attributed without a profiler:
+
+| Line | Writer | Fields |
+|---|---|---|
+| `startup phase=host_prepare` | `flashcli serve`, before re-exec | `elapsed_ms`, `bundle_ms`, `preflight_ms`, `weights_ms`, `runtime_ms` |
+| `startup phase=infer_prepare` | infer process, before the HTTP server starts | `elapsed_ms`, `activate_ms`, `weights_ms`, `imports_ms`, `engine_ms`, `load_ms`, `warmup_ms`, `total_ms` (since the host start) |
+
+`load_ms` is the bundle's `load()`; `activate_ms` includes the bundle Python
+stack check. The daemon's `sched start ... outcome=ready elapsed_ms` adds the
+readiness poll on top of `total_ms`.
 
 ## 3. Testing the log contract
 

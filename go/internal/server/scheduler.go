@@ -956,6 +956,7 @@ func (s *Scheduler) stopResident(refStr string) {
 }
 
 func (s *Scheduler) stopResidentFor(id, refStr string) {
+	started := time.Now()
 	s.mu.Lock()
 	r := s.residents[refStr]
 	if r == nil || r.leases > 0 || r.state == residentStopping {
@@ -1014,7 +1015,10 @@ func (s *Scheduler) stopResidentFor(id, refStr string) {
 	if id == "" {
 		id = s.waitRequestID(refStr)
 	}
-	serverLogf("sched stopped id=%s model=%s outcome=stopped", logID(id), modelIDForRef(refStr))
+	// The stop is on the critical path of an eviction: the waiting model
+	// cannot start until this process has released its memory.
+	serverLogf("sched stopped id=%s model=%s outcome=stopped elapsed_ms=%.1f",
+		logID(id), modelIDForRef(refStr), millisecondsSince(started))
 }
 
 // releaseManager drops the scheduler's claim on a resident. Production
