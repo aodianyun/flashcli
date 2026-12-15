@@ -115,9 +115,9 @@ Third-party applications can embed the shared runtime with the
 `flashserver-embed-*` packages. See [docs/release_assets.md](docs/release_assets.md).
 
 Then open `http://localhost:8790/`. Overview: [docs/flashserver.md](docs/flashserver.md) ·
-install/ops: [docs/flashserver-install.md](docs/flashserver-install.md) ·
-desktop client: [docs/flashserver-desktop.md](docs/flashserver-desktop.md) ·
-API: [docs/flashserver-api.md](docs/flashserver-api.md).
+install/ops: [docs/flashserver_install.md](docs/flashserver_install.md) ·
+desktop client: [docs/flashserver_desktop.md](docs/flashserver_desktop.md) ·
+API: [docs/flashserver_api.md](docs/flashserver_api.md).
 
 ---
 

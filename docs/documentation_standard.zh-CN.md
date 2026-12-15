@@ -25,12 +25,15 @@
 | 交付计划 | `plans/<area>_<topic>_plan.md` | `plans/flashserver_gateway_scheduler_plan.md` |
 | 标准 / 格式 | `<topic>_standard.md` | `bundle_publish_standard.md` |
 | 指南 / 教程 | `<topic>_guide.md` | `bundle_builder_guide.md` |
-| API 参考 | `<area>-api.md` | `flashserver-api.md` |
+| API 参考 | `<area>_api.md` | `flashserver_api.md` |
 | 架构 / 模块图 | `architecture.md`、`module_layers.md` | — |
 
 规则：
 
-- 使用小写 `snake_case`；不要空格、日期、版本号或作者名。
+- `docs/` 下的文件（包括 `docs/images/` 中的文件名主干）统一使用小写 `snake_case`
+  和下划线 `_`；不要使用连字符、空格、日期、版本号或作者名。固定的语言后缀
+  `.zh-CN` 保留连字符。
+- 该规则只约束文档文件名；命令、脚本、包和二进制标识符保持现有命名。
 - flashserver 相关的契约、计划和 API 文档必须带 `flashserver` 前缀
   （`flashserver_*`）。
 - 计划与其契约使用相同的 `<area>_<topic>` 主干。
@@ -49,10 +52,14 @@
 
 ## 4. 语言镜像
 
-- 除生成文件或第三方文件外，每个英文文档都要在同目录提供 `.zh-CN.md` 镜像。
+- 除生成文件或第三方文件外，`docs/` 下的每个英文文档以及 bundle 文档
+  （`README.md` / `BUILD.md`）都要在同目录提供 `.zh-CN.md` 镜像。根目录 `README.md`
+  有 `README.zh-CN.md`。
+- 根目录 `CONTRIBUTING.md`、`AGENTS.md` 和 `THIRD_PARTY_NOTICES.md` 只使用英文，
+  不需要 `.zh-CN.md` 镜像。
 - 同一次变更中同时更新两种语言。标题、表格和代码块结构保持一致；翻译正文，
   不翻译标识符、路径或命令输出。
-- 每个文件顶部放另一个语言的链接。
+- 每个有镜像的文件顶部放另一个语言的链接。
 
 ## 5. 索引与链接
 
@@ -69,6 +76,14 @@
 - 模型专属行为放在 bundle 文档中，不要写进 host 文档。
 - 计划必须包含：目标、工作流/里程碑、交付物、测试、退出条件、强制规则。
 - 不要在计划里复制 spec；用链接引用。
+- 当计划中的所有事项均已实现，且其行为已由权威 spec 或标准覆盖时，从
+  `docs/plans/` 删除该计划。仍有未完成工作、提案或长期强制规则的计划应保留。
+- 文档使用 UTF-8 Markdown，禁止乱码、除换行/制表符外的 C0 控制字符以及 `U+FFFD`
+  替换字符。通过 shell 或 API 写入时，先把内容写入 UTF-8 文件并序列化（例如 JSON）；
+  不要把 Markdown 放进 PowerShell 双引号 here-string，反引号转义会丢失字符并注入控制字符。
+- 每句话都必须相关且可理解：用平实语言把行为、契约或决策讲清楚，提供足够上下文。
+  不要写无关琐事、未解释的内部简写、含糊填充内容或未跟踪的本地构建产物路径/哈希；
+  本地构建或测试只写“已在本地构建/验证”，除非产物已提交或正式发布。
 
 ## 7. 行为与契约文档同步
 
@@ -77,11 +92,11 @@
 
 | 变更 | 需要更新的权威文档（含 `.zh-CN.md` 镜像） |
 |---|---|
-| HTTP 网关/管理端点、schema、状态码、header 或限制 | `go/internal/server/openapi.yaml`（唯一来源）、`docs/flashserver-api.md`，以及所属 spec（例如 `docs/flashserver_gateway_scheduler_spec.md`） |
+| HTTP 网关/管理端点、schema、状态码、header 或限制 | `go/internal/server/openapi.yaml`（唯一来源）、`docs/flashserver_api.md`，以及所属 spec（例如 `docs/flashserver_gateway_scheduler_spec.md`） |
 | CLI 命令、参数、输出、退出码或缓存语义 | `docs/cli_guide.md`；面向用户时同时更新 `README.md` |
 | 调度、放置、生命周期或准入 | `docs/flashserver_gateway_scheduler_spec.md`；只有交付顺序变化时才更新 plan |
 | 日志事件、级别、关联 id 或字段 schema | `docs/logging_standard.md`（以及所属 spec 的可观测性章节） |
-| 桌面行为、偏好或启动参数 | `docs/flashserver-desktop.md`、`desktop/README.md` |
+| 桌面行为、偏好或启动参数 | `docs/flashserver_desktop.md`、`desktop/README.md` |
 | Bundle 协议、serve ABI、manifest 或分类行为 | `docs/bundle_serve_protocols.md`、`docs/bundle_publish_standard.md`、对应分类标准，以及 bundle `README`/`BUILD` |
 | 设备身份、遥测或对外上报 | `docs/device_identity_spec.md` |
 | 安装/升级、端口、环境变量、安装包或发布资产 | `docs/installer_usage.md`、`docs/environment.md`、`docs/release_assets.md` |
@@ -101,7 +116,7 @@
 
 - `go/internal/server/openapi.yaml` 是 HTTP 契约的**唯一**来源，嵌入 daemon 并通过
   `/openapi.yaml` 提供。不要在 `docs/` 下再存一份。
-- 端点或 schema 变更还要更新 `docs/flashserver-api.md` + `.zh-CN.md`。`/docs` 使用
+- 端点或 schema 变更还要更新 `docs/flashserver_api.md` + `.zh-CN.md`。`/docs` 使用
   内嵌 Swagger UI（`go/internal/server/web/swagger/`）直接渲染 `/openapi.yaml`，
   不再维护第二份路由表或 schema 副本。
 - 删除或重命名端点时，全仓搜索旧路径，增加验收测试确认已不可用，并确认返回 404。
@@ -109,11 +124,12 @@
 
 ## 8. 文档变更检查清单
 
-- [ ] 目录和文件名符合 §1–§2。
+- [ ] 目录和文件名符合 §1–§2（文件名主干使用下划线；仅 `.zh-CN` 后缀保留连字符）。
 - [ ] 英文与中文镜像同时更新。
 - [ ] `docs/README.md` 与 `docs/README.zh-CN.md` 已更新。
 - [ ] 相对链接从文件所在目录可解析。
 - [ ] spec/plan 的权威性清晰（§3）。
 - [ ] 行为/契约文档已按 §7 同步（权威文档、OpenAPI 来源、API 参考与中文镜像）。
 - [ ] 过时内容已删除或修正。
+- [ ] UTF-8 洁净：无乱码、控制字符或替换字符；内容相关且可理解（§6）。
 - [ ] 链接检查通过，无断链。

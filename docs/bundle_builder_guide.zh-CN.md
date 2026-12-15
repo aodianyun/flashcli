@@ -283,19 +283,12 @@ bundles/pi05_libero/dist/
 
 ---
 
-## 8. 上传 FlashHub 与告知用户 ref
+## 8. 上传 FlashHub
 
-1. 将 **`dist/` 整个目录**上传到 FlashHub。
-2. 获得语义化 URL，例如：
-
-   ```text
-   https://flashhub-api.aodianyun.com/api/v1/repos/flashcli-bundle/pi05_libero:1.0.6
-   ```
-
-3. 在 README / BUILD 中更新固定 ref：
-   - 例如：`flashcli-bundle/pi05_libero:1.0.6`
-
-4. 用户侧：安装/升级 flashcli 后，执行 `flashcli run <ref>` 或 `flashcli bundle sync <ref>` 从新版本 sync。
+1. 将整个 **`dist/`** 树上传到 FlashHub。
+2. 记录固定 ref，例如 `flashcli-bundle/pi05_libero:1.0.6`。
+3. 更新 bundle `README.md` / `BUILD.md` 中的 ref，例如 `flashcli-bundle/pi05_libero:1.0.6`。
+4. 用户通过 `flashcli run <ref>` 或 `flashcli bundle sync <ref>` 同步。
 
 ---
 
@@ -310,7 +303,7 @@ bundles/pi05_libero/dist/
 | Docker cu124 | — | — |
 | Docker cu130 | 25.10-py3 | 25.10-py3 |
 
-细节：[runtime-matrix.zh-CN.md](runtime-matrix.zh-CN.md)
+细节：[runtime_matrix.zh-CN.md](runtime_matrix.zh-CN.md)
 
 ---
 

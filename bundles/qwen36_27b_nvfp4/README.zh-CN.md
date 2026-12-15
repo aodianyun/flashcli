@@ -55,7 +55,7 @@ flashcli serve flashcli-bundle/qwen36_27b_nvfp4:1.0.0 --host 0.0.0.0 --port 8000
 | `--default-max-tokens` | `2048` | Default max_tokens when the client omits it. |
 | `--max-output-tokens` | `16384` | Hard cap on generated tokens per request. |
 | `--model-name` | `qwen36` | OpenAI API model id exposed by serve. |
-| `--warmup-preset` | `agent` | Warmup bucket preset: agent|short|long|all|none. |
+| `--warmup-preset` | `agent` | Warmup bucket preset: agent \| short \| long \| all \| none. |
 | `--warmup` | `16:128,128:128` | Extra CUDA graph warmup shapes (batch:seq,...). |
 | `--warmup-committed-max-prompt` | `1024` | Committed max prompt length for qwen36 graph warmup. |
 

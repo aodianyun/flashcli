@@ -1,8 +1,8 @@
 # Runtime 发布矩阵
 
-<p align="right"><a href="runtime-matrix.md">English</a> · <strong>简体中文</strong></p>
+<p align="right"><a href="runtime_matrix.md">English</a> · <strong>简体中文</strong></p>
 
-> **内部维护者文档** — 仅从 [CONTRIBUTING.md](../CONTRIBUTING.md) 索引；不在对外 README / `docs/README` 中列出。
+> **内部维护者文档** — 从 [CONTRIBUTING.md](../CONTRIBUTING.md) 和 [docs/README.zh-CN.md](README.zh-CN.md) 索引。
 
 维护者如何构建 **多 CUDA / SM 环境** 的原生制品，并通过 **FlashHub** 发布。
 
@@ -23,6 +23,22 @@
 
 OS / arch：**linux-x86_64**。配置见 `bundles/<name>/release-matrix.env`。
 
+### AMD（ROCm）单元
+
+AMD cell 使用 `gfx{arch}-rocm{major}{minor}-{os}-{arch}-py{PY}` 格式（例如
+`gfx1151-rocm102-linux-x86_64-py312`；ROCm tag 不带小数点）。Linux AMD 原生检测
+使用 `amd-smi`/`rocminfo`；暂不支持 AMD WSL。新 bundle 应声明精确的 cell，或使用带
+`vendor: amd`、`gfx`、`rocm` 的 fallback `match`。旧的 `match.vendor: cpu` 变通仅用于
+遗留场景，不得用于新 bundle。ROCm tag 使用**个位数 minor**（`102` 表示 ROCm 10.2）。
+minor >= 10 时无法在 key 中无歧义编码；此时请固定带小数点的
+`python_dependencies.torch.index`（例如 `rocm6.11`）并显式声明 cell。
+
+打包辅助：`flashcli doctor --json --python-abi <abi>` 会输出检测到的
+`vendor`/`accel`/`runtime_tag` 和精确的 `env_key`（例如
+`gfx1151-rocm102-linux-x86_64-py312`）。构建和运行时统一使用该字符串作为 runtime cell key。
+`pack_bundle.sh --env-key-from-host`（以及 `release_bundle.sh --env-key-from-host`）会用
+bundle 的 `python_abi` 调用同一个命令；`flashcli` 不在 `PATH` 时设置 `FLASHCLI_BIN`。
+
 ## 发布目录布局（`dist/`）
 
 构建完成后 `pack_bundle.sh` 产出：
@@ -35,8 +51,7 @@ dist/
     sm89-cu124-linux-x86_64-py312/
       flash_rt_kernels-...-py312.so
       flash_rt_fa2-...-py312.so
-    sm89-cu130-linux-x86_64-py312/
-      ...
+    ...
 ```
 
 运行时 flashcli 直接从选中 environment 声明的 runtime 目录加载 `.so`（示例使用 `runtime/<runtime-dir>/`）。
@@ -48,8 +63,6 @@ dist/
 ```text
 {模块}-{FlashRT_ABI}-{build_tag}.so
 ```
-
-示例：`flash_rt_kernels-abc1234-sm89-cu124-linux-x86_64-py312.so`
 
 ### FlashHub 发布
 
@@ -70,8 +83,6 @@ https://flashhub-api.aodianyun.com/api/v1/repos/flashcli-bundle/pi05_libero:1.0.
 Host key：`sm120-cu130-linux-x86_64-py312`。检查：`flashcli models show flashcli-bundle/pi05_libero:1.0.6`。
 
 上传 `dist/` 到 FlashHub；用户固定 `flashcli-bundle/pi05_libero:<version>`。
-
-FA2/kernels 按 sm120 构建，使用 per-environment 根目录。
 
 ## 矩阵构建（通用脚本）
 
@@ -98,7 +109,7 @@ bash scripts/release_bundle.sh --bundle pi05_libero --matrix --clean
 
 ```bash
 cd bundles/pi05_libero
-bash build.sh --repo-root "$FLASHRT_REPO"
+bash build.sh --repo-root /path/to/FlashRT
 ```
 
 ## 运行时选择（终端用户）
@@ -108,13 +119,7 @@ bash build.sh --repo-root "$FLASHRT_REPO"
 | `flashcli bundle sync` | FlashHub API → manifest → preflight → 下载公共文件 + 本 env 声明的 runtime 目录 |
 | `flashcli run` | bundle venv 装 torch → 从声明的 runtime 目录加载 `.so` → 权重 → `entry` |
 
-本机环境键示例：NVIDIA `sm120-cu130-linux-x86_64-py312`；AMD `gfx1151-rocm102-linux-x86_64-py312`（`rocm{major}{minor}`，不带小数点，minor 为一位）。env key 固定尾部为 `-{os}-{arch}-py{PY}`。host 在原生 Linux 通过 `amd-smi`/`rocminfo` 检测 AMD；AMD WSL 暂不支持。新 bundle 使用精确 cell 或 `match: {vendor: amd, gfx, rocm}`，不要再用 `vendor: cpu` 的旧 workaround。调试新平台仍可设 `FLASHCLI_RUNTIME_ENV_KEY` 强制选中 manifest cell。ROCm minor >= 10 无法在 key 中无歧义编码（例如 6.11 与 61.1 都是 `611`）；届时请显式声明 cell，并在 `python_dependencies.torch.index` 使用带小数点的索引（如 `rocm6.11`）。
-
-打包辅助：`flashcli doctor --json --python-abi <abi>` 会输出检测到的 `vendor`/`accel`/`runtime_tag` 和精确的 `env_key`（例如 `gfx1151-rocm102-linux-x86_64-py312`）。用它作为 runtime cell key，保证构建机与运行机一致。`pack_bundle.sh --env-key-from-host`（以及 `release_bundle.sh --env-key-from-host`）会用 bundle 的 `python_abi` 调用同一命令；`flashcli` 不在 `PATH` 时设置 `FLASHCLI_BIN`。
-
-查看匹配：`flashcli models show flashcli-bundle/pi05_libero:1.0.6`
-
-**不要**用与 manifest `python_abi` 不一致的系统 Python 跑 bundle（会在 venv / preflight 阶段失败）。
+不要使用与 manifest `python_abi` 不匹配的系统 Python。
 
 ## 本地调试（不经过 FlashHub）
 

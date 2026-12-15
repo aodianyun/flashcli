@@ -1,6 +1,6 @@
 # flashserver：安装与运维
 
-<p align="right"><a href="flashserver-install.md">English</a> · <strong>简体中文</strong></p>
+<p align="right"><a href="flashserver_install.md">English</a> · <strong>简体中文</strong></p>
 
 常驻调度器的安装、配置、运行与卸载。功能概述见
 [flashserver.zh-CN.md](flashserver.zh-CN.md)。
@@ -327,7 +327,7 @@ Windows 卸载器提供同样的四项清理和全选；静默卸载保留全部
   `--distro-rootfs FILE` 可离线安装。自定义发行版名称会先运行 `wsl --install -d`，
   若失败或 90 秒无进度则回退到同一 rootfs 导入流程。
 - **端口**：守护进程默认只监听本机。局域网/公网访问需要镜像网络和防火墙端口，见
-  [flashserver-desktop.zh-CN.md](flashserver-desktop.zh-CN.md#启动参数与局域网访问)。
+  [flashserver_desktop.zh-CN.md](flashserver_desktop.zh-CN.md#启动参数与局域网访问)。
 
 ## 排障
 

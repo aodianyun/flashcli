@@ -5,8 +5,8 @@
 **应用 manifest**（`flashcli-application`）描述一个 FlashHub 应用如何安装、需要哪些模型
 bundle。它只是声明式数据：FlashHub 拥有 manifest，`flashcli` 按下面的规则执行。
 
-本文档是 `app_format_version: 1` 的权威定义，与 FlashHub 当前实际下发的内容一致；由
-[plans/application_install_plan.zh-CN.md](plans/application_install_plan.zh-CN.md) 引用。
+本文档是 `app_format_version: 1` 的权威定义，与 FlashHub 当前实际下发的内容一致；应用
+HTTP 端点见 [flashserver_api.zh-CN.md](flashserver_api.zh-CN.md)。
 
 ## 流程
 

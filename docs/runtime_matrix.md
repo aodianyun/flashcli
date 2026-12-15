@@ -1,8 +1,8 @@
 # Runtime release matrix
 
-<p align="right"><strong>English</strong> · <a href="runtime-matrix.zh-CN.md">简体中文</a></p>
+<p align="right"><strong>English</strong> · <a href="runtime_matrix.zh-CN.md">简体中文</a></p>
 
-> **Internal maintainer doc** — index from [CONTRIBUTING.md](../CONTRIBUTING.md) only; not listed in public README / `docs/README.md`.
+> **Internal maintainer doc** — indexed from [CONTRIBUTING.md](../CONTRIBUTING.md) and [docs/README.md](README.md).
 
 How maintainers build **multi CUDA / SM native artifacts** and publish via **FlashHub**.
 

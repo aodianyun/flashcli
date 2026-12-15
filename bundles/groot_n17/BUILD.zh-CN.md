@@ -90,6 +90,10 @@ rm -rf ~/.flashcli/runtimes/groot_n17-local-*/venv
 flashcli run "$BUNDLE" ...
 ```
 
+## 5. 发布
+
+将 `dist/` 上传到 FlashHub，ref 为 `flashcli-bundle/groot_n17:1.0.1`（按需升级版本号）。
+
 ## 排错（构建）
 
 | 现象 | 处理 |
@@ -104,7 +108,7 @@ flashcli run "$BUNDLE" ...
 
 ### Vendored gr00t（Isaac-GR00T）
 
-N1.7 **不再**通过 pip 安装 Isaac-GR00T，而是：
+N1.7 **不再**通过 `pip install` 安装 Isaac-GR00T，而是：
 
 1. `vendor_gr00t.sh` 浅克隆 ref `ab88b50...`（不拉仿真 submodule）到 `bundles/groot_n17/gr00t/`
 2. `gr00t/VENDOR.json` 记录 repo、ref、commit，便于追溯

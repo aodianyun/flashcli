@@ -27,12 +27,16 @@ and the index.
 | Delivery plan | `plans/<area>_<topic>_plan.md` | `plans/flashserver_gateway_scheduler_plan.md` |
 | Standard / format | `<topic>_standard.md` | `bundle_publish_standard.md` |
 | Guide / tutorial | `<topic>_guide.md` | `bundle_builder_guide.md` |
-| API reference | `<area>-api.md` | `flashserver-api.md` |
+| API reference | `<area>_api.md` | `flashserver_api.md` |
 | Architecture / module map | `architecture.md`, `module_layers.md` | — |
 
 Rules:
 
-- Use lowercase `snake_case`; no spaces, dates, versions, or author names.
+- For files under `docs/` (including `docs/images/` stems), use lowercase
+  `snake_case` with underscores (`_`); no hyphens, spaces, dates, versions, or
+  author names. The fixed `.zh-CN` locale suffix keeps its hyphen.
+- This rule applies to documentation file names only. Command, script, package,
+  and binary identifiers keep their existing names.
 - The `flashserver` area prefix is required for flashserver contracts, plans,
   and API docs (`flashserver_*`).
 - A plan and its contract share the same `<area>_<topic>` stem.
@@ -53,12 +57,15 @@ Rules:
 
 ## 4. Language mirrors
 
-- Every English document has a `.zh-CN.md` mirror in the same directory unless
-  it is generated or a third-party file.
+- Every English document under `docs/` and the bundle docs (`README.md` /
+  `BUILD.md`) has a `.zh-CN.md` mirror in the same directory unless it is
+  generated or a third-party file. Root `README.md` has `README.zh-CN.md`.
+- Root `CONTRIBUTING.md`, `AGENTS.md`, and `THIRD_PARTY_NOTICES.md` are
+  English-only and do not need a `.zh-CN.md` mirror.
 - Update both versions in the same change. Keep headings, tables, and code
   blocks structurally aligned; translate prose, not identifiers, paths, or
   command output.
-- The top of each file links to its mirror.
+- The top of each mirrored file links to its mirror.
 
 ## 5. Index and links
 
@@ -78,6 +85,19 @@ Rules:
 - Plans include: goal, workstreams/milestones, deliverables, tests, exit
   criteria, and compliance rules.
 - Do not duplicate a spec inside a plan; link to it.
+- Delete a plan from `docs/plans/` once every item is implemented and its
+  behavior is covered by the authoritative spec or standard. Keep plans with
+  open work, proposals, or ongoing compliance rules.
+- Write UTF-8 Markdown with no mojibake, no C0 control characters other than
+  newline/tab, and no `U+FFFD` replacement characters. When authoring through a
+  shell or API, write a UTF-8 file and serialize it (for example as JSON); never
+  interpolate Markdown through a double-quoted PowerShell here-string, where
+  backtick escapes drop characters and inject control characters.
+- Keep every statement relevant and intelligible: explain behavior, contracts,
+  and decisions in plain language with enough context. Do not include unrelated
+  trivia, unexplained internal shorthand, opaque filler, or untracked local
+  artifact paths/hashes; state that something was built or tested locally unless
+  the artifact is committed or published.
 
 ## 7. Behavior and contract documentation sync
 
@@ -87,11 +107,11 @@ manifests, installers, and desktop behavior, not only HTTP.
 
 | Change | Authoritative docs to update (with `.zh-CN.md` mirrors) |
 |---|---|
-| HTTP gateway/management endpoint, schema, status code, header, or limit | `go/internal/server/openapi.yaml` (single source), `docs/flashserver-api.md`, and the owning spec (for example `docs/flashserver_gateway_scheduler_spec.md`) |
+| HTTP gateway/management endpoint, schema, status code, header, or limit | `go/internal/server/openapi.yaml` (single source), `docs/flashserver_api.md`, and the owning spec (for example `docs/flashserver_gateway_scheduler_spec.md`) |
 | CLI command, flag, output, exit code, or cache semantics | `docs/cli_guide.md`, plus `README.md` when user-facing |
 | Scheduler, placement, lifecycle, or admission | `docs/flashserver_gateway_scheduler_spec.md`; update the plan only when delivery order changes |
 | Log event, level, correlation id, or field schema | `docs/logging_standard.md` (plus the owning spec's observability section) |
-| Desktop behavior, preferences, or startup parameters | `docs/flashserver-desktop.md`, `desktop/README.md` |
+| Desktop behavior, preferences, or startup parameters | `docs/flashserver_desktop.md`, `desktop/README.md` |
 | Bundle protocol, serve ABI, manifest, or category behavior | `docs/bundle_serve_protocols.md`, `docs/bundle_publish_standard.md`, the category standard, and bundle `README`/`BUILD` |
 | Device identity, telemetry, or outbound reports | `docs/device_identity_spec.md` |
 | Install/upgrade, port, env var, package, or release asset | `docs/installer_usage.md`, `docs/environment.md`, `docs/release_assets.md` |
@@ -116,7 +136,7 @@ Rules:
 - `go/internal/server/openapi.yaml` is the **single** source of truth for the
   HTTP contract. It is embedded in the daemon and served at `/openapi.yaml`.
   Do not keep a second copy under `docs/`.
-- An endpoint or schema change also updates `docs/flashserver-api.md` +
+- An endpoint or schema change also updates `docs/flashserver_api.md` +
   `.zh-CN.md`. `/docs` serves the embedded Swagger UI
   (`go/internal/server/web/swagger/`), which renders `/openapi.yaml`
   directly; there is no second route list or schema copy to maintain.
@@ -127,11 +147,12 @@ Rules:
 
 ## 8. Checklist for a documentation change
 
-- [ ] Correct directory and file name per §1–§2.
+- [ ] Correct directory and file name per §1–§2 (underscore stems; only the `.zh-CN` suffix keeps its hyphen).
 - [ ] English + zh-CN mirror updated together.
 - [ ] `docs/README.md` and `docs/README.zh-CN.md` updated.
 - [ ] Relative links resolve from the file's directory.
 - [ ] Spec/plan authority is clear (§3).
 - [ ] Behavior/contract docs synced per §7 (authoritative doc, OpenAPI source, API reference, and zh-CN mirror).
 - [ ] Outdated content removed or corrected.
+- [ ] UTF-8 clean: no mojibake, control, or replacement characters; content is relevant and intelligible (§6).
 - [ ] Links checked; no broken paths.

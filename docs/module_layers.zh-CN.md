@@ -73,6 +73,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `openai_compat.py` | OpenAI 兼容 helper（不含 starlette） |
 | `native*.py`、`layout.py`、`checkpoint.py`、`weights_spec.py` | bundle 布局 + checkpoint 规则 |
 | `runtime/detect.py`、`runtime/requirements_spec.py`、`runtime/mirror.py` | GPU/CUDA、pip spec、镜像 |
+| `util/download_progress.py` | HTTP 下载（延迟加载 tqdm） |
 | `cache.py`、`post_pull.py`、`resolve.py`、`weights.py`（解析）、`activate_core.py` | 两层共用；下载/HF 逻辑留在 host |
 
 **非 protocol（host-only）：** 权重下载、FlashHub sync 组装、venv 供应、re-exec —— 全在 `go/internal/`。

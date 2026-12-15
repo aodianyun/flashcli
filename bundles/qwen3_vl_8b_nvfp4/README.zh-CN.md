@@ -42,7 +42,7 @@ flashcli serve flashcli-bundle/qwen3_vl_8b_nvfp4:1.0.0 \
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
 | `--prompt` | `Hello!` | 用户消息 |
-| `--image` | — | 图片路径、URL 或 base64 data URL |
+| `--image` | — | 图片路径、URL 或 `data:image/...;base64,...` |
 | `--max-tokens` | `256` | 最大生成 token |
 | `--max-pixels` | `500000` | 限制图像分辨率（显存 / 首 token 延迟） |
 | `--max-seq` | `2048` | 上下文长度 |

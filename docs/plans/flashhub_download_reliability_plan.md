@@ -1,5 +1,7 @@
 # FlashHub Bundle Download Reliability
 
+<p align="right"><strong>English</strong> · <a href="flashhub_download_reliability_plan.zh-CN.md">简体中文</a></p>
+
 This document describes the FlashHub Bundle downloader's implemented behavior,
 limitations, and future work. The Chinese companion mirrors this specification.
 
@@ -132,5 +134,5 @@ FlashHub credentials or model artifacts.
 
 - `go/internal/flashhub/flashhub.go` — FlashHub download implementation.
 - `go/internal/flashhub/download_test.go` — isolated downloader tests.
-- `docs/plans/flashhub-download-reliability.md` — this specification.
-- `docs/plans/flashhub-download-reliability.zh-CN.md` — Chinese companion.
+- `docs/plans/flashhub_download_reliability_plan.md` — this specification.
+- `docs/plans/flashhub_download_reliability_plan.zh-CN.md` — Chinese companion.

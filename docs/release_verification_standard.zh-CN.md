@@ -322,6 +322,13 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 - **Feature** 是 `vPREV` 没有的能力；**Fix** 是 `vPREV` 中坏掉、现在修好的行为。
 - 去掉内部改动、无可见影响的 refactor、纯测试/文档工作。
 - 每条都要能用 diff 或实际运行证明。
+- release notes 和 release 报告使用 UTF-8 Markdown，禁止乱码、除换行/制表符外的
+  C0 控制字符以及 `U+FFFD` 替换字符。通过 shell 或 API 写入时，先把内容写入 UTF-8
+  文件并序列化（例如 JSON）；不要把 Markdown 放进 PowerShell 双引号 here-string，
+  反引号转义会丢失字符并注入控制字符。
+- notes 和报告必须相关且可理解：不要写无关琐事、未解释的内部简写、含糊填充内容或
+  未跟踪的本地构建产物路径/哈希。本地构建或检查只写“已在本地构建/验证”，除非产物
+  是正式发布资产。
 - 结尾放 `.../compare/vPREV...vNEW`。
 
 ## 6. 资产与命名
@@ -372,6 +379,6 @@ Windows 上直接运行 `python scripts/test.py release` 会先在 WSL 跑 Linux
 - [ ] Windows 安装包由发布 commit 上的 `release --target windows` 生成；
       `dist/windows-package.json` 的 SHA256 与之一致并记录 `install_smoke`。
 - [ ] `verify_release.sh --version X` 通过（Gitee 加 `--mirror`）。
-- [ ] 两个平台的 release notes 符合 §5。
+- [ ] 两个平台的 release notes 符合 §5，包括 UTF-8 与内容相关性规则。
 - [ ] 稳定下载链接可访问。
 - [ ] 下一个开发周期从更新后的 `dev` 开始。

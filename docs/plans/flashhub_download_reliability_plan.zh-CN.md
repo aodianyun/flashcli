@@ -1,5 +1,7 @@
 # FlashHub Bundle 下载可靠性
 
+<p align="right"><a href="flashhub_download_reliability_plan.md">English</a> · <strong>简体中文</strong></p>
+
 本文说明 FlashHub Bundle 下载器当前实现的行为、限制和后续工作。英文版本是权威
 规格；本文与其保持同步。
 
@@ -95,5 +97,5 @@ go test -race ./internal/flashhub -count=1
 
 - `go/internal/flashhub/flashhub.go` — FlashHub 下载实现。
 - `go/internal/flashhub/download_test.go` — 隔离的下载器测试。
-- `docs/plans/flashhub-download-reliability.md` — 英文规格。
-- `docs/plans/flashhub-download-reliability.zh-CN.md` — 本文。
+- `docs/plans/flashhub_download_reliability_plan.md` — 英文规格。
+- `docs/plans/flashhub_download_reliability_plan.zh-CN.md` — 本文。

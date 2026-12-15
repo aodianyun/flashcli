@@ -1,6 +1,6 @@
 # flashserver External HTTP API (OpenAI Compatible)
 
-<p align="right"><strong>English</strong> · <a href="flashserver-api.zh-CN.md">简体中文</a></p>
+<p align="right"><strong>English</strong> · <a href="flashserver_api.zh-CN.md">简体中文</a></p>
 
 > Applies to version `1.2.1.20261215`
 > Audience: applications, SDKs, desktop clients, and operators that call flashserver over HTTP.  
@@ -2420,6 +2420,6 @@ The OpenAI SDK retries `429`/`5xx` and honors `Retry-After` by default.
 - [bundle_video_standard.md](bundle_video_standard.md) — video generation standard
 - [bundle_video_erase_standard.md](bundle_video_erase_standard.md) — video erase standard
 - [bundle_ocr_standard.md](bundle_ocr_standard.md) — OCR standard
-- [flashserver-desktop.md](flashserver-desktop.md) — desktop client and startup parameters
+- [flashserver_desktop.md](flashserver_desktop.md) — desktop client and startup parameters
 - [device_identity_spec.md](device_identity_spec.md) — device identity
 - [`openapi.yaml`](../go/internal/server/openapi.yaml) — authoritative OpenAPI contract

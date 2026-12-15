@@ -27,7 +27,7 @@ FlashRT/                      # Sibling clone — inference kernels (build input
 
 flashcli **distributes and loads** Model Bundles; inference lives in bundle `entry` modules and FlashRT.
 
-**Maintainers:** build/release workflow → [docs/bundle_builder_guide.md](docs/bundle_builder_guide.md) · [docs/runtime-matrix.md](docs/runtime-matrix.md). Full index: [docs/README.md](docs/README.md).
+**Maintainers:** build/release workflow → [docs/bundle_builder_guide.md](docs/bundle_builder_guide.md) · [docs/runtime_matrix.md](docs/runtime_matrix.md). Full index: [docs/README.md](docs/README.md).
 
 ## Workflow at a glance
 
@@ -352,6 +352,7 @@ Procedure:
 7. **Commits** — Follow the [Git workflow](#git-workflow) section: Conventional Commits (`type(scope): imperative`), **one logical change per commit**, no pushed-history rewrites.
 8. **flashserver gateway/scheduler** — Follow [docs/flashserver_gateway_scheduler_spec.md](docs/flashserver_gateway_scheduler_spec.md) and [docs/plans/flashserver_gateway_scheduler_plan.md](docs/plans/flashserver_gateway_scheduler_plan.md). `/v1/*` is the OpenAI gateway, `/api/v1/*` is management; applications and the desktop must never start/stop/load/unload models or use child endpoints. Preload/unload are disk operations, resident start/stop is scheduler-owned, and placement is host-only. Update the spec and its zh-CN mirror for every behavior change.
 9. **PR base branch** — PRs must target `dev`. `.github/workflows/pr-target-dev.yml` comments on and closes any PR whose base is not `dev`; recreate the PR against `dev` instead of retargeting long-lived branches.
+10. **PR descriptions, docs, and release reports** — Treat PR descriptions, documentation/specs, and release notes/reports as UTF-8 Markdown. When creating or editing them through a shell or API, write the content to a UTF-8 file and encode it with a JSON serializer; never interpolate Markdown through a double-quoted PowerShell here-string, where backtick escapes inject control characters (for example `` `bash `` drops the leading `b`). Before committing or publishing, verify the content has no mojibake, no C0 control characters except newline/tab, and no `U+FFFD` replacement characters. Keep every statement relevant and intelligible: describe the change, contract, behavior, or verification in plain language, with no unrelated trivia, unexplained internal shorthand, or opaque filler. Do not paste untracked local artifact paths or hashes (such as a locally built installer under `dist/`); state that it was built and verified locally unless the artifact is part of the PR or an official release. Release notes follow the pure-English rules under [Releases](#releases), and docs follow [docs/documentation_standard.md](docs/documentation_standard.md).
 
 ### Shared code (CLI + flashserver)
 
@@ -399,7 +400,7 @@ App management is part of this contract:
 
 ## Release bundle checklist (maintainers)
 
-**Full steps:** [docs/bundle_builder_guide.md](docs/bundle_builder_guide.md) (English, complete) · [docs/bundle_builder_guide.zh-CN.md](docs/bundle_builder_guide.zh-CN.md) (中文) · matrix reference [docs/runtime-matrix.md](docs/runtime-matrix.md).
+**Full steps:** [docs/bundle_builder_guide.md](docs/bundle_builder_guide.md) (English, complete) · [docs/bundle_builder_guide.zh-CN.md](docs/bundle_builder_guide.zh-CN.md) (中文) · matrix reference [docs/runtime_matrix.md](docs/runtime_matrix.md).
 
 After uploading `dist/` to FlashHub:
 
@@ -407,7 +408,7 @@ After uploading `dist/` to FlashHub:
 - [ ] `flashcli bundle validate bundles/<name>` and smoke `run` / `serve` on target GPU
 - [ ] Document the v4 ref string in README / BUILD
 
-Matrix constraints: v4 bundles declare supported environments in `flashcli-bundle.json`; see the bundle BUILD docs and runtime-matrix reference.
+Matrix constraints: v4 bundles declare supported environments in `flashcli-bundle.json`; see the bundle BUILD docs and runtime_matrix reference.
 
 ## Documentation
 
@@ -419,6 +420,7 @@ Docs are part of the product and this is a **public repository** — treat them 
 - **Delete or fix outdated content** instead of appending. Prefer editing the authoritative doc over creating a new one; avoid doc proliferation.
 - **One concept, one home.** Do not duplicate a spec across docs — link to the authoritative one. A plan must not redefine behavior; the spec wins.
 - **Prefer tables and small diagrams** over prose when clearer.
+- **Encoding and clarity** — Write UTF-8 Markdown with no mojibake, C0 control characters (other than newline/tab), or `U+FFFD` replacement characters; author through a UTF-8 file plus JSON serialization rather than a PowerShell here-string with backticks. Every sentence must be relevant and intelligible: no unrelated trivia, unexplained internal shorthand, or untracked local artifact paths/hashes. See [docs/documentation_standard.md §6](docs/documentation_standard.md#6-content-rules).
 - **Verify relative links** after moving/renaming files (plans refer to root specs as `../<spec>.md`).
 - **When behavior changes**, update the authoritative doc and its `.zh-CN.md` mirror in the same change, using the mapping in [docs/documentation_standard.md §7](docs/documentation_standard.md#7-behavior-and-contract-documentation-sync); also update the affected bundle `README`/`BUILD` and `docs/environment.md` when env vars changed. Code and tests alone are an incomplete change.
 

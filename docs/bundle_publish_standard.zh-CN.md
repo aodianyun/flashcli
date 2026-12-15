@@ -222,7 +222,7 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
   ```
 
 - **script 模式**：REF 之后的 bundle 参数按原样传给 `main(argv)`（`--checkpoint`、`--no-auto-install` 等宿主参数会被剥离），由 entry 自行解析 `--accuracy-level`。
-- **native 模式**：`native-exec` 和 `native-abi` session 会收到未声明的 `--flag` 字符串选项；纯 `native-abi` 不转发参数。
+- **native 模式**：`native-exec` 和 `native-abi` session 会收到未声明的 `--flags` 字符串选项；纯 `native-abi` 不转发参数。
 
 bundle 必须自行校验取值：`<= 0`、`> 1.0`、`NaN`、`Inf` 都应拒绝；省略时使用 `0.99`。engine 模式的 argparse 已拒绝非数字输入但不校验范围，script 和 native 路径需自行校验类型与范围。
 
@@ -260,6 +260,7 @@ bundle 必须自行校验取值：`<= 0`、`> 1.0`、`NaN`、`Inf` 都应拒绝�
 | `defaults` | 是 | 所有环境共享的模型配置 |
 | `environments` | 是 | 非空 env key → 平台覆盖；native entry 必须有 `runtime`，纯 Python/CPU 环境可省略 |
 | `build` | 生成 | FlashRT/构建溯源；由 pack 写入 `dist/` |
+| `system` | 可选 | 运行时需要的系统能力（见 §3.4.1） |
 | `resources` | GPU runtime 必填 | 与模型无关的准入资源需求（见 §3.4.2） |
 | `runtime_abi_version` | 条件 | `native-abi` 必填，固定 **1** |
 | `exec_protocol_version` | 条件 | `native-exec` 必填，固定 **1** |
@@ -384,7 +385,7 @@ GPU id、`CUDA_VISIBLE_DEVICES` 或 placement 策略，这些由 host 决定。
 - 只允许这三个字段。设备 id、placement 提示、策略或任何其他字段都会使
   `bundle validate` 失败。
 - v4 environment overlay 可以覆盖该块。
-- `resource_exhausted` 与 `no_compatible_runtime` 的准入语义见
+- `resource_exhausted` 与 `no_compatible_runtime` 返回 `503`/`409` 准入语义；见
   [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
 
 ### 3.5 `defaults.env`

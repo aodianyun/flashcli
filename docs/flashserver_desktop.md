@@ -1,6 +1,6 @@
 # flashserver: desktop client
 
-<p align="right"><strong>English</strong> · <a href="flashserver-desktop.zh-CN.md">简体中文</a></p>
+<p align="right"><strong>English</strong> · <a href="flashserver_desktop.zh-CN.md">简体中文</a></p>
 
 The Windows and Linux packages ship `flashcli-desktop`, a Rust + egui/eframe
 client (no WebView, no console window). It streams live state over `/api/v1/ws`

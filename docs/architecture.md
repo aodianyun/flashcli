@@ -10,17 +10,17 @@ It does **not** implement model forward passes or CUDA kernels; those live in bu
 
 ## Diagrams
 
-![flashcli system architecture](images/architecture-overview.en.svg)
+![flashcli system architecture](images/architecture_overview.en.svg)
 
 The system overview is intentionally coarse. The other diagrams are **step-level**: inputs, decisions, branches, state transitions, error/retry paths, and the component each step touches. Style rules: [CONTRIBUTING.md → Architecture and flow diagrams](../CONTRIBUTING.md#architecture-and-flow-diagrams).
 
 | Diagram | Contents |
 |---|---|
-| [System overview](images/architecture-overview.en.svg) · [PNG](images/architecture-overview.en.png) | Clients (Desktop, installed apps, CLI), flashserver modules (gateway, scheduler, manager, management, apps, system/GPU), flashcli execution, Model Bundle + FlashRT, shared cache, FlashHub, weight sources |
-| [flashcli model inference flow](images/flashcli-flow.en.svg) · [PNG](images/flashcli-flow.en.png) | `EnsureBundle` (local / marker / sync), manifest + preflight, weights, venv, CUDA userland, `inferexec`, bundle `load`/`predict`/`build_app`; native and script entries in the side note |
-| [Application install/setup flow](images/app-lifecycle.en.svg) · [PNG](images/app-lifecycle.en.png) | Manifest/platform, AlreadyReady, `planned → install command → preparing → prepared → configuring → ready`, `setup_error`, uninstall/purge, desktop role; no app-owned model start/stop |
-| [flashserver gateway and model scheduling](images/flashserver-gateway-flow.en.svg) · [PNG](images/flashserver-gateway-flow.en.png) | Auth, route ownership, model selection, disk/preload and capability gates, `Acquire`, `planLocked`/`placementFor` (`max_loaded=0`, runtime cell, VRAM + headroom, GPU count, CPU fallback, LRU/queue), resident start/health, lease, proxy, release |
-| [FlashHub bundle and weights fetch/cache](images/flashhub-flow.en.svg) · [PNG](images/flashhub-flow.en.png) | build → pack → validate → manual upload, repo index, `EnsureBundle` (marker vs sync), venv/preflight, weights download/readiness, local cache and offline rules |
+| [System overview](images/architecture_overview.en.svg) · [PNG](images/architecture_overview.en.png) | Clients (Desktop, installed apps, CLI), flashserver modules (gateway, scheduler, manager, management, apps, system/GPU), flashcli execution, Model Bundle + FlashRT, shared cache, FlashHub, weight sources |
+| [flashcli model inference flow](images/flashcli_flow.en.svg) · [PNG](images/flashcli_flow.en.png) | `EnsureBundle` (local / marker / sync), manifest + preflight, weights, venv, CUDA userland, `inferexec`, bundle `load`/`predict`/`build_app`; native and script entries in the side note |
+| [Application install/setup flow](images/app_lifecycle.en.svg) · [PNG](images/app_lifecycle.en.png) | Manifest/platform, AlreadyReady, `planned → install command → preparing → prepared → configuring → ready`, `setup_error`, uninstall/purge, desktop role; no app-owned model start/stop |
+| [flashserver gateway and model scheduling](images/flashserver_gateway_flow.en.svg) · [PNG](images/flashserver_gateway_flow.en.png) | Auth, route ownership, model selection, disk/preload and capability gates, `Acquire`, `planLocked`/`placementFor` (`max_loaded=0`, runtime cell, VRAM + headroom, GPU count, CPU fallback, LRU/queue), resident start/health, lease, proxy, release |
+| [FlashHub bundle and weights fetch/cache](images/flashhub_flow.en.svg) · [PNG](images/flashhub_flow.en.png) | build → pack → validate → manual upload, repo index, `EnsureBundle` (marker vs sync), venv/preflight, weights download/readiness, local cache and offline rules |
 
 The overview is a hand-laid SVG. Every flow diagram is generated from a Graphviz source at `images/<name>.<lang>.dot`; the `.dot` file is authoritative. Rebuild with `python scripts/gen_architecture_diagrams.py`, then `dot -Tsvg <name>.<lang>.dot -o <name>.<lang>.svg` and `dot -Tpng -Gdpi=110 <name>.<lang>.dot -o <name>.<lang>.png`. Style requirements: [CONTRIBUTING.md → Architecture and flow diagrams](../CONTRIBUTING.md#architecture-and-flow-diagrams).
 

@@ -1,6 +1,6 @@
 # flashserver：桌面客户端
 
-<p align="right"><a href="flashserver-desktop.md">English</a> · <strong>简体中文</strong></p>
+<p align="right"><a href="flashserver_desktop.md">English</a> · <strong>简体中文</strong></p>
 
 Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不用 WebView，无控制台窗口）。
 实时状态走 `/api/v1/ws`，命令走 HTTP。每个用户会话只运行一个实例：再次启动会尝试
@@ -76,7 +76,7 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
   重启后仍可查看。页面首次加载后通过 `/api/v1/ws` 实时追加新日志；成功的状态/日志轮询请求
   不会写入日志。应用详情另有最近配置日志与「查看完整日志」。
 - **设置** —— 服务启停、开机启动、国内镜像、共享缓存清理、WSL 资源与防火墙端口、
-  调度（空闲停止秒数，0 关闭；最大驻留模型数，0 不限制，调小不会停止正在运行的模型）、
+  调度（空闲停止 `idle_stop_seconds`，0 关闭；最大驻留模型数 `max_loaded`，0 不限制，调小不会停止正在运行的模型）、
   主题（`Ctrl+T`）、关于（设备信息弹窗、API 文档、本地控制台）。Linux 设置页还有
   **数据访问**：授权运行时服务账户只读或读写整个用户目录或指定目录（首次启动对话框
   默认整个用户目录、读写）。
@@ -183,7 +183,7 @@ overlay），再加上端口：
   endpoint 只在网关内部使用。
 - `port`：`0` 用任意空闲端口；固定端口会先检查占用。
 - 参数留空表示用 bundle 默认值；非空值以 `--flag value` 追加到 `flashcli serve`。
-  `serve_options` 里的 host/ip/port 由上面的字段表示，不会重复追加。
+  `serve_options` 里的 `host`/`ip`/`port` 由上面的字段表示，不会重复追加。
 - 保存在 `$FLASHCLI_HOME/flashserver/serve-options.json`（API 与桌面端共用；CLI 不写 serve 参数）；
   下次 resident 启动时生效。
 
