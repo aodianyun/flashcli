@@ -398,8 +398,7 @@ def build_app(
                     keys.add(key)
         return keys
 
-    @app.get("/health")
-    async def health():
+    def _health_snapshot() -> dict[str, Any]:
         busy = gate.is_busy
         payload: dict[str, Any] = {
             "status": "ok",
@@ -417,10 +416,20 @@ def build_app(
             payload["inference_holder"] = gate.busy_holder
         return payload
 
+    @app.get("/health")
+    async def health():
+        return _health_snapshot()
+
     @app.post("/__flashcli/drain")
-    async def drain():
+    async def drain(wait: int = 0, timeout_ms: int = 5000):
         gate.begin_drain()
-        return {"status": "draining"}
+        if not wait:
+            return {"status": "draining"}
+        timeout = max(0.01, min(60.0, float(timeout_ms) / 1000.0))
+        drained = await gate.wait_idle(timeout)
+        payload = _health_snapshot()
+        payload["drained"] = drained
+        return payload
 
     @app.post("/__flashcli/resume")
     async def resume():

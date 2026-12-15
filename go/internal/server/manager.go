@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -68,6 +69,9 @@ type Manager struct {
 	launcher  Launcher
 	opts      ManagerOptions
 	pending   int
+	// notify is closed and replaced whenever a resident's health snapshot
+	// changes, waking waitDrained/event-driven waiters without polling.
+	notify chan struct{}
 	// restoring suppresses persistence while RestoreModels replays the saved
 	// set, so a model that fails to load now is not dropped from the file.
 	restoring bool
@@ -124,7 +128,27 @@ func NewManagerWithOptions(l Launcher, opts ManagerOptions) *Manager {
 		loading:   map[string]chan struct{}{},
 		launcher:  l,
 		opts:      opts,
+		notify:    make(chan struct{}),
 	}
+}
+
+func (m *Manager) notifyChangedLocked() {
+	if m.notify == nil {
+		m.notify = make(chan struct{})
+		return
+	}
+	close(m.notify)
+	m.notify = make(chan struct{})
+}
+
+// HealthNotify returns a channel closed on the next health snapshot change.
+func (m *Manager) HealthNotify() <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.notify == nil {
+		m.notify = make(chan struct{})
+	}
+	return m.notify
 }
 
 // Load starts a serve process for ref if it is not already resident.
@@ -536,6 +560,7 @@ func (m *Manager) ProbeHealth(ctx context.Context, refStr string) (modelrun.Serv
 		inst.healthAt = time.Now()
 		inst.healthKnown = true
 		inst.routesKnown = true
+		m.notifyChangedLocked()
 	}
 	m.mu.Unlock()
 	return health, true
@@ -611,6 +636,7 @@ func (m *Manager) RecordHealthHeaders(refStr string, header http.Header) {
 		inst.health = health
 		inst.healthAt = time.Now()
 		inst.healthKnown = true
+		m.notifyChangedLocked()
 	}
 	m.mu.Unlock()
 }
@@ -626,6 +652,78 @@ func (m *Manager) Drain(ctx context.Context, refStr string) error {
 func (m *Manager) Resume(ctx context.Context, refStr string) error {
 	return m.serveControl(ctx, refStr, "/__flashcli/resume")
 }
+
+// DrainWait asks the serve host to drain and, when the host supports the
+// blocking drain endpoint, waits until it becomes idle or the timeout elapses.
+// supported is false for an older serve host that ignores the query; the drain
+// request itself was still accepted and the caller should fall back to probing
+// /health. DrainWait updates the cached health snapshot on success.
+func (m *Manager) DrainWait(ctx context.Context, refStr string, timeout time.Duration) (health modelrun.ServeHealth, supported bool, err error) {
+	m.mu.Lock()
+	inst := m.instances[refStr]
+	m.mu.Unlock()
+	if inst == nil || inst.process == nil || !inst.process.Running() {
+		return modelrun.ServeHealth{}, false, errors.New("serve process is not running")
+	}
+	if _, ok := inst.process.(modelrun.HealthReporter); !ok {
+		return modelrun.ServeHealth{}, false, errors.New("serve process does not support drain control")
+	}
+	if timeout <= 0 {
+		timeout = drainIdleWaitDefault
+	}
+	ms := timeout.Milliseconds()
+	reqCtx, cancel := context.WithTimeout(ctx, timeout+2*time.Second)
+	defer cancel()
+	endpoint := inst.process.Endpoint() + "/__flashcli/drain?wait=1&timeout_ms=" + strconv.FormatInt(ms, 10)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		return modelrun.ServeHealth{}, false, err
+	}
+	resp, err := (&http.Client{Timeout: timeout + 2*time.Second}).Do(req)
+	if err != nil {
+		return modelrun.ServeHealth{}, false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return modelrun.ServeHealth{}, false, fmt.Errorf("/__flashcli/drain HTTP %d", resp.StatusCode)
+	}
+	blob, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return modelrun.ServeHealth{}, false, err
+	}
+	if len(strings.TrimSpace(string(blob))) == 0 {
+		return modelrun.ServeHealth{}, false, nil
+	}
+	var payload struct {
+		Drained *bool `json:"drained"`
+		modelrun.ServeHealth
+	}
+	if err := json.Unmarshal(blob, &payload); err != nil || payload.Drained == nil {
+		// Older host replies {"status":"draining"} (or an empty body) and
+		// ignores the wait parameter. Treat it as unsupported so the scheduler
+		// falls back to the bounded health probe path.
+		return modelrun.ServeHealth{}, false, nil
+	}
+	health = payload.ServeHealth
+	if health.ActiveTasks == 0 && health.InferenceBusy {
+		health.ActiveTasks = 1
+	}
+	if health.State == "" && health.ActiveTasks == 0 && health.QueueDepth == 0 && health.InFlight == 0 {
+		health.State = "idle"
+	}
+	m.mu.Lock()
+	if cur := m.instances[refStr]; cur == inst {
+		inst.health = health
+		inst.healthAt = time.Now()
+		inst.healthKnown = true
+		inst.routesKnown = true
+		m.notifyChangedLocked()
+	}
+	m.mu.Unlock()
+	return health, true, nil
+}
+
+const drainIdleWaitDefault = 5 * time.Second
 
 func (m *Manager) serveControl(ctx context.Context, refStr, path string) error {
 	m.mu.Lock()
@@ -809,34 +907,8 @@ type BundleInfo struct {
 }
 
 func inspectBundle(refStr string) (BundleInfo, error) {
-	_, variant, err := ref.SplitVariant(refStr)
-	if err != nil {
-		return BundleInfo{}, err
-	}
-	m, _, err := host.BundleManifest(refStr)
-	if err != nil {
-		return BundleInfo{}, err
-	}
-	if _, err := manifest.ResolveVariant(m, variant); err != nil {
-		return BundleInfo{}, err
-	}
-	m, err = host.ApplyEnv(m)
-	if err != nil {
-		return BundleInfo{}, err
-	}
-	resourceNeeds := m.Resources()
-	serveSpec := m.EntryFor("serve", variant)
-	return BundleInfo{
-		Name:         m.Name,
-		RunOnly:      serveSpec == nil,
-		EngineServe:  serveSpec != nil && serveSpec.Kind == "python" && serveSpec.Mode == "engine",
-		MinVRAMMiB:   resourceNeeds.MinVRAMMiB,
-		MinRAMMiB:    resourceNeeds.MinRAMMiB,
-		GPUCount:     resourceNeeds.GPUCount,
-		ServeOptions: serveopts.FromManifest(m, variant),
-		Capabilities: m.ServeCapabilities(),
-		Manifest:     m,
-	}, nil
+	info, _, err := loadBundleInfo(refStr)
+	return info, err
 }
 
 // startFailureDetail adds the elapsed time and the child's last log line to a

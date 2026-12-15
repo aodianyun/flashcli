@@ -30,6 +30,9 @@ type GpuInfo struct {
 	TorchIndex string
 	Driver     string
 	GPUName    string
+	// CUDARaw is the raw driver-supported CUDA version (for example "13.1")
+	// when it was available from the static probe.
+	CUDARaw string
 }
 
 // EnvKey is a parsed runtime environment key.
@@ -251,11 +254,12 @@ func detectNVIDIA() *GpuInfo {
 		driver = strings.TrimSpace(parts[2])
 	}
 	cuda := cudaTagFromEnv()
+	cudaRaw := ""
 	if cuda == "" {
 		// The env key describes what this machine can run, so prefer the
 		// driver's CUDA capability over the locally installed toolkit (nvcc
 		// is often whatever PyTorch ships and lags the driver).
-		cuda = detectCudaTagFromNvidiaSmi()
+		cuda, cudaRaw = detectCudaVersionFromNvidiaSmi()
 	}
 	if cuda == "" {
 		cuda = detectCudaTagFromNvcc()
@@ -272,6 +276,7 @@ func detectNVIDIA() *GpuInfo {
 		Kind:       "cuda",
 		SM:         sm,
 		CudaTag:    cuda,
+		CUDARaw:    cudaRaw,
 		Accel:      sm,
 		RuntimeTag: cuda,
 		OSName:     strings.ToLower(runtime.GOOS),
@@ -768,13 +773,17 @@ func detectCudaTagFromNvcc() string {
 	return cudaTagFromVersion(m[1], m[2])
 }
 
-func detectCudaTagFromNvidiaSmi() string {
+func detectCudaVersionFromNvidiaSmi() (tag, raw string) {
 	path := gpu.SMIPath()
 	out, err := exec.Command(path).Output()
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return parseCudaTagFromSmi(string(out))
+	text := string(out)
+	if m := smiCudaRe.FindStringSubmatch(text); m != nil {
+		raw = m[1] + "." + m[2]
+	}
+	return parseCudaTagFromSmi(text), raw
 }
 
 // parseCudaTagFromSmi extracts the driver's maximum CUDA version from the

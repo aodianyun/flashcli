@@ -150,9 +150,9 @@ func TestWaitLeasesZeroCancelableWaitsForRelease(t *testing.T) {
 	default:
 	}
 	s.mu.Lock()
-	s.residents[ref].leases = 0
-	s.residents[ref].state = residentReady
+	res := s.residents[ref]
 	s.mu.Unlock()
+	s.release(ref, res)
 	select {
 	case ok := <-done:
 		if !ok {

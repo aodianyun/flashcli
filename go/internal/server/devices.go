@@ -180,7 +180,7 @@ func (s *Server) inventory(ctx context.Context) DeviceInventory {
 		}
 		return inv
 	}
-	info := preflight.DetectGPU()
+	info := s.gpuStaticInfo()
 	if info != nil {
 		inv.Vendor = info.Vendor
 		inv.Accel = info.Accel

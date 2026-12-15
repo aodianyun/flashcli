@@ -153,6 +153,7 @@ func NewFromConfig(cfg Config) *Server {
 		}, ManagerOptions{
 			MaxLoaded:     cfg.MaxLoaded,
 			GPU:           s.GPU,
+			Inspect:       s.inspectBundleCached,
 			ServeSettings: s.ServeSettings,
 			StatePath:     filepath.Join(paths.Home(), "flashserver", "models.json"),
 			StartTimeout:  s.startTimeout(),

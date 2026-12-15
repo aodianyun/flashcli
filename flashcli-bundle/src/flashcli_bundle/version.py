@@ -20,7 +20,9 @@ PROTOCOL_VERSION = 1
 #       private (AMD ROCm ``_rocm_sdk_libraries``) instead of reinstalling it.
 #   v7: serve OpenAI error contract (429 busy, fixed 500 text, 501 envelope),
 #       so existing venvs pick up the new host package on the next run.
-CACHE_SCHEMA_VERSION = 7
+#   v8: blocking /__flashcli/drain?wait=1 idle snapshot used by the scheduler
+#       drain path.
+CACHE_SCHEMA_VERSION = 8
 
 # Native model-runtime face (`frt_model_runtime_v1`). Mirrors
 # FRT_MODEL_RUNTIME_ABI_VERSION in FlashRT's runtime/include/flashrt/model_runtime.h.
