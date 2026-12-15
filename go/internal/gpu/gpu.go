@@ -40,6 +40,9 @@ type Device struct {
 	// UUID is the physical GPU UUID used for internal device identity. It is
 	// deliberately not exposed by the management API.
 	UUID string `json:"-"`
+	// CUDARaw is the raw driver-supported CUDA version (for example "13.1")
+	// from the static probe when available.
+	CUDARaw string `json:"-"`
 	// nvmlHandle is the NVML device handle for the in-process fast path. It is
 	// invalidated whenever the static snapshot is refreshed.
 	nvmlHandle uintptr
@@ -218,6 +221,7 @@ func Parse(out string) ([]Device, error) {
 		}
 		dev := Device{
 			Index: index, Name: strings.TrimSpace(fields[1]),
+			Vendor: "nvidia", Kind: "cuda",
 			MemoryTotal: total, MemoryUsed: used, MemoryFree: free,
 		}
 		if len(fields) >= 16 {
@@ -235,6 +239,9 @@ func Parse(out string) ([]Device, error) {
 		}
 		if len(fields) >= 17 {
 			dev.ComputeCap = optString(fields[16])
+			if dev.ComputeCap != "" {
+				dev.Accel = strings.ReplaceAll(dev.ComputeCap, ".", "")
+			}
 		}
 		if len(fields) >= 18 {
 			dev.UUID = optString(fields[17])

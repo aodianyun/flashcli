@@ -103,16 +103,11 @@ type Server struct {
 	// Inspect optionally overrides bundle admission metadata (tests).
 	Inspect func(string) (BundleInfo, error)
 
-	// Cached bundle admission metadata and static GPU identity. Dynamic GPU
-	// values stay fresh through Server.GPU; only slow-changing identity fields
-	// are cached with a refresh TTL.
-	inspectMu          sync.Mutex
-	inspectCache       map[string]bundleInfoCacheEntry
-	gpuStaticMu        sync.Mutex
-	gpuStaticAt        time.Time
-	gpuStaticTTL       time.Duration
-	gpuStaticProbe     func() *preflight.GpuInfo
-	gpuStaticInfoCache *preflight.GpuInfo
+	// Cached bundle admission metadata. Static GPU identity comes from the
+	// shared gpu probe (via preflight.DetectGPU) and is not cached here.
+	inspectMu      sync.Mutex
+	inspectCache   map[string]bundleInfoCacheEntry
+	gpuStaticProbe func() *preflight.GpuInfo
 
 	// Preload persists explicit disk-preload intent across restarts.
 	Preload *preloadStore

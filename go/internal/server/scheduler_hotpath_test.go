@@ -157,14 +157,11 @@ func TestInspectBundleCachedRevalidatesFileAndEnvironment(t *testing.T) {
 	if err := os.WriteFile(manifestPath, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var probeCalls atomic.Int64
 	var sigMu sync.Mutex
 	signature := "sm89-cu124"
 	setSig := func(v string) { sigMu.Lock(); signature = v; sigMu.Unlock() }
 	s := &Server{}
-	s.gpuStaticTTL = 10 * time.Millisecond
 	s.gpuStaticProbe = func() *preflight.GpuInfo {
-		probeCalls.Add(1)
 		sigMu.Lock()
 		sig := signature
 		sigMu.Unlock()
@@ -181,9 +178,6 @@ func TestInspectBundleCachedRevalidatesFileAndEnvironment(t *testing.T) {
 	}
 	if info1.Manifest != info2.Manifest {
 		t.Fatal("second inspect did not reuse cached manifest")
-	}
-	if got := probeCalls.Load(); got != 1 {
-		t.Fatalf("static gpu probe calls = %d, want 1 within TTL", got)
 	}
 
 	// Replace the local manifest with a different size/content/mtime.
@@ -203,18 +197,14 @@ func TestInspectBundleCachedRevalidatesFileAndEnvironment(t *testing.T) {
 		t.Fatalf("manifest cache did not revalidate after file change: min=%d same=%v", info3.MinVRAMMiB, info3.Manifest == info1.Manifest)
 	}
 
-	// Static GPU environment change after TTL must invalidate the derived entry.
+	// A static GPU environment change must invalidate the derived entry.
 	setSig("sm90-cu128")
-	time.Sleep(15 * time.Millisecond)
 	info4, err := s.inspectBundleCached(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info4.Manifest == info3.Manifest {
 		t.Fatal("manifest cache did not invalidate after static GPU environment change")
-	}
-	if probeCalls.Load() < 2 {
-		t.Fatalf("static gpu probe calls = %d, want refresh after TTL", probeCalls.Load())
 	}
 
 	s.invalidateBundleInfoCache(dir)
@@ -224,26 +214,6 @@ func TestInspectBundleCachedRevalidatesFileAndEnvironment(t *testing.T) {
 	}
 	if info5.Manifest == info4.Manifest {
 		t.Fatal("explicit invalidation did not drop cached manifest")
-	}
-}
-
-func TestGPUStaticInfoCachesAndRefreshes(t *testing.T) {
-	var calls atomic.Int64
-	s := &Server{}
-	s.gpuStaticTTL = 10 * time.Millisecond
-	s.gpuStaticProbe = func() *preflight.GpuInfo {
-		n := calls.Add(1)
-		return &preflight.GpuInfo{Vendor: "nvidia", Accel: "sm", GPUName: string(rune('0' + n))}
-	}
-	a := s.gpuStaticInfo()
-	b := s.gpuStaticInfo()
-	if a != b || calls.Load() != 1 {
-		t.Fatalf("static info not cached: same=%v calls=%d", a == b, calls.Load())
-	}
-	time.Sleep(15 * time.Millisecond)
-	c := s.gpuStaticInfo()
-	if c == a || calls.Load() != 2 {
-		t.Fatalf("static info did not refresh: same=%v calls=%d", c == a, calls.Load())
 	}
 }
 

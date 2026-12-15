@@ -13,8 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 )
@@ -212,96 +210,54 @@ func ParseEnvKey(name string) (EnvKey, error) {
 	}, nil
 }
 
-// detectGPUTTL bounds how long a DetectGPU result is reused. Detection costs
-// two nvidia-smi runs (seconds on some WSL hosts) and one serve start calls it
-// several times; the detected facts (model, compute capability, driver, CUDA
-// tag) do not change while a process runs, so a short reuse window is safe
-// for the long-lived daemon too. A variable so tests can disable reuse.
-var detectGPUTTL = 30 * time.Second
-
-var detectGPUCache struct {
-	mu   sync.Mutex
-	key  string
-	at   time.Time
-	info *GpuInfo
-	ok   bool
-}
-
-// detectGPUCacheKey covers every input that changes detection besides the
-// hardware itself: tool lookup (PATH) and the tag overrides.
-func detectGPUCacheKey() string {
-	return strings.Join([]string{
-		os.Getenv("PATH"),
-		os.Getenv("FLASHCLI_CUDA_TAG"),
-		os.Getenv("FLASHCLI_ROCM_TAG"),
-	}, "\x00")
-}
-
-// DetectGPU probes the host accelerator (NVIDIA first, then AMD on Linux).
-// It returns nil when no supported accelerator is available. The returned
-// vendor-neutral fields are the single source of truth for env-key selection.
-// Results (including "none") are reused for detectGPUTTL; each caller gets
-// its own copy.
+// DetectGPU converts the shared GPU monitor's inventory into the host
+// accelerator identity used for runtime env-key selection. It keeps no separate
+// cache: gpu.ProbeHost owns static metadata caching and invalidation.
 func DetectGPU() *GpuInfo {
-	key := detectGPUCacheKey()
-	c := &detectGPUCache
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.ok && c.key == key && time.Since(c.at) < detectGPUTTL {
-		return copyGpuInfo(c.info)
+	ctx := context.Background()
+	devices, err := gpu.ProbeHost(ctx)
+	if err == nil {
+		if info := gpuInfoFromDevices(ctx, devices); info != nil {
+			return info
+		}
 	}
-	info := detectGPUUncached()
-	c.key, c.at, c.info, c.ok = key, time.Now(), info, true
-	return copyGpuInfo(info)
+	if acc := gpu.DetectAMD(ctx); acc != nil {
+		return amdAcceleratorInfo(acc)
+	}
+	return nil
 }
 
-func copyGpuInfo(info *GpuInfo) *GpuInfo {
-	if info == nil {
-		return nil
+func gpuInfoFromDevices(ctx context.Context, devices []gpu.Device) *GpuInfo {
+	for _, d := range devices {
+		vendor := strings.ToLower(strings.TrimSpace(d.Vendor))
+		kind := strings.ToLower(strings.TrimSpace(d.Kind))
+		if vendor == "nvidia" || kind == "cuda" || (vendor == "" && kind == "") {
+			return nvidiaGpuInfo(ctx, d)
+		}
 	}
-	out := *info
-	return &out
-}
-
-func detectGPUUncached() *GpuInfo {
-	if info := detectNVIDIA(); info != nil {
-		return info
-	}
-	if acc := gpu.DetectAMD(context.Background()); acc != nil {
-		return &GpuInfo{
-			Vendor:     "amd",
-			Kind:       "rocm",
-			Accel:      acc.Accel,
-			RuntimeTag: acc.RuntimeTag,
-			OSName:     strings.ToLower(runtime.GOOS),
-			Arch:       normalizeArch(runtime.GOARCH),
-			GPUName:    acc.Model,
-			Driver:     acc.Driver,
+	for _, d := range devices {
+		vendor := strings.ToLower(strings.TrimSpace(d.Vendor))
+		kind := strings.ToLower(strings.TrimSpace(d.Kind))
+		if vendor == "amd" || kind == "rocm" {
+			return &GpuInfo{
+				Vendor:     "amd",
+				Kind:       "rocm",
+				Accel:      d.Accel,
+				RuntimeTag: d.RuntimeTag,
+				OSName:     strings.ToLower(runtime.GOOS),
+				Arch:       normalizeArch(runtime.GOARCH),
+				GPUName:    d.Name,
+				Driver:     d.DriverVersion,
+			}
 		}
 	}
 	return nil
 }
 
-// detectNVIDIA probes nvidia-smi; returns nil when unavailable.
-func detectNVIDIA() *GpuInfo {
-	path := gpu.SMIPath()
-	out, err := exec.Command(path, "--query-gpu=name,compute_cap,driver_version", "--format=csv,noheader").Output()
-	if err != nil {
-		return nil
-	}
-	line := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
-	if line == "" {
-		return nil
-	}
-	parts := strings.Split(line, ",")
-	if len(parts) < 2 {
-		return nil
-	}
-	name := strings.TrimSpace(parts[0])
-	sm := parseSM(strings.TrimSpace(parts[1]))
-	driver := ""
-	if len(parts) > 2 {
-		driver = strings.TrimSpace(parts[2])
+func nvidiaGpuInfo(ctx context.Context, d gpu.Device) *GpuInfo {
+	sm := strings.TrimSpace(d.Accel)
+	if sm == "" {
+		sm = parseSM(d.ComputeCap)
 	}
 	cuda := cudaTagFromEnv()
 	cudaRaw := ""
@@ -309,16 +265,25 @@ func detectNVIDIA() *GpuInfo {
 		// The env key describes what this machine can run, so prefer the
 		// driver's CUDA capability over the locally installed toolkit (nvcc
 		// is often whatever PyTorch ships and lags the driver).
-		cuda, cudaRaw = detectCudaVersionFromNvidiaSmi()
-	}
-	if cuda == "" {
-		cuda = detectCudaTagFromNvcc()
-	}
-	if cuda == "" {
-		if sm == "120" || sm == "110" {
-			cuda = "128"
-		} else {
-			cuda = "124"
+		cudaRaw = strings.TrimSpace(d.CUDARaw)
+		if cudaRaw == "" {
+			if raw, err := gpu.CUDAVersion(ctx); err == nil {
+				cudaRaw = strings.TrimSpace(raw)
+			}
+		}
+		cuda = strings.TrimSpace(d.RuntimeTag)
+		if cuda == "" && cudaRaw != "" {
+			cuda = cudaTagFromRaw(cudaRaw)
+		}
+		if cuda == "" {
+			cuda = detectCudaTagFromNvcc()
+		}
+		if cuda == "" {
+			if sm == "120" || sm == "110" {
+				cuda = "128"
+			} else {
+				cuda = "124"
+			}
 		}
 	}
 	return &GpuInfo{
@@ -332,8 +297,24 @@ func detectNVIDIA() *GpuInfo {
 		OSName:     strings.ToLower(runtime.GOOS),
 		Arch:       normalizeArch(runtime.GOARCH),
 		TorchIndex: TorchIndexForTag(cuda),
-		Driver:     driver,
-		GPUName:    name,
+		Driver:     strings.TrimSpace(d.DriverVersion),
+		GPUName:    strings.TrimSpace(d.Name),
+	}
+}
+
+func amdAcceleratorInfo(acc *gpu.Accelerator) *GpuInfo {
+	if acc == nil {
+		return nil
+	}
+	return &GpuInfo{
+		Vendor:     "amd",
+		Kind:       "rocm",
+		Accel:      acc.Accel,
+		RuntimeTag: acc.RuntimeTag,
+		OSName:     strings.ToLower(runtime.GOOS),
+		Arch:       normalizeArch(runtime.GOARCH),
+		GPUName:    acc.Model,
+		Driver:     acc.Driver,
 	}
 }
 
@@ -803,10 +784,6 @@ func cudaTagFromEnv() string {
 
 var nvccReleaseRe = regexp.MustCompile(`release\s+([0-9]+)\.([0-9]+)`)
 
-// nvidia-smi reports either "CUDA Version: 12.8" (older drivers) or
-// "CUDA UMD Version: 13.3" (610+).
-var smiCudaRe = regexp.MustCompile(`(?i)CUDA(?:\s+UMD)?\s+Version:\s*([0-9]+)\.([0-9]+)`)
-
 func detectCudaTagFromNvcc() string {
 	path, err := exec.LookPath("nvcc")
 	if err != nil {
@@ -823,27 +800,12 @@ func detectCudaTagFromNvcc() string {
 	return cudaTagFromVersion(m[1], m[2])
 }
 
-func detectCudaVersionFromNvidiaSmi() (tag, raw string) {
-	path := gpu.SMIPath()
-	out, err := exec.Command(path).Output()
-	if err != nil {
-		return "", ""
-	}
-	text := string(out)
-	if m := smiCudaRe.FindStringSubmatch(text); m != nil {
-		raw = m[1] + "." + m[2]
-	}
-	return parseCudaTagFromSmi(text), raw
-}
-
-// parseCudaTagFromSmi extracts the driver's maximum CUDA version from the
-// nvidia-smi banner.
-func parseCudaTagFromSmi(out string) string {
-	m := smiCudaRe.FindStringSubmatch(out)
-	if m == nil {
+func cudaTagFromRaw(raw string) string {
+	parts := strings.SplitN(strings.TrimSpace(raw), ".", 2)
+	if len(parts) != 2 {
 		return ""
 	}
-	return cudaTagFromVersion(m[1], m[2])
+	return cudaTagFromVersion(parts[0], parts[1])
 }
 
 func cudaTagFromVersion(major, minor string) string {
