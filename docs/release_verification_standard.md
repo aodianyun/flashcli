@@ -398,6 +398,16 @@ Rules:
   was broken in `vPREV`.
 - Drop internal churn, refactors with no visible effect, and test/doc-only work.
 - Verify each claim against the diff or a real run.
+- Author release notes and release reports as UTF-8 Markdown with no mojibake,
+  no C0 control characters other than newline/tab, and no `U+FFFD` replacement
+  characters. When authoring through a shell or API, write a UTF-8 file and
+  serialize it (for example as JSON); never interpolate Markdown through a
+  double-quoted PowerShell here-string, where backtick escapes drop characters
+  and inject control characters.
+- Keep notes and reports relevant and intelligible: no unrelated trivia,
+  unexplained internal shorthand, opaque filler, or untracked local artifact
+  paths/hashes. State that a build or check was performed locally unless the
+  artifact is an official release asset.
 - End with `.../compare/vPREV...vNEW`.
 
 ## 6. Artifacts and naming
@@ -450,6 +460,6 @@ Rules:
 - [ ] Windows installers were built by `release --target windows` on the released commit;
       `dist/windows-package.json` matches its SHA256 and records `install_smoke`.
 - [ ] `verify_release.sh --version X` passes (and `--mirror` for Gitee).
-- [ ] Release notes follow §5 on both hosts.
+- [ ] Release notes follow §5 on both hosts, including the UTF-8 and relevance rules.
 - [ ] Stable download links resolve.
 - [ ] The next development cycle starts from an updated `dev`.

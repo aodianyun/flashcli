@@ -1,6 +1,6 @@
 # flashserver: install and operations
 
-<p align="right"><strong>English</strong> · <a href="flashserver-install.zh-CN.md">简体中文</a></p>
+<p align="right"><strong>English</strong> · <a href="flashserver_install.zh-CN.md">简体中文</a></p>
 
 How to install, configure, run, and remove the resident scheduler. Start with
 [flashserver.md](flashserver.md) for the overview.
@@ -387,7 +387,7 @@ its jobs first (cached state resumes on the next install).
   or makes no progress for 90 seconds.
 - **Ports**: the daemon is local-only by default. LAN/public access needs mirrored
   networking and firewall ports — see
-  [flashserver-desktop.md](flashserver-desktop.md#startup-parameters-and-lan-access).
+  [flashserver_desktop.md](flashserver_desktop.md#startup-parameters-and-lan-access).
 
 ## Troubleshooting
 

@@ -129,7 +129,7 @@ class Dot:
 
 def flashcli_flow() -> None:
     g = Dot(
-        "flashcli-flow",
+        "flashcli_flow",
         L("flashcli 模型推理流程", "flashcli model inference flow"),
         L("ref → bundle 树 → 权重 / venv / CUDA → bundle 进程内推理",
           "ref → bundle tree → weights / venv / CUDA → inference inside the bundle"),
@@ -210,7 +210,7 @@ def flashcli_flow() -> None:
 
 def app_lifecycle() -> None:
     g = Dot(
-        "app-lifecycle",
+        "app_lifecycle",
         L("应用安装与配置流程", "Application install and setup flow"),
         L("install → prepare → setup → ready；应用只调用 /v1，不拥有模型启停",
           "install → prepare → setup → ready; apps call /v1 and never own model start/stop"),
@@ -287,7 +287,7 @@ def app_lifecycle() -> None:
 
 def gateway_flow() -> None:
     g = Dot(
-        "flashserver-gateway-flow",
+        "flashserver_gateway_flow",
         L("flashserver 网关与模型调度流程", "flashserver gateway and model scheduling flow"),
         L("/v1 请求 → 路由 / 模型选择 → 磁盘与 capability 门禁 → 调度 → 代理 / 释放",
           "/v1 request → route / model selection → disk and capability gates → schedule → proxy / release"),
@@ -375,7 +375,7 @@ def gateway_flow() -> None:
 
 def flashhub_flow() -> None:
     g = Dot(
-        "flashhub-flow",
+        "flashhub_flow",
         L("FlashHub bundle 与权重获取 / 缓存流程", "FlashHub bundle and weights fetch / cache flow"),
         L("发布 → repo index → bundle 树 → venv / 权重 → 本地缓存；离线优先",
           "publish → repo index → bundle tree → venv / weights → local cache; offline first"),

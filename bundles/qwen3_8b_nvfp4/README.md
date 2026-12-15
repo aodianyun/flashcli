@@ -52,7 +52,7 @@ Full flags: `flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0 --help` · `flash
 | `--max-seq` | `2048` | KV / context length budget. |
 | `--max-q-seq` | `128` | Max prefill chunk size. |
 | `--model-name` | `qwen3` | OpenAI API model id exposed by serve. |
-| `--warmup-preset` | `auto` | Warmup bucket preset: auto|short|all|none. |
+| `--warmup-preset` | `auto` | Warmup bucket preset: auto \| short \| all \| none. |
 | `--warmup` | `32:128,128:256` | Extra CUDA graph warmup shapes (batch:seq,...). |
 
 Build/release: [BUILD.md](BUILD.md).

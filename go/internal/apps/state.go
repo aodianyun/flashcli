@@ -98,7 +98,7 @@ func PublicInstalled(installed map[string]AppState) map[string]AppState {
 	return out
 }
 
-// Application states (see docs/plans/application_install_plan.md).
+// Application states.
 const (
 	StatePlanned     = "planned"
 	StateInstalling  = "installing"

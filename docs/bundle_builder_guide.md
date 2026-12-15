@@ -283,7 +283,7 @@ bundles/pi05_libero/dist/
 | Docker cu124 | — | — |
 | Docker cu130 | 25.10-py3 | 25.10-py3 |
 
-Details: [runtime-matrix.md](runtime-matrix.md).
+Details: [runtime_matrix.md](runtime_matrix.md).
 
 ---
 

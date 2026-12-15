@@ -181,7 +181,7 @@ type InstallResult struct {
 // once would fight over disk.
 var installMu sync.Mutex
 
-// Install runs the flow from docs/plans/application_install_plan.md.
+// Install runs the application install flow.
 func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOptions) (InstallResult, error) {
 	installMu.Lock()
 	defer installMu.Unlock()

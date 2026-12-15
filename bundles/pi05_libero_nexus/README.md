@@ -45,7 +45,7 @@ Full flags: `flashcli run flashcli-bundle/pi05_libero_nexus:1.0.3 --help` · `fl
 | `--image` | — | Comma-separated RGB image paths (one per view). |
 | `--state` | — | Comma-separated proprio state (defaults to zeros). |
 | `--num-views` | `2` | Number of camera views. |
-| `--stage-plan` | `full` | Nexus stage plan: full | context_action. |
+| `--stage-plan` | `full` | Nexus stage plan: full \| context_action. |
 
 ### `serve`
 
@@ -54,7 +54,7 @@ Full flags: `flashcli run flashcli-bundle/pi05_libero_nexus:1.0.3 --help` · `fl
 | `--host` | `127.0.0.1` | HTTP bind host. |
 | `--port` | `8080` | HTTP bind port. |
 | `--num-views` | `2` | Number of camera views. |
-| `--stage-plan` | `full` | Nexus stage plan: full | context_action. |
+| `--stage-plan` | `full` | Nexus stage plan: full \| context_action. |
 | `--warmup-prompt` | `pick up the red block and place it in the tray` | Prompt for the optional warmup tick. |
 
 Build/release: [BUILD.md](BUILD.md).

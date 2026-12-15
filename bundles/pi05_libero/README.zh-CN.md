@@ -52,7 +52,7 @@ flashcli run flashcli-bundle/pi05_libero:1.0.6 \
 | `--prompt` | `pick up the red block and place it in the tray` | 任务指令 |
 | `--image` | — | 逗号分隔的 RGB 路径（每路相机一张） |
 | `--num-views` | `2` | 相机路数 |
-| `--hardware` | `auto` | FlashRT 后端 |
+| `--hardware` | `auto` | FlashRT 后端（`rtx_sm89`、`rtx_sm120`、`thor` 等） |
 | `--autotune` | `3` | CUDA graph 调优次数（`0` 关闭） |
 | `--use-fp8` | 开启 | 支持时使用 FP8 权重 |
 | `--config` | `pi05` | FlashRT 配置名 |

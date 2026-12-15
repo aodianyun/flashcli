@@ -19,18 +19,17 @@
 | [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) | 维护者 | **权威** 发布门禁、版本号、资产、发布、说明与发布后检查 |
 | [images/](images/) | 所有人 | 架构图与流程图：手工排版总览 SVG、Graphviz `.dot` 流程源文件、渲染后的 SVG/PNG |
 | [flashserver.zh-CN.md](flashserver.zh-CN.md) | 用户 | **从这里开始**：本地服务概览、流程图、快速开始、文档索引 |
-| [flashserver-install.zh-CN.md](flashserver-install.zh-CN.md) | 用户 / 管理员 | 安装、配置、端口、磁盘、生命周期、卸载、排障 |
-| [flashserver-desktop.zh-CN.md](flashserver-desktop.zh-CN.md) | 用户 | 桌面客户端功能、模型生命周期、启动参数、局域网访问 |
+| [flashserver_install.zh-CN.md](flashserver_install.zh-CN.md) | 用户 / 管理员 | 安装、配置、端口、磁盘、生命周期、卸载、排障 |
+| [flashserver_desktop.zh-CN.md](flashserver_desktop.zh-CN.md) | 用户 | 桌面客户端功能、模型生命周期、启动参数、局域网访问 |
 | [shared_runtime_agent.zh-CN.md](shared_runtime_agent.zh-CN.md) | 集成方 / 维护者 | 共享 flashserver 运行时、setup/Agent 分工、控制 API、安装包与安全 |
 | [release_assets.zh-CN.md](release_assets.zh-CN.md) | 维护者 / 集成方 | 发布安装包、内嵌包、证据与上传命令 |
 | [installer_usage.zh-CN.md](installer_usage.zh-CN.md) | 用户 / 集成方 | Windows/Linux 桌面端安装、宿主内嵌、控制 API、卸载 |
-| [flashserver-api.zh-CN.md](flashserver-api.zh-CN.md) | 集成方 | flashserver 对外 HTTP API 完整参考：网关、管理面、图像/视频/音频生成（含 `openai.audios`/`openai.music` 任务）、ASR/TTS/音频分离/视频擦除/OCR、调度与错误；schema 见 openapi.yaml |
+| [flashserver_api.zh-CN.md](flashserver_api.zh-CN.md) | 集成方 | flashserver 对外 HTTP API 完整参考：网关、管理面、图像/视频/音频生成（含 `openai.audios`/`openai.music` 任务）、ASR/TTS/音频分离/视频擦除/OCR、调度与错误；schema 见 openapi.yaml |
 | [../go/internal/server/openapi.yaml](../go/internal/server/openapi.yaml) | 集成方 | **权威** HTTP 契约（嵌入并通过 `/openapi.yaml` 提供） |
 | [environment.zh-CN.md](environment.zh-CN.md) | 用户 | Go host 读取的环境变量、镜像、缓存路径 |
 | [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) | 集成方 | bundle ref 语法 + 终端用户运行时流程 |
 | [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) | bundle 作者 | **权威** manifest、entry、`.so`、FlashHub 布局 |
 | [app_manifest_standard.zh-CN.md](app_manifest_standard.zh-CN.md) | 应用作者 / 集成方 | **权威** FlashHub 应用 manifest（v1）：字段、安装命令、默认模型（model id） |
-| [plans/application_install_plan.zh-CN.md](plans/application_install_plan.zh-CN.md) | 维护者 | flashserver/desktop 应用安装流程、状态机、回滚、API、里程碑 |
 | [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) | bundle 作者 | `entry.kind` 后端、原生进程/`.so` 契约、conformance |
 | [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) | bundle 作者 | **权威** OpenAI/Anthropic serve 对接：能力、`ServeEngine`、端点输入输出 |
 | [bundle_asr_standard.zh-CN.md](bundle_asr_standard.zh-CN.md) | bundle 作者 | ASR 分类补充：OpenAI 形状转写、能力声明、说话人分离、限制 |
@@ -50,9 +49,9 @@
 | [plans/model_scheduling_optimization_plan.zh-CN.md](plans/model_scheduling_optimization_plan.zh-CN.md) | 维护者 | 后续模型亲和/老化调度策略（仅讨论） |
 | [architecture.zh-CN.md](architecture.zh-CN.md) | 贡献者 | 运行时流程、本地服务栈、host 与 bundle、缓存、目录布局 |
 | [module_layers.zh-CN.md](module_layers.zh-CN.md) | 贡献者 | host / infer / protocol 归属与 Go 包地图 |
-| [plans/flashhub-download-reliability.zh-CN.md](plans/flashhub-download-reliability.zh-CN.md) | 贡献者 | FlashHub Bundle 校验、重试、临时文件清理及其限制 |
+| [plans/flashhub_download_reliability_plan.zh-CN.md](plans/flashhub_download_reliability_plan.zh-CN.md) | 贡献者 | FlashHub Bundle 校验、重试、临时文件清理及其限制 |
 | [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md) | 维护者 | bundle 构建、多 CUDA 矩阵发布、FlashHub 上传 |
-| [runtime-matrix.zh-CN.md](runtime-matrix.zh-CN.md) | 维护者 | SM × CUDA × Python 发布矩阵 |
+| [runtime_matrix.zh-CN.md](runtime_matrix.zh-CN.md) | 维护者 | SM × CUDA × Python 发布矩阵 |
 | [archive/bundle_manifest_v3.zh-CN.md](archive/bundle_manifest_v3.zh-CN.md) | 历史 | 已归档的 v3 manifest 参考（非当前规范） |
 
 各 bundle 的命令、参数与构建文档：[`bundles/`](../bundles/README.zh-CN.md)。
@@ -84,7 +83,7 @@
   [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md)。
 - **维护者 / 贡献者** —— [architecture.zh-CN.md](architecture.zh-CN.md) →
   [module_layers.zh-CN.md](module_layers.zh-CN.md) →
-  [FlashHub 下载可靠性](plans/flashhub-download-reliability.zh-CN.md) →
+  [FlashHub 下载可靠性](plans/flashhub_download_reliability_plan.zh-CN.md) →
   [testing_standard.zh-CN.md](testing_standard.zh-CN.md) →
   [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md) →
   [logging_standard.zh-CN.md](logging_standard.zh-CN.md) →

@@ -1,6 +1,6 @@
 # flashserver 对外 HTTP API（OpenAI 兼容）
 
-<p align="right"><a href="flashserver-api.md">English</a> · <strong>简体中文</strong></p>
+<p align="right"><a href="flashserver_api.md">English</a> · <strong>简体中文</strong></p>
 
 > 适用版本：`1.2.1.20261215`
 > 适用对象：通过 HTTP 调用 flashserver 的应用、SDK、桌面端与运维脚本。  
@@ -510,7 +510,7 @@ response.function_call_arguments.done
 response.completed / response.failed
 ```
 
-`finish_reason == "length"` 时 `status` 为 `incomplete`。
+`finish_reason == "length"` 时 `status` 为 `"incomplete"`。
 
 #### 后台响应子路由
 
@@ -2405,6 +2405,6 @@ OpenAI SDK 默认会重试 `429`/`5xx` 并遵守 `Retry-After`。
 - [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md) — 视频生成标准
 - [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md) — 视频擦除标准
 - [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md) — OCR 标准
-- [flashserver-desktop.zh-CN.md](flashserver-desktop.zh-CN.md) — 桌面端与启动参数
+- [flashserver_desktop.zh-CN.md](flashserver_desktop.zh-CN.md) — 桌面端与启动参数
 - [device_identity_spec.zh-CN.md](device_identity_spec.zh-CN.md) — 设备身份
 - [`openapi.yaml`](../go/internal/server/openapi.yaml) — 权威 OpenAPI 契约

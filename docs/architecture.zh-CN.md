@@ -10,17 +10,17 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 
 ## 架构图与流程图
 
-![flashcli 系统架构](images/architecture-overview.zh-CN.svg)
+![flashcli 系统架构](images/architecture_overview.zh-CN.svg)
 
 系统总览刻意保持概览；其他图都是**步骤级**：输入、决策、分支、状态转换、错误/重试路径，以及每一步触及的组件。样式要求见 [CONTRIBUTING.md → Architecture and flow diagrams](../CONTRIBUTING.md#architecture-and-flow-diagrams)。
 
 | 图 | 内容 |
 |---|---|
-| [系统总览](images/architecture-overview.zh-CN.svg) · [PNG](images/architecture-overview.zh-CN.png) | 客户端（桌面端、已安装应用、CLI）、flashserver 模块（网关、调度、管理、应用、系统/GPU）、flashcli 执行、Model Bundle + FlashRT、共享缓存、FlashHub、权重源 |
-| [flashcli 模型推理流程](images/flashcli-flow.zh-CN.svg) · [PNG](images/flashcli-flow.zh-CN.png) | `EnsureBundle`（本地 / 标记 / 同步）、manifest + preflight、权重、venv、CUDA userland、`inferexec`、bundle 内 `load`/`predict`/`build_app`；原生与 script 入口见侧注 |
-| [应用安装与配置流程](images/app-lifecycle.zh-CN.svg) · [PNG](images/app-lifecycle.zh-CN.png) | manifest/平台、AlreadyReady、`planned → install 命令 → preparing → prepared → configuring → ready`、`setup_error`、卸载/清理模型、桌面端角色；应用不拥有模型启停 |
-| [flashserver 网关与模型调度](images/flashserver-gateway-flow.zh-CN.svg) · [PNG](images/flashserver-gateway-flow.zh-CN.png) | 认证、路由归属、模型选择、磁盘/preload 与 capability 门禁、`Acquire`、`planLocked`/`placementFor`（`max_loaded=0`、runtime cell、显存 + headroom、GPU 数量、CPU 兜底、LRU/队列）、resident 启动/健康、lease、代理、释放 |
-| [FlashHub bundle 与权重获取/缓存](images/flashhub-flow.zh-CN.svg) · [PNG](images/flashhub-flow.zh-CN.png) | build → pack → validate → 人工上传、repo index、`EnsureBundle`（标记复用 vs 同步）、venv/preflight、权重下载/就绪、本地缓存与离线规则 |
+| [系统总览](images/architecture_overview.zh-CN.svg) · [PNG](images/architecture_overview.zh-CN.png) | 客户端（桌面端、已安装应用、CLI）、flashserver 模块（网关、调度、管理、应用、系统/GPU）、flashcli 执行、Model Bundle + FlashRT、共享缓存、FlashHub、权重源 |
+| [flashcli 模型推理流程](images/flashcli_flow.zh-CN.svg) · [PNG](images/flashcli_flow.zh-CN.png) | `EnsureBundle`（本地 / 标记 / 同步）、manifest + preflight、权重、venv、CUDA userland、`inferexec`、bundle 内 `load`/`predict`/`build_app`；原生与 script 入口见侧注 |
+| [应用安装与配置流程](images/app_lifecycle.zh-CN.svg) · [PNG](images/app_lifecycle.zh-CN.png) | manifest/平台、AlreadyReady、`planned → install 命令 → preparing → prepared → configuring → ready`、`setup_error`、卸载/清理模型、桌面端角色；应用不拥有模型启停 |
+| [flashserver 网关与模型调度](images/flashserver_gateway_flow.zh-CN.svg) · [PNG](images/flashserver_gateway_flow.zh-CN.png) | 认证、路由归属、模型选择、磁盘/preload 与 capability 门禁、`Acquire`、`planLocked`/`placementFor`（`max_loaded=0`、runtime cell、显存 + headroom、GPU 数量、CPU 兜底、LRU/队列）、resident 启动/健康、lease、代理、释放 |
+| [FlashHub bundle 与权重获取/缓存](images/flashhub_flow.zh-CN.svg) · [PNG](images/flashhub_flow.zh-CN.png) | build → pack → validate → 人工上传、repo index、`EnsureBundle`（标记复用 vs 同步）、venv/preflight、权重下载/就绪、本地缓存与离线规则 |
 
 总览是手工排版 SVG；所有流程图由 `images/<name>.<lang>.dot` 的 Graphviz 源生成，`.dot` 是权威源文件。重建命令：`python scripts/gen_architecture_diagrams.py`，然后 `dot -Tsvg <name>.<lang>.dot -o <name>.<lang>.svg`、`dot -Tpng -Gdpi=110 <name>.<lang>.dot -o <name>.<lang>.png`。样式要求见 [CONTRIBUTING.md → Architecture and flow diagrams](../CONTRIBUTING.md#architecture-and-flow-diagrams)。
 
@@ -49,6 +49,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 | **`flashcli-bundle`**（协议） | 主机（build/开发） | `flashcli-bundle/` 源码 |
 | **`flashcli-bundle[infer]`** | 仅 bundle venv | `venv.Ensure` → pip（`FLASHCLI_BUNDLE_PIP_SPEC` / repo / 本地 checkout） |
 | 推理栈（torch、transformers…） | `~/.flashcli/runtimes/<id>/venv/` | `flashcli-bundle.json` → `python_dependencies` |
+| Bundle venv infer 入口 | 同一个 bundle venv | `python -m flashcli_bundle.infer` — **不**使用 host 包 |
 
 **依赖隔离：** 主机除 `flashcli-bundle[infer]` 与 manifest `python_dependencies` 外不向 bundle venv 安装任何东西。权重下载仅在**主机**执行；bundle infer 子进程只解析缓存或 bundle 本地路径（`HF_HUB_OFFLINE=1`）。
 

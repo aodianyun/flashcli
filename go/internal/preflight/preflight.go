@@ -694,7 +694,7 @@ func TorchIndexForTag(tag string) string {
 // NVIDIA keeps the historical cu124/cu128 mapping; AMD maps rocm{XY} to its
 // PyTorch index name (rocm6.3, rocm7.2, rocm10.2, ...). The host tag always
 // encodes a single-digit minor ({major}{minor}), so a real minor >= 10 must pin
-// a dotted index in python_dependencies instead; see docs/runtime-matrix.md.
+// a dotted index in python_dependencies instead; see docs/runtime_matrix.md.
 func TorchIndexForRuntime(vendor, tag string) string {
 	tag = strings.TrimSpace(tag)
 	if strings.EqualFold(vendor, "amd") {

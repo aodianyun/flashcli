@@ -167,13 +167,13 @@ affinity + 自适应老化。
 | 5 | 只有 submit 占槽；状态/列表/下载/取消不占槽 | `gating.py`、`openai_realtime.py` | §1.3/§4 | gate 测试 |
 | 6 | flashserver 无推理队列；基于新鲜 health 快照 fast-fail | `gateway.go`、`manager.go` | spec §7.1 | `health_test.go` |
 | 7 | placement 等待与推理等待拆分；`queue_timeout_seconds` 只是 placement 别名 | `server.go`、`config.go`、`scheduler.go` | spec §9、`environment` | `config_test.go`、`health_test.go`、`test_serve_protocol_matrix.py` |
-| 8 | 只接受 Python engine；script/native 在启动前返回 `400 model_not_servable` | `manager.go`、`gateway.go` | `flashserver-api`、spec §7.1 | `gateway_errors_test.go` |
-| 9 | 不占槽请求默认 30s 上限，超时 `504 request_timeout`；门控路由豁免 | `gateway.go` | `flashserver-api`、spec §7.1 | `health_test.go` |
+| 8 | 只接受 Python engine；script/native 在启动前返回 `400 model_not_servable` | `manager.go`、`gateway.go` | `flashserver_api`、spec §7.1 | `gateway_errors_test.go` |
+| 9 | 不占槽请求默认 30s 上限，超时 `504 request_timeout`；门控路由豁免 | `gateway.go` | `flashserver_api`、spec §7.1 | `health_test.go` |
 | 10 | idle 包含除 `/health`、`/v1/models*` 外的在途 HTTP 和打开的 realtime WS；`/health` 暴露 `state`/`idle`/`in_flight_requests` | `gating.py`、`app.py` | §1.3 | `test_serve_gate_queue.py` |
 | 11 | drain 握手：标记 draining、等 lease、child drain、等 idle、停止；取消时 resume | `scheduler.go` | spec §7.1 | `scheduler_drain_test.go` |
 | 12 | drain 可撤销：idle 遇到新请求 resume；preempt 没有等待者 resume；新 WS 1013 | `scheduler.go`、`gating.py` | spec §7.1、§1.3 | `scheduler_drain_test.go`、gate 测试 |
 | 13 | busy 抢占：60s 饥饿/冷却/最小驻留，`readyAt` 服务窗口，不打断 in-flight | `scheduler.go` | spec §7.1 | `scheduler_drain_test.go` |
-| 14 | 普通 unload 等待 lease 和 serve host 后台工作；force 立即 | `preload.go` | `flashserver-api` unload | `health_test.go` |
+| 14 | 普通 unload 等待 lease 和 serve host 后台工作；force 立即 | `preload.go` | `flashserver_api` unload | `health_test.go` |
 | 15 | realtime 连接持有 lease 并计入 in-flight；只有 `response.create` 占槽；不支持自定义 WS | `serveRealtime`、`openai_realtime.py`、`gating.py` | §4、spec §7.1 | realtime/gate 测试 |
 | 16 | 启动打印生效调度配置；每次决策一行日志，不按轮询/lease 刷屏 | `server.go`、`scheduler.go` | spec §11 | `server_log_test.go`、`dev` |
 | 17 | `dev` + 定向集成覆盖基线 | — | `AGENTS.md`、`testing_standard` | `test.sh dev`、integration |

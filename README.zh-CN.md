@@ -110,9 +110,9 @@ flashcli-desktop-linux-amd64.deb            Linux 桌面端 + 共享运行时
 [docs/release_assets.zh-CN.md](docs/release_assets.zh-CN.md)。
 
 然后打开 `http://localhost:8790/`。概述：[docs/flashserver.zh-CN.md](docs/flashserver.zh-CN.md) ·
-安装运维：[docs/flashserver-install.zh-CN.md](docs/flashserver-install.zh-CN.md) ·
-桌面客户端：[docs/flashserver-desktop.zh-CN.md](docs/flashserver-desktop.zh-CN.md) ·
-API：[docs/flashserver-api.zh-CN.md](docs/flashserver-api.zh-CN.md)。
+安装运维：[docs/flashserver_install.zh-CN.md](docs/flashserver_install.zh-CN.md) ·
+桌面客户端：[docs/flashserver_desktop.zh-CN.md](docs/flashserver_desktop.zh-CN.md) ·
+API：[docs/flashserver_api.zh-CN.md](docs/flashserver_api.zh-CN.md)。
 
 ---
 
