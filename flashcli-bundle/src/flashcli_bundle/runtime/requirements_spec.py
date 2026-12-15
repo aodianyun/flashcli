@@ -407,8 +407,20 @@ def _probe_python_argv(python: Path | str) -> list[str]:
     return [str(python), "-I"]
 
 
+_PURELIB_CACHE: dict[str, Path] = {}
+
+
 def venv_purelib(python: Path | str) -> Path | None:
-    """Return the bundle venv ``site-packages`` directory (``sysconfig``-accurate)."""
+    """Return the bundle venv ``site-packages`` directory (``sysconfig``-accurate).
+
+    A found directory is cached per interpreter path for the life of the
+    process: activation asks for it many times and each probe is a Python
+    subprocess. A miss is not cached, so a venv created later is still found.
+    """
+    key = str(python)
+    cached = _PURELIB_CACHE.get(key)
+    if cached is not None and cached.is_dir():
+        return cached
     import subprocess
 
     proc = subprocess.run(
@@ -421,7 +433,10 @@ def venv_purelib(python: Path | str) -> Path | None:
     if proc.returncode != 0:
         return None
     site = Path(proc.stdout.strip())
-    return site if site.is_dir() else None
+    if not site.is_dir():
+        return None
+    _PURELIB_CACHE[key] = site
+    return site
 
 
 def _module_candidates_for_spec(spec: str) -> list[str]:

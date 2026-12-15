@@ -78,6 +78,9 @@ def activate_bundle_core(
                 bundle_root=bundle_root, python=pip_python
             )
         )
+        # A satisfied stack is checked once: every check probes each
+        # dependency in a subprocess (torch-index wheels import torch), so a
+        # second pass only re-verifies what nothing has changed since.
         if force_python or not satisfied:
             if not quiet:
                 print(
@@ -90,17 +93,17 @@ def activate_bundle_core(
                 quiet=quiet,
                 force=force_python,
             )
-        if pip_python and not bundle_python_stack_satisfied(
-            bundle_root=bundle_root, python=pip_python
-        ):
-            if not quiet:
-                print("Retrying bundle dependency install ...")
-            repair_bundle_python_stack(
-                bundle_root=bundle_root,
-                torch_index=torch_index,
-                python=pip_python,
-                quiet=quiet,
-            )
+            if pip_python and not bundle_python_stack_satisfied(
+                bundle_root=bundle_root, python=pip_python
+            ):
+                if not quiet:
+                    print("Retrying bundle dependency install ...")
+                repair_bundle_python_stack(
+                    bundle_root=bundle_root,
+                    torch_index=torch_index,
+                    python=pip_python,
+                    quiet=quiet,
+                )
 
     ensure_bundle_importable(bundle, gpu=gpu)
     return bundle_root
