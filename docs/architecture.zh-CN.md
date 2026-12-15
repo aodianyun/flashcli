@@ -71,7 +71,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 | 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理 |
 | 清理路径选择 + 删除 | `host.RefPaths`、`host.RuntimePaths`、`host.OrphanPaths`、`host.AllDataPaths`、`host.SharedCachePaths`、`host.RemovePaths` | `flashcli bundle clean`、`flashcli cache clean` | `/api/v1/models/clean`、`/api/v1/storage/clean` |
 | 删除模型缓存 | `host.RemoveCachedRef` | `bundle clean` 语义 | `/api/v1/models/clean` |
-| GPU / 系统探测 | `gpu.*`、`preflight.*`、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、`/api/v1/system` |
+| GPU / 系统探测 | `gpu.Monitor`/`gpu.ProbeHost`（进程内 NVML 快路径、进程回退、静态元数据缓存 + 动态值实时查询）、`preflight.*`、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、scheduler inventory、`/api/v1/system`、设备/GPU 遥测 |
 
 规则：
 
@@ -81,6 +81,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 - **Serve 子进程**的日志命名/尾部读取统一用 `modelrun.LogName`/`modelrun.TailLines`，就绪等待统一用 `modelrun.WaitHealthy`。日志目录固定为 `~/.flashcli/logs/serve`（配置 `log_dir` 可覆盖），daemon 的 `/api/v1/logs` 读取同一路径。
 - **应用安装/配置/状态判定**只在 `apps`（`Service.Manifest`、`Service.Installed`、`Service.Status`、`Registry`）实现，daemon 和桌面端不得各自推导。
 - **就绪由 pull 证明**：`host.ModelReady` 是唯一的本地缓存就绪判断，由 `host.Pull` 强制执行。应用安装/预加载只能调用 pull，不得另写就绪判断。
+- **GPU 遥测统一为一个 probe 服务**：scheduler placement、Manager 准入、设备/GPU 状态、系统快照和 GPU 历史都走共享的 `gpu.Monitor` 路径。动态显存每次重新查询；只有慢变化的静态元数据会缓存，并带刷新和设备变化失效机制。不要在 `go/internal/server` 为不同端点另写 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用。
 - **flashserver 是桌面的权威数据源**：桌面是纯 HTTP 客户端，应用/模型/安装/任务数据只在内存中用于展示，不得持久化自己的副本；只保存客户端连接/UI 偏好（`settings.json`、`api-url.txt`、`distro.txt`）。操作后和重连时从 `/api/v1/*` 刷新。
 - **对外只有一个模型标识**：所有 flashserver 请求/响应字段、应用 manifest/配置、任务目标、调度行、日志选择器都使用 FlashHub **model id**（`namespace/model[:version]`）。解析后的 bundle ref 只在内部使用，`/v1` 和管理端模型操作都拒绝它；模型列表 payload（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）是唯一允许暴露 bundle ref 的 API 接口，字段为仅用于展示的 `bundle_ref`，且不得作为输入接受。CLI 是 bundle 开发/测试工具：`run`/`serve`/`pull`/`bundle sync`/`bundle clean` 接受 bundle ref 或本地路径，不解析 model id；`models list`/`models show` 只显示 bundle ref，CLI 没有 `app` 命令。本地映射为 `(model_name, version, device_tag) -> bundle_ref`：不带版本表示 latest，带版本精确匹配，一个身份只有一个 active ref，`repo` 只是高级解析 hint；preload 本地优先，clean 按版本（不带版本删所有版本），resync 可替换同一身份的 ref。
 - **隔离**：daemon 可以用 Launcher/Stopper 包装共享服务（例如带 owner 的 Manager 准入），但生命周期逻辑仍在 `apps`；CLI 不得另写一份。

@@ -520,17 +520,29 @@ the job reaches a terminal state.
 - flashserver only starts and serves Python **engine** entries. Script and native
   serve entries are rejected with `400 model_not_servable`; use the CLI for those
   deployment shapes.
-- Idle stop and LRU eviction probe the child `/health` before stopping a model.
-  Only `state: "idle"` (no gated task, no queued task, and no in-flight request,
-  including non-gated ones) allows a stop. The scheduler then calls
-  `POST /__flashcli/drain`, waits for `/health.idle`, and only then stops the
-  process; if a lease appears or the host is not idle, it calls
-  `POST /__flashcli/resume` and keeps the model. New HTTP requests that arrive
+- Idle stop and LRU eviction drain the child before stopping a model. Only an
+  idle child (`state: "idle"`, no gated task, no queued task, and no in-flight
+  request including non-gated ones) allows a stop. The scheduler marks the
+  resident draining, waits for scheduler leases with an event-driven wake (new
+  requests wait and cancel the drain), then calls
+  `POST /__flashcli/drain?wait=1&timeout_ms=<drainIdleWait>` and stops the
+  process only when the returned snapshot is idle; if a lease appears or the
+  host is not idle, it calls `POST /__flashcli/resume` and keeps the model. A
+  lease release, drain cancellation, or resident state change wakes waiters
+  immediately without a fixed polling interval. New HTTP requests that arrive
   while a model is draining wait for the stop call, then start the model again;
   they are not answered with `503`. New WebSocket sessions are closed with
   `1013` if they reach a child that is still draining. Force unload skips
-  drain and the probe. An older child without the drain endpoint falls back to the normal
+  drain and the probe. A child that ignores the wait parameter (or returns the
+  legacy drain response) falls back to bounded `/health` probes with exponential
+  backoff, and a host without the drain endpoint falls back to the normal
   lease-guarded stop.
+- Ready residents take the fast lease path: a request for a resident in
+  `ready`/`busy` state increments its lease and returns without manifest
+  inspection, GPU inventory probes, or disk/preload checks. Admission metadata
+  is cached per bundle ref and validated against the local manifest file
+  identity (size/mtime) and the selected GPU environment; pull/resync/clean
+  explicitly invalidate the cache.
 
 ## 8. Resource contract
 
@@ -570,9 +582,15 @@ Optional:
 
 ### 8.2 Scheduler placement (host-only)
 
-1. Enumerate visible devices: NVIDIA dGPUs via `nvidia-smi`, AMD GPUs via
+1. Enumerate visible devices: NVIDIA dGPUs via in-process NVML (with a
+   `nvidia-smi` process fallback), AMD GPUs via sysfs plus
    `amd-smi`/`rocminfo` on native Linux, and CPU/RAM via the host/cgroup
-   limits. AMD WSL and Windows-native execution are out of scope.
+   limits. Dynamic memory is read fresh for every placement decision; static
+   GPU metadata (identity, total memory, compute capability, driver/runtime
+   tags) is cached with a bounded refresh TTL and invalidated when a dynamic
+   probe sees device changes or fails. The scheduler, device API, GPU status,
+   and telemetry sampler share the same GPU probe module. AMD WSL and
+   Windows-native execution are out of scope.
 2. Build runtime-compatible candidates for each device and the CPU. A device
    only matches a cell with the same vendor and accelerator architecture (for
    example `gfx1151` never runs a `gfx942` cell).
@@ -598,7 +616,11 @@ Optional:
 7. No candidate: `503 no_placement` (`no_compatible_runtime` or
    `resource_exhausted`).
 8. Idle LRU eviction stops residents with no leases; it never deletes assets and
-   never evicts a busy model. All production residents are **scheduler-owned**:
+   never evicts a busy model. After eviction the waiting request re-probes the
+   fresh dynamic inventory immediately and is admitted as soon as the freed
+   VRAM is visible, using a short bounded retry/backoff instead of a fixed
+   grace sleep; if capacity does not appear it enters the normal placement
+   queue. All production residents are **scheduler-owned**:
    apps only prepare disk assets and the model page does not start processes, so
    idle stop applies to every resident without a lease. There is no app/model
    owner that keeps a resident alive.
