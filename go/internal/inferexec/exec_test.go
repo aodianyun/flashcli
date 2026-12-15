@@ -20,12 +20,13 @@ func TestBuildEnvStripsAndSets(t *testing.T) {
 		"PYTHONSAFEPATH=1",
 		"HF_HUB_OFFLINE=0",
 		"FLASHCLI_RUNTIME_ID=stale",
+		"FLASHCLI_STARTUP_T0_MS=1",
 		"FOO=bar",
 	}
 	env := BuildEnv(base, "b-local-abc", "/bundle", "/rt/venv")
 	joined := strings.Join(env, "\n")
 
-	for _, banned := range []string{"PYTHONPATH=", "PYTHONSAFEPATH=", "FLASHCLI_RUNTIME_ID=stale", "HF_HUB_OFFLINE=0"} {
+	for _, banned := range []string{"PYTHONPATH=", "PYTHONSAFEPATH=", "FLASHCLI_RUNTIME_ID=stale", "FLASHCLI_STARTUP_T0_MS=", "HF_HUB_OFFLINE=0"} {
 		if strings.Contains(joined, banned) {
 			t.Fatalf("env should not contain %q:\n%s", banned, joined)
 		}

@@ -283,6 +283,7 @@ Engine mode does **not** set `FLASHCLI_CHECKPOINT` (weights are passed to `RunEn
 | `FLASHCLI_RUNTIME_ID` | Runtime id at re-exec. |
 | `FLASHCLI_IN_BUNDLE_VENV` | `1` in the infer subprocess. |
 | `FLASHCLI_BUNDLE_ROOT` | Bundle root at re-exec. |
+| `FLASHCLI_STARTUP_T0_MS` | Host `flashcli serve` start time (Unix ms); the infer process reports `total_ms` from it in its startup line. |
 | `VIRTUAL_ENV` | Bundle venv (Python standard). |
 | `LD_LIBRARY_PATH` | Extended with the venv nvidia lib dirs (`cuda`) |
 

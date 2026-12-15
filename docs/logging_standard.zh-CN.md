@@ -62,7 +62,7 @@
 | `sched drain` | resident 标记为 draining | `id`、`model`、`reason`、`state`、`leases` |
 | `sched resume` | 放弃 drain | `id`、`model`、`reason`、`outcome=abandoned` |
 | `sched stop` | 停止决策 | `id`、`model`、`reason`、`outcome=stopping` |
-| `sched stopped` | resident 进程移除 | `id`、`model`、`outcome=stopped` |
+| `sched stopped` | resident 进程移除 | `id`、`model`、`outcome=stopped`、`elapsed_ms`（停止耗时） |
 | `sched unload` | 强制卸载决策 | `id=unload`、`model`、`outcome=stopping` |
 | `sched shutdown` | 调度器关闭 | `id=shutdown`、`outcome=stopping`、`starts` |
 | `sched start` | 启动开始 | `id`、`model`、`outcome=starting`、`devices` |
@@ -72,6 +72,19 @@
 | `sched nongated` | 非门控超时 | `id`、`model`、`route`、`outcome=timeout` |
 | `sched admit` | 网关准入错误 | `id`、`model`、`outcome=error`、`status`、`code` |
 | `sched config` | 启动时的策略快照 | 每个 daemon 启动一次的有效配置 |
+
+### serve 启动阶段
+
+每次 Python serve 启动会在该模型的 serve 日志中写两行（`--quiet` 时不写），无需 profiler
+即可定位慢启动的阶段：
+
+| 行 | 写入方 | 字段 |
+|---|---|---|
+| `startup phase=host_prepare` | `flashcli serve`，re-exec 之前 | `elapsed_ms`、`bundle_ms`、`preflight_ms`、`weights_ms`、`runtime_ms` |
+| `startup phase=infer_prepare` | infer 进程，HTTP 服务启动之前 | `elapsed_ms`、`activate_ms`、`weights_ms`、`imports_ms`、`engine_ms`、`load_ms`、`warmup_ms`、`total_ms`（自 host 启动起） |
+
+`load_ms` 是 bundle 的 `load()`；`activate_ms` 包含 bundle Python 依赖栈检查。daemon 的
+`sched start ... outcome=ready elapsed_ms` 在 `total_ms` 之上再加上就绪轮询时间。
 
 ## 3. 日志契约测试
 

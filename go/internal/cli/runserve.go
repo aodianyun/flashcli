@@ -86,6 +86,7 @@ func runPrelude(ctx context.Context, capability string, args []string, hf hostFl
 		fmt.Fprint(os.Stdout, bundleHelp(m, capability, variant))
 		return nil
 	}
+	timer := newStartupTimer()
 	bundleRoot, version, variant, err := ensureBundleRef(hf.Ref, quiet, false)
 	if err != nil {
 		return err
@@ -110,9 +111,11 @@ func runPrelude(ctx context.Context, capability string, args []string, hf hostFl
 			return err
 		}
 	}
+	timer.mark("bundle")
 	if _, err := preflightBundle(m, bundleRoot, "", quiet, !hf.NoAutoInstall); err != nil {
 		return err
 	}
+	timer.mark("preflight")
 	switch spec.Kind {
 	case "native-exec":
 		return runNativeExec(ctx, m, spec, bundleRoot, version, variant, capability, args, hf)
@@ -122,11 +125,11 @@ func runPrelude(ctx context.Context, capability string, args []string, hf hostFl
 		}
 		return runNativeABI(capability)
 	default:
-		return runPythonBackend(ctx, m, bundleRoot, version, variant, capability, args, hf)
+		return runPythonBackend(ctx, m, bundleRoot, version, variant, capability, args, hf, timer)
 	}
 }
 
-func runPythonBackend(ctx context.Context, m *manifest.Manifest, root, version, variant, capability string, args []string, hf hostFlags) error {
+func runPythonBackend(ctx context.Context, m *manifest.Manifest, root, version, variant, capability string, args []string, hf hostFlags, timer *startupTimer) error {
 	quiet := hf.Quiet || envBool("FLASHCLI_QUIET")
 	// The host downloads weights into the documented cache layout
 	// (models/<name>/<version>/<weights_dir>, bundle_publish_standard.md §4.4.1);
@@ -137,6 +140,7 @@ func runPythonBackend(ctx context.Context, m *manifest.Manifest, root, version, 
 	if err != nil {
 		return err
 	}
+	timer.mark("weights")
 	// Runtime preparation (preflight, system requirements, venv, protocol
 	// schema, CUDA) is one shared pipeline. The loopback readiness switches
 	// (FLASHCLI_SKIP_PREFLIGHT / FLASHCLI_SKIP_VENV_SETUP / FLASHCLI_FORCE_VENV)
@@ -148,6 +152,7 @@ func runPythonBackend(ctx context.Context, m *manifest.Manifest, root, version, 
 	if python == "" {
 		return fmt.Errorf("bundle %q has no Python runtime", m.Name)
 	}
+	timer.mark("runtime")
 
 	// Forward the original argv (ref + flags) to infer, as reexec.py does.
 	argv := inferexec.BuildArgv(python, capability, args)
@@ -158,6 +163,12 @@ func runPythonBackend(ctx context.Context, m *manifest.Manifest, root, version, 
 	}
 	if spec := m.EntryFor(capability, variant); spec != nil && spec.Mode != "script" && hf.MTPCheckpoint != "" {
 		env = append(env, "FLASHRT_QWEN36_MTP_CKPT_DIR="+hf.MTPCheckpoint)
+	}
+	env = append(env, timer.env())
+	if capability == "serve" && !quiet {
+		// One line in the serve log so a slow start can be split into host
+		// preparation and the infer process's own phases.
+		fmt.Fprintln(os.Stderr, timer.line())
 	}
 	return inferexec.Exec(python, argv, env)
 }

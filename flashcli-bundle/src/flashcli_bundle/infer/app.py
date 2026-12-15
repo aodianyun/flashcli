@@ -200,9 +200,11 @@ def execute_serve(
     from flashcli_bundle.variants import resolve_effective_model_variant
     from flashcli_bundle.infer.bundle.resolve import activate_for_preset
     from flashcli_bundle.infer.engines.factory import BundleNotReadyError, create_serve_engine
+    from flashcli_bundle.infer.startup_timing import StartupPhases
 
     p = preset
     auto_install = auto_install_flag(no_auto_install)
+    phases = StartupPhases()
 
     try:
         activate_for_preset(
@@ -217,6 +219,7 @@ def execute_serve(
 
     from flashcli_bundle.infer.bundle.activate import active_bundle
 
+    phases.mark("activate")
     active = active_bundle()
     effective_variant = resolve_effective_model_variant(p, active)
 
@@ -246,6 +249,7 @@ def execute_serve(
                 variant=effective_variant,
                 mtp_checkpoint=mtp_checkpoint,
             )
+    phases.mark("weights")
 
     if entry_mode == "script":
         from flashcli_bundle.infer.engines.entry_invoke import (
@@ -295,6 +299,7 @@ def execute_serve(
     except ImportError as exc:
         typer.echo(f"Cannot load uvicorn: {exc}", err=True)
         raise typer.Exit(1) from exc
+    phases.mark("imports")
 
     try:
         serve_engine = retry_after_bundle_repair(
@@ -310,11 +315,14 @@ def execute_serve(
         typer.echo(f"Cannot load serve engine: {exc}", err=True)
         raise typer.Exit(1) from exc
 
+    phases.mark("engine")
+
     opts = dict(load_kw)
     if effective_variant:
         opts["model"] = effective_variant
     opts = {k: v for k, v in opts.items() if v is not None}
     serve_engine.load(Path(ckpt), p, **opts)
+    phases.mark("load")
 
     warmup_preset = warmup_kw.get("warmup_preset")
     warmup = warmup_kw.get("warmup")
@@ -340,8 +348,10 @@ def execute_serve(
             raise typer.Exit(1)
         if warm_spec:
             serve_engine.warmup(warm_spec)
+    phases.mark("warmup")
 
     if not quiet:
+        typer.echo(phases.line(), err=True)
         typer.echo(
             f"Serving {serve_engine.model_id} on http://{host}:{port} "
             f"(unified flashcli API; logs=INFO, /health stays responsive)"

@@ -17,7 +17,9 @@ func BuildArgv(python, capability string, rest []string) []string {
 	return argv
 }
 
-// BuildEnv returns env with the infer-process overrides applied.
+// BuildEnv returns env with the infer-process overrides applied. Keys the host
+// sets per launch (including FLASHCLI_STARTUP_T0_MS, appended by the caller)
+// are stripped so a value inherited from a parent process never shadows them.
 func BuildEnv(base []string, runtimeID, bundleRoot, venvRoot string) []string {
 	env := make([]string, 0, len(base)+8)
 	for _, kv := range base {
@@ -29,7 +31,7 @@ func BuildEnv(base []string, runtimeID, bundleRoot, venvRoot string) []string {
 		case "PYTHONPATH", "PYTHONSAFEPATH",
 			"HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_DATASETS_OFFLINE",
 			"FLASHCLI_IN_BUNDLE_VENV", "FLASHCLI_RUNTIME_ID", "FLASHCLI_BUNDLE_ROOT",
-			"VIRTUAL_ENV":
+			"FLASHCLI_STARTUP_T0_MS", "VIRTUAL_ENV":
 			continue
 		}
 		env = append(env, kv)

@@ -154,7 +154,7 @@ func TestDrainAndStopStopsAfterChildReportsIdle(t *testing.T) {
 	for _, want := range []string{
 		"sched drain id=- model=xym/demo:1.0.0 reason=idle",
 		"sched stop id=- model=xym/demo:1.0.0 reason=idle outcome=stopping",
-		"sched stopped id=- model=xym/demo:1.0.0 outcome=stopped",
+		"sched stopped id=- model=xym/demo:1.0.0 outcome=stopped elapsed_ms=",
 	} {
 		if !strings.Contains(logs.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, logs.String())
