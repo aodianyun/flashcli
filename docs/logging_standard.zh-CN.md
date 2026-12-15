@@ -75,8 +75,8 @@
 
 ### serve 启动阶段
 
-每次 Python serve 启动会在该模型的 serve 日志中写两行（`--quiet` 时不写），无需 profiler
-即可定位慢启动的阶段：
+每次 Python engine 模式的 serve 启动会在该模型的 serve 日志中写两行（`--quiet` 时不写），无需 profiler
+即可定位慢启动的阶段。script 模式的 serve 入口（`entry.serve.mode: "script"`）只写 host 行：
 
 | 行 | 写入方 | 字段 |
 |---|---|---|

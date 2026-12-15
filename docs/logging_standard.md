@@ -83,8 +83,10 @@ Required events:
 
 ### Serve start phases
 
-Each Python serve start writes two lines to the per-model serve log (unless
-`--quiet`), so a slow start can be attributed without a profiler:
+Each Python engine-mode serve start writes two lines to the per-model serve log
+(unless `--quiet`), so a slow start can be attributed without a profiler.
+Script-mode serve entries (`entry.serve.mode: "script"`) only write the host
+line:
 
 | Line | Writer | Fields |
 |---|---|---|
