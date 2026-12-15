@@ -42,6 +42,7 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
+| `FLASHCLI_NVML_LIB` | 自动 | 覆盖进程内 GPU 探测使用的 NVML 库路径（`libnvidia-ml.so.1` / `nvml.dll`）。未设置时按平台搜索路径查找；NVML 不可用时回退到 `nvidia-smi`。 |
 | `FLASHCLI_CUDA_TAG` | 自动 | 覆盖检测到的 CUDA tag（`124`/`128`/`130`），用于 env key 匹配与 torch index。 |
 | `FLASHCLI_ROCM_TAG` | 自动 | 覆盖检测到的 AMD ROCm tag（`63`/`102`/...），用于 env key 匹配与 torch index。 |
 | `FLASHCLI_RUNTIME_ENV_KEY` | 自动 | 强制选中 runtime 目录（如 `sm120-cu130-linux-x86_64-py312`、`gfx1151-rocm102-linux-x86_64-py312`）。 |

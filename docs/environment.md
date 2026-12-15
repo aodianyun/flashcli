@@ -47,6 +47,7 @@ lives under `~/.flashcli/src` unless overridden.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `FLASHCLI_NVML_LIB` | auto | Override the NVML library path (`libnvidia-ml.so.1` / `nvml.dll`) for the in-process GPU probe. When unset the host uses the platform search paths and falls back to `nvidia-smi` when NVML is unavailable. |
 | `FLASHCLI_CUDA_TAG` | auto | Override detected CUDA tag (`124`/`128`/`130`) for env-key matching and torch index. |
 | `FLASHCLI_ROCM_TAG` | auto | Override detected AMD ROCm tag (`63`/`102`/...) for env-key matching and torch index. |
 | `FLASHCLI_RUNTIME_ENV_KEY` | auto | Force the selected runtime directory (e.g. `sm120-cu130-linux-x86_64-py312`, `gfx1151-rocm102-linux-x86_64-py312`). |
