@@ -666,6 +666,58 @@ func TestStartRetrySeconds(t *testing.T) {
 	if got := s.StartRetrySeconds("long:1"); got != 300 {
 		t.Fatalf("clamped retry = %d", got)
 	}
+
+	// With a previous start, the hint follows the expected ready time.
+	s.lastStart["known:1"] = 50 * time.Second
+	s.residents["known:1"] = &resident{
+		ref: "known:1", state: residentStarting,
+		startDeadline: time.Now().Add(2 * time.Hour),
+		startedAt:     time.Now().Add(-20 * time.Second),
+	}
+	if got := s.StartRetrySeconds("known:1"); got < 29 || got > 31 {
+		t.Fatalf("expected-ready retry = %d", got)
+	}
+	// A start already slower than its previous one gets a short retry.
+	s.lastStart["overdue:1"] = 10 * time.Second
+	s.residents["overdue:1"] = &resident{
+		ref: "overdue:1", state: residentStarting,
+		startDeadline: time.Now().Add(2 * time.Hour),
+		startedAt:     time.Now().Add(-40 * time.Second),
+	}
+	if got := s.StartRetrySeconds("overdue:1"); got != 2 {
+		t.Fatalf("overdue retry = %d", got)
+	}
+	// The expected time never exceeds the remaining budget.
+	s.lastStart["budget:1"] = 10 * time.Minute
+	s.residents["budget:1"] = &resident{
+		ref: "budget:1", state: residentStarting,
+		startDeadline: time.Now().Add(20 * time.Second),
+		startedAt:     time.Now(),
+	}
+	if got := s.StartRetrySeconds("budget:1"); got < 19 || got > 20 {
+		t.Fatalf("budget-bounded retry = %d", got)
+	}
+}
+
+func TestStartResidentRecordsLastStart(t *testing.T) {
+	launcher := &recordingLauncher{}
+	refStr := "xym/demo:1.0.0"
+	s := newTestScheduler(t, launcher,
+		map[string]*manifest.Manifest{refStr: gpuManifest(t)},
+		twoGPUInventory(28<<30),
+		SchedulerOptions{})
+	defer s.Stop(context.Background(), refStr)
+	lease, err := s.Acquire(context.Background(), refStr)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	lease.Release()
+	s.mu.Lock()
+	_, ok := s.lastStart[refStr]
+	s.mu.Unlock()
+	if !ok {
+		t.Fatal("successful start did not record its duration")
+	}
 }
 
 func TestWaitLeasesZeroCancelableTimeout(t *testing.T) {

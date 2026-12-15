@@ -893,7 +893,7 @@ client -> /v1/<route> {model}
 resident 启动：
 
 - 最多等待 `resident_start_wait_seconds`（默认 10 秒）健康检查。
-- 未就绪返回 `503 model_starting`，`Retry-After` 按剩余启动预算（`1..300` 秒）返回；启动在调度器内继续。
+- 未就绪返回 `503 model_starting`，`Retry-After` 按预计就绪剩余时间返回（依据本 daemon 中该模型上一次成功启动的耗时，否则为剩余启动预算；不超过预算，`1..300` 秒）；启动在调度器内继续。
 - 永久启动失败返回 `502`/`503`，不带重试提示。
 
 ### 5.3 调度错误与 HTTP 状态
@@ -915,7 +915,7 @@ resident 启动：
 | 502 | `proxy_error` | `server_error` | 无法访问 child serve 或实时端点 |
 | 504 | `request_timeout` | `server_error` | 不占槽请求超过 `non_gated_timeout_seconds` |
 | 503 | `model_preparing` | `server_busy` | 正在 preload；带 `Retry-After` 和 `X-Flashcli-Preload-Job` |
-| 503 | `model_starting` | `server_busy` | resident 正在启动；`Retry-After` 按剩余启动预算（`1..300` 秒）返回 |
+| 503 | `model_starting` | `server_busy` | resident 正在启动；`Retry-After` 按预计就绪剩余时间返回，不超过剩余启动预算（`1..300` 秒） |
 | 503 | `no_placement` | `server_error` | 没有可用设备/运行时或资源耗尽；可能带 `Retry-After: 5` |
 | 503 | `catalog_unavailable` | `server_error` | FlashHub 目录不可用 |
 | 413 | `request_too_large` | `invalid_request_error` | JSON/multipart 超过限制 |

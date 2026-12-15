@@ -453,10 +453,12 @@ Error body:
 Resident start uses the same pattern:
 
 - Wait up to `resident_start_wait_seconds` (default `10`) for health.
-- If not ready, return `503 model_starting` with `Retry-After` set to the
-  remaining start budget (clamped to `1..300`); the start continues in the
-  scheduler. A cold start that legitimately needs a minute is therefore not
-  retried every 41 s.
+- If not ready, return `503 model_starting`; the start continues in the
+  scheduler. `Retry-After` is the expected time until ready when this daemon
+  has started the model before (the duration of its last successful start,
+  `2` s once the start is already slower than that), otherwise the remaining
+  start budget. It never exceeds the remaining budget and is clamped to
+  `1..300`, so callers retry near readiness instead of at the budget's end.
 - If start fails permanently, return `502`/`503` without a retry hint.
 
 Queue exhaustion returns `429 queue_full` with `Retry-After` from queue policy.
@@ -745,7 +747,7 @@ Unit tests:
 - Scheduler admission, LRU idle stop, max_loaded, VRAM headroom, queue.
 - Shutdown stops residents before the daemon returns and logs every phase; a
   wedged start is detached at its deadline; `model_starting` carries the
-  remaining start budget; serve children run in their own process group.
+  expected time until ready (bounded by the remaining start budget); serve children run in their own process group.
 - Multi-GPU `gpu_count` reservation and CPU runtime fallback.
 - WSL device inventory and no-placement paths.
 

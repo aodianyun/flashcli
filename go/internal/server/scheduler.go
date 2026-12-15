@@ -177,8 +177,13 @@ type Scheduler struct {
 	preemptLogged map[string]string
 	evictLogged   map[string]string
 	lastSwitch    time.Time
-	waiters       int
-	notify        chan struct{}
+	// lastStart is the duration of each model's most recent successful start
+	// in this daemon. It predicts when a start in progress becomes ready, so
+	// model_starting can suggest a retry near readiness instead of at the end
+	// of the start budget.
+	lastStart map[string]time.Duration
+	waiters   int
+	notify    chan struct{}
 }
 
 func NewScheduler(manager *Manager, opts SchedulerOptions) *Scheduler {
@@ -221,6 +226,7 @@ func NewScheduler(manager *Manager, opts SchedulerOptions) *Scheduler {
 		drainWaiters:  map[string]int{},
 		preemptLogged: map[string]string{},
 		evictLogged:   map[string]string{},
+		lastStart:     map[string]time.Duration{},
 		notify:        make(chan struct{}),
 	}
 }
@@ -775,7 +781,9 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 	r.lastUsed = time.Now().UTC()
 	elapsedMs := int64(0)
 	if !r.startedAt.IsZero() {
-		elapsedMs = time.Since(r.startedAt).Milliseconds()
+		took := time.Since(r.startedAt)
+		elapsedMs = took.Milliseconds()
+		s.lastStart[refStr] = took
 	}
 	s.broadcastLocked()
 	s.mu.Unlock()
@@ -1473,9 +1481,11 @@ func (s *Scheduler) cancelOverdueStarts() {
 }
 
 // StartRetrySeconds reports how long a caller should wait before retrying a
-// model whose start is still in flight. It follows the readiness budget so a
-// cold start that legitimately needs a minute is not bounced every 41 s. Zero
-// means no tracked start.
+// model that is still starting. When this daemon has started the model before,
+// the hint is the expected time until ready (based on that last start); a start
+// that is already past its expected time gets a short retry. Without history
+// the hint is the remaining start budget. The result is always bounded by the
+// remaining budget and clamped to 1..300; 0 means the model is not starting.
 func (s *Scheduler) StartRetrySeconds(refStr string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1495,9 +1505,22 @@ func (s *Scheduler) StartRetrySeconds(refStr string) int {
 	if left <= 0 {
 		return 1
 	}
+	if last, ok := s.lastStart[refStr]; ok && !r.startedAt.IsZero() {
+		expected := time.Until(r.startedAt.Add(last))
+		if expected < startRetryOverdue {
+			expected = startRetryOverdue
+		}
+		if expected < left {
+			left = expected
+		}
+	}
 	secs := int((left + time.Second - 1) / time.Second)
 	if secs > 300 {
 		secs = 300
 	}
 	return secs
 }
+
+// startRetryOverdue is the retry hint for a start that has already taken
+// longer than the model's previous start.
+const startRetryOverdue = 2 * time.Second

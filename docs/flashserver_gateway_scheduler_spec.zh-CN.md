@@ -400,8 +400,10 @@ auto-pull 不应无限阻塞首个推理请求：
 resident start 同样处理：
 
 - 最多等待 `resident_start_wait_seconds`（默认 `10`）完成 health。
-- 未 ready 返回 `503 model_starting`，`Retry-After` 取剩余启动预算（限制在 `1..300`
-  秒）；scheduler 继续启动。需要一分钟的冷启动不会再每 41 秒被重试一次。
+- 未 ready 返回 `503 model_starting`；scheduler 继续启动。若本 daemon 之前启动过该模型，
+  `Retry-After` 取预计就绪剩余时间（按上一次成功启动的耗时；启动已超过该耗时则为 `2`
+  秒），否则取剩余启动预算。它不超过剩余预算，并限制在 `1..300` 秒，使调用方在接近
+  就绪时重试，而不是等到预算耗尽。
 - 永久失败返回 `502`/`503`，不带重试提示。
 
 队列耗尽返回 `429 queue_full`，`Retry-After` 按队列策略。OpenAI SDK 本身会重试
@@ -622,7 +624,7 @@ GPU runtime 必填：
 - auto-pull job 去重、Retry-After 策略、完成后重试成功。
 - 调度准入、LRU 空闲 stop、max_loaded、VRAM headroom、队列。
 - 退出前停完 resident 并记录每个阶段；卡死的 start 在期限到达时被摘除；
-  `model_starting` 携带剩余启动预算；serve 子进程运行在独立进程组。
+  `model_starting` 携带预计就绪剩余时间（不超过剩余启动预算）；serve 子进程运行在独立进程组。
 - 多卡 `gpu_count` 预留和 CPU runtime 回退。
 - WSL 设备盘点和 no-placement 路径。
 
