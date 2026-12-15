@@ -233,7 +233,7 @@ API URL，保留 WSL 所有权、恢复记录与日志。如果 Setup 在 `wsl -
 - `resident_start_timeout_seconds`（默认 120）约束一次模型启动（拉起进程 + 就绪）。
   需要更久的慢模型会以 `resident_start_failed` 上报，并附带已耗时和子进程最后一行
   日志，此时调大该值；`resident_start_wait_seconds`（默认 10）只是单个请求自己等待
-  多久后收到 `503 model_starting`，其 `Retry-After` 跟随剩余启动预算。
+  多久后收到 `503 model_starting`，其 `Retry-After` 跟随预计就绪剩余时间（不超过剩余启动预算）。
 - WSL 默认：`addr=0.0.0.0:8790`、`public_host=localhost`。`serve_host` 为遗留字段，
   已忽略：child serve 始终绑定 loopback，只由网关访问。Windows 通过 localhost 转发
   访问服务。

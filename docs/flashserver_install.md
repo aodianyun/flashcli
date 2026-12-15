@@ -278,7 +278,8 @@ inspection or `--reset-wsl-recovery`.
   `resident_start_failed` with the elapsed time and the child's last log line;
   raise this value for it. `resident_start_wait_seconds` (default 10) is only how
   long one request waits before it gets `503 model_starting` with a
-  `Retry-After` that follows the remaining start budget.
+  `Retry-After` that follows the expected time until ready (bounded by the
+  remaining start budget).
 - WSL defaults: `addr=0.0.0.0:8790`, `public_host=localhost`. `serve_host` is
   legacy and ignored: child serve processes always bind loopback and are reached
   only by the gateway. Windows reaches the service through localhost forwarding.

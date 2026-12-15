@@ -890,7 +890,7 @@ A missing model never blocks indefinitely:
 Resident start:
 
 - Wait up to `resident_start_wait_seconds` (default 10) for health.
-- If not ready, return `503 model_starting` with a `Retry-After` that follows the remaining start budget (`1..300` s); the start continues in the scheduler.
+- If not ready, return `503 model_starting` with a `Retry-After` that follows the expected time until ready (from the model's last successful start in this daemon, else the remaining start budget; never past the budget, `1..300` s); the start continues in the scheduler.
 - A permanent start failure returns `502`/`503` without a retry hint.
 
 ### 5.3 Scheduling errors
@@ -912,7 +912,7 @@ Resident start:
 | 502 | `proxy_error` | `server_error` | Child serve or realtime endpoint unreachable |
 | 504 | `request_timeout` | `server_error` | A non-gated request exceeded `non_gated_timeout_seconds` |
 | 503 | `model_preparing` | `server_busy` | Preloading; includes `Retry-After` and `X-Flashcli-Preload-Job` |
-| 503 | `model_starting` | `server_busy` | Resident starting; `Retry-After` follows the remaining start budget (`1..300` s) |
+| 503 | `model_starting` | `server_busy` | Resident starting; `Retry-After` follows the expected time until ready, bounded by the remaining start budget (`1..300` s) |
 | 503 | `no_placement` | `server_error` | No usable device/runtime or resources exhausted; may include `Retry-After: 5` |
 | 503 | `catalog_unavailable` | `server_error` | FlashHub catalog unavailable |
 | 413 | `request_too_large` | `invalid_request_error` | JSON/multipart limit exceeded |
