@@ -98,8 +98,10 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   Everything is served by `flashserver` (`/api/v1/apps`). The application list and
   manifests are fetched from FlashHub on every request (no local manifest
   cache); the desktop keeps the current list/detail in memory, so use 刷新 or
-  reselect after a manifest change. App versions are immutable: publish a new
-  version instead of editing one in place.
+  reselect after a manifest change. 刷新 re-downloads every app cover without
+  client or HTTP caching, and failed covers retry on the next list refresh.
+  App versions are immutable: publish a new version instead of editing one in
+  place.
   Uninstall removes the install record; the optional
   "同时删除模型缓存" checkbox also deletes that app's bundle/weight caches
   (a reinstall downloads them again). The app's own installed program and its

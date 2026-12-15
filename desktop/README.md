@@ -8,7 +8,8 @@ Native desktop client for `flashserver`, built with Rust + [egui/eframe](https:/
 - Models: one page for local and FlashHub sources.
   - Applications: a dedicated 应用 page in the sidebar lists FlashHub apps as
     cover cards (cover image on top at its own aspect ratio, then name,
-    version · domain and description; search + domain filter rows),
+    version · domain and description; search + domain filter rows; 刷新
+    re-downloads every cover and failed covers retry on list refreshes),
     with a detail pane that shows everything the manifest and local state carry:
     publisher (`user.username`)/downloads/status, description, supported
     OS/arch vs this build, every platform install command (current one
