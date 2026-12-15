@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 )
@@ -210,10 +212,58 @@ func ParseEnvKey(name string) (EnvKey, error) {
 	}, nil
 }
 
+// detectGPUTTL bounds how long a DetectGPU result is reused. Detection costs
+// two nvidia-smi runs (seconds on some WSL hosts) and one serve start calls it
+// several times; the detected facts (model, compute capability, driver, CUDA
+// tag) do not change while a process runs, so a short reuse window is safe
+// for the long-lived daemon too. A variable so tests can disable reuse.
+var detectGPUTTL = 30 * time.Second
+
+var detectGPUCache struct {
+	mu   sync.Mutex
+	key  string
+	at   time.Time
+	info *GpuInfo
+	ok   bool
+}
+
+// detectGPUCacheKey covers every input that changes detection besides the
+// hardware itself: tool lookup (PATH) and the tag overrides.
+func detectGPUCacheKey() string {
+	return strings.Join([]string{
+		os.Getenv("PATH"),
+		os.Getenv("FLASHCLI_CUDA_TAG"),
+		os.Getenv("FLASHCLI_ROCM_TAG"),
+	}, "\x00")
+}
+
 // DetectGPU probes the host accelerator (NVIDIA first, then AMD on Linux).
 // It returns nil when no supported accelerator is available. The returned
 // vendor-neutral fields are the single source of truth for env-key selection.
+// Results (including "none") are reused for detectGPUTTL; each caller gets
+// its own copy.
 func DetectGPU() *GpuInfo {
+	key := detectGPUCacheKey()
+	c := &detectGPUCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ok && c.key == key && time.Since(c.at) < detectGPUTTL {
+		return copyGpuInfo(c.info)
+	}
+	info := detectGPUUncached()
+	c.key, c.at, c.info, c.ok = key, time.Now(), info, true
+	return copyGpuInfo(info)
+}
+
+func copyGpuInfo(info *GpuInfo) *GpuInfo {
+	if info == nil {
+		return nil
+	}
+	out := *info
+	return &out
+}
+
+func detectGPUUncached() *GpuInfo {
 	if info := detectNVIDIA(); info != nil {
 		return info
 	}

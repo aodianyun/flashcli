@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -419,5 +420,57 @@ func TestTorchIndexForRuntime(t *testing.T) {
 		if got := TorchIndexForRuntime(tc.vendor, tc.tag); got != tc.want {
 			t.Errorf("TorchIndexForRuntime(%q,%q) = %q, want %q", tc.vendor, tc.tag, got, tc.want)
 		}
+	}
+}
+
+func TestDetectGPUReusesResultWithinTTL(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return // the fake nvidia-smi is a shell script
+	}
+	dir := t.TempDir()
+	count := filepath.Join(dir, "count")
+	script := "#!/bin/sh\necho x >> " + count + "\n" +
+		"case \"$1\" in --query-gpu*) echo 'NVIDIA Test GPU, 12.0, 999.1' ;; *) echo 'CUDA Version: 13.0' ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "nvidia-smi"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("FLASHCLI_CUDA_TAG", "")
+	runs := func() int {
+		blob, _ := os.ReadFile(count)
+		return strings.Count(string(blob), "x")
+	}
+
+	first := DetectGPU()
+	if first == nil || first.SM != "120" || first.CudaTag != "130" {
+		t.Fatalf("first = %+v", first)
+	}
+	probes := runs()
+	first.SM = "mutated"
+	second := DetectGPU()
+	if second == nil || second.SM != "120" {
+		t.Fatalf("cached result was shared with a caller: %+v", second)
+	}
+	if runs() != probes {
+		t.Fatalf("second DetectGPU re-ran nvidia-smi: %d -> %d", probes, runs())
+	}
+
+	// A changed override is a different detection input.
+	t.Setenv("FLASHCLI_CUDA_TAG", "cu128")
+	if got := DetectGPU(); got == nil || got.CudaTag != "128" {
+		t.Fatalf("override not applied: %+v", got)
+	}
+	if runs() == probes {
+		t.Fatal("changed override reused the cached result")
+	}
+
+	// An expired entry is probed again.
+	old := detectGPUTTL
+	detectGPUTTL = 0
+	defer func() { detectGPUTTL = old }()
+	before := runs()
+	DetectGPU()
+	if runs() == before {
+		t.Fatal("expired result was reused")
 	}
 }
