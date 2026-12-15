@@ -401,6 +401,7 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
 ├── bundles/<name>/<version>/.flashcli_bundle.json   # synced tree (shared by all environments)
 ├── cache/repo-index/        # FlashHub listing cache
 ├── cache/uv/                # uv package cache (default UV_CACHE_DIR)
+├── cache/calibration/<bundle>/<key>/  # bundle-owned GPTQ calibration cache (bundle_serve_protocols.md §4)
 ├── tools/uv/<version>/      # provisioned uv binaries
 ├── tools/m314dl/<version>/  # provisioned m314dl download accelerator
 └── models/store/<source>/<repo>@<revision>-<hash>/     # v4 shared weights store +

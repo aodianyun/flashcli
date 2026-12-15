@@ -323,6 +323,65 @@ buffer with optional `transcribe`, response create/cancel); a present handler
 takes over the full event protocol. Other exceptions surface as the endpoint's
 protocol error.
 
+### Load-time GPTQ calibration cache
+
+Applies to every bundle category, for both `serve` and `run`, whenever `load()`
+runs GPTQ calibration (the GPTQ quantization and any scales computed in the same
+calibration pass). Calibration is deterministic for a given input, so repeating
+it on every start only adds startup time. A category standard that forbids
+startup calibration (for example [bundle_ocr_standard.md](bundle_ocr_standard.md))
+still forbids it, and published pre-quantized weights
+([model_startup_speed_plan.md](plans/model_startup_speed_plan.md) §4.1) avoid
+calibration entirely.
+
+1. **Cache first.** Before calibrating, `load()` looks up the entry for the
+   current key. If a complete entry exists, load it and skip calibration.
+2. **Calibrate, then save.** On a miss, calibrate, then save the result to the
+   entry before `load()` returns.
+3. **Location.** `$FLASHCLI_HOME/cache/calibration/<bundle name>/<key>/`
+   (`FLASHCLI_HOME` defaults to `~/.flashcli`; Python code uses
+   `flashcli_bundle.paths.FLASHCLI_HOME`). The bundle computes this path itself.
+   Never write calibration output into the bundle tree, the weights store, or the
+   runtime venv.
+4. **Key.** A hash of everything that changes the result:
+   - weights `source`, `repo`, and `revision`;
+   - bundle name and version, and the quantization code version (for example
+     the FlashRT commit);
+   - calibration inputs and parameters: the calibration data (content hash),
+     sample count, and algorithm settings such as damping, group size, act
+     order, sequential mode, and target precision;
+   - the accelerator target (`sm` / `gfx`) and the selected runtime env key;
+   - every load option that changes which layers are calibrated or how.
+
+   Anything outside the key must not affect the result, so a new bundle version
+   always recalibrates once. Store the key material as `key.json` in the entry
+   for diagnosis.
+5. **Atomic, complete entries.** Write into a temporary sibling directory
+   (`<key>.tmp-<pid>`), write a completeness marker last, then rename it to
+   `<key>/`. If the rename finds an existing entry (another process finished
+   first), discard the temporary directory and use the existing entry. An entry
+   without the marker is treated as absent; stale `*.tmp-*` directories may be
+   deleted.
+6. **Never fail `load()` because of the cache.** An entry that cannot be loaded
+   (corrupt or mismatched) is logged, deleted, and recalibrated. A failed save
+   (read-only filesystem, disk full) is logged and the model serves with the
+   in-memory result.
+7. **Offline.** Reading and writing the cache needs no network, in line with the
+   `run`/`serve` offline guarantee.
+8. **Logging.** Log one line per load: a hit with the entry path and load time,
+   or a miss with the calibration time and the saved path. For an engine-mode
+   serve this time falls inside `load_ms` of the `startup phase=infer_prepare`
+   line ([logging_standard.md](logging_standard.md)).
+9. **Cleanup.** The host does not manage this directory yet: `flashcli bundle
+   clean`, flashserver clean, and disk accounting do not include it, and old
+   entries are not pruned. Remove entries manually with
+   `rm -rf ~/.flashcli/cache/calibration/<bundle name>/`. This location is an
+   interim contract until the host prepare cache
+   ([model_startup_speed_plan.md](plans/model_startup_speed_plan.md) §4.2)
+   replaces it.
+10. **Publishing.** Cache entries never ship in a bundle
+    ([bundle_publish_standard.md](bundle_publish_standard.md) §2.5).
+
 ## 5. OpenAI integration (engine mode)
 
 ### 5.0 Shared conventions

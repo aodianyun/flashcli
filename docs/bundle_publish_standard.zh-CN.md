@@ -176,6 +176,7 @@ native `.so` 直接从 runtime 目录查找，请直接放在该目录下，不�
 | 未使用的 `flash_rt` 模型/frontend/backend 模块 | entry 不可达，增大发布包 |
 | `flash_rt/` 内 `.so` / `.pyc` / `__pycache__` | `flash_rt/` 只放 Python 源码 |
 | 模型权重 checkpoint | 由 manifest `weights` / `extra_weights` 声明外部拉取 |
+| GPTQ 校准缓存条目 | 在目标主机的 `$FLASHCLI_HOME/cache/calibration/` 下生成（[bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §4） |
 | 顶层 `runtime`、`variants`、`backends`、`entries` | v4 使用 `environments`；这些字段不属于 v4 |
 
 ### 2.6 Bundle ref（供集成方参考）
@@ -721,6 +722,7 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 - [ ] engine 模式：`model` 视为不透明字段；bundle 不得用 `model_id` 校验（见 §4.3.1）
 - [ ] 支持精度动态切换的 bundle 声明 `accuracy_level` / `--accuracy-level`（见 §2.7）
 - [ ] 在目标 GPU 上 smoke `flashcli run` / `serve`
+- [ ] 若 `load()` 执行 GPTQ 校准：第二次启动加载校准缓存而不是重新校准（[bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §4）
 - [ ] `dist/` 最小：无开发文件、测试、refs、缓存、未使用的模型/frontend 模块、权重
 - [ ] `flash_rt/` 只含 entry 与 manifest 声明的 option 可触达的模块
 - [ ] 上传后 `bundle.repo` 返回完整 `files[]`（含子目录 `.so` URL）

@@ -325,6 +325,7 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 ├── bundles/<name>/<version>/.flashcli_bundle.json   # 同步树（所有 environments 共享）
 ├── cache/repo-index/        # FlashHub listing 缓存
 ├── cache/uv/                # uv 包缓存（默认 UV_CACHE_DIR）
+├── cache/calibration/<bundle>/<key>/  # bundle 自管的 GPTQ 校准缓存（bundle_serve_protocols.zh-CN.md §4）
 ├── tools/uv/<version>/      # 已供给的 uv 二进制
 ├── tools/m314dl/<version>/  # 已供给的 m314dl 下载加速器
 └── models/store/<source>/<repo>@<revision>-<hash>/     # v4 共享权重 store +

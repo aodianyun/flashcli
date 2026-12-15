@@ -82,6 +82,12 @@ reduce a single first load. The plan therefore separates **artifact**,
 Publish first, local fallback: use a published prepared repository when
 available; otherwise build and cache locally with the same key/format.
 
+Until `host.EnsurePrepared` exists, bundles that run GPTQ calibration at load
+follow the interim bundle-owned cache in
+[bundle_serve_protocols.md](../bundle_serve_protocols.md) §4 (load the cache,
+else calibrate and save). The host prepare cache replaces that location and
+adds cleanup and disk accounting.
+
 ## 5. Direction 2 — optimize first load after artifacts are ready (loader layer)
 
 FlashRT/bundle work, analogous to inference optimization but for startup:
