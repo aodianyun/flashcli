@@ -89,7 +89,10 @@ type mutableInventory struct {
 func (m *mutableInventory) Get(context.Context) DeviceInventory {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.inv
+	out := m.inv
+	out.Devices = append([]DeviceInfo(nil), m.inv.Devices...)
+	out.GPUUUIDs = append([]string(nil), m.inv.GPUUUIDs...)
+	return out
 }
 
 func (m *mutableInventory) SetFree(bytes int64) {
