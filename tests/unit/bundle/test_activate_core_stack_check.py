@@ -22,7 +22,9 @@ def bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return SimpleNamespace(bundle_root=tmp_path)
 
 
-def _activate(bundle: SimpleNamespace, results: list[bool]) -> dict[str, int]:
+def _activate(
+    bundle: SimpleNamespace, results: list[bool], *, force_python: bool = False
+) -> dict[str, int]:
     calls = {"check": 0, "install": 0, "repair": 0}
     answers = iter(results)
 
@@ -40,6 +42,7 @@ def _activate(bundle: SimpleNamespace, results: list[bool]) -> dict[str, int]:
         bundle,  # type: ignore[arg-type]
         runtime_id="rt",
         quiet=True,
+        force_python=force_python,
         venv_python=lambda rid: Path(sys.executable),
         bundle_python_stack_satisfied=satisfied,
         ensure_runtime_python_stack=install,
@@ -58,6 +61,14 @@ def test_unsatisfied_stack_installs_then_verifies(bundle: SimpleNamespace) -> No
 
 def test_failed_install_is_repaired(bundle: SimpleNamespace) -> None:
     assert _activate(bundle, [False, False]) == {"check": 2, "install": 1, "repair": 1}
+
+
+def test_force_python_installs_and_rechecks(bundle: SimpleNamespace) -> None:
+    assert _activate(bundle, [True, True], force_python=True) == {
+        "check": 2,
+        "install": 1,
+        "repair": 0,
+    }
 
 
 def test_venv_purelib_caches_found_directory(
@@ -104,3 +115,8 @@ def test_venv_purelib_does_not_cache_a_miss(
     site.mkdir()
     assert rs.venv_purelib(py) == site
     assert len(runs) == 2
+
+    # A cached directory that disappears is probed again instead of returned.
+    site.rmdir()
+    assert rs.venv_purelib(py) is None
+    assert len(runs) == 3
