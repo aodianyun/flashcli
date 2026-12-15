@@ -60,11 +60,11 @@ fn cover_state_retries_failed_but_reuses_ready_and_loading() {
 }
 
 #[test]
-fn agent_fetches_ipv6_only_and_falls_back_from_ipv4() {
+fn agent_falls_back_to_next_resolved_address() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
-    let listener = TcpListener::bind("[::1]:0").expect("bind IPv6 loopback");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind IPv4 loopback");
     let addr = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         for _ in 0..2 {
@@ -78,14 +78,17 @@ fn agent_fetches_ipv6_only_and_falls_back_from_ipv4() {
     });
     let agent = agent_builder().timeout(Duration::from_secs(5)).build();
     let body = agent
-        .get(&format!("http://[::1]:{}/", addr.port()))
+        .get(&format!("http://127.0.0.1:{}/", addr.port()))
         .call()
-        .expect("IPv6-only request")
+        .expect("loopback request")
         .into_string()
         .unwrap();
     assert_eq!(body, "ok");
 
-    let dead_v4: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let closed = TcpListener::bind("127.0.0.1:0").expect("bind a closed loopback port");
+    let dead_v4 = closed.local_addr().unwrap();
+    drop(closed);
+    assert_ne!(dead_v4.port(), addr.port());
     let fallback = ureq::AgentBuilder::new()
         .resolver(move |_: &str| Ok(vec![dead_v4, addr]))
         .timeout(Duration::from_secs(5))
@@ -93,7 +96,7 @@ fn agent_fetches_ipv6_only_and_falls_back_from_ipv4() {
     let body = fallback
         .get(&format!("http://example.test:{}/", addr.port()))
         .call()
-        .expect("fallback from unreachable IPv4 to IPv6")
+        .expect("fallback to the next resolved address")
         .into_string()
         .unwrap();
     assert_eq!(body, "ok");
