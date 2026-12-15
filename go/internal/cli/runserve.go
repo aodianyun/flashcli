@@ -164,11 +164,13 @@ func runPythonBackend(ctx context.Context, m *manifest.Manifest, root, version, 
 	if spec := m.EntryFor(capability, variant); spec != nil && spec.Mode != "script" && hf.MTPCheckpoint != "" {
 		env = append(env, "FLASHRT_QWEN36_MTP_CKPT_DIR="+hf.MTPCheckpoint)
 	}
-	env = append(env, timer.env())
-	if capability == "serve" && !quiet {
-		// One line in the serve log so a slow start can be split into host
-		// preparation and the infer process's own phases.
-		fmt.Fprintln(os.Stderr, timer.line())
+	if capability == "serve" {
+		env = append(env, timer.env())
+		if !quiet {
+			// One line in the serve log so a slow start can be split into host
+			// preparation and the infer process's own phases.
+			fmt.Fprintln(os.Stderr, timer.line())
+		}
 	}
 	return inferexec.Exec(python, argv, env)
 }
