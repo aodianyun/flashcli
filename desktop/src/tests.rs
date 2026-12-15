@@ -3,6 +3,87 @@
 use super::*;
 
 #[test]
+fn prefer_ipv4_addrs_keeps_ipv6_fallback() {
+    let v4a: SocketAddr = "203.0.113.1:443".parse().unwrap();
+    let v4b: SocketAddr = "203.0.113.2:443".parse().unwrap();
+    let v6a: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+    let v6b: SocketAddr = "[2001:db8::2]:443".parse().unwrap();
+    assert_eq!(
+        prefer_ipv4_addrs(vec![v6a, v4a, v6b, v4b]),
+        vec![v4a, v4b, v6a, v6b]
+    );
+    assert_eq!(prefer_ipv4_addrs(vec![v6a]), vec![v6a]);
+    assert_eq!(prefer_ipv4_addrs(vec![v4a]), vec![v4a]);
+    assert_eq!(resolve_prefer_ipv4("127.0.0.1:80").unwrap()[0].ip().to_string(), "127.0.0.1");
+}
+
+#[test]
+fn cover_state_retries_failed_but_reuses_ready_and_loading() {
+    let url = "https://cdn.test/a.jpg";
+    let apps = vec![serde_json::json!({"cover_url": url})];
+    let mut covers = HashMap::new();
+    covers.insert(url.to_string(), AppCover::Failed);
+    assert_eq!(cover_urls_to_fetch(&apps, &covers), vec![url.to_string()]);
+    covers.insert(url.to_string(), AppCover::Loading);
+    assert!(cover_urls_to_fetch(&apps, &covers).is_empty());
+    let ctx = egui::Context::default();
+    let tex = ctx.load_texture(
+        "test-cover",
+        egui::ColorImage::default(),
+        egui::TextureOptions::LINEAR,
+    );
+    covers.insert(url.to_string(), AppCover::Ready(tex));
+    assert!(cover_urls_to_fetch(&apps, &covers).is_empty());
+    assert_eq!(
+        cover_urls_to_fetch(&apps, &HashMap::new()),
+        vec![url.to_string()]
+    );
+    let no_cover = vec![serde_json::json!({"name": "x"})];
+    assert!(cover_urls_to_fetch(&no_cover, &HashMap::new()).is_empty());
+}
+
+#[test]
+fn agent_fetches_ipv6_only_and_falls_back_from_ipv4() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("[::1]:0").expect("bind IPv6 loopback");
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            );
+        }
+    });
+    let agent = agent_builder().timeout(Duration::from_secs(5)).build();
+    let body = agent
+        .get(&format!("http://[::1]:{}/", addr.port()))
+        .call()
+        .expect("IPv6-only request")
+        .into_string()
+        .unwrap();
+    assert_eq!(body, "ok");
+
+    let dead_v4: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let fallback = ureq::AgentBuilder::new()
+        .resolver(move |_: &str| Ok(vec![dead_v4, addr]))
+        .timeout(Duration::from_secs(5))
+        .build();
+    let body = fallback
+        .get(&format!("http://example.test:{}/", addr.port()))
+        .call()
+        .expect("fallback from unreachable IPv4 to IPv6")
+        .into_string()
+        .unwrap();
+    assert_eq!(body, "ok");
+    server.join().unwrap();
+}
+
+#[test]
 fn export_log_path_honors_the_test_directory() {
     let dir = std::env::temp_dir().join(format!("flashcli-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

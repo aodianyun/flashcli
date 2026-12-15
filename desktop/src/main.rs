@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::collections::{HashMap, HashSet};
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::OnceLock;
@@ -1482,7 +1483,10 @@ impl App {
                 Event::AppCover(url, bytes) => {
                     let cover = match bytes.as_deref().map(|b| decode_cover(ctx, &url, b)) {
                         Some(Some(tex)) => AppCover::Ready(tex),
-                        _ => AppCover::Failed,
+                        _ => {
+                            eprintln!("flashcli-desktop: failed decoding cover {url}");
+                            AppCover::Failed
+                        }
                     };
                     self.app_covers.insert(url, cover);
                 }
@@ -1644,18 +1648,12 @@ impl App {
         }
     }
 
-    /// Fetch covers for newly listed apps (each URL once; failures are cached).
+    /// Fetch covers for newly listed apps or previously failed URLs. Ready
+    /// textures and in-flight downloads are reused; failures retry on refresh.
     fn load_app_covers(&mut self, ctx: &egui::Context) {
-        let mut wanted: Vec<String> = Vec::new();
-        for app in &self.apps {
-            if let Some(url) = app_cover_url(app) {
-                if !self.app_covers.contains_key(&url) {
-                    self.app_covers.insert(url.clone(), AppCover::Loading);
-                    wanted.push(url);
-                }
-            }
-        }
+        let wanted = cover_urls_to_fetch(&self.apps, &self.app_covers);
         for url in wanted {
+            self.app_covers.insert(url.clone(), AppCover::Loading);
             spawn_app_cover(self.tx.clone(), ctx.clone(), url);
         }
     }
@@ -7862,6 +7860,26 @@ fn app_cover_url(app: &Value) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Return cover URLs that should be fetched for this app list. Ready textures
+/// and in-flight downloads are reused; a failed URL is retried on the next
+/// list refresh instead of being cached forever.
+fn cover_urls_to_fetch(apps: &[Value], covers: &HashMap<String, AppCover>) -> Vec<String> {
+    let mut wanted = Vec::new();
+    let mut seen = HashSet::new();
+    for app in apps {
+        if let Some(url) = app_cover_url(app) {
+            if !seen.insert(url.clone()) {
+                continue;
+            }
+            match covers.get(&url) {
+                Some(AppCover::Loading) | Some(AppCover::Ready(_)) => {}
+                Some(AppCover::Failed) | None => wanted.push(url),
+            }
+        }
+    }
+    wanted
+}
+
 fn csv_list(value: &Value) -> String {
     value
         .as_array()
@@ -8376,19 +8394,26 @@ fn app_identity(detail: &Value) -> (String, String) {
 /// Download one cover; the UI thread decodes and uploads it as a texture.
 fn spawn_app_cover(tx: Sender<Event>, ctx: egui::Context, url: String) {
     std::thread::spawn(move || {
-        let bytes = ureq::AgentBuilder::new()
+        let agent = agent_builder()
             .timeout(Duration::from_secs(20))
-            .build()
-            .get(&url)
-            .call()
-            .ok()
-            .and_then(|resp| {
+            .build();
+        let bytes = match agent.get(&url).call() {
+            Ok(resp) => {
                 let mut buf = Vec::new();
                 let mut reader = resp.into_reader();
-                std::io::Read::read_to_end(&mut reader, &mut buf)
-                    .ok()
-                    .map(|_| buf)
-            });
+                match std::io::Read::read_to_end(&mut reader, &mut buf) {
+                    Ok(_) => Some(buf),
+                    Err(err) => {
+                        eprintln!("flashcli-desktop: failed reading cover {url}: {err}");
+                        None
+                    }
+                }
+            }
+            Err(err) => {
+                eprintln!("flashcli-desktop: failed downloading cover {url}: {err}");
+                None
+            }
+        };
         let _ = tx.send(Event::AppCover(url, bytes));
         ctx.request_repaint();
     });
@@ -8449,7 +8474,7 @@ fn spawn_app_state(
             path.push_str(&format!("?version={version}"));
         }
         let url = format!("{}{}", api_base(), path);
-        let agent = ureq::AgentBuilder::new()
+        let agent = agent_builder()
             .timeout(Duration::from_secs(20))
             .build();
         match agent.get(&url).call() {
@@ -8670,7 +8695,7 @@ fn download_and_run_installer(
             .nth(1)
             .and_then(|rest| rest.split('/').next())
             .unwrap_or(url);
-        let agent = ureq::AgentBuilder::new()
+        let agent = agent_builder()
             .timeout_connect(Duration::from_secs(20))
             .timeout_read(Duration::from_secs(60))
             .timeout_write(Duration::from_secs(60))
@@ -9295,7 +9320,7 @@ fn spawn_health(tx: Sender<Event>, ctx: egui::Context) {
 
 fn spawn_device_info(tx: Sender<Event>, ctx: egui::Context) {
     std::thread::spawn(move || {
-        let agent = ureq::AgentBuilder::new()
+        let agent = agent_builder()
             .timeout(Duration::from_secs(10))
             .build();
         let result = match agent
@@ -9410,7 +9435,7 @@ fn spawn_export_logs(
 ) {
     std::thread::spawn(move || {
         let result = (|| -> Result<(), String> {
-            let agent = ureq::AgentBuilder::new()
+            let agent = agent_builder()
                 .timeout(Duration::from_secs(120))
                 .build();
             let mut request = agent.get(&format!("{}/api/v1/logs/download", api_base()));
@@ -9442,8 +9467,29 @@ fn now_epoch() -> u64 {
 
 // ---------- HTTP / service ----------
 
+/// Sort resolved addresses IPv4-first while keeping every IPv6 address for
+/// IPv6-only hosts and as a fallback when no IPv4 endpoint accepts. `ureq` tries
+/// the returned addresses in order, so a broken IPv6 route can no longer stall
+/// a dual-stack request for the full timeout.
+fn prefer_ipv4_addrs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let (mut v4, v6): (Vec<_>, Vec<_>) = addrs.into_iter().partition(|addr| addr.is_ipv4());
+    v4.extend(v6);
+    v4
+}
+
+fn resolve_prefer_ipv4(netloc: &str) -> std::io::Result<Vec<SocketAddr>> {
+    let addrs: Vec<SocketAddr> = netloc.to_socket_addrs()?.collect();
+    Ok(prefer_ipv4_addrs(addrs))
+}
+
+/// Shared `ureq` builder: every desktop HTTP client prefers IPv4 and still
+/// falls back to IPv6. Local daemon/agent loopback addresses are unaffected.
+fn agent_builder() -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new().resolver(resolve_prefer_ipv4)
+}
+
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    agent_builder()
         .timeout(Duration::from_secs(3))
         .build()
 }
@@ -9458,7 +9504,7 @@ fn get_json(path: &str) -> Option<Value> {
 }
 
 fn get_json_query(path: &str, params: &[(&str, String)]) -> Option<Value> {
-    let mut request = ureq::AgentBuilder::new()
+    let mut request = agent_builder()
         .timeout(Duration::from_secs(20))
         .build()
         .get(&format!("{}{}", api_base(), path));
@@ -9469,7 +9515,7 @@ fn get_json_query(path: &str, params: &[(&str, String)]) -> Option<Value> {
 }
 
 fn get_json_timeout(path: &str, secs: u64) -> Option<Value> {
-    ureq::AgentBuilder::new()
+    agent_builder()
         .timeout(Duration::from_secs(secs))
         .build()
         .get(&format!("{}{}", api_base(), path))
@@ -9484,7 +9530,7 @@ fn post_json(path: &str, body: &Value) -> Result<Value, String> {
 }
 
 fn put_json_timeout(path: &str, body: &Value, secs: u64) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new()
+    let agent = agent_builder()
         .timeout(Duration::from_secs(secs))
         .build();
     match agent
@@ -9498,7 +9544,7 @@ fn put_json_timeout(path: &str, body: &Value, secs: u64) -> Result<Value, String
 }
 
 fn patch_json_timeout(path: &str, body: &Value, secs: u64) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new()
+    let agent = agent_builder()
         .timeout(Duration::from_secs(secs))
         .build();
     match agent
@@ -9512,7 +9558,7 @@ fn patch_json_timeout(path: &str, body: &Value, secs: u64) -> Result<Value, Stri
 }
 
 fn post_json_timeout(path: &str, body: &Value, secs: u64) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new()
+    let agent = agent_builder()
         .timeout(Duration::from_secs(secs))
         .build();
     match agent
@@ -9541,7 +9587,7 @@ fn http_error_message(resp: ureq::Response) -> String {
 }
 
 fn delete_json(path: &str) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new()
+    let agent = agent_builder()
         .timeout(Duration::from_secs(60))
         .build();
     match agent.delete(&format!("{}{}", api_base(), path)).call() {
@@ -9886,7 +9932,7 @@ fn agent_request(
     body: Option<&Value>,
     secs: u64,
 ) -> Result<Value, AgentError> {
-    let client = ureq::AgentBuilder::new()
+    let client = agent_builder()
         .timeout(Duration::from_secs(secs))
         .build();
     let url = format!("{}{}", endpoint.control_url.trim_end_matches('/'), path);
