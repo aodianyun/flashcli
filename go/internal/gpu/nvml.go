@@ -192,6 +192,18 @@ func cudaTagFromNVMLVersion(version int32) string {
 	return cudaTagForMajorMinor(major, minor)
 }
 
+func cudaRawFromNVMLVersion(version int32) string {
+	if version <= 0 {
+		return ""
+	}
+	major := int(version / 1000)
+	minor := int((version % 1000) / 10)
+	if major <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d", major, minor)
+}
+
 func cudaTagForMajorMinor(major, minor int) string {
 	switch {
 	case major >= 13:
@@ -223,11 +235,12 @@ func probeNVMLStatic(ctx context.Context) ([]Device, error) {
 		return nil, errors.New("nvml: no devices")
 	}
 	driver := nvmlReadSystemString(c.systemGetDriverVersion, 96)
-	cudaTag := ""
+	cudaTag, cudaRaw := "", ""
 	if c.systemGetCudaVersion != nil {
 		var v int32
 		if c.systemGetCudaVersion(&v) == 0 {
 			cudaTag = cudaTagFromNVMLVersion(v)
+			cudaRaw = cudaRawFromNVMLVersion(v)
 		}
 	}
 	devices := make([]Device, 0, count)
@@ -257,7 +270,7 @@ func probeNVMLStatic(ctx context.Context) ([]Device, error) {
 		}
 		devices = append(devices, Device{
 			Index: int(i), Name: name, Vendor: "nvidia", Kind: "cuda",
-			Accel: accel, RuntimeTag: cudaTag, ComputeCap: computeCap,
+			Accel: accel, RuntimeTag: cudaTag, CUDARaw: cudaRaw, ComputeCap: computeCap,
 			DriverVersion: driver, MemoryTotal: int64(mem.Total),
 			UUID: uuid, nvmlHandle: handle,
 		})

@@ -71,7 +71,7 @@ The overview is a hand-laid SVG. Every flow diagram is generated from a Graphviz
 | Canonical ref/cache key | `host.RefCacheKey` | ref resolution | cleanup |
 | Cleanup path selection + removal | `host.RefPaths`, `host.RuntimePaths`, `host.OrphanPaths`, `host.AllDataPaths`, `host.SharedCachePaths`, `host.RemovePaths` | `flashcli bundle clean`, `flashcli cache clean` | `/api/v1/models/clean`, `/api/v1/storage/clean` |
 | Remove model cache | `host.RemoveCachedRef` | `bundle clean` semantics | `/api/v1/models/clean` |
-| GPU / system probes | `gpu.Monitor`/`gpu.ProbeHost` (in-process NVML fast path, process fallback, cached static metadata with fresh dynamic values), `preflight.*`, `host.EnsureSystemRequirements` | run/serve, models | Manager admission, scheduler inventory, `/api/v1/system`, device/GPU telemetry |
+| GPU / system probes | `gpu.Monitor`/`gpu.ProbeHost` (single authoritative GPU interface; in-process NVML fast path, process fallback, internal static metadata cache with fresh dynamic values), `preflight.DetectGPU` (adapter only), `host.EnsureSystemRequirements` | run/serve, models | Manager admission, scheduler inventory, `/api/v1/system`, device/GPU telemetry |
 
 Rules:
 
@@ -81,7 +81,7 @@ Rules:
 - **Serve children** use `modelrun.LogName`/`modelrun.TailLines` for log file naming/tailing and `modelrun.WaitHealthy` for readiness. Serve logs live under the canonical `~/.flashcli/logs/serve` (config `log_dir` overrides); the daemon's `/api/v1/logs` reads the same name.
 - **App install/setup/state predicates** live in `apps` (`Service.Manifest`, `Service.Installed`, `Service.Status`, `Registry`); the daemon and the desktop must not re-derive them.
 - **Readiness is proven by pull:** `host.ModelReady` is the single local-cache readiness check, and `host.Pull` enforces it. App install/preload must call pull and must not add a parallel readiness check.
-- **GPU telemetry is one probe service:** scheduler placement, Manager admission, device/GPU status, system snapshot, and GPU history all use the shared `gpu.Monitor` path. Dynamic memory is queried fresh; only slow-changing static metadata is cached, with refresh and invalidation on device changes. Do not add per-endpoint `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` calls in `go/internal/server`.
+- **GPU telemetry is one probe service:** scheduler placement, Manager admission, device/GPU status, system snapshot, GPU history, and preflight host-identity detection all read the shared `gpu.Monitor`/`gpu.ProbeHost` path. Dynamic memory is queried fresh; only slow-changing static metadata is cached inside the GPU module, with refresh and invalidation on device changes. Callers must not add another GPU cache or per-endpoint `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` calls in `go/internal/server`.
 - **flashserver is authoritative for the desktop:** the desktop is a pure HTTP client. It keeps app/model/install/job data only in memory for display and must not persist its own copy; it keeps only client-side connection/UI preferences (`settings.json`, `api-url.txt`, `distro.txt`). It refreshes from `/api/v1/*` after actions and on reconnect.
 - **One external model identity:** every flashserver request/response field, app manifest/config value, job target, scheduler row, and log selector uses the FlashHub **model id** (`namespace/model[:version]`). A resolved bundle ref is internal; `/v1` and management model operations reject it. The model-list payloads (`GET /api/v1/models` and the `/api/v1/ws` `models` snapshot) are the only API surfaces allowed to expose it, as the display-only `bundle_ref`; do not accept that field as input. The CLI is a bundle dev/test tool: `run`/`serve`/`pull`/`bundle sync`/`bundle clean` take bundle refs or local paths and never resolve model ids; `models list`/`models show` display only the bundle ref, and the CLI has no `app` commands. The local mapping is `(model_name, version, device_tag) -> bundle_ref`: a versionless id means latest, a versioned id is exact, one identity has one active ref, and `repo` is only an advanced resolution hint. Preload is local-first; clean is version-scoped (versionless = all versions); resync may replace the ref for the same identity.
 - **Isolation:** the daemon may wrap a shared service with a Launcher/Stopper (for example owner-aware Manager admission), but the lifecycle logic itself stays in `apps`; the CLI must not grow a parallel copy.
@@ -258,10 +258,11 @@ sequenceDiagram
    vendor/accelerator/OS/arch/Python, preferring the same runtime family. A
    cell never crosses vendors or gfx/SM architectures.
 
-The host key uses the **driver's** CUDA capability (`nvidia-smi`) before the
-installed `nvcc`. On AMD native Linux the ROCm tag comes from
-`amd-smi`/`rocminfo`. A cell that requires a newer CUDA/ROCm than the host
-reports is rejected instead of failing later at `dlopen`, and a cell for a
+The host key uses the **driver's** CUDA capability from the shared GPU probe
+(`gpu.ProbeHost`: NVML with an `nvidia-smi` process fallback) before the
+installed `nvcc`. On AMD native Linux the ROCm tag comes from the same GPU
+module (`amd-smi`/`rocminfo`). A cell that requires a newer CUDA/ROCm than the
+host reports is rejected instead of failing later at `dlopen`, and a cell for a
 different SM/gfx architecture is never selected. AMD WSL is not detected (it
 uses `/dev/dxg`, not `/dev/kfd`).
 

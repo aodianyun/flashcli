@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	defaultGpuStaticTTL      = 30 * time.Second
 	remoteManifestCacheTTL   = 30 * time.Second
 	localBundleInfoCacheSize = 512
 )
@@ -54,31 +53,10 @@ func (s *Server) invalidateBundleInfoCache(refStr string) {
 }
 
 func (s *Server) gpuStaticInfo() *preflight.GpuInfo {
-	if s == nil {
-		return preflight.DetectGPU()
+	if s != nil && s.gpuStaticProbe != nil {
+		return s.gpuStaticProbe()
 	}
-	ttl := defaultGpuStaticTTL
-	if s.gpuStaticTTL > 0 {
-		ttl = s.gpuStaticTTL
-	}
-	s.gpuStaticMu.Lock()
-	if !s.gpuStaticAt.IsZero() && time.Since(s.gpuStaticAt) < ttl {
-		info := s.gpuStaticInfoCache
-		s.gpuStaticMu.Unlock()
-		return info
-	}
-	s.gpuStaticMu.Unlock()
-
-	probe := s.gpuStaticProbe
-	if probe == nil {
-		probe = preflight.DetectGPU
-	}
-	info := probe()
-	s.gpuStaticMu.Lock()
-	s.gpuStaticInfoCache = info
-	s.gpuStaticAt = time.Now()
-	s.gpuStaticMu.Unlock()
-	return info
+	return preflight.DetectGPU()
 }
 
 func gpuInfoSignature(info *preflight.GpuInfo) string {

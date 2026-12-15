@@ -503,7 +503,8 @@ GPU runtime 必填：
    Linux 上通过 sysfs 加 `amd-smi`/`rocminfo` 检测 AMD GPU；host/cgroup 的 CPU/RAM。
    动态显存每次 placement 都重新读取；静态 GPU 元数据（身份、总显存、compute capability、
    driver/runtime tag）按有界 TTL 缓存，并在动态探测发现设备变化或失败时失效。
-   scheduler、设备 API、GPU 状态和遥测采样共用同一个 GPU probe 模块。AMD WSL 和
+   scheduler、设备 API、GPU 状态、遥测采样和 preflight 的 host 身份探测共用同一个 GPU probe 模块。
+   静态 GPU 元数据的缓存/失效由该模块内部负责，调用方不得再添加 GPU 缓存。AMD WSL 和
    Windows native 暂不支持。
 2. 为每个设备和 CPU 构造 runtime 兼容候选；只有 vendor + 加速器架构一致的 cell 才能匹配
    （例如 `gfx1151` 不会运行 `gfx942` 的 cell）。

@@ -1,11 +1,13 @@
 package preflight
 
 import (
+	"context"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/gpu"
 )
 
 func TestParseEnvKey(t *testing.T) {
@@ -53,21 +55,6 @@ func TestScoreEnvKeyMatch(t *testing.T) {
 	sameFamily, _ := ParseEnvKey("sm89-cu128-linux-x86_64-py312")
 	if s := ScoreEnvKeyMatch(sameFamily, host); s <= 20 {
 		t.Fatalf("same-family score = %d", s)
-	}
-}
-
-func TestParseCudaTagFromSmi(t *testing.T) {
-	cases := map[string]string{
-		"| NVIDIA-SMI 610.57.01  KMD Version: 610.88  CUDA UMD Version: 13.3 |": "130",
-		"| NVIDIA-SMI 550.54    Driver Version: 550.54  CUDA Version: 12.4 |":   "124",
-		"| NVIDIA-SMI 580.95    Driver Version: 580.95  CUDA Version: 12.8 |":   "128",
-		"| NVIDIA-SMI 595.99    Driver Version: 595.99  CUDA Version: 13.0 |":   "130",
-		"no CUDA banner here": "",
-	}
-	for line, want := range cases {
-		if got := parseCudaTagFromSmi(line); got != want {
-			t.Errorf("parseCudaTagFromSmi(%q) = %q, want %q", line, got, want)
-		}
 	}
 }
 
@@ -423,54 +410,45 @@ func TestTorchIndexForRuntime(t *testing.T) {
 	}
 }
 
-func TestDetectGPUReusesResultWithinTTL(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		return // the fake nvidia-smi is a shell script
-	}
-	dir := t.TempDir()
-	count := filepath.Join(dir, "count")
-	script := "#!/bin/sh\necho x >> " + count + "\n" +
-		"case \"$1\" in --query-gpu*) echo 'NVIDIA Test GPU, 12.0, 999.1' ;; *) echo 'CUDA Version: 13.0' ;; esac\n"
-	if err := os.WriteFile(filepath.Join(dir, "nvidia-smi"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
+func TestGPUInfoFromDevices(t *testing.T) {
 	t.Setenv("FLASHCLI_CUDA_TAG", "")
-	runs := func() int {
-		blob, _ := os.ReadFile(count)
-		return strings.Count(string(blob), "x")
+	ctx := context.Background()
+
+	info := gpuInfoFromDevices(ctx, []gpu.Device{{
+		Vendor: "nvidia", Kind: "cuda", Name: "NVIDIA Test GPU", Accel: "120",
+		RuntimeTag: "130", CUDARaw: "13.1", DriverVersion: "999.1",
+	}})
+	if info == nil || info.Vendor != "nvidia" || info.SM != "120" ||
+		info.CudaTag != "130" || info.CUDARaw != "13.1" ||
+		info.TorchIndex != "cu128" || info.Driver != "999.1" ||
+		info.GPUName != "NVIDIA Test GPU" {
+		t.Fatalf("nvidia info = %+v", info)
 	}
 
-	first := DetectGPU()
-	if first == nil || first.SM != "120" || first.CudaTag != "130" {
-		t.Fatalf("first = %+v", first)
-	}
-	probes := runs()
-	first.SM = "mutated"
-	second := DetectGPU()
-	if second == nil || second.SM != "120" {
-		t.Fatalf("cached result was shared with a caller: %+v", second)
-	}
-	if runs() != probes {
-		t.Fatalf("second DetectGPU re-ran nvidia-smi: %d -> %d", probes, runs())
+	// Without an NVML tag the raw CUDA version is mapped to the tag.
+	info = gpuInfoFromDevices(ctx, []gpu.Device{{
+		Vendor: "nvidia", Kind: "cuda", Name: "RAW GPU", CUDARaw: "13.0",
+	}})
+	if info == nil || info.CudaTag != "130" || info.CUDARaw != "13.0" {
+		t.Fatalf("raw info = %+v", info)
 	}
 
-	// A changed override is a different detection input.
-	t.Setenv("FLASHCLI_CUDA_TAG", "cu128")
-	if got := DetectGPU(); got == nil || got.CudaTag != "128" {
-		t.Fatalf("override not applied: %+v", got)
-	}
-	if runs() == probes {
-		t.Fatal("changed override reused the cached result")
+	// Tag override still wins, and ComputeCap is the fallback SM source.
+	t.Setenv("FLASHCLI_CUDA_TAG", "cu124")
+	info = gpuInfoFromDevices(ctx, []gpu.Device{{
+		Vendor: "nvidia", Kind: "cuda", Name: "Fallback GPU", ComputeCap: "12.0",
+	}})
+	if info == nil || info.SM != "120" || info.CudaTag != "124" || info.CUDARaw != "" {
+		t.Fatalf("override info = %+v", info)
 	}
 
-	// An expired entry is probed again.
-	old := detectGPUTTL
-	detectGPUTTL = 0
-	defer func() { detectGPUTTL = old }()
-	before := runs()
-	DetectGPU()
-	if runs() == before {
-		t.Fatal("expired result was reused")
+	info = gpuInfoFromDevices(ctx, []gpu.Device{{
+		Vendor: "amd", Kind: "rocm", Name: "Radeon", Accel: "gfx1151",
+		RuntimeTag: "102", DriverVersion: "6.0",
+	}})
+	if info == nil || info.Vendor != "amd" || info.Kind != "rocm" ||
+		info.Accel != "gfx1151" || info.RuntimeTag != "102" ||
+		info.Driver != "6.0" || info.GPUName != "Radeon" {
+		t.Fatalf("amd info = %+v", info)
 	}
 }

@@ -591,8 +591,10 @@ Optional:
    GPU metadata (identity, total memory, compute capability, driver/runtime
    tags) is cached with a bounded refresh TTL and invalidated when a dynamic
    probe sees device changes or fails. The scheduler, device API, GPU status,
-   and telemetry sampler share the same GPU probe module. AMD WSL and
-   Windows-native execution are out of scope.
+   and telemetry sampler, and preflight host-identity detection share the same
+   GPU probe module. Static GPU metadata caching/invalidation lives inside that
+   module; callers must not add another GPU cache. AMD WSL and Windows-native
+   execution are out of scope.
 2. Build runtime-compatible candidates for each device and the CPU. A device
    only matches a cell with the same vendor and accelerator architecture (for
    example `gfx1151` never runs a `gfx942` cell).

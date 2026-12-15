@@ -11,16 +11,17 @@ import (
 )
 
 // frontendPatterns are behaviors that must be implemented once in a shared
-// package and called by both frontends. A hit means the CLI or daemon grew a
-// second implementation that can drift from the canonical one.
+// package and called by both frontends. A hit means the CLI, daemon, or
+// preflight adapter grew a second implementation that can drift from the
+// canonical one.
 var frontendPatterns = []struct {
 	needle string
 	owner  string
 }{
-	{"nvidia-smi", "internal/gpu (or internal/preflight) for GPU probing"},
-	{"amd-smi", "internal/gpu for AMD probing"},
-	{"rocm-smi", "internal/gpu for AMD probing"},
-	{"rocminfo", "internal/gpu for AMD probing"},
+	{"nvidia-smi", "internal/gpu for GPU probing"},
+	{"amd-smi", "internal/gpu for GPU probing"},
+	{"rocm-smi", "internal/gpu for GPU probing"},
+	{"rocminfo", "internal/gpu for GPU probing"},
 	{
 		`strings.NewReplacer("/", "_", "\\", "_", ":", "_")`,
 		"internal/modelrun.LogName for serve log names",
@@ -36,7 +37,7 @@ func TestSharedLogicIsNotDuplicatedInFrontends(t *testing.T) {
 		t.Fatal("cannot locate the test source")
 	}
 	goRoot := filepath.Join(filepath.Dir(file), "..", "..")
-	for _, dir := range []string{"internal/cli", "internal/server"} {
+	for _, dir := range []string{"internal/cli", "internal/server", "internal/preflight"} {
 		root := filepath.Join(goRoot, dir)
 		entries, err := os.ReadDir(root)
 		if err != nil {

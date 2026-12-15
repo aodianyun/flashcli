@@ -98,7 +98,7 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | `server` | `flashserver` HTTP API (`go/internal/server/openapi.yaml`) + `/api/v1/ws` state stream, model lifecycle/jobs, embedded console (`go/internal/server/web`) |
 | `runtimecontrol`, `runtimeclient`, `controlfile` | `flashserver-agent` loopback control plane (status/install/upgrade/logs/SSE, cross-process lock, control-file discovery) and its host-side HTTP client |
 | `setup` | `flashserver-setup`: Linux systemd unit, Windows `flashserver_ubuntu` WSL2 distro + logon task + firewall rule, uninstall/purge |
-| `serveopts`, `gpu`, `system`, `progress`, `mirror` | Saved per-model serve options, nvidia-smi telemetry, host capability probes, job progress, mirror env |
+| `serveopts`, `gpu`, `system`, `progress`, `mirror` | Saved per-model serve options, shared GPU probe (`gpu.Monitor`/`ProbeHost`, NVML + process fallback, internal static cache, fresh dynamic telemetry), host capability probes, job progress, mirror env |
 | `paths`, `runtime`, `selfupdate`, `postpull`, `version`, `errs` | Support |
 
 Binaries under `go/cmd/` only parse flags and wire these packages:
@@ -128,6 +128,7 @@ Bundle venv entry: `python -m flashcli_bundle.infer run|serve`.
 - **Protocol** `flashcli-bundle/pyproject.toml` keeps `dependencies = []`; the infer extra includes the serve stack and excludes `huggingface_hub`.
 - **Execution ABI / host parity** is enforced by `tests/contract/conformance/` (command-surface parity, Py↔Go execution-ABI agreement, re-exec/native backends).
 - **Shared host logic** is enforced by `go/internal/host` tests plus `go/internal/cli` tests for `du`, `models list`, and `bundle clean`, which exercise the same host functions used by flashserver. Do not add another marker walker, weights-readiness check, size walker, or cleanup path resolver to `cli`/`server`; add it to `host` and test both frontends.
+- **One GPU probe** is enforced by `go test ./internal/architecture/...`: direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` calls stay in `go/internal/gpu`; `preflight.DetectGPU` converts `gpu.ProbeHost` and must not own a cache, and callers must not add another GPU cache.
 - **Go host** packages are checked by `go test ./...` (manifest/native/preflight/weights/venv/backends).
 - The Python host (`src/flashcli/`) was removed; do not reintroduce host-only code under `flashcli_bundle/`.
 

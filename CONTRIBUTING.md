@@ -366,9 +366,10 @@ Any behavior needed by both `go/internal/cli` and `go/internal/server` **must be
 | App manifest / installed list / install / setup / state (flashserver-only) | `apps.Service` (`Manifest`, `Installed`, `Install`, `Setup`, `Status`, `Uninstall`), `apps.Registry` |
 | Model-id view / cached refs / alias routing (flashserver-only) | `modelview.ListModels`, `modelview.ModelRefs`, `modelview.PreferredModelRef`, `modelview.PublicModelID` |
 | Manifest/env/variant/entry resolution | `manifest.*`, `host.ApplyEnv` |
-| GPU / system probes | `gpu.*`, `preflight.*`, `host.EnsureSystemRequirements` |
+| GPU probes (single authoritative interface; internal static cache only) | `gpu.Monitor`, `gpu.ProbeHost`, `preflight.DetectGPU` (adapter only) |
+| System requirements | `host.EnsureSystemRequirements` |
 
-Before adding code, search for an existing shared function; if the behavior is missing, add it to the shared package first. `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Full rules: [docs/architecture.md → Shared host and service modules](docs/architecture.md#shared-host-and-service-modules-cli--flashserver).
+Before adding code, search for an existing shared function; if the behavior is missing, add it to the shared package first. `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Full rules: [docs/architecture.md → Shared host and service modules](docs/architecture.md#shared-host-and-service-modules-cli--flashserver).
 
 App management is part of this contract:
 
