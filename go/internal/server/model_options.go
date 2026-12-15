@@ -30,7 +30,7 @@ func (s *Server) getModelOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refStr := resolved.Ref
-	bundle, err := inspectBundle(refStr)
+	bundle, err := s.inspectRef(refStr)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
@@ -95,7 +95,7 @@ func (s *Server) putModelOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refStr := resolved.Ref
-	bundle, err := inspectBundle(refStr)
+	bundle, err := s.inspectRef(refStr)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return

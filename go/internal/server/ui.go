@@ -102,7 +102,7 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 	}
 	var info *preflight.GpuInfo
 	if !amdDevice {
-		info = preflight.DetectGPU()
+		info = s.gpuStaticInfo()
 		if info != nil {
 			out["vendor"] = info.Vendor
 			out["accel"] = info.Accel
@@ -117,11 +117,21 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 		}
 	}
 	if !amdDevice && (info == nil || info.Vendor == "nvidia") {
-		if driver, err := gpu.DriverVersion(ctx); err == nil && driver != "" {
+		driver := ""
+		for _, d := range devices {
+			if strings.EqualFold(d.Vendor, "nvidia") && d.DriverVersion != "" {
+				driver = d.DriverVersion
+				break
+			}
+		}
+		if driver == "" && info != nil {
+			driver = info.Driver
+		}
+		if driver != "" {
 			out["driver_version"] = driver
 		}
-		if cuda, err := gpu.CUDAVersion(ctx); err == nil && cuda != "" {
-			out["cuda_version"] = cuda
+		if info != nil && info.CUDARaw != "" {
+			out["cuda_version"] = info.CUDARaw
 		}
 	}
 	if blob, err := os.ReadFile("/etc/flashserver/autostart"); err == nil {

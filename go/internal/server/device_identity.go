@@ -36,7 +36,7 @@ func (s *Server) ensureDeviceIdentity(ctx context.Context) deviceIdentity {
 		if inv.Vendor == "amd" && inv.Accel != "" {
 			gpuModel = preflight.HostEnvKeyForAccel("amd", inv.Accel, inv.RuntimeTag, runtime.GOOS, runtime.GOARCH, "")
 			integrated = true
-		} else if info := preflight.DetectGPU(); info != nil {
+		} else if info := s.gpuStaticInfo(); info != nil {
 			gpuModel = preflight.HostEnvKeyForInfo(info, "")
 			integrated = info.Vendor == "amd"
 		}

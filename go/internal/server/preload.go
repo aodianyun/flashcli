@@ -483,6 +483,10 @@ func (s *Server) ensurePreloadProgress(ctx context.Context, modelID, refStr, mod
 			store.saveLocked()
 			return pullErr
 		}
+		s.invalidateBundleInfoCache(refStr)
+		for _, oldRef := range oldRefs {
+			s.invalidateBundleInfoCache(oldRef)
+		}
 		store.models[refStr] = &preloadEntry{Model: modelID, State: preloadReady, UpdatedAt: time.Now().UTC()}
 		store.saveLocked()
 		return nil
@@ -859,8 +863,6 @@ func (s *Server) waitDrained(ctx context.Context, refStr string, timeout time.Du
 		return true
 	}
 	deadline := time.Now().Add(timeout)
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
 	for {
 		drained := s.Scheduler == nil || s.Scheduler.Drained(refStr)
 		if drained && s.Manager != nil {
@@ -869,15 +871,40 @@ func (s *Server) waitDrained(ctx context.Context, refStr string, timeout time.Du
 		if drained {
 			return true
 		}
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			return false
+		}
+		// Wake on scheduler/manager events; keep a bounded fallback probe
+		// interval for background work that changes child health without a
+		// parent-side response event (for example a queued job finishing).
+		timer := time.NewTimer(minDuration(remaining, 250*time.Millisecond))
+		var schedCh <-chan struct{}
+		if s.Scheduler != nil {
+			schedCh = s.Scheduler.notifyChan()
+		}
+		var mgrCh <-chan struct{}
+		if s.Manager != nil {
+			mgrCh = s.Manager.HealthNotify()
 		}
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return false
-		case <-ticker.C:
+		case <-schedCh:
+			timer.Stop()
+		case <-mgrCh:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func writeModelBusy(w http.ResponseWriter, modelID, message string) {

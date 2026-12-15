@@ -26,7 +26,8 @@ import (
 // v5: do not resolve the venv python symlink when querying the torch stack.
 // v6: dependency probes accept distributions whose only import root is private.
 // v7: serve OpenAI error contract (429 busy, fixed 500 text, 501 envelope).
-const RequiredCacheSchema = 7
+// v8: blocking /__flashcli/drain?wait=1 idle snapshot used by the scheduler drain path.
+const RequiredCacheSchema = 8
 
 // EnsureProtocolCacheSchema probes flashcli_bundle.CACHE_SCHEMA_VERSION in the
 // venv and, when stale or unavailable, reinstalls only flashcli-bundle.

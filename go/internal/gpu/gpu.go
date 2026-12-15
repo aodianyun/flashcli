@@ -40,6 +40,9 @@ type Device struct {
 	// UUID is the physical GPU UUID used for internal device identity. It is
 	// deliberately not exposed by the management API.
 	UUID string `json:"-"`
+	// nvmlHandle is the NVML device handle for the in-process fast path. It is
+	// invalidated whenever the static snapshot is refreshed.
+	nvmlHandle uintptr
 }
 
 const queryFields = "index,name,memory.total,memory.used,memory.free,utilization.gpu,utilization.memory,temperature.gpu,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,driver_version,persistence_mode,compute_mode,compute_cap,uuid"
@@ -56,10 +59,10 @@ func Probe(ctx context.Context) ([]Device, error) {
 	return Parse(string(out))
 }
 
-// ProbeHost probes the accelerator visible to the host. It prefers NVIDIA and
-// falls back to AMD on native Linux; a CPU-only host returns the NVIDIA probe
-// error so callers keep the historical "no GPU" behavior.
-func ProbeHost(ctx context.Context) ([]Device, error) {
+// probeHostProcess probes through the nvidia-smi/AMD command-line tools. It is
+// the fallback when NVML is unavailable; callers normally use ProbeHost, which
+// caches static metadata and uses the in-process NVML fast path first.
+func probeHostProcess(ctx context.Context) ([]Device, error) {
 	devices, err := Probe(ctx)
 	if err == nil {
 		return devices, nil

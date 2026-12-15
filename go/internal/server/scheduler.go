@@ -40,6 +40,7 @@ var (
 	drainLeaseWait        = 5 * time.Second
 	drainPreemptLeaseWait = 30 * time.Second
 	drainIdleWait         = 5 * time.Second
+	evictRetryBudget      = 2 * time.Second
 	// drainAfterLeaseWait is a test seam for the narrow race between the lease
 	// wait returning and the pre-drain cancellation check. It is nil in
 	// production.
@@ -331,6 +332,18 @@ func (l *Lease) Release() {
 	l.once.Do(func() { l.sched.release(l.Ref, l.res) })
 }
 
+// ReadyResident reports whether ref currently has a resident that can take a
+// lease without starting or waiting.
+func (s *Scheduler) ReadyResident(refStr string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.residents[refStr]
+	return r != nil && (r.state == residentReady || r.state == residentBusy)
+}
+
 // Acquire ensures a resident and takes one lease. It waits for an in-flight
 // start, evicts idle residents when needed, and queues while placement is busy.
 func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, err error) {
@@ -342,10 +355,26 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 		return nil, errors.New("scheduler has no model manager")
 	}
 	deadline := time.Now().Add(time.Duration(s.opts.QueueTimeoutSeconds) * time.Second)
+	var evictRetryUntil time.Time
+	evictBackoff := 20 * time.Millisecond
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		// Ready residents take the hot path without manifest inspection or GPU
+		// inventory probes. Those are only needed when placement/start work is
+		// actually required.
+		s.mu.Lock()
+		s.reconcileLocked()
+		if r := s.residents[refStr]; r != nil && (r.state == residentReady || r.state == residentBusy) {
+			r.leases++
+			r.state = residentBusy
+			r.lastUsed = time.Now().UTC()
+			s.mu.Unlock()
+			return &Lease{Ref: refStr, sched: s, res: r}, nil
+		}
+		s.mu.Unlock()
+
 		// Inspect and probe outside the scheduler lock: both can touch the
 		// network or block on device telemetry.
 		info, err := s.opts.Inspect(refStr)
@@ -372,6 +401,7 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 				draining := r.state == residentDraining
 				if draining {
 					s.drainWaiters[refStr]++
+					s.broadcastLocked()
 				}
 				call := calls[refStr]
 				s.mu.Unlock()
@@ -417,13 +447,36 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 				s.maybePreemptBusy(refStr)
 				time.Sleep(50 * time.Millisecond)
 			} else {
-				// Give the driver a moment to release VRAM.
-				time.Sleep(300 * time.Millisecond)
+				// Do not sleep for a fixed driver grace period: re-probe the
+				// fresh inventory immediately and admit as soon as the freed
+				// VRAM is visible. If the driver still reports the old value,
+				// retry with a short bounded backoff before entering the normal
+				// placement queue.
+				evictRetryUntil = time.Now().Add(evictRetryBudget)
+				evictBackoff = 20 * time.Millisecond
 			}
 			continue
 		}
 		if err != nil {
 			var pe *PlacementError
+			if errors.As(err, &pe) && pe.Reason == reasonResourceExhausted && time.Now().Before(evictRetryUntil) {
+				s.mu.Unlock()
+				wait := evictBackoff
+				if remaining := time.Until(evictRetryUntil); wait > remaining {
+					wait = remaining
+				}
+				timer := time.NewTimer(wait)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					return nil, ctx.Err()
+				}
+				if evictBackoff < 100*time.Millisecond {
+					evictBackoff *= 2
+				}
+				continue
+			}
 			// Only a temporary resource shortage can be resolved by waiting.
 			// No runtime compatibility is permanent, so fail immediately.
 			canQueue := errors.As(err, &pe) && pe.Reason == reasonResourceExhausted &&
@@ -1203,35 +1256,48 @@ func (s *Scheduler) drainAndStop(refStr, reason string) bool {
 		return false
 	}
 	if s.manager != nil {
-		if err := s.manager.Drain(context.Background(), refStr); err == nil {
+		health, supported, drainErr := s.drainChildWait(refStr, reason, drainIdleWait)
+		var lastHealth modelrun.ServeHealth
+		drained := false
+		switch {
+		case drainErr != nil:
+			// Drain control failed: fall back to the normal lease-guarded stop.
+		case supported:
+			lastHealth = health
+			drained = health.Idle
+		default:
+			// Older serve host: drain was accepted but there is no blocking
+			// wait. Poll /health with exponential backoff instead of fixed 50ms.
 			deadline := time.Now().Add(drainIdleWait)
-			drained := false
-			var lastHealth modelrun.ServeHealth
+			backoff := 25 * time.Millisecond
 			for time.Now().Before(deadline) {
 				if s.drainCanceled(refStr, reason) {
 					break
 				}
-				health, ok := s.manager.ProbeHealth(context.Background(), refStr)
+				probed, ok := s.manager.ProbeHealth(context.Background(), refStr)
 				if ok {
-					lastHealth = health
+					lastHealth = probed
 				}
-				if ok && health.Idle {
+				if ok && probed.Idle {
 					drained = true
 					break
 				}
-				time.Sleep(50 * time.Millisecond)
-			}
-			if !drained {
-				_ = s.manager.Resume(context.Background(), refStr)
-				s.resumeStop(refStr, call)
-				if s.drainCanceled(refStr, reason) {
-					serverLogf("sched resume id=%s model=%s reason=canceled outcome=abandoned", logID(id), modelIDForRef(refStr))
-				} else {
-					serverLogf("sched resume id=%s model=%s reason=not_idle outcome=abandoned active_tasks=%d queue_depth=%d in_flight=%d state=%s",
-						logID(id), modelIDForRef(refStr), lastHealth.ActiveTasks, lastHealth.QueueDepth, lastHealth.InFlight, logValue(lastHealth.State))
+				time.Sleep(backoff)
+				if backoff < 200*time.Millisecond {
+					backoff *= 2
 				}
-				return false
 			}
+		}
+		if drainErr == nil && !drained {
+			_ = s.manager.Resume(context.Background(), refStr)
+			s.resumeStop(refStr, call)
+			if s.drainCanceled(refStr, reason) {
+				serverLogf("sched resume id=%s model=%s reason=canceled outcome=abandoned", logID(id), modelIDForRef(refStr))
+			} else {
+				serverLogf("sched resume id=%s model=%s reason=not_idle outcome=abandoned active_tasks=%d queue_depth=%d in_flight=%d state=%s",
+					logID(id), modelIDForRef(refStr), lastHealth.ActiveTasks, lastHealth.QueueDepth, lastHealth.InFlight, logValue(lastHealth.State))
+			}
+			return false
 		}
 	}
 	if s.drainCanceled(refStr, reason) {
@@ -1255,12 +1321,8 @@ func (s *Scheduler) drainAndStop(refStr, reason string) bool {
 	return false
 }
 
-// drainCanceled reports whether the reason for a drain disappeared: an idle
-// drain is canceled by a new request for the model, and a preemption drain is
-// canceled when no other model is waiting for placement.
-func (s *Scheduler) drainCanceled(refStr, reason string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// drainCanceledLocked is drainCanceled for callers already holding s.mu.
+func (s *Scheduler) drainCanceledLocked(refStr, reason string) bool {
 	if reason == drainReasonIdle {
 		return s.drainWaiters[refStr] > 0
 	}
@@ -1272,23 +1334,79 @@ func (s *Scheduler) drainCanceled(refStr, reason string) bool {
 	return true
 }
 
+// drainCanceled reports whether the reason for a drain disappeared: an idle
+// drain is canceled by a new request for the model, and a preemption drain is
+// canceled when no other model is waiting for placement.
+func (s *Scheduler) drainCanceled(refStr, reason string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.drainCanceledLocked(refStr, reason)
+}
+
+// notifyChan returns the current broadcast channel; callers re-check state
+// after waking because the channel is closed and replaced on every change.
+func (s *Scheduler) notifyChan() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.notify
+}
+
+// drainChildWait sends the blocking drain request while watching for a
+// scheduler-side cancel (new request or no waiting model).
+func (s *Scheduler) drainChildWait(refStr, reason string, timeout time.Duration) (modelrun.ServeHealth, bool, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			s.mu.Lock()
+			if s.drainCanceledLocked(refStr, reason) {
+				s.mu.Unlock()
+				cancel()
+				return
+			}
+			ch := s.notify
+			s.mu.Unlock()
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	health, supported, err := s.manager.DrainWait(ctx, refStr, timeout)
+	cancel()
+	<-done
+	return health, supported, err
+}
+
 func (s *Scheduler) waitLeasesZeroCancelable(refStr, reason string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
-		if s.drainCanceled(refStr, reason) {
+		s.mu.Lock()
+		if s.drainCanceledLocked(refStr, reason) {
+			s.mu.Unlock()
 			return false
 		}
-		s.mu.Lock()
 		r := s.residents[refStr]
 		zero := r == nil || (r.leases == 0 && r.state != residentStarting)
+		ch := s.notify
 		s.mu.Unlock()
 		if zero {
 			return true
 		}
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			return false
 		}
-		time.Sleep(50 * time.Millisecond)
+		timer := time.NewTimer(remaining)
+		select {
+		case <-ch:
+			timer.Stop()
+		case <-timer.C:
+			return false
+		}
 	}
 }
 

@@ -470,8 +470,41 @@ func (s *Server) prepareGateway(ctx context.Context, refStr, modelID, capability
 	return fail
 }
 
+// validateServingInfo applies the run-only/serve-mode/capability admission
+// checks shared by the full gateway path and the ready-resident fast path.
+func (s *Server) validateServingInfo(info BundleInfo, modelID, capability string) *gatewayFailure {
+	if info.RunOnly {
+		return &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
+			Message: "bundle has no serve entry", Ref: modelID}
+	}
+	if !info.EngineServe {
+		return &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
+			Message: "bundle serve mode is not engine; flashserver only serves python engine bundles", Ref: modelID}
+	}
+	if capability != "" && !hasCapability(info.Capabilities, capability) {
+		return &gatewayFailure{Status: http.StatusBadRequest, Code: "unsupported_capability", Type: "invalid_request_error",
+			Message: fmt.Sprintf("model does not declare %s", capability), Ref: modelID}
+	}
+	if s.Scheduler == nil {
+		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
+			Message: "scheduler is not configured", Ref: modelID}
+	}
+	return nil
+}
+
 // prepareGatewayInfo is prepareGateway plus the manifest admission metadata.
 func (s *Server) prepareGatewayInfo(ctx context.Context, refStr, modelID, capability string) (BundleInfo, *gatewayFailure) {
+	// Ready-resident fast path: skip disk/preload checks and use the cached
+	// admission metadata. A resident can only exist after these checks passed.
+	if s.Scheduler != nil && s.Scheduler.ReadyResident(refStr) {
+		if info, err := s.inspectRef(refStr); err == nil {
+			if fail := s.validateServingInfo(info, modelID, capability); fail != nil {
+				return BundleInfo{}, fail
+			}
+			serverLogf("gateway ready model=%s capability=%s", modelID, capability)
+			return info, nil
+		}
+	}
 	if !s.assetsReady(ctx, refStr) && s.preloads().state(refStr) != preloadReady && !s.AutoPull {
 		return BundleInfo{}, &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
 			Message: "model is not preloaded and auto_pull is disabled", Ref: modelID}
@@ -490,21 +523,8 @@ func (s *Server) prepareGatewayInfo(ctx context.Context, refStr, modelID, capabi
 		return BundleInfo{}, &gatewayFailure{Status: http.StatusNotFound, Code: "model_not_found", Type: "invalid_request_error",
 			Message: "model is not available: " + err.Error(), Ref: modelID}
 	}
-	if info.RunOnly {
-		return BundleInfo{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
-			Message: "bundle has no serve entry", Ref: modelID}
-	}
-	if !info.EngineServe {
-		return BundleInfo{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "model_not_servable", Type: "invalid_request_error",
-			Message: "bundle serve mode is not engine; flashserver only serves python engine bundles", Ref: modelID}
-	}
-	if capability != "" && !hasCapability(info.Capabilities, capability) {
-		return BundleInfo{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "unsupported_capability", Type: "invalid_request_error",
-			Message: fmt.Sprintf("model does not declare %s", capability), Ref: modelID}
-	}
-	if s.Scheduler == nil {
-		return BundleInfo{}, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
-			Message: "scheduler is not configured", Ref: modelID}
+	if fail := s.validateServingInfo(info, modelID, capability); fail != nil {
+		return BundleInfo{}, fail
 	}
 	serverLogf("gateway ready model=%s capability=%s", modelID, capability)
 	return info, nil

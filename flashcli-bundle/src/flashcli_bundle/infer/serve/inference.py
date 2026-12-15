@@ -138,6 +138,37 @@ class InferenceGate:
         self._closed = False
         self._in_flight = 0
         self._draining = False
+        self._idle_waiters: list[asyncio.Future[None]] = []
+
+    def _notify_state(self) -> None:
+        if not self._idle_waiters:
+            return
+        waiters = self._idle_waiters
+        self._idle_waiters = []
+        for waiter in waiters:
+            if not waiter.done():
+                waiter.set_result(None)
+
+    async def wait_idle(self, timeout: float) -> bool:
+        """Wait until no request, slot, or queued task remains, or timeout."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, timeout)
+        while not self.idle:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            waiter: asyncio.Future[None] = loop.create_future()
+            self._idle_waiters.append(waiter)
+            try:
+                await asyncio.wait_for(waiter, remaining)
+            except asyncio.TimeoutError:
+                return self.idle
+            finally:
+                try:
+                    self._idle_waiters.remove(waiter)
+                except ValueError:
+                    pass
+        return True
 
     @property
     def is_busy(self) -> bool:
@@ -172,21 +203,26 @@ class InferenceGate:
 
     def enter_request(self) -> None:
         self._in_flight += 1
+        self._notify_state()
 
     def exit_request(self) -> None:
         if self._in_flight > 0:
             self._in_flight -= 1
+        self._notify_state()
 
     def begin_drain(self) -> None:
         """Stop accepting new HTTP requests; in-flight work continues."""
         self._draining = True
+        self._notify_state()
 
     def resume(self) -> None:
         self._draining = False
+        self._notify_state()
 
     def _take_slot(self, request_id: str) -> None:
         self._active += 1
         self._holders.append(request_id)
+        self._notify_state()
 
     def _release_slot(self, request_id: str | None) -> None:
         if self._active <= 0:
@@ -201,6 +237,7 @@ class InferenceGate:
                 pass
         self._active -= 1
         self._grant_waiters()
+        self._notify_state()
 
     def _grant_waiters(self) -> None:
         while self._active < self.limit and self._waiters:
@@ -240,6 +277,7 @@ class InferenceGate:
         loop = asyncio.get_running_loop()
         waiter = _Waiter(request_id, loop)
         self._waiters.append(waiter)
+        self._notify_state()
         return waiter
 
     def _drop_waiter(self, waiter: _Waiter) -> None:
@@ -250,6 +288,8 @@ class InferenceGate:
         if waiter.future.done() and not waiter.future.cancelled():
             # Granted concurrently with the timeout/cancel: give the slot back.
             self._release_slot(waiter.request_id)
+        else:
+            self._notify_state()
 
     async def acquire(
         self,

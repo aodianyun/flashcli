@@ -318,6 +318,69 @@ def test_drain_rejects_new_requests_and_resumes(monkeypatch: pytest.MonkeyPatch)
     asyncio.run(run())
 
 
+def test_drain_wait_returns_snapshot_when_inflight_finishes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        engine = _SlowEchoEngine()
+        app = build_app(engine, serve_capabilities=[])
+        async with _client(app, monkeypatch) as client:
+            request = asyncio.create_task(client.post("/v1/echo"))
+            await asyncio.wait_for(engine.started.wait(), timeout=1.0)
+            drain = asyncio.create_task(
+                client.post("/__flashcli/drain?wait=1&timeout_ms=1000")
+            )
+            await asyncio.sleep(0.02)
+            assert not drain.done()
+            engine.release.set()
+            assert (await asyncio.wait_for(request, timeout=1.0)).status_code == 200
+            response = await asyncio.wait_for(drain, timeout=1.0)
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["drained"] is True
+            assert payload["idle"] is True
+            assert payload["state"] == "draining"
+            assert payload["active_tasks"] == 0
+            assert payload["in_flight_requests"] == 0
+            assert (await client.post("/__flashcli/resume")).status_code == 200
+
+    asyncio.run(run())
+
+
+def test_drain_wait_times_out_while_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def run() -> None:
+        engine = _SlowEchoEngine()
+        app = build_app(engine, serve_capabilities=[])
+        async with _client(app, monkeypatch) as client:
+            request = asyncio.create_task(client.post("/v1/echo"))
+            await asyncio.wait_for(engine.started.wait(), timeout=1.0)
+            response = await client.post("/__flashcli/drain?wait=1&timeout_ms=50")
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["drained"] is False
+            assert payload["idle"] is False
+            assert payload["in_flight_requests"] == 1
+            engine.release.set()
+            assert (await asyncio.wait_for(request, timeout=1.0)).status_code == 200
+            assert (await client.post("/__flashcli/resume")).status_code == 200
+
+    asyncio.run(run())
+
+
+def test_drain_without_wait_preserves_legacy_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        app = build_app(_EchoEngine(), serve_capabilities=[])
+        async with _client(app, monkeypatch) as client:
+            response = await client.post("/__flashcli/drain")
+            assert response.status_code == 200
+            assert response.json() == {"status": "draining"}
+            assert (await client.post("/__flashcli/resume")).status_code == 200
+
+    asyncio.run(run())
+
+
 def test_websocket_counts_as_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi.testclient import TestClient
 

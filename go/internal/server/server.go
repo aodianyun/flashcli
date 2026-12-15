@@ -25,6 +25,7 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
 	"github.com/aodianyun/flashcli/go/internal/paths"
+	"github.com/aodianyun/flashcli/go/internal/preflight"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
@@ -102,6 +103,17 @@ type Server struct {
 	// Inspect optionally overrides bundle admission metadata (tests).
 	Inspect func(string) (BundleInfo, error)
 
+	// Cached bundle admission metadata and static GPU identity. Dynamic GPU
+	// values stay fresh through Server.GPU; only slow-changing identity fields
+	// are cached with a refresh TTL.
+	inspectMu          sync.Mutex
+	inspectCache       map[string]bundleInfoCacheEntry
+	gpuStaticMu        sync.Mutex
+	gpuStaticAt        time.Time
+	gpuStaticTTL       time.Duration
+	gpuStaticProbe     func() *preflight.GpuInfo
+	gpuStaticInfoCache *preflight.GpuInfo
+
 	// Preload persists explicit disk-preload intent across restarts.
 	Preload *preloadStore
 
@@ -175,6 +187,9 @@ func New(addr string) *Server {
 		CPUFallback:              "no-gpu-runtime",
 	}
 	s.ResidentStartTimeoutSeconds = int(defaultStartTimeout / time.Second)
+	if s.Manager != nil {
+		s.Manager.opts.Inspect = s.inspectBundleCached
+	}
 	s.buildScheduler()
 	s.Source = defaultSource{DeviceID: s.deviceQueryID}
 	return s
@@ -237,7 +252,7 @@ func (s *Server) buildScheduler() {
 		SwitchCooldownSeconds: s.SwitchCooldownSeconds,
 		CPUDisabled:           s.CPUFallback == "disabled",
 		Inventory:             s.inventory,
-		Inspect:               inspectBundle,
+		Inspect:               s.inspectBundleCached,
 		Notify:                s.residentEvent,
 	})
 	if s.idleStopOverride {

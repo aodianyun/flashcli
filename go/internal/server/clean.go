@@ -112,6 +112,9 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 			sharedWeights = sharedWeights || res.SharedWeights
 		}
 		s.forgetAliases(r.Context(), removedRefs...)
+		for _, removedRef := range removedRefs {
+			s.invalidateBundleInfoCache(removedRef)
+		}
 		if removed {
 			total += freed
 			serverLogf("clean %s removed=true freed=%d", requested, freed)
