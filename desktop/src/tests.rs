@@ -23,9 +23,12 @@ fn cover_state_retries_failed_but_reuses_ready_and_loading() {
     let apps = vec![serde_json::json!({"cover_url": url})];
     let mut covers = HashMap::new();
     covers.insert(url.to_string(), AppCover::Failed);
-    assert_eq!(cover_urls_to_fetch(&apps, &covers), vec![url.to_string()]);
+    assert_eq!(
+        cover_urls_to_fetch(&apps, &covers, false),
+        vec![url.to_string()]
+    );
     covers.insert(url.to_string(), AppCover::Loading);
-    assert!(cover_urls_to_fetch(&apps, &covers).is_empty());
+    assert!(cover_urls_to_fetch(&apps, &covers, false).is_empty());
     let ctx = egui::Context::default();
     let tex = ctx.load_texture(
         "test-cover",
@@ -33,13 +36,27 @@ fn cover_state_retries_failed_but_reuses_ready_and_loading() {
         egui::TextureOptions::LINEAR,
     );
     covers.insert(url.to_string(), AppCover::Ready(tex));
-    assert!(cover_urls_to_fetch(&apps, &covers).is_empty());
+    assert!(cover_urls_to_fetch(&apps, &covers, false).is_empty());
+    // Manual refresh ignores every cached state and re-fetches all URLs.
     assert_eq!(
-        cover_urls_to_fetch(&apps, &HashMap::new()),
+        cover_urls_to_fetch(&apps, &covers, true),
+        vec![url.to_string()]
+    );
+    assert_eq!(
+        cover_urls_to_fetch(&apps, &HashMap::new(), false),
         vec![url.to_string()]
     );
     let no_cover = vec![serde_json::json!({"name": "x"})];
-    assert!(cover_urls_to_fetch(&no_cover, &HashMap::new()).is_empty());
+    assert!(cover_urls_to_fetch(&no_cover, &HashMap::new(), false).is_empty());
+    // Duplicate URLs are requested once per refresh.
+    let dup = vec![
+        serde_json::json!({"cover_url": url}),
+        serde_json::json!({"cover_url": url}),
+    ];
+    assert_eq!(
+        cover_urls_to_fetch(&dup, &HashMap::new(), true),
+        vec![url.to_string()]
+    );
 }
 
 #[test]
