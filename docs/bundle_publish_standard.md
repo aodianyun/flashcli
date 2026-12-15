@@ -182,6 +182,7 @@ Pack/build tooling owns this pruning: bundle build scripts MUST stage a minimal 
 | Unused `flash_rt` model/frontend/backend modules | Not reachable from the entry; increases package size |
 | `flash_rt/` `.so`/`.pyc`/`__pycache__` | `flash_rt/` is Python source only |
 | Model weight checkpoints | Declared in manifest `weights` / `extra_weights`; fetched externally |
+| GPTQ calibration cache entries | Built on the target host under `$FLASHCLI_HOME/cache/calibration/` ([bundle_serve_protocols.md](bundle_serve_protocols.md) §4) |
 | Top-level `runtime`, `variants`, `backends`, `entries` | v4 uses `environments`; these fields are not part of v4 |
 
 ### 2.6 Bundle refs (for integrators)
@@ -843,6 +844,7 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 - [ ] Engine mode: `model` is opaque; the bundle never validates it against `model_id` (see §4.3.1)
 - [ ] Bundles that support dynamic precision switching declare `accuracy_level` / `--accuracy-level` (see §2.7)
 - [ ] Smoke `flashcli run` / `serve` on the target GPU
+- [ ] If `load()` runs GPTQ calibration: the second start loads the calibration cache instead of recalibrating ([bundle_serve_protocols.md](bundle_serve_protocols.md) §4)
 - [ ] `dist/` is minimal: no dev artifacts, tests, refs, caches, unused model/frontend modules, or weights
 - [ ] `flash_rt/` contains only modules reachable from the entry and manifest-declared options
 - [ ] After upload, `bundle.repo` returns the full `files[]` list including `.so` URLs
