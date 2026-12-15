@@ -582,7 +582,7 @@ enum Event {
     HubDetail { key: String, result: Result<Value, String> },
     Apps(Vec<Value>, u64),
     AppsError(String, u64),
-    AppCover(String, Option<Vec<u8>>),
+    AppCover(String, u64, Option<Vec<u8>>),
     AppDetail(Value),
     AppDetailError(String),
     /// Fresh local state for one app (None = not installed). Lets install/configure/uninstall
@@ -833,8 +833,10 @@ pub struct App {
     apps_domains: Vec<String>,
     /// Bumped for every list request; stale responses are dropped.
     apps_req: u64,
-    /// Manual refresh also invalidates and re-downloads all app covers.
-    apps_force_covers: bool,
+    /// List request id whose response should re-download every app cover.
+    apps_force_req: u64,
+    /// Bumped whenever a manual refresh clears covers; stale downloads are dropped.
+    cover_epoch: u64,
     /// App key -> display name, so the install banner keeps the name even when
     /// the current filter excludes that app.
     app_names: HashMap<String, String>,
@@ -967,7 +969,8 @@ impl App {
             apps_domain: String::new(),
             apps_domains: Vec::new(),
             apps_req: 0,
-            apps_force_covers: false,
+            apps_force_req: 0,
+            cover_epoch: 0,
             app_names: HashMap::new(),
             apps_selected: None,
             app_detail: None,
@@ -1431,8 +1434,10 @@ impl App {
                     if req != self.apps_req {
                         continue;
                     }
-                    let force_covers = self.apps_force_covers;
-                    self.apps_force_covers = false;
+                    let force_covers = self.apps_force_req == req;
+                    if force_covers {
+                        self.apps_force_req = 0;
+                    }
                     // The unfiltered response defines the domain chips; a
                     // filtered request would otherwise shrink the list to one.
                     if self.apps_search.trim().is_empty() && self.apps_domain.is_empty() {
@@ -1480,13 +1485,18 @@ impl App {
                         continue;
                     }
                     self.apps_loading = false;
-                    self.apps_force_covers = false;
+                    if self.apps_force_req == req {
+                        self.apps_force_req = 0;
+                    }
                     self.apps_error = err;
                 }
                 Event::AppDetailError(err) => {
                     self.apps_error = err;
                 }
-                Event::AppCover(url, bytes) => {
+                Event::AppCover(url, epoch, bytes) => {
+                    if epoch != self.cover_epoch {
+                        continue;
+                    }
                     let cover = match bytes.as_deref().map(|b| decode_cover(ctx, &url, b)) {
                         Some(Some(tex)) => AppCover::Ready(tex),
                         _ => {
@@ -1660,11 +1670,12 @@ impl App {
     fn load_app_covers(&mut self, ctx: &egui::Context, force: bool) {
         if force {
             self.app_covers.clear();
+            self.cover_epoch = self.cover_epoch.wrapping_add(1);
         }
         let wanted = cover_urls_to_fetch(&self.apps, &self.app_covers, force);
         for url in wanted {
             self.app_covers.insert(url.clone(), AppCover::Loading);
-            spawn_app_cover(self.tx.clone(), ctx.clone(), url);
+            spawn_app_cover(self.tx.clone(), ctx.clone(), self.cover_epoch, url);
         }
     }
 
@@ -1827,7 +1838,11 @@ impl App {
     fn reload_apps_with(&mut self, ctx: &egui::Context, force_covers: bool) {
         self.apps_req = self.apps_req.wrapping_add(1);
         self.apps_loading = true;
-        self.apps_force_covers = force_covers;
+        if force_covers {
+            self.apps_force_req = self.apps_req;
+        } else {
+            self.apps_force_req = 0;
+        }
         spawn_apps(
             self.tx.clone(),
             ctx.clone(),
@@ -8420,7 +8435,7 @@ fn app_identity(detail: &Value) -> (String, String) {
 }
 
 /// Download one cover; the UI thread decodes and uploads it as a texture.
-fn spawn_app_cover(tx: Sender<Event>, ctx: egui::Context, url: String) {
+fn spawn_app_cover(tx: Sender<Event>, ctx: egui::Context, epoch: u64, url: String) {
     std::thread::spawn(move || {
         let agent = agent_builder()
             .timeout(Duration::from_secs(20))
@@ -8447,7 +8462,7 @@ fn spawn_app_cover(tx: Sender<Event>, ctx: egui::Context, url: String) {
                 None
             }
         };
-        let _ = tx.send(Event::AppCover(url, bytes));
+        let _ = tx.send(Event::AppCover(url, epoch, bytes));
         ctx.request_repaint();
     });
 }

@@ -45,7 +45,8 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
   serve options、本地状态与模型（仅应用层 model id；bundle ref 不对外）、网关接入地址），并支持安装/配置/卸载；数据全部来自
   `flashserver` 的 `/api/v1/apps`。应用列表和 manifest 每次请求都从 FlashHub 实时获取
   （本地不缓存 manifest）；桌面端在内存中保留当前列表/详情，修改 manifest 后请点
-  「刷新」或重新选择应用。应用版本不可变，应发布新版本而不是原地修改。点「安装」会先展示
+  「刷新」或重新选择应用。「刷新」会绕过客户端与 HTTP 缓存重新下载全部应用封面，
+  失败的封面会在下一次列表刷新时重试。应用版本不可变，应发布新版本而不是原地修改。点「安装」会先展示
   manifest 的安装步骤：脚本在
   **客户端 OS 本地执行**（Windows 应用装在 Windows，不在 WSL；其他系统用 `sh -c`），
   安装包 URL（.exe/.msi/.dmg/.pkg）在确认后**下载并运行**，普通页面链接在浏览器打开；
