@@ -833,6 +833,8 @@ pub struct App {
     apps_domains: Vec<String>,
     /// Bumped for every list request; stale responses are dropped.
     apps_req: u64,
+    /// Manual refresh also invalidates and re-downloads all app covers.
+    apps_force_covers: bool,
     /// App key -> display name, so the install banner keeps the name even when
     /// the current filter excludes that app.
     app_names: HashMap<String, String>,
@@ -965,6 +967,7 @@ impl App {
             apps_domain: String::new(),
             apps_domains: Vec::new(),
             apps_req: 0,
+            apps_force_covers: false,
             app_names: HashMap::new(),
             apps_selected: None,
             app_detail: None,
@@ -1428,6 +1431,8 @@ impl App {
                     if req != self.apps_req {
                         continue;
                     }
+                    let force_covers = self.apps_force_covers;
+                    self.apps_force_covers = false;
                     // The unfiltered response defines the domain chips; a
                     // filtered request would otherwise shrink the list to one.
                     if self.apps_search.trim().is_empty() && self.apps_domain.is_empty() {
@@ -1468,13 +1473,14 @@ impl App {
                     self.apps_loading = false;
                     self.apps_loaded = true;
                     self.apps_error.clear();
-                    self.load_app_covers(ctx);
+                    self.load_app_covers(ctx, force_covers);
                 }
                 Event::AppsError(err, req) => {
                     if req != self.apps_req {
                         continue;
                     }
                     self.apps_loading = false;
+                    self.apps_force_covers = false;
                     self.apps_error = err;
                 }
                 Event::AppDetailError(err) => {
@@ -1650,8 +1656,12 @@ impl App {
 
     /// Fetch covers for newly listed apps or previously failed URLs. Ready
     /// textures and in-flight downloads are reused; failures retry on refresh.
-    fn load_app_covers(&mut self, ctx: &egui::Context) {
-        let wanted = cover_urls_to_fetch(&self.apps, &self.app_covers);
+    /// A manual full refresh clears every cached cover and re-downloads all.
+    fn load_app_covers(&mut self, ctx: &egui::Context, force: bool) {
+        if force {
+            self.app_covers.clear();
+        }
+        let wanted = cover_urls_to_fetch(&self.apps, &self.app_covers, force);
         for url in wanted {
             self.app_covers.insert(url.clone(), AppCover::Loading);
             spawn_app_cover(self.tx.clone(), ctx.clone(), url);
@@ -1806,8 +1816,18 @@ impl App {
     /// Request the app list for the current search + domain and remember the
     /// request id so an older response cannot overwrite it.
     fn reload_apps(&mut self, ctx: &egui::Context) {
+        self.reload_apps_with(ctx, false);
+    }
+
+    /// Manual refresh: reload list/detail and force every cover to re-download.
+    fn reload_apps_fresh(&mut self, ctx: &egui::Context) {
+        self.reload_apps_with(ctx, true);
+    }
+
+    fn reload_apps_with(&mut self, ctx: &egui::Context, force_covers: bool) {
         self.apps_req = self.apps_req.wrapping_add(1);
         self.apps_loading = true;
+        self.apps_force_covers = force_covers;
         spawn_apps(
             self.tx.clone(),
             ctx.clone(),
@@ -2275,10 +2295,10 @@ impl App {
                 self.reload_apps(ui.ctx());
             }
             if compact_button(ui, "刷新")
-                .on_hover_text("重新拉取应用列表和当前详情（manifest 不落盘缓存）")
+                .on_hover_text("强制刷新应用列表、当前详情和全部封面（不使用本地缓存）")
                 .clicked()
             {
-                self.reload_apps(ui.ctx());
+                self.reload_apps_fresh(ui.ctx());
                 if let Some(detail) = self.app_detail.clone() {
                     let (name, version) = app_identity(&detail);
                     if !name.is_empty() {
@@ -7861,14 +7881,22 @@ fn app_cover_url(app: &Value) -> Option<String> {
 }
 
 /// Return cover URLs that should be fetched for this app list. Ready textures
-/// and in-flight downloads are reused; a failed URL is retried on the next
-/// list refresh instead of being cached forever.
-fn cover_urls_to_fetch(apps: &[Value], covers: &HashMap<String, AppCover>) -> Vec<String> {
+/// and in-flight downloads are reused on normal list updates; a failed URL is
+/// retried on the next refresh, and a full/manual refresh re-fetches every URL.
+fn cover_urls_to_fetch(
+    apps: &[Value],
+    covers: &HashMap<String, AppCover>,
+    force: bool,
+) -> Vec<String> {
     let mut wanted = Vec::new();
     let mut seen = HashSet::new();
     for app in apps {
         if let Some(url) = app_cover_url(app) {
             if !seen.insert(url.clone()) {
+                continue;
+            }
+            if force {
+                wanted.push(url);
                 continue;
             }
             match covers.get(&url) {
@@ -8397,7 +8425,12 @@ fn spawn_app_cover(tx: Sender<Event>, ctx: egui::Context, url: String) {
         let agent = agent_builder()
             .timeout(Duration::from_secs(20))
             .build();
-        let bytes = match agent.get(&url).call() {
+        let bytes = match agent
+            .get(&url)
+            .set("Cache-Control", "no-cache")
+            .set("Pragma", "no-cache")
+            .call()
+        {
             Ok(resp) => {
                 let mut buf = Vec::new();
                 let mut reader = resp.into_reader();
