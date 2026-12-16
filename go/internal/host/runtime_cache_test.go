@@ -74,6 +74,10 @@ func TestRuntimeCacheAdmissionAndOverCapacityWarning(t *testing.T) {
 	if _, err := EnsureRuntimeCache(m, "1.0.0"); err == nil || !strings.Contains(err.Error(), "not enough disk space") {
 		t.Fatalf("expected disk-space admission error, got %v", err)
 	}
+	runtimeCacheDiskFree = func(string) (int64, error) { return 0, nil }
+	if _, err := EnsureRuntimeCache(m, "1.0.0"); err == nil || !strings.Contains(err.Error(), "not enough disk space") {
+		t.Fatalf("expected zero-free admission error, got %v", err)
+	}
 
 	// Existing usage over declared capacity is warning-only, never an error.
 	dir := RuntimeCacheDir(m, "1.0.0")
