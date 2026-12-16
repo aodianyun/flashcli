@@ -94,11 +94,11 @@ func Download(ctx context.Context, spec Spec, dest string, quiet, verifyRemote b
 	case "bundled":
 		if bundleWeightsReady(dest, spec) {
 			if !quiet {
-				fmt.Fprintf(os.Stderr, "Weights already cached: %s\n", dest)
+				progress.NoteCtx(ctx, "Weights already cached: %s", dest)
 			}
 			return nil
 		}
-		if err := prepareDest(dest, quiet, spec); err != nil {
+		if err := prepareDest(ctx, dest, quiet, spec); err != nil {
 			return err
 		}
 		return copyBundled(spec, dest, quiet)
@@ -127,7 +127,7 @@ func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRe
 			}
 			_ = os.Remove(marker)
 			if !quiet {
-				fmt.Fprintf(os.Stderr, "Weights already cached: %s\n", dest)
+				progress.NoteCtx(ctx, "Weights already cached: %s", dest)
 			}
 			return nil
 		}
@@ -137,7 +137,7 @@ func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRe
 		// An interrupted download leaves incompleteMarker, so it is never
 		// mistaken for a legacy ready cache.
 		if !quiet {
-			fmt.Fprintf(os.Stderr, "Weights already cached (bundle readiness; no download manifest): %s\n", dest)
+			progress.NoteCtx(ctx, "Weights already cached (bundle readiness; no download manifest): %s", dest)
 		}
 		return nil
 	}
@@ -197,7 +197,7 @@ func IsCached(dest string, spec Spec) bool {
 	return bundleWeightsReady(dest, spec)
 }
 
-func prepareDest(dest string, quiet bool, spec Spec) error {
+func prepareDest(ctx context.Context, dest string, quiet bool, spec Spec) error {
 	if !isDir(dest) {
 		if err := os.MkdirAll(dest, 0o755); err != nil {
 			return errs.Wrap("create "+dest, err)
@@ -220,7 +220,7 @@ func prepareDest(dest string, quiet bool, spec Spec) error {
 		if spec.Source == "modelscope" {
 			hub = "ModelScope"
 		}
-		fmt.Fprintf(os.Stderr, "Resuming incomplete %s download (%d cached entries): %s\n", hub, count, dest)
+		progress.NoteCtx(ctx, "Resuming incomplete %s download (%d cached entries): %s", hub, count, dest)
 	}
 	return nil
 }

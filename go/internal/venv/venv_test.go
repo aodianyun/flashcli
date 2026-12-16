@@ -234,6 +234,34 @@ func TestCleanProgressLine(t *testing.T) {
 	}
 }
 
+func TestLineWriterThrottlesProgressMilestones(t *testing.T) {
+	var updates []string
+	ctx := progress.WithSink(context.Background(), func(u progress.Update) {
+		updates = append(updates, u.Detail)
+	})
+	w := &lineWriter{ctx: ctx, tail: &tailWriter{}}
+	write := func(line string) {
+		if _, err := w.Write([]byte(line + "\r")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("nvidia-cudnn-cu13 100.00 MiB/620.82 MiB") // first line emits
+	write("nvidia-cudnn-cu13 104.51 MiB/620.82 MiB") // same package, <10% later
+	write("nvidia-cudnn-cu13 118.19 MiB/620.82 MiB") // still suppressed
+	write("nvidia-cudnn-cu13 200.00 MiB/620.82 MiB") // +10% milestone emits
+	write("torch 50.00 MiB/700.00 MiB")              // package change emits
+	w.Flush()
+	if len(updates) < 3 {
+		t.Fatalf("updates = %v", updates)
+	}
+	if len(updates) > 4 {
+		t.Fatalf("progress flooded updates: %v", updates)
+	}
+	if !strings.Contains(updates[0], "16%") || !strings.Contains(updates[1], "32%") || !strings.Contains(updates[2], "torch") {
+		t.Fatalf("milestone updates = %v", updates)
+	}
+}
+
 // A failed installer run must report the real cause (permission, missing
 // wheel, network), not just "exit status 1".
 func TestTailWriterKeepsLastLines(t *testing.T) {

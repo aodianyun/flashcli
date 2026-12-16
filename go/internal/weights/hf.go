@@ -92,7 +92,7 @@ func filterHFEndpoints(ctx context.Context, endpoints []string, repo, rev string
 		if hfReachable(ctx, hfOfficialBase, repo, rev) {
 			out = append(out, ep)
 		} else if !quiet {
-			fmt.Fprintln(os.Stderr, "Skipping huggingface.co (unreachable); using mirror next ...")
+			progress.NoteCtx(ctx, "Skipping huggingface.co (unreachable); using mirror next ...")
 		}
 	}
 	if len(out) > 0 {
@@ -255,7 +255,7 @@ func downloadHuggingFace(ctx context.Context, spec Spec, dest string, quiet, rel
 			}
 			if attempt+1 < maxRetries {
 				if !quiet {
-					fmt.Fprintf(os.Stderr, "HuggingFace download failed (%s), retry %d/%d in %s ...\n",
+					progress.NoteCtx(ctx, "HuggingFace download failed (%s), retry %d/%d in %s ...",
 						label, attempt+2, maxRetries, retryDelay(attempt))
 				}
 				select {
@@ -300,11 +300,11 @@ func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 	}
 	if len(manifestMissing(dest, selected)) == 0 && !relist {
 		if !quiet {
-			fmt.Fprintf(os.Stderr, "Weights already cached: %s\n", dest)
+			progress.NoteCtx(ctx, "Weights already cached: %s", dest)
 		}
 		return nil
 	}
-	if err := prepareDest(dest, quiet, spec); err != nil {
+	if err := prepareDest(ctx, dest, quiet, spec); err != nil {
 		return err
 	}
 	if err := ensureSpace(dest, missingBytes(dest, selected)); err != nil {

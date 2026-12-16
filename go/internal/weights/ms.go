@@ -206,11 +206,11 @@ func msDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 	}
 	if len(manifestMissing(dest, selected)) == 0 {
 		if !quiet {
-			fmt.Fprintf(os.Stderr, "Weights already cached: %s\n", dest)
+			progress.NoteCtx(ctx, "Weights already cached: %s", dest)
 		}
 		return nil
 	}
-	if err := prepareDest(dest, quiet, spec); err != nil {
+	if err := prepareDest(ctx, dest, quiet, spec); err != nil {
 		return err
 	}
 	if err := ensureSpace(dest, missingBytes(dest, selected)); err != nil {

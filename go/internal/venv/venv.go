@@ -149,7 +149,7 @@ func (r streamRunner) Run(ctx context.Context, argv []string, env []string) erro
 	}
 	out := &lineWriter{ctx: ctx, tail: &tailWriter{}}
 	errOut := &lineWriter{ctx: ctx, tail: out.tail}
-	if r.stdio {
+	if r.stdio && progress.SinkFromContext(ctx) == nil {
 		out.out = os.Stdout
 		errOut.out = os.Stderr
 	}
@@ -252,9 +252,11 @@ func byteValue(num, unit string) float64 {
 	return v
 }
 
-// lineWriter forwards complete output lines to the progress sink. Progress
-// bars are throttled so a fast terminal refresh does not flood the job log.
-// It also keeps the last lines for the failure message.
+// lineWriter forwards complete output lines to the progress sink. Installer
+// progress lines (for example uv's "nvidia-cudnn-cu13 104.51 MiB/620.82 MiB
+// 17%") are emitted only on a new package, a 10% milestone, or after 15s so a
+// terminal refresh does not flood the job log/CLI. It also keeps the last
+// lines for the failure message.
 type lineWriter struct {
 	ctx  context.Context
 	out  io.Writer
@@ -262,8 +264,12 @@ type lineWriter struct {
 	mu   sync.Mutex
 	buf  []byte
 
-	lastEmit time.Time
-	pending  string
+	lastEmit    time.Time
+	lastPct     int
+	lastPctAt   time.Time
+	lastPkg     string
+	hasProgress bool
+	pending     string
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {
@@ -302,9 +308,32 @@ func (w *lineWriter) handleLine(raw string) {
 		}
 	}
 	now := time.Now()
-	if !force && now.Sub(w.lastEmit) < 250*time.Millisecond {
-		w.pending = line
-		return
+	if !force && byteFracRe.MatchString(line) {
+		pkg := strings.TrimSpace(line[:byteFracRe.FindStringIndex(line)[0]])
+		pct := linePercent(line)
+		if w.hasProgress && pkg == w.lastPkg && pct >= 0 && w.lastPct >= 0 &&
+			pct < w.lastPct+10 && now.Sub(w.lastPctAt) < 15*time.Second {
+			w.pending = line
+			return
+		}
+		w.hasProgress = true
+		w.lastPkg = pkg
+		w.lastPct = pct
+		w.lastPctAt = now
+	} else if !force {
+		if now.Sub(w.lastEmit) < 250*time.Millisecond {
+			w.pending = line
+			return
+		}
+		if !byteFracRe.MatchString(line) {
+			w.hasProgress = false
+			w.lastPkg = ""
+			w.lastPct = -1
+		}
+	} else {
+		w.hasProgress = false
+		w.lastPkg = ""
+		w.lastPct = -1
 	}
 	w.lastEmit = now
 	w.pending = ""
@@ -312,6 +341,23 @@ func (w *lineWriter) handleLine(raw string) {
 		fmt.Fprintln(w.out, line)
 	}
 	progress.EmitCtx(w.ctx, "%s", line)
+}
+
+var linePctRe = regexp.MustCompile(`(\d+)%`)
+
+func linePercent(line string) int {
+	m := linePctRe.FindStringSubmatch(line)
+	if m == nil {
+		return -1
+	}
+	v, err := strconv.Atoi(m[1])
+	if err != nil {
+		return -1
+	}
+	if v > 100 {
+		v = 100
+	}
+	return v
 }
 
 func (w *lineWriter) Flush() {
