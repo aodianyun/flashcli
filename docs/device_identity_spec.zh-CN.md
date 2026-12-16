@@ -31,7 +31,7 @@ device_id = "flc_" + hex(SHA-256(
 )[:16])
 ```
 
-无稳定 GPU UUID 的集成 GPU（如 AMD APU）：
+无稳定 GPU UUID 的集成/统一内存 GPU（如 AMD APU 或其他统一内存 SoC）：
 
 ```text
 device_id = "flc_" + hex(SHA-256(

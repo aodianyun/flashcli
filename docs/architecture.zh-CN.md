@@ -71,7 +71,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 | 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理 |
 | 清理路径选择 + 删除 | `host.RefPaths`、`host.RuntimePaths`、`host.OrphanPaths`、`host.AllDataPaths`、`host.SharedCachePaths`、`host.RemovePaths` | `flashcli bundle clean`、`flashcli cache clean` | `/api/v1/models/clean`、`/api/v1/storage/clean` |
 | 删除模型缓存 | `host.RemoveCachedRef` | `bundle clean` 语义 | `/api/v1/models/clean` |
-| GPU / 系统探测 | `gpu.Monitor`/`gpu.ProbeHost`（唯一权威 GPU 接口；进程内 NVML 快路径、进程回退、内部静态元数据缓存 + 动态值实时查询）、`preflight.DetectGPU`（仅做适配转换）、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、scheduler inventory、`/api/v1/system`、设备/GPU 遥测 |
+| GPU / 系统探测 | `gpu.Monitor`/`gpu.ProbeHost`（唯一权威 GPU 接口；进程内 NVML 快路径、进程回退、内部静态元数据缓存 + 动态值实时查询）、`gpu.HostMemory`（CPU/RAM 与统一内存 SoC 共用的唯一宿主内存 + cgroup 快照）、`preflight.DetectGPU`（仅做适配转换）、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、scheduler inventory、`/api/v1/system`、设备/GPU 遥测 |
 
 规则：
 
@@ -81,7 +81,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 - **Serve 子进程**的日志命名/尾部读取统一用 `modelrun.LogName`/`modelrun.TailLines`，就绪等待统一用 `modelrun.WaitHealthy`。日志目录固定为 `~/.flashcli/logs/serve`（配置 `log_dir` 可覆盖），daemon 的 `/api/v1/logs` 读取同一路径。
 - **应用安装/配置/状态判定**只在 `apps`（`Service.Manifest`、`Service.Installed`、`Service.Status`、`Registry`）实现，daemon 和桌面端不得各自推导。
 - **就绪由 pull 证明**：`host.ModelReady` 是唯一的本地缓存就绪判断，由 `host.Pull` 强制执行。应用安装/预加载只能调用 pull，不得另写就绪判断。
-- **GPU 遥测统一为一个 probe 服务**：scheduler placement、Manager 准入、设备/GPU 状态、系统快照、GPU 历史和 preflight 的 host 身份探测都走共享的 `gpu.Monitor`/`gpu.ProbeHost` 路径。动态显存每次重新查询；只有慢变化的静态元数据由 GPU 模块内部缓存，并带刷新和设备变化失效机制。调用方不得再添加 GPU 缓存，也不要在 `go/internal/server` 为不同端点另写 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用。
+- **GPU 遥测统一为一个 probe 服务**：scheduler placement、Manager 准入、设备/GPU 状态、系统快照、GPU 历史和 preflight 的 host 身份探测都走共享的 `gpu.Monitor`/`gpu.ProbeHost` 路径。统一内存 SoC（例如 NVIDIA GB10/Grace 级和 AMD APU）由同一探测按厂商内存能力识别（`[N/A]`/`Not Supported`/NVML 不支持内存时保留为 `unified_memory`），其内存预算使用 `gpu.HostMemory` 的 cgroup 裁剪共享宿主内存池（`MemTotal`/`MemAvailable`）；CPU/RAM 消费方读取同一快照。动态显存每次重新查询；只有慢变化的静态元数据由 GPU 模块内部缓存，并带刷新和设备变化失效机制。调用方不得再添加 GPU 缓存、另一套宿主内存探测，也不要在 `go/internal/server` 为不同端点另写 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用。
 - **flashserver 是桌面的权威数据源**：桌面是纯 HTTP 客户端，应用/模型/安装/任务数据只在内存中用于展示，不得持久化自己的副本；只保存客户端连接/UI 偏好（`settings.json`、`api-url.txt`、`distro.txt`）。操作后和重连时从 `/api/v1/*` 刷新。
 - **对外只有一个模型标识**：所有 flashserver 请求/响应字段、应用 manifest/配置、任务目标、调度行、日志选择器都使用 FlashHub **model id**（`namespace/model[:version]`）。解析后的 bundle ref 只在内部使用，`/v1` 和管理端模型操作都拒绝它；模型列表 payload（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）是唯一允许暴露 bundle ref 的 API 接口，字段为仅用于展示的 `bundle_ref`，且不得作为输入接受。CLI 是 bundle 开发/测试工具：`run`/`serve`/`pull`/`bundle sync`/`bundle clean` 接受 bundle ref 或本地路径，不解析 model id；`models list`/`models show` 只显示 bundle ref，CLI 没有 `app` 命令。本地映射为 `(model_name, version, device_tag) -> bundle_ref`：不带版本表示 latest，带版本精确匹配，一个身份只有一个 active ref，`repo` 只是高级解析 hint；preload 本地优先，clean 按版本（不带版本删所有版本），resync 可替换同一身份的 ref。
 - **隔离**：daemon 可以用 Launcher/Stopper 包装共享服务（例如带 owner 的 Manager 准入），但生命周期逻辑仍在 `apps`；CLI 不得另写一份。
@@ -92,7 +92,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
   - Launcher/Stopper/Log 等适配器允许两端不同。
 - **判断标准：** 只有“两个前端必须对同一份磁盘状态/模型就绪做出相同判断”时才共享（cache key、权重就绪、pull/准备步骤、serve 日志名/就绪、应用状态）。编排、调度策略、UX、展示逻辑留在前端。
 - `flashcli cache clean` 只清理共享缓存（`cache` + 基础 Python + uv/m314dl）。API 的 `cache` target 还会清理 `stale_models`；CLI 没有设备身份，模型数据明确留给 `flashcli bundle clean` / flashserver。模型数据/运行时使用 `flashcli bundle clean` / `/api/v1/models/clean`；共享权重/运行时按引用保留。磁盘统计和 ref 路径选择在 `host` 共享。
-- **防跑偏测试**：`go test ./internal/architecture/...` 会拦截机械性重复（直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`、日志名 `NewReplacer`、`filepath.Walk*`、`.flashcli_download.incomplete`）。发现新的重复类型时，把模式补进该测试。
+- **防跑偏测试**：`go test ./internal/architecture/...` 会拦截机械性重复（直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`、`/proc/meminfo`/`/sys/fs/cgroup/memory`、日志名 `NewReplacer`、`filepath.Walk*`、`.flashcli_download.incomplete`）。发现新的重复类型时，把模式补进该测试。
 - 测试：`go test ./...`；host 测试覆盖统计/清理，CLI 测试通过 host 函数覆盖 `du`、`models list`、`bundle clean`。详见 [module_layers.zh-CN.md](module_layers.zh-CN.md)。
 
 **协议缓存 schema：** venv 的 fingerprint 只跟踪 manifest `python_dependencies`，**不跟踪** `flashcli-bundle` 的 git ref。当磁盘缓存布局变化（`flashcli_bundle.version.CACHE_SCHEMA_VERSION`）时，`venv.EnsureProtocolCacheSchema` 会在 re-exec 前把已有 venv 里的 `flashcli-bundle` **就地升级**（使用选定的安装器：默认 `uv pip`，回退 `pip`；参数为 `--upgrade --force-reinstall --no-deps`，来源不变），使旧 venv 无需整体重建即可与主机缓存路径保持一致（不重装 torch/依赖）。同一通道也用于分发 `flashcli-bundle` 的行为修复：提升 `CACHE_SCHEMA_VERSION`（以及 `venv.RequiredCacheSchema`）即可让已有 venv 在下次运行时重装该包；重装使用相同的解析结果（内置 wheel、本地源码目录或固定 git ref），因此该来源必须可用。
