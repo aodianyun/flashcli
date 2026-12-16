@@ -234,9 +234,9 @@ if ($InstallSmoke) {
             "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
             "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
         )
-        foreach ($root in $uninstallRoots) {
-            if (-not (Test-Path $root)) { continue }
-            foreach ($key in Get-ChildItem $root -ErrorAction SilentlyContinue) {
+        foreach ($uninstallRoot in $uninstallRoots) {
+            if (-not (Test-Path $uninstallRoot)) { continue }
+            foreach ($key in Get-ChildItem $uninstallRoot -ErrorAction SilentlyContinue) {
                 $props = Get-ItemProperty $key.PSPath -ErrorAction SilentlyContinue
                 if ($props.DisplayName -match '^flashcli[- ](desktop|server)') {
                     throw "refusing -InstallSmoke: '$($props.DisplayName)' is installed ($($props.InstallLocation)). Use a disposable host/VM, or set FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1 if you accept the impact."
