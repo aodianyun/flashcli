@@ -74,11 +74,6 @@
 发布优先、本地兜底：有 prepared 仓库就直接下载；没有就用同一套 key/格式在本地
 准备并缓存。
 
-在 `host.EnsurePrepared` 实现之前，加载时执行 GPTQ 校准的 bundle 遵循
-[bundle_serve_protocols.zh-CN.md](../bundle_serve_protocols.zh-CN.md) §4 的过渡性
-bundle 自管缓存（先加载缓存，否则校准后保存）。host prepare cache 将取代该位置，并补上
-清理与磁盘统计。
-
 ## 5. 方向二：产物就绪后优化首次 load（加载器层）
 
 属于 FlashRT/bundle 的工作：

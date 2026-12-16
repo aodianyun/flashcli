@@ -297,50 +297,6 @@ host 运行自带文本状态机（session、item、音频缓冲 + 可选 `trans
 response create/cancel）；提供 handler 时由 bundle 接管完整事件协议。其他异常按该
 端点的协议错误返回。
 
-### 加载时 GPTQ 校准缓存
-
-适用于所有分类的 bundle，`serve` 与 `run` 均适用：只要 `load()` 执行 GPTQ 校准
-（GPTQ 量化以及同一校准过程中计算的各类 scale），就必须遵循本节。校准对相同输入是
-确定的，每次启动都重做只会增加启动时间。分类规范若禁止启动时校准（例如
-[bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md)），仍以其禁止为准；
-发布预量化权重（[model_startup_speed_plan.zh-CN.md](plans/model_startup_speed_plan.zh-CN.md)
-§4.1）则可完全避免校准。
-
-1. **先查缓存。** 校准前，`load()` 先按当前 key 查找缓存条目；存在完整条目时直接
-   加载并跳过校准。
-2. **未命中则校准后保存。** 缓存未命中时执行校准，并在 `load()` 返回前把结果保存到
-   该条目。
-3. **位置。** `$FLASHCLI_HOME/cache/calibration/<bundle 名>/<key>/`（`FLASHCLI_HOME`
-   默认 `~/.flashcli`；Python 代码使用 `flashcli_bundle.paths.FLASHCLI_HOME`）。
-   路径由 bundle 自行计算。校准结果不得写入 bundle 目录树、权重 store 或 runtime venv。
-4. **Key。** 对所有影响结果的输入取哈希：
-   - 权重的 `source`、`repo`、`revision`；
-   - bundle 名与版本，以及量化代码版本（例如 FlashRT commit）；
-   - 校准输入与参数：校准数据（内容哈希）、样本数，以及 damping、group size、
-     act order、sequential 模式、目标精度等算法设置；
-   - 加速器目标（`sm` / `gfx`）与选中的 runtime env key；
-   - 所有会改变校准哪些层或如何校准的加载选项。
-
-   key 之外的任何输入都不得影响结果，因此 bundle 升级版本后总会重新校准一次。
-   把 key 原始材料写成条目内的 `key.json`，便于排查。
-5. **原子写入、完整条目。** 先写入同级临时目录（`<key>.tmp-<pid>`），最后写完整性
-   标记，再 rename 为 `<key>/`。rename 时若目标已存在（其他进程先完成），丢弃临时目录
-   并使用已有条目。没有完整性标记的条目视为不存在；残留的 `*.tmp-*` 目录可以删除。
-6. **缓存问题不得导致 `load()` 失败。** 无法加载的条目（损坏或不匹配）记录日志、删除
-   并重新校准；保存失败（只读文件系统、磁盘满）记录日志，模型继续使用内存中的结果提供
-   服务。
-7. **离线。** 读写缓存不需要网络，符合 `run`/`serve` 的离线保证。
-8. **日志。** 每次加载输出一行：命中时给出条目路径与加载耗时；未命中时给出校准耗时与
-   保存路径。engine 模式 serve 时，该耗时计入 `startup phase=infer_prepare` 行的
-   `load_ms`（[logging_standard.zh-CN.md](logging_standard.zh-CN.md)）。
-9. **清理。** host 目前不管理该目录：`flashcli bundle clean`、flashserver clean 与
-   磁盘统计都不包含它，旧条目也不会自动清除。需手动删除：
-   `rm -rf ~/.flashcli/cache/calibration/<bundle 名>/`。该位置是过渡约定，将由 host
-   prepare cache（[model_startup_speed_plan.zh-CN.md](plans/model_startup_speed_plan.zh-CN.md)
-   §4.2）取代。
-10. **发布。** 缓存条目不得随 bundle 发布
-    （[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §2.5）。
-
 ## 5. OpenAI 对接（engine 模式）
 
 ### 5.0 通用约定
