@@ -7,6 +7,7 @@ import (
 
 	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
+	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/ref"
 )
 
@@ -40,19 +41,23 @@ func pullCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Use the shared pull pipeline so the CLI, the desktop download and
-			// app preparation always sync/prepare the same way.
+			// app preparation always sync/prepare the same way. The CLI owns
+			// console rendering; shared packages emit only to the context sink.
+			printer := newPullProgressPrinter(cmd.OutOrStdout())
+			printer.quiet = quiet || progress.IsQuiet()
+			if quiet {
+				prev := progress.IsQuiet()
+				progress.SetQuiet(true)
+				defer progress.SetQuiet(prev)
+			}
 			res, err := host.Pull(cmd.Context(), args[0], host.PullOptions{
 				Quiet:         quiet,
 				NoAutoInstall: noAutoInstall,
 				VerifyWeights: true,
 				Force:         force,
-				Progress: func(ev host.PullEvent) {
-					if quiet || ev.Message == "" {
-						return
-					}
-					fmt.Fprintf(cmd.OutOrStdout(), "[%s] %s\n", ev.Phase, ev.Message)
-				},
+				Progress:      printer.Event,
 			})
+			printer.Flush()
 			if err != nil {
 				fmt.Fprintf(cmd.OutOrStderr(), "[!] %s\n", err)
 				return ErrFailed

@@ -190,7 +190,13 @@ func EnsureBundleContext(ctx context.Context, refStr string, quiet, force bool) 
 		return "", "", "", err
 	}
 	if !quiet {
-		fmt.Fprintf(os.Stderr, "Synced %s -> %s (env %s)\n", refStr, bundleDir, envKey)
+		if progress.SinkFromContext(ctx) != nil {
+			// Structured consumers (flashserver jobs, CLI pull) must not see the
+			// internal bundle ref; the caller already named the external model id.
+			progress.NoteCtx(ctx, "Synced bundle -> %s (env %s)", bundleDir, envKey)
+		} else {
+			fmt.Fprintf(os.Stderr, "Synced %s -> %s (env %s)\n", refStr, bundleDir, envKey)
+		}
 	}
 	InvalidateCaches()
 	return bundleDir, p.Version, variant, nil
@@ -418,7 +424,7 @@ func ensureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, v
 	if envBool("FLASHCLI_SKIP_VENV_SETUP") && !requirePython {
 		return runtimeID, "", nil
 	}
-	if err := EnsureSystemRequirements(m, "", quiet); err != nil {
+	if err := EnsureSystemRequirements(ctx, m, "", quiet); err != nil {
 		return "", "", err
 	}
 	python, err := venv.Ensure(ctx, runtimeID, m, venv.Options{
@@ -438,7 +444,7 @@ func ensureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, v
 			return "", "", err
 		}
 	}
-	if err := EnsureSystemRequirements(m, python, quiet); err != nil {
+	if err := EnsureSystemRequirements(ctx, m, python, quiet); err != nil {
 		return "", "", err
 	}
 	if _, err := PreflightBundle(m, bundleRoot, python, quiet, !noAutoInstall); err != nil {

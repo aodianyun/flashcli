@@ -120,3 +120,30 @@ readiness poll on top of `total_ms`.
   line gives the serve-host view.
 - Keep the logs on failure; do not truncate or delete them during recovery.
   Setup logs use `setup.log` plus archived `setup-run-*.log` files.
+
+## 5. Console output and service logs
+
+CLI console output is separate from the service log contract and is not
+persisted to `flashserver.log`.
+
+- **Shared packages emit structured progress, they do not print.** `progress`
+  carries updates through the context sink (`progress.WithSink`). When a sink
+  is attached, the sink consumer owns rendering: `progress.Stage` suppresses
+  its global terminal renderer, `progress.NoteCtx` sends the note only to the
+  sink, and `venv.streamRunner` does not also copy installer output to raw
+  stdout/stderr.
+- **CLI owns console rendering.** `flashcli pull` renders `host.PullEvent`
+  through one printer: a TTY updates a single `\r` progress line at most every
+  100 ms; a non-TTY prints 10% milestones or a 15 s heartbeat plus the final
+  state. `--quiet` suppresses console progress. The global `progress` renderer
+  is used only by commands that do not attach a sink (for example `bundle sync`
+  without structured progress).
+- **flashserver owns service-log rendering.** The daemon routes `log` and
+  `serverLogf` through `server.LogWriter()` (timestamped stderr/journald plus
+  the ring buffer and rotated `flashserver.log`), keeps the global console
+  progress renderer quiet, and sends pull progress through `Job.emit` (one line
+  per phase transition plus 10% / 60 s milestones). Progress lines must never
+  bypass `serverLogf` and land unstamped on daemon stderr.
+- Console progress lines use `[phase] message` with no timestamp; service log
+  lines keep their timestamp and stable fields from the sections above.
+  Per-model serve logs remain under `~/.flashcli/logs/serve`.

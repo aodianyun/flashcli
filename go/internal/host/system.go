@@ -12,12 +12,11 @@ import (
 
 // EnsureSystemRequirements checks and, when enabled by FLASHCLI_AUTO_INSTALL_SYSTEM,
 // installs the bundle's v4 system capabilities.
-func EnsureSystemRequirements(m *manifest.Manifest, python string, quiet bool) error {
+func EnsureSystemRequirements(ctx context.Context, m *manifest.Manifest, python string, quiet bool) error {
 	reqs := m.SystemRequires()
 	if len(reqs) == 0 {
 		return nil
 	}
-	ctx := context.Background()
 	statuses, err := system.Check(ctx, reqs, python)
 	if err != nil {
 		return err
@@ -31,13 +30,13 @@ func EnsureSystemRequirements(m *manifest.Manifest, python string, quiet bool) e
 	for _, cap := range missing {
 		hint := system.PackageHint(cap, abi)
 		details = append(details, fmt.Sprintf("%s (install: %s)", cap, hint))
-		progress.Note("missing system capability: %s (install: %s)", cap, hint)
+		progress.NoteCtx(ctx, "missing system capability: %s (install: %s)", cap, hint)
 	}
 	if !system.AutoInstallEnabled() {
 		return fmt.Errorf("missing system capabilities: %s; install them and retry", strings.Join(details, ", "))
 	}
 	if !quiet {
-		progress.Note("installing system capabilities: %s", strings.Join(capStrings(missing), ", "))
+		progress.NoteCtx(ctx, "installing system capabilities: %s", strings.Join(capStrings(missing), ", "))
 	}
 	if err := system.Install(ctx, missing, abi, quiet); err != nil {
 		return fmt.Errorf("system capability installation failed: %w", err)

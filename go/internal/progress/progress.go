@@ -95,12 +95,16 @@ func EmitCtx(ctx context.Context, format string, args ...any) {
 	}
 }
 
-// NoteCtx is Note plus a structured update for a context sink. Use it for
-// work that runs inside a flashserver job so the UI sees the same detail.
+// NoteCtx is Note plus a structured update for a context sink. When a sink is
+// attached the sink owns rendering (CLI renderer or flashserver job event) so
+// the message is not also printed through the global progress writer.
 func NoteCtx(ctx context.Context, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
+	if SinkFromContext(ctx) != nil {
+		EmitCtx(ctx, "%s", msg)
+		return
+	}
 	Note("%s", msg)
-	EmitCtx(ctx, "%s", msg)
 }
 
 // Warn always prints a warning line to stderr.
@@ -159,7 +163,9 @@ func Start(name, detail string) *Stage {
 // StartWithSink begins a stage and also forwards structured updates to sink.
 func StartWithSink(name, detail string, sink Sink) *Stage {
 	s := &Stage{name: name, detail: detail, start: time.Now(), last: time.Now(), sink: sink, sinkPct: -1}
-	if IsQuiet() {
+	if IsQuiet() || sink != nil {
+		// A sink consumer (CLI renderer / flashserver job event) owns the
+		// display; the global terminal renderer must not duplicate it.
 		return s
 	}
 	mu.Lock()
@@ -258,7 +264,7 @@ func (s *Stage) Done() {
 	s.done = true
 	s.smu.Unlock()
 	s.emit(true)
-	if IsQuiet() {
+	if IsQuiet() || s.sink != nil {
 		return
 	}
 	s.smu.Lock()
@@ -321,7 +327,7 @@ func (s *Stage) emit(force bool) {
 }
 
 func (s *Stage) render(final bool) {
-	if IsQuiet() || s == nil {
+	if IsQuiet() || s == nil || s.sink != nil {
 		return
 	}
 	s.smu.Lock()

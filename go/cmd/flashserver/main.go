@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
+	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/server"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
@@ -62,6 +63,11 @@ func main() {
 	mirror.Apply()
 
 	log.SetOutput(server.LogWriter())
+	// The daemon logs through serverLogf/the standard logger only. Job
+	// progress still reaches flashserver's structured job event sink; the
+	// global console progress renderer would bypass the service log contract.
+	progress.SetQuiet(true)
+	progress.SetOutput(server.LogWriter())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	watch := watchSignals(cancel)
