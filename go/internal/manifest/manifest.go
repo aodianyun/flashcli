@@ -487,6 +487,7 @@ func Validate(m *Manifest) []string {
 		errors = append(errors, native.ValidateRuntimeMatrix(m.Root, m.RuntimeMap())...)
 	}
 	errors = append(errors, validateWeights(m)...)
+	errors = append(errors, validateRuntimeCache(m)...)
 	errors = append(errors, validateOptions(m)...)
 	errors = append(errors, ValidateExecution(m)...)
 	errors = append(errors, validateBundleSpecifics(m)...)

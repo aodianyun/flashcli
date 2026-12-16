@@ -75,14 +75,17 @@ type Area struct {
 // CachedBundle is one synced bundle for the CLI cache view. The CLI operates on
 // bundle refs only; model identity is a flashserver concept.
 type CachedBundle struct {
-	Ref           string
-	BundleCached  bool
-	WeightsCached bool
-	BundleBytes   int64
-	RuntimeID     string
-	RuntimeBytes  int64
-	WeightsBytes  int64
-	WeightsKey    string
+	Ref                       string
+	BundleCached              bool
+	WeightsCached             bool
+	BundleBytes               int64
+	RuntimeID                 string
+	RuntimeBytes              int64
+	WeightsBytes              int64
+	WeightsKey                string
+	RuntimeCacheBytes         int64
+	RuntimeCacheCapacityBytes int64
+	RuntimeCacheOverCapacity  bool
 }
 
 // BundleRef is one cached bundle marker without size/capability probing. It is
@@ -99,25 +102,28 @@ type BundleRef struct {
 // BundleRow is one raw cached-bundle marker for the model view. It carries no
 // model identity: modelview derives that from Marker/Ref.
 type BundleRow struct {
-	Marker        map[string]any
-	Ref           string
-	CacheKey      string
-	Variant       string
-	DeviceTag     string
-	BundleRoot    string
-	BundleCached  bool
-	WeightsCached bool
-	Serve         bool
-	Capabilities  []string
-	BundleBytes   int64
-	RuntimeID     string
-	RuntimeBytes  int64
-	WeightsBytes  int64
-	WeightsKey    string
-	Directory     string
-	WeightsSource string
-	WeightsRepo   string
-	WeightsRev    string
+	Marker                    map[string]any
+	Ref                       string
+	CacheKey                  string
+	Variant                   string
+	DeviceTag                 string
+	BundleRoot                string
+	BundleCached              bool
+	WeightsCached             bool
+	Serve                     bool
+	Capabilities              []string
+	BundleBytes               int64
+	RuntimeID                 string
+	RuntimeBytes              int64
+	WeightsBytes              int64
+	WeightsKey                string
+	Directory                 string
+	WeightsSource             string
+	WeightsRepo               string
+	WeightsRev                string
+	RuntimeCacheBytes         int64
+	RuntimeCacheCapacityBytes int64
+	RuntimeCacheOverCapacity  bool
 }
 
 // ListCachedBundles returns one row per cached bundle marker, sorted by bundle
@@ -131,14 +137,17 @@ func ListCachedBundles() ([]CachedBundle, error) {
 	out := make([]CachedBundle, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, CachedBundle{
-			Ref:           row.Ref,
-			BundleCached:  row.BundleCached,
-			WeightsCached: row.WeightsCached,
-			BundleBytes:   row.BundleBytes,
-			RuntimeID:     row.RuntimeID,
-			RuntimeBytes:  row.RuntimeBytes,
-			WeightsBytes:  row.WeightsBytes,
-			WeightsKey:    row.WeightsKey,
+			Ref:                       row.Ref,
+			BundleCached:              row.BundleCached,
+			WeightsCached:             row.WeightsCached,
+			BundleBytes:               row.BundleBytes,
+			RuntimeID:                 row.RuntimeID,
+			RuntimeBytes:              row.RuntimeBytes,
+			WeightsBytes:              row.WeightsBytes,
+			WeightsKey:                row.WeightsKey,
+			RuntimeCacheBytes:         row.RuntimeCacheBytes,
+			RuntimeCacheCapacityBytes: row.RuntimeCacheCapacityBytes,
+			RuntimeCacheOverCapacity:  row.RuntimeCacheOverCapacity,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
@@ -192,26 +201,30 @@ func ListBundleRows() ([]BundleRow, error) {
 			weightsKey = hitKey
 		}
 		runtimeID := markerRuntimeID(item.Marker, runtimes)
+		runtimeCache := markerRuntimeCacheStatus(item.Marker, item.BundleRoot)
 		out = append(out, BundleRow{
-			Marker:        item.Marker,
-			Ref:           item.Ref,
-			CacheKey:      item.CacheKey,
-			Variant:       item.Variant,
-			DeviceTag:     item.DeviceTag,
-			BundleRoot:    item.BundleRoot,
-			BundleCached:  bundleOK,
-			WeightsCached: weightsOK,
-			Serve:         bundleOK && bundleServes(item.BundleRoot),
-			Capabilities:  bundleServeCapabilities(item.BundleRoot),
-			BundleBytes:   dirSize(filepath.Join(paths.Bundles(), filepath.FromSlash(item.CacheKey))),
-			RuntimeID:     runtimeID,
-			RuntimeBytes:  runtimeSize(runtimeID),
-			WeightsBytes:  dirSize(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey))),
-			WeightsKey:    weightsKey,
-			Directory:     filepath.ToSlash(filepath.Join(paths.Home(), "{bundles,models}", weightsKey)),
-			WeightsSource: source,
-			WeightsRepo:   repo,
-			WeightsRev:    rev,
+			Marker:                    item.Marker,
+			Ref:                       item.Ref,
+			CacheKey:                  item.CacheKey,
+			Variant:                   item.Variant,
+			DeviceTag:                 item.DeviceTag,
+			BundleRoot:                item.BundleRoot,
+			BundleCached:              bundleOK,
+			WeightsCached:             weightsOK,
+			Serve:                     bundleOK && bundleServes(item.BundleRoot),
+			Capabilities:              bundleServeCapabilities(item.BundleRoot),
+			BundleBytes:               dirSize(filepath.Join(paths.Bundles(), filepath.FromSlash(item.CacheKey))),
+			RuntimeID:                 runtimeID,
+			RuntimeBytes:              runtimeSize(runtimeID),
+			WeightsBytes:              dirSize(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey))),
+			WeightsKey:                weightsKey,
+			Directory:                 filepath.ToSlash(filepath.Join(paths.Home(), "{bundles,models}", weightsKey)),
+			WeightsSource:             source,
+			WeightsRepo:               repo,
+			WeightsRev:                rev,
+			RuntimeCacheBytes:         runtimeCache.Bytes,
+			RuntimeCacheCapacityBytes: runtimeCache.CapacityBytes,
+			RuntimeCacheOverCapacity:  runtimeCache.OverCapacity,
 		})
 	}
 	return out, nil
@@ -354,6 +367,12 @@ func StorageForDevice(deviceTag string) []Area {
 		Bytes:  staleModelCacheBytes(deviceTag),
 		Rollup: true,
 	})
+	areas = append(areas, Area{
+		Name:   "runtime_cache",
+		Path:   filepath.ToSlash(RuntimeCacheRoot()),
+		Bytes:  RuntimeCacheSize(),
+		Rollup: true,
+	})
 	return areas
 }
 
@@ -373,6 +392,7 @@ func staleModelCacheBytes(deviceTag string) int64 {
 	currentBundle := map[string]bool{}
 	currentWeights := map[string]bool{}
 	currentRuntime := map[string]bool{}
+	currentDerived := map[string]bool{}
 	var stale []map[string]any
 	for _, marker := range markers {
 		if markerIsStale(marker, deviceTag) {
@@ -382,6 +402,7 @@ func staleModelCacheBytes(deviceTag string) int64 {
 		key := stringValue(marker["cache_key"])
 		if key != "" {
 			currentBundle[key] = true
+			currentDerived[key] = true
 		}
 		for _, weightsKey := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
 			currentWeights[weightsKey] = true
@@ -393,12 +414,17 @@ func staleModelCacheBytes(deviceTag string) int64 {
 	seenBundle := map[string]bool{}
 	seenWeights := map[string]bool{}
 	seenRuntime := map[string]bool{}
+	seenDerived := map[string]bool{}
 	var total int64
 	for _, marker := range stale {
 		key := stringValue(marker["cache_key"])
 		if key != "" && !currentBundle[key] && !seenBundle[key] {
 			seenBundle[key] = true
 			total += dirSize(filepath.Join(paths.Bundles(), filepath.FromSlash(key)))
+		}
+		if key != "" && !currentDerived[key] && !seenDerived[key] {
+			seenDerived[key] = true
+			total += runtimeCacheDirSizeForKey(key)
 		}
 		for _, weightsKey := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
 			if weightsKey != "" && !currentWeights[weightsKey] && !seenWeights[weightsKey] {
@@ -475,7 +501,7 @@ func CleanStaleModelCache(deviceTag string) (int64, error) {
 			continue
 		}
 		refs[ref] = true
-		res, err := RemoveCachedRef(ref)
+		res, err := removeCachedRef(ref, false)
 		if err != nil {
 			if errors.Is(err, ErrNotCached) {
 				continue

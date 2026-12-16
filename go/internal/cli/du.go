@@ -28,6 +28,7 @@ func printDiskUsage(out interface{ Write([]byte) (int, error) }) {
 		total += area.Bytes
 		fmt.Fprintf(out, "  %-10s %s\n", area.Name, humanSize(area.Bytes))
 	}
+	fmt.Fprintf(out, "  %-10s %s (included in models)\n", "runtime_cache", humanSize(host.RuntimeCacheSize()))
 	fmt.Fprintf(out, "  %-10s %s\n", "total", humanSize(total))
 }
 

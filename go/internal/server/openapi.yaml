@@ -1267,7 +1267,7 @@ paths:
   /api/v1/storage:
     get:
       summary: Disk usage (unique allocated bytes)
-      description: "Areas: `bundles`, `models`, `runtimes`, and `cache` (download cache + base Python + uv tools grouped together). `stale_models` is an informational rollup of cached model entries from another device or unidentifiable legacy markers; its bytes are already included in `bundles`/`models`/`runtimes`, so it is displayed separately and must not be added to the total."
+      description: "Areas: `bundles`, `models`, `runtimes`, and `cache` (download cache + base Python + uv tools grouped together). Informational rollups: `stale_models` (cached model entries from another device or unidentifiable legacy markers) and `runtime_cache` (derived bundle runtime caches under models/derived). Their bytes are already included in `bundles`/`models`/`runtimes`, so they are displayed separately and must not be added to the total."
       responses:
         '200':
           description: Storage areas
@@ -1568,8 +1568,8 @@ paths:
         '500': { $ref: '#/components/responses/Error' }
   /api/v1/models/clean:
     post:
-      summary: Remove local bundle/weights/runtime cache for models
-      description: "A versioned `namespace/model:version` removes that identity; a versionless `namespace/model` removes every cached version of the model name. Loaded, busy, or preloading refs are skipped. Shared weights/runtime stay while another cached bundle ref still references them (remaining bundle markers are the reference count). Aliases that point at the removed refs are dropped. Each entry is a FlashHub model id; results echo the requested model id."
+      summary: Remove local bundle/weights/runtime/runtime-cache data for models
+      description: "A versioned `namespace/model:version` removes that identity; a versionless `namespace/model` removes every cached version of the model name. Loaded, busy, or preloading refs are skipped. By default all local data (bundle, weights, runtime, runtime_cache) is removed; optional `parts: [\"runtime_cache\"]` removes only the derived runtime cache while keeping bundle/weights/runtime. Shared weights/runtime stay while another cached bundle ref still references them (remaining bundle markers are the reference count). Aliases that point at the removed refs are dropped. Each entry is a FlashHub model id; results echo the requested model id."
       requestBody:
         required: true
         content:
@@ -1583,6 +1583,12 @@ paths:
                   maxItems: 100
                   description: FlashHub `namespace/model` ids (bundle refs are internal).
                   items: { type: string }
+                parts:
+                  type: array
+                  description: Optional cleanup subsets; `runtime_cache` removes only derived runtime caches; omit or `all` removes all model data.
+                  items:
+                    type: string
+                    enum: [all, runtime_cache]
       responses:
         '200':
           description: Per-model cleanup result
@@ -2091,6 +2097,9 @@ components:
         weights_source: { type: string, description: Source hub of the ready weights cache }
         weights_repo: { type: string, description: Repo of the ready weights source }
         weights_revision: { type: string, description: Revision of the ready weights source }
+        runtime_cache_bytes: { type: integer, format: int64, description: Actual bytes under models/derived for this bundle ref }
+        runtime_cache_capacity_bytes: { type: integer, format: int64, description: Manifest-declared runtime_cache.capacity_bytes }
+        runtime_cache_over_capacity: { type: boolean, description: True when actual runtime cache bytes exceed the declared capacity (warning only) }
         preload:
           type: string
           enum: [absent, preloading, preloaded, unloading]
@@ -2226,7 +2235,7 @@ components:
     StorageArea:
       type: object
       properties:
-        name: { type: string }
+        name: { type: string, description: "Area name; informational rollups include stale_models and runtime_cache" }
         path: { type: string }
         bytes: { type: integer, format: int64 }
         rollup:

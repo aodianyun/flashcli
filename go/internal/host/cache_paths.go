@@ -34,6 +34,9 @@ func RefPaths(refArg string, includeData bool) []string {
 			filepath.Join(paths.Bundles(), filepath.FromSlash(key)),
 			filepath.Join(paths.Models(), filepath.FromSlash(key)),
 		}
+		if dir := runtimeCacheContainedPath(key); dir != "" {
+			out = append(out, dir)
+		}
 		out = append(out, RuntimePathsForRef(refArg)...)
 		return existingCachePaths(out)
 	}
@@ -51,6 +54,9 @@ func RefPaths(refArg string, includeData bool) []string {
 		if includeData {
 			if !sharedBundles[key] {
 				out = append(out, filepath.Join(paths.Bundles(), filepath.FromSlash(key)))
+				if dir := runtimeCacheContainedPath(key); dir != "" {
+					out = append(out, dir)
+				}
 			}
 			for _, weightsKey := range markerWeightsKeys(marker, key, bundleRoot) {
 				if weightsKey != "" && !sharedWeights[weightsKey] {
@@ -166,6 +172,21 @@ func OrphanPaths() []string {
 		if !bundleRootUsable(root) {
 			add(dir)
 		}
+	}
+	usableKeys := map[string]bool{}
+	for _, marker := range markers {
+		if !bundleRootUsable(stringValue(marker["bundle_root"])) {
+			continue
+		}
+		if key := stringValue(marker["cache_key"]); key != "" {
+			usableKeys[key] = true
+		}
+	}
+	for _, key := range derivedCacheKeysOnDisk() {
+		if usableKeys[key] {
+			continue
+		}
+		add(RuntimeCacheDirForKey(key))
 	}
 	return existingCachePaths(out)
 }

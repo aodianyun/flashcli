@@ -72,15 +72,32 @@ func loadInstallManifest(path string) (*manifest.Manifest, error) {
 func bundleCleanCmd() *cobra.Command {
 	var all bool
 	var orphans bool
+	var runtimeCache bool
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "clean [ref]",
-		Short: "Remove cached runtimes or all local bundle data with --all",
+		Short: "Remove cached runtimes, runtime caches, or all local bundle data with --all",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var refArg string
 			if len(args) == 1 {
 				refArg = args[0]
+			}
+			if runtimeCache {
+				if all || orphans {
+					return failed(cmd, errors.New("--runtime-cache cannot be combined with --all or --orphans"))
+				}
+				var paths []string
+				if refArg != "" {
+					paths = host.RuntimeCachePathsForRef(refArg)
+				} else {
+					paths = host.RuntimeCachePaths()
+				}
+				paths, err := confirmCleanup(cmd, paths, yes)
+				if err != nil {
+					return err
+				}
+				return removePaths(cmd, paths)
 			}
 			if orphans {
 				if refArg != "" || all {
@@ -113,6 +130,7 @@ func bundleCleanCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "With a ref: also remove its bundle and weights; without a ref: remove all cached bundle data")
 	cmd.Flags().BoolVar(&orphans, "orphans", false, "Remove stale bundle/model cache entries and runtimes with no valid bundle root")
+	cmd.Flags().BoolVar(&runtimeCache, "runtime-cache", false, "Remove bundle runtime cache only (with a ref: that ref; without: all derived caches)")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the Y/N confirmation (for scripts)")
 	return cmd
 }

@@ -117,6 +117,8 @@ class BundleManifest:
     entry_serve: EntrySpec | None
     description: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
+    raw_base: dict[str, Any] = field(default_factory=dict)
+    raw_environments: dict[str, Any] = field(default_factory=dict)
 
     def supports(self, capability: str) -> bool:
         return capability in self.capabilities
@@ -436,7 +438,19 @@ def load_bundle_manifest_data(data: dict[str, Any], *, bundle_root: Path) -> Bun
         version = int(data.get("format_version", 0))
     except (TypeError, ValueError):
         version = 0
+    raw_base: dict[str, Any] = {}
+    raw_environments: dict[str, Any] = {}
     if version == 4:
+        defaults = data.get("defaults")
+        if isinstance(defaults, dict):
+            raw_base = copy.deepcopy(defaults)
+            for key, value in data.items():
+                if key in ("defaults", "environments"):
+                    continue
+                raw_base[key] = copy.deepcopy(value)
+        environments = data.get("environments")
+        if isinstance(environments, dict):
+            raw_environments = copy.deepcopy(environments)
         data = _effective_v4_raw(data)
     entry = data.get("entry") or {}
     entry_kind = "python"
@@ -463,6 +477,8 @@ def load_bundle_manifest_data(data: dict[str, Any], *, bundle_root: Path) -> Bun
         entry_serve=entry_serve,
         description=str(data.get("description", "")),
         raw=data,
+        raw_base=raw_base,
+        raw_environments=raw_environments,
     )
     require_v3(manifest)
     return manifest

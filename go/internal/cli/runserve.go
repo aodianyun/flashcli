@@ -182,6 +182,24 @@ func runNativeABI(capability string) error {
 	return errors.New("native-abi run requires native.session_library; the non-session capsule drive face is not implemented in the CLI yet")
 }
 
+func runtimeCacheDirFor(m *manifest.Manifest, version string) string {
+	if m == nil || !m.HasRuntimeCache() {
+		return ""
+	}
+	return host.RuntimeCacheDir(m, version)
+}
+
+func runtimeCacheCapacityFor(m *manifest.Manifest) string {
+	if m == nil || !m.HasRuntimeCache() {
+		return ""
+	}
+	capacity, ok := m.RuntimeCacheCapacityBytes()
+	if !ok || capacity <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d", capacity)
+}
+
 // resolveWeights delegates to the shared host weight preparation.
 func resolveWeights(ctx context.Context, m *manifest.Manifest, abs, version, variant string, quiet bool, hf hostFlags) (string, map[string]string, []string, error) {
 	checkpoint, extra, env, err := host.ResolveWeights(ctx, m, abs, version, variant, quiet, hf.Checkpoint)
@@ -220,15 +238,17 @@ func runNativeExec(ctx context.Context, m *manifest.Manifest, entry *manifest.En
 	}
 	opts := mergeOptions(optionDefaults(m, capability, variant), parseFlags(args))
 	ph := nativeexec.Placeholders{
-		Checkpoint: checkpoint,
-		BundleRoot: root,
-		ModelsDir:  paths.Models(),
-		Preset:     m.Name,
-		Variant:    variant,
-		RuntimeDir: filepath.Join(root, filepath.FromSlash(rel)),
-		Tokenizer:  tokenizer,
-		Extra:      extra,
-		Options:    opts,
+		Checkpoint:         checkpoint,
+		BundleRoot:         root,
+		ModelsDir:          paths.Models(),
+		Preset:             m.Name,
+		Variant:            variant,
+		RuntimeDir:         filepath.Join(root, filepath.FromSlash(rel)),
+		Tokenizer:          tokenizer,
+		CacheDir:           runtimeCacheDirFor(m, version),
+		CacheCapacityBytes: runtimeCacheCapacityFor(m),
+		Extra:              extra,
+		Options:            opts,
 	}
 	process, err := nativeexec.Start(ctx, spec, ph, extraEnv)
 	if err != nil {

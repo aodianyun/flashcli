@@ -25,11 +25,15 @@ type RemoveResult struct {
 	SharedRuntime bool   `json:"shared_runtime,omitempty"`
 }
 
-// RemoveCachedRef deletes the cached bundle/weights for every marker of ref.
-// The original bundle source (for local dev bundles) is never touched; only the
-// canonical cache directories under FLASHCLI_HOME are removed. Shared weights
-// or bundle trees used by another cached ref are kept.
+// RemoveCachedRef deletes the cached bundle/weights/runtime/runtime-cache for
+// every marker of ref. The original bundle source (for local dev bundles) is
+// never touched; only the canonical cache directories under FLASHCLI_HOME are
+// removed. Shared weights or bundle trees used by another cached ref are kept.
 func RemoveCachedRef(ref string) (RemoveResult, error) {
+	return removeCachedRef(ref, true)
+}
+
+func removeCachedRef(ref string, includeRuntimeCache bool) (RemoveResult, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return RemoveResult{}, fmt.Errorf("ref is required")
@@ -67,13 +71,31 @@ func RemoveCachedRef(ref string) (RemoveResult, error) {
 		}
 	}
 
-	freed, err := RemovePaths(RefPaths(ref, true))
+	paths := RefPaths(ref, true)
+	if !includeRuntimeCache {
+		paths = excludeRuntimeCachePaths(paths)
+	}
+	freed, err := RemovePaths(paths)
 	InvalidateCaches()
 	if err != nil {
 		return res, err
 	}
 	res.FreedBytes = freed
 	return res, nil
+}
+
+// excludeRuntimeCachePaths drops derived runtime-cache paths from a cleanup
+// list (shared cache clean removes model cache entries but not derived data).
+func excludeRuntimeCachePaths(paths []string) []string {
+	root := RuntimeCacheRoot()
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if path == root || safeUnder(root, path) {
+			continue
+		}
+		out = append(out, path)
+	}
+	return out
 }
 
 // safeUnder reports whether path stays inside root after cleaning.
