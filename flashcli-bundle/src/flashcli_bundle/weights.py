@@ -191,6 +191,7 @@ def apply_bundle_env(
             os.environ[key] = value.format(
                 models_dir=str(config.MODELS_DIR),
                 bundle_root=str(bundle.bundle_root.resolve()),
+                cache_dir=os.environ.get("FLASHCLI_CACHE_DIR", ""),
             )
 
 

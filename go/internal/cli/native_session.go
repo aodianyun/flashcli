@@ -56,15 +56,17 @@ func runNativeSession(ctx context.Context, m *manifest.Manifest, entry *manifest
 		tokenizer = postpull.DefaultPaligemmaPath()
 	}
 	ph := nativeexec.Placeholders{
-		Checkpoint: checkpoint,
-		BundleRoot: root,
-		ModelsDir:  paths.Models(),
-		Preset:     m.Name,
-		Variant:    variant,
-		RuntimeDir: filepath.Join(root, filepath.FromSlash(rel)),
-		Tokenizer:  tokenizer,
-		Extra:      extra,
-		Options:    opts,
+		Checkpoint:         checkpoint,
+		BundleRoot:         root,
+		ModelsDir:          paths.Models(),
+		Preset:             m.Name,
+		Variant:            variant,
+		RuntimeDir:         filepath.Join(root, filepath.FromSlash(rel)),
+		Tokenizer:          tokenizer,
+		CacheDir:           runtimeCacheDirFor(m, version),
+		CacheCapacityBytes: runtimeCacheCapacityFor(m),
+		Extra:              extra,
+		Options:            opts,
 	}
 
 	sess, err := nativeabi.OpenSession(spec, ph)

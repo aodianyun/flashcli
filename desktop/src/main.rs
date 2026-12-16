@@ -152,6 +152,9 @@ struct ModelRow {
     runtime_bytes: f64,
     weights_bytes: f64,
     weights_key: String,
+    runtime_cache_bytes: f64,
+    runtime_cache_capacity_bytes: f64,
+    runtime_cache_over_capacity: bool,
     loaded: bool,
     endpoint: String,
     pid: i64,
@@ -198,7 +201,21 @@ impl ModelRow {
     }
 
     fn total_bytes(&self) -> f64 {
-        self.bundle_bytes + self.runtime_bytes + self.weights_bytes
+        self.bundle_bytes + self.runtime_bytes + self.weights_bytes + self.runtime_cache_bytes
+    }
+
+    fn runtime_cache_text(&self) -> String {
+        if self.runtime_cache_bytes == 0.0 && self.runtime_cache_capacity_bytes == 0.0 {
+            return "—".to_string();
+        }
+        let mut text = fmt_bytes(self.runtime_cache_bytes);
+        if self.runtime_cache_capacity_bytes > 0.0 {
+            text.push_str(&format!(" / {}", fmt_bytes(self.runtime_cache_capacity_bytes)));
+        }
+        if self.runtime_cache_over_capacity {
+            text.push_str("（超出声明容量）");
+        }
+        text
     }
 
     fn status(&self) -> &'static str {
@@ -409,9 +426,20 @@ fn model_id_version(model: &str) -> &str {
 fn unique_model_bytes(models: &[ModelRow]) -> f64 {
     let mut seen_weights: HashSet<&str> = HashSet::new();
     let mut seen_runtimes: HashSet<&str> = HashSet::new();
+    let mut seen_runtime_caches: HashSet<&str> = HashSet::new();
     let mut total = 0.0;
     for model in models {
         total += model.bundle_bytes;
+        if model.runtime_cache_bytes > 0.0 {
+            let cache_key = if model.cache_key.is_empty() {
+                model.name.as_str()
+            } else {
+                model.cache_key.as_str()
+            };
+            if seen_runtime_caches.insert(cache_key) {
+                total += model.runtime_cache_bytes;
+            }
+        }
         let weights_key = if model.weights_key.is_empty() {
             model.name.as_str()
         } else {
@@ -3199,7 +3227,21 @@ impl App {
                             weights_cell(ui, m, shared_weights.contains(m.weights_key.as_str()));
                         });
                         row.col(|ui| {
-                            ui.label(fmt_bytes(m.total_bytes()));
+                            ui.vertical(|ui| {
+                                ui.label(fmt_bytes(m.total_bytes()));
+                                if m.runtime_cache_over_capacity {
+                                    ui.label(
+                                        egui::RichText::new("运行时缓存超限")
+                                            .color(red(ui))
+                                            .small(),
+                                    )
+                                    .on_hover_text(format!(
+                                        "运行时缓存 {} / 声明容量 {}",
+                                        fmt_bytes(m.runtime_cache_bytes),
+                                        fmt_bytes(m.runtime_cache_capacity_bytes)
+                                    ));
+                                }
+                            });
                         });
                         row.col(|ui| {
                             ui.label(egui::RichText::new(m.status()).color(m.status_color(ui)))
@@ -3311,7 +3353,7 @@ impl App {
             self.dialog = Some(DialogState {
                 title: "清理模型缓存".into(),
                 message: format!(
-                    "将删除所选 {} 个模型的本地 Bundle、运行时、权重和缓存记录（约 {}）。\n与其他模型共享的权重会保留；清理后需要重新加载才能使用；已启动的模型不会被清理。\n确定清理？",
+                    "将删除所选 {} 个模型的本地 Bundle、运行时、权重、运行时缓存和缓存记录（约 {}）。\n与其他模型共享的权重会保留；清理后需要重新加载才能使用；已启动的模型不会被清理。\n确定清理？",
                     refs.len(),
                     fmt_bytes(bytes)
                 ),
@@ -3856,6 +3898,7 @@ impl App {
                             &size_text(model.weights_ready, model.weights_bytes),
                         );
                         kv(ui, "运行时", &runtime_text);
+                        kv(ui, "运行时缓存", &model.runtime_cache_text());
                         kv(ui, "模型大小", &fmt_bytes(model.total_bytes()));
                         kv(
                             ui,
@@ -7250,6 +7293,13 @@ fn parse_models(v: &Value, system: Option<&Value>) -> Vec<ModelRow> {
                         runtime_bytes: m["runtime_bytes"].as_f64().unwrap_or(0.0),
                         weights_bytes: m["weights_bytes"].as_f64().unwrap_or(0.0),
                         weights_key: m["weights_key"].as_str().unwrap_or("").to_string(),
+                        runtime_cache_bytes: m["runtime_cache_bytes"].as_f64().unwrap_or(0.0),
+                        runtime_cache_capacity_bytes: m["runtime_cache_capacity_bytes"]
+                            .as_f64()
+                            .unwrap_or(0.0),
+                        runtime_cache_over_capacity: m["runtime_cache_over_capacity"]
+                            .as_bool()
+                            .unwrap_or(false),
                         loaded: info.is_some() || resident_loaded,
                         endpoint: info.as_ref().map(|i| i.0.clone()).unwrap_or_default(),
                         pid: info.as_ref().map(|i| i.1).unwrap_or(0),
@@ -7363,6 +7413,7 @@ fn storage_label(name: &str) -> &str {
         "runtimes" => "模型运行时",
         "cache" => "共享缓存",
         "stale_models" => "旧设备模型缓存",
+        "runtime_cache" => "运行时缓存",
         "tools" => "工具",
         "python" => "Python",
         other => other,

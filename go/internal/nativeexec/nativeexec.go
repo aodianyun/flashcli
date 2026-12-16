@@ -67,28 +67,33 @@ func SpecFromEntry(e *manifest.EntrySpec) (Spec, error) {
 
 // Placeholders are substituted into command args and config.
 type Placeholders struct {
-	Checkpoint string
-	BundleRoot string
-	ModelsDir  string
-	Preset     string
-	Variant    string
-	RuntimeDir string
-	Tokenizer  string
-	Extra      map[string]string
-	Options    map[string]string
+	Checkpoint         string
+	BundleRoot         string
+	ModelsDir          string
+	Preset             string
+	Variant            string
+	RuntimeDir         string
+	Tokenizer          string
+	CacheDir           string
+	CacheCapacityBytes string
+	Extra              map[string]string
+	Options            map[string]string
 }
 
 // Resolve substitutes {checkpoint}, {bundle_root}, {models_dir}, {preset},
-// {variant}, {runtime_dir}, {tokenizer}, {extra:<key>} and {option:<name>} in s.
+// {variant}, {runtime_dir}, {tokenizer}, {cache_dir},
+// {cache_capacity_bytes}, {extra:<key>} and {option:<name>} in s.
 func (p Placeholders) Resolve(s string) string {
 	repl := map[string]string{
-		"checkpoint":  p.Checkpoint,
-		"bundle_root": p.BundleRoot,
-		"models_dir":  p.ModelsDir,
-		"preset":      p.Preset,
-		"variant":     p.Variant,
-		"runtime_dir": p.RuntimeDir,
-		"tokenizer":   p.Tokenizer,
+		"checkpoint":           p.Checkpoint,
+		"bundle_root":          p.BundleRoot,
+		"models_dir":           p.ModelsDir,
+		"preset":               p.Preset,
+		"variant":              p.Variant,
+		"runtime_dir":          p.RuntimeDir,
+		"tokenizer":            p.Tokenizer,
+		"cache_dir":            p.CacheDir,
+		"cache_capacity_bytes": p.CacheCapacityBytes,
 	}
 	for k, v := range repl {
 		s = strings.ReplaceAll(s, "{"+k+"}", v)
@@ -111,6 +116,12 @@ func (p Placeholders) ScriptEnv() []string {
 	}
 	if p.Variant != "" {
 		env = append(env, "FLASHCLI_VARIANT="+p.Variant)
+	}
+	if p.CacheDir != "" {
+		env = append(env, "FLASHCLI_CACHE_DIR="+p.CacheDir)
+	}
+	if p.CacheCapacityBytes != "" {
+		env = append(env, "FLASHCLI_CACHE_CAPACITY_BYTES="+p.CacheCapacityBytes)
 	}
 	for key, path := range p.Extra {
 		env = append(env, "FLASHCLI_EXTRA_WEIGHT_"+envKey(key)+"="+path)
@@ -201,9 +212,22 @@ func Start(ctx context.Context, spec Spec, ph Placeholders, extraEnv []string) (
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
-	env := append(os.Environ(), ph.ScriptEnv()...)
+	// Strip inherited cache variables so a parent process value never shadows
+	// the host-injected per-bundle cache (or leaks into undeclared bundles).
+	baseEnv := make([]string, 0, len(os.Environ())+8)
+	for _, kv := range os.Environ() {
+		key := kv
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			key = kv[:i]
+		}
+		if key == "FLASHCLI_CACHE_DIR" || key == "FLASHCLI_CACHE_CAPACITY_BYTES" {
+			continue
+		}
+		baseEnv = append(baseEnv, kv)
+	}
+	env := append(baseEnv, ph.ScriptEnv()...)
 	for k, v := range spec.Env {
-		env = append(env, k+"="+v)
+		env = append(env, k+"="+ph.Resolve(v))
 	}
 	cmd.Env = append(env, extraEnv...)
 

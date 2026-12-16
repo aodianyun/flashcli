@@ -16,6 +16,10 @@ func ResolveWeights(ctx context.Context, m *manifest.Manifest, abs, ver, variant
 	if err != nil {
 		return "", nil, nil, err
 	}
+	cacheStatus, err := EnsureRuntimeCache(m, ver)
+	if err != nil {
+		return "", nil, nil, err
+	}
 	checkpoint := ""
 	var env map[string]string
 	switch {
@@ -34,6 +38,15 @@ func ResolveWeights(ctx context.Context, m *manifest.Manifest, abs, ver, variant
 		checkpoint, env, err = weights.PrepareBundle(ctx, m, ver, variant, quiet, false)
 		if err != nil {
 			return "", nil, nil, err
+		}
+	}
+	if cacheStatus.Declared {
+		if env == nil {
+			env = map[string]string{}
+		}
+		ExpandRuntimeCacheEnv(env, cacheStatus)
+		for k, v := range RuntimeCacheEnv(cacheStatus) {
+			env[k] = v
 		}
 	}
 	_ = mainSpec

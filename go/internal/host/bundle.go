@@ -523,6 +523,9 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (res PullResult,
 	if _, err := manifest.ResolveVariant(m, variant); err != nil {
 		return PullResult{}, err
 	}
+	if _, err := EnsureRuntimeCache(m, ver); err != nil {
+		return PullResult{}, fmt.Errorf("prepare runtime cache for %s: %w", label, err)
+	}
 	emit("runtime", "preparing Python runtime / dependencies")
 	if _, _, err := EnsureRuntime(ctx, m, bundleRoot, ver, variant, opts.Quiet, opts.NoAutoInstall); err != nil {
 		return PullResult{}, fmt.Errorf("prepare runtime for %s: %w", label, err)

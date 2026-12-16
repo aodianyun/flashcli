@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -132,3 +133,64 @@ def ensure_model_cached(
         if post:
             run_post_pull_steps(post, quiet=quiet)
     return ckpt
+
+
+# --- Bundle runtime cache helper (optional; manifest declares only capacity) ---
+
+RUNTIME_CACHE_DIR_ENV = "FLASHCLI_CACHE_DIR"
+RUNTIME_CACHE_CAPACITY_ENV = "FLASHCLI_CACHE_CAPACITY_BYTES"
+
+
+def runtime_cache_dir() -> Path | None:
+    """Return host-injected runtime cache root, or None on older hosts."""
+    raw = os.environ.get(RUNTIME_CACHE_DIR_ENV, "").strip()
+    if not raw:
+        return None
+    return Path(raw).expanduser().resolve()
+
+
+def cache_dir() -> Path | None:
+    """Alias for :func:`runtime_cache_dir` (the bundle runtime cache root)."""
+    return runtime_cache_dir()
+
+
+def runtime_cache_capacity_bytes() -> int | None:
+    """Return the manifest-declared cache budget injected by the host."""
+    raw = os.environ.get(RUNTIME_CACHE_CAPACITY_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def cache_capacity_bytes() -> int | None:
+    """Alias for :func:`runtime_cache_capacity_bytes`."""
+    return runtime_cache_capacity_bytes()
+
+
+def runtime_cache_contains(path: str | os.PathLike[str]) -> bool:
+    """True when *path* resolves inside the injected runtime cache root."""
+    root = runtime_cache_dir()
+    if root is None:
+        return False
+    try:
+        Path(path).expanduser().resolve().relative_to(root)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def safe_remove_runtime_cache_path(path: str | os.PathLike[str]) -> None:
+    """Remove a cache-local path only; refuse paths outside runtime_cache_dir."""
+    if not runtime_cache_contains(path):
+        raise ValueError(
+            f"refusing to remove path outside {RUNTIME_CACHE_DIR_ENV}: {path}"
+        )
+    target = Path(path).expanduser()
+    if target.is_symlink() or target.is_file():
+        target.unlink()
+    elif target.is_dir():
+        shutil.rmtree(target)

@@ -12,6 +12,7 @@ import (
 
 type cleanRequest struct {
 	Models []string `json:"models"`
+	Parts  []string `json:"parts,omitempty"`
 }
 
 // cleanResult reports one external model id. The resolved bundle ref stays
@@ -41,6 +42,26 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 	if len(req.Models) > 100 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "too many models (max 100)"})
 		return
+	}
+	runtimeCacheOnly := false
+	if len(req.Parts) > 0 {
+		seenAll, seenRuntimeCache := false, false
+		for _, rawPart := range req.Parts {
+			switch strings.ToLower(strings.TrimSpace(rawPart)) {
+			case "all":
+				seenAll = true
+			case "runtime_cache":
+				seenRuntimeCache = true
+			default:
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error": "parts values must be 'all' or 'runtime_cache'",
+				})
+				return
+			}
+		}
+		if seenRuntimeCache && !seenAll {
+			runtimeCacheOnly = true
+		}
 	}
 	loaded := map[string]bool{}
 	for _, inst := range s.loaded() {
@@ -88,6 +109,25 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
+			if runtimeCacheOnly {
+				rcFreed, rcPaths, rcErr := host.RemoveRuntimeCache(ref, false)
+				if rcErr != nil {
+					if skip == "" {
+						skip = rcErr.Error()
+					}
+					continue
+				}
+				if len(rcPaths) == 0 {
+					if skip == "" {
+						skip = "no_runtime_cache"
+					}
+					continue
+				}
+				removed = true
+				freed += rcFreed
+				removedRefs = append(removedRefs, ref)
+				continue
+			}
 			res, err := host.RemoveCachedRef(ref)
 			if err != nil {
 				if errors.Is(err, host.ErrNotCached) && store.state(ref) != preloadAbsent {
@@ -111,7 +151,9 @@ func (s *Server) cleanModels(w http.ResponseWriter, r *http.Request) {
 			sharedBundle = sharedBundle || res.SharedBundle
 			sharedWeights = sharedWeights || res.SharedWeights
 		}
-		s.forgetAliases(r.Context(), removedRefs...)
+		if !runtimeCacheOnly {
+			s.forgetAliases(r.Context(), removedRefs...)
+		}
 		for _, removedRef := range removedRefs {
 			s.invalidateBundleInfoCache(removedRef)
 		}
