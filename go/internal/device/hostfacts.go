@@ -16,7 +16,7 @@ func HostFacts(ctx context.Context) Facts {
 	facts := Facts{Host: ResolveHostUUID(ctx), CPUModel: hostCPUModel()}
 	if info := preflight.DetectGPU(); info != nil {
 		facts.GPUModel = preflight.HostEnvKeyForInfo(info, "")
-		if info.Vendor == "amd" {
+		if info.Vendor == "amd" || info.Unified {
 			facts.Integrated = true
 		}
 	}

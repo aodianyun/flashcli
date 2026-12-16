@@ -3,6 +3,8 @@ package doctor
 import (
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
 func TestRunProbes(t *testing.T) {
@@ -48,5 +50,18 @@ func TestReportHostPythonABIOverride(t *testing.T) {
 	}
 	if report.Checks == nil {
 		t.Fatal("checks must be populated")
+	}
+}
+
+func TestAcceleratorDetailUnified(t *testing.T) {
+	info := &preflight.GpuInfo{
+		Vendor: "nvidia", GPUName: "NVIDIA GB10", SM: "121", RuntimeTag: "130", Unified: true,
+	}
+	if got := acceleratorDetail(info); got != "nvidia NVIDIA GB10 (CUDA 130, unified memory)" {
+		t.Fatalf("detail = %q", got)
+	}
+	amd := &preflight.GpuInfo{Vendor: "amd", Accel: "gfx1151", RuntimeTag: "102", Unified: true}
+	if got := acceleratorDetail(amd); got != "amd gfx1151 (ROCm 102, unified memory)" {
+		t.Fatalf("amd detail = %q", got)
 	}
 }

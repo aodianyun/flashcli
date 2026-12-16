@@ -33,6 +33,9 @@ type GpuInfo struct {
 	// CUDARaw is the raw driver-supported CUDA version (for example "13.1")
 	// when it was available from the static probe.
 	CUDARaw string
+	// Unified reports that this accelerator uses the host's shared memory pool
+	// instead of a dedicated VRAM segment (integrated SoCs/APUs).
+	Unified bool
 }
 
 // EnvKey is a parsed runtime environment key.
@@ -248,6 +251,7 @@ func gpuInfoFromDevices(ctx context.Context, devices []gpu.Device) *GpuInfo {
 				Arch:       normalizeArch(runtime.GOARCH),
 				GPUName:    d.Name,
 				Driver:     d.DriverVersion,
+				Unified:    d.UnifiedMemory,
 			}
 		}
 	}
@@ -299,6 +303,7 @@ func nvidiaGpuInfo(ctx context.Context, d gpu.Device) *GpuInfo {
 		TorchIndex: TorchIndexForTag(cuda),
 		Driver:     strings.TrimSpace(d.DriverVersion),
 		GPUName:    strings.TrimSpace(d.Name),
+		Unified:    d.UnifiedMemory,
 	}
 }
 
@@ -315,6 +320,7 @@ func amdAcceleratorInfo(acc *gpu.Accelerator) *GpuInfo {
 		Arch:       normalizeArch(runtime.GOARCH),
 		GPUName:    acc.Model,
 		Driver:     acc.Driver,
+		Unified:    acc.Unified,
 	}
 }
 

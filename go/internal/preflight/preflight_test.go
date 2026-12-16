@@ -444,11 +444,33 @@ func TestGPUInfoFromDevices(t *testing.T) {
 
 	info = gpuInfoFromDevices(ctx, []gpu.Device{{
 		Vendor: "amd", Kind: "rocm", Name: "Radeon", Accel: "gfx1151",
-		RuntimeTag: "102", DriverVersion: "6.0",
+		RuntimeTag: "102", DriverVersion: "6.0", UnifiedMemory: true,
 	}})
 	if info == nil || info.Vendor != "amd" || info.Kind != "rocm" ||
 		info.Accel != "gfx1151" || info.RuntimeTag != "102" ||
-		info.Driver != "6.0" || info.GPUName != "Radeon" {
+		info.Driver != "6.0" || info.GPUName != "Radeon" || !info.Unified {
 		t.Fatalf("amd info = %+v", info)
+	}
+}
+
+func TestGPUInfoUnifiedSoCEnvKey(t *testing.T) {
+	t.Setenv("FLASHCLI_CUDA_TAG", "")
+	ctx := context.Background()
+	// A unified-memory NVIDIA SoC (GB10-class) reports no dedicated memory but
+	// still exposes compute capability and the driver CUDA version.
+	devices, err := gpu.Parse("0, NVIDIA GB10, [N/A], [N/A], [N/A], N/A, N/A, 45, 12.3, [N/A], [N/A], 1200, 950, 580.1, On, Default, 12.1, GPU-abc\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices[0].CUDARaw = "13.0"
+	info := gpuInfoFromDevices(ctx, devices)
+	if info == nil || info.Vendor != "nvidia" || info.SM != "121" ||
+		info.CudaTag != "130" || !info.Unified || info.GPUName != "NVIDIA GB10" {
+		t.Fatalf("unified info = %+v", info)
+	}
+	if got := HostEnvKeyForInfo(&GpuInfo{
+		Vendor: "nvidia", SM: "121", CudaTag: "130", OSName: "linux", Arch: "aarch64", Unified: true,
+	}, "312"); got != "sm121-cu130-linux-aarch64-py312" {
+		t.Fatalf("unified env key = %q", got)
 	}
 }

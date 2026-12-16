@@ -22,6 +22,8 @@ var frontendPatterns = []struct {
 	{"amd-smi", "internal/gpu for GPU probing"},
 	{"rocm-smi", "internal/gpu for GPU probing"},
 	{"rocminfo", "internal/gpu for GPU probing"},
+	{"/proc/meminfo", "internal/gpu.HostMemory for the shared compute memory probe"},
+	{"/sys/fs/cgroup/memory", "internal/gpu.HostMemory for the shared compute memory probe"},
 	{
 		`strings.NewReplacer("/", "_", "\\", "_", ":", "_")`,
 		"internal/modelrun.LogName for serve log names",

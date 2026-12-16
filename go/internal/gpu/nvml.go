@@ -255,8 +255,16 @@ func probeNVMLStatic(ctx context.Context) ([]Device, error) {
 		name := nvmlReadString(c.deviceGetName, handle, 96)
 		uuid := nvmlReadString(c.deviceGetUUID, handle, 96)
 		var mem nvmlMemory
+		unified := false
 		if ret := c.deviceGetMemoryInfo(handle, &mem); ret != 0 {
-			return nil, fmt.Errorf("nvmlDeviceGetMemoryInfo(%d): %d", i, ret)
+			if !nvmlMemoryUnavailable(ret) {
+				return nil, fmt.Errorf("nvmlDeviceGetMemoryInfo(%d): %d", i, ret)
+			}
+			// Unified-memory SoCs (GB10 and other UMA parts) have no dedicated
+			// framebuffer for NVML to report. Keep the device and fill its
+			// memory from the shared host pool in the dynamic pass.
+			unified = true
+			mem = nvmlMemory{}
 		}
 		ccMajor, ccMinor := int32(0), int32(0)
 		if ret := c.deviceGetComputeCap(handle, &ccMajor, &ccMinor); ret != 0 {
@@ -271,6 +279,7 @@ func probeNVMLStatic(ctx context.Context) ([]Device, error) {
 		devices = append(devices, Device{
 			Index: int(i), Name: name, Vendor: "nvidia", Kind: "cuda",
 			Accel: accel, RuntimeTag: cudaTag, CUDARaw: cudaRaw, ComputeCap: computeCap,
+			UnifiedMemory: unified,
 			DriverVersion: driver, MemoryTotal: int64(mem.Total),
 			UUID: uuid, nvmlHandle: handle,
 		})
@@ -291,14 +300,20 @@ func probeNVMLDynamic(ctx context.Context, static []Device) ([]Device, error) {
 		if dev.nvmlHandle == 0 {
 			return nil, errors.New("nvml: missing device handle")
 		}
-		var mem nvmlMemory
-		if ret := c.deviceGetMemoryInfo(dev.nvmlHandle, &mem); ret != 0 {
-			return nil, fmt.Errorf("nvmlDeviceGetMemoryInfo: %d", ret)
-		}
 		outDev := dev
-		outDev.MemoryTotal = int64(mem.Total)
-		outDev.MemoryFree = int64(mem.Free)
-		outDev.MemoryUsed = int64(mem.Used)
+		if !dev.UnifiedMemory {
+			var mem nvmlMemory
+			if ret := c.deviceGetMemoryInfo(dev.nvmlHandle, &mem); ret != 0 {
+				if !nvmlMemoryUnavailable(ret) {
+					return nil, fmt.Errorf("nvmlDeviceGetMemoryInfo: %d", ret)
+				}
+				outDev.UnifiedMemory = true
+			} else {
+				outDev.MemoryTotal = int64(mem.Total)
+				outDev.MemoryFree = int64(mem.Free)
+				outDev.MemoryUsed = int64(mem.Used)
+			}
+		}
 		if c.deviceGetUtilization != nil {
 			var util nvmlUtilization
 			if c.deviceGetUtilization(dev.nvmlHandle, &util) == 0 {
@@ -351,6 +366,12 @@ func probeNVMLDynamic(ctx context.Context, static []Device) ([]Device, error) {
 	return out, nil
 }
 
+// nvmlMemoryUnavailable reports whether an NVML memory call means "no dedicated
+// memory exposed" (unified-memory SoC) rather than a broken device.
+func nvmlMemoryUnavailable(ret int32) bool {
+	return ret == 3 || ret == 12 // NVML_ERROR_NOT_SUPPORTED / FUNCTION_NOT_FOUND
+}
+
 // ProbeNVML returns a fresh NVIDIA device snapshot through NVML. It is exported
 // for tests and diagnostics; normal callers use ProbeHost/Monitor so static
 // metadata is cached and process fallback remains unified.
@@ -359,5 +380,9 @@ func ProbeNVML(ctx context.Context) ([]Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	return probeNVMLDynamic(ctx, static)
+	devices, err := probeNVMLDynamic(ctx, static)
+	if err != nil {
+		return nil, err
+	}
+	return fillUnifiedMemory(devices), nil
 }
