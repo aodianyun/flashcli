@@ -29,6 +29,7 @@ End users resolve bundles via inline refs (`flashcli-bundle/<name>:<version>`). 
 2. Every relative path declared by the manifest exists and stays inside the bundle root: entry module files, environment `runtime` directories, and native `library` / `preload` globs.
 3. The entry is importable and conforms to the execution contract; declared native libraries are loadable.
 4. Only the selected environment's declared runtime directory is downloaded. Files outside every declared runtime directory are common and are downloaded for every environment.
+5. Derived `runtime_cache` artifacts are never shipped in the bundle; they are created at runtime under `$FLASHCLI_MODELS_DIR/derived/` (§3.4.3).
 
 Everything else is a convention or recommendation: the `runtime/` directory name, whether `flash_rt/` is shared or per-environment, and whether runtime cells share code. See §2.3 for an isolated per-environment layout.
 
@@ -51,7 +52,7 @@ Some model categories have additional serving and packaging rules. A bundle in o
 | Video generation | `video-model` | [bundle_video_standard.md](bundle_video_standard.md) | engine (`openai.videos`) |
 | Video erase | `video-model` | [bundle_video_erase_standard.md](bundle_video_erase_standard.md) | engine + `register_routes` |
 
-These documents add to this standard and never override it. The flashserver `/v1` gateway forwards custom category paths (`/v1/ocr*`, `/v1/audio/spec`, `/v1/audio/separations`, `/v1/video/erase*`) to the model's serve endpoint, so they are available through the same base URL as the standard routes.
+These documents add to this standard and never override it. They state only category-specific rules; generic manifest, layout, `runtime_cache`, and startup requirements remain in this standard and are not repeated in category standards. The flashserver `/v1` gateway forwards custom category paths (`/v1/ocr*`, `/v1/audio/spec`, `/v1/audio/separations`, `/v1/video/erase*`) to the model's serve endpoint, so they are available through the same base URL as the standard routes.
 
 ### 1.2 Local paths in a shared runtime
 
@@ -267,6 +268,7 @@ Script contracts:
 | `build` | generated | FlashRT/build provenance; written into `dist/` by pack |
 | `system` | optional | System capabilities required at runtime (see §3.4.1) |
 | `resources` | required for GPU runtimes | Model-agnostic admission requirements (see §3.4.2) |
+| `runtime_cache` | conditional | Bundle-owned derived runtime-cache budget (`capacity_bytes`; v4 only; required when load/startup has reusable preprocessing artifacts, see §3.4.3 and §4.7) |
 | `runtime_abi_version` | conditional | Required for `native-abi`; must be **1** |
 | `exec_protocol_version` | conditional | Required for `native-exec`; must be **1** |
 | `variants` / `backends` / `entries` | forbidden | v4 has one model and one implementation; split bundles instead |
@@ -406,9 +408,81 @@ policy; the host decides those.
   `no_compatible_runtime`; see
   [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md).
 
+### 3.4.3 `defaults.runtime_cache` (conditional)
+
+Declares the disk budget for a bundle-owned derived runtime cache. Only
+`format_version: 4` bundles may declare it; a v4 environment overlay may override
+the block. It is optional only for bundles with no reusable load-time
+preprocessing artifacts; bundles that generate reusable startup artifacts MUST
+declare it and follow the cache-reuse requirements in §4.7.
+
+```json
+"runtime_cache": {
+  "capacity_bytes": 21474836480
+}
+```
+
+| Field | Rule |
+|---|---|
+| `runtime_cache` | Conditional object (required with reusable startup preprocessing, §4.7); environment overlay may replace it |
+| `capacity_bytes` | Required when the block is present; positive integer (bytes); no other fields are allowed |
+
+- Absent block: the host does not create or inject a derived cache directory for
+  the bundle.
+- When declared, the host creates and injects one directory per bundle
+  ref/version at `$FLASHCLI_MODELS_DIR/derived/<bundle-cache-key>/` (the same
+  key as `CacheKeyFor`, for example `<repo-name>/<version>/` or
+  `<local-id>/local/`). It is exposed as `FLASHCLI_CACHE_DIR` and `{cache_dir}`
+  for Python, `native-exec`, and `native-abi`, plus optional
+  `FLASHCLI_CACHE_CAPACITY_BYTES`. Cache directories are never shared across
+  versions.
+- **Purpose and allowed contents.** `runtime_cache` is only for reusable,
+  bundle-derived model artifacts that are reconstructed from the bundle's
+  declared inputs (bundle files, declared weights, manifest options) and whose
+  loss causes recomputation only. Examples: quantized/calibrated/rotated/
+  converted checkpoint tensors, preprocessor or kernel-tuning metadata derived
+  from the checkpoint, and internal cache markers/locks/temporary staging files.
+  It MUST NOT store:
+  - generated inference results or request outputs (images, audio, video, OCR
+    output, text responses);
+  - persistent job stores or job metadata (for example `job.json`,
+    `output.mp4`, `audio.wav`), which belong to the category standard's
+    configured output/job-store directory (audio/music: see
+    [bundle_audio_standard.md](bundle_audio_standard.md) §10.2 and
+    [bundle_music_standard.md](bundle_music_standard.md) §6; video: see
+    [bundle_video_standard.md](bundle_video_standard.md) §10.2); image and OCR
+    outputs are returned inline and never cached;
+  - user uploads, logs, secrets, downloaded model weights, or bundle source
+    files.
+
+  Deleting `FLASHCLI_CACHE_DIR` must never lose user data, generated outputs, or
+  persistent API state.
+- The bundle owns **all** cache internals: layout, entry keys, schema/versioning,
+  locks, atomic staging/commit, markers, validation, cleanup of old entries, and
+  all preprocessing (quantization/calibration/conversion/etc.). The host does not
+  inspect or modify internal files.
+- At pull/preload/run/serve admission the host computes the current derived size
+  and `needed = max(0, capacity_bytes - current_bytes)`, then requires free disk
+  space of at least `needed` in the cache parent. Existing usage above
+  `capacity_bytes` is a warning/status (`over_capacity`) only: the host never
+  rejects the next run/preload solely for exceeding the declared budget and
+  never auto-deletes or runs LRU eviction.
+- Bundles write/delete only inside `FLASHCLI_CACHE_DIR`; missing
+  `FLASHCLI_CACHE_DIR` means an older host without persistent cache support, so
+  the bundle should continue without caching unless it requires a newer host.
+- Cleanup is explicit and shared with model cache cleanup: model clean /
+  `bundle clean --all` removes the derived root, targeted
+  `bundle clean --runtime-cache` or API `parts: ["runtime_cache"]` removes only
+  the derived cache, and shared cache clean leaves it alone. Bundle code is
+  trusted; host path checks are a convention and cleanup boundary, not an OS
+  sandbox.
+- Optional Python helper: `flashcli_bundle.cache.cache_dir()` (alias
+  `runtime_cache_dir()`), `cache_capacity_bytes()`, containment checking, and
+  containment-safe removal helpers.
+
 ### 3.5 `defaults.env`
 
-Engine-mode environment variables applied before the entry runs. Values may use `{models_dir}` and `{bundle_root}`. An environment merges its own `env` map over defaults. Script mode does not apply `defaults.env`; it receives the `FLASHCLI_*` variables in §4.5.
+Engine-mode environment variables applied before the entry runs. Values may use `{models_dir}`, `{bundle_root}`, and (when `runtime_cache` is declared) `{cache_dir}`. An environment merges its own `env` map over defaults. Script mode does not apply `defaults.env`; it receives the `FLASHCLI_*` variables in §4.5.
 
 ### 3.6 `defaults.weights`
 
@@ -506,6 +580,7 @@ Host-provided flags such as `--checkpoint`, `--host`, and `--port` are not decla
 | `extra_weights` | no | Platform-specific sidecars |
 | `run_options` / `serve_options` | no | Full replacement |
 | `post_pull` / `extra_pull` | no | Platform-specific resource handling |
+| `runtime_cache` | no | Platform-specific derived runtime-cache budget (merged/replaced per `defaults.runtime_cache`) |
 | `runtime_abi_version` / `exec_protocol_version` | no | Native version axes |
 
 An entry without `match` is an exact env key. Multiple exact env keys may point to the same `runtime` directory; the directory is stateless. A missing/empty `runtime` means pure Python (CPU fallback): no native `.so` is loaded.
@@ -667,7 +742,11 @@ In `serve`, script mode owns the HTTP server, routes, SSE/WS, and protocol; the 
 | `FLASHCLI_BUNDLE_ROOT` | script | Absolute bundle root |
 | `FLASHCLI_PRESET` | script | Bundle ref string |
 | `FLASHCLI_EXTRA_WEIGHT_<KEY>` | script | Absolute path for `extra_weights.<key>` |
-| manifest `env` / `defaults.env` | engine | Author-defined keys; supports `{models_dir}`, `{bundle_root}` |
+| `FLASHCLI_CACHE_DIR` | script + engine | Absolute derived runtime-cache root, injected only when the manifest declares `runtime_cache` |
+| `FLASHCLI_CACHE_CAPACITY_BYTES` | script + engine | Declared `runtime_cache.capacity_bytes` (decimal string), when declared |
+| manifest `env` / `defaults.env` | engine | Author-defined keys; supports `{models_dir}`, `{bundle_root}`, `{cache_dir}` |
+
+`native-exec` receives the same cache env variables and supports `{cache_dir}` (and `{cache_capacity_bytes}`) in command args and `native.env`; `native-abi` receives them in config placeholders. See [bundle_execution_abi.md](bundle_execution_abi.md).
 
 Do not rely on internal variables such as `FLASHCLI_RUNTIME_ID`, `FLASHCLI_IN_BUNDLE_VENV`, or host path config.
 
@@ -680,6 +759,16 @@ Do not rely on internal variables such as `FLASHCLI_RUNTIME_ID`, `FLASHCLI_IN_BU
 | Both | Both files are required |
 
 The file path is always `{entry.*.module}` under the bundle root; it may be at the root or inside the selected environment's runtime directory (for example `entry.run.module: "sm120-cu130-linux-x86_64-py312.run"`).
+
+### 4.7 Startup preprocessing and cache reuse (normative)
+
+Bundles MUST minimize load/startup time and MUST NOT repeat expensive deterministic preprocessing on every load.
+
+- **Persist reusable startup artifacts.** Any load/startup step that deterministically derives reusable artifacts from the bundle's declared inputs and takes non-trivial time MUST write them under `FLASHCLI_CACHE_DIR` (`defaults.runtime_cache`, §3.4.3) and load them from there on later runs. Examples: quantized/calibrated/rotated/converted/fused/packed checkpoint weights; derived tokenizer/processor/index tables; expensive kernel/tuning selection results; model-specific serialized preprocessing outputs. Request outputs and persistent job stores are forbidden there (§3.4.3).
+- **Cache hit MUST skip preprocessing.** When a matching cache entry exists and passes cheap validation, the bundle MUST load the derived artifact directly and MUST NOT invoke the generation/preprocessing path again, recompute the artifact, or overwrite it. Cache validation MUST reject stale or incompatible entries when the schema version, checkpoint/weights identity, or relevant load options change.
+- **Atomic entry contract.** Bundle owns layout, keys, markers, and validation. Cache metadata MUST identify schema/version, source identity, and relevant options and allow detecting truncated/partial payloads (for example size/checksum). Writes MUST use a temporary path inside `FLASHCLI_CACHE_DIR` followed by atomic rename; concurrent writers MUST be serialized (lock or single-writer discipline). Partial/temporary entries MUST never be treated as hits. On corruption/miss the bundle MUST rebuild from source, commit atomically, and clean obsolete schema/temp entries. Self-limit writes with `FLASHCLI_CACHE_CAPACITY_BYTES` when present; missing `FLASHCLI_CACHE_DIR` (older host) falls back to uncached startup.
+- **Startup path hygiene.** Avoid side effects and heavy work at module import; keep optional/heavy dependencies lazy; do not read the checkpoint repeatedly or copy large tensors redundantly; do not perform network calls during load/startup (the host prepares weights offline); capture only required CUDA graphs/warmup work and defer optional modalities/features until requested; do not recompute immutable startup metadata/tuning on every start when it can be cached.
+- **Acceptance verification.** Before publishing, verify on the target runtime that: (1) first load writes the derived entry under `FLASHCLI_CACHE_DIR`; (2) a second load with the cache present hits it and skips the preprocessing path; (3) corrupt/partial cache rebuilds correctly; (4) over-capacity is warning-only; (5) targeted cleanup removes the cache and the next start rebuilds. Publishers SHOULD record first-vs-cached load timing in the bundle README or validation notes.
 
 ---
 
@@ -747,6 +836,9 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 - [ ] `build.sources[]` present with `name` + `source` + `commit`; all environments use the same sources
 - [ ] Every `weights`, `alternates`, and `extra_weights` revision is a full immutable commit SHA (no `main`/`master`/branch/tag)
 - [ ] If `alternates` is present it is a single complementary hub object (one `huggingface` + one `modelscope`), and both declared sources were pulled successfully with `FLASHCLI_WEIGHTS_SOURCE=<source>`
+- [ ] Reusable load-time preprocessing is declared via `runtime_cache` (v4-only, only `capacity_bytes`) and verified to write once, hit cache and skip generation on later loads, rebuild on corrupt/stale cache, and fall back when `FLASHCLI_CACHE_DIR` is absent (§4.7)
+- [ ] `dist/` contains no derived runtime-cache artifacts; generated outputs and job stores stay outside `FLASHCLI_CACHE_DIR` (§3.4.3)
+- [ ] Startup avoids import-time heavy work, redundant checkpoint reads, and network calls; first-vs-cached load timing verified where caching applies (§4.7)
 - [ ] `flashcli bundle validate` passes (static format only)
 - [ ] Engine mode: `model` is opaque; the bundle never validates it against `model_id` (see §4.3.1)
 - [ ] Bundles that support dynamic precision switching declare `accuracy_level` / `--accuracy-level` (see §2.7)

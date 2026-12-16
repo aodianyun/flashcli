@@ -79,7 +79,7 @@ capability 仍按 `entry` 推断：`run` 块启用 `flashcli run`，`serve` 块�
 - 声明的 runtime 目录（例如 `runtime/<runtime-dir>/substrate/`）放 model-runtime `.so`。`native-abi` 放导出 `frt_model_runtime_open_v1` 的 producer `.so`（及 `preload` 库）；`native-exec` 放由 `native.command` 引用的可执行文件（任意语言）。
 - **模型专属细节全部归 bundle**（预处理、模态形状/dtype、默认值、option→端口映射）；host 是通用的，不得写死这些（§4）。
 
-`native-abi` 也可声明 `native.session_library` + `loader_symbol`，经 Nexus 内嵌 session 驱动（§7.6）。`native-exec` 除 `native.command` 外不需要知道任何东西；进程讲 NDJSON `stdio` 或 `http`（§6）。
+`native-abi` 也可声明 `native.session_library` + `loader_symbol`，经 Nexus 内嵌 session 驱动（§7.6）。`native-exec` 除 `native.command` 外不需要知道任何东西；进程讲 NDJSON `stdio` 或 `http`（§6）。可选 `defaults.runtime_cache.capacity_bytes`（仅 v4）为原生 backend 提供与 Python bundle 相同的派生缓存预算和 `{cache_dir}` 契约；[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.7 的启动缓存复用要求同样适用于原生 backend（§3.4.3）。
 
 ---
 
@@ -91,6 +91,7 @@ capability 仍按 `entry` 推断：`run` 块启用 `flashcli run`，`serve` 块�
 
 - **与模型无关的 host。** 所有模型专属细节——预处理/后处理、模态形状/dtype、默认值、option→端口映射——都由 bundle 声明：`run_options`/`serve_options`、manifest `native` 块、以及运行时自身的端口描述符。host 只按声明的端口构造 ABI 载荷，**不得**写死某模型的常量、形状或预处理。
 - **权重路径**遵循 [bundle_publish_standard.md](bundle_publish_standard.md) §4.4.1。类 script 的原生启动（即 `native-exec`）收到同样的 `FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET` / `FLASHCLI_EXTRA_WEIGHT_<KEY>` 变量。`native-abi` 通过 `open_symbol` 的 `config_json` 收到 checkpoint 路径。
+- **运行时缓存：** 当 manifest 声明 `runtime_cache`（见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3）时，每个 backend 都通过 `FLASHCLI_CACHE_DIR` / `{cache_dir}` 获得按 ref/版本隔离的派生目录，并通过 `FLASHCLI_CACHE_CAPACITY_BYTES` / `{cache_capacity_bytes}` 获得预算。`native-exec` 在 `command` 参数与 `native.env` 中展开这些占位符；`native-abi` 在 `config`（以及 library/preload pattern）中展开。缺少 cache 环境变量表示旧 host 不支持持久缓存。
 - **`run_options` / `serve_options`** 仍是默认值与 `--help` 的唯一来源，与 kind 无关。host 将其映射到原生调用（payload 字段或 CLI 参数）。
 - **推理期权重离线**：`HF_HUB_OFFLINE=1` 语义对 Python 及任何 hub 访问生效；缺失资源由 `flashcli pull` 修复，而非推理期。
 - **退出/就绪**：backend 非零退出或就绪失败时，host 以 CLI 错误暴露；绝不在 backend 崩溃时报告成功。
@@ -118,7 +119,7 @@ host 启动外部进程，经带帧的通道通信。这是**进程**通道：�
     "transport": "stdio",                  // "stdio"（默认）| "http"
     "ready_timeout_sec": 120,              // 可选
     "shutdown_timeout_sec": 10,            // 可选
-    "env": { "MY_FLAG": "1" }              // 可选的字面 env（不做占位符展开）
+    "env": { "MY_FLAG": "1", "MY_CACHE": "{cache_dir}/data" }  // 可选 env（展开占位符）
   }
 }
 ```
@@ -130,9 +131,9 @@ host 启动外部进程，经带帧的通道通信。这是**进程**通道：�
 | `transport` | 否 | `stdio`（默认）或 `http`。 |
 | `ready_timeout_sec` | 否 | 就绪等待秒数，超时即失败（默认 120）。 |
 | `shutdown_timeout_sec` | 否 | SIGTERM 后到 SIGKILL 的宽限（默认 10）。 |
-| `env` | 否 | 字面附加环境变量；此处**不**展开占位符。 |
+| `env` | 否 | 附加环境变量；启动前会展开占位符。 |
 
-**占位符**可出现在 `command` 参数中：`{checkpoint}`、`{bundle_root}`、`{models_dir}`、`{preset}`、`{extra:<key>}`。
+**占位符**可出现在 `command` 参数与 `env` 值中：`{checkpoint}`、`{bundle_root}`、`{models_dir}`、`{preset}`、`{variant}`、`{runtime_dir}`、`{tokenizer}`、`{cache_dir}`、`{cache_capacity_bytes}`、`{extra:<key>}`、`{option:<name>}`。
 
 ### 6.2 stdio 传输
 
@@ -187,7 +188,7 @@ host `dlopen` 一个模型运行时共享库并在**进程内**驱动。这是**
 | `library` | 是 | 模型运行时 `.so`；glob 必须唯一匹配。允许占位符；`{runtime_dir}` = environment 声明的选中 runtime 目录。 |
 | `open_symbol` | 否 | 工厂符号；默认 `frt_model_runtime_open_v1`。 |
 | `preload` | 否 | 有序共享库列表，在 `library` **之前**以 `RTLD_GLOBAL` 加载。每项 glob 唯一匹配。 |
-| `config` | 否 | 序列化为 JSON 并作为 `config_json` 传给 `open_symbol` 的对象。允许占位符，尤其是来自 `run_options`/`serve_options` 的 `{option:<name>}`。 |
+| `config` | 否 | 序列化为 JSON 并作为 `config_json` 传给 `open_symbol` 的对象。允许占位符，尤其是来自 `run_options`/`serve_options` 的 `{option:<name>}`；声明 `runtime_cache` 时也支持 `{cache_dir}`/`{cache_capacity_bytes}`。 |
 
 ### 7.2 工厂契约
 

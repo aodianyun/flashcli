@@ -1870,9 +1870,9 @@ The management API handles cached models, disk preload/unload, jobs, application
 | Health/version | `GET` | `/health` | Liveness probe; `{status:"ok", version:"..."}`; unauthenticated |
 | Health/version | `GET` | `/api/v1/version` | Daemon version |
 | Models | `GET` | `/api/v1/models` | Cached models and resident instances; `{models:[...], loaded:[...]}` |
-| Models | `POST` | `/api/v1/models/preload` | Async download bundle/weights and prepare runtime; `200` when already preloaded, `202` with a job |
+| Models | `POST` | `/api/v1/models/preload` | Async download bundle/weights, prepare runtime and derived runtime-cache directory; `200` when already preloaded, `202` with a job |
 | Models | `POST` | `/api/v1/models/unload` | Stop resident and delete disk assets; synchronous |
-| Models | `POST` | `/api/v1/models/clean` | Multi-model cleanup; resident/preloading models are skipped |
+| Models | `POST` | `/api/v1/models/clean` | Multi-model cleanup incl. derived runtime cache (`parts`); resident/preloading/busy models are skipped |
 | Model options | `GET` | `/api/v1/models/options?model=...` | Read `serve_options` and saved host/port |
 | Model options | `PUT` | `/api/v1/models/options` | Save startup parameters |
 | Model options | `DELETE` | `/api/v1/models/options?model=...` | Reset to bundle/server defaults |
@@ -1887,7 +1887,7 @@ The management API handles cached models, disk preload/unload, jobs, application
 | System | `GET` | `/api/v1/devices` | Visible devices (NVIDIA/AMD/CPU), RAM, cgroup limits |
 | System | `GET` | `/api/v1/device-info` | Loopback-only device identity and hardware diagnostics |
 | System | `GET` | `/api/v1/scheduler` | Residents, slots, queue, reservations, placement answers |
-| Storage | `GET` | `/api/v1/storage` | Disk usage (bundles/models/runtimes/cache, plus the `stale_models` rollup) |
+| Storage | `GET` | `/api/v1/storage` | Disk usage (bundles/models/runtimes/cache, plus `stale_models` and `runtime_cache` rollups) |
 | Storage | `POST` | `/api/v1/storage/clean` | Clean the shared cache |
 | Catalog | `GET` | `/api/v1/catalog` | Public FlashHub catalog search |
 | Catalog | `GET` | `/api/v1/catalog/tags` | FlashHub categories |
@@ -1933,6 +1933,9 @@ A `models[]` element from `GET /api/v1/models`:
   "weights_source": "huggingface",
   "weights_repo": "...",
   "weights_revision": "...",
+  "runtime_cache_bytes": 123456,
+  "runtime_cache_capacity_bytes": 21474836480,
+  "runtime_cache_over_capacity": false,
   "directory": "...",
   "preload": "preloaded",
   "resident": "ready",
@@ -1942,6 +1945,7 @@ A `models[]` element from `GET /api/v1/models`:
 ```
 
 - `model`: normalized external id (`namespace/model:version`). The cache identity is `(model_name, model_version, device_tag)`; the list returns one row per model+version.
+- `runtime_cache_bytes` / `runtime_cache_capacity_bytes` / `runtime_cache_over_capacity`: actual bytes under `models/derived` for this bundle ref, the manifest-declared runtime-cache budget (when declared), and whether actual usage exceeds it (warning/status only, never a rejection).
 - `weights_key` / `weights_source` / `weights_repo` / `weights_revision`: the ready weights cache actually in use (a v4 manifest may declare an `alternates` hub; local cache is checked across all declared sources before choosing one to download).
 - `bundle_ref`: the resolved internal ref the daemon currently routes to (display/diagnostics only; requests never accept it). When the cache holds several publishes of one identity, only this ref is shown; the others stay internal.
 - `requested` / `version_pinned`: the external id as originally requested and whether it carries an explicit version. Resync uses them to keep a pinned version and re-resolve only a versionless id to the current default version.
@@ -2012,7 +2016,7 @@ POST /api/v1/models/unload
 - Resident, active requests, or still preloading → `409 model_busy`.
 - `wait_seconds > 0`: wait for leases and serve-host background work to drain; timeout still `409`.
 - `force: true`: stop the process, cancel active requests (and an in-flight preload), then delete.
-- Shared bundle/weights/runtime stay while another cached bundle ref references them.
+- Shared bundle/weights/runtime stay while another cached bundle ref references them; the ref's derived runtime cache is per ref/version and is removed with it.
 - Local-first: refs come from the cached markers/alias (and a pending preload intent);
   FlashHub is not consulted, and a versionless id follows the ref it currently routes
   to. Aliases that point at the deleted ref are dropped.
@@ -2042,11 +2046,15 @@ POST /api/v1/models/clean
 {"models": ["thinkingmachines/Inkling-2-Mini", "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B:1.0.0"]}
 ```
 
+- Optional `parts` selects cleanup subsets (`all` default, or `runtime_cache`);
+  `{"models":["..."],"parts":["runtime_cache"]}` removes only the derived
+  runtime cache while keeping the bundle/weights/runtime. Invalid parts return `400`.
 - A versioned id removes that identity; a versionless id removes every cached
   version of the model name. At most 100 ids per request.
-- Resident, busy, and preloading refs are skipped; the identity's other
-  refs/markers are still repaired.
-- Shared weights/runtime are retained while another cached bundle ref references them.
+- Resident, busy, and preloading refs are skipped (including `parts:
+  ["runtime_cache"]`); the identity's other refs/markers are still repaired.
+- By default bundle, weights, runtime, and derived runtime cache are removed.
+  Shared weights/runtime are retained while another cached bundle ref references them.
 - Aliases that point at the removed refs are dropped; the lookup is local-first and
   never calls FlashHub. Each result carries the requested model id; no resolved ref
   or `requested_model` field is returned.
@@ -2163,16 +2171,18 @@ Job handles from `POST .../preload`, app install/prepare/setup:
   cgroup-limited), and multiple unified GPUs consume that pool cumulatively.
   Placement is host-only; bundles never select devices.
 - `GET /api/v1/storage`: `areas[]`, each `{name, path, bytes, rollup}`; areas are
-  `bundles`, `models`, `runtimes`, `cache`. `stale_models` is an informational
-  rollup (`rollup: true`) whose bytes are already inside the other areas, so do
-  not add it to the total.
+  `bundles`, `models`, `runtimes`, `cache`. `stale_models` and `runtime_cache`
+  are informational rollups (`rollup: true`) whose bytes are already inside the
+  other areas (`runtime_cache` is part of `models`), so do not add them to the
+  total.
 - `POST /api/v1/storage/clean`: `{"targets":["cache"]}` (or `{"targets":["stale_models"]}`);
   returns `{freed_bytes, targets}`. `cache` removes the download cache, base
   Python, uv tools, and cached model data from another device or unidentifiable
   legacy markers; `stale_models` removes only that model data. Assets still
-  referenced by the current device are kept. `runtimes`/`all` are rejected with
-  `400`: remove current model bundles/weights/runtimes per model id via
-  `/api/v1/models/clean` (CLI: `flashcli bundle clean`). The CLI
+  referenced by the current device are kept; derived runtime caches are never
+  removed by shared cache clean. `runtimes`/`all` are rejected with
+  `400`: remove current model bundles/weights/runtimes/runtime caches per model
+  id via `/api/v1/models/clean` (CLI: `flashcli bundle clean`). The CLI
   `flashcli cache clean` removes only `cache`/`python`/`tools` and deliberately
   leaves `stale_models` to the daemon/API.
 

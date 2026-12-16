@@ -159,9 +159,11 @@ flashcli/flashserver 升级不会重新下载或让现有缓存整体过期。`b
 - 缺少这些字段的旧 marker 会从记录的 `model_id`/`model_ids` 或 alias 缓存规范化，随后
   列出并复用，不触发网络下载；下一次成功 pull 会重写 marker。
 - 无法识别的旧 marker 不会伪装成模型行；它进入 `stale_models` 存储 rollup，并由
-  `cache clean`/`stale_models` 或 `flashcli bundle clean` 删除。
+  `cache clean`/`stale_models`、`flashcli bundle clean --all` 或 orphan 清理删除。
 - 其他 device tag 的缓存对当前设备隐藏，计入 `stale_models`，并由同一缓存清理目标删除；
-  仍被当前设备引用的共享资产保留。
+  仍被当前设备引用的共享资产保留。派生运行时缓存（`models/derived/`）不会被共享缓存
+  clean 删除；它们在 marker 被移除后由模型 clean、`bundle clean --all` 或
+  `flashcli bundle clean --orphans` 清理。
 
 只有显式 preload/run 未命中或 resync（`refresh=true`）才会向 FlashHub 请求新解析。满足
 bundle readiness 的完整缓存在升级后仍可离线工作。

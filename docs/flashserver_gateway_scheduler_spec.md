@@ -96,8 +96,8 @@ stateDiagram-v2
 
 | Term | Meaning |
 |---|---|
-| **preload** | Download the bundle and weights, create the runtime/venv, run preflight. Uses `host.Pull`. No serve process, no VRAM. |
-| **unload** | Delete the bundle, weights, runtime/venv, and preload state. Requires the model to be stopped and have no active request (or `force`). |
+| **preload** | Download the bundle and weights, create the runtime/venv and derived runtime-cache directory, run preflight. Uses `host.Pull`. No serve process, no VRAM. |
+| **unload** | Delete the bundle, weights, runtime/venv, derived runtime cache, and preload state. Requires the model to be stopped and have no active request (or `force`). |
 | **resident start** | Internal: spawn `flashcli serve`, load weights into VRAM/RAM, wait for health. |
 | **resident stop** | Internal: stop the serve process and free VRAM/RAM. Keeps preloaded assets. |
 | **lease** | One active inference request holding a resident model. A model with leases cannot be evicted or unloaded without `force`. |
@@ -260,7 +260,7 @@ WS     /v1/realtime
 GET  /api/v1/models                 all known models and their states
 POST /api/v1/models/preload         {"model":"...","force":false} -> 202 job
 POST /api/v1/models/unload          {"model":"...","wait_seconds":0,"force":false}
-POST /api/v1/models/clean           {"models":["..."]}
+POST /api/v1/models/clean           {"models":["..."],"parts":["runtime_cache"]?}
 GET/PUT/DELETE /api/v1/models/options?model=...
 GET  /api/v1/devices                device inventory
 GET  /api/v1/scheduler              queue, resident models, reservations
@@ -286,6 +286,9 @@ GET  /api/v1/logs                   logs
   keeps a pinned version and only re-resolves a versionless id. Clean with a
   version removes that version; clean without a version removes every cached
   version. Clean also drops the model aliases that point at the removed refs.
+  Default clean removes bundle, weights, runtime, and derived runtime cache;
+  optional `parts: ["runtime_cache"]` removes only the derived cache while
+  keeping loaded/busy/preloading guards.
 - Management API requires the flashserver token when configured.
 
 ## 5. Preload and unload
@@ -297,7 +300,9 @@ POST /api/v1/models/preload
 {"model":"<namespace>/<model>[:<version>]"}
 ```
 
-- Starts an asynchronous job that invokes `host.Pull`.
+- Starts an asynchronous job that invokes `host.Pull`. Pull also ensures the
+  per-ref/version derived runtime cache directory and performs its free-space
+  admission check (`runtime_cache`; see [bundle_publish_standard.md](bundle_publish_standard.md) §3.4.3).
 - Admission checks run first: the bundle `flashcli-bundle.json` is read from the
   cache when present, otherwise fetched alone (without syncing the tree), so
   VRAM/RAM/GPU-count requirements are rejected before any large download.
@@ -340,7 +345,8 @@ POST /api/v1/models/unload
   Multi-ref clean skips a ref whose preload is in progress.
 - Shared bundle trees, weights, and runtime/venv are retained when another
   cached ref still uses them; the response reports `shared_bundle`,
-  `shared_weights`, and `shared_runtime`.
+  `shared_weights`, and `shared_runtime`. The ref's derived runtime cache is
+  per ref/version and is removed with it.
 - Unload is local-first: refs come from the cached markers/alias (and a pending
   preload intent); it never calls FlashHub. A versionless id targets the ref it
   currently routes to (the alias, otherwise the newest cached version). It also

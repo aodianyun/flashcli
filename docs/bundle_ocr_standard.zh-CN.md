@@ -140,6 +140,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080 --api-key <key>
 
 - 发布树必须最小：本规范文档、测试脚本、`.gitignore`、缓存、校准/测试
   图片、权重不进 `dist/`。
+- OCR 结果作为响应内容内联返回；不持久化请求输出或 job 存储。
 - 不要把模块命名为 `types.py` 等与标准库重名的名字（会遮蔽 stdlib）。
 
 ---

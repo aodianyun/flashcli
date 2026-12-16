@@ -152,6 +152,7 @@ Native-only bundles (`defaults.entry.kind = native-abi|native-exec`) omit `run.p
 - Published `dist/flashcli-bundle.json` also carries generated `build.sources[]`; `flashcli models show <ref>` prints them.
 - Pin every `weights` / `extra_weights` revision to a full commit SHA; never publish `main`/`master`/branch/tag.
 - Optional `weights.alternates` is a single object with the complementary hub (`huggingface` ↔ `modelscope`, one each, format_version 4 only); pin each side and verify both sources are pullable before publishing. Cache directories are per actual source and local cache is checked across all declared sources first.
+- `defaults.runtime_cache.capacity_bytes` (v4 only) declares the disk budget for a bundle-owned derived cache; the host injects `FLASHCLI_CACHE_DIR` / `{cache_dir}`. It is required when load/startup has reusable preprocessing artifacts: write only reusable model-derived preprocessing artifacts there (never generated outputs or persistent job stores), load them on cache hit and skip regeneration, keep derived artifacts out of `dist/`, and continue without persistence when `FLASHCLI_CACHE_DIR` is absent on older hosts (see [bundle_publish_standard.md](bundle_publish_standard.md) §3.4.3 and §4.7).
 
 Full field reference: [bundle_publish_standard.md](bundle_publish_standard.md).
 

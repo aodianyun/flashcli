@@ -240,16 +240,31 @@ ModelScope、关闭优先 Hugging Face）、GitHub 下载一并生效。桌面�
 | `FLASHCLI_BUNDLE_ROOT` | 是 | bundle 根（绝对路径）。 |
 | `FLASHCLI_PRESET` | 是 | bundle ref 字符串。 |
 | `FLASHCLI_EXTRA_WEIGHT_<KEY>` | 否 | 每个 manifest `extra_weights` key 一个（大写；非字母数字→`_`）。 |
+| `FLASHCLI_CACHE_DIR` | 否 | 派生运行时缓存目录绝对路径；仅 manifest 声明 `runtime_cache` 时注入（旧 host 不注入）。 |
+| `FLASHCLI_CACHE_CAPACITY_BYTES` | 否 | manifest `runtime_cache.capacity_bytes`（十进制字符串），声明时注入。 |
 
 ### Engine 模式（默认）
 
 | 来源 | 说明 |
 |------|------|
-| manifest **`env`** | entry 运行前应用；展开 `{bundle_root}`、`{models_dir}`。 |
+| manifest **`env`** | entry 运行前应用；展开 `{bundle_root}`、`{models_dir}`、`{cache_dir}`。 |
+| **`FLASHCLI_CACHE_DIR`** / **`FLASHCLI_CACHE_CAPACITY_BYTES`** | manifest 声明 `runtime_cache` 时由 host 注入的派生运行时缓存目录与声明预算。 |
 | **`post_pull`** | 如 `FLASH_RT_PALIGEMMA_TOKENIZER`。 |
 | **`--mtp-checkpoint`** | 设置 `FLASHRT_QWEN36_MTP_CKPT_DIR`。 |
 
 engine 模式**不**设置 `FLASHCLI_CHECKPOINT`（权重经 `RunEngine.load(...)` 传入）。
+
+### 运行时缓存（条件 manifest 块）
+
+当 `defaults.runtime_cache`（仅 v4）声明 `capacity_bytes` 时，host 为每个 bundle
+ref/版本创建 `$FLASHCLI_MODELS_DIR/derived/<bundle-cache-key>/` 并注入为
+`FLASHCLI_CACHE_DIR`。其中只放可重建的模型派生预处理产物（绝不放生成结果或持久化
+job 存储）；目录内所有内部文件与清理归 bundle 所有；有效缓存命中时必须跳过重新生成，声明该块时必须持久化可复用启动产物（[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.7）。host 只统计其大小，在准入时按
+`max(0, capacity_bytes - current_bytes)` 检查空闲空间，并在实际用量超过预算时报告
+`over_capacity` 警告（绝不拒绝下一次运行，也不自动淘汰）。
+`native-exec` 接收相同的环境变量，并在命令参数和 `native.env` 中支持
+`{cache_dir}`/`{cache_capacity_bytes}` 占位符；`native-abi` 在 config 中支持
+`{cache_dir}`/`{cache_capacity_bytes}`。见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3。
 
 ## Infer / serve（bundle venv）
 

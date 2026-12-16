@@ -79,7 +79,7 @@ A **native-only** bundle (no Python entry) publishes:
 - The declared runtime directory (for example `runtime/<runtime-dir>/substrate/`) contains the model-runtime `.so`(s). `native-abi` ships the producer `.so` exporting `frt_model_runtime_open_v1` (plus any `preload` libs); `native-exec` ships an executable (any language) referenced by `native.command`.
 - The **bundle owns every model-specific detail** (preprocessing, modality shapes/dtypes, defaults, option→port mapping). The host is generic and must not hardcode any of it (§4).
 
-`native-abi` may instead declare `native.session_library` + `loader_symbol` to drive via the Nexus embedded session (§7.6). `native-exec` reads nothing but its `native.command`; the process speaks NDJSON `stdio` or `http` (§6).
+`native-abi` may instead declare `native.session_library` + `loader_symbol` to drive via the Nexus embedded session (§7.6). `native-exec` reads nothing but its `native.command`; the process speaks NDJSON `stdio` or `http` (§6). Optional `defaults.runtime_cache.capacity_bytes` (v4 only) gives native backends the same derived-cache budget and `{cache_dir}` contract as Python bundles; the startup cache-reuse requirements in [bundle_publish_standard.md](bundle_publish_standard.md) §4.7 apply to native backends too (§3.4.3).
 
 ---
 
@@ -91,6 +91,7 @@ Shared guarantees:
 
 - **Model-agnostic host.** Every model-specific detail — preprocessing/postprocessing, modality shapes/dtypes, defaults, and option→port mapping — is declared by the bundle: `run_options`/`serve_options`, the manifest `native` block, and the runtime's own port descriptors. The host builds ABI payloads for the declared ports only; it must **not** hardcode a model's constants, shapes, or preprocessing.
 - **Weight paths** follow §4.4.1 of [bundle_publish_standard.md](bundle_publish_standard.md). Native script-like starts (i.e. `native-exec`) receive the same `FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET` / `FLASHCLI_EXTRA_WEIGHT_<KEY>` variables. `native-abi` receives the checkpoint path through `open_symbol`'s `config_json`.
+- **Runtime cache:** when the manifest declares `runtime_cache` (see [bundle_publish_standard.md](bundle_publish_standard.md) §3.4.3), every backend receives the per-ref/version derived directory via `FLASHCLI_CACHE_DIR` / `{cache_dir}` and the budget via `FLASHCLI_CACHE_CAPACITY_BYTES` / `{cache_capacity_bytes}`. `native-exec` expands these placeholders in `command` args and `native.env`; `native-abi` expands them in `config` (and library/preload patterns). Missing cache env means an older host without persistent cache support.
 - **`run_options` / `serve_options`** remain the single source of defaults and `--help`, regardless of kind. The host maps them to the native call (payload fields or CLI args).
 - **Weights stay offline at inference**: `HF_HUB_OFFLINE=1` semantics apply to Python and to any hub access; missing assets are fixed by `flashcli pull`, not at inference time.
 - **Exit/readiness**: the host surfaces a non-zero exit or failed readiness as a CLI error; it never reports success on a crashed backend.
@@ -118,7 +119,7 @@ The host starts an external process and communicates over a framed channel. This
     "transport": "stdio",                  // "stdio" (default) | "http"
     "ready_timeout_sec": 120,              // optional
     "shutdown_timeout_sec": 10,            // optional
-    "env": { "MY_FLAG": "1" }              // optional literal env (no placeholders)
+    "env": { "MY_FLAG": "1", "MY_CACHE": "{cache_dir}/data" }  // optional env (placeholders expanded)
   }
 }
 ```
@@ -130,9 +131,9 @@ The host starts an external process and communicates over a framed channel. This
 | `transport` | no | `stdio` (default) or `http`. |
 | `ready_timeout_sec` | no | Seconds to wait for readiness before failing (default 120). |
 | `shutdown_timeout_sec` | no | Grace after SIGTERM before SIGKILL (default 10). |
-| `env` | no | Literal extra env vars; placeholders are **not** expanded here. |
+| `env` | no | Extra env vars; placeholders are expanded before launch. |
 
-**Placeholders** are allowed inside `command` args: `{checkpoint}`, `{bundle_root}`, `{models_dir}`, `{preset}`, `{extra:<key>}`.
+**Placeholders** are allowed inside `command` args and `env` values: `{checkpoint}`, `{bundle_root}`, `{models_dir}`, `{preset}`, `{variant}`, `{runtime_dir}`, `{tokenizer}`, `{cache_dir}`, `{cache_capacity_bytes}`, `{extra:<key>}`, `{option:<name>}`.
 
 ### 6.2 stdio transport
 
@@ -186,7 +187,7 @@ The host `dlopen`s a model-runtime shared library and drives it **in-process**. 
 | `library` | yes | Model-runtime `.so`; a single glob match. Placeholders allowed; `{runtime_dir}` = the selected runtime directory declared by the environment. |
 | `open_symbol` | no | Factory symbol; default `frt_model_runtime_open_v1`. |
 | `preload` | no | Ordered list of shared libraries loaded `RTLD_GLOBAL` **before** `library`. Each entry is one glob match. |
-| `config` | no | Object serialized to JSON and passed as `config_json` to `open_symbol`. Placeholders allowed, notably `{option:<name>}` from `run_options`/`serve_options`. |
+| `config` | no | Object serialized to JSON and passed as `config_json` to `open_symbol`. Placeholders allowed, notably `{option:<name>}` from `run_options`/`serve_options`, and `{cache_dir}`/`{cache_capacity_bytes}` when `runtime_cache` is declared. |
 
 ### 7.2 Factory contract
 

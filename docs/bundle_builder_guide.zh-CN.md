@@ -163,6 +163,7 @@ Python bundle 的 `flash_rt/` 是可选的。每个 environment 的 `runtime` �
 - 发布后的 `dist/flashcli-bundle.json` 还带生成的 `build.sources[]`；`flashcli models show <ref>` 会打印。
 - 所有 `weights` / `extra_weights` 的 revision 必须固定为完整 commit SHA；禁止发布 `main`/`master`/分支/tag。
 - 可选 `weights.alternates` 是**单个对象**，只能声明与主来源互补的另一个平台（`huggingface` ↔ `modelscope` 各一个，仅 format_version 4）；两边都要 pin commit，发布前需验证两个来源都可拉取。缓存按实际来源分目录，拉取时先检查所有声明来源的本地缓存。
+- `defaults.runtime_cache.capacity_bytes`（仅 v4）声明 bundle 自有派生缓存的磁盘预算；host 注入 `FLASHCLI_CACHE_DIR` / `{cache_dir}`。存在可复用加载期预处理产物时必填：其中只放可复用的模型派生预处理工件（不得放生成结果或持久化 job 存储），缓存命中时直接加载并跳过重新生成，派生文件不得进入 `dist/`，并在旧 host 缺少该环境变量时继续无缓存运行（见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3、§4.7）。
 
 ---
 

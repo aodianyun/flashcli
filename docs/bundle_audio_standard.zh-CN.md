@@ -106,7 +106,7 @@ job 创建后的生成失败**不是** HTTP 错误：持久化 `status: "failed"
 
 ## 4. job 存储
 
-位于 `output_root`（serve option，默认 `<tmp>/<bundle-name>_audios`）下：
+位于 `output_root`（serve option，默认 `<tmp>/<bundle-name>_audios`）下。`output_root` 是持久化 job/输出存储，必须与 bundle 派生缓存保持分离（见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3）：
 
 ```text
 <output_root>/<audio_id>/job.json         # the job object, atomically replaced

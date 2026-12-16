@@ -102,7 +102,7 @@ Generation failure after the job exists is **not** an HTTP error: persist `statu
 
 ## 4. Job store
 
-Layout under `output_root` (serve option, default `<tmp>/<bundle-name>_videos`):
+Layout under `output_root` (serve option, default `<tmp>/<bundle-name>_videos`). `output_root` is persistent job/output storage and must be kept separate from bundle-derived caches (see [bundle_publish_standard.md](bundle_publish_standard.md) §3.4.3):
 
 ```text
 <output_root>/<video_id>/job.json     # the job object, atomically replaced (write .tmp + os.replace)

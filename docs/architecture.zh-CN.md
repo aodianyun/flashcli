@@ -65,12 +65,13 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 | model id -> bundle ref + 按 device 失效的 alias 缓存 | `modelref.Resolve`、`modelref.Cache` | — | `/v1` 模型解析 |
 | 缓存区域 + 唯一分配字节 | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
 | 缓存 bundle 行、大小、就绪、运行时字节 | `host.ListBundleRows()`、`host.ListCachedBundles()` | `flashcli models list`（ref 视图） | `GET /api/v1/models` |
+| bundle 派生运行时缓存 | `host.EnsureRuntimeCache`、`host.RuntimeCacheStatus*`、`host.RuntimeCacheDir`、`host.RuntimeCacheEnv`、`host.RuntimeCachePaths*`、`host.RemoveRuntimeCache` | `run`/`serve` 准入与环境变量、`models list/show`、`du`、`bundle clean --runtime-cache` | preload 准入/环境变量经 `flashcli serve`、模型行/存储汇总、`models/clean` `parts` |
 | model id 视图 / 缓存 ref / alias 路由 | `modelview.ListModels`、`modelview.ModelRefs`、`modelview.PreferredModelRef`、`modelview.PublicModelID` | — | `/api/v1/models`、Manager/调度器 |
 | Bundle 可用性 / serve 能力 | `host.BundleRootUsable`，以及 `host.ListBundleRows` 的 `Serve`/`Capabilities` | `models list/show` | `GET /api/v1/models` |
 | 权重 key + 就绪 | `host.MarkerWeightsKey`、`host.WeightsInfo`、`host.WeightsCachedForMarker` | `models list/show` | `/api/v1/models` |
 | 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理 |
-| 清理路径选择 + 删除 | `host.RefPaths`、`host.RuntimePaths`、`host.OrphanPaths`、`host.AllDataPaths`、`host.SharedCachePaths`、`host.RemovePaths` | `flashcli bundle clean`、`flashcli cache clean` | `/api/v1/models/clean`、`/api/v1/storage/clean` |
-| 删除模型缓存 | `host.RemoveCachedRef` | `bundle clean` 语义 | `/api/v1/models/clean` |
+| 清理路径选择 + 删除 | `host.RefPaths`、`host.RuntimePaths`、`host.OrphanPaths`、`host.AllDataPaths`、`host.SharedCachePaths`、`host.RemovePaths`、`host.RuntimeCachePathsForRef` | `flashcli bundle clean`、`flashcli cache clean` | `/api/v1/models/clean`、`/api/v1/storage/clean` |
+| 删除模型缓存 | `host.RemoveCachedRef`（定向时用 `host.RemoveRuntimeCache`） | `bundle clean` 语义 | `/api/v1/models/clean` |
 | GPU / 系统探测 | `gpu.Monitor`/`gpu.ProbeHost`（唯一权威 GPU 接口；进程内 NVML 快路径、进程回退、内部静态元数据缓存 + 动态值实时查询）、`gpu.HostMemory`（CPU/RAM 与统一内存 SoC 共用的唯一宿主内存 + cgroup 快照）、`preflight.DetectGPU`（仅做适配转换）、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、scheduler inventory、`/api/v1/system`、设备/GPU 遥测 |
 
 规则：
@@ -91,9 +92,9 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
   - desktop：全部 UI、弹窗、本地应用/安装器执行。
   - Launcher/Stopper/Log 等适配器允许两端不同。
 - **判断标准：** 只有“两个前端必须对同一份磁盘状态/模型就绪做出相同判断”时才共享（cache key、权重就绪、pull/准备步骤、serve 日志名/就绪、应用状态）。编排、调度策略、UX、展示逻辑留在前端。
-- `flashcli cache clean` 只清理共享缓存（`cache` + 基础 Python + uv/m314dl）。API 的 `cache` target 还会清理 `stale_models`；CLI 没有设备身份，模型数据明确留给 `flashcli bundle clean` / flashserver。模型数据/运行时使用 `flashcli bundle clean` / `/api/v1/models/clean`；共享权重/运行时按引用保留。磁盘统计和 ref 路径选择在 `host` 共享。
+- `flashcli cache clean` 只清理共享缓存（`cache` + 基础 Python + uv/m314dl）。API 的 `cache` target 还会清理 `stale_models`；CLI 没有设备身份，模型数据明确留给 `flashcli bundle clean` / flashserver。共享缓存 clean 绝不会删除派生的 bundle 运行时缓存（`models/derived`），它属于模型数据。模型数据/运行时/派生缓存使用 `flashcli bundle clean` / `/api/v1/models/clean`；共享权重/运行时按引用保留，派生缓存按 bundle ref/版本隔离。磁盘统计和 ref 路径选择在 `host` 共享。
 - **防跑偏测试**：`go test ./internal/architecture/...` 会拦截机械性重复（直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`、`/proc/meminfo`/`/sys/fs/cgroup/memory`、日志名 `NewReplacer`、`filepath.Walk*`、`.flashcli_download.incomplete`）。发现新的重复类型时，把模式补进该测试。
-- 测试：`go test ./...`；host 测试覆盖统计/清理，CLI 测试通过 host 函数覆盖 `du`、`models list`、`bundle clean`。详见 [module_layers.zh-CN.md](module_layers.zh-CN.md)。
+- 测试：`go test ./...`；host 测试覆盖统计/清理/运行时缓存状态与准入，CLI 测试通过 host 函数覆盖 `du`、`models list`、`bundle clean`。详见 [module_layers.zh-CN.md](module_layers.zh-CN.md)。
 
 **协议缓存 schema：** venv 的 fingerprint 只跟踪 manifest `python_dependencies`，**不跟踪** `flashcli-bundle` 的 git ref。当磁盘缓存布局变化（`flashcli_bundle.version.CACHE_SCHEMA_VERSION`）时，`venv.EnsureProtocolCacheSchema` 会在 re-exec 前把已有 venv 里的 `flashcli-bundle` **就地升级**（使用选定的安装器：默认 `uv pip`，回退 `pip`；参数为 `--upgrade --force-reinstall --no-deps`，来源不变），使旧 venv 无需整体重建即可与主机缓存路径保持一致（不重装 torch/依赖）。同一通道也用于分发 `flashcli-bundle` 的行为修复：提升 `CACHE_SCHEMA_VERSION`（以及 `venv.RequiredCacheSchema`）即可让已有 venv 在下次运行时重装该包；重装使用相同的解析结果（内置 wheel、本地源码目录或固定 git ref），因此该来源必须可用。
 
@@ -306,9 +307,9 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 - `UV_CACHE_DIR` 默认 `~/.flashcli/cache/uv`（与 `runtimes/` 同文件系统，uv 用**硬链接**共享 wheel，torch/CUDA 重层只存一份）；`UV_LINK_MODE=hardlink`。
 - `FLASHCLI_VENV_BACKEND=pip` 是显式逃生口（已弃用）；默认 `uv` 在不可用时明确报错。native bundle 不需要 uv。
 - 系统崩溃可能在 uv 缓存里留下写了一半的 wheel。若 uv 报 `WHEEL` 无效/为空，host 会对该安装步骤自动改用 `--no-cache` 重试并重新解包真实 wheel；打包的 bundle wheel 在安装前也会校验完整性。无需手动清缓存即可恢复。
-- venv 建好后即可离线使用（uv 只在安装时需要）；`flashcli cache clean` 只清理共享缓存（`~/.flashcli/cache`、基础 Python、uv/m314dl 工具），不影响已建 venv、Bundle、权重，也不清理设备相关的 `stale_models`；`flashcli cache prune` 清理 uv 中不可达的缓存对象（较保守；`cache clean` 才全部清空）。`flashcli du` 显示 bundles、models、runtimes、cache（含 Python/工具）的唯一分配占用。
-- `flashcli bundle clean <ref>` 只删该 ref 的 runtime；加 `--all` 同时删其 bundle 树和权重。共享权重/运行时在还有其他缓存 ref 引用时保留（剩余 bundle marker 即引用计数）。`flashcli bundle clean` 删除所有 runtime；`flashcli bundle clean --all` 重置全部 runtime、bundles 和 models。所有模式先打印受影响路径并询问 `Continue? [y/N]`；脚本用 `--yes` 跳过确认。
-- `flashcli bundle clean --orphans` 清理 bundle marker 的 `bundle_root` 已失效的 bundle/model 缓存，以及没有有效 bundle root 的 runtime；有效缓存不动。删除本地 bundle 或测试缓存后使用。
+- venv 建好后即可离线使用（uv 只在安装时需要）；`flashcli cache clean` 只清理共享缓存（`~/.flashcli/cache`、基础 Python、uv/m314dl 工具），不影响已建 venv、Bundle、权重、派生运行时缓存，也不清理设备相关的 `stale_models`；`flashcli cache prune` 清理 uv 中不可达的缓存对象（较保守；`cache clean` 才全部清空）。`flashcli du` 显示 bundles、models、runtimes、cache（含 Python/工具）的唯一分配占用，并附加信息性 `runtime_cache` 汇总（已包含在 `models` 中）。
+- `flashcli bundle clean <ref>` 只删该 ref 的 runtime；`--runtime-cache` 只删该 ref 的派生运行时缓存（不带 ref 时删所有派生缓存）；加 `--all` 同时删其 bundle 树、权重和派生缓存。共享权重/运行时在还有其他缓存 ref 引用时保留（剩余 bundle marker 即引用计数）。`flashcli bundle clean` 删除所有 runtime；`flashcli bundle clean --all` 重置全部 runtime、bundles、models 和派生缓存。所有模式先打印受影响路径及大小并询问 `Continue? [y/N]`；脚本用 `--yes` 跳过确认。
+- `flashcli bundle clean --orphans` 清理 bundle marker 的 `bundle_root` 已失效的 bundle/model 缓存、没有有效 bundle root 的 runtime，以及没有可用 marker 的派生缓存；有效缓存不动。删除本地 bundle 或测试缓存后使用。
 
 ## 本机目录
 
@@ -327,8 +328,9 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 ├── cache/uv/                # uv 包缓存（默认 UV_CACHE_DIR）
 ├── tools/uv/<version>/      # 已供给的 uv 二进制
 ├── tools/m314dl/<version>/  # 已供给的 m314dl 下载加速器
-└── models/store/<source>/<repo>@<revision>-<hash>/     # v4 按实际来源共享的权重 store +
-                                                       #   .flashcli_download.json / .flashcli_download.incomplete
+├── models/store/<source>/<repo>@<revision>-<hash>/     # v4 按实际来源共享的权重 store +
+│                                                       #   .flashcli_download.json / .flashcli_download.incomplete
+└── models/derived/<bundle-cache-key>/                  # bundle 自有派生运行时缓存（注入为 FLASHCLI_CACHE_DIR）
 ```
 
 ## Bundle 布局（sync 后）

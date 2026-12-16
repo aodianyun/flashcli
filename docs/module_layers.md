@@ -72,7 +72,7 @@ Canonical home for shared types, manifest/options, paths, FlashHub client, prese
 | `native*.py`, `layout.py`, `checkpoint.py`, `weights_spec.py` | Bundle layout + checkpoint rules |
 | `runtime/detect.py`, `runtime/requirements_spec.py`, `runtime/mirror.py` | GPU/CUDA, pip specs, mirrors |
 | `util/download_progress.py` | HTTP download (lazy tqdm) |
-| `cache.py`, `post_pull.py`, `resolve.py`, `weights.py` (resolve), `activate_core.py` | Shared when both layers import; download/HF stays host |
+| `cache.py`, `post_pull.py`, `resolve.py`, `weights.py` (resolve), `activate_core.py`, `runtime_cache_spec.py` | Shared when both layers import; download/HF stays host; `cache.py` also exposes the optional runtime-cache helper |
 
 **Not protocol (host-only):** weight download, FlashHub sync assembly, venv provisioning, re-exec — all in `go/internal/`.
 
@@ -82,7 +82,7 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 
 | Package | Role |
 |---------|------|
-| `host` | **Shared cache/runtime service layer** for both the CLI and flashserver: markers, bundle rows/usability/serve capability, weights key/readiness, per-bundle runtime paths/sizes, disk accounting, ref-path resolution, cleanup |
+| `host` | **Shared cache/runtime service layer** for both the CLI and flashserver: markers, bundle rows/usability/serve capability, weights key/readiness, per-bundle runtime paths/sizes, derived runtime-cache paths/admission/env/cleanup, disk accounting, ref-path resolution, cleanup |
 | `modelview` | flashserver model view: model ids, cached-ref grouping, alias routing, readiness rows (never imported by the CLI) |
 | `apps` | Application install/prepare/setup/activation and state predicates (flashserver + desktop; the CLI has no app commands) |
 | `modelrun` | Serve-child supervision for flashserver: log names, tail, readiness |
@@ -127,7 +127,7 @@ Bundle venv entry: `python -m flashcli_bundle.infer run|serve`.
 
 - **Protocol** `flashcli-bundle/pyproject.toml` keeps `dependencies = []`; the infer extra includes the serve stack and excludes `huggingface_hub`.
 - **Execution ABI / host parity** is enforced by `tests/contract/conformance/` (command-surface parity, Py↔Go execution-ABI agreement, re-exec/native backends).
-- **Shared host logic** is enforced by `go/internal/host` tests plus `go/internal/cli` tests for `du`, `models list`, and `bundle clean`, which exercise the same host functions used by flashserver. Do not add another marker walker, weights-readiness check, size walker, or cleanup path resolver to `cli`/`server`; add it to `host` and test both frontends.
+- **Shared host logic** is enforced by `go/internal/host` tests plus `go/internal/cli` tests for `du`, `models list`, and `bundle clean`, which exercise the same host functions used by flashserver. Runtime-cache paths, admission, size status, and cleanup live in `host` (`runtime_cache.go`) and `manifest` (`runtime_cache.go`), with Python validation in `runtime_cache_spec.py`; do not add another derived-cache walker or path resolver to `cli`/`server`. Do not add another marker walker, weights-readiness check, size walker, or cleanup path resolver to `cli`/`server`; add it to `host` and test both frontends.
 - **One GPU probe** is enforced by `go test ./internal/architecture/...`: direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` calls and `/proc/meminfo`/`/sys/fs/cgroup/memory` reads stay in `go/internal/gpu`; `preflight.DetectGPU` converts `gpu.ProbeHost` and must not own a cache, and callers must not add another GPU cache or host-memory probe.
 - **Go host** packages are checked by `go test ./...` (manifest/native/preflight/weights/venv/backends).
 - The Python host (`src/flashcli/`) was removed; do not reintroduce host-only code under `flashcli_bundle/`.
