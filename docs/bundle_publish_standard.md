@@ -473,12 +473,17 @@ declare it and follow the cache-reuse requirements in §4.7.
 - Cleanup is explicit and shared with model cache cleanup: model clean /
   `bundle clean --all` removes the derived root, targeted
   `bundle clean --runtime-cache` or API `parts: ["runtime_cache"]` removes only
-  the derived cache, and shared cache clean leaves it alone. Bundle code is
-  trusted; host path checks are a convention and cleanup boundary, not an OS
-  sandbox.
+  the derived cache, `bundle clean --orphans` removes derived caches with no
+  usable bundle marker, and shared cache clean leaves it alone.
+- Host path checks enforce canonical containment under
+  `$FLASHCLI_MODELS_DIR/derived/`: cache paths and their parents must be real
+  directories (no symlink escapes or traversal), and cleanup only removes
+  contained directories. Bundle code is trusted; these checks are a
+  containment/cleanup boundary, not an OS sandbox.
 - Optional Python helper: `flashcli_bundle.cache.cache_dir()` (alias
-  `runtime_cache_dir()`), `cache_capacity_bytes()`, containment checking, and
-  containment-safe removal helpers.
+  `runtime_cache_dir()`), `cache_capacity_bytes()` (alias
+  `runtime_cache_capacity_bytes()`), `runtime_cache_contains()`, and
+  `safe_remove_runtime_cache_path()`.
 
 ### 3.5 `defaults.env`
 
@@ -767,7 +772,7 @@ Bundles MUST minimize load/startup time and MUST NOT repeat expensive determinis
 - **Persist reusable startup artifacts.** Any load/startup step that deterministically derives reusable artifacts from the bundle's declared inputs and takes non-trivial time MUST write them under `FLASHCLI_CACHE_DIR` (`defaults.runtime_cache`, §3.4.3) and load them from there on later runs. Examples: quantized/calibrated/rotated/converted/fused/packed checkpoint weights; derived tokenizer/processor/index tables; expensive kernel/tuning selection results; model-specific serialized preprocessing outputs. Request outputs and persistent job stores are forbidden there (§3.4.3).
 - **Cache hit MUST skip preprocessing.** When a matching cache entry exists and passes cheap validation, the bundle MUST load the derived artifact directly and MUST NOT invoke the generation/preprocessing path again, recompute the artifact, or overwrite it. Cache validation MUST reject stale or incompatible entries when any key input changes.
 - **Complete cache key.** Cache key material MUST cover every input that can change the derived result: schema/version, source identity (weights `source`/`repo`/`revision`), bundle name/version, preprocessing code version, relevant options/parameters, and target hardware/runtime env key. Store the material (for example `key.json`) in the entry for diagnosis. Anything not represented in the key MUST NOT affect the result.
-- **Atomic entry contract.** Bundle owns layout, keys, markers, and validation. Cache metadata MUST include the complete key material above and allow detecting truncated/partial payloads (for example size/checksum). Writes MUST stage under a temporary path inside `FLASHCLI_CACHE_DIR`, write a completeness marker last, then atomically rename; concurrent writers MUST be serialized (lock or single-writer discipline) or use create-or-reuse atomic rename so a losing writer discards its temporary copy and uses the existing entry. Partial/temporary entries MUST never be treated as hits. The bundle MUST clean obsolete schema and temporary entries. Self-limit writes with `FLASHCLI_CACHE_CAPACITY_BYTES` when present; missing `FLASHCLI_CACHE_DIR` (older host) falls back to uncached startup.
+- **Atomic entry contract.** Bundle owns layout, keys, markers, and validation. Cache metadata MUST include the complete key material above and allow detecting truncated/partial payloads (for example size/checksum). Writes MUST stage under a temporary path inside `FLASHCLI_CACHE_DIR`, write a completeness marker last, then atomically rename; concurrent writers MUST be serialized (lock or single-writer discipline) or use create-or-reuse atomic rename so a losing writer discards its temporary copy and uses the existing entry. Partial/temporary entries MUST never be treated as hits. The bundle MUST clean obsolete schema and temporary entries. Self-limit writes with `FLASHCLI_CACHE_CAPACITY_BYTES` when present by replacing/cleaning its own obsolete entries rather than expecting host eviction; exceeding the budget is warning-only and MUST NOT by itself fail startup. Missing `FLASHCLI_CACHE_DIR` (older host) falls back to uncached startup unless the bundle requires a newer host (§3.4.3).
 - **Cache failures MUST NOT fail `load()` or startup.** A corrupt, unreadable, or incompatible entry is logged, treated as a miss, rebuilt from source, and replaced. If saving the new entry fails (read-only filesystem, disk full, permission error), log the failure and continue serving from the in-memory result.
 - **Startup cache observability.** Log one hit/miss line per startup cache lookup with entry path and timing: on a hit include the loaded path and load time; on a miss include generation/calibration time and the saved path. For engine-mode serve this time falls inside `load_ms` of `startup phase=infer_prepare` ([logging_standard.md](logging_standard.md)).
 - **Prefer published prepared weights.** When quantization, calibration, or other deterministic preprocessing can be performed ahead of time and published as pre-quantized/prepared weights, publishing them is preferred; target-host startup caching remains the fallback for artifacts that must be derived on the target.

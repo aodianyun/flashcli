@@ -231,8 +231,9 @@ normalized lazily:
   in `stale_models`, and removed by the same cache-clean targets. Assets still
   referenced by the current device are kept. Derived runtime caches
   (`models/derived/`) are not removed by shared cache clean; they are cleaned by
-  model clean, `bundle clean --all`, or `flashcli bundle clean --orphans` after
-  their marker is gone.
+  model clean, targeted `bundle clean --runtime-cache` / API
+  `parts: ["runtime_cache"]`, or `bundle clean --all`; `flashcli bundle clean
+  --orphans` also removes them once their marker is gone.
 
 Only an explicit preload/run miss or a resync (`refresh=true`) asks FlashHub for
 a new resolution. A complete cache that satisfies bundle readiness keeps working

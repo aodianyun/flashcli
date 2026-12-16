@@ -84,7 +84,9 @@
 | `startup phase=infer_prepare` | infer 进程，HTTP 服务启动之前 | `elapsed_ms`、`activate_ms`、`weights_ms`、`imports_ms`、`engine_ms`、`load_ms`、`warmup_ms`、`total_ms`（自 host 启动起） |
 
 `load_ms` 是 bundle 的 `load()`；`activate_ms` 包含 bundle Python 依赖栈检查。daemon 的
-`sched start ... outcome=ready elapsed_ms` 在 `total_ms` 之上再加上就绪轮询时间。
+`sched start ... outcome=ready elapsed_ms` 在 `total_ms` 之上再加上就绪轮询时间。bundle
+启动缓存 hit/miss 日志行（条目路径与耗时）见
+[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.7，其耗时计入 `load_ms`。
 
 ## 3. 日志契约测试
 

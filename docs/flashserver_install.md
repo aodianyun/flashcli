@@ -364,7 +364,7 @@ sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr  # keeps m
 
 | Flag | Removes |
 |---|---|
-| `--purge-models` | `FLASHCLI_HOME` (bundles, weights, runtimes, caches) and the packaged `flashcli_bundle-*.whl` under `/usr/local/share/flashcli` |
+| `--purge-models` | `FLASHCLI_HOME` (bundles, weights, runtimes, derived runtime caches, shared caches) and the packaged `flashcli_bundle-*.whl` under `/usr/local/share/flashcli` |
 | `--remove-cli` | `<prefix>/bin/flashcli` (default `/usr/local/bin`; Linux packages install `/usr/bin/flashcli`) |
 | `--purge-settings` | Remove the client API URL only; preserve WSL ownership, recovery records, and installer logs under `%LOCALAPPDATA%\flashcli-desktop` |
 | `--purge-distro` | the active WSL distro and its `ext4.vhdx` (all data inside; WSL only) |

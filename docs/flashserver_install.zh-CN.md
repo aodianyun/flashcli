@@ -308,7 +308,7 @@ sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr   # 保留
 
 | 参数 | 删除内容 |
 |---|---|
-| `--purge-models` | `FLASHCLI_HOME`（bundle、权重、运行时、缓存）以及 `/usr/local/share/flashcli` 下打包的 `flashcli_bundle-*.whl` |
+| `--purge-models` | `FLASHCLI_HOME`（bundle、权重、运行时、派生运行时缓存、共享缓存）以及 `/usr/local/share/flashcli` 下打包的 `flashcli_bundle-*.whl` |
 | `--remove-cli` | `<prefix>/bin/flashcli`（默认 `/usr/local/bin`；Linux 安装包为 `/usr/bin/flashcli`） |
 | `--purge-settings` | 仅删除客户端 API URL；保留 `%LOCALAPPDATA%\flashcli-desktop` 下的 WSL 所有权、恢复记录和安装日志 |
 | `--purge-distro` | 当前 WSL 发行版及其 `ext4.vhdx`（内部数据全部丢失；仅 WSL） |
