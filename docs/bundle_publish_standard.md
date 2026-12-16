@@ -182,7 +182,6 @@ Pack/build tooling owns this pruning: bundle build scripts MUST stage a minimal 
 | Unused `flash_rt` model/frontend/backend modules | Not reachable from the entry; increases package size |
 | `flash_rt/` `.so`/`.pyc`/`__pycache__` | `flash_rt/` is Python source only |
 | Model weight checkpoints | Declared in manifest `weights` / `extra_weights`; fetched externally |
-| GPTQ calibration cache entries | Built on the target host under `$FLASHCLI_HOME/cache/calibration/` ([bundle_serve_protocols.md](bundle_serve_protocols.md) §4) |
 | Top-level `runtime`, `variants`, `backends`, `entries` | v4 uses `environments`; these fields are not part of v4 |
 
 ### 2.6 Bundle refs (for integrators)
@@ -766,10 +765,20 @@ The file path is always `{entry.*.module}` under the bundle root; it may be at t
 Bundles MUST minimize load/startup time and MUST NOT repeat expensive deterministic preprocessing on every load.
 
 - **Persist reusable startup artifacts.** Any load/startup step that deterministically derives reusable artifacts from the bundle's declared inputs and takes non-trivial time MUST write them under `FLASHCLI_CACHE_DIR` (`defaults.runtime_cache`, §3.4.3) and load them from there on later runs. Examples: quantized/calibrated/rotated/converted/fused/packed checkpoint weights; derived tokenizer/processor/index tables; expensive kernel/tuning selection results; model-specific serialized preprocessing outputs. Request outputs and persistent job stores are forbidden there (§3.4.3).
-- **Cache hit MUST skip preprocessing.** When a matching cache entry exists and passes cheap validation, the bundle MUST load the derived artifact directly and MUST NOT invoke the generation/preprocessing path again, recompute the artifact, or overwrite it. Cache validation MUST reject stale or incompatible entries when the schema version, checkpoint/weights identity, or relevant load options change.
-- **Atomic entry contract.** Bundle owns layout, keys, markers, and validation. Cache metadata MUST identify schema/version, source identity, and relevant options and allow detecting truncated/partial payloads (for example size/checksum). Writes MUST use a temporary path inside `FLASHCLI_CACHE_DIR` followed by atomic rename; concurrent writers MUST be serialized (lock or single-writer discipline). Partial/temporary entries MUST never be treated as hits. On corruption/miss the bundle MUST rebuild from source, commit atomically, and clean obsolete schema/temp entries. Self-limit writes with `FLASHCLI_CACHE_CAPACITY_BYTES` when present; missing `FLASHCLI_CACHE_DIR` (older host) falls back to uncached startup.
+- **Cache hit MUST skip preprocessing.** When a matching cache entry exists and passes cheap validation, the bundle MUST load the derived artifact directly and MUST NOT invoke the generation/preprocessing path again, recompute the artifact, or overwrite it. Cache validation MUST reject stale or incompatible entries when any key input changes.
+- **Complete cache key.** Cache key material MUST cover every input that can change the derived result: schema/version, source identity (weights `source`/`repo`/`revision`), bundle name/version, preprocessing code version, relevant options/parameters, and target hardware/runtime env key. Store the material (for example `key.json`) in the entry for diagnosis. Anything not represented in the key MUST NOT affect the result.
+- **Atomic entry contract.** Bundle owns layout, keys, markers, and validation. Cache metadata MUST include the complete key material above and allow detecting truncated/partial payloads (for example size/checksum). Writes MUST stage under a temporary path inside `FLASHCLI_CACHE_DIR`, write a completeness marker last, then atomically rename; concurrent writers MUST be serialized (lock or single-writer discipline) or use create-or-reuse atomic rename so a losing writer discards its temporary copy and uses the existing entry. Partial/temporary entries MUST never be treated as hits. The bundle MUST clean obsolete schema and temporary entries. Self-limit writes with `FLASHCLI_CACHE_CAPACITY_BYTES` when present; missing `FLASHCLI_CACHE_DIR` (older host) falls back to uncached startup.
+- **Cache failures MUST NOT fail `load()` or startup.** A corrupt, unreadable, or incompatible entry is logged, treated as a miss, rebuilt from source, and replaced. If saving the new entry fails (read-only filesystem, disk full, permission error), log the failure and continue serving from the in-memory result.
+- **Startup cache observability.** Log one hit/miss line per startup cache lookup with entry path and timing: on a hit include the loaded path and load time; on a miss include generation/calibration time and the saved path. For engine-mode serve this time falls inside `load_ms` of `startup phase=infer_prepare` ([logging_standard.md](logging_standard.md)).
+- **Prefer published prepared weights.** When quantization, calibration, or other deterministic preprocessing can be performed ahead of time and published as pre-quantized/prepared weights, publishing them is preferred; target-host startup caching remains the fallback for artifacts that must be derived on the target.
 - **Startup path hygiene.** Avoid side effects and heavy work at module import; keep optional/heavy dependencies lazy; do not read the checkpoint repeatedly or copy large tensors redundantly; do not perform network calls during load/startup (the host prepares weights offline); capture only required CUDA graphs/warmup work and defer optional modalities/features until requested; do not recompute immutable startup metadata/tuning on every start when it can be cached.
-- **Acceptance verification.** Before publishing, verify on the target runtime that: (1) first load writes the derived entry under `FLASHCLI_CACHE_DIR`; (2) a second load with the cache present hits it and skips the preprocessing path; (3) corrupt/partial cache rebuilds correctly; (4) over-capacity is warning-only; (5) targeted cleanup removes the cache and the next start rebuilds. Publishers SHOULD record first-vs-cached load timing in the bundle README or validation notes.
+- **Acceptance verification.** Before publishing, verify on the target runtime that: (1) first load writes the derived entry under `FLASHCLI_CACHE_DIR`; (2) a second load with the cache present hits it and skips the preprocessing path; (3) corrupt/partial cache rebuilds correctly; (4) a failed save still serves and is logged; (5) over-capacity is warning-only; (6) targeted cleanup removes the cache and the next start rebuilds; (7) hit/miss log lines include path and timing. Publishers SHOULD record first-vs-cached load timing in the bundle README or validation notes.
+
+**GPTQ calibration caches.** A load-time GPTQ calibration cache (quantization
+and any scales computed in the same calibration pass) MUST also include the
+calibration data content hash, sample count, and calibration algorithm settings
+(damping, group size, act order, sequential mode, target precision) in its key;
+changing any of these MUST invalidate the entry.
 
 ---
 
@@ -837,14 +846,13 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 - [ ] `build.sources[]` present with `name` + `source` + `commit`; all environments use the same sources
 - [ ] Every `weights`, `alternates`, and `extra_weights` revision is a full immutable commit SHA (no `main`/`master`/branch/tag)
 - [ ] If `alternates` is present it is a single complementary hub object (one `huggingface` + one `modelscope`), and both declared sources were pulled successfully with `FLASHCLI_WEIGHTS_SOURCE=<source>`
-- [ ] Reusable load-time preprocessing is declared via `runtime_cache` (v4-only, only `capacity_bytes`) and verified to write once, hit cache and skip generation on later loads, rebuild on corrupt/stale cache, and fall back when `FLASHCLI_CACHE_DIR` is absent (§4.7)
+- [ ] Reusable load-time preprocessing is declared via `runtime_cache` (v4-only, only `capacity_bytes`) and verified to write once, hit cache and skip generation on later loads, rebuild on corrupt/stale cache, keep cache failures non-fatal and logged, emit a hit/miss log line with path/timing, and fall back when `FLASHCLI_CACHE_DIR` is absent (§4.7)
 - [ ] `dist/` contains no derived runtime-cache artifacts; generated outputs and job stores stay outside `FLASHCLI_CACHE_DIR` (§3.4.3)
 - [ ] Startup avoids import-time heavy work, redundant checkpoint reads, and network calls; first-vs-cached load timing verified where caching applies (§4.7)
 - [ ] `flashcli bundle validate` passes (static format only)
 - [ ] Engine mode: `model` is opaque; the bundle never validates it against `model_id` (see §4.3.1)
 - [ ] Bundles that support dynamic precision switching declare `accuracy_level` / `--accuracy-level` (see §2.7)
 - [ ] Smoke `flashcli run` / `serve` on the target GPU
-- [ ] If `load()` runs GPTQ calibration: the second start loads the calibration cache instead of recalibrating ([bundle_serve_protocols.md](bundle_serve_protocols.md) §4)
 - [ ] `dist/` is minimal: no dev artifacts, tests, refs, caches, unused model/frontend modules, or weights
 - [ ] `flash_rt/` contains only modules reachable from the entry and manifest-declared options
 - [ ] After upload, `bundle.repo` returns the full `files[]` list including `.so` URLs

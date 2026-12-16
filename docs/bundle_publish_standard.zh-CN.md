@@ -177,7 +177,6 @@ native `.so` 直接从 runtime 目录查找，请直接放在该目录下，不�
 | 未使用的 `flash_rt` 模型/frontend/backend 模块 | entry 不可达，增大发布包 |
 | `flash_rt/` 内 `.so` / `.pyc` / `__pycache__` | `flash_rt/` 只放 Python 源码 |
 | 模型权重 checkpoint | 由 manifest `weights` / `extra_weights` 声明外部拉取 |
-| GPTQ 校准缓存条目 | 在目标主机的 `$FLASHCLI_HOME/cache/calibration/` 下生成（[bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §4） |
 | 顶层 `runtime`、`variants`、`backends`、`entries` | v4 使用 `environments`；这些字段不属于 v4 |
 
 ### 2.6 Bundle ref（供集成方参考）
@@ -705,10 +704,16 @@ engine 模式下，`model` 是不透明字段：host 从不保证它等于 bundl
 bundle 必须尽量缩短加载/启动时间，并**不得**在每次加载时重复生成昂贵的确定性预处理产物。
 
 - **可复用启动产物必须持久化。** 任何由 bundle 声明输入确定性派生、且耗时不可忽略的加载/启动步骤，都必须把产物写入 `FLASHCLI_CACHE_DIR`（`defaults.runtime_cache`，§3.4.3），并在后续运行中从缓存加载。示例：量化/校准/旋转/转换/融合/打包后的 checkpoint 权重；派生的 tokenizer/processor/索引表；昂贵的 kernel/调优选择结果；模型特有的序列化预处理产物。请求输出与持久化 job 存储不得放入该目录（§3.4.3）。
-- **缓存命中必须跳过预处理。** 存在匹配缓存项且通过轻量校验时，bundle 必须直接加载派生产物，**不得**再次进入生成/预处理路径、重新计算产物或覆盖它。当 schema 版本、checkpoint/权重身份或相关加载选项变化时，校验必须拒绝陈旧/不兼容项。
-- **原子缓存契约。** 布局、key、marker 和校验归 bundle 所有。缓存元数据必须标识 schema/版本、来源身份及相关选项，并能检测截断/部分写入（如大小/校验和）。写入必须在 `FLASHCLI_CACHE_DIR` 内使用临时路径后原子 rename；并发写必须串行化（锁或单写者纪律）。部分/临时项绝不能被当作命中。损坏/未命中时 bundle 必须从源重建、原子提交，并清理旧 schema/临时项。存在 `FLASHCLI_CACHE_CAPACITY_BYTES` 时写入需自限；旧 host 缺少 `FLASHCLI_CACHE_DIR` 时回退到无缓存启动。
+- **缓存命中必须跳过预处理。** 存在匹配缓存项且通过轻量校验时，bundle 必须直接加载派生产物，**不得**再次进入生成/预处理路径、重新计算产物或覆盖它。任一 key 输入变化时，校验必须拒绝陈旧/不兼容项。
+- **完整缓存 key。** 缓存 key 材料必须覆盖所有可能改变派生产物的输入：schema/版本、来源身份（权重 `source`/`repo`/`revision`）、bundle 名/版本、预处理代码版本、相关选项/参数，以及目标硬件/runtime env key。将 key 材料（例如 `key.json`）保存在条目内用于排查。未纳入 key 的输入不得影响结果。
+- **原子缓存契约。** 布局、key、marker 和校验归 bundle 所有。缓存元数据必须包含上述完整 key 材料，并能检测截断/部分写入（如大小/校验和）。写入必须在 `FLASHCLI_CACHE_DIR` 内使用临时路径暂存，最后写入完整性 marker，再原子 rename；并发写必须串行化（锁或单写者纪律），或使用 create-or-reuse 原子 rename，使竞争失败者丢弃临时副本并使用已有条目。部分/临时项绝不能被当作命中。bundle 必须清理旧 schema 与临时项。存在 `FLASHCLI_CACHE_CAPACITY_BYTES` 时写入需自限；旧 host 缺少 `FLASHCLI_CACHE_DIR` 时回退到无缓存启动。
+- **缓存失败不得导致 `load()` 或启动失败。** 损坏、不可读或不兼容条目记录日志、视为未命中、从源重建并替换。新条目保存失败（只读文件系统、磁盘满、权限错误）时记录日志并继续使用内存结果提供服务。
+- **启动缓存可观测性。** 每次启动缓存查询输出一行 hit/miss 日志，包含条目路径与耗时：命中包含加载路径与加载耗时；未命中包含生成/校准耗时与保存路径。engine 模式 serve 时该耗时计入 `startup phase=infer_prepare` 的 `load_ms`（[logging_standard.zh-CN.md](logging_standard.zh-CN.md)）。
+- **优先发布预量化/预准备权重。** 当量化、校准或其他确定性预处理可提前完成并作为预量化/prepared 权重发布时，应优先发布；目标主机启动期缓存仅作为必须在目标主机上派生时的回退方案。
 - **启动路径卫生。** 避免模块 import 时产生副作用或重工作；重/可选依赖按需延迟 import；不要重复读取 checkpoint 或冗余拷贝大 tensor；加载/启动期不得网络访问（权重由 host 离线准备）；只捕获必要的 CUDA graph/warmup，可选模态/功能延迟到请求时；可缓存的不可变启动元数据/调优结果不要在每次启动重新计算。
-- **验收验证。** 发布前需在目标运行时验证：(1) 首次加载在 `FLASHCLI_CACHE_DIR` 写入派生项；(2) 缓存存在时第二次加载命中并跳过预处理路径；(3) 损坏/部分缓存可正确重建；(4) 超容量仅警告；(5) 定向清理删除缓存后下次启动重建。发布方**应**在 bundle README 或验证记录中记录首次与命中加载耗时。
+- **验收验证。** 发布前需在目标运行时验证：(1) 首次加载在 `FLASHCLI_CACHE_DIR` 写入派生项；(2) 缓存存在时第二次加载命中并跳过预处理路径；(3) 损坏/部分缓存可正确重建；(4) 保存失败仍可服务并记录日志；(5) 超容量仅警告；(6) 定向清理删除缓存后下次启动重建；(7) hit/miss 日志包含路径与耗时。发布方**应**在 bundle README 或验证记录中记录首次与命中加载耗时。
+
+**GPTQ 校准缓存。** 加载期 GPTQ 校准缓存（量化及同一校准过程中计算的各类 scale）的 key 还必须包含校准数据内容哈希、样本数及校准算法设置（damping、group size、act order、sequential 模式、目标精度）；其中任一输入变化必须使条目失效。
 
 ---
 
@@ -776,14 +781,13 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 - [ ] `dist/flashcli-bundle.json` 有 `build.sources[]`（`name` + `source` + `commit`）；所有 environment 使用同一组 sources
 - [ ] 所有 `weights` / `alternates` / `extra_weights` 的 revision 都是完整不可变 commit SHA（禁止 `main`/`master`/分支/tag）
 - [ ] 若存在 `alternates`，它是单个互补平台对象（一个 `huggingface` + 一个 `modelscope`），且两个声明来源都已用 `FLASHCLI_WEIGHTS_SOURCE=<source>` 实际拉取验证
-- [ ] 可复用加载期预处理已通过 `runtime_cache` 声明（仅 v4、只含 `capacity_bytes`），并验证首次写入一次、后续加载命中缓存跳过生成、损坏/过期缓存可重建、缺少 `FLASHCLI_CACHE_DIR` 可回退（§4.7）
+- [ ] 可复用加载期预处理已通过 `runtime_cache` 声明（仅 v4、只含 `capacity_bytes`），并验证首次写入一次、后续加载命中缓存跳过生成、损坏/过期缓存可重建、缓存失败不致命并记录日志、hit/miss 日志包含路径与耗时、缺少 `FLASHCLI_CACHE_DIR` 可回退（§4.7）
 - [ ] `dist/` 不含派生 runtime-cache 产物；生成结果和 job 存储不在 `FLASHCLI_CACHE_DIR` 内（§3.4.3）
 - [ ] 启动路径无 import 期重工作、重复读取 checkpoint 或网络调用；适用缓存时验证首次/命中加载耗时（§4.7）
 - [ ] `flashcli bundle validate` 通过（仅静态格式检查）
 - [ ] engine 模式：`model` 视为不透明字段；bundle 不得用 `model_id` 校验（见 §4.3.1）
 - [ ] 支持精度动态切换的 bundle 声明 `accuracy_level` / `--accuracy-level`（见 §2.7）
 - [ ] 在目标 GPU 上 smoke `flashcli run` / `serve`
-- [ ] 若 `load()` 执行 GPTQ 校准：第二次启动加载校准缓存而不是重新校准（[bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §4）
 - [ ] `dist/` 最小：无开发文件、测试、refs、缓存、未使用的模型/frontend 模块、权重
 - [ ] `flash_rt/` 只含 entry 与 manifest 声明的 option 可触达的模块
 - [ ] 上传后 `bundle.repo` 返回完整 `files[]`（含子目录 `.so` URL）
