@@ -19,8 +19,8 @@ flowchart LR
 
 ## 功能概述
 
-- **一个服务，多个模型** —— 按需加载/卸载本地缓存的 bundle；准入受空闲显存和可选
-  槽位上限约束。
+- **一个服务，多个模型** —— 按需加载/卸载本地缓存的 bundle；准入受空闲加速器内存（独立
+  显存或统一内存 SoC 的共享宿主内存池）和可选槽位上限约束。
 - **OpenAI/Anthropic 网关** —— 标准路由按 capability 开放；bundle 也可以通过
   `register_routes` 暴露 custom `/v1/*` 路由。
 - **本地控制台 + HTTP API** —— 内置页面 `http://localhost:8790/`（概览、模型、调度、

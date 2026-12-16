@@ -33,17 +33,9 @@ _SKIP_WEIGHT_NAMES = frozenset({".flashcli_model.json", ".gitkeep"})
 _STORE_SAFE_RE = re.compile(r"[^A-Za-z0-9._+-]+")
 
 
-def weights_store_key(bundle: BundleManifest) -> str:
-    """v4 readable weights-store key; v3 keeps preset cache key."""
-    try:
-        version = int(bundle.raw.get("format_version", 3))
-    except (TypeError, ValueError):
-        version = 3
-    if version < 4:
-        return ""
-    spec = weights_spec(bundle)
+def _store_key_for_spec(spec: dict[str, Any], bundle_name: str) -> str:
     source = str(spec.get("source", "huggingface")).strip().lower() or "huggingface"
-    repo = str(spec.get("repo", "")).strip().lstrip("/").rstrip("/") or bundle.name
+    repo = str(spec.get("repo", "")).strip().strip("/") or bundle_name
     revision = str(spec.get("revision", "")).strip() or "main"
     readable_repo = _STORE_SAFE_RE.sub("_", repo.replace("/", "__"))
     readable_rev = _STORE_SAFE_RE.sub("_", revision)
@@ -51,6 +43,37 @@ def weights_store_key(bundle: BundleManifest) -> str:
         "\x00".join([source, repo, revision]).encode()
     ).hexdigest()[:8]
     return f"store/{source}/{readable_repo}@{readable_rev}-{digest}"
+
+
+def weights_store_keys(bundle: BundleManifest) -> list[str]:
+    """All v4 source-specific store keys (primary + optional alternate)."""
+    try:
+        version = int(bundle.raw.get("format_version", 3))
+    except (TypeError, ValueError):
+        version = 3
+    if version < 4:
+        return []
+    spec = weights_spec(bundle)
+    keys = [_store_key_for_spec(spec, bundle.name)]
+    alt = spec.get("alternates")
+    if isinstance(alt, dict):
+        # Alternate fields are independent of the primary; an omitted revision
+        # defaults to "main" (same as a standalone primary spec), matching Go.
+        alt_spec = {
+            "source": alt.get("source", ""),
+            "repo": alt.get("repo", ""),
+            "revision": alt.get("revision", ""),
+        }
+        key = _store_key_for_spec(alt_spec, bundle.name)
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
+def weights_store_key(bundle: BundleManifest) -> str:
+    """Primary v4 readable weights-store key; v3 keeps preset cache key."""
+    keys = weights_store_keys(bundle)
+    return keys[0] if keys else ""
 
 _HOST_PULL_MSG = (
     "Weight download is only supported on the host flashcli CLI. "
@@ -168,6 +191,7 @@ def apply_bundle_env(
             os.environ[key] = value.format(
                 models_dir=str(config.MODELS_DIR),
                 bundle_root=str(bundle.bundle_root.resolve()),
+                cache_dir=os.environ.get("FLASHCLI_CACHE_DIR", ""),
             )
 
 
@@ -271,12 +295,21 @@ def resolve_checkpoint(
             return local
     # Cache base is variant-independent (``models/<name>/<version>``); the
     # checkpoint lives under the variant's ``weights_dir`` (see
-    # docs/bundle_publish_standard.md §4.4.1).
-    if bundle is not None and weights_store_key(bundle):
-        base = config.MODELS_DIR / weights_store_key(bundle)
+    # docs/bundle_publish_standard.md §4.4.1).  A v4 bundle with an alternate
+    # may have downloaded its weights from either hub, so check every declared
+    # source-specific store key (primary first, then alternate).
+    rel = bundle_weights_rel(bundle, variant) if bundle is not None else "checkpoint"
+    if bundle is not None:
+        keys = weights_store_keys(bundle)
+        if keys:
+            for key in keys:
+                found = _checkpoint_at(config.MODELS_DIR / key / rel, spec)
+                if found is not None:
+                    return found
+            return None
+        base = config.MODELS_DIR / preset_cache_key(preset)
     else:
         base = config.MODELS_DIR / preset_cache_key(preset)
-    rel = bundle_weights_rel(bundle, variant) if bundle is not None else "checkpoint"
     return _checkpoint_at(base / rel, spec)
 
 

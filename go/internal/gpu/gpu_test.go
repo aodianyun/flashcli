@@ -10,11 +10,45 @@ func TestParse(t *testing.T) {
 	if len(devices) != 1 || devices[0].Index != 0 || devices[0].MemoryTotal != 16376*1024*1024 {
 		t.Fatalf("devices=%+v", devices)
 	}
+	if devices[0].UnifiedMemory {
+		t.Fatalf("dedicated GPU must not be unified: %+v", devices[0])
+	}
 }
 
 func TestParseBad(t *testing.T) {
 	if _, err := Parse("0,bad"); err == nil {
 		t.Fatal("expected error")
+	}
+	if _, err := Parse("0, GPU, bad, 1, 2\n"); err == nil {
+		t.Fatal("expected invalid memory field error")
+	}
+}
+
+func TestParseUnifiedSoCUnavailableMemory(t *testing.T) {
+	line := "0, NVIDIA GB10, [N/A], [N/A], [N/A], 0, N/A, 45, 12.3, [N/A], [N/A], 1200, 950, 580.1, On, Default, 12.1, GPU-b6b941f5-392c-20be-9284-84537c679e25\n"
+	devices, err := Parse(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devices) != 1 {
+		t.Fatalf("devices = %+v", devices)
+	}
+	d := devices[0]
+	if !d.UnifiedMemory {
+		t.Fatalf("device must be marked unified: %+v", d)
+	}
+	if d.Name != "NVIDIA GB10" || d.ComputeCap != "12.1" || d.Accel != "121" ||
+		d.UUID != "GPU-b6b941f5-392c-20be-9284-84537c679e25" || d.DriverVersion != "580.1" {
+		t.Fatalf("identity = %+v", d)
+	}
+	if d.MemoryTotal != 0 || d.MemoryUsed != 0 || d.MemoryFree != 0 {
+		t.Fatalf("memory should be filled from shared host pool later: %+v", d)
+	}
+
+	// Any generic unified SoC reporting unsupported memory is handled the same.
+	devices, err = Parse("0, Generic Unified GPU, N/A, N/A, N/A, N/A, N/A, N/A, N/A, N/A, N/A, N/A, N/A, 1.0, N/A, N/A, 12.1, GPU-x\n")
+	if err != nil || len(devices) != 1 || !devices[0].UnifiedMemory {
+		t.Fatalf("generic unified parse = %+v, err=%v", devices, err)
 	}
 }
 

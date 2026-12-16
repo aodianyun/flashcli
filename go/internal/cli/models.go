@@ -82,7 +82,7 @@ func modelsListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "BUNDLE REF\tBUNDLE\tBUNDLE SIZE\tRUNTIME\tRUNTIME SIZE\tWEIGHTS\tWEIGHTS SIZE\tDIR")
+			fmt.Fprintln(w, "BUNDLE REF\tBUNDLE\tBUNDLE SIZE\tRUNTIME\tRUNTIME SIZE\tWEIGHTS\tWEIGHTS SIZE\tRUNTIME CACHE\tDIR")
 			for _, bundle := range bundles {
 				bundleState := "missing"
 				if bundle.BundleCached {
@@ -93,10 +93,11 @@ func modelsListCmd() *cobra.Command {
 					weightsState = "cached"
 				}
 				dir := filepath.ToSlash(filepath.Join(cacheRootDisplay(), "models", filepath.FromSlash(bundle.WeightsKey)))
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				runtimeCache := runtimeCacheSummary(bundle.RuntimeCacheBytes, bundle.RuntimeCacheCapacityBytes, bundle.RuntimeCacheOverCapacity)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					bundle.Ref, bundleState, humanSize(bundle.BundleBytes),
 					bundle.RuntimeID, humanSize(bundle.RuntimeBytes),
-					weightsState, humanSize(bundle.WeightsBytes), dir)
+					weightsState, humanSize(bundle.WeightsBytes), runtimeCache, dir)
 			}
 			return w.Flush()
 		},
@@ -314,7 +315,58 @@ func showOne(out interface{ Write([]byte) (int, error) }, refStr string, gpu *pr
 	}
 
 	printWeightsInfo(out, m, p.Variant, weightsCachedFor(p, refStr))
+	printRuntimeCacheInfo(out, m, key)
 	return nil
+}
+
+func runtimeCacheSummary(bytes, capacity int64, over bool) string {
+	if bytes == 0 && capacity == 0 {
+		return "-"
+	}
+	out := humanSize(bytes)
+	if capacity > 0 {
+		out += " / " + humanSize(capacity)
+	}
+	if over {
+		out += " (over)"
+	}
+	return out
+}
+
+func runtimeCacheStatusWord(st host.RuntimeCacheStatus) string {
+	if st.OverCapacity {
+		return "over_capacity"
+	}
+	return "ok"
+}
+
+func displayCachePath(path string) string {
+	if path == "" {
+		return ""
+	}
+	home := filepath.Clean(paths.Home())
+	clean := filepath.Clean(path)
+	if rel, err := filepath.Rel(home, clean); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return filepath.ToSlash(filepath.Join(cacheRootDisplay(), rel))
+	}
+	return filepath.ToSlash(path)
+}
+
+func printRuntimeCacheInfo(out interface{ Write([]byte) (int, error) }, m *manifest.Manifest, key string) {
+	if m == nil || !m.HasRuntimeCache() {
+		fmt.Fprintln(out, "runtime_cache: not declared")
+		return
+	}
+	st := host.RuntimeCacheStatusForDisplay(m, key)
+	fmt.Fprintln(out, "runtime_cache:")
+	if st.Path != "" {
+		fmt.Fprintf(out, "  path: %s\n", displayCachePath(st.Path))
+	}
+	fmt.Fprintf(out, "  size: %s\n", humanSize(st.Bytes))
+	if st.CapacityBytes > 0 {
+		fmt.Fprintf(out, "  capacity: %s\n", humanSize(st.CapacityBytes))
+	}
+	fmt.Fprintf(out, "  status: %s\n", runtimeCacheStatusWord(st))
 }
 
 func printBuildInfo(out interface{ Write([]byte) (int, error) }, m *manifest.Manifest) {
@@ -429,6 +481,23 @@ func printWeightsSpec(out interface{ Write([]byte) (int, error) }, indent string
 	}
 	if spec.RequireNormStats {
 		fmt.Fprintf(out, "%srequire_norm_stats: true\n", indent)
+	}
+	if spec.Alternate != nil {
+		fmt.Fprintf(out, "%salternates:\n", indent)
+		printWeightSource(out, indent+"  ", *spec.Alternate)
+	}
+}
+
+func printWeightSource(out interface{ Write([]byte) (int, error) }, indent string, spec weights.Spec) {
+	fmt.Fprintf(out, "%ssource: %s\n", indent, spec.Source)
+	if spec.Repo != "" {
+		fmt.Fprintf(out, "%srepo: %s\n", indent, spec.Repo)
+	}
+	if spec.Revision != "" {
+		fmt.Fprintf(out, "%srevision: %s\n", indent, spec.Revision)
+	}
+	if spec.Endpoint != "" {
+		fmt.Fprintf(out, "%sendpoint: %s\n", indent, spec.Endpoint)
 	}
 }
 

@@ -43,22 +43,25 @@ type Model struct {
 	Refs []string `json:"-"`
 	// RefStates maps each cached ref of this model id to its asset readiness.
 	// The daemon answers readiness for refs that are cached but not displayed.
-	RefStates     map[string]bool `json:"-"`
-	CacheKey      string          `json:"cache_key"`
-	Variant       string          `json:"variant,omitempty"`
-	BundleCached  bool            `json:"bundle_cached"`
-	WeightsCached bool            `json:"weights_cached"`
-	Serve         bool            `json:"serve"`
-	Capabilities  []string        `json:"capabilities"`
-	BundleBytes   int64           `json:"bundle_bytes"`
-	RuntimeID     string          `json:"runtime_id,omitempty"`
-	RuntimeBytes  int64           `json:"runtime_bytes"`
-	WeightsBytes  int64           `json:"weights_bytes"`
-	WeightsKey    string          `json:"weights_key,omitempty"`
-	Directory     string          `json:"directory"`
-	WeightsSource string          `json:"weights_source,omitempty"`
-	WeightsRepo   string          `json:"weights_repo,omitempty"`
-	WeightsRev    string          `json:"weights_revision,omitempty"`
+	RefStates                 map[string]bool `json:"-"`
+	CacheKey                  string          `json:"cache_key"`
+	Variant                   string          `json:"variant,omitempty"`
+	BundleCached              bool            `json:"bundle_cached"`
+	WeightsCached             bool            `json:"weights_cached"`
+	Serve                     bool            `json:"serve"`
+	Capabilities              []string        `json:"capabilities"`
+	BundleBytes               int64           `json:"bundle_bytes"`
+	RuntimeID                 string          `json:"runtime_id,omitempty"`
+	RuntimeBytes              int64           `json:"runtime_bytes"`
+	WeightsBytes              int64           `json:"weights_bytes"`
+	WeightsKey                string          `json:"weights_key,omitempty"`
+	Directory                 string          `json:"directory"`
+	WeightsSource             string          `json:"weights_source,omitempty"`
+	WeightsRepo               string          `json:"weights_repo,omitempty"`
+	WeightsRev                string          `json:"weights_revision,omitempty"`
+	RuntimeCacheBytes         int64           `json:"runtime_cache_bytes"`
+	RuntimeCacheCapacityBytes int64           `json:"runtime_cache_capacity_bytes,omitempty"`
+	RuntimeCacheOverCapacity  bool            `json:"runtime_cache_over_capacity,omitempty"`
 }
 
 // ListModels returns locally cached models keyed by the normalized external
@@ -97,28 +100,31 @@ func modelRows(rows []host.BundleRow) []Model {
 	for _, row := range rows {
 		name, version := modelIdentity(row.Marker, row.Ref)
 		out = append(out, Model{
-			ModelID:       normalizedModelID(name, version),
-			ModelName:     name,
-			ModelVersion:  version,
-			DeviceTag:     row.DeviceTag,
-			BundleRef:     row.Ref,
-			Ref:           row.Ref,
-			Marker:        row.Marker,
-			CacheKey:      row.CacheKey,
-			Variant:       row.Variant,
-			BundleCached:  row.BundleCached,
-			WeightsCached: row.WeightsCached,
-			Serve:         row.Serve,
-			Capabilities:  row.Capabilities,
-			BundleBytes:   row.BundleBytes,
-			RuntimeID:     row.RuntimeID,
-			RuntimeBytes:  row.RuntimeBytes,
-			WeightsBytes:  row.WeightsBytes,
-			WeightsKey:    row.WeightsKey,
-			Directory:     row.Directory,
-			WeightsSource: row.WeightsSource,
-			WeightsRepo:   row.WeightsRepo,
-			WeightsRev:    row.WeightsRev,
+			ModelID:                   normalizedModelID(name, version),
+			ModelName:                 name,
+			ModelVersion:              version,
+			DeviceTag:                 row.DeviceTag,
+			BundleRef:                 row.Ref,
+			Ref:                       row.Ref,
+			Marker:                    row.Marker,
+			CacheKey:                  row.CacheKey,
+			Variant:                   row.Variant,
+			BundleCached:              row.BundleCached,
+			WeightsCached:             row.WeightsCached,
+			Serve:                     row.Serve,
+			Capabilities:              row.Capabilities,
+			BundleBytes:               row.BundleBytes,
+			RuntimeID:                 row.RuntimeID,
+			RuntimeBytes:              row.RuntimeBytes,
+			WeightsBytes:              row.WeightsBytes,
+			WeightsKey:                row.WeightsKey,
+			Directory:                 row.Directory,
+			WeightsSource:             row.WeightsSource,
+			WeightsRepo:               row.WeightsRepo,
+			WeightsRev:                row.WeightsRev,
+			RuntimeCacheBytes:         row.RuntimeCacheBytes,
+			RuntimeCacheCapacityBytes: row.RuntimeCacheCapacityBytes,
+			RuntimeCacheOverCapacity:  row.RuntimeCacheOverCapacity,
 		})
 	}
 	return out

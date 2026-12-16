@@ -318,7 +318,7 @@ Windows 卸载器提供同样的四项清理和全选；静默卸载保留全部
 
 ## 存储与网络
 
-- **磁盘位置**：权重和运行时在 WSL 的 `ext4.vhdx` 里，默认与安装目录同级
+- **磁盘位置**：权重、运行时和派生运行时缓存在 WSL 的 `ext4.vhdx` 里，默认与安装目录同级
   （安装在 `Program Files` 下时为 `%LOCALAPPDATA%\flashcli-desktop-wsl`）。删除数据不会
   自动缩小：先用 `flashcli du` / `flashcli cache clean` / `flashcli bundle clean`
   清理，再用 `wsl --manage <distro> --set-sparse true` 或 `diskpart` 压缩。

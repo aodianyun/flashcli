@@ -116,7 +116,7 @@ Layout: `go/cmd/{flashcli,flashserver,flashserver-setup,flashserver-agent}` (ent
 - Do **not** add a second marker walker, weights-readiness check, directory-size walker, or cleanup path resolver under `go/internal/cli` or `go/internal/server`.
 - Implement new behavior in `host`, then call it from both frontends. Keep only presentation (flags, tables, prompts, HTTP handlers) in the frontend.
 - Add/extend tests in `go/internal/host` and the relevant CLI command tests (`du`, `models list`, `bundle clean`). `go test ./...` must pass.
-- `flashcli cache clean` removes only the shared tooling group (downloads, base Python, uv/m314dl). The API target `cache` additionally cleans device-scoped `stale_models`; the CLI has no device identity, so model bundles/weights/runtimes belong to `flashcli bundle clean` / `/v1/models/clean`; shared weights/runtime stay while another cached ref references them.
+- `flashcli cache clean` removes only the shared tooling group (downloads, base Python, uv/m314dl). The API target `cache` additionally cleans device-scoped `stale_models`; shared cache clean never removes derived runtime caches (`models/derived`), which are model data. The CLI has no device identity, so model bundles/weights/runtimes/derived caches belong to `flashcli bundle clean` / `/v1/models/clean`; shared weights/runtime stay while another cached ref references them, while runtime caches are per bundle ref/version.
 
 Architecture rule: [docs/architecture.md](docs/architecture.md) → Shared host and service modules; placement checklist: [docs/module_layers.md](docs/module_layers.md).
 

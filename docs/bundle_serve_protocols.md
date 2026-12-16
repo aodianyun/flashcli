@@ -30,8 +30,9 @@ document.
 `/health` and the model endpoints are host-owned.
 
 **Script mode is bundle-owned.** The host only prepares the bundle/weights,
-injects `FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET`, and
-forwards the remaining argv (including `--host`/`--port`) to
+injects `FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET` (plus
+`FLASHCLI_CACHE_DIR` / `FLASHCLI_CACHE_CAPACITY_BYTES` when the manifest declares
+`runtime_cache`), and forwards the remaining argv (including `--host`/`--port`) to
 `main(argv)`. The script must start and own its HTTP server, routes, SSE/WS,
 auth, errors, `/health`, and model endpoints. The host does not mount
 `/health`, `/v1/models`, OpenAI/Anthropic routes, or extension job routes.

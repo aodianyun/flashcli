@@ -59,7 +59,11 @@ func Probe(ctx context.Context) ([]Device, error) {
 	if err != nil {
 		return nil, fmt.Errorf("nvidia-smi: %w", err)
 	}
-	return Parse(string(out))
+	devices, err := Parse(string(out))
+	if err != nil {
+		return nil, err
+	}
+	return fillUnifiedMemory(devices), nil
 }
 
 // probeHostProcess probes through the nvidia-smi/AMD command-line tools. It is
@@ -190,8 +194,10 @@ func ParseProcesses(out string) []Process {
 }
 
 // Parse parses nvidia-smi CSV output. Values are MiB and converted to bytes.
-// The first five columns are required; the extended telemetry columns are
-// optional so older/limited drivers still parse.
+// Memory columns may be unavailable on unified-memory SoCs (GB10 and other
+// UMA parts report [N/A] or Not Supported); such a device is kept with
+// UnifiedMemory=true and its memory pool is filled from HostMemory later. The
+// extended telemetry columns are optional so older/limited drivers still parse.
 func Parse(out string) ([]Device, error) {
 	var devices []Device
 	for _, line := range strings.Split(out, "\n") {
@@ -207,22 +213,34 @@ func Parse(out string) ([]Device, error) {
 		if err != nil {
 			return nil, fmt.Errorf("gpu index: %w", err)
 		}
-		total, err := mib(fields[2])
+		total, totalOK, err := parseMemoryField(fields[2])
 		if err != nil {
 			return nil, err
 		}
-		used, err := mib(fields[3])
+		used, usedOK, err := parseMemoryField(fields[3])
 		if err != nil {
 			return nil, err
 		}
-		free, err := mib(fields[4])
+		free, freeOK, err := parseMemoryField(fields[4])
 		if err != nil {
 			return nil, err
 		}
 		dev := Device{
 			Index: index, Name: strings.TrimSpace(fields[1]),
 			Vendor: "nvidia", Kind: "cuda",
-			MemoryTotal: total, MemoryUsed: used, MemoryFree: free,
+		}
+		unified := !totalOK || total == 0
+		dev.UnifiedMemory = unified
+		if !unified {
+			dev.MemoryTotal = total
+			if usedOK {
+				dev.MemoryUsed = used
+			}
+			if freeOK {
+				dev.MemoryFree = free
+			} else if usedOK && used <= total {
+				dev.MemoryFree = total - used
+			}
 		}
 		if len(fields) >= 16 {
 			dev.UtilizationGPU = optInt(fields[5])
@@ -251,12 +269,52 @@ func Parse(out string) ([]Device, error) {
 	return devices, nil
 }
 
-func mib(raw string) (int64, error) {
+func parseMemoryField(raw string) (int64, bool, error) {
+	if isUnavailableField(raw) {
+		return 0, false, nil
+	}
 	v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("gpu memory %q: %w", raw, err)
+		return 0, false, fmt.Errorf("gpu memory %q: %w", raw, err)
 	}
-	return v * 1024 * 1024, nil
+	return v * 1024 * 1024, true, nil
+}
+
+func isUnavailableField(raw string) bool {
+	s := strings.ToLower(strings.Trim(strings.TrimSpace(raw), "[]"))
+	switch s {
+	case "", "n/a", "not supported", "unknown":
+		return true
+	}
+	return false
+}
+
+// fillUnifiedMemory fills shared-memory devices from the authoritative host
+// memory snapshot. Dedicated-memory devices are left untouched.
+func fillUnifiedMemory(devices []Device) []Device {
+	for _, d := range devices {
+		if d.UnifiedMemory {
+			return fillUnifiedMemoryWith(devices, HostMemory())
+		}
+	}
+	return devices
+}
+
+func fillUnifiedMemoryWith(devices []Device, mem MemorySnapshot) []Device {
+	if len(devices) == 0 || mem.Total <= 0 {
+		return devices
+	}
+	out := make([]Device, len(devices))
+	copy(out, devices)
+	for i := range out {
+		if !out[i].UnifiedMemory {
+			continue
+		}
+		out[i].MemoryTotal = mem.Total
+		out[i].MemoryUsed = mem.Used
+		out[i].MemoryFree = mem.Available
+	}
+	return out
 }
 
 func optString(raw string) string {

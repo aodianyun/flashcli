@@ -95,6 +95,40 @@ func TestNoteCtxSink(t *testing.T) {
 	}
 }
 
+func TestSinkOwnsRenderingAndSuppressesGlobalOutput(t *testing.T) {
+	var buf bytes.Buffer
+	oldOut, oldTTY := out, tty
+	out, tty = &buf, false
+	defer func() { out, tty = oldOut, oldTTY }()
+	SetQuiet(false)
+	defer SetQuiet(false)
+
+	var updates []Update
+	ctx := WithSink(context.Background(), func(u Update) {
+		updates = append(updates, u)
+	})
+	st := StartWithSink("weights", "repo/x", SinkFromContext(ctx))
+	st.Totals(1, 100)
+	st.Add(50)
+	NoteCtx(ctx, "venv: setting up %s", "torch")
+	st.Done()
+	if buf.Len() != 0 {
+		t.Fatalf("global renderer duplicated sink output: %q", buf.String())
+	}
+	if len(updates) == 0 {
+		t.Fatal("sink did not receive progress")
+	}
+	foundNote := false
+	for _, u := range updates {
+		if u.Stage == "note" && strings.Contains(u.Detail, "setting up torch") {
+			foundNote = true
+		}
+	}
+	if !foundNote {
+		t.Fatalf("note not delivered to sink: %+v", updates)
+	}
+}
+
 func TestFormatBytes(t *testing.T) {
 	cases := map[int64]string{
 		512:                    "512 B",

@@ -362,7 +362,7 @@ func provisionPyPI(ctx context.Context, version string, quiet bool) (string, err
 		return "", fmt.Errorf("uv %s wheel has no sha256 in the index", version)
 	}
 	if !quiet {
-		progress.Note("uv: provisioning %s from %s", version, indexURL())
+		progress.NoteCtx(ctx, "uv: provisioning %s from %s", version, indexURL())
 	}
 	tmp, err := os.CreateTemp("", "uv-*.whl")
 	if err != nil {
@@ -385,7 +385,7 @@ func provisionPyPI(ctx context.Context, version string, quiet bool) (string, err
 		return "", err
 	}
 	if !quiet {
-		progress.Note("uv: installed %s", bin)
+		progress.NoteCtx(ctx, "uv: installed %s", bin)
 	}
 	return bin, nil
 }
@@ -542,7 +542,7 @@ func provisionGitHub(ctx context.Context, version string, quiet bool) (string, e
 		return "", fmt.Errorf("no sha256 found at %s.sha256", base)
 	}
 	if !quiet {
-		progress.Note("uv: provisioning %s from the GitHub release", version)
+		progress.NoteCtx(ctx, "uv: provisioning %s from the GitHub release", version)
 	}
 	tmp, err := os.CreateTemp("", "uv-*.tar.gz")
 	if err != nil {

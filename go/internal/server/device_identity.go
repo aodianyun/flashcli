@@ -38,7 +38,7 @@ func (s *Server) ensureDeviceIdentity(ctx context.Context) deviceIdentity {
 			integrated = true
 		} else if info := s.gpuStaticInfo(); info != nil {
 			gpuModel = preflight.HostEnvKeyForInfo(info, "")
-			integrated = info.Vendor == "amd"
+			integrated = info.Vendor == "amd" || info.Unified
 		}
 		if gpuModel == "" {
 			for _, d := range inv.Devices {

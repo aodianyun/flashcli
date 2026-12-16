@@ -27,7 +27,7 @@ Manifest、目录与发布规则见
 应用，并按能力挂载路由。`/health` 与模型端点为 host 自有。
 
 **Script 模式由 bundle 全接管。** Host 只准备 bundle/权重、注入
-`FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET`，并把剩余 argv
+`FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET`（manifest 声明 `runtime_cache` 时还注入 `FLASHCLI_CACHE_DIR` / `FLASHCLI_CACHE_CAPACITY_BYTES`），并把剩余 argv
 （含 `--host`/`--port`）透传给 `main(argv)`。脚本必须自行启动并拥有 HTTP 服务、路由、
 SSE/WS、鉴权、错误、`/health` 和模型端点。Host 不会挂载 `/health`、`/v1/models`、
 OpenAI/Anthropic 路由或扩展 job 路由。`serve.capabilities` 在 script 模式下非法（`bundle validate`

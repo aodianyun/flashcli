@@ -151,6 +151,8 @@ Native-only bundles (`defaults.entry.kind = native-abi|native-exec`) omit `run.p
 - Native kinds add `runtime_abi_version` / `exec_protocol_version` and a `native` block (see [bundle_execution_abi.md](bundle_execution_abi.md)).
 - Published `dist/flashcli-bundle.json` also carries generated `build.sources[]`; `flashcli models show <ref>` prints them.
 - Pin every `weights` / `extra_weights` revision to a full commit SHA; never publish `main`/`master`/branch/tag.
+- Optional `weights.alternates` is a single object with the complementary hub (`huggingface` ↔ `modelscope`, one each, format_version 4 only); pin each side and verify both sources are pullable before publishing. Cache directories are per actual source and local cache is checked across all declared sources first.
+- `defaults.runtime_cache.capacity_bytes` (v4 only) declares the disk budget for a bundle-owned derived cache; the host injects `FLASHCLI_CACHE_DIR` / `{cache_dir}`. It is required when load/startup has reusable preprocessing artifacts: write only reusable model-derived preprocessing artifacts there (never generated outputs or persistent job stores), load them on cache hit and skip regeneration, keep derived artifacts out of `dist/`, and continue without persistence when `FLASHCLI_CACHE_DIR` is absent on older hosts (see [bundle_publish_standard.md](bundle_publish_standard.md) §3.4.3 and §4.7).
 
 Full field reference: [bundle_publish_standard.md](bundle_publish_standard.md).
 
@@ -257,7 +259,8 @@ bundles/pi05_libero/dist/
 - [ ] `format_version: 4`, `protocol_version: 1`
 - [ ] `dist/` contains every runtime directory declared by `environments`
 - [ ] `dist/flashcli-bundle.json` carries `build.sources[]`
-- [ ] Every `weights` / `extra_weights` revision is a full immutable commit SHA
+- [ ] Every `weights` / `alternates` / `extra_weights` revision is a full immutable commit SHA
+- [ ] When `alternates` is declared, both complementary hubs were pulled successfully with `FLASHCLI_WEIGHTS_SOURCE=<source>`
 - [ ] Smoke `flashcli run` / `serve` on the target GPU
 - [ ] `dist/` is minimal: no dev artifacts, tests, refs, caches, unused model/frontend modules, or weights
 
@@ -346,7 +349,7 @@ Rules:
 | run still uses an old bundle | compare `runtime_id`/`repo` in output with `flashcli doctor`; `flashcli bundle sync <ref> --force` |
 | bundle venv missing `flashcli_bundle` | delete `~/.flashcli/runtimes/<id>/` and rerun; or trigger a rebuild |
 | bundle venv missing `flashcli-bundle` | set `FLASHCLI_BUNDLE_PIP_SPEC=/path/to/flashcli-bundle[infer]` or `~/.flashcli/install.env` `FLASHCLI_INSTALL_REPO/REF`; never `pip install flashcli` |
-| HF weight download fails | `export HF_ENDPOINT=https://hf-mirror.com` then `flashcli pull` |
+| Weight download fails | Retry the selected source; for HF use `export HF_ENDPOINT=https://hf-mirror.com`, or pick the declared hub with `FLASHCLI_WEIGHTS_SOURCE=modelscope|huggingface`, then `flashcli pull` |
 | `NativeEnvironmentNotSupportedError` | ensure the manifest has this host's env key; `flashcli bundle sync <ref> --force` |
 | qwen build fails on cu124 | qwen is cu130-only; use the 25.10-py3 container |
 

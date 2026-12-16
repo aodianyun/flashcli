@@ -62,6 +62,9 @@ func DetectAMD(ctx context.Context) *Accelerator {
 			acc.Unified = true
 		}
 	}
+	// Unified-memory parts (APUs/SoCs) budget against the shared host pool;
+	// VRAM+GTT is only the fallback when host memory cannot be read.
+	acc.Devices = fillUnifiedMemory(acc.Devices)
 	return acc
 }
 
@@ -175,6 +178,8 @@ func deviceFromCard(index int, card drmCard, s amdSection, runtimeTag string) De
 	unified := isUnifiedMemory(s.VRAMType, card.VRAMTotal, card.GTTTotal)
 	total, used := card.VRAMTotal, card.VRAMUsed
 	if unified {
+		// Fallback view only; DetectAMD replaces unified devices with the
+		// shared host memory pool through fillUnifiedMemory.
 		total += card.GTTTotal
 		used += card.GTTUsed
 	}

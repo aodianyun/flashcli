@@ -514,6 +514,34 @@ func TestPreloadAcceptsAMDUnifiedMemory(t *testing.T) {
 	t.Fatalf("preload did not finish: %s", s.Preload.state("flashcli-bundle/demo:1.0.0"))
 }
 
+func TestPreloadAcceptsNVIDIAUnifiedMemory(t *testing.T) {
+	p := &blockingPuller{started: make(chan struct{}), release: make(chan struct{})}
+	s := newPreloadServer(t, p)
+	s.GPU = func(context.Context) ([]gpu.Device, error) {
+		return []gpu.Device{{
+			Index: 0, Name: "NVIDIA GB10", Vendor: "nvidia", Kind: "cuda",
+			Accel: "121", ComputeCap: "12.1", UnifiedMemory: true,
+			MemoryTotal: 128 << 30, MemoryFree: 90 << 30,
+		}}, nil
+	}
+	s.Inspect = func(string) (BundleInfo, error) {
+		return BundleInfo{MinVRAMMiB: 65536, GPUCount: 1}, nil
+	}
+	rec, body := call(t, s.Handler(), http.MethodPost, "/api/v1/models/preload",
+		`{"model":"flashcli-bundle/demo:1.0.0"}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("unified preload = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body["preload"] != "preloading" {
+		t.Fatalf("unified preload body = %v", body)
+	}
+	<-p.started
+	close(p.release)
+	waitUntil(t, 2*time.Second, "preload ready", func() bool {
+		return s.Preload.state("flashcli-bundle/demo:1.0.0") == preloadReady
+	})
+}
+
 func TestPreloadAcceptsCPUPlacementWithoutVisibleGPU(t *testing.T) {
 	p := &blockingPuller{started: make(chan struct{}), release: make(chan struct{})}
 	s := newPreloadServer(t, p)

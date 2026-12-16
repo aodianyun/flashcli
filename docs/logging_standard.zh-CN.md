@@ -104,3 +104,23 @@
   serve 子进程带同一 `X-Request-Id` 的日志给出 serve-host 视图。
 - 失败时保留日志，不要截断或删除。安装日志使用 `setup.log` 与归档的
   `setup-run-*.log`。
+
+## 5. 命令行输出与服务日志
+
+命令行控制台输出独立于服务日志契约，不会写入 `flashserver.log`。
+
+- **共享包只发送结构化进度，不直接打印。** `progress` 通过 context sink
+  （`progress.WithSink`）传递更新。存在 sink 时由消费方负责渲染：`progress.Stage`
+  不再输出全局终端进度，`progress.NoteCtx` 只发送给 sink，`venv.streamRunner`
+  也不会再把安装器输出同时复制到原始 stdout/stderr。
+- **CLI 负责控制台渲染。** `flashcli pull` 通过同一个打印器渲染 `host.PullEvent`：
+  TTY 下最多每 100 ms 用 `\r` 更新同一行进度；非 TTY 下只在 10% 里程碑或 15 秒
+  心跳时输出，并保留最终状态。`--quiet` 抑制控制台进度。只有未挂 sink 的命令
+  （例如没有结构化进度的 `bundle sync`）才使用全局 `progress` 渲染器。
+- **flashserver 负责服务日志渲染。** daemon 把 `log` 与 `serverLogf` 统一路由到
+  `server.LogWriter()`（带时间戳的 stderr/journald + 环形缓冲 + 4 MiB 轮转的
+  `flashserver.log`），同时将全局控制台进度渲染器置为 quiet；pull 进度通过
+  `Job.emit` 记录（每个 phase 切换一行，外加 10% / 60 秒里程碑）。进度行不得绕过
+  `serverLogf` 以无时间戳形式落到 daemon stderr。
+- 控制台进度行格式为不带时间戳的 `[phase] message`；服务日志行保留上述时间戳和
+  稳定字段。每个模型的 serve 日志仍在 `~/.flashcli/logs/serve`。

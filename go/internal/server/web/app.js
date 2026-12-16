@@ -27,7 +27,8 @@
       "tab.chat": "对话测试", "tab.logs": "日志", "tab.about": "关于",
       "ov.gpu": "算力资源", "ov.service": "服务状态", "ov.storage": "磁盘占用", "ov.sched": "调度状态",
       "md.cached": "本地模型", "md.load": "预加载", "md.model": "模型", "md.status": "状态",
-      "md.bundle": "Bundle", "md.weights": "权重", "md.size": "大小", "md.caps": "能力",
+      "md.bundle": "Bundle", "md.weights": "权重", "md.runtimeCache": "运行时缓存", "md.size": "大小", "md.caps": "能力",
+      "md.overCapacity": "超出声明容量",
       "md.note": "预加载只准备磁盘资产（Bundle/运行时/权重），不会启动模型；推理请求进入网关后由调度器启动。",
       "md.preloading": "准备中", "md.unloading": "卸载中", "md.missingWeights": "缺权重", "md.missingBundle": "缺 Bundle",
       "md.resident": "已启动",
@@ -73,7 +74,8 @@
       "tab.chat": "Chat", "tab.logs": "Logs", "tab.about": "About",
       "ov.gpu": "Compute", "ov.service": "Service", "ov.storage": "Disk usage", "ov.sched": "Scheduler",
       "md.cached": "Local models", "md.load": "Preload", "md.model": "Model", "md.status": "Status",
-      "md.bundle": "Bundle", "md.weights": "Weights", "md.size": "Size", "md.caps": "Capabilities",
+      "md.bundle": "Bundle", "md.weights": "Weights", "md.runtimeCache": "Runtime cache", "md.size": "Size", "md.caps": "Capabilities",
+      "md.overCapacity": "over declared capacity",
       "md.note": "Preload prepares disk assets (bundle/runtime/weights) only; it never starts a model. The scheduler starts residents on inference requests.",
       "md.preloading": "preparing", "md.unloading": "unloading", "md.missingWeights": "missing weights", "md.missingBundle": "missing bundle",
       "md.resident": "started",
@@ -378,7 +380,7 @@
     const body = $("#models-body");
     $("#models-hint").textContent = `${state.models.length}`;
     if (!state.models.length) {
-      body.innerHTML = `<tr><td colspan="7" class="muted">—</td></tr>`;
+      body.innerHTML = `<tr><td colspan="8" class="muted">—</td></tr>`;
       return;
     }
     body.innerHTML = state.models.map((m) => {
@@ -403,12 +405,23 @@
       }
       const ref = bundleRef(m);
       const meta = [ref, m.owned_by].filter(Boolean).map(esc).join(" · ");
+      const rcBytes = m.runtime_cache_bytes || 0;
+      const rcCap = m.runtime_cache_capacity_bytes || 0;
+      let runtimeCache = "—";
+      if (rcBytes || rcCap) {
+        runtimeCache = fmtBytes(rcBytes);
+        if (rcCap) runtimeCache += ` / ${fmtBytes(rcCap)}`;
+        if (m.runtime_cache_over_capacity) {
+          runtimeCache += ` <span class="badge warn">${esc(t("md.overCapacity"))}</span>`;
+        }
+      }
       return `<tr>
         <td class="ref">${esc(modelName(m))}${meta ? `<div class="muted mono small">${meta}</div>` : ""}</td>
         <td><span class="badge ${kind}">${esc(status)}</span>${m.active_requests ? ` <span class="muted">${m.active_requests}</span>` : ""}</td>
         <td>${m.bundle_cached ? `<span class="badge ok">${t("common.ready")}</span>` : `<span class="badge bad">${t("common.missing")}</span>`}</td>
         <td>${m.weights_cached ? `<span class="badge ok">${t("common.ready")}</span>` : `<span class="badge bad">${t("common.missing")}</span>`}</td>
-        <td>${fmtBytes((m.bundle_bytes || 0) + (m.weights_bytes || 0))}</td>
+        <td>${runtimeCache}</td>
+        <td>${fmtBytes((m.bundle_bytes || 0) + (m.weights_bytes || 0) + rcBytes)}</td>
         <td class="muted small">${esc(capabilityText(m) || "—")}</td>
         <td style="text-align:right;white-space:nowrap">${actions}</td>
       </tr>`;

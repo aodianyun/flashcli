@@ -24,6 +24,7 @@ type Monitor struct {
 	staticProbe   func(context.Context) ([]Device, error)
 	dynamicProbe  func(context.Context, []Device) ([]Device, error)
 	fallbackProbe func(context.Context) ([]Device, error)
+	memoryProbe   func() MemorySnapshot
 	now           func() time.Time
 }
 
@@ -85,7 +86,8 @@ func (m *Monitor) staticSnapshot(ctx context.Context) ([]Device, error) {
 }
 
 // Devices returns the accelerator inventory. Dynamic fields come from a fresh
-// query on every call; only static metadata is cached.
+// query on every call; only static metadata is cached. Unified-memory devices
+// always reflect a fresh shared host memory snapshot.
 func (m *Monitor) Devices(ctx context.Context) ([]Device, error) {
 	stat, err := m.staticSnapshot(ctx)
 	if err == nil {
@@ -95,7 +97,7 @@ func (m *Monitor) Devices(ctx context.Context) ([]Device, error) {
 		}
 		out, derr := dyn(ctx, stat)
 		if derr == nil {
-			return out, nil
+			return m.applySharedMemory(out), nil
 		}
 		// A handle can become invalid after a reset/hotplug: refresh static
 		// metadata once before falling back to the process probe.
@@ -105,7 +107,7 @@ func (m *Monitor) Devices(ctx context.Context) ([]Device, error) {
 		m.mu.Unlock()
 		if stat2, serr := m.staticSnapshot(ctx); serr == nil {
 			if out, derr2 := dyn(ctx, stat2); derr2 == nil {
-				return out, nil
+				return m.applySharedMemory(out), nil
 			}
 		}
 	}
@@ -115,7 +117,27 @@ func (m *Monitor) Devices(ctx context.Context) ([]Device, error) {
 	}
 	m.fallback.Lock()
 	defer m.fallback.Unlock()
-	return probe(ctx)
+	out, err := probe(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return m.applySharedMemory(out), nil
+}
+
+func (m *Monitor) applySharedMemory(devices []Device) []Device {
+	for _, d := range devices {
+		if !d.UnifiedMemory {
+			continue
+		}
+		var mem MemorySnapshot
+		if m.memoryProbe != nil {
+			mem = m.memoryProbe()
+		} else {
+			mem = HostMemory()
+		}
+		return fillUnifiedMemoryWith(devices, mem)
+	}
+	return devices
 }
 
 // ProbeHost probes the accelerator visible to the host. It prefers NVML for

@@ -75,7 +75,6 @@ Hugging Face：
 | `FLASHCLI_PREFER_HF_MIRROR` | `0` | 先试 `hf-mirror.com`。 |
 | `FLASHCLI_NO_MIRROR` | `0` | 关闭镜像回退。 |
 | `FLASHCLI_SKIP_HF_PROBE` | `0` | 不做可达性探测，直接试官方 Hub。 |
-| `FLASHCLI_HF_DOWNLOAD_RETRIES` | `3` | 每端点重试次数（可续传）。 |
 | `FLASHCLI_HF_RETRY_DELAY` | `5` | 重试基础间隔（秒，最多 60s）。 |
 
 ModelScope：
@@ -84,11 +83,12 @@ ModelScope：
 |------|--------|------|
 | `MODELSCOPE_ENDPOINT` | 官方 | ModelScope API 端点（manifest `weights.endpoint` 优先）。 |
 | `MODELSCOPE_API_TOKEN` | 无 | gated 模型令牌。 |
-| `FLASHCLI_MS_DOWNLOAD_RETRIES` | `3` | 下载重试次数。 |
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `FLASHCLI_SKIP_WEIGHTS` | `0` | 跳过权重下载/校验（调试；需已有缓存 checkpoint）。 |
+| `FLASHCLI_WEIGHTS_SOURCE` | `auto` | 多来源权重 block（声明 `alternates`）的下载来源：`auto`、`huggingface` 或 `modelscope`。`auto` 跟随 `mirror.Enabled()`（开启优先 `modelscope`，关闭优先 `huggingface`）；显式值必须匹配该 block 已声明的来源之一。单来源 block 始终使用其唯一来源。不会跨来源自动回退。 |
+| `FLASHCLI_WEIGHTS_DOWNLOAD_RETRIES` | `3` | Hugging Face 与 ModelScope 下载共用的重试次数（可续传）；替代 `FLASHCLI_HF_DOWNLOAD_RETRIES` / `FLASHCLI_MS_DOWNLOAD_RETRIES`。 |
 
 所有来源：
 
@@ -204,7 +204,8 @@ bundle `python_abi` 的解析顺序：
 
 `install.sh --mirror` 和 Windows/Linux FlashServer setup 默认写入
 `~/.flashcli/mirror.env`；Go host 启动时加载（`mirror.Apply`），因此对 bundle
-venv 的 pip、HF 权重下载、GitHub 下载一并生效。桌面开关会重写或删除同一文件。
+venv 的 pip、HF 权重下载、多来源权重选择（`FLASHCLI_WEIGHTS_SOURCE=auto` 时开启优先
+ModelScope、关闭优先 Hugging Face）、GitHub 下载一并生效。桌面开关会重写或删除同一文件。
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
@@ -239,16 +240,31 @@ venv 的 pip、HF 权重下载、GitHub 下载一并生效。桌面开关会重�
 | `FLASHCLI_BUNDLE_ROOT` | 是 | bundle 根（绝对路径）。 |
 | `FLASHCLI_PRESET` | 是 | bundle ref 字符串。 |
 | `FLASHCLI_EXTRA_WEIGHT_<KEY>` | 否 | 每个 manifest `extra_weights` key 一个（大写；非字母数字→`_`）。 |
+| `FLASHCLI_CACHE_DIR` | 否 | 派生运行时缓存目录绝对路径；仅 manifest 声明 `runtime_cache` 时注入（旧 host 不注入）。 |
+| `FLASHCLI_CACHE_CAPACITY_BYTES` | 否 | manifest `runtime_cache.capacity_bytes`（十进制字符串），声明时注入。 |
 
 ### Engine 模式（默认）
 
 | 来源 | 说明 |
 |------|------|
-| manifest **`env`** | entry 运行前应用；展开 `{bundle_root}`、`{models_dir}`。 |
+| manifest **`env`** | entry 运行前应用；展开 `{bundle_root}`、`{models_dir}`、`{cache_dir}`。 |
+| **`FLASHCLI_CACHE_DIR`** / **`FLASHCLI_CACHE_CAPACITY_BYTES`** | manifest 声明 `runtime_cache` 时由 host 注入的派生运行时缓存目录与声明预算。 |
 | **`post_pull`** | 如 `FLASH_RT_PALIGEMMA_TOKENIZER`。 |
 | **`--mtp-checkpoint`** | 设置 `FLASHRT_QWEN36_MTP_CKPT_DIR`。 |
 
 engine 模式**不**设置 `FLASHCLI_CHECKPOINT`（权重经 `RunEngine.load(...)` 传入）。
+
+### 运行时缓存（条件 manifest 块）
+
+当 `defaults.runtime_cache`（仅 v4）声明 `capacity_bytes` 时，host 为每个 bundle
+ref/版本创建 `$FLASHCLI_MODELS_DIR/derived/<bundle-cache-key>/` 并注入为
+`FLASHCLI_CACHE_DIR`。其中只放可重建的模型派生预处理产物（绝不放生成结果或持久化
+job 存储）；目录内所有内部文件与清理归 bundle 所有；有效缓存命中时必须跳过重新生成，声明该块时必须持久化可复用启动产物（[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.7）。host 只统计其大小，在准入时按
+`max(0, capacity_bytes - current_bytes)` 检查空闲空间，并在实际用量超过预算时报告
+`over_capacity` 警告（绝不拒绝下一次运行，也不自动淘汰）。
+`native-exec` 接收相同的环境变量，并在命令参数和 `native.env` 中支持
+`{cache_dir}`/`{cache_capacity_bytes}` 占位符；`native-abi` 在 config 中支持
+`{cache_dir}`/`{cache_capacity_bytes}`。见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3。
 
 ## Infer / serve（bundle venv）
 

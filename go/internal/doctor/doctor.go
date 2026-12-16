@@ -87,13 +87,17 @@ func ReportHostWithPython(goVersion, pythonOverride string) Report {
 
 func acceleratorDetail(info *preflight.GpuInfo) string {
 	tag := info.RuntimeTag
+	suffix := ""
+	if info.Unified {
+		suffix = ", unified memory"
+	}
 	if strings.EqualFold(info.Vendor, "nvidia") {
-		return fmt.Sprintf("nvidia %s (CUDA %s)", info.GPUName, tag)
+		return fmt.Sprintf("nvidia %s (CUDA %s%s)", info.GPUName, tag, suffix)
 	}
 	if strings.EqualFold(info.Vendor, "amd") {
-		return fmt.Sprintf("amd %s (ROCm %s)", info.Accel, tag)
+		return fmt.Sprintf("amd %s (ROCm %s%s)", info.Accel, tag, suffix)
 	}
-	return fmt.Sprintf("%s %s (%s)", info.Vendor, info.Accel, tag)
+	return fmt.Sprintf("%s %s (%s%s)", info.Vendor, info.Accel, tag, suffix)
 }
 
 func optional(name string, args ...string) Check {

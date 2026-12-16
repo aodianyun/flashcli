@@ -50,7 +50,7 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 - 同步 `unload`，封装 `host.RemoveCachedRef`：
   - busy/lease 检查、`wait_seconds`、`force`；
   - 删除前先 stop resident；
-  - 保留共享 bundle/weights/runtime；
+  - 保留共享 bundle/weights/runtime；按 ref 隔离的运行时缓存随该 ref 删除；
   - 删除 preload 状态。
 - `/api/v1/models/preload`、`/api/v1/models/unload`、`/api/v1/models` 状态。
 - preload 不启动 serve，不占显存。

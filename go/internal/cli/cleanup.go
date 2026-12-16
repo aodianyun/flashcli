@@ -22,7 +22,7 @@ func confirmCleanup(cmd *cobra.Command, paths []string, yes bool) ([]string, err
 	}
 	fmt.Fprintf(out, "Will remove %d path(s):\n", len(paths))
 	for _, p := range paths {
-		fmt.Fprintf(out, "  %s\n", p)
+		fmt.Fprintf(out, "  %s  (%s)\n", p, humanSize(host.PathBytes(p)))
 	}
 	if yes {
 		return paths, nil

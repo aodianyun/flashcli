@@ -176,20 +176,27 @@ func EnsureBundleContext(ctx context.Context, refStr string, quiet, force bool) 
 		return "", "", "", err
 	}
 	if err := flashhub.WriteMarker(bundleDir, map[string]any{
-		"source":      "flashhub",
-		"repo_url":    repoURL,
-		"cache_key":   cacheKey,
-		"env_key":     envKey,
-		"bundle_root": bundleDir,
-		"ref":         refStr,
-		"runtime_id":  runtimeID,
-		"weights_key": weights.StoreKeyFor(m, p.Version),
-		"variant":     variant,
+		"source":       "flashhub",
+		"repo_url":     repoURL,
+		"cache_key":    cacheKey,
+		"env_key":      envKey,
+		"bundle_root":  bundleDir,
+		"ref":          refStr,
+		"runtime_id":   runtimeID,
+		"weights_key":  weights.StoreKeyFor(m, p.Version),
+		"weights_keys": weights.CandidateStoreKeys(m, p.Version, variant),
+		"variant":      variant,
 	}); err != nil {
 		return "", "", "", err
 	}
 	if !quiet {
-		fmt.Fprintf(os.Stderr, "Synced %s -> %s (env %s)\n", refStr, bundleDir, envKey)
+		if progress.SinkFromContext(ctx) != nil {
+			// Structured consumers (flashserver jobs, CLI pull) must not see the
+			// internal bundle ref; the caller already named the external model id.
+			progress.NoteCtx(ctx, "Synced bundle -> %s (env %s)", bundleDir, envKey)
+		} else {
+			fmt.Fprintf(os.Stderr, "Synced %s -> %s (env %s)\n", refStr, bundleDir, envKey)
+		}
 	}
 	InvalidateCaches()
 	return bundleDir, p.Version, variant, nil
@@ -417,7 +424,7 @@ func ensureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, v
 	if envBool("FLASHCLI_SKIP_VENV_SETUP") && !requirePython {
 		return runtimeID, "", nil
 	}
-	if err := EnsureSystemRequirements(m, "", quiet); err != nil {
+	if err := EnsureSystemRequirements(ctx, m, "", quiet); err != nil {
 		return "", "", err
 	}
 	python, err := venv.Ensure(ctx, runtimeID, m, venv.Options{
@@ -437,7 +444,7 @@ func ensureRuntime(ctx context.Context, m *manifest.Manifest, bundleRoot, ver, v
 			return "", "", err
 		}
 	}
-	if err := EnsureSystemRequirements(m, python, quiet); err != nil {
+	if err := EnsureSystemRequirements(ctx, m, python, quiet); err != nil {
 		return "", "", err
 	}
 	if _, err := PreflightBundle(m, bundleRoot, python, quiet, !noAutoInstall); err != nil {
@@ -515,6 +522,9 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (res PullResult,
 	}
 	if _, err := manifest.ResolveVariant(m, variant); err != nil {
 		return PullResult{}, err
+	}
+	if _, err := EnsureRuntimeCache(m, ver); err != nil {
+		return PullResult{}, fmt.Errorf("prepare runtime cache for %s: %w", label, err)
 	}
 	emit("runtime", "preparing Python runtime / dependencies")
 	if _, _, err := EnsureRuntime(ctx, m, bundleRoot, ver, variant, opts.Quiet, opts.NoAutoInstall); err != nil {

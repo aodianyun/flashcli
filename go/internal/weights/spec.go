@@ -16,11 +16,29 @@ type Spec struct {
 	Endpoint           string
 	RelativeDir        string
 	URL                string
+	Alternate          *Spec
 	Raw                map[string]any
 }
 
-// SpecFromMap parses a manifest weights block.
+// SpecFromMap parses a manifest weights block. Optional `alternates` is a
+// single object naming the complementary hub (hf <-> modelscope); shared
+// filters and readiness rules are inherited from the primary block.
 func SpecFromMap(m map[string]any) Spec {
+	s := parseSpecFields(m)
+	if altMap, ok := m["alternates"].(map[string]any); ok {
+		alt := s
+		alt.Alternate = nil
+		alt.Source = strings.ToLower(strings.TrimSpace(str(altMap["source"])))
+		alt.Repo = strings.TrimSpace(str(altMap["repo"]))
+		alt.Revision = strings.TrimSpace(str(altMap["revision"]))
+		alt.Endpoint = strings.TrimRight(strings.TrimSpace(str(altMap["endpoint"])), "/")
+		alt.Raw = m
+		s.Alternate = &alt
+	}
+	return s
+}
+
+func parseSpecFields(m map[string]any) Spec {
 	s := Spec{Raw: m}
 	s.Source = strings.ToLower(orDefault(str(m["source"]), "huggingface"))
 	s.Repo = strings.TrimSpace(str(m["repo"]))
@@ -35,6 +53,20 @@ func SpecFromMap(m map[string]any) Spec {
 	s.URL = strings.TrimSpace(str(m["url"]))
 	s.RequireNormStats = WeightsRequireNormStats(m)
 	return s
+}
+
+// CandidateSpecs returns the primary source followed by the optional alternate
+// as peer download candidates. Nested alternates are never returned.
+func (s Spec) CandidateSpecs() []Spec {
+	primary := s
+	primary.Alternate = nil
+	out := []Spec{primary}
+	if s.Alternate != nil {
+		alt := *s.Alternate
+		alt.Alternate = nil
+		out = append(out, alt)
+	}
+	return out
 }
 
 // WeightsRequireNormStats mirrors Python weights_require_norm_stats.

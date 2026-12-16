@@ -34,6 +34,9 @@ func RefPaths(refArg string, includeData bool) []string {
 			filepath.Join(paths.Bundles(), filepath.FromSlash(key)),
 			filepath.Join(paths.Models(), filepath.FromSlash(key)),
 		}
+		if dir := runtimeCacheContainedPath(key); dir != "" {
+			out = append(out, dir)
+		}
 		out = append(out, RuntimePathsForRef(refArg)...)
 		return existingCachePaths(out)
 	}
@@ -51,10 +54,14 @@ func RefPaths(refArg string, includeData bool) []string {
 		if includeData {
 			if !sharedBundles[key] {
 				out = append(out, filepath.Join(paths.Bundles(), filepath.FromSlash(key)))
+				if dir := runtimeCacheContainedPath(key); dir != "" {
+					out = append(out, dir)
+				}
 			}
-			weightsKey := markerWeightsKey(marker, key, bundleRoot)
-			if weightsKey != "" && !sharedWeights[weightsKey] {
-				out = append(out, filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+			for _, weightsKey := range markerWeightsKeys(marker, key, bundleRoot) {
+				if weightsKey != "" && !sharedWeights[weightsKey] {
+					out = append(out, filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+				}
 			}
 		}
 		if runtimeID := markerRuntimeID(marker, rtIndex); runtimeID != "" {
@@ -133,10 +140,11 @@ func OrphanPaths() []string {
 		if key == "" {
 			continue
 		}
-		weightsKey := markerWeightsKey(marker, key, stringValue(marker["bundle_root"]))
 		add(filepath.Join(paths.Bundles(), filepath.FromSlash(key)))
-		if !storeKeyUsedByOtherMarkers(markers, weightsKey, key) {
-			add(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+		for _, weightsKey := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
+			if !storeKeyUsedByOtherMarkers(markers, weightsKey, key) {
+				add(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+			}
 		}
 		if runtimeID := stringValue(marker["runtime_id"]); runtimeID != "" {
 			add(runtime.Dir(runtimeID))
@@ -164,6 +172,21 @@ func OrphanPaths() []string {
 		if !bundleRootUsable(root) {
 			add(dir)
 		}
+	}
+	usableKeys := map[string]bool{}
+	for _, marker := range markers {
+		if !bundleRootUsable(stringValue(marker["bundle_root"])) {
+			continue
+		}
+		if key := stringValue(marker["cache_key"]); key != "" {
+			usableKeys[key] = true
+		}
+	}
+	for _, key := range derivedCacheKeysOnDisk() {
+		if usableKeys[key] {
+			continue
+		}
+		add(RuntimeCacheDirForKey(key))
 	}
 	return existingCachePaths(out)
 }
@@ -231,8 +254,10 @@ func sharedCacheKeys(others []map[string]any) (bundles, modelWeights, runtimes m
 		if key != "" {
 			bundles[key] = true
 		}
-		if weightsKey := markerWeightsKey(marker, key, stringValue(marker["bundle_root"])); weightsKey != "" {
-			modelWeights[weightsKey] = true
+		for _, weightsKey := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
+			if weightsKey != "" {
+				modelWeights[weightsKey] = true
+			}
 		}
 		if runtimeID := markerRuntimeID(marker, rtIndex); runtimeID != "" {
 			runtimes[runtimeID] = true
@@ -284,8 +309,10 @@ func storeKeyUsedByOtherMarkers(markers []map[string]any, weightsKey, currentBun
 		if key == currentBundleKey {
 			continue
 		}
-		if markerWeightsKey(marker, key, stringValue(marker["bundle_root"])) == weightsKey {
-			return true
+		for _, candidate := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
+			if candidate == weightsKey {
+				return true
+			}
 		}
 	}
 	return false

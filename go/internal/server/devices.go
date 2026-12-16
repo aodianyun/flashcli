@@ -226,42 +226,20 @@ func inventoryFrom(devices []gpu.Device, gpuErr string) DeviceInventory {
 	}
 
 	model, threads, physical, _ := readCPUStatic()
-	memTotal, memAvail, _, _ := readMemInfo()
-	cgLimit, cgUsed := readCgroupMemory()
+	mem := gpu.HostMemory()
 	cgCores := readCgroupCPUCores()
 
-	total := int64(memTotal)
-	available := int64(memAvail)
-	if cgLimit > 0 && (total == 0 || cgLimit < total) {
-		total = cgLimit
-	}
-	if cgLimit > 0 {
-		cgFree := cgLimit - cgUsed
-		if cgFree < 0 {
-			cgFree = 0
-		}
-		if available == 0 || cgFree < available {
-			available = cgFree
-		}
-	}
-	if available > total && total > 0 {
-		available = total
-	}
-	used := total - available
-	if used < 0 {
-		used = 0
-	}
 	inv.Devices = append(inv.Devices, DeviceInfo{
 		Kind: "cpu", ID: "cpu", Name: model,
-		MemoryTotalBytes: total, MemoryFreeBytes: available, MemoryUsedBytes: used,
+		MemoryTotalBytes: mem.Total, MemoryFreeBytes: mem.Available, MemoryUsedBytes: mem.Used,
 		Cores: physical, Threads: threads,
 	})
 	inv.CPUModel = model
-	inv.MemoryTotalBytes = total
-	inv.MemoryFreeBytes = available
-	inv.MemoryUsedBytes = used
-	inv.CgroupMemoryLimitBytes = cgLimit
-	inv.CgroupMemoryUsedBytes = cgUsed
+	inv.MemoryTotalBytes = mem.Total
+	inv.MemoryFreeBytes = mem.Available
+	inv.MemoryUsedBytes = mem.Used
+	inv.CgroupMemoryLimitBytes = mem.CgroupLimit
+	inv.CgroupMemoryUsedBytes = mem.CgroupUsed
 	inv.CgroupCPUCores = cgCores
 	return inv
 }
@@ -288,9 +266,20 @@ func placementFor(refStr string, m *manifest.Manifest, inv DeviceInventory, cuda
 	req.CPUCompatible = cpuCompatible
 
 	if req.GPUCompatible {
+		// Unified-memory devices share one physical host memory pool, so
+		// multiple GPUs on the same SoC consume that pool cumulatively instead
+		// of having independent per-device budgets.
+		var sharedUsed int64
 		for _, d := range compatible {
-			if d.MemoryFreeBytes < needBytes {
+			free := d.MemoryFreeBytes
+			if d.UnifiedMemory {
+				free -= sharedUsed
+			}
+			if free < needBytes {
 				continue
+			}
+			if d.UnifiedMemory {
+				sharedUsed += needBytes
 			}
 			req.GPUs = append(req.GPUs, d.ID)
 			if len(req.GPUs) == req.GPUCount {
@@ -446,33 +435,6 @@ func dotSM(sm string) string {
 		return sm[:1] + "." + sm[1:]
 	}
 	return sm
-}
-
-func readCgroupMemory() (limit, used int64) {
-	if blob, err := os.ReadFile("/sys/fs/cgroup/memory.max"); err == nil {
-		raw := strings.TrimSpace(string(blob))
-		if raw != "" && raw != "max" {
-			limit, _ = strconv.ParseInt(raw, 10, 64)
-		}
-		if blob, err := os.ReadFile("/sys/fs/cgroup/memory.current"); err == nil {
-			used, _ = strconv.ParseInt(strings.TrimSpace(string(blob)), 10, 64)
-		}
-		return normalizeCgroupLimit(limit), used
-	}
-	if blob, err := os.ReadFile("/sys/fs/cgroup/memory/memory.limit_in_bytes"); err == nil {
-		limit, _ = strconv.ParseInt(strings.TrimSpace(string(blob)), 10, 64)
-	}
-	if blob, err := os.ReadFile("/sys/fs/cgroup/memory/memory.usage_in_bytes"); err == nil {
-		used, _ = strconv.ParseInt(strings.TrimSpace(string(blob)), 10, 64)
-	}
-	return normalizeCgroupLimit(limit), used
-}
-
-func normalizeCgroupLimit(v int64) int64 {
-	if v <= 0 || v >= 1<<60 {
-		return 0
-	}
-	return v
 }
 
 func readCgroupCPUCores() float64 {

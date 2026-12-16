@@ -304,7 +304,7 @@ func provisionFrom(ctx context.Context, base, version, asset string, quiet bool)
 		return "", fmt.Errorf("no sha256 for %s", asset)
 	}
 	if !quiet {
-		progress.Note("m314dl: provisioning %s from %s", version, base)
+		progress.NoteCtx(ctx, "m314dl: provisioning %s from %s", version, base)
 	}
 	tmp, err := os.CreateTemp("", "m314dl-*."+archiveExt(asset))
 	if err != nil {
@@ -330,7 +330,7 @@ func provisionFrom(ctx context.Context, base, version, asset string, quiet bool)
 		return "", err
 	}
 	if !quiet {
-		progress.Note("m314dl: installed %s", bin)
+		progress.NoteCtx(ctx, "m314dl: installed %s", bin)
 	}
 	return bin, nil
 }

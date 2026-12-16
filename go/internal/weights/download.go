@@ -94,11 +94,11 @@ func Download(ctx context.Context, spec Spec, dest string, quiet, verifyRemote b
 	case "bundled":
 		if bundleWeightsReady(dest, spec) {
 			if !quiet {
-				fmt.Fprintf(os.Stderr, "Weights already cached: %s\n", dest)
+				progress.NoteCtx(ctx, "Weights already cached: %s", dest)
 			}
 			return nil
 		}
-		if err := prepareDest(dest, quiet, spec); err != nil {
+		if err := prepareDest(ctx, dest, quiet, spec); err != nil {
 			return err
 		}
 		return copyBundled(spec, dest, quiet)
@@ -113,7 +113,7 @@ func Download(ctx context.Context, spec Spec, dest string, quiet, verifyRemote b
 const incompleteMarker = ".flashcli_download.incomplete"
 
 func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRemote bool, download func(relist bool) error) error {
-	man, hasManifest := readDownloadManifest(dest, spec.Repo)
+	man, hasManifest := readDownloadManifestFor(dest, spec.Source, spec.Repo)
 	marker := filepath.Join(dest, incompleteMarker)
 	// A manifest file that cannot be parsed (or belongs to another repo) must
 	// not be mistaken for a legacy cache: force a fresh listing.
@@ -127,7 +127,7 @@ func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRe
 			}
 			_ = os.Remove(marker)
 			if !quiet {
-				fmt.Fprintf(os.Stderr, "Weights already cached: %s\n", dest)
+				progress.NoteCtx(ctx, "Weights already cached: %s", dest)
 			}
 			return nil
 		}
@@ -137,7 +137,7 @@ func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRe
 		// An interrupted download leaves incompleteMarker, so it is never
 		// mistaken for a legacy ready cache.
 		if !quiet {
-			fmt.Fprintf(os.Stderr, "Weights already cached (bundle readiness; no download manifest): %s\n", dest)
+			progress.NoteCtx(ctx, "Weights already cached (bundle readiness; no download manifest): %s", dest)
 		}
 		return nil
 	}
@@ -153,7 +153,7 @@ func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRe
 	if !bundleWeightsReady(dest, spec) {
 		// The download itself may be complete while the bundle's readiness
 		// rules fail; the marker describes download state, so clear it.
-		if man, ok := readDownloadManifest(dest, spec.Repo); ok && len(manifestMissing(dest, manifestFiles(man))) == 0 {
+		if man, ok := readDownloadManifestFor(dest, spec.Source, spec.Repo); ok && len(manifestMissing(dest, manifestFiles(man))) == 0 {
 			_ = os.Remove(marker)
 		}
 		return fmt.Errorf("bundle weight requirements not met in %s: check require_norm_stats / allow_patterns / require_any_patterns against the downloaded files", dest)
@@ -183,7 +183,7 @@ func IsCached(dest string, spec Spec) bool {
 	if fileExists(filepath.Join(dest, incompleteMarker)) {
 		return false
 	}
-	if man, ok := readDownloadManifest(dest, spec.Repo); ok {
+	if man, ok := readDownloadManifestFor(dest, spec.Source, spec.Repo); ok {
 		if len(manifestMissing(dest, manifestFiles(man))) != 0 {
 			return false
 		}
@@ -197,7 +197,7 @@ func IsCached(dest string, spec Spec) bool {
 	return bundleWeightsReady(dest, spec)
 }
 
-func prepareDest(dest string, quiet bool, spec Spec) error {
+func prepareDest(ctx context.Context, dest string, quiet bool, spec Spec) error {
 	if !isDir(dest) {
 		if err := os.MkdirAll(dest, 0o755); err != nil {
 			return errs.Wrap("create "+dest, err)
@@ -220,7 +220,7 @@ func prepareDest(dest string, quiet bool, spec Spec) error {
 		if spec.Source == "modelscope" {
 			hub = "ModelScope"
 		}
-		fmt.Fprintf(os.Stderr, "Resuming incomplete %s download (%d cached entries): %s\n", hub, count, dest)
+		progress.NoteCtx(ctx, "Resuming incomplete %s download (%d cached entries): %s", hub, count, dest)
 	}
 	return nil
 }
@@ -544,4 +544,14 @@ func retryDelay(attempt int) time.Duration {
 		d = 60 * time.Second
 	}
 	return d
+}
+
+// downloadRetries is the single retry count shared by HuggingFace and
+// ModelScope downloads.
+func downloadRetries() int {
+	n := envInt("FLASHCLI_WEIGHTS_DOWNLOAD_RETRIES", 3)
+	if n < 1 {
+		n = 1
+	}
+	return n
 }

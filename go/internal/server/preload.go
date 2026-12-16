@@ -516,15 +516,7 @@ func (s *Server) checkPreloadVRAM(info BundleInfo) error {
 		gpuCount = 1
 	}
 	inv := s.inventory(context.Background())
-	matches := 0
-	for _, d := range inv.Devices {
-		if d.Kind == "cpu" {
-			continue
-		}
-		if d.MemoryTotalBytes >= need {
-			matches++
-		}
-	}
+	matches := preloadMemoryMatches(inv.Devices, need)
 	if matches >= gpuCount {
 		return nil
 	}
@@ -544,6 +536,39 @@ func (s *Server) checkPreloadVRAM(info BundleInfo) error {
 		return fmt.Errorf("bundle requires %d MiB VRAM per GPU, but no visible GPU has that total memory", info.MinVRAMMiB)
 	}
 	return fmt.Errorf("bundle requires %d GPU(s) with at least %d MiB total VRAM, but only %d match", gpuCount, info.MinVRAMMiB, matches)
+}
+
+// preloadMemoryMatches counts how many GPUs can satisfy need from total memory.
+// Dedicated GPUs contribute independently; unified-memory GPUs share one pool,
+// so their combined count is limited by both the visible device count and the
+// shared pool total (floor(total / need)).
+func preloadMemoryMatches(devices []DeviceInfo, need int64) int {
+	matches := 0
+	unifiedCount := 0
+	var unifiedTotal int64
+	for _, d := range devices {
+		if d.Kind == "cpu" {
+			continue
+		}
+		if d.UnifiedMemory {
+			unifiedCount++
+			if d.MemoryTotalBytes > unifiedTotal {
+				unifiedTotal = d.MemoryTotalBytes
+			}
+			continue
+		}
+		if d.MemoryTotalBytes >= need {
+			matches++
+		}
+	}
+	if unifiedCount > 0 && need > 0 && unifiedTotal >= need {
+		n := int(unifiedTotal / need)
+		if n > unifiedCount {
+			n = unifiedCount
+		}
+		matches += n
+	}
+	return matches
 }
 
 // preloadModel serves POST /api/v1/models/preload: an asynchronous disk

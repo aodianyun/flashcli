@@ -65,13 +65,14 @@ The overview is a hand-laid SVG. Every flow diagram is generated from a Graphviz
 | Model id -> bundle ref + device-scoped alias cache | `modelref.Resolve`, `modelref.Cache` | — | `/v1` model resolution |
 | Cache areas + unique allocated bytes | `host.Storage()` | `flashcli du` | `GET /api/v1/storage` |
 | Cached bundle rows, sizes, readiness, runtime bytes | `host.ListBundleRows()`, `host.ListCachedBundles()` | `flashcli models list` (ref view) | `GET /api/v1/models` |
+| Bundle derived runtime cache | `host.EnsureRuntimeCache`, `host.RuntimeCacheStatus*`, `host.RuntimeCacheDir`, `host.RuntimeCacheEnv`, `host.RuntimeCachePaths*`, `host.RemoveRuntimeCache` | `run`/`serve` admission + env, `models list/show`, `du`, `bundle clean --runtime-cache` | preload admission/env via `flashcli serve`, model rows/storage rollup, `models/clean` `parts` |
 | Model-id view / cached refs / alias routing | `modelview.ListModels`, `modelview.ModelRefs`, `modelview.PreferredModelRef`, `modelview.PublicModelID` | — | `/api/v1/models`, Manager/scheduler |
 | Bundle usability / serve capability | `host.BundleRootUsable`, plus `Serve`/`Capabilities` from `host.ListBundleRows` | `models list/show` | `GET /api/v1/models` |
 | Weights key + readiness | `host.MarkerWeightsKey`, `host.WeightsInfo`, `host.WeightsCachedForMarker` | `models list/show` | `/api/v1/models` |
 | Canonical ref/cache key | `host.RefCacheKey` | ref resolution | cleanup |
-| Cleanup path selection + removal | `host.RefPaths`, `host.RuntimePaths`, `host.OrphanPaths`, `host.AllDataPaths`, `host.SharedCachePaths`, `host.RemovePaths` | `flashcli bundle clean`, `flashcli cache clean` | `/api/v1/models/clean`, `/api/v1/storage/clean` |
-| Remove model cache | `host.RemoveCachedRef` | `bundle clean` semantics | `/api/v1/models/clean` |
-| GPU / system probes | `gpu.Monitor`/`gpu.ProbeHost` (single authoritative GPU interface; in-process NVML fast path, process fallback, internal static metadata cache with fresh dynamic values), `preflight.DetectGPU` (adapter only), `host.EnsureSystemRequirements` | run/serve, models | Manager admission, scheduler inventory, `/api/v1/system`, device/GPU telemetry |
+| Cleanup path selection + removal | `host.RefPaths`, `host.RuntimePaths`, `host.OrphanPaths`, `host.AllDataPaths`, `host.SharedCachePaths`, `host.RemovePaths`, `host.RuntimeCachePathsForRef` | `flashcli bundle clean`, `flashcli cache clean` | `/api/v1/models/clean`, `/api/v1/storage/clean` |
+| Remove model cache | `host.RemoveCachedRef` (+ targeted `host.RemoveRuntimeCache`) | `bundle clean` semantics | `/api/v1/models/clean` |
+| GPU / system probes | `gpu.Monitor`/`gpu.ProbeHost` (single authoritative GPU interface; in-process NVML fast path, process fallback, internal static metadata cache with fresh dynamic values), `gpu.HostMemory` (single host/shared memory + cgroup snapshot for CPU/RAM and unified-memory SoCs), `preflight.DetectGPU` (adapter only), `host.EnsureSystemRequirements` | run/serve, models | Manager admission, scheduler inventory, `/api/v1/system`, device/GPU telemetry |
 
 Rules:
 
@@ -81,7 +82,7 @@ Rules:
 - **Serve children** use `modelrun.LogName`/`modelrun.TailLines` for log file naming/tailing and `modelrun.WaitHealthy` for readiness. Serve logs live under the canonical `~/.flashcli/logs/serve` (config `log_dir` overrides); the daemon's `/api/v1/logs` reads the same name.
 - **App install/setup/state predicates** live in `apps` (`Service.Manifest`, `Service.Installed`, `Service.Status`, `Registry`); the daemon and the desktop must not re-derive them.
 - **Readiness is proven by pull:** `host.ModelReady` is the single local-cache readiness check, and `host.Pull` enforces it. App install/preload must call pull and must not add a parallel readiness check.
-- **GPU telemetry is one probe service:** scheduler placement, Manager admission, device/GPU status, system snapshot, GPU history, and preflight host-identity detection all read the shared `gpu.Monitor`/`gpu.ProbeHost` path. Dynamic memory is queried fresh; only slow-changing static metadata is cached inside the GPU module, with refresh and invalidation on device changes. Callers must not add another GPU cache or per-endpoint `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` calls in `go/internal/server`.
+- **GPU telemetry is one probe service:** scheduler placement, Manager admission, device/GPU status, system snapshot, GPU history, and preflight host-identity detection all read the shared `gpu.Monitor`/`gpu.ProbeHost` path. Unified-memory SoCs (for example NVIDIA GB10/Grace-class and AMD APUs) are classified by the same probe from vendor memory capability (`[N/A]`/`Not Supported`/unsupported NVML memory is kept as `unified_memory`), and their memory budget is the cgroup-limited shared host pool from `gpu.HostMemory` (`MemTotal`/`MemAvailable`); CPU/RAM consumers read the same snapshot. Dynamic memory is queried fresh; only slow-changing static metadata is cached inside the GPU module, with refresh and invalidation on device changes. Callers must not add another GPU cache, another host-memory probe, or per-endpoint `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` calls in `go/internal/server`.
 - **flashserver is authoritative for the desktop:** the desktop is a pure HTTP client. It keeps app/model/install/job data only in memory for display and must not persist its own copy; it keeps only client-side connection/UI preferences (`settings.json`, `api-url.txt`, `distro.txt`). It refreshes from `/api/v1/*` after actions and on reconnect.
 - **One external model identity:** every flashserver request/response field, app manifest/config value, job target, scheduler row, and log selector uses the FlashHub **model id** (`namespace/model[:version]`). A resolved bundle ref is internal; `/v1` and management model operations reject it. The model-list payloads (`GET /api/v1/models` and the `/api/v1/ws` `models` snapshot) are the only API surfaces allowed to expose it, as the display-only `bundle_ref`; do not accept that field as input. The CLI is a bundle dev/test tool: `run`/`serve`/`pull`/`bundle sync`/`bundle clean` take bundle refs or local paths and never resolve model ids; `models list`/`models show` display only the bundle ref, and the CLI has no `app` commands. The local mapping is `(model_name, version, device_tag) -> bundle_ref`: a versionless id means latest, a versioned id is exact, one identity has one active ref, and `repo` is only an advanced resolution hint. Preload is local-first; clean is version-scoped (versionless = all versions); resync may replace the ref for the same identity.
 - **Isolation:** the daemon may wrap a shared service with a Launcher/Stopper (for example owner-aware Manager admission), but the lifecycle logic itself stays in `apps`; the CLI must not grow a parallel copy.
@@ -91,9 +92,9 @@ Rules:
   - desktop: all UI, dialogs and local app/installer execution.
   - Adapters (Launcher/Stopper/Log hooks) may differ between frontends.
 - **Decision test:** share it only if both frontends must make the **same decision about the same on-disk state or model readiness** (cache key, weights readiness, pull/prepare steps, serve log name/readiness, app state). If it is orchestration, scheduling policy, UX, or presentation, keep it in the frontend.
-- `flashcli cache clean` removes the shared cache group (`cache` + base Python + uv/m314dl). The API target `cache` additionally removes `stale_models`; the CLI has no device identity and deliberately leaves model data to `flashcli bundle clean` / flashserver. Model data/runtimes use `flashcli bundle clean` / `/api/v1/models/clean`; shared weights/runtime are reference-counted and kept. Disk accounting and ref-path selection are shared in `host`.
-- **Guard:** `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Add a pattern there when a new class of duplication is found.
-- Tests: `go test ./...`; host tests cover accounting/cleanup, CLI tests exercise `du`, `models list`, and `bundle clean` through the host functions. See [module_layers.md](module_layers.md).
+- `flashcli cache clean` removes the shared cache group (`cache` + base Python + uv/m314dl). The API target `cache` additionally removes `stale_models`; the CLI has no device identity and deliberately leaves model data to `flashcli bundle clean` / flashserver. Shared cache clean never removes derived bundle runtime caches (`models/derived`), which are model data. Model data/runtimes/derived caches use `flashcli bundle clean` / `/api/v1/models/clean`; shared weights/runtime are reference-counted and kept, while derived caches are per bundle ref/version. Disk accounting and ref-path selection are shared in `host`.
+- **Guard:** `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo`, `/proc/meminfo`/`/sys/fs/cgroup/memory`, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Add a pattern there when a new class of duplication is found.
+- Tests: `go test ./...`; host tests cover accounting/cleanup/runtime-cache status and admission, CLI tests exercise `du`, `models list`, and `bundle clean` through the host functions. See [module_layers.md](module_layers.md).
 
 **Protocol cache schema:** the venv fingerprint tracks only manifest `python_dependencies` — it does **not** track the `flashcli-bundle` git ref. When the on-disk cache layout changes (`flashcli_bundle.version.CACHE_SCHEMA_VERSION`), `venv.EnsureProtocolCacheSchema` upgrades `flashcli-bundle` in an existing venv **in place** (through the selected installer — `uv pip` by default, `pip` as the fallback — with `--upgrade --force-reinstall --no-deps`, from the same source) before re-exec, so old venvs keep matching the host's cache paths without a full rebuild (no torch/dependency reinstall). The same channel ships `flashcli-bundle` behaviour fixes: bump `CACHE_SCHEMA_VERSION` (and `venv.RequiredCacheSchema`) so existing venvs reinstall the package on the next run; the reinstall uses the same resolved spec (packaged wheel, local source tree, or pinned git ref), so that source must remain available.
 
@@ -371,20 +372,22 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
 - After a venv is created it is offline-usable (uv is only needed when
   installing). `flashcli cache clean` removes only the shared cache
   (`~/.flashcli/cache`, base Python, uv/m314dl tools); it does not touch
-  existing venvs, bundles, weights, or device-scoped `stale_models` data.
-  `flashcli cache prune` prunes unreachable uv cache objects (conservative;
-  `cache clean` fully clears the cache group).
-- `flashcli bundle clean <ref>` removes only that ref's runtime; add `--all` to
-  also remove its bundle tree and weights. Shared weights/runtime stay while
-  another cached ref references them (the remaining bundle markers are the
-  reference count). `flashcli bundle clean` removes all runtimes;
-  `flashcli bundle clean --all` resets all runtimes, bundles, and models.
-  Every mode prints the affected paths and asks `Continue? [y/N]`; `--yes`
-  skips the prompt for scripts.
+  existing venvs, bundles, weights, derived runtime caches, or device-scoped
+  `stale_models` data. `flashcli cache prune` prunes unreachable uv cache
+  objects (conservative; `cache clean` fully clears the cache group).
+- `flashcli bundle clean <ref>` removes only that ref's runtime;
+  `--runtime-cache` removes only the ref's derived runtime cache (or all derived
+  caches without a ref); `--all` also removes its bundle tree, weights, and
+  derived cache. Shared weights/runtime stay while another cached ref references
+  them (the remaining bundle markers are the reference count).
+  `flashcli bundle clean` removes all runtimes; `flashcli bundle clean --all`
+  resets all runtimes, bundles, models, and derived caches. Every mode prints the
+  affected paths with sizes and asks `Continue? [y/N]`; `--yes` skips the prompt
+  for scripts.
 - `flashcli bundle clean --orphans` removes stale bundle/model cache entries
-  whose bundle marker `bundle_root` no longer exists, plus runtime dirs with no
-  valid bundle root. Valid caches are untouched; use it after deleting a local
-  bundle or a test cache.
+  whose bundle marker `bundle_root` no longer exists, runtime dirs with no valid
+  bundle root, and derived caches with no usable marker. Valid caches are
+  untouched; use it after deleting a local bundle or a test cache.
 
 ## Local directories
 
@@ -404,8 +407,9 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
 ├── cache/calibration/<bundle>/<key>/  # bundle-owned GPTQ calibration cache (bundle_serve_protocols.md §4)
 ├── tools/uv/<version>/      # provisioned uv binaries
 ├── tools/m314dl/<version>/  # provisioned m314dl download accelerator
-└── models/store/<source>/<repo>@<revision>-<hash>/     # v4 shared weights store +
-                                                       #   .flashcli_download.json / .flashcli_download.incomplete
+├── models/store/<source>/<repo>@<revision>-<hash>/     # v4 shared per-selected-source weights store +
+│                                                       #   .flashcli_download.json / .flashcli_download.incomplete
+└── models/derived/<bundle-cache-key>/                  # bundle-owned derived runtime cache (injected as FLASHCLI_CACHE_DIR)
 ```
 
 ## Bundle layout (after sync)

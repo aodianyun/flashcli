@@ -162,6 +162,8 @@ Python bundle 的 `flash_rt/` 是可选的。每个 environment 的 `runtime` �
 - native kind 增加 `runtime_abi_version` / `exec_protocol_version` 与 `native` 块（见 [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md)）。
 - 发布后的 `dist/flashcli-bundle.json` 还带生成的 `build.sources[]`；`flashcli models show <ref>` 会打印。
 - 所有 `weights` / `extra_weights` 的 revision 必须固定为完整 commit SHA；禁止发布 `main`/`master`/分支/tag。
+- 可选 `weights.alternates` 是**单个对象**，只能声明与主来源互补的另一个平台（`huggingface` ↔ `modelscope` 各一个，仅 format_version 4）；两边都要 pin commit，发布前需验证两个来源都可拉取。缓存按实际来源分目录，拉取时先检查所有声明来源的本地缓存。
+- `defaults.runtime_cache.capacity_bytes`（仅 v4）声明 bundle 自有派生缓存的磁盘预算；host 注入 `FLASHCLI_CACHE_DIR` / `{cache_dir}`。存在可复用加载期预处理产物时必填：其中只放可复用的模型派生预处理工件（不得放生成结果或持久化 job 存储），缓存命中时直接加载并跳过重新生成，派生文件不得进入 `dist/`，并在旧 host 缺少该环境变量时继续无缓存运行（见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3、§4.7）。
 
 ---
 
@@ -278,6 +280,8 @@ bundles/pi05_libero/dist/
 - [ ] `flashcli bundle validate bundles/<name>` 通过
 - [ ] `dist/` 含 `environments` 声明的全部 runtime 目录
 - [ ] `protocol_version` 与 `flashcli-bundle` 包一致
+- [ ] 所有 `weights` / `alternates` / `extra_weights` 的 revision 都是完整不可变 commit SHA
+- [ ] 若声明 `alternates`，两个互补平台都已用 `FLASHCLI_WEIGHTS_SOURCE=<source>` 实际拉取验证
 - [ ] 目标 GPU 上 `flashcli run` / `serve` smoke 通过
 - [ ] `dist/` 无开发垃圾文件
 
@@ -366,7 +370,7 @@ bundles/pi05_libero/dist/
 | run 仍用旧 bundle | 看输出里的 `runtime_id` 与 `repo`；`flashcli doctor` / `flashcli models show <ref>` 对比 cached repo。然后 `flashcli bundle sync <ref> --force` |
 | bundle venv 缺 `flashcli_bundle` | 删 `~/.flashcli/runtimes/<id>/` 重跑；或 `flashcli run` 触发 venv 重建 |
 | bundle venv 缺 `flashcli-bundle` | 设 `FLASHCLI_BUNDLE_PIP_SPEC=/path/to/flashcli-bundle[infer]` 或 `~/.flashcli/install.env` 的 `FLASHCLI_INSTALL_REPO/REF`；**勿**在 bundle venv 内 `pip install flashcli` |
-| HF 权重失败 | `export HF_ENDPOINT=https://hf-mirror.com` 后 `flashcli pull` |
+| 权重下载失败 | 在当前来源重试；HF 可用 `export HF_ENDPOINT=https://hf-mirror.com`，或指定已声明平台 `FLASHCLI_WEIGHTS_SOURCE=modelscope|huggingface` 后 `flashcli pull` |
 | pi05 `NativeEnvironmentNotSupportedError` | 确认 manifest 含本机 env key（含 `sm120-cu130`）；`flashcli bundle sync flashcli-bundle/pi05_libero:1.0.5 --force` |
 | qwen 在 cu124 上编译失败 | qwen **仅 cu130**；用 25.10-py3 容器 |
 

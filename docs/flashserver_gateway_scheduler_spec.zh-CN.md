@@ -90,8 +90,8 @@ stateDiagram-v2
 
 | 术语 | 含义 |
 |---|---|
-| **preload** | 下载 bundle 和权重、创建 runtime/venv、执行 preflight。使用 `host.Pull`。不启动 serve，不占显存。 |
-| **unload** | 删除 bundle、权重、runtime/venv 和 preload 状态。要求模型已停止且没有 active 请求（或 `force`）。 |
+| **preload** | 下载 bundle 和权重、创建 runtime/venv 与派生运行时缓存目录、执行 preflight。使用 `host.Pull`。不启动 serve，不占显存。 |
+| **unload** | 删除 bundle、权重、runtime/venv、派生运行时缓存和 preload 状态。要求模型已停止且没有 active 请求（或 `force`）。 |
 | **resident start** | 内部：启动 `flashcli serve`，加载权重到显存/内存，等待 health。 |
 | **resident stop** | 内部：停止 serve，释放显存/内存，保留磁盘资产。 |
 | **lease** | 一个 active 推理请求持有 resident 模型。有 lease 的模型不能被驱逐或普通 unload。 |
@@ -236,7 +236,7 @@ WS     /v1/realtime
 GET  /api/v1/models
 POST /api/v1/models/preload         {"model":"...","force":false} -> 202 job
 POST /api/v1/models/unload          {"model":"...","wait_seconds":0,"force":false}
-POST /api/v1/models/clean           {"models":["..."]}
+POST /api/v1/models/clean           {"models":["..."],"parts":["runtime_cache"]?}
 GET/PUT/DELETE /api/v1/models/options?model=...
 GET  /api/v1/devices
 GET  /api/v1/scheduler
@@ -257,6 +257,8 @@ GET  /api/v1/logs
   `repo` 不属于身份或缓存 key。每行还提供仅用于展示的 `requested`（最初请求的 model id
   形式）与 `version_pinned`，重新同步时固定版本保持原版本、只有不带版本的 id 会重新解析。
   clean 带版本只删该版本，不带版本删该 model 的所有版本；同时清理指向被删 ref 的模型别名。
+  默认 clean 删除 bundle、权重、runtime 和派生运行时缓存；可选 `parts: ["runtime_cache"]`
+  只删除派生缓存，并保留 loaded/busy/preloading 保护。
 - 配置 token 后管理 API 需要鉴权。
 
 ## 5. preload 与 unload
@@ -268,7 +270,7 @@ POST /api/v1/models/preload
 {"model":"<namespace>/<model>[:<version>]"}
 ```
 
-- 启动异步 job，内部调用 `host.Pull`。
+- 启动异步 job，内部调用 `host.Pull`。Pull 同时确保按 ref/版本隔离的派生运行时缓存目录，并执行空闲空间准入检查（`runtime_cache`，见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3）。
 - 先做准入检查：本地已有 `flashcli-bundle.json` 时直接读取，否则只拉取该文件（不同步
   bundle 树），在下载大文件前拒绝不满足 VRAM/RAM/GPU 数量的模型。`min_vram_mib` 只对
   GPU runtime 生效：本机没有匹配的 GPU runtime cell、但 bundle 声明了 CPU cell 时，按
@@ -302,7 +304,8 @@ POST /api/v1/models/unload
 - 非 resident 且无 lease：必要时先 stop，再 `host.RemoveCachedRef` 并删除 preload 状态。
 - preload 任务仍在写缓存时，unload 默认返回 `409 model_busy`；`force` 会取消任务并等待其停止后再删除。多 ref 清理会跳过 preload 进行中的 ref。
 - 共享 bundle/权重/runtime 仍被其他 ref 使用时保留；响应返回
-  `shared_bundle` / `shared_weights` / `shared_runtime`。
+  `shared_bundle` / `shared_weights` / `shared_runtime`。该 ref 的派生运行时缓存按
+  ref/版本隔离，随该 ref 一起删除。
 - unload 是 local-first：ref 来自本地 marker/别名（以及进行中的 preload intent），不会请求
   FlashHub；不带版本的 id 跟随当前别名指向（没有别名则取最新缓存版本）。同时清理指向被删
   ref 的模型别名，下次准备会重新向 FlashHub 解析，而不是用悬空别名把已删的 ref 又拉回来。
@@ -501,19 +504,29 @@ GPU runtime 必填：
 
 1. 枚举可见设备：NVIDIA dGPU 使用进程内 NVML（失败时回退 `nvidia-smi` 子进程）；原生
    Linux 上通过 sysfs 加 `amd-smi`/`rocminfo` 检测 AMD GPU；host/cgroup 的 CPU/RAM。
+   `gpu` 模块是唯一的算力资源探测入口：它同时拥有宿主内存快照（`gpu.HostMemory`，
+   cgroup 裁剪后的 `MemTotal` / `MemAvailable`），统一内存设备视图与 CPU/RAM 视图共用这份
+   数据。厂商内存查询返回不可用/不支持内存的设备（例如 NVIDIA GB10/Grace 级或其他统一内存
+   SoC 上 NVML 返回 `NOT_SUPPORTED`、`nvidia-smi` 返回 `[N/A]`/`Not Supported`）标记为
+   `unified_memory` 并保留，而不是丢弃设备或降级 CPU。
    动态显存每次 placement 都重新读取；静态 GPU 元数据（身份、总显存、compute capability、
    driver/runtime tag）按有界 TTL 缓存，并在动态探测发现设备变化或失败时失效。
    scheduler、设备 API、GPU 状态、遥测采样和 preflight 的 host 身份探测共用同一个 GPU probe 模块。
-   静态 GPU 元数据的缓存/失效由该模块内部负责，调用方不得再添加 GPU 缓存。AMD WSL 和
-   Windows native 暂不支持。
+   静态 GPU 元数据的缓存/失效由该模块内部负责，调用方不得再添加 GPU 缓存或另一套宿主内存探测。
+   AMD WSL 和 Windows native 暂不支持。
 2. 为每个设备和 CPU 构造 runtime 兼容候选；只有 vendor + 加速器架构一致的 cell 才能匹配
    （例如 `gfx1151` 不会运行 `gfx942` 的 cell）。
 3. 有兼容 GPU runtime 时优先 GPU。
 4. `gpu_count > 1` 时预留同样数量的 GPU，每张都要满足 VRAM 需求：已声明的 bundle 为
    `min_vram_mib + vram_headroom_mib`，未声明 `min_vram_mib` 的 legacy bundle 使用保守的
    6144 MiB 下限（`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留）；全部成功或全部失败。
-   - AMD APU / 统一内存设备按 `VRAM total + GTT total` 计算设备预算；`min_vram_mib`
-     表示模型可用的设备内存，`min_ram_mib` 只用于 CPU placement 准入。
+   - 统一内存设备（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU）没有独立 VRAM；设备预算
+     来自 `gpu.HostMemory` 的共享宿主内存池：总内存为 cgroup 裁剪后的 `MemTotal`，空闲为
+     `MemAvailable`，并标记 `unified_memory: true`。同一 SoC 上多个统一内存 GPU 共用该池，
+     需求累计计算；`min_vram_mib` 表示模型可用的共享池内存。统一内存 GPU 设备行和 CPU/RAM
+     行是同一物理内存池的两个视图，不能相加；启动中的 resident 预扣只从共享池扣一次
+     （两个视图同步减少），独立显存 GPU 仍按设备独立预留。`min_ram_mib` 只用于 CPU
+     placement 准入。
    - 设备隔离：NVIDIA 用 `CUDA_VISIBLE_DEVICES`，AMD 用
      `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES`。
 5. 没有兼容 GPU runtime 且 bundle 有 CPU runtime cell 时，CPU 才是候选。

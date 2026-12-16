@@ -187,6 +187,7 @@ def validate_bundle_layout(
             )
 
     from flashcli_bundle.native_validate import validate_native_runtime
+    from flashcli_bundle.runtime_cache_spec import validate_runtime_cache_spec
     from flashcli_bundle.weights_spec import validate_weights_spec
     from flashcli_bundle.manifest import (
         validate_bundle_execution,
@@ -206,6 +207,7 @@ def validate_bundle_layout(
     errors.extend(validate_serve_capabilities(bundle.entry_serve, label="entry.serve"))
     errors.extend(validate_serve_concurrency(bundle.entry_serve, label="entry.serve"))
     errors.extend(validate_weights_spec(bundle))
+    errors.extend(validate_runtime_cache_spec(bundle))
     errors.extend(validate_bundle_options(bundle))
     errors.extend(validate_bundle_protocol_version(bundle))
     errors.extend(validate_bundle_execution(bundle))

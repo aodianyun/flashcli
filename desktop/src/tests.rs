@@ -144,6 +144,34 @@ fn model_rows_keep_model_id_and_bundle_ref() {
 }
 
 #[test]
+fn model_rows_expose_runtime_cache_size_and_over_capacity() {
+    let v = serde_json::json!({
+        "models": [{
+            "model": "xym/demo:1.0.0",
+            "bundle_cached": true,
+            "weights_cached": true,
+            "bundle_bytes": 10.0,
+            "runtime_bytes": 20.0,
+            "weights_bytes": 30.0,
+            "runtime_cache_bytes": 50.0,
+            "runtime_cache_capacity_bytes": 40.0,
+            "runtime_cache_over_capacity": true,
+            "cache_key": "demo/1.0.0"
+        }]
+    });
+    let rows = parse_models(&v, None);
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.runtime_cache_bytes, 50.0);
+    assert_eq!(row.runtime_cache_capacity_bytes, 40.0);
+    assert!(row.runtime_cache_over_capacity);
+    assert_eq!(row.total_bytes(), 110.0);
+    assert_eq!(unique_model_bytes(&rows), 110.0);
+    assert!(row.runtime_cache_text().contains("超出声明容量"));
+    assert_eq!(storage_label("runtime_cache"), "运行时缓存");
+}
+
+#[test]
 fn manual_load_accepts_model_name_and_bundle_ref() {
     let v = serde_json::json!({
         "models": [{

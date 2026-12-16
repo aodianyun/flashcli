@@ -1875,9 +1875,9 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 健康/版本 | `GET` | `/health` | 存活探针；返回 `{status:"ok", version:"..."}`；免鉴权 |
 | 健康/版本 | `GET` | `/api/v1/version` | 守护进程版本 |
 | 模型 | `GET` | `/api/v1/models` | 缓存模型与 resident 实例；返回 `{models:[...], loaded:[...]}` |
-| 模型 | `POST` | `/api/v1/models/preload` | 异步下载 bundle/权重并准备运行时；已 preloaded 返回 `200`，否则返回 `202` + job |
+| 模型 | `POST` | `/api/v1/models/preload` | 异步下载 bundle/权重，准备运行时和派生运行时缓存目录；已 preloaded 返回 `200`，否则返回 `202` + job |
 | 模型 | `POST` | `/api/v1/models/unload` | 停止 resident 并删除磁盘资产；同步返回 |
-| 模型 | `POST` | `/api/v1/models/clean` | 多模型清理；resident/preloading 跳过 |
+| 模型 | `POST` | `/api/v1/models/clean` | 多模型清理（含派生运行时缓存 `parts`）；resident/preloading/busy 跳过 |
 | 模型参数 | `GET` | `/api/v1/models/options?model=...` | 读取 `serve_options` 与已保存 host/port |
 | 模型参数 | `PUT` | `/api/v1/models/options` | 保存启动参数 |
 | 模型参数 | `DELETE` | `/api/v1/models/options?model=...` | 重置为 bundle/server 默认 |
@@ -1892,7 +1892,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 系统 | `GET` | `/api/v1/devices` | 可见设备（NVIDIA/AMD/CPU）、RAM、cgroup 限制 |
 | 系统 | `GET` | `/api/v1/device-info` | Loopback-only 设备身份与硬件诊断 |
 | 系统 | `GET` | `/api/v1/scheduler` | resident、槽位、队列、预留、placement 答案 |
-| 存储 | `GET` | `/api/v1/storage` | 磁盘占用（bundles/models/runtimes/cache，含 `stale_models` 汇总） |
+| 存储 | `GET` | `/api/v1/storage` | 磁盘占用（bundles/models/runtimes/cache，含 `stale_models` 与 `runtime_cache` 汇总） |
 | 存储 | `POST` | `/api/v1/storage/clean` | 清理共享缓存 |
 | 目录 | `GET` | `/api/v1/catalog` | FlashHub 公共目录搜索 |
 | 目录 | `GET` | `/api/v1/catalog/tags` | FlashHub 分类 |
@@ -1938,6 +1938,9 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
   "weights_source": "huggingface",
   "weights_repo": "...",
   "weights_revision": "...",
+  "runtime_cache_bytes": 123456,
+  "runtime_cache_capacity_bytes": 21474836480,
+  "runtime_cache_over_capacity": false,
   "directory": "...",
   "preload": "preloaded",
   "resident": "ready",
@@ -1947,6 +1950,8 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 ```
 
 - `model`：规范化的对外 id（`namespace/model:version`）。缓存身份是 `(model_name, model_version, device_tag)`；列表每个 model+version 返回一行。
+- `runtime_cache_bytes` / `runtime_cache_capacity_bytes` / `runtime_cache_over_capacity`：该 bundle ref 在 `models/derived` 下的实际字节数、manifest 声明的运行时缓存预算（声明时），以及实际用量是否超过预算（仅警告/状态，绝不因此拒绝）。
+- `weights_key` / `weights_source` / `weights_repo` / `weights_revision`：当前实际使用的就绪权重缓存（v4 manifest 可声明 `alternates` 互补来源；拉取前会先检查所有声明来源的本地缓存，未命中才选择来源下载）。
 - `bundle_ref`：守护进程当前路由到的内部 ref（仅展示/诊断；请求永不接受它）。同一身份的多个发布缓存同时存在时只展示这一个 ref，其余保持内部。
 - `requested` / `version_pinned`：最初请求的对外 id，以及是否带显式版本。resync 用它们保留 pinned 版本，只对无版本 id 重新解析到当前默认版本。
 - `repo` 不属于身份或缓存键。列表按当前设备 tag 过滤；无 tag 的 legacy 标记视为当前设备，其他设备的缓存隐藏但保留在磁盘，直到按模型 id 清理。
@@ -2015,7 +2020,7 @@ POST /api/v1/models/unload
 - resident、有 active 请求或仍在 preloading → `409 model_busy`。
 - `wait_seconds > 0`：等待租约和 serve host 后台工作排空；超时仍 `409`。
 - `force: true`：停止进程、取消 active 请求（preload 中则取消任务）后删除。
-- 共享 bundle/权重/运行时在仍有其他缓存 bundle ref 引用时保留。
+- 共享 bundle/权重/运行时在仍有其他缓存 bundle ref 引用时保留；该 ref 的派生运行时缓存按 ref/版本隔离，随该 ref 一起删除。
 - 本地优先：ref 来自缓存标记/别名（以及待处理的 preload 意图），不询问 FlashHub；无版本 id 跟随当前路由的 ref。
   指向已删除 ref 的别名会被丢弃。
 - 同步返回：
@@ -2044,9 +2049,11 @@ POST /api/v1/models/clean
 {"models": ["thinkingmachines/Inkling-2-Mini", "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B:1.0.0"]}
 ```
 
+- 可选 `parts` 选择清理子集（默认 `all`，或 `runtime_cache`）；
+  `{"models":["..."],"parts":["runtime_cache"]}` 只删除派生运行时缓存，保留 bundle/权重/runtime。非法 parts 返回 `400`。
 - 带版本的 id 删除该身份；不带版本的 id 删除该模型名的所有缓存版本。每个请求最多 100 个 id。
-- resident、busy、preloading 的 ref 跳过；该身份的其他 ref/标记仍会被修复。
-- 共享权重/运行时在仍有其他缓存 bundle ref 引用时保留。
+- resident、busy、preloading 的 ref 跳过（包括 `parts: ["runtime_cache"]`）；该身份的其他 ref/标记仍会被修复。
+- 默认删除 bundle、权重、runtime 和派生运行时缓存。共享权重/运行时在仍有其他缓存 bundle ref 引用时保留；该 ref 的派生运行时缓存按 ref/版本隔离，随该 ref 一起删除。
 - 指向已删除 ref 的别名会被丢弃；查找本地优先，不调用 FlashHub。每个结果携带请求的 model id；
   不返回解析后的 ref 或 `requested_model` 字段。
 - 返回 `freed_bytes` 与 `results[]`（每项含 `model`、`removed`、`freed_bytes`、`skipped`、`shared_bundle`、`shared_weights`）。
@@ -2128,7 +2135,7 @@ POST /api/v1/models/clean
 - `GET /api/v1/gpu/history?seconds=300` 与 `GET /api/v1/system/history?seconds=300`：
   近期遥测采样（`seconds` 10–900；`system/history` 是 GPU+CPU 别名）。
 - `GET /api/v1/resources`：调度准入视图（`gpu[]`、`loaded[]`、计数）。
-- `GET /api/v1/devices`：可见设备：NVIDIA dGPU（`nvidia-smi`）、AMD GPU（native Linux 上的 `amd-smi`/`rocminfo`）、CPU、RAM、cgroup 限制与 `vram_headroom_mib`。设备 payload 带 `kind`（`cuda`/`rocm`/`cpu`）、`vendor`、`accel`、`unified_memory`。AMD WSL 与 Windows native 不在范围。
+- `GET /api/v1/devices`：可见设备：NVIDIA GPU（`nvidia-smi`/NVML，含统一内存 SoC）、AMD GPU（native Linux 上的 `amd-smi`/`rocminfo`）、CPU、RAM、cgroup 限制与 `vram_headroom_mib`。设备 payload 带 `kind`（`cuda`/`rocm`/`cpu`）、`vendor`、`accel`、`unified_memory`。`unified_memory` 为 `true` 时（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU），设备的内存字段是共享宿主内存池（cgroup 裁剪后的 `MemTotal`/`MemAvailable`）的视图，不能与 CPU/RAM 行相加。AMD WSL 与 Windows native 不在范围。
 - `GET /api/v1/device-info`：loopback-only；返回设备身份（`device_id`、`gpu_model`、来源/类型）以及 flashserver 发给 FlashHub 的完整 device-report payload（含可选的 DMI 硬件 vendor/model/serial），供桌面 Settings → About 对话框使用。远程调用返回 `403`；推理请求和响应不会携带这些值。
 - `GET /api/v1/access/capabilities` 与 `POST /api/v1/access/check`：loopback-only，供桌面数据访问设置使用。`capabilities` 报告运行时服务账户以及 POSIX ACL 流程是否可用；`check` 报告该账户能否读写指定绝对路径且不会修改路径。路径不存在时返回 `200`，`readable: false` 并带原因。
 - `GET /api/v1/scheduler`：
@@ -2153,16 +2160,19 @@ POST /api/v1/models/clean
 - `requirements` 按每个已缓存 serve bundle 报告：是否有匹配的 GPU runtime cell、
   哪些设备满足 `gpu_count` 与显存需求（`min_vram_mib + vram_headroom_mib`，或旧 bundle 的 6144 MiB 下限）、是否存在 CPU
   runtime，以及无 placement 原因（`no_compatible_runtime` / `resource_exhausted`）。
+  统一内存设备按共享宿主内存池（cgroup 裁剪后的 `MemTotal`/`MemAvailable`）判断，
+  同一 SoC 上多个统一内存 GPU 累计消耗该池。
   placement 只由 host 决定，bundle 不选择设备。
 - `GET /api/v1/storage`：`areas[]`，每项 `{name, path, bytes, rollup}`；区域为
-  `bundles`、`models`、`runtimes`、`cache`。`stale_models` 是信息性汇总
-  （`rollup: true`），其字节已包含在其他区域中，不要重复累加。
+  `bundles`、`models`、`runtimes`、`cache`。`stale_models` 与 `runtime_cache`
+  是信息性汇总（`rollup: true`），其字节已包含在其他区域中（`runtime_cache` 属于 `models`），不要重复累加。
 - `POST /api/v1/storage/clean`：`{"targets":["cache"]}`（或 `{"targets":["stale_models"]}`）；
   返回 `{freed_bytes, targets}`。`cache` 删除下载缓存、base Python、uv 工具，以及其他设备或
   无法识别 legacy 标记的缓存模型数据；`stale_models` 只删除这部分模型数据。当前设备仍引用的
-  资产会保留。`runtimes`/`all` 返回 `400`：当前模型的 bundle/权重/runtime 通过
-  `/api/v1/models/clean` 按模型 id 清理（CLI：`flashcli bundle clean`）。CLI
-  `flashcli cache clean` 只删除 `cache`/`python`/`tools`，刻意把 `stale_models` 留给 daemon/API。
+  资产会保留；共享缓存 clean 绝不删除派生运行时缓存。`runtimes`/`all` 返回 `400`：当前模型的
+  bundle/权重/runtime/运行时缓存通过 `/api/v1/models/clean` 按模型 id 清理（CLI：
+  `flashcli bundle clean`）。CLI `flashcli cache clean` 只删除 `cache`/`python`/`tools`，
+  刻意把 `stale_models` 留给 daemon/API。
 
 ### 7.9 日志与 WebSocket
 

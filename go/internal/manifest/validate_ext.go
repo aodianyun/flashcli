@@ -185,6 +185,7 @@ func validateWeights(m *Manifest) []string {
 			if (source == "huggingface" || source == "modelscope") && mapString(spec["repo"], "") == "" {
 				errors = append(errors, fmt.Sprintf("variants.%s.weights.repo is required", name))
 			}
+			errors = append(errors, validateWeightsAlternates(spec, fmt.Sprintf("variants.%s.weights.", name), m.FormatVersion)...)
 		}
 		// Variants share on-disk weights when their checkpoint-relative dir
 		// (weights_dir) is identical; require identical weights in that case.
@@ -227,20 +228,88 @@ func validateWeightsForManifest(m *Manifest, prefix string) []string {
 	if len(spec) == 0 {
 		return []string{prefix + "weights: no local checkpoint/ (or weights/) and no weights download spec in flashcli-bundle.json — add weights.repo or ship weights in the bundle"}
 	}
+	var errors []string
 	source := strings.ToLower(mapString(spec["source"], "huggingface"))
 	switch source {
 	case "huggingface", "modelscope":
 		if mapString(spec["repo"], "") == "" {
-			return []string{prefix + fmt.Sprintf("weights.repo is required when source is %s", source)}
+			errors = append(errors, prefix+fmt.Sprintf("weights.repo is required when source is %s", source))
 		}
 	case "url":
 		if mapString(spec["url"], "") == "" {
-			return []string{prefix + "weights.url is required when source is url"}
+			errors = append(errors, prefix+"weights.url is required when source is url")
 		}
 	default:
-		return []string{prefix + fmt.Sprintf("unsupported weights.source: %q", source)}
+		errors = append(errors, prefix+fmt.Sprintf("unsupported weights.source: %q", source))
 	}
-	return nil
+	errors = append(errors, validateWeightsAlternates(spec, prefix+"weights.", m.FormatVersion)...)
+	for _, section := range []string{"extra_weights", "extra_pull"} {
+		blocks, _ := m.Raw[section].(map[string]any)
+		for key, raw := range blocks {
+			if sub, ok := raw.(map[string]any); ok {
+				errors = append(errors, validateWeightsBlockSpec(sub, prefix+section+"."+key+".", m.FormatVersion)...)
+			}
+		}
+	}
+	return errors
+}
+
+// validateWeightsAlternates enforces the additive multi-hub schema:
+// alternates is omitted, or is one object naming the complementary hub
+// (huggingface <-> modelscope) and only format_version 4 supports it.
+func validateWeightsAlternates(block map[string]any, prefix string, formatVersion int) []string {
+	raw, present := block["alternates"]
+	if !present {
+		return nil
+	}
+	if formatVersion < FormatVersionV4 {
+		return []string{prefix + "alternates requires format_version 4"}
+	}
+	alt, ok := raw.(map[string]any)
+	if !ok {
+		return []string{prefix + "alternates must be a single object (not an array)"}
+	}
+	primarySource := strings.ToLower(mapString(block["source"], "huggingface"))
+	if primarySource != "huggingface" && primarySource != "modelscope" {
+		return []string{prefix + fmt.Sprintf("alternates requires source to be huggingface or modelscope, got %q", primarySource)}
+	}
+	altSource := strings.ToLower(mapString(alt["source"], ""))
+	var errors []string
+	switch altSource {
+	case "huggingface", "modelscope":
+		if altSource == primarySource {
+			errors = append(errors, prefix+fmt.Sprintf("alternates.source must differ from the primary source (%s)", primarySource))
+		}
+	case "":
+		errors = append(errors, prefix+"alternates.source is required (huggingface or modelscope)")
+	default:
+		errors = append(errors, prefix+fmt.Sprintf("unsupported alternates.source: %q", altSource))
+	}
+	if strings.TrimSpace(mapString(alt["repo"], "")) == "" {
+		errors = append(errors, prefix+"alternates.repo is required")
+	}
+	return errors
+}
+
+func validateWeightsBlockSpec(spec map[string]any, prefix string, formatVersion int) []string {
+	var errors []string
+	source := strings.ToLower(mapString(spec["source"], "huggingface"))
+	switch source {
+	case "huggingface", "modelscope":
+		if mapString(spec["repo"], "") == "" {
+			errors = append(errors, prefix+fmt.Sprintf("repo is required when source is %s", source))
+		}
+	case "url":
+		if mapString(spec["url"], "") == "" {
+			errors = append(errors, prefix+"url is required when source is url")
+		}
+	case "bundled":
+		// Bundled sidecars live in the bundle tree and need no remote repo.
+	default:
+		errors = append(errors, prefix+fmt.Sprintf("unsupported source: %q", source))
+	}
+	errors = append(errors, validateWeightsAlternates(spec, prefix, formatVersion)...)
+	return errors
 }
 
 func optionEntriesMissingHelp(block []any, prefix string) []string {

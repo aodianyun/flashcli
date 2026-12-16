@@ -35,14 +35,19 @@ func CacheKeyFor(m *manifest.Manifest, version string) string {
 
 var storeSafeRe = regexp.MustCompile(`[^A-Za-z0-9._+-]+`)
 
-// StoreKeyFor returns the weights-store key for a bundle. v3 keeps the
-// historical <name>/<version> layout; v4 derives a readable identity from
+// StoreKeyFor returns the primary weights-store key for a bundle. v3 keeps
+// the historical <name>/<version> layout; v4 derives a readable identity from
 // source/repo/revision.
 func StoreKeyFor(m *manifest.Manifest, version string) string {
+	return StoreKeyForSpec(m, version, SpecFromMap(asStringMap(m.Raw["weights"])))
+}
+
+// StoreKeyForSpec returns the store key for one concrete source candidate.
+// Each declared source (primary or alternate) has its own cache directory.
+func StoreKeyForSpec(m *manifest.Manifest, version string, spec Spec) string {
 	if m.FormatVersion < 4 {
 		return CacheKeyFor(m, version)
 	}
-	spec := SpecFromMap(asStringMap(m.Raw["weights"]))
 	source := strings.ToLower(strings.TrimSpace(spec.Source))
 	if source == "" {
 		source = "huggingface"
@@ -63,7 +68,32 @@ func StoreKeyFor(m *manifest.Manifest, version string) string {
 	return "store/" + source + "/" + readableRepo + "@" + readableRev + "-" + digest
 }
 
-// HasSource reports whether a spec declares any downloadable source.
+// CandidateStoreKeys returns every source-specific store key a manifest may
+// use (primary + optional alternate), for markers and cache cleanup when the
+// bundle tree may no longer be readable. v3 keeps its single historical key.
+func CandidateStoreKeys(m *manifest.Manifest, version, variant string) []string {
+	if m == nil {
+		return nil
+	}
+	main, _, _, err := ManifestSpecs(m, variant)
+	if err != nil {
+		return []string{StoreKeyFor(m, version)}
+	}
+	out := make([]string, 0, 2)
+	seen := map[string]bool{}
+	for _, c := range main.CandidateSpecs() {
+		key := StoreKeyForSpec(m, version, c)
+		if key != "" && !seen[key] {
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	if len(out) == 0 {
+		return []string{StoreKeyFor(m, version)}
+	}
+	return out
+}
+
 // HasSource reports whether a spec declares any downloadable source.
 func (s Spec) HasSource() bool {
 	return s.Repo != "" || s.URL != "" || s.RelativeDir != ""
@@ -126,26 +156,43 @@ func ManifestSpecs(m *manifest.Manifest, variant string) (Spec, string, map[stri
 
 // DownloadBundle fetches a bundle's main + extra weights into the cache.
 // version feeds the cache key; use "local" for a bare local directory.
+//
+// Local-first resolution scans every declared source (primary + alternate):
+// any complete ready source cache is reused without touching the network.
+// Only when none is cached does the preferred source (FLASHCLI_WEIGHTS_SOURCE
+// or the domestic-mirror switch) download into its own source-specific store.
 func DownloadBundle(ctx context.Context, m *manifest.Manifest, version, variant string, quiet, verifyRemote bool) (string, error) {
 	main, rel, extra, err := ManifestSpecs(m, variant)
 	if err != nil {
 		return "", err
 	}
-	cacheDir := filepath.Join(paths.Models(), filepath.FromSlash(StoreKeyFor(m, version)))
-	checkpoint := filepath.Join(cacheDir, filepath.FromSlash(rel))
-
+	var cacheDir string
 	if main.HasSource() {
-		if err := Download(ctx, main, checkpoint, quiet, verifyRemote); err != nil {
+		chosen, dir, err := resolveMainCache(m, version, rel, main)
+		if err != nil {
 			return "", err
 		}
+		cacheDir = dir
+		checkpoint := filepath.Join(cacheDir, filepath.FromSlash(rel))
+		if err := Download(ctx, chosen, checkpoint, quiet, verifyRemote); err != nil {
+			return "", err
+		}
+	} else {
+		cacheDir = filepath.Join(paths.Models(), filepath.FromSlash(StoreKeyFor(m, version)))
 	}
+	checkpoint := filepath.Join(cacheDir, filepath.FromSlash(rel))
+
 	for key, spec := range extra {
-		spec.Raw["_bundle_root"] = m.Root
+		spec = withBundleRoot(spec, m.Root)
 		dest := ExtraWeightDest(checkpoint, m.Root, key, spec)
 		if dest == "" {
 			return "", fmt.Errorf("extra_weights.%s: cannot resolve destination", key)
 		}
-		if err := Download(ctx, spec, dest, quiet, verifyRemote); err != nil {
+		chosen, err := resolveBlockCache(dest, spec)
+		if err != nil {
+			return "", fmt.Errorf("extra_weights.%s: %w", key, err)
+		}
+		if err := Download(ctx, chosen, dest, quiet, verifyRemote); err != nil {
 			return "", err
 		}
 	}
@@ -153,6 +200,57 @@ func DownloadBundle(ctx context.Context, m *manifest.Manifest, version, variant 
 		return "", err
 	}
 	return checkpoint, nil
+}
+
+// resolveMainCache returns the candidate spec and its source-specific cache
+// directory: a locally cached candidate wins (offline guarantee); otherwise
+// the preferred source is selected for a fresh download.
+func resolveMainCache(m *manifest.Manifest, version, rel string, spec Spec) (Spec, string, error) {
+	candidates, err := OrderedCandidates(spec)
+	if err != nil {
+		return Spec{}, "", err
+	}
+	for _, c := range candidates {
+		dir := filepath.Join(paths.Models(), filepath.FromSlash(StoreKeyForSpec(m, version, c)))
+		checkpoint := filepath.Join(dir, filepath.FromSlash(rel))
+		if IsCached(checkpoint, c) {
+			return c, dir, nil
+		}
+	}
+	chosen := candidates[0]
+	dir := filepath.Join(paths.Models(), filepath.FromSlash(StoreKeyForSpec(m, version, chosen)))
+	// Another source's store directory is a separate source-specific cache and
+	// may be shared by other bundles; never delete it here. Only the selected
+	// directory is reconciled against the freshly listed file set.
+	return chosen, dir, nil
+}
+
+// resolveBlockCache applies the same local-first rule to extra_weights /
+// extra_pull blocks whose destination is shared across declared sources.
+func resolveBlockCache(dest string, spec Spec) (Spec, error) {
+	candidates, err := OrderedCandidates(spec)
+	if err != nil {
+		return Spec{}, err
+	}
+	for _, c := range candidates {
+		if IsCached(dest, c) {
+			return c, nil
+		}
+	}
+	return candidates[0], nil
+}
+
+func withBundleRoot(spec Spec, root string) Spec {
+	raw := make(map[string]any, len(spec.Raw)+1)
+	for k, v := range spec.Raw {
+		raw[k] = v
+	}
+	raw["_bundle_root"] = root
+	spec.Raw = raw
+	if spec.Alternate != nil {
+		spec.Alternate.Raw = raw
+	}
+	return spec
 }
 
 // EnvMap returns manifest “env“ (variant-aware) with placeholders expanded.
@@ -200,7 +298,11 @@ func PrepareBundle(ctx context.Context, m *manifest.Manifest, version, variant s
 				name = key
 			}
 			dest := filepath.Join(paths.Models(), name)
-			if err := Download(ctx, spec, dest, quiet, verifyRemote); err != nil {
+			chosen, err := resolveBlockCache(dest, spec)
+			if err != nil {
+				return "", nil, fmt.Errorf("extra_pull.%s: %w", key, err)
+			}
+			if err := Download(ctx, chosen, dest, quiet, verifyRemote); err != nil {
 				return "", nil, err
 			}
 		}
