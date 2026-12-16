@@ -59,7 +59,7 @@ Only the selected environment's declared runtime directory is downloaded. Every 
 
 > Native-only bundles (`defaults.entry.kind = native-abi|native-exec`) omit `run.py`/`serve.py` and `flash_rt/`; C libraries live under the selected runtime directory (for example `runtime/<runtime-dir>/substrate/`).
 
-Weights are **not** in the bundle. v4 uses a readable shared store keyed by `source + repo + revision` (normally `~/.flashcli/models/store/...`); extra weights default to `<store>/extra/<key>/`.
+Weights are **not** in the bundle. v4 uses source-specific readable stores keyed by `source + repo + revision` for each declared source (normally `~/.flashcli/models/store/<source>/...`); a manifest may declare an `alternates` hub (the complementary `huggingface`/`modelscope` pair). Pull checks every declared source's local cache first and reuses any ready cache; otherwise it selects one source by `FLASHCLI_WEIGHTS_SOURCE` / the domestic-mirror switch. Extra weights default to `<selected-store>/extra/<key>/`.
 
 ## End-user runtime flow
 

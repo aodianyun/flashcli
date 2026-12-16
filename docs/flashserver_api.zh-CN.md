@@ -1947,6 +1947,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 ```
 
 - `model`：规范化的对外 id（`namespace/model:version`）。缓存身份是 `(model_name, model_version, device_tag)`；列表每个 model+version 返回一行。
+- `weights_key` / `weights_source` / `weights_repo` / `weights_revision`：当前实际使用的就绪权重缓存（v4 manifest 可声明 `alternates` 互补来源；拉取前会先检查所有声明来源的本地缓存，未命中才选择来源下载）。
 - `bundle_ref`：守护进程当前路由到的内部 ref（仅展示/诊断；请求永不接受它）。同一身份的多个发布缓存同时存在时只展示这一个 ref，其余保持内部。
 - `requested` / `version_pinned`：最初请求的对外 id，以及是否带显式版本。resync 用它们保留 pinned 版本，只对无版本 id 重新解析到当前默认版本。
 - `repo` 不属于身份或缓存键。列表按当前设备 tag 过滤；无 tag 的 legacy 标记视为当前设备，其他设备的缓存隐藏但保留在磁盘，直到按模型 id 清理。

@@ -238,10 +238,7 @@ func downloadHuggingFace(ctx context.Context, spec Spec, dest string, quiet, rel
 	if spec.Endpoint == "" && envOr("HF_ENDPOINT", "") == "" {
 		endpoints = filterHFEndpoints(ctx, endpoints, spec.Repo, rev, quiet)
 	}
-	maxRetries := envInt("FLASHCLI_HF_DOWNLOAD_RETRIES", 3)
-	if maxRetries < 1 {
-		maxRetries = 1
-	}
+	maxRetries := downloadRetries()
 
 	var attempts []string
 	for _, ep := range endpoints {
@@ -276,8 +273,9 @@ func downloadHuggingFace(ctx context.Context, spec Spec, dest string, quiet, rel
 
 func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, headers http.Header, rev string, quiet bool, relist bool) error {
 	var files []remoteFile
+	oldMan, _ := readRawDownloadManifest(dest)
 	if !relist {
-		if man, ok := readDownloadManifest(dest, spec.Repo); ok {
+		if man, ok := readDownloadManifestFor(dest, spec.Source, spec.Repo); ok {
 			// Resume from the recorded expected set (no re-listing needed).
 			files = manifestFiles(man)
 		}
@@ -293,9 +291,11 @@ func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 	if len(spec.AllowPatterns) > 0 && len(selected) == 0 {
 		return fmt.Errorf("no files in %s matched allow_patterns %v", spec.Repo, spec.AllowPatterns)
 	}
-	// The manifest is the expected file set: write it before downloading so an
-	// interrupted attempt is resumable and never looks like a legacy cache.
-	if err := writeDownloadManifest(dest, spec.Repo, rev, selected); err != nil {
+	// Drop files/partials that do not match this source's expected set, then
+	// persist the expected set before transferring so an interrupted attempt
+	// stays resumable and never looks like a legacy cache.
+	cleanupMismatchedDownload(dest, spec.Source, spec.Repo, oldMan, selected)
+	if err := writeDownloadManifestFor(dest, spec.Source, spec.Repo, rev, selected); err != nil {
 		return err
 	}
 	if len(manifestMissing(dest, selected)) == 0 && !relist {

@@ -52,9 +52,10 @@ func RefPaths(refArg string, includeData bool) []string {
 			if !sharedBundles[key] {
 				out = append(out, filepath.Join(paths.Bundles(), filepath.FromSlash(key)))
 			}
-			weightsKey := markerWeightsKey(marker, key, bundleRoot)
-			if weightsKey != "" && !sharedWeights[weightsKey] {
-				out = append(out, filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+			for _, weightsKey := range markerWeightsKeys(marker, key, bundleRoot) {
+				if weightsKey != "" && !sharedWeights[weightsKey] {
+					out = append(out, filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+				}
 			}
 		}
 		if runtimeID := markerRuntimeID(marker, rtIndex); runtimeID != "" {
@@ -133,10 +134,11 @@ func OrphanPaths() []string {
 		if key == "" {
 			continue
 		}
-		weightsKey := markerWeightsKey(marker, key, stringValue(marker["bundle_root"]))
 		add(filepath.Join(paths.Bundles(), filepath.FromSlash(key)))
-		if !storeKeyUsedByOtherMarkers(markers, weightsKey, key) {
-			add(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+		for _, weightsKey := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
+			if !storeKeyUsedByOtherMarkers(markers, weightsKey, key) {
+				add(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+			}
 		}
 		if runtimeID := stringValue(marker["runtime_id"]); runtimeID != "" {
 			add(runtime.Dir(runtimeID))
@@ -231,8 +233,10 @@ func sharedCacheKeys(others []map[string]any) (bundles, modelWeights, runtimes m
 		if key != "" {
 			bundles[key] = true
 		}
-		if weightsKey := markerWeightsKey(marker, key, stringValue(marker["bundle_root"])); weightsKey != "" {
-			modelWeights[weightsKey] = true
+		for _, weightsKey := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
+			if weightsKey != "" {
+				modelWeights[weightsKey] = true
+			}
 		}
 		if runtimeID := markerRuntimeID(marker, rtIndex); runtimeID != "" {
 			runtimes[runtimeID] = true
@@ -284,8 +288,10 @@ func storeKeyUsedByOtherMarkers(markers []map[string]any, weightsKey, currentBun
 		if key == currentBundleKey {
 			continue
 		}
-		if markerWeightsKey(marker, key, stringValue(marker["bundle_root"])) == weightsKey {
-			return true
+		for _, candidate := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
+			if candidate == weightsKey {
+				return true
+			}
 		}
 	}
 	return false

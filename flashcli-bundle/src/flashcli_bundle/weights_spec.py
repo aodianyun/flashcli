@@ -97,9 +97,74 @@ def weights_spec(
     return bundle_dict(bundle, "weights")
 
 
+def _format_version(bundle: BundleManifest) -> int:
+    try:
+        return int(bundle.raw.get("format_version", 3))
+    except (TypeError, ValueError):
+        return 3
+
+
+def _validate_alternates(
+    block: dict[str, Any], prefix: str, format_version: int
+) -> list[str]:
+    if "alternates" not in block:
+        return []
+    if format_version < 4:
+        return [f"{prefix}alternates requires format_version 4"]
+    alt = block.get("alternates")
+    if not isinstance(alt, dict):
+        return [f"{prefix}alternates must be a single object (not an array)"]
+    primary = str(block.get("source", "huggingface")).strip().lower() or "huggingface"
+    if primary not in ("huggingface", "modelscope"):
+        return [
+            f"{prefix}alternates requires source to be huggingface or modelscope, "
+            f"got {primary!r}"
+        ]
+    errors: list[str] = []
+    alt_source = str(alt.get("source", "")).strip().lower()
+    if alt_source in ("huggingface", "modelscope"):
+        if alt_source == primary:
+            errors.append(
+                f"{prefix}alternates.source must differ from the primary source ({primary})"
+            )
+    elif not alt_source:
+        errors.append(
+            f"{prefix}alternates.source is required (huggingface or modelscope)"
+        )
+    else:
+        errors.append(f"{prefix}unsupported alternates.source: {alt_source!r}")
+    if not str(alt.get("repo", "")).strip():
+        errors.append(f"{prefix}alternates.repo is required")
+    return errors
+
+
+def _validate_block(
+    block: dict[str, Any], prefix: str, format_version: int
+) -> list[str]:
+    errors: list[str] = []
+    source = str(block.get("source", "huggingface")).strip().lower() or "huggingface"
+    if source in ("huggingface", "modelscope"):
+        if not str(block.get("repo", "")).strip():
+            errors.append(f"{prefix}repo is required when source is {source}")
+    elif source == "url":
+        if not str(block.get("url", "")).strip():
+            errors.append(f"{prefix}url is required when source is url")
+    elif source == "bundled":
+        if prefix == "weights.":
+            errors.append(f"unsupported weights.source: {source!r}")
+    else:
+        if prefix == "weights.":
+            errors.append(f"unsupported weights.source: {source!r}")
+        else:
+            errors.append(f"{prefix}unsupported source: {source!r}")
+    errors.extend(_validate_alternates(block, prefix, format_version))
+    return errors
+
+
 def validate_weights_spec(bundle: BundleManifest) -> list[str]:
     """Validate weights section of flashcli-bundle.json."""
     errors: list[str] = []
+    format_version = _format_version(bundle)
     if has_bundle_variants(bundle):
         for name in sorted(bundle_variants(bundle)):
             spec = variant_weights_spec(bundle, name)
@@ -116,6 +181,11 @@ def validate_weights_spec(bundle: BundleManifest) -> list[str]:
                 spec.get("repo", "")
             ).strip():
                 errors.append(f"variants.{name}.weights.repo is required")
+            errors.extend(
+                _validate_alternates(
+                    spec, f"variants.{name}.weights.", format_version
+                )
+            )
         return errors
 
     spec = weights_spec(bundle)
@@ -131,13 +201,15 @@ def validate_weights_spec(bundle: BundleManifest) -> list[str]:
         )
         return errors
 
-    source = str(weights.get("source", "huggingface")).lower()
-    if source in ("huggingface", "modelscope"):
-        if not str(weights.get("repo", "")).strip():
-            errors.append(f"weights.repo is required when source is {source}")
-    elif source == "url":
-        if not str(weights.get("url", "")).strip():
-            errors.append("weights.url is required when source is url")
-    else:
-        errors.append(f"unsupported weights.source: {source!r}")
+    errors.extend(_validate_block(weights, "weights.", format_version))
+    for section in ("extra_weights", "extra_pull"):
+        blocks = bundle.raw.get(section)
+        if not isinstance(blocks, dict):
+            continue
+        for key in sorted(blocks):
+            block = blocks.get(key)
+            if isinstance(block, dict):
+                errors.extend(
+                    _validate_block(block, f"{section}.{key}.", format_version)
+                )
     return errors

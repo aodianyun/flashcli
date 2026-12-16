@@ -141,8 +141,9 @@ only shows the state and calls the gateway for inference.
   disabled. A forced preload of a resident model returns HTTP 409; unload it first.
 - Progress (bundle sync, runtime, weights) shows the model id,
   phase, byte counts, and percentage; failed checksum downloads retry.
-- Model size = Bundle + that model's runtime + weights. Weights are shared by
-  `source/repo@revision` across bundle versions (totals de-duplicate by weights
+- Model size = Bundle + that model's runtime + weights. Weights are cached per
+  actual source key `store/<source>/<repo>@<revision>-<hash>` and shared across
+  bundle versions that resolve to the same key (totals de-duplicate by weights
   key); each bundle version has its own runtime directory.
 - Settings toggles domestic mirrors through `PATCH /api/v1/settings {"mirror":{"enabled":true}}` and cleans only the shared cache (downloads, base Python, uv, and cached model data from another device or unidentifiable legacy markers). Current model bundle, weights, and runtime cleanup lives on the Models page. The storage panel shows that old-device model data as its own `stale_models` row; because it is already counted in Bundle/weights/runtime, the row is informational and the dialog adds it to the shared-cache size instead of the total.
 

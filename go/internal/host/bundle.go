@@ -176,15 +176,16 @@ func EnsureBundleContext(ctx context.Context, refStr string, quiet, force bool) 
 		return "", "", "", err
 	}
 	if err := flashhub.WriteMarker(bundleDir, map[string]any{
-		"source":      "flashhub",
-		"repo_url":    repoURL,
-		"cache_key":   cacheKey,
-		"env_key":     envKey,
-		"bundle_root": bundleDir,
-		"ref":         refStr,
-		"runtime_id":  runtimeID,
-		"weights_key": weights.StoreKeyFor(m, p.Version),
-		"variant":     variant,
+		"source":       "flashhub",
+		"repo_url":     repoURL,
+		"cache_key":    cacheKey,
+		"env_key":      envKey,
+		"bundle_root":  bundleDir,
+		"ref":          refStr,
+		"runtime_id":   runtimeID,
+		"weights_key":  weights.StoreKeyFor(m, p.Version),
+		"weights_keys": weights.CandidateStoreKeys(m, p.Version, variant),
+		"variant":      variant,
 	}); err != nil {
 		return "", "", "", err
 	}

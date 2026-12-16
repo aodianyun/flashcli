@@ -75,7 +75,6 @@ Hugging Face：
 | `FLASHCLI_PREFER_HF_MIRROR` | `0` | 先试 `hf-mirror.com`。 |
 | `FLASHCLI_NO_MIRROR` | `0` | 关闭镜像回退。 |
 | `FLASHCLI_SKIP_HF_PROBE` | `0` | 不做可达性探测，直接试官方 Hub。 |
-| `FLASHCLI_HF_DOWNLOAD_RETRIES` | `3` | 每端点重试次数（可续传）。 |
 | `FLASHCLI_HF_RETRY_DELAY` | `5` | 重试基础间隔（秒，最多 60s）。 |
 
 ModelScope：
@@ -84,11 +83,12 @@ ModelScope：
 |------|--------|------|
 | `MODELSCOPE_ENDPOINT` | 官方 | ModelScope API 端点（manifest `weights.endpoint` 优先）。 |
 | `MODELSCOPE_API_TOKEN` | 无 | gated 模型令牌。 |
-| `FLASHCLI_MS_DOWNLOAD_RETRIES` | `3` | 下载重试次数。 |
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `FLASHCLI_SKIP_WEIGHTS` | `0` | 跳过权重下载/校验（调试；需已有缓存 checkpoint）。 |
+| `FLASHCLI_WEIGHTS_SOURCE` | `auto` | 多来源权重 block（声明 `alternates`）的下载来源：`auto`、`huggingface` 或 `modelscope`。`auto` 跟随 `mirror.Enabled()`（开启优先 `modelscope`，关闭优先 `huggingface`）；显式值必须匹配该 block 已声明的来源之一。单来源 block 始终使用其唯一来源。不会跨来源自动回退。 |
+| `FLASHCLI_WEIGHTS_DOWNLOAD_RETRIES` | `3` | Hugging Face 与 ModelScope 下载共用的重试次数（可续传）；替代 `FLASHCLI_HF_DOWNLOAD_RETRIES` / `FLASHCLI_MS_DOWNLOAD_RETRIES`。 |
 
 所有来源：
 
@@ -204,7 +204,8 @@ bundle `python_abi` 的解析顺序：
 
 `install.sh --mirror` 和 Windows/Linux FlashServer setup 默认写入
 `~/.flashcli/mirror.env`；Go host 启动时加载（`mirror.Apply`），因此对 bundle
-venv 的 pip、HF 权重下载、GitHub 下载一并生效。桌面开关会重写或删除同一文件。
+venv 的 pip、HF 权重下载、多来源权重选择（`FLASHCLI_WEIGHTS_SOURCE=auto` 时开启优先
+ModelScope、关闭优先 Hugging Face）、GitHub 下载一并生效。桌面开关会重写或删除同一文件。
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|

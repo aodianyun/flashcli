@@ -54,8 +54,7 @@ func modelReady(refStr, label string) error {
 		if !bundleRootUsable(root) {
 			return fmt.Errorf("model %s is not ready: bundle is missing", label)
 		}
-		weightsKey := markerWeightsKey(marker, key, root)
-		ready, _, _, _ := weightsInfo(weightsKey, root, stringValue(marker["variant"]))
+		ready, _, _, _, _ := weightsInfoAny(marker, key, root, stringValue(marker["variant"]))
 		if !ready {
 			return fmt.Errorf("model %s is not ready: weights are incomplete", label)
 		}
@@ -188,7 +187,10 @@ func ListBundleRows() ([]BundleRow, error) {
 	for _, item := range refs {
 		bundleOK := bundleRootUsable(item.BundleRoot)
 		weightsKey := markerWeightsKey(item.Marker, item.CacheKey, item.BundleRoot)
-		weightsOK, source, repo, rev := weightsInfo(weightsKey, item.BundleRoot, item.Variant)
+		weightsOK, hitKey, source, repo, rev := weightsInfoAny(item.Marker, item.CacheKey, item.BundleRoot, item.Variant)
+		if weightsOK && hitKey != "" {
+			weightsKey = hitKey
+		}
 		runtimeID := markerRuntimeID(item.Marker, runtimes)
 		out = append(out, BundleRow{
 			Marker:        item.Marker,
@@ -381,7 +383,7 @@ func staleModelCacheBytes(deviceTag string) int64 {
 		if key != "" {
 			currentBundle[key] = true
 		}
-		if weightsKey := markerWeightsKey(marker, key, stringValue(marker["bundle_root"])); weightsKey != "" {
+		for _, weightsKey := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
 			currentWeights[weightsKey] = true
 		}
 		if runtimeID := markerRuntimeID(marker, runtimes); runtimeID != "" {
@@ -398,10 +400,11 @@ func staleModelCacheBytes(deviceTag string) int64 {
 			seenBundle[key] = true
 			total += dirSize(filepath.Join(paths.Bundles(), filepath.FromSlash(key)))
 		}
-		weightsKey := markerWeightsKey(marker, key, stringValue(marker["bundle_root"]))
-		if weightsKey != "" && !currentWeights[weightsKey] && !seenWeights[weightsKey] {
-			seenWeights[weightsKey] = true
-			total += dirSize(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+		for _, weightsKey := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
+			if weightsKey != "" && !currentWeights[weightsKey] && !seenWeights[weightsKey] {
+				seenWeights[weightsKey] = true
+				total += dirSize(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey)))
+			}
 		}
 		runtimeID := markerRuntimeID(marker, runtimes)
 		if runtimeID != "" && !currentRuntime[runtimeID] && !seenRuntime[runtimeID] {
@@ -594,52 +597,117 @@ func bundleServes(root string) bool {
 }
 
 func markerWeightsKey(marker map[string]any, fallback, bundleRoot string) string {
-	if key := stringValue(marker["weights_key"]); key != "" {
-		return key
+	keys := markerWeightsKeys(marker, fallback, bundleRoot)
+	if len(keys) > 0 {
+		return keys[0]
 	}
-	if !bundleRootUsable(bundleRoot) {
-		return fallback
-	}
-	m, err := manifest.Load(bundleRoot)
-	if err != nil || m.FormatVersion < 4 {
-		return fallback
-	}
-	return weights.StoreKeyFor(m, "")
+	return ""
 }
 
-func weightsInfo(weightsKey, bundleRoot, variant string) (bool, string, string, string) {
+// markerWeightsKeys returns every store key a marker may own: the recorded
+// weights_key (legacy/v3) plus each source-specific key declared by the v4
+// manifest (primary + optional alternate).
+func markerWeightsKeys(marker map[string]any, fallback, bundleRoot string) []string {
+	out := make([]string, 0, 3)
+	seen := map[string]bool{}
+	add := func(key string) {
+		if key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	if key := stringValue(marker["weights_key"]); key != "" {
+		add(key)
+	}
+	switch raw := marker["weights_keys"].(type) {
+	case []any:
+		for _, value := range raw {
+			if s, ok := value.(string); ok {
+				add(s)
+			}
+		}
+	case []string:
+		for _, s := range raw {
+			add(s)
+		}
+	}
+	if bundleRootUsable(bundleRoot) {
+		if m, err := manifest.Load(bundleRoot); err == nil && m.FormatVersion >= 4 {
+			if main, _, _, err := weights.ManifestSpecs(m, stringValue(marker["variant"])); err == nil {
+				for _, c := range main.CandidateSpecs() {
+					add(weights.StoreKeyForSpec(m, "", c))
+				}
+			} else {
+				add(weights.StoreKeyFor(m, ""))
+			}
+		}
+	}
+	if len(out) == 0 && fallback != "" {
+		add(fallback)
+	}
+	return out
+}
+
+func weightsInfoAny(marker map[string]any, fallback, bundleRoot, variant string) (bool, string, string, string, string) {
+	key := markerWeightsKey(marker, fallback, bundleRoot)
 	if !bundleRootUsable(bundleRoot) {
-		return false, "", "", ""
+		return false, key, "", "", ""
 	}
 	m, err := manifest.Load(bundleRoot)
 	if err != nil {
-		return false, "", "", ""
+		return false, key, "", "", ""
 	}
-	return WeightsInfo(m, weightsKey, variant)
+	cached, hitKey, source, repo, rev := weightsInfoForManifest(m, key, variant)
+	return cached, hitKey, source, repo, rev
 }
 
-// WeightsInfo reports whether a bundle's weights are ready in the shared store
-// and returns their source/repo/revision. Both the CLI and flashserver use this
-// function so cache readiness cannot diverge.
+// WeightsInfo reports whether a bundle's weights are ready in any declared
+// source cache and returns the hit source/repo/revision. Both the CLI and
+// flashserver use this function so cache readiness cannot diverge.
 func WeightsInfo(m *manifest.Manifest, weightsKey, variant string) (bool, string, string, string) {
 	if m == nil {
 		return false, "", "", ""
 	}
+	cached, _, source, repo, rev := weightsInfoForManifest(m, weightsKey, variant)
+	return cached, source, repo, rev
+}
+
+// weightsInfoForManifest scans all declared v4 source caches (local-first);
+// v3 keeps the single cache key path.
+func weightsInfoForManifest(m *manifest.Manifest, weightsKey, variant string) (bool, string, string, string, string) {
 	spec, rel, _, err := weights.ManifestSpecs(m, variant)
 	if err != nil {
 		if variant == "" {
-			return markerCached(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey), "checkpoint")), "", "", ""
+			return markerCached(filepath.Join(paths.Models(), filepath.FromSlash(weightsKey), "checkpoint")), weightsKey, "", "", ""
 		}
-		return false, "", "", ""
+		return false, weightsKey, "", "", ""
 	}
 	if rel == "" && m.FormatVersion < 4 {
 		rel = "checkpoint"
 	}
+	if m.FormatVersion >= 4 {
+		candidates := spec.CandidateSpecs()
+		primary := candidates[0]
+		primaryKey := weights.StoreKeyForSpec(m, "", primary)
+		ordered := candidates
+		if o, orderErr := weights.OrderedCandidates(spec); orderErr == nil {
+			ordered = o
+		}
+		for _, c := range ordered {
+			key := weights.StoreKeyForSpec(m, "", c)
+			dir := filepath.Join(paths.Models(), filepath.FromSlash(key), filepath.FromSlash(rel))
+			if weights.IsCached(dir, c) {
+				return true, key, c.Source, c.Repo, c.Revision
+			}
+		}
+		return false, primaryKey, primary.Source, primary.Repo, primary.Revision
+	}
 	dir := filepath.Join(paths.Models(), filepath.FromSlash(weightsKey), filepath.FromSlash(rel))
 	if weights.IsCached(dir, spec) {
-		return true, spec.Source, spec.Repo, spec.Revision
+		return true, weightsKey, spec.Source, spec.Repo, spec.Revision
 	}
-	return false, spec.Source, spec.Repo, spec.Revision
+	return false, weightsKey, spec.Source, spec.Repo, spec.Revision
 }
 
 // WeightsCachedForMarker reports weights readiness for a cached bundle marker.
@@ -649,8 +717,7 @@ func WeightsCachedForMarker(marker map[string]any, fallbackKey string) bool {
 		key = fallbackKey
 	}
 	bundleRoot := stringValue(marker["bundle_root"])
-	weightsKey := markerWeightsKey(marker, key, bundleRoot)
-	cached, _, _, _ := weightsInfo(weightsKey, bundleRoot, stringValue(marker["variant"]))
+	cached, _, _, _, _ := weightsInfoAny(marker, key, bundleRoot, stringValue(marker["variant"]))
 	return cached
 }
 

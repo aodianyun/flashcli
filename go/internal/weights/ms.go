@@ -142,10 +142,7 @@ func downloadModelScope(ctx context.Context, spec Spec, dest string, quiet, reli
 	}
 	base := msBase(spec)
 	headers := msAuthHeaders()
-	maxRetries := envInt("FLASHCLI_MS_DOWNLOAD_RETRIES", 3)
-	if maxRetries < 1 {
-		maxRetries = 1
-	}
+	maxRetries := downloadRetries()
 
 	var attempts []string
 	for _, rev := range msRevisionAttempts(spec.Revision) {
@@ -185,8 +182,9 @@ func downloadModelScope(ctx context.Context, spec Spec, dest string, quiet, reli
 
 func msDownloadOnce(ctx context.Context, base string, spec Spec, dest string, headers http.Header, rev string, quiet bool, relist bool) error {
 	var files []remoteFile
+	oldMan, _ := readRawDownloadManifest(dest)
 	if !relist {
-		if man, ok := readDownloadManifest(dest, spec.Repo); ok {
+		if man, ok := readDownloadManifestFor(dest, spec.Source, spec.Repo); ok {
 			files = manifestFiles(man)
 		}
 	}
@@ -201,8 +199,9 @@ func msDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 	if len(spec.AllowPatterns) > 0 && len(selected) == 0 {
 		return fmt.Errorf("no files in %s matched allow_patterns %v", spec.Repo, spec.AllowPatterns)
 	}
-	// Expected set first: interrupted downloads stay resumable.
-	if err := writeDownloadManifest(dest, spec.Repo, rev, selected); err != nil {
+	// Expected set first: drop mismatched files/partials, stay resumable.
+	cleanupMismatchedDownload(dest, spec.Source, spec.Repo, oldMan, selected)
+	if err := writeDownloadManifestFor(dest, spec.Source, spec.Repo, rev, selected); err != nil {
 		return err
 	}
 	if len(manifestMissing(dest, selected)) == 0 {

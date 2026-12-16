@@ -4805,7 +4805,7 @@ impl App {
                     let mut checked = state.unwrap_or(false);
                     let changed = ui
                         .add_enabled_ui(can_edit, |ui| {
-                            ui.checkbox(&mut checked, "使用国内镜像（pip / HuggingFace / GitHub）")
+                            ui.checkbox(&mut checked, "使用国内镜像（pip / HuggingFace / ModelScope / GitHub）")
                         })
                         .inner
                         .changed();
@@ -4814,7 +4814,7 @@ impl App {
                     }
                     ui.label(
                         egui::RichText::new(
-                            "pip 使用阿里云，HuggingFace 使用 hf-mirror，GitHub 使用 gh-proxy / Gitee；修改后新下载立即生效。",
+                            "pip 使用阿里云，HuggingFace 使用 hf-mirror，多来源权重优先 ModelScope，GitHub 使用 gh-proxy / Gitee；修改后新下载立即生效。",
                         )
                         .weak()
                         .small(),
