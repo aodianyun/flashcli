@@ -430,6 +430,23 @@ func printWeightsSpec(out interface{ Write([]byte) (int, error) }, indent string
 	if spec.RequireNormStats {
 		fmt.Fprintf(out, "%srequire_norm_stats: true\n", indent)
 	}
+	if spec.Alternate != nil {
+		fmt.Fprintf(out, "%salternates:\n", indent)
+		printWeightSource(out, indent+"  ", *spec.Alternate)
+	}
+}
+
+func printWeightSource(out interface{ Write([]byte) (int, error) }, indent string, spec weights.Spec) {
+	fmt.Fprintf(out, "%ssource: %s\n", indent, spec.Source)
+	if spec.Repo != "" {
+		fmt.Fprintf(out, "%srepo: %s\n", indent, spec.Repo)
+	}
+	if spec.Revision != "" {
+		fmt.Fprintf(out, "%srevision: %s\n", indent, spec.Revision)
+	}
+	if spec.Endpoint != "" {
+		fmt.Fprintf(out, "%sendpoint: %s\n", indent, spec.Endpoint)
+	}
 }
 
 func printExtraWeights(out interface{ Write([]byte) (int, error) }, indent string, extras map[string]weights.Spec) {

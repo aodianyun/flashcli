@@ -113,7 +113,7 @@ func Download(ctx context.Context, spec Spec, dest string, quiet, verifyRemote b
 const incompleteMarker = ".flashcli_download.incomplete"
 
 func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRemote bool, download func(relist bool) error) error {
-	man, hasManifest := readDownloadManifest(dest, spec.Repo)
+	man, hasManifest := readDownloadManifestFor(dest, spec.Source, spec.Repo)
 	marker := filepath.Join(dest, incompleteMarker)
 	// A manifest file that cannot be parsed (or belongs to another repo) must
 	// not be mistaken for a legacy cache: force a fresh listing.
@@ -153,7 +153,7 @@ func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRe
 	if !bundleWeightsReady(dest, spec) {
 		// The download itself may be complete while the bundle's readiness
 		// rules fail; the marker describes download state, so clear it.
-		if man, ok := readDownloadManifest(dest, spec.Repo); ok && len(manifestMissing(dest, manifestFiles(man))) == 0 {
+		if man, ok := readDownloadManifestFor(dest, spec.Source, spec.Repo); ok && len(manifestMissing(dest, manifestFiles(man))) == 0 {
 			_ = os.Remove(marker)
 		}
 		return fmt.Errorf("bundle weight requirements not met in %s: check require_norm_stats / allow_patterns / require_any_patterns against the downloaded files", dest)
@@ -183,7 +183,7 @@ func IsCached(dest string, spec Spec) bool {
 	if fileExists(filepath.Join(dest, incompleteMarker)) {
 		return false
 	}
-	if man, ok := readDownloadManifest(dest, spec.Repo); ok {
+	if man, ok := readDownloadManifestFor(dest, spec.Source, spec.Repo); ok {
 		if len(manifestMissing(dest, manifestFiles(man))) != 0 {
 			return false
 		}
@@ -544,4 +544,14 @@ func retryDelay(attempt int) time.Duration {
 		d = 60 * time.Second
 	}
 	return d
+}
+
+// downloadRetries is the single retry count shared by HuggingFace and
+// ModelScope downloads.
+func downloadRetries() int {
+	n := envInt("FLASHCLI_WEIGHTS_DOWNLOAD_RETRIES", 3)
+	if n < 1 {
+		n = 1
+	}
+	return n
 }

@@ -399,21 +399,27 @@ engine 模式进入 entry 前注入的环境变量；值可用 `{models_dir}`、
   "source": "huggingface",
   "repo": "lerobot/pi05_libero_finetuned_v044",
   "revision": "0123456789abcdef0123456789abcdef01234567",
+  "alternates": {
+    "source": "modelscope",
+    "repo": "lerobot/pi05_libero_finetuned_v044",
+    "revision": "89abcdef0123456789abcdef0123456789abcdef"
+  },
   "require_norm_stats": true
 }
 ```
 
 | 字段 | 说明 |
 |------|------|
-| `source` | `huggingface` 或 `modelscope` |
+| `source` | `huggingface` 或 `modelscope`（主来源；兼容旧 host） |
 | `repo` / `revision` | 模型 id + **完整 40 位 commit SHA（发布强制）** |
+| `alternates` | 可选的**单个对象**，声明互补的另一个平台；仅 format_version 4 支持。存在时主来源与 `alternates` 必须恰好一个是 `huggingface`、一个是 `modelscope`（不能同 source、不能是数组）。筛选与就绪字段共享；两边各自可写 `repo`、`revision`（省略默认 `main`）和可选 `endpoint`。 |
 | `allow_patterns` | 可选文件筛选；省略表示全量 |
 | `require_norm_stats` | VLA 需要 norm stats 时设 `true` |
 | `weights_dir` | 可选相对子目录；**默认不设置** |
 
-`weights_dir` 不设置时，主权重使用共享 weights store 根目录。key 由 `source + repo + revision` 派生（可读目录 + hash），相同权重共享、不同 revision 不冲突。
+主来源与 `alternates` 是同级下载来源。缓存目录按**实际选中的来源**计算（`source + repo + revision` 可读目录 + hash），位于 `~/.flashcli/models/store/<source>/...`；`extra_weights` 默认落在选中主权重 store 下的 `extra/<key>/`。拉取前会先检查所有已声明来源的本地缓存，命中任意完整可用缓存就直接使用（离线、不受镜像状态影响）；只有全部未命中才选择来源：优先 `FLASHCLI_WEIGHTS_SOURCE`（默认 `auto`；显式 `huggingface`/`modelscope` 必须匹配该多来源 block 已声明的来源，单来源 block 始终使用其唯一来源），`auto` 时看国内镜像开关（`mirror.Enabled()` 开启优先 ModelScope，关闭优先 Hugging Face）。选中的来源失败只重试，不会自动回退到另一个来源。
 
-**发布强制：** `weights.revision` 必须是不可变的完整 commit SHA；`main`、`master`、分支名和移动 tag 都不允许用于已发布 bundle。固定用于验证的那个 commit，保证缓存权重与发布 bundle 可复现。`extra_weights.*.revision` 同样适用。
+**发布强制：** 主来源和 `alternates` 的 `revision` 都必须是不可变的完整 commit SHA；`main`、`master`、分支名和移动 tag 都不允许用于已发布 bundle。固定用于验证的 commit，保证缓存权重与发布 bundle 可复现。`extra_weights.*.revision` 同样适用。发布方必须实际验证每个已声明来源可拉取（例如分别用 `FLASHCLI_WEIGHTS_SOURCE=huggingface` 和 `modelscope` 各 pull 一次）；`flashcli bundle validate` 只做静态格式检查。
 
 新 v4 bundle 除非需要兼容旧布局，不要设 `weights_dir: "checkpoint"`。
 
@@ -433,11 +439,16 @@ engine 模式进入 entry 前注入的环境变量；值可用 `{models_dir}`、
 | 字段 | 说明 |
 |------|------|
 | `source` / `repo` / `revision` | sidecar 仓库坐标；`revision` 必须是完整不可变 commit SHA |
+| `alternates` | 与 `weights` 相同的单个互补来源对象规则（可选，format_version 4） |
 | `allow_patterns` / `require_any_patterns` | 下载/就绪筛选 |
 | `weights_dir` | 可选相对路径；**默认 `extra/<key>`**（相对主 weights store） |
 | `require_norm_stats` | 可选就绪条件 |
 
 `weights_dir` 必须是相对路径，不能含 `..`。
+
+### 3.7.1 `defaults.extra_pull`
+
+`extra_pull` 的条目支持与 `weights` / `extra_weights` 相同的可选 `alternates` 对象；同样先检查所有声明来源的本地缓存，再按 `FLASHCLI_WEIGHTS_SOURCE` / 镜像规则选择来源。
 
 ### 3.8 `defaults.run_options` / `defaults.serve_options`
 
@@ -716,8 +727,9 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 - [ ] bundle 根、`lib/`、`flash_rt/` 内无 stray `.so`
 - [ ] `flash_rt/` 可选。位于 bundle 根时对所有 environment 公共；位于 runtime 目录内时属于该 environment
 - [ ] `dist/flashcli-bundle.json` 有 `build.sources[]`（`name` + `source` + `commit`）；所有 environment 使用同一组 sources
-- [ ] 所有 `weights` / `extra_weights` 的 revision 都是完整不可变 commit SHA（禁止 `main`/`master`/分支/tag）
-- [ ] `flashcli bundle validate` 通过
+- [ ] 所有 `weights` / `alternates` / `extra_weights` 的 revision 都是完整不可变 commit SHA（禁止 `main`/`master`/分支/tag）
+- [ ] 若存在 `alternates`，它是单个互补平台对象（一个 `huggingface` + 一个 `modelscope`），且两个声明来源都已用 `FLASHCLI_WEIGHTS_SOURCE=<source>` 实际拉取验证
+- [ ] `flashcli bundle validate` 通过（仅静态格式检查）
 - [ ] engine 模式：`model` 视为不透明字段；bundle 不得用 `model_id` 校验（见 §4.3.1）
 - [ ] 支持精度动态切换的 bundle 声明 `accuracy_level` / `--accuracy-level`（见 §2.7）
 - [ ] 在目标 GPU 上 smoke `flashcli run` / `serve`

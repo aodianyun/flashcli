@@ -95,7 +95,8 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
   HTTP 409，需先卸载。
 - 进度（Bundle 同步、运行时、权重）显示 model id、阶段、字节数和百分比；校验失败的
   下载会自动重试。
-- 模型大小 = Bundle + 该模型运行时 + 权重。权重按 `source/repo@revision` 跨版本共享
+- 模型大小 = Bundle + 该模型运行时 + 权重。权重按实际来源 key
+  `store/<source>/<repo>@<revision>-<hash>` 缓存，解析到同一 key 的 bundle 版本共享
   （合计按权重 key 去重）；每个 bundle 版本有独立的运行时目录。
 - 设置中通过 `PATCH /api/v1/settings {"mirror":{"enabled":true}}` 切换国内镜像，
   并只清理共享缓存（下载缓存、基础 Python、uv，以及旧设备或无法识别旧 marker 的模型

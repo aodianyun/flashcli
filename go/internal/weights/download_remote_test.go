@@ -243,7 +243,7 @@ func TestDownloadRemotePullRelistsCompleteManifest(t *testing.T) {
 // The expected set must be persisted before file transfer: a failed download
 // still leaves a resumable manifest.
 func TestHuggingFaceWritesManifestBeforeDownload(t *testing.T) {
-	t.Setenv("FLASHCLI_HF_DOWNLOAD_RETRIES", "1")
+	t.Setenv("FLASHCLI_WEIGHTS_DOWNLOAD_RETRIES", "1")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/api/models/repo/tree/"):

@@ -57,9 +57,10 @@ func RemoveCachedRef(ref string) (RemoveResult, error) {
 				_ = os.Remove(filepath.Join(bundleDir, flashhub.MarkerName))
 			}
 		}
-		weightsKey := markerWeightsKey(marker, key, stringValue(marker["bundle_root"]))
-		if weightsKey != "" && sharedWeights[weightsKey] {
-			res.SharedWeights = true
+		for _, weightsKey := range markerWeightsKeys(marker, key, stringValue(marker["bundle_root"])) {
+			if weightsKey != "" && sharedWeights[weightsKey] {
+				res.SharedWeights = true
+			}
 		}
 		if runtimeID := markerRuntimeID(marker, rtIndex); runtimeID != "" && sharedRuntimes[runtimeID] {
 			res.SharedRuntime = true

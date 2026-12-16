@@ -2086,11 +2086,11 @@ components:
         runtime_id: { type: string, description: Per-bundle/version runtime directory id }
         runtime_bytes: { type: integer, format: int64, description: Allocated bytes of this model's runtime directory }
         weights_bytes: { type: integer, format: int64 }
-        weights_key: { type: string, description: Shared source/repo@revision store key }
+        weights_key: { type: string, description: Store key of the ready weights (source-specific source/repo@revision-hash); falls back to the preferred/primary key when missing }
         directory: { type: string }
-        weights_source: { type: string }
-        weights_repo: { type: string }
-        weights_revision: { type: string }
+        weights_source: { type: string, description: Source hub of the ready weights cache }
+        weights_repo: { type: string, description: Repo of the ready weights source }
+        weights_revision: { type: string, description: Revision of the ready weights source }
         preload:
           type: string
           enum: [absent, preloading, preloaded, unloading]

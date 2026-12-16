@@ -59,7 +59,7 @@ host 先匹配精确 `environments.<env>` key；没有精确匹配时，再按 f
 
 > 仅原生 bundle（`defaults.entry.kind = native-abi|native-exec`）省略 `run.py`/`serve.py` 与 `flash_rt/`；C 库放在选中的 runtime 目录（例如 `runtime/<runtime-dir>/substrate/`）。
 
-权重不在 bundle 内。v4 使用按 `source + repo + revision` 派生的共享 store（通常在 `~/.flashcli/models/store/...`）；extra weights 默认 `<store>/extra/<key>/`。
+权重不在 bundle 内。v4 对每个声明的来源使用按 `source + repo + revision` 派生的独立 store（通常在 `~/.flashcli/models/store/<source>/...`）；manifest 可选声明 `alternates`（与主来源互补的另一个 `huggingface`/`modelscope` 平台）。拉取时先检查所有来源的本地缓存并复用任意可用缓存；否则按 `FLASHCLI_WEIGHTS_SOURCE` / 国内镜像开关选择来源下载。extra weights 默认在选中主 store 的 `extra/<key>/` 下。
 
 ## 终端用户运行时流程
 

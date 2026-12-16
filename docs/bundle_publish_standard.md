@@ -417,21 +417,27 @@ Engine-mode environment variables applied before the entry runs. Values may use 
   "source": "huggingface",
   "repo": "lerobot/pi05_libero_finetuned_v044",
   "revision": "0123456789abcdef0123456789abcdef01234567",
+  "alternates": {
+    "source": "modelscope",
+    "repo": "lerobot/pi05_libero_finetuned_v044",
+    "revision": "89abcdef0123456789abcdef0123456789abcdef"
+  },
   "require_norm_stats": true
 }
 ```
 
 | Field | Description |
 |-------|-------------|
-| `source` | `huggingface` or `modelscope` |
+| `source` | `huggingface` or `modelscope` (primary source; kept compatible with older hosts) |
 | `repo` / `revision` | Model id + **full 40-character commit SHA (required for releases)** |
+| `alternates` | Optional **single object** naming the complementary hub; only supported on format_version 4. When present, primary and alternate MUST be one `huggingface` and one `modelscope` (no duplicate source, no array). Shared filters/readiness fields apply to both; each side may set its own `repo`, `revision` (omitted defaults to `main`), and optional `endpoint`. |
 | `allow_patterns` | Optional file filter; omit for the full repo |
 | `require_norm_stats` | Set `true` for VLA policies that need norm stats |
 | `weights_dir` | Optional relative subdirectory; **default is unset** |
 
-When `weights_dir` is unset, the main weights use the shared weights-store root. The key is derived from `source + repo + revision` (readable dir + hash), so identical weights share a directory and different revisions never collide.
+Primary and `alternates` are peer download sources. The cache directory is keyed by the **actually selected** source (`source + repo + revision` readable dir + hash) under `~/.flashcli/models/store/<source>/...`; extra weights default to `<store>/extra/<key>/` under the selected main store. Local cache lookup checks every declared source first and reuses any complete ready cache (offline), regardless of mirror state. Only when none is cached does the host select a source: `FLASHCLI_WEIGHTS_SOURCE` (`auto` default; explicit `huggingface`/`modelscope` must match a source declared by that multi-source block, while single-source blocks always use their only source) or, for `auto`, the domestic-mirror switch (`mirror.Enabled()` on prefers ModelScope, off prefers Hugging Face). A failed source is retried only; the host does **not** fall back to the other source.
 
-**Release requirement:** `weights.revision` MUST be an immutable full commit SHA. `main`, `master`, branch names, and moving tags are invalid for a published bundle. Pin the exact commit used for validation so the cached weights and the published bundle stay reproducible. `extra_weights.*.revision` follows the same rule.
+**Release requirement:** every primary and alternate `revision` MUST be an immutable full commit SHA. `main`, `master`, branch names, and moving tags are invalid for a published bundle. Pin the exact commit used for validation so the cached weights and the published bundle stay reproducible. `extra_weights.*.revision` follows the same rule. Publishers must verify every declared source is actually fetchable (for example pull once with `FLASHCLI_WEIGHTS_SOURCE=huggingface` and once with `modelscope`); `flashcli bundle validate` only checks static format.
 
 Do not set `weights_dir: "checkpoint"` for new v4 bundles unless an explicit layout is required.
 
@@ -451,11 +457,16 @@ Do not set `weights_dir: "checkpoint"` for new v4 bundles unless an explicit lay
 | Field | Description |
 |-------|-------------|
 | `source` / `repo` / `revision` | Sidecar repo coordinates; `revision` must be a full immutable commit SHA |
+| `alternates` | Same single-object complementary-hub rule as `weights` (optional, format_version 4) |
 | `allow_patterns` / `require_any_patterns` | Download/readiness filters |
 | `weights_dir` | Optional relative path; **default `extra/<key>`** under the main weights store |
 | `require_norm_stats` | Optional readiness condition |
 
 `weights_dir` must be relative and must not contain `..`.
+
+### 3.7.1 `defaults.extra_pull`
+
+`extra_pull` entries accept the same optional `alternates` object as `weights` / `extra_weights`; local cache is checked across all declared sources before selecting one with the same `FLASHCLI_WEIGHTS_SOURCE` / mirror rules.
 
 ### 3.8 `defaults.run_options` / `defaults.serve_options`
 
@@ -734,8 +745,9 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 - [ ] No stray `.so` at bundle root, under `lib/`, or inside `flash_rt/`
 - [ ] `flash_rt/` is optional. If present at the bundle root it is common to all environments; if per-environment it lives inside that runtime directory
 - [ ] `build.sources[]` present with `name` + `source` + `commit`; all environments use the same sources
-- [ ] Every `weights` and `extra_weights` revision is a full immutable commit SHA (no `main`/`master`/branch/tag)
-- [ ] `flashcli bundle validate` passes
+- [ ] Every `weights`, `alternates`, and `extra_weights` revision is a full immutable commit SHA (no `main`/`master`/branch/tag)
+- [ ] If `alternates` is present it is a single complementary hub object (one `huggingface` + one `modelscope`), and both declared sources were pulled successfully with `FLASHCLI_WEIGHTS_SOURCE=<source>`
+- [ ] `flashcli bundle validate` passes (static format only)
 - [ ] Engine mode: `model` is opaque; the bundle never validates it against `model_id` (see §4.3.1)
 - [ ] Bundles that support dynamic precision switching declare `accuracy_level` / `--accuracy-level` (see §2.7)
 - [ ] Smoke `flashcli run` / `serve` on the target GPU

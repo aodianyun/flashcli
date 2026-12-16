@@ -327,7 +327,7 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 ├── cache/uv/                # uv 包缓存（默认 UV_CACHE_DIR）
 ├── tools/uv/<version>/      # 已供给的 uv 二进制
 ├── tools/m314dl/<version>/  # 已供给的 m314dl 下载加速器
-└── models/store/<source>/<repo>@<revision>-<hash>/     # v4 共享权重 store +
+└── models/store/<source>/<repo>@<revision>-<hash>/     # v4 按实际来源共享的权重 store +
                                                        #   .flashcli_download.json / .flashcli_download.incomplete
 ```
 

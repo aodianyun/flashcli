@@ -403,7 +403,7 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
 ├── cache/uv/                # uv package cache (default UV_CACHE_DIR)
 ├── tools/uv/<version>/      # provisioned uv binaries
 ├── tools/m314dl/<version>/  # provisioned m314dl download accelerator
-└── models/store/<source>/<repo>@<revision>-<hash>/     # v4 shared weights store +
+└── models/store/<source>/<repo>@<revision>-<hash>/     # v4 shared per-selected-source weights store +
                                                        #   .flashcli_download.json / .flashcli_download.incomplete
 ```
 

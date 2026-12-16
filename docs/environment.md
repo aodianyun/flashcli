@@ -82,7 +82,6 @@ Hugging Face:
 | `FLASHCLI_PREFER_HF_MIRROR` | `0` | Try `hf-mirror.com` before official Hub. |
 | `FLASHCLI_NO_MIRROR` | `0` | Disable mirror fallback. |
 | `FLASHCLI_SKIP_HF_PROBE` | `0` | Try official Hub without the short reachability probe. |
-| `FLASHCLI_HF_DOWNLOAD_RETRIES` | `3` | Retries per endpoint (resumes partial files). |
 | `FLASHCLI_HF_RETRY_DELAY` | `5` | Base delay (s) between retries (capped at 60s). |
 
 ModelScope:
@@ -91,11 +90,12 @@ ModelScope:
 |----------|---------|-------------|
 | `MODELSCOPE_ENDPOINT` | official | ModelScope API endpoint (manifest `weights.endpoint` overrides). |
 | `MODELSCOPE_API_TOKEN` | none | Token for gated models. |
-| `FLASHCLI_MS_DOWNLOAD_RETRIES` | `3` | Download retries. |
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FLASHCLI_SKIP_WEIGHTS` | `0` | Skip weight download/ensure (debug; requires a cached checkpoint). |
+| `FLASHCLI_WEIGHTS_SOURCE` | `auto` | Download source for a multi-source weights block (`alternates`): `auto`, `huggingface`, or `modelscope`. `auto` follows `mirror.Enabled()` (on prefers `modelscope`, off prefers `huggingface`); an explicit value must match one of the block's declared sources. Single-source blocks always use their only declared source. No cross-source fallback. |
+| `FLASHCLI_WEIGHTS_DOWNLOAD_RETRIES` | `3` | Retry count shared by Hugging Face and ModelScope downloads (resumes partial files); replaces `FLASHCLI_HF_DOWNLOAD_RETRIES` / `FLASHCLI_MS_DOWNLOAD_RETRIES`. |
 
 All sources:
 
@@ -215,8 +215,10 @@ satisfies `python_abi=312`.
 
 `install.sh --mirror` and the Windows/Linux FlashServer setup write
 `~/.flashcli/mirror.env` by default; the Go host loads it at startup
-(`mirror.Apply`), so it applies to bundle venv pip, HF weight downloads, and
-GitHub downloads. The desktop toggle rewrites/removes the same file.
+(`mirror.Apply`), so it applies to bundle venv pip, HF weight downloads,
+multi-source weight selection when `FLASHCLI_WEIGHTS_SOURCE=auto` (on prefers
+ModelScope, off prefers Hugging Face), and GitHub downloads. The desktop toggle
+rewrites/removes the same file.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
