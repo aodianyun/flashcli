@@ -369,7 +369,7 @@ func probeNVMLDynamic(ctx context.Context, static []Device) ([]Device, error) {
 // nvmlMemoryUnavailable reports whether an NVML memory call means "no dedicated
 // memory exposed" (unified-memory SoC) rather than a broken device.
 func nvmlMemoryUnavailable(ret int32) bool {
-	return ret == 3 || ret == 12 // NVML_ERROR_NOT_SUPPORTED / FUNCTION_NOT_FOUND
+	return ret == 3 || ret == 13 // NVML_ERROR_NOT_SUPPORTED / FUNCTION_NOT_FOUND
 }
 
 // ProbeNVML returns a fresh NVIDIA device snapshot through NVML. It is exported
