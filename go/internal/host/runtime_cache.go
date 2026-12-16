@@ -282,7 +282,7 @@ func EnsureRuntimeCache(m *manifest.Manifest, version string) (RuntimeCacheStatu
 	}
 	if needed > 0 {
 		free, err := runtimeCacheDiskFree(dir)
-		if err == nil && free > 0 && needed > free {
+		if err == nil && needed > free {
 			return status, fmt.Errorf("not enough disk space for runtime cache in %s: require %s, %s free (free space or point FLASHCLI_HOME at another disk)",
 				dir, progress.FormatBytes(needed), progress.FormatBytes(free))
 		}
