@@ -95,7 +95,10 @@ line:
 
 `load_ms` is the bundle's `load()`; `activate_ms` includes the bundle Python
 stack check. The daemon's `sched start ... outcome=ready elapsed_ms` adds the
-readiness poll on top of `total_ms`.
+readiness poll on top of `total_ms`. Bundle startup-cache hit/miss log lines
+(entry path and timing) are specified in
+[bundle_publish_standard.md](bundle_publish_standard.md) §4.7; their time is
+included in `load_ms`.
 
 ## 3. Testing the log contract
 

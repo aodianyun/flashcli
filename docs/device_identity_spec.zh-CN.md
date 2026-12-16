@@ -162,8 +162,9 @@ flashcli/flashserver 升级不会重新下载或让现有缓存整体过期。`b
   `cache clean`/`stale_models`、`flashcli bundle clean --all` 或 orphan 清理删除。
 - 其他 device tag 的缓存对当前设备隐藏，计入 `stale_models`，并由同一缓存清理目标删除；
   仍被当前设备引用的共享资产保留。派生运行时缓存（`models/derived/`）不会被共享缓存
-  clean 删除；它们在 marker 被移除后由模型 clean、`bundle clean --all` 或
-  `flashcli bundle clean --orphans` 清理。
+  clean 删除；它们可由模型 clean、定向 `bundle clean --runtime-cache` / API
+  `parts: ["runtime_cache"]` 或 `bundle clean --all` 清理；`flashcli bundle clean
+  --orphans` 也会在 marker 消失后清理它们。
 
 只有显式 preload/run 未命中或 resync（`refresh=true`）才会向 FlashHub 请求新解析。满足
 bundle readiness 的完整缓存在升级后仍可离线工作。

@@ -416,8 +416,9 @@ GPU id、`CUDA_VISIBLE_DEVICES` 或 placement 策略，这些由 host 决定。
 - bundle 拥有**全部**缓存内部逻辑：目录布局、entry key、schema/版本、锁、原子暂存/提交、marker、校验、旧条目清理，以及所有预处理（量化/校准/转换等）。host 不读取或修改内部文件。
 - host 在 pull/preload/run/serve 准入时计算当前派生大小与 `needed = max(0, capacity_bytes - current_bytes)`，要求缓存父目录至少有 `needed` 的空闲空间。实际大小超过 `capacity_bytes` 只产生警告/状态（`over_capacity`）：host 绝不因超预算拒绝下一次运行/预加载，也绝不自动删除或做 LRU 淘汰。
 - bundle 只应在 `FLASHCLI_CACHE_DIR` 内写入/删除；缺少 `FLASHCLI_CACHE_DIR` 表示旧 host 不支持持久缓存，除明确要求新版 host 外应继续无缓存运行。
-- 清理是显式的并复用模型缓存清理：模型 clean / `bundle clean --all` 删除派生根目录；`bundle clean --runtime-cache` 或 API `parts: ["runtime_cache"]` 只删除派生缓存；共享缓存 clean 不会触碰它。bundle 代码属于可信代码；host 路径检查是约定与清理边界，不是 OS 沙箱。
-- 可选 Python helper：`flashcli_bundle.cache.cache_dir()`（别名 `runtime_cache_dir()`）、`cache_capacity_bytes()`、包含关系检查与安全删除 helper。
+- 清理是显式的并复用模型缓存清理：模型 clean / `bundle clean --all` 删除派生根目录；`bundle clean --runtime-cache` 或 API `parts: ["runtime_cache"]` 只删除派生缓存；`bundle clean --orphans` 删除没有可用 bundle marker 的派生缓存；共享缓存 clean 不会触碰它。
+- host 路径检查强制 `$FLASHCLI_MODELS_DIR/derived/` 下的规范包含关系：缓存路径及其父目录必须是真实目录（不允许 symlink 逃逸或路径穿越），清理也只删除被包含的目录。bundle 代码属于可信代码；这些检查是包含/清理边界，不是 OS 沙箱。
+- 可选 Python helper：`flashcli_bundle.cache.cache_dir()`（别名 `runtime_cache_dir()`）、`cache_capacity_bytes()`（别名 `runtime_cache_capacity_bytes()`）、`runtime_cache_contains()` 与 `safe_remove_runtime_cache_path()`。
 
 ### 3.5 `defaults.env`
 
@@ -706,7 +707,7 @@ bundle 必须尽量缩短加载/启动时间，并**不得**在每次加载时�
 - **可复用启动产物必须持久化。** 任何由 bundle 声明输入确定性派生、且耗时不可忽略的加载/启动步骤，都必须把产物写入 `FLASHCLI_CACHE_DIR`（`defaults.runtime_cache`，§3.4.3），并在后续运行中从缓存加载。示例：量化/校准/旋转/转换/融合/打包后的 checkpoint 权重；派生的 tokenizer/processor/索引表；昂贵的 kernel/调优选择结果；模型特有的序列化预处理产物。请求输出与持久化 job 存储不得放入该目录（§3.4.3）。
 - **缓存命中必须跳过预处理。** 存在匹配缓存项且通过轻量校验时，bundle 必须直接加载派生产物，**不得**再次进入生成/预处理路径、重新计算产物或覆盖它。任一 key 输入变化时，校验必须拒绝陈旧/不兼容项。
 - **完整缓存 key。** 缓存 key 材料必须覆盖所有可能改变派生产物的输入：schema/版本、来源身份（权重 `source`/`repo`/`revision`）、bundle 名/版本、预处理代码版本、相关选项/参数，以及目标硬件/runtime env key。将 key 材料（例如 `key.json`）保存在条目内用于排查。未纳入 key 的输入不得影响结果。
-- **原子缓存契约。** 布局、key、marker 和校验归 bundle 所有。缓存元数据必须包含上述完整 key 材料，并能检测截断/部分写入（如大小/校验和）。写入必须在 `FLASHCLI_CACHE_DIR` 内使用临时路径暂存，最后写入完整性 marker，再原子 rename；并发写必须串行化（锁或单写者纪律），或使用 create-or-reuse 原子 rename，使竞争失败者丢弃临时副本并使用已有条目。部分/临时项绝不能被当作命中。bundle 必须清理旧 schema 与临时项。存在 `FLASHCLI_CACHE_CAPACITY_BYTES` 时写入需自限；旧 host 缺少 `FLASHCLI_CACHE_DIR` 时回退到无缓存启动。
+- **原子缓存契约。** 布局、key、marker 和校验归 bundle 所有。缓存元数据必须包含上述完整 key 材料，并能检测截断/部分写入（如大小/校验和）。写入必须在 `FLASHCLI_CACHE_DIR` 内使用临时路径暂存，最后写入完整性 marker，再原子 rename；并发写必须串行化（锁或单写者纪律），或使用 create-or-reuse 原子 rename，使竞争失败者丢弃临时副本并使用已有条目。部分/临时项绝不能被当作命中。bundle 必须清理旧 schema 与临时项。存在 `FLASHCLI_CACHE_CAPACITY_BYTES` 时通过替换/清理自身旧条目来自限写入，而不能依赖 host 淘汰；超出预算仅警告，本身不得导致启动失败。旧 host 缺少 `FLASHCLI_CACHE_DIR` 时回退到无缓存启动，除非 bundle 明确要求更新版 host（§3.4.3）。
 - **缓存失败不得导致 `load()` 或启动失败。** 损坏、不可读或不兼容条目记录日志、视为未命中、从源重建并替换。新条目保存失败（只读文件系统、磁盘满、权限错误）时记录日志并继续使用内存结果提供服务。
 - **启动缓存可观测性。** 每次启动缓存查询输出一行 hit/miss 日志，包含条目路径与耗时：命中包含加载路径与加载耗时；未命中包含生成/校准耗时与保存路径。engine 模式 serve 时该耗时计入 `startup phase=infer_prepare` 的 `load_ms`（[logging_standard.zh-CN.md](logging_standard.zh-CN.md)）。
 - **优先发布预量化/预准备权重。** 当量化、校准或其他确定性预处理可提前完成并作为预量化/prepared 权重发布时，应优先发布；目标主机启动期缓存仅作为必须在目标主机上派生时的回退方案。
