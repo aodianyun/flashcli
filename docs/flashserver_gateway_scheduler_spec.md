@@ -587,14 +587,21 @@ Optional:
 1. Enumerate visible devices: NVIDIA dGPUs via in-process NVML (with a
    `nvidia-smi` process fallback), AMD GPUs via sysfs plus
    `amd-smi`/`rocminfo` on native Linux, and CPU/RAM via the host/cgroup
-   limits. Dynamic memory is read fresh for every placement decision; static
-   GPU metadata (identity, total memory, compute capability, driver/runtime
-   tags) is cached with a bounded refresh TTL and invalidated when a dynamic
-   probe sees device changes or fails. The scheduler, device API, GPU status,
-   and telemetry sampler, and preflight host-identity detection share the same
-   GPU probe module. Static GPU metadata caching/invalidation lives inside that
-   module; callers must not add another GPU cache. AMD WSL and Windows-native
-   execution are out of scope.
+   limits. The `gpu` module is the single compute-resource probe: it also owns
+   the host memory snapshot (`gpu.HostMemory`, cgroup-limited `MemTotal` /
+   `MemAvailable`) used by both unified-memory device views and the CPU/RAM
+   view. A device whose memory query reports unavailable/unsupported memory
+   (for example NVML `NOT_SUPPORTED` or `nvidia-smi` `[N/A]`/`Not Supported` on
+   NVIDIA GB10/Grace-class or other unified-memory SoCs) is classified as
+   `unified_memory` and kept, instead of being dropped or falling back to CPU.
+   Dynamic memory is read fresh for every placement decision; static GPU
+   metadata (identity, total memory, compute capability, driver/runtime tags)
+   is cached with a bounded refresh TTL and invalidated when a dynamic probe
+   sees device changes or fails. The scheduler, device API, GPU status, and
+   telemetry sampler, and preflight host-identity detection share the same GPU
+   probe module. Static GPU metadata caching/invalidation lives inside that
+   module; callers must not add another GPU cache or another host-memory
+   probe. AMD WSL and Windows-native execution are out of scope.
 2. Build runtime-compatible candidates for each device and the CPU. A device
    only matches a cell with the same vendor and accelerator architecture (for
    example `gfx1151` never runs a `gfx942` cell).
@@ -604,9 +611,17 @@ Optional:
    conservative 6144 MiB floor when `min_vram_mib` is absent
    (`FLASHCLI_VRAM_HEADROOM_MIB=0` disables the reservation). Reservation is
    all-or-nothing.
-   - On an AMD APU/unified-memory device, the device budget is
-     `VRAM total + GTT total`; `min_vram_mib` is the usable model memory.
-     `min_ram_mib` is only an admission requirement for CPU placement.
+   - Unified-memory devices (integrated SoCs/APUs such as NVIDIA
+     GB10/Grace-class and AMD APUs) have no dedicated VRAM; their device budget
+     is the shared host memory pool from `gpu.HostMemory`: cgroup-limited
+     `MemTotal` as total and `MemAvailable` as free, with
+     `unified_memory: true`. Multiple unified GPUs on one SoC share that pool,
+     so their requirements accumulate; `min_vram_mib` is the usable shared-pool
+     model memory. The unified GPU device row and the CPU/RAM row are two views
+     of the same physical pool, not additive resources: a starting resident's
+     reservation is subtracted once from the shared pool (both views), while
+     dedicated GPUs keep independent per-device reservations. `min_ram_mib` is
+     only an admission requirement for CPU placement.
    - Device isolation uses `CUDA_VISIBLE_DEVICES` for NVIDIA and
      `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES` for AMD.
 5. If no compatible GPU runtime exists and the bundle has a CPU runtime cell,

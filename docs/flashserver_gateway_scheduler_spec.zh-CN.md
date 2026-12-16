@@ -501,19 +501,29 @@ GPU runtime 必填：
 
 1. 枚举可见设备：NVIDIA dGPU 使用进程内 NVML（失败时回退 `nvidia-smi` 子进程）；原生
    Linux 上通过 sysfs 加 `amd-smi`/`rocminfo` 检测 AMD GPU；host/cgroup 的 CPU/RAM。
+   `gpu` 模块是唯一的算力资源探测入口：它同时拥有宿主内存快照（`gpu.HostMemory`，
+   cgroup 裁剪后的 `MemTotal` / `MemAvailable`），统一内存设备视图与 CPU/RAM 视图共用这份
+   数据。厂商内存查询返回不可用/不支持内存的设备（例如 NVIDIA GB10/Grace 级或其他统一内存
+   SoC 上 NVML 返回 `NOT_SUPPORTED`、`nvidia-smi` 返回 `[N/A]`/`Not Supported`）标记为
+   `unified_memory` 并保留，而不是丢弃设备或降级 CPU。
    动态显存每次 placement 都重新读取；静态 GPU 元数据（身份、总显存、compute capability、
    driver/runtime tag）按有界 TTL 缓存，并在动态探测发现设备变化或失败时失效。
    scheduler、设备 API、GPU 状态、遥测采样和 preflight 的 host 身份探测共用同一个 GPU probe 模块。
-   静态 GPU 元数据的缓存/失效由该模块内部负责，调用方不得再添加 GPU 缓存。AMD WSL 和
-   Windows native 暂不支持。
+   静态 GPU 元数据的缓存/失效由该模块内部负责，调用方不得再添加 GPU 缓存或另一套宿主内存探测。
+   AMD WSL 和 Windows native 暂不支持。
 2. 为每个设备和 CPU 构造 runtime 兼容候选；只有 vendor + 加速器架构一致的 cell 才能匹配
    （例如 `gfx1151` 不会运行 `gfx942` 的 cell）。
 3. 有兼容 GPU runtime 时优先 GPU。
 4. `gpu_count > 1` 时预留同样数量的 GPU，每张都要满足 VRAM 需求：已声明的 bundle 为
    `min_vram_mib + vram_headroom_mib`，未声明 `min_vram_mib` 的 legacy bundle 使用保守的
    6144 MiB 下限（`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留）；全部成功或全部失败。
-   - AMD APU / 统一内存设备按 `VRAM total + GTT total` 计算设备预算；`min_vram_mib`
-     表示模型可用的设备内存，`min_ram_mib` 只用于 CPU placement 准入。
+   - 统一内存设备（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU）没有独立 VRAM；设备预算
+     来自 `gpu.HostMemory` 的共享宿主内存池：总内存为 cgroup 裁剪后的 `MemTotal`，空闲为
+     `MemAvailable`，并标记 `unified_memory: true`。同一 SoC 上多个统一内存 GPU 共用该池，
+     需求累计计算；`min_vram_mib` 表示模型可用的共享池内存。统一内存 GPU 设备行和 CPU/RAM
+     行是同一物理内存池的两个视图，不能相加；启动中的 resident 预扣只从共享池扣一次
+     （两个视图同步减少），独立显存 GPU 仍按设备独立预留。`min_ram_mib` 只用于 CPU
+     placement 准入。
    - 设备隔离：NVIDIA 用 `CUDA_VISIBLE_DEVICES`，AMD 用
      `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES`。
 5. 没有兼容 GPU runtime 且 bundle 有 CPU runtime cell 时，CPU 才是候选。

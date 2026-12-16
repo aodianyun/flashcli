@@ -36,7 +36,7 @@ device_id = "flc_" + hex(SHA-256(
 )[:16])
 ```
 
-Integrated GPU without a stable per-GPU UUID (for example an AMD APU):
+Integrated/unified-memory GPU without a stable per-GPU UUID (for example an AMD APU or another unified-memory SoC):
 
 ```text
 device_id = "flc_" + hex(SHA-256(

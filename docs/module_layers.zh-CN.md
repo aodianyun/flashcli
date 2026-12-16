@@ -100,7 +100,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `server` | `flashserver` HTTP API（`go/internal/server/openapi.yaml`）+ `/api/v1/ws` 状态流、模型生命周期/任务、内嵌控制台（`go/internal/server/web`） |
 | `runtimecontrol`、`runtimeclient`、`controlfile` | `flashserver-agent` 的 loopback 控制面（状态/安装/升级/日志/SSE、跨进程锁、控制文件发现）及其宿主侧 HTTP 客户端 |
 | `setup` | `flashserver-setup`：Linux systemd 单元、Windows `flashserver_ubuntu` WSL2 发行版 + 登录任务 + 防火墙规则、卸载/清理 |
-| `serveopts`、`gpu`、`system`、`progress`、`mirror` | 已保存的每模型 serve 参数、共享 GPU 探测（`gpu.Monitor`/`ProbeHost`，NVML + 进程回退，内部静态缓存 + 实时动态遥测）、宿主能力探测、任务进度、镜像环境 |
+| `serveopts`、`gpu`、`system`、`progress`、`mirror` | 已保存的每模型 serve 参数、共享算力资源探测（`gpu.Monitor`/`ProbeHost`，NVML + 进程回退，内部静态缓存 + 实时动态遥测，`gpu.HostMemory` 为 CPU 与统一内存 SoC 提供共享内存/cgroup 快照）、宿主能力探测、任务进度、镜像环境 |
 | `paths`、`runtime`、`selfupdate`、`postpull`、`version`、`errs` | 支撑 |
 
 `go/cmd/` 下的二进制只做参数解析与组装：`flashcli`（CLI）、`flashserver`
@@ -128,7 +128,7 @@ bundle venv 入口：`python -m flashcli_bundle.infer run|serve`。
 
 - **Protocol** `flashcli-bundle/pyproject.toml` 保持 `dependencies = []`；infer extra 含 serve 栈、不含 `huggingface_hub`。
 - **执行 ABI / host 对等**由 `tests/contract/conformance/` 强制（命令面对等、Py↔Go execution ABI 一致、re-exec/原生 backend）。
-- **唯一 GPU 探测**由 `go test ./internal/architecture/...` 强制：直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用只留在 `go/internal/gpu`；`preflight.DetectGPU` 从 `gpu.ProbeHost` 转换且不得自有缓存，调用方不得再添加 GPU 缓存。
+- **唯一 GPU 探测**由 `go test ./internal/architecture/...` 强制：直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用以及 `/proc/meminfo`/`/sys/fs/cgroup/memory` 读取只留在 `go/internal/gpu`；`preflight.DetectGPU` 从 `gpu.ProbeHost` 转换且不得自有缓存，调用方不得再添加 GPU 缓存或宿主内存探测。
 - **Go host** 由 `go test ./...` 覆盖。
 - **共享 host 逻辑**由 `go/internal/host` 测试 + `go/internal/cli` 的 `du`/`models list`/`bundle clean` 测试强制，这些测试走 flashserver 同一套 host 函数。禁止在 `cli`/`server` 再写 marker 遍历、权重就绪判断、大小遍历或清理路径解析；新逻辑放进 `host` 并同时覆盖两个前端。
 - Python host（`src/flashcli/`）已移除；不要重新把 host 专有代码放回 `flashcli_bundle/`。

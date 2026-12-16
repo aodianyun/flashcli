@@ -2132,7 +2132,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 - `GET /api/v1/gpu/history?seconds=300` and `GET /api/v1/system/history?seconds=300`:
   recent telemetry samples (`seconds` 10–900; `system/history` is the GPU+CPU alias).
 - `GET /api/v1/resources`: scheduler admission view (`gpu[]`, `loaded[]`, counts).
-- `GET /api/v1/devices`: visible inventory: NVIDIA dGPUs (`nvidia-smi`), AMD GPUs (`amd-smi`/`rocminfo` on native Linux), the CPU, RAM, cgroup limits, and `vram_headroom_mib`. Device payloads carry `kind` (`cuda`/`rocm`/`cpu`), `vendor`, `accel`, and `unified_memory`. AMD WSL and Windows-native devices are out of scope.
+- `GET /api/v1/devices`: visible inventory: NVIDIA GPUs (`nvidia-smi`/NVML, including unified-memory SoCs), AMD GPUs (`amd-smi`/`rocminfo` on native Linux), the CPU, RAM, cgroup limits, and `vram_headroom_mib`. Device payloads carry `kind` (`cuda`/`rocm`/`cpu`), `vendor`, `accel`, and `unified_memory`. When `unified_memory` is `true` (integrated SoCs/APUs such as NVIDIA GB10/Grace-class or AMD APUs), the device's memory fields are a view of the shared host memory pool (`MemTotal`/`MemAvailable`, cgroup-limited) and are not additive with the CPU/RAM row. AMD WSL and Windows-native devices are out of scope.
 - `GET /api/v1/device-info`: loopback-only; returns the device identity (`device_id`, `gpu_model`, source/kind) plus the exact FlashHub device-report payload (including optional DMI hardware vendor/model/serial) for the desktop Settings → About dialog. Remote callers get `403`; inference requests and responses never carry these values.
 - `GET /api/v1/access/capabilities` and `POST /api/v1/access/check`: loopback-only diagnostics for the desktop data-access setting. `capabilities` reports the runtime service account and whether the POSIX ACL workflow is available; `check` reports whether that account can read/write an absolute path without changing it. A missing path returns `200` with `readable: false` and a reason.
 - `GET /api/v1/scheduler`:
@@ -2158,8 +2158,10 @@ Job handles from `POST .../preload`, app install/prepare/setup:
   matches, which devices satisfy `gpu_count` and the VRAM need
   (`min_vram_mib + vram_headroom_mib`, or the legacy 6144 MiB floor),
   whether a CPU runtime exists, and the no-placement reason
-  (`no_compatible_runtime` / `resource_exhausted`). Placement is host-only;
-  bundles never select devices.
+  (`no_compatible_runtime` / `resource_exhausted`). On unified-memory devices
+  the need is checked against the shared host pool (`MemTotal`/`MemAvailable`,
+  cgroup-limited), and multiple unified GPUs consume that pool cumulatively.
+  Placement is host-only; bundles never select devices.
 - `GET /api/v1/storage`: `areas[]`, each `{name, path, bytes, rollup}`; areas are
   `bundles`, `models`, `runtimes`, `cache`. `stale_models` is an informational
   rollup (`rollup: true`) whose bytes are already inside the other areas, so do
