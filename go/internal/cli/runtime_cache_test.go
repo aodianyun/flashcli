@@ -68,6 +68,35 @@ func TestModelsShowAndListRuntimeCache(t *testing.T) {
 	}
 }
 
+func TestModelsShowRuntimeCacheDeclaredOnlyInEnvironmentOverlay(t *testing.T) {
+	t.Setenv("FLASHCLI_RUNTIME_ENV_KEY", "linux")
+	home, root, _ := writeRuntimeCacheCLIBundle(t, 100, 10)
+	data := map[string]any{
+		"format": "flashcli-model-bundle", "format_version": 4, "protocol_version": 1,
+		"name": "demo",
+		"defaults": map[string]any{
+			"entry": map[string]any{"run": map[string]any{"module": "run", "attr": "RunEngine"}},
+		},
+		"environments": map[string]any{
+			"linux": map[string]any{
+				"runtime":       "runtime/linux",
+				"runtime_cache": map[string]any{"capacity_bytes": 100},
+			},
+		},
+	}
+	blob, _ := json.Marshal(data)
+	if err := os.WriteFile(filepath.Join(root, "flashcli-bundle.json"), blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLASHCLI_HOME", home)
+	show := cliOutput(t, "models", "show", "flashcli-bundle/demo:1.0.0")
+	for _, want := range []string{"runtime_cache:", "capacity: 100 B"} {
+		if !strings.Contains(show, want) {
+			t.Fatalf("models show missing %q for overlay declaration:\n%s", want, show)
+		}
+	}
+}
+
 func TestBundleCleanRuntimeCacheOnly(t *testing.T) {
 	_, root, derived := writeRuntimeCacheCLIBundle(t, 1024, 10)
 	cmd := New()

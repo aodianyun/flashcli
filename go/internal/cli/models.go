@@ -353,11 +353,15 @@ func displayCachePath(path string) string {
 }
 
 func printRuntimeCacheInfo(out interface{ Write([]byte) (int, error) }, m *manifest.Manifest, key string) {
-	if m == nil || !m.HasRuntimeCache() {
+	if m == nil {
 		fmt.Fprintln(out, "runtime_cache: not declared")
 		return
 	}
 	st := host.RuntimeCacheStatusForDisplay(m, key)
+	if !st.Declared {
+		fmt.Fprintln(out, "runtime_cache: not declared")
+		return
+	}
 	fmt.Fprintln(out, "runtime_cache:")
 	if st.Path != "" {
 		fmt.Fprintf(out, "  path: %s\n", displayCachePath(st.Path))
