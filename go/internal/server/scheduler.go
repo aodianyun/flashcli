@@ -797,25 +797,46 @@ func (s *Scheduler) startResident(ctx context.Context, refStr string, plan place
 
 // reservedInventoryLocked subtracts VRAM reservations for residents that are
 // still starting. Ready residents are already visible in the live inventory, so
-// subtracting them again would double count. The caller holds s.mu.
+// subtracting them again would double count. Unified-memory devices and the
+// CPU row are views of the same shared host pool, so a starting resident on a
+// unified device reserves the pool once and is subtracted from every view of
+// that pool. The caller holds s.mu.
 func (s *Scheduler) reservedInventoryLocked(inv DeviceInventory) DeviceInventory {
 	reserved := map[string]int64{}
+	unified := map[string]bool{}
+	for _, d := range inv.Devices {
+		if d.UnifiedMemory {
+			unified[d.ID] = true
+		}
+	}
+	var sharedReserved int64
 	for _, r := range s.residents {
 		if r.state != residentStarting || r.vramMiB <= 0 {
 			continue
 		}
 		for _, id := range r.devices {
-			reserved[id] += r.vramMiB
+			if unified[id] {
+				sharedReserved += r.vramMiB * 1024 * 1024
+			} else {
+				reserved[id] += r.vramMiB
+			}
 		}
 	}
-	if len(reserved) == 0 {
+	if len(reserved) == 0 && sharedReserved == 0 {
 		return inv
 	}
 	devices := make([]DeviceInfo, len(inv.Devices))
 	copy(devices, inv.Devices)
 	for i := range devices {
-		if add := reserved[devices[i].ID]; add > 0 {
-			devices[i].MemoryFreeBytes -= add * 1024 * 1024
+		var add int64
+		switch {
+		case devices[i].UnifiedMemory || devices[i].Kind == "cpu":
+			add = sharedReserved
+		default:
+			add = reserved[devices[i].ID] * 1024 * 1024
+		}
+		if add > 0 {
+			devices[i].MemoryFreeBytes -= add
 			if devices[i].MemoryFreeBytes < 0 {
 				devices[i].MemoryFreeBytes = 0
 			}

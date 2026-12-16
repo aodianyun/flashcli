@@ -2034,7 +2034,7 @@ components:
         id: { type: string }
         name: { type: string }
         accel: { type: string, description: SM or gfx architecture }
-        unified_memory: { type: boolean, description: APU/unified-memory device }
+        unified_memory: { type: boolean, description: Integrated/unified-memory SoC device; memory fields are a view of the shared host pool, not additive with CPU RAM }
         memory_total_bytes: { type: integer, format: int64 }
         memory_used_bytes: { type: integer, format: int64 }
         memory_free_bytes: { type: integer, format: int64 }

@@ -4,6 +4,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/gpu"
 )
 
 type cpuCounters struct {
@@ -109,35 +111,6 @@ func readCPUStatic() (model string, threads, physical int, mhz float64) {
 	return model, threads, physical, mhz
 }
 
-func readMemInfo() (total, available, swapTotal, swapFree uint64) {
-	blob, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return 0, 0, 0, 0
-	}
-	for _, line := range strings.Split(string(blob), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		v, err := strconv.ParseUint(fields[1], 10, 64)
-		if err != nil {
-			continue
-		}
-		v *= 1024 // kB
-		switch fields[0] {
-		case "MemTotal:":
-			total = v
-		case "MemAvailable:":
-			available = v
-		case "SwapTotal:":
-			swapTotal = v
-		case "SwapFree:":
-			swapFree = v
-		}
-	}
-	return total, available, swapTotal, swapFree
-}
-
 func readLoadAvg() (l1, l5, l15 float64) {
 	blob, err := os.ReadFile("/proc/loadavg")
 	if err != nil {
@@ -180,19 +153,15 @@ func (s *Server) pollCPU() {
 // cpuPayload returns the current CPU, memory and load snapshot.
 func (s *Server) cpuPayload() map[string]any {
 	model, threads, physical, mhz := readCPUStatic()
-	memTotal, memAvail, swapTotal, swapFree := readMemInfo()
+	mem := gpu.HostMemory()
 	l1, l5, l15 := readLoadAvg()
 	s.cpuMu.Lock()
 	usage := s.cpuUsage
 	perCore := append([]float64(nil), s.cpuPerCore...)
 	s.cpuMu.Unlock()
-	var used uint64
-	if memTotal >= memAvail {
-		used = memTotal - memAvail
-	}
-	var swapUsed uint64
-	if swapTotal >= swapFree {
-		swapUsed = swapTotal - swapFree
+	var swapUsed int64
+	if mem.SwapTotal >= mem.SwapFree {
+		swapUsed = mem.SwapTotal - mem.SwapFree
 	}
 	return map[string]any{
 		"model":               model,
@@ -204,10 +173,10 @@ func (s *Server) cpuPayload() map[string]any {
 		"load1":               l1,
 		"load5":               l5,
 		"load15":              l15,
-		"mem_total_bytes":     memTotal,
-		"mem_used_bytes":      used,
-		"mem_available_bytes": memAvail,
-		"swap_total_bytes":    swapTotal,
+		"mem_total_bytes":     mem.Total,
+		"mem_used_bytes":      mem.Used,
+		"mem_available_bytes": mem.Available,
+		"swap_total_bytes":    mem.SwapTotal,
 		"swap_used_bytes":     swapUsed,
 	}
 }

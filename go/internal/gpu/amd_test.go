@@ -124,7 +124,7 @@ func TestIsUnifiedMemory(t *testing.T) {
 	}
 }
 
-func TestDeviceFromCardUnified(t *testing.T) {
+func TestDeviceFromCardUnifiedFallback(t *testing.T) {
 	card := drmCard{
 		Card: "card1", UUID: "abcd",
 		VRAMTotal: 2 << 30, VRAMUsed: 1 << 30,
@@ -134,6 +134,8 @@ func TestDeviceFromCardUnified(t *testing.T) {
 	if !dev.UnifiedMemory {
 		t.Fatal("expected unified memory")
 	}
+	// VRAM+GTT is only the fallback when the shared host snapshot is absent;
+	// fillUnifiedMemory normally replaces this with the host memory pool.
 	if dev.MemoryTotal != 122<<30 || dev.MemoryFree != 119<<30 {
 		t.Fatalf("memory = total %d free %d", dev.MemoryTotal, dev.MemoryFree)
 	}
