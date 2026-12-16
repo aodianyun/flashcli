@@ -8,7 +8,7 @@ For **integrators** wiring bundle refs to FlashHub. Full manifest / entry / `.so
 
 Published Model Bundles live on **[FlashHub](https://flashhub.top)**. Pick a repo/version there, then pass its ref to flashcli. There is **no bundled catalog file** in the flashcli repo.
 
-`flashcli models list` shows **locally cached** bundles by bundle ref (`namespace/bundle:version`) with bundle/runtime/weights disk usage and shared-weight markers (after `run`, `serve`, `pull`, or `bundle sync`). It is the CLI cache view, not the flashserver model list.
+`flashcli models list` shows **locally cached** bundles by bundle ref (`namespace/bundle:version`) with bundle/runtime/weights disk usage, derived runtime-cache size/capacity (marked when over capacity), and shared-weight markers (after `run`, `serve`, `pull`, or `bundle sync`). It is the CLI cache view, not the flashserver model list.
 
 ## Bundle ref (FlashHub)
 
@@ -61,6 +61,8 @@ Only the selected environment's declared runtime directory is downloaded. Every 
 
 Weights are **not** in the bundle. v4 uses source-specific readable stores keyed by `source + repo + revision` for each declared source (normally `~/.flashcli/models/store/<source>/...`); a manifest may declare an `alternates` hub (the complementary `huggingface`/`modelscope` pair). Pull checks every declared source's local cache first and reuses any ready cache; otherwise it selects one source by `FLASHCLI_WEIGHTS_SOURCE` / the domestic-mirror switch. Extra weights default to `<selected-store>/extra/<key>/`.
 
+If the manifest declares `runtime_cache.capacity_bytes` (v4 only, see §3.4.3 of the publish standard), the host also creates `~/.flashcli/models/derived/<bundle-cache-key>/` and injects it as `FLASHCLI_CACHE_DIR` / `{cache_dir}` (plus `FLASHCLI_CACHE_CAPACITY_BYTES`). The bundle owns its internal layout and preprocessing; the host only measures it, checks free disk for the remaining budget at admission, reports over-capacity as a warning, and removes it with model clean / `bundle clean --all` or targeted `bundle clean --runtime-cache`.
+
 ## End-user runtime flow
 
 1. Parse REF → local directory uses `local_root`; otherwise `bundle.repo` URL (or synced marker)
@@ -91,9 +93,10 @@ Bundles without `entry.kind` behave exactly as before. Full contract: [bundle_ex
 ## Quick checks
 
 ```bash
-flashcli models list          # cached bundle refs + per-bundle runtime/weights usage
-flashcli models show <ref>
-flashcli du                   # unique allocated bundles/models/runtimes/cache usage
+flashcli models list          # cached bundle refs + runtime cache/runtime/weights usage
+flashcli models show <ref>    # paths, runtime cache size/capacity/status
+flashcli du                   # unique allocated bundles/models/runtimes/cache + runtime_cache rollup
+flashcli bundle clean <ref> --runtime-cache   # remove only the derived runtime cache
 flashcli bundle validate /path/to/bundle
 flashcli run <ref> --help
 ```

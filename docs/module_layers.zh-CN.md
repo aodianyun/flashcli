@@ -74,7 +74,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `native*.py`、`layout.py`、`checkpoint.py`、`weights_spec.py` | bundle 布局 + checkpoint 规则 |
 | `runtime/detect.py`、`runtime/requirements_spec.py`、`runtime/mirror.py` | GPU/CUDA、pip spec、镜像 |
 | `util/download_progress.py` | HTTP 下载（延迟加载 tqdm） |
-| `cache.py`、`post_pull.py`、`resolve.py`、`weights.py`（解析）、`activate_core.py` | 两层共用；下载/HF 逻辑留在 host |
+| `cache.py`、`post_pull.py`、`resolve.py`、`weights.py`（解析）、`activate_core.py`、`runtime_cache_spec.py` | 两层共用；下载/HF 逻辑留在 host；`cache.py` 同时提供可选运行时缓存 helper |
 
 **非 protocol（host-only）：** 权重下载、FlashHub sync 组装、venv 供应、re-exec —— 全在 `go/internal/`。
 
@@ -84,7 +84,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 
 | 包 | 职责 |
 |----|------|
-| `host` | **CLI 与 flashserver 共用的缓存/运行时服务层**：marker、bundle 行/可用性/serve 能力、权重 key/就绪、每 bundle 运行时路径/大小、磁盘统计、ref 路径解析、清理 |
+| `host` | **CLI 与 flashserver 共用的缓存/运行时服务层**：marker、bundle 行/可用性/serve 能力、权重 key/就绪、每 bundle 运行时路径/大小、派生运行时缓存路径/准入/环境变量/清理、磁盘统计、ref 路径解析、清理 |
 | `modelview` | flashserver 的模型视图：model id、缓存 ref 分组、alias 路由、就绪行（CLI 不 import） |
 | `apps` | 应用安装/准备/setup/激活与状态判断（flashserver + 桌面端；CLI 无 app 命令） |
 | `modelrun` | flashserver 的 serve 子进程监管：日志名、tail、就绪 |
@@ -130,7 +130,7 @@ bundle venv 入口：`python -m flashcli_bundle.infer run|serve`。
 - **执行 ABI / host 对等**由 `tests/contract/conformance/` 强制（命令面对等、Py↔Go execution ABI 一致、re-exec/原生 backend）。
 - **唯一 GPU 探测**由 `go test ./internal/architecture/...` 强制：直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用以及 `/proc/meminfo`/`/sys/fs/cgroup/memory` 读取只留在 `go/internal/gpu`；`preflight.DetectGPU` 从 `gpu.ProbeHost` 转换且不得自有缓存，调用方不得再添加 GPU 缓存或宿主内存探测。
 - **Go host** 由 `go test ./...` 覆盖。
-- **共享 host 逻辑**由 `go/internal/host` 测试 + `go/internal/cli` 的 `du`/`models list`/`bundle clean` 测试强制，这些测试走 flashserver 同一套 host 函数。禁止在 `cli`/`server` 再写 marker 遍历、权重就绪判断、大小遍历或清理路径解析；新逻辑放进 `host` 并同时覆盖两个前端。
+- **共享 host 逻辑**由 `go/internal/host` 测试 + `go/internal/cli` 的 `du`/`models list`/`bundle clean` 测试强制，这些测试走 flashserver 同一套 host 函数。运行时缓存路径、准入、大小状态和清理位于 `host`（`runtime_cache.go`）与 `manifest`（`runtime_cache.go`），Python 校验位于 `runtime_cache_spec.py`；禁止在 `cli`/`server` 再写派生缓存遍历或路径解析。禁止在 `cli`/`server` 再写 marker 遍历、权重就绪判断、大小遍历或清理路径解析；新逻辑放进 `host` 并同时覆盖两个前端。
 - Python host（`src/flashcli/`）已移除；不要重新把 host 专有代码放回 `flashcli_bundle/`。
 
 详见 [architecture.zh-CN.md](architecture.zh-CN.md)。

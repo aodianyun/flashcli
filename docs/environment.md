@@ -255,16 +255,36 @@ rely only on the names below; other `FLASHCLI_*` values are internal.
 | `FLASHCLI_BUNDLE_ROOT` | yes | Bundle root (absolute). |
 | `FLASHCLI_PRESET` | yes | Bundle ref string. |
 | `FLASHCLI_EXTRA_WEIGHT_<KEY>` | no | One per manifest `extra_weights` key (uppercased; non-alphanumeric → `_`). |
+| `FLASHCLI_CACHE_DIR` | no | Absolute derived runtime-cache directory, injected when the manifest declares `runtime_cache` (absent on older hosts). |
+| `FLASHCLI_CACHE_CAPACITY_BYTES` | no | Manifest `runtime_cache.capacity_bytes` (decimal string), when declared. |
 
 ### Engine mode (default)
 
 | Source | Description |
 |--------|-------------|
-| manifest **`env`** | Applied before the entry; `{bundle_root}`, `{models_dir}` placeholders are expanded. |
+| manifest **`env`** | Applied before the entry; `{bundle_root}`, `{models_dir}`, `{cache_dir}` placeholders are expanded. |
+| **`FLASHCLI_CACHE_DIR`** / **`FLASHCLI_CACHE_CAPACITY_BYTES`** | Host-injected derived runtime cache directory and declared budget when the manifest declares `runtime_cache`. |
 | **`post_pull`** | e.g. `FLASH_RT_PALIGEMMA_TOKENIZER`. |
 | **`--mtp-checkpoint`** | Sets `FLASHRT_QWEN36_MTP_CKPT_DIR`. |
 
 Engine mode does **not** set `FLASHCLI_CHECKPOINT` (weights are passed to `RunEngine.load(...)`).
+
+### Runtime cache (conditional manifest block)
+
+When `defaults.runtime_cache` (v4 only) declares `capacity_bytes`, the host
+creates `$FLASHCLI_MODELS_DIR/derived/<bundle-cache-key>/` per bundle
+ref/version and injects it as `FLASHCLI_CACHE_DIR`. Only rebuildable
+model-derived preprocessing artifacts belong there (never generated outputs or
+persistent job stores); the bundle owns all internal files and cleanup, MUST
+skip regeneration on a valid cache hit, and MUST persist reusable startup
+artifacts when it declares the block ([bundle_publish_standard.md](bundle_publish_standard.md) §4.7). The host
+only measures its size, checks free space for
+`max(0, capacity_bytes - current_bytes)` at admission, and reports
+`over_capacity` as a warning when actual usage exceeds the budget (never as a
+rejection or automatic eviction). `native-exec` gets the same env vars and
+`{cache_dir}`/`{cache_capacity_bytes}` placeholders in command args and
+`native.env`; `native-abi` gets `{cache_dir}`/`{cache_capacity_bytes}` in config.
+See [bundle_publish_standard.md](bundle_publish_standard.md) §3.4.3.
 
 ## Infer / serve (bundle venv)
 

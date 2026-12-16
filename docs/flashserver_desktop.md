@@ -18,7 +18,7 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
 - **Status** — GPU/VRAM/CPU/RAM cards and 5-minute charts, service and disk
   cards, current API URL.
 - **Models** — local cache plus FlashHub search; per-model Bundle / runtime /
-  weights sizes; disk **preload/unload**; disk preload state and scheduler
+  weights / derived runtime-cache sizes (with over-capacity warning); disk **preload/unload**; disk preload state and scheduler
   resident state (`starting`, `ready`, `busy`, `draining`, `stopping`) with the active
   request count; multi-select cache cleanup. Local rows show the normalized
   external model id (`namespace/model:version`) and the API's display-only
@@ -103,8 +103,8 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   App versions are immutable: publish a new version instead of editing one in
   place.
   Uninstall removes the install record; the optional
-  "同时删除模型缓存" checkbox also deletes that app's bundle/weight caches
-  (a reinstall downloads them again). The app's own installed program and its
+  "同时删除模型缓存" checkbox also deletes that app's model caches (bundle,
+  weights, runtime, and derived runtime cache; a reinstall downloads them again). The app's own installed program and its
   data are never removed.
 - **Logs** — the service log (日志 page, clear / Save-As) and a model's serve
   log (模型 → 更多 → 查看日志, with 另存为). The service log covers API calls
@@ -129,8 +129,8 @@ confirmation; long operations show a progress overlay and a result toast.
 
 ## Model lifecycle
 
-**Preload** downloads the bundle/weights and prepares the runtime/venv without
-starting a serve process. **Unload** offers two choices after confirmation:
+**Preload** downloads the bundle/weights and prepares the runtime/venv (and the derived runtime-cache directory) without
+starting a serve process. **Unload** removes the bundle, weights, runtime, and derived runtime cache and offers two choices after confirmation:
 wait up to 30 seconds for active requests to drain, or force-stop immediately
 (cancelling active requests and an in-flight preload). Both remove the disk
 assets. Resident start/stop is owned by the flashserver scheduler; the desktop
@@ -141,11 +141,13 @@ only shows the state and calls the gateway for inference.
   disabled. A forced preload of a resident model returns HTTP 409; unload it first.
 - Progress (bundle sync, runtime, weights) shows the model id,
   phase, byte counts, and percentage; failed checksum downloads retry.
-- Model size = Bundle + that model's runtime + weights. Weights are cached per
-  actual source key `store/<source>/<repo>@<revision>-<hash>` and shared across
-  bundle versions that resolve to the same key (totals de-duplicate by weights
-  key); each bundle version has its own runtime directory.
-- Settings toggles domestic mirrors through `PATCH /api/v1/settings {"mirror":{"enabled":true}}` and cleans only the shared cache (downloads, base Python, uv, and cached model data from another device or unidentifiable legacy markers). Current model bundle, weights, and runtime cleanup lives on the Models page. The storage panel shows that old-device model data as its own `stale_models` row; because it is already counted in Bundle/weights/runtime, the row is informational and the dialog adds it to the shared-cache size instead of the total.
+- Model size = Bundle + that model's runtime + weights + derived runtime cache.
+  Weights are cached per actual source key `store/<source>/<repo>@<revision>-<hash>`
+  and shared across bundle versions that resolve to the same key (totals
+  de-duplicate by weights key); each bundle version has its own runtime
+  directory and derived runtime cache. The model detail shows runtime-cache
+  size/capacity with an over-capacity warning.
+- Settings toggles domestic mirrors through `PATCH /api/v1/settings {"mirror":{"enabled":true}}` and cleans only the shared cache (downloads, base Python, uv, and cached model data from another device or unidentifiable legacy markers). Current model bundle, weights, runtime, and derived runtime-cache cleanup lives on the Models page. The storage panel shows that old-device model data as its own `stale_models` row and derived runtime caches as the `runtime_cache` rollup; both are already counted in the main storage areas (`runtime_cache` is included in `models`), so the rows are informational and the dialog adds `stale_models` to the shared-cache size instead of the total.
 
 ## UI acceptance test (Windows)
 

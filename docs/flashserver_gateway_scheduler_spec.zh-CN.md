@@ -90,8 +90,8 @@ stateDiagram-v2
 
 | 术语 | 含义 |
 |---|---|
-| **preload** | 下载 bundle 和权重、创建 runtime/venv、执行 preflight。使用 `host.Pull`。不启动 serve，不占显存。 |
-| **unload** | 删除 bundle、权重、runtime/venv 和 preload 状态。要求模型已停止且没有 active 请求（或 `force`）。 |
+| **preload** | 下载 bundle 和权重、创建 runtime/venv 与派生运行时缓存目录、执行 preflight。使用 `host.Pull`。不启动 serve，不占显存。 |
+| **unload** | 删除 bundle、权重、runtime/venv、派生运行时缓存和 preload 状态。要求模型已停止且没有 active 请求（或 `force`）。 |
 | **resident start** | 内部：启动 `flashcli serve`，加载权重到显存/内存，等待 health。 |
 | **resident stop** | 内部：停止 serve，释放显存/内存，保留磁盘资产。 |
 | **lease** | 一个 active 推理请求持有 resident 模型。有 lease 的模型不能被驱逐或普通 unload。 |
@@ -236,7 +236,7 @@ WS     /v1/realtime
 GET  /api/v1/models
 POST /api/v1/models/preload         {"model":"...","force":false} -> 202 job
 POST /api/v1/models/unload          {"model":"...","wait_seconds":0,"force":false}
-POST /api/v1/models/clean           {"models":["..."]}
+POST /api/v1/models/clean           {"models":["..."],"parts":["runtime_cache"]?}
 GET/PUT/DELETE /api/v1/models/options?model=...
 GET  /api/v1/devices
 GET  /api/v1/scheduler
@@ -257,6 +257,8 @@ GET  /api/v1/logs
   `repo` 不属于身份或缓存 key。每行还提供仅用于展示的 `requested`（最初请求的 model id
   形式）与 `version_pinned`，重新同步时固定版本保持原版本、只有不带版本的 id 会重新解析。
   clean 带版本只删该版本，不带版本删该 model 的所有版本；同时清理指向被删 ref 的模型别名。
+  默认 clean 删除 bundle、权重、runtime 和派生运行时缓存；可选 `parts: ["runtime_cache"]`
+  只删除派生缓存，并保留 loaded/busy/preloading 保护。
 - 配置 token 后管理 API 需要鉴权。
 
 ## 5. preload 与 unload
@@ -268,7 +270,7 @@ POST /api/v1/models/preload
 {"model":"<namespace>/<model>[:<version>]"}
 ```
 
-- 启动异步 job，内部调用 `host.Pull`。
+- 启动异步 job，内部调用 `host.Pull`。Pull 同时确保按 ref/版本隔离的派生运行时缓存目录，并执行空闲空间准入检查（`runtime_cache`，见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3）。
 - 先做准入检查：本地已有 `flashcli-bundle.json` 时直接读取，否则只拉取该文件（不同步
   bundle 树），在下载大文件前拒绝不满足 VRAM/RAM/GPU 数量的模型。`min_vram_mib` 只对
   GPU runtime 生效：本机没有匹配的 GPU runtime cell、但 bundle 声明了 CPU cell 时，按
@@ -302,7 +304,8 @@ POST /api/v1/models/unload
 - 非 resident 且无 lease：必要时先 stop，再 `host.RemoveCachedRef` 并删除 preload 状态。
 - preload 任务仍在写缓存时，unload 默认返回 `409 model_busy`；`force` 会取消任务并等待其停止后再删除。多 ref 清理会跳过 preload 进行中的 ref。
 - 共享 bundle/权重/runtime 仍被其他 ref 使用时保留；响应返回
-  `shared_bundle` / `shared_weights` / `shared_runtime`。
+  `shared_bundle` / `shared_weights` / `shared_runtime`。该 ref 的派生运行时缓存按
+  ref/版本隔离，随该 ref 一起删除。
 - unload 是 local-first：ref 来自本地 marker/别名（以及进行中的 preload intent），不会请求
   FlashHub；不带版本的 id 跟随当前别名指向（没有别名则取最新缓存版本）。同时清理指向被删
   ref 的模型别名，下次准备会重新向 FlashHub 解析，而不是用悬空别名把已删的 ref 又拉回来。

@@ -8,7 +8,7 @@
 
 已发布的 Model Bundle 在 **[FlashHub](https://flashhub.top)**。在站点选择 repo/版本后，将 ref 传给 flashcli。flashcli 仓库内**无 bundled catalog 文件**。
 
-`flashcli models list` 按 bundle ref（`namespace/bundle:version`）显示**本机已缓存**的 bundle 及其 bundle/运行时/权重磁盘占用（在 `run`、`serve`、`pull` 或 `bundle sync` 之后），并标注共享权重。它是 CLI 缓存视图，不是 flashserver 的模型列表。
+`flashcli models list` 按 bundle ref（`namespace/bundle:version`）显示**本机已缓存**的 bundle 及其 bundle/运行时/权重磁盘占用、派生运行时缓存大小/容量（超出容量时标注）和共享权重标注（在 `run`、`serve`、`pull` 或 `bundle sync` 之后）。它是 CLI 缓存视图，不是 flashserver 的模型列表。
 
 ## Bundle ref（FlashHub）
 
@@ -61,6 +61,8 @@ host 先匹配精确 `environments.<env>` key；没有精确匹配时，再按 f
 
 权重不在 bundle 内。v4 对每个声明的来源使用按 `source + repo + revision` 派生的独立 store（通常在 `~/.flashcli/models/store/<source>/...`）；manifest 可选声明 `alternates`（与主来源互补的另一个 `huggingface`/`modelscope` 平台）。拉取时先检查所有来源的本地缓存并复用任意可用缓存；否则按 `FLASHCLI_WEIGHTS_SOURCE` / 国内镜像开关选择来源下载。extra weights 默认在选中主 store 的 `extra/<key>/` 下。
 
+若 manifest 声明 `runtime_cache.capacity_bytes`（仅 v4，见发布标准 §3.4.3），host 还会创建 `~/.flashcli/models/derived/<bundle-cache-key>/` 并注入为 `FLASHCLI_CACHE_DIR` / `{cache_dir}`（以及 `FLASHCLI_CACHE_CAPACITY_BYTES`）。bundle 拥有内部布局与预处理；host 只统计大小、在准入时按剩余预算检查空闲空间、将超容量报告为警告，并通过模型 clean / `bundle clean --all` 或定向 `bundle clean --runtime-cache` 删除。
+
 ## 终端用户运行时流程
 
 1. 解析 REF → 若为本地目录则用 `local_root`；否则 `bundle.repo`（或已 sync 的 marker）
@@ -91,9 +93,10 @@ bundle 的 `entry` 决定 flashcli 如何调用推理。无论哪种，用户命
 ## 快速校验
 
 ```bash
-flashcli models list          # 缓存 bundle ref + 每个 bundle 的运行时/权重占用
-flashcli models show <ref>
-flashcli du                   # bundles/models/runtimes/cache 唯一分配占用
+flashcli models list          # 缓存 bundle ref + 运行时缓存/运行时/权重占用
+flashcli models show <ref>    # 路径、运行时缓存大小/容量/状态
+flashcli du                   # bundles/models/runtimes/cache 唯一分配占用 + runtime_cache 汇总
+flashcli bundle clean <ref> --runtime-cache   # 只删除该 ref 的派生运行时缓存
 flashcli bundle validate /path/to/bundle
 flashcli run <ref> --help
 ```

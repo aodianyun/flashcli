@@ -24,7 +24,7 @@ One bundle serves one image model through one execution implementation. §9 cont
 | Capability gating per route (`400 unsupported_capability`) | Request field and extension validation (`400` / `413`) |
 | Inference queue beyond the `serve.concurrency` slots (`429 queue_full` only when full), error envelope | — |
 
-So an image bundle is: **manifest + `serve.py` (`ServeEngine`) + `image_encode.py` + `engine.py` (model maths)**. There is no job store and no persistent state.
+So an image bundle is: **manifest + `serve.py` (`ServeEngine`) + `image_encode.py` + `engine.py` (model maths)**. There is no job store and no persistent request state; generated images are returned inline.
 
 ---
 
@@ -221,7 +221,7 @@ The host turns it into the OpenAI response:
 - `jpeg`: converted to RGB, `quality = clamp(output_compression, 1, 95)`.
 - `webp`: `quality = output_compression` (`100` = best).
 - Do not embed the prompt, seed, or other request data in image metadata.
-- Encoding happens in memory; nothing is written to disk.
+- Encoding happens in memory; no request output is written to disk.
 
 ---
 

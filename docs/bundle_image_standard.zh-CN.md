@@ -24,7 +24,7 @@
 | 按路由的能力门控（`400 unsupported_capability`） | 请求字段与扩展字段校验（`400` / `413`） |
 | 超出 `serve.concurrency` 槽位的推理队列（仅队列满时 `429 queue_full`）、错误封装 | — |
 
-因此，一个图像 bundle 由 **manifest + `serve.py`（`ServeEngine`）+ `image_encode.py` + `engine.py`（模型数学）** 组成。没有任务存储，也没有持久化状态。
+因此，一个图像 bundle 由 **manifest + `serve.py`（`ServeEngine`）+ `image_encode.py` + `engine.py`（模型数学）** 组成。没有任务存储，也没有需要持久化的请求状态；生成的图像内联返回。
 
 ---
 
@@ -221,7 +221,7 @@ ImageGenerationResult(
 - `jpeg`：转换为 RGB，`quality = clamp(output_compression, 1, 95)`。
 - `webp`：`quality = output_compression`（`100` = 最佳）。
 - 不要在图像元数据中嵌入 prompt、seed 或其他请求数据。
-- 编码在内存中完成；不向磁盘写任何内容。
+- 编码在内存中完成；不向磁盘写任何请求输出。
 
 ---
 

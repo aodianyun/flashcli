@@ -375,7 +375,7 @@ its jobs first (cached state resumes on the next install).
 
 ## Storage and networks
 
-- **Disk location**: weights and runtimes live in the WSL `ext4.vhdx`, defaulting
+- **Disk location**: weights, runtimes, and derived runtime caches live in the WSL `ext4.vhdx`, defaulting
   to a sibling of the install directory (`%LOCALAPPDATA%\flashcli-desktop-wsl` under
   `Program Files`). Deleting data does not shrink it: clean with `flashcli du` /
   `flashcli cache clean` / `flashcli bundle clean`, then compact with

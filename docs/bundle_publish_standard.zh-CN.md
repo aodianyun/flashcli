@@ -29,6 +29,7 @@
 2. manifest 声明的所有相对路径都存在且不逃逸 bundle 根：entry 模块文件、environment `runtime` 目录、native `library` / `preload` glob；
 3. entry 可 import 且符合执行契约；声明了的 native 库可加载；
 4. 只下载选中 environment 声明的 runtime 目录；所有已声明 runtime 目录之外的文件都是公共文件，每个 environment 都会下载。
+5. 派生的 `runtime_cache` 产物绝不随 bundle 发布；它们在运行时创建于 `$FLASHCLI_MODELS_DIR/derived/`（§3.4.3）。
 
 其余都是约定或建议：目录是否叫 `runtime/`、`flash_rt/` 是共享还是 per-environment、以及各 runtime 是否共享代码。按 environment 隔离的布局见 §2.3。
 
@@ -51,7 +52,7 @@
 | 视频生成 | `video-model` | [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md) | engine（`openai.videos`） |
 | 视频擦除 | `video-model` | [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md) | engine + `register_routes` |
 
-这些文档只补充本规范，不覆盖本规范。flashserver `/v1` 网关会把分类自定义路径（`/v1/ocr*`、`/v1/audio/spec`、`/v1/audio/separations`、`/v1/video/erase*`）透传到模型 serve 端点，因此它们与标准路由使用同一个 base URL。
+这些文档只补充本规范，不覆盖本规范；它们只规定分类特有规则，通用 manifest、布局、`runtime_cache` 和启动要求仍以本规范为准，不在分类规范中重复。flashserver `/v1` 网关会把分类自定义路径（`/v1/ocr*`、`/v1/audio/spec`、`/v1/audio/separations`、`/v1/video/erase*`）透传到模型 serve 端点，因此它们与标准路由使用同一个 base URL。
 
 ### 1.2 共享运行时中的本地路径
 
@@ -262,6 +263,7 @@ bundle 必须自行校验取值：`<= 0`、`> 1.0`、`NaN`、`Inf` 都应拒绝�
 | `build` | 生成 | FlashRT/构建溯源；由 pack 写入 `dist/` |
 | `system` | 可选 | 运行时需要的系统能力（见 §3.4.1） |
 | `resources` | GPU runtime 必填 | 与模型无关的准入资源需求（见 §3.4.2） |
+| `runtime_cache` | 条件 | bundle 自有派生运行时缓存预算（`capacity_bytes`；仅 v4；加载/启动存在可复用预处理产物时必填，见 §3.4.3、§4.7） |
 | `runtime_abi_version` | 条件 | `native-abi` 必填，固定 **1** |
 | `exec_protocol_version` | 条件 | `native-exec` 必填，固定 **1** |
 | `variants` / `backends` / `entries` | 禁止 | v4 一个模型一个实现；拆分 bundle |
@@ -388,9 +390,38 @@ GPU id、`CUDA_VISIBLE_DEVICES` 或 placement 策略，这些由 host 决定。
 - `resource_exhausted` 与 `no_compatible_runtime` 返回 `503`/`409` 准入语义；见
   [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
 
+### 3.4.3 `defaults.runtime_cache`（条件）
+
+声明 bundle 自有派生运行时缓存的磁盘预算。仅 `format_version: 4` bundle 可声明；v4 environment overlay 可覆盖该块。仅当 bundle 没有可复用的加载期预处理产物时可省略；存在可复用启动产物时**必须**声明并遵循 §4.7 的缓存复用要求。
+
+```json
+"runtime_cache": {
+  "capacity_bytes": 21474836480
+}
+```
+
+| 字段 | 规则 |
+|---|---|
+| `runtime_cache` | 条件对象（存在可复用启动预处理时必填，§4.7）；environment overlay 可替换 |
+| `capacity_bytes` | 块存在时必填；正整数（字节）；不允许任何其他字段 |
+
+- 未声明该块：host 不为该 bundle 创建或注入派生缓存目录。
+- 声明后，host 为每个 bundle ref/版本创建并注入独立目录 `$FLASHCLI_MODELS_DIR/derived/<bundle-cache-key>/`（与 `CacheKeyFor` 相同的 key，例如 `<repo-name>/<version>/` 或 `<local-id>/local/`）。Python、`native-exec`、`native-abi` 均通过 `FLASHCLI_CACHE_DIR` / `{cache_dir}` 获得该路径，并可获得 `FLASHCLI_CACHE_CAPACITY_BYTES`。缓存目录不跨版本共享。
+- **用途与允许内容。** `runtime_cache` 仅用于可复用的、由 bundle 声明的输入（bundle 文件、声明的权重、manifest 选项）派生出的模型工件；删除它只应导致重新计算。示例：量化/校准/旋转/转换后的 checkpoint tensor、由 checkpoint 派生的预处理器或 kernel 调优元数据，以及内部缓存 marker/锁/临时暂存文件。**禁止**存放：
+  - 生成的推理结果或请求输出（图像、音频、视频、OCR 输出、文本响应）；
+  - 持久化 job 存储或 job 元数据（例如 `job.json`、`output.mp4`、`audio.wav`）——它们属于各分类规范配置的输出/job-store 目录（音频/音乐见 [bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md) §10.2 与 [bundle_music_standard.zh-CN.md](bundle_music_standard.zh-CN.md) §6；视频见 [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md) §10.2）；图像和 OCR 输出内联返回，绝不缓存；
+  - 用户上传、日志、密钥、下载的模型权重或 bundle 源文件。
+
+  删除 `FLASHCLI_CACHE_DIR` 绝不能丢失用户数据、生成结果或持久化的 API 状态。
+- bundle 拥有**全部**缓存内部逻辑：目录布局、entry key、schema/版本、锁、原子暂存/提交、marker、校验、旧条目清理，以及所有预处理（量化/校准/转换等）。host 不读取或修改内部文件。
+- host 在 pull/preload/run/serve 准入时计算当前派生大小与 `needed = max(0, capacity_bytes - current_bytes)`，要求缓存父目录至少有 `needed` 的空闲空间。实际大小超过 `capacity_bytes` 只产生警告/状态（`over_capacity`）：host 绝不因超预算拒绝下一次运行/预加载，也绝不自动删除或做 LRU 淘汰。
+- bundle 只应在 `FLASHCLI_CACHE_DIR` 内写入/删除；缺少 `FLASHCLI_CACHE_DIR` 表示旧 host 不支持持久缓存，除明确要求新版 host 外应继续无缓存运行。
+- 清理是显式的并复用模型缓存清理：模型 clean / `bundle clean --all` 删除派生根目录；`bundle clean --runtime-cache` 或 API `parts: ["runtime_cache"]` 只删除派生缓存；共享缓存 clean 不会触碰它。bundle 代码属于可信代码；host 路径检查是约定与清理边界，不是 OS 沙箱。
+- 可选 Python helper：`flashcli_bundle.cache.cache_dir()`（别名 `runtime_cache_dir()`）、`cache_capacity_bytes()`、包含关系检查与安全删除 helper。
+
 ### 3.5 `defaults.env`
 
-engine 模式进入 entry 前注入的环境变量；值可用 `{models_dir}`、`{bundle_root}`。environment 的 `env` 按 map 合并覆盖 defaults。script 模式不应用 `defaults.env`，只接收 §4.5 的 `FLASHCLI_*`。
+engine 模式进入 entry 前注入的环境变量；值可用 `{models_dir}`、`{bundle_root}`，声明 `runtime_cache` 时还可用 `{cache_dir}`。environment 的 `env` 按 map 合并覆盖 defaults。script 模式不应用 `defaults.env`，只接收 §4.5 的 `FLASHCLI_*`。
 
 ### 3.6 `defaults.weights`
 
@@ -488,6 +519,7 @@ host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。`--accu
 | `extra_weights` | 否 | 平台 sidecar |
 | `run_options` / `serve_options` | 否 | 整体替换 |
 | `post_pull` / `extra_pull` | 否 | 平台资源处理 |
+| `runtime_cache` | 否 | 平台派生运行时缓存预算（按 `defaults.runtime_cache` 合并/替换） |
 | `runtime_abi_version` / `exec_protocol_version` | 否 | native 版本轴 |
 
 没有 `match` 的条目是精确 env key。多个精确 env key 可以指向同一个 `runtime` 目录；该目录是无状态的。`runtime` 缺失/为空表示纯 Python（CPU fallback），不加载 native `.so`。
@@ -649,7 +681,11 @@ engine 模式下，`model` 是不透明字段：host 从不保证它等于 bundl
 | `FLASHCLI_BUNDLE_ROOT` | script | bundle 根绝对路径 |
 | `FLASHCLI_PRESET` | script | bundle ref 字符串 |
 | `FLASHCLI_EXTRA_WEIGHT_<KEY>` | script | `extra_weights.<key>` 绝对路径 |
-| manifest `env` / `defaults.env` | engine | 作者定义；支持 `{models_dir}`、`{bundle_root}` |
+| `FLASHCLI_CACHE_DIR` | script + engine | 派生运行时缓存根目录绝对路径，仅在 manifest 声明 `runtime_cache` 时注入 |
+| `FLASHCLI_CACHE_CAPACITY_BYTES` | script + engine | 声明的 `runtime_cache.capacity_bytes`（十进制字符串），声明时注入 |
+| manifest `env` / `defaults.env` | engine | 作者定义；支持 `{models_dir}`、`{bundle_root}`、`{cache_dir}` |
+
+`native-exec` 接收相同的 cache 环境变量，并在命令参数和 `native.env` 中支持 `{cache_dir}`（以及 `{cache_capacity_bytes}`）；`native-abi` 在 config 占位符中接收。见 [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md)。
 
 不要依赖 `FLASHCLI_RUNTIME_ID`、`FLASHCLI_IN_BUNDLE_VENV` 或 host 路径配置等内部变量。
 
@@ -662,6 +698,16 @@ engine 模式下，`model` 是不透明字段：host 从不保证它等于 bundl
 | 两者兼有 | 两个文件都必须存在 |
 
 文件路径始终是 bundle 根下的 `{entry.*.module}`；可以位于根目录，也可以位于选中 environment 的 runtime 目录内（例如 `entry.run.module: "sm120-cu130-linux-x86_64-py312.run"`）。
+
+### 4.7 启动预处理与缓存复用（强制）
+
+bundle 必须尽量缩短加载/启动时间，并**不得**在每次加载时重复生成昂贵的确定性预处理产物。
+
+- **可复用启动产物必须持久化。** 任何由 bundle 声明输入确定性派生、且耗时不可忽略的加载/启动步骤，都必须把产物写入 `FLASHCLI_CACHE_DIR`（`defaults.runtime_cache`，§3.4.3），并在后续运行中从缓存加载。示例：量化/校准/旋转/转换/融合/打包后的 checkpoint 权重；派生的 tokenizer/processor/索引表；昂贵的 kernel/调优选择结果；模型特有的序列化预处理产物。请求输出与持久化 job 存储不得放入该目录（§3.4.3）。
+- **缓存命中必须跳过预处理。** 存在匹配缓存项且通过轻量校验时，bundle 必须直接加载派生产物，**不得**再次进入生成/预处理路径、重新计算产物或覆盖它。当 schema 版本、checkpoint/权重身份或相关加载选项变化时，校验必须拒绝陈旧/不兼容项。
+- **原子缓存契约。** 布局、key、marker 和校验归 bundle 所有。缓存元数据必须标识 schema/版本、来源身份及相关选项，并能检测截断/部分写入（如大小/校验和）。写入必须在 `FLASHCLI_CACHE_DIR` 内使用临时路径后原子 rename；并发写必须串行化（锁或单写者纪律）。部分/临时项绝不能被当作命中。损坏/未命中时 bundle 必须从源重建、原子提交，并清理旧 schema/临时项。存在 `FLASHCLI_CACHE_CAPACITY_BYTES` 时写入需自限；旧 host 缺少 `FLASHCLI_CACHE_DIR` 时回退到无缓存启动。
+- **启动路径卫生。** 避免模块 import 时产生副作用或重工作；重/可选依赖按需延迟 import；不要重复读取 checkpoint 或冗余拷贝大 tensor；加载/启动期不得网络访问（权重由 host 离线准备）；只捕获必要的 CUDA graph/warmup，可选模态/功能延迟到请求时；可缓存的不可变启动元数据/调优结果不要在每次启动重新计算。
+- **验收验证。** 发布前需在目标运行时验证：(1) 首次加载在 `FLASHCLI_CACHE_DIR` 写入派生项；(2) 缓存存在时第二次加载命中并跳过预处理路径；(3) 损坏/部分缓存可正确重建；(4) 超容量仅警告；(5) 定向清理删除缓存后下次启动重建。发布方**应**在 bundle README 或验证记录中记录首次与命中加载耗时。
 
 ---
 
@@ -729,6 +775,9 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 - [ ] `dist/flashcli-bundle.json` 有 `build.sources[]`（`name` + `source` + `commit`）；所有 environment 使用同一组 sources
 - [ ] 所有 `weights` / `alternates` / `extra_weights` 的 revision 都是完整不可变 commit SHA（禁止 `main`/`master`/分支/tag）
 - [ ] 若存在 `alternates`，它是单个互补平台对象（一个 `huggingface` + 一个 `modelscope`），且两个声明来源都已用 `FLASHCLI_WEIGHTS_SOURCE=<source>` 实际拉取验证
+- [ ] 可复用加载期预处理已通过 `runtime_cache` 声明（仅 v4、只含 `capacity_bytes`），并验证首次写入一次、后续加载命中缓存跳过生成、损坏/过期缓存可重建、缺少 `FLASHCLI_CACHE_DIR` 可回退（§4.7）
+- [ ] `dist/` 不含派生 runtime-cache 产物；生成结果和 job 存储不在 `FLASHCLI_CACHE_DIR` 内（§3.4.3）
+- [ ] 启动路径无 import 期重工作、重复读取 checkpoint 或网络调用；适用缓存时验证首次/命中加载耗时（§4.7）
 - [ ] `flashcli bundle validate` 通过（仅静态格式检查）
 - [ ] engine 模式：`model` 视为不透明字段；bundle 不得用 `model_id` 校验（见 §4.3.1）
 - [ ] 支持精度动态切换的 bundle 声明 `accuracy_level` / `--accuracy-level`（见 §2.7）

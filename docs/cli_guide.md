@@ -20,13 +20,13 @@ options.
 | `flashcli bundle validate [path]` | Validate a local bundle manifest and declared serve methods. `--json`, `--execution-only`, `--skip-abi-probe`, `--skip-static-serve`. |
 | `flashcli bundle sync <ref>` | Pre-fetch a FlashHub bundle tree and prepare its runtime (no weights). |
 | `flashcli bundle install <path>` | Install a local bundle's Python dependencies into its venv. |
-| `flashcli bundle clean [ref]` | Remove cached runtimes; `--all` also removes the ref's bundle and weights, or resets all bundle data. `--orphans`, `--yes`. |
-| `flashcli models list` | List cached bundles with bundle/runtime/weights disk usage. |
-| `flashcli models show [ref]` | Show a cached bundle, runtime env, and paths; without a ref, list cached bundles. |
+| `flashcli bundle clean [ref]` | Remove cached runtimes; `--runtime-cache` removes only the ref's derived runtime cache (or all derived caches without a ref); `--all` also removes the ref's bundle, weights, and derived cache, or resets all bundle data. `--orphans`, `--yes`. |
+| `flashcli models list` | List cached bundles with bundle/runtime/weights and derived runtime-cache disk usage. |
+| `flashcli models show [ref]` | Show a cached bundle, runtime env, paths, and runtime-cache stats; without a ref, list cached bundles. |
 | `flashcli cache clean` | Remove shared caches (downloads, base Python, uv/m314dl). Model data is handled by `bundle clean`; stale/other-device model data is cleaned by flashserver/API. `--yes`. |
 | `flashcli cache prune` | Prune unused uv cache entries. |
 | `flashcli doctor` | Probe host capabilities and the accelerator env-key. `--json`, `--python-abi`. |
-| `flashcli du` | Show unique disk usage for bundles, models, runtimes, and caches. |
+| `flashcli du` | Show unique disk usage for bundles, models, runtimes, and caches, plus the informational `runtime_cache` rollup (already included in `models`). |
 | `flashcli upgrade` | Replace the running CLI with a release binary. `--check`, `--version`, `--base-url`, `--url`, `--sha256`, `--target`, `--insecure`. |
 | `flashcli version` | Print the CLI version. |
 | `flashcli completion <shell>` | Generate a shell completion script. Kept out of `flashcli -h`. |

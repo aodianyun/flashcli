@@ -67,7 +67,7 @@ Deliverables:
 - synchronous `unload` over `host.RemoveCachedRef`:
   - busy/lease checks, `wait_seconds`, `force`;
   - stop resident before deletion;
-  - shared bundle/weights/runtime retained;
+  - shared bundle/weights/runtime retained; per-ref runtime cache removed with the ref;
   - preload state removed.
 - `/api/v1/models/preload`, `/api/v1/models/unload`,
   `/api/v1/models` state output.

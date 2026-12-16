@@ -13,7 +13,7 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
 侧边栏顺序：**应用 → 模型 → 状态 → 日志 → 设置**。
 
 - **状态** —— GPU/显存/CPU/内存卡片与 5 分钟曲线、服务与磁盘卡片、当前 API 地址。
-- **模型** —— 本地缓存 + FlashHub 搜索；分开展示 Bundle / 运行时 / 权重大小；
+- **模型** —— 本地缓存 + FlashHub 搜索；分开展示 Bundle / 运行时 / 权重 / 派生运行时缓存大小（含超容量警告）；
   磁盘预加载/卸载、磁盘 preload 状态、调度器 resident 状态（`starting`、`ready`、`busy`、`draining`、`stopping`）
   与活动请求数；多选清理。本地行显示规范化的对外 model id（`namespace/model:version`），并以接口返回的展示字段
   `bundle_ref` 作为次要文本；详情展示 model id、bundle ref、上游模型/来源/revision
@@ -66,8 +66,8 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
   安装进度直接显示在详情区；进度文本与横幅使用模型 id，绝不显示内部 bundle ref。同一时间只安装一个应用：
   安装中的卡片显示「安装中 · 阶段 xx%」与进度条，页面顶部显示安装横幅，其他应用的操作被禁用。
   domain/分类取自接口返回（FlashHub 的 `category` 会归一为 `domain`），不再写死。
-  卸载会删除安装记录；勾选「同时删除模型缓存」会额外删除该应用的
-  bundle/权重缓存（重新安装需重新下载），但不会卸载应用自身安装的程序与数据。
+  卸载会删除安装记录；勾选「同时删除模型缓存」会额外删除该应用的模型缓存
+  （bundle、权重、运行时和派生运行时缓存；重新安装需重新下载），但不会卸载应用自身安装的程序与数据。
   日志分三类：应用安装/准备日志（详情区显示最近 8 行，点「查看完整日志」看全部、可复制）、
   模型 serve 日志（模型页 → 更多 → 查看日志，可另存为）、服务日志（左侧「日志」页）。
 - **日志** —— 服务日志（左侧「日志」页，可清空/另存为）与模型 serve 日志
@@ -87,7 +87,7 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
 
 ## 模型生命周期
 
-**预加载**下载 Bundle/权重并准备运行时/venv，不启动 serve；**卸载**确认后提供两种方式：
+**预加载**下载 Bundle/权重并准备运行时/venv（以及派生运行时缓存目录），不启动 serve；**卸载**会删除 Bundle、权重、运行时和派生运行时缓存，确认后提供两种方式：
 最多等待 30 秒让进行中的请求结束，或立即强制停止（会中断请求并取消进行中的 preload）。
 两种方式都会删除磁盘资产。resident 启停由 flashserver 调度器负责；桌面只展示状态，推理走网关。
 
@@ -95,14 +95,16 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
   HTTP 409，需先卸载。
 - 进度（Bundle 同步、运行时、权重）显示 model id、阶段、字节数和百分比；校验失败的
   下载会自动重试。
-- 模型大小 = Bundle + 该模型运行时 + 权重。权重按实际来源 key
+- 模型大小 = Bundle + 该模型运行时 + 权重 + 派生运行时缓存。权重按实际来源 key
   `store/<source>/<repo>@<revision>-<hash>` 缓存，解析到同一 key 的 bundle 版本共享
-  （合计按权重 key 去重）；每个 bundle 版本有独立的运行时目录。
+  （合计按权重 key 去重）；每个 bundle 版本有独立的运行时目录和派生运行时缓存。
+  模型详情显示运行时缓存大小/容量及超出容量警告。
 - 设置中通过 `PATCH /api/v1/settings {"mirror":{"enabled":true}}` 切换国内镜像，
   并只清理共享缓存（下载缓存、基础 Python、uv，以及旧设备或无法识别旧 marker 的模型
-  缓存）；当前模型的 Bundle/权重/运行时在模型页清理。磁盘占用面板把旧设备模型缓存单独
-  显示为 `stale_models` 行；它已计入 Bundle/权重/运行时，因此仅作展示，清理对话框将其
-  计入共享缓存大小而不是总量。
+  缓存）；当前模型的 Bundle/权重/运行时/派生运行时缓存均在模型页清理。磁盘占用面板把
+  旧设备模型缓存单独显示为 `stale_models` 行，派生运行时缓存显示为 `runtime_cache` 汇总；
+  二者都已计入主要存储区域（`runtime_cache` 包含在 `models` 中），因此仅作展示，清理对话框将 `stale_models` 计入共享
+  缓存大小而不是总量。
 
 ## Windows UI 验收测试
 

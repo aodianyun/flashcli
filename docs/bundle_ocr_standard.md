@@ -153,6 +153,7 @@ The host-side `ServeEngine` protocol and engine-mode routing are specified in
 
 - The published tree must be minimal: this standard document, test scripts, `.gitignore`,
   caches, calibration/test images and weights must not enter `dist/`.
+- OCR results are returned inline as response payloads; no request output or job store is persisted.
 - Do not name modules `types.py` or similar names that collide with the standard library
   (it would shadow stdlib).
 

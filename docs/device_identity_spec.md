@@ -226,10 +226,13 @@ normalized lazily:
   network pull. The next successful pull rewrites the marker.
 - A legacy marker that cannot be identified is not shown as a model row. It is
   reported in the `stale_models` storage rollup and removed by
-  `cache clean`/`stale_models` or `flashcli bundle clean`.
+  `cache clean`/`stale_models`, `flashcli bundle clean --all`, or orphan cleanup.
 - A cache from another device tag is hidden from the current device list, counted
   in `stale_models`, and removed by the same cache-clean targets. Assets still
-  referenced by the current device are kept.
+  referenced by the current device are kept. Derived runtime caches
+  (`models/derived/`) are not removed by shared cache clean; they are cleaned by
+  model clean, `bundle clean --all`, or `flashcli bundle clean --orphans` after
+  their marker is gone.
 
 Only an explicit preload/run miss or a resync (`refresh=true`) asks FlashHub for
 a new resolution. A complete cache that satisfies bundle readiness keeps working

@@ -19,13 +19,13 @@ bundle 专属参数用 `flashcli <command> <ref> --help`。
 | `flashcli bundle validate [path]` | 校验本地 bundle manifest 与声明的 serve 方法。`--json`、`--execution-only`、`--skip-abi-probe`、`--skip-static-serve`。 |
 | `flashcli bundle sync <ref>` | 预取 FlashHub bundle 树并准备运行时（不下载权重）。 |
 | `flashcli bundle install <path>` | 把本地 bundle 的 Python 依赖安装到其 venv。 |
-| `flashcli bundle clean [ref]` | 删除缓存的 runtime；`--all` 同时删除该 ref 的 bundle/权重，或重置全部 bundle 数据。`--orphans`、`--yes`。 |
-| `flashcli models list` | 列出已缓存 bundle 及其 bundle/runtime/权重磁盘占用。 |
-| `flashcli models show [ref]` | 显示缓存 bundle、运行时环境和路径；不带 ref 时列出缓存 bundle。 |
+| `flashcli bundle clean [ref]` | 删除缓存的 runtime；`--runtime-cache` 只删除该 ref 的派生运行时缓存（不带 ref 时删所有派生缓存）；`--all` 同时删除该 ref 的 bundle、权重和派生缓存，或重置全部 bundle 数据。`--orphans`、`--yes`。 |
+| `flashcli models list` | 列出已缓存 bundle 及其 bundle/runtime/权重及派生运行时缓存磁盘占用。 |
+| `flashcli models show [ref]` | 显示缓存 bundle、运行时环境、路径和运行时缓存统计；不带 ref 时列出缓存 bundle。 |
 | `flashcli cache clean` | 删除共享缓存（下载缓存、基础 Python、uv/m314dl）。模型数据用 `bundle clean`；其它设备的模型缓存由 flashserver/API 清理。`--yes`。 |
 | `flashcli cache prune` | 清理未使用的 uv 缓存项。 |
 | `flashcli doctor` | 探测主机能力与 accelerator env-key。`--json`、`--python-abi`。 |
-| `flashcli du` | 显示 bundles、models、runtimes、caches 的唯一磁盘占用。 |
+| `flashcli du` | 显示 bundles、models、runtimes、caches 的唯一磁盘占用，并显示信息性 `runtime_cache` 汇总（已包含在 `models` 中）。 |
 | `flashcli upgrade` | 用 release 二进制替换当前 CLI。`--check`、`--version`、`--base-url`、`--url`、`--sha256`、`--target`、`--insecure`。 |
 | `flashcli version` | 打印 CLI 版本。 |
 | `flashcli completion <shell>` | 生成 shell 补全脚本；不在 `flashcli -h` 中显示。 |

@@ -43,6 +43,18 @@ from flashcli_bundle.options import option_value, run_option_defaults
 from flashcli_bundle.protocol import ChatRequest, RunEngine
 ```
 
+Optional derived runtime cache helper (when the bundle manifest declares
+`runtime_cache.capacity_bytes`):
+
+```python
+from flashcli_bundle.cache import (
+    cache_capacity_bytes,
+    cache_dir,
+    runtime_cache_contains,
+    safe_remove_runtime_cache_path,
+)
+```
+
 Manifest field:
 
 ```json

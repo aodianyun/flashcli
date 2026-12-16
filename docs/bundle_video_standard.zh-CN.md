@@ -102,7 +102,7 @@ bundle 设计必须基于以下事实：
 
 ## 4. 任务存储
 
-`output_root`（serve option，默认 `<tmp>/<bundle-name>_videos`）下的布局：
+`output_root`（serve option，默认 `<tmp>/<bundle-name>_videos`）下的布局。`output_root` 是持久化 job/输出存储，必须与 bundle 派生缓存保持分离（见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3）：
 
 ```text
 <output_root>/<video_id>/job.json     # the job object, atomically replaced (write .tmp + os.replace)
