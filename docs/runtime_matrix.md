@@ -21,7 +21,10 @@ How maintainers build **multi CUDA / SM native artifacts** and publish via **Fla
 
 | `groot_n17` | **120** | **cu130 only** | **3.10** *(Isaac-GR00T)* | `flash_rt_kernels`, `flash_rt_fa2` |
 
-OS / arch: **linux-x86_64**. Config: `bundles/<name>/release-matrix.env`.
+OS / arch: **linux-x86_64**. Config: `bundles/<name>/release-matrix.env`. Existing
+bundles remain Linux-only. Shared packaging accepts future Windows Python cells with OS
+segment `windows` and `.pyd` artifacts (for example `sm120-cu130-windows-x86_64-py312`),
+built on Windows with MSVC/clang-cl; a dedicated Windows bundle example is planned.
 
 ### AMD (ROCm) cells
 
@@ -57,14 +60,15 @@ dist/
     ...
 ```
 
-At runtime, flashcli loads matching `.so` files directly from the selected environment's declared runtime directory (the examples use `runtime/<runtime-dir>/`).
+At runtime, flashcli loads matching `.so`/`.pyd` files directly from the selected environment's declared runtime directory (the examples use `runtime/<runtime-dir>/`).
 
 Each published bundle is pinned by a **FlashHub ref** (`flashcli-bundle/<name>:<version>`) — see [model_bundle_standard.md](model_bundle_standard.md).
 
-### Native `.so` naming (build time)
+### Native `.so`/`.pyd` naming (build time)
 
 ```text
-{module}-{FlashRT_ABI}-{build_tag}.so
+{module}-{FlashRT_ABI}-{build_tag}.so      # linux/macos
+{module}-{FlashRT_ABI}-{build_tag}.pyd     # windows
 ```
 
 ### FlashHub publish
@@ -124,7 +128,7 @@ Upload `dist/` to FlashHub; users pin `flashcli-bundle/pi05_libero:<version>`.
 | Stage | Behavior |
 |-------|----------|
 | `flashcli bundle sync` | FlashHub API → manifest → preflight → common files + this env’s declared runtime directory |
-| `flashcli run` | bundle venv installs torch → load `.so` from the declared runtime directory → weights → `entry` |
+| `flashcli run` | bundle venv installs torch → load `.so`/`.pyd` from the declared runtime directory → weights → `entry` |
 
 Do not use a system Python that mismatches manifest `python_abi`.
 
@@ -137,4 +141,4 @@ flashcli run bundles/pi05_libero \
 
 Bundle ref and bundle format: [model_bundle_standard.md](model_bundle_standard.md).
 
-Local dev trees need `.so` under the selected environment’s declared runtime directory (examples use `runtime/<runtime-dir>/`; `build.sh` → `lib/`, then stage to that directory; see bundle `BUILD.md`).
+Local dev trees need `.so`/`.pyd` under the selected environment’s declared runtime directory (examples use `runtime/<runtime-dir>/`; `build.sh` → `lib/`, then stage to that directory; see bundle `BUILD.md`).

@@ -42,6 +42,10 @@ Native-only bundles have no Python entry at all (see §5).
 - **OS**: Linux x86_64
 - **Docker + NVIDIA Container Toolkit** (matrix releases run in containers)
 - **Go ≥ 1.24** (host CLI); bundle venvs pin their own `python_abi`
+- **Windows CLI / future Windows bundle**: releases publish `flashcli-windows-amd64.exe`; existing
+  bundles under `bundles/` stay Linux-only and keep their POSIX shell build scripts. A dedicated
+  Windows bundle example will be added later using `...-windows-x86_64-py{PY}` cells with `.pyd`
+  extensions and `venv\Scripts\python.exe`; shared pack/manifest helpers already accept `.pyd`.
 
 ### Restricted network (mirrors)
 
@@ -171,6 +175,8 @@ bash bundles/pi05_libero/build.sh --repo-root "$FLASHRT_REPO" -j "$(nproc)"
 ```
 
 Python bundles stage FlashRT pybind extensions and `flash_rt/` into the declared environment runtime directory.
+Existing bundle build scripts are Linux/POSIX-shell only. A future Windows bundle example will emit the `windows`
+OS segment and `.pyd` artifacts built on Windows with MSVC/clang-cl (not WSL/Linux).
 Native bundles build the Python-free C libraries (e.g. FA2 raw → `flashrt_exec`/producer → Nexus) and stage them under `runtime/<runtime-dir>/substrate/`.
 
 ### Step B — validate manifest + layout
@@ -189,7 +195,9 @@ flashcli run "$BUNDLE" --prompt "pick up the red block" --image /path/to/base.jp
 flashcli run "$BUNDLE" --help
 ```
 
-`kind=python` syncs → creates the bundle venv → installs torch + `flashcli-bundle[infer]` → re-execs the entry. `native-exec`/`native-abi` skip the venv and drive the native backend directly.
+`kind=python` syncs → creates the bundle venv → installs torch + `flashcli-bundle[infer]` → re-execs the entry
+(Windows: `venv\Scripts\python.exe`). `native-exec`/`native-abi` skip the venv and drive the native backend directly
+on Linux; on Windows those native lanes fail closed.
 
 V4 serve locally:
 
@@ -227,7 +235,8 @@ Full matrix (opt-in):
 bash scripts/release_bundle.sh --bundle pi05_libero --matrix --clean
 ```
 
-`--clean` removes `lib/`, `dist/`, `.build*` to avoid stale caches. `pack.sh` also accepts `--all-envs` / `--verify-matrix` for a full matrix pack. Matrix verification follows the runtime paths declared in the manifest, so both the conventional root `runtime/<env-key>/` layout and per-environment roots are verified.
+`--clean` removes `lib/`, `dist/`, `.build*` to avoid stale caches. `pack.sh` also accepts `--all-envs` / `--verify-matrix` for a full matrix pack,
+and `--os-name windows --arch x86_64` for future Windows `.pyd` cell verification. Matrix verification follows the runtime paths declared in the manifest, so both the conventional root `runtime/<env-key>/` layout and per-environment roots are verified.
 
 ### Background run + logs
 
@@ -349,6 +358,7 @@ Rules:
 | run still uses an old bundle | compare `runtime_id`/`repo` in output with `flashcli doctor`; `flashcli bundle sync <ref> --force` |
 | bundle venv missing `flashcli_bundle` | delete `~/.flashcli/runtimes/<id>/` and rerun; or trigger a rebuild |
 | bundle venv missing `flashcli-bundle` | set `FLASHCLI_BUNDLE_PIP_SPEC=/path/to/flashcli-bundle[infer]` or `~/.flashcli/install.env` `FLASHCLI_INSTALL_REPO/REF`; never `pip install flashcli` |
+| Windows `native-exec`/`native-abi` fails | Windows native lanes are deferred; use a Python bundle (`entry.kind = python`) |
 | Weight download fails | Retry the selected source; for HF use `export HF_ENDPOINT=https://hf-mirror.com`, or pick the declared hub with `FLASHCLI_WEIGHTS_SOURCE=modelscope|huggingface`, then `flashcli pull` |
 | `NativeEnvironmentNotSupportedError` | ensure the manifest has this host's env key; `flashcli bundle sync <ref> --force` |
 | qwen build fails on cu124 | qwen is cu130-only; use the 25.10-py3 container |
@@ -359,7 +369,7 @@ Rules:
 
 | Doc | Contents |
 |-----|----------|
-| [bundle_publish_standard.md](bundle_publish_standard.md) | **External** publish contract: manifest, entry, `.so`, FlashHub layout |
+| [bundle_publish_standard.md](bundle_publish_standard.md) | **External** publish contract: manifest, entry, `.so`/`.pyd`, FlashHub layout |
 | [bundle_execution_abi.md](bundle_execution_abi.md) | `entry.kind` backends + native contracts |
 | [model_bundle_standard.md](model_bundle_standard.md) | bundle ref syntax + runtime flow |
 | [architecture.md](architecture.md) | host CLI vs bundle venv |

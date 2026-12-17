@@ -192,10 +192,13 @@ flowchart LR
 **Re-exec command** (inside bundle venv):
 
 ```text
-bundle_venv/bin/python -m flashcli_bundle.infer run|serve …
+# Unix
+bundle_venv/bin/python -m flashcli_bundle.infer run|serve
+# Windows
+bundle_venv\Scripts\python.exe -m flashcli_bundle.infer run|serve …
 ```
 
-The bundle venv does **not** prepend host `PYTHONPATH`. Implementation: Go `internal/{inferexec,nativeexec,nativeabi}` + `flashcli_bundle.infer` in `flashcli-bundle[infer]`.
+The bundle venv does **not** prepend host `PYTHONPATH`. On Windows the interpreter is `bundle_venv\Scripts\python.exe`; Windows Python bundles use `.pyd` native extensions in the selected runtime cell, and `flashcli_bundle` registers runtime/torch/CUDA DLL directories (`os.add_dll_directory`) before loading them. `native-abi`/`native-exec` entries remain Linux-only and fail closed on Windows in this version. Implementation: Go `internal/{inferexec,nativeexec,nativeabi}` + `flashcli_bundle.infer` in `flashcli-bundle[infer]`.
 
 ### Do not (common mistakes)
 
@@ -214,7 +217,7 @@ During `activate_bundle()`, `PYTHONPATH` prepends the **bundle root** so `entry`
 | bundle venv, PYTHONPATH, pip | ✓ | `python_dependencies` |
 | OpenAI + Anthropic HTTP (`serve`) | ✓ | |
 | `RunEngine` / `ServeEngine` | | ✓ |
-| `flash_rt`, `*.so` | | ✓ |
+| `flash_rt`, `*.so`/`*.pyd` | | ✓ |
 
 flashcli does **not** pip-depend on `flash-rt`. `import flash_rt` is only valid after `activate_bundle()`.
 
@@ -419,7 +422,7 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
 ├── run.py                       # may also live inside the runtime directory
 ├── flash_rt/                    # optional
 └── <runtime-dir>/               # declared by environments.<key>.runtime
-    └── *.so                     # loaded in place from the selected directory
+    └── *.so / *.pyd             # loaded in place from the selected directory
 ```
 
 > Native-only bundles omit `run.py` / `flash_rt/` and keep their C libraries under the selected runtime directory (for example `runtime/<runtime-dir>/substrate/`). Files outside all declared runtime directories are common and are downloaded for every environment.

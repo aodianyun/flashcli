@@ -23,19 +23,20 @@ The output is written to `dist/windows/flashcli-desktop-setup-windows-amd64.exe`
 and printed with its SHA256. The headless `-ServerOnly` build remains only as a
 debug switch; headless installs are not published.
 
-Release packaging is also verified without publishing. On Windows, plain
-`release` runs the Linux gate/packages inside WSL, then the native `windows`
-package; `--target windows` runs only the native installer:
+Release packaging is also verified without publishing. On Windows, `gate` and
+`install_smoke` run their native Windows variants by default; `release` composes
+both across all platforms (native Windows plus Linux in WSL). To build/verify
+only the Windows installer, run `install_smoke`:
 
 ```powershell
+python scripts/test.py install_smoke
+# or the whole release composition on a Windows host with WSL:
 python scripts/test.py release
-# native package only:
-python scripts/test.py release --target windows
 ```
 
 It builds the real desktop release and installer from `dist/go`, checks the
 artifact name, PE/version metadata, and embedded input checksums, and writes
-`dist/windows-package.json` evidence. Run
+`dist/windows-package.json` evidence. `install_smoke` runs
 `tests/release/windows_package.ps1 -InstallSmoke` from an elevated shell to
 install the result, compare payload hashes, and mark the evidence as
 install-smoke verified. `release_go.sh --upload` rejects an installer whose

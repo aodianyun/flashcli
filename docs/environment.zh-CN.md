@@ -21,10 +21,11 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | `FLASHCLI_DEVICE_ID` | 未设置 | 可选的内部 FlashHub device_id 最终覆盖值；公开 API 不暴露，flashserver 也不会写盘。 |
 | `FLASHCLI_HARDWARE_VENDOR` / `_MODEL` / `_SERIAL` | 未设置 | 设备上报的可选原始 DMI 覆盖值。Windows 管理的 WSL 由 setup 注入 Windows 主机值；直连 WSL/Linux 读取 `/sys/class/dmi/id`。公开 API 不暴露。 |
 | `FLASHCLI_GO_RELEASE_BASE` | 未设置 | `install.sh` 与 `flashcli upgrade` 的 release 资产根地址（用于本地镜像或验收 HTTP 服务），需包含 `v<version>/<asset>` 与 `v<version>/sha256sums.txt`。 |
-| `FLASHCLI_WSL_DISTRO` | 未设置 → `flashserver_test_ubuntu24`（在 `D:\WSL` 下创建/复用） | Windows 测试/release 使用的显式 WSL 发行版。未设置时 runner 会从已准备的 `Ubuntu-24.04` 模板克隆出一次性测试发行版；详见下方测试说明。 |
+| `FLASHCLI_WSL_DISTRO` | 未设置 → `flashserver_test_ubuntu24`（在 `D:\WSL` 下创建/复用） | Windows gate/开发 `--with-wsl` 使用的显式 WSL 发行版。未设置时 runner 会从已准备的 `Ubuntu-24.04` 模板克隆出一次性测试发行版；详见下方测试说明。 |
+| `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` | 未设置 → 已注册的 `Ubuntu-22.04` | `install_smoke` 中 Linux 打包使用的一次性 Ubuntu 22.04 发行版；runner 校验 `VERSION_ID=22.04`，绝不静默使用 24.04 gate 发行版。 |
 | `FLASHCLI_WSL_USER` | `root` | 委派 Linux 运行时使用的 WSL 用户。强制安装 smoke 需要 root 权限；自定义用户必须能够安装软件包并管理 `flashserver`。 |
 
-两个 `FLASHCLI_WSL_*` 变量由 Windows 测试 runner（`scripts/test.py`）读取，Go host 不读取。
+`FLASHCLI_WSL_*` 变量由 Windows 测试 runner（`scripts/test.py`）读取，Go host 不读取。
 
 测试专用变量见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) §5/§9 与
 [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) §3。
@@ -33,7 +34,8 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 `FLASHCLI_TEST_WSL_ROOTFS`、`FLASHCLI_TEST_WSL_INSTALLER_DISTRO`、
 `FLASHCLI_ALLOW_HOST_WSL`、`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`、
 `FLASHCLI_TEST_HEARTBEAT_S`。Linux **安装包构建**仍要求 Ubuntu 22.04 基线；请使用
-22.04 Linux/WSL 构建机，或为打包 target 显式设置 `FLASHCLI_WSL_DISTRO`。
+22.04 Linux/WSL 构建机，或为 `install_smoke` 显式设置一次性
+`FLASHCLI_LINUX_PACKAGE_WSL_DISTRO`（runner 会校验 Ubuntu 22.04）。
 
 `~/.flashcli` 只存运行数据。host 二进制装到 `/usr/local/bin`（root）或
 `~/.local/bin`（普通用户）；`--from-source` 的源码默认在 `~/.flashcli/src`。
@@ -48,16 +50,18 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | `FLASHCLI_RUNTIME_ENV_KEY` | 自动 | 强制选中 runtime 目录（如 `sm120-cu130-linux-x86_64-py312`、`gfx1151-rocm102-linux-x86_64-py312`）。 |
 | `FLASHCLI_TORCH_INDEX` | 自动 | 覆盖 torch wheel index 名（`cu124`/`cu128`/`rocm10.2`）。 |
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | 跳过 `libcublas`/`libcudart` 探测/安装。 |
-| `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | 跳过针对所选 `.so` 的 glibc/libstdc++（`GLIBC_`/`GLIBCXX_`）门禁。 |
+| `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | 跳过针对所选 ELF `.so` 的 glibc/libstdc++（`GLIBC_`/`GLIBCXX_`）门禁；Windows 跳过 ELF 检查，`.pyd` 不是 ELF。 |
 | `FLASHCLI_SKIP_PREFLIGHT` | `0` | 跳过 env key + native cell + host ABI + CUDA/ROCm 预检（仅调试）。 |
 | `FLASHCLI_WEB_DIR` | 未设置 | `flashserver` 控制台从该目录读取静态资源，替代内嵌副本（开发/定制）。 |
 | `FLASHCLI_AUTO_INSTALL_SYSTEM` | `auto` | 仅 root 下安装 bundle 声明的系统能力（`c-compiler`、`cxx-compiler`、`python-headers`）；`never` 禁用。 |
 
-`run`/`serve`/`pull`/`bundle sync` 会把本机加速器与 manifest `runtime` 匹配、校验所选 cell 的
-`.so`、检查 host glibc/libstdc++，并确保 CUDA userland（`libcublas`/`libcudart`）——宿主已提供则
-直接用宿主 loader，否则把匹配的 `nvidia-*` wheel 装进 bundle venv。AMD 在原生 Linux 上通过
-`amd-smi`/`rocminfo` 检测；AMD WSL 暂不支持。`doctor --json` 会输出检测到的
-`vendor`/`accel`/`runtime_tag` 和最终的 `env_key`。
+`run`/`serve`/`pull`/`bundle sync` 会把本机加速器与 manifest `runtime` 匹配、校验所选 cell 的带 tag
+原生制品（Unix 为 `.so`，Windows 为 `.pyd`）、在 Unix 上检查 host glibc/libstdc++，并确保 CUDA
+userland（Unix 为 `libcublas`/`libcudart`；Windows 则从 runtime cell、`torch/lib`、`nvidia/*/bin`
+或 `CUDA_PATH\bin` 查找并注册 `cudart64_*`/`cublas64_*` DLL）。AMD 只在原生 Linux 上通过
+`amd-smi`/`rocminfo` 检测；AMD WSL 与 Windows AMD 暂不支持。`doctor --json` 会输出检测到的
+`vendor`/`accel`/`runtime_tag` 和最终的 `env_key`，Windows 上还会解析 `py -3.x`。
+Windows `native-abi`/`native-exec` 暂缓并 fail closed。
 
 native bundle 的 host ABI 检查在进程内解析 ELF `.gnu.version_r` 段，不依赖
 `readelf`/`objdump`/`binutils`，ABI 检查本身不会执行 `apt-get`（因此时钟漂移或受限的
@@ -159,11 +163,12 @@ uv 安装器（Python bundle venv；uv **不随包发布**，按需供给）：
 | `FLASHCLI_UV_VERSION` | 索引上的最新稳定版 | 要供给的 uv 版本（索引不可达时先查 GitHub latest release，再退回内置默认版本）。 |
 | `FLASHCLI_UV_AUTO_INSTALL` | `1` | 允许从 PyPI 索引供给 uv。`0` 关闭。 |
 | `UV_CACHE_DIR` | `$FLASHCLI_HOME/cache/uv` | uv 缓存（与 `runtimes/` 同盘，硬链接共享重层）。 |
-| `UV_LINK_MODE` | `hardlink` | uv 链接模式；保持硬链接以避免复制 torch/CUDA。 |
+| `UV_LINK_MODE` | `hardlink`（Unix） | uv 链接模式；保持硬链接以避免复制 torch/CUDA。Windows 上宿主不强制 `hardlink`（避免跨卷/ACL 失败）。 |
 | `UV_INDEX_URL` | `PIP_INDEX_URL` | uv 使用的 PyPI 索引（未设时取 `PIP_INDEX_URL`）。 |
 
-供给优先使用配置的 PyPI 索引（wheel），失败回退 GitHub Release 的 tarball。
-已供给的 uv 位于 `$FLASHCLI_HOME/tools/uv/<version>/uv`；`flashcli cache clean`
+供给优先使用配置的 PyPI 索引（wheel：Linux 为 `manylinux`，Windows 为 `win_amd64`/`win_arm64`），
+失败回退 GitHub Release 的 tarball（Linux）或 zip（Windows）。
+已供给的 uv 位于 `$FLASHCLI_HOME/tools/uv/<version>/uv`（Windows 为 `uv.exe`）；`flashcli cache clean`
 会删除整个共享缓存组（下载缓存、基础 Python 和已供给的 uv）；
 `flashcli cache prune` 清理未使用的缓存项。
 
@@ -180,8 +185,9 @@ Standalone Python 自动供给（当 bundle `python_abi` 缺失）：
 | `FLASHCLI_PYTHON_STANDALONE_GITHUB_REPO` | `astral-sh/python-build-standalone` | 上游 Release 仓库。 |
 
 bundle `python_abi` 的解析顺序：
-`FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin` → PATH 中版本匹配的
-`python3.12` → `FLASHCLI_BASE_PYTHON` → 按需安装：国内镜像开启时 **Gitee 工具镜像
+`FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin`（Windows 为
+`$FLASHCLI_HOME/python/<3.x>/python.exe`）→ PATH 中版本匹配的 `python3.12`（Windows 还会解析
+`py -3.x` 启动器和 `python.exe`）→ `FLASHCLI_BASE_PYTHON` → 按需安装：国内镜像开启时 **Gitee 工具镜像
 → GitHub**，未开启时 **GitHub → Gitee 工具镜像**（均校验 SHA256SUMS）。系统已有
 精确 minor 版本时不会下载；Ubuntu 24.04 通常可直接满足 `python_abi=312`。
 

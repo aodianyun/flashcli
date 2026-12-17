@@ -16,6 +16,7 @@
 | `flashcli-desktop-linux-arm64.deb` | Linux arm64 | 桌面 UI + 共享运行时 + 控制 Agent（交叉构建） |
 | `flashcli-linux-amd64` | Linux amd64 | CLI（`flashcli`），用于 pull/run/serve/models/cache |
 | `flashcli-linux-arm64` | Linux arm64 | CLI（`flashcli`），用于 pull/run/serve/models/cache |
+| `flashcli-windows-amd64.exe` | Windows amd64 | 独立 CLI（`flashcli.exe`），用于 pull/run/serve/models/cache |
 | `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | 宿主内嵌包：setup、payload、bundle wheel、UI |
 | `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | 宿主内嵌包：setup、payload、bundle wheel、UI |
 | `flashserver-embed-windows-amd64.zip` | Windows | 宿主内嵌包：setup、Linux payload、Windows Agent、bundle wheel、UI |
@@ -24,6 +25,12 @@
 桌面安装包是最终用户入口，不再提供无 UI 安装包。第三方应用通过
 `flashserver-embed-*` 内嵌共享运行时：解压后运行包内的 `flashserver-setup`，
 并用 `--bin-dir` 指向其 payload。
+
+每个 release 都会与 Linux CLI 一同发布 `flashcli-windows-amd64.exe`。Windows 上的
+`flashcli upgrade` 会下载该资产、校验 `sha256sums.txt`，通过 `.old` 备份安全替换正在运行的
+可执行文件，并在下次启动时清理备份。独立 Windows CLI 通过本地 checkout、
+`FLASHCLI_BUNDLE_PIP_SPEC` 或配置的 git fallback 获取 `flashcli-bundle[infer]`；Windows
+`native-abi`/`native-exec` bundle lane 会 fail closed。
 
 `flashserver`、`flashserver-agent`、`flashserver-setup` **不再**作为独立二进制发布，
 它们位于桌面包和内嵌包内，宿主不会从 release 下载运行时二进制。更新运行时即安装新
@@ -47,7 +54,8 @@ bash scripts/build_release.sh --collect-only
 默认输出为 `dist/release/v<version>/`，包含上述发布资产、`evidence/`、
 `release.json`，以及 `sha256sums.txt`。`--all` 在缺少任一平台资产时会失败；只有明确
 只发布子集时才使用部分选择器或 `--allow-partial`。`build_go.sh` 仍会构建完整运行时
-二进制供打包使用，但 `release_go.sh` 只发布上表列出的文件。
+二进制供打包使用，外加独立 Windows CLI（`FLASHCLI_WINDOWS_CLI_TARGETS`，默认
+`windows/amd64`），但 `release_go.sh` 只发布上表列出的文件。
 
 发布完整 release 前先跑统一安装冒烟（先 Windows、后 Linux）：它会构建测试包、安装，
 全部成功后才组装 `dist/release/v<version>/`；任一步失败都会在生成最终目录前停止：

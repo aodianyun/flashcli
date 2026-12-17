@@ -2,7 +2,7 @@
 
 <p align="right"><a href="model_bundle_standard.md">English</a> · <strong>简体中文</strong></p>
 
-面向 **集成方** 对接 bundle ref 与 FlashHub。manifest、entry、`.so` 完整规范 → **[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)**。
+面向 **集成方** 对接 bundle ref 与 FlashHub。manifest、entry、`.so`/`.pyd` 完整规范 → **[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)**。
 
 ## 从 FlashHub 发现 bundle
 
@@ -41,7 +41,7 @@ flashcli pull bundles/pi05_libero
 
 ## 环境选择
 
-host 先匹配精确 `environments.<env>` key；没有精确匹配时，再按 fallback 的 `match` 维度（`os`、`arch`、`python_abi`，可选 `vendor`、`sm`、`cuda`）选择，匹配维度越多越优先。多个 environment 可共享同一 runtime 目录；没有 runtime 的 environment 是纯 Python/CPU fallback。
+host 先匹配精确 `environments.<env>` key；没有精确匹配时，再按 fallback 的 `match` 维度（`os`、`arch`、`python_abi`，可选 `vendor`、`sm`、`cuda`）选择，匹配维度越多越优先。环境键的 OS 段应统一使用 `windows`；`win32` 仅作为 fallback `match.os` 别名接受。多个 environment 可共享同一 runtime 目录；没有 runtime 的 environment 是纯 Python/CPU fallback。
 
 
 ## sync 后目录
@@ -52,7 +52,7 @@ host 先匹配精确 `environments.<env>` key；没有精确匹配时，再按 f
 ├── run.py / serve.py            # 也可放在 runtime 目录内
 ├── flash_rt/                    # 可选
 └── <runtime-dir>/               # 由 environments.<key>.runtime 声明
-    └── *.so                     # 直接从该目录加载
+    └── *.so / *.pyd             # 直接从该目录加载
 ```
 
 只下载选中 environment 声明的 runtime 目录。所有已声明 runtime 目录之外的文件都是公共文件，会为每个 environment 下载。路径任意；示例通常用 `runtime/<runtime-dir>/`。`flash_rt/` 可选；根目录的 `flash_rt/` 是公共代码且优先，runtime 目录内的版本因为选中 runtime 目录会追加到 `sys.path` 也可以 import。
@@ -69,7 +69,7 @@ host 先匹配精确 `environments.<env>` key；没有精确匹配时，再按 f
 2. FlashHub manifest → 本机 **preflight** env key
 3. 下载 manifest、公共文件，以及 **仅** 选中 environment 声明的 runtime 目录
 4. `kind=python`：创建 bundle venv（`python_abi`、manifest 中的 torch）。native kind 跳过 venv。
-5. `kind=python`：在 bundle venv 内 **re-exec** infer — [architecture.zh-CN.md](architecture.zh-CN.md)。`native-exec`/`native-abi`：host 直接 spawn / `dlopen` bundle backend。
+5. `kind=python`：在 bundle venv 内 **re-exec** infer（Windows：`venv\Scripts\python.exe`）— [architecture.zh-CN.md](architecture.zh-CN.md)。`native-exec`/`native-abi`：Linux 上 host 直接 spawn / `dlopen` bundle backend；Windows native lane 暂缓并 fail closed。
 6. **主机**（推理前）：确保 `weights` + `extra_weights` + `post_pull`。主机在**传输前**把远端预期文件集写入 `<weights_dir>/.flashcli_download.json`，中断后按预期集续传；完整清单可离线接受；`flashcli pull` 会重新列远端并重写清单。7. **bundle**：仅解析本地 checkpoint（`HF_HUB_OFFLINE=1`）；运行 `entry`（或原生 backend）
 
 `flashcli pull <ref>` 执行步骤 1–6，不进入推理。首次 `flashcli run` / `serve` 在 cache 为空时也会自动执行 1–6。
@@ -85,8 +85,8 @@ bundle 的 `entry` 决定 flashcli 如何调用推理。无论哪种，用户命
 | `entry.kind` | backend |
 |--------------|---------|
 | `python`（默认） | bundle venv re-exec → `python -m flashcli_bundle.infer` |
-| `native-exec` | host 启动 bundle 可执行文件（NDJSON stdio / HTTP） |
-| `native-abi` | host `dlopen` 一个 `frt_model_runtime_v1` `.so` 并在进程内驱动 |
+| `native-exec` | host 启动 bundle 可执行文件（NDJSON stdio / HTTP；仅 Linux，Windows fail closed） |
+| `native-abi` | host `dlopen` 一个 `frt_model_runtime_v1` `.so` 并在进程内驱动（仅 Linux，Windows fail closed） |
 
 没有 `entry.kind` 的 bundle 行为完全不变。完整契约见 [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md)。
 

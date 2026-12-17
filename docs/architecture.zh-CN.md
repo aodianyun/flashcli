@@ -175,10 +175,18 @@ flowchart LR
 **Re-exec 命令**（在 bundle venv 内）：
 
 ```text
-bundle_venv/bin/python -m flashcli_bundle.infer run|serve …
+# Unix
+bundle_venv/bin/python -m flashcli_bundle.infer run|serve
+# Windows
+bundle_venv\Scripts\python.exe -m flashcli_bundle.infer run|serve …
 ```
 
 bundle venv **不** prepend 主机 `PYTHONPATH`。实现：Go `internal/{inferexec,nativeexec,nativeabi}` + `flashcli-bundle` 的 `flashcli_bundle.infer`。
+
+Windows 上 bundle venv 解释器位于 `bundle_venv\Scripts\python.exe`；选中的 runtime cell 中
+Windows Python 原生扩展使用 `.pyd`，`flashcli_bundle` 在加载前通过 `os.add_dll_directory` 注册
+runtime/torch/CUDA DLL 目录。`native-abi`/`native-exec` 在本版本仍仅支持 Linux，在 Windows 上
+会明确 fail closed。
 
 ### 禁止事项（避免再次跑偏）
 
@@ -197,7 +205,7 @@ bundle venv **不** prepend 主机 `PYTHONPATH`。实现：Go `internal/{inferex
 | bundle venv、PYTHONPATH、pip | ✓ | `python_dependencies` |
 | OpenAI + Anthropic HTTP（`serve`） | ✓ | |
 | `RunEngine` / `ServeEngine` | | ✓ |
-| `flash_rt`、`*.so` | | ✓ |
+| `flash_rt`、`*.so`/`*.pyd` | | ✓ |
 
 flashcli **不** pip 依赖 `flash-rt`。`import flash_rt` 仅在 `activate_bundle()` 之后可用。
 
@@ -341,7 +349,7 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 ├── run.py                       # 也可放在 runtime 目录内
 ├── flash_rt/                    # 可选
 └── <runtime-dir>/               # 由 environments.<key>.runtime 声明
-    └── *.so                     # 从选中的目录就地加载
+    └── *.so / *.pyd             # 从选中的目录就地加载
 ```
 
 > 仅原生 bundle 省略 `run.py` / `flash_rt/`，C 库放在选中的 runtime 目录（例如 `runtime/<runtime-dir>/substrate/`）。所有已声明 runtime 目录之外的文件都是公共文件，会为每个 environment 下载。

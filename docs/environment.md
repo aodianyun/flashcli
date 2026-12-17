@@ -22,10 +22,11 @@ preflight, weight downloads, the bundle venv, and serve. Anything not listed her
 | `FLASHCLI_DEVICE_ID` | unset | Optional final override for the internal FlashHub device id. Never exposed by the public API and never written to disk by flashserver. |
 | `FLASHCLI_HARDWARE_VENDOR` / `_MODEL` / `_SERIAL` | unset | Optional raw DMI overrides for the device report. Windows-managed WSL setup injects the Windows host values; direct WSL/Linux reads `/sys/class/dmi/id`. Never exposed by the public API. |
 | `FLASHCLI_GO_RELEASE_BASE` | unset | Overrides the release asset root for `install.sh` and `flashcli upgrade` (for example a local mirror or an acceptance HTTP server). It must contain `v<version>/<asset>` and `v<version>/sha256sums.txt`. |
-| `FLASHCLI_WSL_DISTRO` | unset → `flashserver_test_ubuntu24` (created/reused under `D:\WSL`) | Explicit WSL distro for Windows test/release runs. Unset lets the runner clone the prepared `Ubuntu-24.04` template into the disposable test distro; see the test harness notes below. |
+| `FLASHCLI_WSL_DISTRO` | unset → `flashserver_test_ubuntu24` (created/reused under `D:\WSL`) | Explicit WSL distro for Windows gate/development `--with-wsl` runs. Unset lets the runner clone the prepared `Ubuntu-24.04` template into the disposable test distro; see the test harness notes below. |
+| `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` | unset → registered `Ubuntu-22.04` | Disposable Ubuntu 22.04 distro for Linux package builds in `install_smoke`; the runner verifies `VERSION_ID=22.04` and never silently uses the 24.04 gate distro. |
 | `FLASHCLI_WSL_USER` | `root` | WSL user for the delegated Linux run. Root is required for the mandatory native package install smoke; a custom user must be able to install packages and manage `flashserver`. |
 
-The two `FLASHCLI_WSL_*` variables are read by the Windows test runner
+The `FLASHCLI_WSL_*` variables are read by the Windows test runner
 (`scripts/test.py`), not by the Go host.
 
 Test-harness variables are documented in
@@ -36,8 +37,9 @@ short: `FLASHCLI_TEST_WSL_ROOT` (default `D:/WSL`), `FLASHCLI_TEST_WSL_SOURCE`
 `FLASHCLI_TEST_WSL_ROOTFS`, `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`,
 `FLASHCLI_ALLOW_HOST_WSL`, `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`, and
 `FLASHCLI_TEST_HEARTBEAT_S`. Linux **package builds** still require the Ubuntu
-22.04 baseline; use a 22.04 Linux/WSL build host or set an explicit
-`FLASHCLI_WSL_DISTRO` for package targets.
+22.04 baseline; use a 22.04 Linux/WSL build host or set an explicit disposable
+`FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` (verified as Ubuntu 22.04) for
+`install_smoke`.
 
 `~/.flashcli` holds runtime data only. The host binary is installed to
 `/usr/local/bin` (root) or `~/.local/bin` (user); a `--from-source` checkout
@@ -53,17 +55,19 @@ lives under `~/.flashcli/src` unless overridden.
 | `FLASHCLI_RUNTIME_ENV_KEY` | auto | Force the selected runtime directory (e.g. `sm120-cu130-linux-x86_64-py312`, `gfx1151-rocm102-linux-x86_64-py312`). |
 | `FLASHCLI_TORCH_INDEX` | auto | Override torch wheel index name (`cu124`/`cu128`/`rocm10.2`). |
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | Skip `libcublas`/`libcudart` probing/install (host CUDA userland). |
-| `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | Skip host glibc/libstdc++ (`GLIBC_`/`GLIBCXX_`) gate against the selected `.so`. |
+| `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | Skip host glibc/libstdc++ (`GLIBC_`/`GLIBCXX_`) gate against the selected ELF `.so` (Windows skips the ELF check; `.pyd` files are not ELF). |
 | `FLASHCLI_SKIP_PREFLIGHT` | `0` | Skip env-key + native cell + host ABI + CUDA/ROCm preflight (debug only). |
 | `FLASHCLI_WEB_DIR` | unset | Serve `flashserver` console assets from this directory instead of the embedded copy (development/customization). |
 | `FLASHCLI_AUTO_INSTALL_SYSTEM` | `auto` | Install declared bundle system capabilities (`c-compiler`, `cxx-compiler`, `python-headers`) only as root; `never` disables. |
 
 `run`/`serve`/`pull`/`bundle sync` match the host accelerator against manifest `runtime` keys,
-verify the selected cell has tagged `.so`, check host glibc/libstdc++, and ensure CUDA userland
-(`libcublas`/`libcudart`) — using the host loader when already present, else `pip install` the
-matching `nvidia-*` wheels into the bundle venv. AMD is detected on native Linux through
-`amd-smi`/`rocminfo`; AMD WSL is not supported yet. `doctor --json` prints the detected
-`vendor`/`accel`/`runtime_tag` and the resulting `env_key`.
+verify the selected cell has tagged native artifacts (`.so` on Unix, `.pyd` on Windows), check
+host glibc/libstdc++ on Unix, and ensure CUDA userland (`libcublas`/`libcudart` on Unix; matching
+`cudart64_*`/`cublas64_*` DLLs discovered from the runtime cell, `torch/lib`, `nvidia/*/bin`, or
+`CUDA_PATH\bin` on Windows). AMD is detected on native Linux through `amd-smi`/`rocminfo`; AMD WSL
+and Windows AMD are not supported yet. `doctor --json` prints the detected
+`vendor`/`accel`/`runtime_tag` and the resulting `env_key`; on Windows it also resolves `py -3.x`
+when available. Windows `native-abi`/`native-exec` entries are deferred and fail closed.
 
 For native bundles, host ABI checks parse the ELF `.gnu.version_r` section
 in-process. `readelf`/`objdump`/`binutils` are not required, and the ABI check
@@ -167,12 +171,13 @@ uv installer (Python bundle venvs; uv is **not** shipped, provisioned on demand)
 | `FLASHCLI_UV_VERSION` | latest stable on the index | uv version to provision (when the index is unreachable the host checks the GitHub latest release, then a pinned default). |
 | `FLASHCLI_UV_AUTO_INSTALL` | `1` | Allow provisioning uv from the PyPI index. `0` disables. |
 | `UV_CACHE_DIR` | `$FLASHCLI_HOME/cache/uv` | uv cache (co-located with `runtimes/` so hardlinks share the heavy layer). |
-| `UV_LINK_MODE` | `hardlink` | uv link mode; keep hardlinks to avoid duplicating torch/CUDA. |
+| `UV_LINK_MODE` | `hardlink` (Unix) | uv link mode; keep hardlinks to avoid duplicating torch/CUDA. The host does not force `hardlink` on Windows (cross-volume/ACL fallback). |
 | `UV_INDEX_URL` | `PIP_INDEX_URL` | PyPI index for uv (derived from `PIP_INDEX_URL` when unset). |
 
-Provisioning prefers the configured PyPI index (wheel) and falls back to the
-GitHub release tarball. Provisioned uv lives in
-`$FLASHCLI_HOME/tools/uv/<version>/uv`; `flashcli cache clean` removes the whole
+Provisioning prefers the configured PyPI index (wheel: `manylinux` on Linux, `win_amd64`/`win_arm64`
+on Windows) and falls back to the GitHub release tarball (Linux) or zip (Windows).
+Provisioned uv lives in `$FLASHCLI_HOME/tools/uv/<version>/uv` (or `uv.exe` on Windows);
+`flashcli cache clean` removes the whole
 shared-cache group (downloads, base Python, and provisioned uv);
 `flashcli cache prune` prunes unused cache entries.
 
@@ -189,8 +194,9 @@ Standalone Python provisioning (when the bundle `python_abi` is missing):
 | `FLASHCLI_PYTHON_STANDALONE_GITHUB_REPO` | `astral-sh/python-build-standalone` | Upstream release repository. |
 
 Resolution order for a bundle's `python_abi`:
-`FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin` → matching
-`python3.12` on `PATH` → `FLASHCLI_BASE_PYTHON` → auto-install from the **Gitee
+`FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin` (Windows:
+`$FLASHCLI_HOME/python/<3.x>/python.exe`) → matching `python3.12` on `PATH` (Windows also
+resolves the `py -3.x` launcher and `python.exe`) → `FLASHCLI_BASE_PYTHON` → auto-install from the **Gitee
 tools mirror then GitHub** (mirrors on) or **GitHub then the Gitee tools
 mirror** (mirrors off), verified with SHA256SUMS. A system interpreter of the
 exact minor version avoids the download entirely; Ubuntu 24.04 normally

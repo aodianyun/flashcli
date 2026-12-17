@@ -33,6 +33,15 @@ bundle 专属参数用 `flashcli <command> <ref> --help`。
 
 `weights pull` 已删除：统一使用 `flashcli pull <ref>`（也接受本地路径）。
 
+## 平台说明
+
+release 发布 `flashcli-windows-amd64.exe`；Windows 上的 `flashcli upgrade` 会下载该资产并校验
+`sha256sums.txt`，安全替换正在运行的可执行文件（旧副本下次启动清理），也可以使用
+`go build -o flashcli.exe ./cmd/flashcli` 的源码构建。Python bundle 使用选中的
+`...-windows-x86_64-py{PY}` runtime cell 与 `.pyd` 原生扩展，bundle venv 解释器位于
+`venv\Scripts\python.exe`；`run`/`serve` 通过子进程执行 `python -m flashcli_bundle.infer` 并透传
+退出码。Windows 的 `native-exec`/`native-abi` bundle 会明确 fail closed（本版本暂不支持）。
+
 ## Shell 补全
 
 `completion` 由 Cobra 生成，刻意不在顶层 help 中展示，但仍可使用：

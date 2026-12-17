@@ -21,7 +21,10 @@
 
 | `groot_n17` | **120** | **仅 cu130** | **3.10**（Isaac-GR00T） | `flash_rt_kernels`, `flash_rt_fa2` |
 
-OS / arch：**linux-x86_64**。配置见 `bundles/<name>/release-matrix.env`。
+OS / arch：**linux-x86_64**。配置见 `bundles/<name>/release-matrix.env`。现有 bundle 仍保持
+Linux-only。共享打包工具支持后续 Windows Python cell（OS 段 `windows`、`.pyd` 制品，例如
+`sm120-cu130-windows-x86_64-py312`），需在 Windows 上用 MSVC/clang-cl 构建；专用 Windows
+bundle 示例后续新增。
 
 ### AMD（ROCm）单元
 
@@ -54,14 +57,15 @@ dist/
     ...
 ```
 
-运行时 flashcli 直接从选中 environment 声明的 runtime 目录加载 `.so`（示例使用 `runtime/<runtime-dir>/`）。
+运行时 flashcli 直接从选中 environment 声明的 runtime 目录加载 `.so`/`.pyd`（示例使用 `runtime/<runtime-dir>/`）。
 
 每个已发布 bundle 由 **FlashHub ref**（`flashcli-bundle/<name>:<version>`）固定 — 见 [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md)。
 
-### Native `.so` 命名（构建阶段）
+### Native `.so`/`.pyd` 命名（构建阶段）
 
 ```text
-{模块}-{FlashRT_ABI}-{build_tag}.so
+{模块}-{FlashRT_ABI}-{build_tag}.so      # linux/macos
+{模块}-{FlashRT_ABI}-{build_tag}.pyd     # windows
 ```
 
 ### FlashHub 发布
@@ -117,7 +121,7 @@ bash build.sh --repo-root /path/to/FlashRT
 | 阶段 | 行为 |
 |------|------|
 | `flashcli bundle sync` | FlashHub API → manifest → preflight → 下载公共文件 + 本 env 声明的 runtime 目录 |
-| `flashcli run` | bundle venv 装 torch → 从声明的 runtime 目录加载 `.so` → 权重 → `entry` |
+| `flashcli run` | bundle venv 装 torch → 从声明的 runtime 目录加载 `.so`/`.pyd` → 权重 → `entry` |
 
 不要使用与 manifest `python_abi` 不匹配的系统 Python。
 
@@ -128,6 +132,6 @@ flashcli run bundles/pi05_libero \
   --image /path/to.jpg
 ```
 
-本地 dev 树需在 `environments` 声明的 runtime 目录下有 `.so`（示例使用 `runtime/<runtime-dir>/`；`build.sh` 先产出到 `lib/`，再 staging 到该目录；见各 bundle `BUILD.md`）。
+本地 dev 树需在 `environments` 声明的 runtime 目录下有 `.so`/`.pyd`（示例使用 `runtime/<runtime-dir>/`；`build.sh` 先产出到 `lib/`，再 staging 到该目录；见各 bundle `BUILD.md`）。
 
 ---

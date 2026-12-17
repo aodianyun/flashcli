@@ -18,6 +18,7 @@ the version):
 | `flashcli-desktop-linux-arm64.deb` | Linux arm64 | Desktop UI + shared runtime + control agent (cross-built) |
 | `flashcli-linux-amd64` | Linux amd64 | CLI (`flashcli`) for pull/run/serve/models/cache |
 | `flashcli-linux-arm64` | Linux arm64 | CLI (`flashcli`) for pull/run/serve/models/cache |
+| `flashcli-windows-amd64.exe` | Windows amd64 | Standalone CLI (`flashcli.exe`) for pull/run/serve/models/cache |
 | `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | Host-embed package: setup, payload, bundle wheel, UI |
 | `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | Host-embed package: setup, payload, bundle wheel, UI |
 | `flashserver-embed-windows-amd64.zip` | Windows | Host-embed package: setup, Linux payload, Windows agent, bundle wheel, UI |
@@ -27,6 +28,13 @@ The desktop installers are the end-user route; there is no UI-less installer.
 Third-party applications embed the shared runtime with the
 `flashserver-embed-*` packages: extract the archive and run the bundled
 `flashserver-setup` with `--bin-dir` pointing at its payload.
+
+Every release publishes `flashcli-windows-amd64.exe` alongside the Linux CLI binaries.
+`flashcli upgrade` on Windows downloads that asset, verifies `sha256sums.txt`, swaps the
+running executable through a `.old` backup, and removes the backup on the next launch.
+Standalone Windows CLI installs obtain `flashcli-bundle[infer]` from a local checkout,
+`FLASHCLI_BUNDLE_PIP_SPEC`, or the configured git fallback; Windows `native-abi`/`native-exec`
+bundle lanes fail closed.
 
 `flashserver`, `flashserver-agent`, and `flashserver-setup` are **not** published
 as standalone binaries. They travel inside the desktop and embed packages, so a
@@ -53,8 +61,9 @@ The default output is `dist/release/v<version>/` and contains the published
 assets plus `evidence/`, `release.json`, and a `sha256sums.txt`. `--all` fails if
 a required platform asset is missing; use a partial selector or
 `--allow-partial` only when that is intentional. `build_go.sh` still builds the
-full runtime binary set because the packages consume it, but `release_go.sh`
-publishes only the files listed above.
+full runtime binary set because the packages consume it plus the standalone
+Windows CLI (`FLASHCLI_WINDOWS_CLI_TARGETS`, default `windows/amd64`), but
+`release_go.sh` publishes only the files listed above.
 
 Before publishing a complete release, run the unified install smoke (Windows
 first, then Linux). It builds the test packages, installs them, and only then
