@@ -203,6 +203,14 @@ and an unmodified invocation.
 Release verification is destructive and must not reconfigure the machine the
 user actually runs:
 
+- **Elevation is acquired once at flow entry and held until the flow exits.**
+  The `install_smoke`/`release` flow checks `admin`/`root` in preflight; an
+  elevated wrapper (for example `scripts/test_install_smoke.ps1`) self-elevates
+  once at entry, and child steps inherit that elevated token without prompting
+  again. Child scripts such as `tests/release/windows_package.ps1 -InstallSmoke`
+  fail fast when called non-elevated; they never re-prompt. On exit the elevated
+  process ends and no privileged background service remains.
+
 - On Windows, the full `release` Linux half and explicit `--with-wsl` runs use
   the disposable test distro selected by `FLASHCLI_WSL_DISTRO`. When unset, the
   runner creates and reuses a dedicated `flashserver_test_ubuntu24` distro and

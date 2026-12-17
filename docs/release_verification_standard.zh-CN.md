@@ -170,6 +170,13 @@ commit 和未修改的调用方式才产生有效结果。
 
 发布验证是破坏性操作，不能重新配置用户实际在用的机器：
 
+- **提升权限只在流程入口获取一次，并持续到流程结束。** `install_smoke`/`release`
+  在 preflight 检查 `admin`/`root`；提升包装脚本（例如
+  `scripts/test_install_smoke.ps1`）只在入口自提升一次，子步骤继承该提升令牌，不能
+  再次弹窗提权。`tests/release/windows_package.ps1 -InstallSmoke` 等子脚本在普通
+  权限下被直接调用时必须快速失败，不能自行提权。流程退出后提升进程结束，不留下特权
+  后台服务。
+
 - Windows 上完整 `release` 的 Linux 部分以及显式 `--with-wsl` 使用
   `FLASHCLI_WSL_DISTRO` 指定的发行版。未设置时，runner 会创建并复用专用
   `flashserver_test_ubuntu24`，磁盘（以及缓存/导出镜像）放在 `D:\WSL`（可用

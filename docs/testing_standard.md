@@ -183,6 +183,25 @@ inference belongs in `e2e/gateway`. Cover each changed flow:
   stdout/stderr tail.
 - A test that starts a process must stop it in `finally`/fixture teardown.
 
+### Elevated flows
+
+When a flow requires elevated privileges (Windows Administrator or Linux root):
+
+- Acquire elevation **once** at the flow entry point (the outer runner/wrapper).
+  Keep that elevated process/token for the entire flow until it exits; child
+  steps inherit it and must not invoke `RunAs`, `sudo`, or UAC again.
+- If already elevated, proceed without prompting. If not, either fail fast with
+  one clear instruction or self-elevate once at entry. Never prompt per test,
+  step, package, install, or cleanup step, and never drop/re-acquire elevation
+  mid-flow.
+- Child scripts invoked inside an elevated flow must assert elevation and fail
+  fast with a clear message when run directly non-elevated instead of prompting
+  again (for example `tests/release/windows_package.ps1 -InstallSmoke` inside
+  `install_smoke`).
+- When the flow exits (success, failure, or timeout), its elevated process and
+  temporary privileged state end; no background elevated service or lingering
+  privileged process may remain.
+
 ## 5. Profiles, platform variants, and capabilities
 
 `tests/profiles.json` has two maps:

@@ -50,6 +50,13 @@ WSL fallback. Profile names and JSON keys are `snake_case`.
 | NVIDIA GPU | Required by default for `gate`, `scheduler`, `desktop`, and other variants declaring a `gpu_block`; missing fails preflight unless `--skip-gpu` is explicitly passed. |
 | Network | Required for `flashhub`, `gate`, `install_smoke`, and release runs that access FlashHub/PyPI. |
 
+Elevation is acquired **once** at the flow entry (outer runner/wrapper) and held
+until that flow exits; child steps inherit the elevated token and must not
+re-prompt (`RunAs`/`sudo`/UAC), re-elevate mid-flow, or leave privileged
+background processes behind. When already elevated, proceed directly; when not,
+either fail fast with one instruction or self-elevate once at entry (see
+[testing_standard.md](testing_standard.md) → Elevated flows).
+
 Build only the binaries the tests use:
 
 ```bash

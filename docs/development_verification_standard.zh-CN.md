@@ -45,6 +45,11 @@ skip；不在选中变体中的测试**不收集**。Linux 通过不能替代 Wi
 | NVIDIA GPU | 默认是 `gate`、`scheduler`、`desktop` 及其他声明 `gpu_block` 变体的必需能力；缺失时 preflight 失败，除非显式传 `--skip-gpu`。 |
 | 网络 | `flashhub`、`gate`、`install_smoke` 及访问 FlashHub/PyPI 的 release 运行需要。 |
 
+提升权限只在流程入口（外层 runner/wrapper）**获取一次**，并持续持有到流程结束；
+子步骤继承提升令牌，不得再次提示（`RunAs`/`sudo`/UAC）、中途重新提权或留下特权
+后台进程。已经提升时直接继续；未提升时要么快速失败并给出唯一提示，要么只在入口
+自提升一次（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 提升权限流程）。
+
 只构建测试用二进制：
 
 ```bash
