@@ -419,7 +419,7 @@ for path in paths:
         # host records install_smoke=false for them explicitly.
         if "arm64" not in name:
             sys.exit(1)
-    if upload and record.get("cleanup_ok") is False:
+    if upload and record.get("cleanup_ok") is not True:
         sys.exit(1)
 PY
   elif [ "$UPLOAD" = "1" ]; then

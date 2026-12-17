@@ -639,9 +639,11 @@ def test_package_wsl_uses_only_dedicated_disposable_22_04(monkeypatch) -> None:
     monkeypatch.delenv("FLASHCLI_TEST_WSL_CREATE", raising=False)
 
     monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: [runner.TEST_WSL_DISTRO])
-    monkeypatch.setattr(runner, "_wsl_distro_version", lambda distro: "24.04")
-    with pytest.raises(runner.ProfileError):
+    monkeypatch.setenv("FLASHCLI_TEST_WSL_CREATE", "0")
+    with pytest.raises(runner.ProfileError) as exc:
         runner.ensure_package_wsl()
+    assert "does not exist" in str(exc.value)
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_CREATE", raising=False)
 
     monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: ["Ubuntu-24.04"])
     monkeypatch.setenv("FLASHCLI_LINUX_PACKAGE_WSL_DISTRO", "Ubuntu-24.04")

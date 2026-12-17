@@ -881,6 +881,7 @@ def test_host_override_is_recorded_as_non_clean_waiver(tmp_path, monkeypatch) ->
             for req in reqs
         ],
     )
+    monkeypatch.delenv("FLASHCLI_TEST_WSL", raising=False)
     monkeypatch.setenv("FLASHCLI_ALLOW_HOST_INSTALL_SMOKE", "1")
     monkeypatch.setattr(sys, "argv", ["test.py", "probe"])
     assert runner.main() == 0

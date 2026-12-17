@@ -257,6 +257,9 @@ def _write_fake_evidence(root: Path, version: str) -> None:
                 "version": version,
                 "name": win.name,
                 "sha256": _sha256(win),
+                "install_smoke": True,
+                "cleanup_ok": True,
+                "host_install_override": False,
                 "embed": {"name": embed.name, "sha256": _sha256(embed)},
             }
         ),
@@ -273,7 +276,7 @@ def _write_fake_evidence(root: Path, version: str) -> None:
     ]
     for evidence in ("linux-package.json", "linux-package-arm64.json"):
         (root / evidence).write_text(
-            json.dumps({"version": version, "packages": packages}),
+            json.dumps({"version": version, "packages": packages, "cleanup_ok": True}),
             encoding="utf-8",
         )
 
@@ -581,6 +584,7 @@ def test_release_go_stages_linux_package(
                         "install_smoke": True,
                     }
                 ],
+                "cleanup_ok": True,
             }
         ),
         encoding="utf-8",
