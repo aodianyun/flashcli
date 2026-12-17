@@ -209,8 +209,8 @@ Go 测试用 `//go:build` 区分 OS 专属套件；共享包在支持的平台�
 
 能力要求始终 fail-closed。profile 变体可以声明 `gpu_block`，包含仅 GPU 使用的
 `modules`/`include`/`commands` 以及 `requires: ["gpu"]`。声明了 `gpu_block` 的
-变体默认都要求该 block（当前为 `gate.platforms.linux`、`scheduler`、
-`desktop.platforms.windows`）：
+变体默认都要求该 block（当前为 `gate.platforms.linux`、
+`gate.platforms.windows`、`scheduler`、`desktop.platforms.windows`）：
 
 - 缺少 GPU（或其他必需能力）时 preflight 失败，并在适用时提示使用 `--skip-gpu`；
 - `--skip-gpu` 只豁免声明的 `gpu_block`：打印 warning、跳过该 block、继续执行所有

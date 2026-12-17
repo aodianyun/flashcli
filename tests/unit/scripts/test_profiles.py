@@ -311,6 +311,41 @@ WINDOWS_LINUX_ONLY_GO_PACKAGES = {
     "server": "native Windows flashserver/scheduler support is deferred and fail-closed",
 }
 
+WINDOWS_LINUX_ONLY_INTEGRATION = {
+    "apps/test_apps_server.py": "runs the Linux flashserver dev binary; apps Go service is covered on Windows",
+    "cli/test_cli_runtime_cache.py": "native-exec POSIX fixture; Python runtime cache is covered by e2e/windows",
+    "serve/test_serve_bundles.py": "real ServeEngine matrix uses the Linux Python 3.12 runtime cell",
+    "server/test_catalog.py": "runs the Linux flashserver dev binary",
+    "server/test_server.py": "runs the Linux flashserver dev binary",
+    "server/test_server_flows.py": "runs the Linux flashserver dev binary",
+}
+
+
+def test_windows_integration_matrix_classifies_every_file() -> None:
+    runner = _test_runner()
+    data = json.loads((TESTS_DIR / "profiles.json").read_text(encoding="utf-8"))
+    integration = {
+        path.relative_to(TESTS_DIR / "integration").as_posix()
+        for path in (TESTS_DIR / "integration").rglob("test_*.py")
+    }
+    variant = runner.resolve_profiles(["pr"], data, "windows")[0]
+    selected = {
+        path.relative_to(TESTS_DIR / "integration").as_posix()
+        for path in runner.expand_patterns(
+            list(variant.get("include", [])), data["modules"], []
+        )
+        if "integration" in path.parts
+    }
+    unclassified = integration - selected - set(WINDOWS_LINUX_ONLY_INTEGRATION)
+    assert not unclassified, (
+        "integration tests need a Windows profile or explicit Linux-only classification: "
+        + ", ".join(sorted(unclassified))
+    )
+    for name, reason in WINDOWS_LINUX_ONLY_INTEGRATION.items():
+        assert name in integration and reason.strip()
+    assert "sync/test_sync_offline.py" in selected
+    assert "cli/test_cli.py" in selected
+
 
 def test_windows_go_package_matrix_covers_every_internal_package() -> None:
     runner = _test_runner()

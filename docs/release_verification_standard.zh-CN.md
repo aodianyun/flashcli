@@ -91,7 +91,7 @@ python scripts/test.py release --platform windows # Windows 主机显式局部�
 | Profile 变体 | 运行内容 | 证据/产物 |
 |---|---|---|
 | `gate.platforms.linux` | 共享 unit/contract/integration、`e2e/gateway/**`、`e2e/bundle/**`、`e2e/flashhub/**`、`release/**`、带 `live` 的 Go `./...`、gofmt、dev 二进制、桌面 `cargo test`、scheduler 覆盖率，以及必需的 GPU block（`scheduler` 模块、`e2e/scheduler/**`、真实 GPU 矩阵） | `dist/test-reports/gate-linux.json`（及 `.xml`）、聚合 `dist/test-reports/gate.json`、gate 证据 |
-| `gate.platforms.windows` | 所有可在 Windows 原生运行的共享测试（带 Windows fixture 的 unit/contract/integration）、Windows Go 包、`e2e/windows/**` 原生 Python infer run/serve 与 fail-closed native lane、Windows 桌面 `cargo test`，以及支持的 Windows GPU block；尚未原生支持的模块在变体中 fail-closed 或明确缺席直到实现 | `dist/test-reports/gate-windows.json`（及 `.xml`）、聚合 `dist/test-reports/gate.json`、gate 证据 |
+| `gate.platforms.windows` | 所有可在 Windows 原生运行的共享测试（unit、可移植 contract/parity manifest、CLI integration + 离线 sync）、完整共享 Go 包矩阵、`e2e/windows/**` 原生 Python infer run/serve、upgrade E2E 与 fail-closed native lane、Windows 桌面 `cargo test`，以及必需的 Windows GPU block（`e2e/windows_gpu/**` 真实 doctor GPU/env-key 验收）；尚未原生支持的模块 fail-closed 或明确归类为 Linux-only | `dist/test-reports/gate-windows.json`（及 `.xml`）、聚合 `dist/test-reports/gate.json`、gate 证据 |
 | `install_smoke.platforms.linux` | `scripts/build_go.sh`、Linux 桌面 `.deb` + 宿主内嵌包、包检查、强制真实安装/启动 smoke；amd64 主机上的 arm64 交叉包只做检查 | `dist/linux-package.json`、`dist/linux-package-arm64.json`、安装包产物 |
 | `install_smoke.platforms.windows` | Windows 原生 setup Go 测试、真实桌面 release 构建、Inno 安装包、宿主内嵌 zip、元数据/校验和检查、强制管理员安装 smoke | `dist/windows-package.json`、`dist/windows/flashcli-desktop-setup-windows-amd64.exe`、`dist/windows-embed/flashserver-embed-windows-amd64.zip` |
 

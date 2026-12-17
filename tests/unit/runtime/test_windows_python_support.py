@@ -110,6 +110,29 @@ def test_detect_gpu_or_raise_accepts_windows(monkeypatch: pytest.MonkeyPatch) ->
     assert detect.detect_gpu_or_raise() == info
 
 
+def test_ensure_windows_dll_dirs_registers_and_prepends_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flashcli_bundle import windows_runtime
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    calls: list[str] = []
+    monkeypatch.setattr(windows_runtime.os, "name", "nt")
+    monkeypatch.setattr(
+        windows_runtime.os,
+        "add_dll_directory",
+        lambda path: calls.append(path) or object(),
+        raising=False,
+    )
+    monkeypatch.setenv("PATH", "C:\\Windows")
+    dirs = windows_runtime.ensure_windows_dll_dirs(runtime_dir=runtime)
+    resolved = str(runtime.resolve())
+    assert resolved in [str(d) for d in dirs]
+    assert any(call.lower() == resolved.lower() for call in calls)
+    assert os.environ["PATH"].lower().startswith(resolved.lower())
+
+
 def test_candidate_dll_dirs_includes_runtime_substrate(tmp_path: Path) -> None:
     runtime = tmp_path / "runtime"
     substrate = runtime / "substrate"

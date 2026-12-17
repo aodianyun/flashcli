@@ -245,7 +245,8 @@ module globs, never through `pytest.skip`.
 Capabilities remain fail-closed. A profile variant may declare a `gpu_block`
 with its GPU-only `modules`/`include`/`commands` and `requires: ["gpu"]`.
 Every variant that declares a `gpu_block` requires it by default (currently
-`gate.platforms.linux`, `scheduler`, and `desktop.platforms.windows`):
+`gate.platforms.linux`, `gate.platforms.windows`, `scheduler`, and
+`desktop.platforms.windows`):
 
 - missing GPU (or another missing required capability) is a preflight failure
   with a remediation hint naming `--skip-gpu` where applicable;

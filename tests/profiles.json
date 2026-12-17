@@ -172,7 +172,8 @@
             "unit/**",
             "contract/conformance/test_*_parity.py",
             "contract/conformance/test_execution_abi.py",
-            "integration/cli/test_cli.py"
+            "integration/cli/test_cli.py",
+            "integration/sync/**"
           ],
           "build_dev_bins": true,
           "go": true,
@@ -348,7 +349,8 @@
             "unit/**",
             "contract/conformance/test_*_parity.py",
             "contract/conformance/test_execution_abi.py",
-            "integration/cli/test_cli.py"
+            "integration/cli/test_cli.py",
+            "integration/sync/**"
           ],
           "modules": [
             "windows"
@@ -735,7 +737,8 @@
             "unit/**",
             "contract/conformance/test_*_parity.py",
             "contract/conformance/test_execution_abi.py",
-            "integration/cli/test_cli.py"
+            "integration/cli/test_cli.py",
+            "integration/sync/**"
           ],
           "modules": [
             "windows"
