@@ -391,7 +391,7 @@ def _wsl_distro_version(distro: str) -> str:
         cmd.extend(["-u", user])
     cmd.extend(
         [
-            "--",
+            "-e",
             "sh",
             "-c",
             ". /etc/os-release 2>/dev/null && printf '%s' \"${VERSION_ID:-}\"",
@@ -671,7 +671,7 @@ def _sanitize_cloned_distro(exe: str, distro: str) -> None:
         "/etc/systemd/system/multi-user.target.wants/flashserver-agent.service"
     )
     result = run_process(
-        [exe, "-d", distro, "-u", "root", "--", "sh", "-c", script],
+        [exe, "-d", distro, "-u", "root", "-e", "sh", "-c", script],
         dict(os.environ),
         timeout=180,
         stream=True,
@@ -690,7 +690,7 @@ def _configure_test_distro(exe: str, distro: str) -> None:
         "printf '[boot]\\nsystemd=true\\n' >> /etc/wsl.conf"
     )
     result = run_process(
-        [exe, "-d", distro, "-u", "root", "--", "sh", "-c", script],
+        [exe, "-d", distro, "-u", "root", "-e", "sh", "-c", script],
         dict(os.environ),
         timeout=120,
         stream=True,

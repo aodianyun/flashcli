@@ -785,6 +785,7 @@ def test_sanitize_cloned_distro_fails_closed(monkeypatch) -> None:
     script = calls[0][-1]
     assert "/root/.flashcli" in script
     assert calls[0][:2] == ["wsl.exe", "-d"]
+    assert "-e" in calls[0]
 
 
 def test_wsl_cleanup_terminates_distro_and_records_report(tmp_path, monkeypatch) -> None:
@@ -823,3 +824,24 @@ def test_wsl_artifact_cache_checksum_validation(tmp_path, monkeypatch) -> None:
     assert "failed checksum validation" in str(exc.value)
     sidecar.write_text(runner._sha256_file(artifact) + "  rootfs.tar.xz\n", encoding="utf-8")
     assert runner._artifact_cache_valid(artifact, 0) is True
+
+
+def test_wsl_distro_version_uses_exec_and_strips_stdout(monkeypatch) -> None:
+    runner = _test_runner()
+    captured: list[list[str]] = []
+
+    class Proc:
+        returncode = 0
+        stdout = "24.04\n"
+        stderr = ""
+
+    def fake_run(argv, **kwargs):
+        captured.append([str(item) for item in argv])
+        return Proc()
+
+    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    assert runner._wsl_distro_version("flashserver_test_ubuntu24") == "24.04"
+    assert captured
+    assert "-e" in captured[0]
+    assert captured[0][captured[0].index("-e") + 1] == "sh"
