@@ -558,7 +558,7 @@ function Assert-InWindow {
     $ok = ($r.Width -gt 0) -and ($r.Height -gt 0) -and
         ($r.Left -ge $w.Left - 2) -and ($r.Top -ge $w.Top - 2) -and
         ($r.Right -le $w.Right + 2) -and ($r.Bottom -le $w.Bottom + 2)
-    Check "layout: $Label stays inside the window" $ok ("rect={0},{1},{2},{3}" -f $r.Left, $r.Top, $r.Width, $r.Height)
+    Check "layout: $Label stays inside the window" $ok ("rect={0},{1},{2},{3} window={4},{5},{6},{7}" -f $r.Left, $r.Top, $r.Width, $r.Height, $w.Left, $w.Top, $w.Width, $w.Height)
 }
 
 function Assert-Above {
@@ -672,7 +672,7 @@ $script:T = @{
     bundleSize = U "0042 0075 006E 0064 006C 0065 0020 5927 5C0F"
     resync = U "91CD 65B0 540C 6B65"
     resyncStart = U "5F00 59CB 91CD 65B0 540C 6B65"
-    resyncHub = U "91CD 65B0 4ECE 0020 0046 006C 0061 0073 0068 0048 0075 0062 0020 83B7 53D6 8BE5 6A21 578B 7684 0020 0062 0075 006E 0064 006C 0065 0020 0072 0065 0066"
+    resyncHub = U "91CD 65B0 4ECE 0020 0046 006C 0061 0073 0068 0048 0075 0062 0020 89E3 6790 8BE5 6A21 578B"
     params = U "53C2 6570"
     modelDetail = U "6A21 578B 8BE6 60C5"
     runStatus = U "8FD0 884C 72B6 6001"
@@ -888,7 +888,7 @@ try {
 
         Click-Tab $script:T.apps
         Start-Sleep -Seconds 1
-        Click-Name $script:T.modelresh 5
+        Click-Name $script:T.refresh 5
         Start-Sleep -Seconds 1
         $card = Find-Contains "OpenHands" 20
         Check "app catalog lists OpenHands" ($null -ne $card)
@@ -1200,10 +1200,10 @@ try {
 
     # Apps page loads FlashHub app data and exposes search/refresh.
     Click-Tab $script:T.apps
-    Check "apps page" (Wait-ForName $script:T.modelresh 15)
+    Check "apps page" (Wait-ForName $script:T.refresh 15)
     Assert-Control $script:T.search "apps search"
-    Assert-Control $script:T.modelresh "apps refresh"
-    Click-Name $script:T.modelresh 5
+    Assert-Control $script:T.refresh "apps refresh"
+    Click-Name $script:T.refresh 5
     Start-Sleep -Milliseconds 500
     Check "apps refresh keeps the page rendered" (Wait-ForName $script:T.search 10)
     Click-Name $script:T.search 5
