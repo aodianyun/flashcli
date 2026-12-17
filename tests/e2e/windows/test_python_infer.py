@@ -26,21 +26,6 @@ def _arch_segment() -> str:
 
 
 @pytest.fixture(scope="session")
-def windows_flashcli(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    out = tmp_path_factory.mktemp("win-bin") / "flashcli.exe"
-    proc = subprocess.run(
-        ["go", "build", "-o", str(out), "./cmd/flashcli"],
-        cwd=ROOT / "go",
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    if proc.returncode != 0:
-        pytest.fail(f"windows go build failed: {proc.stderr[-2000:]}")
-    return out
-
-
-@pytest.fixture(scope="session")
 def windows_acceptance_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path_factory.mktemp("win-acceptance")
 
@@ -246,7 +231,9 @@ def test_windows_python_bundle_serve(
             _kill_tree(serve)
 
 
-def test_windows_native_lanes_fail_closed(windows_flashcli: Path, tmp_path: Path) -> None:
+def test_windows_native_exec_lane_fails_closed(
+    windows_flashcli: Path, tmp_path: Path
+) -> None:
     env = _cli_env(tmp_path / "home")
     bundle = tmp_path / "native_exec_bundle"
     (bundle / "runtime" / "x").mkdir(parents=True)
@@ -260,6 +247,52 @@ def test_windows_native_lanes_fail_closed(windows_flashcli: Path, tmp_path: Path
             "kind": "native-exec",
             "native": {"command": ["cmd.exe", "/c", "echo", "hi"], "transport": "stdio"},
             "run": {"kind": "native-exec"},
+        },
+        "weights": {"source": "huggingface", "repo": "org/demo", "revision": "main"},
+        "runtime": {"sm89-cu124-windows-x86_64-py310": "runtime/x"},
+    }
+    (bundle / "flashcli-bundle.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+    proc = run_cli(
+        windows_flashcli,
+        {
+            **env,
+            "FLASHCLI_SKIP_PREFLIGHT": "1",
+            "FLASHCLI_RUNTIME_ENV_KEY": "sm89-cu124-windows-x86_64-py310",
+        },
+        "run",
+        str(bundle),
+        timeout=120,
+    )
+    assert proc.returncode != 0
+    output = proc.stdout + proc.stderr
+    assert "not supported on Windows" in output, output[-2000:]
+
+
+def test_windows_native_abi_lane_fails_closed(
+    windows_flashcli: Path, tmp_path: Path
+) -> None:
+    env = _cli_env(tmp_path / "home")
+    bundle = tmp_path / "native_abi_bundle"
+    (bundle / "runtime" / "x" / "native").mkdir(parents=True)
+    (bundle / "runtime" / "x" / "session").mkdir(parents=True)
+    (bundle / "runtime" / "x" / "native" / "win.dll").write_bytes(b"MZ")
+    (bundle / "runtime" / "x" / "session" / "nexus.dll").write_bytes(b"MZ")
+    manifest = {
+        "format": "flashcli-model-bundle",
+        "format_version": 3,
+        "protocol_version": 1,
+        "runtime_abi_version": 1,
+        "name": "win_native_abi",
+        "entry": {
+            "kind": "native-abi",
+            "native": {
+                "library": "{runtime_dir}/native/win.dll",
+                "session_library": "{runtime_dir}/session/nexus.dll",
+                "loader_symbol": "flashrt_loaded_model_open",
+            },
+            "run": {"kind": "native-abi"},
         },
         "weights": {"source": "huggingface", "repo": "org/demo", "revision": "main"},
         "runtime": {"sm89-cu124-windows-x86_64-py310": "runtime/x"},
