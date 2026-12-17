@@ -2,6 +2,7 @@
   "modules": {
     "gateway": [
       "unit/serve/**",
+      "unit/server/**",
       "integration/server/**",
       "e2e/gateway/**"
     ],
