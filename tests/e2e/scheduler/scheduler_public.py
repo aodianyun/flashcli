@@ -189,10 +189,12 @@ def start_daemon(name: str, cfg: dict, env: dict[str, str]) -> subprocess.Popen:
     deadline = time.time() + 30
     while time.time() < deadline:
         try:
-            req("GET", "/health", timeout=2)
-            return proc
+            status, body = req("GET", "/health", timeout=2)
+            if status == 200 and body.get("status") == "ok":
+                return proc
         except Exception:
-            time.sleep(0.3)
+            pass
+        time.sleep(0.3)
     raise RuntimeError("daemon health timeout")
 
 
@@ -228,6 +230,11 @@ def stop_daemon(proc: subprocess.Popen | None) -> None:
     cleanup_children()
 
 
+# The daemon under test is always loopback: never let HTTP(S)_PROXY intercept
+# local requests (NO_PROXY suffix rules do not always cover 127.0.0.1).
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def req(method: str, path: str, payload: dict | None = None, timeout: int = 600):
     data = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(
@@ -237,7 +244,7 @@ def req(method: str, path: str, payload: dict | None = None, timeout: int = 600)
         headers={"Content-Type": "application/json"} if data else {},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _LOCAL_OPENER.open(request, timeout=timeout) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read() or b"{}")
