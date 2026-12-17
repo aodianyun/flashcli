@@ -3631,6 +3631,7 @@ impl App {
         let mut preload: Option<(String, Option<String>)> = None;
         let mut unload: Option<String> = None;
         modal_backdrop(ctx, dark, &mut close);
+        let content_width = dialog_width(ctx, 620.0);
         egui::Window::new("hub_detail_dialog")
             .title_bar(false)
             .order(egui::Order::Foreground)
@@ -3642,7 +3643,7 @@ impl App {
             .max_height(dialog_max_height(ctx))
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(dialog_width(ui.ctx(), 620.0));
+                ui.set_width(content_width);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("FlashHub 模型详情").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3699,6 +3700,7 @@ impl App {
                         egui::Grid::new("hub_detail")
                             .num_columns(2)
                             .spacing([18.0, 7.0])
+                            .max_col_width((content_width - 120.0).max(160.0))
                             .show(ui, |ui| {
                                 kv(ui, "分类", &tags);
                                 kv(ui, "最新版本", &version);
@@ -3821,6 +3823,7 @@ impl App {
         let mut pull = false;
         let mut options = false;
         modal_backdrop(ctx, dark, &mut close);
+        let content_width = dialog_width(ctx, 640.0);
         egui::Window::new("model_detail_dialog")
             .title_bar(false)
             .order(egui::Order::Foreground)
@@ -3832,7 +3835,7 @@ impl App {
             .max_height(dialog_max_height(ctx))
             .constrain_to(ctx.screen_rect().shrink(16.0))
             .show(ctx, |ui| {
-                ui.set_width(dialog_width(ui.ctx(), 640.0));
+                ui.set_width(content_width);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("模型详情").size(16.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3873,6 +3876,7 @@ impl App {
                 egui::Grid::new("model_detail")
                     .num_columns(2)
                     .spacing([18.0, 7.0])
+                    .max_col_width((content_width - 120.0).max(160.0))
                     .show(ui, |ui| {
                         kv(ui, "模型 ID", &model.name);
                         if !model.bundle_ref.is_empty() {
@@ -3983,6 +3987,7 @@ impl App {
                     egui::Grid::new("model_runtime")
                         .num_columns(2)
                         .spacing([18.0, 7.0])
+                        .max_col_width((content_width - 120.0).max(160.0))
                         .show(ui, |ui| {
                             kv(
                                 ui,
