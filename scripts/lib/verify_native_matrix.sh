@@ -6,12 +6,13 @@
 #     flash_rt_kernels flash_rt_fa2
 #
 # When no module names are passed, each cell must contain at least one
-# *-sm{SM}-cu{CUDA}-{os}-{arch}-py{PY}.so artifact.
+# *-sm{SM}-cu{CUDA}-{os}-{arch}-py{PY}.so/.pyd artifact.
 
 verify_native_matrix_cell_any() {
   local lib_dir="$1" sm="$2" cuda_tag="$3" os_name="$4" arch="$5" py_minors_csv="$6"
   local -a py_minors=()
-  local py pattern
+  local py pattern ext
+  ext="$(native_ext_for_os "${os_name}")"
   local -a matches=()
 
   [[ -d "${lib_dir}" ]] || {
@@ -23,7 +24,7 @@ verify_native_matrix_cell_any() {
   py_minors=(${py_minors_csv})
 
   for py in "${py_minors[@]}"; do
-    pattern="*-sm${sm}-cu${cuda_tag}-${os_name}-${arch}-py${py}.so"
+    pattern="*-sm${sm}-cu${cuda_tag}-${os_name}-${arch}-py${py}${ext}"
     shopt -s nullglob
     matches=( "${lib_dir}"/${pattern} )
     shopt -u nullglob
@@ -44,7 +45,8 @@ verify_native_matrix_lib() {
   shift 6
   local -a modules=("$@")
   local -a py_minors=()
-  local py mod pattern
+  local py mod pattern ext
+  ext="$(native_ext_for_os "${os_name}")"
   local -a matches=()
 
   [[ -d "${lib_dir}" ]] || {
@@ -57,7 +59,7 @@ verify_native_matrix_lib() {
 
   for py in "${py_minors[@]}"; do
     for mod in "${modules[@]}"; do
-      pattern="${mod}*-sm${sm}-cu${cuda_tag}-${os_name}-${arch}-py${py}.so"
+      pattern="${mod}*-sm${sm}-cu${cuda_tag}-${os_name}-${arch}-py${py}${ext}"
       shopt -s nullglob
       matches=( "${lib_dir}"/${pattern} )
       shopt -u nullglob

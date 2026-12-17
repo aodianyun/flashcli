@@ -19,6 +19,8 @@ source "${SCRIPT_DIR}/lib/matrix_python.sh"
 source "${SCRIPT_DIR}/lib/matrix_cuda.sh"
 # shellcheck source=lib/probe_native_abi.sh
 source "${SCRIPT_DIR}/lib/probe_native_abi.sh"
+# shellcheck source=lib/native_naming.sh
+source "${SCRIPT_DIR}/lib/native_naming.sh"
 # shellcheck source=lib/verify_native_abi.sh
 source "${SCRIPT_DIR}/lib/verify_native_abi.sh"
 
