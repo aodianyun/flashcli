@@ -36,6 +36,9 @@ def test_windows_install_smoke_has_failure_cleanup_and_audit_fields() -> None:
     assert "host_install_override" in text
     assert "Restore the user's client state" in text
     assert "cleanup failed" in text
+    assert "Export-ScheduledTask" in text
+    assert "New-NetFirewallRule" in text
+    assert "restart host agent task failed" in text
 
 
 def test_install_smoke_wrapper_uses_disposable_22_04_and_cleanup() -> None:

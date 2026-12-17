@@ -280,9 +280,45 @@ if ($InstallSmoke) {
     $StateExisted = Test-Path $StateDir
     if ($StateExisted) { Copy-Item $StateDir $StateBackup -Recurse -Force }
     $HostInstallOverride = ($env:FLASHCLI_ALLOW_HOST_INSTALL_SMOKE -eq "1")
+    $TaskNames = @("flashserver-agent", "flashserver-wsl")
+    $TaskBackupDir = Join-Path $env:TEMP ("flashcli-installer-tasks-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $TaskBackupDir | Out-Null
+    $TaskBackup = @{}
+    $TaskWasRunning = @{}
+    foreach ($tn in $TaskNames) {
+        $task = Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
+        if ($task) {
+            $xml = Export-ScheduledTask -TaskName $tn -TaskPath "\" -ErrorAction SilentlyContinue
+            if ($xml) {
+                $xmlPath = Join-Path $TaskBackupDir ($tn + ".xml")
+                [System.IO.File]::WriteAllText($xmlPath, $xml, [System.Text.Encoding]::Unicode)
+                $TaskBackup[$tn] = $xmlPath
+                $TaskWasRunning[$tn] = ($task.State -eq "Running")
+            }
+        }
+    }
+    $FirewallRuleBackup = $null
+    $fwRule = Get-NetFirewallRule -DisplayName "FlashServer models" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($fwRule) {
+        $pf = $fwRule | Get-NetFirewallPortFilter
+        $af = $fwRule | Get-NetFirewallAddressFilter
+        $apf = $fwRule | Get-NetFirewallApplicationFilter
+        $FirewallRuleBackup = @{
+            Direction = [string]$fwRule.Direction
+            Action = [string]$fwRule.Action
+            Profile = [string]$fwRule.Profile
+            Enabled = [string]$fwRule.Enabled
+            Protocol = [string]$pf.Protocol
+            LocalPort = @($pf.LocalPort)
+            RemoteAddress = @($af.RemoteAddress)
+            Program = [string]$apf.Program
+        } | ConvertTo-Json -Depth 4
+    }
+    $InstallerStarted = $false
     $SmokePrimaryError = $null
     try {
         Write-Host "Installing into $InstallDir ..."
+        $InstallerStarted = $true
         $proc = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=",
             "/DIR=`"$InstallDir`"", "/LOG=`"$InstallerLog`""
@@ -374,6 +410,48 @@ if ($InstallSmoke) {
         & wsl.exe --unregister $TestDistro 2>&1 | Out-Null
         $remaining = @(& wsl.exe --list --quiet 2>$null | ForEach-Object { ($_ -replace "`0", "").Trim() } | Where-Object { $_ })
         if ($remaining -contains $TestDistro) { $cleanupErrors += "test distro still registered: $TestDistro" }
+        # Restore host-global integration state the installer/uninstaller
+        # replaces: scheduled tasks, firewall rule, client state, and the host
+        # Agent process. This must be safe on failure and timeout too.
+        if ($InstallerStarted) {
+            if ($TaskBackup.ContainsKey("flashserver-agent")) {
+                Get-Process flashserver-agent -ErrorAction SilentlyContinue |
+                    Stop-Process -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 300
+            }
+            foreach ($tn in $TaskNames) {
+                try {
+                    $existing = Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
+                    if ($existing) {
+                        Stop-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
+                    }
+                    & schtasks.exe /Delete /TN $tn /F 2>&1 | Out-Null
+                    if ($TaskBackup.ContainsKey($tn)) {
+                        & schtasks.exe /Create /TN $tn /XML $TaskBackup[$tn] /F 2>&1 | Out-Null
+                        if ($LASTEXITCODE -ne 0) { $cleanupErrors += "restore scheduled task failed: $tn" }
+                    }
+                } catch { $cleanupErrors += "restore scheduled task $tn failed: $_" }
+            }
+            try {
+                Get-NetFirewallRule -DisplayName "FlashServer models" -ErrorAction SilentlyContinue |
+                    Remove-NetFirewallRule -ErrorAction SilentlyContinue
+                if ($FirewallRuleBackup) {
+                    $fw = $FirewallRuleBackup | ConvertFrom-Json
+                    $params = @{
+                        DisplayName = "FlashServer models"
+                        Direction = $fw.Direction
+                        Action = $fw.Action
+                        Profile = @($fw.Profile -split ",\s*" | Where-Object { $_ })
+                        Enabled = $fw.Enabled
+                        Protocol = $fw.Protocol
+                    }
+                    if ($fw.LocalPort -and @($fw.LocalPort).Count -gt 0) { $params.LocalPort = @($fw.LocalPort) }
+                    if ($fw.RemoteAddress -and @($fw.RemoteAddress).Count -gt 0) { $params.RemoteAddress = @($fw.RemoteAddress) }
+                    if ($fw.Program -and $fw.Program -ne "Any") { $params.Program = $fw.Program }
+                    New-NetFirewallRule @params | Out-Null
+                }
+            } catch { $cleanupErrors += "restore firewall rule failed: $_" }
+        }
         # Restore the user's client state exactly as it was before the smoke.
         if (Test-Path $StateDir) {
             Remove-Item $StateDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -384,6 +462,30 @@ if ($InstallSmoke) {
         } elseif (-not $StateExisted -and (Test-Path $StateBackup)) {
             Remove-Item $StateBackup -Recurse -Force -ErrorAction SilentlyContinue
         }
+        if ($InstallerStarted -and $TaskBackup.ContainsKey("flashserver-agent") -and
+            $TaskWasRunning.ContainsKey("flashserver-agent") -and $TaskWasRunning["flashserver-agent"]) {
+            try {
+                & schtasks.exe /Run /TN "flashserver-agent" 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    $cleanupErrors += "restart host agent task failed"
+                } else {
+                    $restored = $false
+                    for ($i = 0; $i -lt 40; $i++) {
+                        if (Test-Path (Join-Path $StateDir "agent\control.json")) {
+                            $restored = $true
+                            break
+                        }
+                        Start-Sleep -Milliseconds 500
+                    }
+                    if (-not $restored) { $cleanupErrors += "host agent did not recreate control.json" }
+                }
+            } catch { $cleanupErrors += "restart host agent failed: $_" }
+        }
+        if ($InstallerStarted -and $TaskBackup.ContainsKey("flashserver-wsl") -and
+            $TaskWasRunning.ContainsKey("flashserver-wsl") -and $TaskWasRunning["flashserver-wsl"]) {
+            try { & schtasks.exe /Run /TN "flashserver-wsl" 2>&1 | Out-Null } catch { }
+        }
+        if (Test-Path $TaskBackupDir) { Remove-Item $TaskBackupDir -Recurse -Force -ErrorAction SilentlyContinue }
         if (Test-Path $InstallerLog) { Remove-Item $InstallerLog -Force -ErrorAction SilentlyContinue }
         if ($cleanupErrors.Count -gt 0) {
             $msg = "install smoke cleanup failed: " + ($cleanupErrors -join "; ")
