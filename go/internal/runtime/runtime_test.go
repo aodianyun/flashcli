@@ -3,6 +3,7 @@ package runtime
 import (
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 )
 
@@ -16,6 +17,14 @@ func TestIDFromPathResolvesSymlinks(t *testing.T) {
 	}
 	link := filepath.Join(dir, "link")
 	if err := os.Symlink(real, link); err != nil {
+		// Windows requires Developer Mode/admin for symlinks; still verify the
+		// canonical-path id contract for the real directory.
+		if goruntime.GOOS == "windows" {
+			if got, want := IDFromPath(real, "b"), "b-local-"+digest(canonicalPath(real)); got != want {
+				t.Fatalf("IDFromPath=%q want %q", got, want)
+			}
+			return
+		}
 		t.Fatalf("symlink unsupported: %v", err)
 	}
 	if IDFromPath(link, "b") != IDFromPath(real, "b") {
@@ -23,5 +32,27 @@ func TestIDFromPathResolvesSymlinks(t *testing.T) {
 	}
 	if got, want := IDFromPath(real, "b"), "b-local-"+digest(canonicalPath(real)); got != want {
 		t.Fatalf("IDFromPath=%q want %q", got, want)
+	}
+}
+
+func TestVenvPythonPlatformLayout(t *testing.T) {
+	t.Setenv("FLASHCLI_RUNTIMES_DIR", t.TempDir())
+	id := "demo-local-test"
+	root := VenvDir(id)
+	var path string
+	if goruntime.GOOS == "windows" {
+		path = filepath.Join(root, "Scripts", "python.exe")
+	} else {
+		path = filepath.Join(root, "bin", "python3")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := VenvPython(id)
+	if err != nil || got != path {
+		t.Fatalf("VenvPython = %q, %v; want %q", got, err, path)
 	}
 }

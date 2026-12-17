@@ -113,7 +113,7 @@ func Env() []string {
 	if strings.TrimSpace(os.Getenv("UV_CACHE_DIR")) == "" {
 		out = append(out, "UV_CACHE_DIR="+CacheDir())
 	}
-	if strings.TrimSpace(os.Getenv("UV_LINK_MODE")) == "" {
+	if runtime.GOOS != "windows" && strings.TrimSpace(os.Getenv("UV_LINK_MODE")) == "" {
 		out = append(out, "UV_LINK_MODE=hardlink")
 	}
 	// `uv venv --seed` and default installs should honour the configured PyPI
@@ -202,11 +202,20 @@ func provisioned() (string, bool) {
 		return "", false
 	}
 	sort.Slice(versions, func(i, j int) bool { return versionLess(versions[i], versions[j]) })
-	bin := filepath.Join(root, versions[len(versions)-1], "uv")
+	bin := filepath.Join(root, versions[len(versions)-1], uvBinaryName())
 	if info, err := os.Stat(bin); err == nil && !info.IsDir() {
 		return bin, true
 	}
 	return "", false
+}
+
+func uvBinaryName() string { return uvBinaryNameFor(runtime.GOOS) }
+
+func uvBinaryNameFor(goos string) string {
+	if goos == "windows" {
+		return "uv.exe"
+	}
+	return "uv"
 }
 
 func versionLess(a, b string) bool {
@@ -238,8 +247,20 @@ func indexURL() string {
 	return mirror.DefaultPipIndexURL
 }
 
-func platformMatch(tag string) bool {
-	switch runtime.GOARCH {
+func platformMatch(tag string) bool { return platformMatchFor(runtime.GOOS, runtime.GOARCH, tag) }
+
+func platformMatchFor(goos, goarch, tag string) bool {
+	switch goos {
+	case "windows":
+		switch goarch {
+		case "amd64":
+			return tag == "win_amd64"
+		case "arm64":
+			return tag == "win_arm64"
+		}
+		return false
+	}
+	switch goarch {
 	case "amd64":
 		return strings.Contains(tag, "x86_64") && strings.Contains(tag, "manylinux")
 	case "arm64":
@@ -436,10 +457,11 @@ func extractBinary(wheelPath, destDir string) (string, error) {
 		return "", err
 	}
 	defer zr.Close()
+	binName := uvBinaryName()
 	var entry *zip.File
 	for _, f := range zr.File {
 		name := filepath.ToSlash(f.Name)
-		if strings.HasSuffix(name, ".data/scripts/uv") || filepath.Base(name) == "uv" {
+		if strings.HasSuffix(name, ".data/scripts/"+binName) || filepath.Base(name) == binName || filepath.Base(name) == "uv" || filepath.Base(name) == "uv.exe" {
 			entry = f
 			break
 		}
@@ -455,7 +477,7 @@ func extractBinary(wheelPath, destDir string) (string, error) {
 		return "", err
 	}
 	defer rc.Close()
-	dest := filepath.Join(destDir, "uv")
+	dest := filepath.Join(destDir, binName)
 	tmp := dest + ".tmp"
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 	if err != nil {
@@ -470,9 +492,11 @@ func extractBinary(wheelPath, destDir string) (string, error) {
 		os.Remove(tmp)
 		return "", err
 	}
-	if err := os.Chmod(tmp, 0o755); err != nil {
-		os.Remove(tmp)
-		return "", err
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(tmp, 0o755); err != nil {
+			os.Remove(tmp)
+			return "", err
+		}
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		os.Remove(tmp)
@@ -481,17 +505,21 @@ func extractBinary(wheelPath, destDir string) (string, error) {
 	return dest, nil
 }
 
-func githubArch() (string, error) {
-	if runtime.GOOS != "linux" {
-		return "", fmt.Errorf("unsupported platform %s (uv GitHub fallback is linux-only)", runtime.GOOS)
+func githubArch() (string, error) { return githubArchFor(runtime.GOOS, runtime.GOARCH) }
+
+func githubArchFor(goos, goarch string) (string, error) {
+	switch goos {
+	case "linux", "windows":
+	default:
+		return "", fmt.Errorf("unsupported platform %s (uv GitHub fallback supports linux and windows)", goos)
 	}
-	switch runtime.GOARCH {
+	switch goarch {
 	case "amd64":
 		return "x86_64", nil
 	case "arm64":
 		return "aarch64", nil
 	default:
-		return "", fmt.Errorf("unsupported arch %s", runtime.GOARCH)
+		return "", fmt.Errorf("unsupported arch %s", goarch)
 	}
 }
 
@@ -532,7 +560,13 @@ func provisionGitHub(ctx context.Context, version string, quiet bool) (string, e
 	if err != nil {
 		return "", err
 	}
-	base := fmt.Sprintf("https://github.com/astral-sh/uv/releases/download/%s/uv-%s-unknown-linux-gnu.tar.gz", version, arch)
+	platform := "unknown-linux-gnu"
+	ext := "tar.gz"
+	if runtime.GOOS == "windows" {
+		platform = "pc-windows-msvc"
+		ext = "zip"
+	}
+	base := fmt.Sprintf("https://github.com/astral-sh/uv/releases/download/%s/uv-%s-%s.%s", version, arch, platform, ext)
 	sumBlob, err := fetchBytes(ctx, base+".sha256")
 	if err != nil {
 		return "", err
@@ -544,7 +578,7 @@ func provisionGitHub(ctx context.Context, version string, quiet bool) (string, e
 	if !quiet {
 		progress.NoteCtx(ctx, "uv: provisioning %s from the GitHub release", version)
 	}
-	tmp, err := os.CreateTemp("", "uv-*.tar.gz")
+	tmp, err := os.CreateTemp("", "uv-*."+ext)
 	if err != nil {
 		return "", err
 	}
@@ -559,6 +593,9 @@ func provisionGitHub(ctx context.Context, version string, quiet bool) (string, e
 	}
 	if err := verifyFile(tmpName, want); err != nil {
 		return "", err
+	}
+	if runtime.GOOS == "windows" {
+		return extractZipBinary(tmpName, toolsDir(version))
 	}
 	return extractTarGzBinary(tmpName, toolsDir(version))
 }
@@ -583,13 +620,15 @@ func extractTarGzBinary(archivePath, destDir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if hdr.Typeflag != tar.TypeReg || filepath.Base(hdr.Name) != "uv" {
+		binName := uvBinaryName()
+		base := filepath.Base(hdr.Name)
+		if hdr.Typeflag != tar.TypeReg || (base != binName && base != "uv" && base != "uv.exe") {
 			continue
 		}
 		if err := os.MkdirAll(destDir, 0o755); err != nil {
 			return "", err
 		}
-		dest := filepath.Join(destDir, "uv")
+		dest := filepath.Join(destDir, binName)
 		tmp := dest + ".tmp"
 		out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 		if err != nil {
@@ -615,6 +654,54 @@ func extractTarGzBinary(archivePath, destDir string) (string, error) {
 		return dest, nil
 	}
 	return "", fmt.Errorf("uv binary not found in GitHub archive")
+}
+
+// extractZipBinary extracts uv.exe from a Windows GitHub release zip.
+func extractZipBinary(archivePath, destDir string) (string, error) {
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return "", err
+	}
+	defer zr.Close()
+	binName := uvBinaryName()
+	var entry *zip.File
+	for _, f := range zr.File {
+		if filepath.Base(filepath.ToSlash(f.Name)) == binName || filepath.Base(filepath.ToSlash(f.Name)) == "uv.exe" {
+			entry = f
+			break
+		}
+	}
+	if entry == nil {
+		return "", fmt.Errorf("uv binary not found in GitHub archive")
+	}
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return "", err
+	}
+	rc, err := entry.Open()
+	if err != nil {
+		return "", err
+	}
+	defer rc.Close()
+	dest := filepath.Join(destDir, binName)
+	tmp := dest + ".tmp"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(out, rc); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return "", err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	return dest, nil
 }
 
 // githubLatestVersion asks the GitHub releases API for the newest uv tag. Used

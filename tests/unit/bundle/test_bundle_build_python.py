@@ -22,8 +22,11 @@ def _bash(expr: str) -> str:
 
 
 def test_bundle_manifest_python_abi_reads_groot_n17() -> None:
+    # Keep paths relative to cwd so the same POSIX shell script runs under Git
+    # Bash/WSL on Windows as well as native Linux.
     abi = _bash(
-        f"source '{LIB}' && bundle_manifest_python_abi '{GROOT_N17}'"
+        "source 'scripts/lib/bundle_build_python.sh' && "
+        "bundle_manifest_python_abi 'bundles/groot_n17'"
     )
     assert abi == "310"
 

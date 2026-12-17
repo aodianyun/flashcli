@@ -8,6 +8,7 @@ package ref
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -80,7 +81,8 @@ func Parse(raw string) (Parsed, error) {
 		return p, nil
 	}
 	p.Local = true
-	segments := strings.Split(strings.TrimRight(body, "/"), "/")
-	p.Name = segments[len(segments)-1]
+	// filepath.Base handles both `/` and `\` separators on Windows while
+	// keeping the Unix behavior (only `/`).
+	p.Name = filepath.Base(filepath.Clean(body))
 	return p, nil
 }

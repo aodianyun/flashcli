@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/cuda"
@@ -372,11 +373,13 @@ func PreflightBundle(m *manifest.Manifest, root, venvPython string, quiet, autoI
 		// no native artifacts are required when the entry does not use them.
 		return envKey, nil
 	}
-	if len(native.DiscoverModuleBases(dir, "")) == 0 && !hasSubstrateSO(dir) {
-		return "", errs.Envf("Bundle %s has native files under %s for environment %q but none are recognized. Check the .so filename/build tag.", root, rel, envKey)
+	if len(native.DiscoverModuleBases(dir, "")) == 0 && !hasSubstrateNative(dir) {
+		return "", errs.Envf("Bundle %s has native files under %s for environment %q but none are recognized. Check the native filename/build tag (.so/.pyd).", root, rel, envKey)
 	}
-	if err := hostabi.Ensure(native.NativeSOPaths(dir, ""), quiet); err != nil {
-		return "", err
+	if goruntime.GOOS != "windows" {
+		if err := hostabi.Ensure(native.NativeSOPaths(dir, ""), quiet); err != nil {
+			return "", err
+		}
 	}
 	if venvPython != "" {
 		if parsed, perr := preflight.ParseEnvKey(envKey); perr == nil && parsed.Vendor == "nvidia" && parsed.CudaTag != "" {
@@ -630,9 +633,14 @@ func runtimeRels(m *manifest.Manifest) []string {
 	return out
 }
 
-func hasSubstrateSO(dir string) bool {
-	matches, _ := filepath.Glob(filepath.Join(dir, "substrate", "*.so"))
-	return len(matches) > 0
+func hasSubstrateNative(dir string) bool {
+	for _, suffix := range []string{".so", ".pyd"} {
+		matches, _ := filepath.Glob(filepath.Join(dir, "substrate", "*"+suffix))
+		if len(matches) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func envBool(key string) bool {

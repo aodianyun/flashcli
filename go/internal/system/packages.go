@@ -86,6 +86,15 @@ func PackagesFor(mgr Manager, cap Capability, abi string) []string {
 
 // PackageHint returns a human-readable package hint for a capability.
 func PackageHint(cap Capability, abi string) string {
+	if runtime.GOOS == "windows" {
+		switch cap {
+		case CCompiler, CXXCompiler:
+			return "Visual Studio Build Tools (MSVC cl / clang-cl)"
+		case PythonHeaders:
+			return "a Windows CPython installation with Python.h (python.org installer include dir)"
+		}
+		return ""
+	}
 	mgr, err := DetectManager()
 	if err == nil {
 		if pkgs := PackagesFor(mgr, cap, abi); len(pkgs) > 0 {

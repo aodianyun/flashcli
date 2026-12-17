@@ -120,14 +120,14 @@ func Open(spec Spec, ph nativeexec.Placeholders) (*Library, error) {
 			l.Close()
 			return nil, err
 		}
-		handle, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		handle, err := openLibrary(path, true)
 		if err != nil {
 			l.Close()
 			return nil, fmt.Errorf("dlopen %s: %w", path, err)
 		}
 		l.handles = append(l.handles, handle)
 	}
-	handle, err := purego.Dlopen(libPath, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	handle, err := openLibrary(libPath, true)
 	if err != nil {
 		l.Close()
 		return nil, fmt.Errorf("dlopen %s: %w", libPath, err)
@@ -187,7 +187,7 @@ func (l *Library) Close() error {
 	}
 	var firstErr error
 	for i := len(l.handles) - 1; i >= 0; i-- {
-		if err := purego.Dlclose(l.handles[i]); err != nil && firstErr == nil {
+		if err := closeLibrary(l.handles[i]); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

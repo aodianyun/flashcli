@@ -16,8 +16,6 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
-
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/nativeexec"
 )
@@ -127,14 +125,14 @@ func OpenSession(spec SessionSpec, ph nativeexec.Placeholders) (*Session, error)
 			s.Close()
 			return nil, err
 		}
-		h, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		h, err := openLibrary(path, true)
 		if err != nil {
 			s.Close()
 			return nil, fmt.Errorf("dlopen %s: %w", path, err)
 		}
 		s.handles = append(s.handles, h)
 	}
-	sessHandle, err := purego.Dlopen(sessPath, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	sessHandle, err := openLibrary(sessPath, true)
 	if err != nil {
 		s.Close()
 		return nil, fmt.Errorf("dlopen %s: %w", sessPath, err)
@@ -204,7 +202,7 @@ func (s *Session) Close() error {
 	}
 	var firstErr error
 	for i := len(s.handles) - 1; i >= 0; i-- {
-		if err := purego.Dlclose(s.handles[i]); err != nil && firstErr == nil {
+		if err := closeLibrary(s.handles[i]); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -348,7 +346,7 @@ func (s *Session) Restore(name string) error {
 
 // providerErr returns the producer's last open error (best effort).
 func providerErr(producerPath string) string {
-	h, err := purego.Dlopen(producerPath, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	h, err := openLibrary(producerPath, true)
 	if err != nil {
 		return ""
 	}

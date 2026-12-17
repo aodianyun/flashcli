@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/paths"
@@ -70,9 +71,17 @@ func Dir(runtimeID string) string {
 func VenvDir(runtimeID string) string  { return filepath.Join(Dir(runtimeID), "venv") }
 func FingerprintPath(id string) string { return filepath.Join(Dir(id), ".venv-fingerprint") }
 
-// VenvPython returns the venv interpreter path (python3 preferred).
+// VenvPython returns the venv interpreter path (python3 preferred on Unix,
+// Scripts\python.exe on Windows).
 func VenvPython(runtimeID string) (string, error) {
 	root := VenvDir(runtimeID)
+	if runtime.GOOS == "windows" {
+		candidate := filepath.Join(root, "Scripts", "python.exe")
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, nil
+		}
+		return "", os.ErrNotExist
+	}
 	for _, name := range []string{"python3", "python"} {
 		candidate := filepath.Join(root, "bin", name)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {

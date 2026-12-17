@@ -10,6 +10,7 @@ from pathlib import Path
 
 from flashcli_bundle.manifest_ext import BundleManifest, bundle_runtime_map
 from flashcli_bundle.native_naming import (
+    NATIVE_SUFFIXES,
     ParsedNativeTag,
     discover_native_module_bases,
     list_native_artifacts,
@@ -25,15 +26,25 @@ _ABI_MISMATCH_MARKERS = (
     "Module use count",
     "undefined symbol: Py",
 )
-_CUDA_LOAD_MARKERS = ("libcublas", "libcudart", "libcuda", "cannot open shared object")
+_CUDA_LOAD_MARKERS = (
+    "libcublas", "libcudart", "libcuda", "cannot open shared object",
+    "cudart64_", "cublas64_", "cublaslt64_", "dll load failed",
+)
 _HOST_ABI_MARKERS = ("GLIBCXX_", "GLIBC_", "CXXABI_")
 _ELF_BAD_MARKERS = ("invalid ELF", "not an ELF", "Exec format error")
 
 _PROBE_SCRIPT = """
 import importlib.util
+import os
 import sys
+from pathlib import Path
 
 path = sys.argv[1]
+if os.name == "nt":
+    parent = Path(path).resolve().parent
+    for d in (parent, parent / "substrate"):
+        if d.is_dir():
+            os.add_dll_directory(str(d))
 spec = importlib.util.spec_from_file_location("flashcli_native_probe", path)
 if spec is None or spec.loader is None:
     raise SystemExit("cannot create extension spec")
@@ -49,13 +60,24 @@ except ImportError as exc:
 """
 
 
+def _native_files(directory: Path) -> list[Path]:
+    files: list[Path] = []
+    seen: set[str] = set()
+    for suffix in NATIVE_SUFFIXES:
+        for path in directory.glob("*" + suffix):
+            if path.is_file() and path.name not in seen:
+                seen.add(path.name)
+                files.append(path)
+    return sorted(files, key=lambda p: p.name)
+
+
 def _required_module_bases(
     _bundle: BundleManifest,
     native_dir: Path,
     *,
     env_key: str,
 ) -> tuple[str, ...]:
-    """Modules declared by ``*.so`` files under ``runtime/<env-key>/``."""
+    """Modules declared by native ``.so``/``.pyd`` files under ``runtime/<env-key>/``."""
     return discover_native_module_bases(native_dir, env_key=env_key)
 
 
@@ -77,7 +99,7 @@ def _default_python_for_minor(py_minor: str) -> Path | None:
     override = os.environ.get(f"FLASHCLI_PY{py_minor}_BIN", "").strip()
     if override:
         p = Path(override).expanduser()
-        if p.is_file() and os.access(p, os.X_OK):
+        if p.is_file() and (os.name == "nt" or os.access(p, os.X_OK)):
             return p.resolve()
     return None
 
@@ -165,7 +187,7 @@ def _validate_runtime_cell(
     arts = list_native_artifacts(native_dir, env_key=lookup_key)
     matched_modules: set[str] = set()
 
-    for path in sorted(native_dir.glob("*.so")):
+    for path in _native_files(native_dir):
         parsed = parse_native_tag_from_filename(path.name, env_key=lookup_key)
         if parsed is None:
             errors.append(
@@ -176,13 +198,13 @@ def _validate_runtime_cell(
         matched_modules.add(parsed.module_base)
 
     if not matched_modules:
-        if (native_dir / "substrate").is_dir() and any((native_dir / "substrate").glob("*.so")):
+        if (native_dir / "substrate").is_dir() and _native_files(native_dir / "substrate"):
             return errors
-        if allow_empty and not list(native_dir.glob("*.so")):
+        if allow_empty and not _native_files(native_dir):
             # A declared runtime directory may be a pure-Python environment
             # root; native artifacts are optional unless the entry uses them.
             return errors
-        errors.append(f"{rel}/ has no recognized native .so artifacts")
+        errors.append(f"{rel}/ has no recognized native artifacts (.so/.pyd)")
         return errors
 
     required = tuple(sorted(matched_modules))
@@ -190,7 +212,7 @@ def _validate_runtime_cell(
     for mod in required:
         found = arts.get(mod, [])
         if not found:
-            errors.append(f"missing {rel}/{mod}-*.so")
+            errors.append(f"missing {rel}/{mod}-*.so or *-*.pyd")
             continue
         refs.append((mod, found[0][0]))
 

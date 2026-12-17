@@ -96,7 +96,7 @@ def test_inject_engine_entry_env_applies_manifest_env(tmp_path: Path, monkeypatc
 
     inject_engine_entry_env(manifest, variant=None)
 
-    assert os.environ["MY_ENGINE_ONLY"] == str((tmp_path / "data").resolve())
+    assert Path(os.environ["MY_ENGINE_ONLY"]).resolve() == (tmp_path / "data").resolve()
     assert ENV_CHECKPOINT not in os.environ
 
 

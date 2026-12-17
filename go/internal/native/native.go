@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -103,9 +104,29 @@ func ParseStem(stem, envKey string) (Parsed, bool) {
 	return Parsed{ModuleBase: moduleBase, FlashrtABI: abi, EnvKey: envKey, PythonMinor: env.PythonMinor}, true
 }
 
+var nativeSuffixes = []string{".so", ".pyd"}
+
+func nativeSuffix(name string) string {
+	lower := strings.ToLower(name)
+	for _, suffix := range nativeSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return suffix
+		}
+	}
+	return ""
+}
+
+func stripNativeSuffix(name string) string {
+	if suffix := nativeSuffix(name); suffix != "" {
+		return name[:len(name)-len(suffix)]
+	}
+	return name
+}
+
 // ParseFilename parses a filename, inferring the env key when not supplied.
+// Python native extensions are `.so` on Unix and `.pyd` on Windows.
 func ParseFilename(filename, envKey string) (Parsed, bool) {
-	stem := strings.TrimSuffix(filepath.Base(filename), ".so")
+	stem := stripNativeSuffix(filepath.Base(filename))
 	key := envKey
 	if key == "" {
 		key = inferEnvKeyFromStem(stem)
@@ -123,7 +144,7 @@ func soFiles(dir string) []string {
 	}
 	var out []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".so") {
+		if !e.IsDir() && nativeSuffix(e.Name()) != "" {
 			out = append(out, e.Name())
 		}
 	}
@@ -138,7 +159,7 @@ func DiscoverModuleBases(dir, envKey string) []string {
 		var parsed Parsed
 		var ok bool
 		if envKey != "" {
-			parsed, ok = ParseStem(strings.TrimSuffix(name, ".so"), envKey)
+			parsed, ok = ParseStem(stripNativeSuffix(name), envKey)
 		} else {
 			parsed, ok = ParseFilename(name, "")
 		}
@@ -154,10 +175,14 @@ func DiscoverModuleBases(dir, envKey string) []string {
 	return out
 }
 
-// NativeSOPaths returns absolute paths of recognized tagged .so in a cell dir.
+// NativeSOPaths returns absolute paths of recognized tagged ELF .so files in
+// a cell dir (used by the Unix host-ABI gate).
 func NativeSOPaths(dir, envKey string) []string {
 	var out []string
 	for _, name := range soFiles(dir) {
+		if nativeSuffix(name) != ".so" {
+			continue
+		}
 		if _, ok := ParseFilename(name, envKey); ok {
 			out = append(out, filepath.Join(dir, name))
 		}
@@ -215,8 +240,13 @@ func HasNativeArtifacts(dir string) bool {
 	if len(soFiles(dir)) > 0 {
 		return true
 	}
-	matches, _ := filepath.Glob(filepath.Join(dir, "substrate", "*.so"))
-	return len(matches) > 0
+	for _, suffix := range nativeSuffixes {
+		matches, _ := filepath.Glob(filepath.Join(dir, "substrate", "*"+suffix))
+		if len(matches) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateRuntimeCell checks one runtime cell directory. The directory name is
@@ -240,10 +270,12 @@ func ValidateRuntimeCell(root, cellLabel, nativeDir string) []string {
 		matched[parsed.ModuleBase] = true
 	}
 	if len(matched) == 0 {
-		if matches, _ := filepath.Glob(filepath.Join(nativeDir, "substrate", "*.so")); len(matches) > 0 {
-			return errors
+		for _, suffix := range nativeSuffixes {
+			if matches, _ := filepath.Glob(filepath.Join(nativeDir, "substrate", "*"+suffix)); len(matches) > 0 {
+				return errors
+			}
 		}
-		return append(errors, rel+"/ has no recognized native .so artifacts")
+		return append(errors, rel+"/ has no recognized native artifacts (.so/.pyd)")
 	}
 
 	modules := make([]string, 0, len(matched))
@@ -264,7 +296,7 @@ func ValidateRuntimeCell(root, cellLabel, nativeDir string) []string {
 			}
 		}
 		if !found {
-			errors = append(errors, "missing "+rel+"/"+mod+"-*.so")
+			errors = append(errors, "missing "+rel+"/"+mod+"-*.so or *-*.pyd")
 		}
 	}
 	if len(refs) >= 2 {
@@ -283,8 +315,14 @@ func ValidateRuntimeCell(root, cellLabel, nativeDir string) []string {
 
 func quote(s string) string { return "'" + s + "'" }
 
-const probeScript = `import importlib.util, sys
+const probeScript = `import importlib.util, os, sys
+from pathlib import Path
 path = sys.argv[1]
+if os.name == "nt":
+    parent = str(Path(path).resolve().parent)
+    for d in (parent, os.path.join(parent, "substrate")):
+        if os.path.isdir(d):
+            os.add_dll_directory(d)
 spec = importlib.util.spec_from_file_location("_flashcli_probe", path)
 if spec is None or spec.loader is None:
     raise SystemExit("cannot create extension spec")
@@ -303,8 +341,13 @@ except ImportError as exc:
 func ProbeRuntimeABI(root string, runtimeMap map[string]string, pythonFor func(minor string) (string, bool)) []string {
 	var errors []string
 	seen := map[string]bool{}
-	for _, rel := range runtimeMap {
-		rel = strings.Trim(rel, "/")
+	keys := make([]string, 0, len(runtimeMap))
+	for key := range runtimeMap {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, envKey := range keys {
+		rel := strings.Trim(runtimeMap[envKey], "/")
 		if rel == "" || seen[rel] {
 			continue
 		}
@@ -314,6 +357,10 @@ func ProbeRuntimeABI(root string, runtimeMap map[string]string, pythonFor func(m
 			continue
 		}
 		for _, name := range soFiles(dir) {
+			suffix := nativeSuffix(name)
+			if (suffix == ".pyd" && runtime.GOOS != "windows") || (suffix == ".so" && runtime.GOOS == "windows") {
+				continue
+			}
 			parsed, ok := ParseFilename(name, "")
 			if !ok || parsed.PythonMinor == "" {
 				continue

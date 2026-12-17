@@ -195,6 +195,9 @@ func (p *Process) Endpoint() string { return p.endpoint }
 
 // Start spawns the backend and waits for its readiness message.
 func Start(ctx context.Context, spec Spec, ph Placeholders, extraEnv []string) (*Process, error) {
+	if err := platformSupported(); err != nil {
+		return nil, err
+	}
 	argv := make([]string, len(spec.Command))
 	for i, a := range spec.Command {
 		argv[i] = ph.Resolve(a)

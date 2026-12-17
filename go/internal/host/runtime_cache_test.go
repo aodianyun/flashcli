@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -12,6 +14,23 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 )
+
+// makeDirLink creates a directory link without requiring Developer Mode on
+// Windows: try a real symlink first, then fall back to an NTFS junction.
+func makeDirLink(t *testing.T, target, link string) {
+	t.Helper()
+	symErr := os.Symlink(target, link)
+	if symErr == nil {
+		return
+	}
+	if runtime.GOOS != "windows" {
+		t.Fatalf("symlink unsupported: %v", symErr)
+	}
+	out, jerr := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+	if jerr != nil {
+		t.Fatalf("neither symlink nor junction supported: %v; mklink: %s", jerr, strings.TrimSpace(string(out)))
+	}
+}
 
 func runtimeCacheTestManifest(t *testing.T, capacity float64) *manifest.Manifest {
 	t.Helper()
@@ -105,9 +124,7 @@ func TestRuntimeCacheRejectsSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := t.TempDir()
-	if err := os.Symlink(outside, RuntimeCacheDirForKey(key)); err != nil {
-		t.Fatal(err)
-	}
+	makeDirLink(t, outside, RuntimeCacheDirForKey(key))
 	if _, err := EnsureRuntimeCache(m, "1.0.0"); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("expected symlink rejection, got %v", err)
 	}
@@ -127,15 +144,18 @@ func TestRuntimeCacheRejectsIntermediateSymlinkAndBadKeys(t *testing.T) {
 	if got := RuntimeCacheDirForKey("a//b"); got != "" {
 		t.Fatalf("empty segment key accepted: %q", got)
 	}
+	for _, bad := range []string{`a\b`, `C:\abs`, "a:b"} {
+		if got := RuntimeCacheDirForKey(bad); got != "" {
+			t.Fatalf("bad key %q accepted: %q", bad, got)
+		}
+	}
 	m := runtimeCacheTestManifest(t, 4096)
 	derived := RuntimeCacheRoot()
 	if err := os.MkdirAll(derived, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(derived, "demo")); err != nil {
-		t.Fatal(err)
-	}
+	makeDirLink(t, outside, filepath.Join(derived, "demo"))
 	if _, err := EnsureRuntimeCache(m, "1.0.0"); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("expected intermediate symlink rejection, got %v", err)
 	}

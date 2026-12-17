@@ -31,7 +31,23 @@ def _so_basename_to_module_name(filename: str, *, env_key: str | None = None) ->
 
 def _load_extension_from_path(path: Path, module_name: str) -> Any:
     path = path.resolve()
-    spec = importlib.util.spec_from_file_location(module_name, path)
+    if os.name == "nt":
+        from flashcli_bundle.windows_runtime import ensure_windows_dll_dirs
+
+        ensure_windows_dll_dirs(extra=[path.parent, path.parent / "substrate"])
+    spec = None
+    if path.suffix.lower() == ".pyd":
+        try:
+            from importlib.machinery import ExtensionFileLoader
+
+            loader = ExtensionFileLoader(module_name, str(path))
+            spec = importlib.util.spec_from_file_location(
+                module_name, str(path), loader=loader
+            )
+        except Exception:  # noqa: BLE001 - fall back to suffix-based loader
+            spec = None
+    if spec is None:
+        spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Cannot load native module from {path}")
     try:
@@ -62,8 +78,21 @@ def _load_extension_from_path(path: Path, module_name: str) -> Any:
             "libcublas" in msg
             or "libcudart" in msg
             or "libcuda" in msg
+            or "cudart64_" in msg.lower()
+            or "cublas64_" in msg.lower()
+            or "cublaslt64_" in msg.lower()
+            or "dll load failed" in msg.lower()
             or "cuda" in msg.lower()
         ):
+            if os.name == "nt":
+                raise RuntimeError(
+                    f"Failed to load native module {path.name}: {exc}\n"
+                    "  Windows needs CUDA runtime DLLs matching the artifact CUDA tag.\n"
+                    "  Put the matching CUDA DLLs in the runtime cell (recommended), install "
+                    "a matching CUDA Toolkit and set CUDA_PATH, or reinstall the bundle venv "
+                    "with matching torch/CUDA wheels.\n"
+                    "  Or set FLASHCLI_CUDA_TAG to pick another native build."
+                ) from exc
             raise RuntimeError(
                 f"Failed to load native module {path.name}: {exc}\n"
                 "  Install CUDA libs matching the artifact (cu124 → CUDA 12.x, cu130 → CUDA 13.x).\n"
@@ -80,7 +109,10 @@ def _cuda_runtime_load_error(exc: BaseException) -> bool:
     msg = str(exc).lower()
     return any(
         token in msg
-        for token in ("libcublas", "libcudart", "libcuda", "cannot open shared object")
+        for token in (
+            "libcublas", "libcudart", "libcuda", "cannot open shared object",
+            "cudart64_", "cublas64_", "cublaslt64_", "dll load failed",
+        )
     )
 
 
@@ -281,13 +313,18 @@ def probe_native_python_abi(bundle: BundleManifest, *, gpu: GpuInfo | None = Non
 
 
 def runtime_has_native_artifacts(native_dir: Path) -> bool:
-    """True when a runtime directory contains native libraries."""
+    """True when a runtime directory contains native libraries (.so/.pyd)."""
     if not native_dir.is_dir():
         return False
-    if any(native_dir.glob("*.so")):
-        return True
+    for suffix in (".so", ".pyd"):
+        if any(native_dir.glob("*" + suffix)):
+            return True
     substrate = native_dir / "substrate"
-    return substrate.is_dir() and any(substrate.glob("*.so"))
+    if substrate.is_dir():
+        for suffix in (".so", ".pyd"):
+            if any(substrate.glob("*" + suffix)):
+                return True
+    return False
 
 
 def ensure_bundle_importable(bundle: BundleManifest, *, gpu: GpuInfo | None = None) -> None:

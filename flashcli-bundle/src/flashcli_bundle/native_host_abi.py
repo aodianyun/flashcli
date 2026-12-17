@@ -17,7 +17,11 @@ from pathlib import Path
 from flashcli_bundle.errors import NativeHostAbiError
 from flashcli_bundle.manifest import BundleManifest
 from flashcli_bundle.manifest_ext import bundle_active_native_dir, resolve_bundle_env_key
-from flashcli_bundle.native_naming import discover_native_module_bases, select_native_module_ranked
+from flashcli_bundle.native_naming import (
+    NATIVE_SUFFIXES,
+    discover_native_module_bases,
+    select_native_module_ranked,
+)
 from flashcli_bundle.runtime.detect import GpuInfo, detect_gpu, detect_gpu_or_raise
 
 _GLIBC_RE = re.compile(r"\bGLIBC_([0-9]+(?:\.[0-9]+)*)\b")
@@ -292,7 +296,12 @@ def selected_native_so_paths(
         if ranked:
             paths.append(ranked[0])
     if not paths and native_dir.is_dir():
-        paths = sorted(native_dir.glob("*.so"))
+        paths = sorted(
+            p
+            for suffix in NATIVE_SUFFIXES
+            for p in native_dir.glob("*" + suffix)
+            if p.is_file() and suffix == ".so"
+        )
     return paths
 
 
@@ -355,6 +364,8 @@ def ensure_native_host_abi_for_bundle(
     quiet: bool = False,
 ) -> None:
     """Fail if the host cannot satisfy ABI needs of the selected native ``.so`` files."""
+    if os.name == "nt":
+        return
     skip = os.environ.get("FLASHCLI_SKIP_NATIVE_HOST_ABI", "").strip().lower()
     if skip in ("1", "true", "yes", "on"):
         return
@@ -364,6 +375,9 @@ def ensure_native_host_abi_for_bundle(
         return
 
     paths = selected_native_so_paths(bundle, gpu=gpu)
+    if not paths:
+        return
+    paths = [p for p in paths if p.suffix.lower() == ".so"]
     if not paths:
         return
 

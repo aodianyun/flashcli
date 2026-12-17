@@ -82,8 +82,8 @@ func TestManifestSpecsV4ExtraWeightsDir(t *testing.T) {
 	if got := extra["tokenizer"].WeightsDir; got != "extra/tokenizer" {
 		t.Fatalf("extra weights_dir=%q", got)
 	}
-	if got := ExtraWeightDest("/store", "", "tokenizer", extra["tokenizer"]); got != "/store/extra/tokenizer" {
-		t.Fatalf("dest=%q", got)
+	if got, want := ExtraWeightDest("/store", "", "tokenizer", extra["tokenizer"]), filepath.Join("/store", "extra", "tokenizer"); got != want {
+		t.Fatalf("dest=%q want %q", got, want)
 	}
 }
 

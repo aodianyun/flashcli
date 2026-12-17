@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -29,7 +30,7 @@ func Check(ctx context.Context, requires []string, python string) ([]Status, err
 	for _, cap := range caps {
 		switch cap {
 		case CCompiler:
-			tool := firstTool("cc", "gcc", "clang")
+			tool := firstTool(compilerToolNames(cap)...)
 			out = append(out, Status{
 				Capability: cap,
 				Checked:    true,
@@ -37,7 +38,7 @@ func Check(ctx context.Context, requires []string, python string) ([]Status, err
 				Detail:     tool,
 			})
 		case CXXCompiler:
-			tool := firstTool("c++", "g++", "clang++")
+			tool := firstTool(compilerToolNames(cap)...)
 			out = append(out, Status{
 				Capability: cap,
 				Checked:    true,
@@ -76,6 +77,19 @@ func Missing(statuses []Status) []Capability {
 		}
 	}
 	return out
+}
+
+func compilerToolNames(cap Capability) []string {
+	if runtime.GOOS == "windows" {
+		if cap == CXXCompiler {
+			return []string{"cl", "clang-cl", "clang++", "g++", "c++"}
+		}
+		return []string{"cl", "clang-cl", "clang", "gcc", "cc"}
+	}
+	if cap == CXXCompiler {
+		return []string{"c++", "g++", "clang++"}
+	}
+	return []string{"cc", "gcc", "clang"}
 }
 
 func firstTool(names ...string) string {

@@ -73,6 +73,21 @@ func RuntimeCacheDir(m *manifest.Manifest, version string) string {
 	return RuntimeCacheDirForKey(key)
 }
 
+// isLinkLike reports whether mode/path is a symlink, or (on Windows) a
+// directory junction. Go's os.Lstat marks junctions as ModeIrregular rather
+// than ModeSymlink, but os.Readlink resolves them.
+func isLinkLike(path string, mode os.FileMode) bool {
+	if mode&os.ModeSymlink != 0 {
+		return true
+	}
+	if mode&os.ModeIrregular != 0 {
+		if _, err := os.Readlink(path); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // runtimeCacheRootResolved returns the canonical derived root only when the
 // on-disk layout is a real directory chain without symlinks.
 func runtimeCacheRootResolved() (resolvedRoot string, resolvedModels string, ok bool) {
@@ -86,7 +101,7 @@ func runtimeCacheRootResolved() (resolvedRoot string, resolvedModels string, ok 
 		return "", "", false
 	}
 	info, err := os.Lstat(root)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	if err != nil || isLinkLike(root, info.Mode()) || !info.IsDir() {
 		return "", "", false
 	}
 	resolvedRoot, err = filepath.EvalSymlinks(root)
@@ -111,7 +126,7 @@ func runtimeCacheContainedPath(key string) string {
 	for _, part := range strings.Split(key, "/") {
 		cur = filepath.Join(cur, part)
 		info, err := os.Lstat(cur)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		if err != nil || isLinkLike(cur, info.Mode()) || !info.IsDir() {
 			return ""
 		}
 	}
@@ -143,7 +158,7 @@ func derivedCacheKeysOnDisk() []string {
 	}
 	var keys []string
 	for _, bundleEntry := range bundles {
-		if !bundleEntry.IsDir() || bundleEntry.Type()&os.ModeSymlink != 0 {
+		if !bundleEntry.IsDir() || isLinkLike(filepath.Join(root, bundleEntry.Name()), bundleEntry.Type()) {
 			continue
 		}
 		versions, err := os.ReadDir(filepath.Join(root, bundleEntry.Name()))
@@ -151,7 +166,7 @@ func derivedCacheKeysOnDisk() []string {
 			continue
 		}
 		for _, versionEntry := range versions {
-			if !versionEntry.IsDir() || versionEntry.Type()&os.ModeSymlink != 0 {
+			if !versionEntry.IsDir() || isLinkLike(filepath.Join(root, bundleEntry.Name(), versionEntry.Name()), versionEntry.Type()) {
 				continue
 			}
 			key := bundleEntry.Name() + "/" + versionEntry.Name()
@@ -236,8 +251,8 @@ func EnsureRuntimeCache(m *manifest.Manifest, version string) (RuntimeCacheStatu
 		return RuntimeCacheStatus{}, fmt.Errorf("runtime cache root escapes models directory: %s", root)
 	}
 	if info, err := os.Lstat(root); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return RuntimeCacheStatus{}, fmt.Errorf("runtime cache root must not be a symlink: %s", root)
+		if isLinkLike(root, info.Mode()) {
+			return RuntimeCacheStatus{}, fmt.Errorf("runtime cache root must not be a symlink/junction: %s", root)
 		}
 		if !info.IsDir() {
 			return RuntimeCacheStatus{}, fmt.Errorf("runtime cache root is not a directory: %s", root)
@@ -264,8 +279,8 @@ func EnsureRuntimeCache(m *manifest.Manifest, version string) (RuntimeCacheStatu
 			}
 		case lerr != nil:
 			return RuntimeCacheStatus{}, lerr
-		case info.Mode()&os.ModeSymlink != 0:
-			return RuntimeCacheStatus{}, fmt.Errorf("runtime cache directory must not be a symlink: %s", dir)
+		case isLinkLike(dir, info.Mode()):
+			return RuntimeCacheStatus{}, fmt.Errorf("runtime cache directory must not be a symlink/junction: %s", dir)
 		case !info.IsDir():
 			return RuntimeCacheStatus{}, fmt.Errorf("runtime cache path is not a directory: %s", dir)
 		}

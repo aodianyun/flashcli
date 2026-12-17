@@ -97,7 +97,7 @@ def test_venv_purelib_uses_sysconfig(tmp_path: Path) -> None:
 
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     site = venv_purelib(py)
     assert site is not None
     assert site.name == "site-packages"
@@ -111,7 +111,7 @@ def test_query_installed_torch_ecosystem_versions_uses_pip_show(tmp_path) -> Non
 
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     subprocess.run(
         [str(py), "-m", "pip", "install", "-q", "pip"],
         check=True,
@@ -153,6 +153,6 @@ def test_constraints_path_does_not_escape_venv(tmp_path) -> None:
 
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     path = torch_ecosystem_constraints_path(py)
     assert path == venv / "torch-ecosystem.constraints.txt"
