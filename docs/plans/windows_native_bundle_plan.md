@@ -545,7 +545,13 @@ python scripts/test.py gate
 
 Current result on a Windows 11 host (Python 3.11, Go 1.24): `dev`, `pr`,
 `heavy`, and `gate` Windows variants PASS natively (shared unit/contract/parity
-tests, CLI integration, native run/serve E2E, Windows Go packages, and 84 cargo
+tests, CLI integration + offline sync, native run/serve/upgrade E2E, real GPU
+doctor acceptance, all Windows-runnable Go internal packages, and 84 cargo
 tests); the Linux `dev` variant also passes through explicit WSL execution.
-`--with-wsl` aggregation and Linux release fail-closed behavior are covered by
-runner tests and WSL verification.
+Default phase resumption is verified by rerunning `gate` (all successful phases
+skipped with `steps_resumed` recorded); `--with-wsl` aggregation and Linux
+release fail-closed behavior are covered by runner tests and WSL verification.
+Environment-gated validation still requires an elevated Windows shell for
+`install_smoke`, an Ubuntu 22.04 packaging host/distro, a real MSVC/FlashRT
+`.pyd` fixture, a desktop UI acceptance environment, and the copied 3060
+Windows bundle.

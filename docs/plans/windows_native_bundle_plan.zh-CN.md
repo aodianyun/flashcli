@@ -478,7 +478,10 @@ python scripts/test.py gate
 ```
 
 当前 Windows 11 主机（Python 3.11、Go 1.24）结果：`dev`、`pr`、`heavy`、`gate`
-的 Windows 变体均原生通过（共享 unit/contract/parity 测试、CLI 集成、原生
-run/serve E2E、Windows Go 包及 84 个 cargo 测试）；Linux `dev` 变体也通过显式 WSL
-运行验证。`--with-wsl` 聚合和 Linux release fail-closed 行为由 runner 测试与 WSL
-验证覆盖。
+的 Windows 变体均原生通过（共享 unit/contract/parity 测试、CLI 集成 + 离线 sync、
+原生 run/serve/upgrade E2E、真实 GPU doctor 验收、全部 Windows 可运行 Go 内部包及
+84 个 cargo 测试）；Linux `dev` 变体也通过显式 WSL 运行验证。默认阶段复用已通过
+重跑 `gate` 验证（全部成功阶段跳过并记录 `steps_resumed`）；`--with-wsl` 聚合和
+Linux release fail-closed 行为由 runner 测试与 WSL 验证覆盖。仍受环境限制的验收包括
+提升权限 Windows shell 的 `install_smoke`、Ubuntu 22.04 打包主机/发行版、真实
+MSVC/FlashRT `.pyd` fixture、桌面 UI 验收环境，以及待拷入的 3060 Windows bundle。

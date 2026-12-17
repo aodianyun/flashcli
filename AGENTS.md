@@ -96,7 +96,9 @@ baseline. `gate` and other GPU-dependent profiles declare a required `gpu_block`
 missing GPU/native ABI fails preflight unless `--skip-gpu` records an explicit
 waiver; every `gate` still runs the scheduler coverage gate. Every profile variant
 writes `dist/test-reports/<profile>-<platform>.json` plus an aggregate
-`dist/test-reports/<profile>.json`, and appends to
+`dist/test-reports/<profile>.json`, persists successful phases in
+`dist/test-state/<base_label>-<platform>.json` (same profile/platform/commit/tree/command/outputs
+are reused by default; `--fresh` clears and reruns), and appends to
 `dist/test-reports/timings.jsonl`; `python scripts/test.py --timings` prints
 recent runs, and `WARN` means the run exceeded `budget_s`.
 `tests/profiles.json` is the single source of truth for profile variants and
