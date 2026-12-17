@@ -392,6 +392,284 @@ def test_with_wsl_runs_native_then_explicit_wsl_linux(monkeypatch) -> None:
     assert calls == ["native:dev", "wsl:dev"]
 
 
+def test_with_wsl_failure_propagation_and_missing_native_variant(monkeypatch) -> None:
+    runner = _runner()
+    data = json.loads((runner.TESTS / "profiles.json").read_text(encoding="utf-8"))
+    args = SimpleNamespace(
+        profiles=["dev"],
+        module=[],
+        list=False,
+        list_steps=False,
+        check_env=False,
+        skip_gpu=False,
+        no_build=False,
+        allow_skips=False,
+        fresh=False,
+    )
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
+    calls: list[str] = []
+    monkeypatch.setattr(runner, "_invoke_profile", lambda name, a, extra_env=None: calls.append("native") or 7)
+    monkeypatch.setattr(
+        runner,
+        "run_profiles_in_wsl",
+        lambda *a, **k: calls.append("wsl") or 0,
+    )
+    assert runner._run_with_wsl(args, data) == 7
+    assert calls == ["native"], "a failed native variant must stop before WSL"
+
+    args.profiles = ["scheduler"]
+    calls.clear()
+    monkeypatch.setattr(runner, "_invoke_profile", lambda name, a, extra_env=None: calls.append("native") or 0)
+    monkeypatch.setattr(
+        runner,
+        "run_profiles_in_wsl",
+        lambda a, names, check_only=False: calls.append("wsl:" + ",".join(names)) or 0,
+    )
+    monkeypatch.setattr(runner, "_combine_variant_reports", lambda *a, **k: None)
+    assert runner._run_with_wsl(args, data) == 0
+    assert calls == ["wsl:scheduler"], (
+        "a profile without a Windows variant must run only the explicit WSL Linux variant"
+    )
+
+    args.profiles = ["dev"]
+    calls.clear()
+    monkeypatch.setattr(runner, "_invoke_profile", lambda name, a, extra_env=None: calls.append("native") or 0)
+    monkeypatch.setattr(
+        runner,
+        "run_profiles_in_wsl",
+        lambda *a, **k: calls.append("wsl") or 5,
+    )
+    assert runner._run_with_wsl(args, data) == 5
+    assert calls == ["native", "wsl"], "WSL failure must propagate after native success"
+
+
+def test_release_windows_all_platforms_orders_components_and_distros(monkeypatch) -> None:
+    runner = _runner()
+    data = json.loads((runner.TESTS / "profiles.json").read_text(encoding="utf-8"))
+    calls: list[str] = []
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    monkeypatch.setattr(runner, "require_release_commit_on_dev", lambda: None)
+    monkeypatch.setattr(
+        runner,
+        "_invoke_profile",
+        lambda name, a, extra_env=None: calls.append(f"native:{name}") or 0,
+    )
+    monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
+    monkeypatch.setattr(runner, "ensure_package_wsl", lambda: "Ubuntu-22.04")
+    monkeypatch.setattr(
+        runner,
+        "run_profiles_in_wsl",
+        lambda a, names, check_only=False: calls.append(
+            f"wsl:{os.environ.get('FLASHCLI_WSL_DISTRO')}:{','.join(names)}"
+        )
+        or 0,
+    )
+    monkeypatch.setattr(runner, "_combine_variant_reports", lambda *a, **k: None)
+    args = SimpleNamespace(
+        platform="all",
+        with_wsl=False,
+        module=[],
+        list=False,
+        list_steps=False,
+        check_env=False,
+        skip_gpu=False,
+        no_build=False,
+        allow_skips=False,
+        fresh=False,
+    )
+    assert runner._run_release(args, data) == 0
+    assert calls == [
+        "native:gate",
+        "native:install_smoke",
+        "wsl:flashserver_test_ubuntu24:gate",
+        "wsl:Ubuntu-22.04:install_smoke",
+    ]
+
+
+def test_release_windows_explicit_platform_selection(monkeypatch) -> None:
+    runner = _runner()
+    data = json.loads((runner.TESTS / "profiles.json").read_text(encoding="utf-8"))
+    calls: list[str] = []
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    monkeypatch.setattr(runner, "require_release_commit_on_dev", lambda: None)
+    monkeypatch.setattr(
+        runner,
+        "_invoke_profile",
+        lambda name, a, extra_env=None: calls.append("native:" + name) or 0,
+    )
+    monkeypatch.setattr(
+        runner,
+        "run_profiles_in_wsl",
+        lambda a, names, check_only=False: calls.append("wsl:" + names[0]) or 0,
+    )
+    monkeypatch.setattr(runner, "_combine_variant_reports", lambda *a, **k: None)
+    args = SimpleNamespace(
+        platform="windows",
+        with_wsl=False,
+        module=[],
+        list=False,
+        list_steps=False,
+        check_env=False,
+        skip_gpu=False,
+        no_build=False,
+        allow_skips=False,
+        fresh=False,
+    )
+    assert runner._run_release(args, data) == 0
+    assert calls == ["native:gate", "native:install_smoke"]
+
+    calls.clear()
+    args.platform = "linux"
+    monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
+    monkeypatch.setattr(runner, "ensure_package_wsl", lambda: "Ubuntu-22.04")
+    assert runner._run_release(args, data) == 0
+    assert calls == ["wsl:gate", "wsl:install_smoke"]
+
+
+def test_gate_marker_merges_platforms_and_records_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _runner()
+    profiles_path = tmp_path / "profiles.json"
+    dist = tmp_path / "dist"
+    reports = dist / "test-reports"
+    state_dir = dist / "test-state"
+    profiles_path.write_text(
+        json.dumps(
+            {
+                "modules": {},
+                "profiles": {
+                    "gate": {
+                        "description": "marker test",
+                        "platforms": {
+                            "linux": {
+                                "budget_s": 60,
+                                "requires": ["linux"],
+                                "commands": [
+                                    {
+                                        "name": "noop-linux",
+                                        "run": ["{python}", "-c", "pass  # linux"],
+                                        "timeout_s": 60,
+                                        "expected_s": 10,
+                                    }
+                                ],
+                            },
+                            "windows": {
+                                "budget_s": 60,
+                                "requires": ["windows"],
+                                "commands": [
+                                    {
+                                        "name": "noop-windows",
+                                        "run": ["{python}", "-c", "pass  # windows"],
+                                        "timeout_s": 60,
+                                        "expected_s": 10,
+                                    }
+                                ],
+                            },
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
+    monkeypatch.setattr(runner, "DIST", dist)
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
+    monkeypatch.setattr(runner, "STATE_DIR", state_dir)
+    monkeypatch.setattr(
+        runner,
+        "evaluate_requirements",
+        lambda reqs: [
+            {"requirement": req, "ok": True, "detail": "ok", "seconds": 0.01}
+            for req in reqs
+        ],
+    )
+    monkeypatch.setattr(sys, "argv", ["test.py", "gate"])
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    assert runner.main() == 0
+    marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
+    assert set(marker["platforms"]) == {"windows"}
+    assert marker["platforms"]["windows"]["steps_resumed"] == 0
+    assert runner.main() == 0
+    marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
+    assert marker["platforms"]["windows"]["steps_resumed"] == 1
+
+    monkeypatch.setattr(runner, "host_os", lambda: "linux")
+    assert runner.main() == 0
+    marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
+    assert set(marker["platforms"]) == {"windows", "linux"}
+
+
+def test_release_list_steps_does_not_create_wsl(monkeypatch) -> None:
+    runner = _runner()
+    data = json.loads((runner.TESTS / "profiles.json").read_text(encoding="utf-8"))
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    calls: list[str] = []
+    monkeypatch.setattr(runner, "_invoke_profile", lambda name, a, extra_env=None: calls.append("local:" + name) or 0)
+    monkeypatch.setattr(runner, "ensure_test_wsl", lambda: (_ for _ in ()).throw(AssertionError("must not create WSL")))
+    monkeypatch.setattr(runner, "ensure_package_wsl", lambda: (_ for _ in ()).throw(AssertionError("must not create WSL")))
+    args = SimpleNamespace(
+        platform="all",
+        with_wsl=False,
+        module=[],
+        list=False,
+        list_steps=True,
+        check_env=False,
+        skip_gpu=False,
+        no_build=False,
+        allow_skips=False,
+        fresh=False,
+    )
+    assert runner._run_release(args, data) == 0
+    assert calls == ["local:gate", "local:install_smoke"]
+
+
+def test_skip_gpu_with_no_non_gpu_tests_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _runner()
+    profiles_path = tmp_path / "profiles.json"
+    reports = tmp_path / "reports"
+    profiles_path.write_text(
+        json.dumps(
+            {
+                "modules": {},
+                "profiles": {
+                    "gpu_only": _both_variants(
+                        {
+                            "budget_s": 60,
+                            "gpu_block": {
+                                "requires": ["gpu"],
+                                "description": "only gpu work",
+                                "hint": "pass --skip-gpu to waive",
+                                "commands": [
+                                    {
+                                        "name": "only-gpu",
+                                        "run": ["{python}", "-c", "pass"],
+                                        "timeout_s": 60,
+                                        "expected_s": 10,
+                                    }
+                                ],
+                            },
+                        }
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
+    monkeypatch.setattr(sys, "argv", ["test.py", "gpu_only", "--skip-gpu"])
+    with pytest.raises(runner.ProfileError) as exc:
+        runner.main()
+    assert "no non-GPU tests" in str(exc.value)
+
+
 def test_with_wsl_is_rejected_on_linux(monkeypatch) -> None:
     runner = _runner()
     data = json.loads((runner.TESTS / "profiles.json").read_text(encoding="utf-8"))

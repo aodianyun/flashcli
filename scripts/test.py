@@ -2331,6 +2331,12 @@ def main() -> int:
             "gpu_waived": waived_gpu,
             "waivers": waivers,
             "wsl": wsl_run,
+            "steps_executed": sum(
+                1 for item in report["steps"] if item.get("status") == "passed"
+            ),
+            "steps_resumed": sum(
+                1 for item in report["steps"] if item.get("status") == "resumed"
+            ),
             "report": f"{label}.json",
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
@@ -2365,7 +2371,11 @@ def main() -> int:
             + "\n",
             encoding="utf-8",
         )
-        print(f"[test-profile] wrote {marker.relative_to(ROOT)}")
+        try:
+            shown_marker = marker.relative_to(ROOT)
+        except ValueError:
+            shown_marker = marker
+        print(f"[test-profile] wrote {shown_marker}")
     return finish(0)
 
 

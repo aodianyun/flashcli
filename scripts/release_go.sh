@@ -93,30 +93,8 @@ require_e2e_gate() {
   local head
   head="$(git -C "$ROOT" rev-parse HEAD)"
   [ -f "$marker" ] || die "no acceptance evidence: run 'python scripts/test.py release' on a Windows host with WSL (or explicitly run gate + install_smoke for both platforms on this commit)"
-  "$PY_BIN" - "$marker" "$head" <<'PY' \
+  "$PY_BIN" "$ROOT/scripts/release_gate_evidence.py" "$marker" "$head" \
     || die "acceptance evidence in $marker is stale or incomplete (need a strict, zero-skip gate result for both Linux and Windows on $head)"
-import json, sys
-d = json.load(open(sys.argv[1], encoding="utf-8"))
-head = sys.argv[2]
-platforms = d.get("platforms") if isinstance(d.get("platforms"), dict) else {}
-ok_platforms = {"linux", "windows"} <= set(platforms)
-ok_records = ok_platforms and all(
-    isinstance(platforms[name], dict)
-    and platforms[name].get("ok") is True
-    and platforms[name].get("strict") is True
-    and int(platforms[name].get("skipped", -1)) == 0
-    for name in ("linux", "windows")
-)
-ok = (
-    d.get("commit") == head
-    and d.get("heavy") is True
-    and d.get("network") is True
-    and d.get("strict") is True
-    and int(d.get("skipped", -1)) == 0
-    and ok_records
-)
-sys.exit(0 if ok else 1)
-PY
   echo "[ok] full all-platform acceptance gate ($head)"
 }
 
