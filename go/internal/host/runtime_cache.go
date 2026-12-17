@@ -200,6 +200,10 @@ func RuntimeCacheStatusForDisplay(m *manifest.Manifest, key string) RuntimeCache
 			m = effective
 		}
 	}
+	return runtimeCacheStatusForManifest(m, key)
+}
+
+func runtimeCacheStatusForManifest(m *manifest.Manifest, key string) RuntimeCacheStatus {
 	declared := m != nil && m.HasRuntimeCache()
 	cap, _ := m.RuntimeCacheCapacityBytes()
 	return RuntimeCacheStatusForKey(key, cap, declared)
@@ -402,6 +406,15 @@ func markerRuntimeCacheStatus(marker map[string]any, bundleRoot string) RuntimeC
 	var m *manifest.Manifest
 	if bundleRootUsable(bundleRoot) {
 		m, _ = manifest.Load(bundleRoot)
+	}
+	// Reuse the runtime cell recorded when the bundle was prepared instead of
+	// re-probing the host GPU once per cached bundle row.
+	if m != nil && m.FormatVersion >= manifest.FormatVersionV4 {
+		if envKey := stringValue(marker["env_key"]); envKey != "" {
+			if effective, err := m.ApplyEnv(envKey); err == nil {
+				return runtimeCacheStatusForManifest(effective, key)
+			}
+		}
 	}
 	return RuntimeCacheStatusForDisplay(m, key)
 }
