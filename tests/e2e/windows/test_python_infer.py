@@ -1,0 +1,283 @@
+"""Native Windows Python-infer acceptance: real CLI build, local bundle run/serve, and fail-closed native lanes."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from support.acceptance import free_port, run_cli, wait_json
+from support.capabilities import python_index_url
+from support.paths import ROOT
+
+
+def _arch_segment() -> str:
+    raw = platform.machine().lower()
+    if raw in {"amd64", "x86_64"}:
+        return "x86_64"
+    if raw in {"arm64", "aarch64"}:
+        return "aarch64"
+    return raw
+
+
+@pytest.fixture(scope="session")
+def windows_flashcli(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out = tmp_path_factory.mktemp("win-bin") / "flashcli.exe"
+    proc = subprocess.run(
+        ["go", "build", "-o", str(out), "./cmd/flashcli"],
+        cwd=ROOT / "go",
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if proc.returncode != 0:
+        pytest.fail(f"windows go build failed: {proc.stderr[-2000:]}")
+    return out
+
+
+@pytest.fixture(scope="session")
+def windows_acceptance_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("win-acceptance")
+
+
+def _cli_env(home: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    index = python_index_url()
+    env.update(
+        {
+            "FLASHCLI_HOME": str(home / "home"),
+            "UV_CACHE_DIR": str(home / "uv-cache"),
+            "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
+            "FLASHCLI_SKIP_CUDA_USERLAND": "1",
+            "FLASHCLI_SKIP_WEIGHTS": "1",
+            "FLASHCLI_NO_MIRROR": "1",
+            "PIP_INDEX_URL": index,
+            "UV_INDEX_URL": index,
+            "UV_DEFAULT_INDEX": index,
+            "PYTHONUNBUFFERED": "1",
+        }
+    )
+    env.pop("FLASHCLI_RUNTIME_ENV_KEY", None)
+    return env
+
+
+def _write_bundle(root: Path, marker: Path) -> Path:
+    abi = f"{sys.version_info.major}{sys.version_info.minor:02d}"
+    arch = _arch_segment()
+    key = f"sm89-cu124-windows-{arch}-py{abi}"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "run.py").write_text(
+        "from __future__ import annotations\n"
+        "import json\n"
+        "from pathlib import Path\n"
+        "\n\n"
+        f"MARKER = Path({json.dumps(str(marker))})\n"
+        "\n\n"
+        "class RunEngine:\n"
+        "    def load(self, checkpoint: Path, preset, **options) -> None:\n"
+        "        self.checkpoint = checkpoint\n"
+        "\n"
+        "    def predict(self, *, prompt: str = '', images=None, **kwargs) -> dict:\n"
+        "        import os\n"
+        "        MARKER.write_text(json.dumps({'prompt': prompt, 'checkpoint': str(self.checkpoint), 'cache_dir': os.environ.get('FLASHCLI_CACHE_DIR', '')}), encoding='utf-8')\n"
+        "        return {'echo': prompt}\n",
+        encoding="utf-8",
+    )
+    (root / "serve.py").write_text(
+        "from __future__ import annotations\n"
+        "from pathlib import Path\n"
+        "\n\n"
+        "class ServeEngine:\n"
+        "    model_id = 'win-echo'\n"
+        "\n"
+        "    def load(self, checkpoint: Path, preset, **options) -> None:\n"
+        "        self.checkpoint = checkpoint\n"
+        "\n"
+        "    def warmup(self, spec: str | None = None) -> None:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+    manifest = {
+        "format": "flashcli-model-bundle",
+        "format_version": 4,
+        "protocol_version": 1,
+        "name": "win_python_echo",
+        "description": "Windows native Python run/serve acceptance fixture.",
+        "defaults": {
+            "entry": {
+                "run": {"kind": "python", "module": "run", "attr": "RunEngine"},
+                "serve": {
+                    "kind": "python",
+                    "module": "serve",
+                    "attr": "ServeEngine",
+                    "capabilities": [],
+                },
+            },
+            "python_abi": abi,
+            "python_dependencies": {"torch": False, "pip": []},
+            "runtime_cache": {"capacity_bytes": 1024},
+            "run_options": [
+                {
+                    "name": "prompt",
+                    "type": "string",
+                    "default": "hello",
+                    "help": "Text to echo.",
+                    "phase": "predict",
+                }
+            ],
+            "serve_options": [
+                {
+                    "name": "warmup",
+                    "type": "string",
+                    "help": "Warmup spec.",
+                    "phase": "warmup",
+                }
+            ],
+        },
+        "environments": {
+            key: {"match": {"os": "windows", "arch": arch, "python_abi": abi}},
+        },
+    }
+    (root / "flashcli-bundle.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+    checkpoint = root / "checkpoint"
+    checkpoint.mkdir(exist_ok=True)
+    (checkpoint / "model.safetensors").write_bytes(b"\0" * 16)
+    return root
+
+
+def _kill_tree(proc: subprocess.Popen[str]) -> None:
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            capture_output=True,
+            timeout=30,
+        )
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+@pytest.fixture(scope="session")
+def windows_bundle(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    root = tmp_path_factory.mktemp("win-bundle")
+    marker = root / "run-marker.json"
+    bundle = _write_bundle(root / "win_python_echo", marker)
+    return bundle, marker
+
+
+def test_windows_python_bundle_run(
+    windows_flashcli: Path,
+    windows_acceptance_home: Path,
+    windows_bundle: tuple[Path, Path],
+) -> None:
+    env = _cli_env(windows_acceptance_home)
+    bundle, marker = windows_bundle
+
+    proc = run_cli(
+        windows_flashcli,
+        env,
+        "run",
+        str(bundle),
+        "--prompt",
+        "hello-windows",
+        timeout=900,
+    )
+    assert proc.returncode == 0, (proc.stdout[-3000:] + proc.stderr[-3000:])
+    assert "Done. result type=dict" in proc.stdout
+    recorded = json.loads(marker.read_text(encoding="utf-8"))
+    assert recorded["prompt"] == "hello-windows"
+    assert Path(recorded["checkpoint"]).is_dir()
+    cache_dir = Path(recorded["cache_dir"])
+    assert cache_dir.is_dir(), recorded
+    assert (windows_acceptance_home / "home" / "models" / "derived") in cache_dir.parents
+    venv_python = next((windows_acceptance_home / "home" / "runtimes").glob("*/venv/Scripts/python.exe"))
+    assert venv_python.is_file()
+
+
+def test_windows_python_bundle_serve(
+    windows_flashcli: Path,
+    windows_acceptance_home: Path,
+    windows_bundle: tuple[Path, Path],
+    tmp_path: Path,
+) -> None:
+    env = _cli_env(windows_acceptance_home)
+    bundle, _marker = windows_bundle
+    port = free_port()
+    log_path = tmp_path / "serve.log"
+    with log_path.open("w", encoding="utf-8") as log:
+        serve = subprocess.Popen(
+            [
+                str(windows_flashcli),
+                "serve",
+                str(bundle),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+            ],
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            url = f"http://127.0.0.1:{port}/health"
+            try:
+                health = wait_json(url, timeout=120, process=serve)
+            except AssertionError as exc:
+                pytest.fail(
+                    f"serve health did not become ready: {exc}\n"
+                    + log_path.read_text(encoding="utf-8", errors="replace")[-3000:]
+                )
+            assert health.get("status") == "ok", health
+        finally:
+            _kill_tree(serve)
+
+
+def test_windows_native_lanes_fail_closed(windows_flashcli: Path, tmp_path: Path) -> None:
+    env = _cli_env(tmp_path / "home")
+    bundle = tmp_path / "native_exec_bundle"
+    (bundle / "runtime" / "x").mkdir(parents=True)
+    manifest = {
+        "format": "flashcli-model-bundle",
+        "format_version": 3,
+        "protocol_version": 1,
+        "exec_protocol_version": 1,
+        "name": "win_native_echo",
+        "entry": {
+            "kind": "native-exec",
+            "native": {"command": ["cmd.exe", "/c", "echo", "hi"], "transport": "stdio"},
+            "run": {"kind": "native-exec"},
+        },
+        "weights": {"source": "huggingface", "repo": "org/demo", "revision": "main"},
+        "runtime": {"sm89-cu124-windows-x86_64-py310": "runtime/x"},
+    }
+    (bundle / "flashcli-bundle.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+    proc = run_cli(
+        windows_flashcli,
+        {
+            **env,
+            "FLASHCLI_SKIP_PREFLIGHT": "1",
+            "FLASHCLI_RUNTIME_ENV_KEY": "sm89-cu124-windows-x86_64-py310",
+        },
+        "run",
+        str(bundle),
+        timeout=120,
+    )
+    assert proc.returncode != 0
+    output = proc.stdout + proc.stderr
+    assert "not supported on Windows" in output, output[-2000:]

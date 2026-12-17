@@ -44,7 +44,14 @@ def prepare_bundle(name: str, home: Path) -> Path:
 
 def run_cli(binary: Path, env: dict[str, str], *args: str, timeout: int = 600, input: str | None = None):
     return subprocess.run(
-        [str(binary), *args], env=env, capture_output=True, text=True, timeout=timeout, input=input
+        [str(binary), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        input=input,
     )
 
 
@@ -54,10 +61,14 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
-def wait_json(url: str, timeout: float = 30.0) -> dict:
+def wait_json(url: str, timeout: float = 30.0, process: subprocess.Popen | None = None) -> dict:
     deadline = time.time() + timeout
     last: Exception | None = None
     while time.time() < deadline:
+        if process is not None and process.poll() is not None:
+            raise AssertionError(
+                f"process exited with code {process.returncode} while waiting for {url}"
+            )
         try:
             with urllib.request.urlopen(url, timeout=5) as resp:
                 return json.loads(resp.read())

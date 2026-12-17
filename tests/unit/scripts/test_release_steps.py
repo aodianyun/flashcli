@@ -11,6 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -30,6 +31,10 @@ def _runner():
 
 def _step(runner, name: str, argv: list[str], outputs: list[str] | None = None):
     return runner.Step(name=name, argv=argv, outputs=outputs or [])
+
+
+def _both_variants(block: dict) -> dict:
+    return {"platforms": {"linux": block, "windows": block}}
 
 
 def test_step_state_roundtrip_and_corruption(tmp_path: Path) -> None:
@@ -126,21 +131,23 @@ def test_check_env_does_not_execute_steps(
             {
                 "modules": {},
                 "profiles": {
-                    "env_probe": {
-                        "requires": ["python"],
-                        "commands": [
-                            {
-                                "name": "would-run",
-                                "run": [
-                                    "{python}",
-                                    "-c",
-                                    f"from pathlib import Path; Path({str(marker)!r}).write_text('x')",
-                                ],
-                                "timeout_s": 60,
-                                "expected_s": 10,
-                            }
-                        ],
-                    }
+                    "env_probe": _both_variants(
+                        {
+                            "requires": ["python"],
+                            "commands": [
+                                {
+                                    "name": "would-run",
+                                    "run": [
+                                        "{python}",
+                                        "-c",
+                                        f"from pathlib import Path; Path({str(marker)!r}).write_text('x')",
+                                    ],
+                                    "timeout_s": 60,
+                                    "expected_s": 10,
+                                }
+                            ],
+                        }
+                    )
                 },
             }
         ),
@@ -171,10 +178,12 @@ def test_missing_environment_writes_a_preflight_report(
             {
                 "modules": {},
                 "profiles": {
-                    "env_probe": {
-                        "requires": ["python"],
-                        "commands": [["{python}", "-c", "pass"]],
-                    }
+                    "env_probe": _both_variants(
+                        {
+                            "requires": ["python"],
+                            "commands": [["{python}", "-c", "pass"]],
+                        }
+                    )
                 },
             }
         ),
@@ -229,14 +238,15 @@ def test_release_steps_resume_after_a_late_failure(
                 {
                     "modules": {},
                     "profiles": {
-                        "resume_probe": {
-                            "description": "unit test of resumable steps",
-                            "budget_s": 60,
-                            "commands": [
-                                ["{python}", "-c", write],
-                                second,
-                            ],
-                        }
+                        "resume_probe": _both_variants(
+                            {
+                                "budget_s": 60,
+                                "commands": [
+                                    ["{python}", "-c", write],
+                                    second,
+                                ],
+                            }
+                        )
                     },
                 }
             ),
@@ -264,6 +274,134 @@ def test_release_steps_resume_after_a_late_failure(
     assert marker.read_text(encoding="utf-8").count("step") == 2, "--fresh must execute every step"
 
 
+def _gpu_probe_profiles(tmp_path: Path, marker: Path, gpu_marker: Path) -> dict:
+    base_cmd = [
+        "{python}",
+        "-c",
+        f"from pathlib import Path; Path({str(marker)!r}).write_text('base')",
+    ]
+    gpu_cmd = [
+        "{python}",
+        "-c",
+        f"from pathlib import Path; Path({str(gpu_marker)!r}).write_text('gpu')",
+    ]
+    return {
+        "modules": {},
+        "profiles": {
+            "gpu_probe": _both_variants(
+                {
+                    "budget_s": 60,
+                    "requires": ["python", "gpu"],
+                    "commands": [
+                        {"name": "base", "run": base_cmd, "timeout_s": 60, "expected_s": 10}
+                    ],
+                    "gpu_block": {
+                        "requires": ["gpu"],
+                        "description": "test GPU block",
+                        "hint": "no GPU; pass --skip-gpu to waive",
+                        "commands": [
+                            {"name": "gpu", "run": gpu_cmd, "timeout_s": 60, "expected_s": 10}
+                        ],
+                    },
+                }
+            )
+        },
+    }
+
+
+def test_gpu_block_fails_closed_without_gpu_until_explicitly_waived(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _runner()
+    profiles_path = tmp_path / "profiles.json"
+    reports = tmp_path / "reports"
+    base_marker = tmp_path / "base.txt"
+    gpu_marker = tmp_path / "gpu.txt"
+    # Remove gpu from base requires so the fail-closed gpu_block itself is what
+    # the test exercises.
+    raw = _gpu_probe_profiles(tmp_path, base_marker, gpu_marker)
+    for variant in raw["profiles"]["gpu_probe"]["platforms"].values():
+        variant["requires"] = ["python"]
+    profiles_path.write_text(json.dumps(raw), encoding="utf-8")
+    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
+    monkeypatch.setattr(
+        runner,
+        "evaluate_requirements",
+        lambda reqs: [
+            {
+                "requirement": req,
+                "ok": req != "gpu",
+                "detail": "no GPU" if req == "gpu" else "ok",
+                "seconds": 0.01,
+            }
+            for req in reqs
+        ],
+    )
+
+    monkeypatch.setattr(sys, "argv", ["test.py", "gpu_probe"])
+    with pytest.raises(runner.ProfileError) as exc:
+        runner.main()
+    assert "gpu" in str(exc.value) and "--skip-gpu" in str(exc.value)
+    assert not base_marker.exists() and not gpu_marker.exists()
+
+    monkeypatch.setattr(sys, "argv", ["test.py", "gpu_probe", "--skip-gpu"])
+    assert runner.main() == 0
+    assert base_marker.exists(), "non-GPU checks must still run under an explicit waiver"
+    assert not gpu_marker.exists(), "the waived gpu_block must not execute"
+    report = json.loads((reports / "gpu_probe.json").read_text(encoding="utf-8"))
+    assert report["gpu_waived"] is True
+    assert report["waivers"]["gpu"]["flag"] == "--skip-gpu"
+    assert report["waivers"]["gpu"]["blocks_skipped"] == ["gpu_block"]
+    variant = json.loads(
+        (reports / f"gpu_probe-{runner.host_os()}.json").read_text(encoding="utf-8")
+    )
+    assert variant["platform"] == runner.host_os()
+    assert variant["gpu_waived"] is True
+
+
+def test_with_wsl_runs_native_then_explicit_wsl_linux(monkeypatch) -> None:
+    runner = _runner()
+    data = json.loads((runner.TESTS / "profiles.json").read_text(encoding="utf-8"))
+    args = SimpleNamespace(
+        profiles=["dev"],
+        module=[],
+        list=False,
+        list_steps=False,
+        check_env=False,
+        skip_gpu=False,
+        no_build=False,
+        allow_skips=False,
+        fresh=False,
+        resume=False,
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    monkeypatch.setattr(
+        runner, "_invoke_profile", lambda name, a, extra_env=None: calls.append("native:" + name) or 0
+    )
+    monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
+    monkeypatch.setattr(
+        runner,
+        "run_profiles_in_wsl",
+        lambda a, names, check_only=False: calls.append("wsl:" + ",".join(names)) or 0,
+    )
+    monkeypatch.setattr(runner, "_combine_variant_reports", lambda *a, **k: None)
+    assert runner._run_with_wsl(args, data) == 0
+    assert calls == ["native:dev", "wsl:dev"]
+
+
+def test_with_wsl_is_rejected_on_linux(monkeypatch) -> None:
+    runner = _runner()
+    data = json.loads((runner.TESTS / "profiles.json").read_text(encoding="utf-8"))
+    args = SimpleNamespace(profiles=["dev"])
+    monkeypatch.setattr(runner, "host_os", lambda: "linux")
+    with pytest.raises(runner.ProfileError) as exc:
+        runner._run_with_wsl(args, data)
+    assert "only valid on Windows" in str(exc.value)
+
+
 def test_missing_output_forces_a_rerun(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -283,18 +421,20 @@ def test_missing_output_forces_a_rerun(
             {
                 "modules": {},
                 "profiles": {
-                    "output_probe": {
-                        "budget_s": 60,
-                        "steps": [
-                            {
-                                "name": "artifact",
-                                "run": ["{python}", "-c", write],
-                                "outputs": [str(artifact)],
-                                "timeout_s": 60,
-                                "expected_s": 10,
-                            }
-                        ],
-                    }
+                    "output_probe": _both_variants(
+                        {
+                            "budget_s": 60,
+                            "steps": [
+                                {
+                                    "name": "artifact",
+                                    "run": ["{python}", "-c", write],
+                                    "outputs": [str(artifact)],
+                                    "timeout_s": 60,
+                                    "expected_s": 10,
+                                }
+                            ],
+                        }
+                    )
                 },
             }
         ),

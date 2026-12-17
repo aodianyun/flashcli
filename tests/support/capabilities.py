@@ -24,7 +24,16 @@ from pathlib import Path
 from support.paths import ROOT
 
 _REQUIRED_MODULES = {
-    "test_extras": ("fastapi", "uvicorn", "httpx", "httpx2", "websockets", "multipart"),
+    "test_extras": (
+        "pytest",
+        "pytest_timeout",
+        "fastapi",
+        "uvicorn",
+        "httpx",
+        "httpx2",
+        "websockets",
+        "multipart",
+    ),
 }
 
 def _env_float(name: str, default: float) -> float:
@@ -53,6 +62,12 @@ def _nvidia_smi() -> str | None:
     found = shutil.which("nvidia-smi")
     if found:
         return found
+    if platform.system() == "Windows":
+        root = os.environ.get("SystemRoot", "").strip() or r"C:\Windows"
+        candidate = Path(root) / "System32" / "nvidia-smi.exe"
+        if candidate.is_file():
+            return str(candidate)
+        return None
     # WSL exposes the Windows driver here; `flashserver` also adds this PATH.
     wsl = Path("/usr/lib/wsl/lib/nvidia-smi")
     return str(wsl) if wsl.is_file() else None
@@ -260,6 +275,22 @@ def _python312_binary() -> str | None:
         "/usr/local/bin/python3.12",
         "/opt/python3.12/bin/python3.12",
     ]
+    if platform.system() == "Windows":
+        for name in ("python3.12", "python"):
+            found = shutil.which(name)
+            if found:
+                candidates.append(found)
+        local = os.environ.get("LOCALAPPDATA", "").strip()
+        files = os.environ.get("ProgramFiles", "").strip()
+        if local:
+            candidates.append(str(Path(local) / "Programs" / "Python" / "Python312" / "python.exe"))
+        if files:
+            candidates.append(str(Path(files) / "Python312" / "python.exe"))
+        py = shutil.which("py")
+        if py:
+            proc = _run([py, "-3.12", "-c", "import sys; print(sys.executable)"])
+            if proc is not None and proc.returncode == 0 and proc.stdout.strip():
+                candidates.insert(0, proc.stdout.strip())
     for candidate in candidates:
         if not candidate or not Path(candidate).is_file():
             continue
@@ -302,11 +333,18 @@ def newest_go_source(root: Path = ROOT) -> float:
     return newest
 
 
+def dev_bin_names(system: str | None = None) -> tuple[str, ...]:
+    os_name = (system or platform.system()).lower()
+    if os_name == "windows":
+        return ("flashcli-windows-amd64.exe",)
+    return ("flashcli-linux-amd64", "flashserver-linux-amd64")
+
+
 def stale_dev_bins(root: Path = ROOT) -> list[str]:
     """Dev binaries older than go/ sources cannot represent the current code."""
     newest = newest_go_source(root)
     stale: list[str] = []
-    for name in ("flashcli-linux-amd64", "flashserver-linux-amd64"):
+    for name in dev_bin_names():
         path = root / "dist" / "go" / name
         if not path.is_file():
             continue
@@ -356,7 +394,7 @@ def _check_requirement(req: str) -> tuple[bool, str]:
     if req == "dev_bins":
         missing = [
             f"dist/go/{name}"
-            for name in ("flashcli-linux-amd64", "flashserver-linux-amd64")
+            for name in dev_bin_names()
             if not (ROOT / "dist" / "go" / name).is_file()
         ]
         return not missing, ("dev binaries" if not missing else ", ".join(missing))

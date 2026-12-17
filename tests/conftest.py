@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -107,7 +108,12 @@ def _binary(env_name: str, name: str) -> Path:
 
 @pytest.fixture(scope="session")
 def flashcli_bin() -> Path:
-    return _binary("FLASHCLI_GO_BIN", "flashcli-linux-amd64")
+    name = (
+        "flashcli-windows-amd64.exe"
+        if platform.system() == "Windows"
+        else "flashcli-linux-amd64"
+    )
+    return _binary("FLASHCLI_GO_BIN", name)
 
 
 @pytest.fixture(scope="session")

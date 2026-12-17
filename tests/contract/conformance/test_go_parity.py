@@ -34,6 +34,8 @@ def _go_execution_ok(go_binary: Path, bundle: Path) -> bool:
         [str(go_binary), "bundle", "validate", str(bundle), "--json", "--execution-only"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     result = json.loads(proc.stdout)
     return bool(result["ok"])

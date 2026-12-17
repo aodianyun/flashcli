@@ -101,6 +101,50 @@ def test_python_index_reads_the_install_mirror_file(
     assert capabilities.python_index_url() == "https://uv.example/simple/"
 
 
+def test_windows_probes_find_system_nvidia_smi_and_py312(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: None)
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    smi = tmp_path / "System32" / "nvidia-smi.exe"
+    smi.parent.mkdir(parents=True)
+    smi.write_bytes(b"MZ")
+    assert capabilities._nvidia_smi() == str(smi)
+
+    py312 = tmp_path / "python.exe"
+    py312.write_bytes(b"MZ")
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "py" if name == "py" else None)
+
+    def fake_run(cmd, timeout=0):
+        if cmd[0] == "py":
+            return _proc(stdout=str(py312))
+        return _proc(returncode=0)
+
+    monkeypatch.setattr(capabilities, "_run", fake_run)
+    assert capabilities._python312_binary() == str(py312)
+
+
+def test_test_extras_requires_pytest_and_timeout_plugin(monkeypatch: pytest.MonkeyPatch) -> None:
+    present = set(capabilities._REQUIRED_MODULES["test_extras"]) - {"pytest_timeout"}
+    monkeypatch.setattr(
+        capabilities.importlib.util,
+        "find_spec",
+        lambda name: object() if name in present else None,
+    )
+    ok, detail = capabilities._check_requirement("test_extras")
+    assert not ok and "pytest_timeout" in detail
+
+    present.add("pytest_timeout")
+    monkeypatch.setattr(
+        capabilities.importlib.util,
+        "find_spec",
+        lambda name: object() if name in present else None,
+    )
+    ok, _detail = capabilities._check_requirement("test_extras")
+    assert ok
+
+
 def test_unknown_capability_is_a_hard_failure() -> None:
     ok, detail = capabilities._check_requirement("no-such-tool")
     assert not ok and "unknown capability" in detail
@@ -138,7 +182,16 @@ def test_evaluate_requirements_reports_time_and_never_raises(monkeypatch: pytest
     assert results[0]["seconds"] >= 0
 
 
-def test_stale_dev_bins_are_detected(tmp_path) -> None:
+def test_dev_bin_names_follow_host() -> None:
+    assert capabilities.dev_bin_names("Linux") == (
+        "flashcli-linux-amd64",
+        "flashserver-linux-amd64",
+    )
+    assert capabilities.dev_bin_names("Windows") == ("flashcli-windows-amd64.exe",)
+
+
+def test_stale_dev_bins_are_detected(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Linux")
     go = tmp_path / "go" / "cmd" / "x"
     go.mkdir(parents=True)
     source = go / "main.go"
