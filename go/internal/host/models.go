@@ -212,7 +212,7 @@ func ListBundleRows() ([]BundleRow, error) {
 			BundleCached:              bundleOK,
 			WeightsCached:             weightsOK,
 			Serve:                     bundleOK && bundleServes(item.BundleRoot),
-			Capabilities:              bundleServeCapabilities(item.BundleRoot),
+			Capabilities:              bundleServeCapabilities(item.BundleRoot, stringValue(item.Marker["env_key"])),
 			BundleBytes:               dirSize(filepath.Join(paths.Bundles(), filepath.FromSlash(item.CacheKey))),
 			RuntimeID:                 runtimeID,
 			RuntimeBytes:              runtimeSize(runtimeID),
@@ -535,22 +535,35 @@ func MarkerWeightsKey(marker map[string]any, fallback, bundleRoot string) string
 	return markerWeightsKey(marker, fallback, bundleRoot)
 }
 
-func bundleServeCapabilities(root string) []string {
+func bundleServeCapabilities(root, envKey string) []string {
 	if strings.TrimSpace(root) == "" {
 		return nil
 	}
-	if caps, ok := cachedCapabilitiesFor(root); ok {
+	cacheKey := root
+	if envKey != "" {
+		cacheKey = root + "\x00" + envKey
+	}
+	if caps, ok := cachedCapabilitiesFor(cacheKey); ok {
 		return caps
 	}
 	var caps []string
 	if bundleServes(root) {
 		if m, err := manifest.Load(root); err == nil {
-			if env, err := ApplyEnv(m); err == nil {
+			var env *manifest.Manifest
+			if m.FormatVersion >= manifest.FormatVersionV4 && envKey != "" {
+				if applied, aerr := m.ApplyEnv(envKey); aerr == nil {
+					env = applied
+				}
+			}
+			if env == nil {
+				env, _ = ApplyEnv(m)
+			}
+			if env != nil {
 				caps = env.ServeCapabilities()
 			}
 		}
 	}
-	storeCapabilities(root, caps)
+	storeCapabilities(cacheKey, caps)
 	return caps
 }
 
