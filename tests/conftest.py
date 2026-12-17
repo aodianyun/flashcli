@@ -142,22 +142,31 @@ def go_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="session")
-def home() -> Path:
-    """Stable acceptance home so uv/Python/venvs are cached between runs."""
-    path = Path(os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "/tmp/flashcli-acceptance"))
+def acceptance_cache() -> Path:
+    """Shared cache root for expensive reusable artifacts (uv/venv/toolchains)."""
+    raw = os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "").strip()
+    path = Path(raw) if raw else ROOT / "dist" / "cache" / "acceptance"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    """Per-test mutable acceptance root; never shared between tests/runs."""
+    path = tmp_path / "acceptance"
     (path / "home").mkdir(parents=True, exist_ok=True)
     return path
 
 
 @pytest.fixture
-def cli_env(home: Path) -> dict[str, str]:
+def cli_env(home: Path, acceptance_cache: Path) -> dict[str, str]:
     env = dict(os.environ)
     env.update(
         {
             "FLASHCLI_HOME": str(home / "home"),
-            # The venv lives in each test's temp home, but the uv package cache
-            # must be shared or every install re-downloads the Python stack.
-            "UV_CACHE_DIR": str(home / "home" / "cache" / "uv"),
+            # Expensive uv/Python downloads are shared in the cache root; the
+            # mutable FLASHCLI_HOME above stays test-owned.
+            "UV_CACHE_DIR": str(acceptance_cache / "uv"),
             "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
             "FLASHCLI_SKIP_CUDA_USERLAND": "1",
             "FLASHCLI_SKIP_WEIGHTS": "1",

@@ -229,6 +229,8 @@ def test_desktop_has_linux_and_windows_variants() -> None:
     desktop = PROFILES["profiles"]["desktop"]["platforms"]
     assert set(desktop) == {"linux", "windows"}
     assert "gpu_block" not in desktop["linux"]
+    assert "desktop" in desktop["linux"]["modules"]
+    assert "desktop" in desktop["windows"]["modules"]
     assert [cmd["name"] for cmd in desktop["linux"]["commands"]] == ["desktop-cargo-test"]
     assert [cmd["name"] for cmd in desktop["windows"]["commands"]] == ["desktop-cargo-test"]
     ui = desktop["windows"]["gpu_block"]
@@ -266,13 +268,13 @@ def test_profiles_resolve_only_the_host_variant() -> None:
     assert linux[0]["platform_variant"] == "linux"
     assert "linux" in linux[0]["requires"]
 
-    for name in ("scheduler", "gateway", "flashhub", "flashrt", "coverage"):
+    for name in ("scheduler", "gateway", "flashrt", "coverage"):
         with pytest.raises(runner.ProfileError) as exc:
             runner.resolve_profiles([name], data, "windows")
         assert "no windows variant" in str(exc.value)
         assert "--with-wsl" in str(exc.value), "missing Windows variants must explain explicit WSL coverage"
 
-    for name in ("dev", "pr", "heavy", "runtime", "desktop", "gate", "install_smoke", "bench", "github"):
+    for name in ("dev", "pr", "heavy", "runtime", "desktop", "gate", "install_smoke", "bench", "github", "flashhub"):
         assert runner.resolve_profiles([name], data, "windows")
 
 
@@ -519,7 +521,7 @@ def test_step_entries_filter_host_arch() -> None:
     assert [step.name for step in steps] == ["amd"]
 
 
-def test_release_refuses_the_host_runtime_wsl_distro(monkeypatch) -> None:
+def test_release_refuses_host_runtime_and_daily_wsl_distros(monkeypatch) -> None:
     runner = _test_runner()
     monkeypatch.delenv("FLASHCLI_ALLOW_HOST_WSL", raising=False)
     monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
@@ -532,11 +534,18 @@ def test_release_refuses_the_host_runtime_wsl_distro(monkeypatch) -> None:
         runner.require_disposable_wsl()
     assert "host runtime distro" in str(exc.value)
 
-    monkeypatch.setenv("FLASHCLI_ALLOW_HOST_WSL", "1")
-    assert runner.require_disposable_wsl() == runner.HOST_RUNTIME_WSL_DISTRO
-
     monkeypatch.setattr(runner, "_release_wsl_distro", lambda exe=None: "Ubuntu-24.04")
-    assert runner.require_disposable_wsl() == "Ubuntu-24.04"
+    with pytest.raises(runner.ProfileError) as exc:
+        runner.require_disposable_wsl()
+    assert "daily-use WSL distro" in str(exc.value)
+
+    monkeypatch.setattr(runner, "_release_wsl_distro", lambda exe=None: "flashserver_test_ubuntu24")
+    assert runner.require_disposable_wsl() == "flashserver_test_ubuntu24"
+
+    monkeypatch.setenv("FLASHCLI_ALLOW_HOST_WSL", "1")
+    assert runner.require_disposable_wsl() == "flashserver_test_ubuntu24"
+    monkeypatch.setattr(runner, "_release_wsl_distro", lambda exe=None: runner.HOST_RUNTIME_WSL_DISTRO)
+    assert runner.require_disposable_wsl() == runner.HOST_RUNTIME_WSL_DISTRO
 
 
 def test_test_wsl_root_defaults_to_the_data_drive(monkeypatch) -> None:
@@ -606,33 +615,42 @@ def test_ensure_test_wsl_clones_the_prepared_template_by_default(
     assert not image.exists(), "the temporary export image is removed after a successful import"
 
 
-def test_package_wsl_requires_ubuntu_22_04(monkeypatch) -> None:
+def test_package_wsl_uses_only_dedicated_disposable_22_04(monkeypatch) -> None:
     runner = _test_runner()
     for key in (
         "FLASHCLI_LINUX_PACKAGE_WSL_DISTRO",
         "FLASHCLI_WSL_DISTRO",
         "FLASHCLI_ALLOW_HOST_WSL",
+        "FLASHCLI_TEST_WSL_PACKAGE_DISTRO",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
-    monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: ["Ubuntu-22.04"])
+    monkeypatch.setattr(runner, "_configure_test_distro", lambda exe, distro: None)
+    monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: [runner.PACKAGE_TEST_WSL_DISTRO])
     monkeypatch.setattr(runner, "_wsl_distro_version", lambda distro: "22.04")
-    assert runner.ensure_package_wsl() == "Ubuntu-22.04"
+    assert runner.ensure_package_wsl() == runner.PACKAGE_TEST_WSL_DISTRO
 
-    monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: ["flashserver_test_ubuntu24"])
-    monkeypatch.setattr(runner, "_wsl_distro_version", lambda distro: "24.04")
+    # Daily-use Ubuntu-22.04 is not silently reused as a test distro.
+    monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: ["Ubuntu-22.04"])
+    monkeypatch.setenv("FLASHCLI_TEST_WSL_CREATE", "0")
     with pytest.raises(runner.ProfileError) as exc:
         runner.ensure_package_wsl()
-    assert "Ubuntu 22.04" in str(exc.value)
+    assert "does not exist" in str(exc.value) or "daily-use WSL distro" in str(exc.value)
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_CREATE", raising=False)
+
+    monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: [runner.TEST_WSL_DISTRO])
+    monkeypatch.setattr(runner, "_wsl_distro_version", lambda distro: "24.04")
+    with pytest.raises(runner.ProfileError):
+        runner.ensure_package_wsl()
 
     monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: ["Ubuntu-24.04"])
     monkeypatch.setenv("FLASHCLI_LINUX_PACKAGE_WSL_DISTRO", "Ubuntu-24.04")
     with pytest.raises(runner.ProfileError) as exc:
         runner.ensure_package_wsl()
-    assert "VERSION_ID=24.04" in str(exc.value)
+    assert "daily-use WSL distro" in str(exc.value)
 
 
-def test_wsl_release_prefers_ubuntu_24(monkeypatch) -> None:
+def test_wsl_base_never_implicitly_selects_a_daily_distro(monkeypatch) -> None:
     runner = _test_runner()
     names = "\ufeffCentOS8\r\nUbuntu-22.04\r\nUbuntu-24.04"
 
@@ -645,7 +663,161 @@ def test_wsl_release_prefers_ubuntu_24(monkeypatch) -> None:
     monkeypatch.delenv("FLASHCLI_WSL_USER", raising=False)
     monkeypatch.setattr(runner.shutil, "which", lambda name: "wsl.exe")
     monkeypatch.setattr(runner.subprocess, "run", lambda *a, **k: Result())
-    assert runner._wsl_base() == ["wsl.exe", "-d", "Ubuntu-24.04", "-u", "root"]
+    with pytest.raises(runner.ProfileError) as exc:
+        runner._wsl_base()
+    assert "no disposable WSL test distro" in str(exc.value)
 
-    monkeypatch.setenv("FLASHCLI_WSL_DISTRO", "custom")
-    assert runner._wsl_base() == ["wsl.exe", "-d", "custom", "-u", "root"]
+    monkeypatch.setenv("FLASHCLI_WSL_DISTRO", "flashserver_test_ubuntu24")
+    assert runner._wsl_base() == ["wsl.exe", "-d", "flashserver_test_ubuntu24", "-u", "root"]
+
+    monkeypatch.setenv("FLASHCLI_WSL_DISTRO", "custom-test-distro")
+    assert runner._wsl_base() == ["wsl.exe", "-d", "custom-test-distro", "-u", "root"]
+
+
+WINDOWS_LINUX_ONLY_CONTRACT = {
+    "conformance/test_execution_abi_posix.py": "POSIX shell executable fixture",
+    "conformance/test_go_native_abi.py": "compiles/loads ELF fixture on POSIX",
+    "conformance/test_go_native_exec.py": "runs POSIX exec_echo fixture",
+    "conformance/test_go_reexec.py": "fake POSIX shell interpreter + syscall.Exec",
+}
+
+WINDOWS_LINUX_ONLY_E2E = {
+    "bundle/test_run.py": "real Python bundle venv/native-exec fixture uses Linux env cell",
+    "flashrt/test_abi_echo_flashrt.py": "requires FlashRT headers/ELF native ABI on Linux",
+    "gateway/test_gateway_server.py": "runs the Linux flashserver dev binary",
+    "runtime/test_go_v4_runtime_matrix.py": "Linux runtime cell/ELF/native matrix",
+    "scheduler/test_host_gpu.py": "Linux host GPU reporting acceptance",
+}
+
+
+def test_desktop_profile_selects_button_coverage_without_gpu() -> None:
+    runner = _test_runner()
+    data = json.loads((TESTS_DIR / "profiles.json").read_text(encoding="utf-8"))
+    for os_name in ("linux", "windows"):
+        variant = runner.resolve_profiles(["desktop"], data, os_name, skip_gpu=True)[0]
+        selected = runner.expand_patterns(
+            list(variant.get("include", [])),
+            data["modules"],
+            [],
+        )
+        module_paths: list[str] = []
+        for module in variant.get("modules", []):
+            module_paths.extend(data["modules"][module])
+        selected |= runner.expand_patterns(module_paths, data["modules"], [])
+        assert (TESTS_DIR / "e2e" / "desktop" / "test_button_coverage.py").resolve() in {
+            path.resolve() for path in selected
+        }
+
+
+def test_windows_contract_and_e2e_files_are_explicitly_classified() -> None:
+    runner = _test_runner()
+    data = json.loads((TESTS_DIR / "profiles.json").read_text(encoding="utf-8"))
+    contract = {
+        path.relative_to(TESTS_DIR / "contract").as_posix()
+        for path in (TESTS_DIR / "contract").rglob("test_*.py")
+    }
+    windows_gate = runner.resolve_profiles(["gate"], data, "windows")[0]
+    selected_contract = {
+        path.relative_to(TESTS_DIR / "contract").as_posix()
+        for path in runner.expand_patterns(
+            list(windows_gate.get("include", [])), data["modules"], []
+        )
+        if "contract" in path.parts
+    }
+    assert not (contract - selected_contract - set(WINDOWS_LINUX_ONLY_CONTRACT))
+    for name, reason in WINDOWS_LINUX_ONLY_CONTRACT.items():
+        assert name in contract and reason.strip()
+
+    e2e = {
+        path.relative_to(TESTS_DIR / "e2e").as_posix()
+        for path in (TESTS_DIR / "e2e").rglob("test_*.py")
+    }
+    windows_profiles = ("heavy", "gate", "desktop", "flashhub")
+    selected_e2e = set()
+    for profile_name in windows_profiles:
+        variants = [
+            runner.resolve_profiles([profile_name], data, "windows")[0],
+        ]
+        for variant in variants:
+            for path in runner.expand_patterns(
+                list(variant.get("include", [])), data["modules"], []
+            ):
+                rec = path.relative_to(TESTS_DIR).as_posix()
+                if rec.startswith("e2e/"):
+                    selected_e2e.add(rec.removeprefix("e2e/"))
+            for module in variant.get("modules", []):
+                for path in runner.expand_patterns(
+                    data["modules"][module], data["modules"], []
+                ):
+                    rec = path.relative_to(TESTS_DIR).as_posix()
+                    if rec.startswith("e2e/"):
+                        selected_e2e.add(rec.removeprefix("e2e/"))
+    assert not (e2e - selected_e2e - set(WINDOWS_LINUX_ONLY_E2E))
+    for name, reason in WINDOWS_LINUX_ONLY_E2E.items():
+        assert name in e2e and reason.strip()
+
+
+def test_desktop_scripts_do_not_hardcode_host_runtime_distro() -> None:
+    for path in (ROOT / "tests" / "e2e" / "desktop").glob("*.ps1"):
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"wsl(?:\s+\.exe)?\s+-d\s+flashserver_ubuntu", text), path.name
+    ui = (ROOT / "tests" / "e2e" / "desktop" / "verify_desktop_ui.ps1").read_text(
+        encoding="utf-8"
+    )
+    assert "FLASHCLI_DESKTOP_WSL_DISTRO" in ui
+    assert "FLASHCLI_DESKTOP_WSL_HOME" in ui
+
+
+def test_sanitize_cloned_distro_fails_closed(monkeypatch) -> None:
+    runner = _test_runner()
+    calls: list[list[str]] = []
+
+    def fake_run(argv, env, **kwargs):
+        calls.append([str(item) for item in argv])
+        return runner.StepResult(1, "", "cleanup failed", 0.1)
+
+    monkeypatch.setattr(runner, "run_process", fake_run)
+    with pytest.raises(runner.ProfileError) as exc:
+        runner._sanitize_cloned_distro("wsl.exe", "flashserver_test_ubuntu24")
+    assert "failed to sanitize" in str(exc.value)
+    script = calls[0][-1]
+    assert "/root/.flashcli" in script
+    assert calls[0][:2] == ["wsl.exe", "-d"]
+
+
+def test_wsl_cleanup_terminates_distro_and_records_report(tmp_path, monkeypatch) -> None:
+    runner = _test_runner()
+    calls: list[list[str]] = []
+
+    def fake_run(argv, env, **kwargs):
+        calls.append([str(item) for item in argv])
+        return runner.StepResult(0, "", "", 0.1)
+
+    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
+    monkeypatch.setattr(runner, "run_process", fake_run)
+    assert runner._cleanup_wsl_run("flashserver_test_ubuntu24") is True
+    assert calls == [["wsl.exe", "--terminate", "flashserver_test_ubuntu24"]]
+
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    (reports / "gate-linux.json").write_text(
+        json.dumps({"profile": ["gate"], "ok": True}), encoding="utf-8"
+    )
+    runner._record_wsl_cleanup(["gate"], "flashserver_test_ubuntu24", True)
+    data = json.loads((reports / "gate-linux.json").read_text(encoding="utf-8"))
+    assert data["cleanup"]["status"] == "ok"
+    assert data["cleanup"]["distro"] == "flashserver_test_ubuntu24"
+
+
+def test_wsl_artifact_cache_checksum_validation(tmp_path, monkeypatch) -> None:
+    runner = _test_runner()
+    artifact = tmp_path / "rootfs.tar.xz"
+    artifact.write_bytes(b"content")
+    sidecar = tmp_path / "rootfs.tar.xz.sha256"
+    sidecar.write_text("0" * 64 + "  rootfs.tar.xz\n", encoding="utf-8")
+    with pytest.raises(runner.ProfileError) as exc:
+        runner._artifact_cache_valid(artifact, 0)
+    assert "failed checksum validation" in str(exc.value)
+    sidecar.write_text(runner._sha256_file(artifact) + "  rootfs.tar.xz\n", encoding="utf-8")
+    assert runner._artifact_cache_valid(artifact, 0) is True

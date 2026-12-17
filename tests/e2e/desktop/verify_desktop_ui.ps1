@@ -477,8 +477,18 @@ function Remove-ModelWeightFile {
     $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
     $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
     if ($null -eq $row -or [string]::IsNullOrEmpty($row.weights_key)) { return $false }
-    $fcHome = if ($env:FLASHCLI_DESKTOP_WSL_HOME) { $env:FLASHCLI_DESKTOP_WSL_HOME } else { "/root/.flashcli" }
-    & wsl -d flashserver_ubuntu -- bash -lc "rm -f '$fcHome/models/$($row.weights_key)/$Relative'"
+    $distro = $env:FLASHCLI_DESKTOP_WSL_DISTRO
+    $fcHome = $env:FLASHCLI_DESKTOP_WSL_HOME
+    if (-not $distro -or -not $fcHome) {
+        throw "weight-file mutation requires FLASHCLI_DESKTOP_WSL_DISTRO and FLASHCLI_DESKTOP_WSL_HOME (disposable daemon target)"
+    }
+    if ($env:FLASHCLI_ALLOW_HOST_DESKTOP -ne "1" -and
+        ($distro -in @("flashserver_ubuntu", "Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04") -or
+         $fcHome.TrimEnd("/") -eq "/root/.flashcli")) {
+        throw "refusing weight-file mutation outside a disposable daemon target (set FLASHCLI_ALLOW_HOST_DESKTOP=1 to override)"
+    }
+    & wsl -d $distro -u root -- bash -lc "rm -f '$fcHome/models/$($row.weights_key)/$Relative'"
+    if ($LASTEXITCODE -ne 0) { throw "failed to remove weight file via disposable distro $distro" }
     Start-Sleep -Milliseconds 500
     return $true
 }
@@ -729,7 +739,8 @@ if (-not $SkipLoad) {
     }
 }
 
-$tempLocal = Join-Path ([System.IO.Path]::GetTempPath()) ("flashcli-desktop-ui-" + [guid]::NewGuid().ToString("N"))
+$tempBase = if ($env:FLASHCLI_DESKTOP_TEST_ROOT) { $env:FLASHCLI_DESKTOP_TEST_ROOT } else { [System.IO.Path]::GetTempPath() }
+$tempLocal = Join-Path $tempBase ("flashcli-desktop-ui-" + [guid]::NewGuid().ToString("N"))
 $stateDir = Join-Path $tempLocal "flashcli-desktop"
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
 Set-Content -Path (Join-Path $stateDir "api-url.txt") -Value $ApiUrl.TrimEnd("/") -Encoding ASCII

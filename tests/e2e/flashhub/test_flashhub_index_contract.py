@@ -90,7 +90,7 @@ def test_live_index_layout_is_understood(ref: str) -> None:
     assert "flashcli-bundle.json" in derived, f"manifest is not at the repo root for {ref}"
 
     for path in derived:
-        if path.endswith(".so"):
+        if path.endswith(".so") or path.endswith(".pyd"):
             segments = path.split("/")
             assert len(segments) == 3 and segments[0] == "runtime", (
                 f"runtime library outside runtime/<env>/: {path} ({ref})"

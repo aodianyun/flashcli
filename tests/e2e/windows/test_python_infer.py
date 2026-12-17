@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -25,9 +26,26 @@ def _arch_segment() -> str:
     return raw
 
 
+def _acceptance_cache() -> Path:
+    raw = os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "").strip()
+    path = Path(raw) if raw else ROOT / "dist" / "cache" / "acceptance"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 @pytest.fixture(scope="session")
-def windows_acceptance_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tmp_path_factory.mktemp("win-acceptance")
+def windows_acceptance_home() -> Path:
+    """Reusable prepared base (uv cache + bundle venv) across runs.
+
+    Mutable derived cache is cleared at session start so each run still proves
+    first-start behavior while expensive setup is reused.
+    """
+    path = _acceptance_cache() / "windows-e2e"
+    (path / "home").mkdir(parents=True, exist_ok=True)
+    stale = path / "home" / "models" / "derived"
+    if stale.exists():
+        shutil.rmtree(stale, ignore_errors=True)
+    return path
 
 
 def _cli_env(home: Path) -> dict[str, str]:
@@ -36,7 +54,7 @@ def _cli_env(home: Path) -> dict[str, str]:
     env.update(
         {
             "FLASHCLI_HOME": str(home / "home"),
-            "UV_CACHE_DIR": str(home / "uv-cache"),
+            "UV_CACHE_DIR": str(_acceptance_cache() / "uv"),
             "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
             "FLASHCLI_SKIP_CUDA_USERLAND": "1",
             "FLASHCLI_SKIP_WEIGHTS": "1",
@@ -155,8 +173,11 @@ def _kill_tree(proc: subprocess.Popen[str]) -> None:
 
 
 @pytest.fixture(scope="session")
-def windows_bundle(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
-    root = tmp_path_factory.mktemp("win-bundle")
+def windows_bundle(windows_acceptance_home: Path) -> tuple[Path, Path]:
+    # Stable bundle path so its runtime venv key is reusable across runs; the
+    # mutable derived cache is reset at session start by the home fixture.
+    root = windows_acceptance_home / "bundle-root"
+    root.mkdir(parents=True, exist_ok=True)
     marker = root / "run-marker.json"
     bundle = _write_bundle(root / "win_python_echo", marker)
     return bundle, marker
@@ -189,6 +210,22 @@ def test_windows_python_bundle_run(
     assert (windows_acceptance_home / "home" / "models" / "derived") in cache_dir.parents
     venv_python = next((windows_acceptance_home / "home" / "runtimes").glob("*/venv/Scripts/python.exe"))
     assert venv_python.is_file()
+
+    # A second run reuses the prepared venv and derived runtime cache.
+    second = run_cli(
+        windows_flashcli,
+        env,
+        "run",
+        str(bundle),
+        "--prompt",
+        "hello-windows-2",
+        timeout=300,
+    )
+    assert second.returncode == 0, second.stdout[-3000:] + second.stderr[-3000:]
+    recorded2 = json.loads(marker.read_text(encoding="utf-8"))
+    assert recorded2["prompt"] == "hello-windows-2"
+    assert recorded2["cache_dir"] == recorded["cache_dir"]
+    assert Path(recorded["cache_dir"]).is_dir()
 
 
 def test_windows_python_bundle_serve(

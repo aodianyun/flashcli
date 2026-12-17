@@ -187,6 +187,9 @@ def _check_desktop_env() -> tuple[bool, str]:
     ]
     multi = os.environ.get("FLASHCLI_DESKTOP_MULTI", "1") != "0"
     needed = 3 if multi else 1
+    distro = os.environ.get("FLASHCLI_DESKTOP_WSL_DISTRO", "").strip()
+    home = os.environ.get("FLASHCLI_DESKTOP_WSL_HOME", "").strip()
+    allow_host = os.environ.get("FLASHCLI_ALLOW_HOST_DESKTOP") == "1"
     missing = []
     if not api:
         missing.append("FLASHCLI_DESKTOP_API_URL")
@@ -195,12 +198,44 @@ def _check_desktop_env() -> tuple[bool, str]:
             f"FLASHCLI_DESKTOP_MODELS needs {needed} model ids "
             f"(got {len(models)}; set FLASHCLI_DESKTOP_MULTI=0 for a UI-only run)"
         )
+    if not distro:
+        missing.append(
+            "FLASHCLI_DESKTOP_WSL_DISTRO (disposable WSL distro for the test daemon)"
+        )
+    if not home:
+        missing.append(
+            "FLASHCLI_DESKTOP_WSL_HOME (disposable daemon FLASHCLI_HOME inside that distro)"
+        )
     if missing:
         return False, "; ".join(missing)
+    if not allow_host:
+        if distro in {"flashserver_ubuntu", "Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04"}:
+            return False, (
+                f"FLASHCLI_DESKTOP_WSL_DISTRO={distro!r} is not a disposable test distro; "
+                "use a dedicated flashserver_test_* distro or set FLASHCLI_ALLOW_HOST_DESKTOP=1"
+            )
+        if home.rstrip("/") in {"/root/.flashcli", "~/.flashcli"}:
+            return False, (
+                f"FLASHCLI_DESKTOP_WSL_HOME={home!r} is the shared daemon home; use a "
+                "disposable home/copy or set FLASHCLI_ALLOW_HOST_DESKTOP=1"
+            )
+        host_state = os.environ.get("LOCALAPPDATA", "").strip()
+        if host_state:
+            host_url = Path(host_state) / "flashcli-desktop" / "api-url.txt"
+            if host_url.is_file():
+                try:
+                    host_api = host_url.read_text(encoding="utf-8").strip().rstrip("/")
+                except OSError:
+                    host_api = ""
+                if host_api and host_api == api.rstrip("/"):
+                    return False, (
+                        f"FLASHCLI_DESKTOP_API_URL matches the host desktop state ({api}); "
+                        "point it at a disposable runtime or set FLASHCLI_ALLOW_HOST_DESKTOP=1"
+                    )
     ok, detail = _probe_desktop_health(api)
     if not ok:
         return False, f"desktop API not ready ({detail})"
-    return True, f"{api} ready; {len(models)} model id(s)"
+    return True, f"{api} ready; {len(models)} model id(s); disposable distro={distro} home={home}"
 
 
 def _mirror_env_value(keys: tuple[str, ...]) -> str:

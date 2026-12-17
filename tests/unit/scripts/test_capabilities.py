@@ -60,7 +60,15 @@ def test_python_index_defaults_to_pypi(tmp_path, monkeypatch: pytest.MonkeyPatch
 
 
 def test_desktop_env_requires_models_and_a_ready_api(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("FLASHCLI_DESKTOP_API_URL", "FLASHCLI_DESKTOP_MODELS", "FLASHCLI_DESKTOP_MULTI"):
+    for key in (
+        "FLASHCLI_DESKTOP_API_URL",
+        "FLASHCLI_DESKTOP_MODELS",
+        "FLASHCLI_DESKTOP_MULTI",
+        "FLASHCLI_DESKTOP_WSL_DISTRO",
+        "FLASHCLI_DESKTOP_WSL_HOME",
+        "FLASHCLI_ALLOW_HOST_DESKTOP",
+        "LOCALAPPDATA",
+    ):
         monkeypatch.delenv(key, raising=False)
     ok, detail = capabilities._check_requirement("desktop_env")
     assert not ok and "FLASHCLI_DESKTOP_API_URL" in detail
@@ -71,9 +79,18 @@ def test_desktop_env_requires_models_and_a_ready_api(monkeypatch: pytest.MonkeyP
     assert not ok and "needs 3 model ids" in detail
 
     monkeypatch.setenv("FLASHCLI_DESKTOP_MULTI", "0")
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "FLASHCLI_DESKTOP_WSL_DISTRO" in detail
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_test_ubuntu24")
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_HOME", "/root/.flashcli-desktop-test")
     monkeypatch.setattr(capabilities, "_probe_desktop_health", lambda api: (True, api + "/health"))
     ok, detail = capabilities._check_requirement("desktop_env")
-    assert ok and "2 model id(s)" in detail
+    assert ok and "2 model id(s)" in detail and "flashserver_test_ubuntu24" in detail
+
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_ubuntu")
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "not a disposable test distro" in detail
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_test_ubuntu24")
 
     monkeypatch.setattr(
         capabilities, "_probe_desktop_health", lambda api: (False, "connection refused")

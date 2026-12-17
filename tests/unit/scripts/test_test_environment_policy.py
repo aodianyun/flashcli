@@ -1,0 +1,84 @@
+"""Static policy checks for disposable test environments and cleanup."""
+
+from __future__ import annotations
+
+import re
+
+from support.paths import ROOT
+
+
+def _read(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def test_release_build_does_not_embed_install_smoke() -> None:
+    text = _read("scripts/build_release.sh")
+    assert "--install-smoke" not in text
+    assert "-InstallSmoke" not in text
+    assert "linux_package.sh" in text
+    assert "windows_package.ps1" in text
+
+
+def test_linux_package_smoke_is_disposable_and_cleans_up() -> None:
+    text = _read("tests/release/linux_package.sh")
+    assert "flashserver_test_*" in text
+    assert "FLASHCLI_DISPOSABLE_HOST" in text
+    assert "trap cleanup EXIT" in text
+    assert "cleanup_smoke" in text
+    assert '"cleanup_ok": True' in text
+
+
+def test_windows_install_smoke_has_failure_cleanup_and_audit_fields() -> None:
+    text = _read("tests/release/windows_package.ps1")
+    assert "finally {" in text
+    assert "SmokePrimaryError" in text
+    assert "cleanup_ok = $true" in text
+    assert "host_install_override" in text
+    assert "Restore the user's client state" in text
+    assert "cleanup failed" in text
+
+
+def test_install_smoke_wrapper_uses_disposable_22_04_and_cleanup() -> None:
+    text = _read("scripts/test_install_smoke.ps1")
+    assert '{ "flashserver_test_ubuntu22" }' in text
+    assert 'Ubuntu-22.04" -or' in text
+    assert "finally {" in text
+    assert "linuxSmokeStarted" in text
+
+
+def test_test_fixtures_separate_cache_from_mutable_home() -> None:
+    text = _read("tests/conftest.py")
+    assert 'ROOT / "dist" / "cache" / "acceptance"' in text
+    assert "def home(tmp_path: Path)" in text
+    assert "def acceptance_cache()" in text
+    assert 'FLASHCLI_HOME": str(home / "home")' in text
+    assert 'UV_CACHE_DIR": str(acceptance_cache / "uv")' in text
+    assert "/tmp/flashcli-acceptance" not in text
+
+
+def test_windows_e2e_reuses_cache_and_cleans_derived_state() -> None:
+    text = _read("tests/e2e/windows/test_python_infer.py")
+    assert "FLASHCLI_ACCEPTANCE_HOME" in text
+    assert "windows-e2e" in text
+    assert 'UV_CACHE_DIR": str(_acceptance_cache() / "uv")' in text
+    assert "shutil.rmtree(stale" in text
+
+
+def test_scheduler_acceptance_defaults_to_cache_root() -> None:
+    text = _read("tests/e2e/scheduler/scheduler_public.py")
+    assert 'Path.home() / ".flashcli" / "scheduler-acceptance"' not in text
+    assert 'ROOT / "dist" / "cache" / "acceptance"' in text
+    assert "HOME_MARKER" in text
+    assert "FLASHCLI_SCHEDULER_FRESH" in text
+    assert "missing ownership marker" in text
+
+
+def test_desktop_scripts_require_explicit_disposable_target() -> None:
+    ui = _read("tests/e2e/desktop/verify_desktop_ui.ps1")
+    wrapper = _read("tests/e2e/desktop/run_desktop_acceptance.ps1")
+    assert "FLASHCLI_DESKTOP_WSL_DISTRO" in ui
+    assert "FLASHCLI_DESKTOP_WSL_HOME" in ui
+    assert re.search(r"wsl(?:\.exe)?\s+-d\s+flashserver_ubuntu", ui) is None
+    assert "FLASHCLI_DESKTOP_TEST_ROOT" in wrapper
+    assert "FLASHCLI_DESKTOP_WSL_DISTRO" in wrapper
+    assert "FLASHCLI_ALLOW_HOST_DESKTOP" in wrapper

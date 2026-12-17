@@ -433,6 +433,21 @@
             "./internal/uv/...",
             "./internal/venv/..."
           ]
+        },
+        "windows": {
+          "budget_s": 900,
+          "requires": [
+            "python",
+            "windows",
+            "network",
+            "python_index",
+            "test_extras",
+            "dev_bins"
+          ],
+          "modules": [
+            "flashhub"
+          ],
+          "build_dev_bins": true
         }
       }
     },
@@ -574,8 +589,13 @@
         "linux": {
           "budget_s": 600,
           "requires": [
+            "python",
             "linux",
-            "cargo"
+            "cargo",
+            "test_extras"
+          ],
+          "modules": [
+            "desktop"
           ],
           "commands": [
             {
@@ -595,7 +615,12 @@
           "budget_s": 900,
           "requires": [
             "windows",
-            "cargo"
+            "python",
+            "cargo",
+            "test_extras"
+          ],
+          "modules": [
+            "desktop"
           ],
           "commands": [
             {
