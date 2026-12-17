@@ -888,3 +888,44 @@ def test_host_override_is_recorded_as_non_clean_waiver(tmp_path, monkeypatch) ->
     report = json.loads((reports / f"probe-{runner.host_os()}.json").read_text(encoding="utf-8"))
     assert report["waivers"]["host_install_smoke"]["clean_evidence"] is False
     assert report["cleanup"]["status"] == "not-required"
+
+
+def test_run_profiles_in_wsl_forwards_scheduler_home_and_skips_windows_paths(monkeypatch) -> None:
+    runner = _runner()
+    captured: dict[str, list[str]] = {}
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+        duration_s = 0.1
+
+    monkeypatch.setattr(runner, "require_disposable_wsl", lambda: "flashserver_test_ubuntu24")
+    monkeypatch.setattr(runner, "_release_wsl_distro", lambda exe=None: "flashserver_test_ubuntu24")
+    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
+    monkeypatch.setattr(runner, "_wsl_base", lambda: ["wsl.exe", "-d", "flashserver_test_ubuntu24", "-u", "root"])
+    monkeypatch.setattr(runner, "_wsl_path", lambda: "/mnt/d/flashcli")
+    monkeypatch.setattr(runner, "_cleanup_wsl_run", lambda distro: True)
+    monkeypatch.setattr(runner, "_record_wsl_cleanup", lambda *a: None)
+    monkeypatch.setenv("FLASHCLI_SCHEDULER_HOME", "/root/.flashcli/scheduler-acceptance")
+    monkeypatch.setenv("FLASHCLI_ACCEPTANCE_HOME", "C:\\not-a-wsl-path")
+
+    def fake_run(argv, env, **kwargs):
+        captured["argv"] = [str(item) for item in argv]
+        return Result()
+
+    monkeypatch.setattr(runner, "run_process", fake_run)
+    args = SimpleNamespace(
+        skip_gpu=False,
+        no_build=False,
+        allow_skips=False,
+        list=False,
+        list_steps=False,
+        fresh=False,
+        module=[],
+        check_env=False,
+    )
+    assert runner.run_profiles_in_wsl(args, ["gate"]) == 0
+    command = " ".join(captured["argv"])
+    assert "FLASHCLI_SCHEDULER_HOME=/root/.flashcli/scheduler-acceptance" in command
+    assert "C:\\not-a-wsl-path" not in command
