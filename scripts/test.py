@@ -52,11 +52,19 @@ TIMING_HISTORY = 20
 STATE_VERSION = 2
 HOST_RUNTIME_WSL_DISTRO = "flashserver_ubuntu"
 TEST_WSL_DISTRO = "flashserver_test_ubuntu24"
+PACKAGE_TEST_WSL_DISTRO = "flashserver_test_ubuntu22"
+DAILY_WSL_DISTROS = ("Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04")
 UBUNTU_ROOTFS_NAME = "noble-server-cloudimg-amd64-root.tar.xz"
 UBUNTU_ROOTFS_BASES = (
     "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cloud-images/noble/current",
     "https://mirrors.ustc.edu.cn/ubuntu-cloud-images/noble/current",
     "https://cloud-images.ubuntu.com/noble/current",
+)
+UBUNTU22_ROOTFS_NAME = "jammy-server-cloudimg-amd64-root.tar.xz"
+UBUNTU22_ROOTFS_BASES = (
+    "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cloud-images/jammy/current",
+    "https://mirrors.ustc.edu.cn/ubuntu-cloud-images/jammy/current",
+    "https://cloud-images.ubuntu.com/jammy/current",
 )
 # Values forwarded from the Windows runner into the WSL child. Path-valued
 # variables must already be WSL paths; Windows paths are not forwarded.
@@ -330,29 +338,48 @@ def _wsl_distro_names(exe: str) -> list[str]:
     return [name for name in names if name]
 
 
-def _preferred_wsl_distro(exe: str) -> str:
-    """Pick the release distro, preferring Ubuntu 24.04 when available."""
-    names = _wsl_distro_names(exe)
-    for preferred in ("Ubuntu-24.04", "Ubuntu-22.04"):
-        if preferred in names:
-            return preferred
-    return ""
-
-
 def _release_wsl_distro(exe: str | None = None) -> str:
-    """The distro release tests will use, without starting it."""
+    """The disposable distro selected for this delegated run, without starting it.
+
+    Never implicitly select a developer's daily-use Ubuntu distro. When no
+    explicit FLASHCLI_WSL_DISTRO is set, only the dedicated test distro names
+    are considered; if only the host runtime distro exists, name it explicitly
+    so the release guard rejects it with an actionable error.
+    """
     exe = exe or _wsl_exe()
     explicit = os.environ.get("FLASHCLI_WSL_DISTRO", "").strip()
     if explicit:
         return explicit
-    preferred = _preferred_wsl_distro(exe)
-    if preferred:
-        return preferred
-    # If only the host runtime distro is installed, WSL may default to it.
-    # Name it explicitly so the release guard can reject it.
-    if HOST_RUNTIME_WSL_DISTRO in _wsl_distro_names(exe):
+    names = _wsl_distro_names(exe)
+    for dedicated in (TEST_WSL_DISTRO, PACKAGE_TEST_WSL_DISTRO):
+        if dedicated in names:
+            return dedicated
+    if HOST_RUNTIME_WSL_DISTRO in names:
         return HOST_RUNTIME_WSL_DISTRO
     return ""
+
+
+def _reject_daily_or_host_distro(distro: str, action: str) -> None:
+    if os.environ.get("FLASHCLI_ALLOW_HOST_WSL") == "1":
+        print(
+            f"[test-profile] WARN: FLASHCLI_ALLOW_HOST_WSL=1 allows {action} in "
+            f"non-disposable distro {distro!r}; this is not clean release evidence",
+            flush=True,
+        )
+        return
+    if distro == HOST_RUNTIME_WSL_DISTRO:
+        raise ProfileError(
+            f"refusing to {action} in the host runtime distro "
+            f"{HOST_RUNTIME_WSL_DISTRO!r}; use a dedicated disposable test distro "
+            "or set FLASHCLI_ALLOW_HOST_WSL=1 to accept the impact"
+        )
+    if distro in DAILY_WSL_DISTROS:
+        raise ProfileError(
+            f"refusing to {action} in daily-use WSL distro {distro!r}; use the "
+            "dedicated disposable test distro (for example "
+            f"{PACKAGE_TEST_WSL_DISTRO!r}/{TEST_WSL_DISTRO!r}) or set "
+            "FLASHCLI_ALLOW_HOST_WSL=1 to accept the impact"
+        )
 
 
 def _wsl_distro_version(distro: str) -> str:
@@ -380,65 +407,56 @@ def _wsl_distro_version(distro: str) -> str:
 
 
 def ensure_package_wsl() -> str:
-    """Pick a disposable Ubuntu 22.04 distro for Linux package builds.
+    """Select/create a dedicated disposable Ubuntu 22.04 test distro.
 
-    The gate uses the Ubuntu 24.04 test distro for public-bundle ABI
-    compatibility, but Linux `.deb`/embed packages still target the 22.04
-    baseline. Never silently build them in the 24.04 test distro.
+    Daily-use distros such as Ubuntu-22.04 are never selected implicitly. The
+    runner uses ``flashserver_test_ubuntu22`` (cloned once from the prepared
+    22.04 template or a clean 22.04 rootfs), or an explicit test distro named
+    by ``FLASHCLI_LINUX_PACKAGE_WSL_DISTRO``.
     """
     exe = _wsl_exe()
     names = _wsl_distro_names(exe)
-    explicit = (
-        os.environ.get("FLASHCLI_LINUX_PACKAGE_WSL_DISTRO", "").strip()
-        or os.environ.get("FLASHCLI_WSL_DISTRO", "").strip()
-    )
+    explicit = os.environ.get("FLASHCLI_LINUX_PACKAGE_WSL_DISTRO", "").strip()
     if explicit:
         if explicit not in names:
             raise ProfileError(
                 f"Linux package WSL distro {explicit!r} is not registered; "
-                "set FLASHCLI_LINUX_PACKAGE_WSL_DISTRO to a disposable Ubuntu 22.04 distro"
+                "set FLASHCLI_LINUX_PACKAGE_WSL_DISTRO to a disposable Ubuntu 22.04 test distro"
             )
         distro = explicit
     else:
-        distro = next((name for name in names if name == "Ubuntu-22.04"), "")
-        if not distro:
-            raise ProfileError(
-                "Linux package builds require the Ubuntu 22.04 baseline; no Ubuntu-22.04 "
-                "WSL distro is registered. Set FLASHCLI_LINUX_PACKAGE_WSL_DISTRO to a "
-                "disposable Ubuntu 22.04 distro or build packages on a Linux 22.04 host."
-            )
-    if distro == HOST_RUNTIME_WSL_DISTRO and os.environ.get("FLASHCLI_ALLOW_HOST_WSL") != "1":
-        raise ProfileError(
-            f"refusing to build Linux packages in the host runtime distro "
-            f"{HOST_RUNTIME_WSL_DISTRO!r}; choose a disposable Ubuntu 22.04 distro"
+        distro = (
+            os.environ.get("FLASHCLI_TEST_WSL_PACKAGE_DISTRO", "").strip()
+            or PACKAGE_TEST_WSL_DISTRO
         )
+        if distro in DAILY_WSL_DISTROS or distro == HOST_RUNTIME_WSL_DISTRO:
+            _reject_daily_or_host_distro(distro, "build/install Linux packages")
+        distro = _ensure_disposable_wsl(
+            distro,
+            template_candidates=["Ubuntu-22.04"],
+            rootfs_name=UBUNTU22_ROOTFS_NAME,
+            rootfs_bases=UBUNTU22_ROOTFS_BASES,
+        )
+    _reject_daily_or_host_distro(distro, "build/install Linux packages")
     version = _wsl_distro_version(distro)
     if version != "22.04":
         raise ProfileError(
-            f"Linux package builds require an Ubuntu 22.04 distro, but {distro!r} reports "
-            f"VERSION_ID={version or 'unknown'}; set FLASHCLI_LINUX_PACKAGE_WSL_DISTRO "
-            "to a disposable Ubuntu 22.04 distro or build packages on a Linux 22.04 host."
+            f"Linux package builds require Ubuntu 22.04, but {distro!r} reports "
+            f"VERSION_ID={version or 'unknown'}; choose a disposable Ubuntu 22.04 test distro."
         )
     return distro
 
 
 def require_disposable_wsl() -> str:
-    """Refuse to run release tests inside the host's flashserver_ubuntu runtime.
-
-    Release Linux targets install packages and start/stop systemd units; doing
-    that in the distro owned by the host-installed flashcli-desktop can disrupt
-    the user's runtime. Use a separate distro (for example Ubuntu-24.04) or set
-    FLASHCLI_ALLOW_HOST_WSL=1 when that impact is intentional.
-    """
+    """Refuse release tests in host-runtime or daily-use WSL distros."""
     distro = _release_wsl_distro()
-    if distro == HOST_RUNTIME_WSL_DISTRO and os.environ.get("FLASHCLI_ALLOW_HOST_WSL") != "1":
+    if not distro:
         raise ProfileError(
-            f"refusing to run release tests in the host runtime distro "
-            f"{HOST_RUNTIME_WSL_DISTRO!r}: packaging install-smoke installs/starts "
-            "flashserver there and can disrupt the host flashcli-desktop. Set "
-            "FLASHCLI_WSL_DISTRO to a disposable distro (for example Ubuntu-24.04) "
-            "or FLASHCLI_ALLOW_HOST_WSL=1 if you accept the impact."
+            "no disposable WSL test distro selected; set FLASHCLI_WSL_DISTRO to a "
+            "dedicated test distro or allow the runner to create "
+            f"{TEST_WSL_DISTRO!r}"
         )
+    _reject_daily_or_host_distro(distro, "run release tests")
     return distro
 
 
@@ -543,22 +561,59 @@ def _download_rootfs(url: str, dest: Path) -> None:
             raise OSError(f"incomplete download: {written} of {total} bytes")
 
 
-def test_wsl_rootfs() -> Path:
-    """A clean Ubuntu 24.04 rootfs (never a clone of the user's distro)."""
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _artifact_cache_valid(path: Path, min_size: int, expected_sha: str = "") -> bool:
+    if not path.is_file() or path.stat().st_size <= min_size:
+        return False
+    sidecar = path.with_name(path.name + ".sha256")
+    expected = (expected_sha or "").strip().lower()
+    if not expected and sidecar.is_file():
+        parts = sidecar.read_text(encoding="utf-8").split()
+        expected = parts[0].lower() if parts else ""
+    if expected:
+        actual = _sha256_file(path)
+        if actual != expected:
+            raise ProfileError(
+                f"cached test artifact {path} failed checksum validation "
+                f"(expected {expected}, got {actual}); remove it or refresh the cache"
+            )
+    return True
+
+
+def _record_artifact_sha(path: Path) -> None:
+    try:
+        sidecar = path.with_name(path.name + ".sha256")
+        sidecar.write_text(f"{_sha256_file(path)}  {path.name}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _test_wsl_rootfs_for(rootfs_name: str, bases: tuple[str, ...], label: str) -> Path:
     override = os.environ.get("FLASHCLI_TEST_WSL_ROOTFS", "").strip()
     if override:
         path = Path(override)
         if not path.is_file():
             raise ProfileError(f"FLASHCLI_TEST_WSL_ROOTFS does not exist: {path}")
+        expected = os.environ.get("FLASHCLI_TEST_WSL_ROOTFS_SHA256", "")
+        if expected and _sha256_file(path) != expected.strip().lower():
+            raise ProfileError("FLASHCLI_TEST_WSL_ROOTFS_SHA256 does not match FLASHCLI_TEST_WSL_ROOTFS")
         return path
-    cache = _test_wsl_root() / "rootfs" / UBUNTU_ROOTFS_NAME
-    if cache.is_file() and cache.stat().st_size > 50 * 1024 * 1024:
-        print(f"[wsl] using cached Ubuntu rootfs: {cache}", flush=True)
+    cache = _test_wsl_root() / "rootfs" / rootfs_name
+    expected = os.environ.get("FLASHCLI_TEST_WSL_ROOTFS_SHA256", "")
+    if _artifact_cache_valid(cache, 50 * 1024 * 1024, expected):
+        print(f"[wsl] using cached {label} rootfs: {cache}", flush=True)
         return cache
     cache.parent.mkdir(parents=True, exist_ok=True)
     explicit = os.environ.get("FLASHCLI_TEST_WSL_ROOTFS_URL", "").strip()
     urls = [explicit] if explicit else [
-        base.rstrip("/") + "/" + UBUNTU_ROOTFS_NAME for base in UBUNTU_ROOTFS_BASES
+        base.rstrip("/") + "/" + rootfs_name for base in bases
     ]
     tmp = cache.with_suffix(cache.suffix + ".part")
     last_error = ""
@@ -566,6 +621,10 @@ def test_wsl_rootfs() -> Path:
         try:
             _download_rootfs(url, tmp)
             os.replace(tmp, cache)
+            if expected and _sha256_file(cache) != expected.strip().lower():
+                cache.unlink()
+                raise OSError("rootfs checksum mismatch")
+            _record_artifact_sha(cache)
             return cache
         except Exception as exc:  # noqa: BLE001 - retry the next mirror
             last_error = str(exc)
@@ -575,24 +634,33 @@ def test_wsl_rootfs() -> Path:
             except OSError:
                 pass
     raise ProfileError(
-        "cannot obtain an Ubuntu 24.04 rootfs for the test WSL distro: "
+        f"cannot obtain a {label} rootfs for the test WSL distro: "
         + (last_error or "no mirror responded")
         + "; set FLASHCLI_TEST_WSL_ROOTFS to a local rootfs tar, or "
         "FLASHCLI_TEST_WSL_ROOTFS_URL to a reachable mirror"
     )
 
 
-def _sanitize_cloned_distro(exe: str, distro: str) -> None:
-    """Drop user home/secrets copied from the prepared template.
+def test_wsl_rootfs() -> Path:
+    """A clean Ubuntu 24.04 rootfs (never a clone of the user's distro)."""
+    return _test_wsl_rootfs_for(UBUNTU_ROOTFS_NAME, UBUNTU_ROOTFS_BASES, "Ubuntu 24.04")
 
-    Toolchains in /usr/local and /root/.cargo remain; only per-user data and
-    caches are removed. This is best-effort: a stale file must not fail a run.
+
+def _sanitize_cloned_distro(exe: str, distro: str) -> None:
+    """Drop user home/secrets copied from the prepared template, fail closed.
+
+    Toolchains in /usr/local, /root/.cargo, and /root/.rustup are kept; all
+    private user/runtime state (including ~/.flashcli) is removed. Failure here
+    invalidates the disposable clone and must stop the run.
     """
     script = (
-        "find /home -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; "
+        "set -eu; "
+        "if [ -d /home ]; then find /home -mindepth 1 -maxdepth 1 -exec rm -rf {} +; fi; "
         "dpkg -r flashserver flashcli-desktop >/dev/null 2>&1 || true; "
-        "rm -rf /root/.ssh /root/.gnupg /root/.aws /root/.netrc "
-        "/root/.cache /root/.npm /root/.bash_history "
+        "rm -rf /root/.flashcli /root/.ssh /root/.gnupg /root/.aws /root/.netrc "
+        "/root/.cache /root/.npm /root/.pip /root/.config /root/.local "
+        "/root/.bash_history /root/.python_history /root/.lesshst "
+        "/home/*/.flashcli /home/*/.cache /home/*/.config /home/*/.local "
         "/etc/flashserver /var/lib/flashserver /usr/local/share/flashserver "
         "/usr/local/lib/flashserver /usr/local/bin/flashcli "
         "/usr/local/bin/flashserver /usr/local/bin/flashserver-setup "
@@ -609,10 +677,9 @@ def _sanitize_cloned_distro(exe: str, distro: str) -> None:
         stream=True,
     )
     if result.returncode != 0:
-        print(
-            f"[i] could not fully sanitize cloned test distro {distro!r}; "
-            "use FLASHCLI_TEST_WSL_SOURCE=rootfs for a clean image",
-            flush=True,
+        raise ProfileError(
+            f"failed to sanitize cloned test distro {distro!r} (exit {result.returncode}); "
+            "use FLASHCLI_TEST_WSL_SOURCE=rootfs for a clean image"
         )
 
 
@@ -650,7 +717,7 @@ def _clone_template_image(exe: str, template: str) -> Path:
     cache_dir = _test_wsl_root() / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     image = cache_dir / f"{template}.tar"
-    if image.is_file() and image.stat().st_size > 100 * 1024 * 1024:
+    if _artifact_cache_valid(image, 100 * 1024 * 1024):
         print(f"[wsl] using cached template image: {image}", flush=True)
         return image
     print(
@@ -678,38 +745,20 @@ def _clone_template_image(exe: str, template: str) -> Path:
             f"wsl --export {template!r} failed (exit {result.returncode}); "
             "use FLASHCLI_TEST_WSL_SOURCE=rootfs for a clean image"
         )
+    _record_artifact_sha(image)
     return image
 
 
-def ensure_test_wsl() -> str:
-    """Return a disposable WSL distro for release Linux targets.
-
-    On Windows this creates (once) a dedicated import named
-    ``flashserver_test_ubuntu24`` from a clean Ubuntu 24.04 cloud rootfs. It
-    never clones the user's Ubuntu distro and never reuses the host runtime
-    distro ``flashserver_ubuntu``. Explicit ``FLASHCLI_WSL_DISTRO`` wins, but it
-    must already exist. ``FLASHCLI_TEST_WSL_CREATE=0`` disables auto-creation.
-    """
-    explicit = os.environ.get("FLASHCLI_WSL_DISTRO", "").strip()
+def _ensure_disposable_wsl(
+    distro: str,
+    *,
+    template_candidates: list[str],
+    rootfs_name: str,
+    rootfs_bases: tuple[str, ...],
+) -> str:
+    """Create/reuse a dedicated disposable distro from a template or clean rootfs."""
     exe = _wsl_exe()
     names = _wsl_distro_names(exe)
-    if explicit:
-        if explicit not in names:
-            raise ProfileError(
-                f"FLASHCLI_WSL_DISTRO={explicit!r} is not a registered WSL distro; "
-                "install it first or unset it to let the runner create "
-                f"{TEST_WSL_DISTRO!r}"
-            )
-        return explicit
-
-    distro = os.environ.get("FLASHCLI_TEST_WSL_DISTRO", TEST_WSL_DISTRO).strip()
-    if not distro:
-        distro = TEST_WSL_DISTRO
-    if distro == HOST_RUNTIME_WSL_DISTRO:
-        raise ProfileError(
-            f"FLASHCLI_TEST_WSL_DISTRO must not be the host runtime distro "
-            f"{HOST_RUNTIME_WSL_DISTRO!r}"
-        )
     if distro in names and os.environ.get("FLASHCLI_TEST_WSL_RESET") == "1":
         print(f"[wsl] reset requested; unregistering test distro {distro!r}", flush=True)
         run_process([exe, "--terminate", distro], dict(os.environ), timeout=60, stream=True)
@@ -737,7 +786,7 @@ def ensure_test_wsl() -> str:
             f"unknown FLASHCLI_TEST_WSL_SOURCE={source!r}; use auto, clone, or rootfs"
         )
     template = os.environ.get("FLASHCLI_TEST_WSL_TEMPLATE", "").strip()
-    candidates = [template] if template else ["Ubuntu-24.04", "Ubuntu-22.04"]
+    candidates = [template] if template else template_candidates
     selected_template = next(
         (name for name in candidates if name in names and name != HOST_RUNTIME_WSL_DISTRO),
         "",
@@ -755,17 +804,19 @@ def ensure_test_wsl() -> str:
     elif source == "clone":
         raise ProfileError(
             "FLASHCLI_TEST_WSL_SOURCE=clone requires an installed Ubuntu template "
-            "(Ubuntu-24.04 or FLASHCLI_TEST_WSL_TEMPLATE)"
+            "(Ubuntu-24.04/Ubuntu-22.04 or FLASHCLI_TEST_WSL_TEMPLATE)"
         )
     else:
         if source == "auto":
             print(
                 "[wsl] no prepared Ubuntu template found; importing a clean Ubuntu "
                 "rootfs. Install the Go/Rust/Python test toolchain in this distro "
-                "before running the gate, or install Ubuntu-24.04 and recreate it.",
+                "before running the gate, or use a prepared template.",
                 flush=True,
             )
-        image = test_wsl_rootfs()
+        image = _test_wsl_rootfs_for(
+            rootfs_name, rootfs_bases, f"Ubuntu {distro.removeprefix('flashserver_test_ubuntu') or 'test'}"
+        )
 
     target = Path(
         os.environ.get("FLASHCLI_TEST_WSL_DIR", "").strip()
@@ -815,12 +866,45 @@ def ensure_test_wsl() -> str:
     return distro
 
 
+def ensure_test_wsl() -> str:
+    """Return/create the dedicated disposable Ubuntu 24.04 test distro."""
+    explicit = os.environ.get("FLASHCLI_WSL_DISTRO", "").strip()
+    exe = _wsl_exe()
+    names = _wsl_distro_names(exe)
+    if explicit:
+        if explicit not in names:
+            raise ProfileError(
+                f"FLASHCLI_WSL_DISTRO={explicit!r} is not a registered WSL distro; "
+                "install it first or unset it to let the runner create "
+                f"{TEST_WSL_DISTRO!r}"
+            )
+        _reject_daily_or_host_distro(explicit, "run tests")
+        return explicit
+
+    distro = os.environ.get("FLASHCLI_TEST_WSL_DISTRO", TEST_WSL_DISTRO).strip()
+    if not distro:
+        distro = TEST_WSL_DISTRO
+    if distro == HOST_RUNTIME_WSL_DISTRO or distro in DAILY_WSL_DISTROS:
+        raise ProfileError(
+            f"FLASHCLI_TEST_WSL_DISTRO must be a dedicated disposable test distro, not {distro!r}"
+        )
+    return _ensure_disposable_wsl(
+        distro,
+        template_candidates=["Ubuntu-24.04", "Ubuntu-22.04"],
+        rootfs_name=UBUNTU_ROOTFS_NAME,
+        rootfs_bases=UBUNTU_ROOTFS_BASES,
+    )
+
+
 def _wsl_base() -> list[str]:
     exe = _wsl_exe()
-    cmd = [exe]
     distro = _release_wsl_distro(exe)
-    if distro:
-        cmd.extend(["-d", distro])
+    if not distro:
+        raise ProfileError(
+            "no disposable WSL test distro selected; set FLASHCLI_WSL_DISTRO or "
+            f"let the runner create {TEST_WSL_DISTRO!r}"
+        )
+    cmd = [exe, "-d", distro]
     # Linux package release smoke needs root (dpkg/systemctl). Default the
     # delegated release child to root; FLASHCLI_WSL_USER can override for a
     # custom image, but install smoke will then fail unless that user can
@@ -845,12 +929,61 @@ def _wsl_path() -> str:
     return proc.stdout.strip().splitlines()[-1]
 
 
+def _cleanup_wsl_run(distro: str) -> bool:
+    """Terminate the disposable test distro after a delegated run.
+
+    This stops any lingering Linux test/daemon processes after normal exit,
+    failure, or a Windows-side timeout. The reusable base disk/template stays;
+    only the run's live process state is discarded.
+    """
+    if not distro:
+        return True
+    exe = _wsl_exe()
+    print(f"[wsl] cleanup: terminate test distro {distro}", flush=True)
+    result = run_process(
+        [exe, "--terminate", distro],
+        dict(os.environ),
+        timeout=120,
+        stream=True,
+    )
+    if result.returncode != 0:
+        print(
+            f"[test-profile] ERROR: cleanup failed: wsl --terminate {distro!r} "
+            f"exited {result.returncode}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
+    return True
+
+
+def _record_wsl_cleanup(profiles: list[str], distro: str, ok: bool) -> None:
+    """Attach the parent-managed cleanup outcome to delegated variant reports."""
+    for profile in profiles:
+        path = REPORTS / f"{profile}-linux.json"
+        if not path.is_file():
+            continue
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(report, dict):
+            continue
+        report["cleanup"] = {
+            "status": "ok" if ok else "failed",
+            "distro": distro,
+            "action": "wsl --terminate",
+        }
+        write_report(f"{profile}-linux", report)
+
+
 def run_profiles_in_wsl(
     args,
     profiles: list[str],
     check_only: bool = False,
 ) -> int:
     require_disposable_wsl()
+    distro = _release_wsl_distro()
     root = _wsl_path()
     profile_args = " ".join(shlex.quote(name) for name in profiles)
     child = (
@@ -890,6 +1023,11 @@ def run_profiles_in_wsl(
         flush=True,
     )
     result = run_process(cmd, dict(os.environ), cwd=ROOT, stream=True)
+    if not check_only:
+        cleaned = _cleanup_wsl_run(distro)
+        _record_wsl_cleanup(profiles, distro, cleaned)
+        if result.returncode == 0 and not cleaned:
+            return 1
     return result.returncode
 
 
@@ -955,6 +1093,7 @@ def _combine_variant_reports(base_label: str, platform_names: list[str], profile
                 "duration_s": data.get("duration_s"),
                 "failed_phase": data.get("failed_phase"),
                 "waivers": data.get("waivers", {}),
+                "cleanup": data.get("cleanup", {"status": "not-required"}),
                 "wsl": data.get("wsl", False),
                 "report": path.name,
             }
@@ -1013,11 +1152,25 @@ def _combine_variant_reports(base_label: str, platform_names: list[str], profile
                 )
 
 
-def _run_release_in_wsl(args, components: list[str], check_only: bool = False) -> int:
-    for name in components:
+def _run_component_in_wsl(
+    args, name: str, check_only: bool = False
+) -> int:
+    """Run one component in its dedicated distro without leaking env to siblings."""
+    previous = os.environ.get("FLASHCLI_WSL_DISTRO")
+    try:
         distro = ensure_package_wsl() if name == "install_smoke" else ensure_test_wsl()
         os.environ["FLASHCLI_WSL_DISTRO"] = distro
-        code = run_profiles_in_wsl(args, [name], check_only=check_only)
+        return run_profiles_in_wsl(args, [name], check_only=check_only)
+    finally:
+        if previous is None:
+            os.environ.pop("FLASHCLI_WSL_DISTRO", None)
+        else:
+            os.environ["FLASHCLI_WSL_DISTRO"] = previous
+
+
+def _run_release_in_wsl(args, components: list[str], check_only: bool = False) -> int:
+    for name in components:
+        code = _run_component_in_wsl(args, name, check_only=check_only)
         if code != 0:
             return code
     return 0
@@ -1087,9 +1240,7 @@ def _run_release(args, data: dict) -> int:
             )
         elif args.check_env:
             for name in components:
-                distro = ensure_package_wsl() if name == "install_smoke" else ensure_test_wsl()
-                os.environ["FLASHCLI_WSL_DISTRO"] = distro
-                code = run_profiles_in_wsl(args, [name], check_only=True)
+                code = _run_component_in_wsl(args, name, check_only=True)
                 if code != 0:
                     return code
         else:
@@ -1144,9 +1295,7 @@ def _run_with_wsl(args, data: dict) -> int:
             print("[i] Linux/WSL variants available via --with-wsl: " + ", ".join(missing_local))
         return 0
     for name in names:
-        distro = ensure_package_wsl() if name == "install_smoke" else ensure_test_wsl()
-        os.environ["FLASHCLI_WSL_DISTRO"] = distro
-        code = run_profiles_in_wsl(args, [name], check_only=args.check_env)
+        code = _run_component_in_wsl(args, name, check_only=args.check_env)
         if code != 0:
             return code
     if not args.check_env:
@@ -1645,6 +1794,46 @@ def write_report(name: str, report: dict) -> Path:
     return path
 
 
+def _env_waivers() -> dict:
+    """Record explicit host-environment overrides as non-clean evidence."""
+    waivers: dict = {}
+    for env_key, key, description in (
+        (
+            "FLASHCLI_ALLOW_HOST_WSL",
+            "host_wsl",
+            "allow non-disposable/host-runtime WSL distro (not clean release evidence)",
+        ),
+        (
+            "FLASHCLI_ALLOW_HOST_INSTALL_SMOKE",
+            "host_install_smoke",
+            "run Windows installer smoke on the host instead of a disposable VM (not clean evidence)",
+        ),
+        (
+            "FLASHCLI_ALLOW_HOST_DESKTOP",
+            "host_desktop",
+            "target the host desktop daemon/runtime instead of a disposable daemon (not clean evidence)",
+        ),
+        (
+            "FLASHCLI_DISPOSABLE_HOST",
+            "disposable_host",
+            "explicitly assert a disposable Linux host/VM/container for install smoke",
+        ),
+    ):
+        if os.environ.get(env_key) == "1":
+            waivers[key] = {
+                "env": env_key,
+                "value": "1",
+                "description": description,
+                "clean_evidence": False,
+            }
+            print(
+                f"[preflight] WARN: {env_key}=1 is recorded as a non-clean-evidence waiver: "
+                f"{description}",
+                flush=True,
+            )
+    return waivers
+
+
 def write_preflight_failure(
     label: str,
     requires: list[str],
@@ -1673,7 +1862,8 @@ def write_preflight_failure(
         "preflight": checks,
         "gpu_required": False,
         "gpu_waived": False,
-        "waivers": {},
+        "waivers": _env_waivers(),
+        "cleanup": {"status": "not-required"},
         "pytest": None,
         "go": None,
         "steps": [],
@@ -1885,6 +2075,7 @@ def main() -> int:
             "required non-GPU checks continue and the waiver is recorded",
             flush=True,
         )
+    waivers.update(_env_waivers())
 
     if args.list or args.list_steps:
         # Inspecting the plan must not require the plan's environment.
@@ -2025,7 +2216,7 @@ def main() -> int:
     env["FLASHCLI_TEST_PROFILE"] = ",".join(args.profiles)
     env["FLASHCLI_TEST_PLATFORM"] = current
     env["FLASHCLI_TEST_STRICT"] = "0" if args.allow_skips else "1"
-    env.setdefault("FLASHCLI_ACCEPTANCE_HOME", "/tmp/flashcli-acceptance")
+    env.setdefault("FLASHCLI_ACCEPTANCE_HOME", str(DIST / "cache" / "acceptance"))
     env.setdefault("PYTHONUNBUFFERED", "1")
     if "dev_bins" in requires:
         # Keep the fingerprint stable across profile selections: a package-only
@@ -2049,6 +2240,11 @@ def main() -> int:
         "gpu_required": gpu_required,
         "gpu_waived": waived_gpu,
         "waivers": waivers,
+        "cleanup": (
+            {"status": "deferred-to-parent", "distro": os.environ.get("FLASHCLI_WSL_DISTRO", "")}
+            if wsl_run
+            else {"status": "not-required"}
+        ),
         "release_gate": gate_profile,
         "modules": args.module,
         "commit": subprocess.run(
@@ -2089,6 +2285,7 @@ def main() -> int:
                 "duration_s": report.get("duration_s"),
                 "failed_phase": report.get("failed_phase"),
                 "waivers": report.get("waivers", {}),
+                "cleanup": report.get("cleanup", {"status": "not-required"}),
                 "wsl": report.get("wsl", False),
                 "report": path.name,
             }
@@ -2330,6 +2527,7 @@ def main() -> int:
             "gpu_required": gpu_required,
             "gpu_waived": waived_gpu,
             "waivers": waivers,
+            "cleanup": report.get("cleanup", {"status": "not-required"}),
             "wsl": wsl_run,
             "steps_executed": sum(
                 1 for item in report["steps"] if item.get("status") == "passed"

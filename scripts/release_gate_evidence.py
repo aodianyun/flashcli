@@ -35,6 +35,18 @@ def validate_marker(data: dict, head: str) -> list[str]:
             errors.append(f"{name} gate not strict")
         if int(record.get("skipped", -1)) != 0:
             errors.append(f"{name} gate skipped must be 0 (got {record.get('skipped')!r})")
+        cleanup = record.get("cleanup")
+        if isinstance(cleanup, dict) and cleanup.get("status") == "failed":
+            errors.append(f"{name} gate cleanup failed")
+        waivers = record.get("waivers") if isinstance(record.get("waivers"), dict) else {}
+        for waiver_name, waiver in waivers.items():
+            if waiver_name.startswith("host_") or (
+                isinstance(waiver, dict) and waiver.get("clean_evidence") is False
+            ):
+                if waiver_name != "disposable_host":
+                    errors.append(
+                        f"{name} gate used non-clean host override waiver {waiver_name!r}"
+                    )
     return errors
 
 

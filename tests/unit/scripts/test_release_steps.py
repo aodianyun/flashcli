@@ -456,7 +456,7 @@ def test_release_windows_all_platforms_orders_components_and_distros(monkeypatch
         lambda name, a, extra_env=None: calls.append(f"native:{name}") or 0,
     )
     monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
-    monkeypatch.setattr(runner, "ensure_package_wsl", lambda: "Ubuntu-22.04")
+    monkeypatch.setattr(runner, "ensure_package_wsl", lambda: "flashserver_test_ubuntu22")
     monkeypatch.setattr(
         runner,
         "run_profiles_in_wsl",
@@ -483,7 +483,7 @@ def test_release_windows_all_platforms_orders_components_and_distros(monkeypatch
         "native:gate",
         "native:install_smoke",
         "wsl:flashserver_test_ubuntu24:gate",
-        "wsl:Ubuntu-22.04:install_smoke",
+        "wsl:flashserver_test_ubuntu22:install_smoke",
     ]
 
 
@@ -522,7 +522,7 @@ def test_release_windows_explicit_platform_selection(monkeypatch) -> None:
     calls.clear()
     args.platform = "linux"
     monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
-    monkeypatch.setattr(runner, "ensure_package_wsl", lambda: "Ubuntu-22.04")
+    monkeypatch.setattr(runner, "ensure_package_wsl", lambda: "flashserver_test_ubuntu22")
     assert runner._run_release(args, data) == 0
     assert calls == ["wsl:gate", "wsl:install_smoke"]
 
@@ -845,3 +845,45 @@ def test_missing_output_forces_a_rerun(
     report = json.loads((dist / "test-reports" / "output_probe.json").read_text(encoding="utf-8"))
     assert report["steps"][0]["status"] == "passed", "a missing output must not be resumed"
     assert report["steps_resumed"] == 0
+
+
+def test_host_override_is_recorded_as_non_clean_waiver(tmp_path, monkeypatch) -> None:
+    runner = _runner()
+    profiles_path = tmp_path / "profiles.json"
+    reports = tmp_path / "reports"
+    profiles_path.write_text(
+        json.dumps(
+            {
+                "modules": {},
+                "profiles": {
+                    "probe": _both_variants(
+                        {
+                            "budget_s": 60,
+                            "commands": [
+                                {"name": "noop", "run": ["{python}", "-c", "pass"], "timeout_s": 60, "expected_s": 10}
+                            ],
+                        }
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
+    monkeypatch.setattr(runner, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(
+        runner,
+        "evaluate_requirements",
+        lambda reqs: [
+            {"requirement": req, "ok": True, "detail": "ok", "seconds": 0.01}
+            for req in reqs
+        ],
+    )
+    monkeypatch.setenv("FLASHCLI_ALLOW_HOST_INSTALL_SMOKE", "1")
+    monkeypatch.setattr(sys, "argv", ["test.py", "probe"])
+    assert runner.main() == 0
+    report = json.loads((reports / f"probe-{runner.host_os()}.json").read_text(encoding="utf-8"))
+    assert report["waivers"]["host_install_smoke"]["clean_evidence"] is False
+    assert report["cleanup"]["status"] == "not-required"

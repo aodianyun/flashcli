@@ -327,7 +327,14 @@ ok = (
     record.get("version") == sys.argv[2]
     and record.get("name") == sys.argv[3]
     and str(record.get("sha256", "")).lower() == sys.argv[4].lower()
-    and (sys.argv[5] != "1" or record.get("install_smoke") is True)
+    and (
+        sys.argv[5] != "1"
+        or (
+            record.get("install_smoke") is True
+            and record.get("cleanup_ok") is True
+            and record.get("host_install_override") is not True
+        )
+    )
 )
 sys.exit(0 if ok else 1)
 PY
@@ -412,6 +419,8 @@ for path in paths:
         # host records install_smoke=false for them explicitly.
         if "arm64" not in name:
             sys.exit(1)
+    if upload and record.get("cleanup_ok") is False:
+        sys.exit(1)
 PY
   elif [ "$UPLOAD" = "1" ]; then
     die "missing Linux package evidence: $LINUX_EVIDENCE (run install_smoke on Linux/22.04)"

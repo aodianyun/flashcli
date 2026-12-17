@@ -48,6 +48,32 @@ def test_marker_requires_linux_and_windows_on_exact_commit() -> None:
     assert any("windows gate skipped" in error for error in module.validate_marker(skipped, "abc"))
     not_strict = {**marker, "platforms": {**_record("linux"), **_record("windows", strict=False)}}
     assert any("windows gate not strict" in error for error in module.validate_marker(not_strict, "abc"))
+    host_waiver = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record(
+                "windows",
+                waivers={
+                    "host_install_smoke": {
+                        "env": "FLASHCLI_ALLOW_HOST_INSTALL_SMOKE",
+                        "clean_evidence": False,
+                    }
+                },
+            ),
+        },
+    }
+    assert any(
+        "host override waiver" in error for error in module.validate_marker(host_waiver, "abc")
+    )
+    cleanup_failed = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record("windows", cleanup={"status": "failed"}),
+        },
+    }
+    assert any("cleanup failed" in error for error in module.validate_marker(cleanup_failed, "abc"))
 
 
 def test_marker_cli_rejects_invalid_and_accepts_valid(tmp_path: Path) -> None:

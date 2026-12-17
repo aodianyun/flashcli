@@ -197,6 +197,7 @@ finally {
 }
 
 $SmokePassed = $false
+$HostInstallOverride = $false
 if ($InstallSmoke) {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -274,86 +275,125 @@ if ($InstallSmoke) {
     Write-Host "[i] install smoke uses dedicated WSL distro: $TestDistro"
     $InstallDir = Join-Path $env:TEMP ("flashcli-installer-smoke-" + [guid]::NewGuid().ToString("N"))
     $InstallerLog = Join-Path $env:TEMP ("flashcli-installer-smoke-" + [guid]::NewGuid().ToString("N") + ".log")
-    Write-Host "Installing into $InstallDir ..."
-    $proc = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
-        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=",
-        "/DIR=`"$InstallDir`"", "/LOG=`"$InstallerLog`""
-    )
-    if ($proc.ExitCode -ne 0) { throw "installer exited $($proc.ExitCode)" }
-    if (-not (Test-Path $InstallerLog)) {
-        throw "installer log missing: $InstallerLog"
-    }
-    $installerLogText = Get-Content $InstallerLog -Raw
-    if ($installerLogText -notmatch 'flashcli-progress step=[1-9][0-9]*/[1-9][0-9]* done=[01]') {
-        throw "installer never reported an intermediate progress step; progress UI parsing regressed (log: $InstallerLog)"
-    }
-    if ($installerLogText -notmatch 'flashcli-progress step=[1-9][0-9]*/[1-9][0-9]* done=0') {
-        throw "installer did not report in-progress (not yet done) step state; progress UI would stay blank (log: $InstallerLog)"
-    }
+    $StateDir = Join-Path $env:LOCALAPPDATA "flashcli-desktop"
+    $StateBackup = Join-Path $env:TEMP ("flashcli-installer-state-" + [guid]::NewGuid().ToString("N"))
+    $StateExisted = Test-Path $StateDir
+    if ($StateExisted) { Copy-Item $StateDir $StateBackup -Recurse -Force }
+    $HostInstallOverride = ($env:FLASHCLI_ALLOW_HOST_INSTALL_SMOKE -eq "1")
+    $SmokePrimaryError = $null
+    try {
+        Write-Host "Installing into $InstallDir ..."
+        $proc = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=",
+            "/DIR=`"$InstallDir`"", "/LOG=`"$InstallerLog`""
+        )
+        if ($proc.ExitCode -ne 0) { throw "installer exited $($proc.ExitCode)" }
+        if (-not (Test-Path $InstallerLog)) {
+            throw "installer log missing: $InstallerLog"
+        }
+        $installerLogText = Get-Content $InstallerLog -Raw
+        if ($installerLogText -notmatch 'flashcli-progress step=[1-9][0-9]*/[1-9][0-9]* done=[01]') {
+            throw "installer never reported an intermediate progress step; progress UI parsing regressed (log: $InstallerLog)"
+        }
+        if ($installerLogText -notmatch 'flashcli-progress step=[1-9][0-9]*/[1-9][0-9]* done=0') {
+            throw "installer did not report in-progress (not yet done) step state; progress UI would stay blank (log: $InstallerLog)"
+        }
 
-    # The installer only reports success after setup has configured WSL and
-    # started the runtime; verify that path instead of trusting the exit code.
-    $ApiURL = "http://localhost:8790"
-    $apiFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\api-url.txt"
-    if (Test-Path $apiFile) { $ApiURL = (Get-Content $apiFile -Raw).Trim() }
-    $health = $null
-    for ($i = 0; $i -lt 60; $i++) {
-        try { $health = Invoke-RestMethod -Uri "$ApiURL/health" -TimeoutSec 3; break }
-        catch { Start-Sleep -Seconds 2 }
-    }
-    if (-not $health -or $health.status -ne "ok") {
-        throw "runtime health check failed: $ApiURL/health"
-    }
-    $distro = "flashserver_ubuntu"
-    $distroFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\distro.txt"
-    if (Test-Path $distroFile) { $distro = (Get-Content $distroFile -Raw).Trim() }
-    if ($distro -ne $TestDistro) {
-        throw "installer used WSL distro '$distro', expected the disposable test distro '$TestDistro'; FLASHCLI_SETUP_DISTRO did not reach flashserver-setup"
-    }
-    # The Windows backend installs the control plane as a Windows logon task
-    # (`flashserver-agent.exe`); only `flashserver` is a WSL systemd unit. The
-    # agent is verified through its control endpoint below.
-    $state = (& wsl.exe -d $distro -u root systemctl is-active flashserver 2>&1 | Out-String).Trim()
-    if ($state -ne "active") {
-        throw "runtime service flashserver is not active in WSL: $state"
-    }
-    $control = Join-Path $env:LOCALAPPDATA "flashcli-desktop\agent\control.json"
-    for ($i = 0; $i -lt 30 -and -not (Test-Path $control); $i++) { Start-Sleep -Seconds 1 }
-    if (-not (Test-Path $control)) { throw "missing control endpoint: $control" }
-    $ctl = Get-Content $control -Raw | ConvertFrom-Json
-    $runtimeStatus = Invoke-RestMethod -Uri "$($ctl.control_url)/v1/runtime/status" `
-        -Headers @{ "X-Flashcli-Token" = $ctl.token } -TimeoutSec 10
-    if ($runtimeStatus.state -ne "ready") {
-        throw "Agent reports state '$($runtimeStatus.state)' instead of ready"
-    }
-    Write-Host "[ok] runtime ready through the Agent"
+        # The installer only reports success after setup has configured WSL and
+        # started the runtime; verify that path instead of trusting the exit code.
+        $ApiURL = "http://localhost:8790"
+        $apiFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\api-url.txt"
+        if (Test-Path $apiFile) { $ApiURL = (Get-Content $apiFile -Raw).Trim() }
+        $health = $null
+        for ($i = 0; $i -lt 60; $i++) {
+            try { $health = Invoke-RestMethod -Uri "$ApiURL/health" -TimeoutSec 3; break }
+            catch { Start-Sleep -Seconds 2 }
+        }
+        if (-not $health -or $health.status -ne "ok") {
+            throw "runtime health check failed: $ApiURL/health"
+        }
+        $distro = "flashserver_ubuntu"
+        $distroFile = Join-Path $env:LOCALAPPDATA "flashcli-desktop\distro.txt"
+        if (Test-Path $distroFile) { $distro = (Get-Content $distroFile -Raw).Trim() }
+        if ($distro -ne $TestDistro) {
+            throw "installer used WSL distro '$distro', expected the disposable test distro '$TestDistro'; FLASHCLI_SETUP_DISTRO did not reach flashserver-setup"
+        }
+        # The Windows backend installs the control plane as a Windows logon task
+        # (`flashserver-agent.exe`); only `flashserver` is a WSL systemd unit. The
+        # agent is verified through its control endpoint below.
+        $state = (& wsl.exe -d $distro -u root systemctl is-active flashserver 2>&1 | Out-String).Trim()
+        if ($state -ne "active") {
+            throw "runtime service flashserver is not active in WSL: $state"
+        }
+        $control = Join-Path $env:LOCALAPPDATA "flashcli-desktop\agent\control.json"
+        for ($i = 0; $i -lt 30 -and -not (Test-Path $control); $i++) { Start-Sleep -Seconds 1 }
+        if (-not (Test-Path $control)) { throw "missing control endpoint: $control" }
+        $ctl = Get-Content $control -Raw | ConvertFrom-Json
+        $runtimeStatus = Invoke-RestMethod -Uri "$($ctl.control_url)/v1/runtime/status" `
+            -Headers @{ "X-Flashcli-Token" = $ctl.token } -TimeoutSec 10
+        if ($runtimeStatus.state -ne "ready") {
+            throw "Agent reports state '$($runtimeStatus.state)' instead of ready"
+        }
+        Write-Host "[ok] runtime ready through the Agent"
 
-    $checks = @{
-        "payload\flashserver-setup.exe" = (Join-Path $GoDist "flashserver-setup-windows-amd64.exe")
-        "payload\flashserver-agent.exe" = (Join-Path $GoDist "flashserver-agent-windows-amd64.exe")
-        "payload\flashcli-linux-amd64" = (Join-Path $GoDist "flashcli-linux-amd64")
-        "payload\flashserver-linux-amd64" = (Join-Path $GoDist "flashserver-linux-amd64")
+        $checks = @{
+            "payload\flashserver-setup.exe" = (Join-Path $GoDist "flashserver-setup-windows-amd64.exe")
+            "payload\flashserver-agent.exe" = (Join-Path $GoDist "flashserver-agent-windows-amd64.exe")
+            "payload\flashcli-linux-amd64" = (Join-Path $GoDist "flashcli-linux-amd64")
+            "payload\flashserver-linux-amd64" = (Join-Path $GoDist "flashserver-linux-amd64")
+        }
+        if (-not $ServerOnly) {
+            $checks["flashcli-desktop.exe"] = $ClientExe
+        }
+        foreach ($rel in $checks.Keys) {
+            $installed = Join-Path $InstallDir $rel
+            if (-not (Test-Path $installed)) { throw "installed payload missing: $rel" }
+            $want = (Get-FileHash $checks[$rel] -Algorithm SHA256).Hash.ToLower()
+            $got = (Get-FileHash $installed -Algorithm SHA256).Hash.ToLower()
+            if ($got -ne $want) { throw "installed payload hash mismatch: $rel" }
+        }
+        $bundleWheel = Get-ChildItem (Join-Path $InstallDir "payload") -Filter "flashcli_bundle-*.whl" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $bundleWheel) { throw "installed payload missing: flashcli_bundle-*.whl" }
+        $SmokePassed = $true
+    } catch {
+        $SmokePrimaryError = $_
+    } finally {
+        $cleanupErrors = @()
+        $uninstall = Join-Path $InstallDir "unins000.exe"
+        if (Test-Path $uninstall) {
+            try {
+                $unins = Start-Process -FilePath $uninstall -Wait -PassThru -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+                if ($unins.ExitCode -ne 0) { $cleanupErrors += "uninstaller exited $($unins.ExitCode)" }
+            } catch { $cleanupErrors += "uninstaller failed: $_" }
+        }
+        if (Test-Path $InstallDir) {
+            Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path $InstallDir) { $cleanupErrors += "install dir still present: $InstallDir" }
+        }
+        & wsl.exe --terminate $TestDistro 2>&1 | Out-Null
+        & wsl.exe --unregister $TestDistro 2>&1 | Out-Null
+        $remaining = @(& wsl.exe --list --quiet 2>$null | ForEach-Object { ($_ -replace "`0", "").Trim() } | Where-Object { $_ })
+        if ($remaining -contains $TestDistro) { $cleanupErrors += "test distro still registered: $TestDistro" }
+        # Restore the user's client state exactly as it was before the smoke.
+        if (Test-Path $StateDir) {
+            Remove-Item $StateDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($StateExisted -and (Test-Path $StateBackup)) {
+            Copy-Item $StateBackup $StateDir -Recurse -Force
+            Remove-Item $StateBackup -Recurse -Force -ErrorAction SilentlyContinue
+        } elseif (-not $StateExisted -and (Test-Path $StateBackup)) {
+            Remove-Item $StateBackup -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $InstallerLog) { Remove-Item $InstallerLog -Force -ErrorAction SilentlyContinue }
+        if ($cleanupErrors.Count -gt 0) {
+            $msg = "install smoke cleanup failed: " + ($cleanupErrors -join "; ")
+            if ($null -eq $SmokePrimaryError) { $SmokePrimaryError = $msg } else { Write-Warning $msg }
+        }
     }
-    if (-not $ServerOnly) {
-        $checks["flashcli-desktop.exe"] = $ClientExe
+    if ($null -ne $SmokePrimaryError) {
+        $SmokePassed = $false
+        throw $SmokePrimaryError
     }
-    foreach ($rel in $checks.Keys) {
-        $installed = Join-Path $InstallDir $rel
-        if (-not (Test-Path $installed)) { throw "installed payload missing: $rel" }
-        $want = (Get-FileHash $checks[$rel] -Algorithm SHA256).Hash.ToLower()
-        $got = (Get-FileHash $installed -Algorithm SHA256).Hash.ToLower()
-        if ($got -ne $want) { throw "installed payload hash mismatch: $rel" }
-    }
-    $bundleWheel = Get-ChildItem (Join-Path $InstallDir "payload") -Filter "flashcli_bundle-*.whl" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $bundleWheel) { throw "installed payload missing: flashcli_bundle-*.whl" }
-    $uninstall = Join-Path $InstallDir "unins000.exe"
-    if (Test-Path $uninstall) {
-        Start-Process -FilePath $uninstall -Wait -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") | Out-Null
-    }
-    & wsl.exe --terminate $TestDistro 2>&1 | Out-Null
-    & wsl.exe --unregister $TestDistro 2>&1 | Out-Null
-    Remove-Item $InstallerLog -ErrorAction SilentlyContinue
-    $SmokePassed = $true
     Write-Host "[ok] install smoke passed"
 }
 else {
@@ -366,7 +406,14 @@ $record = [ordered]@{
     name = $setup.Name
     sha256 = $hash
     install_smoke = $SmokePassed
+    cleanup_ok = $true
+    host_install_override = [bool]($HostInstallOverride)
     built_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+}
+if ($InstallSmoke -and $HostInstallOverride) {
+    $record["waivers"] = [ordered]@{
+        host_install_smoke = "FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1 (not clean-host release evidence)"
+    }
 }
 if ($EmbedHash) {
     $record.embed = [ordered]@{
