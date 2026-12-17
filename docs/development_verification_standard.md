@@ -7,16 +7,21 @@ to `dev`**. Release gating is separate: see
 [release_verification_standard.md](release_verification_standard.md). How to add
 or change tests is defined in [testing_standard.md](testing_standard.md).
 
-The test suite has three dimensions:
+The test suite has four dimensions:
 
 | Dimension | Encodes | Lives in |
 |---|---|---|
 | **Tier** | execution boundary and isolation | first directory under `tests/` |
 | **Module** | ownership and feature area | second directory under `tests/` |
-| **Profile** | required capabilities and selected modules | `tests/profiles.json` |
+| **Profile** | scenario and selected modules | `tests/profiles.json` |
+| **Platform variant** | OS-specific execution and requirements | `platforms.linux` / `platforms.windows` in `tests/profiles.json` |
 
-A profile selects a set of `(tier, module)` paths. A selected test that cannot
-run is a **failure**, not a skip. A test outside the profile is **not collected**.
+A profile runs the variant for the current host OS by default. A selected test
+that cannot run is a **failure**, not a skip. A test outside the selected
+variants is **not collected**. Linux passing never substitutes for Windows
+evidence: shared platform-independent tests must run natively in both variants.
+On Windows, `--with-wsl` explicitly adds the Linux variant; there is no implicit
+WSL fallback. Profile names and JSON keys are `snake_case`.
 
 ## 1. Branch and commit policy
 
@@ -38,11 +43,12 @@ run is a **failure**, not a skip. A test outside the profile is **not collected*
 |---|---|
 | Go >= 1.24 | `GO=/path/to/go` overrides the binary for helper scripts. |
 | `flashcli-bundle` editable install | `pip install -e "./flashcli-bundle[infer,test]"`. |
-| Rust MSVC (desktop only) | `cargo test` from `desktop/`. |
-| Linux or WSL | Integration and end-to-end tests run the real Linux binaries. |
-| root / elevated shell | The release package targets install native packages for mandatory smoke; Windows release uses an elevated shell and WSL runs as root by default (`FLASHCLI_WSL_USER`). |
-| NVIDIA GPU (scheduler profile) | `nvidia-smi` must see a device. |
-| Network (flashhub/release) | FlashHub, ModelScope, HuggingFace, PyPI. |
+| Rust MSVC (desktop profile) | `cargo test` from `desktop/`; Windows UI Automation also needs the built desktop exe and desktop API. |
+| Native platform toolchain | Linux variants need Linux tools; Windows variants run natively on Windows with PowerShell and Windows binaries. |
+| WSL (optional Linux coverage on Windows; full `release`) | Full `release` on Windows needs the disposable `flashserver_test_ubuntu24` distro; ordinary profiles use WSL only with `--with-wsl`. |
+| root / elevated shell | `install_smoke` and release/install steps on Linux need root; Windows install smoke needs an elevated shell. WSL runs as root by default (`FLASHCLI_WSL_USER` overrides). |
+| NVIDIA GPU | Required by default for `gate`, `scheduler`, `desktop`, and other variants declaring a `gpu_block`; missing fails preflight unless `--skip-gpu` is explicitly passed. |
+| Network | Required for `flashhub`, `gate`, `install_smoke`, and release runs that access FlashHub/PyPI. |
 
 Build only the binaries the tests use:
 
@@ -50,10 +56,12 @@ Build only the binaries the tests use:
 bash scripts/build_dev_bins.sh
 ```
 
-This produces `dist/go/flashcli-linux-amd64` and
-`dist/go/flashserver-linux-amd64`. Do **not** run `scripts/build_go.sh` for
-testing: it builds release assets for Linux amd64/arm64 and Windows setup, none
-of which pytest uses.
+On Linux this produces `dist/go/flashcli-linux-amd64` and
+`dist/go/flashserver-linux-amd64`. On Windows, the runner's `dev-bins` step
+builds `dist/go/flashcli-windows-amd64.exe` with the project version injected;
+`e2e/windows` also builds a temporary `flashcli.exe`. Do **not** run
+`scripts/build_go.sh` for testing: it builds release assets, none of which the
+ordinary pytest suites use. Never borrow a Linux binary on Windows.
 
 ## 3. Test layout
 
@@ -81,6 +89,7 @@ tests/
     runtime/       install/runtime matrix
     flashrt/       real FlashRT headers and ABI echo
     desktop/       Windows UI Automation
+    windows/       native Windows CLI/Python-infer run/serve acceptance
   release/         release build, install, and artifact checks
   bench/           benchmark helper tests only
   support/         paths, capabilities, fake services
@@ -92,104 +101,123 @@ Go tests stay next to their packages (`go/internal/*`). Focused profiles use
 
 ## 4. Profiles
 
-`tests/profiles.json` is the only source of truth. Every profile declares its
-required capabilities and the paths or modules it selects.
+`tests/profiles.json` is the only source of truth. Each profile is a scenario
+with explicit `platforms: {linux, windows}` variants; each variant declares its
+own required capabilities, budget, and selected paths/modules/commands. A
+profile has no implicit OS fallback: running it selects the current host's
+variant, and a missing variant fails preflight with a remediation hint.
 
-| Profile | Selects | Requires | Use |
+| Profile | Linux variant | Windows variant | Use |
 |---|---|---|---|
-| `dev` | `unit/**`, `contract/**` | Linux/WSL, Go, C compiler, test extras | Every edit |
-| `pr` | unit, contract, integration | Linux, Python 3.12, dev binaries | Before PR / merge to `dev` |
-| `gateway` | gateway module | Linux, dev binaries | Gateway/API changes |
-| `scheduler` | scheduler module + real GPU script | GPU, network, host ABI, dev binaries | Scheduler/gateway placement changes |
-| `heavy` | unit, contract, integration, gateway, bundle | Linux, Python 3.12, PyPI index, test extras | Before `main` / RC |
-| `flashhub` | live FlashHub and PyPI | Network, PyPI index | Nightly / before release |
-| `github` | uv GitHub release fallback | GitHub reachability | GitHub fallback changes |
-| `runtime` | runtime matrix | root, C compiler | Install/runtime changes |
-| `flashrt` | FlashRT ABI echo | FlashRT headers | Native ABI changes |
-| `desktop` | real Windows UI Automation with separate preload/unload, UI, and scheduler flows (per-flow timeout) | Windows, built exe, desktop API + three cached model ids, GPU | Desktop changes |
-| `release` | one profile with targets `gate` (unit, contract, integration, gateway, bundle, flashhub, release, desktop `cargo test`, plus the GPU scheduler matrix when visible) and `linux` / `linux-arm64` / `windows` (platform packages). Plain `release` runs the gate plus every host-applicable package target; `--target` narrows the run | target-specific | Publish gate and platform packaging |
-| `bench` | benchmark helpers | — | Manual performance work |
-| `coverage` | all Go packages | Go | Coverage review before a risky change |
+| `dev` | shared unit/contract tests + Go packages | the same shared tests natively on Windows + Windows-runnable Go packages | Every edit |
+| `pr` | dev + integration with real Linux dev binaries | portable integration natively on Windows; remaining POSIX-only fixtures must be ported or owned by a platform-specific module | Before PR / merge to `dev` |
+| `gateway` | gateway module + server Go tests, dev binaries | declared only when native Windows gateway/server support exists; otherwise fail preflight | Gateway/API changes |
+| `scheduler` | scheduler module + real GPU matrix + coverage, GPU required | declared only when native Windows scheduler support exists; otherwise fail preflight | Scheduler/placement changes |
+| `heavy` | unit, contract, integration, gateway, bundle E2E | shared tests native on Windows + `e2e/windows` native Python infer run/serve | Before `main` / RC |
+| `flashhub` | live FlashHub/PyPI contracts | variant only for the native-runnable portion; no Linux substitution | Nightly / before release |
+| `github` | uv GitHub release fallback | native Go fallback tests when declared | GitHub fallback changes |
+| `runtime` | Linux runtime/install matrix | Windows runtime/venv/uv/provision/cache tests; no root/Unix package tests | Runtime changes |
+| `flashrt` | real FlashRT headers and ABI echo | only when Windows FlashRT headers/artifacts exist | Native ABI changes |
+| `desktop` | `cargo test --manifest-path desktop/Cargo.toml` | `cargo test` + real Windows UI Automation acceptance; GPU block required by default | Desktop changes |
+| `gate` | Linux correctness gate (shared tests, Go, format, release checks, GPU block) | native Windows correctness gate (shared tests, Windows Go/Python infer, fail-closed lanes, GPU block) | Release correctness gate |
+| `install_smoke` | Linux package build + mandatory real install/startup smoke | Windows installer/embed build + mandatory elevated install smoke | Release packaging/install acceptance |
+| `release` | Composition of `gate` + `install_smoke`; on Windows the Linux variants run in WSL | Native Windows `gate` + `install_smoke`; default full release runs both platforms | Publish gate and packaging |
+| `bench` | benchmark helpers | benchmark helpers | Manual performance work |
+| `coverage` | all Go packages | Windows-runnable Go packages only if declared; otherwise Linux-only and fail preflight on Windows | Coverage review |
+
+`windows-python` is retired; its tests belong to the Windows variants of
+`dev`/`pr`/`heavy`/`runtime`/`gate` and the `windows` module (`e2e/windows`).
+Do not introduce OS+language profile names.
 
 Run from the repository root:
 
 ```bash
-bash scripts/test.sh dev
-bash scripts/test.sh pr
-bash scripts/test.sh gateway
-bash scripts/test.sh scheduler
-bash scripts/test.sh heavy
-bash scripts/test.sh flashhub
-bash scripts/test.sh github
-bash scripts/test.sh runtime
-bash scripts/test.sh desktop
-bash scripts/test.sh release                       # Linux amd64: gate + linux + linux-arm64
-bash scripts/test.sh release --check-env           # probe the release environment only
-bash scripts/test.sh release --list-steps          # print the executable release plan
-bash scripts/test.sh release --target gate         # gate only
-bash scripts/test.sh release --gpu                 # selected targets must include gate
-bash scripts/test.sh release --target linux
-bash scripts/test.sh release --target linux-arm64
-python scripts/test.py release                     # Windows: Linux targets via WSL + native windows
-python scripts/test.py release --target windows    # Windows: native package only
+python scripts/test.py dev
+python scripts/test.py pr
+python scripts/test.py gateway
+python scripts/test.py scheduler                 # GPU required by default
+python scripts/test.py scheduler --skip-gpu      # explicit, audited waiver
+python scripts/test.py heavy
+python scripts/test.py flashhub
+python scripts/test.py github
+python scripts/test.py runtime
+python scripts/test.py desktop
+python scripts/test.py gate                      # current OS correctness gate
+python scripts/test.py gate --skip-gpu           # waive only declared GPU block
+python scripts/test.py gate --with-wsl           # Windows: native + WSL Linux gate
+python scripts/test.py install_smoke             # current OS package + install smoke
+python scripts/test.py install_smoke --with-wsl  # Windows: native + WSL Linux install smoke
+python scripts/test.py release --check-env       # probe selected release environment
+python scripts/test.py release --list-steps      # print executable release plan
+python scripts/test.py release                   # all platforms by default
+python scripts/test.py release --platform linux  # Linux host explicit partial run
+python scripts/test.py release --platform windows
+python scripts/test.py release --fresh           # rerun every step; ignore saved results
 bash scripts/test.sh coverage
 bash scripts/test.sh gateway scheduler
 bash scripts/test.sh pr --module gateway
 ```
 
-`release` is one profile, not a family of profiles. Plain `release` is the
-**most complete run for the current host**:
+`gate` and `install_smoke` are standalone profiles; `release` only composes
+them. Plain `release` means **all platforms**:
 
-- `release` (Linux amd64): `gate` + `linux` + `linux-arm64`. It runs the full
-  host gate (the GPU scheduler matrix runs automatically when a GPU is visible)
-  and then builds the native amd64 package plus the cross arm64 package.
-- `release` (Linux arm64): `gate` + `linux`; the native `linux` target already
-  builds arm64, so the cross `linux-arm64` target is omitted.
-- `release` (Windows): the Linux targets (`gate` + `linux` + `linux-arm64`)
-  run inside WSL, then the native `windows` package runs on Windows. A Windows
-  release host must have a working WSL distribution.
-- `release --target gate`: the gate only.
-- `release --target linux` / `--target linux-arm64`: that Linux package only.
-  Package targets do **not** run the gate unless `gate` is also selected.
-- `release --target linux,linux-arm64`: both Linux packages, no gate.
-- `release --target gate,linux`: the gate plus the Linux amd64 package.
+- On Windows, plain `release` runs native Windows `gate` + `install_smoke` and
+  runs Linux `gate` + `install_smoke` inside the disposable WSL test distro. A
+  Windows release host must have a working WSL distribution.
+- On Linux, plain `release` fails closed because the host cannot provide native
+  Windows evidence. The error prints the explicit Linux-only command:
+  `python scripts/test.py release --platform linux`.
+- `release --platform linux` runs only Linux `gate` + `install_smoke` (native
+  on Linux; in WSL on Windows); `--platform windows` requires a Windows host and
+  runs only the Windows variants; `--platform all` is the default.
+- `--skip-gpu` is forwarded to the selected `gate` variants and waives only
+  their declared `gpu_block`; the waiver is recorded in evidence and reports.
+- `gate` and `install_smoke` are independently runnable for debugging and
+  packaging. A package/install run does not include the correctness gate unless
+  you run `gate` or `release`.
 
-`--target` overrides the default wholesale and may be repeated or comma-separated.
-On Linux, host-applicable means the target has no `platform` restriction or its
-`platform` is `linux`. On Windows, the Linux targets are host-applicable through
-WSL; `release_target_plan` splits them into a WSL child run followed by the
-native `windows` target. Set `FLASHCLI_WSL_DISTRO` to pick a specific WSL
-distribution; otherwise the runner creates/reuses the disposable
-`flashserver_test_ubuntu24` distro under `D:\WSL` (see “Windows development
-execution”). A missing WSL is a hard failure, never a silent skip. Linux
-**package** builds still require an Ubuntu 22.04 build host/distro.
+`gate` correctness and GPU rules:
 
-`release --gpu` makes the GPU scheduler matrix **required** and fails without a
-GPU. It is valid only when the selected targets include `gate`: plain `release`
-on either Linux or Windows includes `gate`, so `release --gpu` works on both
-(Linux uses the host GPU; Windows forwards `--gpu` to the WSL gate). To require
-the matrix without running packages use `release --target gate --gpu`.
+- shared platform-independent tests are included in both the Linux and Windows
+  variants; Linux gate evidence never replaces Windows gate evidence;
+- `gate` requires a GPU by default through its declared `gpu_block`
+  (scheduler coverage, scheduler Go/GPU matrix). Missing GPU or a missing
+  native ABI fails preflight with a `--skip-gpu` hint;
+- `--skip-gpu` prints a warning, skips only the declared `gpu_block`, continues
+  the required non-GPU gate, and records `waivers.gpu` + skipped block names;
+- if nothing executable remains after a waiver, the run fails.
 
-The `scheduler` / `release --gpu` matrix loads public bundles; use a GPU host
-whose glibc/libstdc++ satisfy those bundles (for example Ubuntu 24.04 or an
-NVIDIA PyTorch container). Ubuntu 22.04 package builds are unaffected.
+`install_smoke` builds real packages and performs real installation/startup
+checks. On Windows it builds the real desktop client/Inno installer/embed zip
+and runs the elevated `-InstallSmoke` with observable progress assertions. On
+Linux amd64 it builds and install-smokes the native package and cross-builds the
+arm64 package for inspection only; an arm64 host runs the native Linux package
+variant. `pr`, `heavy`, and `gate` Windows variants also build the host
+`flashcli-windows-amd64.exe` dev binary for Windows CLI/contract tests. The Ubuntu 22.04 baseline still applies to Linux package builds.
+`install_smoke` requires root on Linux and an elevated shell on Windows.
 
-`gateway scheduler` selects the union of both profiles. `--module` intersects
-with the selected profile, so `pr --module gateway` runs only gateway paths that
-are also part of `pr`.
+`--list`/`--list-steps` inspect the selected variants and plan without creating
+a WSL distro or requiring capabilities. `--check-env` probes the selected
+variants and prints the concrete WSL/GPU plan.
 
 ### Windows development execution
 
-On Windows, every profile that requires Linux (`dev`, `pr`, `gateway`,
-`scheduler`, `heavy`, `flashhub`, `runtime`, `flashrt`, `github`, `coverage`) is
-delegated to the same disposable test distro used by release
-(`flashserver_test_ubuntu24`, see §7). `desktop` (Windows UI Automation) and
-`bench` stay native. `--list`/`--list-steps` inspect the plan without creating a
-distro. `FLASHCLI_TEST_WSL_DISABLE=1` forces native execution for debugging; it
-will normally fail the `linux` capability check. The runner forwards PyPI/proxy/
-HuggingFace and test-timeout variables into WSL; path-valued variables
+On Windows, profiles default to their native Windows variant. WSL is used only
+when `--with-wsl` is passed or when `release` explicitly runs the Linux half of
+an all-platform release. The disposable test distro is
+`flashserver_test_ubuntu24` (see §7), and `--list`/`--list-steps` never create a
+distro. Profiles without a native Windows variant fail preflight with a clear
+message and suggest `--with-wsl` for Linux/WSL coverage; they never show a
+Linux pass as a Windows pass. `desktop`, `gate`, `install_smoke`, `release`, and
+`bench` have native Windows execution (plus `dev`/`pr`/`heavy`/`runtime` as
+their variants are implemented).
+
+When a Linux variant is selected explicitly or by `release`, the runner forwards
+PyPI/proxy/HuggingFace and test-timeout variables into WSL; path-valued variables
 (`FLASHCLI_ACCEPTANCE_HOME`, `FLASHCLI_TEST_PY312`, `FLASHRT_INCLUDE_DIRS`) must
 already be WSL paths. The distro's own `~/.flashcli/mirror.env` also applies.
+`FLASHCLI_TEST_WSL_DISABLE=1` forces native execution for debugging; it does not
+turn a missing Windows variant into a pass.
 
 `scripts/verify_e2e.sh` is a compatibility wrapper:
 
@@ -197,9 +225,12 @@ already be WSL paths. The distro's own `~/.flashcli/mirror.env` also applies.
 |---|---|
 | `verify_e2e.sh` | `pr` |
 | `verify_e2e.sh --heavy` | `heavy` |
-| `verify_e2e.sh --heavy --network` | `release` (full host) |
-| `verify_e2e.sh --heavy --network --gpu` | `release --gpu` |
+| `verify_e2e.sh --heavy --network` | `release --platform linux` (explicit Linux partial run; full all-platform release requires Windows evidence) |
 | `verify_e2e.sh --network` | `pr flashhub` |
+
+The old `--gpu` flag was removed: GPU blocks are required by default, and
+`--skip-gpu` is the explicit audited opt-out. The old `windows-python` profile is
+also removed; Windows coverage lives in each profile's Windows variant.
 
 ## 5. Zero-skip contract
 
@@ -209,13 +240,18 @@ A required profile must report `skipped == 0`.
    `[test-profile] ERROR`. It never becomes a skipped test.
 2. Required suites must not use `pytest.skip`, `pytest.mark.skipif`,
    `pytest.importorskip`, or environment-variable gates.
-3. Platform-specific tests are excluded by directory/profile or Go build tags,
-   so they are not collected.
-4. Go live/benchmark/GitHub tests use `//go:build live`, `//go:build bench`, or
+3. Platform-specific tests are excluded by a platform variant's directory/module
+   selection or Go build tags, so they are not collected; shared tests are
+   collected on both platforms.
+4. The only permitted omission is an explicitly declared capability block waiver
+   (e.g. `--skip-gpu` skipping `gpu_block`). It prints a warning, is recorded in
+   the report/evidence with the skipped block names, and never turns required
+   tests into skips.
+5. Go live/benchmark/GitHub tests use `//go:build live`, `//go:build bench`, or
    `//go:build github`; the default `go test ./...` has no skips.
-5. `xfail(strict=True)` is allowed only for a known bug with an issue link and
+6. `xfail(strict=True)` is allowed only for a known bug with an issue link and
    an expiry date, never for a missing environment.
-6. `--allow-skips` is a local debugging escape hatch. It is forbidden in PR and
+7. `--allow-skips` is a local debugging escape hatch. It is forbidden in PR and
    release runs.
 
 Each run writes:
@@ -259,7 +295,7 @@ part of the change.
 ## 7. Stale-binary and environment rules
 
 - Profiles that use `dev_bins` either build them (the `dev-bins` step) or, when
-  reusing them (`--no-build` or a target that does not build), refuse binaries
+  reusing them (`--no-build` or a variant that does not build), refuse binaries
   older than `go/` sources. The runner checks before collection and fails fast
   with a rebuild command; the pytest fixtures repeat the check for a single-file
   run.
@@ -278,8 +314,8 @@ part of the change.
 - `release` resumes successful steps for the same commit/tree/command/outputs;
   `--fresh` forces a complete rerun. `--resume` opts other profiles into the
   same behavior.
-- On Windows, release Linux targets use a dedicated
-  `flashserver_test_ubuntu24` WSL distro cloned once from the prepared
+- On Windows, explicit WSL coverage and the Linux half of `release` use a
+  dedicated `flashserver_test_ubuntu24` WSL distro cloned once from the prepared
   `Ubuntu-24.04` template (`FLASHCLI_TEST_WSL_SOURCE=rootfs` for a clean image;
   `FLASHCLI_WSL_DISTRO` overrides). Its disk and cache default to `D:\WSL`
   (`FLASHCLI_TEST_WSL_ROOT` overrides). The runner refuses the host runtime
@@ -290,13 +326,11 @@ part of the change.
   `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`.
 - `FLASHCLI_SCHEDULER_PORT` selects the scheduler port when the default `8795`
   is reserved (for example a Windows Hyper-V excluded range).
-- `release` runs the scheduler coverage gate on every `gate`, and the real GPU
-  scheduler matrix plus `e2e/scheduler` when `nvidia-smi` sees a GPU and the
-  selected targets include `gate`; without one it prints a hint and runs the
-  non-GPU gate.
-  `release --gpu` makes the matrix and scheduler module hard requirements and
-  fails without a GPU, a compatible host ABI, or when the selected targets
-  exclude `gate`.
+- Every `gate` variant declares a required `gpu_block`; missing GPU or native
+  ABI fails preflight with a `--skip-gpu` hint. `--skip-gpu` waives only that
+  block, records the waiver, and lets the non-GPU gate continue. `release`
+  forwards the waiver to its selected `gate` variants. `scheduler` and
+  `desktop` follow the same rule for their GPU-dependent parts.
 - Desktop profile: set `FLASHCLI_DESKTOP_API_URL` and
   `FLASHCLI_DESKTOP_MODELS` to model ids from `GET /api/v1/models` (first two =
   scheduler/UI pair, third = disposable unload model; bundle refs are rejected). Flows run as `preload -> unload -> models -> request -> app ->
@@ -307,11 +341,16 @@ part of the change.
 
 ## 8. Definition of done for a PR
 
-- [ ] `bash scripts/test.sh dev` passes with `skipped == 0`.
-- [ ] `bash scripts/test.sh pr` passes for API/CLI/daemon/cache changes.
-- [ ] `bash scripts/test.sh heavy` passes before `main` or an RC.
+- [ ] `python scripts/test.py dev` passes on the current platform with
+      `skipped == 0`.
+- [ ] `python scripts/test.py pr` passes for API/CLI/daemon/cache changes; shared
+      tests are verified on the host OS and, where supported, both platform
+      variants have native evidence.
+- [ ] `python scripts/test.py heavy` passes on the current platform before
+      `main` or an RC.
 - [ ] Scheduler/gateway changes run `gateway`; scheduler/placement changes run
-      `scheduler` (or `release --gpu` on a GPU host). The `scheduler` profile
+      `scheduler` or `gate` on a GPU host. `gate` requires GPU by default; use
+      `--skip-gpu` only as an explicit audited waiver. The scheduler profile
       includes `scripts/check_scheduler_coverage.py` and the real GPU matrix.
 - [ ] Scheduler-critical changes run `go test -race ./internal/server` three
       consecutive times; flaky timing/wait tests are fixed, not retried.
@@ -319,8 +358,12 @@ part of the change.
       and have tests that assert the stable event/fields.
 - [ ] Removed scheduler mechanisms have their old tests removed in the same
       change and replacement coverage at the new boundary.
-- [ ] Desktop changes run `cargo test`; the `desktop` profile (including the
-      default multi-model flow) needs a GPU and two cached serve models.
+- [ ] Desktop changes run `cargo test` on the current platform and the
+      `desktop` Windows variant (including the default multi-model flow) needs a
+      GPU and two cached serve models; `--skip-gpu` is an explicit waiver only.
+- [ ] Release/package changes run `gate` and `install_smoke` on the relevant
+      platform variants; on Windows, `--with-wsl` adds Linux coverage when the
+      change affects shared code.
 - [ ] Authoritative docs and zh-CN mirror updated for every behavior change (documentation_standard §7); removed endpoints return 404.
 - [ ] No stale `dist/go` binaries, secrets, weights, or build output committed.
 - [ ] Commits are logical Conventional Commits; branch is rebased on `dev`.
@@ -330,8 +373,11 @@ part of the change.
 
 | Symptom | Action |
 |---|---|
-| `[test-profile] ERROR: missing requirements` | Install the missing capability or select a profile that does not require it. |
-| `skipped > 0` | Move the test to the module/profile that owns its environment; do not weaken it with `skipif`. |
+| `[test-profile] ERROR: missing requirements` | Install the missing capability or select a profile variant that does not require it. |
+| `missing GPU` / `missing native ABI` | Use a supported GPU host, or pass `--skip-gpu` only to explicitly waive the declared `gpu_block`; the report records the waiver. |
+| `profile has no <os> variant` | Run on the matching OS, or on Windows pass `--with-wsl` to explicitly run the Linux variant; this never counts as native Windows evidence. |
+| `release requires all platforms` on Linux | Run `python scripts/test.py release --platform linux` for a partial Linux-only run, or use a Windows host with WSL for the full all-platform release. |
+| `skipped > 0` | Move the test to the module/profile variant that owns its environment; do not weaken it with `skipif`. |
 | Stale binary | Run `scripts/build_dev_bins.sh`, then rerun. |
 | New endpoint returns 405 instead of 404 | Check route ordering/catch-all patterns; add the path to an acceptance test. |
 | Docs/API drift | Fix the authoritative contract first, then the index/console/mirror. |
@@ -351,8 +397,9 @@ following are true.
 2. **Verification.** Follow [testing_standard.md](testing_standard.md) §11: branch
    tests for every decision, flow tests, the real GPU/scheduler profile, three
    consecutive `go test -race ./internal/server` runs, and log-contract tests.
-   The release `gate` always runs the coverage gate; `release --gpu` makes the
-   matrix and scheduler module mandatory.
+   The `gate` profile always runs the coverage gate and requires its GPU block by
+   default; `--skip-gpu` is an explicit, recorded waiver and is not a green GPU
+   matrix.
 3. **Coverage gate.** `bash scripts/test.sh scheduler` must stay green: 100%
    statement coverage for `scheduler.go`, `scheduler_log.go`, and the listed
    admission/drain/start/evict/preempt functions. A new branch needs a

@@ -44,65 +44,67 @@ bash scripts/test.sh scheduler  # scheduler coverage gate + real GPU matrix
 bash scripts/test.sh heavy   # + real gateway/bundle E2E
 bash scripts/test.sh flashhub   # live FlashHub/PyPI contracts
 bash scripts/test.sh github     # uv GitHub release fallback
-bash scripts/test.sh release    # Linux: full gate + native package + cross arm64 (amd64 host)
-bash scripts/test.sh release --target gate         # gate only
-bash scripts/test.sh release --check-env           # probe the selected release environment only
-bash scripts/test.sh release --list-steps          # print the step plan, timeouts, and outputs
-bash scripts/test.sh release --fresh               # rerun every step, ignoring saved results
-bash scripts/test.sh release --gpu  # gate required; GPU matrix + scheduler module mandatory
-bash scripts/test.sh release --target linux        # Linux desktop + embed packages only
-bash scripts/test.sh release --target linux-arm64  # Linux arm64 desktop/embed packages only
-python scripts/test.py release  # Windows: Linux targets via WSL, then native windows package
-python scripts/test.py release --target windows   # Windows: native package only
+python scripts/test.py gate      # current OS correctness gate (GPU required by default)
+python scripts/test.py gate --skip-gpu  # explicit, recorded GPU block waiver
+python scripts/test.py gate --with-wsl  # Windows: native Windows + WSL Linux gate
+python scripts/test.py install_smoke    # package + real install/startup smoke
+python scripts/test.py release   # all platforms by default (Windows + WSL; Linux fails closed)
+python scripts/test.py release --check-env   # probe the selected release environment
+python scripts/test.py release --list-steps  # print the step plan, timeouts, and outputs
+python scripts/test.py release --fresh       # rerun every step, ignoring saved results
+python scripts/test.py release --platform linux  # Linux host explicit partial run
+python scripts/test.py release --platform windows
 bash scripts/test.sh coverage   # Go coverage report (review, not a gate)
-bash scripts/test.sh desktop    # Windows UI Automation + default multi-model flow
-bash scripts/build_dev_bins.sh  # only the two test binaries
+bash scripts/test.sh desktop    # Linux cargo test; Windows cargo test + real UI Automation
+bash scripts/build_dev_bins.sh  # only the two Linux test binaries
 bash scripts/verify_cache.sh    # cache-key/cache-hit diagnostic (may report SKIP)
 ```
 
-`pr`/`heavy`/`release` also need a Python 3.12 interpreter for the
-ServeEngine integration fixtures (`FLASHCLI_TEST_PY312` overrides the lookup).
-Release Linux targets run in a **disposable** WSL distro. On Windows the runner
-creates/reuses `flashserver_test_ubuntu24` by cloning the prepared Ubuntu-24.04
-template (or a clean rootfs with `FLASHCLI_TEST_WSL_SOURCE=rootfs`) under
-`D:\WSL` unless `FLASHCLI_WSL_DISTRO` is set (`FLASHCLI_TEST_WSL_ROOT` overrides
-the disk root; `FLASHCLI_TEST_WSL_CREATE=0` disables creation). It refuses the
-host runtime distro `flashserver_ubuntu` (override only with
-`FLASHCLI_ALLOW_HOST_WSL=1`). Windows `-InstallSmoke` uses
-`flashserver_test_win_ubuntu24`, refuses a host that already has
-flashcli-desktop/server installed or a listener on 8790, and still writes
-`%LOCALAPPDATA%\flashcli-desktop` (override only with
-`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`). The same test distro runs every
-Linux-dependent development profile on Windows (`dev`, `pr`, `gateway`,
-`scheduler`, `heavy`, `flashhub`, `runtime`, `flashrt`, `github`, `coverage`);
-`desktop` and `bench` stay native. `FLASHCLI_TEST_WSL_DISABLE=1` forces native
-execution for debugging (it normally fails the `linux` check).
+Profiles are scenarios with explicit `platforms.linux` / `platforms.windows`
+variants; the runner selects the current host's variant by default. Shared
+platform-independent tests run natively on both platforms; Linux evidence never
+substitutes for Windows evidence, and there is no implicit WSL fallback. On
+Windows, `--with-wsl` explicitly adds the Linux variant; profiles without a
+Windows variant fail preflight with a hint. `windows-python` is retired and
+`--gpu` was removed; use `--skip-gpu` for an explicit audited waiver. All
+profile/module/JSON identifiers use `snake_case` (`install_smoke`, `gpu_block`).
+
+`pr`/`heavy`/`release` also need a Python 3.12 interpreter for the ServeEngine
+integration fixtures where those tests are supported (`FLASHCLI_TEST_PY312`
+overrides the lookup). Explicit WSL coverage and the Linux half of `release` use
+a **disposable** WSL distro: on Windows the runner creates/reuses
+`flashserver_test_ubuntu24` by cloning the prepared Ubuntu-24.04 template (or a
+clean rootfs with `FLASHCLI_TEST_WSL_SOURCE=rootfs`) under `D:\WSL` unless
+`FLASHCLI_WSL_DISTRO` is set (`FLASHCLI_TEST_WSL_ROOT` overrides the disk root;
+`FLASHCLI_TEST_WSL_CREATE=0` disables creation). It refuses the host runtime
+distro `flashserver_ubuntu` (override only with `FLASHCLI_ALLOW_HOST_WSL=1`).
+Windows `-InstallSmoke` uses `flashserver_test_win_ubuntu24`, refuses a host
+that already has flashcli-desktop/server installed or a listener on 8790, and
+still writes `%LOCALAPPDATA%\flashcli-desktop` (override only with
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`). `--list`/`--list-steps` never create a
+distro.
+
 Run the smallest profile that owns the change; `release` is the publishing gate,
-not an edit loop. `release` is one profile with `--target`. Plain `release` runs
-the gate plus every host-applicable package target: on Linux that is
-`gate` + `linux` + `linux-arm64` on amd64, or `gate` + `linux` on arm64; on
-Windows the Linux targets run in WSL (root by default via `FLASHCLI_WSL_USER`),
-then the native `windows` package runs. `FLASHCLI_WSL_DISTRO` picks a specific
-WSL distribution; otherwise the runner creates/reuses
-`flashserver_test_ubuntu24` under `D:\WSL`. Linux **package** builds still
-require the Ubuntu 22.04 baseline. Native Linux/Windows package targets run install
-smoke by default (root/elevated); the cross arm64 target skips smoke because it
-cannot install on an amd64 host. `--target` narrows to exactly the named
-target(s), and the gate runs only when `gate` is included. Every `gate` run
-includes the scheduler coverage gate; `--gpu` makes the scheduler matrix and
-`e2e/scheduler` module mandatory and is valid only when the selected targets include
-`gate`. Every profile records `duration_s`/`phases`
-in `dist/test-reports/<profile>.json` and appends to
-`dist/test-reports/timings.jsonl`; `python scripts/test.py --timings` prints the
-recent runs, and a `WARN` means the run exceeded its `budget_s` and needs a
-timing review before merging.
-`tests/profiles.json` is the single source of truth for profile capabilities and
+not an edit loop. `gate` and `install_smoke` are standalone profiles with Linux
+and Windows variants; `release` only composes them. Plain `release` means all
+platforms: on Windows it runs native Windows `gate` + `install_smoke` and Linux
+`gate` + `install_smoke` in WSL; on Linux it fails closed with the explicit
+`release --platform linux` hint. Full upload requires strict, zero-skip gate
+evidence for both Linux and Windows on the same commit plus both platform
+install-smoke records. Linux **package** builds still require the Ubuntu 22.04
+baseline. `gate` and other GPU-dependent profiles declare a required `gpu_block`:
+missing GPU/native ABI fails preflight unless `--skip-gpu` records an explicit
+waiver; every `gate` still runs the scheduler coverage gate. Every profile variant
+writes `dist/test-reports/<profile>-<platform>.json` plus an aggregate
+`dist/test-reports/<profile>.json`, and appends to
+`dist/test-reports/timings.jsonl`; `python scripts/test.py --timings` prints
+recent runs, and `WARN` means the run exceeded `budget_s`.
+`tests/profiles.json` is the single source of truth for profile variants and
 module selection. A selected test that cannot run fails the profile; required
 profiles report `skipped == 0`. Never use `pytest.skip`, `pytest.mark.skipif`,
 or `pytest.importorskip` to hide a missing environment in a required suite — add
-the capability to the profile or move the test to the module that owns it.
-Reports land in `dist/test-reports/<profile>.json` and `.xml`. New/changed tests
-follow [docs/testing_standard.md](docs/testing_standard.md).
+the capability to the profile variant or move the test to the module that owns
+it. New/changed tests follow [docs/testing_standard.md](docs/testing_standard.md).
 
 Cache-key derivation is covered by `go/internal/weights/bundle_test.go` (remote repo-name / local id / source+revision) and `go/internal/runtime/runtime_test.go` (symlink canonicalization) — keep these in sync with the `flashcli-bundle` protocol. `verify_cache.sh` is the diagnostic counterpart (needs pulled bundles; missing prereqs SKIP).
 
@@ -120,7 +122,7 @@ There is **no** Python lint/typecheck/formatter/CI config — do not invent comm
 - `go/internal/server/openapi.yaml` is the single authoritative HTTP contract (embedded and served at `/openapi.yaml`). Do not add a second copy under `docs/`; update the contract, API index, and console reference in the same change.
 - Windows UI installer: `installer/windows/flashcli-desktop.iss` + `scripts/build_windows_package.ps1` (wraps the client build, `dist/go`, and Inno Setup 6.6+). The release smoke is `tests/release/windows_package.ps1`; both consume `dist/go` produced by `scripts/build_go.sh` / a local build.
 - WSL: the setup writes a per-user `ONLOGON` task with a hidden `sleep infinity` keepalive (WSL `vmIdleTimeout` stops the distro otherwise). Service PATH includes `/usr/lib/wsl/lib` for `nvidia-smi`.
-- Go tests for `server`, `cuda`, `nativeabi`, `nativeexec` only build/run on Linux (purego); on Windows run them in WSL, e.g. `cd go && /usr/local/go/bin/go test ./...`.
+- Go tests for `server` and other Linux-only packages build/run in Linux/WSL (e.g. `cd go && /usr/local/go/bin/go test ./...`). The Python-infer host packages (`cuda`, `nativeabi`, `nativeexec`, `inferexec`, `runtime`, `ref`, `host`, `venv`, `uv`, `pythonprovision`, `native`, `manifest`, `doctor`, `gpu`, `weights`, `preflight`, `cli`, `system`, `selfupdate`) have Windows-aware tests and run natively through the Windows variants of `dev`, `pr`, `heavy`, `runtime`, and `gate`; Windows `native-abi`/`native-exec` lanes fail closed. Windows Python bundles use `.pyd` extensions and `venv\Scripts\python.exe`; releases publish `flashcli-windows-amd64.exe` and `flashcli upgrade` supports Windows (running `.exe` swapped via `.old` cleanup). Existing `bundles/` remain Linux-only; a dedicated Windows bundle example is planned.
 
 ## Architecture invariants
 - Protocol `flashcli-bundle` keeps `dependencies = []` — no fastapi/uvicorn/torch/`huggingface_hub` there.

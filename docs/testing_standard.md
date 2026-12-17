@@ -10,28 +10,44 @@ release gating is in
 
 ## 1. Principles
 
-1. **Tier + module + profile.** Directories encode the execution boundary and
-   the owning module. `tests/profiles.json` encodes the environment and which
-   modules run.
-2. **Selected means executed.** A test selected by a profile must run. Missing
-   hardware, network, binaries, or Python extras is a **profile failure**, not a
-   skipped test.
-3. **No hidden coverage.** A test outside the profile is not collected; it is
+1. **Tier + module + profile + platform variant.** Directories encode the
+   execution boundary and the owning module. `tests/profiles.json` defines
+   profile scenarios and explicit `platforms.linux` / `platforms.windows`
+   variants. Profile names, module names, and JSON keys are `snake_case`
+   (`install_smoke`, `gpu_block`, `platforms`, ...); OS+language profile names
+   such as `windows-python` are not allowed.
+2. **Current platform by default; WSL is explicit.** A profile runs its variant
+   for the host OS. On Windows, `--with-wsl` runs the native Windows variant
+   (when one exists) and also runs the Linux variant in the disposable WSL test
+   distro; it never silently replaces the Windows variant with WSL. A profile
+   with no variant for the current OS fails preflight with a remediation hint.
+3. **Shared source is not shared evidence.** Platform-independent tests for
+   shared components run natively in every supported platform variant. A Linux
+   pass never proves Windows behavior. OS-specific behavior is isolated with
+   platform-specific directories/modules or Go build tags and tested by the
+   corresponding variant; no skip markers hide it.
+4. **Selected means executed.** A test selected by a profile variant must run.
+   Missing hardware, network, binaries, or Python extras is a **profile
+   failure**, not a skipped test. Only an explicit, declared capability waiver
+   (for example `--skip-gpu` for a declared `gpu_block`) may omit that capability
+   block; the waiver prints a warning and is recorded in the report. Required
+   suites still report `skipped == 0`.
+5. **No hidden coverage.** A test outside the profile is not collected; it is
    never silently skipped. Required profiles report `skipped == 0`.
-4. **Real boundaries where they matter.** Use real binaries, real HTTP sockets,
+6. **Real boundaries where they matter.** Use real binaries, real HTTP sockets,
    and real subprocesses for integration/E2E. Use local fakes only for external
    services (FlashHub, PyPI) that would make the test non-deterministic. Release
    tests must compile and package the real artifacts; a mocked build, a
    pre-baked binary, or a checksum-free install never counts as release evidence.
-5. **One behavior per test.** Prefer a focused test with an explicit failure
+7. **One behavior per test.** Prefer a focused test with an explicit failure
    message over a large flow that hides which assertion failed.
-6. **Isolated state.** Every test gets its own home/temp directory and ports.
+8. **Isolated state.** Every test gets its own home/temp directory and ports.
    Tests must not depend on a previous test or on the developer's `~/.flashcli`.
-7. **Bounded and auditable.** Every profile step has a hard timeout, a heartbeat,
-   and, for release steps, an expected duration and declared outputs. Every test
-   that runs a subprocess or network call sets an explicit timeout; the committed
-   pytest timeout (600 s) and the runner no-output stall bound (default 600 s)
-   are backstops, not substitutes. A stalled mirror or subprocess is a
+9. **Bounded and auditable.** Every profile step has a hard timeout, a heartbeat,
+   and, for release/install steps, an expected duration and declared outputs.
+   Every test that runs a subprocess or network call sets an explicit timeout; the
+   committed pytest timeout (600 s) and the runner no-output stall bound (default
+   600 s) are backstops, not substitutes. A stalled mirror or subprocess is a
    timed failure with a remediation message, never an invisible wait. Release
    steps are resumable only for the same commit/tree and only when their declared
    outputs still exist. Long-running installer/setup acceptance must assert
@@ -62,6 +78,7 @@ tests/
 | `e2e/scheduler` | real GPU, real VRAM, real child crash | fake GPU accounting |
 | `e2e/flashhub` | live FlashHub, PyPI | offline-only assertions |
 | `e2e/desktop` | real Windows window + UI Automation | HTML console/mock API |
+| `e2e/windows` | real native Windows CLI, uv venv, `Scripts\python.exe`, bundle run/serve, fail-closed native lanes | POSIX-only fixtures or Linux ABI assumptions |
 | `release` | real release builds, installers, install scripts | ordinary feature assertions |
 
 Go tests stay in the package they cover. Use `//go:build live`,
@@ -72,34 +89,36 @@ environment-variable `t.Skip`.
 
 | Change | Tier | Typical command |
 |---|---|---|
-| Protocol/infer helper | `unit/bundle` or `unit/serve` | `scripts/test.sh dev` |
-| CLI command surface | `contract/conformance` | `scripts/test.sh pr` |
-| Manifest/ABI rule | `contract/conformance` + fixture | `scripts/test.sh pr` |
-| CLI behavior | `integration/cli` | `scripts/test.sh pr` |
-| Server API/settings/jobs | `integration/server` | `scripts/test.sh pr` |
-| App install/activation | `integration/apps` | `scripts/test.sh pr` |
-| Offline sync | `integration/sync` | `scripts/test.sh pr` |
-| Gateway request/scheduling | `e2e/gateway` | `scripts/test.sh gateway` |
-| Real bundle run/serve | `e2e/bundle` | `scripts/test.sh heavy` |
-| Real GPU placement/eviction | `e2e/scheduler` | `scripts/test.sh scheduler` |
-| Live FlashHub/PyPI contract | `e2e/flashhub` | `scripts/test.sh flashhub` |
-| Desktop UI | `e2e/desktop` | `scripts/test.sh desktop` |
-| Release artifact/install | `release` target `gate` | `scripts/test.sh release --target gate` |
-| Platform package | `release` target `linux`, `linux-arm64`, `windows` | `scripts/test.sh release --target <target>` |
+| Protocol/infer helper | `unit/bundle` or `unit/serve` | `python scripts/test.py dev` |
+| CLI command surface | `contract/conformance` | `python scripts/test.py pr` |
+| Manifest/ABI rule | `contract/conformance` + fixture | `python scripts/test.py pr` |
+| CLI behavior | `integration/cli` | `python scripts/test.py pr` |
+| Server API/settings/jobs | `integration/server` | `python scripts/test.py pr` |
+| App install/activation | `integration/apps` | `python scripts/test.py pr` |
+| Offline sync | `integration/sync` | `python scripts/test.py pr` |
+| Gateway request/scheduling | `e2e/gateway` | `python scripts/test.py gateway` |
+| Real bundle run/serve | `e2e/bundle` | `python scripts/test.py heavy` |
+| Real GPU placement/eviction | `e2e/scheduler` | `python scripts/test.py scheduler` |
+| Live FlashHub/PyPI contract | `e2e/flashhub` | `python scripts/test.py flashhub` |
+| Desktop Rust tests + UI | `desktop` profile (`cargo test`; `e2e/desktop` UI) | `python scripts/test.py desktop` |
+| Native Windows Python infer | `e2e/windows` | `python scripts/test.py gate` (Windows variant; also `heavy` Windows) |
+| Release correctness/artifacts | `release` | `python scripts/test.py gate` |
+| Platform package + install smoke | package scripts + `install_smoke` | `python scripts/test.py install_smoke` |
 
 If a test needs two tiers (for example “real daemon + fake GPU”), put it in the
 lowest tier that owns the environment and add a capability to the profile.
 
-The release workflow is one `release` profile with targets. Plain `release` is
-the most complete run for the current host: on Linux it runs the full gate plus
-the native package and, on an amd64 host, the cross arm64 package (`gate` +
-`linux` + `linux-arm64`; arm64 hosts omit `linux-arm64`); on Windows it runs the
-same Linux targets inside WSL, then the native `windows` package. `--target`
-narrows to exactly the named target(s) and runs the gate only when `gate` is
-included. `--gpu` makes the scheduler matrix mandatory and requires `gate` (on
-Windows it is forwarded to the WSL gate). See
+The release workflow is three profiles: `gate` (correctness gate with
+`platforms.linux` and `platforms.windows`), `install_smoke` (platform package
+build plus real install/startup smoke with `platforms.linux` and
+`platforms.windows`), and `release` (composition of both across all platforms).
+Plain `release` means **all platforms**: on Windows it runs native Windows
+`gate` + `install_smoke` and the Linux `gate` + `install_smoke` in WSL. On Linux
+it fails closed with a hint to run `release --platform linux`, because a Linux
+host cannot provide native Windows evidence. `gate` requires GPU resources by
+default; missing GPU fails preflight with a `--skip-gpu` hint. See
 [release_verification_standard.md](release_verification_standard.md) §3 for the
-exact modules and evidence each target produces.
+exact modules and evidence each profile produces.
 
 ### App install/prepare acceptance
 
@@ -164,23 +183,97 @@ inference belongs in `e2e/gateway`. Cover each changed flow:
   stdout/stderr tail.
 - A test that starts a process must stop it in `finally`/fixture teardown.
 
-## 5. Profiles and capabilities
+## 5. Profiles, platform variants, and capabilities
 
 `tests/profiles.json` has two maps:
 
 - `modules`: named path globs (`gateway`, `scheduler`, `bundle`, ...)
-- `profiles`: environment requirements plus `include`/`modules` selection
+- `profiles`: profile scenarios. Each profile declares `platforms: {linux,
+  windows}`; each variant declares its `requires`, `budget_s`, and selection
+  (`include`, `modules`, `commands`, `steps`, `go_packages`, `gpu_block`, ...).
+  There is no implicit top-level `platform` fallback and no automatic WSL
+  delegation.
 
-Profiles may also run commands or steps. Each command/step is an object with
-`name`, `run`, `timeout_s`, and `expected_s`; release steps additionally declare
-`outputs`. Identical `run` commands across merged targets are deduplicated, and
-the runner uses the declared limits for heartbeats, slow-step warnings, and the
-hard timeout.
+Profile roles:
+
+| Profile | Purpose | Platform variants |
+|---|---|---|
+| `dev` | Fast unit/contract suite | linux and windows; shared tests run natively in both |
+| `pr` | dev + integration with real dev binaries | linux and windows where fixtures are portable; every remaining Linux-only fixture must be ported or owned by a platform-specific module |
+| `heavy` | dev/pr + gateway/bundle E2E and real Python infer | linux and windows; Windows includes native Python infer E2E (`e2e/windows`) |
+| `gateway`, `scheduler`, `runtime`, `flashrt`, `flashhub`, `github` | Domain/module profiles | variants are declared only when real native support exists; no Windows variant fails preflight until implemented |
+| `desktop` | Desktop module | linux: `cargo test`; windows: `cargo test` + real Windows UI Automation; GPU required where declared and waivable only with `--skip-gpu` |
+| `gate` | Release correctness gate | linux and windows; shared tests run natively on each OS; GPU block required by default |
+| `install_smoke` | Package build + real install/startup smoke | linux and windows; root/admin required by platform |
+| `release` | Composition of `gate` + `install_smoke` | all platforms by default (native Windows + WSL Linux on Windows; Linux host fail-closed with `--platform linux`) |
+| `bench`, `coverage` | Non-gating utilities | declared variants |
+
+`windows-python` is retired. Tests that lived there move to the Windows variants
+of `dev`/`pr`/`heavy`/`runtime`/`gate`; `e2e/windows` is the native Windows
+module. Do not add new OS+language profile names.
+
+### Selection rules
+
+- Default: select only `platforms[host_os]`.
+- On Windows, `--with-wsl` additionally runs `platforms.linux` in WSL. If the
+  native Windows variant does not exist, it runs only the Linux variant and says
+  so; a missing native variant is never reported as passing Windows coverage.
+- On Linux, `--with-wsl` is rejected with an explicit message; Windows evidence
+  requires a Windows host.
+- A missing variant fails preflight with an actionable message, never an
+  automatic WSL fallback.
+- All selected variants must pass. Reports identify the OS/platform variant
+  (`platform`, `requested_platforms`, `wsl`) so native and WSL evidence cannot
+  be confused.
+
+### Shared tests and platform exclusions
+
+For every shared component, the platform-independent test set is included in
+both variants. A test may be absent from a variant only when it is tied to an
+OS-specific facility (for example `/proc`, systemd, ELF/`ldd`, POSIX shell
+fixtures, Windows UI Automation). Add the platform-specific counterpart in the
+owning variant or mark the capability unsupported with an explicit fail-closed
+error. Do not use “Linux passed” as a reason to omit a Windows test.
+
+Go tests use `//go:build` tags for OS-specific suites; shared packages must
+compile and run their platform-independent tests on both OSes where supported.
+Python platform suites are selected through tier/module directories or declared
+module globs, never through `pytest.skip`.
+
+### Capability blocks and explicit waivers
+
+Capabilities remain fail-closed. A profile variant may declare a `gpu_block`
+with its GPU-only `modules`/`include`/`commands` and `requires: ["gpu"]`.
+Every variant that declares a `gpu_block` requires it by default (currently
+`gate.platforms.linux`, `scheduler`, and `desktop.platforms.windows`):
+
+- missing GPU (or another missing required capability) is a preflight failure
+  with a remediation hint naming `--skip-gpu` where applicable;
+- `--skip-gpu` explicitly waives the declared `gpu_block` only: print a warning,
+  skip that block, continue every required non-GPU test/command, and record the
+  waiver in the report (`waivers.gpu`, skipped block names);
+- if nothing executable remains after the waiver, fail with
+  `profile has no non-GPU tests`;
+- the waived block is not a `pytest.skip`; required suites still require
+  `skipped == 0`.
+
+Other capability/module waivers follow the same explicit, declared, and reported
+pattern; never auto-skip a missing capability based on host detection. All
+profile, module, and JSON identifiers use `snake_case` (`install_smoke`,
+`gpu_block`, `platforms`, `go_packages`, ...).
+
+Profiles also run commands or steps. Each command/step is an object with `name`,
+`run`, `timeout_s`, and `expected_s`; release/install steps additionally declare
+`outputs`. Identical `run` commands across selected variants are deduplicated,
+and the runner uses the declared limits for heartbeats, slow-step warnings, and
+the hard timeout.
 
 Add a capability to `tests/support/capabilities.py` when a new environment is
 needed (for example a new GPU vendor or external service). Then add it to every
-profile that runs the test. A missing capability fails preflight with a
-remediation message.
+profile variant that runs the test. A missing capability fails preflight with a
+remediation message. `test_extras` includes the pytest plugins required by the
+committed pytest configuration (`pytest`, `pytest-timeout`, and the in-process
+test dependencies).
 
 Every capability probe is independently timed and bounded (`FLASHCLI_TEST_PROBE_TIMEOUT_S`,
 `FLASHCLI_TEST_INDEX_TIMEOUT_S`). `go` means **Go >= 1.24** (the version is
@@ -201,8 +294,9 @@ pytest.importorskip("fastapi")
 
 Instead:
 
-- move the test to the module/profile that owns the requirement, or
-- make the profile require the capability and fail preflight.
+- move the test to the module/profile variant that owns the requirement, or
+- make the profile variant require the capability and fail preflight; use only
+  a declared explicit waiver such as `--skip-gpu` to omit its capability block.
 
 ## 6. Adding a test: checklist
 
@@ -254,22 +348,26 @@ Instead:
 
 ## 9. Reports, timing, and commands
 
-Every profile writes:
+Every profile variant writes:
 
 ```text
-dist/test-reports/<profile>.xml   JUnit
-dist/test-reports/<profile>.json  profile, commit, requirements, counts, timings
-dist/test-reports/timings.jsonl   one line per run (all profiles, both outcomes)
-dist/test-state/release.json      successful release step records (resume state)
+dist/test-reports/<profile>-<platform>.xml   JUnit for one selected platform variant
+dist/test-reports/<profile>-<platform>.json  variant, commit, requirements, counts, timings, waivers
+dist/test-reports/<profile>.json             aggregate result for all selected variants
+dist/test-reports/timings.jsonl              one line per variant run (successes and failures)
+dist/test-state/release.json                 successful release/install step records (resume state)
 ```
 
-For `release`, `<profile>` is the report label: `release` for a default run or an
-explicit `--target gate`; `release-<targets>` for explicit target selections
-(for example `release-linux` or `release-linux-linux-arm64`).
+Examples: `gate-windows.json`, `gate-linux.json` (with `"wsl": true` for the
+WSL variant), `release-windows.json`, `release-linux.json`, and an aggregate
+`release.json`. A report records `platform`, `requested_platforms`, `wsl`,
+`gpu_block` status, and explicit `waivers` (for example `--skip-gpu` with the
+skipped block names).
 
-Each report records `duration_s`, a `steps` array (name, status, exit,
-duration, declared outputs), and a `phases` array (`dev-bins`, `gofmt`,
-`pytest`, `go`, cargo, and every package/build step). A failed run still writes
+Each report records `duration_s`, `platform`, `requested_platforms`, `wsl`,
+`waivers`, a `steps` array (name, status, exit, duration, declared outputs), and a
+`phases` array (`dev-bins`, `gofmt`, `pytest`, `go`, cargo, and every
+package/build step). A failed run still writes
 its report and timing line, with `failed_phase`, so a slow broken phase is
 visible too; a missing capability writes a preflight report with
 `failed_phase: "preflight"` and the timed probe table. `pytest` runs with
@@ -320,26 +418,30 @@ the module gate, and run the full `release` profile only before publishing:
 ```bash
 bash scripts/test.sh dev --module models   # or the owning module
 bash scripts/test.sh gateway               # module gate
-bash scripts/test.sh scheduler
+bash scripts/test.sh scheduler             # GPU required by default
+bash scripts/test.sh scheduler --skip-gpu  # explicit, audited waiver
 bash scripts/test.sh pr                    # integration gate, before merge
-bash scripts/test.sh release --check-env   # probe the release environment only
-bash scripts/test.sh release --list-steps  # print the executable release plan
-bash scripts/test.sh release               # full host release: gate + host packages
-bash scripts/test.sh release --target gate # gate only
-bash scripts/test.sh release --gpu         # gate + packages, GPU matrix required
-bash scripts/test.sh release --target linux
-bash scripts/test.sh release --target windows
-bash scripts/test.sh release --fresh       # rerun every step; ignore saved results
+python scripts/test.py gate                # correctness gate for current OS
+python scripts/test.py gate --skip-gpu     # waive only the GPU block
+python scripts/test.py install_smoke       # package + real install smoke
+python scripts/test.py gate --with-wsl     # Windows: native + WSL Linux gate
+python scripts/test.py release --check-env # probe the selected release environment
+python scripts/test.py release --list-steps
+python scripts/test.py release             # full all-platform release (Windows + WSL)
+python scripts/test.py release --platform linux   # Linux host explicit partial release
+python scripts/test.py release --fresh     # rerun every step; ignore saved results
 ```
 
 Do not rerun `release` after every edit. Use `--timings` to compare a change
 against previous runs; if a simple change makes a profile much slower, find the
 regressed phase before merging.
 
-On Windows, profiles that require Linux are automatically delegated to the
-disposable `flashserver_test_ubuntu24` WSL distro (see
-[development_verification_standard.md](development_verification_standard.md) →
-Windows development execution). `desktop` and `bench` stay native.
+On Windows, profiles default to their native Windows variant. `--with-wsl`
+explicitly adds the Linux WSL variant; a profile without a Windows variant fails
+preflight with a hint instead of silently running Linux. `desktop`, `gate`,
+`install_smoke`, `release`, and `bench` have native Windows execution (see
+[development_verification_standard.md](development_verification_standard.md) —
+Windows development execution).
 
 `pytest` with no arguments runs `tests/unit` only. `pytest tests/<path>` is fine
 for a single file during development, but it does not replace the profile gate.
@@ -365,6 +467,10 @@ changes should inspect uncovered branches in `internal/server` before merging.
 | Shared `~/.flashcli` or fixed port | Order-dependent, flaky, destructive |
 | `time.sleep` for readiness | Slow and racy; use readiness probes |
 | Network call in `unit` | Non-deterministic and slow |
+| Implicit WSL fallback for a Windows run | Reports Linux evidence as if it were Windows |
+| Linux-only pass cited as Windows coverage | Shared source still contains OS-specific branches |
+| OS+language profile names (`windows-python`) | Fragments the test matrix; belongs in platform variants |
+| Auto-skipping a missing GPU instead of failing | Turns a required capability into a hidden skip |
 | Asserting on log text when a structured field exists | Brittle and hard to diagnose |
 | One giant E2E test covering ten behaviors | A failure does not identify the regression |
 | Copying helpers into a test file | Diverges from the shared host behavior |
@@ -377,12 +483,13 @@ drain/health, or the serve-host inference gate needs all four layers:
 1. **Branch unit tests** for every decision and failure branch.
 2. **Flow tests** that drive the real transition (queue then release, drain then
    resume, preempt then restart) rather than only calling helpers.
-3. **Real GPU acceptance**: the release `gate` always runs
-   `scripts/check_scheduler_coverage.py` and the scheduler Go tests; when GPU +
-   native ABI are present it also runs `e2e/scheduler/**` and
-   `tests/e2e/scheduler/scheduler_public.py`. `release --gpu` makes the matrix and
-   scheduler module mandatory. Locally, `bash scripts/test.sh scheduler` runs the
-   same coverage gate plus the scheduler profile.
+3. **Real GPU acceptance**: every `gate` platform variant requires its
+   `gpu_block` by default: `scripts/check_scheduler_coverage.py`, scheduler Go
+   tests, `e2e/scheduler/**`, and `tests/e2e/scheduler/scheduler_public.py`.
+   Missing GPU or native ABI fails preflight with a `--skip-gpu` hint; passing
+   `--skip-gpu` waives only the declared GPU block and is recorded in the report.
+   Locally, `python scripts/test.py scheduler` follows the same fail-closed rule
+   and accepts the same explicit waiver.
 4. **Race and log proof**: `go test -race ./internal/server` three consecutive
    runs, plus tests that assert the documented `sched` event/fields.
 
@@ -426,7 +533,9 @@ that still asserts the removed mechanism is a defect, even if it passes.
 ### Commands
 
 ```bash
-bash scripts/test.sh scheduler            # coverage gate + real GPU matrix
-go test -race -count=1 ./internal/server  # run three times
+python scripts/test.py scheduler              # coverage gate + real GPU matrix (GPU required)
+python scripts/test.py scheduler --skip-gpu   # explicit waiver; non-GPU checks still run
+python scripts/test.py gate                   # release correctness gate (GPU required)
+go test -race -count=1 ./internal/server      # run three times
 python scripts/check_scheduler_coverage.py
 ```

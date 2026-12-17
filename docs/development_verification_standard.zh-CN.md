@@ -6,16 +6,19 @@
 [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md)。
 新增或修改测试的规范见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md)。
 
-测试体系有三个维度：
+测试体系有四个维度：
 
 | 维度 | 表达 | 位置 |
 |---|---|---|
 | **层级 tier** | 执行边界与隔离 | `tests/` 下第一层目录 |
 | **模块 module** | 归属与功能域 | `tests/` 下第二层目录 |
-| **Profile** | 所需能力与选中的模块 | `tests/profiles.json` |
+| **Profile** | 场景与选中的模块 | `tests/profiles.json` |
+| **平台变体 platform variant** | OS 专属执行与能力要求 | `tests/profiles.json` 的 `platforms.linux` / `platforms.windows` |
 
-Profile 选择一组 `(tier, module)` 路径。被选中但无法运行的测试是**失败**，不是
-skip；不在 profile 中的测试**不收集**。
+profile 默认运行当前宿主 OS 对应的变体。被选中但无法运行的测试是**失败**，不是
+skip；不在选中变体中的测试**不收集**。Linux 通过不能替代 Windows 证据：共享组件中
+与平台无关的测试必须在两个变体都原生执行。Windows 上只有传 `--with-wsl` 才会显式
+追加 Linux 变体，不存在隐式 WSL 回退。profile 名与 JSON 键统一使用 `snake_case`。
 
 ## 1. 分支与提交规则
 
@@ -35,11 +38,12 @@ skip；不在 profile 中的测试**不收集**。
 |---|---|
 | Go >= 1.24 | 辅助脚本可用 `GO=/path/to/go` 指定二进制。 |
 | `flashcli-bundle` 可编辑安装 | `pip install -e "./flashcli-bundle[infer,test]"`。 |
-| Rust MSVC（仅桌面端） | 在 `desktop/` 执行 `cargo test`。 |
-| Linux 或 WSL | 集成和端到端测试运行真实 Linux 二进制。 |
-| root / 管理员 shell | release 打包 target 会安装原生包做强制 smoke；Windows release 使用管理员 shell，WSL 默认以 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。 |
-| NVIDIA GPU（scheduler profile） | `nvidia-smi` 必须能看到设备。 |
-| 网络（flashhub/release） | FlashHub、ModelScope、HuggingFace、PyPI。 |
+| Rust MSVC（desktop profile） | 在 `desktop/` 执行 `cargo test`；Windows UI Automation 还需要已构建桌面 exe 和桌面 API。 |
+| 原生平台工具链 | Linux 变体需要 Linux 工具；Windows 变体在 Windows 上原生运行，使用 PowerShell 和 Windows 二进制。 |
+| WSL（Windows 上可选 Linux 覆盖；完整 `release` 必需） | Windows 上完整 `release` 需要一次性 `flashserver_test_ubuntu24` 发行版；普通 profile 只在传 `--with-wsl` 时使用 WSL。 |
+| root / 管理员 shell | `install_smoke` 和 release/install 步骤在 Linux 需要 root；Windows 安装 smoke 需要管理员 shell。WSL 默认以 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。 |
+| NVIDIA GPU | 默认是 `gate`、`scheduler`、`desktop` 及其他声明 `gpu_block` 变体的必需能力；缺失时 preflight 失败，除非显式传 `--skip-gpu`。 |
+| 网络 | `flashhub`、`gate`、`install_smoke` 及访问 FlashHub/PyPI 的 release 运行需要。 |
 
 只构建测试用二进制：
 
@@ -47,9 +51,11 @@ skip；不在 profile 中的测试**不收集**。
 bash scripts/build_dev_bins.sh
 ```
 
-产出 `dist/go/flashcli-linux-amd64` 和 `dist/go/flashserver-linux-amd64`。
-**不要**为了测试运行 `scripts/build_go.sh`：它构建 Linux amd64/arm64 和 Windows
-setup 发布资产，pytest 一个都用不到。
+Linux 上产出 `dist/go/flashcli-linux-amd64` 和 `dist/go/flashserver-linux-amd64`。
+Windows 上 runner 的 `dev-bins` 步骤会构建注入项目版本号的
+`dist/go/flashcli-windows-amd64.exe`；`e2e/windows` 还会构建临时 `flashcli.exe`。
+**不要**为了测试运行 `scripts/build_go.sh`：它构建发布资产，普通 pytest 套件不用。
+Windows 上绝不能借用 Linux 二进制。
 
 ## 3. 测试目录
 
@@ -77,6 +83,7 @@ tests/
     runtime/       install/runtime 矩阵
     flashrt/       真实 FlashRT 头文件与 ABI echo
     desktop/       Windows UI Automation
+    windows/       原生 Windows CLI/Python-infer run/serve 验收
   release/         发布构建、安装与产物检查
   bench/           仅 benchmark 辅助测试
   support/         路径、能力检查、fake 服务
@@ -88,95 +95,112 @@ Go 测试保留在对应 package 下（`go/internal/*`）。聚焦 profile 使�
 
 ## 4. Profiles
 
-`tests/profiles.json` 是唯一事实来源。每个 profile 声明所需能力和选中的路径或模块。
+`tests/profiles.json` 是唯一事实来源。每个 profile 是一个场景，显式声明
+`platforms: {linux, windows}` 变体；每个变体声明自己的必需能力、预算以及选中的
+路径/模块/命令。profile 没有隐式 OS 回退：运行时只选择当前宿主对应的变体，缺失变体
+会在 preflight 失败并给出修复提示。
 
-| Profile | 选择 | 要求 | 用途 |
+| Profile | Linux 变体 | Windows 变体 | 用途 |
 |---|---|---|---|
-| `dev` | `unit/**`、`contract/**` | Linux/WSL、Go、C 编译器、test extras | 每次修改 |
-| `pr` | unit、contract、integration | Linux、Python 3.12、dev 二进制 | PR / 合并 `dev` 前 |
-| `gateway` | gateway 模块 | Linux、dev 二进制 | 网关/API 改动 |
-| `scheduler` | scheduler 模块 + 真实 GPU 脚本 | GPU、网络、宿主 ABI、dev 二进制 | 调度/网关放置改动 |
-| `heavy` | unit、contract、integration、gateway、bundle | Linux、Python 3.12、PyPI 索引、test extras | 合并 `main` / RC 前 |
-| `flashhub` | live FlashHub、PyPI | 网络、PyPI 索引 | nightly / 发布前 |
-| `github` | uv GitHub release fallback | GitHub 可达 | GitHub fallback 改动 |
-| `runtime` | runtime 矩阵 | root、C 编译器 | 安装/runtime 改动 |
-| `flashrt` | FlashRT ABI echo | FlashRT 头文件 | native ABI 改动 |
-| `desktop` | 真实 Windows UI Automation，拆分为 preload/unload、UI、scheduler 流程（每流程超时） | Windows、已构建 exe、桌面 API + 三个已缓存 model id、GPU | 桌面端改动 |
-| `release` | 单一 profile + target：`gate`（unit、contract、integration、gateway、bundle、flashhub、release、桌面 `cargo test`，检测到 GPU 时自动加入调度矩阵）；`linux` / `linux-arm64` / `windows`（平台打包）。直接运行 `release` 会跑门禁 + 当前宿主的全部适用打包 target；`--target` 收窄运行范围 | 按 target 决定 | 发布门禁与平台打包 |
-| `bench` | benchmark 辅助 | — | 手动性能工作 |
-| `coverage` | 所有 Go 包 | Go | 高风险改动前的覆盖率审查 |
+| `dev` | 共享 unit/contract + Go 包 | 同样的共享测试在 Windows 原生执行 + Windows 可运行 Go 包 | 每次修改 |
+| `pr` | dev + 真实 Linux dev 二进制的 integration | 可在 Windows 原生运行的 integration；剩余 POSIX-only fixture 必须移植或归平台专属模块 | PR / 合并 `dev` 前 |
+| `gateway` | gateway 模块 + server Go 测试 + dev 二进制 | 只有存在原生 Windows gateway/server 支持时才声明；否则 preflight 失败 | 网关/API 改动 |
+| `scheduler` | scheduler 模块 + 真实 GPU 矩阵 + 覆盖率，默认要求 GPU | 只有存在原生 Windows scheduler 支持时才声明；否则 preflight 失败 | 调度/放置改动 |
+| `heavy` | unit/contract/integration + gateway/bundle E2E | 共享测试在 Windows 原生执行 + `e2e/windows` 原生 Python infer run/serve | 合并 `main` / RC 前 |
+| `flashhub` | live FlashHub/PyPI 契约 | 只对原生可运行部分声明变体；不用 Linux 替代 | nightly / 发布前 |
+| `github` | uv GitHub release fallback | 需要时声明原生 Go fallback 测试 | GitHub fallback 改动 |
+| `runtime` | Linux runtime/安装矩阵 | Windows runtime/venv/uv/provision/cache 测试；不包含 root/Unix 包测试 | runtime 改动 |
+| `flashrt` | 真实 FlashRT 头文件与 ABI echo | 只有存在 Windows FlashRT 头文件/产物时才声明 | native ABI 改动 |
+| `desktop` | `cargo test --manifest-path desktop/Cargo.toml` | `cargo test` + 真实 Windows UI Automation 验收；默认要求 GPU block | 桌面端改动 |
+| `gate` | Linux 正确性门禁（共享测试、Go、格式、release 检查、GPU block） | 原生 Windows 正确性门禁（共享测试、Windows Go/Python infer、fail-closed lane、GPU block） | 发布正确性门禁 |
+| `install_smoke` | Linux 打包 + 强制真实安装/启动 smoke | Windows 安装包/embed 构建 + 强制管理员安装 smoke | 发布打包/安装验收 |
+| `release` | `gate` + `install_smoke` 的组合；Windows 上 Linux 变体在 WSL 运行 | 原生 Windows `gate` + `install_smoke`；默认完整发布同时跑两个平台 | 发布门禁与打包 |
+| `bench` | benchmark 辅助 | benchmark 辅助 | 手动性能工作 |
+| `coverage` | 所有 Go 包 | 仅在声明时覆盖 Windows 可运行 Go 包；否则 Linux-only 并在 Windows 上 preflight 失败 | 高风险改动前覆盖率审查 |
+
+`windows-python` 取消；其中测试归入 `dev`/`pr`/`heavy`/`runtime`/`gate` 的
+Windows 变体以及 `windows` 模块（`e2e/windows`）。不要引入 OS+语言拼接的 profile 名。
 
 在仓库根目录运行：
 
 ```bash
-bash scripts/test.sh dev
-bash scripts/test.sh pr
-bash scripts/test.sh gateway
-bash scripts/test.sh scheduler
-bash scripts/test.sh heavy
-bash scripts/test.sh flashhub
-bash scripts/test.sh github
-bash scripts/test.sh runtime
-bash scripts/test.sh desktop
-bash scripts/test.sh release                       # Linux amd64：gate + linux + linux-arm64
-bash scripts/test.sh release --check-env           # 只探测发布环境
-bash scripts/test.sh release --list-steps          # 打印可执行发布计划
-bash scripts/test.sh release --target gate         # 只跑门禁
-bash scripts/test.sh release --gpu                 # 选中 target 必须包含 gate
-bash scripts/test.sh release --target linux
-bash scripts/test.sh release --target linux-arm64
-python scripts/test.py release                     # Windows：WSL 跑 Linux target + 本机 windows
-python scripts/test.py release --target windows    # Windows：只跑本机打包
+python scripts/test.py dev
+python scripts/test.py pr
+python scripts/test.py gateway
+python scripts/test.py scheduler                 # 默认要求 GPU
+python scripts/test.py scheduler --skip-gpu      # 显式、可审计豁免
+python scripts/test.py heavy
+python scripts/test.py flashhub
+python scripts/test.py github
+python scripts/test.py runtime
+python scripts/test.py desktop
+python scripts/test.py gate                      # 当前 OS 正确性门禁
+python scripts/test.py gate --skip-gpu           # 只豁免声明的 GPU block
+python scripts/test.py gate --with-wsl           # Windows：原生 + WSL Linux 门禁
+python scripts/test.py install_smoke             # 当前 OS 打包 + 安装 smoke
+python scripts/test.py install_smoke --with-wsl  # Windows：原生 + WSL Linux 安装 smoke
+python scripts/test.py release --check-env       # 探测选中的发布环境
+python scripts/test.py release --list-steps      # 打印可执行发布计划
+python scripts/test.py release                   # 默认全平台
+python scripts/test.py release --platform linux  # Linux 主机显式局部运行
+python scripts/test.py release --platform windows
+python scripts/test.py release --fresh           # 全部重跑，忽略已保存结果
 bash scripts/test.sh coverage
 bash scripts/test.sh gateway scheduler
 bash scripts/test.sh pr --module gateway
 ```
 
-`release` 是一个 profile，不是一组 profile。直接运行 `release` 是**当前宿主上最完整的
-运行**：
+`gate` 和 `install_smoke` 是独立 profile；`release` 只负责组合它们。直接运行
+`release` 表示**全平台**：
 
-- `release`（Linux amd64）：`gate` + `linux` + `linux-arm64`。先跑完整宿主门禁
-  （检测到 GPU 时自动运行调度矩阵），再构建原生 amd64 包和交叉 arm64 包。
-- `release`（Linux arm64）：`gate` + `linux`；原生 `linux` target 已构建 arm64，
-  因此省略交叉 `linux-arm64` target。
-- `release`（Windows）：先在 WSL 中运行 Linux 的 `gate` + `linux` + `linux-arm64`，
-  再在本机运行 `windows` 打包。Windows 发布机必须有可用的 WSL。`FLASHCLI_WSL_DISTRO`
-  可指定发行版；否则运行器在 `D:\WSL` 下创建/复用一次性
-  `flashserver_test_ubuntu24`（见“Windows 开发执行”）。缺少 WSL 是硬失败，不会
-  静默跳过 Linux。Linux **安装包**构建仍要求 Ubuntu 22.04 构建机/发行版。
-- `release --target gate`：只跑门禁。
-- `release --target linux` / `--target linux-arm64`：只构建对应 Linux 安装包。除非同时
-  选中 `gate`，打包 target **不包含**门禁。
-- `release --target linux,linux-arm64`：两个 Linux 包，不含门禁。
-- `release --target gate,linux`：门禁 + Linux amd64 包。
+- Windows 上默认 `release` 先跑原生 Windows `gate` + `install_smoke`，再在一次性
+  WSL 测试发行版中跑 Linux `gate` + `install_smoke`。Windows 发布机必须有可用 WSL。
+- Linux 上默认 `release` fail-closed，因为宿主无法提供原生 Windows 证据；错误信息
+  会给出显式的仅 Linux 命令：
+  `python scripts/test.py release --platform linux`。
+- `release --platform linux` 只跑 Linux `gate` + `install_smoke`（Linux 主机原生运行，
+  Windows 主机在 WSL 中运行）；`--platform windows` 要求 Windows 主机且只跑 Windows
+  变体；`--platform all` 是默认值。
+- `--skip-gpu` 转发给选中的 `gate` 变体，只豁免其声明的 `gpu_block`；豁免会写入
+  证据和报告。
+- `gate` 与 `install_smoke` 可以独立运行用于调试和打包。只跑 package/install 不会
+  包含正确性门禁，除非同时运行 `gate` 或 `release`。
 
-`--target` 会整体覆盖默认选择，可重复或逗号分隔。Linux 上，target 没有 `platform`
-限制、或 `platform` 为 `linux` 时即为宿主适用；Windows 上 Linux target 通过 WSL
-适用，runner 会拆成 WSL 子进程 + 本机 Windows target。默认选择全部宿主适用的 target。
+`gate` 正确性与 GPU 规则：
 
-`release --gpu` 把 GPU 调度矩阵变为**硬要求**，无 GPU 直接失败；且只有选中 target 包含
-`gate` 时才有效。Linux 和 Windows 的直接 `release` 都包含 `gate`（Windows 会把
-`--gpu` 转发给 WSL 门禁），所以两边 `release --gpu` 都可用。若只想强制矩阵而不打包，
-用 `release --target gate --gpu`。
+- 共享的平台无关测试同时包含在 Linux 和 Windows 变体中；Linux 门禁证据不能替代
+  Windows 门禁证据；
+- `gate` 通过声明的 `gpu_block`（scheduler 覆盖率、scheduler Go/GPU 矩阵）默认要求
+  GPU；缺 GPU 或 native ABI 时 preflight 失败并提示 `--skip-gpu`；
+- `--skip-gpu` 打印 warning、只跳过声明的 `gpu_block`、继续执行必需的非 GPU 门禁，
+  并记录 `waivers.gpu` 和被跳过的 block 名；
+- 豁免后若没有任何可执行测试，运行失败。
 
-`scheduler` / `release --gpu` 矩阵会加载公共 bundle；GPU 宿主需提供它们要求的
-glibc/libstdc++ 版本（例如 Ubuntu 24.04 或 NVIDIA PyTorch 容器）。构建 Ubuntu
-22.04 安装包不受影响。
+`install_smoke` 构建真实安装包并执行真实安装/启动验收。Windows 上构建真实桌面客户端/
+Inno 安装包/embed zip，并以管理员权限运行带可观察进度断言的 `-InstallSmoke`。
+Linux amd64 构建并安装 smoke 原生包，同时交叉构建 arm64 包仅做检查；arm64 主机运行
+原生 Linux 包变体。`pr`、`heavy`、`gate` 的 Windows 变体还会构建宿主
+`flashcli-windows-amd64.exe` 测试二进制，用于 Windows CLI/契约测试。Linux 包构建仍要求 Ubuntu 22.04 基线。`install_smoke` 在 Linux 需要
+root，在 Windows 需要管理员 shell。
 
-`gateway scheduler` 取两个 profile 的并集。`--module` 与当前 profile 取交集，因此
-`pr --module gateway` 只运行既属于 `pr` 又属于 gateway 的路径。
+`--list`/`--list-steps` 只查看选中的变体和计划，不创建 WSL 发行版也不要求能力就绪。
+`--check-env` 探测选中变体并打印具体的 WSL/GPU 计划。
 
 ### Windows 开发执行
 
-Windows 上，所有要求 Linux 的 profile（`dev`、`pr`、`gateway`、`scheduler`、
-`heavy`、`flashhub`、`runtime`、`flashrt`、`github`、`coverage`）都会交给 release
-使用的同一个一次性测试发行版（`flashserver_test_ubuntu24`，见 §7）。`desktop`
-（Windows UI Automation）和 `bench` 保持原生运行。`--list`/`--list-steps` 只查看计划，
-不创建发行版。`FLASHCLI_TEST_WSL_DISABLE=1` 可强制原生执行用于调试；通常会因
-`linux` 能力检查失败。runner 会把 PyPI/代理/HuggingFace 和测试超时变量转发进 WSL；
-路径类变量（`FLASHCLI_ACCEPTANCE_HOME`、`FLASHCLI_TEST_PY312`、
-`FLASHRT_INCLUDE_DIRS`）必须已经是 WSL 路径。发行版内的
-`~/.flashcli/mirror.env` 同样生效。
+Windows 上 profile 默认运行原生 Windows 变体。只有传 `--with-wsl`，或 `release`
+显式运行全平台发布中的 Linux 部分时，才使用 WSL。一次性测试发行版为
+`flashserver_test_ubuntu24`（见 §7）；`--list`/`--list-steps` 从不创建发行版。
+没有原生 Windows 变体的 profile 会在 preflight 失败并给出提示，说明可用
+`--with-wsl` 获取 Linux/WSL 覆盖；绝不会把 Linux 通过显示成 Windows 通过。
+`desktop`、`gate`、`install_smoke`、`release`、`bench` 支持原生 Windows 执行
+（`dev`/`pr`/`heavy`/`runtime` 随平台变体实现逐步纳入）。
+
+当显式选择 Linux 变体或由 `release` 选中时，runner 会把 PyPI/代理/HuggingFace 和
+测试超时变量转发进 WSL；路径类变量（`FLASHCLI_ACCEPTANCE_HOME`、
+`FLASHCLI_TEST_PY312`、`FLASHRT_INCLUDE_DIRS`）必须已经是 WSL 路径。发行版内的
+`~/.flashcli/mirror.env` 同样生效。`FLASHCLI_TEST_WSL_DISABLE=1` 强制原生执行用于
+调试，但不会把缺失的 Windows 变体变成通过。
 
 `scripts/verify_e2e.sh` 是兼容包装：
 
@@ -184,9 +208,11 @@ Windows 上，所有要求 Linux 的 profile（`dev`、`pr`、`gateway`、`sched
 |---|---|
 | `verify_e2e.sh` | `pr` |
 | `verify_e2e.sh --heavy` | `heavy` |
-| `verify_e2e.sh --heavy --network` | `release`（完整宿主） |
-| `verify_e2e.sh --heavy --network --gpu` | `release --gpu` |
+| `verify_e2e.sh --heavy --network` | `release --platform linux`（显式 Linux 局部运行；完整全平台发布需要 Windows 证据） |
 | `verify_e2e.sh --network` | `pr flashhub` |
+
+旧 `--gpu` 参数已删除：GPU block 默认必需，`--skip-gpu` 是显式、可审计的豁免。
+旧 `windows-python` profile 也已删除；Windows 覆盖放在各 profile 的 Windows 变体中。
 
 ## 5. 零 skip 契约
 
@@ -195,23 +221,29 @@ required profile 必须满足 `skipped == 0`。
 1. 缺少能力在**收集前**检查，并以 `[test-profile] ERROR` 退出，绝不变成 skipped。
 2. required 套件禁止使用 `pytest.skip`、`pytest.mark.skipif`、
    `pytest.importorskip` 或环境变量门控。
-3. 平台相关测试通过目录/profile 或 Go build tag 排除，因此不会被收集。
-4. Go live/benchmark/GitHub 测试使用 `//go:build live`、`//go:build bench` 或
+3. 平台相关测试通过平台变体的目录/模块选择或 Go build tag 排除，因此不会被收集；
+   共享测试在两个平台都会被收集。
+4. 唯一允许的省略是显式声明的能力块豁免（例如 `--skip-gpu` 跳过 `gpu_block`）：
+   它打印 warning、把豁免和被跳过的 block 名写入报告/证据，绝不把 required 测试
+   变成 skipped。
+5. Go live/benchmark/GitHub 测试使用 `//go:build live`、`//go:build bench` 或
    `//go:build github`；默认 `go test ./...` 没有 skip。
-5. `xfail(strict=True)` 只允许用于有 issue 链接和到期时间的已知 bug，不能用于
-   缺环境。
-6. `--allow-skips` 只是本地调试逃生口，PR 和发布运行禁止使用。
+6. `xfail(strict=True)` 只允许用于有 issue 链接和到期时间的已知 bug，不能用于缺环境。
+7. `--allow-skips` 只是本地调试逃生口，PR 和发布运行禁止使用。
 
-每次运行写入：
+每个 profile 变体写入：
 
 ```text
-dist/test-reports/<profile>.xml   JUnit
-dist/test-reports/<profile>.json  profile、commit、要求、计数
+dist/test-reports/<profile>-<platform>.xml   单个平台变体的 JUnit
+dist/test-reports/<profile>-<platform>.json  profile、平台、commit、要求、计数、豁免
+dist/test-reports/<profile>.json（可选）     聚合结果
 ```
 
-JSON 报告记录 `passed`、`failed`、`skipped`、选中模块和环境。发布门禁检查 commit、
-heavy/network 标志，以及 `dist/e2e-pass.json` 中的 `strict=true` 与 `skipped=0`。
-release profile 还要求 HEAD 在 `origin/dev` 上（`dev` 只接受 PR）才会启动；见
+JSON 报告记录 `passed`、`failed`、`skipped`、选中的平台变体、模块、环境、WSL 标记和
+显式 `waivers`。发布门禁检查 commit、跨平台证据、`strict=true` 和 `skipped=0`；
+`release_go.sh --upload` 必须同时具备 Linux 与 Windows 的 gate/install_smoke 证据
+（或按 `--platform linux` 明确说明的局部运行，仅用于本地/局部打包调试）。`release`
+还要确认 HEAD 在 `origin/dev` 上（`dev` 只接受 PR）；见
 [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) §3。
 
 ## 6. 按变更类型检查契约
@@ -238,7 +270,7 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 ## 7. 过期二进制与环境规则
 
 - 使用 `dev_bins` 的 profile 要么自行构建（`dev-bins` 步骤），要么在复用
-  （`--no-build` 或本身不构建的 target）时拒绝比 `go/` 源码旧的二进制。runner 在收集
+  （`--no-build` 或本身不构建的变体）时拒绝比 `go/` 源码旧的二进制。runner 在收集
   前检查并给出重建命令；单文件 pytest 运行时 fixture 会重复该检查。
 - 显式设置 `FLASHCLI_GO_BIN` / `FLASHSERVER_BIN` 时视为调用方信任该二进制，跳过
   新鲜度检查。
@@ -252,20 +284,20 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
   `release --list-steps` 打印步骤计划与预算，且不要求环境就绪。
 - `release` 在相同 commit/工作树/命令/产物上复用成功步骤；`--fresh` 强制全部重跑，
   `--resume` 让其他 profile 也启用同样行为。
-- Windows 上 release Linux target 使用专用 `flashserver_test_ubuntu24`（默认从已准备好的
-  `Ubuntu-24.04` 模板克隆一次；`FLASHCLI_TEST_WSL_SOURCE=rootfs` 使用干净镜像；
-  `FLASHCLI_WSL_DISTRO` 可覆盖）。其磁盘和缓存默认位于 `D:\WSL`（可用
-  `FLASHCLI_TEST_WSL_ROOT` 覆盖）。runner 拒绝宿主运行时发行版
-  `flashserver_ubuntu`；请使用一次性发行版，或设置 `FLASHCLI_ALLOW_HOST_WSL=1`
-  接受影响。Windows 安装器 smoke 使用 `flashserver_test_win_ubuntu24`，在已安装
-  flashcli-desktop/server 时拒绝运行；请使用一次性主机/VM，或设置
-  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`。
+- Windows 上显式 WSL 覆盖和 `release` 的 Linux 部分使用专用
+  `flashserver_test_ubuntu24`（默认从已准备好的 `Ubuntu-24.04` 模板克隆一次；
+  `FLASHCLI_TEST_WSL_SOURCE=rootfs` 使用干净镜像；`FLASHCLI_WSL_DISTRO` 可覆盖）。
+  其磁盘和缓存默认位于 `D:\WSL`（可用 `FLASHCLI_TEST_WSL_ROOT` 覆盖）。runner
+  拒绝宿主运行时发行版 `flashserver_ubuntu`；请使用一次性发行版，或设置
+  `FLASHCLI_ALLOW_HOST_WSL=1` 接受影响。Windows 安装器 smoke 使用
+  `flashserver_test_win_ubuntu24`，在已安装 flashcli-desktop/server 时拒绝运行；
+  请使用一次性主机/VM，或设置 `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`。
 - 默认 `8795` 被占用（例如 Windows Hyper-V 排除端口段）时，用
   `FLASHCLI_SCHEDULER_PORT` 指定调度端口。
-- 每次 `gate` 都会运行调度覆盖率门禁；`nvidia-smi` 检测到 GPU 且选中的 target
-  包含 `gate` 时，还会自动运行真实 GPU 调度矩阵和 `e2e/scheduler`；没有 GPU 时打印
-  提示并回退到非 GPU 门禁。`release --gpu` 把矩阵和调度模块作为硬要求，无 GPU、
-  native ABI 不兼容或选中 target 不含 `gate` 时直接失败。
+- 每个 `gate` 变体都声明必需的 `gpu_block`；缺 GPU 或 native ABI 时 preflight
+  失败并提示 `--skip-gpu`。`--skip-gpu` 只豁免该 block、记录豁免，并继续运行非 GPU
+  门禁。`release` 会把该豁免转发给选中的 `gate` 变体。`scheduler` 和 `desktop`
+  对其 GPU 相关部分遵循同样规则。
 - Desktop profile：设置 `FLASHCLI_DESKTOP_API_URL`、`FLASHCLI_DESKTOP_MODELS`
   为 `GET /api/v1/models` 返回的 model id（前两个用于调度/UI，第三个用于一次性卸载
   模型；bundle ref 会被拒绝）。流程顺序为
@@ -276,19 +308,22 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 
 ## 8. PR 完成标准
 
-- [ ] `bash scripts/test.sh dev` 通过且 `skipped == 0`。
-- [ ] API/CLI/daemon/缓存变更通过 `bash scripts/test.sh pr`。
-- [ ] 合并 `main` 或 RC 前通过 `bash scripts/test.sh heavy`。
-- [ ] 调度/网关变更运行 `gateway`；调度/放置变更运行 `scheduler`（GPU 机器上
-      可运行 `release --gpu`）。`scheduler` profile 包含
-      `scripts/check_scheduler_coverage.py` 与真实 GPU 矩阵。
+- [ ] `python scripts/test.py dev` 在当前平台通过，`skipped == 0`。
+- [ ] API/CLI/daemon/缓存变更通过 `python scripts/test.py pr`；共享测试在当前 OS
+      验证，支持 Windows 的变体必须有原生证据。
+- [ ] 合并 `main` 或 RC 前在当前平台通过 `python scripts/test.py heavy`。
+- [ ] 调度/网关变更运行 `gateway`；调度/放置变更在 GPU 机器上运行 `scheduler` 或
+      `gate`。`gate` 默认要求 GPU；`--skip-gpu` 只作为显式、可审计豁免使用。
+      `scheduler` profile 包含 `scripts/check_scheduler_coverage.py` 与真实 GPU 矩阵。
 - [ ] 调度关键变更连续 3 次通过 `go test -race ./internal/server`；偶发的时序/等待
       测试要修复，不能靠重试。
 - [ ] 新的调度状态转换遵循 [logging_standard.zh-CN.md](logging_standard.zh-CN.md)，
       并有断言稳定事件/字段的测试。
 - [ ] 删除调度机制时，同一次变更删除其旧测试，并在新边界补齐替代覆盖。
-- [ ] 桌面端变更运行 `cargo test`；`desktop` profile（含默认多模型流程）需要
-      GPU 和两个已缓存 serve 模型。
+- [ ] 桌面端变更在当前平台运行 `cargo test`；`desktop` Windows 变体（含默认多模型
+      流程）需要 GPU 和两个已缓存 serve 模型；`--skip-gpu` 只作为显式豁免。
+- [ ] 发布/打包变更在对应平台变体运行 `gate` 与 `install_smoke`；Windows 上如果改动
+      影响共享代码，用 `--with-wsl` 追加 Linux 覆盖。
 - [ ] 每个行为变更都更新了权威文档与中文镜像（documentation_standard §7）；删除的端点返回 404。
 - [ ] 没有提交过期的 `dist/go` 二进制、密钥、权重或构建产物。
 - [ ] 提交是按逻辑拆分的 Conventional Commits；分支已 rebase 到 `dev`。
@@ -298,8 +333,11 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 
 | 现象 | 处理 |
 |---|---|
-| `[test-profile] ERROR: missing requirements` | 安装缺失能力，或选择不要求它的 profile。 |
-| `skipped > 0` | 把测试移到拥有该环境的模块/profile；不要用 `skipif` 削弱它。 |
+| `[test-profile] ERROR: missing requirements` | 安装缺失能力，或选择不要求它的 profile 变体。 |
+| 缺少 GPU / native ABI | 使用支持的 GPU 主机；只有确认要豁免声明的 `gpu_block` 时才传 `--skip-gpu`，报告会记录该豁免。 |
+| 提示 `profile has no <os> variant` | 在对应 OS 运行；或在 Windows 上传 `--with-wsl` 显式运行 Linux 变体；这不算原生 Windows 证据。 |
+| Linux 上提示 `release requires all platforms` | 用 `python scripts/test.py release --platform linux` 跑显式局部 Linux 运行，或使用带 WSL 的 Windows 主机跑完整全平台发布。 |
+| `skipped > 0` | 把测试移到拥有该环境的模块/profile 变体；不要用 `skipif` 削弱它。 |
 | 二进制过期 | 运行 `scripts/build_dev_bins.sh` 后重跑。 |
 | 新端点返回 405 而不是 404 | 检查路由顺序/兜底 pattern；把该路径加入验收测试。 |
 | 文档/API 不一致 | 先改权威契约，再改索引、控制台和中文镜像。 |
@@ -316,8 +354,8 @@ drain/health 路径，以及 serve-host 推理门控属于**调度关键**代码
    子进程崩溃；idle stop；shutdown。
 2. **验证。** 按 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) §11 执行：
    每个决策分支的单元测试、流程测试、真实 GPU/scheduler profile、连续 3 次
-   `go test -race ./internal/server`，以及日志契约测试。release `gate` 始终运行覆盖率
-   门禁；`release --gpu` 把矩阵和调度模块变为硬要求。
+   `go test -race ./internal/server`，以及日志契约测试。`gate` profile 始终运行覆盖率
+   门禁并默认要求其 GPU block；`--skip-gpu` 是显式、记录的豁免，不能当通过 GPU 矩阵。
 3. **覆盖率门禁。** `bash scripts/test.sh scheduler` 必须保持绿色：`scheduler.go`、
    `scheduler_log.go` 以及所列准入/drain/启动/驱逐/抢占函数达到 100% 语句覆盖。
    新分支必须有确定性测试或文档化的测试 seam。

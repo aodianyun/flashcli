@@ -39,81 +39,120 @@ release**. Development checks before merge are separate: see
 - Tag: `v<version>` (for example `v1.0.9.20261120`).
 - Commit message: `chore(release): bump version to X`.
 
-## 3. Gate and evidence
+## 3. Gate, install smoke, and release profiles
+
+Release verification is built from three profiles:
+
+- `gate`: the **correctness gate**, with `platforms.linux` and
+  `platforms.windows`. Shared platform-independent tests run natively in both
+  variants; Linux gate evidence never substitutes for Windows gate evidence.
+- `install_smoke`: the **package and real install/startup acceptance**, with
+  `platforms.linux` and `platforms.windows`.
+- `release`: the **composition** of `gate` + `install_smoke`, defaulting to
+  **all platforms**. It does not duplicate test definitions.
+
+Profile names and JSON keys are `snake_case` (`install_smoke`, `gpu_block`,
+`platforms`). There are no `release --target` scenarios and no OS+language
+profiles such as `windows-python`.
 
 ```bash
-bash scripts/test.sh release
-# equivalent compatibility wrapper:
-bash scripts/verify_e2e.sh --heavy --network
+python scripts/test.py gate                 # correctness gate for the current OS
+python scripts/test.py gate --skip-gpu      # explicit, audited GPU-block waiver
+python scripts/test.py gate --with-wsl      # Windows: native Windows + WSL Linux gate
+python scripts/test.py install_smoke        # package + real install smoke, current OS
+python scripts/test.py release --check-env  # probe selected variants and prerequisites
+python scripts/test.py release --list-steps # print the executable plan
+python scripts/test.py release              # all platforms by default
+python scripts/test.py release --platform linux   # Linux host explicit partial run
+python scripts/test.py release --platform windows # Windows host explicit partial run
 ```
 
-Before any target runs, the runner fetches `origin/dev` and requires HEAD to be an
-ancestor of it. Gate evidence is therefore only produced for a commit that is
-already merged into `dev`; an unmerged local tip must go through a PR first.
-`--list` and `--list-steps` skip this check because they do not execute anything.
+Before a release evidence run, the runner fetches `origin/dev` and requires HEAD
+to be an ancestor of it. Evidence is therefore valid only for a commit already
+merged into `dev`; an unmerged local tip must go through a PR first. `--list`
+and `--list-steps` skip this check because they do not execute anything.
 
-`release` is one profile with four targets. Plain `release` runs the **full host
-gate plus every host-applicable package target**: on Linux amd64 that is `gate` +
-`linux` + `linux-arm64`; on Linux arm64 it is `gate` + `linux` (the native target
-already builds arm64, so the cross `linux-arm64` target is omitted). On Windows
-it runs the Linux targets (`gate` + `linux` + `linux-arm64` on an amd64 host)
-inside WSL, then the native `windows` package. A Windows release host therefore
-needs a working WSL distribution
-(`FLASHCLI_WSL_DISTRO` is optional: the runner creates/reuses the disposable
-`flashserver_test_ubuntu24` distro under `D:\WSL`; the delegated run uses root by
-default via `FLASHCLI_WSL_USER` because the native package install smoke requires
-it). Linux **package** builds still require the Ubuntu 22.04 baseline; use a
-22.04 build host or an explicit `FLASHCLI_WSL_DISTRO` for those targets.
-`--target` narrows the run to exactly the named target(s) and does not run the
-gate unless `gate` is included.
+### Default platform behavior
 
-| Target | What it runs | Evidence/artifacts |
+| Host | Plain `release` behavior | Notes |
 |---|---|---|
-| `gate` | `unit/**`, `contract/**`, `integration/**`, `e2e/gateway/**`, `e2e/bundle/**`, `e2e/flashhub/**`, `release/**`, Go `./...` with `live`, desktop `cargo test`, always `scripts/check_scheduler_coverage.py`, and (when GPU + ABI are present) `e2e/scheduler/**` plus the real GPU matrix | `dist/test-reports/release.json`, `dist/e2e-pass.json` |
-| `linux` | native-arch package: `scripts/build_go.sh`, `tests/release/linux_package.sh --all --install-smoke` (desktop `.deb`, embed, package inspection, mandatory install smoke) | `dist/linux-package.json` |
-| `linux-arm64` | cross arm64 package from an amd64 host: `scripts/build_go.sh`, then `tests/release/linux_package.sh --all --arch arm64 --no-install-smoke` (package inspection only) | `dist/linux-package-arm64.json` |
-| `windows` | real desktop release build + desktop Inno installer + host-embed zip, metadata/checksum verification, mandatory elevated install smoke | `dist/windows-package.json` |
+| Windows amd64 (with WSL) | All platforms: native Windows `gate` + `install_smoke`, then Linux `gate` + `install_smoke` in the disposable WSL distro | Standard full-release host; elevated shell required for Windows install smoke |
+| Windows arm64 (with WSL) | All platforms with host-appropriate arch: native Windows variants + Linux variants in WSL | Same fail-closed prerequisites |
+| Linux amd64/arm64 | **Fail-closed** with an explicit message and the Linux-only command | `python scripts/test.py release --platform linux` runs Linux `gate` + `install_smoke` only; it cannot provide native Windows evidence |
 
-The Windows install smoke runs the installer with Inno `/LOG` and asserts
-intermediate `flashcli-progress step=...` trace lines before completion. A
-blank, stalled, or skipped progress display fails the gate even when the install
-eventually succeeds; exit code, health, and payload hashes alone are not enough.
+Plain `release` never silently downgrades to the current platform. `--platform
+linux` on a Linux host is an explicit partial run for Linux packaging/local
+verification; a full publish still requires evidence for both platforms on the
+same commit (`release --platform windows` on a Windows host or plain `release`
+on Windows). `--platform` is a `release`-only selection; ordinary profiles use
+`--with-wsl` on Windows to add Linux coverage.
 
-The `gate` target covers:
+### `gate` platform variants
 
-- unit, contract, and integration suites;
-- real gateway and bundle E2E (`e2e/gateway`, `e2e/bundle`);
-- live FlashHub/PyPI contracts (`e2e/flashhub`);
-- release-only build/install checks (`tests/release`): build the full Go binary
-  set (the packages consume it), verify that only the CLI binaries and packaged
-  assets are staged in the release layout and listed in `sha256sums.txt`,
-  install from those assets through a local HTTP server, and prove a corrupt
-  checksum or missing manifest entry is rejected;
-- writes `dist/e2e-pass.json` with the current commit, `heavy=true`,
-  `network=true`, `strict=true`, `skipped=0`.
+Every `gate` variant declares a required `gpu_block` by default:
 
-Both Linux package targets declare `scripts/build_go.sh` because
-`build_linux_package.sh` consumes the prebuilt `dist/go` binaries. The runner
-deduplicates identical commands, so a run that selects both targets builds the
-Go assets once. Desktop `cargo test` belongs to `gate`, not to the package
-target: it runs once before arch-specific package builds. The amd64 package
-runs the mandatory native install smoke; the arm64 cross package cannot install
-on an amd64 host and records package inspection only.
+- missing GPU or missing native-host ABI fails preflight and prints a
+  remediation hint naming `--skip-gpu`;
+- `--skip-gpu` explicitly waives only the declared `gpu_block`: it prints a
+  warning, skips that block, continues all required non-GPU checks, and records
+  `waivers.gpu` plus skipped block names in the report/evidence;
+- if nothing executable remains after the waiver, the run fails;
+- a waived block is never reported as a passed GPU matrix and is not a pytest
+  skip; required suites still report `skipped == 0`.
+
+| Profile variant | What it runs | Evidence/artifacts |
+|---|---|---|
+| `gate.platforms.linux` | Shared unit/contract/integration tests, `e2e/gateway/**`, `e2e/bundle/**`, `e2e/flashhub/**`, `release/**`, Go `./...` with `live`, gofmt, dev binaries, desktop `cargo test`, scheduler coverage, and the required GPU block (`scheduler` module, `e2e/scheduler/**`, real GPU matrix) | `dist/test-reports/gate-linux.json` (+ `.xml`), aggregate `dist/test-reports/gate.json`, gate evidence |
+| `gate.platforms.windows` | All Windows-runnable shared tests natively (unit/contract/integration with Windows fixtures), Windows Go packages, `e2e/windows/**` native Python infer run/serve and fail-closed native lanes, Windows desktop `cargo test`, and the Windows required GPU block where supported; unsupported native modules fail closed or are explicitly absent from the variant until implemented | `dist/test-reports/gate-windows.json` (+ `.xml`), aggregate `dist/test-reports/gate.json`, gate evidence |
+| `install_smoke.platforms.linux` | `scripts/build_go.sh`, Linux desktop `.deb` + host-embed packages, package inspection, mandatory native install/startup smoke; on an amd64 host the cross arm64 package is inspection-only | `dist/linux-package.json`, `dist/linux-package-arm64.json`, package artifacts |
+| `install_smoke.platforms.windows` | Windows native setup Go tests, real desktop release build, Inno installer, host-embed zip, metadata/checksum verification, mandatory elevated install smoke | `dist/windows-package.json`, `dist/windows/flashcli-desktop-setup-windows-amd64.exe`, `dist/windows-embed/flashserver-embed-windows-amd64.zip` |
+
+Linux `gate` coverage includes release-only build/install checks (`tests/release`):
+build the full Go binary set, verify that only CLI binaries and packaged assets
+are staged and listed in `sha256sums.txt`, install from those assets through a
+local HTTP server, and prove a corrupt checksum or missing manifest entry is
+rejected. Both Linux package steps consume prebuilt `dist/go` binaries; identical
+commands across selected variants are deduplicated.
+
+The `install_smoke` Linux amd64 native package must perform the mandatory real
+install smoke (`install_smoke=true`); the arm64 cross package cannot install on
+an amd64 host and records package inspection only. The Windows install smoke
+runs the installer with Inno `/LOG` and asserts intermediate
+`flashcli-progress step=...` trace lines before completion. A blank, stalled,
+or skipped progress display fails even when the install eventually succeeds;
+exit code, health, and payload hashes alone are not enough.
+
+### Evidence, reports, and waivers
+
+Each selected profile variant writes its own report:
+
+```text
+dist/test-reports/<profile>-<platform>.xml   JUnit for that platform variant
+dist/test-reports/<profile>-<platform>.json  variant, commit, requirements, counts, timings, waivers
+dist/test-reports/<profile>.json             aggregate across selected variants
+```
+
+A report records `platform`, `requested_platforms`, `wsl`, `gpu_block` status,
+and explicit `waivers` (for example `--skip-gpu` and skipped block names). Linux
+and Windows evidence are distinct; a Linux-only report can never satisfy a
+Windows gate requirement. `dist/e2e-pass.json` and upload evidence must identify
+the platforms covered and include the required `gate` evidence plus the
+`install_smoke` evidence for both platforms when publishing a full release.
 
 ### Resumable steps, preflight, and timeouts
 
-Every target is an explicit ordered list of steps. Each step declares a hard
-`timeout_s`, an `expected_s` review budget, and the `outputs` (evidence,
+Every profile variant is an explicit ordered list of steps. Each step declares a
+hard `timeout_s`, an `expected_s` review budget, and the `outputs` (evidence,
 packages, binaries) that prove it ran. The runner records successful steps in
-`dist/test-state/release.json` keyed by a fingerprint of the commit, the exact
-working-tree state, the resolved command, relevant `FLASHCLI_*` environment, the
-host platform, and the declared outputs.
+`dist/test-state/release.json`, keyed by the platform variant plus a fingerprint
+of the commit, exact working-tree state, resolved command, relevant `FLASHCLI_*`
+environment, host platform, and declared outputs.
 
 - Rerunning the same tree skips a successful step only when its fingerprint
   matches and its outputs exist. A failed, interrupted, or output-less step is
   never reused.
 - A late failure (for example the Windows installer) therefore resumes at the
-  failed step instead of re-running the gate and earlier packages that already
+  failed step instead of re-running earlier gate/package steps that already
   passed on this tree. Any code change changes the tree fingerprint, so recorded
   steps rerun (conservative).
 - `--fresh` executes every step again (use it after changing a global toolchain
@@ -125,14 +164,15 @@ host platform, and the declared outputs.
   evidence against the supplied files and `install_smoke`.
 - Run `release --check-env` (or plain `release`, which preflights first) before a
   long run. It probes Go >= 1.24, Python/PyPI index reachability, FlashHub, GPU,
-  cargo/dpkg/Inno Setup, root/admin, and the dev binaries (when the run will
-  not build them) with per-probe timing.
-  On Windows the Linux targets are preflighted inside WSL before the real WSL
-  run. A slow probe prints a warning with the mirror/profile to fix.
+  cargo/dpkg/Inno Setup, root/admin, and the dev binaries (when the run will not
+  build them) with per-probe timing. On Windows the Linux variants are
+  preflighted inside WSL before the real WSL run. A slow probe prints a warning
+  with the mirror/profile to fix; missing GPU fails closed with a `--skip-gpu`
+  hint for GPU-dependent variants.
 - Each step heartbeats every `FLASHCLI_TEST_HEARTBEAT_S` seconds (default 20) and
   is killed on timeout (exit 124). Exceeding `expected_s` prints a WARN; the
-  release report and `--timings` list the slowest steps, pytest tests, and Go
-  tests so a slow sub-step is attributable.
+  report and `--timings` list the slowest steps, pytest tests, and Go tests so a
+  slow sub-step is attributable.
 
 ### No injected gate inputs
 
@@ -151,7 +191,8 @@ and an unmodified invocation.
 - Host prerequisites (network reachability, DNS/IPv4, package index, GPU,
   toolchain, admin/root) are configured outside the gate and verified by
   `release --check-env` / preflight. A broken prerequisite fails the gate and is
-  reported; it is never bypassed with an override.
+  reported; it is never bypassed with an override. `--skip-gpu` is the only
+  explicit capability waiver and is recorded as such.
 - If a step hangs, the committed per-test timeout and the step timeout are the
   only permitted bounds. Fix the test or the host, then rerun the same command.
 
@@ -160,33 +201,33 @@ and an unmodified invocation.
 Release verification is destructive and must not reconfigure the machine the
 user actually runs:
 
-- Linux targets run in a WSL distro selected by `FLASHCLI_WSL_DISTRO`. On
-  Windows, when that is unset, the runner creates and reuses a dedicated
-  `flashserver_test_ubuntu24` distro and keeps its disk (plus cache/export
-  images) under `D:\WSL` (override with `FLASHCLI_TEST_WSL_ROOT`). The default
-  source is the prepared `Ubuntu-24.04` template (`FLASHCLI_TEST_WSL_SOURCE=auto`
-  clones it once; the export image is removed after import unless
-  `FLASHCLI_TEST_WSL_KEEP_IMAGE=1`). This preserves the installed Go/Rust/Python
-  toolchain; the clone's `/home` and common root secrets/caches are removed after
-  import. Use `FLASHCLI_TEST_WSL_SOURCE=rootfs` for a clean Ubuntu 24.04 cloud
-  rootfs (then provision the toolchain yourself), or
-  `FLASHCLI_TEST_WSL_TEMPLATE` to choose a template. `FLASHCLI_TEST_WSL_CREATE=0` disables creation,
-  `FLASHCLI_TEST_WSL_ROOTFS` points at a local rootfs tar,
-  `FLASHCLI_TEST_WSL_DIR` overrides the distro disk, and
-  `FLASHCLI_TEST_WSL_IMPORT_TIMEOUT_S` / `..._EXPORT_TIMEOUT_S` bound the
-  import/export. `FLASHCLI_TEST_WSL_RESET=1` unregisters and recreates the test
-  distro (for example after updating the template). The runner **refuses** to use `flashserver_ubuntu`, the distro
-  owned by a host-installed flashcli-desktop; set an explicit disposable distro
-  or `FLASHCLI_ALLOW_HOST_WSL=1` if that impact is intentional. The native
-  package target installs system-wide `.deb`s and starts/stops `flashserver`
-  inside the test distro, so never point `FLASHCLI_WSL_DISTRO` at a daily-use
-  distro.
-- On Windows, `flashserver_test_ubuntu24` is for the gate and development
-  profiles. Linux **package** targets still need an Ubuntu 22.04 distro: run the
-  gate first with the 24.04 test distro, then run packages with
-  `FLASHCLI_WSL_DISTRO=<22.04-distro> python scripts/test.py release --target
-  linux,linux-arm64`, or build packages on a Linux 22.04 host. Do not use the
-  24.04 distro for release packages.
+- On Windows, the full `release` Linux half and explicit `--with-wsl` runs use
+  the disposable test distro selected by `FLASHCLI_WSL_DISTRO`. When unset, the
+  runner creates and reuses a dedicated `flashserver_test_ubuntu24` distro and
+  keeps its disk (plus cache/export images) under `D:\WSL` (override with
+  `FLASHCLI_TEST_WSL_ROOT`). The default source is the prepared `Ubuntu-24.04`
+  template (`FLASHCLI_TEST_WSL_SOURCE=auto` clones it once; the export image is
+  removed after import unless `FLASHCLI_TEST_WSL_KEEP_IMAGE=1`). This preserves
+  the installed Go/Rust/Python toolchain; the clone's `/home` and common root
+  secrets/caches are removed after import. Use `FLASHCLI_TEST_WSL_SOURCE=rootfs`
+  for a clean Ubuntu 24.04 cloud rootfs (then provision the toolchain yourself),
+  or `FLASHCLI_TEST_WSL_TEMPLATE` to choose a template.
+  `FLASHCLI_TEST_WSL_CREATE=0` disables creation, `FLASHCLI_TEST_WSL_ROOTFS`
+  points at a local rootfs tar, `FLASHCLI_TEST_WSL_DIR` overrides the distro
+  disk, and `FLASHCLI_TEST_WSL_IMPORT_TIMEOUT_S` / `..._EXPORT_TIMEOUT_S` bound
+  the import/export. `FLASHCLI_TEST_WSL_RESET=1` unregisters and recreates the
+  test distro (for example after updating the template). The runner **refuses**
+  to use `flashserver_ubuntu`, the distro owned by a host-installed
+  flashcli-desktop; set an explicit disposable distro or
+  `FLASHCLI_ALLOW_HOST_WSL=1` if that impact is intentional. The native package
+  step installs system-wide `.deb`s and starts/stops `flashserver` inside the
+  test distro, so never point `FLASHCLI_WSL_DISTRO` at a daily-use distro.
+- On Windows, `flashserver_test_ubuntu24` is for gate/development explicit WSL
+  runs. Linux **package** builds still need an Ubuntu 22.04 distro: the runner
+  selects a registered disposable `Ubuntu-22.04` distro (or
+  `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO=<22.04-distro>`) for `install_smoke` and
+  verifies `VERSION_ID=22.04`; otherwise it fails closed with a hint. Do not use
+  the 24.04 test distro for release packages.
 - The Windows `-InstallSmoke` runs the real installer. The test script sets
   `FLASHCLI_SETUP_DISTRO=flashserver_test_win_ubuntu24` (override
   `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`), so setup imports/uses a separate
@@ -196,11 +237,11 @@ user actually runs:
   `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` when the impact is intentional. The
   installer still writes client state under `%LOCALAPPDATA%\flashcli-desktop`,
   which is why a disposable host remains the safest option.
-- The same disposable test distro is used by every Windows Linux-dependent
-  development profile (`dev`, `pr`, `gateway`, `scheduler`, `heavy`, `flashhub`,
-  `runtime`, `flashrt`, `github`, `coverage`), so local tests and release share
-  one toolchain and one cache. `desktop` (UI Automation) and `bench` stay
-  native; `--list`/`--list-steps` never create a distro.
+- Ordinary Windows profiles run their native Windows variants by default; WSL is
+  created only for an explicit `--with-wsl` run or the Linux half of `release`.
+  `desktop` (Windows UI Automation), `gate`, `install_smoke`, `release`, and
+  `bench` have native Windows variants; `--list`/`--list-steps` never create a
+  distro.
 - The `desktop` profile drives a live daemon through UI Automation and mutates
   that daemon's cache/apps during preload/unload/app flows. Point
   `FLASHCLI_DESKTOP_API_URL` at a disposable runtime, not the host installation
@@ -208,27 +249,17 @@ user actually runs:
 - `--check-env` performs the same distro selection/creation and refusal before
   spending time on probes.
 
-An explicit package target (`linux`, `linux-arm64`, `windows`) does **not** run
-the gate unless `gate` is also selected. To run the gate alone use
-`release --target gate`; to build packages without re-running the gate use an
-explicit package target. Plain `release` on Linux already includes both the gate
-and both Linux packages, so on the release host one command covers everything.
-On Windows, plain `release` delegates `gate`/`linux`/`linux-arm64` to WSL and
-then runs the native `windows` target; `--target windows` runs only the native
-package.
+`gate` and `install_smoke` can be run independently; a package/install step does
+not run the correctness gate unless you run `gate` or `release`. If the gate
+already passed on the same tree, packaging steps reuse their own recorded
+success, so a failed package can be retried without rebuilding the others.
 
-`--gpu` makes the GPU scheduler matrix and `e2e/scheduler` module mandatory and
-is valid only when the selected targets include `gate`; it fails without a GPU, a
-compatible host ABI, or when the selection excludes `gate`. Plain `release` on
-Linux and Windows includes `gate` (Windows forwards `--gpu` to the WSL gate), so
-`release --gpu` works on both. Every `gate` run also executes the scheduler
-coverage gate; plain `release` auto-runs the matrix and scheduler module only when
-the host ABI can
-load the public bundles; otherwise it prints a hint and continues.
-The matrix loads public bundles, so the host must
-provide the glibc/libstdc++ versions they require (for example Ubuntu 24.04 or
-an NVIDIA PyTorch container). Building the Ubuntu 22.04 packages is unaffected,
-but the scheduler matrix can fail on 22.04 with `GLIBCXX`/`GLIBC` errors.
+The GPU block loads public bundles, so the host must provide the
+glibc/libstdc++ versions they require (for example Ubuntu 24.04 or an NVIDIA
+PyTorch container). Building the Ubuntu 22.04 packages is unaffected, but the
+GPU matrix can fail on 22.04 with `GLIBCXX`/`GLIBC` errors. If the host lacks a
+GPU or the compatible ABI, `gate` fails preflight until you use a supported host
+or pass the explicit `--skip-gpu` waiver.
 
 **Why are host packages still built on the 22.04 baseline?** glibc
 compatibility is backward-only: a binary built on 22.04 (glibc 2.35) runs on
@@ -242,23 +273,12 @@ Moving the package baseline to 24.04 is a support-policy change: it must update
 inspection, the release host, `test_install_smoke.ps1`, this standard, and the
 release notes; docs alone are not sufficient.
 
-On Windows, plain `python scripts/test.py release` first runs the Linux targets
-in WSL (which produces `dist/go`), then runs the native `windows` package
-target. `--target windows` is the explicit native-only equivalent. It builds
-the real desktop client and Inno Setup installer, verifies the artifact name,
-PE/version metadata, and input checksums, then installs it and compares the
-installed payload hashes. The release target always passes `-InstallSmoke`, so
-the shell must be elevated. A missing WSL distribution is a hard failure for a
-full Windows release; the runner creates/reuses
-`flashserver_test_ubuntu24` (or uses `FLASHCLI_WSL_DISTRO`). Ubuntu 24.04 also
-satisfies the GPU scheduler matrix ABI (glibc 2.39 / GLIBCXX 3.4.32+), so
-`release --gpu` can run there. Linux package builds still require the Ubuntu
-22.04 baseline.
-
-`scripts/release_go.sh --upload` refuses to publish unless the marker matches
-the exact HEAD, `heavy=true`, `network=true`, `strict=true`, and
-`skipped=0`. `FLASHCLI_SKIP_E2E_GATE=1` exists only for pipeline tests; never
-use it for a real release.
+`scripts/release_go.sh --upload` refuses to publish unless the evidence matches
+the exact HEAD, covers all required platforms, is strict, reports `skipped=0`,
+and matches the platform install smoke records. A Linux-only/partial run or an
+explicit `--skip-gpu` waiver is recorded as such and cannot be presented as full
+GPU/all-platform evidence. `FLASHCLI_SKIP_E2E_GATE=1` exists only for pipeline
+tests; never use it for a real release.
 
 ## 4. Release sequence
 
@@ -267,69 +287,71 @@ use it for a real release.
 2. **Check the live FlashHub index contract on `dev`** (index JSON only, a few KiB):
 
    ```bash
-   bash scripts/test.sh flashhub
+   python scripts/test.py flashhub
    ```
 
-3. **Run the full gate on the `dev` tip** (§3). The marker must name that exact
-   commit, and the runner refuses a commit that is not on `origin/dev`. Do not
-   move `main` or publish on a red gate. After fixing a late failure, rerun
-   `release`; successful steps on the unchanged tree are skipped (use `--fresh`
-   if the failure was environmental and you want a clean rerun).
+3. **Run the gate/install smoke on the `dev` tip** (§3). Evidence must name that
+   exact commit; the runner refuses a commit that is not on `origin/dev`. Do not
+   move `main` or publish on a red gate. On Windows, plain `release` (or
+   `release --platform all`) runs native Windows `gate` + `install_smoke` and the
+   Linux variants in WSL. On a Linux build host, `release` fails closed; use the
+   explicit partial command `python scripts/test.py release --platform linux`
+   for Linux-only checks, and collect Windows evidence from a Windows host on
+   the same commit before publishing. After fixing a late failure, rerun the
+   same command; successful steps on the unchanged tree are skipped (use
+   `--fresh` for a clean rerun).
 4. **Fast-forward `main`** to the validated `dev` commit
    (`git switch main && git merge --ff-only dev`). This requires explicit
    maintainer approval; never squash, never create a merge commit, and do not
    push `main` without approval.
 5. **Build and verify the platform packages from `main`.**
 
-   On Linux, plain `bash scripts/test.sh release` runs the full gate and both
-   Linux package targets in one pass. When the gate already passed on the same
-   commit, narrow the run to packaging only: the packaging steps reuse their own
-   recorded success, so a failed package can be retried without rebuilding the
-   others. `release --list-steps` shows the exact order and budgets.
+   On Windows, plain `python scripts/test.py release` runs both platform
+   `gate` + `install_smoke`; when the gate already passed on the same commit,
+   `python scripts/test.py install_smoke` builds/verifies packages without
+   re-running the gate. `--platform windows` / `--platform linux` explicitly run
+   one platform's profile half. `release --list-steps` shows the exact order and
+   budgets.
 
-   Linux packages must be built on the Ubuntu 22.04 baseline. Build and inspect
-   the amd64 packages, then cross-build the arm64 desktop/embed packages:
+   Linux packages must be built on the Ubuntu 22.04 baseline. On a Linux 22.04
+   host, run the explicit Linux profile:
 
    ```bash
-   bash scripts/test.sh release --target linux
-   bash scripts/test.sh release --target linux-arm64
+   python scripts/test.py install_smoke
    ```
 
-   These targets write `dist/linux-package.json` and
-   `dist/linux-package-arm64.json`. The amd64 target (root) installs the
-   desktop `.deb`, checks `systemctl is-active` for `flashserver` and
-   `flashserver-agent`, the runtime `/health`, the Agent `/health`, and the
-   `0640 root:flashcli` control file, and records `install_smoke=true`; this is
-   mandatory for the release target. The arm64
-   cross target records package inspection only because those packages cannot
-   install on an amd64 host.
+   On Windows, run the Linux variant in the disposable 22.04 WSL distro (with
+   `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO=<22.04-distro>`) or on a Linux 22.04 host. The
+   amd64 package step (root) installs the desktop `.deb`, checks
+   `systemctl is-active` for `flashserver` and `flashserver-agent`, the runtime
+   `/health`, the Agent `/health`, and the `0640 root:flashcli` control file, and
+   records `install_smoke=true`; this is mandatory for the release. The arm64
+   cross package records package inspection only because those packages cannot
+   install on an amd64 host. The install steps write `dist/linux-package.json`
+   and `dist/linux-package-arm64.json`.
 
-   Windows packaging runs on Windows. Plain `release` already includes the WSL
-   Linux gate/packages first, then the native Windows package; this explicit
-   form is useful when the Linux gate already passed:
+   Windows packaging runs on Windows:
 
    ```powershell
-   python scripts/test.py release --target windows
+   python scripts/test.py install_smoke
    ```
 
-   This builds the real desktop client, the Inno Setup installer, and the
-   host-embed zip, then checks the artifact name, PE/version metadata, and
-   embedded input checksums. It runs native Windows setup Go tests first and
-   needs the Go toolchain, `dist/go`, `cargo`, and Inno Setup 6.6 or newer. If
-   the gate ran in a separate `dev` worktree, run `bash scripts/build_go.sh` on
-   `main` first so `dist/go` exists in this worktree; `release_go.sh` rebuilds
-   the published assets from source anyway. In an elevated shell, run
-   `powershell -ExecutionPolicy Bypass -File tests/release/windows_package.ps1 -InstallSmoke`
-   to install the result, compare payload hashes, and record `install_smoke`.
-   For a clean-host check (no WSL, no prior FlashServer), the reproducible
-   Hyper-V harness in `tests/release/windows-vm/README.md` runs the scenario
-   matrix against a disposable Windows guest; it is an opt-in acceptance run,
-   not part of the automated gate.
-   The result and `dist/windows-package.json` evidence are the upload artifacts;
-   `release_go.sh` rejects a missing, mismatched, or smoke-less evidence record
-   on `--upload`.
+   This runs native Windows setup Go tests, builds the real desktop client,
+   Inno Setup installer, and host-embed zip, then checks the artifact name,
+   PE/version metadata, and embedded input checksums. It needs the Go toolchain,
+   `dist/go`, `cargo`, and Inno Setup 6.6 or newer. In an elevated shell it runs
+   the real `-InstallSmoke` (`install_smoke=true`) and verifies payload hashes
+   plus observable installer progress. If the gate ran in a separate worktree,
+   run `bash scripts/build_go.sh` on `main` first so `dist/go` exists here (or
+   let the step build it); `release_go.sh` rebuilds published assets from source
+   anyway. For a clean-host check (no WSL, no prior FlashServer), the
+   reproducible Hyper-V harness in `tests/release/windows-vm/README.md` runs the
+   scenario matrix against a disposable Windows guest; it is an opt-in
+   acceptance run, not part of the automated gate. The result and
+   `dist/windows-package.json` are upload artifacts; `release_go.sh` rejects a
+   missing, mismatched, or smoke-less record.
 
-   After both hosts have built their packages, assemble one versioned release
+   After all hosts have built their packages, assemble one versioned release
    directory (CLI binaries + desktop/embed packages + evidence):
 
    ```bash
@@ -337,13 +359,13 @@ use it for a real release.
    # dist/release/v<version>/  (release.json + sha256sums.txt included)
    ```
 
-   If you rebuild one artifact manually, rerun the matching target so the
-   evidence matches the new hash (`FLASHCLI_WINDOWS_EVIDENCE` /
+   If you rebuild one artifact manually, rerun the matching profile variant so
+   the evidence matches the new hash (`FLASHCLI_WINDOWS_EVIDENCE` /
    `FLASHCLI_LINUX_EVIDENCE` override the evidence paths).
 6. **Prepare release notes as an untracked file** (for example
    `dist/release-notes.md`) against the previous published release (§5). Never
    commit them: `--notes-file` in the next step uses the same text for the
-   annotated tag body, GitHub, and Gitee.
+   annotated tag, GitHub, and Gitee.
 7. **Publish from `main`:**
 
    ```bash
@@ -351,9 +373,10 @@ use it for a real release.
      --stage dist/release/v<version> --notes-file dist/release-notes.md
    ```
 
-   The script verifies the gate, clean `main == origin/main`, creates/pushes the
-   tag at HEAD from `--notes-file`, stages/uploads the published asset set, and
-   fails if either GitHub or Gitee upload fails.
+   The script verifies the all-platform gate/install evidence, clean
+   `main == origin/main`, creates/pushes the tag at HEAD from `--notes-file`,
+   stages/uploads the published asset set, and fails if either GitHub or Gitee
+   upload fails.
 8. **Verify the published assets** in a clean, isolated environment:
 
    ```bash
@@ -362,8 +385,8 @@ use it for a real release.
    ```
 
 9. **Sanity-check** the published installer and package names/SHA256, and that
-   `flashcli-linux-{amd64,arm64}`, the Linux desktop `.deb` and embed packages,
-   the Windows desktop installer, and the Windows embed zip exist on both hosts.
+   `flashcli-linux-{amd64,arm64}`, `flashcli-windows-amd64.exe`, the Linux desktop `.deb`
+   and embed packages, the Windows desktop installer, and the Windows embed zip exist on both hosts.
 
 ## 5. Release notes standard
 
@@ -415,6 +438,7 @@ Rules:
 | Artifact | Purpose |
 |---|---|
 | `flashcli-linux-<arch>` | CLI: pull/run/serve/models/cache/… |
+| `flashcli-windows-amd64.exe` | Windows CLI: pull/run/serve/models/cache/upgrade |
 | `flashcli-desktop-linux-<arch>.deb` | Linux desktop + shared runtime package |
 | `flashcli-desktop-setup-windows-amd64.exe` | Windows desktop installer |
 | `flashserver-embed-linux-<arch>.tar.gz` | Linux host-embed package |
@@ -425,8 +449,9 @@ Rules:
   `flashcli` CLI; these are **not** published as standalone assets.
 - Linux arm64 publishes the desktop `.deb` and embed package; the UI is
   cross-built from the amd64 baseline with the aarch64 Rust target.
-- `scripts/build_go.sh` builds the full Go binary set for packaging; it is not a
-  test build. Only `flashcli-linux-<arch>` is published standalone.
+- `scripts/build_go.sh` builds the full Go binary set for packaging plus the
+  standalone Windows CLI; it is not a test build. Only CLI binaries
+  (`flashcli-linux-<arch>` and `flashcli-windows-amd64.exe`) are published standalone.
 - Published asset names are **stable and unversioned**; the tag carries the
   version. Do not add `-v<version>` to Go asset names.
 - The Linux assets are reproducible (`-buildvcs=false`). The Inno Setup
@@ -445,7 +470,10 @@ Rules:
 |---|---|
 | Gate is red | Stop. Fix and rerun; do not tag or publish. |
 | HEAD is not on `origin/dev` | Merge the change through a PR first; never bypass `dev` protection to release an unpublished commit. |
-| `dist/e2e-pass.json` is missing/stale | Rerun the full gate on the exact HEAD. |
+| `release` on Linux reports all platforms are required | Use `python scripts/test.py release --platform linux` for an explicit partial Linux run, or run the full all-platform release on Windows with WSL; do not fake Windows evidence. |
+| GPU capability is missing | Use a GPU host with a compatible native ABI, or pass `--skip-gpu` as an explicit recorded waiver for the declared `gpu_block`; a waiver is not a passed GPU matrix. |
+| `profile has no <os> variant` | Run on the matching OS, or on Windows pass `--with-wsl` to explicitly run the Linux variant; this never counts as native Windows evidence. |
+| `dist/e2e-pass.json` is missing/stale or lacks a platform | Rerun the required gate on the exact HEAD for every missing platform. |
 | `main` is dirty or ahead/behind `origin/main` | Resolve, re-verify, and rerun the gate if HEAD changed. |
 | GitHub or Gitee upload fails | The release script fails; rerun after fixing credentials. Do not hand-edit published assets. |
 | Windows installer or Linux package was already uploaded | Do not rebuild it; rebuild only before upload. |
@@ -453,13 +481,22 @@ Rules:
 
 ## 8. Post-release checklist
 
-- [ ] Full gate passed for the released commit (`heavy=true`, `network=true`, `strict=true`, `skipped=0`).
+- [ ] All-platform `gate` passed for the released commit on both Linux and
+      Windows with `strict=true` and `skipped=0`; any `--skip-gpu` waiver is
+      explicit and recorded, not reported as GPU evidence.
 - [ ] Tag `v<version>` exists at the release commit and is pushed.
-- [ ] GitHub and Gitee both have all CLI binaries, Linux desktop `.deb`/embed packages, and the Windows desktop installer/embed zip.
-- [ ] Linux packages were built by `release --target linux` / `--target linux-arm64` on the released commit on Ubuntu 22.04; `dist/linux-package.json` and `dist/linux-package-arm64.json` match their SHA256 and record `install_smoke` where required.
-- [ ] Windows installers were built by `release --target windows` on the released commit;
-      `dist/windows-package.json` matches its SHA256 and records `install_smoke`.
+- [ ] GitHub and Gitee both have all CLI binaries (`flashcli-linux-{amd64,arm64}`
+      and `flashcli-windows-amd64.exe`), Linux desktop `.deb`/embed packages, and
+      the Windows desktop installer/embed zip.
+- [ ] Linux packages were built by the `install_smoke` Linux variant on the
+      released commit on Ubuntu 22.04; `dist/linux-package.json` and
+      `dist/linux-package-arm64.json` match their SHA256 and record
+      `install_smoke` where required.
+- [ ] Windows installers were built by the `install_smoke` Windows variant on
+      the released commit; `dist/windows-package.json` matches its SHA256 and
+      records `install_smoke`.
 - [ ] `verify_release.sh --version X` passes (and `--mirror` for Gitee).
-- [ ] Release notes follow §5 on both hosts, including the UTF-8 and relevance rules.
+- [ ] Release notes follow §5 on both hosts, including the UTF-8 and relevance
+      rules.
 - [ ] Stable download links resolve.
 - [ ] The next development cycle starts from an updated `dev`.

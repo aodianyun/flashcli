@@ -8,25 +8,38 @@
 
 ## 1. 原则
 
-1. **层级 + 模块 + profile。** 目录表达执行边界和归属模块；
-   `tests/profiles.json` 表达环境和选中哪些模块。
-2. **选中就必须执行。** 被 profile 选中的测试必须真正运行。缺硬件、网络、二进制或
-   Python 依赖是 **profile 失败**，不是 skipped。
-3. **不隐藏覆盖。** 不在 profile 中的测试不收集，绝不静默 skip。required profile
+1. **层级 + 模块 + profile + 平台变体。** 目录表达执行边界和归属模块；
+   `tests/profiles.json` 定义 profile 场景以及显式的 `platforms.linux` /
+   `platforms.windows` 变体。profile 名、模块名和 JSON 键统一用 `snake_case`
+   （`install_smoke`、`gpu_block`、`platforms`……）；禁止 `windows-python` 这类
+   OS+语言拼接的 profile 名。
+2. **默认当前平台；WSL 必须显式启用。** profile 默认运行当前宿主 OS 对应的
+   变体。Windows 上传 `--with-wsl` 会先跑原生 Windows 变体（若存在），再在一次性
+   WSL 测试发行版里追加 Linux 变体；绝不用 WSL 静默替代 Windows 变体。当前 OS
+   没有对应变体时 preflight 直接失败并给出修复提示。
+3. **共享源码不等于共享证据。** 共享组件中与平台无关的测试必须在每个支持的平台
+   变体中原生运行。Linux 通过不能证明 Windows 正确。OS 专属行为通过平台专属目录/
+   模块或 Go build tag 隔离，并由对应变体测试；不得用 skip 标记隐藏。
+4. **选中就必须执行。** 被 profile 变体选中的测试必须真正运行。缺硬件、网络、
+   二进制或 Python 依赖是 **profile 失败**，不是 skipped。只有显式声明的能力豁免
+   （例如通过 `--skip-gpu` 跳过声明的 `gpu_block`）才能省略对应能力块；豁免会打印
+   警告并写入报告。required 套件仍必须满足 `skipped == 0`。
+5. **不隐藏覆盖。** 不在 profile 中的测试不收集，绝不静默 skip；required profile
    必须满足 `skipped == 0`。
-4. **关键边界用真实实现。** 集成/E2E 使用真实二进制、真实 HTTP socket、真实子进程。
-   只有 FlashHub、PyPI 等外部服务可以用本地 fake 保证确定性。release 测试必须编译并
-   打包真实产物；mock 构建、预置假二进制、没有校验和的安装都不能作为发布证据。
-5. **一个测试只验证一个行为。** 失败信息要能直接指出断言的业务含义。
-6. **状态隔离。** 每个测试使用自己的 home/临时目录和端口，不依赖前一个测试，也不
+6. **关键边界用真实实现。** 集成/E2E 使用真实二进制、真实 HTTP socket、真实子进程。
+   只有 FlashHub、PyPI 等外部服务可以用本地 fake 保证确定性。release/install 测试
+   必须编译并打包真实产物；mock 构建、预置假二进制、没有校验和的安装都不能作为
+   发布证据。
+7. **一个测试只验证一个行为。** 失败信息要能直接指出断言的业务含义。
+8. **状态隔离。** 每个测试使用自己的 home/临时目录和端口，不依赖前一个测试，也不
    依赖开发者的 `~/.flashcli`。
-7. **有界且可审计。** 每个 profile 步骤都有硬超时、心跳；release 步骤还声明预期耗时
-   和产物。每个运行子进程或网络调用的测试都必须设置显式超时；仓库配置的 pytest
-   超时（600 秒）和 runner 的无输出 stall 上限（默认 600 秒）只是兜底，不能替代显式
-   超时。镜像或子进程卡住会以可修复的超时失败，不能变成无感知等待。
-   release 步骤只允许在相同 commit/工作树、且声明的产物仍存在时复用。长耗时安装器/
-   setup 验收必须断言可观察的进度（例如安装器日志里的 Inno 进度追踪），不能只检查
-   退出码、health 或 payload 哈希。
+9. **有界且可审计。** 每个 profile 步骤都有硬超时、心跳；release/install 步骤还声明
+   预期耗时和产物。每个运行子进程或网络调用的测试都必须设置显式超时；仓库配置的
+   pytest 超时（600 秒）和 runner 的无输出 stall 上限（默认 600 秒）只是兜底，不能
+   替代显式超时。镜像或子进程卡住会以可修复的超时失败，不能变成无感知等待。release
+   步骤只允许在相同 commit/工作树、且声明的产物仍存在时复用。长耗时安装器/setup
+   验收必须断言可观察的进度（例如安装器日志里的 Inno 进度追踪），不能只检查退出码、
+   health 或 payload 哈希。
 
 ## 2. 目录与归属
 
@@ -52,6 +65,7 @@ tests/
 | `e2e/scheduler` | 真实 GPU、真实 VRAM、真实子进程崩溃 | 假 GPU 记账 |
 | `e2e/flashhub` | live FlashHub、PyPI | 仅离线断言 |
 | `e2e/desktop` | 真实 Windows 窗口 + UI Automation | HTML 控制台/mock API |
+| `e2e/windows` | 真实原生 Windows CLI、uv venv、`Scripts\python.exe`、bundle run/serve、fail-closed native lane | POSIX-only fixture 或 Linux ABI 假设 |
 | `release` | 发布构建、安装器、安装脚本 | 普通功能断言 |
 
 Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
@@ -61,30 +75,33 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 
 | 变更 | 层级 | 常用命令 |
 |---|---|---|
-| 协议/infer 辅助 | `unit/bundle` 或 `unit/serve` | `scripts/test.sh dev` |
-| CLI 命令面 | `contract/conformance` | `scripts/test.sh pr` |
-| Manifest/ABI 规则 | `contract/conformance` + fixture | `scripts/test.sh pr` |
-| CLI 行为 | `integration/cli` | `scripts/test.sh pr` |
-| Server API/settings/jobs | `integration/server` | `scripts/test.sh pr` |
-| 应用安装/激活 | `integration/apps` | `scripts/test.sh pr` |
-| 离线同步 | `integration/sync` | `scripts/test.sh pr` |
-| 网关请求/调度 | `e2e/gateway` | `scripts/test.sh gateway` |
-| 真实 bundle run/serve | `e2e/bundle` | `scripts/test.sh heavy` |
-| 真实 GPU 放置/淘汰 | `e2e/scheduler` | `scripts/test.sh scheduler` |
-| live FlashHub/PyPI 契约 | `e2e/flashhub` | `scripts/test.sh flashhub` |
-| 桌面 UI | `e2e/desktop` | `scripts/test.sh desktop` |
-| 发布产物/安装 | `release` target `gate` | `scripts/test.sh release --target gate` |
-| 平台安装包 | `release` target `linux`、`linux-arm64`、`windows` | `scripts/test.sh release --target <target>` |
+| 协议/infer 辅助 | `unit/bundle` 或 `unit/serve` | `python scripts/test.py dev` |
+| CLI 命令面 | `contract/conformance` | `python scripts/test.py pr` |
+| Manifest/ABI 规则 | `contract/conformance` + fixture | `python scripts/test.py pr` |
+| CLI 行为 | `integration/cli` | `python scripts/test.py pr` |
+| Server API/settings/jobs | `integration/server` | `python scripts/test.py pr` |
+| 应用安装/激活 | `integration/apps` | `python scripts/test.py pr` |
+| 离线同步 | `integration/sync` | `python scripts/test.py pr` |
+| 网关请求/调度 | `e2e/gateway` | `python scripts/test.py gateway` |
+| 真实 bundle run/serve | `e2e/bundle` | `python scripts/test.py heavy` |
+| 真实 GPU 放置/淘汰 | `e2e/scheduler` | `python scripts/test.py scheduler` |
+| live FlashHub/PyPI 契约 | `e2e/flashhub` | `python scripts/test.py flashhub` |
+| 桌面 Rust 测试 + UI | `desktop` profile（`cargo test`；`e2e/desktop` UI） | `python scripts/test.py desktop` |
+| 原生 Windows Python infer | `e2e/windows` | Windows 上 `python scripts/test.py gate`（也包含在 `heavy` Windows） |
+| 发布正确性/产物 | `release` | `python scripts/test.py gate` |
+| 平台安装包 + 安装 smoke | 打包脚本 + `install_smoke` | `python scripts/test.py install_smoke` |
 
 如果一个测试同时需要两个层级（例如“真实 daemon + fake GPU”），把它放在拥有该
-环境的较低层级，并给 profile 增加对应能力。
+环境的较低层级，并给 profile 变体增加对应能力。
 
-发布流程是单一 `release` profile + target。直接运行 `release` 是当前宿主上最完整的
-运行：Linux 上跑完整门禁 + 原生包；amd64 主机还跑交叉 `linux-arm64`（`gate` +
-`linux` + `linux-arm64`，arm64 主机省略 `linux-arm64`）；Windows 上先在 WSL 跑同样的
-Linux targets，再跑本机 `windows` 打包。`--target` 收窄到
-指定 target，只有包含 `gate` 时才跑门禁。`--gpu` 强制调度矩阵并要求 `gate`（Windows
-会转发给 WSL 门禁）。每个 target 覆盖的模块和证据见
+发布流程由三个 profile 组成：`gate`（正确性门禁，含 `platforms.linux` 和
+`platforms.windows`）、`install_smoke`（平台打包 + 真实安装/启动验收，含
+`platforms.linux` 和 `platforms.windows`）和 `release`（默认跨全平台组合二者）。
+直接运行 `release` 表示**全平台**：Windows 上先跑原生 Windows `gate` +
+`install_smoke`，再在 WSL 跑 Linux `gate` + `install_smoke`；Linux 主机无法提供
+原生 Windows 证据，默认 fail-closed 并提示使用 `release --platform linux`。
+`gate` 默认要求 GPU 资源，缺失时 preflight 失败并提示 `--skip-gpu`。每个 profile
+覆盖的模块和证据见
 [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) §3。
 
 ### 应用安装/准备验收
@@ -139,27 +156,87 @@ Linux targets，再跑本机 `windows` 打包。`--target` 收窄到
 - 失败信息必须包含命令、退出码和关键 stdout/stderr 尾部。
 - 启动进程的测试必须在 `finally`/fixture teardown 中停止进程。
 
-## 5. Profile 与能力
+## 5. Profile、平台变体与能力
 
 `tests/profiles.json` 有两个 map：
 
 - `modules`：命名的路径 glob（`gateway`、`scheduler`、`bundle`……）
-- `profiles`：环境要求 + `include`/`modules` 选择
+- `profiles`：profile 场景。每个 profile 声明 `platforms: {linux, windows}`；
+  每个变体声明自己的 `requires`、`budget_s` 以及选择项（`include`、`modules`、
+  `commands`、`steps`、`go_packages`、`gpu_block`……）。不存在隐式的顶层
+  `platform` 回退，也不自动委托 WSL。
 
-profile 也可以执行命令或步骤。每条命令/步骤是一个对象，包含 `name`、`run`、
-`timeout_s`、`expected_s`；release 步骤还必须声明 `outputs`。合并 target 后完全相同的
-`run` 会去重；runner 用这些声明做心跳、慢步骤告警和硬超时。
+Profile 角色：
+
+| Profile | 用途 | 平台变体 |
+|---|---|---|
+| `dev` | 快速 unit/contract 套件 | linux 与 windows；共享测试在两个平台都原生运行 |
+| `pr` | dev + 使用真实 dev 二进制的 integration | fixture 可移植的 linux 与 windows；剩余 Linux-only fixture 必须移植或由平台专属模块拥有 |
+| `heavy` | dev/pr + gateway/bundle E2E 与真实 Python infer | linux 与 windows；Windows 包含原生 Python infer E2E（`e2e/windows`） |
+| `gateway`、`scheduler`、`runtime`、`flashrt`、`flashhub`、`github` | 领域/模块 profile | 只有存在真实原生支持时才声明变体；未实现 Windows 变体时 preflight 直接失败 |
+| `desktop` | 桌面模块 | linux：`cargo test`；windows：`cargo test` + 真实 Windows UI Automation；声明的 GPU 默认必需，只能用 `--skip-gpu` 显式豁免 |
+| `gate` | 发布正确性门禁 | linux 与 windows；共享测试在两个 OS 各自原生运行；默认要求 GPU block |
+| `install_smoke` | 打包 + 真实安装/启动 smoke | linux 与 windows；按平台要求 root/admin |
+| `release` | `gate` + `install_smoke` 的组合 | 默认全平台（Windows 上原生 Windows + WSL Linux；Linux 主机 fail-closed 并提示 `--platform linux`） |
+| `bench`、`coverage` | 非门禁工具 | 按声明提供变体 |
+
+`windows-python` 取消。其中测试迁入 `dev`/`pr`/`heavy`/`runtime`/`gate` 的
+Windows 变体；`e2e/windows` 是原生 Windows 模块。不要新增 OS+语言拼接的 profile 名。
+
+### 选择规则
+
+- 默认：只选择 `platforms[host_os]`。
+- Windows 上 `--with-wsl` 额外在 WSL 中运行 `platforms.linux`。如果不存在原生
+  Windows 变体，则只运行 Linux 变体并明确说明；绝不把缺失的原生变体报告成通过了
+  Windows 覆盖。
+- Linux 上 `--with-wsl` 直接给出明确错误；Windows 证据必须在 Windows 主机获得。
+- 缺少变体时 preflight 失败并给出可操作提示，绝不自动回退 WSL。
+- 所有被选中的变体都必须通过。报告记录 OS/平台变体（`platform`、
+  `requested_platforms`、`wsl`），避免原生结果与 WSL 结果混淆。
+
+### 共享测试与平台排除
+
+对每个共享组件，与平台无关的测试集合必须同时包含在两个变体中。只有依赖 OS 专属
+设施（例如 `/proc`、systemd、ELF/`ldd`、POSIX shell fixture、Windows UI Automation）
+的测试才可以不进入某个变体。必须在所属变体补平台对应测试，或以显式 fail-closed
+错误标明能力不支持；不能以“Linux 已通过”为理由省略 Windows 测试。
+
+Go 测试用 `//go:build` 区分 OS 专属套件；共享包在支持的平台上都必须编译并运行其
+平台无关测试。Python 平台套件通过 tier/module 目录或声明的 module glob 选择，绝不
+使用 `pytest.skip`。
+
+### 能力块与显式豁免
+
+能力要求始终 fail-closed。profile 变体可以声明 `gpu_block`，包含仅 GPU 使用的
+`modules`/`include`/`commands` 以及 `requires: ["gpu"]`。声明了 `gpu_block` 的
+变体默认都要求该 block（当前为 `gate.platforms.linux`、`scheduler`、
+`desktop.platforms.windows`）：
+
+- 缺少 GPU（或其他必需能力）时 preflight 失败，并在适用时提示使用 `--skip-gpu`；
+- `--skip-gpu` 只豁免声明的 `gpu_block`：打印 warning、跳过该 block、继续执行所有
+  必需的非 GPU 测试/命令，并把豁免写入报告（`waivers.gpu`、被跳过的 block 名）；
+- 豁免后如果没有任何可执行测试，显式失败并提示 `profile has no non-GPU tests`；
+- 被豁免的 block 不是 `pytest.skip`；required 套件仍必须满足 `skipped == 0`。
+
+其他能力/模块豁免遵循同样显式、声明并记录的模式；绝不根据宿主探测自动跳过缺失
+能力。所有 profile、模块和 JSON 标识符使用 `snake_case`（`install_smoke`、
+`gpu_block`、`platforms`、`go_packages`……）。
+
+profile 还可以执行命令或步骤。每条命令/步骤是一个对象，包含 `name`、`run`、
+`timeout_s`、`expected_s`；release/install 步骤还必须声明 `outputs`。跨选中变体的
+完全相同的 `run` 会去重；runner 用这些声明做心跳、慢步骤告警和硬超时。
 
 新增环境能力时，在 `tests/support/capabilities.py` 增加检查（例如新的 GPU 厂商或
-外部服务），然后加入所有运行该测试的 profile。缺能力时 preflight 直接失败并给出
-修复提示。
+外部服务），然后加入所有运行该测试的 profile 变体。缺能力时 preflight 直接失败并
+给出修复提示。`test_extras` 必须覆盖已提交的 pytest 配置所需插件（`pytest`、
+`pytest-timeout` 以及进程内测试依赖）。
 
 每个能力探测都独立计时并有上限（`FLASHCLI_TEST_PROBE_TIMEOUT_S`、
-`FLASHCLI_TEST_INDEX_TIMEOUT_S`）。`go` 表示 **Go >= 1.24**（解析版本，不只查
-`which go`）；`python_index` 会探测实际使用的 `UV_DEFAULT_INDEX` / `UV_INDEX_URL` /
-`PIP_INDEX_URL`（也读取 `~/.flashcli/mirror.env`；默认 PyPI），索引配错或不可达会在测试
-开始前失败。`--check-env`
-打印带耗时的完整 preflight 表后退出；`--list-steps` 打印可执行计划且不要求环境就绪。
+`FLASHCLI_TEST_INDEX_TIMEOUT_S`）。`go` 表示 **Go >= 1.24**（解析版本，不只是
+`which go`）；`python_index` 会探测实际使用的 `UV_DEFAULT_INDEX` /
+`UV_INDEX_URL` / `PIP_INDEX_URL`（也读取 `~/.flashcli/mirror.env`；默认 PyPI），
+索引配错或不可达会在测试开始前失败。`--check-env` 打印带耗时的完整 preflight 表后
+退出；`--list-steps` 打印可执行计划且不要求环境就绪。
 
 禁止：
 
@@ -171,8 +248,9 @@ pytest.importorskip("fastapi")
 
 应该：
 
-- 把测试移到拥有该要求的模块/profile；或
-- 让 profile 声明该能力并在 preflight 失败。
+- 把测试移到拥有该要求的模块/profile 变体；或
+- 让 profile 变体声明该能力并在 preflight 失败；只有声明的显式豁免（例如
+  `--skip-gpu`）才能跳过对应能力块。
 
 ## 6. 新增测试检查清单
 
@@ -218,20 +296,23 @@ pytest.importorskip("fastapi")
 
 ## 9. 报告、耗时与命令
 
-每个 profile 写入：
+每个 profile 变体写入：
 
 ```text
-dist/test-reports/<profile>.xml   JUnit
-dist/test-reports/<profile>.json  profile、commit、要求、计数、耗时
-dist/test-reports/timings.jsonl   每次运行一行（所有 profile，成功和失败）
-dist/test-state/release.json      成功的 release 步骤记录（恢复状态）
+dist/test-reports/<profile>-<platform>.xml   单个平台变体的 JUnit
+dist/test-reports/<profile>-<platform>.json  变体、commit、要求、计数、耗时、豁免
+dist/test-reports/<profile>.json             所有选中变体的聚合结果
+dist/test-reports/timings.jsonl              每个变体每次运行一行（成功和失败）
+dist/test-state/release.json                 成功的 release/install 步骤记录（恢复状态）
 ```
 
-`release` 的 `<profile>` 是报告标签：默认运行或显式 `--target gate` 为 `release`；
-显式指定 target 时为 `release-<targets>`（例如 `release-linux` 或
-`release-linux-linux-arm64`）。
+例如 `gate-windows.json`、`gate-linux.json`（WSL 变体带 `"wsl": true`）、
+`release-windows.json`、`release-linux.json` 以及聚合的 `release.json`。报告记录
+`platform`、`requested_platforms`、`wsl`、`gpu_block` 状态和显式 `waivers`
+（例如 `--skip-gpu` 及被跳过的 block 名）。
 
-报告记录 `duration_s`、`steps`（名称、状态、退出码、耗时、声明产物）和 `phases`
+报告记录 `duration_s`、`platform`、`requested_platforms`、`wsl`、`waivers`、
+`steps`（名称、状态、退出码、耗时、声明产物）和 `phases`
 （`dev-bins`、`gofmt`、`pytest`、`go`、cargo 以及每个打包/构建步骤）。失败运行也会写
 报告和耗时行，并带上 `failed_phase`，因此慢的坏阶段同样可见；缺能力会写
 `failed_phase: "preflight"` 的 preflight 报告和带耗时的探测表。`pytest` 使用
@@ -272,24 +353,28 @@ commit + 工作树指纹、解析后的命令、相关 `FLASHCLI_*` 环境、宿
 ```bash
 bash scripts/test.sh dev --module models   # 或对应模块
 bash scripts/test.sh gateway               # 模块门禁
-bash scripts/test.sh scheduler
+bash scripts/test.sh scheduler             # 默认要求 GPU
+bash scripts/test.sh scheduler --skip-gpu  # 显式、可审计豁免
 bash scripts/test.sh pr                    # 合并前集成门禁
-bash scripts/test.sh release --check-env   # 只探测发布环境
-bash scripts/test.sh release --list-steps  # 打印可执行发布计划
-bash scripts/test.sh release               # 完整宿主发布：门禁 + 本机可用安装包
-bash scripts/test.sh release --target gate # 只跑门禁
-bash scripts/test.sh release --gpu         # 门禁 + 安装包，强制 GPU 矩阵
-bash scripts/test.sh release --target linux
-bash scripts/test.sh release --target windows
-bash scripts/test.sh release --fresh       # 全部重跑，忽略已保存结果
+python scripts/test.py gate                # 当前 OS 的正确性门禁
+python scripts/test.py gate --skip-gpu     # 只豁免 GPU block
+python scripts/test.py install_smoke       # 打包 + 真实安装 smoke
+python scripts/test.py gate --with-wsl     # Windows：原生 + WSL Linux 门禁
+python scripts/test.py release --check-env # 探测选中的发布环境
+python scripts/test.py release --list-steps
+python scripts/test.py release             # 全平台完整发布（Windows + WSL）
+python scripts/test.py release --platform linux   # Linux 主机显式局部发布
+python scripts/test.py release --fresh     # 全部重跑，忽略已保存结果
 ```
 
 不要每次改动都重跑 `release`。用 `--timings` 与之前的运行对比；如果简单改动让
 profile 明显变慢，先定位回退的阶段再合并。
 
-Windows 上要求 Linux 的 profile 会自动交给一次性 `flashserver_test_ubuntu24` WSL
-发行版（见 [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md)
-→ Windows 开发执行）。`desktop` 和 `bench` 保持原生。
+Windows 上 profile 默认运行原生 Windows 变体。`--with-wsl` 才会额外运行 WSL Linux
+变体；没有 Windows 变体的 profile 会 preflight 失败并给出提示，而不是静默跑 Linux。
+`desktop`、`gate`、`install_smoke`、`release` 和 `bench` 支持原生 Windows 执行（见
+[development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md)
+— Windows 开发执行）。
 
 不带参数的 `pytest` 只运行 `tests/unit`。开发时可以用
 `pytest tests/<path>` 跑单个文件，但它不能替代 profile 门禁。
@@ -315,6 +400,10 @@ go tool cover -func=dist/test-reports/go-cover.out
 | 共享 `~/.flashcli` 或固定端口 | 顺序依赖、flake、破坏性 |
 | 用 `time.sleep` 等就绪 | 慢且不稳定；应使用 readiness 探测 |
 | `unit` 里联网 | 不确定且慢 |
+| Windows 运行隐式回退 WSL | 把 Linux 证据报告成 Windows 证据 |
+| 用 Linux-only 通过替代 Windows 覆盖 | 共享源码仍包含 OS 分支 |
+| `windows-python` 这类 OS+语言 profile 名 | 割裂测试矩阵；应归入平台变体 |
+| 缺 GPU 时自动跳过而不是 fail-closed | 把必需能力变成隐藏 skip |
 | 有结构化字段却断言日志文本 | 脆弱且难以定位 |
 | 一个巨大 E2E 测试覆盖十个行为 | 失败无法定位回归 |
 | 把 helper 复制进测试文件 | 与共享 host 行为漂移 |
@@ -327,11 +416,12 @@ serve-host 推理门控时，需要同时具备四层：
 1. **分支单元测试**：每个决策和失败分支都有。
 2. **流程测试**：驱动真实转换（排队后释放、drain 后 resume、抢占后重启），
    不能只调用 helper。
-3. **真实 GPU 验收**：release `gate` 始终运行
-   `scripts/check_scheduler_coverage.py` 和调度 Go 测试；GPU + native ABI 满足时
-   还运行 `e2e/scheduler/**` 与 `tests/e2e/scheduler/scheduler_public.py`。
-   `release --gpu` 把矩阵和调度模块变为硬要求。本地运行
-   `bash scripts/test.sh scheduler`，包含同一覆盖率门禁和 scheduler profile。
+3. **真实 GPU 验收**：每个 `gate` 平台变体默认要求其 `gpu_block`：
+   `scripts/check_scheduler_coverage.py`、调度 Go 测试、`e2e/scheduler/**` 和
+   `tests/e2e/scheduler/scheduler_public.py`。缺 GPU 或 native ABI 时 preflight
+   失败并提示 `--skip-gpu`；传入 `--skip-gpu` 只豁免声明的 GPU block，并记录到
+   报告。本地 `python scripts/test.py scheduler` 遵循同样的 fail-closed 规则且接受
+   同样的显式豁免。
 4. **竞态与日志证明**：连续 3 次 `go test -race ./internal/server`，以及断言
    文档化 `sched` 事件/字段的测试。
 
@@ -369,7 +459,9 @@ serve-host 推理门控时，需要同时具备四层：
 ### 命令
 
 ```bash
-bash scripts/test.sh scheduler            # 覆盖率门禁 + 真实 GPU 矩阵
-go test -race -count=1 ./internal/server  # 连续运行 3 次
+python scripts/test.py scheduler              # 覆盖率门禁 + 真实 GPU 矩阵（默认要求 GPU）
+python scripts/test.py scheduler --skip-gpu   # 显式豁免；非 GPU 检查仍运行
+python scripts/test.py gate                   # 发布正确性门禁（默认要求 GPU）
+go test -race -count=1 ./internal/server      # 连续运行 3 次
 python scripts/check_scheduler_coverage.py
 ```

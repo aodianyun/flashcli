@@ -69,21 +69,26 @@ bash scripts/test.sh scheduler          # scheduler coverage gate + real GPU mat
 bash scripts/test.sh heavy              # + real gateway/bundle E2E
 bash scripts/test.sh flashhub           # live FlashHub/PyPI contracts
 bash scripts/test.sh github             # uv GitHub release fallback
-bash scripts/test.sh release            # full host release: gate + all host-applicable packages
-bash scripts/test.sh release --target gate         # gate only (full gate, all Go assets, staging, release install)
-bash scripts/test.sh release --gpu      # selected targets include gate; matrix + scheduler module required
-bash scripts/test.sh release --target linux        # Linux amd64 packages only
-bash scripts/test.sh release --target linux-arm64  # Linux arm64 packages only
-python scripts/test.py release          # Windows: Linux targets via WSL, then native windows
-python scripts/test.py release --target windows   # Windows: native package only
+python scripts/test.py gate             # current-OS correctness gate (GPU required by default)
+python scripts/test.py gate --skip-gpu  # explicit, recorded GPU waiver
+python scripts/test.py gate --with-wsl  # Windows: native Windows + WSL Linux gate
+python scripts/test.py install_smoke    # package + real install/startup smoke
+python scripts/test.py release          # all platforms (Windows + WSL; Linux host fails closed)
+python scripts/test.py release --platform linux   # Linux host explicit partial release
+python scripts/test.py release --platform windows
 bash scripts/test.sh coverage           # Go coverage report for review
-bash scripts/test.sh desktop            # Windows UI Automation
+bash scripts/test.sh desktop            # Linux cargo test; Windows cargo test + real UI Automation
 ```
 
-`tests/profiles.json` is the single source of truth for profile requirements and
-module selection. A selected test that cannot run fails the profile; it is never
-silently skipped. `scripts/verify_e2e.sh` remains a compatibility wrapper
-(`pr`, `--heavy` → `heavy`, `--heavy --network` → `release`).
+`tests/profiles.json` is the single source of truth for profile scenarios and
+their `platforms.linux` / `platforms.windows` variants. A selected test that
+cannot run fails the profile; it is never silently skipped. Linux evidence never
+substitutes for Windows evidence, and on Windows `--with-wsl` explicitly adds
+the Linux variant. `scripts/verify_e2e.sh` remains a compatibility wrapper
+(`pr`, `--heavy` → `heavy`, `--heavy --network` → `release --platform linux`).
+The old `--target`, `--gpu`, and `windows-python` forms were removed; use
+`gate`/`install_smoke`/`release --platform`, `--skip-gpu`, and the profile
+Windows variants respectively.
 
 `scripts/build_go.sh` is **release-only** (Linux amd64/arm64 + Windows assets for `flashcli`, `flashserver`, `flashserver-agent`, and `flashserver-setup`);
 do not use it just to run tests. Profiles that use dev binaries refuse `dist/go`
@@ -241,21 +246,13 @@ Host releases are **incremental**: keep every published release and tag; remove 
 
 1. Bump `[project].version` in `pyproject.toml` (the single source), `version` in `desktop/Cargo.toml` (three-part prefix, e.g. `1.0.9`), and `info.version` in `go/internal/server/openapi.yaml` on a release branch; commit (`chore(release): bump version to X`) and merge it into `dev` through a PR. The bump must be on `origin/dev` before the gate. Packaging fails if the desktop prefix diverges, and `tests/unit/server/test_version_sync.py` fails if the OpenAPI version does. The host version is `X.Y.Z.YYYYMMDD` (no dots in the date); the release tag is `v<version>` (e.g. `v1.0.9.20261120`).
 2. Check the live FlashHub/PyPI contracts on `dev`: `bash scripts/test.sh flashhub`.
-3. **Gate on the `dev` tip.** Run `bash scripts/test.sh release` (the wrapper form is `bash scripts/verify_e2e.sh --heavy --network`); it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, and `skipped=0`. The runner fetches `origin/dev` first and refuses to start unless the gate commit is reachable from it: a local or unpushed tip must be merged through a PR first. The `release` profile is one profile: plain `release` runs the full host gate plus every host-applicable package target (on Linux amd64 `gate` + `linux` + `linux-arm64`, on Linux arm64 `gate` + `linux`; on Windows the Linux targets run in WSL, then the native `windows` package). The `gate` target covers unit/contract/integration, `e2e/gateway`, `e2e/bundle`, `e2e/flashhub`, `tests/release`, all Go packages, **always runs `scripts/check_scheduler_coverage.py`** (100% scheduler-critical coverage), and **auto-runs the real GPU scheduler matrix plus `e2e/scheduler` when `nvidia-smi` sees a GPU and the host ABI can load the public bundles**. Without a GPU it prints a hint and runs the non-GPU gate; `bash scripts/test.sh release --gpu` makes the GPU matrix **and the scheduler module** hard requirements (the selected targets must include `gate`) and must be used for scheduler/gateway placement changes. `--target` narrows to exactly the named target(s); an explicit package target does not run the gate unless `gate` is included, and it does not replace the gate. If the gate fails, fix on `dev` through a PR and repeat — `main` must never point at an unvalidated commit. Run the checked-in command unchanged: do not inject environment variables, alternate git remotes, test selectors, pre-seeded caches, or host-specific overrides to make the gate pass; fix the host or the test instead.
+3. **Gate on the `dev` tip.** On a Windows release host with WSL run `python scripts/test.py release` (all platforms). On a Linux host, plain `release` fails closed; run the explicit partial command `python scripts/test.py release --platform linux` (the compatibility wrapper `bash scripts/verify_e2e.sh --heavy --network` maps to this Linux-only form; it cannot replace Windows evidence). The gate must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, `skipped=0`, and strict zero-skip gate entries for both `linux` and `windows`. The runner fetches `origin/dev` first and refuses to start unless the gate commit is reachable from it: a local or unpushed tip must be merged through a PR first. `gate` and `install_smoke` are standalone profiles with Linux and Windows variants; `release` composes both across platforms. The Linux `gate` variant covers unit/contract/integration, `e2e/gateway`, `e2e/bundle`, `e2e/flashhub`, `tests/release`, all Go packages, **always runs `scripts/check_scheduler_coverage.py`** (100% scheduler-critical coverage), and requires its declared `gpu_block` (real GPU scheduler matrix plus `e2e/scheduler`). Every GPU-dependent profile fails closed when the GPU/native ABI is missing; pass `--skip-gpu` only as an explicit, recorded waiver (never as GPU evidence). The Windows `gate` variant runs all Windows-runnable shared tests plus native Python infer E2E, Windows Go packages, fail-closed lanes, and `cargo test`. If the gate fails, fix on `dev` through a PR and repeat — `main` must never point at an unvalidated commit. Run the checked-in command unchanged: do not inject environment variables, alternate git remotes, test selectors, pre-seeded caches, or host-specific overrides to make the gate pass; fix the host or the test instead.
 4. **Fast-forward `main`** to that commit: `git switch main && git pull --ff-only origin main && git merge --ff-only dev && git push origin main`. Do not create the tag here: `release_go.sh --upload` (step 7) creates and pushes the annotated tag from `--notes-file`. Never squash or merge-commit into `main`.
 5. From `main`, verify packaging and build the installers.
-   On Linux, plain `bash scripts/test.sh release` runs the gate and both Linux package
-   targets in one pass; the explicit commands below narrow the run to packaging only.
-   `python scripts/test.py release` on Windows first runs the Linux targets in WSL, then
-   builds the `windows` package target (the desktop Inno installer) and writes
-   `dist/windows-package.json` evidence (`--target windows` is the native-only form).
-   `bash scripts/test.sh release --target linux`
-   on Ubuntu 22.04 builds the Linux desktop/embed packages and writes
-   `dist/linux-package.json`; `bash scripts/test.sh release --target linux-arm64` builds
-   the arm64 desktop/embed packages and writes `dist/linux-package-arm64.json`.
-   Release targets pass install smoke by default: Linux amd64 and Windows install/verify
-   the packages (run as root/elevated). The arm64 cross target records package inspection
-   only because it cannot install on an amd64 host.
+   On Windows, plain `python scripts/test.py release` runs both platforms' `gate` and `install_smoke`; `python scripts/test.py install_smoke` builds/verifies packages without re-running the gate.
+   On a Linux 22.04 host run `python scripts/test.py install_smoke` for Linux packages only.
+   Windows `install_smoke` builds the desktop Inno installer and host-embed zip and writes `dist/windows-package.json`; Linux `install_smoke` writes `dist/linux-package.json` and, on amd64, `dist/linux-package-arm64.json` for the cross arm64 package.
+   Install smoke is mandatory: Linux amd64 and Windows install/verify the packages (run as root/elevated). The arm64 cross package records package inspection only because it cannot install on an amd64 host.
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
 6. Write the release notes to an **untracked file** (for example `dist/release-notes.md`) per the standard below; never commit them. `release_go.sh --upload --notes-file <file>` uses the same text for the annotated tag body, GitHub, and Gitee.
