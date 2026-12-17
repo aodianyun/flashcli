@@ -37,9 +37,12 @@ short: `FLASHCLI_TEST_WSL_ROOT` (reusable cache root, default `D:/WSL`),
 `FLASHCLI_TEST_WSL_RESET`, `FLASHCLI_TEST_WSL_ROOTFS`,
 `FLASHCLI_TEST_WSL_ROOTFS_SHA256`, `FLASHCLI_TEST_WSL_PACKAGE_DISTRO`,
 `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`, `FLASHCLI_ACCEPTANCE_HOME` (reusable
-cache root, default `dist/cache/acceptance`), `FLASHCLI_ALLOW_HOST_WSL`,
-`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`, `FLASHCLI_ALLOW_HOST_DESKTOP`,
-`FLASHCLI_DISPOSABLE_HOST`, and `FLASHCLI_TEST_HEARTBEAT_S`. Reusable large
+cache root, default `dist/cache/acceptance`), `FLASHCLI_SCHEDULER_HOME`
+(real-GPU scheduler acceptance home, default
+`<FLASHCLI_ACCEPTANCE_HOME>/scheduler`; forwarded into WSL gate runs),
+`FLASHCLI_ALLOW_HOST_WSL`, `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`,
+`FLASHCLI_ALLOW_HOST_DESKTOP`, `FLASHCLI_DISPOSABLE_HOST`, and
+`FLASHCLI_TEST_HEARTBEAT_S`. Reusable large
 resources (weights, prepared bundles/models, toolchains, rootfs/golden images)
 may be prepared in cache roots and copied/linked into a disposable environment;
 mutable state is reset per test/run and cleanup is mandatory on success,
