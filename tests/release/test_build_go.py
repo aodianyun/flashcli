@@ -29,11 +29,13 @@ from support.paths import ROOT
 
 GO_TARGETS = "linux/amd64 linux/arm64"
 SETUP_WINDOWS_TARGETS = "windows/amd64"
-# Everything build_go.sh produces for the packages. Only the CLI binary is
+WINDOWS_CLI_TARGETS = "windows/amd64"
+# Everything build_go.sh produces for the packages. Only CLI binaries are
 # published standalone; the runtime binaries travel inside the packages.
 GO_BUILD_ASSETS = [
     "flashcli-linux-amd64",
     "flashcli-linux-arm64",
+    "flashcli-windows-amd64.exe",
     "flashserver-linux-amd64",
     "flashserver-linux-arm64",
     "flashserver-agent-linux-amd64",
@@ -50,6 +52,7 @@ PUBLISHED_ASSETS = [
     "flashcli-desktop-setup-windows-amd64.exe",
     "flashcli-linux-amd64",
     "flashcli-linux-arm64",
+    "flashcli-windows-amd64.exe",
     "flashserver-embed-linux-amd64.tar.gz",
     "flashserver-embed-linux-arm64.tar.gz",
     "flashserver-embed-windows-amd64.zip",
@@ -75,6 +78,7 @@ def _release_env(**overrides: str) -> dict[str, str]:
     env = dict(
         os.environ,
         FLASHCLI_GO_TARGETS=GO_TARGETS,
+        FLASHCLI_WINDOWS_CLI_TARGETS=WINDOWS_CLI_TARGETS,
         FLASHCLI_SETUP_WINDOWS_TARGETS=SETUP_WINDOWS_TARGETS,
     )
     env.update(overrides)
@@ -129,7 +133,9 @@ def test_release_build_publishes_only_the_cli_binaries(release_assets: ReleaseAs
         for path in stage.iterdir()
         if path.is_file() and path.name not in ("sha256sums.txt", "release.json")
     )
-    expected = ["flashcli-linux-amd64", "flashcli-linux-arm64"]
+    expected = sorted(
+        ["flashcli-linux-amd64", "flashcli-linux-arm64", "flashcli-windows-amd64.exe"]
+    )
     assert names == expected, names
     assert (stage / "sha256sums.txt").is_file()
     assert (stage / "release.json").is_file()
@@ -143,10 +149,17 @@ def test_release_build_publishes_only_the_cli_binaries(release_assets: ReleaseAs
         assert sums[name] == _sha256(path), f"sha256 mismatch: {name}"
         assert release_assets.version.encode() in path.read_bytes(), f"missing injected version: {name}"
         data = path.read_bytes()
-        assert data[:4] == b"\x7fELF", f"{name} is not an ELF executable"
-        machine = struct.unpack_from("<H", data, 18)[0]
-        want = 62 if name.endswith("amd64") else 183
-        assert machine == want, f"{name} ELF machine {machine} != {want}"
+        if name.endswith(".exe"):
+            assert data[:2] == b"MZ", f"{name} is not a PE executable"
+            pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+            assert data[pe_offset : pe_offset + 4] == b"PE\0\0", f"{name} missing PE header"
+            machine = struct.unpack_from("<H", data, pe_offset + 4)[0]
+            assert machine == 0x8664, f"{name} PE machine {machine:#x} != amd64"
+        else:
+            assert data[:4] == b"\x7fELF", f"{name} is not an ELF executable"
+            machine = struct.unpack_from("<H", data, 18)[0]
+            want = 62 if name.endswith("amd64") else 183
+            assert machine == want, f"{name} ELF machine {machine} != {want}"
 
     flashcli = _run([str(stage / "flashcli-linux-amd64"), "version"], _release_env())
     assert flashcli.returncode == 0, flashcli.stderr
@@ -670,6 +683,7 @@ def test_release_go_linux_only_ignores_windows_assets(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert (stage / "flashcli-desktop-linux-amd64.deb").is_file()
     assert not (stage / "flashcli-desktop-setup-windows-amd64.exe").exists()
+    assert not (stage / "flashcli-windows-amd64.exe").exists()
 
 
 def test_release_go_only_skips_platform_packages(tmp_path: Path) -> None:
@@ -690,6 +704,7 @@ def test_release_go_only_skips_platform_packages(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert (stage / "flashcli-linux-amd64").is_file()
+    assert (stage / "flashcli-windows-amd64.exe").is_file()
     assert not (stage / "flashserver-linux-amd64").exists()
     assert not (stage / "flashcli-desktop-linux-amd64.deb").exists()
     assert not (stage / "flashcli-desktop-setup-windows-amd64.exe").exists()

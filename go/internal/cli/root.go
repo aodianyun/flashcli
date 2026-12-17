@@ -20,6 +20,7 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/native"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/pythonprovision"
+	"github.com/aodianyun/flashcli/go/internal/selfupdate"
 	"github.com/aodianyun/flashcli/go/internal/uv"
 	"github.com/aodianyun/flashcli/go/internal/venv"
 	"github.com/aodianyun/flashcli/go/internal/version"
@@ -186,6 +187,9 @@ func bundleValidateCmd() *cobra.Command {
 
 // Main runs the CLI and returns a process exit code.
 func Main(args []string) int {
+	if exe, err := selfupdate.Executable(); err == nil {
+		selfupdate.CleanupOld(exe)
+	}
 	venv.LoadInstallEnv()                   // apply ~/.flashcli/install.env (bundle source)
 	_ = venv.PinInstallRef(version.Version) // keep a release install pinned to its tag
 	mirror.Apply()                          // apply ~/.flashcli/mirror.env + mirror defaults
@@ -196,6 +200,10 @@ func Main(args []string) int {
 		var ee *exitError
 		if errors.As(err, &ee) {
 			return ee.code
+		}
+		var coder interface{ ExitCode() int }
+		if errors.As(err, &coder) {
+			return coder.ExitCode()
 		}
 		if errors.Is(err, ErrFailed) {
 			return 1

@@ -35,6 +35,8 @@
 #
 # Environment:
 #   FLASHCLI_RELEASE_TARGET      Target branch (default main).
+#   FLASHCLI_GO_TARGETS          Linux packaging/CLI targets (default linux/amd64 linux/arm64).
+#   FLASHCLI_WINDOWS_CLI_TARGETS Windows CLI targets (default windows/amd64).
 #   FLASHCLI_WINDOWS_INSTALLER   Same as --windows-installer.
 #   FLASHCLI_WINDOWS_EMBED       Same as --windows-embed.
 #   FLASHCLI_LINUX_PACKAGES      Colon-separated list; same as repeated --linux-package.
@@ -45,6 +47,7 @@
 #
 # Published assets (dist/release/v<version>/):
 #   flashcli-linux-<arch>                    (CLI binary)
+#   flashcli-windows-<arch>.exe              (CLI binary)
 #   flashcli-desktop-linux-<arch>.deb        (Linux desktop + shared runtime)
 #   flashcli-desktop-setup-windows-amd64.exe (Windows desktop installer)
 #   flashserver-embed-linux-<arch>.tar.gz    (third-party host-embed package)
@@ -78,9 +81,9 @@ STAGE_OVERRIDE=""
 
 die() { echo "error: $*" >&2; exit 1; }
 
-# require_e2e_gate refuses to publish without a full acceptance run for this
-# exact commit. `bash scripts/test.sh release` (full host gate) and
-# `scripts/verify_e2e.sh --heavy --network` both write the marker.
+# require_e2e_gate refuses to publish without full all-platform acceptance
+# evidence for this exact commit: a strict, zero-skip gate result for both
+# Linux and Windows plus matching install-smoke package evidence.
 require_e2e_gate() {
   if [ "${FLASHCLI_SKIP_E2E_GATE:-0}" = "1" ]; then
     echo "[i] acceptance gate skipped (FLASHCLI_SKIP_E2E_GATE=1; tests only)"
@@ -89,13 +92,32 @@ require_e2e_gate() {
   local marker="$ROOT/dist/e2e-pass.json"
   local head
   head="$(git -C "$ROOT" rev-parse HEAD)"
-  [ -f "$marker" ] || die "no acceptance evidence: run 'bash scripts/test.sh release' (full host gate) or 'bash scripts/verify_e2e.sh --heavy --network' on this commit"
-  "$PY_BIN" -c 'import json,sys
-d=json.load(open(sys.argv[1]))
-sys.exit(0 if d.get("commit")==sys.argv[2] and d.get("heavy") and d.get("network") and d.get("strict") is True and int(d.get("skipped", -1))==0 else 1)' \
-    "$marker" "$head" \
-    || die "acceptance evidence in $marker is stale or incomplete (need a strict, zero-skip full release gate including 'gate' for $head)"
-  echo "[ok] full acceptance gate ($head)"
+  [ -f "$marker" ] || die "no acceptance evidence: run 'python scripts/test.py release' on a Windows host with WSL (or explicitly run gate + install_smoke for both platforms on this commit)"
+  "$PY_BIN" - "$marker" "$head" <<'PY' \
+    || die "acceptance evidence in $marker is stale or incomplete (need a strict, zero-skip gate result for both Linux and Windows on $head)"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+head = sys.argv[2]
+platforms = d.get("platforms") if isinstance(d.get("platforms"), dict) else {}
+ok_platforms = {"linux", "windows"} <= set(platforms)
+ok_records = ok_platforms and all(
+    isinstance(platforms[name], dict)
+    and platforms[name].get("ok") is True
+    and platforms[name].get("strict") is True
+    and int(platforms[name].get("skipped", -1)) == 0
+    for name in ("linux", "windows")
+)
+ok = (
+    d.get("commit") == head
+    and d.get("heavy") is True
+    and d.get("network") is True
+    and d.get("strict") is True
+    and int(d.get("skipped", -1)) == 0
+    and ok_records
+)
+sys.exit(0 if ok else 1)
+PY
+  echo "[ok] full all-platform acceptance gate ($head)"
 }
 
 usage() {
@@ -175,6 +197,40 @@ if [ "$NO_BUILD" != "1" ]; then
   bash "$ROOT/scripts/build_go.sh" "$OUT"
 fi
 
+cli_asset_name() {
+  local target="$1" goos goarch name
+  goos="${target%%/*}"
+  goarch="${target##*/}"
+  name="flashcli-${goos}-${goarch}"
+  if [ "$goos" = "windows" ]; then name="${name}.exe"; fi
+  printf '%s\n' "$name"
+}
+
+# CLI binaries selected by --linux-only / --windows-only / --go-only / default.
+desired_cli_targets() {
+  local target
+  case "$ONLY" in
+    linux)
+      for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
+        if [ "${target%%/*}" = "linux" ]; then printf '%s\n' "$target"; fi
+      done
+      ;;
+    windows)
+      for target in ${FLASHCLI_WINDOWS_CLI_TARGETS:-windows/amd64}; do
+        if [ -n "$target" ]; then printf '%s\n' "$target"; fi
+      done
+      ;;
+    *)
+      for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
+        if [ "${target%%/*}" = "linux" ]; then printf '%s\n' "$target"; fi
+      done
+      for target in ${FLASHCLI_WINDOWS_CLI_TARGETS:-windows/amd64}; do
+        if [ -n "$target" ]; then printf '%s\n' "$target"; fi
+      done
+      ;;
+  esac
+}
+
 discover_linux() {
   local arch name
   for arch in amd64 arm64; do
@@ -216,12 +272,10 @@ if [ "$AUTO_ASSETS" = "1" ]; then
   if [ "$ALLOW_PARTIAL" != "1" ]; then
     missing=()
     go_assets=()
-    # Honor FLASHCLI_GO_TARGETS instead of always requiring both Linux arches.
-    for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
-      go_os="${target%%/*}"
-      go_arch="${target##*/}"
-      [ "$go_os" = "linux" ] || continue
-      go_assets+=("flashcli-${go_os}-${go_arch}")
+    # Honor FLASHCLI_GO_TARGETS / FLASHCLI_WINDOWS_CLI_TARGETS instead of
+    # always requiring both Linux arches plus the Windows CLI.
+    for target in $(desired_cli_targets); do
+      go_assets+=("$(cli_asset_name "$target")")
     done
     for name in "${go_assets[@]}"; do
       [ -f "$OUT/$name" ] || missing+=("$OUT/$name")
@@ -266,13 +320,11 @@ if [ -z "$WINDOWS_INSTALLER" ] && [ -n "${FLASHCLI_WINDOWS_INSTALLER:-}" ]; then
   WINDOWS_INSTALLER="$FLASHCLI_WINDOWS_INSTALLER"
 fi
 # Publish stable, unversioned names so releases/latest/download/<name> always
-# works; the release tag carries the version. Only the CLI binary is published
+# works; the release tag carries the version. Only CLI binaries are published
 # standalone; the runtime binaries travel inside the desktop/embed packages.
-for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
-  # Only the Linux CLI is a published asset; other GOOS values are build inputs.
-  [ "${target%%/*}" = "linux" ] || continue
-  name="flashcli-${target%%/*}-${target##*/}"
-  [ -f "$OUT/$name" ] || continue
+for target in $(desired_cli_targets); do
+  name="$(cli_asset_name "$target")"
+  [ -f "$OUT/$name" ] || die "missing CLI asset: $OUT/$name (run scripts/build_go.sh)"
   cp "$OUT/$name" "$STAGE/$name"
 done
 if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_INSTALLER" ]; then
@@ -287,10 +339,10 @@ if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_INSTALLER" ]; then
     die "neither sha256sum nor shasum is available"
   fi
   EVIDENCE="${FLASHCLI_WINDOWS_EVIDENCE:-$ASSET_ROOT/windows-package.json}"
-  [ -f "$EVIDENCE" ] || die "missing Windows package evidence: $EVIDENCE (run 'python scripts/test.py release --target windows')"
+  [ -f "$EVIDENCE" ] || die "missing Windows package evidence: $EVIDENCE (run 'python scripts/test.py install_smoke' on Windows)"
   [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
   "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_ASSET" "$win_sha" "$UPLOAD" <<'PY' \
-    || die "Windows package evidence does not match $WIN_ASSET or lacks install smoke (rerun release --target windows)"
+    || die "Windows package evidence does not match $WIN_ASSET or lacks install smoke (rerun install_smoke on Windows)"
 import json, sys
 record = json.load(open(sys.argv[1], encoding="utf-8"))
 ok = (
@@ -319,7 +371,7 @@ if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_EMBED" ]; then
   [ -f "$EVIDENCE" ] || die "missing Windows package evidence: $EVIDENCE"
   [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
   "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_EMBED_ASSET" "$win_embed_sha" <<'PY' \
-    || die "Windows package evidence does not match $WIN_EMBED_ASSET (rerun release --target windows)"
+    || die "Windows package evidence does not match $WIN_EMBED_ASSET (rerun install_smoke on Windows)"
 import json, sys
 record = json.load(open(sys.argv[1], encoding="utf-8"))
 embed = record.get("embed") or {}
@@ -384,7 +436,7 @@ for path in paths:
             sys.exit(1)
 PY
   elif [ "$UPLOAD" = "1" ]; then
-    die "missing Linux package evidence: $LINUX_EVIDENCE (run release --target linux)"
+    die "missing Linux package evidence: $LINUX_EVIDENCE (run install_smoke on Linux/22.04)"
   else
     echo "[i] Linux package evidence not found; staging only: $LINUX_EVIDENCE"
   fi
