@@ -44,7 +44,7 @@ skip；不在选中变体中的测试**不收集**。Linux 通过不能替代 Wi
 | root / 管理员 shell | `install_smoke` 和 release/install 步骤在 Linux 需要 root；Windows 安装 smoke 需要管理员 shell。WSL 默认以 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。 |
 | NVIDIA GPU | 默认是 `gate`、`scheduler`、`desktop` 及其他声明 `gpu_block` 变体的必需能力；缺失时 preflight 失败，除非显式传 `--skip-gpu`。 |
 | 网络 | `flashhub`、`gate`、`install_smoke` 及访问 FlashHub/PyPI 的 release 运行需要。 |
-| 测试缓存 / 一次性环境 | 大体积固定资源（权重、准备好的 bundle/模型、工具链、uv 缓存、干净 rootfs/黄金 VM 镜像）可预置在 `dist/` 或配置的缓存根（`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`）中，并通过链接/复制/overlay 注入一次性环境。会修改资源的流程先复制；清理在成功、失败和超时都必须执行（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 一次性环境与大体积资源缓存）。 |
+| 测试缓存 / 一次性环境 | 复用已准备环境/工具链/venv/发行版/VM 基础并缓存耗时大项；大体积固定资源（权重、准备好的 bundle/模型、wheel/uv 缓存、干净 rootfs/黄金 VM 镜像）可预置在 `dist/` 或配置的缓存根（`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`）中，并通过链接/复制/overlay 注入一次性环境。会修改资源的流程先复制；清理只删除本次运行状态/overlay，且在成功、失败和超时都必须执行（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 一次性环境与大体积资源缓存）。 |
 
 提升权限只在流程入口（外层 runner/wrapper）**获取一次**，并持续持有到流程结束；
 子步骤继承提升令牌，不得再次提示（`RunAs`/`sudo`/UAC）、中途重新提权或留下特权
@@ -284,12 +284,18 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 - `FLASHCLI_ACCEPTANCE_HOME` 复用 venv/uv 缓存（默认 `/tmp/flashcli-acceptance`）。
   它是缓存根：每个测试可变的 `FLASHCLI_HOME` 仍必须是测试自有的临时目录，测试不得在
   共享缓存中留下可变状态。
-- 大体积不可变测试资源（模型权重、准备好的 bundle/模型缓存、工具链、干净 rootfs/
-  黄金 VM 镜像）应一次性准备在缓存目录（`dist/...`、`FLASHCLI_TEST_WSL_ROOT` 或
-  acceptance home）中，避免每次重跑重新下载。一次性环境可以通过符号链接/junction、
-  bind、硬链接/reflink、overlay 或复制从缓存初始化；会修改资源的测试（缺权重重拉、
-  resync、unload、应用安装、缓存修复）必须修改一次性环境内的副本。清理必须对链接
-  安全，不能删除规范缓存。
+- 优先复用已准备测试环境和昂贵构建产物，而不是每个测试/每次运行重建：session/profile
+  一次性准备好工具链、venv、daemon 基础环境、WSL 发行版模板或 VM 基础，每个测试只
+  重置廉价可变层（临时 home/日志/端口/overlay）。耗时大项（模型权重、准备好的 bundle/
+  模型缓存、torch/CUDA/Python wheel、uv 缓存、Go/Rust 构建缓存、干净 rootfs/黄金 VM
+  镜像、安装器工具链）应一次性准备在缓存目录（`dist/...`、`FLASHCLI_TEST_WSL_ROOT`
+  或 acceptance home）中，避免每次重跑重新下载/构建。一次性环境可以通过符号链接/
+  junction、bind、硬链接/reflink、overlay 或复制从缓存初始化；会修改资源的测试
+  （缺权重重拉、resync、unload、应用安装、缓存修复）必须修改一次性环境内的副本。
+  缓存条目按 revision/ABI/工具链/校验和寻址，仅在输入变化时失效；清理/重置必须对
+  链接安全，只删除本次运行状态，不能删除规范缓存或可复用基础环境。缓存的产物/结果
+  不能替代从当前工作树构建发布产物或执行测试；`--fresh` 重置步骤/一次性状态，除非
+  明确请求缓存刷新，否则不删除昂贵的共享资源缓存。
 - `FLASHCLI_TEST_PROBE_TIMEOUT_S`、`FLASHCLI_TEST_INDEX_TIMEOUT_S`、
   `FLASHCLI_TEST_SLOW_PROBE_S`、`FLASHCLI_TEST_HEARTBEAT_S` 调整 preflight 与步骤
   可见性。`python_index` 探测实际使用的 PyPI 索引，镜像配错会在 preflight 失败，
@@ -353,7 +359,7 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 - [ ] 发布/打包变更在对应平台变体运行 `gate` 与 `install_smoke`；Windows 上如果改动
       影响共享代码，用 `--with-wsl` 追加 Linux 覆盖。
 - [ ] 每个行为变更都更新了权威文档与中文镜像（documentation_standard §7）；删除的端点返回 404。
-- [ ] 新增/修改的测试在一次性或隔离环境中运行，大体积固定资源来自准备缓存且未被原地修改，清理覆盖成功/失败/超时且没有宿主可见残留。
+- [ ] 新增/修改的测试在一次性或隔离环境中运行，复用已准备环境和缓存中的大体积固定资源且不原地修改，不每个测试/每次运行重建昂贵初始化，清理覆盖成功/失败/超时且没有宿主可见残留。
 - [ ] 没有提交过期的 `dist/go` 二进制、密钥、权重或构建产物。
 - [ ] 提交是按逻辑拆分的 Conventional Commits；分支已 rebase 到 `dev`。
 - [ ] 文档链接可解析，新文档已加入 `docs/README.md` 索引。

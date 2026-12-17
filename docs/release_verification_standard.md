@@ -216,16 +216,23 @@ environments and large-resource caches):
   fail fast when called non-elevated; they never re-prompt. On exit the elevated
   process ends and no privileged background service remains.
 
-- **Large fixed resources may be cached, not rebuilt.** Model weights, prepared
-  bundles/model caches, toolchains, uv caches, clean rootfs tarballs, golden
-  VHDX/VM images, and installers may be prepared ahead of time under `dist/`
-  (for example `dist/cache/...`) or configured cache roots such as `D:\WSL`
-  (`FLASHCLI_TEST_WSL_ROOT`). Disposable environments seed from them via
-  link/junction, bind, hardlink/reflink, overlay, or golden-image copy. Cache
-  entries are immutable inputs: tests that mutate weights or caches (missing-
-  weight pull, resync, unload, app install/repair) must operate on a copy inside
-  the disposable environment. Cleanup must be link-safe and never delete the
-  canonical cache.
+- **Reuse prepared environments and cache expensive setup.** Model weights,
+  prepared bundles/model caches, torch/CUDA/Python wheels, uv/pip and
+  Go/Rust caches, clean rootfs tarballs, prepared WSL distro templates, golden
+  VHDX/VM images, and installer toolchains should be prepared once and reused;
+  do not redownload/rebuild them per test, per flow, or on every rerun. Store
+  them under `dist/` (for example `dist/cache/...`) or configured cache roots
+  such as `D:\WSL` (`FLASHCLI_TEST_WSL_ROOT`), keyed by revision/ABI/toolchain/
+  checksum and invalidated only when inputs change. Disposable environments seed
+  from them via link/junction, bind, hardlink/reflink, overlay, or golden-image
+  copy, and reset only the cheap per-run layer. Cache entries are immutable
+  inputs: tests that mutate weights or caches (missing-weight pull, resync,
+  unload, app install/repair) must operate on a copy inside the disposable
+  environment. Cleanup must be link-safe, remove per-run state/overlays, and
+  never delete the canonical cache or reusable base environment. Cache hits
+  never replace building real release artifacts from the current tree or
+  executing every selected test; `--fresh` clears step/disposable state, not
+  expensive resource caches unless a cache refresh is explicitly requested.
 
 - On Windows, the full `release` Linux half and explicit `--with-wsl` runs use
   the disposable test distro selected by `FLASHCLI_WSL_DISTRO`. When unset, the

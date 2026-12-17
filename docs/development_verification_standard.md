@@ -49,7 +49,7 @@ WSL fallback. Profile names and JSON keys are `snake_case`.
 | root / elevated shell | `install_smoke` and release/install steps on Linux need root; Windows install smoke needs an elevated shell. WSL runs as root by default (`FLASHCLI_WSL_USER` overrides). |
 | NVIDIA GPU | Required by default for `gate`, `scheduler`, `desktop`, and other variants declaring a `gpu_block`; missing fails preflight unless `--skip-gpu` is explicitly passed. |
 | Network | Required for `flashhub`, `gate`, `install_smoke`, and release runs that access FlashHub/PyPI. |
-| Test caches / disposable environments | Large fixed resources (weights, prepared bundles/models, toolchains, uv caches, clean rootfs/golden VM images) may be pre-populated in cache directories such as `dist/` or configured roots (`FLASHCLI_TEST_WSL_ROOT`, `FLASHCLI_ACCEPTANCE_HOME`) and seeded into disposable environments via link/copy/overlay. Mutating flows copy first; cleanup is mandatory on success, failure, and timeout (see [testing_standard.md](testing_standard.md) → Disposable environments). |
+| Test caches / disposable environments | Reuse prepared environments/toolchains/venvs/distros/VM bases and cache expensive artifacts; large fixed resources (weights, prepared bundles/models, wheels/uv caches, clean rootfs/golden VM images) may be pre-populated in `dist/` or configured roots (`FLASHCLI_TEST_WSL_ROOT`, `FLASHCLI_ACCEPTANCE_HOME`) and seeded into disposable environments via link/copy/overlay. Mutating flows copy first; cleanup removes only per-run state/overlays and is mandatory on success, failure, and timeout (see [testing_standard.md](testing_standard.md) → Disposable environments). |
 
 Elevation is acquired **once** at the flow entry (outer runner/wrapper) and held
 until that flow exits; child steps inherit the elevated token and must not
@@ -314,14 +314,24 @@ part of the change.
   `/tmp/flashcli-acceptance`). It is a cache root: per-test mutable
   `FLASHCLI_HOME` must still be a test-owned temp directory, and tests must not
   leave mutable state in the shared cache.
-- Large immutable test resources (model weights, prepared bundles/model caches,
-  toolchains, clean rootfs/golden VM images) should be prepared once in a cache
-  directory (`dist/...`, `FLASHCLI_TEST_WSL_ROOT`, or the acceptance home) instead
-  of redownloaded every run. Disposable environments may symlink/junction, bind,
+- Reuse prepared test environments and expensive build products rather than
+  rebuilding them per test/run: a session/profile should prepare a toolchain,
+  venv, daemon base, WSL distro template, or VM base once and reset only the
+  cheap mutable layer (temp home/logs/ports/overlay) per test. Expensive items
+  (model weights, prepared bundles/model caches, torch/CUDA/Python wheels, uv
+  caches, Go/Rust build caches, clean rootfs/golden VM images, installer
+  toolchains) should be prepared once in a cache directory (`dist/...`,
+  `FLASHCLI_TEST_WSL_ROOT`, or the acceptance home) instead of redownloaded or
+  rebuilt every run. Disposable environments may symlink/junction, bind,
   hardlink/reflink, overlay, or copy from that cache; tests that mutate a resource
   (missing-weight pull, resync, unload, app install, cache repair) must mutate a
-  copy inside the disposable environment. Cleanup must be link-safe and must not
-  delete the canonical cache.
+  copy inside the disposable environment. Cache entries are keyed by
+  revision/ABI/toolchain/checksum and invalidated only when inputs change;
+  cleanup/reset must be link-safe, remove only per-run state, and must not
+  delete the canonical cache or reusable base environment. Cached outputs/results
+  never substitute for building release artifacts from the current tree or
+  executing tests; `--fresh` resets step/disposable state, not expensive shared
+  resource caches unless an explicit cache refresh is requested.
 - `FLASHCLI_TEST_PROBE_TIMEOUT_S`, `FLASHCLI_TEST_INDEX_TIMEOUT_S`,
   `FLASHCLI_TEST_SLOW_PROBE_S`, and `FLASHCLI_TEST_HEARTBEAT_S` tune preflight
   and step visibility. `python_index` probes the configured PyPI index so a
@@ -399,7 +409,7 @@ part of the change.
       platform variants; on Windows, `--with-wsl` adds Linux coverage when the
       change affects shared code.
 - [ ] Authoritative docs and zh-CN mirror updated for every behavior change (documentation_standard §7); removed endpoints return 404.
-- [ ] New/changed tests run in a disposable/isolated environment, reuse large fixed resources from a prepared cache without mutating it, and clean up on success/failure/timeout with no host-visible leftovers.
+- [ ] New/changed tests run in a disposable/isolated environment, reuse prepared environments and large fixed resources from a cache without mutating them, avoid rebuilding expensive setup per test/run, and clean up on success/failure/timeout with no host-visible leftovers.
 - [ ] No stale `dist/go` binaries, secrets, weights, or build output committed.
 - [ ] Commits are logical Conventional Commits; branch is rebased on `dev`.
 - [ ] Documentation links resolve and `docs/README.md` indexes new docs.

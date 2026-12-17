@@ -69,6 +69,19 @@ release gating is in
     them. Cache entries are read-only inputs: mutating flows copy or
     copy-on-write into their disposable environment, and cleanup must never
     mutate or delete through a link into the cache.
+11. **Reuse before rebuild.** Reuse prepared environments, toolchains, daemon
+    bases, OS templates, and caches whenever isolation still holds. Build an
+    expensive environment once per session/profile or persistent cache; reset
+    only the cheap mutable layer (temp home, logs, ports, overlay) per test or
+    per flow instead of recreating a venv, Python toolchain, distro, VM, or
+    re-downloading weights for every test/run. Any setup that takes significant
+    time or downloads/builds large artifacts must have a reusable/cached path
+    keyed by version, ABI, source revision, and checksum, invalidated only when
+    those inputs change. Reuse must not leak mutable state or secrets between
+    tests/runs, and cleanup deletes only per-run state/overlays, not the shared
+    prepared base/cache. Release evidence is never satisfied by a cached build
+    output or cached test result: release steps still build real artifacts from
+    the current tree and execute every selected test.
 
 ## 2. Layout and ownership
 
@@ -239,6 +252,41 @@ only when the test reaches a host-level facility:
    scheduling or a dedicated GPU host/VM; a shared GPU is a declared resource,
    not something temp directories can isolate.
 
+Reuse before rebuild:
+
+- Prefer one prepared environment/toolchain/base per session or profile over
+  rebuilding it per test. Tests remain isolated by cheap per-test state: temp
+  `FLASHCLI_HOME`/client state/logs/ports, or a copy-on-write overlay/clone of
+  the prepared base. A shared base is read-only during tests; never install
+  packages or mutate venvs/toolchains in a base that other tests reuse.
+- Treat a setup as expensive when it downloads/builds large artifacts or takes
+  noticeable wall time: model weights, torch/CUDA/Python wheels, uv/pip caches,
+  prepared model/bundle venvs, Go/Rust build caches and dev binaries, clean
+  rootfs/prepared WSL distros, golden VHDX/VM images, and installer toolchains.
+  Prepare these once and reuse them; do not recreate them per test, per flow, or
+  on every rerun. For tests that must modify a prepared resource, seed a
+  disposable copy/overlay from it and keep the canonical cache untouched.
+- Cache entries are immutable inputs addressed by a stable key: source
+  revision/tag/commit, model revision/checksum, toolchain/compiler/Python ABI,
+  OS/arch, and format/protocol version. Validate presence and checksum/size
+  cheaply at preflight; fail with a documented preparation command instead of
+  silently rebuilding/downloading or using partial data. Prepare caches in
+  `dist/cache/...` (or the documented cache root) ahead of time where possible.
+- Reuse has a clean invalidation path: changing the source tree, ABI, toolchain,
+  model revision, or cache format invalidates the affected entry, and an explicit
+  cache clean/refresh command may remove or rebuild it. `--fresh` clears step
+  resume state and disposable run state; it must not force deleting expensive
+  shared resource caches unless an explicit cache invalidation is requested.
+- Reset functions must be cheap and safe: reset the disposable layer (temp home,
+  logs, ports, overlay, installed package state in a disposable OS) without
+  deleting the reusable base cache. If cheap copy-on-write is unavailable, copy
+  only the mutable slice needed for the test rather than cloning multi-GiB trees.
+- Reuse never replaces real boundaries or evidence: release/install steps still
+  build packages/installers from the current checkout (no cached/pre-baked release
+  artifact), dev binaries still follow the freshness rule, and every selected
+  test still executes and asserts results. A cache hit is an environment
+  precondition, not a substituted test outcome.
+
 Large fixed resources:
 
 - Model weights, downloaded bundles, package/toolchain caches, clean rootfs
@@ -275,9 +323,11 @@ Cleanup is part of the test contract, not best effort:
   registry keys, ACLs, and WSL test distros/VM checkpoints created by the run.
   Restore any global setting or path modified for the flow.
 - Leave only explicitly declared outputs/evidence under `dist/` and explicitly
-  reusable caches (weights, toolchains, rootfs/golden images). Do not leave test
-  scratch under the user's home, and never leave a running service, listener,
-  privileged task, mounted distro, or stale lock behind.
+  reusable base/cache entries (weights, toolchains, prepared distros/golden
+  images). Remove per-test overlays, temporary homes, logs, and mutable clones.
+  Do not leave test scratch under the user's home, and never leave a running
+  service, listener, privileged task, mounted distro, or stale lock behind;
+  cleanup must not delete the reusable base environment or cache.
 - Cleanup must be link-safe: unlink symlinks/junctions/reparse points themselves
   and never recurse through them into a shared cache; verify the resolved path
   is inside the disposable root before recursive deletion, and have a copy
@@ -441,9 +491,12 @@ Instead:
       developer's live state.
 - [ ] Large fixed resources come from a prepared cache; mutating flows copy
       them into the disposable environment instead of changing the cache.
+- [ ] Expensive setup (venv/toolchain/distro/VM/weights/wheels) is reused or
+      cached rather than rebuilt per test/run; reuse respects isolation and does
+      not leak mutable state or secrets.
 - [ ] Cleanup runs on success/failure/timeout and removes processes, services,
       tasks, distro/VM state, temp files, and links without following them into
-      caches.
+      caches or deleting reusable base environments.
 - [ ] The owning profile passes with `skipped == 0`.
 - [ ] The report `dist/test-reports/<profile>.json` shows the new tests.
 - [ ] The test is mentioned in the relevant spec/standard if it pins behavior.
@@ -459,9 +512,12 @@ Instead:
       disposable instead of a host install/runtime distro?
 - [ ] Are large fixed resources reused from a prepared cache without mutation,
       with copy/link-safe handling and version/checksum validation?
+- [ ] Does the test reuse prepared environments/caches instead of rebuilding
+      expensive toolchains/venvs/distros/VM/weights per test/run? Is only the
+      cheap mutable layer reset per test, with safe cache invalidation?
 - [ ] Does cleanup cover success/failure/timeout, stop all processes/services/
-      tasks, remove distro/VM/install/temp state, report failures, and avoid
-      following links into shared caches?
+      tasks, remove distro/VM/install/temp state, report failures, avoid
+      following links into shared caches, and preserve reusable bases?
 - [ ] Are host overrides explicit and excluded from release evidence?
 - [ ] Is the assertion specific enough to diagnose a regression?
 - [ ] Does a focused module profile still pass after the change?
@@ -618,7 +674,9 @@ changes should inspect uncovered branches in `internal/server` before merging.
 | Shared `~/.flashcli` or fixed port | Order-dependent, flaky, destructive |
 | Testing against host daemon/`flashserver_ubuntu`/daily distro | Mutates user state; evidence is not isolated |
 | Mutating weights/apps in the shared cache | Corrupts later tests and offline runs |
-| Deleting through symlinks/junctions into a cache | Destroys shared large resources |
+| Rebuilding a venv/toolchain/distro/VM or redownloading weights per test/run | Wastes large setup time; should reuse a prepared cache/base |
+| Resetting a test by deleting the shared reusable base/cache | Destroys expensive prepared environments for later tests/runs |
+| Cleanup deleting through symlinks/junctions into a cache | Destroys shared large resources |
 | Cleanup only on the happy path, or ignoring leftovers | Pollutes the host and the next run |
 | Assuming `/health` proves disposable | A reachable host daemon is still the host daemon |
 | `time.sleep` for readiness | Slow and racy; use readiness probes |
