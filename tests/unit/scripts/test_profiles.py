@@ -176,6 +176,10 @@ def test_release_composes_gate_and_install_smoke() -> None:
     ]
     assert any("scheduler_public.py" in " ".join(cmd["run"]) for cmd in commands)
     assert any("--strict" in cmd["run"] for cmd in commands)
+    windows_gate = gate["platforms"]["windows"]
+    assert "gpu_block" in windows_gate
+    assert "windows_gpu" in windows_gate["gpu_block"]["modules"]
+    assert "gpu" in windows_gate["gpu_block"]["requires"]
 
 
 def test_scheduler_gpu_block_is_explicit_and_waivable() -> None:
@@ -300,6 +304,42 @@ def test_dev_and_gate_windows_include_all_shared_unit_tests() -> None:
         assert not missing_parity, (
             f"{profile_name}.windows omits portable parity tests: "
             + ", ".join(str(path.relative_to(TESTS_DIR)) for path in sorted(missing_parity))
+        )
+
+
+WINDOWS_LINUX_ONLY_GO_PACKAGES = {
+    "server": "native Windows flashserver/scheduler support is deferred and fail-closed",
+}
+
+
+def test_windows_go_package_matrix_covers_every_internal_package() -> None:
+    runner = _test_runner()
+    data = json.loads((TESTS_DIR / "profiles.json").read_text(encoding="utf-8"))
+    internal = {
+        path.name for path in (ROOT / "go" / "internal").iterdir() if path.is_dir()
+    }
+    dev = runner.resolve_profiles(["dev"], data, "windows")[0]
+    listed = {
+        item.removeprefix("./internal/").removesuffix("/...")
+        for item in dev.get("go_packages", [])
+        if item.startswith("./internal/") and item.endswith("/...")
+    }
+    unclassified = internal - listed - set(WINDOWS_LINUX_ONLY_GO_PACKAGES)
+    assert not unclassified, (
+        "go/internal packages must be in the Windows profile or explicitly marked Linux-only: "
+        + ", ".join(sorted(unclassified))
+    )
+    for name, reason in WINDOWS_LINUX_ONLY_GO_PACKAGES.items():
+        assert name in internal and reason.strip()
+    for profile_name in ("pr", "heavy", "gate"):
+        variant = runner.resolve_profiles([profile_name], data, "windows")[0]
+        packages = {
+            item.removeprefix("./internal/").removesuffix("/...")
+            for item in variant.get("go_packages", [])
+            if item.startswith("./internal/") and item.endswith("/...")
+        }
+        assert listed <= packages, (
+            f"{profile_name}.windows must include all shared Windows Go packages"
         )
 
 

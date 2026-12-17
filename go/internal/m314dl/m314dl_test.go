@@ -111,7 +111,7 @@ func TestExtractTarGzBinary(t *testing.T) {
 	dir := t.TempDir()
 	archive := filepath.Join(dir, "m314dl.tar.gz")
 	body := []byte("#!/bin/sh\necho m314dl 0.3.19\n")
-	if err := os.WriteFile(archive, tarGz(t, "pkg/m314dl", body, 0o755), 0o644); err != nil {
+	if err := os.WriteFile(archive, tarGz(t, "pkg/"+binaryName(), body, 0o755), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	bin, err := extractBinary(archive, filepath.Join(dir, "out"))
