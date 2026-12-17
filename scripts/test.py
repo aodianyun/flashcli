@@ -14,10 +14,10 @@ defaults to all platforms (Windows native + WSL Linux on Windows; fail-closed on
 Linux with a `--platform linux` hint). GPU blocks are required by default and are
 waived only by the explicit, recorded `--skip-gpu` flag.
 
-Steps are resumable: each successful step is recorded in `dist/test-state/`
-with the commit/tree, platform variant, command, environment, and outputs it
-produced. `--fresh` executes every step again; `--resume` enables the same
-behavior for non-step profiles.
+Steps are resumable by default for every profile variant: each successful phase
+is recorded in `dist/test-state/<base-label>-<platform>.json` with the
+commit/tree, profile/platform, command, environment, and outputs it produced.
+`--fresh` executes every phase again and clears the variant's saved state.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ REPORTS = DIST / "test-reports"
 TIMINGS = REPORTS / "timings.jsonl"
 STATE_DIR = DIST / "test-state"
 TIMING_HISTORY = 20
-STATE_VERSION = 1
+STATE_VERSION = 2
 HOST_RUNTIME_WSL_DISTRO = "flashserver_ubuntu"
 TEST_WSL_DISTRO = "flashserver_test_ubuntu24"
 UBUNTU_ROOTFS_NAME = "noble-server-cloudimg-amd64-root.tar.xz"
@@ -880,8 +880,6 @@ def run_profiles_in_wsl(
         child += " --list-steps"
     if getattr(args, "fresh", False):
         child += " --fresh"
-    if getattr(args, "resume", False):
-        child += " --resume"
     for module in getattr(args, "module", []):
         child += " --module " + shlex.quote(module)
     cmd = [*_wsl_base(), "-e", "bash", "-lc", child]
@@ -911,8 +909,6 @@ def _forward_child_flags(args) -> list[str]:
         flags.append("--check-env")
     if getattr(args, "fresh", False):
         flags.append("--fresh")
-    if getattr(args, "resume", False):
-        flags.append("--resume")
     for module in getattr(args, "module", []):
         flags.extend(["--module", module])
     return flags
@@ -1363,7 +1359,11 @@ def step_fingerprint(step: Step, tree: str, env: dict[str, str]) -> str:
         "name": step.name,
         "argv": step.argv,
         "outputs": step.outputs,
+        "timeout_s": step.timeout_s,
+        "expected_s": step.expected_s,
         "platform": platform.platform(),
+        "profile": env.get("FLASHCLI_TEST_PROFILE", ""),
+        "platform_variant": env.get("FLASHCLI_TEST_PLATFORM", ""),
         "env": relevant_env,
         "extra": step.extra,
     }
@@ -1393,6 +1393,12 @@ class StepState:
             return
         if isinstance(data.get("steps"), dict):
             self.data["steps"] = data["steps"]
+
+    def clear(self) -> None:
+        if not self.enabled:
+            return
+        self.data["steps"] = {}
+        self.save()
 
     def record(self, key: str) -> dict | None:
         value = self.data["steps"].get(key)
@@ -1793,11 +1799,6 @@ def main() -> int:
         action="store_true",
         help="execute every step even when a successful result exists for this tree",
     )
-    parser.add_argument(
-        "--resume",
-        action="store_true",
-        help="reuse successful steps for profiles that do not run them by default",
-    )
     parser.add_argument("--timings", action="store_true", help="print recent profile timings and exit")
     args = parser.parse_args()
     if args.allow_skips and set(args.profiles) & {"pr", "release", "heavy", "gate"}:
@@ -2116,13 +2117,12 @@ def main() -> int:
             )
         return code
 
-    persistent_steps = any(profile.get("steps") for profile in profiles)
-    state_enabled = persistent_steps or args.resume
-    use_resume = state_enabled and not args.fresh
-    state_name = "release.json" if persistent_steps else f"{base_label}.json"
+    state_enabled = True
+    use_resume = not args.fresh
+    state_name = f"{base_label}-{current}.json"
     state = StepState(STATE_DIR / state_name, state_enabled)
-    tree = tree_fingerprint(ROOT) if state_enabled else None
-    if state_enabled and tree is None:
+    tree = tree_fingerprint(ROOT)
+    if tree is None:
         print(
             "[i] cannot read git HEAD/status; step resume is disabled for this run",
             flush=True,
@@ -2131,6 +2131,8 @@ def main() -> int:
         use_resume = False
     if state.enabled:
         state.load()
+        if args.fresh:
+            state.clear()
 
     def fingerprint(step: Step) -> str:
         return step_fingerprint(step, tree or "", env)
@@ -2232,12 +2234,15 @@ def main() -> int:
             cmd.append("-tags=" + ",".join(go_tags))
         cmd.extend(go_packages)
         go_log = str((REPORTS / "go-test.jsonl").relative_to(ROOT))
+        go_outputs = [go_log]
+        if cover_out:
+            go_outputs.append(str(Path(cover_out).relative_to(ROOT)))
         step = Step(
             name="go",
             argv=cmd,
             timeout_s=default_timeout,
             expected_s=float(budget_s or 0) or None,
-            outputs=[go_log],
+            outputs=go_outputs,
             extra={"packages": go_packages, "tags": go_tags},
             stream=False,
             cwd=str(ROOT / "go"),

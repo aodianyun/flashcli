@@ -124,17 +124,20 @@ Linux-only 报告永远不能满足 Windows 门禁要求。`dist/e2e-pass.json` 
 
 ### 可恢复步骤、preflight 与超时
 
-每个 profile 变体都是显式有序步骤列表。每个步骤声明硬超时 `timeout_s`、审查预算
+每个 profile 变体都有显式有序阶段。每个阶段声明硬超时 `timeout_s`、审查预算
 `expected_s`，以及证明其执行过的 `outputs`（证据、安装包、二进制）。runner 把成功
-步骤记录到 `dist/test-state/release.json`，键包含平台变体以及 commit、完整工作树状态、
-解析后的命令、相关 `FLASHCLI_*` 环境、宿主平台和声明产物的指纹。
+阶段记录到 `dist/test-state/<base_label>-<platform>.json`，按 profile/平台隔离，指纹
+包含 commit、完整工作树状态、profile/平台变体、解析后的命令、相关 `FLASHCLI_*`
+环境、超时、选择元数据和声明产物。
 
-- 同一工作树重跑时，只有指纹匹配且产物仍存在才跳过成功步骤；失败、被中断或缺少产物
-  的步骤绝不复用。
-- 后段失败（例如 Windows 安装包）会从失败步骤继续，不再重跑本工作树上已通过的门禁和
-  更早的包。任何代码改动都会改变工作树指纹，因此已记录步骤会保守地重跑。
-- `--fresh` 强制全部重跑（更换全局工具链/缓存，或步骤行为变化后使用）；
-  `--list-steps` 打印计划、超时和预期预算；`--resume` 让非 release profile 也启用。
+- 同一工作树重跑时，只有指纹匹配且产物仍存在才跳过成功阶段；失败、被中断或缺少产物
+  的阶段绝不复用。
+- 后段失败（例如 Windows 安装包）会从失败阶段继续，不再重跑本工作树上已通过的门禁和
+  更早的包。`release` 组合独立的 `gate` 与 `install_smoke` 子状态，因此已通过的
+  `gate` 不会在安装步骤失败后被重复执行。任何代码改动都会改变工作树指纹，因此已记录
+  阶段会保守地重跑。
+- `--fresh` 清空所选变体状态并强制全部重跑（更换全局工具链/缓存，或阶段行为变化后
+  使用）；`--list-steps` 打印计划、超时和预期预算。
 - 复用不会绕过证据校验：打包脚本会重新哈希/检查产物，`release_go.sh --upload` 仍会
   核对证据、文件、平台覆盖和 `install_smoke`。
 - 长跑前执行 `release --check-env`（直接 `release` 也会先 preflight）。它会探测

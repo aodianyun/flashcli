@@ -355,7 +355,7 @@ dist/test-reports/<profile>-<platform>.xml   JUnit for one selected platform var
 dist/test-reports/<profile>-<platform>.json  variant, commit, requirements, counts, timings, waivers
 dist/test-reports/<profile>.json             aggregate result for all selected variants
 dist/test-reports/timings.jsonl              one line per variant run (successes and failures)
-dist/test-state/release.json                 successful release/install step records (resume state)
+dist/test-state/<base_label>-<platform>.json successful phase records for that profile variant
 ```
 
 Examples: `gate-windows.json`, `gate-linux.json` (with `"wsl": true` for the
@@ -387,30 +387,32 @@ and adjust the test instead of accepting a slow profile. Inspect recent runs:
 python scripts/test.py --timings
 ```
 
-### Resumable release steps
+### Resumable profile steps
 
-`release` is step-based. Each successful step is recorded in
-`dist/test-state/release.json` with its commit + working-tree fingerprint,
-resolved command, relevant `FLASHCLI_*` environment, platform, and declared
-outputs. On a rerun:
+Every profile variant is resumable by default: its phases (`dev-bins`, `gofmt`,
+`pytest`, `go`, commands, and package/install steps) are recorded in
+`dist/test-state/<base_label>-<platform>.json` with the commit + working-tree
+fingerprint, profile and platform variant, resolved command, relevant
+`FLASHCLI_*` environment, timeouts, selection metadata, and declared outputs.
+State is isolated per profile label and platform variant. On a rerun:
 
-- a step is **skipped** only when the fingerprint matches exactly and every
+- a phase is **skipped** only when the fingerprint matches exactly and every
   declared output still exists;
-- a failed or interrupted step is never recorded (its record is deleted before
-  execution), so it always reruns;
-- changing the commit, any working-tree file, the command, a declared output, or
-  a relevant environment value invalidates reuse (the tree fingerprint is
-  global, so a code change conservatively reruns the recorded steps);
-- `--fresh` executes every step again even on the same tree (use it after
-  changing a global toolchain or cache); `--resume` enables the same behavior
-  for non-release profiles;
-- `--list-steps` prints the step names, timeouts, expected budgets, and outputs.
+- a failed or interrupted phase is never recorded (its old record is deleted
+  before execution), so it always reruns;
+- changing the commit, any working-tree file, the profile/platform variant, the
+  command, a declared output, timeout, selection, or relevant environment value
+  invalidates reuse (the tree fingerprint is global, so a code change
+  conservatively reruns recorded phases);
+- `--fresh` clears the selected variant's state and executes every phase again
+  even on the same tree (use it after changing a global toolchain or cache);
+- `--list-steps` prints the phase names, timeouts, expected budgets, and outputs;
+  `--list`/`--check-env` never execute phases or use state.
 
-This is why a late package failure does not force a full gate rerun: if the
-gate steps passed on this exact tree, the rerun starts at the failed package
-step. Evidence is still re-validated by the packaging scripts and by
-`release_go.sh`; resumption only skips work whose artifact is present and whose
-inputs are unchanged.
+`release` is a composition of `gate` and `install_smoke`: each component runs
+with its own resumable variant state. A late package failure therefore resumes
+at the failed component/phase without repeating successful `gate` phases, while
+a later successful run still revalidates packaging evidence in `release_go.sh`.
 
 **Development loop:** run only the smallest profile that owns the change, then
 the module gate, and run the full `release` profile only before publishing:

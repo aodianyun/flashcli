@@ -254,10 +254,11 @@ def test_release_steps_resume_after_a_late_failure(
         )
 
     profiles(fail=True)
-    monkeypatch.setattr(sys, "argv", ["test.py", "resume_probe", "--resume"])
+    monkeypatch.setattr(sys, "argv", ["test.py", "resume_probe"])
     assert runner.main() == 3
     assert marker.read_text(encoding="utf-8").count("step") == 1
-    records = json.loads((state_dir / "resume_probe.json").read_text(encoding="utf-8"))
+    state_path = state_dir / f"resume_probe-{runner.host_os()}.json"
+    records = json.loads(state_path.read_text(encoding="utf-8"))
     assert len(records["steps"]) == 1, "a failed step must not be recorded as reusable"
 
     profiles(fail=False)
@@ -269,7 +270,7 @@ def test_release_steps_resume_after_a_late_failure(
     assert report["steps_resumed"] == 1
     assert [item["status"] for item in report["steps"]] == ["resumed", "passed"]
 
-    monkeypatch.setattr(sys, "argv", ["test.py", "resume_probe", "--resume", "--fresh"])
+    monkeypatch.setattr(sys, "argv", ["test.py", "resume_probe", "--fresh"])
     assert runner.main() == 0
     assert marker.read_text(encoding="utf-8").count("step") == 2, "--fresh must execute every step"
 
@@ -374,7 +375,6 @@ def test_with_wsl_runs_native_then_explicit_wsl_linux(monkeypatch) -> None:
         no_build=False,
         allow_skips=False,
         fresh=False,
-        resume=False,
     )
     calls: list[str] = []
     monkeypatch.setattr(runner, "host_os", lambda: "windows")
@@ -400,6 +400,125 @@ def test_with_wsl_is_rejected_on_linux(monkeypatch) -> None:
     with pytest.raises(runner.ProfileError) as exc:
         runner._run_with_wsl(args, data)
     assert "only valid on Windows" in str(exc.value)
+
+
+def test_resumable_state_is_per_platform_and_fresh_clears_variant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _runner()
+    dist = tmp_path / "dist"
+    reports = dist / "test-reports"
+    state_dir = dist / "test-state"
+    profiles_path = tmp_path / "profiles.json"
+    marker = tmp_path / "marker.txt"
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
+    monkeypatch.setattr(runner, "STATE_DIR", state_dir)
+    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
+    write = (
+        "from pathlib import Path; "
+        f"Path({str(marker)!r}).open('a', encoding='utf-8').write('step\\n')"
+    )
+    profiles_path.write_text(
+        json.dumps(
+            {
+                "modules": {},
+                "profiles": {
+                    "probe": _both_variants(
+                        {
+                            "budget_s": 60,
+                            "commands": [["{python}", "-c", write]],
+                        }
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", ["test.py", "probe"])
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    assert runner.main() == 0
+    assert marker.read_text(encoding="utf-8").count("step") == 1
+    assert (state_dir / "probe-windows.json").is_file()
+
+    monkeypatch.setattr(runner, "host_os", lambda: "linux")
+    assert runner.main() == 0
+    assert marker.read_text(encoding="utf-8").count("step") == 2, (
+        "another platform variant must not reuse the Windows state"
+    )
+    assert (state_dir / "probe-linux.json").is_file()
+    linux_report = json.loads((reports / "probe-linux.json").read_text(encoding="utf-8"))
+    assert linux_report["steps_resumed"] == 0
+
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    assert runner.main() == 0
+    assert marker.read_text(encoding="utf-8").count("step") == 2
+    resumed = json.loads((reports / "probe-windows.json").read_text(encoding="utf-8"))
+    assert resumed["steps_resumed"] == 1
+
+    monkeypatch.setattr(sys, "argv", ["test.py", "probe", "--fresh"])
+    assert runner.main() == 0
+    assert marker.read_text(encoding="utf-8").count("step") == 3
+    fresh = json.loads((reports / "probe-windows.json").read_text(encoding="utf-8"))
+    assert fresh["steps_resumed"] == 0
+
+
+def test_fresh_run_clears_old_later_step_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runner = _runner()
+    dist = tmp_path / "dist"
+    reports = dist / "test-reports"
+    state_dir = dist / "test-state"
+    profiles_path = tmp_path / "profiles.json"
+    marker = tmp_path / "marker.txt"
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
+    monkeypatch.setattr(runner, "STATE_DIR", state_dir)
+    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    write = (
+        "from pathlib import Path; "
+        f"Path({str(marker)!r}).open('a', encoding='utf-8').write('x')"
+    )
+    fail_second = ["{python}", "-c", "import sys; sys.exit(3)"]
+    pass_second = ["{python}", "-c", "pass"]
+    pass_third = ["{python}", "-c", "pass  # c"]
+    profile = {
+        "budget_s": 60,
+        "commands": [
+            {"name": "a", "run": ["{python}", "-c", write], "timeout_s": 60, "expected_s": 10},
+            {"name": "b", "run": pass_second, "timeout_s": 60, "expected_s": 10},
+            {"name": "c", "run": pass_third, "timeout_s": 60, "expected_s": 10},
+        ],
+    }
+    profiles_path.write_text(
+        json.dumps({"modules": {}, "profiles": {"fresh_probe": _both_variants(profile)}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", ["test.py", "fresh_probe"])
+    assert runner.main() == 0
+    assert marker.read_text(encoding="utf-8").count("x") == 1
+    records = json.loads((state_dir / "fresh_probe-windows.json").read_text(encoding="utf-8"))
+    assert len(records["steps"]) == 3
+
+    profile["commands"][1]["run"] = fail_second
+    profiles_path.write_text(
+        json.dumps({"modules": {}, "profiles": {"fresh_probe": _both_variants(profile)}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", ["test.py", "fresh_probe", "--fresh"])
+    assert runner.main() == 3
+    assert marker.read_text(encoding="utf-8").count("x") == 2
+    records = json.loads((state_dir / "fresh_probe-windows.json").read_text(encoding="utf-8"))
+    assert len(records["steps"]) == 1, "fresh must clear old later-step records before rerunning"
+
+
+def test_removed_resume_flag_is_rejected(monkeypatch, capsys) -> None:
+    runner = _runner()
+    monkeypatch.setattr(sys, "argv", ["test.py", "pr", "--resume"])
+    with pytest.raises(SystemExit) as exc:
+        runner.main()
+    assert exc.value.code == 2
+    assert "unrecognized arguments: --resume" in capsys.readouterr().err
 
 
 def test_missing_output_forces_a_rerun(
@@ -441,7 +560,7 @@ def test_missing_output_forces_a_rerun(
         encoding="utf-8",
     )
     artifact.parent.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(sys, "argv", ["test.py", "output_probe", "--resume"])
+    monkeypatch.setattr(sys, "argv", ["test.py", "output_probe"])
     assert runner.main() == 0
     artifact.unlink()
     assert runner.main() == 0

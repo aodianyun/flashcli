@@ -282,8 +282,10 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
   而不是卡住套件。
 - `release --check-env` 探测选中环境后退出；直接 `release` 也会在任何构建前 preflight。
   `release --list-steps` 打印步骤计划与预算，且不要求环境就绪。
-- `release` 在相同 commit/工作树/命令/产物上复用成功步骤；`--fresh` 强制全部重跑，
-  `--resume` 让其他 profile 也启用同样行为。
+- 每个 profile 变体默认在相同 profile/平台/commit/工作树/命令/环境/超时/产物上复用
+  成功阶段；状态位于 `dist/test-state/<base_label>-<platform>.json`。`--fresh` 清空
+  该变体状态并强制全部重跑；`release` 会把 `--fresh` 传给 `gate`/`install_smoke`
+  组件，否则各自复用组件状态。
 - Windows 上显式 WSL 覆盖和 `release` 的 Linux 部分使用专用
   `flashserver_test_ubuntu24`（默认从已准备好的 `Ubuntu-24.04` 模板克隆一次；
   `FLASHCLI_TEST_WSL_SOURCE=rootfs` 使用干净镜像；`FLASHCLI_WSL_DISTRO` 可覆盖）。

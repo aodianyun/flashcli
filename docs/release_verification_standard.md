@@ -141,24 +141,26 @@ the platforms covered and include the required `gate` evidence plus the
 
 ### Resumable steps, preflight, and timeouts
 
-Every profile variant is an explicit ordered list of steps. Each step declares a
+Every profile variant has explicit ordered phases. Each phase declares a
 hard `timeout_s`, an `expected_s` review budget, and the `outputs` (evidence,
-packages, binaries) that prove it ran. The runner records successful steps in
-`dist/test-state/release.json`, keyed by the platform variant plus a fingerprint
-of the commit, exact working-tree state, resolved command, relevant `FLASHCLI_*`
-environment, host platform, and declared outputs.
+packages, binaries) that prove it ran. The runner records successful phases in
+`dist/test-state/<base_label>-<platform>.json`, isolated per profile/platform
+with a fingerprint of the commit, exact working-tree state, profile/platform
+variant, resolved command, relevant `FLASHCLI_*` environment, timeouts,
+selection metadata, and declared outputs.
 
-- Rerunning the same tree skips a successful step only when its fingerprint
-  matches and its outputs exist. A failed, interrupted, or output-less step is
+- Rerunning the same tree skips a successful phase only when its fingerprint
+  matches and its outputs exist. A failed, interrupted, or output-less phase is
   never reused.
 - A late failure (for example the Windows installer) therefore resumes at the
-  failed step instead of re-running earlier gate/package steps that already
-  passed on this tree. Any code change changes the tree fingerprint, so recorded
-  steps rerun (conservative).
-- `--fresh` executes every step again (use it after changing a global toolchain
-  or cache, or when a step's behavior changed); `--list-steps` prints the plan
-  with timeouts and expected budgets; `--resume` enables the same behavior for
-  non-release profiles.
+  failed phase instead of re-running earlier gate/package phases that already
+  passed on this tree. `release` composes independent `gate` and `install_smoke`
+  child states, so a `gate` that passed is not repeated before a failed install
+  step. Any code change changes the tree fingerprint, so recorded phases rerun
+  (conservative).
+- `--fresh` clears the selected variant state and executes every phase again
+  (use it after changing a global toolchain or cache, or when a phase's behavior
+  changed); `--list-steps` prints the plan with timeouts and expected budgets.
 - Resumption never bypasses evidence validation: packaging scripts re-hash and
   re-inspect their artifacts, and `release_go.sh --upload` still verifies the
   evidence against the supplied files and `install_smoke`.

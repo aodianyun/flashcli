@@ -311,9 +311,11 @@ part of the change.
 - `release --check-env` probes the selected environment and exits; plain
   `release` runs the same preflight before any build. `release --list-steps`
   prints the step plan and budgets without requiring the environment.
-- `release` resumes successful steps for the same commit/tree/command/outputs;
-  `--fresh` forces a complete rerun. `--resume` opts other profiles into the
-  same behavior.
+- Every profile variant resumes successful phases by default for the same
+  profile/platform/commit/tree/command/environment/timeouts/outputs; state lives
+  in `dist/test-state/<base_label>-<platform>.json`. `--fresh` clears the
+  variant state and forces a complete rerun. `release` passes `--fresh` to its
+  `gate`/`install_smoke` components and otherwise reuses each component's state.
 - On Windows, explicit WSL coverage and the Linux half of `release` use a
   dedicated `flashserver_test_ubuntu24` WSL distro cloned once from the prepared
   `Ubuntu-24.04` template (`FLASHCLI_TEST_WSL_SOURCE=rootfs` for a clean image;

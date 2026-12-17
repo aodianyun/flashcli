@@ -303,7 +303,7 @@ dist/test-reports/<profile>-<platform>.xml   单个平台变体的 JUnit
 dist/test-reports/<profile>-<platform>.json  变体、commit、要求、计数、耗时、豁免
 dist/test-reports/<profile>.json             所有选中变体的聚合结果
 dist/test-reports/timings.jsonl              每个变体每次运行一行（成功和失败）
-dist/test-state/release.json                 成功的 release/install 步骤记录（恢复状态）
+dist/test-state/<base_label>-<platform>.json 该 profile 变体成功的阶段记录（恢复状态）
 ```
 
 例如 `gate-windows.json`、`gate-linux.json`（WSL 变体带 `"wsl": true`）、
@@ -329,23 +329,25 @@ dist/test-state/release.json                 成功的 release/install 步骤记
 python scripts/test.py --timings
 ```
 
-### 可恢复的 release 步骤
+### 可恢复的 profile 步骤
 
-`release` 按步骤执行。每个成功步骤记录到 `dist/test-state/release.json`，包含
-commit + 工作树指纹、解析后的命令、相关 `FLASHCLI_*` 环境、宿主平台和声明产物。
-重跑时：
+每个 profile 变体默认都可恢复：其阶段（`dev-bins`、`gofmt`、`pytest`、`go`、
+commands 以及打包/安装步骤）记录到 `dist/test-state/<base_label>-<platform>.json`，
+包含 commit + 工作树指纹、profile 和平台变体、解析后的命令、相关 `FLASHCLI_*`
+环境、超时、选择元数据和声明产物。状态按 profile label 和平台变体隔离。重跑时：
 
 - 只有指纹完全匹配且所有声明产物仍存在时才 **skip**；
-- 失败或中断的步骤不会被记录（执行前先删除旧记录），因此一定会重跑；
-- commit、任意工作树文件、命令、产物或相关环境值变化都会使复用失效（工作树指纹是全局
-  的，所以代码改动会保守地重跑已记录步骤）；
-- `--fresh` 在相同工作树上也强制全部重跑（更换全局工具链/缓存后使用）；`--resume`
-  让非 release profile 也启用同样行为；
-- `--list-steps` 打印步骤名、超时、预期预算和产物。
+- 失败或中断的阶段不会被记录（执行前先删除旧记录），因此一定会重跑；
+- commit、任意工作树文件、profile/平台变体、命令、产物、超时、选择或相关环境值变化
+  都会使复用失效（工作树指纹是全局的，所以代码改动会保守地重跑已记录阶段）；
+- `--fresh` 清空所选变体状态并在相同工作树上也强制全部重跑（更换全局工具链/缓存后
+  使用）；
+- `--list-steps` 打印阶段名、超时、预期预算和产物；`--list`/`--check-env` 不执行
+  阶段也不使用状态。
 
-因此后段安装包失败不会强制重跑整个门禁：如果门禁步骤在该工作树上已通过，重跑从失败
-的打包步骤开始。证据仍会被打包脚本和 `release_go.sh` 重新校验；复用只跳过“输入未变
-且产物仍在”的工作。
+`release` 只是 `gate` + `install_smoke` 的组合：每个组件使用自己的可恢复变体状态。
+因此后段安装包失败会从失败的组件/阶段继续，不重复已成功的 `gate` 阶段；后续成功
+运行仍会由 `release_go.sh` 重新校验打包证据。
 
 **开发循环：** 只运行拥有该变更的最小 profile，再跑模块门禁；完整 `release`
 只在发布前运行：
