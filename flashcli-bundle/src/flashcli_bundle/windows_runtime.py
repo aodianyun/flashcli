@@ -9,6 +9,10 @@ from pathlib import Path
 _DLL_HANDLES: list[object] = []
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def _unique_existing_dirs(candidates: list[Path]) -> list[Path]:
     out: list[Path] = []
     seen: set[str] = set()
@@ -71,7 +75,7 @@ def candidate_dll_dirs(
 
 def register_dll_dirs(dirs: list[Path]) -> list[Path]:
     """Register directories with os.add_dll_directory, keeping handles alive."""
-    if os.name != "nt":
+    if not _is_windows():
         return []
     registered: list[Path] = []
     for directory in dirs:
@@ -86,7 +90,7 @@ def register_dll_dirs(dirs: list[Path]) -> list[Path]:
 
 def prepend_path(dirs: list[Path]) -> None:
     """Expose DLL directories to child processes via PATH (Windows only)."""
-    if os.name != "nt" or not dirs:
+    if not _is_windows() or not dirs:
         return
     sep = os.pathsep
     existing = [p for p in os.environ.get("PATH", "").split(sep) if p]
@@ -103,7 +107,7 @@ def ensure_windows_dll_dirs(
     extra: list[Path] | None = None,
 ) -> list[Path]:
     """Register candidate DLL directories and expose them to child processes."""
-    if os.name != "nt":
+    if not _is_windows():
         return []
     dirs = candidate_dll_dirs(runtime_dir=runtime_dir, python=python, extra=extra)
     register_dll_dirs(dirs)

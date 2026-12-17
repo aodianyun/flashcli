@@ -118,7 +118,7 @@ def test_ensure_windows_dll_dirs_registers_and_prepends_path(
     runtime = tmp_path / "runtime"
     runtime.mkdir()
     calls: list[str] = []
-    monkeypatch.setattr(windows_runtime.os, "name", "nt")
+    monkeypatch.setattr(windows_runtime, "_is_windows", lambda: True)
     monkeypatch.setattr(
         windows_runtime.os,
         "add_dll_directory",
