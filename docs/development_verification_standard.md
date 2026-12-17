@@ -310,10 +310,10 @@ part of the change.
 - `FLASHCLI_GO_BIN` / `FLASHSERVER_BIN` explicitly set by the caller are
   trusted; the freshness check is skipped.
 - `PYTHON_BIN=/path/to/python` selects the interpreter for the runner.
-- `FLASHCLI_ACCEPTANCE_HOME` reuses the venv/uv cache between runs (default
-  `/tmp/flashcli-acceptance`). It is a cache root: per-test mutable
-  `FLASHCLI_HOME` must still be a test-owned temp directory, and tests must not
-  leave mutable state in the shared cache.
+- `FLASHCLI_ACCEPTANCE_HOME` reuses the uv/Python/venv cache between runs
+  (default `dist/cache/acceptance` under the repo). It is a cache root: per-test
+  mutable `FLASHCLI_HOME` must still be a test-owned temp directory, and tests
+  must not leave mutable state in the shared cache.
 - Reuse prepared test environments and expensive build products rather than
   rebuilding them per test/run: a session/profile should prepare a toolchain,
   venv, daemon base, WSL distro template, or VM base once and reset only the
@@ -375,13 +375,16 @@ part of the change.
   block, records the waiver, and lets the non-GPU gate continue. `release`
   forwards the waiver to its selected `gate` variants. `scheduler` and
   `desktop` follow the same rule for their GPU-dependent parts.
-- Desktop profile: set `FLASHCLI_DESKTOP_API_URL` and
-  `FLASHCLI_DESKTOP_MODELS` to model ids from `GET /api/v1/models` (first two =
-  scheduler/UI pair, third = disposable unload model; bundle refs are rejected).
-  `FLASHCLI_DESKTOP_API_URL` must point at a disposable daemon with a disposable
-  cache copy, never the user's host installation or host runtime distro; the
-  daemon's WSL distro/home must be explicit for weight-file manipulation (never
-  hardcode `flashserver_ubuntu`). Flows run as
+- Desktop profile: set `FLASHCLI_DESKTOP_API_URL`,
+  `FLASHCLI_DESKTOP_MODELS` (model ids from `GET /api/v1/models`; first two =
+  scheduler/UI pair, third = disposable unload model; bundle refs are rejected),
+  `FLASHCLI_DESKTOP_WSL_DISTRO` (dedicated disposable WSL distro), and
+  `FLASHCLI_DESKTOP_WSL_HOME` (disposable daemon home/cache copy inside that
+  distro). `FLASHCLI_DESKTOP_API_URL` must point at a disposable daemon with a
+  disposable cache copy, never the user's host installation or host runtime
+  distro; preflight rejects `flashserver_ubuntu`/daily distros, `/root/.flashcli`,
+  or an API URL matching the host desktop state unless
+  `FLASHCLI_ALLOW_HOST_DESKTOP=1` is recorded as a non-clean-evidence waiver. Flows run as
   `preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler`;
   each has its own `FLASHCLI_DESKTOP_FLOW_TIMEOUT` (default 240 s) and a timeout
   is a failure, not an infinite wait. All mutating flows (preload/resync, unload,

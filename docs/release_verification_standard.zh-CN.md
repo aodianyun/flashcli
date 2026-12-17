@@ -216,8 +216,9 @@ commit 和未修改的调用方式才产生有效结果。
   rootfs 或准备好的模板创建），校验 `VERSION_ID=22.04`；绝不能使用用户日常使用的
   `Ubuntu-22.04` 发行版、宿主运行时发行版，也不能用 24.04 测试发行版构建 22.04 安装包。
   runner 必须在运行后清理/注销一次性 smoke 环境以及安装的包/服务/状态（或恢复 VM
-  快照）。在 Linux 主机上直接运行安装 smoke 只允许在专用一次性测试主机/快照中进行；
-  任何 `FLASHCLI_ALLOW_HOST_WSL=1` 覆盖都必须显式、可审计，且不能作为 release 证据。
+  快照）。在 Linux 主机上直接运行安装 smoke 只允许在专用一次性测试主机/快照中进行
+  （用 `FLASHCLI_DISPOSABLE_HOST=1` 显式标记）；任何 `FLASHCLI_ALLOW_HOST_WSL=1`
+  覆盖都必须显式、作为非干净证据 waiver 审计，且不能作为 release 证据。
 - Windows `-InstallSmoke` 运行真实安装器，发布证据必须使用一次性 Windows 主机/VM；
   仓库中的干净 Hyper-V 验收环境 `tests/release/windows-vm/` 是推荐路径。在开发主机上
   测试脚本设置 `FLASHCLI_SETUP_DISTRO=flashserver_test_win_ubuntu24`（可用

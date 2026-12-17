@@ -35,17 +35,27 @@ Test-harness variables are documented in
 short: `FLASHCLI_TEST_WSL_ROOT` (reusable cache root, default `D:/WSL`),
 `FLASHCLI_TEST_WSL_SOURCE` (`auto|clone|rootfs`), `FLASHCLI_TEST_WSL_CREATE`,
 `FLASHCLI_TEST_WSL_RESET`, `FLASHCLI_TEST_WSL_ROOTFS`,
+`FLASHCLI_TEST_WSL_ROOTFS_SHA256`, `FLASHCLI_TEST_WSL_PACKAGE_DISTRO`,
 `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`, `FLASHCLI_ACCEPTANCE_HOME` (reusable
-uv/venv cache root), `FLASHCLI_ALLOW_HOST_WSL`,
-`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`, and `FLASHCLI_TEST_HEARTBEAT_S`. Reusable
-large resources (weights, prepared bundles/models, toolchains, rootfs/golden
-images) may be prepared in cache roots and copied/linked into a disposable
-environment; mutable state is reset per test/run and cleanup is mandatory on
-success, failure, and timeout. `FLASHCLI_ALLOW_HOST_*` overrides are explicit
-and audited, never valid release evidence. Linux **package builds and install
-smoke** require the Ubuntu 22.04 baseline in a dedicated disposable 22.04
-distro/VM; set `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` for `install_smoke` (verified
-as Ubuntu 22.04) or run on a disposable Linux 22.04 host/snapshot.
+cache root, default `dist/cache/acceptance`), `FLASHCLI_ALLOW_HOST_WSL`,
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`, `FLASHCLI_ALLOW_HOST_DESKTOP`,
+`FLASHCLI_DISPOSABLE_HOST`, and `FLASHCLI_TEST_HEARTBEAT_S`. Reusable large
+resources (weights, prepared bundles/models, toolchains, rootfs/golden images)
+may be prepared in cache roots and copied/linked into a disposable environment;
+mutable state is reset per test/run and cleanup is mandatory on success,
+failure, and timeout. `FLASHCLI_ALLOW_HOST_*` overrides are explicit and
+audited as non-clean-evidence waivers, never valid release evidence.
+`FLASHCLI_DISPOSABLE_HOST=1` explicitly marks a dedicated Linux host/VM/container
+for Linux install smoke. Linux **package builds and install smoke** require the
+Ubuntu 22.04 baseline in a dedicated disposable 22.04 distro/VM; set
+`FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` (or
+`FLASHCLI_TEST_WSL_PACKAGE_DISTRO`) for `install_smoke` (verified as Ubuntu
+22.04) or run on a disposable Linux 22.04 host/snapshot.
+
+Desktop test target variables: `FLASHCLI_DESKTOP_WSL_DISTRO` (dedicated
+disposable daemon distro) and `FLASHCLI_DESKTOP_WSL_HOME` (disposable daemon
+home/cache copy) are required by the `desktop` profile and manual UI scripts;
+`FLASHCLI_ALLOW_HOST_DESKTOP=1` is the explicit non-clean-evidence override.
 
 `~/.flashcli` holds runtime data only. The host binary is installed to
 `/usr/local/bin` (root) or `~/.local/bin` (user); a `--from-source` checkout

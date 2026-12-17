@@ -281,9 +281,9 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 - 显式设置 `FLASHCLI_GO_BIN` / `FLASHSERVER_BIN` 时视为调用方信任该二进制，跳过
   新鲜度检查。
 - `PYTHON_BIN=/path/to/python` 指定 runner 的解释器。
-- `FLASHCLI_ACCEPTANCE_HOME` 复用 venv/uv 缓存（默认 `/tmp/flashcli-acceptance`）。
-  它是缓存根：每个测试可变的 `FLASHCLI_HOME` 仍必须是测试自有的临时目录，测试不得在
-  共享缓存中留下可变状态。
+- `FLASHCLI_ACCEPTANCE_HOME` 复用 uv/Python/venv 缓存（默认仓库下
+  `dist/cache/acceptance`）。它是缓存根：每个测试可变的 `FLASHCLI_HOME` 仍必须是测试
+  自有的临时目录，测试不得在共享缓存中留下可变状态。
 - 优先复用已准备测试环境和昂贵构建产物，而不是每个测试/每次运行重建：session/profile
   一次性准备好工具链、venv、daemon 基础环境、WSL 发行版模板或 VM 基础，每个测试只
   重置廉价可变层（临时 home/日志/端口/overlay）。耗时大项（模型权重、准备好的 bundle/
@@ -333,10 +333,13 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
   门禁。`release` 会把该豁免转发给选中的 `gate` 变体。`scheduler` 和 `desktop`
   对其 GPU 相关部分遵循同样规则。
 - Desktop profile：设置 `FLASHCLI_DESKTOP_API_URL`、`FLASHCLI_DESKTOP_MODELS`
-  为 `GET /api/v1/models` 返回的 model id（前两个用于调度/UI，第三个用于一次性卸载
-  模型；bundle ref 会被拒绝）。`FLASHCLI_DESKTOP_API_URL` 必须指向带一次性缓存副本的
-  一次性 daemon，绝不能指向用户宿主安装或宿主运行时发行版；操作权重文件时必须显式
-  传入 daemon 的 WSL 发行版/home，不得硬编码 `flashserver_ubuntu`。流程顺序为
+  （`GET /api/v1/models` 返回的 model id；前两个用于调度/UI，第三个用于一次性卸载
+  模型；bundle ref 会被拒绝）、`FLASHCLI_DESKTOP_WSL_DISTRO`（专用一次性 WSL 发行版）
+  和 `FLASHCLI_DESKTOP_WSL_HOME`（该发行版内容器 daemon 的一次性 home/缓存副本）。
+  `FLASHCLI_DESKTOP_API_URL` 必须指向带一次性缓存副本的一次性 daemon，绝不能指向用户
+  宿主安装或宿主运行时发行版；preflight 默认拒绝 `flashserver_ubuntu`/日常发行版、
+  `/root/.flashcli` 或与宿主桌面状态相同的 API URL，除非显式设置
+  `FLASHCLI_ALLOW_HOST_DESKTOP=1` 并记录为非干净证据 waiver。流程顺序为
   `preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler`；
   每个流程有独立 `FLASHCLI_DESKTOP_FLOW_TIMEOUT`（默认 240 秒），超时即失败，
   不会无限等待。所有会修改状态的流程（preload/resync、unload、应用安装/配置/卸载、

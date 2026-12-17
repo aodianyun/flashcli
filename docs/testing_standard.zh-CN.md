@@ -47,7 +47,8 @@
 10. **大体积固定资源使用瘦缓存。** 模型权重、准备好的 bundle/模型缓存、工具链、
     Python/uv 缓存、干净 rootfs/VM 黄金镜像、安装器等大体积且可提前准备的固定资源，
     可以预置在稳定的缓存目录中，例如 `dist/` 或文档化的外部缓存根
-    （`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`）。一次性环境通过符号链接/
+    （`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`，默认
+    `dist/cache/acceptance`）。一次性环境通过符号链接/
     junction、bind mount、硬链接/reflink、overlay 或黄金镜像克隆从缓存初始化，避免
     每次重新下载。缓存条目是只读输入：会修改资源的流程先复制或 copy-on-write 到
     自己的一次性环境；清理时绝不能沿链接修改或删除缓存内容。

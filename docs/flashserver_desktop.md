@@ -172,6 +172,8 @@ supported entry point:
 ```powershell
 $env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
 $env:FLASHCLI_DESKTOP_MODELS = "namespace/model:version,namespace/model:version,namespace/model:version"
+$env:FLASHCLI_DESKTOP_WSL_DISTRO = "flashserver_test_ubuntu24"
+$env:FLASHCLI_DESKTOP_WSL_HOME = "/root/.flashcli-desktop-test"
 bash scripts/test.sh desktop
 ```
 

@@ -63,7 +63,8 @@ release gating is in
     resources (model weights, prepared bundle/model caches, toolchains, Python/uv
     caches, clean rootfs/VM golden images, installers) may be prepared ahead of
     time in stable cache directories such as `dist/` or the documented external
-    cache roots (`FLASHCLI_TEST_WSL_ROOT`, `FLASHCLI_ACCEPTANCE_HOME`). Disposable
+    cache roots (`FLASHCLI_TEST_WSL_ROOT`, `FLASHCLI_ACCEPTANCE_HOME`, default
+    `dist/cache/acceptance`). Disposable
     environments seed from those caches through symlink/junction, bind mount,
     hardlink/reflink, overlay, or golden-image copy instead of re-downloading
     them. Cache entries are read-only inputs: mutating flows copy or

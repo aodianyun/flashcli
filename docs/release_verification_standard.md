@@ -268,9 +268,10 @@ environments and large-resource caches):
   distro for 22.04 packages. The runner must clean up or unregister the
   disposable smoke environment and its installed package/services/state after the
   run (or restore the VM snapshot). Running package install smoke on a Linux host
-  directly is allowed only on a dedicated disposable test host/snapshot; any
-  `FLASHCLI_ALLOW_HOST_WSL=1` override is explicit, audited, and cannot be used
-  as release evidence.
+  directly is allowed only on a dedicated disposable test host/snapshot (mark it
+  with `FLASHCLI_DISPOSABLE_HOST=1`); any `FLASHCLI_ALLOW_HOST_WSL=1` override is
+  explicit, audited as a non-clean-evidence waiver, and cannot be used as release
+  evidence.
 - The Windows `-InstallSmoke` runs the real installer and must use a disposable
   Windows host/VM for release evidence; the reproducible clean Hyper-V harness in
   `tests/release/windows-vm/` is the preferred path. On a development host the

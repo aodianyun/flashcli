@@ -32,14 +32,24 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 常用：`FLASHCLI_TEST_WSL_ROOT`（可复用缓存根，默认 `D:/WSL`）、
 `FLASHCLI_TEST_WSL_SOURCE`（`auto|clone|rootfs`）、`FLASHCLI_TEST_WSL_CREATE`、
 `FLASHCLI_TEST_WSL_RESET`、`FLASHCLI_TEST_WSL_ROOTFS`、
-`FLASHCLI_TEST_WSL_INSTALLER_DISTRO`、`FLASHCLI_ACCEPTANCE_HOME`（可复用
-uv/venv 缓存根）、`FLASHCLI_ALLOW_HOST_WSL`、`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`、
-`FLASHCLI_TEST_HEARTBEAT_S`。大体积固定资源（权重、准备好的 bundle/模型、工具链、
-rootfs/黄金镜像）可预置在缓存根中，并复制/链接进一次性环境；每个测试/运行重置可变
-状态，且成功、失败和超时都必须清理。`FLASHCLI_ALLOW_HOST_*` 覆盖是显式且可审计的，
-绝不能作为 release 证据。Linux **安装包构建和安装 smoke** 必须在专用一次性 Ubuntu
-22.04 发行版/VM 中进行；为 `install_smoke` 设置 `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO`
-（校验 Ubuntu 22.04），或在一次性 Linux 22.04 主机/快照上运行。
+`FLASHCLI_TEST_WSL_ROOTFS_SHA256`、`FLASHCLI_TEST_WSL_PACKAGE_DISTRO`、
+`FLASHCLI_TEST_WSL_INSTALLER_DISTRO`、`FLASHCLI_ACCEPTANCE_HOME`（可复用缓存根，
+默认 `dist/cache/acceptance`）、`FLASHCLI_ALLOW_HOST_WSL`、
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`、`FLASHCLI_ALLOW_HOST_DESKTOP`、
+`FLASHCLI_DISPOSABLE_HOST`、`FLASHCLI_TEST_HEARTBEAT_S`。大体积固定资源（权重、
+准备好的 bundle/模型、工具链、rootfs/黄金镜像）可预置在缓存根中，并复制/链接进
+一次性环境；每个测试/运行重置可变状态，且成功、失败和超时都必须清理。
+`FLASHCLI_ALLOW_HOST_*` 覆盖是显式且可审计的非干净证据 waiver，绝不能作为 release
+证据。`FLASHCLI_DISPOSABLE_HOST=1` 显式标记用于 Linux install smoke 的专用主机/
+VM/容器。Linux **安装包构建和安装 smoke** 必须在专用一次性 Ubuntu 22.04 发行版/VM
+中进行；为 `install_smoke` 设置 `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO`（或
+`FLASHCLI_TEST_WSL_PACKAGE_DISTRO`，校验 Ubuntu 22.04），或在一次性 Linux 22.04
+主机/快照上运行。
+
+Desktop 测试目标变量：`FLASHCLI_DESKTOP_WSL_DISTRO`（专用一次性 daemon 发行版）和
+`FLASHCLI_DESKTOP_WSL_HOME`（该发行版内 daemon 的一次性 home/缓存副本）是 `desktop`
+profile 与手工 UI 脚本的必需项；`FLASHCLI_ALLOW_HOST_DESKTOP=1` 是显式的非干净证据
+覆盖。
 
 `~/.flashcli` 只存运行数据。host 二进制装到 `/usr/local/bin`（root）或
 `~/.local/bin`（普通用户）；`--from-source` 的源码默认在 `~/.flashcli/src`。
