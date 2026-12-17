@@ -483,5 +483,10 @@ python scripts/test.py gate
 84 个 cargo 测试）；Linux `dev` 变体也通过显式 WSL 运行验证。默认阶段复用已通过
 重跑 `gate` 验证（全部成功阶段跳过并记录 `steps_resumed`）；`--with-wsl` 聚合和
 Linux release fail-closed 行为由 runner 测试与 WSL 验证覆盖。仍受环境限制的验收包括
-提升权限 Windows shell 的 `install_smoke`、Ubuntu 22.04 打包主机/发行版、真实
-MSVC/FlashRT `.pyd` fixture、桌面 UI 验收环境，以及待拷入的 3060 Windows bundle。
+已完成 Ubuntu 22.04 包构建（amd64 + arm64）以及 Linux amd64 安装 smoke 验证；新测试
+规范要求构建/安装 smoke 必须运行在专用一次性 22.04 测试发行版/VM 中并完整清理。
+拷入的 3060 OmniVoice bundle 已更新为 `.pyd`，但其 manifest 的 `defaults.entry`
+仍指向不存在的 `runtime/sm86-cu130-linux-x86_64-py312` 目录，因此原包尚不能通过校验
+（将 entry 改为实际存在的 Linux sm89 环境后的诊断副本可校验）。仍受环境限制的验收包括
+提升权限/一次性宿主的 Windows `install_smoke`、真实 MSVC/FlashRT `.pyd` fixture、
+带一次性 daemon/缓存的桌面 UI 验收环境，以及合并到 `dev` 后的完整全平台 release。

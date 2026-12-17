@@ -22,8 +22,8 @@ preflight, weight downloads, the bundle venv, and serve. Anything not listed her
 | `FLASHCLI_DEVICE_ID` | unset | Optional final override for the internal FlashHub device id. Never exposed by the public API and never written to disk by flashserver. |
 | `FLASHCLI_HARDWARE_VENDOR` / `_MODEL` / `_SERIAL` | unset | Optional raw DMI overrides for the device report. Windows-managed WSL setup injects the Windows host values; direct WSL/Linux reads `/sys/class/dmi/id`. Never exposed by the public API. |
 | `FLASHCLI_GO_RELEASE_BASE` | unset | Overrides the release asset root for `install.sh` and `flashcli upgrade` (for example a local mirror or an acceptance HTTP server). It must contain `v<version>/<asset>` and `v<version>/sha256sums.txt`. |
-| `FLASHCLI_WSL_DISTRO` | unset → `flashserver_test_ubuntu24` (created/reused under `D:\WSL`) | Explicit WSL distro for Windows gate/development `--with-wsl` runs. Unset lets the runner clone the prepared `Ubuntu-24.04` template into the disposable test distro; see the test harness notes below. |
-| `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` | unset → registered `Ubuntu-22.04` | Disposable Ubuntu 22.04 distro for Linux package builds in `install_smoke`; the runner verifies `VERSION_ID=22.04` and never silently uses the 24.04 gate distro. |
+| `FLASHCLI_WSL_DISTRO` | unset → dedicated `flashserver_test_ubuntu24` (created/reused under `D:\WSL`) | Explicit disposable WSL distro for Windows gate/development `--with-wsl` runs. Unset lets the runner clone/reuse the prepared `Ubuntu-24.04` template into the disposable test distro; the test distro and template are reusable caches, never the host runtime distro `flashserver_ubuntu`. |
+| `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` | unset → dedicated disposable Ubuntu 22.04 test distro (never a daily-use `Ubuntu-22.04`) | Disposable Ubuntu 22.04 test distro for Linux package builds and install smoke in `install_smoke`; the runner verifies `VERSION_ID=22.04`, rejects user daily-use distros, and cleans up installed packages/services or unregisters the test distro after the run. |
 | `FLASHCLI_WSL_USER` | `root` | WSL user for the delegated Linux run. Root is required for the mandatory native package install smoke; a custom user must be able to install packages and manage `flashserver`. |
 
 The `FLASHCLI_WSL_*` variables are read by the Windows test runner
@@ -32,14 +32,20 @@ The `FLASHCLI_WSL_*` variables are read by the Windows test runner
 Test-harness variables are documented in
 [testing_standard.md](testing_standard.md) §5/§9 and
 [release_verification_standard.md](release_verification_standard.md) §3. In
-short: `FLASHCLI_TEST_WSL_ROOT` (default `D:/WSL`), `FLASHCLI_TEST_WSL_SOURCE`
-(`auto|clone|rootfs`), `FLASHCLI_TEST_WSL_CREATE`, `FLASHCLI_TEST_WSL_RESET`,
-`FLASHCLI_TEST_WSL_ROOTFS`, `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`,
-`FLASHCLI_ALLOW_HOST_WSL`, `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`, and
-`FLASHCLI_TEST_HEARTBEAT_S`. Linux **package builds** still require the Ubuntu
-22.04 baseline; use a 22.04 Linux/WSL build host or set an explicit disposable
-`FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` (verified as Ubuntu 22.04) for
-`install_smoke`.
+short: `FLASHCLI_TEST_WSL_ROOT` (reusable cache root, default `D:/WSL`),
+`FLASHCLI_TEST_WSL_SOURCE` (`auto|clone|rootfs`), `FLASHCLI_TEST_WSL_CREATE`,
+`FLASHCLI_TEST_WSL_RESET`, `FLASHCLI_TEST_WSL_ROOTFS`,
+`FLASHCLI_TEST_WSL_INSTALLER_DISTRO`, `FLASHCLI_ACCEPTANCE_HOME` (reusable
+uv/venv cache root), `FLASHCLI_ALLOW_HOST_WSL`,
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`, and `FLASHCLI_TEST_HEARTBEAT_S`. Reusable
+large resources (weights, prepared bundles/models, toolchains, rootfs/golden
+images) may be prepared in cache roots and copied/linked into a disposable
+environment; mutable state is reset per test/run and cleanup is mandatory on
+success, failure, and timeout. `FLASHCLI_ALLOW_HOST_*` overrides are explicit
+and audited, never valid release evidence. Linux **package builds and install
+smoke** require the Ubuntu 22.04 baseline in a dedicated disposable 22.04
+distro/VM; set `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` for `install_smoke` (verified
+as Ubuntu 22.04) or run on a disposable Linux 22.04 host/snapshot.
 
 `~/.flashcli` holds runtime data only. The host binary is installed to
 `/usr/local/bin` (root) or `~/.local/bin` (user); a `--from-source` checkout

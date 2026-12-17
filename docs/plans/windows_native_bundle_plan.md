@@ -551,7 +551,14 @@ tests); the Linux `dev` variant also passes through explicit WSL execution.
 Default phase resumption is verified by rerunning `gate` (all successful phases
 skipped with `steps_resumed` recorded); `--with-wsl` aggregation and Linux
 release fail-closed behavior are covered by runner tests and WSL verification.
-Environment-gated validation still requires an elevated Windows shell for
-`install_smoke`, an Ubuntu 22.04 packaging host/distro, a real MSVC/FlashRT
-`.pyd` fixture, a desktop UI acceptance environment, and the copied 3060
-Windows bundle.
+Ubuntu 22.04 package build (amd64 + arm64) and the Linux amd64 install smoke
+have been exercised; the new test standard now requires that build/install smoke
+run in a dedicated disposable 22.04 test distro/VM with full cleanup. The copied
+3060 OmniVoice bundle has been updated to `.pyd`, but its manifest
+`defaults.entry` still points at the non-existent
+`runtime/sm86-cu130-linux-x86_64-py312` directory, so it does not yet validate
+as-is (a diagnostic copy with the entry corrected to the present Linux sm89
+environment validates). Environment-gated validation still requires an elevated
+Windows shell/disposable host for `install_smoke`, a real MSVC/FlashRT `.pyd`
+fixture, a desktop UI acceptance environment with a disposable daemon/cache, and
+the full all-platform release after merging to `dev`.

@@ -110,13 +110,16 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
 
 `tests/e2e/desktop/verify_desktop_ui.ps1` 通过 Windows UI Automation（AccessKit）驱动真实桌面
 窗口，连接正在运行的 `flashserver`，不使用 mock API；脚本使用临时
-`LOCALAPPDATA`，不会改动正常桌面连接状态。
+`LOCALAPPDATA`，不会改动正常桌面连接状态，并在成功、失败或超时后删除该临时状态。
 
 前置条件：release 版 `desktop/target/release/flashcli-desktop.exe`、健康的
-`flashserver`（可见 NVIDIA 或 AMD GPU；AMD 需原生 Linux），以及**三个**已缓存的可 serve model id（来自
+**一次性** `flashserver`（可见 NVIDIA 或 AMD GPU；AMD 需原生 Linux），以及**三个**已缓存的可 serve model id（来自
 `GET /api/v1/models`，不是 bundle ref）：前两个用于
-调度/UI，第三个用于卸载流程的一次性模型。第一个模型在开始时必须不是 resident
-（重启服务或使用新服务）。推荐通过 `desktop` profile 执行：
+调度/UI，第三个用于卸载流程的一次性模型。daemon 及其缓存必须是带缓存副本的
+一次性运行时，绝不能是用户宿主安装或宿主运行时 WSL 发行版
+（`flashserver_ubuntu`）；daemon 运行在 WSL 时，必须向测试脚本显式传入其
+发行版/home。preflight 必须校验目标是一次性的，不能只依赖 `/health`。第一个模型在
+开始时必须不是 resident（重启服务或使用新服务）。推荐通过 `desktop` profile 执行：
 
 ```powershell
 $env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
@@ -131,12 +134,15 @@ bash scripts/test.sh desktop
 preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler
 ```
 
-- `preload` 和 `unload` 最先执行，也是唯一修改缓存的流程：preload 修复/重新同步
-  第一个模型；unload 删除第三个（一次性）模型。
-- `models`（参数）、`request`、`app`、`ui` 不删除模型缓存；`ui` 的卸载对话框始终取消。
-- `hub` 为可选项（`FLASHCLI_DESKTOP_HUB=1`），删除的文件会恢复。
+- `preload` 和 `unload` 最先执行，负责主要的模型磁盘缓存生命周期：preload
+  修复/重新同步第一个模型（包含删除一个权重文件后重新拉取）；unload 删除第三个
+  （一次性）模型。
+- `models`（参数）和 `request` 只读；`ui`、`app` 不删除模型缓存，但 `app` 会真实
+  安装/配置/卸载应用状态，`ui` 会保存调度设置。`ui` 的卸载对话框始终取消。
+- `hub` 为可选项（`FLASHCLI_DESKTOP_HUB=1`），通过真实 FlashHub 拉取删除并恢复权重
+  文件。
 - `scheduler` 是多模型 resident/LRU/淘汰流程，最后执行并带 `-NoUnload`，不删除缓存；
-  它可能留下 resident，由下一次运行前手动重启服务清理。
+  它可能留下 resident，这些 resident 随一次性 daemon/home 一起清理。
 - `FLASHCLI_DESKTOP_MULTI=0` 跳过 scheduler/unload（以及第三个模型要求），只跑 UI。
 
 单独调试时也可以直接调用：

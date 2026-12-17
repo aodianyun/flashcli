@@ -45,7 +45,7 @@ WSL fallback. Profile names and JSON keys are `snake_case`.
 | `flashcli-bundle` editable install | `pip install -e "./flashcli-bundle[infer,test]"`. |
 | Rust MSVC (desktop profile) | `cargo test` from `desktop/`; Windows UI Automation also needs the built desktop exe and desktop API. |
 | Native platform toolchain | Linux variants need Linux tools; Windows variants run natively on Windows with PowerShell and Windows binaries. |
-| WSL (optional Linux coverage on Windows; full `release`) | Full `release` on Windows needs the disposable `flashserver_test_ubuntu24` distro; ordinary profiles use WSL only with `--with-wsl`. |
+| WSL (optional Linux coverage on Windows; full `release`) | Full `release` on Windows needs the disposable `flashserver_test_ubuntu24` distro for Linux gate/test runs and a dedicated disposable Ubuntu 22.04 test distro for Linux package install smoke; ordinary profiles use WSL only with `--with-wsl`. |
 | root / elevated shell | `install_smoke` and release/install steps on Linux need root; Windows install smoke needs an elevated shell. WSL runs as root by default (`FLASHCLI_WSL_USER` overrides). |
 | NVIDIA GPU | Required by default for `gate`, `scheduler`, `desktop`, and other variants declaring a `gpu_block`; missing fails preflight unless `--skip-gpu` is explicitly passed. |
 | Network | Required for `flashhub`, `gate`, `install_smoke`, and release runs that access FlashHub/PyPI. |
@@ -377,11 +377,18 @@ part of the change.
   `desktop` follow the same rule for their GPU-dependent parts.
 - Desktop profile: set `FLASHCLI_DESKTOP_API_URL` and
   `FLASHCLI_DESKTOP_MODELS` to model ids from `GET /api/v1/models` (first two =
-  scheduler/UI pair, third = disposable unload model; bundle refs are rejected). Flows run as `preload -> unload -> models -> request -> app ->
-  ui -> [hub] -> scheduler`; each has its own
-  `FLASHCLI_DESKTOP_FLOW_TIMEOUT` (default 240 s) and a timeout is a failure,
-  not an infinite wait. Only preload/unload mutate the cache; the scheduler flow
-  uses `-NoUnload`. Set `FLASHCLI_DESKTOP_MULTI=0` for a UI-only run.
+  scheduler/UI pair, third = disposable unload model; bundle refs are rejected).
+  `FLASHCLI_DESKTOP_API_URL` must point at a disposable daemon with a disposable
+  cache copy, never the user's host installation or host runtime distro; the
+  daemon's WSL distro/home must be explicit for weight-file manipulation (never
+  hardcode `flashserver_ubuntu`). Flows run as
+  `preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler`;
+  each has its own `FLASHCLI_DESKTOP_FLOW_TIMEOUT` (default 240 s) and a timeout
+  is a failure, not an infinite wait. All mutating flows (preload/resync, unload,
+  app install/config/uninstall, UI scheduler-setting save, optional hub
+  weight delete/pull) must target only the disposable daemon; the scheduler flow
+  uses `-NoUnload`. Client state uses a temporary `LOCALAPPDATA` and is removed
+  on success/failure/timeout. Set `FLASHCLI_DESKTOP_MULTI=0` for a UI-only run.
 
 ## 8. Definition of done for a PR
 

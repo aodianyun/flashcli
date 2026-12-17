@@ -40,7 +40,7 @@ skip；不在选中变体中的测试**不收集**。Linux 通过不能替代 Wi
 | `flashcli-bundle` 可编辑安装 | `pip install -e "./flashcli-bundle[infer,test]"`。 |
 | Rust MSVC（desktop profile） | 在 `desktop/` 执行 `cargo test`；Windows UI Automation 还需要已构建桌面 exe 和桌面 API。 |
 | 原生平台工具链 | Linux 变体需要 Linux 工具；Windows 变体在 Windows 上原生运行，使用 PowerShell 和 Windows 二进制。 |
-| WSL（Windows 上可选 Linux 覆盖；完整 `release` 必需） | Windows 上完整 `release` 需要一次性 `flashserver_test_ubuntu24` 发行版；普通 profile 只在传 `--with-wsl` 时使用 WSL。 |
+| WSL（Windows 上可选 Linux 覆盖；完整 `release` 必需） | Windows 上完整 `release` 需要一次性 `flashserver_test_ubuntu24` 发行版（Linux gate/测试），以及专用一次性 Ubuntu 22.04 测试发行版（Linux 包安装 smoke）；普通 profile 只在传 `--with-wsl` 时使用 WSL。 |
 | root / 管理员 shell | `install_smoke` 和 release/install 步骤在 Linux 需要 root；Windows 安装 smoke 需要管理员 shell。WSL 默认以 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。 |
 | NVIDIA GPU | 默认是 `gate`、`scheduler`、`desktop` 及其他声明 `gpu_block` 变体的必需能力；缺失时 preflight 失败，除非显式传 `--skip-gpu`。 |
 | 网络 | `flashhub`、`gate`、`install_smoke` 及访问 FlashHub/PyPI 的 release 运行需要。 |
@@ -334,10 +334,14 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
   对其 GPU 相关部分遵循同样规则。
 - Desktop profile：设置 `FLASHCLI_DESKTOP_API_URL`、`FLASHCLI_DESKTOP_MODELS`
   为 `GET /api/v1/models` 返回的 model id（前两个用于调度/UI，第三个用于一次性卸载
-  模型；bundle ref 会被拒绝）。流程顺序为
+  模型；bundle ref 会被拒绝）。`FLASHCLI_DESKTOP_API_URL` 必须指向带一次性缓存副本的
+  一次性 daemon，绝不能指向用户宿主安装或宿主运行时发行版；操作权重文件时必须显式
+  传入 daemon 的 WSL 发行版/home，不得硬编码 `flashserver_ubuntu`。流程顺序为
   `preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler`；
   每个流程有独立 `FLASHCLI_DESKTOP_FLOW_TIMEOUT`（默认 240 秒），超时即失败，
-  不会无限等待。只有 preload/unload 修改缓存；scheduler 流程带 `-NoUnload`。
+  不会无限等待。所有会修改状态的流程（preload/resync、unload、应用安装/配置/卸载、
+  UI 保存调度设置、可选 hub 权重删除/重拉）只能作用于该一次性 daemon；scheduler
+  流程带 `-NoUnload`。客户端状态使用临时 `LOCALAPPDATA`，并在成功/失败/超时后清理。
   设置 `FLASHCLI_DESKTOP_MULTI=0` 可只跑 UI。
 
 ## 8. PR 完成标准

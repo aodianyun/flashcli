@@ -21,21 +21,25 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | `FLASHCLI_DEVICE_ID` | 未设置 | 可选的内部 FlashHub device_id 最终覆盖值；公开 API 不暴露，flashserver 也不会写盘。 |
 | `FLASHCLI_HARDWARE_VENDOR` / `_MODEL` / `_SERIAL` | 未设置 | 设备上报的可选原始 DMI 覆盖值。Windows 管理的 WSL 由 setup 注入 Windows 主机值；直连 WSL/Linux 读取 `/sys/class/dmi/id`。公开 API 不暴露。 |
 | `FLASHCLI_GO_RELEASE_BASE` | 未设置 | `install.sh` 与 `flashcli upgrade` 的 release 资产根地址（用于本地镜像或验收 HTTP 服务），需包含 `v<version>/<asset>` 与 `v<version>/sha256sums.txt`。 |
-| `FLASHCLI_WSL_DISTRO` | 未设置 → `flashserver_test_ubuntu24`（在 `D:\WSL` 下创建/复用） | Windows gate/开发 `--with-wsl` 使用的显式 WSL 发行版。未设置时 runner 会从已准备的 `Ubuntu-24.04` 模板克隆出一次性测试发行版；详见下方测试说明。 |
-| `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` | 未设置 → 已注册的 `Ubuntu-22.04` | `install_smoke` 中 Linux 打包使用的一次性 Ubuntu 22.04 发行版；runner 校验 `VERSION_ID=22.04`，绝不静默使用 24.04 gate 发行版。 |
+| `FLASHCLI_WSL_DISTRO` | 未设置 → 专用 `flashserver_test_ubuntu24`（在 `D:\WSL` 下创建/复用） | Windows gate/开发 `--with-wsl` 使用的显式一次性 WSL 发行版。未设置时 runner 从已准备的 `Ubuntu-24.04` 模板克隆/复用一次性测试发行版；测试发行版和模板是可复用缓存，绝不是宿主运行时发行版 `flashserver_ubuntu`。 |
+| `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` | 未设置 → 专用一次性 Ubuntu 22.04 测试发行版（绝不是日常使用的 `Ubuntu-22.04`） | `install_smoke` 中 Linux 打包和安装 smoke 使用的一次性 Ubuntu 22.04 测试发行版；runner 校验 `VERSION_ID=22.04`，拒绝用户日常发行版，并在运行后清理安装的包/服务或注销测试发行版。 |
 | `FLASHCLI_WSL_USER` | `root` | 委派 Linux 运行时使用的 WSL 用户。强制安装 smoke 需要 root 权限；自定义用户必须能够安装软件包并管理 `flashserver`。 |
 
 `FLASHCLI_WSL_*` 变量由 Windows 测试 runner（`scripts/test.py`）读取，Go host 不读取。
 
 测试专用变量见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) §5/§9 与
 [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) §3。
-常用：`FLASHCLI_TEST_WSL_ROOT`（默认 `D:/WSL`）、`FLASHCLI_TEST_WSL_SOURCE`
-（`auto|clone|rootfs`）、`FLASHCLI_TEST_WSL_CREATE`、`FLASHCLI_TEST_WSL_RESET`、
-`FLASHCLI_TEST_WSL_ROOTFS`、`FLASHCLI_TEST_WSL_INSTALLER_DISTRO`、
-`FLASHCLI_ALLOW_HOST_WSL`、`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`、
-`FLASHCLI_TEST_HEARTBEAT_S`。Linux **安装包构建**仍要求 Ubuntu 22.04 基线；请使用
-22.04 Linux/WSL 构建机，或为 `install_smoke` 显式设置一次性
-`FLASHCLI_LINUX_PACKAGE_WSL_DISTRO`（runner 会校验 Ubuntu 22.04）。
+常用：`FLASHCLI_TEST_WSL_ROOT`（可复用缓存根，默认 `D:/WSL`）、
+`FLASHCLI_TEST_WSL_SOURCE`（`auto|clone|rootfs`）、`FLASHCLI_TEST_WSL_CREATE`、
+`FLASHCLI_TEST_WSL_RESET`、`FLASHCLI_TEST_WSL_ROOTFS`、
+`FLASHCLI_TEST_WSL_INSTALLER_DISTRO`、`FLASHCLI_ACCEPTANCE_HOME`（可复用
+uv/venv 缓存根）、`FLASHCLI_ALLOW_HOST_WSL`、`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`、
+`FLASHCLI_TEST_HEARTBEAT_S`。大体积固定资源（权重、准备好的 bundle/模型、工具链、
+rootfs/黄金镜像）可预置在缓存根中，并复制/链接进一次性环境；每个测试/运行重置可变
+状态，且成功、失败和超时都必须清理。`FLASHCLI_ALLOW_HOST_*` 覆盖是显式且可审计的，
+绝不能作为 release 证据。Linux **安装包构建和安装 smoke** 必须在专用一次性 Ubuntu
+22.04 发行版/VM 中进行；为 `install_smoke` 设置 `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO`
+（校验 Ubuntu 22.04），或在一次性 Linux 22.04 主机/快照上运行。
 
 `~/.flashcli` 只存运行数据。host 二进制装到 `/usr/local/bin`（root）或
 `~/.local/bin`（普通用户）；`--from-source` 的源码默认在 `~/.flashcli/src`。

@@ -154,14 +154,20 @@ only shows the state and calls the gateway for inference.
 `tests/e2e/desktop/verify_desktop_ui.ps1` drives the real desktop window with Windows UI
 Automation (AccessKit) against a running `flashserver`; it does not use a mock
 API. It opens a temporary `LOCALAPPDATA` so the normal desktop connection state
-is untouched.
+is untouched and removes that temporary state on success, failure, or timeout.
 
 Prerequisites: release `desktop/target/release/flashcli-desktop.exe`, a healthy
-`flashserver` with a visible NVIDIA or AMD GPU (AMD: native Linux), and **three** cached serve model ids
+**disposable** `flashserver` with a visible NVIDIA or AMD GPU (AMD: native Linux)
+and **three** cached serve model ids
 (from `GET /api/v1/models`; never bundle refs):
 the first two are the scheduler/UI pair, the third is a disposable model for the
-unload flow. The first model must be stopped (restart the service or run a
-fresh one) before the gate. The `desktop` profile is the supported entry point:
+unload flow. The daemon and its cache must be a disposable runtime with a cache
+copy, never the user's host installation or the host runtime WSL distro
+(`flashserver_ubuntu`); when the daemon runs in WSL, pass its distro/home
+explicitly to the test scripts. Preflight must verify the target is disposable
+rather than relying only on `/health`. The first model must be stopped (restart
+the service or run a fresh one) before the gate. The `desktop` profile is the
+supported entry point:
 
 ```powershell
 $env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
@@ -178,15 +184,17 @@ order is:
 preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler
 ```
 
-- `preload` and `unload` run first and are the only cache-mutating flows. The
-  preload flow repairs/resyncs the first model; the unload flow deletes the
-  third (disposable) model.
-- `models` (options), `request`, `app`, and `ui` never delete a model cache. The
-  `ui` flow always cancels its unload dialog.
-- `hub` is opt-in (`FLASHCLI_DESKTOP_HUB=1`) and restores any file it removes.
+- `preload` and `unload` run first and own the main model disk-cache lifecycle:
+  preload repairs/resyncs the first model (including removing a weight file and
+  re-pulling it); unload deletes the third (disposable) model.
+- `models` (options) and `request` are read-only; `ui` and `app` never delete a
+  model cache, but `app` installs/configures/uninstalls the real app state and
+  `ui` saves scheduler settings. `ui` always cancels its unload dialog.
+- `hub` is opt-in (`FLASHCLI_DESKTOP_HUB=1`); it removes and restores a weight
+  file through a real FlashHub pull.
 - `scheduler` is the multi-model resident/LRU/eviction flow. It runs last with
-  `-NoUnload`, so it never deletes a cache; it may leave residents for the next
-  operator-run.
+  `-NoUnload`, so it never deletes a cache; it may leave residents, which are
+  cleaned up with the disposable daemon/home.
 - `FLASHCLI_DESKTOP_MULTI=0` skips the scheduler and unload flows (and the third
   model requirement) for a UI-only run.
 
