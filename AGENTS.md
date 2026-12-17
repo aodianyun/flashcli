@@ -107,6 +107,14 @@ profiles report `skipped == 0`. Never use `pytest.skip`, `pytest.mark.skipif`,
 or `pytest.importorskip` to hide a missing environment in a required suite — add
 the capability to the profile variant or move the test to the module that owns
 it. New/changed tests follow [docs/testing_standard.md](docs/testing_standard.md).
+Tests must prefer isolated/disposable environments (temp home/ports/processes,
+dedicated daemon, disposable WSL distro/VM) for every mutating flow; large fixed
+resources (weights, prepared bundles/models, toolchains, clean rootfs/VM images)
+may be pre-prepared in cache directories such as `dist/` or configured cache
+roots and linked/copied into the disposable environment without mutating the
+cache. Cleanup is mandatory on success, failure, timeout, and cancellation and
+must be link-safe; cleanup failure that leaves host-visible state fails the
+flow/evidence.
 
 Cache-key derivation is covered by `go/internal/weights/bundle_test.go` (remote repo-name / local id / source+revision) and `go/internal/runtime/runtime_test.go` (symlink canonicalization) — keep these in sync with the `flashcli-bundle` protocol. `verify_cache.sh` is the diagnostic counterpart (needs pulled bundles; missing prereqs SKIP).
 

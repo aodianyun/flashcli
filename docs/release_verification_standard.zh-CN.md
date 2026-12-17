@@ -155,9 +155,12 @@ Linux-only 报告永远不能满足 Windows 门禁要求。`dist/e2e-pass.json` 
 gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。只有 `origin/dev` 上的准确
 commit 和未修改的调用方式才产生有效结果。
 
-- **禁止**注入环境变量、替换 git remote、挑选/排除测试、预置缓存或状态、宿主
-  专属覆盖来让失败步骤通过。`PIP_INDEX_URL`、`GIT_CONFIG_*`、`PYTEST_ADDOPTS`、
-  `FLASHCLI_TEST_STALL_S`，以及替换 `origin` URL 都不属于 gate 调用。
+- **禁止**注入环境变量、替换 git remote、挑选/排除测试、预置 gate 输出/结果状态、
+  宿主专属覆盖来让失败步骤通过。`PIP_INDEX_URL`、`GIT_CONFIG_*`、`PYTEST_ADDOPTS`、
+  `FLASHCLI_TEST_STALL_S`，以及替换 `origin` URL 都不属于 gate 调用。预置的**不可变
+  资源缓存**（权重、工具链、rootfs/黄金 VM 镜像）属于合法的宿主前提，不是注入结果：
+  它们必须经过校验，并通过一次性副本/链接使用；gate 仍必须执行每个选中测试并重新
+  校验每个产物。
 - 超时、stall 检测和进度输出必须是 `pyproject.toml`、`tests/profiles.json` 或 runner
   中的提交配置，不能用 shell 包装器注入。
 - 宿主前提（网络可达、DNS/IPv4、包索引、GPU、工具链、root/admin）在 gate 之外配置，
@@ -177,6 +180,14 @@ commit 和未修改的调用方式才产生有效结果。
   权限下被直接调用时必须快速失败，不能自行提权。流程退出后提升进程结束，不留下特权
   后台服务。
 
+- **大体积固定资源可以缓存，而不是每次重建。** 模型权重、准备好的 bundle/模型缓存、
+  工具链、uv 缓存、干净 rootfs 包、黄金 VHDX/VM 镜像和安装器可以提前准备在 `dist/`
+  （例如 `dist/cache/...`）或 `D:\WSL`（`FLASHCLI_TEST_WSL_ROOT`）等配置的缓存根中。
+  一次性环境通过符号链接/junction、bind、硬链接/reflink、overlay 或黄金镜像克隆从
+  缓存初始化。缓存条目是不可变输入：会修改权重或缓存的测试（缺权重重拉、resync、
+  unload、应用安装/修复）必须操作一次性环境内的副本。清理必须对链接安全，不能删除
+  规范缓存。
+
 - Windows 上完整 `release` 的 Linux 部分以及显式 `--with-wsl` 使用
   `FLASHCLI_WSL_DISTRO` 指定的发行版。未设置时，runner 会创建并复用专用
   `flashserver_test_ubuntu24`，磁盘（以及缓存/导出镜像）放在 `D:\WSL`（可用
@@ -191,25 +202,45 @@ commit 和未修改的调用方式才产生有效结果。
   导入/导出时间。`FLASHCLI_TEST_WSL_RESET=1` 会注销并重建测试发行版（例如更新模板
   后）。runner **拒绝**使用宿主 flashcli-desktop 所属的 `flashserver_ubuntu`；请指定
   一次性发行版，或显式设置 `FLASHCLI_ALLOW_HOST_WSL=1` 接受影响。原生包步骤会在该
-  发行版内系统级安装 `.deb` 并启停 `flashserver`，不要指向日常使用的发行版。
-- Windows 上 `flashserver_test_ubuntu24` 用于门禁/开发显式 WSL 运行。Linux **安装包**
-  构建仍需要 Ubuntu 22.04 发行版：runner 会为 `install_smoke` 选择已注册的一次性
-  `Ubuntu-22.04`（或 `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO=<22.04-distro>`），并校验
-  `VERSION_ID=22.04`；否则 fail-closed 并给出提示。不要用 24.04 发行版构建发布包。
-- Windows `-InstallSmoke` 运行真实安装器。测试脚本设置
-  `FLASHCLI_SETUP_DISTRO=flashserver_test_win_ubuntu24`（可用
+  发行版内系统级安装 `.deb` 并启停 `flashserver`，不要指向日常使用的发行版。每次运行
+  的临时文件（临时仓库、rootfs 下载的 `.part`、导入镜像、日志）必须清理；可复用的
+  测试发行版/缓存只作为明确命名的测试缓存保留；如果发行版状态不确定，发布证据运行
+  必须使用 `FLASHCLI_TEST_WSL_RESET=1`（或重新导入）保证干净。
+- **Linux 安装包构建和安装 smoke 必须使用一次性 Ubuntu 22.04 环境。** 在专用一次性
+  22.04 测试发行版或干净 22.04 VM/快照中构建和 smoke（例如通过
+  `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` 指定 runner 自有的测试发行版，并从干净 22.04
+  rootfs 或准备好的模板创建），校验 `VERSION_ID=22.04`；绝不能使用用户日常使用的
+  `Ubuntu-22.04` 发行版、宿主运行时发行版，也不能用 24.04 测试发行版构建 22.04 安装包。
+  runner 必须在运行后清理/注销一次性 smoke 环境以及安装的包/服务/状态（或恢复 VM
+  快照）。在 Linux 主机上直接运行安装 smoke 只允许在专用一次性测试主机/快照中进行；
+  任何 `FLASHCLI_ALLOW_HOST_WSL=1` 覆盖都必须显式、可审计，且不能作为 release 证据。
+- Windows `-InstallSmoke` 运行真实安装器，发布证据必须使用一次性 Windows 主机/VM；
+  仓库中的干净 Hyper-V 验收环境 `tests/release/windows-vm/` 是推荐路径。在开发主机上
+  测试脚本设置 `FLASHCLI_SETUP_DISTRO=flashserver_test_win_ubuntu24`（可用
   `FLASHCLI_TEST_WSL_INSTALLER_DISTRO` 覆盖），让 setup 在 `D:\WSL` 下导入/使用独立的
-  一次性发行版，而不是宿主运行时。它还会拒绝已安装 `flashcli-desktop`/`flashcli-server`
-  或 8790 端口被占用的主机；请使用一次性 Windows 主机/VM，只有明确接受影响时才设置
-  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`。安装器仍会写
-  `%LOCALAPPDATA%\flashcli-desktop` 状态，因此一次性主机仍是最稳妥的选择。
+  一次性发行版，而不是宿主运行时；它还拒绝已安装 `flashcli-desktop`/`flashcli-server`
+  或 8790 端口被占用的主机。`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` 是显式覆盖。安装器
+  仍会写 `%LOCALAPPDATA%\flashcli-desktop` 状态、创建/删除登录任务并注销测试发行版；
+  清理必须在成功/失败/超时后删除本次安装目录、日志、临时状态和测试发行版，并确认没有
+  遗留登录任务、服务、监听端口或 WSL 发行版。留下宿主可见状态的清理失败会使流程
+  失败，且不能作为有效证据。
 - 普通 Windows profile 默认运行原生 Windows 变体；只有显式 `--with-wsl` 或
   `release` 的 Linux 部分才创建 WSL。`desktop`（Windows UI Automation）、`gate`、
   `install_smoke`、`release`、`bench` 支持原生 Windows 变体；`--list`/`--list-steps`
   不创建发行版。
 - `desktop` profile 通过 UI Automation 驱动一个真实 daemon，并在 preload/unload/app
-  流程中修改该 daemon 的缓存/应用状态。`FLASHCLI_DESKTOP_API_URL` 应指向一次性运行时，
-  不要指向用户依赖的宿主安装。
+  流程中修改该 daemon 的缓存/应用状态，还可能删除/修复权重文件。
+  `FLASHCLI_DESKTOP_API_URL` 必须指向带一次性缓存副本的一次性 daemon（缓存可从准备
+  好的缓存注入），绝不能指向宿主安装或宿主运行时发行版；preflight 必须校验目标是一次
+  性的，脚本必须显式传入 daemon 发行版/home，不得硬编码 `flashserver_ubuntu`。客户端
+  状态使用临时 `LOCALAPPDATA` 并在失败/超时也删除；一次性 daemon 的临时 home/日志
+  同样清理。调试保留开关不能用于 release 证据。
+- **清理与收尾：** 每个发布流程在成功、失败、超时和取消时都必须清理：停止 daemon/
+  服务/进程树，关闭监听端口，删除临时/安装/日志/socket 目录，恢复环境/全局设置，
+  注销本次创建的 WSL 发行版/VM checkpoint，删除安装的包/用户/ACL/任务/注册表项，
+  并在不跟随链接进入缓存的前提下删除符号链接/junction。只允许留下声明的 `dist/`
+  证据/输出和明确命名的可复用缓存。清理必须幂等、有超时上限且对链接安全；留下宿主
+  可见状态的清理失败必须报告并使证据运行失败。
 - `--check-env` 在开始耗时探测前执行同样的发行版选择/创建和拒绝检查。
 
 `gate` 和 `install_smoke` 可以独立运行；只运行打包/安装不会包含正确性门禁，除非同时
@@ -270,10 +301,11 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
    python scripts/test.py install_smoke
    ```
 
-   Windows 上可在一次性 22.04 WSL 发行版（设置
-   `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO=<22.04-distro>`）运行 Linux 变体，或在
-   Linux 22.04 主机构建。amd64 包步骤（root）会真实安装桌面
-   `.deb`，检查 `flashserver`/`flashserver-agent` 的 `systemctl is-active`、运行时
+   Windows 上可在专用一次性 22.04 WSL 发行版（设置
+   `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO=<22.04-test-distro>`）运行 Linux 变体，或在
+   一次性 Linux 22.04 主机/VM 构建；不得使用日常使用的发行版。安装 smoke 后必须清理
+   一次性环境（或注销它），并确认没有遗留安装包/服务。amd64 包步骤（root）会真实安装
+   桌面 `.deb`，检查 `flashserver`/`flashserver-agent` 的 `systemctl is-active`、运行时
    `/health`、Agent `/health`，以及 `0640 root:flashcli` 的 control file，并记录
    `install_smoke=true`；这是发布的强制步骤。arm64 交叉包无法在 amd64 主机安装，只
    记录包检查。安装步骤会写入 `dist/linux-package.json` 和
@@ -411,6 +443,7 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 | GitHub 或 Gitee 上传失败 | 脚本会失败；修复凭据后重跑。不要手工修改已发布资产。 |
 | Windows 安装包或 Linux 包已上传 | 不要重建；只能在上传前重建。 |
 | 发布了坏版本 | 用新版本/新 tag 向前修复；绝不重写或删除已发布历史。 |
+| 清理后仍遗留宿主状态、服务、任务或测试发行版 | 修复清理并移除过期环境，在干净一次性环境中用 `--fresh` 重跑；之前的结果不能作为有效证据。 |
 
 ## 8. 发布后检查清单
 
@@ -425,6 +458,9 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
       并按需记录 `install_smoke`。
 - [ ] Windows 安装包由发布 commit 上的 `install_smoke` Windows 变体生成；
       `dist/windows-package.json` 的 SHA256 与之一致并记录 `install_smoke`。
+- [ ] 发布验证在一次性/隔离环境中运行，大体积固定资源只从经过校验的缓存复用，且没有
+      遗留安装包/服务、登录任务、监听端口、WSL 测试发行版/VM 或临时状态；只留下声明的
+      `dist/` 证据/输出和可复用缓存。
 - [ ] `verify_release.sh --version X` 通过（Gitee 加 `--mirror`）。
 - [ ] 两个平台的 release notes 符合 §5，包括 UTF-8 与内容相关性规则。
 - [ ] 稳定下载链接可访问。

@@ -44,6 +44,7 @@ skip；不在选中变体中的测试**不收集**。Linux 通过不能替代 Wi
 | root / 管理员 shell | `install_smoke` 和 release/install 步骤在 Linux 需要 root；Windows 安装 smoke 需要管理员 shell。WSL 默认以 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。 |
 | NVIDIA GPU | 默认是 `gate`、`scheduler`、`desktop` 及其他声明 `gpu_block` 变体的必需能力；缺失时 preflight 失败，除非显式传 `--skip-gpu`。 |
 | 网络 | `flashhub`、`gate`、`install_smoke` 及访问 FlashHub/PyPI 的 release 运行需要。 |
+| 测试缓存 / 一次性环境 | 大体积固定资源（权重、准备好的 bundle/模型、工具链、uv 缓存、干净 rootfs/黄金 VM 镜像）可预置在 `dist/` 或配置的缓存根（`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`）中，并通过链接/复制/overlay 注入一次性环境。会修改资源的流程先复制；清理在成功、失败和超时都必须执行（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 一次性环境与大体积资源缓存）。 |
 
 提升权限只在流程入口（外层 runner/wrapper）**获取一次**，并持续持有到流程结束；
 子步骤继承提升令牌，不得再次提示（`RunAs`/`sudo`/UAC）、中途重新提权或留下特权
@@ -281,6 +282,14 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
   新鲜度检查。
 - `PYTHON_BIN=/path/to/python` 指定 runner 的解释器。
 - `FLASHCLI_ACCEPTANCE_HOME` 复用 venv/uv 缓存（默认 `/tmp/flashcli-acceptance`）。
+  它是缓存根：每个测试可变的 `FLASHCLI_HOME` 仍必须是测试自有的临时目录，测试不得在
+  共享缓存中留下可变状态。
+- 大体积不可变测试资源（模型权重、准备好的 bundle/模型缓存、工具链、干净 rootfs/
+  黄金 VM 镜像）应一次性准备在缓存目录（`dist/...`、`FLASHCLI_TEST_WSL_ROOT` 或
+  acceptance home）中，避免每次重跑重新下载。一次性环境可以通过符号链接/junction、
+  bind、硬链接/reflink、overlay 或复制从缓存初始化；会修改资源的测试（缺权重重拉、
+  resync、unload、应用安装、缓存修复）必须修改一次性环境内的副本。清理必须对链接
+  安全，不能删除规范缓存。
 - `FLASHCLI_TEST_PROBE_TIMEOUT_S`、`FLASHCLI_TEST_INDEX_TIMEOUT_S`、
   `FLASHCLI_TEST_SLOW_PROBE_S`、`FLASHCLI_TEST_HEARTBEAT_S` 调整 preflight 与步骤
   可见性。`python_index` 探测实际使用的 PyPI 索引，镜像配错会在 preflight 失败，
@@ -296,9 +305,21 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
   `FLASHCLI_TEST_WSL_SOURCE=rootfs` 使用干净镜像；`FLASHCLI_WSL_DISTRO` 可覆盖）。
   其磁盘和缓存默认位于 `D:\WSL`（可用 `FLASHCLI_TEST_WSL_ROOT` 覆盖）。runner
   拒绝宿主运行时发行版 `flashserver_ubuntu`；请使用一次性发行版，或设置
-  `FLASHCLI_ALLOW_HOST_WSL=1` 接受影响。Windows 安装器 smoke 使用
-  `flashserver_test_win_ubuntu24`，在已安装 flashcli-desktop/server 时拒绝运行；
-  请使用一次性主机/VM，或设置 `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`。
+  `FLASHCLI_ALLOW_HOST_WSL=1` 接受影响。Windows 原生测试不需要 WSL；WSL Linux
+  测试绝不能运行在日常使用的发行版中。
+- Linux **包安装 smoke** 必须在一次性 Ubuntu 22.04 发行版或干净的 22.04 VM/快照中
+  运行，绝不能用用户的日常发行版。runner 必须创建/选择专用测试发行版/VM，校验
+  `VERSION_ID=22.04`，并在运行后清理安装包/服务/状态或注销一次性发行版；宿主覆盖
+  必须显式、可审计，且不能作为 release 证据。
+- Windows 安装器 smoke 使用 `flashserver_test_win_ubuntu24`，在已安装
+  flashcli-desktop/server 时拒绝运行；请使用一次性 Windows 主机/VM（仓库中的干净
+  Hyper-V 验收环境 `tests/release/windows-vm/`）或设置
+  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`。宿主运行必须在失败时也清理安装器状态、
+  登录任务、测试发行版和临时目录；留下宿主可见状态的清理失败会使流程失败。
+- Desktop 运行使用临时 `LOCALAPPDATA` 作为客户端状态，并且必须指向带一次性缓存副本
+  的一次性 daemon。preflight 必须校验目标（不能只看 `/health`），默认拒绝宿主运行时/
+  已安装 daemon（除非显式覆盖），并显式传入 daemon 的发行版/home，不得硬编码
+  `flashserver_ubuntu`。
 - 默认 `8795` 被占用（例如 Windows Hyper-V 排除端口段）时，用
   `FLASHCLI_SCHEDULER_PORT` 指定调度端口。
 - 每个 `gate` 变体都声明必需的 `gpu_block`；缺 GPU 或 native ABI 时 preflight
@@ -332,6 +353,7 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 - [ ] 发布/打包变更在对应平台变体运行 `gate` 与 `install_smoke`；Windows 上如果改动
       影响共享代码，用 `--with-wsl` 追加 Linux 覆盖。
 - [ ] 每个行为变更都更新了权威文档与中文镜像（documentation_standard §7）；删除的端点返回 404。
+- [ ] 新增/修改的测试在一次性或隔离环境中运行，大体积固定资源来自准备缓存且未被原地修改，清理覆盖成功/失败/超时且没有宿主可见残留。
 - [ ] 没有提交过期的 `dist/go` 二进制、密钥、权重或构建产物。
 - [ ] 提交是按逻辑拆分的 Conventional Commits；分支已 rebase 到 `dev`。
 - [ ] 文档链接可解析，新文档已加入 `docs/README.md` 索引。
@@ -347,6 +369,7 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
 | `skipped > 0` | 把测试移到拥有该环境的模块/profile 变体；不要用 `skipif` 削弱它。 |
 | 二进制过期 | 运行 `scripts/build_dev_bins.sh` 后重跑。 |
 | 新端点返回 405 而不是 404 | 检查路由顺序/兜底 pattern；把该路径加入验收测试。 |
+| 清理失败或留下宿主状态 | 修复清理，删除过期环境，用 `--fresh` 重跑；本次运行不能作为证据。 |
 | 文档/API 不一致 | 先改权威契约，再改索引、控制台和中文镜像。 |
 | 偶发或仅环境相关的失败 | 用同一 profile 复现；在 PR 中记录命令和环境。没有实际通过就不得标记为 green。 |
 

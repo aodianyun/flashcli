@@ -49,6 +49,7 @@ WSL fallback. Profile names and JSON keys are `snake_case`.
 | root / elevated shell | `install_smoke` and release/install steps on Linux need root; Windows install smoke needs an elevated shell. WSL runs as root by default (`FLASHCLI_WSL_USER` overrides). |
 | NVIDIA GPU | Required by default for `gate`, `scheduler`, `desktop`, and other variants declaring a `gpu_block`; missing fails preflight unless `--skip-gpu` is explicitly passed. |
 | Network | Required for `flashhub`, `gate`, `install_smoke`, and release runs that access FlashHub/PyPI. |
+| Test caches / disposable environments | Large fixed resources (weights, prepared bundles/models, toolchains, uv caches, clean rootfs/golden VM images) may be pre-populated in cache directories such as `dist/` or configured roots (`FLASHCLI_TEST_WSL_ROOT`, `FLASHCLI_ACCEPTANCE_HOME`) and seeded into disposable environments via link/copy/overlay. Mutating flows copy first; cleanup is mandatory on success, failure, and timeout (see [testing_standard.md](testing_standard.md) → Disposable environments). |
 
 Elevation is acquired **once** at the flow entry (outer runner/wrapper) and held
 until that flow exits; child steps inherit the elevated token and must not
@@ -310,7 +311,17 @@ part of the change.
   trusted; the freshness check is skipped.
 - `PYTHON_BIN=/path/to/python` selects the interpreter for the runner.
 - `FLASHCLI_ACCEPTANCE_HOME` reuses the venv/uv cache between runs (default
-  `/tmp/flashcli-acceptance`).
+  `/tmp/flashcli-acceptance`). It is a cache root: per-test mutable
+  `FLASHCLI_HOME` must still be a test-owned temp directory, and tests must not
+  leave mutable state in the shared cache.
+- Large immutable test resources (model weights, prepared bundles/model caches,
+  toolchains, clean rootfs/golden VM images) should be prepared once in a cache
+  directory (`dist/...`, `FLASHCLI_TEST_WSL_ROOT`, or the acceptance home) instead
+  of redownloaded every run. Disposable environments may symlink/junction, bind,
+  hardlink/reflink, overlay, or copy from that cache; tests that mutate a resource
+  (missing-weight pull, resync, unload, app install, cache repair) must mutate a
+  copy inside the disposable environment. Cleanup must be link-safe and must not
+  delete the canonical cache.
 - `FLASHCLI_TEST_PROBE_TIMEOUT_S`, `FLASHCLI_TEST_INDEX_TIMEOUT_S`,
   `FLASHCLI_TEST_SLOW_PROBE_S`, and `FLASHCLI_TEST_HEARTBEAT_S` tune preflight
   and step visibility. `python_index` probes the configured PyPI index so a
@@ -329,10 +340,24 @@ part of the change.
   `FLASHCLI_WSL_DISTRO` overrides). Its disk and cache default to `D:\WSL`
   (`FLASHCLI_TEST_WSL_ROOT` overrides). The runner refuses the host runtime
   distro `flashserver_ubuntu`; use a disposable distro or set
-  `FLASHCLI_ALLOW_HOST_WSL=1` to accept the impact. The Windows installer smoke
-  uses `flashserver_test_win_ubuntu24` and refuses when flashcli-desktop/server
-  is installed; use a disposable host/VM or
-  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`.
+  `FLASHCLI_ALLOW_HOST_WSL=1` to accept the impact. Native Windows tests do not
+  require WSL; a WSL Linux test never runs in a daily-use distro.
+- Linux **package install smoke** must run in a disposable Ubuntu 22.04 distro
+  or clean 22.04 VM/snapshot, never in a user's daily driver. The runner must
+  create/select a dedicated test distro/VM, verify `VERSION_ID=22.04`, and clean
+  up packages/services/state or unregister the disposable distro after the run;
+  a host override is explicit, audited, and not release evidence.
+- The Windows installer smoke uses `flashserver_test_win_ubuntu24` and refuses
+  when flashcli-desktop/server is installed; use a disposable Windows host/VM
+  (the clean Hyper-V harness in `tests/release/windows-vm/`) or
+  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`. A host run must clean up installer
+  state, logon tasks, the test distro, and temp dirs even on failure; a cleanup
+  failure that leaves host-visible state fails the flow.
+- Desktop runs use a temporary `LOCALAPPDATA` for the client and must target a
+  disposable daemon with a disposable cache copy. The preflight must verify that
+  target (not just `/health`), reject the host runtime/installed daemon unless an
+  explicit override is set, and pass the daemon distro/home explicitly rather
+  than hardcoding `flashserver_ubuntu`.
 - `FLASHCLI_SCHEDULER_PORT` selects the scheduler port when the default `8795`
   is reserved (for example a Windows Hyper-V excluded range).
 - Every `gate` variant declares a required `gpu_block`; missing GPU or native
@@ -374,6 +399,7 @@ part of the change.
       platform variants; on Windows, `--with-wsl` adds Linux coverage when the
       change affects shared code.
 - [ ] Authoritative docs and zh-CN mirror updated for every behavior change (documentation_standard §7); removed endpoints return 404.
+- [ ] New/changed tests run in a disposable/isolated environment, reuse large fixed resources from a prepared cache without mutating it, and clean up on success/failure/timeout with no host-visible leftovers.
 - [ ] No stale `dist/go` binaries, secrets, weights, or build output committed.
 - [ ] Commits are logical Conventional Commits; branch is rebased on `dev`.
 - [ ] Documentation links resolve and `docs/README.md` indexes new docs.
@@ -389,6 +415,7 @@ part of the change.
 | `skipped > 0` | Move the test to the module/profile variant that owns its environment; do not weaken it with `skipif`. |
 | Stale binary | Run `scripts/build_dev_bins.sh`, then rerun. |
 | New endpoint returns 405 instead of 404 | Check route ordering/catch-all patterns; add the path to an acceptance test. |
+| Cleanup fails or leaves host state | Fix cleanup, remove the stale environment, rerun with `--fresh`; the run is not valid evidence. |
 | Docs/API drift | Fix the authoritative contract first, then the index/console/mirror. |
 | Flaky or environment-only failure | Reproduce with the same profile; record the command and environment in the PR. Do not mark green without a run. |
 

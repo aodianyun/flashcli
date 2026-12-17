@@ -183,10 +183,13 @@ checkout. A release result is valid only for the exact commit on `origin/dev`
 and an unmodified invocation.
 
 - Do **not** inject environment variables, alternate git remotes, test
-  selectors, pre-seeded caches/state, or host-specific overrides to make a
-  failing step pass. `PIP_INDEX_URL`, `GIT_CONFIG_*`, `PYTEST_ADDOPTS`,
+  selectors, pre-seeded gate outputs/result state, or host-specific overrides to
+  make a failing step pass. `PIP_INDEX_URL`, `GIT_CONFIG_*`, `PYTEST_ADDOPTS`,
   `FLASHCLI_TEST_STALL_S`, and a replaced `origin` URL are not part of the gate
-  invocation.
+  invocation. Pre-populated **immutable resource caches** (weights, toolchains,
+  rootfs/golden VM images) are allowed host prerequisites, not injected results:
+  they must be validated and used through disposable copies/links, and the gate
+  must still execute every selected test and re-verify every artifact.
 - Timeouts, stall detection, and progress reporting must be committed
   configuration in `pyproject.toml`, `tests/profiles.json`, or the runner, not a
   shell wrapper around the gate.
@@ -201,7 +204,9 @@ and an unmodified invocation.
 ### Test-host isolation
 
 Release verification is destructive and must not reconfigure the machine the
-user actually runs:
+user actually runs. Prefer an isolated/disposable environment for every
+mutating flow (see [testing_standard.md](testing_standard.md) → Disposable
+environments and large-resource caches):
 
 - **Elevation is acquired once at flow entry and held until the flow exits.**
   The `install_smoke`/`release` flow checks `admin`/`root` in preflight; an
@@ -210,6 +215,17 @@ user actually runs:
   again. Child scripts such as `tests/release/windows_package.ps1 -InstallSmoke`
   fail fast when called non-elevated; they never re-prompt. On exit the elevated
   process ends and no privileged background service remains.
+
+- **Large fixed resources may be cached, not rebuilt.** Model weights, prepared
+  bundles/model caches, toolchains, uv caches, clean rootfs tarballs, golden
+  VHDX/VM images, and installers may be prepared ahead of time under `dist/`
+  (for example `dist/cache/...`) or configured cache roots such as `D:\WSL`
+  (`FLASHCLI_TEST_WSL_ROOT`). Disposable environments seed from them via
+  link/junction, bind, hardlink/reflink, overlay, or golden-image copy. Cache
+  entries are immutable inputs: tests that mutate weights or caches (missing-
+  weight pull, resync, unload, app install/repair) must operate on a copy inside
+  the disposable environment. Cleanup must be link-safe and never delete the
+  canonical cache.
 
 - On Windows, the full `release` Linux half and explicit `--with-wsl` runs use
   the disposable test distro selected by `FLASHCLI_WSL_DISTRO`. When unset, the
@@ -232,30 +248,59 @@ user actually runs:
   `FLASHCLI_ALLOW_HOST_WSL=1` if that impact is intentional. The native package
   step installs system-wide `.deb`s and starts/stops `flashserver` inside the
   test distro, so never point `FLASHCLI_WSL_DISTRO` at a daily-use distro.
-- On Windows, `flashserver_test_ubuntu24` is for gate/development explicit WSL
-  runs. Linux **package** builds still need an Ubuntu 22.04 distro: the runner
-  selects a registered disposable `Ubuntu-22.04` distro (or
-  `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO=<22.04-distro>`) for `install_smoke` and
-  verifies `VERSION_ID=22.04`; otherwise it fails closed with a hint. Do not use
-  the 24.04 test distro for release packages.
-- The Windows `-InstallSmoke` runs the real installer. The test script sets
-  `FLASHCLI_SETUP_DISTRO=flashserver_test_win_ubuntu24` (override
-  `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`), so setup imports/uses a separate
-  disposable distro under `D:\WSL` instead of the host runtime. It also refuses
-  a host that already has `flashcli-desktop`/`flashcli-server` installed or a
-  listener on port 8790; use a disposable Windows host/VM, or
-  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` when the impact is intentional. The
-  installer still writes client state under `%LOCALAPPDATA%\flashcli-desktop`,
-  which is why a disposable host remains the safest option.
+  Per-run scratch (temp repos, rootfs downloads' `.part` files, imported export
+  images, logs) is removed; the reusable test distro/cache is kept only as an
+  explicitly named test cache, and `FLASHCLI_TEST_WSL_RESET=1` (or a fresh
+  import) is used for release evidence when the distro state is in doubt.
+- **Linux package builds and install smoke require a disposable Ubuntu 22.04
+  environment.** Build and smoke in a dedicated disposable 22.04 test distro or
+  clean 22.04 VM/snapshot (for example a runner-owned test distro selected via
+  `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO`, created from a clean 22.04 rootfs or
+  prepared template), verify `VERSION_ID=22.04`, never use a user's daily-use
+  `Ubuntu-22.04` distro or the host runtime distro, and never use the 24.04 test
+  distro for 22.04 packages. The runner must clean up or unregister the
+  disposable smoke environment and its installed package/services/state after the
+  run (or restore the VM snapshot). Running package install smoke on a Linux host
+  directly is allowed only on a dedicated disposable test host/snapshot; any
+  `FLASHCLI_ALLOW_HOST_WSL=1` override is explicit, audited, and cannot be used
+  as release evidence.
+- The Windows `-InstallSmoke` runs the real installer and must use a disposable
+  Windows host/VM for release evidence; the reproducible clean Hyper-V harness in
+  `tests/release/windows-vm/` is the preferred path. On a development host the
+  test script sets `FLASHCLI_SETUP_DISTRO=flashserver_test_win_ubuntu24`
+  (override `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`) so setup imports/uses a
+  separate disposable distro under `D:\WSL` instead of the host runtime, and it
+  refuses a host with `flashcli-desktop`/`flashcli-server` installed or a
+  listener on port 8790; `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` is an explicit
+  override. The installer still writes client state under
+  `%LOCALAPPDATA%\flashcli-desktop`, creates/removes logon tasks, and unregisters
+  its test distro; cleanup must remove the run's install dir, logs, temp state,
+  and test distro on success/failure/timeout, and verify no logon task, service,
+  listener, or WSL distro remains. A cleanup failure that leaves host-visible
+  state fails the flow and is not valid evidence.
 - Ordinary Windows profiles run their native Windows variants by default; WSL is
   created only for an explicit `--with-wsl` run or the Linux half of `release`.
   `desktop` (Windows UI Automation), `gate`, `install_smoke`, `release`, and
   `bench` have native Windows variants; `--list`/`--list-steps` never create a
   distro.
 - The `desktop` profile drives a live daemon through UI Automation and mutates
-  that daemon's cache/apps during preload/unload/app flows. Point
-  `FLASHCLI_DESKTOP_API_URL` at a disposable runtime, not the host installation
-  the user depends on.
+  that daemon's cache/apps during preload/unload/app flows, and can delete/repair
+  weight files. Point `FLASHCLI_DESKTOP_API_URL` at a disposable daemon with a
+  disposable cache copy (seeded from a prepared cache), never at the host
+  installation or host runtime distro; preflight must verify the target is
+  disposable, and scripts must pass the daemon distro/home explicitly instead of
+  hardcoding `flashserver_ubuntu`. Client state uses a temp `LOCALAPPDATA` and is
+  removed even on failure/timeout; the disposable daemon's temp home/logs are
+  removed too. A debug keep-open switch is not used for release evidence.
+- **Cleanup and teardown:** every release flow cleans up on success, failure,
+  timeout, and cancellation: stop daemons/services/process trees, close
+  listeners, remove temp/install/log/socket directories, restore env/global
+  settings, unregister run-created WSL distros/VM checkpoints, remove installed
+  packages/users/ACL/tasks/registry entries, and delete links/junctions without
+  following them into caches. Only declared `dist/` evidence/outputs and named
+  reusable caches remain. Cleanup is idempotent, bounded, and link-safe; a
+  cleanup failure that leaves host-visible state is reported and fails the
+  evidence run.
 - `--check-env` performs the same distro selection/creation and refusal before
   spending time on probes.
 
@@ -330,15 +375,17 @@ tests; never use it for a real release.
    python scripts/test.py install_smoke
    ```
 
-   On Windows, run the Linux variant in the disposable 22.04 WSL distro (with
-   `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO=<22.04-distro>`) or on a Linux 22.04 host. The
-   amd64 package step (root) installs the desktop `.deb`, checks
-   `systemctl is-active` for `flashserver` and `flashserver-agent`, the runtime
-   `/health`, the Agent `/health`, and the `0640 root:flashcli` control file, and
-   records `install_smoke=true`; this is mandatory for the release. The arm64
-   cross package records package inspection only because those packages cannot
-   install on an amd64 host. The install steps write `dist/linux-package.json`
-   and `dist/linux-package-arm64.json`.
+   On Windows, run the Linux variant in a dedicated disposable 22.04 WSL distro
+   (with `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO=<22.04-test-distro>`) or on a
+   disposable Linux 22.04 host/VM; never use a daily-use distro. Clean up the
+   disposable environment after install smoke (or unregister it) and verify no
+   installed package/service remains. The amd64 package step (root) installs the
+   desktop `.deb`, checks `systemctl is-active` for `flashserver` and
+   `flashserver-agent`, the runtime `/health`, the Agent `/health`, and the
+   `0640 root:flashcli` control file, and records `install_smoke=true`; this is
+   mandatory for the release. The arm64 cross package records package inspection
+   only because those packages cannot install on an amd64 host. The install steps
+   write `dist/linux-package.json` and `dist/linux-package-arm64.json`.
 
    Windows packaging runs on Windows:
 
@@ -485,6 +532,7 @@ Rules:
 | `profile has no <os> variant` | Run on the matching OS, or on Windows pass `--with-wsl` to explicitly run the Linux variant; this never counts as native Windows evidence. |
 | `dist/e2e-pass.json` is missing/stale or lacks a platform | Rerun the required gate on the exact HEAD for every missing platform. |
 | `main` is dirty or ahead/behind `origin/main` | Resolve, re-verify, and rerun the gate if HEAD changed. |
+| Cleanup leaves host state, services, tasks, or a test distro behind | Fix cleanup/remove the stale environment, rerun `--fresh` in a clean disposable environment; the previous result is not valid evidence. |
 | GitHub or Gitee upload fails | The release script fails; rerun after fixing credentials. Do not hand-edit published assets. |
 | Windows installer or Linux package was already uploaded | Do not rebuild it; rebuild only before upload. |
 | A bad release was published | Fix forward with a new version/tag; never rewrite or delete published history. |
@@ -505,6 +553,10 @@ Rules:
 - [ ] Windows installers were built by the `install_smoke` Windows variant on
       the released commit; `dist/windows-package.json` matches its SHA256 and
       records `install_smoke`.
+- [ ] Release verification ran in disposable/isolated environments, reused
+      large fixed resources only from validated caches, and left no installed
+      package/service, logon task, listener, WSL test distro/VM, or temp state
+      behind; only declared `dist/` evidence/outputs and reusable caches remain.
 - [ ] `verify_release.sh --version X` passes (and `--mirror` for Gitee).
 - [ ] Release notes follow §5 on both hosts, including the UTF-8 and relevance
       rules.

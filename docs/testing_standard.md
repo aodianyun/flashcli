@@ -41,8 +41,14 @@ release gating is in
    pre-baked binary, or a checksum-free install never counts as release evidence.
 7. **One behavior per test.** Prefer a focused test with an explicit failure
    message over a large flow that hides which assertion failed.
-8. **Isolated state.** Every test gets its own home/temp directory and ports.
-   Tests must not depend on a previous test or on the developer's `~/.flashcli`.
+8. **Isolated state; disposable environments by default.** Every test gets its
+   own home/temp directory and ports. Tests must not depend on a previous test or
+   on the developer's `~/.flashcli`. Any flow that mutates runtime, cache, app,
+   service, package, registry, task, or host-install state runs in a disposable
+   environment (per-test temp state, dedicated daemon, disposable WSL distro, or
+   throwaway VM); it must never target the developer's live home, host daemon,
+   host runtime WSL distro, or installed product. Isolation must be verified,
+   not assumed from a health probe alone.
 9. **Bounded and auditable.** Every profile step has a hard timeout, a heartbeat,
    and, for release/install steps, an expected duration and declared outputs.
    Every test that runs a subprocess or network call sets an explicit timeout; the
@@ -53,6 +59,16 @@ release gating is in
    outputs still exist. Long-running installer/setup acceptance must assert
    observable progress (for example the Inno progress trace in the installer
    log), not only exit code, health, or payload hashes.
+10. **Thin caches for large immutable resources.** Large fixed, pre-provisionable
+    resources (model weights, prepared bundle/model caches, toolchains, Python/uv
+    caches, clean rootfs/VM golden images, installers) may be prepared ahead of
+    time in stable cache directories such as `dist/` or the documented external
+    cache roots (`FLASHCLI_TEST_WSL_ROOT`, `FLASHCLI_ACCEPTANCE_HOME`). Disposable
+    environments seed from those caches through symlink/junction, bind mount,
+    hardlink/reflink, overlay, or golden-image copy instead of re-downloading
+    them. Cache entries are read-only inputs: mutating flows copy or
+    copy-on-write into their disposable environment, and cleanup must never
+    mutate or delete through a link into the cache.
 
 ## 2. Layout and ownership
 
@@ -182,6 +198,99 @@ inference belongs in `e2e/gateway`. Cover each changed flow:
 - Failure messages must include the command, exit code, and relevant
   stdout/stderr tail.
 - A test that starts a process must stop it in `finally`/fixture teardown.
+
+### Disposable environments and large-resource caches
+
+Prefer the cheapest environment that fully isolates the side effects; escalate
+only when the test reaches a host-level facility:
+
+1. **Per-test process/temp isolation (default).** Use `tmp_path`,
+   `tmp_path_factory`, temp `FLASHCLI_HOME`/`UV_CACHE_DIR`/client state, a
+   `free_port()`, and a test-owned process tree. Stop processes and remove temp
+   state in `finally`/fixture teardown. Never share a mutable `FLASHCLI_HOME`
+   between tests; shared acceptance homes may only hold rebuildable caches.
+2. **Per-flow disposable runtime.** When a flow mutates a daemon (preload/unload,
+   app install/config, settings, cache pulls), start a dedicated daemon/CLI on an
+   isolated port with an isolated home, cache, and log directory, and remove it
+   afterwards. The target must be identified and checked as disposable; a
+   reachable `/health` endpoint is not proof of isolation.
+3. **Disposable OS environment.** System-wide mutations (installers, `.deb`/
+   package installation, systemd units, scheduler tasks, registry entries,
+   global ACLs, machine-wide services) require a disposable OS boundary: a
+   dedicated WSL distro with a role-specific test name created from a clean
+   rootfs or prepared template, a throwaway VM/clean snapshot, or an equivalent
+   container where the tested behavior is faithful. Daily-use distros, the host
+   runtime distro (`flashserver_ubuntu`), and a developer's installed product are
+   never valid targets. Windows-native tests that only touch temp files can run
+   on the host; Windows installer smoke and Linux package install smoke need a
+   disposable host/VM/distro. **Windows Sandbox is not a WSL2/installer
+   substitute** (nested virtualization is unreliable), and a separate user
+   account is not isolation for machine-wide services, WSL, tasks, or
+   `%LOCALAPPDATA%`-adjacent state.
+4. **Desktop UI.** Keep the real Windows UI Automation boundary, but isolate the
+   client state (temporary `LOCALAPPDATA`) and point `FLASHCLI_DESKTOP_API_URL`
+   at a disposable daemon whose cache/apps may be mutated. Never point it at the
+   user's host installation or the host runtime WSL distro. Tests must not
+   hardcode a host distro name for cache manipulation; the disposable daemon's
+   distro/home must be explicit and passed through. Use a GPU-passthrough VM
+   only when a local disposable daemon cannot provide the required isolation.
+5. **GPU tests.** Reuse a dedicated GPU test home/cache rather than the main
+   `~/.flashcli`, keep cleanup scoped to that home, and isolate VRAM/GPU by
+   scheduling or a dedicated GPU host/VM; a shared GPU is a declared resource,
+   not something temp directories can isolate.
+
+Large fixed resources:
+
+- Model weights, downloaded bundles, package/toolchain caches, clean rootfs
+  tarballs, golden VHDX/VM images, and prebuilt fixtures may be prepared once in
+  a stable cache directory under `dist/` (for example `dist/cache/...`,
+  `dist/bundles/...`) or an explicitly documented external cache root. Do not
+  redownload multi-GiB resources on every run when a validated cache exists.
+- Seed disposable environments from the cache via read-only bind/symlink/
+  junction, hardlink/reflink, overlay, or a golden-image clone. Anything the
+  test mutates (missing-weight pull, resync, unload, app install, cache repair)
+  must operate on a copy/copy-on-write view inside the disposable environment,
+  never on the canonical cache entry.
+- Cache entries must be versioned or pinned (model revision, toolchain version,
+  rootfs/VM image checksum) and cheaply validated; a missing, stale, or corrupt
+  prerequisite fails preflight with a preparation instruction rather than
+  silently downloading or using partial data. Tests that require offline
+  execution must pass once the cache is prepared.
+- Disposable environments may be created by copying/linking from a golden
+  template, but private user data/secrets from a developer distro or home must
+  be excluded. Cache directories stay out of git and release artifacts unless an
+  explicit release step declares them as inputs; never cache secrets.
+
+### Cleanup and teardown
+
+Cleanup is part of the test contract, not best effort:
+
+- Run cleanup on **success, failure, timeout, and cancellation** via `finally`,
+  fixture teardown, `trap`, or the runner's process-tree kill. `SilentlyContinue`
+  must not swallow host-visible leftovers.
+- Stop every daemon, child, service, and process tree started by the flow; close
+  listeners; remove temporary directories, install directories, logs, sockets,
+  env overrides, symlinks/junctions, and references created for the run. Remove
+  installed packages/users/groups, systemd units, scheduled/logon tasks,
+  registry keys, ACLs, and WSL test distros/VM checkpoints created by the run.
+  Restore any global setting or path modified for the flow.
+- Leave only explicitly declared outputs/evidence under `dist/` and explicitly
+  reusable caches (weights, toolchains, rootfs/golden images). Do not leave test
+  scratch under the user's home, and never leave a running service, listener,
+  privileged task, mounted distro, or stale lock behind.
+- Cleanup must be link-safe: unlink symlinks/junctions/reparse points themselves
+  and never recurse through them into a shared cache; verify the resolved path
+  is inside the disposable root before recursive deletion, and have a copy
+  fallback where links are unsupported.
+- Use unique, test-owned names/paths under the cache root and delete only those.
+  Stale disposable environments from an interrupted prior run may be cleaned at
+  preflight only when ownership is unambiguous. Cleanup must be idempotent and
+  bounded in time.
+- A cleanup failure that leaves host-visible state is reported and fails the
+  flow (without hiding the primary failure); release/install/desktop evidence is
+  invalid if its disposable environment or privileged side effects were not
+  fully torn down. An explicit debug "keep" switch may preserve state for a
+  human, but must not be the default and is never used for evidence runs.
 
 ### Elevated flows
 
@@ -327,6 +436,14 @@ Instead:
 - [ ] New directory is added to a module in `tests/profiles.json`.
 - [ ] New release step declares `name`, `timeout_s`, `expected_s`, and the
       `outputs` that prove it ran; an identical command is deduplicated.
+- [ ] The test runs in a disposable/isolated environment (temp home/port/process,
+      dedicated daemon, disposable WSL distro/VM) and cannot modify the
+      developer's live state.
+- [ ] Large fixed resources come from a prepared cache; mutating flows copy
+      them into the disposable environment instead of changing the cache.
+- [ ] Cleanup runs on success/failure/timeout and removes processes, services,
+      tasks, distro/VM state, temp files, and links without following them into
+      caches.
 - [ ] The owning profile passes with `skipped == 0`.
 - [ ] The report `dist/test-reports/<profile>.json` shows the new tests.
 - [ ] The test is mentioned in the relevant spec/standard if it pins behavior.
@@ -337,7 +454,15 @@ Instead:
 - [ ] Does it test the real boundary (binary/daemon/socket/GPU) when the risk is
       at that boundary?
 - [ ] Is the environment declared in a profile instead of hidden in a skip?
-- [ ] Is state isolated (home, ports, temp dirs, processes)?
+- [ ] Is state isolated (home, ports, temp dirs, processes)? Is a disposable
+      environment used for every mutating flow, and is the target verified
+      disposable instead of a host install/runtime distro?
+- [ ] Are large fixed resources reused from a prepared cache without mutation,
+      with copy/link-safe handling and version/checksum validation?
+- [ ] Does cleanup cover success/failure/timeout, stop all processes/services/
+      tasks, remove distro/VM/install/temp state, report failures, and avoid
+      following links into shared caches?
+- [ ] Are host overrides explicit and excluded from release evidence?
 - [ ] Is the assertion specific enough to diagnose a regression?
 - [ ] Does a focused module profile still pass after the change?
 - [ ] Are English docs and the zh-CN mirror updated when behavior changes?
@@ -353,8 +478,12 @@ Instead:
   allocator for policy branches.
 - **Desktop** tests use the real window via Windows UI Automation; mocks are not
   accepted for UI behavior. They mutate the target daemon (preload/unload and
-  app install/config/uninstall), so `FLASHCLI_DESKTOP_API_URL` must point at a
-  disposable runtime, never the user's host installation. Every button in
+  app install/config/uninstall) and may delete/repair weight files, so
+  `FLASHCLI_DESKTOP_API_URL` must point at a disposable runtime with a
+  disposable cache copy, never the user's host installation or the host runtime
+  distro. The client state uses a temporary `LOCALAPPDATA`; scripts must not
+  hardcode a host WSL distro for cache manipulation, and the disposable daemon's
+  distro/home must be explicit (see §4). Every button in
   `desktop/src/main.rs` must be listed
   in `tests/e2e/desktop/button_coverage.json` with a real check, a unit/backend
   test, or an explicit `not-reachable` reason. A state the acceptance host can
@@ -487,6 +616,11 @@ changes should inspect uncovered branches in `internal/server` before merging.
 | `pytest.skip` for a missing environment | Hides coverage and makes “green” meaningless |
 | `pytest.importorskip` in a required suite | Turns a broken setup into a passing run |
 | Shared `~/.flashcli` or fixed port | Order-dependent, flaky, destructive |
+| Testing against host daemon/`flashserver_ubuntu`/daily distro | Mutates user state; evidence is not isolated |
+| Mutating weights/apps in the shared cache | Corrupts later tests and offline runs |
+| Deleting through symlinks/junctions into a cache | Destroys shared large resources |
+| Cleanup only on the happy path, or ignoring leftovers | Pollutes the host and the next run |
+| Assuming `/health` proves disposable | A reachable host daemon is still the host daemon |
 | `time.sleep` for readiness | Slow and racy; use readiness probes |
 | Network call in `unit` | Non-deterministic and slow |
 | Implicit WSL fallback for a Windows run | Reports Linux evidence as if it were Windows |
