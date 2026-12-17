@@ -15,6 +15,7 @@ TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
+from support.acceptance import CELL as ACCEPTANCE_CELL  # noqa: E402
 from support.paths import ROOT  # noqa: E402
 
 _MIRROR_ENV_KEYS = (
@@ -158,6 +159,15 @@ def home(tmp_path: Path) -> Path:
     return path
 
 
+def _reusable_uv(acceptance_cache: Path) -> Path | None:
+    """Prepared uv toolchain in the shared acceptance cache, if present."""
+    name = "uv.exe" if os.name == "nt" else "uv"
+    candidate = acceptance_cache / "tools" / "uv" / name
+    if candidate.is_file():
+        return candidate
+    return None
+
+
 @pytest.fixture
 def cli_env(home: Path, acceptance_cache: Path) -> dict[str, str]:
     env = dict(os.environ)
@@ -170,9 +180,14 @@ def cli_env(home: Path, acceptance_cache: Path) -> dict[str, str]:
             "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
             "FLASHCLI_SKIP_CUDA_USERLAND": "1",
             "FLASHCLI_SKIP_WEIGHTS": "1",
-            "FLASHCLI_RUNTIME_ENV_KEY": "sm89-cu124-linux-x86_64-py312",
+            "FLASHCLI_RUNTIME_ENV_KEY": ACCEPTANCE_CELL,
         }
     )
+    uv_bin = os.environ.get("FLASHCLI_UV_BIN", "").strip()
+    if not uv_bin:
+        cached = _reusable_uv(acceptance_cache)
+        if cached is not None:
+            env["FLASHCLI_UV_BIN"] = str(cached)
     if not env.get("FLASHCLI_PY312_BIN"):
         for candidate in ("/usr/bin/python3.12", "/usr/bin/python3"):
             if Path(candidate).exists():
