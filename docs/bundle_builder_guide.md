@@ -262,6 +262,7 @@ bundles/pi05_libero/dist/
 - [ ] Every `weights` / `alternates` / `extra_weights` revision is a full immutable commit SHA
 - [ ] When `alternates` is declared, both complementary hubs were pulled successfully with `FLASHCLI_WEIGHTS_SOURCE=<source>`
 - [ ] Smoke `flashcli run` / `serve` on the target GPU
+- [ ] Bundles with large prepared weights (MoE, larger than VRAM): warm and cold startup measured and recorded in the README per [bundle_publish_standard.md](bundle_publish_standard.md) §4.8
 - [ ] `dist/` is minimal: no dev artifacts, tests, refs, caches, unused model/frontend modules, or weights
 
 ---
