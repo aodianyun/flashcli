@@ -25,6 +25,8 @@ MANIFEST = Path(__file__).resolve().parent / "button_coverage.json"
 HELPERS = {
     "small_button": 0,
     "button": 1,
+    "compact_button": 1,
+    "compact_danger_button": 1,
     "primary_button": 1,
     "danger_button": 1,
     "destructive_button": 1,

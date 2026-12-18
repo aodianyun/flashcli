@@ -555,9 +555,13 @@ function Assert-InWindow {
     }
     $r = $Element.Current.BoundingRectangle
     $w = $script:root.Current.BoundingRectangle
+    # UIA's top-level window rectangle and AccessKit child coordinates can
+    # differ by the Windows frame border/DWM shadow (a few px); allow that
+    # frame slack while still catching real clipping.
+    $slack = 8
     $ok = ($r.Width -gt 0) -and ($r.Height -gt 0) -and
-        ($r.Left -ge $w.Left - 2) -and ($r.Top -ge $w.Top - 2) -and
-        ($r.Right -le $w.Right + 2) -and ($r.Bottom -le $w.Bottom + 2)
+        ($r.Left -ge $w.Left - $slack) -and ($r.Top -ge $w.Top - $slack) -and
+        ($r.Right -le $w.Right + $slack) -and ($r.Bottom -le $w.Bottom + $slack)
     Check "layout: $Label stays inside the window" $ok ("rect={0},{1},{2},{3} window={4},{5},{6},{7}" -f $r.Left, $r.Top, $r.Width, $r.Height, $w.Left, $w.Top, $w.Width, $w.Height)
 }
 
@@ -648,6 +652,8 @@ $script:T = @{
     cleanup = U "6E05 7406"
     confirm = U "786E 8BA4"
     clearNote = U "4EC5 663E 793A 6E05 7A7A 540E 7684 65B0 65E5 5FD7"
+    deviceInfo = U "8BBE 5907 4FE1 606F"
+    copyAll = U "590D 5236 5168 90E8"
     running = U "8FD0 884C 4E2D"
     startService = U "542F 52A8 670D 52A1"
     enableAutostart = U "542F 7528 5F00 673A 542F 52A8"
@@ -1469,6 +1475,19 @@ try {
         Click-Name $script:T.cancel 5
         Start-Sleep -Milliseconds 400
         Check "settings WSL restart cancelled" ($null -ne (Find-Name $script:T.applyWsl 5))
+    }
+
+    Click-Name $script:T.deviceInfo 5
+    Check "device info dialog opens" (Wait-ForName $script:T.copyAll 10)
+    Assert-Control $script:T.refresh "device info dialog refresh"
+    Assert-Control $script:T.copy "device info dialog copy control"
+    if ($null -ne (Find-Name $script:T.copyAll 3)) {
+        Assert-Control $script:T.close "device info dialog close control"
+        Click-Name $script:T.close 5
+        Start-Sleep -Milliseconds 300
+        Check "device info dialog closes" (Wait-NameGone $script:T.copyAll 5)
+    } else {
+        Check "device info dialog closes" $false
     }
 
     Click-Name $script:T.apiDoc 5
