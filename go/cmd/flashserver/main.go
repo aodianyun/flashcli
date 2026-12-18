@@ -68,6 +68,11 @@ func main() {
 	// global console progress renderer would bypass the service log contract.
 	progress.SetQuiet(true)
 	progress.SetOutput(server.LogWriter())
+	releaseInstance, err := acquireInstanceLock()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer releaseInstance()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	watch := watchSignals(cancel)

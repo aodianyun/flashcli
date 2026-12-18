@@ -37,19 +37,19 @@ func runArgs(argv []string) int {
 	flag.BoolVar(&opts.DryRun, "dry-run", false, "print the installation plan and commands without changing the host")
 	flag.BoolVar(&opts.CheckAssets, "check-assets", false, "verify local payload assets and exit")
 	flag.StringVar(&opts.BinDir, "bin-dir", "", "directory containing flashcli and flashserver binaries")
-	flag.StringVar(&opts.Prefix, "prefix", "/usr/local", "installation prefix")
+	flag.StringVar(&opts.Prefix, "prefix", "", "installation prefix (default: /usr/local on Linux, per-user Programs directory on Windows native)")
 	flag.StringVar(&opts.Home, "home", "", "FLASHCLI_HOME for the service")
 	flag.StringVar(&opts.User, "user", "", "service user")
 	flag.StringVar(&opts.Distro, "distro", "", "WSL distribution (default: the recorded FlashServer distribution or flashserver_ubuntu)")
 	flag.StringVar(&opts.Addr, "addr", "127.0.0.1:8790", "flashserver listen address")
 	flag.StringVar(&opts.Token, "token", "", "local API token (generated when omitted)")
 	flag.StringVar(&opts.ServiceName, "service-name", "flashserver", "service name")
-	flag.StringVar(&opts.ConfigPath, "config", "/etc/flashserver/config.json", "flashserver config path")
+	flag.StringVar(&opts.ConfigPath, "config", "", "flashserver config path (default: /etc/flashserver/config.json on Linux/WSL, per-user state config on Windows native)")
 	flag.BoolVar(&opts.NoService, "no-service", false, "install binaries/config only; do not install or start a service")
 	flag.BoolVar(&opts.Agent, "agent", false, "install the local control-plane agent alongside the runtime")
 	flag.StringVar(&opts.AgentServiceName, "agent-service-name", "flashserver-agent", "agent service name")
 	flag.StringVar(&opts.AgentListen, "agent-listen", "127.0.0.1:0", "agent loopback listen address")
-	flag.StringVar(&opts.AgentControlFile, "agent-control-file", "/run/flashcli/control.json", "agent control endpoint file")
+	flag.StringVar(&opts.AgentControlFile, "agent-control-file", "", "agent control endpoint file (platform default when empty)")
 	flag.StringVar(&opts.AgentControlFileMode, "agent-control-file-mode", "0640", "agent control endpoint file mode (0600/0640/0644)")
 	flag.StringVar(&opts.AgentControlFileGroup, "agent-control-file-group", "", "agent control endpoint file group (default: flashcli on Linux)")
 	flag.StringVar(&opts.AgentAPIURL, "agent-api-url", "", "flashserver API URL used by the agent for health checks")
@@ -106,7 +106,8 @@ func runArgs(argv []string) int {
 		fmt.Println(version.Version)
 		return 0
 	}
-	if (opts.StopService || opts.StartService || opts.EnableAutostart || opts.DisableAutostart) && ensureElevated() {
+	if (opts.StopService || opts.StartService || opts.EnableAutostart || opts.DisableAutostart) &&
+		setup.EffectiveBackend(setup.Detect(context.Background()), opts.Backend) == "wsl" && ensureElevated() {
 		return 0
 	}
 
@@ -165,7 +166,7 @@ func runArgs(argv []string) int {
 		return 0
 	}
 	fmt.Fprintf(out, "flashserver-setup %s\n", version.Version)
-	fmt.Fprintf(out, "System: %s/%s, WSL: %v, backend: %s\n", env.OS, env.Arch, env.WSL, backend)
+	fmt.Fprintf(out, "System: %s/%s, backend: %s\n", env.OS, env.Arch, backend)
 	if logSession != nil && logSession.path() != "" {
 		fmt.Fprintf(out, "Log: %s\n", logSession.path())
 	}

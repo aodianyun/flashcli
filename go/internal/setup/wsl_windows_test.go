@@ -656,7 +656,7 @@ func TestLocalPayloadContinuesToWSLPreparationWhenRuntimeMissing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	opts := Options{BinDir: payloadDir}
+	opts := Options{BinDir: payloadDir, Backend: "wsl"}
 	if err := CheckAssets(Env{OS: "windows", Arch: "amd64"}, opts, io.Discard); err != nil {
 		t.Fatalf("check local payload: %v", err)
 	}

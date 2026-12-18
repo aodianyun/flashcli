@@ -65,12 +65,15 @@ for target in ${FLASHCLI_WINDOWS_CLI_TARGETS:-windows/amd64}; do
   [ -n "$target" ] || continue
   goos="${target%%/*}"
   goarch="${target##*/}"
-  name="flashcli-${goos}-${goarch}"
-  if [ "$goos" = "windows" ]; then name="${name}.exe"; fi
-  echo "building $name ..."
-  ( cd "$ROOT/go" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
-      "$GO" build -trimpath -buildvcs=false -ldflags "-s -w -X ${GO_PKG}=${VERSION}" \
-      -o "$OUT/$name" ./cmd/flashcli )
+  ext=""
+  if [ "$goos" = "windows" ]; then ext=".exe"; fi
+  for cmd in flashcli flashserver; do
+    name="${cmd}-${goos}-${goarch}${ext}"
+    echo "building $name ..."
+    ( cd "$ROOT/go" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+        "$GO" build -trimpath -buildvcs=false -ldflags "-s -w -X ${GO_PKG}=${VERSION}" \
+        -o "$OUT/$name" "./cmd/$cmd" )
+  done
 done
 
 # Windows setup needs the Linux binaries in its asset directory; build the

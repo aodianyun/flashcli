@@ -24,6 +24,17 @@ func assetNames(env Env, opts Options) []string {
 	case "repair":
 		return nil
 	}
+	if env.OS == "windows" && EffectiveBackend(env, opts.Backend) == "native" {
+		names := []string{
+			"flashcli-windows-" + arch + ".exe",
+			"flashserver-windows-" + arch + ".exe",
+		}
+		if opts.Agent || !opts.NoService {
+			// The native resident daemon is owned by the per-user control agent.
+			names = append(names, agent)
+		}
+		return names
+	}
 	names := []string{
 		"flashcli-linux-" + arch,
 		"flashserver-linux-" + arch,
@@ -104,6 +115,10 @@ func assetAliases(name string) []string {
 		return []string{"flashserver-agent.exe"}
 	case "flashserver-setup-windows-amd64.exe":
 		return []string{"flashserver-setup.exe"}
+	case "flashcli-windows-amd64.exe":
+		return []string{"flashcli.exe"}
+	case "flashserver-windows-amd64.exe":
+		return []string{"flashserver.exe"}
 	case "flashcli-linux-amd64":
 		return []string{"flashcli"}
 	case "flashserver-linux-amd64":
@@ -116,12 +131,24 @@ func assetAliases(name string) []string {
 func assetShortName(name string) string {
 	switch {
 	case strings.HasPrefix(name, "flashserver-agent"):
+		if strings.HasSuffix(name, ".exe") {
+			return "flashserver-agent.exe"
+		}
 		return "flashserver-agent"
 	case strings.HasPrefix(name, "flashserver-setup"):
+		if strings.HasSuffix(name, ".exe") {
+			return "flashserver-setup.exe"
+		}
 		return "flashserver-setup"
 	case strings.HasPrefix(name, "flashserver"):
+		if strings.HasSuffix(name, ".exe") {
+			return "flashserver.exe"
+		}
 		return "flashserver"
 	default:
+		if strings.HasSuffix(name, ".exe") {
+			return "flashcli.exe"
+		}
 		return "flashcli"
 	}
 }

@@ -1461,6 +1461,7 @@ func installWindowsAgent(ctx context.Context, opts Options, i *installer) error 
 			"--listen", "127.0.0.1:0",
 			"--control-file", control,
 			"--service", opts.ServiceName,
+			"--backend", "wsl",
 			"--distro", opts.Distro,
 			"--api-url", apiURL,
 		}

@@ -239,11 +239,20 @@ func (l FlashcliLauncher) StartWithOptions(ctx context.Context, refStr string, o
 		client:   &http.Client{Timeout: 5 * time.Second},
 		done:     make(chan struct{}),
 	}
+	p.attachTreeJob()
 	go func() {
 		p.waitErr = cmd.Wait()
+		if p.job != nil {
+			_ = p.job.Close()
+		}
 		close(p.done)
 	}()
 	return p, nil
+}
+
+type treeJob interface {
+	Terminate() error
+	Close() error
 }
 
 type process struct {
@@ -254,6 +263,7 @@ type process struct {
 	logPath string
 	done    chan struct{}
 	waitErr error
+	job     treeJob
 
 	endpointMu sync.Mutex
 	endpoint   string
@@ -440,14 +450,22 @@ func (p *process) Stop(ctx context.Context) error {
 		return nil
 	default:
 	}
-	_ = interruptChild(p.cmd.Process)
+	if p.job != nil {
+		_ = p.job.Terminate()
+	} else {
+		_ = interruptChild(p.cmd.Process)
+	}
 	select {
 	case <-p.done:
 		return nil
 	case <-time.After(interruptGrace):
 	case <-ctx.Done():
 	}
-	_ = killChild(p.cmd.Process)
+	if p.job != nil {
+		_ = p.job.Terminate()
+	} else {
+		_ = killChild(p.cmd.Process)
+	}
 	if err := waitReaped(p.done, reapGrace); err != nil {
 		return fmt.Errorf("%w (pid %d)", err, p.cmd.Process.Pid)
 	}

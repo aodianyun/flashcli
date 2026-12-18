@@ -103,9 +103,10 @@ func TestRemoveOwnControlFile(t *testing.T) {
 }
 
 func TestSetupBaseArgs(t *testing.T) {
-	args := setupBaseArgs("/assets", "/usr", "/home", "flashserver", "/etc/config.json", "127.0.0.1:8790", true)
+	args := setupBaseArgs("native", "/assets", "/usr", "/home", "flashserver", "/etc/config.json", "127.0.0.1:8790", true)
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
+		"--backend native",
 		"--no-lock",
 		"--bin-dir /assets",
 		"--prefix /usr",
@@ -118,7 +119,7 @@ func TestSetupBaseArgs(t *testing.T) {
 			t.Fatalf("args missing %q: %s", want, joined)
 		}
 	}
-	if strings.Contains(strings.Join(setupBaseArgs("", "", "", "", "", "", false), " "), "--no-lock") {
+	if strings.Contains(strings.Join(setupBaseArgs("native", "", "", "", "", "", "", false), " "), "--no-lock") {
 		t.Fatal("--no-lock must only be set when the parent holds the lock")
 	}
 	// setup must never install/replace the Agent from inside an Agent-driven
