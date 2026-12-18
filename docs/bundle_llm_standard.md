@@ -381,6 +381,7 @@ export MODEL=<model-id>
 | 5. Robustness | Disconnect releases the GPU/slot, sampling switch is reproducible, long context, over-long errors, `max_tokens` truncation | all PASS |
 | 6. Agent scenarios | opencode daily scenarios / Claude Code multi-step tool tasks | no HTTP errors (outside correct 400s), no tool-tag leakage, no runaway generation |
 | 7. `flashcli run` | Default flags and model-specific benchmark flags | works |
+| 8. Startup | One-shot `flashcli run` and `flashcli serve` startup, warm and cold, following [bundle_publish_standard.md](bundle_publish_standard.md) §4.8.5 | numbers recorded in the bundle README; outputs identical to the previous release |
 
 Notes:
 
@@ -391,6 +392,11 @@ Notes:
 - Precision check: compare the first answer token on a simple question with the HF bf16
   original model (the transformers version must match the checkpoint's own code; first
   confirm both sides use identical token ids).
+- MoE LLMs: when the routed experts do not fit in VRAM, follow
+  [bundle_publish_standard.md](bundle_publish_standard.md) §4.8.2: dense layers, router and
+  shared experts are device-resident; routed experts stay memory-mapped behind a device
+  expert cache and are read when a request routes to them, so the first request does not wait
+  for all experts. When all experts fit in VRAM, load everything to the device (§4.8.1).
 - Running opencode requires `--dir`, the `PWD` environment variable, and
   `OPENCODE_CONFIG`, with stdin closed; otherwise it may never call the service under
   test. Confirm requests in the server log.
