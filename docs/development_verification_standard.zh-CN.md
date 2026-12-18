@@ -332,20 +332,26 @@ CLI 变更更新 `docs/cli_guide.md`，调度/放置/生命周期变更更新调
   失败并提示 `--skip-gpu`。`--skip-gpu` 只豁免该 block、记录豁免，并继续运行非 GPU
   门禁。`release` 会把该豁免转发给选中的 `gate` 变体。`scheduler` 和 `desktop`
   对其 GPU 相关部分遵循同样规则。
-- Desktop profile：设置 `FLASHCLI_DESKTOP_API_URL`、`FLASHCLI_DESKTOP_MODELS`
-  （`GET /api/v1/models` 返回的 model id；前两个用于调度/UI，第三个用于一次性卸载
-  模型；bundle ref 会被拒绝）、`FLASHCLI_DESKTOP_WSL_DISTRO`（专用一次性 WSL 发行版）
-  和 `FLASHCLI_DESKTOP_WSL_HOME`（该发行版内容器 daemon 的一次性 home/缓存副本）。
-  `FLASHCLI_DESKTOP_API_URL` 必须指向带一次性缓存副本的一次性 daemon，绝不能指向用户
-  宿主安装或宿主运行时发行版；preflight 默认拒绝 `flashserver_ubuntu`/日常发行版、
-  `/root/.flashcli` 或与宿主桌面状态相同的 API URL，除非显式设置
-  `FLASHCLI_ALLOW_HOST_DESKTOP=1` 并记录为非干净证据 waiver。流程顺序为
-  `preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler`；
-  每个流程有独立 `FLASHCLI_DESKTOP_FLOW_TIMEOUT`（默认 240 秒），超时即失败，
-  不会无限等待。所有会修改状态的流程（preload/resync、unload、应用安装/配置/卸载、
-  UI 保存调度设置、可选 hub 权重删除/重拉）只能作用于该一次性 daemon；scheduler
-  流程带 `-NoUnload`。客户端状态使用临时 `LOCALAPPDATA`，并在成功/失败/超时后清理。
-  设置 `FLASHCLI_DESKTOP_MULTI=0` 可只跑 UI。
+- Desktop profile：`python scripts/test.py desktop` 通过
+  `tests/e2e/desktop/run_desktop_acceptance.py` 自动准备一次性 `windows-wsl` daemon
+  （当前唯一实现的自动目标；原生 Windows/Linux 目标预留）。harness 以一次性测试 WSL 发行版内
+  准备好的只读基础 home（`FLASHCLI_DESKTOP_BASE_HOME`，默认
+  `/root/.flashcli/desktop-acceptance-base`）作为 overlayfs lowerdir，按当前源码构建缺失/过期的
+  Linux `flashcli`/`flashserver` 开发二进制，在空闲回环端口用当前二进制启动全新 daemon，自动发现
+  已缓存的可 serve 模型（或使用 `FLASHCLI_DESKTOP_MODELS`；前两个用于调度/UI，第三个用于一次性
+  卸载模型；bundle ref 会被拒绝）；仅当 WSL 无法直连 FlashHub 时启动临时宿主回环代理。无论成功、
+  失败、超时还是取消都会停止进程、卸载并删除本次状态、关闭端口/代理并终止测试发行版。每次运行
+  前清理之前中断残留的状态，可重跑且无需手工启动 daemon。preflight 校验一次性发行版/基础 home，
+  默认拒绝 `flashserver_ubuntu`/日常发行版，除非显式设置 `FLASHCLI_ALLOW_HOST_DESKTOP=1` 并记录
+  为非干净证据 waiver。仍支持显式一次性 daemon 模式：自行设置 `FLASHCLI_DESKTOP_API_URL`、
+  `FLASHCLI_DESKTOP_MODELS`、`FLASHCLI_DESKTOP_WSL_DISTRO`、`FLASHCLI_DESKTOP_WSL_HOME`；
+  API URL 必须指向带一次性缓存副本的一次性 daemon，绝不能指向用户宿主安装或宿主运行时发行版。
+  流程顺序为 `preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler`；
+  每个流程有独立 `FLASHCLI_DESKTOP_FLOW_TIMEOUT`（默认 240 秒），超时即失败，不会无限等待。
+  所有会修改状态的流程（preload/resync、unload、应用安装/配置/卸载、UI 保存调度设置、可选 hub
+  权重删除/重拉）只能作用于该一次性 daemon；scheduler 流程带 `-NoUnload`。客户端状态使用临时
+  `LOCALAPPDATA`，并在成功/失败/超时后清理。设置 `FLASHCLI_DESKTOP_MULTI=0` 可只跑 UI（基础
+  home 少于三个已缓存 serve 模型时也需设置）。
 
 ## 8. PR 完成标准
 

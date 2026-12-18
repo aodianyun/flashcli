@@ -199,10 +199,14 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
    虚拟化不可靠），单独建 Windows 用户也无法隔离机器级服务、WSL、计划任务以及
    `%LOCALAPPDATA%` 周边状态。
 4. **Desktop UI。** 必须保留真实 Windows UI Automation 边界，但客户端状态要隔离
-   （临时 `LOCALAPPDATA`），`FLASHCLI_DESKTOP_API_URL` 必须指向允许被修改缓存/应用的
-   一次性 daemon。绝不能指向用户宿主安装或宿主运行时 WSL 发行版。测试不得为操作
-   缓存而硬编码宿主发行版名；必须显式传入一次性 daemon 的发行版/home。只有本地
-   一次性 daemon 无法提供隔离时才使用 GPU 直通 VM。
+   （临时 `LOCALAPPDATA`），并让流程指向允许被修改缓存/应用的一次性 daemon。绝不能指向
+   用户宿主安装或宿主运行时 WSL 发行版。默认 `desktop` profile 通过
+   `tests/e2e/desktop/run_desktop_acceptance.py` 自动准备 `windows-wsl` 一次性 daemon
+   （在只读基础 home 上用 overlay 创建每次隔离的 home、当前 Linux 二进制、新端口、按需临时
+   宿主回环代理、完整清理并终止发行版；重跑前先清理残留状态）。仍支持调用方自行设置
+   `FLASHCLI_DESKTOP_API_URL` 的显式一次性 daemon 模式；测试不得为操作缓存而硬编码宿主
+   发行版名，必须显式传入一次性 daemon 的发行版/home。原生 Windows/Linux 自动目标预留；
+   只有本地一次性 daemon 无法提供隔离时才使用 GPU 直通 VM。
 5. **GPU 测试。** 使用专用 GPU 测试 home/cache，而不是主 `~/.flashcli`；清理范围
    限定在该 home，并通过调度或专用 GPU 主机/VM 隔离 VRAM/GPU。共享 GPU 是声明的
    资源，不是临时目录能隔离的对象。
@@ -433,14 +437,17 @@ pytest.importorskip("fastapi")
   单元测试可以用 fake allocator 覆盖策略分支。
 - **桌面**测试必须通过 Windows UI Automation 操作真实窗口；UI 行为不接受 mock。
   测试会修改目标 daemon（preload/unload、应用安装/配置/卸载），还可能删除/修复权重
-  文件，因此 `FLASHCLI_DESKTOP_API_URL` 必须指向带一次性缓存副本的一次性运行时，
-  绝不能指向用户的宿主安装或宿主运行时发行版。客户端状态使用临时 `LOCALAPPDATA`；
-  脚本不得为操作缓存而硬编码宿主 WSL 发行版，必须显式传入一次性 daemon 的
-  发行版/home（见 §4）。`desktop/src/main.rs` 里的每个按钮都必须登记在
+  文件；默认自动 harness（`tests/e2e/desktop/run_desktop_acceptance.py`）在一次性测试 WSL
+  发行版的只读基础 home 上用 overlay 创建每次隔离的 home，显式
+  `FLASHCLI_DESKTOP_API_URL` 模式则必须指向带一次性缓存副本的一次性运行时，绝不能指向用户
+  的宿主安装或宿主运行时发行版。客户端状态使用临时 `LOCALAPPDATA`；脚本不得为操作缓存而
+  硬编码宿主 WSL 发行版，必须显式传入一次性 daemon 的发行版/home（见 §4）。
+  `desktop/src/main.rs` 里的每个按钮都必须登记在
   `tests/e2e/desktop/button_coverage.json`，并写明真实检查、单元/后端测试，或显式的
   `not-reachable` 原因。验收机能够产生的状态**不能**作为 `not-reachable` 理由：删除死分支，
-  或驱动真实流程（应用/模型流程会执行真实安装、拉取和对话框，因此清单中 `not-reachable`
-  为 0）。契约测试 `tests/e2e/desktop/test_button_coverage.py` 会在新按钮没有覆盖声明、
+  或驱动真实流程。Windows 验收机仅对无法产生的状态保留显式 `not-reachable` 条目
+  （Linux-only 数据访问 UI、设备信息错误态，以及无法向 egui 自定义 TextEdit 输入日志搜索词）。
+  契约测试 `tests/e2e/desktop/test_button_coverage.py` 会在新按钮没有覆盖声明、
   或声明的检查不存在时失败。浏览器和原生对话框按钮仍然真实点击；
   `FLASHCLI_DESKTOP_TEST_LINKS` / `FLASHCLI_DESKTOP_TEST_EXPORT_DIR` 只替换外部副作用。
 

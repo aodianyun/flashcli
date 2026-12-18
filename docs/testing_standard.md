@@ -242,12 +242,18 @@ only when the test reaches a host-level facility:
    account is not isolation for machine-wide services, WSL, tasks, or
    `%LOCALAPPDATA%`-adjacent state.
 4. **Desktop UI.** Keep the real Windows UI Automation boundary, but isolate the
-   client state (temporary `LOCALAPPDATA`) and point `FLASHCLI_DESKTOP_API_URL`
-   at a disposable daemon whose cache/apps may be mutated. Never point it at the
-   user's host installation or the host runtime WSL distro. Tests must not
-   hardcode a host distro name for cache manipulation; the disposable daemon's
-   distro/home must be explicit and passed through. Use a GPU-passthrough VM
-   only when a local disposable daemon cannot provide the required isolation.
+   client state (temporary `LOCALAPPDATA`) and point the flows at a disposable
+   daemon whose cache/apps may be mutated. Never point it at the user's host
+   installation or the host runtime WSL distro. The default `desktop` profile
+   runner auto-provisions the disposable `windows-wsl` daemon through
+   `tests/e2e/desktop/run_desktop_acceptance.py` (overlay per-run home on a
+   prepared read-only base, current Linux binaries, fresh port, optional host
+   loopback proxy, full cleanup/termination; re-runs clean stale state first).
+   Explicit `FLASHCLI_DESKTOP_API_URL` mode remains available for a caller-owned
+   disposable daemon; tests must not hardcode a host distro name for cache
+   manipulation, and the disposable daemon's distro/home must be passed through.
+   Native Windows/Linux auto targets are reserved; use a GPU-passthrough VM only
+   when a local disposable daemon cannot provide the required isolation.
 5. **GPU tests.** Reuse a dedicated GPU test home/cache rather than the main
    `~/.flashcli`, keep cleanup scoped to that home, and isolate VRAM/GPU by
    scheduling or a dedicated GPU host/VM; a shared GPU is a declared resource,
@@ -536,17 +542,21 @@ Instead:
 - **Desktop** tests use the real window via Windows UI Automation; mocks are not
   accepted for UI behavior. They mutate the target daemon (preload/unload and
   app install/config/uninstall) and may delete/repair weight files, so
-  `FLASHCLI_DESKTOP_API_URL` must point at a disposable runtime with a
-  disposable cache copy, never the user's host installation or the host runtime
-  distro. The client state uses a temporary `LOCALAPPDATA`; scripts must not
-  hardcode a host WSL distro for cache manipulation, and the disposable daemon's
-  distro/home must be explicit (see §4). Every button in
+  the default auto harness (`tests/e2e/desktop/run_desktop_acceptance.py`) uses
+  a per-run overlay home on a prepared read-only base in a disposable test WSL
+  distro, or explicit `FLASHCLI_DESKTOP_API_URL` mode must point at a disposable
+  runtime with a disposable cache copy, never the user's host installation or
+  the host runtime distro. The client state uses a temporary `LOCALAPPDATA`;
+  scripts must not hardcode a host WSL distro for cache manipulation, and the
+  disposable daemon's distro/home must be explicit (see §4). Every button in
   `desktop/src/main.rs` must be listed
   in `tests/e2e/desktop/button_coverage.json` with a real check, a unit/backend
   test, or an explicit `not-reachable` reason. A state the acceptance host can
   produce is **not** a valid `not-reachable` reason: remove the dead branch or
-  drive the real flow (the app/model flows above run real installs, pulls, and
-  dialogs, so the manifest has zero `not-reachable` entries). The contract test
+  drive the real flow. The Windows acceptance host has explicit
+  `not-reachable` entries only for states it cannot produce (Linux-only data
+  access UI, the device-info error state, and typing into egui's custom
+  TextEdit for the logs search clear button). The contract test
   `tests/e2e/desktop/test_button_coverage.py` fails when a new button has no
   declared coverage or a manifest check does not exist. Browser and native-dialog
   buttons are still clicked for real; `FLASHCLI_DESKTOP_TEST_LINKS` and

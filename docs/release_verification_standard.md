@@ -293,9 +293,14 @@ environments and large-resource caches):
   distro.
 - The `desktop` profile drives a live daemon through UI Automation and mutates
   that daemon's cache/apps during preload/unload/app flows, and can delete/repair
-  weight files. Point `FLASHCLI_DESKTOP_API_URL` at a disposable daemon with a
-  disposable cache copy (seeded from a prepared cache), never at the host
-  installation or host runtime distro; preflight must verify the target is
+  weight files. By default `tests/e2e/desktop/run_desktop_acceptance.py`
+  auto-provisions the disposable `windows-wsl` daemon (per-run overlay home on a
+  read-only prepared base in a disposable test WSL distro, current Linux
+  binaries, fresh port, host loopback proxy only when WSL cannot reach FlashHub,
+  cleanup and distro termination on all exits; stale runs are cleaned first), so
+  no manual daemon startup is required. Explicit `FLASHCLI_DESKTOP_API_URL` mode
+  must point at a disposable daemon with a disposable cache copy, never at the
+  host installation or host runtime distro; preflight must verify the target is
   disposable, and scripts must pass the daemon distro/home explicitly instead of
   hardcoding `flashserver_ubuntu`. Client state uses a temp `LOCALAPPDATA` and is
   removed even on failure/timeout; the disposable daemon's temp home/logs are

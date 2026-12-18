@@ -526,7 +526,7 @@ are required by default and `--skip-gpu` is the explicit, recorded waiver).
 | PY-4 | Done | Python infer accepts `windows`, finds `nvidia-smi` via `%SystemRoot%\System32`, parses `CUDA UMD Version:`/`CUDA Version:`; Go `doctor` resolves `py -3.x`; `venv.TorchIndex` uses the detected CUDA tag. Verified host key `sm89-cu130-windows-x86_64-py311` on Windows. |
 | PY-5 | Done | `.pyd` naming/validation/probe/load in Go + Python, Windows DLL directory registration (`os.add_dll_directory` + child `PATH`), ELF host-ABI skip on Windows, cross-OS extension skip; `bundle validate` now rejects `.so` in Windows cells and `.pyd` in Unix cells; tests added. |
 | PY-6 | Done (verified on RTX 3060, packaging corrected) | Python activation discovers/preloads Windows CUDA DLLs (`cudart64_*`/`cublas64_*`/`cublasLt64_*`, runtime/substrate, `torch/lib`, `nvidia/*/bin`, `CUDA_PATH\bin`) with actionable errors; Go `cuda.Ensure` no-op on Windows. Verified on 2026-12-18 on a native Windows RTX 3060 host (SM86, Python 3.12, CUDA 130). The packaging audit found the initial `xym/OmniVoice:1.0.3` Windows cell carried PE images with `.so` names (violating the `.pyd` extension rule) and pycache in the working copy; the corrected 48-file bundle (4 environment cells, Windows `.pyd` names, Python-source-only `flash_rt/`, no `__pycache__`/`.pyc`) passes full `bundle validate`, `run` (10.40 s 24 kHz WAV, accuracy 0.99/seed 42, RTF 0.168, peak 2564 MiB) and `serve` `/health` + `/v1/audio/speech` with identical WAV SHA256 plus TTS negative checks. Evidence: `dist/acceptance/omnivoice-3060-compliant-20261218/`. FlashHub `1.0.3` still needs the bundle owner to republish this corrected tree. |
-| PY-7 | Partial | Shared pack/verify/manifest scripts are `.pyd`/Windows-aware (and `pack_bundle.sh` accepts `--os-name/--arch`); the shared validators now enforce OS-matching `.so`/`.pyd` extensions; existing `bundles/` stay Linux-only with their POSIX build scripts, and the dedicated Windows bundle example + MSVC/clang-cl FlashRT `.pyd` build flow remain to be added later. |
+| PY-7 | Deferred (shared parts done) | Shared pack/verify/manifest scripts are `.pyd`/Windows-aware (and `pack_bundle.sh` accepts `--os-name/--arch`); the shared validators now enforce OS-matching `.so`/`.pyd` extensions; existing `bundles/` stay Linux-only with their POSIX build scripts. The dedicated Windows bundle example + MSVC/clang-cl FlashRT `.pyd` build flow is explicitly **not planned** in this delivery (maintainer decision, 2026-12-18). |
 | PY-8 | Done | Platform-aware unit tests, Windows `.pyd`/DLL/uv/provision/venv tests, and native Windows E2E (`e2e/windows`: `flashcli run` + `serve` through real `Scripts\python.exe`, local bundle venv, `/health`) run through the Windows variants of `dev`/`heavy`/`gate`. |
 | PY-9 | Done | `scripts/build_go.sh` builds `flashcli-windows-amd64.exe`; `scripts/release_go.sh` stages and uploads it in every full release; `selfupdate.AssetName` uses `.exe`; `flashcli upgrade` swaps a running Windows `.exe` via `.old` backup with next-launch cleanup; docs and release tests updated. |
 | PY-10 | Done | Windows `native-abi` (loader/CLI errors) and `native-exec` (`nativeexec.Start`) fail closed with explicit unsupported errors; tests assert this. |
@@ -571,15 +571,25 @@ real install/progress/Agent/health/payload/cleanup checks, and
 `cleanup_ok=true`, `host_install_override=false` plus `clean_vm` metadata. The
 old host path with `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` remains a development
 fallback/non-clean waiver. `gate` stays on the native Windows host and WSL.
-The desktop app flow (`verify_desktop_ui.ps1 -Flow app`) passes all 55 checks on
-2026-12-18 against a disposable WSL daemon and cache in
-`flashserver_test_ubuntu24`; the stale setup-dialog labels and the
-`/api/v1/apps/${appKey}?version=...` URL interpolation in the UI test were
-fixed. WSL's mirrored networking in this environment does not carry the host's
-OpenVPN TAP outbound route, so the test daemon was pointed at a temporary
-loopback HTTP proxy on the Windows host to reach FlashHub. The final fresh
-all-platform `release` (which `scripts/test.py` refuses until the commit is on
-`origin/dev`) and the PR into `dev` remain follow-ups.
+The `desktop` profile now auto-provisions its disposable `windows-wsl` daemon
+through `tests/e2e/desktop/run_desktop_acceptance.py` (current Linux binaries,
+overlay per-run home on a read-only base home in
+`flashserver_test_ubuntu24`, automatic host loopback proxy only when WSL cannot
+reach FlashHub, stale-run cleanup, full teardown including distro termination;
+native Windows/Linux auto targets are reserved). The full single-model UI flows
+(preload/models/request/app/ui) pass re-entrantly without manual daemon startup;
+the stale setup-dialog labels and `/api/v1/apps/${appKey}?version=...` URL
+interpolation in the UI test were fixed, and the button coverage manifest was
+refreshed for current buttons. Latest clean-VM `install_smoke` passed on
+`2ca6da8`. Note on native Windows scope: the previous work covered the native
+Windows CLI, Python infer, desktop exe and Windows host/test variants; the
+Windows `flashserver` binary compiles and serves `/health`, but a full native
+Windows stack (Windows-native `flashserver` scheduler/model runtime,
+`flashserver-agent`/`flashserver-setup` native backend, desktop controlling a
+native Windows daemon, and push-button native packaging) is not implemented or
+verified yet and remains a separate workstream. The final fresh all-platform
+`release` (which `scripts/test.py` refuses until the commit is on `origin/dev`)
+and the PR into `dev` remain follow-ups.
 
 ## 11. Repository bundle Windows support matrix (2026-12-18)
 

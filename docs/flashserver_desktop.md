@@ -156,26 +156,48 @@ Automation (AccessKit) against a running `flashserver`; it does not use a mock
 API. It opens a temporary `LOCALAPPDATA` so the normal desktop connection state
 is untouched and removes that temporary state on success, failure, or timeout.
 
-Prerequisites: release `desktop/target/release/flashcli-desktop.exe`, a healthy
-**disposable** `flashserver` with a visible NVIDIA or AMD GPU (AMD: native Linux)
-and **three** cached serve model ids
-(from `GET /api/v1/models`; never bundle refs):
-the first two are the scheduler/UI pair, the third is a disposable model for the
-unload flow. The daemon and its cache must be a disposable runtime with a cache
-copy, never the user's host installation or the host runtime WSL distro
-(`flashserver_ubuntu`); when the daemon runs in WSL, pass its distro/home
-explicitly to the test scripts. Preflight must verify the target is disposable
-rather than relying only on `/health`. The first model must be stopped (restart
-the service or run a fresh one) before the gate. The `desktop` profile is the
-supported entry point:
+`python scripts/test.py desktop` is the supported entry point. By default it
+runs the `windows-wsl` target (the only auto target implemented today; native
+Windows/Linux targets are reserved) and provisions the disposable daemon
+automatically:
+
+- `tests/e2e/desktop/run_desktop_acceptance.py` cleans stale run state from
+  earlier interrupted runs, builds missing/stale Linux `flashcli`/`flashserver`
+  dev binaries from the current tree, and creates an isolated per-run home with
+  overlayfs on top of a prepared read-only base home inside the disposable test
+  WSL distro (`FLASHCLI_DESKTOP_BASE_HOME`, default
+  `/root/.flashcli/desktop-acceptance-base`). The base home must contain cached
+  serve models/bundles/runtimes; it is never mutated.
+- It starts the current `flashserver` on a free loopback port with the current
+  `flashcli` and `FLASHCLI_HOME` set to the run overlay. If WSL cannot reach
+  FlashHub directly, the harness starts a temporary host loopback HTTP proxy
+  and points the daemon at it; if WSL reaches FlashHub directly no proxy is
+  started.
+- It discovers cached serve model ids from `GET /api/v1/models` (or uses
+  `FLASHCLI_DESKTOP_MODELS`; bundle refs are ignored) and runs the flows. The
+  full default flow needs three models (first two = scheduler/UI pair, third =
+  disposable unload model); set `FLASHCLI_DESKTOP_MULTI=0` for the single-model
+  UI flow when the base home has only one/two models.
+- On success, failure, timeout, or cancellation it stops the daemon and child
+  processes, unmounts/removes the per-run overlay/home, closes the proxy and
+  port, verifies the port is closed, and terminates the disposable test distro.
+  Re-running is safe and does not reuse mutable daemon/app state.
+
+The explicit disposable-daemon mode remains supported by setting
+`FLASHCLI_DESKTOP_API_URL` (plus `FLASHCLI_DESKTOP_MODELS`,
+`FLASHCLI_DESKTOP_WSL_DISTRO`, `FLASHCLI_DESKTOP_WSL_HOME`) yourself; preflight
+then requires a disposable daemon with a disposable cache copy, never the
+user's host installation or the host runtime WSL distro (`flashserver_ubuntu`),
+and verifies the target rather than relying only on `/health`. The first model
+must be stopped before a full gate; the auto harness starts a fresh daemon.
 
 ```powershell
-$env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
-$env:FLASHCLI_DESKTOP_MODELS = "namespace/model:version,namespace/model:version,namespace/model:version"
-$env:FLASHCLI_DESKTOP_WSL_DISTRO = "flashserver_test_ubuntu24"
-$env:FLASHCLI_DESKTOP_WSL_HOME = "/root/.flashcli-desktop-test"
-bash scripts/test.sh desktop
+$env:FLASHCLI_DESKTOP_MULTI = "0"   # optional: single-model UI-only run
+python scripts/test.py desktop
 ```
+
+The release `desktop/target/release/flashcli-desktop.exe` must already exist
+(`cargo build --release --manifest-path desktop/Cargo.toml`).
 
 Each flow is an independent desktop process with its own timeout
 (`FLASHCLI_DESKTOP_FLOW_TIMEOUT`, default 240 s): a flow that exceeds it is

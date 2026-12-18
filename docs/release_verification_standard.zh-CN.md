@@ -234,12 +234,15 @@ commit 和未修改的调用方式才产生有效结果。
   `install_smoke`、`release`、`bench` 支持原生 Windows 变体；`--list`/`--list-steps`
   不创建发行版。
 - `desktop` profile 通过 UI Automation 驱动一个真实 daemon，并在 preload/unload/app
-  流程中修改该 daemon 的缓存/应用状态，还可能删除/修复权重文件。
-  `FLASHCLI_DESKTOP_API_URL` 必须指向带一次性缓存副本的一次性 daemon（缓存可从准备
-  好的缓存注入），绝不能指向宿主安装或宿主运行时发行版；preflight 必须校验目标是一次
-  性的，脚本必须显式传入 daemon 发行版/home，不得硬编码 `flashserver_ubuntu`。客户端
-  状态使用临时 `LOCALAPPDATA` 并在失败/超时也删除；一次性 daemon 的临时 home/日志
-  同样清理。调试保留开关不能用于 release 证据。
+  流程中修改该 daemon 的缓存/应用状态，还可能删除/修复权重文件。默认由
+  `tests/e2e/desktop/run_desktop_acceptance.py` 自动准备一次性 `windows-wsl` daemon
+  （一次性测试 WSL 发行版内只读基础 home 上的每次 overlay home、当前 Linux 二进制、新端口、
+  仅 WSL 无法直连 FlashHub 时的宿主回环代理、所有退出路径清理并终止发行版；开始前清理残留
+  状态），无需手工启动 daemon。显式 `FLASHCLI_DESKTOP_API_URL` 模式必须指向带一次性缓存
+  副本的一次性 daemon（缓存可从准备好的缓存注入），绝不能指向宿主安装或宿主运行时发行版；
+  preflight 必须校验目标是一次性的，脚本必须显式传入 daemon 发行版/home，不得硬编码
+  `flashserver_ubuntu`。客户端状态使用临时 `LOCALAPPDATA` 并在失败/超时也删除；一次性
+  daemon 的临时 home/日志同样清理。调试保留开关不能用于 release 证据。
 - **清理与收尾：** 每个发布流程在成功、失败、超时和取消时都必须清理：停止 daemon/
   服务/进程树，关闭监听端口，删除临时/安装/日志/socket 目录，恢复环境/全局设置，
   注销本次创建的 WSL 发行版/VM checkpoint，删除安装的包/用户/ACL/任务/注册表项，

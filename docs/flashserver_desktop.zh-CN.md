@@ -112,22 +112,37 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
 窗口，连接正在运行的 `flashserver`，不使用 mock API；脚本使用临时
 `LOCALAPPDATA`，不会改动正常桌面连接状态，并在成功、失败或超时后删除该临时状态。
 
-前置条件：release 版 `desktop/target/release/flashcli-desktop.exe`、健康的
-**一次性** `flashserver`（可见 NVIDIA 或 AMD GPU；AMD 需原生 Linux），以及**三个**已缓存的可 serve model id（来自
-`GET /api/v1/models`，不是 bundle ref）：前两个用于
-调度/UI，第三个用于卸载流程的一次性模型。daemon 及其缓存必须是带缓存副本的
-一次性运行时，绝不能是用户宿主安装或宿主运行时 WSL 发行版
-（`flashserver_ubuntu`）；daemon 运行在 WSL 时，必须向测试脚本显式传入其
-发行版/home。preflight 必须校验目标是一次性的，不能只依赖 `/health`。第一个模型在
-开始时必须不是 resident（重启服务或使用新服务）。推荐通过 `desktop` profile 执行：
+`python scripts/test.py desktop` 是受支持的入口。默认运行 `windows-wsl` 目标（当前唯一实现的
+自动目标；原生 Windows/Linux 目标预留），并自动准备一次性 daemon：
+
+- `tests/e2e/desktop/run_desktop_acceptance.py` 会清理之前中断运行留下的状态，按当前源码构建
+  缺失/过期的 Linux `flashcli`/`flashserver` 开发二进制，并在一次性测试 WSL 发行版内以只读准备
+  好的基础 home（`FLASHCLI_DESKTOP_BASE_HOME`，默认
+  `/root/.flashcli/desktop-acceptance-base`）为 lowerdir 用 overlayfs 创建每次隔离的 home。
+  基础 home 必须带已缓存的 serve 模型/bundle/runtime；测试不会修改它。
+- 测试使用当前 `flashserver`/`flashcli` 在空闲回环端口启动 daemon，并把 `FLASHCLI_HOME` 指向
+  本次 overlay。若 WSL 无法直连 FlashHub，harness 会启动临时宿主回环 HTTP 代理并让 daemon
+  使用它；若 WSL 可直连则不启动代理。
+- 它从 `GET /api/v1/models` 发现已缓存的可 serve model id（或使用
+  `FLASHCLI_DESKTOP_MODELS`；bundle ref 会被忽略）再执行流程。默认完整流程需要三个模型
+  （前两个 = 调度/UI，第三个 = 一次性卸载模型）；基础 home 只有一两个模型时设置
+  `FLASHCLI_DESKTOP_MULTI=0` 跑单模型 UI 流程。
+- 无论成功、失败、超时还是取消，都会停止 daemon 及子进程、卸载并删除本次 overlay/home、关闭
+  代理和端口、校验端口已关闭，并终止一次性测试发行版。可安全重跑，不残留可变 daemon/app 状态。
+
+仍支持显式一次性 daemon 模式：自行设置 `FLASHCLI_DESKTOP_API_URL`（以及
+`FLASHCLI_DESKTOP_MODELS`、`FLASHCLI_DESKTOP_WSL_DISTRO`、`FLASHCLI_DESKTOP_WSL_HOME`）；此时
+preflight 要求带一次性缓存副本的一次性 daemon，绝不能指向用户宿主安装或宿主运行时 WSL 发行版
+（`flashserver_ubuntu`），并且会校验目标而不只检查 `/health`。完整门禁前第一个模型必须停止；
+自动 harness 每次都会启动全新 daemon。
 
 ```powershell
-$env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
-$env:FLASHCLI_DESKTOP_MODELS = "namespace/model:version,namespace/model:version,namespace/model:version"
-$env:FLASHCLI_DESKTOP_WSL_DISTRO = "flashserver_test_ubuntu24"
-$env:FLASHCLI_DESKTOP_WSL_HOME = "/root/.flashcli-desktop-test"
-bash scripts/test.sh desktop
+$env:FLASHCLI_DESKTOP_MULTI = "0"   # 可选：单模型 UI-only 运行
+python scripts/test.py desktop
 ```
+
+需要先存在 release 版 `desktop/target/release/flashcli-desktop.exe`
+（`cargo build --release --manifest-path desktop/Cargo.toml`）。
 
 每个流程是独立桌面进程，并有独立超时（`FLASHCLI_DESKTOP_FLOW_TIMEOUT`，默认
 240 秒）：超时的流程会被终止并报告失败，其余流程继续执行。默认顺序：

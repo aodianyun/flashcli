@@ -375,23 +375,38 @@ part of the change.
   block, records the waiver, and lets the non-GPU gate continue. `release`
   forwards the waiver to its selected `gate` variants. `scheduler` and
   `desktop` follow the same rule for their GPU-dependent parts.
-- Desktop profile: set `FLASHCLI_DESKTOP_API_URL`,
-  `FLASHCLI_DESKTOP_MODELS` (model ids from `GET /api/v1/models`; first two =
-  scheduler/UI pair, third = disposable unload model; bundle refs are rejected),
-  `FLASHCLI_DESKTOP_WSL_DISTRO` (dedicated disposable WSL distro), and
-  `FLASHCLI_DESKTOP_WSL_HOME` (disposable daemon home/cache copy inside that
-  distro). `FLASHCLI_DESKTOP_API_URL` must point at a disposable daemon with a
-  disposable cache copy, never the user's host installation or host runtime
-  distro; preflight rejects `flashserver_ubuntu`/daily distros, `/root/.flashcli`,
-  or an API URL matching the host desktop state unless
-  `FLASHCLI_ALLOW_HOST_DESKTOP=1` is recorded as a non-clean-evidence waiver. Flows run as
+- Desktop profile: `python scripts/test.py desktop` auto-provisions a
+  disposable `windows-wsl` daemon (the only auto target implemented today;
+  native Windows/Linux targets are reserved) through
+  `tests/e2e/desktop/run_desktop_acceptance.py`. The harness uses a prepared
+  read-only base home in the disposable test WSL distro
+  (`FLASHCLI_DESKTOP_BASE_HOME`, default
+  `/root/.flashcli/desktop-acceptance-base`) as the overlayfs lower layer,
+  builds missing/stale Linux `flashcli`/`flashserver` dev binaries from the
+  current tree, starts a fresh daemon with the current binaries on a free
+  loopback port, auto-detects cached serve models (or uses
+  `FLASHCLI_DESKTOP_MODELS`; first two = scheduler/UI pair, third = disposable
+  unload model; bundle refs are rejected), starts a temporary host loopback
+  proxy only when WSL cannot reach FlashHub directly, and on success/failure/
+  timeout/cancellation stops processes, unmounts/removes per-run state, closes
+  the port/proxy, and terminates the test distro. Stale runs from interrupted
+  invocations are cleaned before each run, so re-running needs no manual daemon
+  startup. Preflight verifies the disposable distro/base and rejects
+  `flashserver_ubuntu`/daily distros unless `FLASHCLI_ALLOW_HOST_DESKTOP=1` is
+  recorded as a non-clean-evidence waiver. Explicit disposable-daemon mode is
+  still supported by setting `FLASHCLI_DESKTOP_API_URL`,
+  `FLASHCLI_DESKTOP_MODELS`, `FLASHCLI_DESKTOP_WSL_DISTRO`, and
+  `FLASHCLI_DESKTOP_WSL_HOME`; the API URL must point at a disposable daemon
+  with a disposable cache copy, never the user's host installation or host
+  runtime distro. Flows run as
   `preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler`;
   each has its own `FLASHCLI_DESKTOP_FLOW_TIMEOUT` (default 240 s) and a timeout
   is a failure, not an infinite wait. All mutating flows (preload/resync, unload,
   app install/config/uninstall, UI scheduler-setting save, optional hub
   weight delete/pull) must target only the disposable daemon; the scheduler flow
   uses `-NoUnload`. Client state uses a temporary `LOCALAPPDATA` and is removed
-  on success/failure/timeout. Set `FLASHCLI_DESKTOP_MULTI=0` for a UI-only run.
+  on success/failure/timeout. Set `FLASHCLI_DESKTOP_MULTI=0` for a UI-only run
+  (and when the base home has fewer than three cached serve models).
 
 ## 8. Definition of done for a PR
 

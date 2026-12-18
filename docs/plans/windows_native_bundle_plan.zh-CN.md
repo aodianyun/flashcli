@@ -460,7 +460,7 @@ E2E 与 cargo 测试）；Linux 变体保留 GPU 门禁。Windows `native-abi`/`
 | PY-4 | 完成 | Python infer 接受 `windows`，通过 `%SystemRoot%\System32` 查找 `nvidia-smi`，解析 `CUDA UMD Version:`/`CUDA Version:`；Go `doctor` 解析 `py -3.x`；`venv.TorchIndex` 使用检测到的 CUDA tag。Windows 上验证 host key `sm89-cu130-windows-x86_64-py311`。 |
 | PY-5 | 完成 | Go + Python 支持 `.pyd` 命名/校验/探测/加载，注册 Windows DLL 目录（`os.add_dll_directory` + 子进程 `PATH`），Windows 跳过 ELF host ABI 检查，跨 OS 跳过扩展探测；`bundle validate` 现在拒绝 Windows cell 中的 `.so` 与 Unix cell 中的 `.pyd`；已补测试。 |
 | PY-6 | 完成（已在 RTX 3060 验证并修正打包） | Python activation 发现/预加载 Windows CUDA DLL（`cudart64_*`/`cublas64_*`/`cublasLt64_*`，runtime/substrate、`torch/lib`、`nvidia/*/bin`、`CUDA_PATH\bin`）并给出可操作错误；Go `cuda.Ensure` 在 Windows no-op。2026-12-18 已在原生 Windows RTX 3060 主机（SM86、Python 3.12、CUDA 130）验证。打包审计发现初始 `xym/OmniVoice:1.0.3` 的 Windows cell 使用 `.so` 文件名的 PE 映像（不符合 Windows 必须用 `.pyd` 的规则），工作副本还含 `__pycache__`；修正后的 48 文件完整 bundle（4 个环境 cell、Windows `.pyd` 命名、`flash_rt/` 仅 Python 源码、无 `__pycache__`/`.pyc`）通过完整 `bundle validate`、`run`（10.40 s 24 kHz WAV，accuracy 0.99/seed 42，RTF 0.168，峰值分配 2564 MiB）与 `serve` `/health` + `/v1/audio/speech`（WAV SHA256 完全相同）以及 TTS 负向检查。证据：`dist/acceptance/omnivoice-3060-compliant-20261218/`。FlashHub `1.0.3` 仍需 bundle 维护者重新上传修正后的目录树。 |
-| PY-7 | 部分完成 | 共享 pack/verify/manifest 脚本已支持 `.pyd`/Windows（`pack_bundle.sh` 支持 `--os-name/--arch`）；共享校验器现在强制 `.so`/`.pyd` 扩展名与 OS 匹配；现有 `bundles/` 保持 Linux-only 与原有 POSIX 构建脚本，后续再新增专用 Windows bundle 示例与 MSVC/clang-cl FlashRT `.pyd` 构建流程。 |
+| PY-7 | 暂缓（共享部分已完成） | 共享 pack/verify/manifest 脚本已支持 `.pyd`/Windows（`pack_bundle.sh` 支持 `--os-name/--arch`）；共享校验器现在强制 `.so`/`.pyd` 扩展名与 OS 匹配；现有 `bundles/` 保持 Linux-only 与原有 POSIX 构建脚本。专用 Windows bundle 示例与 MSVC/clang-cl FlashRT `.pyd` 构建流程明确**不做**（维护者决定，2026-12-18）。 |
 | PY-8 | 完成 | 单测平台化，增加 Windows `.pyd`/DLL/uv/provision/venv 测试，以及原生 Windows E2E（`e2e/windows`：真实 `Scripts\python.exe` 的 `flashcli run` + `serve`、本地 bundle venv、`/health`），通过 `dev`/`heavy`/`gate` 的 Windows 变体运行。 |
 | PY-9 | 完成 | `scripts/build_go.sh` 构建 `flashcli-windows-amd64.exe`；`scripts/release_go.sh` 在完整 release 中打包上传该资产；`selfupdate.AssetName` 使用 `.exe`；`flashcli upgrade` 通过 `.old` 备份替换运行中的 Windows `.exe` 并在下次启动清理；文档与发布测试已更新。 |
 | PY-10 | 完成 | Windows `native-abi`（loader/CLI 错误）与 `native-exec`（`nativeexec.Start`）明确 fail closed 并返回不支持错误；已加测试。 |
@@ -498,13 +498,19 @@ Linux release fail-closed 行为由 runner 测试与 WSL 验证覆盖。仍受�
 payload/清理校验，`dist/windows-package.json` 记录 `install_smoke=true`、
 `cleanup_ok=true`、`host_install_override=false` 与 `clean_vm` 元数据。原有宿主机
 `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` 路径保留为开发回退/非干净 waiver。`gate` 仍在
-原生 Windows 主机和 WSL 上运行。桌面 app flow（`verify_desktop_ui.ps1 -Flow app`）
-已于 2026-12-18 在 `flashserver_test_ubuntu24` 的一次性 WSL daemon/缓存上通过全部 55 项
-检查；同时修复了 UI 测试中过期的配置对话框文案及
-`/api/v1/apps/${appKey}?version=...` URL 插值。当前环境下 WSL 镜像网络无法继承宿主的
-OpenVPN TAP 出站路由，因此测试 daemon 通过 Windows 宿主的临时回环 HTTP 代理访问
-FlashHub。新 HEAD 的最终全平台 fresh `release`（`scripts/test.py` 要求 commit 已在
-`origin/dev` 上）以及向 `dev` 的 PR 仍是后续项。
+原生 Windows 主机和 WSL 上运行。`desktop` profile 现在通过
+`tests/e2e/desktop/run_desktop_acceptance.py` 自动准备一次性 `windows-wsl` daemon
+（当前 Linux 二进制、在 `flashserver_test_ubuntu24` 的只读基础 home 上用 overlay 创建本次
+home、仅 WSL 无法直连 FlashHub 时自动起宿主回环代理、开始前清理残留状态、退出时完整卸载并
+终止发行版；原生 Windows/Linux 自动目标预留）。单模型完整 UI 流程
+（preload/models/request/app/ui）可重跑通过，无需手工启动 daemon；同时修复了 UI 测试中过期的
+配置对话框文案及 `/api/v1/apps/${appKey}?version=...` URL 插值，并刷新了按钮覆盖清单。
+最新 clean-VM `install_smoke` 已在 `2ca6da8` 通过。原生 Windows 范围说明：此前工作覆盖了
+原生 Windows CLI、Python infer、桌面 exe 与 Windows 宿主/测试变体；Windows `flashserver`
+二进制虽可编译并提供 `/health`，但完整原生 Windows 栈（Windows 原生 `flashserver`
+调度器/模型运行时、`flashserver-agent`/`flashserver-setup` 原生后端、桌面控制原生 Windows
+daemon 以及一键原生打包）尚未实现/验证，属于独立工作流。新 HEAD 的最终全平台 fresh `release`
+（`scripts/test.py` 要求 commit 已在 `origin/dev` 上）以及向 `dev` 的 PR 仍是后续项。
 
 ## 11. 仓库内 bundle 的 Windows 支持矩阵（2026-12-18）
 
