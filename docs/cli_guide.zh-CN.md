@@ -38,9 +38,12 @@ bundle 专属参数用 `flashcli <command> <ref> --help`。
 release 发布 `flashcli-windows-amd64.exe`；Windows 上的 `flashcli upgrade` 会下载该资产并校验
 `sha256sums.txt`，安全替换正在运行的可执行文件（旧副本下次启动清理），也可以使用
 `go build -o flashcli.exe ./cmd/flashcli` 的源码构建。Python bundle 使用选中的
-`...-windows-x86_64-py{PY}` runtime cell 与 `.pyd` 原生扩展，bundle venv 解释器位于
-`venv\Scripts\python.exe`；`run`/`serve` 通过子进程执行 `python -m flashcli_bundle.infer` 并透传
-退出码。Windows 的 `native-exec`/`native-abi` bundle 会明确 fail closed（本版本暂不支持）。
+`...-windows-x86_64-py{PY}` runtime cell 与 `.pyd` 原生扩展（或保留原 `.so` cell 文件名的已发布
+PE 映像），bundle venv 解释器位于 `venv\Scripts\python.exe`；`run`/`serve` 通过子进程执行
+`python -m flashcli_bundle.infer` 并透传退出码。独立 Windows CLI 按 `FLASHCLI_BUNDLE_PIP_SPEC`、
+本地 checkout、exe 同目录或 `%FLASHCLI_HOME%\lib` 下的 `flashcli_bundle-*.whl`、git fallback
+的顺序解析 `flashcli-bundle[infer]`。Windows 的 `native-exec`/`native-abi` bundle 会明确
+fail closed（本版本暂不支持）。
 
 ## Shell 补全
 

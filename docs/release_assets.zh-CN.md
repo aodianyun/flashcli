@@ -28,9 +28,11 @@
 
 每个 release 都会与 Linux CLI 一同发布 `flashcli-windows-amd64.exe`。Windows 上的
 `flashcli upgrade` 会下载该资产、校验 `sha256sums.txt`，通过 `.old` 备份安全替换正在运行的
-可执行文件，并在下次启动时清理备份。独立 Windows CLI 通过本地 checkout、
-`FLASHCLI_BUNDLE_PIP_SPEC` 或配置的 git fallback 获取 `flashcli-bundle[infer]`；Windows
-`native-abi`/`native-exec` bundle lane 会 fail closed。
+可执行文件，并在下次启动时清理备份。独立 Windows CLI 按以下顺序获取 `flashcli-bundle[infer]`：
+`FLASHCLI_BUNDLE_PIP_SPEC`、本地 checkout、与 `flashcli.exe` 同目录或 `%FLASHCLI_HOME%\lib`
+下的预构建 `flashcli_bundle-*.whl`，最后是已配置的 git fallback。桌面安装包和 Windows
+embed zip 已在 `payload/` 内附带 wheel；离线使用独立 CLI 时将其解压或复制到 CLI 同目录即可。
+Windows `native-abi`/`native-exec` bundle lane 会 fail closed。
 
 `flashserver`、`flashserver-agent`、`flashserver-setup` **不再**作为独立二进制发布，
 它们位于桌面包和内嵌包内，宿主不会从 release 下载运行时二进制。更新运行时即安装新

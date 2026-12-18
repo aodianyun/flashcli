@@ -40,10 +40,13 @@ for the single shared pull pipeline.
 Releases publish `flashcli-windows-amd64.exe`; `flashcli upgrade` downloads the Windows asset,
 verifies `sha256sums.txt`, safely swaps the running executable (old copy removed on next launch),
 and can also be run from a `go build -o flashcli.exe ./cmd/flashcli` checkout. Python bundles use
-the selected `...-windows-x86_64-py{PY}` runtime cell with `.pyd` native extensions and a bundle
-venv interpreter at `venv\Scripts\python.exe`; `run`/`serve` execute
-`python -m flashcli_bundle.infer` through a child process and propagate its exit code. Windows
-`native-exec`/`native-abi` bundles fail closed (not supported in this version).
+the selected `...-windows-x86_64-py{PY}` runtime cell with `.pyd` native extensions (or a
+published PE image kept with its original `.so` cell filename) and a bundle venv interpreter at
+`venv\Scripts\python.exe`; `run`/`serve` execute `python -m flashcli_bundle.infer` through a
+child process and propagate its exit code. A standalone Windows CLI resolves
+`flashcli-bundle[infer]` from `FLASHCLI_BUNDLE_PIP_SPEC`, a local checkout, a
+`flashcli_bundle-*.whl` beside the exe or under `%FLASHCLI_HOME%\lib`, then the git fallback.
+Windows `native-exec`/`native-abi` bundles fail closed (not supported in this version).
 
 ## Shell completion
 

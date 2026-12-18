@@ -506,16 +506,16 @@ distribution source on Windows, and the lack of a native Windows test profile.
 All of these are accounted for in the revised checklist and mapping table.
 
 
-## 10. Implementation status (2026-12-17)
+## 10. Implementation status (2026-12-18)
 
-The Python-first Windows path is implemented and exercised on a native Windows
-host (RTX 4060, Python 3.11, CUDA 130): `dev`, `heavy`, and `gate` Windows
-variants pass natively (shared unit/contract tests, Windows Go packages, native
-Python infer E2E, and cargo tests); Linux variants retain their GPU-gated gate.
-Native Windows `native-abi`/`native-exec` lanes remain deferred and fail closed.
-The old `windows-python` profile was retired in favor of explicit platform
-variants; `--gpu` was removed (GPU blocks are required by default and
-`--skip-gpu` is the explicit, recorded waiver).
+The Python-first Windows path is implemented and exercised on native Windows
+hosts (RTX 4060 / Python 3.11 / CUDA 130 and RTX 3060 / Python 3.12 / CUDA 130):
+`dev`, `heavy`, and `gate` Windows variants pass natively (shared unit/contract
+tests, Windows Go packages, native Python infer E2E, and cargo tests); Linux
+variants retain their GPU-gated gate. Native Windows `native-abi`/`native-exec`
+lanes remain deferred and fail closed. The old `windows-python` profile was
+retired in favor of explicit platform variants; `--gpu` was removed (GPU blocks
+are required by default and `--skip-gpu` is the explicit, recorded waiver).
 
 | ID | Status | Landed / remaining |
 |---|---|---|
@@ -525,13 +525,13 @@ variants; `--gpu` was removed (GPU blocks are required by default and
 | PY-3 | Done | uv resolves `win_amd64`/`win_arm64` wheels, writes `uv.exe`, supports the Windows GitHub zip fallback, and does not force `UV_LINK_MODE=hardlink` on Windows. Real Windows run provisioned uv 0.13.15 from the PyPI index. |
 | PY-4 | Done | Python infer accepts `windows`, finds `nvidia-smi` via `%SystemRoot%\System32`, parses `CUDA UMD Version:`/`CUDA Version:`; Go `doctor` resolves `py -3.x`; `venv.TorchIndex` uses the detected CUDA tag. Verified host key `sm89-cu130-windows-x86_64-py311` on Windows. |
 | PY-5 | Done | `.pyd` naming/validation/probe/load in Go + Python, Windows DLL directory registration (`os.add_dll_directory` + child `PATH`), ELF host-ABI skip on Windows, cross-OS extension skip; tests added. |
-| PY-6 | Done (pending real `.pyd` smoke) | Python activation discovers/preloads Windows CUDA DLLs (`cudart64_*`/`cublas64_*`/`cublasLt64_*`, runtime/substrate, `torch/lib`, `nvidia/*/bin`, `CUDA_PATH\bin`) with actionable errors; Go `cuda.Ensure` no-op on Windows. A real MSVC-built FlashRT `.pyd` + CUDA DLL cell has not been exercised in this repo yet. |
+| PY-6 | Done (verified on RTX 3060) | Python activation discovers/preloads Windows CUDA DLLs (`cudart64_*`/`cublas64_*`/`cublasLt64_*`, runtime/substrate, `torch/lib`, `nvidia/*/bin`, `CUDA_PATH\bin`) with actionable errors; Go `cuda.Ensure` no-op on Windows. Verified on 2026-12-18 on a native Windows RTX 3060 host (SM86, Python 3.12, CUDA 130) with FlashHub `xym/OmniVoice:1.0.3`: the full bundle validates, the PowerShell-free Windows cell loads the real FlashRT PE extensions (`.so` filename and `.pyd` filename both go through `ExtensionFileLoader`), `run` produced a 10.40 s 24 kHz WAV at accuracy 0.99/seed 42 (RTF 0.174, peak alloc 2564 MiB), and `serve` `/health` + `/v1/audio/speech` returned the identical WAV SHA256. |
 | PY-7 | Partial | Shared pack/verify/manifest scripts are `.pyd`/Windows-aware (and `pack_bundle.sh` accepts `--os-name/--arch`); existing `bundles/` stay Linux-only with their POSIX build scripts, and the dedicated Windows bundle example + MSVC/clang-cl FlashRT `.pyd` build flow remain to be added later. |
 | PY-8 | Done | Platform-aware unit tests, Windows `.pyd`/DLL/uv/provision/venv tests, and native Windows E2E (`e2e/windows`: `flashcli run` + `serve` through real `Scripts\python.exe`, local bundle venv, `/health`) run through the Windows variants of `dev`/`heavy`/`gate`. |
 | PY-9 | Done | `scripts/build_go.sh` builds `flashcli-windows-amd64.exe`; `scripts/release_go.sh` stages and uploads it in every full release; `selfupdate.AssetName` uses `.exe`; `flashcli upgrade` swaps a running Windows `.exe` via `.old` backup with next-launch cleanup; docs and release tests updated. |
 | PY-10 | Done | Windows `native-abi` (loader/CLI errors) and `native-exec` (`nativeexec.Start`) fail closed with explicit unsupported errors; tests assert this. |
 | PY-11 | Done | `ref.Parse` handles Windows drive/mixed-separator paths; Go/Python local bundle ID tests; `runtime_cache` rejects Windows junctions/reparse links (`isLinkLike`), and Windows runtime-cache/path/env-propagation tests pass (E2E asserts `FLASHCLI_CACHE_DIR` under `models/derived`). |
-| PY-12 | Partial | Standalone `flashcli-windows-amd64.exe` is now a published asset and can use local checkout/`FLASHCLI_BUNDLE_PIP_SPEC` or the configured git fallback for `flashcli-bundle[infer]`; bundling a wheel/installer-written `install.env` with the standalone Windows CLI is still an optional follow-up. |
+| PY-12 | Done | Standalone `flashcli-windows-amd64.exe` resolves `flashcli-bundle[infer]` from `FLASHCLI_BUNDLE_PIP_SPEC`, a local checkout, a prebuilt `flashcli_bundle-*.whl` beside the executable or under `FLASHCLI_HOME/lib`, then the configured git fallback. The desktop installer and Windows embed zip already ship the wheel under `payload/`. Verified a standalone copy outside the checkout (`version`, `doctor`, `run`) with the wheel next to the exe; unit tests cover both wheel locations. |
 | PY-13 | Done | Windows system capabilities check `cl`/`clang-cl`/`clang`/`gcc`, give Visual Studio Build Tools hints, and fail closed for automatic installation; tests added. |
 | PY-14 | Done (`.pyd` fixture optional) | Added explicit Windows platform variants, platform-aware capability probes, `e2e/windows` module/E2E, updated test/verification docs, and `AGENTS.md`. A compiled `.pyd` fixture remains optional until a C toolchain fixture is available. |
 
@@ -553,12 +553,12 @@ skipped with `steps_resumed` recorded); `--with-wsl` aggregation and Linux
 release fail-closed behavior are covered by runner tests and WSL verification.
 Ubuntu 22.04 package build (amd64 + arm64) and the Linux amd64 install smoke
 have been exercised; the new test standard now requires that build/install smoke
-run in a dedicated disposable 22.04 test distro/VM with full cleanup. The copied
-3060 OmniVoice bundle has been updated to `.pyd`, but its manifest
-`defaults.entry` still points at the non-existent
-`runtime/sm86-cu130-linux-x86_64-py312` directory, so it does not yet validate
-as-is (a diagnostic copy with the entry corrected to the present Linux sm89
-environment validates). Environment-gated validation still requires an elevated
-Windows shell/disposable host for `install_smoke`, a real MSVC/FlashRT `.pyd`
-fixture, a desktop UI acceptance environment with a disposable daemon/cache, and
-the full all-platform release after merging to `dev`.
+run in a dedicated disposable 22.04 test distro/VM with full cleanup. The 3060 OmniVoice verification used the full published
+`xym/OmniVoice:1.0.3` bundle tree; `flashcli bundle validate` passes on that
+tree. A FlashHub pull cache only downloads the selected environment, so
+`bundle validate` on the cache directory reports the other declared
+environments as missing entry files; validate the full bundle source tree
+instead. Windows `install_smoke` from the host is recorded with the documented
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE` non-clean-evidence waiver; clean-host
+Windows VM evidence, desktop app flow coverage, and the PR into `dev` remain
+follow-ups.

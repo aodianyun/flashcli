@@ -32,9 +32,12 @@ Third-party applications embed the shared runtime with the
 Every release publishes `flashcli-windows-amd64.exe` alongside the Linux CLI binaries.
 `flashcli upgrade` on Windows downloads that asset, verifies `sha256sums.txt`, swaps the
 running executable through a `.old` backup, and removes the backup on the next launch.
-Standalone Windows CLI installs obtain `flashcli-bundle[infer]` from a local checkout,
-`FLASHCLI_BUNDLE_PIP_SPEC`, or the configured git fallback; Windows `native-abi`/`native-exec`
-bundle lanes fail closed.
+Standalone Windows CLI installs obtain `flashcli-bundle[infer]` from, in order:
+`FLASHCLI_BUNDLE_PIP_SPEC`, a local checkout, a prebuilt `flashcli_bundle-*.whl` beside
+`flashcli.exe` or under `%FLASHCLI_HOME%\lib`, or the configured git fallback. The
+desktop installer and Windows embed zip already ship the wheel under `payload/`; extract or
+copy it next to a standalone CLI for offline use. Windows `native-abi`/`native-exec` bundle
+lanes fail closed.
 
 `flashserver`, `flashserver-agent`, and `flashserver-setup` are **not** published
 as standalone binaries. They travel inside the desktop and embed packages, so a

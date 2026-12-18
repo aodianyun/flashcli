@@ -4,9 +4,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/paths"
+)
+
+// Test seams for bundled-wheel discovery.
+var (
+	osExecutable = os.Executable
+	homeDir      = paths.Home
 )
 
 // LoadInstallEnv applies ~/.flashcli/install.env (written by the installer),
@@ -56,6 +63,9 @@ func FlashcliBundleSpecOrigin() (spec, origin string, err error) {
 	if root, ok := localBundleRepo(); ok {
 		dir := filepath.Join(root, "flashcli-bundle")
 		return dir + "[infer]", "local checkout " + dir, nil
+	}
+	if wheel, ok := bundledBundleWheel(); ok {
+		return wheel + "[infer]", "bundled wheel " + wheel, nil
 	}
 	repo := strings.TrimSpace(os.Getenv("FLASHCLI_INSTALL_REPO"))
 	if repo == "" {
@@ -110,4 +120,38 @@ func hasPyproject(dir string) bool {
 		return false
 	}
 	return strings.Contains(string(blob), `name = "flashcli-bundle"`)
+}
+
+// bundledBundleWheel finds a prebuilt protocol wheel shipped beside the
+// executable (release download or extracted embed zip) or under
+// FLASHCLI_HOME/lib. This lets a standalone Windows CLI install
+// flashcli-bundle[infer] without a source checkout or GitHub access.
+func bundledBundleWheel() (string, bool) {
+	var dirs []string
+	if exe, err := osExecutable(); err == nil {
+		if resolved, rerr := filepath.Abs(exe); rerr == nil {
+			exe = resolved
+		}
+		dirs = append(dirs, filepath.Dir(exe))
+	}
+	dirs = append(dirs, filepath.Join(homeDir(), "lib"))
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		key := strings.ToLower(filepath.Clean(dir))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		matches, err := filepath.Glob(filepath.Join(dir, "flashcli_bundle-*.whl"))
+		if err != nil || len(matches) == 0 {
+			continue
+		}
+		sort.Strings(matches)
+		return matches[len(matches)-1], true
+	}
+	return "", false
 }

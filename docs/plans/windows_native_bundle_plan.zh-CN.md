@@ -442,14 +442,14 @@ PY-0…PY-10。最高风险的遗漏包括：Windows `inferexec` 运行时语义
 修订后的清单和映射表。
 
 
-## 10. 实现状态（2026-12-17）
+## 10. 实现状态（2026-12-18）
 
-Python 优先的 Windows 路径已实现，并在原生 Windows 主机（RTX 4060、Python 3.11、
-CUDA 130）上验证：`dev`、`heavy`、`gate` 的 Windows 变体均原生通过（共享
-unit/contract 测试、Windows Go 包、原生 Python infer E2E 与 cargo 测试）；Linux
-变体保留 GPU 门禁。Windows `native-abi`/`native-exec` 仍暂缓并 fail closed。
-旧的 `windows-python` profile 已取消，改用显式平台变体；`--gpu` 已删除（GPU block
-默认必需，`--skip-gpu` 为显式、记录的豁免）。
+Python 优先的 Windows 路径已实现，并在原生 Windows 主机（RTX 4060 / Python 3.11 /
+CUDA 130 与 RTX 3060 / Python 3.12 / CUDA 130）上验证：`dev`、`heavy`、`gate` 的
+Windows 变体均原生通过（共享 unit/contract 测试、Windows Go 包、原生 Python infer
+E2E 与 cargo 测试）；Linux 变体保留 GPU 门禁。Windows `native-abi`/`native-exec`
+仍暂缓并 fail closed。旧的 `windows-python` profile 已取消，改用显式平台变体；
+`--gpu` 已删除（GPU block 默认必需，`--skip-gpu` 为显式、记录的豁免）。
 
 | ID | 状态 | 已落地 / 剩余 |
 |---|---|---|
@@ -459,13 +459,13 @@ unit/contract 测试、Windows Go 包、原生 Python infer E2E 与 cargo 测试
 | PY-3 | 完成 | uv 支持 `win_amd64`/`win_arm64` wheel、写入 `uv.exe`、Windows GitHub zip 回退，且 Windows 不强制 `UV_LINK_MODE=hardlink`。真实 Windows 运行已从 PyPI 索引准备 uv 0.13.15。 |
 | PY-4 | 完成 | Python infer 接受 `windows`，通过 `%SystemRoot%\System32` 查找 `nvidia-smi`，解析 `CUDA UMD Version:`/`CUDA Version:`；Go `doctor` 解析 `py -3.x`；`venv.TorchIndex` 使用检测到的 CUDA tag。Windows 上验证 host key `sm89-cu130-windows-x86_64-py311`。 |
 | PY-5 | 完成 | Go + Python 支持 `.pyd` 命名/校验/探测/加载，注册 Windows DLL 目录（`os.add_dll_directory` + 子进程 `PATH`），Windows 跳过 ELF host ABI 检查，跨 OS 跳过扩展探测；已补测试。 |
-| PY-6 | 完成（待真实 `.pyd` smoke） | Python activation 发现/预加载 Windows CUDA DLL（`cudart64_*`/`cublas64_*`/`cublasLt64_*`，runtime/substrate、`torch/lib`、`nvidia/*/bin`、`CUDA_PATH\bin`）并给出可操作错误；Go `cuda.Ensure` 在 Windows no-op。尚未在本仓库验证真实 MSVC 构建的 FlashRT `.pyd` + CUDA DLL cell。 |
+| PY-6 | 完成（已在 RTX 3060 验证） | Python activation 发现/预加载 Windows CUDA DLL（`cudart64_*`/`cublas64_*`/`cublasLt64_*`，runtime/substrate、`torch/lib`、`nvidia/*/bin`、`CUDA_PATH\bin`）并给出可操作错误；Go `cuda.Ensure` 在 Windows no-op。2026-12-18 已在原生 Windows RTX 3060 主机（SM86、Python 3.12、CUDA 130）用 FlashHub `xym/OmniVoice:1.0.3` 验证：完整 bundle 校验通过；Windows cell 中真实 FlashRT PE 扩展可加载（`.so` 与 `.pyd` 文件名均通过 `ExtensionFileLoader`）；`run` 在 accuracy 0.99/seed 42 生成 10.40 s 24 kHz WAV（RTF 0.174，峰值分配 2564 MiB）；`serve` `/health` 与 `/v1/audio/speech` 返回完全相同的 WAV SHA256。 |
 | PY-7 | 部分完成 | 共享 pack/verify/manifest 脚本已支持 `.pyd`/Windows（`pack_bundle.sh` 支持 `--os-name/--arch`）；现有 `bundles/` 保持 Linux-only 与原有 POSIX 构建脚本，后续再新增专用 Windows bundle 示例与 MSVC/clang-cl FlashRT `.pyd` 构建流程。 |
 | PY-8 | 完成 | 单测平台化，增加 Windows `.pyd`/DLL/uv/provision/venv 测试，以及原生 Windows E2E（`e2e/windows`：真实 `Scripts\python.exe` 的 `flashcli run` + `serve`、本地 bundle venv、`/health`），通过 `dev`/`heavy`/`gate` 的 Windows 变体运行。 |
 | PY-9 | 完成 | `scripts/build_go.sh` 构建 `flashcli-windows-amd64.exe`；`scripts/release_go.sh` 在完整 release 中打包上传该资产；`selfupdate.AssetName` 使用 `.exe`；`flashcli upgrade` 通过 `.old` 备份替换运行中的 Windows `.exe` 并在下次启动清理；文档与发布测试已更新。 |
 | PY-10 | 完成 | Windows `native-abi`（loader/CLI 错误）与 `native-exec`（`nativeexec.Start`）明确 fail closed 并返回不支持错误；已加测试。 |
 | PY-11 | 完成 | `ref.Parse` 处理 Windows 盘符/混合分隔符路径；Go/Python local bundle ID 测试；`runtime_cache` 拒绝 Windows junction/reparse link（`isLinkLike`），Windows runtime-cache/路径/env 传递测试通过（E2E 断言 `FLASHCLI_CACHE_DIR` 位于 `models/derived`）。 |
-| PY-12 | 部分完成 | 独立 `flashcli-windows-amd64.exe` 已成为发布资产，可通过本地 checkout/`FLASHCLI_BUNDLE_PIP_SPEC` 或已配置的 git fallback 获取 `flashcli-bundle[infer]`；是否随独立 Windows CLI 捆绑 wheel/写入 `install.env` 仍是后续可选改进。 |
+| PY-12 | 完成 | 独立 `flashcli-windows-amd64.exe` 按 `FLASHCLI_BUNDLE_PIP_SPEC`、本地 checkout、exe 同目录或 `FLASHCLI_HOME/lib` 下的预构建 `flashcli_bundle-*.whl`、已配置 git fallback 的顺序解析 `flashcli-bundle[infer]`。桌面安装包和 Windows embed zip 已在 `payload/` 内附带 wheel。已验证脱离源码 checkout 的独立副本（exe 同目录带 wheel）可执行 `version`、`doctor`、`run`；单测覆盖两处 wheel 查找位置。 |
 | PY-13 | 完成 | Windows 系统能力检查 `cl`/`clang-cl`/`clang`/`gcc`，给出 Visual Studio Build Tools 提示，自动安装明确 fail closed；已加测试。 |
 | PY-14 | 完成（`.pyd` fixture 可选） | 新增显式 Windows 平台变体、平台感知能力探测、`e2e/windows` 模块/E2E、测试/验证文档与 `AGENTS.md`；编译 `.pyd` fixture 在具备 C 工具链时可选。 |
 
@@ -485,8 +485,9 @@ python scripts/test.py gate
 Linux release fail-closed 行为由 runner 测试与 WSL 验证覆盖。仍受环境限制的验收包括
 已完成 Ubuntu 22.04 包构建（amd64 + arm64）以及 Linux amd64 安装 smoke 验证；新测试
 规范要求构建/安装 smoke 必须运行在专用一次性 22.04 测试发行版/VM 中并完整清理。
-拷入的 3060 OmniVoice bundle 已更新为 `.pyd`，但其 manifest 的 `defaults.entry`
-仍指向不存在的 `runtime/sm86-cu130-linux-x86_64-py312` 目录，因此原包尚不能通过校验
-（将 entry 改为实际存在的 Linux sm89 环境后的诊断副本可校验）。仍受环境限制的验收包括
-提升权限/一次性宿主的 Windows `install_smoke`、真实 MSVC/FlashRT `.pyd` fixture、
-带一次性 daemon/缓存的桌面 UI 验收环境，以及合并到 `dev` 后的完整全平台 release。
+3060 OmniVoice 验证使用完整发布的 `xym/OmniVoice:1.0.3` bundle 树，`flashcli bundle validate`
+在该树上通过。FlashHub pull 缓存只下载当前选中的环境，因此对缓存目录执行
+`bundle validate` 会把其他声明的环境报为缺少 entry 文件；应校验完整 bundle 源目录。
+宿主机执行的 Windows `install_smoke` 记录为已文档化的
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE` 非干净证据豁免；干净 Windows VM 证据、桌面 app flow
+覆盖以及向 `dev` 的 PR 仍是后续项。
