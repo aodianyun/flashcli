@@ -19,6 +19,36 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 
+function Invoke-SchtasksQuiet {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & schtasks.exe @Arguments 2>&1 | Out-Null
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
+function Stop-FlashserverAgentProcesses {
+    # The agent task runs a PowerShell/VBS wrapper that respawns the exe if it
+    # is killed alone. Stop both the wrapper and the child (including a smoke
+    # agent started with --distro flashserver_test_win_ubuntu24).
+    for ($i = 0; $i -lt 20; $i++) {
+        $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            ($_.Name -eq "flashserver-agent.exe") -or
+            (($_.Name -in @("powershell.exe", "wscript.exe")) -and $_.CommandLine -and
+                ($_.CommandLine -match 'flashserver-agent\.(ps1|vbs)'))
+        })
+        if ($procs.Count -eq 0) { break }
+        foreach ($proc in $procs) {
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 300
+    }
+}
+
 $VersionLine = Select-String -Path (Join-Path $Root "pyproject.toml") -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
 if (-not $VersionLine) { throw "cannot read version from pyproject.toml" }
 $Version = $VersionLine.Matches[0].Groups[1].Value
@@ -414,21 +444,21 @@ if ($InstallSmoke) {
         # replaces: scheduled tasks, firewall rule, client state, and the host
         # Agent process. This must be safe on failure and timeout too.
         if ($InstallerStarted) {
-            if ($TaskBackup.ContainsKey("flashserver-agent")) {
-                Get-Process flashserver-agent -ErrorAction SilentlyContinue |
-                    Stop-Process -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Milliseconds 300
-            }
+            Stop-FlashserverAgentProcesses
             foreach ($tn in $TaskNames) {
                 try {
                     $existing = Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
                     if ($existing) {
                         Stop-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
                     }
-                    & schtasks.exe /Delete /TN $tn /F 2>&1 | Out-Null
-                    if ($TaskBackup.ContainsKey($tn)) {
-                        & schtasks.exe /Create /TN $tn /XML $TaskBackup[$tn] /F 2>&1 | Out-Null
-                        if ($LASTEXITCODE -ne 0) { $cleanupErrors += "restore scheduled task failed: $tn" }
+                    # The uninstaller may already have removed the task; a failed
+                    # delete is fine as long as restoring our saved XML succeeds.
+                    $null = Invoke-SchtasksQuiet "/Delete" "/TN" $tn "/F"
+                    if ($TaskBackup.ContainsKey($tn) -and (Test-Path -LiteralPath $TaskBackup[$tn])) {
+                        $createCode = Invoke-SchtasksQuiet "/Create" "/TN" $tn "/XML" $TaskBackup[$tn] "/F"
+                        if ($createCode -ne 0) {
+                            $cleanupErrors += "restore scheduled task failed: $tn (exit $createCode)"
+                        }
                     }
                 } catch { $cleanupErrors += "restore scheduled task $tn failed: $_" }
             }
@@ -453,9 +483,11 @@ if ($InstallSmoke) {
             } catch { $cleanupErrors += "restore firewall rule failed: $_" }
         }
         # Restore the user's client state exactly as it was before the smoke.
-        if (Test-Path $StateDir) {
+        for ($i = 0; $i -lt 20 -and (Test-Path $StateDir); $i++) {
             Remove-Item $StateDir -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path $StateDir) { Start-Sleep -Milliseconds 300 }
         }
+        if (Test-Path $StateDir) { $cleanupErrors += "client state dir still present: $StateDir" }
         if ($StateExisted -and (Test-Path $StateBackup)) {
             Copy-Item $StateBackup $StateDir -Recurse -Force
             Remove-Item $StateBackup -Recurse -Force -ErrorAction SilentlyContinue
@@ -465,8 +497,8 @@ if ($InstallSmoke) {
         if ($InstallerStarted -and $TaskBackup.ContainsKey("flashserver-agent") -and
             $TaskWasRunning.ContainsKey("flashserver-agent") -and $TaskWasRunning["flashserver-agent"]) {
             try {
-                & schtasks.exe /Run /TN "flashserver-agent" 2>&1 | Out-Null
-                if ($LASTEXITCODE -ne 0) {
+                $runCode = Invoke-SchtasksQuiet "/Run" "/TN" "flashserver-agent"
+                if ($runCode -ne 0) {
                     $cleanupErrors += "restart host agent task failed"
                 } else {
                     $restored = $false
@@ -483,7 +515,7 @@ if ($InstallSmoke) {
         }
         if ($InstallerStarted -and $TaskBackup.ContainsKey("flashserver-wsl") -and
             $TaskWasRunning.ContainsKey("flashserver-wsl") -and $TaskWasRunning["flashserver-wsl"]) {
-            try { & schtasks.exe /Run /TN "flashserver-wsl" 2>&1 | Out-Null } catch { }
+            try { $null = Invoke-SchtasksQuiet "/Run" "/TN" "flashserver-wsl" } catch { }
         }
         if (Test-Path $TaskBackupDir) { Remove-Item $TaskBackupDir -Recurse -Force -ErrorAction SilentlyContinue }
         if (Test-Path $InstallerLog) { Remove-Item $InstallerLog -Force -ErrorAction SilentlyContinue }
