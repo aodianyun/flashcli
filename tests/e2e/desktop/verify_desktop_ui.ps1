@@ -685,12 +685,12 @@ $script:T = @{
     appDownloadInstall = U "4E0B 8F7D 5E76 5B89 88C5"
     appDownloadPage = U "6253 5F00 4E0B 8F7D 9875"
     appApplyConfig = U "5E94 7528 914D 7F6E"
-    appSkipScript = U "8DF3 8FC7 811A 672C 5E76 542F 52A8"
-    appRunStart = U "6267 884C 5E76 542F 52A8"
+    appSkipScript = U "8DF3 8FC7 811A 672C 5E76 7EE7 7EED"
+    appRunStart = U "6267 884C 5E76 7EE7 7EED"
     appRunConfig = U "6267 884C 914D 7F6E"
     appSkipInstall = U "8DF3 8FC7 811A 672C 5B89 88C5"
     appInstallTitle = U "5B89 88C5 5E94 7528"
-    appStartTitle = U "542F 52A8 5E94 7528"
+    appStartTitle = U "914D 7F6E 5E94 7528"
     appUninstallTitle = U "5378 8F7D 5E94 7528"
     appUninstall = U "5378 8F7D"
     copyApp = U "590D 5236"
@@ -881,7 +881,7 @@ try {
         $appKey = "openhands"
         $appVersion = "1.0.0"
         try {
-            Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/apps/$appKey?version=$appVersion") `
+            Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/apps/${appKey}?version=$appVersion") `
                 -Method Delete -TimeoutSec 60 | Out-Null
         } catch { }
         Check "app flow starts uninstalled" (Wait-AppState $appKey "absent" 60)
