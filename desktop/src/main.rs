@@ -4241,7 +4241,13 @@ impl App {
                 );
                 if dlg.host.trim() == "0.0.0.0" {
                     #[cfg(windows)]
-                    if mirrored {
+                    if !wsl_runtime_mode() {
+                        ui.label(
+                            egui::RichText::new("0.0.0.0 = 所有网卡，局域网可通过本机 IP 访问；公网还需防火墙/路由器放行。")
+                                .weak()
+                                .small(),
+                        );
+                    } else if mirrored {
                         ui.label(
                             egui::RichText::new(
                                 "已开启 WSL 镜像网络：局域网可通过 Windows 本机 IP 访问；防火墙端口由设置中的“防火墙端口”决定。公网还需路由器映射和 Public 规则。",
@@ -4673,7 +4679,7 @@ impl App {
                             if danger_button(ui, "停止服务").clicked() {
                                 self.dialog = Some(DialogState {
                                     title: "停止服务".into(),
-                                    message: if cfg!(windows) && self.stop_wsl {
+                                    message: if cfg!(windows) && wsl_runtime_mode() && self.stop_wsl {
                                         "停止后正在启动/运行的模型会中断，并关闭 WSL 发行版。\n确定停止？".into()
                                     } else {
                                         "停止后正在启动/运行的模型会中断，已启动模型将不可用。\n确定停止？".into()
@@ -4698,11 +4704,13 @@ impl App {
                         }
                     });
                     #[cfg(windows)]
-                    if ui
-                        .checkbox(&mut self.stop_wsl, "停止服务时同时关闭 WSL 发行版")
-                        .changed()
-                    {
-                        self.persist_settings();
+                    if wsl_runtime_mode() {
+                        if ui
+                            .checkbox(&mut self.stop_wsl, "停止服务时同时关闭 WSL 发行版")
+                            .changed()
+                        {
+                            self.persist_settings();
+                        }
                     }
                 });
 
@@ -4712,7 +4720,7 @@ impl App {
                 }
 
                 #[cfg(windows)]
-                {
+                if wsl_runtime_mode() {
                     ui.add_space(10.0);
                     let wsl_now = self
                         .system
@@ -9881,7 +9889,36 @@ struct AgentEndpoint {
     #[allow(dead_code)]
     version: String,
     #[serde(default)]
+    backend: Option<String>,
+    #[serde(default)]
     schema: i64,
+}
+
+#[cfg(windows)]
+fn native_runtime_mode() -> bool {
+    if let Some(dir) = state_dir() {
+        if dir.join("config.json").is_file() {
+            return true;
+        }
+    }
+    read_agent_endpoint()
+        .map(|endpoint| endpoint.backend.as_deref() == Some("native"))
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn native_runtime_mode() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn wsl_runtime_mode() -> bool {
+    !native_runtime_mode()
+}
+
+#[cfg(not(windows))]
+fn wsl_runtime_mode() -> bool {
+    false
 }
 
 #[derive(Clone, Debug)]
@@ -10156,7 +10193,9 @@ fn start_service() -> Result<String, String> {
     match start_service_via_agent() {
         Ok(message) => {
             #[cfg(windows)]
-            spawn_keepalive();
+            if wsl_runtime_mode() {
+                spawn_keepalive();
+            }
             if wait_api_health(10) {
                 Ok(message)
             } else {
@@ -10188,9 +10227,10 @@ fn stop_fallback_allowed(err: &AgentError) -> bool {
 }
 
 fn stop_service(stop_wsl: bool) -> Result<String, String> {
+    let stop_wsl = cfg!(windows) && wsl_runtime_mode() && stop_wsl;
     let mut stopped = false;
     match stop_service_via_agent(stop_wsl) {
-        Ok(_) => stopped = true,
+        Ok(_) => {}
         Err(err) => {
             if matches!(err, AgentError::Timeout) {
                 for _ in 0..10 {
@@ -10217,7 +10257,7 @@ fn stop_service(stop_wsl: bool) -> Result<String, String> {
             }
         }
     }
-    if cfg!(windows) && stop_wsl {
+    if stop_wsl {
         Ok("服务已停止，WSL 已关闭".into())
     } else {
         Ok("服务已停止".into())
@@ -10240,6 +10280,25 @@ fn set_autostart(enabled: bool) -> Result<String, String> {
 
 #[cfg(windows)]
 fn start_service_direct() -> Result<String, String> {
+    if !wsl_runtime_mode() {
+        // The native fallback goes through setup's native backend because a
+        // stopped Agent only starts the daemon when its autostart marker is
+        // enabled; setup handles both the marker and the logon wrapper startup.
+        let setup = setup_bin().ok_or_else(|| "找不到 flashserver-setup.exe".to_string())?;
+        let out = hidden_command(&setup)
+            .args(["--backend", "native", "--start-service"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if out.status.success() && wait_api_health(10) {
+            return Ok("服务已启动".into());
+        }
+        let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if detail.is_empty() {
+            "启动 FlashServer 失败".into()
+        } else {
+            format!("启动 FlashServer 失败：{detail}")
+        });
+    }
     // 1) Bring the distro up. `wsl --terminate` leaves it stopped; this call
     // starts it and waits for init. Retry because WSL can still be shutting
     // down from a previous session.
@@ -10334,6 +10393,22 @@ fn terminate_wsl() {
 
 #[cfg(windows)]
 fn stop_service_direct(stop_wsl: bool) -> Result<String, String> {
+    if !wsl_runtime_mode() {
+        let setup = setup_bin().ok_or_else(|| "找不到 flashserver-setup.exe".to_string())?;
+        let out = hidden_command(&setup)
+            .args(["--backend", "native", "--stop-service"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if detail.is_empty() {
+                "停止 FlashServer 失败".into()
+            } else {
+                format!("停止 FlashServer 失败：{detail}")
+            });
+        }
+        return Ok("服务已停止".into());
+    }
     run_wsl(&["systemctl", "stop", "flashserver"])?;
     if stop_wsl {
         terminate_wsl();
@@ -10361,10 +10436,30 @@ fn set_autostart_direct(enabled: bool) -> Result<String, String> {
         } else {
             "--disable-autostart"
         };
+        if !wsl_runtime_mode() {
+            let out = hidden_command(&setup)
+                .args(["--backend", "native", arg])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if out.status.success() {
+                return Ok(if enabled {
+                    "已启用开机启动"
+                } else {
+                    "已禁用开机启动"
+                }
+                .into());
+            }
+            let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if detail.is_empty() {
+                "更新开机启动失败".into()
+            } else {
+                detail
+            });
+        }
         let script = format!(
             "try {{ $p = Start-Process -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop -FilePath '{}' -ArgumentList '{}'; exit $p.ExitCode }} catch {{ exit 1 }}",
             setup.replace('\'', "''"),
-            arg
+            format!("--backend wsl {arg}")
         );
         let mut cmd = std::process::Command::new("powershell.exe");
         cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script]);
@@ -10696,6 +10791,9 @@ fn api_healthy() -> bool {
 
 #[cfg(windows)]
 fn service_active() -> bool {
+    if !wsl_runtime_mode() {
+        return api_healthy();
+    }
     let distro = wsl_distro();
     hidden_command("wsl.exe")
         .args(["-d", distro.as_str(), "-u", "root", "systemctl", "is-active", "flashserver"])
