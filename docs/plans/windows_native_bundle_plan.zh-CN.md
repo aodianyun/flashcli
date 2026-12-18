@@ -498,8 +498,13 @@ Linux release fail-closed 行为由 runner 测试与 WSL 验证覆盖。仍受�
 payload/清理校验，`dist/windows-package.json` 记录 `install_smoke=true`、
 `cleanup_ok=true`、`host_install_override=false` 与 `clean_vm` 元数据。原有宿主机
 `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` 路径保留为开发回退/非干净 waiver。`gate` 仍在
-原生 Windows 主机和 WSL 上运行。桌面 app flow 覆盖、新 HEAD 的最终全平台 fresh
-`release` 以及向 `dev` 的 PR 仍是后续项。
+原生 Windows 主机和 WSL 上运行。桌面 app flow（`verify_desktop_ui.ps1 -Flow app`）
+已于 2026-12-18 在 `flashserver_test_ubuntu24` 的一次性 WSL daemon/缓存上通过全部 55 项
+检查；同时修复了 UI 测试中过期的配置对话框文案及
+`/api/v1/apps/${appKey}?version=...` URL 插值。当前环境下 WSL 镜像网络无法继承宿主的
+OpenVPN TAP 出站路由，因此测试 daemon 通过 Windows 宿主的临时回环 HTTP 代理访问
+FlashHub。新 HEAD 的最终全平台 fresh `release`（`scripts/test.py` 要求 commit 已在
+`origin/dev` 上）以及向 `dev` 的 PR 仍是后续项。
 
 ## 11. 仓库内 bundle 的 Windows 支持矩阵（2026-12-18）
 

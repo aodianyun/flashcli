@@ -571,8 +571,15 @@ real install/progress/Agent/health/payload/cleanup checks, and
 `cleanup_ok=true`, `host_install_override=false` plus `clean_vm` metadata. The
 old host path with `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` remains a development
 fallback/non-clean waiver. `gate` stays on the native Windows host and WSL.
-Desktop app flow coverage, the final fresh all-platform `release` for the new
-HEAD, and the PR into `dev` remain follow-ups.
+The desktop app flow (`verify_desktop_ui.ps1 -Flow app`) passes all 55 checks on
+2026-12-18 against a disposable WSL daemon and cache in
+`flashserver_test_ubuntu24`; the stale setup-dialog labels and the
+`/api/v1/apps/${appKey}?version=...` URL interpolation in the UI test were
+fixed. WSL's mirrored networking in this environment does not carry the host's
+OpenVPN TAP outbound route, so the test daemon was pointed at a temporary
+loopback HTTP proxy on the Windows host to reach FlashHub. The final fresh
+all-platform `release` (which `scripts/test.py` refuses until the commit is on
+`origin/dev`) and the PR into `dev` remain follow-ups.
 
 ## 11. Repository bundle Windows support matrix (2026-12-18)
 
