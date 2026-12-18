@@ -195,14 +195,27 @@ func NativeSOPaths(dir, envKey string) []string {
 func ValidateRuntimeMatrix(root string, runtimeMap map[string]string) []string {
 	var errors []string
 	seen := map[string]bool{}
-	for _, rel := range runtimeMap {
-		rel = strings.Trim(rel, "/")
-		if rel == "" || seen[rel] {
+	seenExt := map[string]bool{}
+	keys := make([]string, 0, len(runtimeMap))
+	for key := range runtimeMap {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, envKey := range keys {
+		rel := strings.Trim(runtimeMap[envKey], "/")
+		if rel == "" {
 			continue
 		}
-		seen[rel] = true
-		dir := filepath.Join(root, filepath.FromSlash(rel))
-		errors = append(errors, ValidateRuntimeCell(root, rel, dir)...)
+		if !seen[rel] {
+			seen[rel] = true
+			dir := filepath.Join(root, filepath.FromSlash(rel))
+			errors = append(errors, ValidateRuntimeCell(root, rel, dir)...)
+		}
+		extKey := rel + "|" + envKey
+		if !seenExt[extKey] {
+			seenExt[extKey] = true
+			errors = append(errors, validateRuntimeExtensions(root, envKey, rel)...)
+		}
 	}
 	sort.Strings(errors)
 	return errors
@@ -214,23 +227,75 @@ func ValidateRuntimeMatrix(root string, runtimeMap map[string]string) []string {
 func ValidateRuntimeMatrixOptional(root string, runtimeMap map[string]string) []string {
 	var errors []string
 	seen := map[string]bool{}
-	for _, rel := range runtimeMap {
-		rel = strings.Trim(rel, "/")
-		if rel == "" || seen[rel] {
+	seenExt := map[string]bool{}
+	keys := make([]string, 0, len(runtimeMap))
+	for key := range runtimeMap {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, envKey := range keys {
+		rel := strings.Trim(runtimeMap[envKey], "/")
+		if rel == "" {
 			continue
 		}
-		seen[rel] = true
-		dir := filepath.Join(root, filepath.FromSlash(rel))
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			errors = append(errors, "missing "+rel+"/ for runtime "+quote(rel))
-			continue
+		if !seen[rel] {
+			seen[rel] = true
+			dir := filepath.Join(root, filepath.FromSlash(rel))
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				errors = append(errors, "missing "+rel+"/ for runtime "+quote(rel))
+				continue
+			}
+			if HasNativeArtifacts(dir) {
+				errors = append(errors, ValidateRuntimeCell(root, rel, dir)...)
+			}
 		}
-		if !HasNativeArtifacts(dir) {
-			continue
+		extKey := rel + "|" + envKey
+		if !seenExt[extKey] {
+			seenExt[extKey] = true
+			errors = append(errors, validateRuntimeExtensions(root, envKey, rel)...)
 		}
-		errors = append(errors, ValidateRuntimeCell(root, rel, dir)...)
 	}
 	sort.Strings(errors)
+	return errors
+}
+
+// validateRuntimeExtensions enforces the publish standard: Windows runtime
+// cells use .pyd native extensions, Unix cells use .so.
+func validateRuntimeExtensions(root, envKey, rel string) []string {
+	rel = strings.Trim(rel, "/")
+	if rel == "" {
+		return nil
+	}
+	env, err := preflight.ParseEnvKey(envKey)
+	if err != nil {
+		return nil
+	}
+	expected := ""
+	switch strings.ToLower(env.OSName) {
+	case "windows":
+		expected = ".pyd"
+	case "linux", "darwin":
+		expected = ".so"
+	default:
+		return nil
+	}
+	dir := filepath.Join(root, filepath.FromSlash(rel))
+	var errors []string
+	for _, name := range soFiles(dir) {
+		if got := nativeSuffix(name); got != expected {
+			errors = append(errors, rel+"/"+name+": "+envKey+" requires "+expected+" native artifacts, got "+got)
+		}
+	}
+	for _, suffix := range nativeSuffixes {
+		if suffix == expected {
+			continue
+		}
+		matches, _ := filepath.Glob(filepath.Join(dir, "substrate", "*"+suffix))
+		for _, match := range matches {
+			relMatch, _ := filepath.Rel(root, match)
+			errors = append(errors, filepath.ToSlash(relMatch)+": "+envKey+" requires "+expected+" native artifacts, got "+suffix)
+		}
+	}
 	return errors
 }
 

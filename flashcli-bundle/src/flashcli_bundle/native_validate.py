@@ -14,9 +14,10 @@ from flashcli_bundle.native_naming import (
     ParsedNativeTag,
     discover_native_module_bases,
     list_native_artifacts,
+    native_suffix,
     parse_native_tag_from_filename,
 )
-from flashcli_bundle.runtime_env import host_python_minor
+from flashcli_bundle.runtime_env import host_python_minor, parse_variant_key
 
 PythonForMinorFn = Callable[[str], Path | None]
 
@@ -186,8 +187,18 @@ def _validate_runtime_cell(
     lookup_key = "" if shared else env_key
     arts = list_native_artifacts(native_dir, env_key=lookup_key)
     matched_modules: set[str] = set()
+    try:
+        os_name = parse_variant_key(env_key).os_name.lower()
+    except ValueError:
+        os_name = ""
+    expected_suffix = ".pyd" if os_name == "windows" else ".so" if os_name in ("linux", "darwin") else ""
 
     for path in _native_files(native_dir):
+        if expected_suffix and native_suffix(path.name) != expected_suffix:
+            errors.append(
+                f"{rel}/{path.name}: {env_key} requires {expected_suffix} native artifacts, "
+                f"got {native_suffix(path.name)}"
+            )
         parsed = parse_native_tag_from_filename(path.name, env_key=lookup_key)
         if parsed is None:
             errors.append(

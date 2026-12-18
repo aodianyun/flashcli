@@ -67,6 +67,25 @@ def test_extension_spec_matches_host_platform_for_so(tmp_path: Path) -> None:
     assert spec is not None and spec.loader is not None
 
 
+def test_validate_runtime_cell_rejects_so_in_windows_cell(tmp_path: Path) -> None:
+    cell = tmp_path / "runtime" / WIN_ENV
+    cell.mkdir(parents=True)
+    (cell / f"flash_rt_kernels-v1.2.0-{WIN_ENV}.so").write_bytes(b"x")
+    bundle = SimpleNamespace(bundle_root=tmp_path)
+    errors = validate._validate_runtime_cell(bundle, WIN_ENV, cell)
+    assert any("requires .pyd native artifacts" in e for e in errors), errors
+
+
+def test_validate_runtime_cell_rejects_pyd_in_linux_cell(tmp_path: Path) -> None:
+    linux_env = "sm120-cu130-linux-x86_64-py312"
+    cell = tmp_path / "runtime" / linux_env
+    cell.mkdir(parents=True)
+    (cell / f"flash_rt_kernels-v1.2.0-{linux_env}.pyd").write_bytes(b"x")
+    bundle = SimpleNamespace(bundle_root=tmp_path)
+    errors = validate._validate_runtime_cell(bundle, linux_env, cell)
+    assert any("requires .so native artifacts" in e for e in errors), errors
+
+
 def test_validate_runtime_cell_accepts_pyd(tmp_path: Path) -> None:
     cell = tmp_path / "runtime" / WIN_ENV
     cell.mkdir(parents=True)
