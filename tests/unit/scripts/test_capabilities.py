@@ -59,6 +59,61 @@ def test_python_index_defaults_to_pypi(tmp_path, monkeypatch: pytest.MonkeyPatch
     assert capabilities.python_index_url() == capabilities.DEFAULT_PYPI_INDEX
 
 
+def test_desktop_env_auto_mode_checks_disposable_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in (
+        "FLASHCLI_DESKTOP_API_URL",
+        "FLASHCLI_DESKTOP_MODELS",
+        "FLASHCLI_DESKTOP_MULTI",
+        "FLASHCLI_DESKTOP_WSL_DISTRO",
+        "FLASHCLI_TEST_WSL_DISTRO",
+        "FLASHCLI_DESKTOP_BASE_HOME",
+        "FLASHCLI_ALLOW_HOST_DESKTOP",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(
+        capabilities.shutil,
+        "which",
+        lambda name: "wsl.exe" if name in {"wsl", "wsl.exe"} else None,
+    )
+    calls: list[list[str]] = []
+
+    class Result:
+        def __init__(self, returncode: int) -> None:
+            self.returncode = returncode
+            self.stdout = ""
+            self.stderr = ""
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(list(cmd))
+        return Result(1)
+
+    monkeypatch.setattr(capabilities.subprocess, "run", fake_run)
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "base home not found" in detail
+    assert calls and calls[0][:6] == [
+        "wsl.exe",
+        "-d",
+        "flashserver_test_ubuntu24",
+        "-u",
+        "root",
+        "--",
+    ]
+
+    monkeypatch.setattr(capabilities.subprocess, "run", lambda cmd, **_kw: Result(0))
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert ok and "auto disposable WSL daemon" in detail
+    assert "desktop-acceptance-base" in detail
+
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_ubuntu")
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "not a disposable test distro" in detail
+
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_test_ubuntu24")
+    monkeypatch.setenv("FLASHCLI_DESKTOP_BASE_HOME", "relative/base")
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "absolute WSL path" in detail
+
+
 def test_desktop_env_requires_models_and_a_ready_api(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in (
         "FLASHCLI_DESKTOP_API_URL",
@@ -70,9 +125,6 @@ def test_desktop_env_requires_models_and_a_ready_api(monkeypatch: pytest.MonkeyP
         "LOCALAPPDATA",
     ):
         monkeypatch.delenv(key, raising=False)
-    ok, detail = capabilities._check_requirement("desktop_env")
-    assert not ok and "FLASHCLI_DESKTOP_API_URL" in detail
-
     monkeypatch.setenv("FLASHCLI_DESKTOP_API_URL", "http://127.0.0.1:8790")
     monkeypatch.setenv("FLASHCLI_DESKTOP_MODELS", "ns/a,ns/b")
     ok, detail = capabilities._check_requirement("desktop_env")

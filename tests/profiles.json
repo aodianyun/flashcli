@@ -617,6 +617,7 @@
           "requires": [
             "windows",
             "python",
+            "go",
             "cargo",
             "test_extras"
           ],
@@ -653,11 +654,8 @@
               {
                 "name": "desktop-acceptance",
                 "run": [
-                  "powershell",
-                  "-ExecutionPolicy",
-                  "Bypass",
-                  "-File",
-                  "tests/e2e/desktop/run_desktop_acceptance.ps1"
+                  "{python}",
+                  "tests/e2e/desktop/run_desktop_acceptance.py"
                 ],
                 "timeout_s": 1800,
                 "expected_s": 1200

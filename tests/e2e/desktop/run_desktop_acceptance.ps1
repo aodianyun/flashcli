@@ -1,4 +1,7 @@
 # Desktop profile wrapper: real Windows UI Automation against a running flashserver.
+# Normally invoked by run_desktop_acceptance.py, which provisions, starts and
+# cleans up the disposable Windows+WSL daemon automatically. Direct invocation
+# uses explicit disposable-daemon mode and requires the environment below.
 #
 # Required environment:
 #   FLASHCLI_DESKTOP_API_URL   e.g. http://127.0.0.1:8790

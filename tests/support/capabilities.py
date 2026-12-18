@@ -180,6 +180,46 @@ def _probe_desktop_health(api: str) -> tuple[bool, str]:
 
 def _check_desktop_env() -> tuple[bool, str]:
     api = os.environ.get("FLASHCLI_DESKTOP_API_URL", "").strip()
+    if not api:
+        distro = (
+            os.environ.get("FLASHCLI_DESKTOP_WSL_DISTRO", "").strip()
+            or os.environ.get("FLASHCLI_TEST_WSL_DISTRO", "").strip()
+            or "flashserver_test_ubuntu24"
+        )
+        base = os.environ.get("FLASHCLI_DESKTOP_BASE_HOME", "").strip()
+        if not base:
+            base = "/root/.flashcli/desktop-acceptance-base"
+        allow_host = os.environ.get("FLASHCLI_ALLOW_HOST_DESKTOP") == "1"
+        if not allow_host and distro in {
+            "flashserver_ubuntu",
+            "Ubuntu",
+            "Ubuntu-24.04",
+            "Ubuntu-22.04",
+        }:
+            return False, (
+                f"FLASHCLI_DESKTOP_WSL_DISTRO={distro!r} is not a disposable test distro; "
+                "use a dedicated flashserver_test_* distro or set FLASHCLI_ALLOW_HOST_DESKTOP=1"
+            )
+        if not base.startswith("/"):
+            return False, f"FLASHCLI_DESKTOP_BASE_HOME must be an absolute WSL path, got {base!r}"
+        wsl = shutil.which("wsl.exe") or shutil.which("wsl")
+        if not wsl:
+            return False, "desktop auto mode needs wsl.exe"
+        try:
+            proc = subprocess.run(
+                [wsl, "-d", distro, "-u", "root", "--", "test", "-d", base],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return False, f"cannot check disposable WSL desktop base home ({distro}:{base}): {exc}"
+        if proc.returncode != 0:
+            return False, (
+                f"disposable WSL desktop base home not found: {distro}:{base}; "
+                "prepare it or set FLASHCLI_DESKTOP_BASE_HOME"
+            )
+        return True, f"auto disposable WSL daemon distro={distro} base={base}"
     models = [
         item.strip()
         for item in os.environ.get("FLASHCLI_DESKTOP_MODELS", "").split(",")
