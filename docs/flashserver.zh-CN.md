@@ -10,7 +10,7 @@ flowchart LR
   UI["桌面客户端 / 浏览器"] -- "HTTP + /api/v1/ws" --> SRV["flashserver :8790"]
   SRV -- "准备 + 启动" --> CLI["flashcli serve"]
   CLI --> MODEL[(已加载模型)]
-  SETUP["flashserver-setup"] -- "systemd 单元 / WSL2 发行版" --> SRV
+  SETUP["flashserver-setup"] -- "systemd / 原生 Windows / WSL2" --> SRV
   HOST["宿主安装器"] -- "控制 API" --> AGENT["flashserver-agent"]
   AGENT -- "驱动 setup" --> SETUP
   SRV --- CACHE[(~/.flashcli)]
@@ -27,14 +27,16 @@ flowchart LR
   对话测试、日志、关于），`/docs` 用 Swagger UI 渲染 `/openapi.yaml`，实时状态走
   `/api/v1/ws`。
 - **桌面客户端** —— Windows 和 Linux 安装包提供概览、模型管理、日志和设置。
-- **Linux 与 Windows** —— Linux 用 systemd 单元和共享控制 Agent；Windows 用专用
-  `flashserver_ubuntu` WSL2 发行版、控制 Agent + 登录任务。
+- **Linux 与 Windows** —— Linux 用 systemd 单元和共享控制 Agent；Windows 默认使用
+  原生 Windows 进程（当前用户 Agent + HKCU 登录项包装脚本），也可选择 Windows + WSL
+  形态（`flashserver_ubuntu` 发行版、控制 Agent + `flashserver-wsl` 登录任务）。
 - **本地优先** —— 不提供 remote 模式；默认关闭鉴权，可用 `--token` 开启。
 
 ## 快速开始
 
-Windows：运行 `flashcli-desktop-setup-windows-amd64.exe`（管理员），随后使用
-它打开的客户端。
+Windows：运行 `flashcli-desktop-setup-windows-amd64.exe`（默认，原生 Windows，默认当前
+用户目录无需管理员），随后使用它打开的客户端。需要集成 Linux/WSL 运行时的机器请安装
+`flashcli-desktop-setup-windows-wsl-amd64.exe`（管理员）。
 
 Linux 桌面：
 

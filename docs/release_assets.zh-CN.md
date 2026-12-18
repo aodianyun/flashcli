@@ -11,7 +11,8 @@
 
 | 资产 | 平台 | 内容 |
 |---|---|---|
-| `flashcli-desktop-setup-windows-amd64.exe` | Windows | 桌面 UI + 共享 WSL 运行时 + 控制 Agent |
+| `flashcli-desktop-setup-windows-amd64.exe` | Windows（默认） | 桌面 UI + 原生 Windows 运行时 + 控制 Agent（不依赖 WSL，无需管理员） |
+| `flashcli-desktop-setup-windows-wsl-amd64.exe` | Windows + WSL | 桌面 UI + 共享 WSL2 运行时 + 控制 Agent（管理员） |
 | `flashcli-desktop-linux-amd64.deb` | Linux amd64 | 桌面 UI + 共享运行时 + 控制 Agent |
 | `flashcli-desktop-linux-arm64.deb` | Linux arm64 | 桌面 UI + 共享运行时 + 控制 Agent（交叉构建） |
 | `flashcli-linux-amd64` | Linux amd64 | CLI（`flashcli`），用于 pull/run/serve/models/cache |
@@ -19,7 +20,7 @@
 | `flashcli-windows-amd64.exe` | Windows amd64 | 独立 CLI（`flashcli.exe`），用于 pull/run/serve/models/cache |
 | `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | 宿主内嵌包：setup、payload、bundle wheel、UI |
 | `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | 宿主内嵌包：setup、payload、bundle wheel、UI |
-| `flashserver-embed-windows-amd64.zip` | Windows | 宿主内嵌包：setup、Linux payload、Windows Agent、bundle wheel、UI |
+| `flashserver-embed-windows-amd64.zip` | Windows | 宿主内嵌包：setup、原生 Windows + Linux（WSL）payload、Agent、bundle wheel、UI |
 | `sha256sums.txt` | — | 每个发布资产的 SHA256 |
 
 桌面安装包是最终用户入口，不再提供无 UI 安装包。第三方应用通过
@@ -66,26 +67,32 @@ bash scripts/build_release.sh --collect-only
 powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
 ```
 
-脚本会为 Windows Inno 安装包自动提权，并使用 WSL（Ubuntu-22.04 构建发行版提供
-安装包基线，`flashserver_test_ubuntu24` 做隔离的 Linux 冒烟）。构建发行版必须存在；
-请创建/导入它，或传 `-BuildDistro`。只有明确发布部分包时才使用
-`-SkipWindows` 或 `-SkipLinux`。统一 `release` target 已对原生包强制传
-`--install-smoke` / `-InstallSmoke`；这个脚本额外按顺序验证两个平台。
+脚本使用 WSL 完成 Linux 包/安装冒烟（Ubuntu-22.04 构建发行版提供安装包基线，
+`flashserver_test_ubuntu24` 做隔离的 Linux 冒烟）。构建发行版必须存在；请创建/导入它，
+或传 `-BuildDistro`。只有明确发布部分包时才使用 `-SkipWindows` 或 `-SkipLinux`。
+Windows 安装器冒烟仅允许 clean VM：运行 `install_smoke`/`release` 前设置
+`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD`。默认验证两种形态：原生安装器使用
+无 WSL 的 checkpoint（`FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT`，默认
+`clean-no-wsl-v3`），WSL 安装器使用 WSL-ready checkpoint
+（`FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT`，默认 `wsl-ready-logon`）。
 
 Linux 桌面包必须在 Ubuntu 22.04 基线上构建；Windows 安装包必须在 Windows
-（或通过 WSL 调用 `powershell.exe`）构建。Windows 安装包内置 amd64 Linux
-payload 和 Windows Agent。底层的 `build_go.sh`、`build_linux_package.sh`、
-`build_windows_package.ps1` 仍可用于调试；`build_release.sh` 会调用对应的
-`tests/release/*` 脚本（含原生安装冒烟），因此同时生成 §3 的证据。
+（或通过 WSL 调用 `powershell.exe`）构建。Windows 安装包内置原生 Windows
+payload（默认）、WSL payload 和 Windows Agent。底层的 `build_go.sh`、
+`build_linux_package.sh`、`build_windows_package.ps1` 仍可用于调试；
+`build_release.sh` 会调用对应的 `tests/release/*` 脚本（含安装冒烟），因此同时生成
+§3 的证据。
 
 ## 3. 证据与上传
 
 - Linux amd64：`tests/release/linux_package.sh` 生成 `dist/linux-package.json`。
 - Linux arm64：`tests/release/linux_package.sh --all --arch arm64` 生成
   `dist/linux-package-arm64.json`。
-- Windows：`dist/windows-package.json`（含 embed zip 的哈希）。
+- Windows 原生安装器：`dist/windows-package.json`（含 embed zip 哈希与带
+  checkpoint/cleanup 证据的 `clean_vm` 块）。
+- Windows WSL 安装器：`dist/windows-wsl-package.json`。
 
-`release_go.sh` 接收资产，并在上传时拒绝缺失、不匹配或缺少安装冒烟的证据。
+`release_go.sh` 接收两种安装器，并在上传时拒绝缺失、不匹配或缺少安装冒烟的证据。
 可以直接上传统一目录：
 
 ```bash
@@ -94,7 +101,7 @@ bash scripts/release_go.sh --upload --auto-assets \
 ```
 
 调试或一次性上传仍支持显式的 `--linux-package` / `--windows-installer` /
-`--windows-embed` 参数。
+`--windows-wsl-installer` / `--windows-embed` 参数。
 
 ## 4. 验证
 

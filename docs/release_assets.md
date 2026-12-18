@@ -13,7 +13,8 @@ the version):
 
 | Asset | Platform | Contents |
 |---|---|---|
-| `flashcli-desktop-setup-windows-amd64.exe` | Windows | Desktop UI + shared WSL runtime + control agent |
+| `flashcli-desktop-setup-windows-amd64.exe` | Windows (default) | Desktop UI + native Windows runtime + control agent (no WSL, no admin required) |
+| `flashcli-desktop-setup-windows-wsl-amd64.exe` | Windows + WSL | Desktop UI + shared WSL2 runtime + control agent (admin) |
 | `flashcli-desktop-linux-amd64.deb` | Linux amd64 | Desktop UI + shared runtime + control agent |
 | `flashcli-desktop-linux-arm64.deb` | Linux arm64 | Desktop UI + shared runtime + control agent (cross-built) |
 | `flashcli-linux-amd64` | Linux amd64 | CLI (`flashcli`) for pull/run/serve/models/cache |
@@ -21,7 +22,7 @@ the version):
 | `flashcli-windows-amd64.exe` | Windows amd64 | Standalone CLI (`flashcli.exe`) for pull/run/serve/models/cache |
 | `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | Host-embed package: setup, payload, bundle wheel, UI |
 | `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | Host-embed package: setup, payload, bundle wheel, UI |
-| `flashserver-embed-windows-amd64.zip` | Windows | Host-embed package: setup, Linux payload, Windows agent, bundle wheel, UI |
+| `flashserver-embed-windows-amd64.zip` | Windows | Host-embed package: setup, native Windows + Linux (WSL) payload, agent, bundle wheel, UI |
 | `sha256sums.txt` | — | SHA256 of every published asset |
 
 The desktop installers are the end-user route; there is no UI-less installer.
@@ -77,29 +78,35 @@ directory is produced:
 powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
 ```
 
-It self-elevates for the Windows Inno installer and uses WSL (an Ubuntu-22.04
-build distro for the package baseline, `flashserver_test_ubuntu24` for the
-isolated Linux install smoke). The build distro must exist; create/import it or
-pass `-BuildDistro`. Use `-SkipWindows` or `-SkipLinux` only for an explicit
-partial release. The unified `release` targets already pass `--install-smoke` /
-`-InstallSmoke` for the native packages; this wrapper additionally verifies both
-platforms in one sequence.
+The wrapper uses WSL for the Linux package/install half (an Ubuntu-22.04 build
+distro for the package baseline, `flashserver_test_ubuntu24` for the isolated
+Linux install smoke). The build distro must exist; create/import it or pass
+`-BuildDistro`. Use `-SkipWindows` or `-SkipLinux` only for an explicit partial
+release. Windows installer smoke is clean-VM only: set
+`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD` before running
+`install_smoke`/`release`. By default both flavors are verified: the native
+installer in a no-WSL checkpoint (`FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT`,
+default `clean-no-wsl-v3`) and the WSL installer in a WSL-ready checkpoint
+(`FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT`, default `wsl-ready-logon`).
 
 Linux desktop builds must use the Ubuntu 22.04 baseline; Windows installers must
 be built on Windows (or via `powershell.exe` from WSL). Windows installers bundle
-the amd64 Linux payload and the Windows agent. The low-level builders
-(`build_go.sh`, `build_linux_package.sh`, `build_windows_package.ps1`) remain
-available for debugging; `build_release.sh` runs the matching `tests/release/*`
-scripts (including native install smoke) so the evidence in §3 is produced too.
+the native Windows payload (default) plus the WSL payload and Windows agent. The
+low-level builders (`build_go.sh`, `build_linux_package.sh`,
+`build_windows_package.ps1`) remain available for debugging; `build_release.sh`
+runs the matching `tests/release/*` scripts (including install smoke) so the
+evidence in §3 is produced too.
 
 ## 3. Evidence and upload
 
 - Linux amd64: `dist/linux-package.json` from `tests/release/linux_package.sh`.
 - Linux arm64: `dist/linux-package-arm64.json` from
   `tests/release/linux_package.sh --all --arch arm64`.
-- Windows: `dist/windows-package.json` (includes the embed zip hash).
+- Windows native installer: `dist/windows-package.json` (includes the embed zip
+  hash and a `clean_vm` block with checkpoint/cleanup evidence).
+- Windows WSL installer: `dist/windows-wsl-package.json`.
 
-`release_go.sh` accepts the assets and rejects missing, mismatched, or
+`release_go.sh` accepts both installers and rejects missing, mismatched, or
 smoke-less evidence on upload. The unified directory can be uploaded directly:
 
 ```bash
@@ -107,8 +114,8 @@ bash scripts/release_go.sh --upload --auto-assets \
   --stage dist/release/v<version>
 ```
 
-Explicit `--linux-package` / `--windows-installer` / `--windows-embed`
-arguments remain supported for debugging or a one-off upload.
+Explicit `--linux-package` / `--windows-installer` / `--windows-wsl-installer` /
+`--windows-embed` arguments remain supported for debugging or a one-off upload.
 
 ## 4. Verification
 

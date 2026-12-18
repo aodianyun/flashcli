@@ -128,7 +128,7 @@ variant, and a missing variant fails preflight with a remediation hint.
 | `flashrt` | real FlashRT headers and ABI echo | only when Windows FlashRT headers/artifacts exist | Native ABI changes |
 | `desktop` | `cargo test --manifest-path desktop/Cargo.toml` | `cargo test` + real Windows UI Automation acceptance; GPU block required by default | Desktop changes |
 | `gate` | Linux correctness gate (shared tests, Go, format, release checks, GPU block) | native Windows correctness gate (shared tests, Windows Go/Python infer, fail-closed lanes, GPU block) | Release correctness gate |
-| `install_smoke` | Linux package build + mandatory real install/startup smoke | Windows installer/embed build + mandatory elevated install smoke | Release packaging/install acceptance |
+| `install_smoke` | Linux package build + mandatory real install/startup smoke | Windows native+WSL installer/embed build + mandatory clean-VM install smoke for both flavors | Release packaging/install acceptance |
 | `release` | Composition of `gate` + `install_smoke`; on Windows the Linux variants run in WSL | Native Windows `gate` + `install_smoke`; default full release runs both platforms | Publish gate and packaging |
 | `bench` | benchmark helpers | benchmark helpers | Manual performance work |
 | `coverage` | all Go packages | Windows-runnable Go packages only if declared; otherwise Linux-only and fail preflight on Windows | Coverage review |
@@ -196,13 +196,14 @@ them. Plain `release` means **all platforms**:
 - if nothing executable remains after a waiver, the run fails.
 
 `install_smoke` builds real packages and performs real installation/startup
-checks. On Windows it builds the real desktop client/Inno installer/embed zip
-and runs the elevated `-InstallSmoke` with observable progress assertions. On
+checks. On Windows it builds the real desktop client, both Inno installers
+(native default + WSL), and the embed zip, then verifies both flavors in clean
+VMs with observable progress assertions. On
 Linux amd64 it builds and install-smokes the native package and cross-builds the
 arm64 package for inspection only; an arm64 host runs the native Linux package
 variant. `pr`, `heavy`, and `gate` Windows variants also build the host
 `flashcli-windows-amd64.exe` dev binary for Windows CLI/contract tests. The Ubuntu 22.04 baseline still applies to Linux package builds.
-`install_smoke` requires root on Linux and an elevated shell on Windows.
+`install_smoke` requires root on Linux; on Windows it requires an elevated shell with Hyper-V access (`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`) for the clean-VM native and WSL installer smoke. Host smoke without a VM is not clean evidence.
 
 `--list`/`--list-steps` inspect the selected variants and plan without creating
 a WSL distro or requiring capabilities. `--check-env` probes the selected
@@ -357,12 +358,17 @@ part of the change.
   create/select a dedicated test distro/VM, verify `VERSION_ID=22.04`, and clean
   up packages/services/state or unregister the disposable distro after the run;
   a host override is explicit, audited, and not release evidence.
-- The Windows installer smoke uses `flashserver_test_win_ubuntu24` and refuses
-  when flashcli-desktop/server is installed; use a disposable Windows host/VM
-  (the clean Hyper-V harness in `tests/release/windows-vm/`) or
-  `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`. A host run must clean up installer
-  state, logon tasks, the test distro, and temp dirs even on failure; a cleanup
-  failure that leaves host-visible state fails the flow.
+- Windows installer smoke is clean-VM only and verifies both flavors: the
+  native installer in a no-WSL checkpoint (`clean-no-wsl-v3`, must not invoke
+  `wsl.exe` or create a scheduled task) and the WSL installer in a WSL-ready
+  checkpoint (`wsl-ready-logon`) using `flashserver_test_win_ubuntu24`. Use the
+  clean Hyper-V harness in `tests/release/windows-vm/`; every run must restore
+  the checkpoint and clean installer state, logon entries/tasks, test distro,
+  processes, ports, and temp dirs. Native lifecycle E2E
+  (`tests/e2e/windows/test_native_runtime_lifecycle.py`) runs non-elevated,
+  uses only an isolated `LOCALAPPDATA`/`FLASHCLI_HOME`/prefix/port and a unique
+  HKCU Run value, and verifies uninstall cleanup as well as crash cleanup via
+  Job Objects.
 - Desktop runs use a temporary `LOCALAPPDATA` for the client and must target a
   disposable daemon with a disposable cache copy. The preflight must verify that
   target (not just `/health`), reject the host runtime/installed daemon unless an
@@ -376,8 +382,9 @@ part of the change.
   forwards the waiver to its selected `gate` variants. `scheduler` and
   `desktop` follow the same rule for their GPU-dependent parts.
 - Desktop profile: `python scripts/test.py desktop` auto-provisions a
-  disposable `windows-wsl` daemon (the only auto target implemented today;
-  native Windows/Linux targets are reserved) through
+  disposable `windows-wsl` daemon (the default and only auto target implemented
+  today; native Windows/Linux auto targets remain reserved with the same
+  wrapper contract) through
   `tests/e2e/desktop/run_desktop_acceptance.py`. The harness uses a prepared
   read-only base home in the disposable test WSL distro
   (`FLASHCLI_DESKTOP_BASE_HOME`, default

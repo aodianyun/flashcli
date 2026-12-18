@@ -85,7 +85,7 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | `host` | **Shared cache/runtime service layer** for both the CLI and flashserver: markers, bundle rows/usability/serve capability, weights key/readiness, per-bundle runtime paths/sizes, derived runtime-cache paths/admission/env/cleanup, disk accounting, ref-path resolution, cleanup |
 | `modelview` | flashserver model view: model ids, cached-ref grouping, alias routing, readiness rows (never imported by the CLI) |
 | `apps` | Application install/prepare/setup/activation and state predicates (flashserver + desktop; the CLI has no app commands) |
-| `modelrun` | Serve-child supervision for flashserver: log names, tail, readiness |
+| `modelrun` | Serve-child supervision for flashserver: log names, tail, readiness; Unix process groups and Windows kill-on-close Job Objects for model process-tree cleanup |
 | `cli` | User-facing commands (`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`) |
 | `ref`, `modelref`, `flashhub` | Ref parsing, FlashHub model-id resolution + device-scoped alias cache, FlashHub index + tree sync |
 | `deviceid` | Opaque device tag hash shared by the alias cache and cache cleanup (never persists the raw id) |
@@ -96,8 +96,9 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | `inferexec`, `nativeexec`, `nativeabi` | Execution backends (`entry.kind`) |
 | `manifest` | Manifest parse + validation |
 | `server` | `flashserver` HTTP API (`go/internal/server/openapi.yaml`) + `/api/v1/ws` state stream, model lifecycle/jobs, embedded console (`go/internal/server/web`) |
-| `runtimecontrol`, `runtimeclient`, `controlfile` | `flashserver-agent` loopback control plane (status/install/upgrade/logs/SSE, cross-process lock, control-file discovery) and its host-side HTTP client |
-| `setup` | `flashserver-setup`: Linux systemd unit, Windows `flashserver_ubuntu` WSL2 distro + logon task + firewall rule, uninstall/purge |
+| `runtimecontrol`, `runtimeclient`, `controlfile` | `flashserver-agent` loopback control plane (status/install/upgrade/logs/SSE, cross-process lock, control-file discovery) and its host-side HTTP client; Windows native adapter (per-user daemon + Job Object) and WSL adapter |
+| `winjob` | Windows kill-on-close Job Object wrapper used by the native Agent daemon and model serve children |
+| `setup` | `flashserver-setup`: Linux systemd unit; Windows native current-user install/Agent HKCU logon entry; Windows WSL flavor (`flashserver_ubuntu` distro + `flashserver-wsl` logon task + firewall rule); uninstall/purge |
 | `serveopts`, `gpu`, `system`, `progress`, `mirror` | Saved per-model serve options, shared compute-resource probe (`gpu.Monitor`/`ProbeHost`, NVML + process fallback, internal static cache, fresh dynamic telemetry, `gpu.HostMemory` shared memory/cgroup snapshot for CPU and unified-memory SoCs), host capability probes, job progress, mirror env |
 | `paths`, `runtime`, `selfupdate`, `postpull`, `version`, `errs` | Support |
 

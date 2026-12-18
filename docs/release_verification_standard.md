@@ -105,7 +105,7 @@ Every `gate` variant declares a required `gpu_block` by default:
 | `gate.platforms.linux` | Shared unit/contract/integration tests, `e2e/gateway/**`, `e2e/bundle/**`, `e2e/flashhub/**`, `release/**`, Go `./...` with `live`, gofmt, dev binaries, desktop `cargo test`, scheduler coverage, and the required GPU block (`scheduler` module, `e2e/scheduler/**`, real GPU matrix) | `dist/test-reports/gate-linux.json` (+ `.xml`), aggregate `dist/test-reports/gate.json`, gate evidence |
 | `gate.platforms.windows` | All Windows-runnable shared tests natively (unit, portable contract/parity manifests, CLI integration + offline sync), the full shared Go package matrix, `e2e/windows/**` native Python infer run/serve, upgrade E2E and fail-closed native lanes, Windows desktop `cargo test`, and the required Windows GPU block (`e2e/windows_gpu/**` real doctor GPU/env-key acceptance); unsupported native modules fail closed or are explicitly classified Linux-only | `dist/test-reports/gate-windows.json` (+ `.xml`), aggregate `dist/test-reports/gate.json`, gate evidence |
 | `install_smoke.platforms.linux` | `scripts/build_go.sh`, Linux desktop `.deb` + host-embed packages, package inspection, mandatory native install/startup smoke; on an amd64 host the cross arm64 package is inspection-only | `dist/linux-package.json`, `dist/linux-package-arm64.json`, package artifacts |
-| `install_smoke.platforms.windows` | Windows native setup Go tests, real desktop release build, Inno installer, host-embed zip, metadata/checksum verification, mandatory elevated install smoke | `dist/windows-package.json`, `dist/windows/flashcli-desktop-setup-windows-amd64.exe`, `dist/windows-embed/flashserver-embed-windows-amd64.zip` |
+| `install_smoke.platforms.windows` | Windows native setup Go tests, real desktop release build, dual Inno installers (native default + WSL), host-embed zip, metadata/checksum verification, mandatory clean-VM install smoke for both flavors | `dist/windows-package.json`, `dist/windows-wsl-package.json`, `dist/windows/flashcli-desktop-setup-windows-amd64.exe`, `dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe`, `dist/windows-embed/flashserver-embed-windows-amd64.zip` |
 
 Linux `gate` coverage includes release-only build/install checks (`tests/release`):
 build the full Go binary set, verify that only CLI binaries and packaged assets
@@ -415,21 +415,23 @@ tests; never use it for a real release.
    run `bash scripts/build_go.sh` on `main` first so `dist/go` exists here (or
    let the step build it); `release_go.sh` rebuilds published assets from source
    anyway. For clean-host release evidence, set
-   `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD` (and optionally
-   `FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT=wsl-ready-logon`, the default)
-   before running `install_smoke`/`release`: the host still builds and verifies
-   the installer, then `run-installer-smoke.ps1` restores the disposable Hyper-V
-   checkpoint, copies the installer into the guest, runs
-   `scenarios/11-installer-smoke.ps1` (real install, progress assertions,
-   runtime/Agent/payload checks, uninstall and cleanup), and restores the
-   checkpoint again. The resulting `dist/windows-package.json` records
-   `host_install_override: false` and a `clean_vm` block; do not set
-   `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE` for clean evidence. `gate` remains on the
-   native Windows host and WSL as usual; only `install_smoke` needs the clean
-   VM. The reproducible Hyper-V harness in `tests/release/windows-vm/README.md`
-   also runs the installer scenario matrix against the disposable Windows
-   guest. The result and `dist/windows-package.json` are upload artifacts;
-   `release_go.sh` rejects a missing, mismatched, or smoke-less record.
+   `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD` before running
+   `install_smoke`/`release`: the host builds and verifies both installers, then
+   `run-installer-smoke.ps1` verifies each flavor in its clean checkpoint. The
+   native installer uses `FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT`
+   (default `clean-no-wsl-v3`, no WSL) and verifies no WSL invocation, the
+   HKCU logon entry, Agent/daemon health, and cleanup. The WSL installer uses
+   `FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT` (default `wsl-ready-logon`) and
+   verifies the disposable test distro, systemd service, and Agent. The
+   resulting `dist/windows-package.json` (native, includes embed hash) and
+   `dist/windows-wsl-package.json` (WSL) each record `host_install_override:
+   false` and a `clean_vm` block; do not set `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`
+   for clean evidence. `gate` remains on the native Windows host and WSL as
+   usual; only `install_smoke` needs the clean VM. The reproducible Hyper-V
+   harness in `tests/release/windows-vm/README.md` also runs the installer
+   scenario matrix against the disposable Windows guest. Both evidence records
+   are upload artifacts; `release_go.sh` rejects a missing, mismatched, or
+   smoke-less record.
 
    After all hosts have built their packages, assemble one versioned release
    directory (CLI binaries + desktop/embed packages + evidence):
@@ -520,7 +522,8 @@ Rules:
 | `flashcli-linux-<arch>` | CLI: pull/run/serve/models/cache/… |
 | `flashcli-windows-amd64.exe` | Windows CLI: pull/run/serve/models/cache/upgrade |
 | `flashcli-desktop-linux-<arch>.deb` | Linux desktop + shared runtime package |
-| `flashcli-desktop-setup-windows-amd64.exe` | Windows desktop installer |
+| `flashcli-desktop-setup-windows-amd64.exe` | Windows desktop installer, native runtime (default) |
+| `flashcli-desktop-setup-windows-wsl-amd64.exe` | Windows desktop installer, Windows + WSL runtime |
 | `flashserver-embed-linux-<arch>.tar.gz` | Linux host-embed package |
 | `flashserver-embed-windows-amd64.zip` | Windows host-embed package |
 | `sha256sums.txt` | SHA256 of every published asset |
@@ -573,9 +576,10 @@ Rules:
       released commit on Ubuntu 22.04; `dist/linux-package.json` and
       `dist/linux-package-arm64.json` match their SHA256 and record
       `install_smoke` where required.
-- [ ] Windows installers were built by the `install_smoke` Windows variant on
-      the released commit; `dist/windows-package.json` matches its SHA256 and
-      records `install_smoke`.
+- [ ] Windows installers (native and WSL) were built by the `install_smoke`
+      Windows variant on the released commit; `dist/windows-package.json` and
+      `dist/windows-wsl-package.json` match their SHA256 and record
+      `install_smoke` with clean-VM checkpoints.
 - [ ] Release verification ran in disposable/isolated environments, reused
       large fixed resources only from validated caches, and left no installed
       package/service, logon task, listener, WSL test distro/VM, or temp state

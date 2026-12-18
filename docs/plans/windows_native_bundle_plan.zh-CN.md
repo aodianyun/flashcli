@@ -2,17 +2,17 @@
 
 <p align="right"><strong>简体中文</strong> · <a href="windows_native_bundle_plan.md">English</a></p>
 
-状态：**Windows Python infer 实现已落地（2026-12-17，见第 10 节）。**
-`entry.kind = python` 是受支持的 Windows 路径；native-abi/native-exec 的 Windows
-支持暂缓并 fail closed——见第 8 节。 第 1–7 节保留作为 native lane 参考。
-本文记录当 FlashRT 提供 Windows 原生运行时后，为了让 `flashcli` 命令行能够在
-Windows 上运行对应的 Windows bundle，主机、bundle、构建流水线和契约分别需要做
-哪些改动。
+状态：**原生 Windows 全栈已在分支 `docs/windows-native-bundle-assessment` 实现
+（2026-12-18，见第 12 节）。** Python infer（`entry.kind = python`）是受支持的
+Windows 推理路径（第 10 节）；native-abi/native-exec 的 Windows 支持仍暂缓并
+fail closed（第 8 节）。Windows 原生 `flashserver` 守护进程、Agent、Setup、桌面模式
+以及原生/WSL 双安装器均已实现；Windows + WSL 形态保留为显式可选的形态。第 1–7 节
+保留作为 native lane 参考。
 
-范围（修正）：**Python bundle（`entry.kind = python`）是首要目标**，必须能通过 Go CLI
-（`flashcli run` / `serve` / `pull` / `bundle validate`）在 Windows 上运行；第 1–7 节
-保留作为**暂缓的**实验性 native lane（`native-abi` / `native-exec`）参考。Windows 上的
-`flashserver`、桌面客户端以及 native-only 推理不在首期范围内。
+范围（修正）：**原生 Windows 是默认 Windows 交付形态**，不得探测或调用 WSL。
+Python bundle（`entry.kind = python`）仍为受支持执行路径；第 1–7 节保留作为
+**暂缓的**实验性 native lane（`native-abi` / `native-exec`）参考。Windows + WSL
+安装器/运行时为显式选择的既有形态。
 
 ## 1. 结论
 
@@ -535,3 +535,61 @@ PE `.so` cell、`--os-name/--arch`），因此后续可在不向 Go host 添加�
 
 外部 OmniVoice Windows cell 的验证结果见第 10 节；修正后的目录树通过通用/TTS
 打包清单以及共享 `bundle validate` 的 OS 扩展名规则。
+
+## 12. 原生 Windows 全栈实现状态（2026-12-18）
+
+原生 Windows 运行时/Agent/Setup/桌面/安装器路径已在分支
+`docs/windows-native-bundle-assessment` 实现，同时保留既有 WSL 形态：
+
+- **原生守护进程**：`flashserver-windows-amd64.exe` 成为 Go 发布构建目标
+  （`build_go.sh`、`build_windows_package.ps1`），在
+  `FLASHCLI_HOME/flashserver/instance.lock` 获取每用户单实例锁，直接在 Windows
+  提供 `/health`、`/api/v1/*`、`/v1/*`，并把模型子进程放入 kill-on-close Job Object
+  （`go/internal/winjob`、`go/internal/modelrun/process_windows.go`）；不探测、不调用
+  WSL。
+- **原生 Agent**：`flashserver-agent --backend native` 在 kill-on-close Job Object
+  中持有每用户唯一 `flashserver.exe`，健康检查失败自动重启，读取独立自启动标记
+  （`FLASHCLI_HOME/flashserver/autostart`），提供原生状态/启动/停止/重启/自启动/日志。
+  `--backend wsl` 保留 WSL/systemd 适配器。
+- **原生 setup**：`flashserver-setup --backend native` 是 Windows 默认后端：当前用户
+  安装到 `%LOCALAPPDATA%\Programs\flashcli-server`，配置/客户端状态在
+  `%LOCALAPPDATA%\flashcli-desktop`，`FLASHCLI_HOME` 在 `%USERPROFILE%\.flashcli`，
+  协议 wheel 复制到 `FLASHCLI_HOME/lib`，隐藏的 `wscript.exe` 包装脚本注册到当前用户
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 登录项（`ONLOGON` 计划任务需要
+  管理员权限，会破坏免管理员约定），服务控制不触发 UAC，支持 `--no-service`、
+  `--start-service`、`--stop-service`、`--enable-autostart`/`--disable-autostart`、
+  `--uninstall --purge-*`。`Detect` 不再探测 WSL。
+- **桌面端**：Windows 原生模式由 `%LOCALAPPDATA%\flashcli-desktop\config.json` 存在或
+  Agent 报告 `backend: native` 判定；隐藏 WSL 资源面板/复选框，不再调用 `wsl.exe`，
+  启停/自启动走 Agent/setup 原生路径。WSL 模式保留。
+- **安装器**：构建两个互斥的 Inno 安装器：
+  `flashcli-desktop-setup-windows-amd64.exe`（默认原生、最低权限、
+  `%LOCALAPPDATA%\Programs\flashcli-server`）和
+  `flashcli-desktop-setup-windows-wsl-amd64.exe`（管理员、WSL）。两者都会检测另一种
+  形态并提示先卸载，且可选择清理旧数据。clean-VM 冒烟
+  （`tests/release/windows-vm/scenarios/11-installer-smoke.ps1`）按形态分支：原生在无
+  WSL checkpoint 验证不调用 `wsl.exe`、无计划任务、HKCU 登录项、Agent/daemon 健康与
+  清理；WSL 保留一次性发行版流程。证据拆分为 `dist/windows-package.json`（原生，含
+  embed 哈希）与 `dist/windows-wsl-package.json`（WSL）；`release_go.sh` 同时校验两者，
+  host-embed zip 同时包含原生 Windows 与 Linux（WSL）payload。
+- **新增测试**：Windows 原生适配器测试（`runtimecontrol`）、原生 setup 的
+  no-service/资产/清理测试（`setup`）、Windows Job Object 测试（`winjob`）、扩展的
+  Windows setup 包测试脚本、安装器/发布静态策略测试，以及真实非管理员原生生命周期
+  E2E（`tests/e2e/windows/test_native_runtime_lifecycle.py`），覆盖安装、HKCU 登录项、
+  自启动切换、经 Agent API 启停、Agent 崩溃后 Job Object 清理和卸载 purge。该 E2E 已在
+  Windows 主机通过且未影响宿主已有 Agent；两个安装器均已用 Inno Setup 6.7.3 编译并包含
+  预期 payload 资产。
+- **最新本地验证（2026-12-18）**：
+  `tests/e2e/windows/test_native_runtime_lifecycle.py` 及 unit/script 策略与 profile
+  测试通过（50 passed）；`desktop` cargo 测试通过（84 passed）；改动的 Go 包
+  （`cmd/flashserver`、`cmd/flashserver-agent`、`cmd/flashserver-setup`、
+  `internal/winjob`、`internal/modelrun`、`internal/runtimecontrol`、
+  `internal/setup`）在 Windows 通过；两个安装器均以 Inno Setup 6.7.3 编译成功且包含
+  预期 payload。本机同时尝试了完整 `internal/server` 包测试，仍有与本次改动无关的
+  GPU placement/gateway/scheduler 测试和日志句柄清理测试失败；这些与本分支改动无关，
+  需在正常 GPU 环境按 profile 重跑。本会话未重跑 `go vet`/完整 `dev`/`gate` profile。
+- **剩余验证**：最终提交前仍需在提权环境运行两种 checkpoint（`clean-no-wsl-v3` +
+  `wsl-ready-logon`）的全新 clean-VM `install_smoke`（本会话 shell 未提权，因此未重跑
+  Hyper-V 冒烟）。桌面 UI Automation 仍默认 `windows-wsl`，`windows-native` 保持预留
+  目标。完整全平台 `release` 仍需通过批准的 PR 合入 `origin/dev`；未发布，且未修改
+  `main`/`dev`。

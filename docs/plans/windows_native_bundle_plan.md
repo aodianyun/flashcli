@@ -2,20 +2,20 @@
 
 <p align="right"><strong>English</strong> · <a href="windows_native_bundle_plan.zh-CN.md">简体中文</a></p>
 
-Status: **Python-infer Windows implementation landed (2026-12-17; see section
-10).** Python infer (`entry.kind = python`) is the supported Windows path;
-native-abi/native-exec Windows support is deferred and fails closed — see
-section 8. Sections 1–7 remain the native-lane reference. This
-document records what must change in the host, bundle, build pipeline, and
-contract so the `flashcli` CLI can run Windows bundles once FlashRT provides a
-Windows-native runtime.
+Status: **Native Windows full stack implemented on branch
+`docs/windows-native-bundle-assessment` (2026-12-18; see section 12).** Python
+infer (`entry.kind = python`) is the supported Windows inference path
+(section 10); native-abi/native-exec Windows support remains deferred and fails
+closed (section 8). The Windows-native `flashserver` daemon, Agent, Setup,
+desktop mode, and dual native/WSL installers now exist; the Windows + WSL
+flavor remains an explicit alternative. Sections 1–7 remain the native-lane
+reference.
 
-Scope (revised): **Python bundles (`entry.kind = python`) are the primary
-target** and must run through the Go CLI (`flashcli run` / `serve` / `pull` /
-`bundle validate`) on Windows; sections 1–7 are retained as the reference for the
-**deferred** experimental native lanes (`native-abi` / `native-exec`). Windows
-`flashserver`, the desktop client, and native-only inference are out of scope
-for the first delivery.
+Scope (revised): **Windows-native is the default Windows delivery** and must
+not probe or invoke WSL. Python bundles (`entry.kind = python`) remain the
+supported execution path; sections 1–7 are retained as the reference for the
+**deferred** experimental native lanes (`native-abi` / `native-exec`). The
+Windows + WSL installer/runtime is the opt-in legacy flavor.
 
 ## 1. Conclusion
 
@@ -616,3 +616,77 @@ ported incrementally without adding model-specific logic to the Go host.
 Verification for the external OmniVoice Windows cell is recorded in section 10;
 the corrected tree passes the generic/TTS packaging checklist and the shared
 `bundle validate` OS-extension rule.
+
+## 12. Native Windows full-stack implementation status (2026-12-18)
+
+The native Windows runtime/Agent/Setup/Desktop/installer path is now
+implemented on branch `docs/windows-native-bundle-assessment` alongside the
+existing WSL flavor:
+
+- **Native daemon:** `flashserver-windows-amd64.exe` is a Go release build
+  target (`build_go.sh`, `build_windows_package.ps1`), acquires a per-user
+  single-instance lock under `FLASHCLI_HOME/flashserver/instance.lock`, serves
+  `/health`, `/api/v1/*`, and `/v1/*` directly on Windows, and runs model
+  children in kill-on-close Job Objects (`go/internal/winjob`,
+  `go/internal/modelrun/process_windows.go`). It never probes or invokes WSL.
+- **Native Agent:** `flashserver-agent --backend native` owns one per-user
+  `flashserver.exe` inside a kill-on-close Job Object, restarts health-checked
+  daemons, reads the independent autostart marker
+  (`FLASHCLI_HOME/flashserver/autostart`), and exposes native status/start/stop/
+  restart/autostart/logs. `--backend wsl` retains the WSL/systemd adapter.
+- **Native setup:** `flashserver-setup --backend native` is the default
+  Windows backend: current-user install under
+  `%LOCALAPPDATA%\Programs\flashcli-server`, config/client state under
+  `%LOCALAPPDATA%\flashcli-desktop`, `FLASHCLI_HOME` under
+  `%USERPROFILE%\.flashcli`, bundled protocol wheel copied to
+  `FLASHCLI_HOME/lib`, hidden `wscript.exe` wrapper registered in the current
+  user's `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` logon entry (an
+  `ONLOGON` scheduled task requires admin rights and would break the no-admin
+  contract), no UAC elevation for service control, and `--no-service`,
+  `--start-service`, `--stop-service`, `--enable-autostart`/`--disable-autostart`,
+  and `--uninstall --purge-*`. `Detect` no longer probes WSL.
+- **Desktop:** Windows native mode is selected when `%LOCALAPPDATA%\
+  flashcli-desktop\config.json` exists or the Agent reports `backend: native`;
+  it hides WSL resource panels/checkboxes, never calls `wsl.exe`, and uses the
+  Agent/setup native path for start/stop/autostart. WSL mode is preserved.
+- **Installers:** two mutually exclusive Inno installers are built:
+  `flashcli-desktop-setup-windows-amd64.exe` (default native, lowest
+  privileges, `%LOCALAPPDATA%\Programs\flashcli-server`) and
+  `flashcli-desktop-setup-windows-wsl-amd64.exe` (admin, WSL). Each detects the
+  other flavor, offers to uninstall it first, and optionally cleans old data.
+  The clean-VM smoke (`tests/release/windows-vm/scenarios/11-installer-smoke.ps1`)
+  branches by flavor: native runs in a no-WSL checkpoint and verifies no
+  `wsl.exe` use/scheduled task, the HKCU logon entry, Agent/daemon health, and
+  cleanup; WSL keeps the existing disposable-distro flow. Evidence is split
+  into `dist/windows-package.json` (native, includes embed hash) and
+  `dist/windows-wsl-package.json` (WSL); `release_go.sh` verifies both, and
+  the host-embed zip contains both native Windows and Linux (WSL) payloads.
+- **Tests added:** Windows native adapter tests (`runtimecontrol`), native
+  setup/no-service/asset/purge tests (`setup`), Windows Job Object tests
+  (`winjob`), extended Windows setup package test script, installer/release
+  static policy tests, and a real non-admin native lifecycle E2E
+  (`tests/e2e/windows/test_native_runtime_lifecycle.py`) covering install,
+  HKCU entry, autostart toggle, stop/start via Agent API, Agent crash cleanup
+  via Job Objects, and uninstall purge. The lifecycle E2E passes on the Windows
+  host without touching an existing host Agent; both installers compile with
+  Inno Setup 6.7.3 and contain the expected payload assets.
+- **Latest local verification (2026-12-18):** the native lifecycle E2E
+  (`tests/e2e/windows/test_native_runtime_lifecycle.py`) plus unit/script
+  policy/profile tests pass (50 passed); `desktop` cargo tests pass (84
+  passed); changed Go packages
+  (`cmd/flashserver`, `cmd/flashserver-agent`, `cmd/flashserver-setup`,
+  `internal/winjob`, `internal/modelrun`, `internal/runtimecontrol`,
+  `internal/setup`) pass on Windows; both installers compile with Inno Setup
+  6.7.3 and contain the expected payloads. The full `internal/server` package
+  suite was also attempted on this Windows host and still has unrelated
+  failures in GPU placement/gateway/scheduler tests and a log-handle cleanup
+  test; those are not caused by these changes and need a normal GPU-enabled
+  profile run. `go vet`/full `dev`/`gate` profiles were not rerun in this
+  session.
+- **Remaining validation:** a fresh elevated clean-VM `install_smoke` run for
+  both checkpoints (`clean-no-wsl-v3` + `wsl-ready-logon`) must be executed on
+  the final commit before release (this session's shell is not elevated, so the
+  Hyper-V smoke was not rerun here). Desktop UI Automation still defaults to
+  `windows-wsl`; `windows-native` remains a reserved harness target. The full
+  all-platform `release` still requires the commit to be on `origin/dev` via
+  an approved PR; nothing was released and `main`/`dev` were not modified.

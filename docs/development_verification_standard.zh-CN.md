@@ -119,7 +119,7 @@ Go 测试保留在对应 package 下（`go/internal/*`）。聚焦 profile 使�
 | `flashrt` | 真实 FlashRT 头文件与 ABI echo | 只有存在 Windows FlashRT 头文件/产物时才声明 | native ABI 改动 |
 | `desktop` | `cargo test --manifest-path desktop/Cargo.toml` | `cargo test` + 真实 Windows UI Automation 验收；默认要求 GPU block | 桌面端改动 |
 | `gate` | Linux 正确性门禁（共享测试、Go、格式、release 检查、GPU block） | 原生 Windows 正确性门禁（共享测试、Windows Go/Python infer、fail-closed lane、GPU block） | 发布正确性门禁 |
-| `install_smoke` | Linux 打包 + 强制真实安装/启动 smoke | Windows 安装包/embed 构建 + 强制管理员安装 smoke | 发布打包/安装验收 |
+| `install_smoke` | Linux 打包 + 强制真实安装/启动 smoke | Windows 原生+WSL 安装包/embed 构建 + 两种形态的强制 clean-VM 安装 smoke | 发布打包/安装验收 |
 | `release` | `gate` + `install_smoke` 的组合；Windows 上 Linux 变体在 WSL 运行 | 原生 Windows `gate` + `install_smoke`；默认完整发布同时跑两个平台 | 发布门禁与打包 |
 | `bench` | benchmark 辅助 | benchmark 辅助 | 手动性能工作 |
 | `coverage` | 所有 Go 包 | 仅在声明时覆盖 Windows 可运行 Go 包；否则 Linux-only 并在 Windows 上 preflight 失败 | 高风险改动前覆盖率审查 |

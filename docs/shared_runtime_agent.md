@@ -149,10 +149,23 @@ Linux:
 /run/flashcli/control.json            Agent endpoint + token
 ```
 
-Windows uses a shared WSL distribution (`flashserver_ubuntu`, or a reused
-`Ubuntu` with an existing `/etc/flashserver/config.json`) and per-user state
-under `%LOCALAPPDATA%\flashcli-desktop` (the Agent endpoint is
-`agent\control.json`).
+Windows native (default, current user):
+
+```text
+%LOCALAPPDATA%\Programs\flashcli-server\  flashcli.exe, flashserver.exe, payload\
+%LOCALAPPDATA%\flashcli-desktop\          config.json, api-url.txt, settings.json, agent\
+%LOCALAPPDATA%\flashcli-desktop\agent\    flashserver-agent.exe, control.json, logs\, scripts
+%USERPROFILE%\.flashcli\                  FLASHCLI_HOME, lib\flashcli_bundle-*.whl, logs\, flashserver\autostart
+HKCU\Software\Microsoft\Windows\CurrentVersion\Run\flashserver-agent
+                                         hidden wscript.exe logon wrapper for the Agent
+```
+
+The native Agent owns a single per-user `flashserver.exe` inside a kill-on-close
+Job Object and reads its separate autostart marker at logon. The Windows + WSL
+flavor instead uses a shared WSL distribution (`flashserver_ubuntu`, or a reused
+`Ubuntu` with an existing `/etc/flashserver/config.json`), a `flashserver-wsl`
+logon task, and per-user state under `%LOCALAPPDATA%\flashcli-desktop` (the Agent
+endpoint is `agent\control.json`).
 
 ## 5. Packages
 
@@ -160,7 +173,8 @@ End-user packages:
 
 ```text
 flashcli-desktop-linux-<arch>.deb            desktop client + shared runtime
-flashcli-desktop-setup-windows-amd64.exe     desktop client + shared runtime
+flashcli-desktop-setup-windows-amd64.exe     desktop client + native Windows runtime (default)
+flashcli-desktop-setup-windows-wsl-amd64.exe desktop client + Windows + WSL runtime
 flashcli-linux-<arch>                        CLI binary
 ```
 
@@ -198,7 +212,8 @@ API. Optional UI is a client component; it does not install another service.
   daemon never changes permissions and only reports effective access through the
   loopback-only `/api/v1/access/*` routes. The Agent accepts no grant operation;
   a remote client uploads files instead.
-- Linux shared scope is machine-wide; Windows shared scope is per-user because
-  WSL distributions are registered per user.
+- Linux shared scope is machine-wide; Windows shared scope is per-user (one
+  native daemon for the current user, or WSL distributions registered per
+  user).
 - Private instances, remote UI, RPM/AppImage desktop packages, and macOS are not
   part of this baseline.

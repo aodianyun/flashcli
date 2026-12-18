@@ -98,8 +98,9 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `inferexec`、`nativeexec`、`nativeabi` | 执行后端（`entry.kind`） |
 | `manifest` | manifest 解析 + 校验 |
 | `server` | `flashserver` HTTP API（`go/internal/server/openapi.yaml`）+ `/api/v1/ws` 状态流、模型生命周期/任务、内嵌控制台（`go/internal/server/web`） |
-| `runtimecontrol`、`runtimeclient`、`controlfile` | `flashserver-agent` 的 loopback 控制面（状态/安装/升级/日志/SSE、跨进程锁、控制文件发现）及其宿主侧 HTTP 客户端 |
-| `setup` | `flashserver-setup`：Linux systemd 单元、Windows `flashserver_ubuntu` WSL2 发行版 + 登录任务 + 防火墙规则、卸载/清理 |
+| `runtimecontrol`、`runtimeclient`、`controlfile` | `flashserver-agent` loopback 控制面（状态/安装/升级/日志/SSE、跨进程锁、control 文件发现）及宿主侧 HTTP 客户端；Windows 原生适配器（每用户 daemon + Job Object）与 WSL 适配器 |
+| `winjob` | Windows kill-on-close Job Object 封装，供原生 Agent daemon 与模型 serve 子进程使用 |
+| `setup` | `flashserver-setup`：Linux systemd 单元；Windows 原生当前用户安装/Agent HKCU 登录项；Windows WSL 形态（`flashserver_ubuntu` 发行版 + `flashserver-wsl` 登录任务 + 防火墙规则）；卸载/清理 |
 | `serveopts`、`gpu`、`system`、`progress`、`mirror` | 已保存的每模型 serve 参数、共享算力资源探测（`gpu.Monitor`/`ProbeHost`，NVML + 进程回退，内部静态缓存 + 实时动态遥测，`gpu.HostMemory` 为 CPU 与统一内存 SoC 提供共享内存/cgroup 快照）、宿主能力探测、任务进度、镜像环境 |
 | `paths`、`runtime`、`selfupdate`、`postpull`、`version`、`errs` | 支撑 |
 

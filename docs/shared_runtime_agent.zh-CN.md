@@ -93,7 +93,7 @@ event: heartbeat  data: {"type":"heartbeat","status":{...}}
 - 低于 `min_compatible` 的升级始终拒绝，即使 `allow_downgrade` 为真。
 - 变更操作使用跨进程锁：Linux 为 `FLASHCLI_HOME/runtime.lock`；Windows 为宿主状态
   目录下的 `runtime.lock`（`%FLASHCLI_HOME%`，默认 `%USERPROFILE%\.flashcli`），因为
-  setup 的 `--home` 是 WSL 路径。setup 与 Agent 不会并发安装/升级/启停；第二个调用方
+  setup 的 `--home` 是 WSL 路径。原生 Windows 的 setup 服务控制委托给 Agent API，由 Agent 持锁。setup 与 Agent 不会并发安装/升级/启停；第二个调用方
   会等待锁，若持有者在调用方超时前未完成则返回 `BUSY`/`TIMEOUT`。
 
 第一版传输为 loopback HTTP + SSE，并使用每个 Agent 独立的 token。后续可增加 Unix socket 或 Windows named pipe 适配器，不改变控制契约。
@@ -114,15 +114,27 @@ Linux：
 /run/flashcli/control.json            Agent 端点 + token
 ```
 
-Windows 使用共享 WSL 发行版（`flashserver_ubuntu`，或已有 `/etc/flashserver/config.json` 的旧 `Ubuntu`），按用户存放状态到 `%LOCALAPPDATA%\flashcli-desktop`（Agent 端点为 `agent\control.json`）。
+Windows 原生（默认、当前用户）：
+
+```text
+%LOCALAPPDATA%\Programs\flashcli-server\  flashcli.exe、flashserver.exe、payload\
+%LOCALAPPDATA%\flashcli-desktop\          config.json、api-url.txt、settings.json、agent\
+%LOCALAPPDATA%\flashcli-desktop\agent\    flashserver-agent.exe、control.json、logs\、脚本
+%USERPROFILE%\.flashcli\                  FLASHCLI_HOME、lib\flashcli_bundle-*.whl、logs\、flashserver\autostart
+HKCU\Software\Microsoft\Windows\CurrentVersion\Run\flashserver-agent
+                                         隐藏的 wscript.exe 登录包装脚本
+```
+
+原生 Agent 在 kill-on-close Job Object 中持有每用户唯一 `flashserver.exe`，并在登录时读取独立的自启动标记。Windows + WSL 形态则使用共享 WSL 发行版（`flashserver_ubuntu`，或已有 `/etc/flashserver/config.json` 的旧 `Ubuntu`）、`flashserver-wsl` 登录任务，按用户存放状态到 `%LOCALAPPDATA%\flashcli-desktop`（Agent 端点为 `agent\control.json`）。
 
 ## 5. 安装包
 
 最终用户安装包：
 
 ```text
-flashcli-desktop-linux-<arch>.deb        桌面客户端 + 共享运行时
-flashcli-desktop-setup-windows-amd64.exe     桌面客户端 + 共享运行时
+flashcli-desktop-linux-<arch>.deb            桌面客户端 + 共享运行时
+flashcli-desktop-setup-windows-amd64.exe     桌面客户端 + 原生 Windows 运行时（默认）
+flashcli-desktop-setup-windows-wsl-amd64.exe 桌面客户端 + Windows + WSL 运行时
 flashcli-linux-<arch>                        CLI 二进制
 ```
 

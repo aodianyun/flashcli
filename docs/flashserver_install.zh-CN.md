@@ -9,8 +9,26 @@
 
 ### Windows 安装包
 
-桌面 UI + 本地运行时使用 `flashcli-desktop-setup-windows-amd64.exe`（管理员）。
-它以实时进度页驱动 `flashserver-setup`，健康检查成功后打开桌面客户端：
+发布两个安装器；默认是原生 Windows，不探测、不调用也不依赖 WSL：
+
+- `flashcli-desktop-setup-windows-amd64.exe`（默认、当前用户；默认安装到
+  `%LOCALAPPDATA%\Programs\flashcli-server` 时无需管理员）：安装 `flashcli.exe`、
+  `flashserver.exe`、`flashserver-agent.exe`、内置 `flashcli-bundle` wheel、桌面客户端
+  和配置；在当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 登录项中
+  注册隐藏的 `wscript.exe` 包装脚本；启动 Agent/daemon 并等待 `/health`。Agent 在
+  kill-on-close Job Object 中持有每用户唯一 daemon；`flashserver` 开机启动由
+  `%USERPROFILE%\.flashcli\flashserver\autostart` 独立控制。
+- `flashcli-desktop-setup-windows-wsl-amd64.exe`（Windows + WSL 形态，管理员）：通过
+  `flashserver-setup --backend wsl` 安装并在健康检查通过后打开客户端。
+
+两个形态使用独立安装器标识，不能共存；另一种安装器会先提示卸载旧形态并可选择清理旧
+数据。原生形态的 `flashserver-setup --backend native` 支持 `--no-service`、
+`--start-service`、`--stop-service`、`--enable-autostart`、`--disable-autostart` 与
+`--uninstall`，均无需提权。原生运行时数据位于 `%USERPROFILE%\.flashcli`，客户端/Agent
+状态位于 `%LOCALAPPDATA%\flashcli-desktop`。
+
+以下 WSL 专属细节仅适用于 `flashcli-desktop-setup-windows-wsl-amd64.exe`（或
+`--backend wsl`）：它以实时进度页驱动 `flashserver-setup`，健康检查成功后打开桌面客户端：
 
 ```text
 [1/8] 检查/启用 WSL2 → [2/8] 注册发行版 → [3/8] 启用 systemd
@@ -310,15 +328,17 @@ sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr   # 保留
 |---|---|
 | `--purge-models` | `FLASHCLI_HOME`（bundle、权重、运行时、派生运行时缓存、共享缓存）以及 `/usr/local/share/flashcli` 下打包的 `flashcli_bundle-*.whl` |
 | `--remove-cli` | `<prefix>/bin/flashcli`（默认 `/usr/local/bin`；Linux 安装包为 `/usr/bin/flashcli`） |
-| `--purge-settings` | 仅删除客户端 API URL；保留 `%LOCALAPPDATA%\flashcli-desktop` 下的 WSL 所有权、恢复记录和安装日志 |
-| `--purge-distro` | 当前 WSL 发行版及其 `ext4.vhdx`（内部数据全部丢失；仅 WSL） |
+| `--purge-settings` | 原生：删除客户端设置/配置/API URL/Agent 状态和登录项，但保留日志；WSL：仅删除客户端 API URL；保留 `%LOCALAPPDATA%\flashcli-desktop` 下的 WSL 所有权、恢复记录和安装日志 |
+| `--purge-distro` | 当前 WSL 发行版及其 `ext4.vhdx`（内部数据全部丢失；仅 WSL 形态） |
 
-Windows 卸载器提供同样的四项清理和全选；静默卸载保留全部数据。卸载时若模型正在
-加载或启动，会先停止服务和相关任务（缓存状态会在下次安装后继续）。
+Windows 卸载器提供模型缓存、CLI、设置清理（WSL 形态另提供发行版清理）及全选；静默卸载保留全部数据。原生卸载移除 `HKCU\...\Run` 登录项、Agent 状态、配置、API URL 和本地开机启动标记，不触碰 WSL。卸载时若模型正在加载或启动，会先停止服务和相关任务（缓存状态会在下次安装后继续）。
 
 ## 存储与网络
 
-- **磁盘位置**：权重、运行时和派生运行时缓存在 WSL 的 `ext4.vhdx` 里，默认与安装目录同级
+- **原生 Windows 磁盘位置**：bundle、权重、运行时和派生缓存位于 `%USERPROFILE%\.flashcli`
+  （`FLASHCLI_HOME`），由 CLI、daemon 与模型共享。Windows bundle venv 使用
+  `venv\Scripts\python.exe` 与 `.pyd` 扩展名，并显式注册 CUDA DLL 目录。
+- **WSL 形态磁盘位置**：权重、运行时和派生运行时缓存在 WSL 的 `ext4.vhdx` 里，默认与安装目录同级
   （安装在 `Program Files` 下时为 `%LOCALAPPDATA%\flashcli-desktop-wsl`）。删除数据不会
   自动缩小：先用 `flashcli du` / `flashcli cache clean` / `flashcli bundle clean`
   清理，再用 `wsl --manage <distro> --set-sparse true` 或 `diskpart` 压缩。
@@ -331,7 +351,16 @@ Windows 卸载器提供同样的四项清理和全选；静默卸载保留全部
 
 ## 排障
 
-在 WSL 内检查实际进程：
+原生 Windows 检查进程、控制端点和日志：
+
+```powershell
+Get-Process flashserver, flashserver-agent
+Get-Content "$env:LOCALAPPDATA\flashcli-desktop\agent\control.json"
+Get-Content "$env:LOCALAPPDATA\flashcli-desktop\agent\logs\flashserver.log" -Tail 100
+Get-Content "$env:LOCALAPPDATA\flashcli-desktop\logs\setup.log" -Tail 100
+```
+
+WSL 形态在 WSL 内检查实际进程：
 
 ```bash
 wsl -d flashserver_ubuntu

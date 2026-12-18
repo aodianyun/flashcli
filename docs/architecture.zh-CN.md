@@ -105,23 +105,27 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 | 组件 | 源码 | 职责 |
 |------|------|------|
 | `flashserver` | `go/cmd/flashserver`、`go/internal/server` | 常驻调度器 + 本地控制台：OpenAI 网关（`/v1`）、管理 API（`/api/v1`）、磁盘 preload/unload、resident 启停、按 GPU 准入、任务队列、每模型 serve 日志、`GET /health`、`/docs`、`/openapi.yaml`；内嵌控制台页面（`go/internal/server/web`，可用 `FLASHCLI_WEB_DIR` 覆盖） |
-| `flashserver-agent` | `go/cmd/flashserver-agent`、`go/internal/runtimecontrol` | 仅 loopback 的控制面，供宿主安装器与桌面端使用：状态、带进度的安装、启停/重启/开机启动、日志与 SSE 事件。持有跨进程运行时锁并驱动 `flashserver-setup`，提供免鉴权 `/health`，由 systemd watchdog 监管；写出端点文件（`/run/flashcli/control.json`，`0640`、组 `flashcli`） |
-| `flashserver-setup` | `go/cmd/flashserver-setup`、`go/internal/setup` | 安装后端：Linux 写 `/etc/flashserver/config.json` + `flashserver.service`；Windows 导入 `flashserver_ubuntu` WSL2 发行版、启用 systemd 与国内镜像、创建登录任务与模型防火墙规则。另有 `--start-service` / `--stop-service`、`--enable-autostart` / `--disable-autostart`、`--uninstall`（`--purge-*`）、`--dry-run`、供 UI 读取的 `--progress-file` |
-| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows/Linux GUI：只访问守护进程的 HTTP API 与 `/api/v1/ws`；启停/开机启动优先走 `flashserver-agent`，Agent 不可用时回退到 `wsl.exe` 或 `systemctl`，不直接读取缓存内部 |
+| `flashserver-agent` | `go/cmd/flashserver-agent`、`go/internal/runtimecontrol` | 仅 loopback 的控制面，供宿主安装器与桌面端使用：状态、带进度的安装、启停/重启/开机启动、日志与 SSE 事件。持有跨进程运行时锁并驱动 `flashserver-setup`，提供免鉴权 `/health`，由 systemd watchdog 监管；写出端点文件（`/run/flashcli/control.json`，`0640`、组 `flashcli`）。Windows 可选原生适配器（每用户一个 `flashserver.exe`，由 kill-on-close Job Object 持有）或 WSL 适配器（`--backend wsl`） |
+| `flashserver-setup` | `go/cmd/flashserver-setup`、`go/internal/setup` | 安装后端。Linux 写 `/etc/flashserver/config.json` + `flashserver.service`。Windows 原生（默认、当前用户、无需管理员）把二进制安装到 `%LOCALAPPDATA%\Programs\flashcli-server`，配置写入 `%LOCALAPPDATA%\flashcli-desktop\config.json`，Agent 状态在 `agent\`，并在 HKCU Run 登录项注册隐藏的 `wscript` 包装脚本；`flashserver-setup --backend wsl` 导入/使用 `flashserver_ubuntu` WSL2 发行版、systemd 与 `flashserver-wsl` 登录任务。另有 `--start-service` / `--stop-service`、`--enable-autostart` / `--disable-autostart`、`--uninstall`（`--purge-*`）、`--dry-run`、供 UI 读取的 `--progress-file` |
+| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows/Linux GUI：只访问守护进程的 HTTP API 与 `/api/v1/ws`；启停/开机启动优先走 `flashserver-agent`，Agent 不可用时回退到 `flashserver-setup`（原生 Windows）、WSL 或 `systemctl`，不直接读取缓存内部；原生模式隐藏 WSL 专属设置 |
 
 ```mermaid
 flowchart LR
   subgraph WIN[Windows 安装包]
-    ISS["flashcli-desktop-setup-windows-amd64.exe<br/>Inno Setup"] --> CLIENT[flashcli-desktop.exe]
-    ISS --> SETUP[flashserver-setup.exe]
-    ISS --> AGENT[flashserver-agent.exe]
+    ISSN["flashcli-desktop-setup-windows-amd64.exe<br/>原生默认，无需管理员"] --> CLIENT[flashcli-desktop.exe]
+    ISSW["flashcli-desktop-setup-windows-wsl-amd64.exe<br/>Windows + WSL，管理员"] --> CLIENT
+    ISSN --> SETUP[flashserver-setup.exe]
+    ISSW --> SETUP
+    ISSN --> AGENT[flashserver-agent.exe]
+    ISSW --> AGENT
   end
   CLIENT -- "HTTP + /api/v1/ws" --> SRV["flashserver :8790"]
+  CLIENT -- "HKCU 登录项 / setup" --> SETUP
   CLIENT -- UAC --> SETUP
   INSTALLER["宿主安装器"] -- "控制 API" --> AGENT
   AGENT -- "驱动 setup" --> SETUP
-  AGENT -- "start/stop/health" --> SRV
-  SETUP -- "systemd 单元 / WSL 发行版 + 登录任务" --> SRV
+  AGENT -- "start/stop/health（Job Object / systemd）" --> SRV
+  SETUP -- "systemd 单元 / 原生 HKCU 登录项 + WSL 任务" --> SRV
   SRV -- "re-exec / serve" --> CLI[flashcli]
   CLI --> HOST[(~/.flashcli)]
   SRV --> HOST

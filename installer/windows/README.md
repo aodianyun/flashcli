@@ -1,8 +1,18 @@
 # Windows installer
 
-`flashcli-desktop-setup-windows-amd64.exe` is the published Windows UI entry point. It bundles the
-Linux payload and invokes the same `flashserver-setup` engine used by the CLI. Local builds use
-the same stable file name; version metadata carries the release version.
+Two Windows UI entry points are published:
+
+- `flashcli-desktop-setup-windows-amd64.exe` — **default**, native Windows runtime for the current
+  user (no WSL dependency, no admin needed for the default `%LOCALAPPDATA%\Programs\flashcli-server`
+  location). It bundles the native Windows payload (`flashcli.exe`, `flashserver.exe`,
+  `flashserver-agent.exe`) and registers a hidden `wscript.exe` wrapper in the current user's
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` logon entry. It never probes or invokes WSL.
+- `flashcli-desktop-setup-windows-wsl-amd64.exe` — optional Windows + WSL flavor. It bundles the
+  Linux payload and drives `flashserver-setup --backend wsl` (admin required).
+
+Both are thin wrappers around `flashserver-setup`; local builds keep the stable file names and
+carry the release version in metadata. The two flavors cannot coexist: the other installer offers
+to uninstall the existing one first and optionally remove its data.
 
 ## Build
 
@@ -19,9 +29,11 @@ Requirements (checked by the script):
 - Go >= 1.24 and Rust MSVC toolchain (`cargo`)
 - Inno Setup 6.6+ (`ISCC.exe` on PATH, in its registered install location, or in the default Program Files location; the build checks the compiler engine version)
 
-The output is written to `dist/windows/flashcli-desktop-setup-windows-amd64.exe`
-and printed with its SHA256. The headless `-ServerOnly` build remains only as a
-debug switch; headless installs are not published.
+The outputs are written to `dist/windows/flashcli-desktop-setup-windows-amd64.exe` and
+`dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe` and printed with their SHA256 hashes.
+`scripts/build_windows_installer.ps1` accepts `-Flavor both|native|wsl`. The embed zip payload
+contains both native Windows and Linux (WSL) binaries. The headless `-ServerOnly` build remains
+only as a debug switch; headless installs are not published.
 
 Release packaging is also verified without publishing. On Windows, `gate` and
 `install_smoke` run their native Windows variants by default; `release` composes
@@ -34,13 +46,20 @@ python scripts/test.py install_smoke
 python scripts/test.py release
 ```
 
-It builds the real desktop release and installer from `dist/go`, checks the
-artifact name, PE/version metadata, and embedded input checksums, and writes
-`dist/windows-package.json` evidence. `install_smoke` runs
-`tests/release/windows_package.ps1 -InstallSmoke` from an elevated shell to
-install the result, compare payload hashes, and mark the evidence as
-install-smoke verified. `release_go.sh --upload` rejects an installer whose
-evidence is missing, mismatched, or lacks install smoke.
+It builds the real desktop release and both installers from `dist/go`, checks
+the artifact names, PE/version metadata, and embedded input checksums, and
+writes `dist/windows-package.json` (native, with embed hash) plus
+`dist/windows-wsl-package.json` (WSL) evidence. `install_smoke` is clean-VM
+only: set `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD` and run in an
+elevated shell. It verifies the native installer in
+`FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT` (default `clean-no-wsl-v3`,
+no WSL) and the WSL installer in `FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT`
+(default `wsl-ready-logon`), comparing payload hashes and marking each evidence
+record as install-smoke verified. `release_go.sh --upload` rejects an installer
+whose evidence is missing, mismatched, or lacks install smoke.
+`tests/e2e/windows/test_native_runtime_lifecycle.py` runs the isolated
+non-admin native lifecycle (HKCU Run entry, Agent API stop/start, Job Object
+crash cleanup, uninstall purge) on a normal Windows test host.
 
 Manual/low-level path (after the client and `dist/go` assets already exist):
 
@@ -51,7 +70,15 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows_installer.ps1
 ## Runtime flow
 
 ```text
-UI installer (admin)
+Native UI installer (current user, default)
+  → install payload under %LOCALAPPDATA%\Programs\flashcli-server\payload
+  → flashserver-setup.exe --backend native --bin-dir ... --progress-file ...
+  → install binaries + config.json + bundled wheel under %USERPROFILE%\.flashcli\lib
+  → register hidden wscript wrapper in HKCU\...\Run (flashserver-agent)
+  → Agent starts one per-user flashserver.exe inside a kill-on-close Job Object
+  → wait for /health; launch flashcli-desktop.exe
+
+WSL UI installer (admin)
   → install payload under %ProgramFiles%\flashcli-desktop\payload
   → flashserver-setup.exe --backend wsl --bin-dir ... --progress-file ...
   → [1/8] reuse or prepare WSL runtime (verified Store/WinGet route, then the supported CLI compatibility path)
@@ -125,7 +152,7 @@ longer needs a GitHub clone from WSL. A wheel (not a source tree) also means the
 venv install never builds inside the root-owned `/usr/local/share` directory,
 which the `flashserver` service user cannot write.
 
-Payload contents: `flashserver-setup.exe` (the WSL setup engine),
+WSL payload contents: `flashserver-setup.exe` (the setup engine),
 `flashcli-linux-amd64`, `flashserver-linux-amd64`,
 `flashserver-agent-windows-amd64.exe` (installed as `flashserver-agent.exe`),
 `sha256sums.txt` (a build-time subset manifest for the bundled binaries, not a
@@ -135,7 +162,7 @@ the `flashcli_bundle-*.whl` wheel. The installer is x64-only
 is not bundled. Setup never downloads runtime binaries; it requires the bundled
 `--bin-dir` payload.
 
-Uninstall asks four optional cleanup checkboxes (model caches, the `flashcli`
+The WSL flavor uninstall asks four optional cleanup checkboxes (model caches, the `flashcli`
 CLI, the client API URL, and the whole flashcli-desktop WSL distro) and passes them to
 `flashserver-setup --uninstall` (`--purge-models`, `--remove-cli`,
 `--purge-settings`, `--purge-distro`). A select-all checkbox toggles all four;
@@ -208,6 +235,16 @@ Run these checks on disposable Windows 10 2004+ / Windows 11 x64 VMs with
 nested virtualization enabled. Keep separate VM snapshots for a machine without
 WSL and a machine with a ready WSL runtime but no registered distributions.
 
+0. Native smoke (`clean-no-wsl-v3`): run
+   `flashcli-desktop-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`
+   with a temporary `/DIR`. Verify installer progress lines, payload hashes,
+   `/health`, `agent\control.json` with `backend: native`, the HKCU Run value
+   for `flashserver-agent` pointing at the hidden `flashserver-agent.vbs`, the
+   enabled `%USERPROFILE%\.flashcli\flashserver\autostart` marker, and that
+   no `flashserver-agent` scheduled task or `distro.txt` was created and the
+   installer log does not invoke `wsl.exe`. Uninstall silently and verify
+   binaries, config, Agent state, HKCU entry, marker, processes, and port 8790
+   are cleaned while logs are preserved.
 1. On the no-WSL snapshot, verify both `wsl.exe --status` and
    `wsl.exe --list --quiet` fail. Run Setup under the interactive target user
    with elevation. Verify the Microsoft Store package is installed through the

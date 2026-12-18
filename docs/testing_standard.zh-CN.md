@@ -86,7 +86,7 @@ tests/
 | `e2e/scheduler` | 真实 GPU、真实 VRAM、真实子进程崩溃 | 假 GPU 记账 |
 | `e2e/flashhub` | live FlashHub、PyPI | 仅离线断言 |
 | `e2e/desktop` | 真实 Windows 窗口 + UI Automation | HTML 控制台/mock API |
-| `e2e/windows` | 真实原生 Windows CLI、uv venv、`Scripts\python.exe`、bundle run/serve、fail-closed native lane | POSIX-only fixture 或 Linux ABI 假设 |
+| `e2e/windows` | 真实原生 Windows CLI、uv venv、`Scripts\python.exe`、bundle run/serve、原生 setup/Agent/daemon 生命周期（HKCU 登录项 + Job Object 清理）、fail-closed native lane | POSIX-only fixture 或 Linux ABI 假设 |
 | `release` | 发布构建、安装器、安装脚本 | 普通功能断言 |
 
 Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、

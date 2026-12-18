@@ -108,7 +108,7 @@ tests/
 | `e2e/scheduler` | real GPU, real VRAM, real child crash | fake GPU accounting |
 | `e2e/flashhub` | live FlashHub, PyPI | offline-only assertions |
 | `e2e/desktop` | real Windows window + UI Automation | HTML console/mock API |
-| `e2e/windows` | real native Windows CLI, uv venv, `Scripts\python.exe`, bundle run/serve, fail-closed native lanes | POSIX-only fixtures or Linux ABI assumptions |
+| `e2e/windows` | real native Windows CLI, uv venv, `Scripts\python.exe`, bundle run/serve, native setup/Agent/daemon lifecycle with HKCU logon entry + Job Object cleanup, fail-closed native lanes | POSIX-only fixtures or Linux ABI assumptions |
 | `release` | real release builds, installers, install scripts | ordinary feature assertions |
 
 Go tests stay in the package they cover. Use `//go:build live`,
@@ -235,9 +235,12 @@ only when the test reaches a host-level facility:
    rootfs or prepared template, a throwaway VM/clean snapshot, or an equivalent
    container where the tested behavior is faithful. Daily-use distros, the host
    runtime distro (`flashserver_ubuntu`), and a developer's installed product are
-   never valid targets. Windows-native tests that only touch temp files can run
-   on the host; Windows installer smoke and Linux package install smoke need a
-   disposable host/VM/distro. **Windows Sandbox is not a WSL2/installer
+   never valid targets. Windows-native tests that only touch temp files (or use
+   an isolated `LOCALAPPDATA`/home/prefix/port and unique HKCU Run value, like
+   the native lifecycle E2E) can run on the host; Windows installer smoke and
+   Linux package install smoke need a disposable host/VM/distro. Native
+   installer smoke uses a no-WSL checkpoint; WSL installer smoke uses a
+   WSL-ready checkpoint. **Windows Sandbox is not a WSL2/installer
    substitute** (nested virtualization is unreliable), and a separate user
    account is not isolation for machine-wide services, WSL, tasks, or
    `%LOCALAPPDATA%`-adjacent state.

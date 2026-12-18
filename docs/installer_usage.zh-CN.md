@@ -6,20 +6,35 @@
 
 ## 1. Windows 桌面端
 
-```powershell
-flashcli-desktop-setup-windows-amd64.exe
-```
+发布两个相互独立的当前用户安装器：
 
-向导会在需要时启用 WSL2，安装共享运行时和控制 Agent，安装桌面客户端，并在健康检查通过后启动。若 Windows 需要重启，请重启后再次运行安装器。
+| 安装器 | 运行时 | 权限 |
+|---|---|---|
+| `flashcli-desktop-setup-windows-amd64.exe`（默认） | 原生 Windows 运行时；不依赖 WSL | 当前用户；默认安装到 `%LOCALAPPDATA%\Programs\flashcli-server` 时无需管理员权限 |
+| `flashcli-desktop-setup-windows-wsl-amd64.exe` | Windows + WSL2（`flashserver_ubuntu` 发行版、systemd） | 管理员（需要启用/准备 WSL2） |
+
+两者都安装桌面客户端、共享运行时和控制 Agent。原生安装器直接以 Windows 进程运行
+`flashcli`/`flashserver`，加载 Windows Python bundle（`.pyd`），并在当前用户的
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 登录项中注册隐藏的
+`wscript.exe` 包装脚本。`ONLOGON` 计划任务需要管理员权限；当前用户的 Run 登录项
+无需提权，在用户登录后启动。`flashserver` 的开机启动是独立设置，Agent 登录后只在
+该设置开启时才启动它。原生安装器不会探测、调用或依赖 WSL。桌面客户端在原生模式下
+隐藏 WSL 专属设置。
+
+两种形态使用独立的安装器标识，不能共存。已安装其中一种时，另一种安装器会先提示
+卸载旧版本，并可选择一并清理旧数据。卸载器提供模型缓存、CLI、设置复选框（仅 WSL
+形态提供发行版清理）；静默卸载保留数据。原生安装器尊重用户选择的安装目录。
 
 静默安装：
 
 ```powershell
 flashcli-desktop-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+flashcli-desktop-setup-windows-wsl-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
 不再提供无 UI 的 Windows 安装器。只需要运行时的宿主应用请使用
-`flashserver-embed-windows-amd64.zip`（§3）。
+`flashserver-embed-windows-amd64.zip`（§3）；其 payload 同时包含原生 Windows 与
+Linux（WSL）二进制。
 
 ## 2. Linux 桌面端
 
@@ -45,6 +60,9 @@ sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --ag
 ```
 
 ```powershell
+# 原生 Windows（默认，不依赖 WSL）
+.\flashserver-setup.exe --backend native --bin-dir .\payload --agent
+# Windows + WSL 形态
 .\flashserver-setup.exe --backend wsl --bin-dir .\payload --agent
 ```
 
@@ -73,8 +91,9 @@ GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-使用控制端点文件中的 token。端点只绑定 loopback。Windows 上
-`POST /v1/runtime/stop` 还接受 `{"close_wsl":true}`，在确认服务停止后终止 WSL 发行版。
+使用控制端点文件中的 token。端点只绑定 loopback。Windows+WSL 形态的
+`POST /v1/runtime/stop` 还接受 `{"close_wsl":true}`，在确认服务停止后终止 WSL
+发行版；原生 Windows 后端忽略该参数，并且不会调用 WSL。
 
 ## 5. 升级与卸载
 
@@ -85,7 +104,7 @@ GET  /v1/runtime/logs
 - Linux：`apt remove` 保留模型；`apt purge` 会删除配置和 `/var/lib/flashserver`
   （模型与权重）。需要保留共享缓存时用 `remove`；手动安装用
   `flashserver-setup --uninstall --purge-models` 明确删除数据。
-- Windows：卸载器提供模型缓存、CLI、设置和 WSL 发行版清理选项。其他应用可能仍在使用共享模型时请保留。
+- Windows：卸载器提供模型缓存、CLI、设置清理选项；WSL 形态额外提供发行版清理。原生形态同时移除 `HKCU\...\Run` 登录项、Agent 状态、配置和本地开机启动标记，但保留 setup/Agent 日志。其他应用可能仍在使用共享模型时请保留。
 
 ## 6. 就绪语义
 
