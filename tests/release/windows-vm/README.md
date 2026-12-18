@@ -62,10 +62,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\New-Environment.ps
 - With `-VhdxPath`, the ISO and answer ISO stages are skipped and Windows boots
   directly; otherwise the script verifies the ISO hash, builds the answer ISO,
   and creates the Gen2/vTPM/nested VM from the ISO.
-- Either path removes WSL and creates `clean-no-wsl-v2`.
+- Either path removes WSL and creates the pristine `clean-no-wsl-v2` checkpoint
+  (WSL features disabled, no distro).
 - `-WithBaseline` additionally installs the signed App Installer and the
-  official WSL MSI, runs the installer once, and creates `installed-logon` and
-  `wsl-ready-logon`.
+  official WSL MSI, creates `clean-no-wsl-v3` (same WSL-free state plus those
+  baseline packages), runs the installer once, and creates `installed-logon`
+  and `wsl-ready-logon`. `clean-no-wsl-v3` is the default-install/clean-host
+  checkpoint; `clean-no-wsl-v2` remains for the unresolved-recovery guard that
+  must run before any WSL runtime is installed.
 - On some Hyper-V hosts the ISO UEFI boot loader fails on a newly created Gen2
   VM even when the ISO hash is correct; use `-VhdxPath`, or repair/recreate the
   VM before retrying the ISO. A missed "press any key" prompt is a different
@@ -219,7 +223,7 @@ After first boot:
 3. Power the VM off and create the baseline checkpoint:
 
    ```powershell
-   powershell -File .\scripts\New-VMCheckpoint.ps1 -VMName FLASHTEST-W11 -Name clean-no-wsl-v2 -Replace
+   powershell -File .\scripts\New-VMCheckpoint.ps1 -VMName FLASHTEST-W11 -Name clean-no-wsl-v3 -Replace
    ```
 
 Checkpoints used by the scenarios (create them once after the first successful
@@ -227,7 +231,8 @@ install; `scripts/run-acceptance.ps1` restores them before each scenario):
 
 | Checkpoint | State |
 | --- | --- |
-| `clean-no-wsl-v2` | Windows installed, no WSL, features disabled |
+| `clean-no-wsl-v2` | Pristine clean Windows: no WSL runtime update installed, no distro, features disabled |
+| `clean-no-wsl-v3` | Same WSL-free state plus signed App Installer and official WSL MSI (installed by `-WithBaseline`) |
 | `installed-logon` | default install succeeded (WSL runtime + distro + flashserver) |
 | `wsl-ready-logon` | WSL runtime installed, features enabled, no distro |
 | `wsl-ready-logon` with `-UbuntuRootfs` | the same checkpoint plus `C:\flashcli-test\ubuntu-rootfs.tar.xz` for scenario 06 |
@@ -242,20 +247,12 @@ stops the VM, restores the checkpoint, and optionally starts it.
 
 The Evaluation image ships App Installer 1.21, whose `winget.exe` is unsigned, so
 Setup deliberately rejects the Store path and the legacy `wsl.exe` stub then
-requires a manual `wsl --update`. Before creating the baseline, install the
-App Installer from `test_assets.app_installer` in `versions.lock`:
-
-```powershell
-# guest, elevated
-Get-ChildItem C:\flashcli-test\winget\deps\*.appx | ForEach-Object {
-    Add-AppxPackage -Path $_.FullName -ForceApplicationShutdown
-}
-Add-AppxPackage -Path C:\flashcli-test\winget\appinstaller.msixbundle -ForceApplicationShutdown
-```
-
-This is the same update Windows Update performs; it is part of the baseline, not
-a workaround. Verify `Get-AuthenticodeSignature` reports `Valid` and the signer
-is Microsoft before running the default-install scenario.
+requires a manual `wsl --update`. `New-Environment -WithBaseline` installs the
+App Installer and official WSL MSI from `test_assets` in `versions.lock` before
+capturing `clean-no-wsl-v3`; this is the same update Windows Update performs and
+is part of the baseline, not a workaround. If you build checkpoints manually,
+install those two packages first (and verify the winget signature is `Valid` and
+the WSL CLI is the MSI version) before capturing the clean checkpoint.
 
 ## 6. Guest automation model
 
@@ -272,8 +269,8 @@ script, triggers the task, waits for `task.exit`, and returns both values.
 A prepared clean Windows disk is the recommended input for a deterministic
 one-shot environment:
 
-- Build the disk once from the ISO (Phase A), power the VM off at
-  `clean-no-wsl-v2`, and copy the **base `.vhdx`** (not the `.avhdx` checkpoint
+- Build the disk once from the ISO (Phase A), power the VM off at the clean
+  WSL-free state, and copy the **base `.vhdx`** (not the `.avhdx` checkpoint
   disks) to a stable location. Record its SHA256 in `versions.lock`.
 - Start a new environment from it with the normal entry point:
 
@@ -285,8 +282,8 @@ one-shot environment:
   ```
 
   `New-Environment` copies the disk into the new VM, starts Windows directly,
-  recreates `clean-no-wsl-v2`, and builds the baselines. No Windows Setup, ISO
-  boot prompt, or OOBE is repeated.
+  recreates `clean-no-wsl-v2` / `clean-no-wsl-v3`, and builds the baselines. No
+  Windows Setup, ISO boot prompt, or OOBE is repeated.
 - Keep the golden disk in local or internal storage with its SHA256. Do not
   publish it to a public CDN: it contains the test credentials and a Windows
   evaluation image. Rebuilding from the official ISO is the reproducible path;
@@ -318,15 +315,19 @@ logs, WinGet logs, progress files, recovery records).
 
 | Scenario | Checkpoint | Phases | Expected |
 | --- | --- | --- | --- |
-| `01-default-install` | `clean-no-wsl-v2` | install, reboot, install | `3` then `0` |
+| `01-default-install` | `clean-no-wsl-v3` | install, reboot, install | `3` then `0` |
 | `02-move-wsl-dir` | `installed-logon` | `--wsl-dir C:\wsl-flashcli --allow-global-wsl-shutdown` | `0`, Lxss `BasePath` moved |
 | `03-preflight-retry` | `clean-no-wsl-v2` | unresolved record, then `preflight-failed` | `2` then `3` |
 | `04-legacy-reuse` | `installed-logon` | keepalive without marker | `0`, marker migrated |
 | `05-vmp-recover` | `installed-logon` | disable VMP, reboot, install | `0` then `3` |
-| `06-cancel-install` | `wsl-ready-logon` | cancel file mid-import | `2`, no new distro |
+| `06-cancel-install` | `wsl-ready-logon` | cancel file mid-import | `2`, stops before later steps; a completed import is preserved with its recovery record and then cleaned up |
 | `07-uninstall-purge` | `installed-logon` | `--uninstall --purge-settings` | `0`, WSL preserved |
-| `08-clean-host-messages` | `clean-no-wsl-v2` | zh-CN clean host | `3` |
+| `08-clean-host-messages` | `clean-no-wsl-v3` | zh-CN clean host | `3` |
 | `09-no-appinstaller` (opt-in) | `wsl-ready-logon` | remove App Installer, import rootfs | Setup exit code (the fallback path must still install) |
+
+`-CleanCheckpoint` selects the baseline-prerequisite checkpoint (default
+`clean-no-wsl-v3`) and `-PreflightCheckpoint` selects the pristine checkpoint
+(default `clean-no-wsl-v2`) used by scenario 03.
 
 `all` runs scenarios 01–08. Scenario 09 is opt-in because the Evaluation image
 ships Microsoft App Installer as a Windows system component:

@@ -488,6 +488,33 @@ Linux release fail-closed 行为由 runner 测试与 WSL 验证覆盖。仍受�
 3060 OmniVoice 验证使用完整发布的 `xym/OmniVoice:1.0.3` bundle 树，`flashcli bundle validate`
 在该树上通过。FlashHub pull 缓存只下载当前选中的环境，因此对缓存目录执行
 `bundle validate` 会把其他声明的环境报为缺少 entry 文件；应校验完整 bundle 源目录。
-宿主机执行的 Windows `install_smoke` 记录为已文档化的
-`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE` 非干净证据豁免；干净 Windows VM 证据、桌面 app flow
-覆盖以及向 `dev` 的 PR 仍是后续项。
+干净 Windows VM 矩阵（FLASHTEST-VHD 的 `clean-no-wsl-v2`/`clean-no-wsl-v3`/
+`installed-logon`/`wsl-ready-logon` checkpoint）已于 2026-12-18 通过 01-08 场景
+（`01` 使用带基线前置组件的 v3，`03` 使用原始 v2 验证未决恢复保护，`06` 验证取消时
+安全保留导入结果）。宿主机执行的 Windows `install_smoke` 仍记录为已文档化的
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE` 非干净证据豁免；不带该豁免的干净 Windows 发布门禁
+证据、桌面 app flow 覆盖以及向 `dev` 的 PR 仍是后续项。
+
+## 11. 仓库内 bundle 的 Windows 支持矩阵（2026-12-18）
+
+决策：本版本中签入 `bundles/` 的 bundle 保持 **Linux-only**。它们只声明 Linux
+环境键，使用 POSIX shell/CMake 脚本构建 FlashRT `.so` cell，且对应的 Windows 依赖与
+运行时 cell 尚未构建或验证。共享 pack/manifest 辅助脚本已经支持 Windows（`.pyd` 或
+PE `.so` cell、`--os-name/--arch`），因此后续可在不向 Go host 添加模型专属逻辑的前提下
+逐 bundle 推进。
+
+| Bundle | 入口 / 声明环境 | Windows 状态 | 支持 Windows 前的主要缺口 |
+|---|---|---|---|
+| `groot_n16` | Python script，`sm120-cu130-linux-x86_64-py312` | Linux-only（未宣称支持） | 缺少 Windows FlashRT cell、MSVC 构建产物、GR00T 依赖的 Windows wheel 审计 |
+| `groot_n17` | Python script，`sm120-cu130-linux-x86_64-py310` | Linux-only（未宣称支持） | 同上，另需 `dm-tree`/`av`/OpenCV Windows wheel 审计与 POSIX 构建脚本改造 |
+| `higgs_audio` | Python engine，`sm120-cu130-linux-x86_64-py310` | Linux-only（未宣称支持） | 缺少 Windows FlashRT cell 与 Windows bundle 构建流程 |
+| `pi05_libero` | Python engine，`sm120-cu130-linux-x86_64-py312` | Linux-only（未宣称支持） | 缺少 Windows FlashRT cell、MSVC 产物与 POSIX 构建脚本改造 |
+| `pi05_libero_nexus` | native-abi，`sm120-cu130-linux-x86_64` | Windows 上 fail-closed | Windows `native-abi` lane 明确暂缓并 fail closed |
+| `qwen36_27b_nvfp4` | Python engine，`sm120-cu130-linux-x86_64-py312` | Linux-only（未宣称支持） | 缺少 Windows FlashRT kernel/DLL cell 与 MSVC 构建流程 |
+| `qwen3_8b_nvfp4` | Python engine，`sm120-cu130-linux-x86_64-py312` | Linux-only（未宣称支持） | 同 `qwen36_27b_nvfp4` |
+| `qwen3_vl_8b_nvfp4` | Python engine，`sm120-cu130-linux-x86_64-py312` | Linux-only（未宣称支持） | 同上，另需视觉依赖 wheel 审计 |
+| `wan22` | Python engine，`sm120-cu130-linux-x86_64-py310` | Linux-only（未宣称支持） | 缺少 Windows FlashRT cell、Python 3.10/3.12 wheel 审计与 POSIX 构建脚本改造 |
+| `xym/OmniVoice:1.0.3`（外部，不在 `bundles/`） | Python engine，`sm86-cu130-windows-x86_64-py312`（另有 Linux 环境） | **已在 RTX 3060 Windows 验证**（2026-12-18） | Windows SM86 cell 无缺口；源码仍由 bundle 仓库维护 |
+
+外部 OmniVoice Windows cell 的验证结果见第 10 节；其 `.so` 文件名的 PE 扩展与 `.pyd`
+扩展都通过 Windows `ExtensionFileLoader` 路径加载。

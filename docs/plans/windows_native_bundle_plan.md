@@ -558,7 +558,37 @@ run in a dedicated disposable 22.04 test distro/VM with full cleanup. The 3060 O
 tree. A FlashHub pull cache only downloads the selected environment, so
 `bundle validate` on the cache directory reports the other declared
 environments as missing entry files; validate the full bundle source tree
-instead. Windows `install_smoke` from the host is recorded with the documented
-`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE` non-clean-evidence waiver; clean-host
-Windows VM evidence, desktop app flow coverage, and the PR into `dev` remain
-follow-ups.
+instead. The clean Windows VM matrix (FLASHTEST-VHD, checkpoints
+`clean-no-wsl-v2`/`clean-no-wsl-v3`/`installed-logon`/`wsl-ready-logon`) passes
+scenarios 01-08 on 2026-12-18 (`01` uses the baseline-prerequisite v3 checkpoint,
+`03` uses pristine v2 for the unresolved-recovery guard, `06` verifies safe
+import-preservation on cancellation). Windows `install_smoke` from the host is
+still recorded with the documented `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`
+non-clean-evidence waiver; clean Windows release-gate evidence without that
+waiver, desktop app flow coverage, and the PR into `dev` remain follow-ups.
+
+## 11. Repository bundle Windows support matrix (2026-12-18)
+
+Decision: the bundles checked into `bundles/` remain **Linux-only** for this
+delivery. They declare only Linux environment keys, build FlashRT `.so` cells
+with POSIX shell/CMake scripts, and their Windows dependency/runtime cells have
+not been built or verified. The shared pack/manifest helpers are already
+Windows-aware (`.pyd` or PE `.so` cells, `--os-name/--arch`), so a bundle can be
+ported incrementally without adding model-specific logic to the Go host.
+
+| Bundle | Entry / declared environment | Windows status | Main gap before Windows support |
+|---|---|---|---|
+| `groot_n16` | Python script, `sm120-cu130-linux-x86_64-py312` | Linux-only (not claimed) | Windows FlashRT cell, MSVC build output, Windows wheel audit for GR00T deps |
+| `groot_n17` | Python script, `sm120-cu130-linux-x86_64-py310` | Linux-only (not claimed) | Same, plus `dm-tree`/`av`/OpenCV Windows wheel audit and POSIX build script |
+| `higgs_audio` | Python engine, `sm120-cu130-linux-x86_64-py310` | Linux-only (not claimed) | Windows FlashRT cell and Windows bundle build flow |
+| `pi05_libero` | Python engine, `sm120-cu130-linux-x86_64-py312` | Linux-only (not claimed) | Windows FlashRT cell, MSVC build output, POSIX build script |
+| `pi05_libero_nexus` | native-abi, `sm120-cu130-linux-x86_64` | Fail-closed on Windows | Windows `native-abi` lane is deferred and fails closed |
+| `qwen36_27b_nvfp4` | Python engine, `sm120-cu130-linux-x86_64-py312` | Linux-only (not claimed) | Windows FlashRT kernel/DLL cell and MSVC build flow |
+| `qwen3_8b_nvfp4` | Python engine, `sm120-cu130-linux-x86_64-py312` | Linux-only (not claimed) | Same as `qwen36_27b_nvfp4` |
+| `qwen3_vl_8b_nvfp4` | Python engine, `sm120-cu130-linux-x86_64-py312` | Linux-only (not claimed) | Same, plus vision dependency wheel audit |
+| `wan22` | Python engine, `sm120-cu130-linux-x86_64-py310` | Linux-only (not claimed) | Windows FlashRT cell, Python 3.10/3.12 wheel audit, POSIX build script |
+| `xym/OmniVoice:1.0.3` (external, not in `bundles/`) | Python engine, `sm86-cu130-windows-x86_64-py312` (+ Linux envs) | **Verified on RTX 3060 Windows** (2026-12-18) | None for the Windows SM86 cell; source remains owned by the bundle repository |
+
+Verification for the external OmniVoice Windows cell is recorded in section 10;
+its `.so`-named PE extensions and `.pyd` extensions both load through the
+Windows `ExtensionFileLoader` path.
