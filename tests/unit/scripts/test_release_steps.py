@@ -90,6 +90,40 @@ def test_fingerprint_changes_with_tree_command_outputs_and_env(tmp_path: Path) -
     )
 
 
+def test_resolve_windows_bash_prefers_git_install_over_wsl_stub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _runner()
+    git = tmp_path / "Git"
+    (git / "cmd").mkdir(parents=True)
+    (git / "bin").mkdir()
+    (git / "cmd" / "git.exe").write_text("", encoding="utf-8")
+    (git / "bin" / "bash.exe").write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        runner.shutil,
+        "which",
+        lambda name, path=None: str(git / "cmd" / "git.exe") if name == "git" else None,
+    )
+    resolved = runner._resolve_windows_bash({"PATH": "x"})
+    assert Path(resolved) == (git / "bin" / "bash.exe")
+    assert runner._resolve_windows_bash(
+        {"FLASHCLI_BASH": "C:/custom/bash.exe", "PATH": "x"}
+    ) == "C:/custom/bash.exe"
+
+    # ProgramFiles fallback when git.exe is not on PATH.
+    pf = tmp_path / "pf"
+    (pf / "Git" / "bin").mkdir(parents=True)
+    (pf / "Git" / "bin" / "bash.exe").write_text("", encoding="utf-8")
+    monkeypatch.setattr(runner.shutil, "which", lambda name, path=None: None)
+    assert Path(runner._resolve_windows_bash({"ProgramFiles": str(pf)})) == (
+        pf / "Git" / "bin" / "bash.exe"
+    )
+    assert runner._resolve_exec_argv(["bash", "x.sh"], {"PATH": ""}, is_windows=False) == [
+        "bash",
+        "x.sh",
+    ]
+
+
 def test_run_process_enforces_timeout_and_reports_it() -> None:
     runner = _runner()
     result = runner.run_process(

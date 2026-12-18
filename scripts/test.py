@@ -1356,6 +1356,46 @@ def _kill_tree(proc: subprocess.Popen) -> None:
             pass
 
 
+def _resolve_windows_bash(env: dict[str, str]) -> str:
+    """Prefer Git for Windows Bash over the WindowsApps WSL bash stub.
+
+    Windows profile steps such as ``bash scripts/build_go.sh`` need a POSIX
+    shell that sees the Windows Go toolchain on PATH. The ``WindowsApps``
+    ``bash.exe`` alias launches the default WSL distro instead, where Go is not
+    on PATH for non-login shells.
+    """
+    override = env.get("FLASHCLI_BASH", "").strip()
+    if override:
+        return override
+    git = shutil.which("git", path=env.get("PATH"))
+    if git:
+        root = Path(git).resolve().parent.parent
+        for candidate in (root / "bin" / "bash.exe", root / "usr" / "bin" / "bash.exe"):
+            if candidate.is_file():
+                return str(candidate)
+    for key in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = env.get(key, "").strip()
+        if not base:
+            continue
+        candidate = Path(base) / "Git" / "bin" / "bash.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return "bash"
+
+
+def _resolve_exec_argv(
+    argv: list[str], env: dict[str, str], is_windows: bool | None = None
+) -> list[str]:
+    out = [str(item) for item in argv]
+    if is_windows is None:
+        is_windows = os.name == "nt"
+    if is_windows and out and out[0] in {"bash", "bash.exe"}:
+        resolved = _resolve_windows_bash(env)
+        if resolved and resolved != "bash":
+            out[0] = resolved
+    return out
+
+
 def run_process(
     argv: list[str],
     env: dict[str, str],
@@ -1381,7 +1421,8 @@ def run_process(
     except ValueError:
         stall_s = 600.0
     stall_s = max(0.0, stall_s)
-    print("+ " + " ".join(str(x) for x in argv), flush=True)
+    exec_argv = _resolve_exec_argv(argv, env)
+    print("+ " + " ".join(str(x) for x in exec_argv), flush=True)
     started = time.monotonic()
     kwargs: dict = {
         "cwd": str(cwd or ROOT),
@@ -1391,10 +1432,10 @@ def run_process(
     log = None
     try:
         if stream:
-            proc = subprocess.Popen(argv, **kwargs)
+            proc = subprocess.Popen(exec_argv, **kwargs)
         else:
             log = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
-            proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, **kwargs)
+            proc = subprocess.Popen(exec_argv, stdout=log, stderr=subprocess.STDOUT, **kwargs)
     except OSError as exc:
         return StepResult(127, "", str(exc), round(time.monotonic() - started, 2))
 
