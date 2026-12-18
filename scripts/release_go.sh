@@ -20,6 +20,7 @@
 #   --upload                     Publish to GitHub + Gitee after building.
 #   --notes-file FILE            Release notes body (Markdown) for both hosts.
 #   --windows-installer FILE     Include flashcli-desktop-setup-windows-amd64.exe as an asset.
+#   --windows-wsl-installer FILE Include flashcli-desktop-setup-windows-wsl-amd64.exe as an asset.
 #   --windows-embed FILE         Include flashserver-embed-windows-amd64.zip as an asset.
 #   --linux-package FILE         Include a Linux desktop/embed package (repeatable).
 #   --linux-evidence FILE        Linux package evidence JSON; colon-separated for
@@ -38,6 +39,7 @@
 #   FLASHCLI_GO_TARGETS          Linux packaging/CLI targets (default linux/amd64 linux/arm64).
 #   FLASHCLI_WINDOWS_CLI_TARGETS Windows CLI targets (default windows/amd64).
 #   FLASHCLI_WINDOWS_INSTALLER   Same as --windows-installer.
+#   FLASHCLI_WINDOWS_WSL_INSTALLER Same as --windows-wsl-installer.
 #   FLASHCLI_WINDOWS_EMBED       Same as --windows-embed.
 #   FLASHCLI_LINUX_PACKAGES      Colon-separated list; same as repeated --linux-package.
 #   FLASHCLI_LINUX_EVIDENCE      Same as --linux-evidence.
@@ -49,7 +51,8 @@
 #   flashcli-linux-<arch>                    (CLI binary)
 #   flashcli-windows-<arch>.exe              (CLI binary)
 #   flashcli-desktop-linux-<arch>.deb        (Linux desktop + shared runtime)
-#   flashcli-desktop-setup-windows-amd64.exe (Windows desktop installer)
+#   flashcli-desktop-setup-windows-amd64.exe (Windows desktop installer, native)
+#   flashcli-desktop-setup-windows-wsl-amd64.exe (Windows desktop installer, WSL)
 #   flashserver-embed-linux-<arch>.tar.gz    (third-party host-embed package)
 #   flashserver-embed-windows-amd64.zip      (third-party host-embed package)
 #   sha256sums.txt                           (every published asset)
@@ -70,6 +73,7 @@ UPLOAD=0
 ALLOW_NON_TARGET="${FLASHCLI_ALLOW_NON_TARGET:-0}"
 NOTES_FILE=""
 WINDOWS_INSTALLER="${FLASHCLI_WINDOWS_INSTALLER:-}"
+WINDOWS_WSL_INSTALLER="${FLASHCLI_WINDOWS_WSL_INSTALLER:-}"
 LINUX_PACKAGES=()
 LINUX_EVIDENCE="${FLASHCLI_LINUX_EVIDENCE:-$ASSET_ROOT/linux-package.json:$ASSET_ROOT/linux-package-arm64.json}"
 WINDOWS_EMBED="${FLASHCLI_WINDOWS_EMBED:-}"
@@ -99,7 +103,7 @@ require_e2e_gate() {
 }
 
 usage() {
-  sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,63p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -107,6 +111,7 @@ while [ $# -gt 0 ]; do
     --upload) UPLOAD=1; shift ;;
     --notes-file) NOTES_FILE="${2:-}"; shift 2 ;;
     --windows-installer) WINDOWS_INSTALLER="${2:-}"; shift 2 ;;
+    --windows-wsl-installer) WINDOWS_WSL_INSTALLER="${2:-}"; shift 2 ;;
     --windows-embed) WINDOWS_EMBED="${2:-}"; shift 2 ;;
     --linux-package) LINUX_PACKAGES+=("${2:-}"); shift 2 ;;
     --linux-evidence) LINUX_EVIDENCE="${2:-}"; shift 2 ;;
@@ -226,6 +231,9 @@ discover_windows() {
   if [ -z "$WINDOWS_INSTALLER" ] && [ -f "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-amd64.exe" ]; then
     WINDOWS_INSTALLER="$ASSET_ROOT/windows/flashcli-desktop-setup-windows-amd64.exe"
   fi
+  if [ -z "$WINDOWS_WSL_INSTALLER" ] && [ -f "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-wsl-amd64.exe" ]; then
+    WINDOWS_WSL_INSTALLER="$ASSET_ROOT/windows/flashcli-desktop-setup-windows-wsl-amd64.exe"
+  fi
   if [ -z "$WINDOWS_EMBED" ] && [ -f "$ASSET_ROOT/windows-embed/flashserver-embed-windows-amd64.zip" ]; then
     WINDOWS_EMBED="$ASSET_ROOT/windows-embed/flashserver-embed-windows-amd64.zip"
   fi
@@ -273,6 +281,7 @@ if [ "$AUTO_ASSETS" = "1" ]; then
       ""|windows)
         for name in \
           "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-amd64.exe" \
+          "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-wsl-amd64.exe" \
           "$ASSET_ROOT/windows-embed/flashserver-embed-windows-amd64.zip"; do
           [ -f "$name" ] || missing+=("$name")
         done
@@ -294,8 +303,12 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/evidence"
 
 WIN_ASSET="flashcli-desktop-setup-windows-amd64.exe"
+WIN_WSL_ASSET="flashcli-desktop-setup-windows-wsl-amd64.exe"
 if [ -z "$WINDOWS_INSTALLER" ] && [ -n "${FLASHCLI_WINDOWS_INSTALLER:-}" ]; then
   WINDOWS_INSTALLER="$FLASHCLI_WINDOWS_INSTALLER"
+fi
+if [ -z "$WINDOWS_WSL_INSTALLER" ] && [ -n "${FLASHCLI_WINDOWS_WSL_INSTALLER:-}" ]; then
+  WINDOWS_WSL_INSTALLER="$FLASHCLI_WINDOWS_WSL_INSTALLER"
 fi
 # Publish stable, unversioned names so releases/latest/download/<name> always
 # works; the release tag carries the version. Only CLI binaries are published
@@ -317,14 +330,15 @@ if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_INSTALLER" ]; then
     die "neither sha256sum nor shasum is available"
   fi
   EVIDENCE="${FLASHCLI_WINDOWS_EVIDENCE:-$ASSET_ROOT/windows-package.json}"
-  [ -f "$EVIDENCE" ] || die "missing Windows package evidence: $EVIDENCE (run 'python scripts/test.py install_smoke' on Windows)"
+  [ -f "$EVIDENCE" ] || die "missing Windows native package evidence: $EVIDENCE (run 'python scripts/test.py install_smoke' on Windows)"
   [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
-  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_ASSET" "$win_sha" "$UPLOAD" <<'PY' \
-    || die "Windows package evidence does not match $WIN_ASSET or lacks install smoke (rerun install_smoke on Windows)"
+  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_ASSET" "$win_sha" "$UPLOAD" "native" <<'PY' \
+    || die "Windows native package evidence does not match $WIN_ASSET or lacks install smoke (rerun install_smoke on Windows)"
 import json, sys
 record = json.load(open(sys.argv[1], encoding="utf-8"))
 ok = (
     record.get("version") == sys.argv[2]
+    and record.get("flavor") == sys.argv[6]
     and record.get("name") == sys.argv[3]
     and str(record.get("sha256", "")).lower() == sys.argv[4].lower()
     and (
@@ -339,7 +353,45 @@ ok = (
 sys.exit(0 if ok else 1)
 PY
   cp "$WINDOWS_INSTALLER" "$STAGE/$WIN_ASSET"
-  echo "Windows installer sha256: $win_sha"
+  echo "Windows native installer sha256: $win_sha"
+fi
+
+if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_WSL_INSTALLER" ]; then
+  [ -f "$WINDOWS_WSL_INSTALLER" ] || die "Windows WSL installer not found: $WINDOWS_WSL_INSTALLER"
+  [ "$(basename "$WINDOWS_WSL_INSTALLER")" = "$WIN_WSL_ASSET" ] \
+    || die "Windows WSL installer must be named $WIN_WSL_ASSET"
+  if command -v sha256sum >/dev/null 2>&1; then
+    win_wsl_sha="$(sha256sum "$WINDOWS_WSL_INSTALLER" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    win_wsl_sha="$(shasum -a 256 "$WINDOWS_WSL_INSTALLER" | awk '{print $1}')"
+  else
+    die "neither sha256sum nor shasum is available"
+  fi
+  EVIDENCE="${FLASHCLI_WINDOWS_WSL_EVIDENCE:-$ASSET_ROOT/windows-wsl-package.json}"
+  [ -f "$EVIDENCE" ] || die "missing Windows WSL package evidence: $EVIDENCE (run 'python scripts/test.py install_smoke' on Windows)"
+  [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
+  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_WSL_ASSET" "$win_wsl_sha" "$UPLOAD" "wsl" <<'PY' \
+    || die "Windows WSL package evidence does not match $WIN_WSL_ASSET or lacks install smoke (rerun install_smoke on Windows)"
+import json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+ok = (
+    record.get("version") == sys.argv[2]
+    and record.get("flavor") == sys.argv[6]
+    and record.get("name") == sys.argv[3]
+    and str(record.get("sha256", "")).lower() == sys.argv[4].lower()
+    and (
+        sys.argv[5] != "1"
+        or (
+            record.get("install_smoke") is True
+            and record.get("cleanup_ok") is True
+            and record.get("host_install_override") is not True
+        )
+    )
+)
+sys.exit(0 if ok else 1)
+PY
+  cp "$WINDOWS_WSL_INSTALLER" "$STAGE/$WIN_WSL_ASSET"
+  echo "Windows WSL installer sha256: $win_wsl_sha"
 fi
 
 WIN_EMBED_ASSET="flashserver-embed-windows-amd64.zip"
@@ -429,7 +481,7 @@ PY
   fi
 fi
 
-for f in "$ASSET_ROOT"/linux-package*.json "$ASSET_ROOT"/windows-package.json; do
+for f in "$ASSET_ROOT"/linux-package*.json "$ASSET_ROOT"/windows-package.json "$ASSET_ROOT"/windows-wsl-package.json; do
   [ -f "$f" ] && cp "$f" "$STAGE/evidence/"
 done
 

@@ -29,14 +29,14 @@ AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E22}
 AppName=flashcli-server
 DefaultDirName={autopf}\flashcli-server
 DefaultGroupName=flashcli-server
-OutputBaseFilename=flashcli-server-setup-windows-amd64
+OutputBaseFilename=flashcli-server-setup-windows-wsl-amd64
 UninstallDisplayIcon={app}\payload\flashserver-setup.exe
 #else
 AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E21}
 AppName=flashcli-desktop
 DefaultDirName={autopf}\flashcli-desktop
 DefaultGroupName=flashcli-desktop
-OutputBaseFilename=flashcli-desktop-setup-windows-amd64
+OutputBaseFilename=flashcli-desktop-setup-windows-wsl-amd64
 UninstallDisplayIcon={app}\flashcli-desktop.exe
 #endif
 AppVersion={#AppVersion}
@@ -84,6 +84,11 @@ Filename: "{app}\flashcli-desktop.exe"; Description: "Launch flashcli desktop"; 
 const
   CrLf = #13#10;
 
+var
+  OtherUninstaller: String;
+  OtherInstallDir: String;
+  OtherPurgeData: Boolean;
+
 // The UI and headless variants share the same WSL runtime/state and must not
 // be installed side by side. Block the second variant explicitly instead of
 // letting two uninstallers and two autostart tasks fight over one runtime.
@@ -99,7 +104,47 @@ begin
   Result := RegKeyExists(HKLM, Key) or RegKeyExists(HKCU, Key);
 end;
 
+function RegValue(const Key: String; const Name: String): String;
+begin
+  Result := '';
+  if RegQueryStringValue(HKCU, Key, Name, Result) then
+    Exit;
+  if RegQueryStringValue(HKLM, Key, Name, Result) then
+    Exit;
+  Result := '';
+end;
+
+// A native Windows installation shares the desktop/server app names with this
+// WSL package but uses different AppIds. Detect it so the two flavors never
+// coexist; the user may uninstall it (optionally with its data) from here.
+function FindNativeFlavor: Boolean;
+var
+  Keys: array[0..1] of String;
+  I: Integer;
+  InstallLocation, UninstallString: String;
+begin
+  Result := False;
+  OtherUninstaller := '';
+  OtherInstallDir := '';
+  Keys[0] := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E23}_is1';
+  Keys[1] := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E24}_is1';
+  for I := 0 to 1 do
+  begin
+    InstallLocation := RegValue(Keys[I], 'InstallLocation');
+    UninstallString := RegValue(Keys[I], 'UninstallString');
+    if UninstallString <> '' then
+    begin
+      OtherUninstaller := RemoveQuotes(UninstallString);
+      OtherInstallDir := InstallLocation;
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
 function InitializeSetup: Boolean;
+var
+  Answer: Integer;
 begin
   Result := True;
   if OtherProductInstalled then
@@ -107,7 +152,53 @@ begin
     MsgBox('flashcli-desktop and flashcli-server are mutually exclusive.' + CrLf +
       CrLf + 'Uninstall the other variant before installing this one.', mbError, MB_OK);
     Result := False;
+    Exit;
   end;
+  OtherUninstaller := '';
+  OtherInstallDir := '';
+  OtherPurgeData := False;
+  if FindNativeFlavor then
+  begin
+    Answer := MsgBox('A native Windows FlashServer installation is present.' + CrLf +
+      CrLf + 'Uninstall it and install the Windows + WSL version instead?', mbConfirmation, MB_YESNO);
+    if Answer <> IDYES then
+    begin
+      Result := False;
+      Exit;
+    end;
+    Answer := MsgBox('Also delete the previous installation''s data?' + CrLf + CrLf +
+      'Yes: models, weights, runtimes, CLI and client settings.' + CrLf +
+      'No: keep the data and remove only the old program.', mbConfirmation, MB_YESNO);
+    OtherPurgeData := (Answer = IDYES);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  OldSetup: String;
+begin
+  Result := '';
+  NeedsRestart := False;
+  if OtherUninstaller = '' then
+    Exit;
+  if not FileExists(OtherUninstaller) then
+  begin
+    OtherUninstaller := '';
+    Exit;
+  end;
+  if OtherPurgeData and (OtherInstallDir <> '') then
+  begin
+    OldSetup := OtherInstallDir + '\payload\flashserver-setup.exe';
+    if FileExists(OldSetup) then
+      Exec(OldSetup, '--uninstall --backend native --purge-models --purge-settings --remove-cli',
+        OtherInstallDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+  if not Exec(OtherUninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', OtherInstallDir,
+      SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := 'Could not start the previous uninstaller: ' + OtherUninstaller
+  else if ResultCode <> 0 then
+    Result := 'The previous uninstaller exited with code ' + IntToStr(ResultCode);
 end;
 function SetupGetCurrentProcessId: Cardinal;
 external 'GetCurrentProcessId@kernel32.dll stdcall';
@@ -382,7 +473,7 @@ begin
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM flashcli-desktop.exe', '',
       SW_HIDE, ewWaitUntilTerminated, ResultCode);
 #endif
-    Args := '--uninstall' + GetPurgeArgs('') + CustomDistroArg('');
+    Args := '--uninstall --backend wsl' + GetPurgeArgs('') + CustomDistroArg('');
     if not Exec(ExpandConstant('{app}\payload\flashserver-setup.exe'), Args,
         ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
       MsgBox('Could not start flashserver-setup.exe.', mbError, MB_OK)

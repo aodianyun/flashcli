@@ -75,7 +75,10 @@ try {
     }
 
     if (-not $SkipWindows) {
-        Write-Host "== Windows desktop InstallSmoke =="
+        if (-not $env:FLASHCLI_WINDOWS_INSTALL_SMOKE_VM) {
+            throw "Windows desktop InstallSmoke requires FLASHCLI_WINDOWS_INSTALL_SMOKE_VM pointing at the clean Hyper-V VM; native and WSL installers are verified in clean-VM checkpoints only."
+        }
+        Write-Host "== Windows desktop InstallSmoke (clean VM: $($env:FLASHCLI_WINDOWS_INSTALL_SMOKE_VM)) =="
         & (Join-Path $Root "tests\release\windows_package.ps1") -InstallSmoke
         if ($LASTEXITCODE -ne 0) { throw "Windows desktop InstallSmoke failed" }
     }

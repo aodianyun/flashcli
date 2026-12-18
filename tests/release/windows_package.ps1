@@ -10,6 +10,8 @@
 
 param(
     [switch]$InstallSmoke,
+    [ValidateSet("both", "native", "wsl")]
+    [string]$Flavor = "both",
     [switch]$ServerOnly,
     [switch]$SkipClient,
     [string]$OutDir = "",
@@ -65,6 +67,7 @@ $RequiredAssets = @(
     "flashcli-linux-amd64",
     "flashcli-windows-amd64.exe",
     "flashserver-linux-amd64",
+    "flashserver-windows-amd64.exe",
     "flashserver-agent-windows-amd64.exe",
     "flashserver-setup-windows-amd64.exe"
 )
@@ -156,27 +159,42 @@ if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
 & (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -SkipClient:$SkipClient -OutDir $OutDir
 if ($LASTEXITCODE -ne 0) { throw "build_windows_package.ps1 failed (exit $LASTEXITCODE)" }
 
-$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
-$setup = Get-ChildItem $Out -Filter $setupName -File |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $setup) { throw "installer output not found in $OutDir" }
-if ($setup.Length -lt 5MB) { throw "installer is unexpectedly small: $($setup.Length) bytes" }
-$setupBytes = [System.IO.File]::ReadAllBytes($setup.FullName)
-if ($setupBytes[0] -ne 0x4D -or $setupBytes[1] -ne 0x5A) {
-    throw "installer is not a PE executable"
+function Test-InstallerArtifact([string]$Name) {
+    $artifact = Get-ChildItem $Out -Filter $Name -File |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $artifact) { throw "installer output not found in ${OutDir}: $Name" }
+    if ($artifact.Length -lt 5MB) { throw "installer $Name is unexpectedly small: $($artifact.Length) bytes" }
+    $bytes = [System.IO.File]::ReadAllBytes($artifact.FullName)
+    if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+        throw "installer $Name is not a PE executable"
+    }
+    $info = (Get-Item $artifact.FullName).VersionInfo
+    $text = "$($info.ProductVersion) $($info.FileVersion)"
+    if (-not ($text -match [regex]::Escape($ShortVersion))) {
+        throw "installer $Name version metadata does not contain $ShortVersion (got '$text')"
+    }
+    return [ordered]@{
+        file = $artifact
+        name = $artifact.Name
+        version = $text
+        sha256 = (Get-FileHash $artifact.FullName -Algorithm SHA256).Hash.ToLower()
+    }
 }
-$vi = (Get-Item $setup.FullName).VersionInfo
-$versionText = "$($vi.ProductVersion) $($vi.FileVersion)"
-if (-not ($versionText -match [regex]::Escape($ShortVersion))) {
-    throw "installer version metadata does not contain $ShortVersion (got '$versionText')"
-}
-$hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
 
-Write-Host "[3/3] verify published installer ..."
-Write-Host "Package: $($setup.FullName)"
-Write-Host "Size:    $($setup.Length) bytes"
-Write-Host "SHA256:  $hash"
-Write-Host "Version: $versionText"
+$nativeSetupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
+$wslSetupName = if ($ServerOnly) { "flashcli-server-setup-windows-wsl-amd64.exe" } else { "flashcli-desktop-setup-windows-wsl-amd64.exe" }
+$nativeSetup = Test-InstallerArtifact $nativeSetupName
+$wslSetup = Test-InstallerArtifact $wslSetupName
+$setup = $nativeSetup.file
+$hash = $nativeSetup.sha256
+
+Write-Host "[3/3] verify published installers ..."
+foreach ($artifact in @($nativeSetup, $wslSetup)) {
+    Write-Host "Package: $($artifact.file.FullName)"
+    Write-Host "Size:    $($artifact.file.Length) bytes"
+    Write-Host "SHA256:  $($artifact.sha256)"
+    Write-Host "Version: $($artifact.version)"
+}
 
 $EmbedName = "flashserver-embed-windows-amd64.zip"
 $EmbedPath = Join-Path $Root "dist\windows-embed\$EmbedName"
@@ -192,6 +210,8 @@ if (-not $ServerOnly) {
             "flashserver-embed-windows-amd64\flashserver-setup.exe",
             "flashserver-embed-windows-amd64\payload\flashcli-linux-amd64",
             "flashserver-embed-windows-amd64\payload\flashserver-linux-amd64",
+            "flashserver-embed-windows-amd64\payload\flashcli-windows-amd64.exe",
+            "flashserver-embed-windows-amd64\payload\flashserver-windows-amd64.exe",
             "flashserver-embed-windows-amd64\payload\flashserver-agent-windows-amd64.exe",
             "flashserver-embed-windows-amd64\install-ui.ps1"
         )) {
@@ -215,46 +235,76 @@ try {
     $setupCheck = Join-Path $GoDist "flashserver-setup-windows-amd64.exe"
     $checkOutput = & $setupCheck --check-assets --backend wsl --bin-dir $checkDir --agent 2>&1
     if ($LASTEXITCODE -ne 0) {
-        throw "setup --check-assets failed: $($checkOutput -join ' ')"
+        throw "setup --check-assets (wsl) failed: $($checkOutput -join ' ')"
     }
     if (-not (($checkOutput -join "`n") -match "assets ok:")) {
-        throw "setup --check-assets did not report success: $($checkOutput -join ' ')"
+        throw "setup --check-assets (wsl) did not report success: $($checkOutput -join ' ')"
     }
-    Write-Host "[ok] payload assets recognized by setup"
+    $nativeCheckDir = Join-Path $env:TEMP ("flashcli-native-assets-check-" + [guid]::NewGuid().ToString("N"))
+    try {
+        New-Item -ItemType Directory -Force -Path $nativeCheckDir | Out-Null
+        Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $nativeCheckDir "flashserver-setup.exe")
+        Copy-Item (Join-Path $GoDist "flashserver-agent-windows-amd64.exe") (Join-Path $nativeCheckDir "flashserver-agent.exe")
+        Copy-Item (Join-Path $GoDist "flashcli-windows-amd64.exe") (Join-Path $nativeCheckDir "flashcli.exe")
+        Copy-Item (Join-Path $GoDist "flashserver-windows-amd64.exe") (Join-Path $nativeCheckDir "flashserver.exe")
+        $nativeCheck = & $setupCheck --check-assets --backend native --bin-dir $nativeCheckDir --agent 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "setup --check-assets (native) failed: $($nativeCheck -join ' ')"
+        }
+        if (-not (($nativeCheck -join "`n") -match "assets ok:")) {
+            throw "setup --check-assets (native) did not report success: $($nativeCheck -join ' ')"
+        }
+    }
+    finally {
+        Remove-Item $nativeCheckDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "[ok] native and WSL payload assets recognized by setup"
 }
 finally {
     Remove-Item $checkDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$SmokePassed = $false
+$NativeSmokePassed = $false
+$WslSmokePassed = $false
 $HostInstallOverride = $false
 $SmokeVM = ""
 if ($env:FLASHCLI_WINDOWS_INSTALL_SMOKE_VM) { $SmokeVM = $env:FLASHCLI_WINDOWS_INSTALL_SMOKE_VM.Trim() }
 $SmokeCheckpoint = "wsl-ready-logon"
 if ($env:FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT) { $SmokeCheckpoint = $env:FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT.Trim() }
-$CleanVmSmoke = $null
+$NativeSmokeCheckpoint = "clean-no-wsl-v3"
+if ($env:FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT) { $NativeSmokeCheckpoint = $env:FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT.Trim() }
+$CleanVmSmokes = @{}
+$TargetFlavors = if ($Flavor -eq "both") { @("native", "wsl") } else { @($Flavor) }
 if ($InstallSmoke -and $SmokeVM) {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw "-InstallSmoke requires an elevated shell (installer PrivilegesRequired=admin)"
+        throw "-InstallSmoke requires an elevated shell (Hyper-V and clean VM installer verification)"
     }
-    $vmResultPath = Join-Path $env:TEMP ("flashcli-vm-install-smoke-" + [guid]::NewGuid().ToString("N") + ".json")
-    try {
-        & (Join-Path $Root "tests\release\windows-vm\scripts\run-installer-smoke.ps1") `
-            -VMName $SmokeVM -Checkpoint $SmokeCheckpoint -InstallerPath $setup.FullName `
-            -GoDist $GoDist -ClientExe $ClientExe -ServerOnly:$ServerOnly -OutputJson $vmResultPath
-        if (-not (Test-Path -LiteralPath $vmResultPath)) { throw "clean VM installer smoke produced no result: $vmResultPath" }
-        $CleanVmSmoke = Get-Content -LiteralPath $vmResultPath -Raw | ConvertFrom-Json
-        if (-not $CleanVmSmoke.ok -or -not $CleanVmSmoke.cleanup_ok) {
-            throw "clean VM installer smoke did not pass/clean up: $($CleanVmSmoke | ConvertTo-Json -Compress)"
+    foreach ($smokeFlavor in $TargetFlavors) {
+        $artifact = if ($smokeFlavor -eq "native") { $nativeSetup } else { $wslSetup }
+        $checkpoint = if ($smokeFlavor -eq "native") { $NativeSmokeCheckpoint } else { $SmokeCheckpoint }
+        $vmResultPath = Join-Path $env:TEMP ("flashcli-vm-install-smoke-" + $smokeFlavor + "-" + [guid]::NewGuid().ToString("N") + ".json")
+        try {
+            & (Join-Path $Root "tests\release\windows-vm\scripts\run-installer-smoke.ps1") `
+                -VMName $SmokeVM -Checkpoint $checkpoint -Flavor $smokeFlavor -InstallerPath $artifact.file.FullName `
+                -GoDist $GoDist -ClientExe $ClientExe -ServerOnly:$ServerOnly -OutputJson $vmResultPath
+            if (-not (Test-Path -LiteralPath $vmResultPath)) { throw "clean VM installer smoke produced no result: $vmResultPath" }
+            $result = Get-Content -LiteralPath $vmResultPath -Raw | ConvertFrom-Json
+            if (-not $result.ok -or -not $result.cleanup_ok) {
+                throw "clean VM installer smoke ($smokeFlavor) did not pass/clean up: $($result | ConvertTo-Json -Compress)"
+            }
+            $CleanVmSmokes[$smokeFlavor] = $result
+            if ($smokeFlavor -eq "native") { $NativeSmokePassed = $true } else { $WslSmokePassed = $true }
+            $HostInstallOverride = $false
+            Write-Host "[ok] $smokeFlavor install smoke passed in clean VM $SmokeVM ($checkpoint)"
         }
-        $SmokePassed = $true
-        $HostInstallOverride = $false
-        Write-Host "[ok] install smoke passed in clean VM $SmokeVM ($SmokeCheckpoint)"
+        finally {
+            Remove-Item -LiteralPath $vmResultPath -Force -ErrorAction SilentlyContinue
+        }
     }
-    finally {
-        Remove-Item -LiteralPath $vmResultPath -Force -ErrorAction SilentlyContinue
-    }
+}
+elseif ($InstallSmoke -and ($TargetFlavors -contains "native")) {
+    throw "native Windows installer smoke requires FLASHCLI_WINDOWS_INSTALL_SMOKE_VM pointing at a clean no-WSL VM/checkpoint (set FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT, default clean-no-wsl-v3); pass -Flavor wsl for the legacy host smoke"
 }
 elseif ($InstallSmoke) {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -386,7 +436,7 @@ elseif ($InstallSmoke) {
         }
         if (Test-Path $StateDir) { throw "cannot clear client state before install: $StateDir" }
         Write-Host "Installing into $InstallDir ..."
-        $proc = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
+        $proc = Start-Process -FilePath $wslSetup.file.FullName -Wait -PassThru -ArgumentList @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=",
             "/DIR=`"$InstallDir`"", "/LOG=`"$InstallerLog`""
         )
@@ -457,7 +507,7 @@ elseif ($InstallSmoke) {
         }
         $bundleWheel = Get-ChildItem (Join-Path $InstallDir "payload") -Filter "flashcli_bundle-*.whl" -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $bundleWheel) { throw "installed payload missing: flashcli_bundle-*.whl" }
-        $SmokePassed = $true
+        $WslSmokePassed = $true
     } catch {
         $SmokePrimaryError = $_
     } finally {
@@ -563,46 +613,58 @@ elseif ($InstallSmoke) {
         }
     }
     if ($null -ne $SmokePrimaryError) {
-        $SmokePassed = $false
+        $WslSmokePassed = $false
         throw $SmokePrimaryError
     }
     Write-Host "[ok] install smoke passed"
 }
 else {
-    Write-Host "[i] installer build verified; pass -InstallSmoke in an elevated shell to install it"
+    Write-Host "[i] installers build verified; pass -InstallSmoke with FLASHCLI_WINDOWS_INSTALL_SMOKE_VM for clean-VM smoke"
 }
 
-$Evidence = Join-Path $Root $(if ($ServerOnly) { "dist\windows-server-package.json" } else { "dist\windows-package.json" })
-$record = [ordered]@{
-    version = $Version
-    name = $setup.Name
-    sha256 = $hash
-    install_smoke = $SmokePassed
-    cleanup_ok = $true
-    host_install_override = [bool]($HostInstallOverride)
-    built_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-}
-if ($InstallSmoke -and $HostInstallOverride) {
-    $record["waivers"] = [ordered]@{
-        host_install_smoke = "FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1 (not clean-host release evidence)"
+function New-PackageRecord($flavor, $artifact, [bool]$smokePassed) {
+    $record = [ordered]@{
+        version = $Version
+        flavor = $flavor
+        name = $artifact.name
+        sha256 = $artifact.sha256
+        install_smoke = $smokePassed
+        cleanup_ok = $true
+        host_install_override = [bool]($HostInstallOverride)
+        built_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     }
-}
-if ($InstallSmoke -and $CleanVmSmoke) {
-    $record["clean_vm"] = [ordered]@{
-        vm = [string]$CleanVmSmoke.vm
-        checkpoint = [string]$CleanVmSmoke.checkpoint
-        cleanup_ok = [bool]$CleanVmSmoke.cleanup_ok
-        evidence_dir = [string]$CleanVmSmoke.evidence_dir
+    if ($InstallSmoke -and $HostInstallOverride) {
+        $record["waivers"] = [ordered]@{
+            host_install_smoke = "FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1 (not clean-host release evidence)"
+        }
     }
+    if ($CleanVmSmokes.ContainsKey($flavor)) {
+        $vm = $CleanVmSmokes[$flavor]
+        $record["clean_vm"] = [ordered]@{
+            flavor = $flavor
+            vm = [string]$vm.vm
+            checkpoint = [string]$vm.checkpoint
+            cleanup_ok = [bool]$vm.cleanup_ok
+            evidence_dir = [string]$vm.evidence_dir
+        }
+    }
+    return $record
 }
+
+$NativeEvidence = Join-Path $Root $(if ($ServerOnly) { "dist\windows-server-package.json" } else { "dist\windows-package.json" })
+$WslEvidence = Join-Path $Root $(if ($ServerOnly) { "dist\windows-server-wsl-package.json" } else { "dist\windows-wsl-package.json" })
+$nativeRecord = New-PackageRecord "native" $nativeSetup $NativeSmokePassed
+$wslRecord = New-PackageRecord "wsl" $wslSetup $WslSmokePassed
 if ($EmbedHash) {
-    $record.embed = [ordered]@{
+    $nativeRecord.embed = [ordered]@{
         name = $EmbedName
         sha256 = $EmbedHash
     }
 }
-[System.IO.File]::WriteAllText($Evidence, ($record | ConvertTo-Json) + "`n")
-Write-Host "Evidence: $Evidence"
+[System.IO.File]::WriteAllText($NativeEvidence, ($nativeRecord | ConvertTo-Json) + "`n")
+[System.IO.File]::WriteAllText($WslEvidence, ($wslRecord | ConvertTo-Json) + "`n")
+Write-Host "Evidence: $NativeEvidence"
+Write-Host "Evidence: $WslEvidence"
 
 Write-Host "[ok] Windows package $Version"
 exit 0

@@ -131,7 +131,8 @@
             "./internal/uv/...",
             "./internal/venv/...",
             "./internal/version/...",
-            "./internal/weights/..."
+            "./internal/weights/...",
+            "./internal/winjob/..."
           ],
           "gofmt": true
         }
@@ -220,7 +221,8 @@
             "./internal/uv/...",
             "./internal/venv/...",
             "./internal/version/...",
-            "./internal/weights/..."
+            "./internal/weights/...",
+            "./internal/winjob/..."
           ],
           "gofmt": true
         }
@@ -400,7 +402,8 @@
             "./internal/uv/...",
             "./internal/venv/...",
             "./internal/version/...",
-            "./internal/weights/..."
+            "./internal/weights/...",
+            "./internal/winjob/..."
           ],
           "gofmt": true
         }
@@ -430,6 +433,7 @@
           ],
           "go_packages": [
             "./internal/weights/...",
+            "./internal/winjob/...",
             "./internal/pythonprovision/...",
             "./internal/uv/...",
             "./internal/venv/..."
@@ -551,6 +555,7 @@
             "./internal/doctor/...",
             "./internal/gpu/...",
             "./internal/weights/...",
+            "./internal/winjob/...",
             "./internal/preflight/...",
             "./internal/system/..."
           ],
@@ -811,7 +816,8 @@
             "./internal/uv/...",
             "./internal/venv/...",
             "./internal/version/...",
-            "./internal/weights/..."
+            "./internal/weights/...",
+            "./internal/winjob/..."
           ],
           "gofmt": true,
           "commands": [
@@ -946,7 +952,8 @@
                 "dist/go/flashserver-linux-amd64",
                 "dist/go/flashcli-linux-arm64",
                 "dist/go/flashserver-linux-arm64",
-                "dist/go/flashcli-windows-amd64.exe"
+                "dist/go/flashcli-windows-amd64.exe",
+                "dist/go/flashserver-windows-amd64.exe"
               ],
               "timeout_s": 900,
               "expected_s": 300
@@ -978,7 +985,9 @@
               ],
               "outputs": [
                 "dist/windows-package.json",
+                "dist/windows-wsl-package.json",
                 "dist/windows/flashcli-desktop-setup-windows-amd64.exe",
+                "dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe",
                 "dist/windows-embed/flashserver-embed-windows-amd64.zip"
               ],
               "timeout_s": 3600,

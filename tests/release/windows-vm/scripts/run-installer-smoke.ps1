@@ -5,7 +5,8 @@
 # restored from -Checkpoint before the run and restored again afterwards.
 param(
     [Parameter(Mandatory)][string]$VMName,
-    [string]$Checkpoint = 'wsl-ready-logon',
+    [string]$Checkpoint = '',
+    [ValidateSet('native', 'wsl')][string]$Flavor = 'wsl',
     [Parameter(Mandatory)][string]$InstallerPath,
     [Parameter(Mandatory)][string]$GoDist,
     [string]$ClientExe = '',
@@ -15,6 +16,9 @@ param(
     [string]$EvidenceDir = '',
     [int]$TimeoutSec = 3600
 )
+if (-not $Checkpoint) {
+    $Checkpoint = if ($Flavor -eq 'native') { 'clean-no-wsl-v3' } else { 'wsl-ready-logon' }
+}
 
 $ErrorActionPreference = 'Stop'
 
@@ -43,19 +47,29 @@ if (-not $OutputJson) { $OutputJson = Join-Path $runEvidence 'result.json' }
 
 $expected = @{}
 $expected['payload\flashserver-setup.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-setup-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-$expected['payload\flashserver-agent.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-agent-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-$expected['payload\flashcli-linux-amd64'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashcli-linux-amd64') -Algorithm SHA256).Hash.ToLowerInvariant()
-$expected['payload\flashserver-linux-amd64'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-linux-amd64') -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($Flavor -eq 'native') {
+    $expected['payload\flashserver-agent-windows-amd64.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-agent-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+    $expected['payload\flashcli-windows-amd64.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashcli-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+    $expected['payload\flashserver-windows-amd64.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+} else {
+    $expected['payload\flashserver-agent.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-agent-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+    $expected['payload\flashcli-linux-amd64'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashcli-linux-amd64') -Algorithm SHA256).Hash.ToLowerInvariant()
+    $expected['payload\flashserver-linux-amd64'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-linux-amd64') -Algorithm SHA256).Hash.ToLowerInvariant()
+}
 if (-not $ServerOnly) {
     if (-not $ClientExe -or -not (Test-Path -LiteralPath $ClientExe)) { throw "client exe not found: $ClientExe" }
     $expected['flashcli-desktop.exe'] = (Get-FileHash -LiteralPath $ClientExe -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
-$testDistro = if ($env:FLASHCLI_TEST_WSL_INSTALLER_DISTRO) { $env:FLASHCLI_TEST_WSL_INSTALLER_DISTRO } else { 'flashserver_test_win_ubuntu24' }
+$testDistro = if ($Flavor -eq 'wsl') {
+    if ($env:FLASHCLI_TEST_WSL_INSTALLER_DISTRO) { $env:FLASHCLI_TEST_WSL_INSTALLER_DISTRO } else { 'flashserver_test_win_ubuntu24' }
+} else {
+    ''
+}
 if ($testDistro -eq 'flashserver_ubuntu') {
     throw 'FLASHCLI_TEST_WSL_INSTALLER_DISTRO must not be the host runtime distro flashserver_ubuntu'
 }
-if (-not $RootfsPath) {
+if ($Flavor -eq 'wsl' -and -not $RootfsPath) {
     $candidate = Join-Path $env:FLASHCLI_TEST_WSL_ROOT 'rootfs\noble-server-cloudimg-amd64-root.tar.xz'
     if (-not $env:FLASHCLI_TEST_WSL_ROOT) { $candidate = 'D:\WSL\rootfs\noble-server-cloudimg-amd64-root.tar.xz' }
     if (Test-Path -LiteralPath $candidate) { $RootfsPath = $candidate }
@@ -66,7 +80,8 @@ $guestExit = 1
 $guestLog = ''
 $cleanupErrors = @()
 $guestConfigPath = 'C:\flashcli-test\installer-smoke-config.json'
-$guestInstallerPath = 'C:\flashcli-test\installer\flashcli-desktop-setup-windows-amd64.exe'
+$installerLeaf = Split-Path $InstallerPath -Leaf
+$guestInstallerPath = "C:\flashcli-test\installer\$installerLeaf"
 $guestRootfs = 'C:\flashcli-test\ubuntu-rootfs.tar.xz'
 $installId = [guid]::NewGuid().ToString('N').Substring(0, 8)
 $guestInstallDir = "C:\flashcli-test\installer-smoke-$installId"
@@ -80,6 +95,7 @@ try {
     Start-Sleep -Seconds 5
 
     $config = [ordered]@{
+        flavor = $Flavor
         installer = $guestInstallerPath
         installer_sha256 = $installerSha
         install_dir = $guestInstallDir
@@ -98,7 +114,7 @@ try {
             Invoke-Command -Session $session -ScriptBlock {
                 New-Item -ItemType Directory -Force -Path 'C:\flashcli-test\installer' | Out-Null
             }
-            $needRootfs = -not (Invoke-Command -Session $session -ArgumentList $guestRootfs -ScriptBlock {
+            $needRootfs = $Flavor -eq 'wsl' -and -not (Invoke-Command -Session $session -ArgumentList $guestRootfs -ScriptBlock {
                 param($p) Test-Path -LiteralPath $p
             })
             Copy-Item -ToSession $session -LiteralPath $InstallerPath -Destination $guestInstallerPath -Force
@@ -150,6 +166,7 @@ finally {
 $cleanupOk = ($cleanupErrors.Count -eq 0)
 $record = [ordered]@{
     ok = ($null -eq $smokeError -and $guestExit -eq 0)
+    flavor = $Flavor
     vm = $VMName
     checkpoint = $Checkpoint
     installer_sha256 = $installerSha

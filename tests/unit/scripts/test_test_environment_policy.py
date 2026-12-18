@@ -50,6 +50,35 @@ def test_install_smoke_wrapper_uses_disposable_22_04_and_cleanup() -> None:
     assert 'Ubuntu-22.04" -or' in text
     assert "finally {" in text
     assert "linuxSmokeStarted" in text
+    assert "FLASHCLI_WINDOWS_INSTALL_SMOKE_VM" in text
+
+
+def test_windows_package_builds_both_installer_flavors() -> None:
+    text = _read("tests/release/windows_package.ps1")
+    assert "flashcli-desktop-setup-windows-amd64.exe" in text
+    assert "flashcli-desktop-setup-windows-wsl-amd64.exe" in text
+    assert "windows-wsl-package.json" in text
+    assert "clean-no-wsl-v3" in text
+    assert "wsl-ready-logon" in text
+    assert "native Windows installer smoke requires FLASHCLI_WINDOWS_INSTALL_SMOKE_VM" in text
+    smoke = _read("tests/release/windows-vm/scenarios/11-installer-smoke.ps1")
+    assert "$flavor -eq 'native'" in smoke
+    assert "must not touch WSL" in smoke
+    assert "native runtime, current-user logon entry, and autostart marker" in smoke
+    assert "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" in smoke or "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" in smoke
+
+
+def test_windows_installers_offer_cross_flavor_uninstall() -> None:
+    native = _read("installer/windows/flashcli-native.iss")
+    wsl = _read("installer/windows/flashcli-desktop.iss")
+    assert "PrivilegesRequired=lowest" in native
+    assert "{localappdata}\\Programs\\flashcli-server" in native
+    assert "OtherNativeProductInstalled" in native
+    assert "FindOtherFlavor" in native
+    assert "FindNativeFlavor" in wsl
+    assert "PrepareToInstall" in wsl
+    assert "--backend native --purge-models --purge-settings --remove-cli" in wsl
+    assert "--backend wsl --purge-models --purge-settings --purge-distro --remove-cli" in native
 
 
 def test_test_fixtures_separate_cache_from_mutable_home() -> None:

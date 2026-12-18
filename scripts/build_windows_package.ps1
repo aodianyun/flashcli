@@ -134,6 +134,7 @@ if (-not $SkipGo) {
         Build-Go "linux" $arch "flashserver-setup" "flashserver-setup-linux-$arch"
     }
     Build-Go "windows" "amd64" "flashcli" "flashcli-windows-amd64.exe"
+    Build-Go "windows" "amd64" "flashserver" "flashserver-windows-amd64.exe"
     Build-Go "windows" "amd64" "flashserver-setup" "flashserver-setup-windows-amd64.exe"
     Build-Go "windows" "amd64" "flashserver-agent" "flashserver-agent-windows-amd64.exe"
 
@@ -141,6 +142,7 @@ if (-not $SkipGo) {
         "flashcli-linux-amd64",
         "flashcli-linux-arm64",
         "flashcli-windows-amd64.exe",
+        "flashserver-windows-amd64.exe",
         "flashserver-linux-amd64",
         "flashserver-linux-arm64",
         "flashserver-agent-linux-amd64",
@@ -179,7 +181,13 @@ if (-not $ServerOnly) {
     try {
         New-Item -ItemType Directory -Force -Path $Payload | Out-Null
         Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $EmbedRoot "flashserver-setup.exe")
-        foreach ($name in @("flashcli-linux-amd64", "flashserver-linux-amd64", "flashserver-agent-windows-amd64.exe")) {
+        foreach ($name in @(
+            "flashcli-linux-amd64",
+            "flashserver-linux-amd64",
+            "flashcli-windows-amd64.exe",
+            "flashserver-windows-amd64.exe",
+            "flashserver-agent-windows-amd64.exe"
+        )) {
             Copy-Item (Join-Path $GoDist $name) (Join-Path $Payload $name)
         }
         . (Join-Path $PSScriptRoot "bundle_wheel.ps1")
@@ -194,7 +202,8 @@ if (-not $ServerOnly) {
         @"
 flashserver embed $Version (Windows amd64)
 
-1. Run: .\flashserver-setup.exe --backend wsl --bin-dir .\payload --agent
+1. Native Windows (default): .\flashserver-setup.exe --backend native --bin-dir .\payload --agent
+   Windows + WSL:          .\flashserver-setup.exe --backend wsl --bin-dir .\payload --agent
 2. Read %LOCALAPPDATA%\flashcli-desktop\agent\control.json for the control endpoint.
 3. Optional UI is under ui/.
 "@ | Set-Content -Encoding ascii (Join-Path $EmbedRoot "README.txt")
@@ -211,15 +220,20 @@ flashserver embed $Version (Windows amd64)
     }
 }
 
-$setupName = if ($ServerOnly) { "flashcli-server-setup-windows-amd64.exe" } else { "flashcli-desktop-setup-windows-amd64.exe" }
 $resolvedOut = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
-$setup = Get-ChildItem $resolvedOut -Filter $setupName -File |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $setup) { throw "installer output not found in $OutDir" }
-
-$hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
-Write-Host ""
-Write-Host "Package: $($setup.FullName)"
-Write-Host "Size:    $($setup.Length) bytes"
-Write-Host "SHA256:  $hash"
+$setupNames = if ($ServerOnly) {
+    @("flashcli-server-setup-windows-amd64.exe", "flashcli-server-setup-windows-wsl-amd64.exe")
+} else {
+    @("flashcli-desktop-setup-windows-amd64.exe", "flashcli-desktop-setup-windows-wsl-amd64.exe")
+}
+foreach ($setupName in $setupNames) {
+    $setup = Get-ChildItem $resolvedOut -Filter $setupName -File |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $setup) { throw "installer output not found in $OutDir`: $setupName" }
+    $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
+    Write-Host ""
+    Write-Host "Package: $($setup.FullName)"
+    Write-Host "Size:    $($setup.Length) bytes"
+    Write-Host "SHA256:  $hash"
+}
 exit 0

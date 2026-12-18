@@ -3,7 +3,9 @@
 # The host stages the real Inno Setup installer plus C:\flashcli-test\
 # installer-smoke-config.json and runs this script through Invoke-GuestScript
 # (interactive elevated vagrant task). It installs silently, verifies progress,
-# payload hashes, WSL runtime/Agent health, then uninstalls and proves cleanup.
+# payload hashes, runtime/Agent health, then uninstalls and proves cleanup.
+# The config flavor selects native Windows or Windows + WSL verification; the
+# native path never invokes wsl.exe.
 $ErrorActionPreference = 'Stop'
 
 $configPath = 'C:\flashcli-test\installer-smoke-config.json'
@@ -16,6 +18,7 @@ $installer = [string]$cfg.installer
 $installerSha = ([string]$cfg.installer_sha256).ToLowerInvariant()
 $installDir = [string]$cfg.install_dir
 $installerLog = [string]$cfg.installer_log
+$flavor = if ([string]$cfg.flavor) { [string]$cfg.flavor } else { 'wsl' }
 $testDistro = [string]$cfg.test_distro
 $rootfs = [string]$cfg.rootfs
 $expected = @{}
@@ -36,7 +39,7 @@ function Get-DistroNames {
 function Stop-AgentProcesses {
     for ($i = 0; $i -lt 20; $i++) {
         $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-            ($_.Name -eq 'flashserver-agent.exe') -or
+            ($_.Name -in @('flashserver-agent.exe', 'flashserver.exe')) -or
             (($_.Name -in @('powershell.exe', 'wscript.exe')) -and $_.CommandLine -and
                 ($_.CommandLine -match 'flashserver-agent\.(ps1|vbs)'))
         })
@@ -48,8 +51,12 @@ function Stop-AgentProcesses {
     }
 }
 
-if ((Get-DistroNames) -contains $testDistro) {
-    throw "test distro $testDistro is already registered in the clean checkpoint"
+if ($flavor -eq 'wsl') {
+    if ((Get-DistroNames) -contains $testDistro) {
+        throw "test distro $testDistro is already registered in the clean checkpoint"
+    }
+} elseif ($flavor -ne 'native') {
+    throw "unknown installer smoke flavor: $flavor"
 }
 if (Get-NetTCPConnection -LocalPort 8790 -State Listen -ErrorAction SilentlyContinue) {
     throw 'port 8790 is already in use before installer smoke'
@@ -59,11 +66,16 @@ foreach ($tn in @('flashserver-agent', 'flashserver-wsl')) {
         throw "scheduled task $tn already exists before installer smoke"
     }
 }
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$preRun = (Get-ItemProperty -Path $runKey -Name 'flashserver-agent' -ErrorAction SilentlyContinue).'flashserver-agent'
+if ($preRun) { throw "HKCU Run entry flashserver-agent already exists before installer smoke: $preRun" }
 
-$env:FLASHCLI_SETUP_DISTRO = $testDistro
-if ($rootfs -and (Test-Path -LiteralPath $rootfs)) {
-    $env:FLASHCLI_SETUP_DISTRO_ROOTFS = $rootfs
-    "using local rootfs: $rootfs"
+if ($flavor -eq 'wsl') {
+    $env:FLASHCLI_SETUP_DISTRO = $testDistro
+    if ($rootfs -and (Test-Path -LiteralPath $rootfs)) {
+        $env:FLASHCLI_SETUP_DISTRO_ROOTFS = $rootfs
+        "using local rootfs: $rootfs"
+    }
 }
 
 $smokeError = $null
@@ -74,7 +86,7 @@ try {
     if (Test-Path -LiteralPath $installerLog) { Remove-Item -LiteralPath $installerLog -Force }
     Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'flashcli-desktop') -Recurse -Force -ErrorAction SilentlyContinue
 
-    "Installing into $installDir ..."
+    "Installing into $installDir ($flavor) ..."
     $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=',
         "/DIR=`"$installDir`"", "/LOG=`"$installerLog`""
@@ -101,22 +113,62 @@ try {
     }
     if (-not $health -or $health.status -ne 'ok') { throw "runtime health check failed: $apiUrl/health" }
 
-    $distro = 'flashserver_ubuntu'
-    $distroFile = Join-Path $env:LOCALAPPDATA 'flashcli-desktop\distro.txt'
-    if (Test-Path -LiteralPath $distroFile) {
-        $distro = (Get-Content -LiteralPath $distroFile -Raw).Trim()
+    $stateDir = Join-Path $env:LOCALAPPDATA 'flashcli-desktop'
+    if ($flavor -eq 'native') {
+        $configPath = Join-Path $stateDir 'config.json'
+        if (-not (Test-Path -LiteralPath $configPath)) { throw "missing native config: $configPath" }
+        if (Test-Path -LiteralPath (Join-Path $stateDir 'distro.txt')) {
+            throw 'native installer unexpectedly wrote WSL distro ownership marker distro.txt'
+        }
+        if ($installerLogText -match 'wsl\.exe') {
+            throw 'native installer log mentions wsl.exe; the native flavor must not touch WSL'
+        }
+        if (Get-ScheduledTask -TaskName 'flashserver-agent' -ErrorAction SilentlyContinue) {
+            throw 'native installer created an ONLOGON scheduled task; the no-admin per-user logon entry is required'
+        }
+        $runValue = (Get-ItemProperty -Path $runKey -Name 'flashserver-agent' -ErrorAction SilentlyContinue).'flashserver-agent'
+        if (-not $runValue) { throw 'native installer did not register the current-user HKCU logon entry' }
+        if ($runValue -notmatch 'flashserver-agent\.vbs') {
+            throw "native logon entry does not launch the hidden agent wrapper: $runValue"
+        }
+        $marker = Join-Path $env:USERPROFILE '.flashcli\flashserver\autostart'
+        if (-not (Test-Path -LiteralPath $marker)) { throw "missing native autostart marker: $marker" }
+        if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne 'enabled') {
+            throw 'native autostart marker is not enabled after install'
+        }
+        $daemon = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -eq 'flashserver.exe'
+        })
+        if ($daemon.Count -eq 0) { throw 'native flashserver.exe daemon is not running' }
+        if (-not (Get-Process -Name 'flashserver-agent' -ErrorAction SilentlyContinue)) {
+            throw 'native flashserver-agent.exe process is not running'
+        }
+        '[ok] native runtime, current-user logon entry, and autostart marker are active'
     }
-    if ($distro -ne $testDistro) {
-        throw "installer used WSL distro '$distro', expected '$testDistro'"
+    else {
+        $distro = 'flashserver_ubuntu'
+        $distroFile = Join-Path $stateDir 'distro.txt'
+        if (Test-Path -LiteralPath $distroFile) {
+            $distro = (Get-Content -LiteralPath $distroFile -Raw).Trim()
+        }
+        if ($distro -ne $testDistro) {
+            throw "installer used WSL distro '$distro', expected '$testDistro'"
+        }
+        if (Test-Path -LiteralPath (Join-Path $stateDir 'config.json')) {
+            throw 'WSL installer unexpectedly wrote a native Windows config.json'
+        }
+
+        $state = (& "$env:SystemRoot\System32\wsl.exe" -d $distro -u root systemctl is-active flashserver 2>&1 | Out-String).Trim()
+        if ($state -ne 'active') { throw "runtime service flashserver is not active in WSL: $state" }
     }
 
-    $state = (& "$env:SystemRoot\System32\wsl.exe" -d $distro -u root systemctl is-active flashserver 2>&1 | Out-String).Trim()
-    if ($state -ne 'active') { throw "runtime service flashserver is not active in WSL: $state" }
-
-    $control = Join-Path $env:LOCALAPPDATA 'flashcli-desktop\agent\control.json'
+    $control = Join-Path $stateDir 'agent\control.json'
     for ($i = 0; $i -lt 30 -and -not (Test-Path -LiteralPath $control); $i++) { Start-Sleep -Seconds 1 }
     if (-not (Test-Path -LiteralPath $control)) { throw "missing control endpoint: $control" }
     $ctl = Get-Content -LiteralPath $control -Raw | ConvertFrom-Json
+    if ($ctl.backend -and $ctl.backend -ne $flavor) {
+        throw "Agent control file reports backend '$($ctl.backend)', expected '$flavor'"
+    }
     $runtimeStatus = Invoke-RestMethod -Uri "$($ctl.control_url)/v1/runtime/status" `
         -Headers @{ 'X-Flashcli-Token' = $ctl.token } -TimeoutSec 10
     if ($runtimeStatus.state -ne 'ready') {
@@ -155,11 +207,13 @@ finally {
         if (Test-Path -LiteralPath $installDir) { $cleanupErrors += "install dir still present: $installDir" }
     }
     Stop-AgentProcesses
-    & "$env:SystemRoot\System32\wsl.exe" --terminate $testDistro 2>&1 | Out-Null
-    & "$env:SystemRoot\System32\wsl.exe" --unregister $testDistro 2>&1 | Out-Null
-    Start-Sleep -Seconds 2
-    if ((Get-DistroNames) -contains $testDistro) {
-        $cleanupErrors += "test distro still registered: $testDistro"
+    if ($flavor -eq 'wsl') {
+        & "$env:SystemRoot\System32\wsl.exe" --terminate $testDistro 2>&1 | Out-Null
+        & "$env:SystemRoot\System32\wsl.exe" --unregister $testDistro 2>&1 | Out-Null
+        Start-Sleep -Seconds 2
+        if ((Get-DistroNames) -contains $testDistro) {
+            $cleanupErrors += "test distro still registered: $testDistro"
+        }
     }
     foreach ($tn in @('flashserver-agent', 'flashserver-wsl')) {
         $task = Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
@@ -177,6 +231,17 @@ finally {
         $cleanupErrors += 'firewall rule still present: FlashServer models'
     }
     $stateDir = Join-Path $env:LOCALAPPDATA 'flashcli-desktop'
+    if ($installed -and (Test-Path -LiteralPath (Join-Path $stateDir 'config.json'))) {
+        $cleanupErrors += 'uninstaller left native config.json behind'
+    }
+    if ($installed -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.flashcli\flashserver\autostart'))) {
+        $cleanupErrors += 'uninstaller left native autostart marker behind'
+    }
+    $remainingRun = (Get-ItemProperty -Path $runKey -Name 'flashserver-agent' -ErrorAction SilentlyContinue).'flashserver-agent'
+    if ($installed -and $remainingRun) {
+        $cleanupErrors += 'uninstaller left HKCU logon entry behind'
+        Remove-ItemProperty -Path $runKey -Name 'flashserver-agent' -ErrorAction SilentlyContinue
+    }
     for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $stateDir); $i++) {
         Remove-Item -LiteralPath $stateDir -Recurse -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $stateDir) { Start-Sleep -Milliseconds 300 }
@@ -189,8 +254,8 @@ finally {
     if (Get-NetTCPConnection -LocalPort 8790 -State Listen -ErrorAction SilentlyContinue) {
         $cleanupErrors += 'port 8790 still listening after cleanup'
     }
-    if (Get-Process -Name 'flashserver-agent' -ErrorAction SilentlyContinue) {
-        $cleanupErrors += 'process still running: flashserver-agent.exe'
+    if (Get-Process -Name 'flashserver-agent', 'flashserver' -ErrorAction SilentlyContinue) {
+        $cleanupErrors += 'flashserver process still running after cleanup'
     }
 }
 
