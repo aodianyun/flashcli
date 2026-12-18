@@ -329,6 +329,26 @@ logs, WinGet logs, progress files, recovery records).
 `clean-no-wsl-v3`) and `-PreflightCheckpoint` selects the pristine checkpoint
 (default `clean-no-wsl-v2`) used by scenario 03.
 
+### Clean VM installer smoke (release evidence)
+
+The real Windows installer smoke can run inside the disposable VM while the
+host still builds the installer and runs `gate` normally:
+
+```powershell
+$env:FLASHCLI_WINDOWS_INSTALL_SMOKE_VM = 'FLASHTEST-VHD'
+$env:FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT = 'wsl-ready-logon'  # default
+python scripts/test.py install_smoke
+```
+
+The host copies the built installer and expected payload hashes into the
+guest, runs `scenarios/11-installer-smoke.ps1` (real silent install, progress
+assertions, runtime/Agent/payload checks, uninstall, and cleanup), and restores
+the checkpoint afterwards. `dist/windows-package.json` records
+`host_install_override: false` and a `clean_vm` block; do not set
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE` for clean evidence. The host may use the
+local Ubuntu rootfs at `D:\WSL\rootfs\noble-server-cloudimg-amd64-root.tar.xz`
+if the checkpoint does not already stage it.
+
 `all` runs scenarios 01–08. Scenario 09 is opt-in because the Evaluation image
 ships Microsoft App Installer as a Windows system component:
 `Remove-AppxPackage` fails with `0x80070032`, so the "no App Installer" premise

@@ -328,10 +328,18 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
    `-InstallSmoke`（`install_smoke=true`），校验 payload 哈希以及可观察的安装器进度。
    如果门禁是在独立 worktree 跑的，先在 `main` 上执行 `bash scripts/build_go.sh` 让
    本 worktree 有 `dist/go`（或让步骤自行构建）；`release_go.sh` 最终仍会从源码重建
-   发布资产。干净主机验收可使用 `tests/release/windows-vm/README.zh-CN.md` 中的
-   Hyper-V 可复现环境（无 WSL、无既有 FlashServer），它按场景矩阵运行，属于可选验收，
-   不在自动门禁内。产物与 `dist/windows-package.json` 证据才是上传对象；
-   `release_go.sh` 会拒绝缺失、不匹配或未做安装验证的证据。
+   发布资产。干净主机发布证据可在运行 `install_smoke`/`release` 前设置
+   `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD`（可选
+   `FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT=wsl-ready-logon`，也是默认值）：
+   宿主仍负责构建与校验安装包，随后 `run-installer-smoke.ps1` 恢复一次性 Hyper-V
+   checkpoint，把安装包复制进 guest，运行 `scenarios/11-installer-smoke.ps1`（真实
+   安装、进度断言、运行时/Agent/payload 校验、卸载与清理），最后再次恢复 checkpoint。
+   生成的 `dist/windows-package.json` 会记录 `host_install_override: false` 和
+   `clean_vm` 信息；干净证据不得设置 `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`。`gate` 仍按
+   常规在原生 Windows 主机和 WSL 上运行；只有 `install_smoke` 需要 clean VM。
+   `tests/release/windows-vm/README.zh-CN.md` 中的 Hyper-V 可复现环境还用于运行安装器
+   场景矩阵。产物与 `dist/windows-package.json` 证据才是上传对象；`release_go.sh`
+   会拒绝缺失、不匹配或未做安装验证的证据。
 
    两个主机各自构建完成后，合并为一个版本目录（CLI 二进制 + 桌面/embed 包 + 证据）：
 

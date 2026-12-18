@@ -524,9 +524,9 @@ are required by default and `--skip-gpu` is the explicit, recorded waiver).
 | PY-2 | Done | `Scripts\python.exe` for bundle venvs; `py -3.x` preferred then `python` discovery; `pythonprovision` Windows triplets, root layout, file-existence executable check, symlink skip; mirror script requires Linux 10 + Windows x86_64 (9 assets for tag `20260602`: 3.10 aarch64 Windows is not published). |
 | PY-3 | Done | uv resolves `win_amd64`/`win_arm64` wheels, writes `uv.exe`, supports the Windows GitHub zip fallback, and does not force `UV_LINK_MODE=hardlink` on Windows. Real Windows run provisioned uv 0.13.15 from the PyPI index. |
 | PY-4 | Done | Python infer accepts `windows`, finds `nvidia-smi` via `%SystemRoot%\System32`, parses `CUDA UMD Version:`/`CUDA Version:`; Go `doctor` resolves `py -3.x`; `venv.TorchIndex` uses the detected CUDA tag. Verified host key `sm89-cu130-windows-x86_64-py311` on Windows. |
-| PY-5 | Done | `.pyd` naming/validation/probe/load in Go + Python, Windows DLL directory registration (`os.add_dll_directory` + child `PATH`), ELF host-ABI skip on Windows, cross-OS extension skip; tests added. |
-| PY-6 | Done (verified on RTX 3060) | Python activation discovers/preloads Windows CUDA DLLs (`cudart64_*`/`cublas64_*`/`cublasLt64_*`, runtime/substrate, `torch/lib`, `nvidia/*/bin`, `CUDA_PATH\bin`) with actionable errors; Go `cuda.Ensure` no-op on Windows. Verified on 2026-12-18 on a native Windows RTX 3060 host (SM86, Python 3.12, CUDA 130) with FlashHub `xym/OmniVoice:1.0.3`: the full bundle validates, the PowerShell-free Windows cell loads the real FlashRT PE extensions (`.so` filename and `.pyd` filename both go through `ExtensionFileLoader`), `run` produced a 10.40 s 24 kHz WAV at accuracy 0.99/seed 42 (RTF 0.174, peak alloc 2564 MiB), and `serve` `/health` + `/v1/audio/speech` returned the identical WAV SHA256. |
-| PY-7 | Partial | Shared pack/verify/manifest scripts are `.pyd`/Windows-aware (and `pack_bundle.sh` accepts `--os-name/--arch`); existing `bundles/` stay Linux-only with their POSIX build scripts, and the dedicated Windows bundle example + MSVC/clang-cl FlashRT `.pyd` build flow remain to be added later. |
+| PY-5 | Done | `.pyd` naming/validation/probe/load in Go + Python, Windows DLL directory registration (`os.add_dll_directory` + child `PATH`), ELF host-ABI skip on Windows, cross-OS extension skip; `bundle validate` now rejects `.so` in Windows cells and `.pyd` in Unix cells; tests added. |
+| PY-6 | Done (verified on RTX 3060, packaging corrected) | Python activation discovers/preloads Windows CUDA DLLs (`cudart64_*`/`cublas64_*`/`cublasLt64_*`, runtime/substrate, `torch/lib`, `nvidia/*/bin`, `CUDA_PATH\bin`) with actionable errors; Go `cuda.Ensure` no-op on Windows. Verified on 2026-12-18 on a native Windows RTX 3060 host (SM86, Python 3.12, CUDA 130). The packaging audit found the initial `xym/OmniVoice:1.0.3` Windows cell carried PE images with `.so` names (violating the `.pyd` extension rule) and pycache in the working copy; the corrected 48-file bundle (4 environment cells, Windows `.pyd` names, Python-source-only `flash_rt/`, no `__pycache__`/`.pyc`) passes full `bundle validate`, `run` (10.40 s 24 kHz WAV, accuracy 0.99/seed 42, RTF 0.168, peak 2564 MiB) and `serve` `/health` + `/v1/audio/speech` with identical WAV SHA256 plus TTS negative checks. Evidence: `dist/acceptance/omnivoice-3060-compliant-20261218/`. FlashHub `1.0.3` still needs the bundle owner to republish this corrected tree. |
+| PY-7 | Partial | Shared pack/verify/manifest scripts are `.pyd`/Windows-aware (and `pack_bundle.sh` accepts `--os-name/--arch`); the shared validators now enforce OS-matching `.so`/`.pyd` extensions; existing `bundles/` stay Linux-only with their POSIX build scripts, and the dedicated Windows bundle example + MSVC/clang-cl FlashRT `.pyd` build flow remain to be added later. |
 | PY-8 | Done | Platform-aware unit tests, Windows `.pyd`/DLL/uv/provision/venv tests, and native Windows E2E (`e2e/windows`: `flashcli run` + `serve` through real `Scripts\python.exe`, local bundle venv, `/health`) run through the Windows variants of `dev`/`heavy`/`gate`. |
 | PY-9 | Done | `scripts/build_go.sh` builds `flashcli-windows-amd64.exe`; `scripts/release_go.sh` stages and uploads it in every full release; `selfupdate.AssetName` uses `.exe`; `flashcli upgrade` swaps a running Windows `.exe` via `.old` backup with next-launch cleanup; docs and release tests updated. |
 | PY-10 | Done | Windows `native-abi` (loader/CLI errors) and `native-exec` (`nativeexec.Start`) fail closed with explicit unsupported errors; tests assert this. |
@@ -553,19 +553,26 @@ skipped with `steps_resumed` recorded); `--with-wsl` aggregation and Linux
 release fail-closed behavior are covered by runner tests and WSL verification.
 Ubuntu 22.04 package build (amd64 + arm64) and the Linux amd64 install smoke
 have been exercised; the new test standard now requires that build/install smoke
-run in a dedicated disposable 22.04 test distro/VM with full cleanup. The 3060 OmniVoice verification used the full published
-`xym/OmniVoice:1.0.3` bundle tree; `flashcli bundle validate` passes on that
-tree. A FlashHub pull cache only downloads the selected environment, so
-`bundle validate` on the cache directory reports the other declared
+run in a dedicated disposable 22.04 test distro/VM with full cleanup. The 3060
+OmniVoice packaging audit and corrected-tree re-run are recorded in `PY-6`
+above (`dist/acceptance/omnivoice-3060-compliant-20261218/compliance.json` and
+`summary.json`). A FlashHub pull cache only downloads the selected environment,
+so `bundle validate` on the cache directory reports the other declared
 environments as missing entry files; validate the full bundle source tree
 instead. The clean Windows VM matrix (FLASHTEST-VHD, checkpoints
 `clean-no-wsl-v2`/`clean-no-wsl-v3`/`installed-logon`/`wsl-ready-logon`) passes
 scenarios 01-08 on 2026-12-18 (`01` uses the baseline-prerequisite v3 checkpoint,
 `03` uses pristine v2 for the unresolved-recovery guard, `06` verifies safe
-import-preservation on cancellation). Windows `install_smoke` from the host is
-still recorded with the documented `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`
-non-clean-evidence waiver; clean Windows release-gate evidence without that
-waiver, desktop app flow coverage, and the PR into `dev` remain follow-ups.
+import-preservation on cancellation). Windows `install_smoke` now supports the
+clean VM via `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD` (checkpoint
+`wsl-ready-logon`): the host builds and verifies the installer, the guest runs
+real install/progress/Agent/health/payload/cleanup checks, and
+`dist/windows-package.json` records `install_smoke=true`,
+`cleanup_ok=true`, `host_install_override=false` plus `clean_vm` metadata. The
+old host path with `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` remains a development
+fallback/non-clean waiver. `gate` stays on the native Windows host and WSL.
+Desktop app flow coverage, the final fresh all-platform `release` for the new
+HEAD, and the PR into `dev` remain follow-ups.
 
 ## 11. Repository bundle Windows support matrix (2026-12-18)
 
@@ -587,8 +594,8 @@ ported incrementally without adding model-specific logic to the Go host.
 | `qwen3_8b_nvfp4` | Python engine, `sm120-cu130-linux-x86_64-py312` | Linux-only (not claimed) | Same as `qwen36_27b_nvfp4` |
 | `qwen3_vl_8b_nvfp4` | Python engine, `sm120-cu130-linux-x86_64-py312` | Linux-only (not claimed) | Same, plus vision dependency wheel audit |
 | `wan22` | Python engine, `sm120-cu130-linux-x86_64-py310` | Linux-only (not claimed) | Windows FlashRT cell, Python 3.10/3.12 wheel audit, POSIX build script |
-| `xym/OmniVoice:1.0.3` (external, not in `bundles/`) | Python engine, `sm86-cu130-windows-x86_64-py312` (+ Linux envs) | **Verified on RTX 3060 Windows** (2026-12-18) | None for the Windows SM86 cell; source remains owned by the bundle repository |
+| `xym/OmniVoice:1.0.3` (external, not in `bundles/`) | Python engine, `sm86-cu130-windows-x86_64-py312` (+ Linux envs) | **Verified on RTX 3060 Windows after packaging correction** (2026-12-18) | Windows SM86 cell now uses `.pyd` names and has no pycache; FlashHub `1.0.3` still needs the owner to republish the corrected tree |
 
 Verification for the external OmniVoice Windows cell is recorded in section 10;
-its `.so`-named PE extensions and `.pyd` extensions both load through the
-Windows `ExtensionFileLoader` path.
+the corrected tree passes the generic/TTS packaging checklist and the shared
+`bundle validate` OS-extension rule.

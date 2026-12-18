@@ -409,12 +409,22 @@ tests; never use it for a real release.
    plus observable installer progress. If the gate ran in a separate worktree,
    run `bash scripts/build_go.sh` on `main` first so `dist/go` exists here (or
    let the step build it); `release_go.sh` rebuilds published assets from source
-   anyway. For a clean-host check (no WSL, no prior FlashServer), the
-   reproducible Hyper-V harness in `tests/release/windows-vm/README.md` runs the
-   scenario matrix against a disposable Windows guest; it is an opt-in
-   acceptance run, not part of the automated gate. The result and
-   `dist/windows-package.json` are upload artifacts; `release_go.sh` rejects a
-   missing, mismatched, or smoke-less record.
+   anyway. For clean-host release evidence, set
+   `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD` (and optionally
+   `FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT=wsl-ready-logon`, the default)
+   before running `install_smoke`/`release`: the host still builds and verifies
+   the installer, then `run-installer-smoke.ps1` restores the disposable Hyper-V
+   checkpoint, copies the installer into the guest, runs
+   `scenarios/11-installer-smoke.ps1` (real install, progress assertions,
+   runtime/Agent/payload checks, uninstall and cleanup), and restores the
+   checkpoint again. The resulting `dist/windows-package.json` records
+   `host_install_override: false` and a `clean_vm` block; do not set
+   `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE` for clean evidence. `gate` remains on the
+   native Windows host and WSL as usual; only `install_smoke` needs the clean
+   VM. The reproducible Hyper-V harness in `tests/release/windows-vm/README.md`
+   also runs the installer scenario matrix against the disposable Windows
+   guest. The result and `dist/windows-package.json` are upload artifacts;
+   `release_go.sh` rejects a missing, mismatched, or smoke-less record.
 
    After all hosts have built their packages, assemble one versioned release
    directory (CLI binaries + desktop/embed packages + evidence):

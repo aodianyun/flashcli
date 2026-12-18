@@ -301,6 +301,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-acceptance.ps1
 `-CleanCheckpoint` 选择带基线前置组件的 checkpoint（默认 `clean-no-wsl-v3`），
 `-PreflightCheckpoint` 选择场景 03 使用的原始 checkpoint（默认 `clean-no-wsl-v2`）。
 
+### Clean VM 安装器 smoke（发布证据）
+
+真实的 Windows 安装器 smoke 可以在一次性 VM 中运行，宿主仍负责构建安装包并按常规
+运行 `gate`：
+
+```powershell
+$env:FLASHCLI_WINDOWS_INSTALL_SMOKE_VM = 'FLASHTEST-VHD'
+$env:FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT = 'wsl-ready-logon'  # 默认值
+python scripts/test.py install_smoke
+```
+
+宿主会把构建好的安装包和期望的 payload 哈希复制进 guest，运行
+`scenarios/11-installer-smoke.ps1`（真实静默安装、进度断言、运行时/Agent/payload
+校验、卸载与清理），随后恢复 checkpoint。`dist/windows-package.json` 会记录
+`host_install_override: false` 与 `clean_vm` 信息；干净证据不得设置
+`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`。若 checkpoint 尚未暂存 rootfs，宿主可使用
+`D:\WSL\rootfs\noble-server-cloudimg-amd64-root.tar.xz`。
+
 `all` 只运行 01–08。09 为可选项：评估版把 Microsoft App Installer 作为 Windows
 系统组件，`Remove-AppxPackage` 返回 `0x80070032`，无法建立“无 App Installer”
 前提；无 WinGet 回退由 01a/01b 覆盖（内置 App Installer 1.21 签名无效）。
