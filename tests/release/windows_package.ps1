@@ -347,8 +347,17 @@ if ($InstallSmoke) {
     $InstallerStarted = $false
     $SmokePrimaryError = $null
     try {
-        Write-Host "Installing into $InstallDir ..."
         $InstallerStarted = $true
+        # The backup above lets us present the installer a clean client state:
+        # an existing host distro.txt would make Setup refuse to adopt the
+        # dedicated test distro, and a live agent wrapper would hold files open.
+        Stop-FlashserverAgentProcesses
+        for ($i = 0; $i -lt 20 -and (Test-Path $StateDir); $i++) {
+            Remove-Item $StateDir -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path $StateDir) { Start-Sleep -Milliseconds 300 }
+        }
+        if (Test-Path $StateDir) { throw "cannot clear client state before install: $StateDir" }
+        Write-Host "Installing into $InstallDir ..."
         $proc = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=",
             "/DIR=`"$InstallDir`"", "/LOG=`"$InstallerLog`""
@@ -436,6 +445,7 @@ if ($InstallSmoke) {
             Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
             if (Test-Path $InstallDir) { $cleanupErrors += "install dir still present: $InstallDir" }
         }
+        Stop-FlashserverAgentProcesses
         & wsl.exe --terminate $TestDistro 2>&1 | Out-Null
         & wsl.exe --unregister $TestDistro 2>&1 | Out-Null
         $remaining = @(& wsl.exe --list --quiet 2>$null | ForEach-Object { ($_ -replace "`0", "").Trim() } | Where-Object { $_ })
