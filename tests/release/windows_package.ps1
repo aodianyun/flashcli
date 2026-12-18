@@ -228,7 +228,35 @@ finally {
 
 $SmokePassed = $false
 $HostInstallOverride = $false
-if ($InstallSmoke) {
+$SmokeVM = ""
+if ($env:FLASHCLI_WINDOWS_INSTALL_SMOKE_VM) { $SmokeVM = $env:FLASHCLI_WINDOWS_INSTALL_SMOKE_VM.Trim() }
+$SmokeCheckpoint = "wsl-ready-logon"
+if ($env:FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT) { $SmokeCheckpoint = $env:FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT.Trim() }
+$CleanVmSmoke = $null
+if ($InstallSmoke -and $SmokeVM) {
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw "-InstallSmoke requires an elevated shell (installer PrivilegesRequired=admin)"
+    }
+    $vmResultPath = Join-Path $env:TEMP ("flashcli-vm-install-smoke-" + [guid]::NewGuid().ToString("N") + ".json")
+    try {
+        & (Join-Path $Root "tests\release\windows-vm\scripts\run-installer-smoke.ps1") `
+            -VMName $SmokeVM -Checkpoint $SmokeCheckpoint -InstallerPath $setup.FullName `
+            -GoDist $GoDist -ClientExe $ClientExe -ServerOnly:$ServerOnly -OutputJson $vmResultPath
+        if (-not (Test-Path -LiteralPath $vmResultPath)) { throw "clean VM installer smoke produced no result: $vmResultPath" }
+        $CleanVmSmoke = Get-Content -LiteralPath $vmResultPath -Raw | ConvertFrom-Json
+        if (-not $CleanVmSmoke.ok -or -not $CleanVmSmoke.cleanup_ok) {
+            throw "clean VM installer smoke did not pass/clean up: $($CleanVmSmoke | ConvertTo-Json -Compress)"
+        }
+        $SmokePassed = $true
+        $HostInstallOverride = $false
+        Write-Host "[ok] install smoke passed in clean VM $SmokeVM ($SmokeCheckpoint)"
+    }
+    finally {
+        Remove-Item -LiteralPath $vmResultPath -Force -ErrorAction SilentlyContinue
+    }
+}
+elseif ($InstallSmoke) {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw "-InstallSmoke requires an elevated shell (installer PrivilegesRequired=admin)"
@@ -557,6 +585,14 @@ $record = [ordered]@{
 if ($InstallSmoke -and $HostInstallOverride) {
     $record["waivers"] = [ordered]@{
         host_install_smoke = "FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1 (not clean-host release evidence)"
+    }
+}
+if ($InstallSmoke -and $CleanVmSmoke) {
+    $record["clean_vm"] = [ordered]@{
+        vm = [string]$CleanVmSmoke.vm
+        checkpoint = [string]$CleanVmSmoke.checkpoint
+        cleanup_ok = [bool]$CleanVmSmoke.cleanup_ok
+        evidence_dir = [string]$CleanVmSmoke.evidence_dir
     }
 }
 if ($EmbedHash) {
