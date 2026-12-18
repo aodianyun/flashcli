@@ -29,14 +29,16 @@ def _so_basename_to_module_name(filename: str, *, env_key: str | None = None) ->
     return logical_native_module_name(filename, env_key=env_key)
 
 
-def _load_extension_from_path(path: Path, module_name: str) -> Any:
-    path = path.resolve()
-    if os.name == "nt":
-        from flashcli_bundle.windows_runtime import ensure_windows_dll_dirs
+def _extension_spec(path: Path, module_name: str, *, windows: bool | None = None) -> Any:
+    """Build the import spec for a native extension.
 
-        ensure_windows_dll_dirs(extra=[path.parent, path.parent / "substrate"])
-    spec = None
-    if path.suffix.lower() == ".pyd":
+    Windows Python only puts ``.pyd`` in ``EXTENSION_SUFFIXES``. Published
+    FlashRT bundles may keep the cross-platform ``.so`` filename for the same
+    PE image, so on Windows both suffixes must go through ExtensionFileLoader.
+    """
+    if windows is None:
+        windows = os.name == "nt"
+    if windows or path.suffix.lower() == ".pyd":
         try:
             from importlib.machinery import ExtensionFileLoader
 
@@ -44,10 +46,20 @@ def _load_extension_from_path(path: Path, module_name: str) -> Any:
             spec = importlib.util.spec_from_file_location(
                 module_name, str(path), loader=loader
             )
+            if spec is not None and spec.loader is not None:
+                return spec
         except Exception:  # noqa: BLE001 - fall back to suffix-based loader
-            spec = None
-    if spec is None:
-        spec = importlib.util.spec_from_file_location(module_name, path)
+            pass
+    return importlib.util.spec_from_file_location(module_name, path)
+
+
+def _load_extension_from_path(path: Path, module_name: str) -> Any:
+    path = path.resolve()
+    if os.name == "nt":
+        from flashcli_bundle.windows_runtime import ensure_windows_dll_dirs
+
+        ensure_windows_dll_dirs(extra=[path.parent, path.parent / "substrate"])
+    spec = _extension_spec(path, module_name)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Cannot load native module from {path}")
     try:

@@ -49,6 +49,24 @@ def test_pyd_artifact_naming_and_discovery(tmp_path: Path) -> None:
     assert native_mod.runtime_has_native_artifacts(cell)
 
 
+def test_windows_extension_spec_accepts_pyd_and_so(tmp_path: Path) -> None:
+    from importlib.machinery import ExtensionFileLoader
+
+    for suffix in (".pyd", ".so"):
+        path = tmp_path / f"flash_rt_kernels-v1.2.0-{WIN_ENV}{suffix}"
+        path.write_bytes(b"x")
+        spec = native_mod._extension_spec(path, "flash_rt_kernels", windows=True)
+        assert spec is not None and isinstance(spec.loader, ExtensionFileLoader)
+        assert spec.origin == str(path)
+
+
+def test_extension_spec_matches_host_platform_for_so(tmp_path: Path) -> None:
+    path = tmp_path / f"flash_rt_kernels-v1.2.0-{WIN_ENV}.so"
+    path.write_bytes(b"x")
+    spec = native_mod._extension_spec(path, "flash_rt_kernels")
+    assert spec is not None and spec.loader is not None
+
+
 def test_validate_runtime_cell_accepts_pyd(tmp_path: Path) -> None:
     cell = tmp_path / "runtime" / WIN_ENV
     cell.mkdir(parents=True)
