@@ -23,21 +23,17 @@ type Step struct {
 }
 
 // Detect inspects the current host.
-func Detect(ctx context.Context) Env {
-	env := Env{OS: runtime.GOOS, Arch: runtime.GOARCH}
-	if env.OS == "windows" {
-		env.WSL = detectWSLAvailable(ctx)
-	}
-	return env
+func Detect(_ context.Context) Env {
+	// Detection is deliberately platform-only: the default Windows backend is
+	// native and must never probe or require WSL. The WSL backend checks its
+	// own prerequisites when selected explicitly.
+	return Env{OS: runtime.GOOS, Arch: runtime.GOARCH}
 }
 
 // EffectiveBackend resolves auto to the platform default.
 func EffectiveBackend(env Env, requested string) string {
 	if requested != "" && requested != "auto" {
 		return requested
-	}
-	if env.OS == "windows" {
-		return "wsl"
 	}
 	return "native"
 }
@@ -47,8 +43,17 @@ func Plan(env Env, backend string) ([]Step, error) {
 	backend = EffectiveBackend(env, backend)
 	switch backend {
 	case "native":
+		if env.OS == "windows" {
+			return []Step{
+				{Name: "install", Description: "install flashcli and flashserver binaries for the current user"},
+				{Name: "configure", Description: "write per-user flashserver config and client API URL"},
+				{Name: "agent", Description: "install the per-user logon control agent"},
+				{Name: "start", Description: "start the control agent and flashserver"},
+				{Name: "health", Description: "check local flashserver health"},
+			}, nil
+		}
 		if env.OS != "linux" {
-			return nil, fmt.Errorf("native backend is only available on Linux")
+			return nil, fmt.Errorf("native backend is only available on Linux and Windows")
 		}
 		return []Step{
 			{Name: "install", Description: "install flashcli and flashserver binaries"},

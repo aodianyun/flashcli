@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -21,6 +22,12 @@ type Status struct {
 // Check inspects the requested capabilities. python is the bundle venv
 // interpreter, or empty when the venv has not been prepared yet.
 func Check(ctx context.Context, requires []string, python string) ([]Status, error) {
+	return checkFor(ctx, requires, python, runtime.GOOS, exec.LookPath)
+}
+
+// checkFor checks capabilities for explicit host facts and an injectable tool
+// resolver. Shared contract tests use it for both Windows and Linux layouts.
+func checkFor(ctx context.Context, requires []string, python, goos string, lookPath func(string) (string, error)) ([]Status, error) {
 	caps, err := Parse(requires)
 	if err != nil {
 		return nil, err
@@ -29,7 +36,7 @@ func Check(ctx context.Context, requires []string, python string) ([]Status, err
 	for _, cap := range caps {
 		switch cap {
 		case CCompiler:
-			tool := firstTool("cc", "gcc", "clang")
+			tool := firstToolWith(lookPath, compilerToolNamesFor(cap, goos)...)
 			out = append(out, Status{
 				Capability: cap,
 				Checked:    true,
@@ -37,7 +44,7 @@ func Check(ctx context.Context, requires []string, python string) ([]Status, err
 				Detail:     tool,
 			})
 		case CXXCompiler:
-			tool := firstTool("c++", "g++", "clang++")
+			tool := firstToolWith(lookPath, compilerToolNamesFor(cap, goos)...)
 			out = append(out, Status{
 				Capability: cap,
 				Checked:    true,
@@ -78,9 +85,30 @@ func Missing(statuses []Status) []Capability {
 	return out
 }
 
+func compilerToolNames(cap Capability) []string {
+	return compilerToolNamesFor(cap, runtime.GOOS)
+}
+
+func compilerToolNamesFor(cap Capability, goos string) []string {
+	if goos == "windows" {
+		if cap == CXXCompiler {
+			return []string{"cl", "clang-cl", "clang++", "g++", "c++"}
+		}
+		return []string{"cl", "clang-cl", "clang", "gcc", "cc"}
+	}
+	if cap == CXXCompiler {
+		return []string{"c++", "g++", "clang++"}
+	}
+	return []string{"cc", "gcc", "clang"}
+}
+
 func firstTool(names ...string) string {
+	return firstToolWith(exec.LookPath, names...)
+}
+
+func firstToolWith(lookPath func(string) (string, error), names ...string) string {
 	for _, name := range names {
-		if path, err := exec.LookPath(name); err == nil {
+		if path, err := lookPath(name); err == nil {
 			return path
 		}
 	}
@@ -88,11 +116,16 @@ func firstTool(names ...string) string {
 }
 
 func checkPythonHeaders(ctx context.Context, python string) (bool, string) {
-	const script = `import json, sysconfig
+	return checkPythonHeadersWith(ctx, python, func(ctx context.Context, python string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, python, "-c", `import json, sysconfig
 p = sysconfig.get_paths()
-print(json.dumps({"include": p.get("include", ""), "platinclude": p.get("platinclude", "")}))`
-	cmd := exec.CommandContext(ctx, python, "-c", script)
-	out, err := cmd.Output()
+print(json.dumps({"include": p.get("include", ""), "platinclude": p.get("platinclude", "")}))`)
+		return cmd.Output()
+	})
+}
+
+func checkPythonHeadersWith(ctx context.Context, python string, output func(context.Context, string) ([]byte, error)) (bool, string) {
+	out, err := output(ctx, python)
 	if err != nil {
 		return false, "cannot query sysconfig include paths"
 	}

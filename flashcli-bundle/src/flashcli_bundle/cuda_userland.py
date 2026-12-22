@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from flashcli_bundle.errors import CudaUserlandError
@@ -38,6 +39,12 @@ _PRELOAD_BY_FAMILY: dict[str, tuple[str, ...]] = {
 _PIP_PACKAGES_BY_FAMILY: dict[str, tuple[str, ...]] = {
     "12": ("nvidia-cublas-cu12", "nvidia-cuda-runtime-cu12"),
     "13": ("nvidia-cublas>=13,<14", "nvidia-cuda-runtime>=13,<14"),
+}
+
+# Windows CUDA runtime DLLs (preload cublasLt before cublas).
+_WINDOWS_DLLS_BY_FAMILY: dict[str, tuple[str, ...]] = {
+    "12": ("cublasLt64_12.dll", "cublas64_12.dll", "cudart64_12.dll"),
+    "13": ("cublasLt64_13.dll", "cublas64_13.dll", "cudart64_13.dll"),
 }
 
 
@@ -119,7 +126,7 @@ def prepend_ld_library_path(dirs: list[Path]) -> list[Path]:
     if not dirs:
         return []
     existing: list[Path] = []
-    for p in os.environ.get("LD_LIBRARY_PATH", "").split(":"):
+    for p in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep):
         if not p.strip():
             continue
         try:
@@ -128,10 +135,10 @@ def prepend_ld_library_path(dirs: list[Path]) -> list[Path]:
             existing.append(Path(p))
     added: list[Path] = []
     for d in reversed(dirs):  # keep *dirs* order at the front
-        if d not in existing:
+        if d.resolve() not in existing and d not in existing:
             existing.insert(0, d)
             added.append(d)
-    os.environ["LD_LIBRARY_PATH"] = ":".join(str(p) for p in existing)
+    os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(str(p) for p in existing)
     return added
 
 
@@ -167,9 +174,9 @@ def _soname_loadable_in_python(python: Path, soname: str) -> bool:
     lib_dirs = nvidia_lib_dirs(python)
     env = os.environ.copy()
     if lib_dirs:
-        prefix = ":".join(str(d) for d in lib_dirs)
+        prefix = os.pathsep.join(str(d) for d in lib_dirs)
         prev = env.get("LD_LIBRARY_PATH", "")
-        env["LD_LIBRARY_PATH"] = f"{prefix}:{prev}" if prev else prefix
+        env["LD_LIBRARY_PATH"] = f"{prefix}{os.pathsep}{prev}" if prev else prefix
     abs_path = find_soname_file(python, soname)
     script = (
         "import ctypes, sys\n"
@@ -257,6 +264,7 @@ def ensure_cuda_userland_libs(
     cuda_tag: str,
     quiet: bool = False,
     install: bool = True,
+    runtime_dir: Path | None = None,
 ) -> None:
     """Make libcublas/libcudart for *cuda_tag* loadable in this process.
 
@@ -266,6 +274,15 @@ def ensure_cuda_userland_libs(
     """
     skip = os.environ.get("FLASHCLI_SKIP_CUDA_USERLAND", "").strip().lower()
     if skip in ("1", "true", "yes", "on"):
+        return
+    if os.name == "nt" or sys.platform == "win32":
+        _ensure_cuda_userland_windows(
+            python=python,
+            cuda_tag=cuda_tag,
+            quiet=quiet,
+            install=install,
+            runtime_dir=runtime_dir,
+        )
         return
 
     sonames = cuda_sonames_for_tag(cuda_tag)
@@ -318,6 +335,126 @@ def ensure_cuda_userland_libs(
         print(f"[ok] CUDA userland ready for cu{cuda_tag}: {', '.join(sonames)}")
 
 
+def _windows_dll_dirs(python: Path, runtime_dir: Path | None = None) -> list[Path]:
+    from flashcli_bundle.windows_runtime import candidate_dll_dirs
+
+    return candidate_dll_dirs(
+        python=python,
+        runtime_dir=runtime_dir,
+        purelib=site_packages_root(python),
+    )
+
+
+def _windows_find_dll(dirs: list[Path], name: str) -> Path | None:
+    lower = name.lower()
+    for d in dirs:
+        candidate = d / name
+        if candidate.is_file():
+            return candidate
+        try:
+            for entry in d.iterdir():
+                if entry.is_file() and entry.name.lower() == lower:
+                    return entry
+        except OSError:
+            continue
+    return None
+
+
+def _cdll_loadable(path: Path) -> bool:
+    try:
+        import ctypes
+
+        ctypes.CDLL(str(path))
+        return True
+    except OSError:
+        return False
+
+
+def _ensure_cuda_userland_windows(
+    *,
+    python: Path,
+    cuda_tag: str,
+    quiet: bool,
+    install: bool,
+    runtime_dir: Path | None = None,
+) -> None:
+    """Ensure Windows CUDA runtime DLLs are discoverable and loadable."""
+    family = cuda_runtime_family(cuda_tag)
+    names = _WINDOWS_DLLS_BY_FAMILY.get(family)
+    if not names:
+        return
+    from flashcli_bundle.windows_runtime import prepend_path, register_dll_dirs
+
+    def refresh() -> list[Path]:
+        dirs = _windows_dll_dirs(python, runtime_dir)
+        register_dll_dirs(dirs)
+        prepend_path(dirs)
+        return dirs
+
+    def missing(dirs: list[Path]) -> list[str]:
+        out: list[str] = []
+        for name in names:
+            path = _windows_find_dll(dirs, name)
+            if path is None or not _cdll_loadable(path):
+                out.append(name)
+        return out
+
+    dirs = refresh()
+    still = missing(dirs)
+    if not still:
+        if not quiet:
+            print(f"[ok] CUDA userland ready for cu{cuda_tag}: {', '.join(names)}")
+        return
+    if install:
+        packages = cuda_pip_packages_for_tag(cuda_tag)
+        if packages:
+            if not quiet:
+                print(
+                    f"CUDA userland missing ({', '.join(still)}) for cu{cuda_tag} — "
+                    f"installing into bundle venv: {' '.join(packages)}"
+                )
+            try:
+                _pip_install(python, packages, quiet=quiet)
+            except subprocess.CalledProcessError as exc:
+                raise CudaUserlandError(
+                    _windows_missing_msg(cuda_tag, still, python, dirs)
+                    + f"\n  pip install failed (exit {exc.returncode})."
+                ) from exc
+            dirs = refresh()
+            still = missing(dirs)
+    if still:
+        raise CudaUserlandError(
+            _windows_missing_msg(cuda_tag, still, python, dirs, installed=install)
+        )
+    if not quiet:
+        print(f"[ok] CUDA userland ready for cu{cuda_tag}: {', '.join(names)}")
+
+
+def _windows_missing_msg(
+    cuda_tag: str,
+    missing: list[str],
+    python: Path,
+    dirs: list[Path],
+    *,
+    installed: bool = False,
+) -> str:
+    family = cuda_runtime_family(cuda_tag)
+    toolkit = "13.x" if family == "13" else "12.x"
+    searched = "\n".join(f"    - {d}" for d in dirs) or "    (none)"
+    lines = [
+        f"Missing CUDA runtime DLLs for cu{cuda_tag} on Windows: {', '.join(missing)}",
+        f"  Bundle venv: {python}",
+        f"  Searched: \n{searched}",
+        f"  Need CUDA {toolkit} runtime DLLs. Recommended: ship matching DLLs in the "
+        "bundle runtime cell (substrate/) or install a matching CUDA Toolkit and set CUDA_PATH.",
+        "  Alternatively reinstall the bundle venv with matching torch/CUDA wheels.",
+    ]
+    if installed:
+        lines.append("  DLLs were installed/found but could not be loaded — check dependencies and PATH.")
+    lines.append("  Skip auto-install: FLASHCLI_SKIP_CUDA_USERLAND=1")
+    return "\n".join(lines)
+
+
 def ensure_cuda_userland_for_bundle(
     bundle: BundleManifest,
     *,
@@ -325,11 +462,16 @@ def ensure_cuda_userland_for_bundle(
     gpu: GpuInfo | None = None,
     quiet: bool = False,
     install: bool = True,
+    runtime_dir: Path | None = None,
 ) -> str:
     """Resolve artifact CUDA tag and ensure matching userland libs. Returns cuda_tag."""
     tag = resolve_artifact_cuda_tag(bundle, gpu=gpu)
     ensure_cuda_userland_libs(
-        python=python, cuda_tag=tag, quiet=quiet, install=install
+        python=python,
+        cuda_tag=tag,
+        quiet=quiet,
+        install=install,
+        runtime_dir=runtime_dir,
     )
     return tag
 

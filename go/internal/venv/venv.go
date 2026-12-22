@@ -647,8 +647,13 @@ func TorchIndex(m *manifest.Manifest) string {
 		// installed, but changing it here would rebuild existing bundle venvs.
 		return torchIndexForTag(detectCudaTag())
 	}
-	if info := preflight.DetectGPU(); info != nil && strings.EqualFold(info.Vendor, "amd") {
-		return preflight.TorchIndexForRuntime("amd", info.RuntimeTag)
+	if info := preflight.DetectGPU(); info != nil {
+		if strings.EqualFold(info.Vendor, "amd") {
+			return preflight.TorchIndexForRuntime("amd", info.RuntimeTag)
+		}
+		if strings.TrimSpace(info.CudaTag) != "" {
+			return torchIndexForTag(info.CudaTag)
+		}
 	}
 	return torchIndexForTag(detectCudaTag())
 }
@@ -709,7 +714,21 @@ func ResolveBasePython(abi string) (string, error) {
 		}
 		return "", fmt.Errorf("FLASHCLI_BASE_PYTHON=%s is not Python %s (python_abi=%s)", v, want, abi)
 	}
-	for _, name := range []string{"python" + want, "python" + abi[1:], "python3"} {
+	names := []string{"python" + want, "python" + abi[1:], "python3"}
+	if stdruntime.GOOS == "windows" {
+		// Resolve the py launcher first; bare python may be a Store stub.
+		if py, err := exec.LookPath("py"); err == nil {
+			out, oerr := exec.Command(py, "-"+want, "-c", "import sys; print(sys.executable)").Output()
+			if oerr == nil {
+				path := strings.TrimSpace(string(out))
+				if path != "" && pythonMatches(path, abi) {
+					return path, nil
+				}
+			}
+		}
+		names = append([]string{"python"}, names...)
+	}
+	for _, name := range names {
 		if path, err := exec.LookPath(name); err == nil && pythonMatches(path, abi) {
 			return path, nil
 		}

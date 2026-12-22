@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -77,7 +76,7 @@ func TestUpgradeRequiresChecksumUnlessInsecure(t *testing.T) {
 
 func TestUpgradePinsInstalledVersion(t *testing.T) {
 	payload := []byte("#!/bin/sh\necho hi\n")
-	asset := selfupdate.AssetName(goruntime.GOOS, goruntime.GOARCH)
+	asset := selfupdate.HostAssetName()
 	sums := fmt.Sprintf("%s  %s\n", sha256hex(payload), asset)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

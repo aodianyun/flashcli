@@ -51,3 +51,9 @@ func (w *signalWatch) close() {
 	}
 	signal.Stop(w.ch)
 }
+
+// exitCodeForSignal is the shell convention for "died from signal N". It is a
+// pure mapping shared by the Unix adapter and the OS-neutral contract tests.
+func exitCodeForSignal(s syscall.Signal) int {
+	return 128 + int(s)
+}

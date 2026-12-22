@@ -217,6 +217,12 @@ def check_bundle_execution_versions(bundle: BundleManifest) -> None:
         )
 
 
+def _is_absolute_native_path(path: str) -> bool:
+    if path.startswith("/") or path.startswith("\\\\"):
+        return True
+    return len(path) >= 3 and path[0].isalpha() and path[1] == ":" and path[2] in "/\\"
+
+
 def _validate_native_exec_native(cap: str, native: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     command = native.get("command")
@@ -228,7 +234,7 @@ def _validate_native_exec_native(cap: str, native: dict[str, Any]) -> list[str]:
     if transport not in ("stdio", "http"):
         errors.append(f"entry.{cap}.native.transport must be 'stdio' or 'http', got {transport!r}")
     cwd = str(native.get("cwd", "bundle")).strip() or "bundle"
-    if cwd != "bundle" and not cwd.startswith("/"):
+    if cwd != "bundle" and not _is_absolute_native_path(cwd):
         errors.append(f"entry.{cap}.native.cwd must be 'bundle' or an absolute path, got {cwd!r}")
     return errors
 

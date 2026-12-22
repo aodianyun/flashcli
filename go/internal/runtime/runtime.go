@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/paths"
@@ -38,14 +40,95 @@ func canonicalPath(p string) string {
 			s = filepath.Join(home, s[2:])
 		}
 	}
+	s = normalizeLocalPathFor(runtime.GOOS, s)
 	abs, err := filepath.Abs(s)
 	if err != nil {
 		return s
 	}
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
-		return real
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		real = abs
 	}
-	return abs
+	// Go's EvalSymlinks resolves POSIX symlinks but may leave a Windows
+	// directory junction (reparse point) as the link path. os.Readlink does
+	// resolve those junctions, so follow any remaining link chain explicitly.
+	for i := 0; i < 16; i++ {
+		target, err := os.Readlink(real)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(real), target)
+		}
+		target = filepath.Clean(target)
+		if next, err := filepath.EvalSymlinks(target); err == nil {
+			target = next
+		}
+		if target == real {
+			break
+		}
+		real = target
+	}
+	return real
+}
+
+// normalizeLocalPathFor lexically normalizes a local path for explicit host OS
+// facts. POSIX paths use '/' as the only separator; Windows paths accept both
+// '/' and '\' and preserve drive, UNC, and device volume prefixes.
+func normalizeLocalPathFor(goos, p string) string {
+	if goos == "windows" {
+		return cleanWindowsLocalPath(p)
+	}
+	return path.Clean(p)
+}
+
+func cleanWindowsLocalPath(p string) string {
+	s := strings.ReplaceAll(p, "/", `\`)
+	if s == "" {
+		return "."
+	}
+	volLen := windowsVolumeLen(s)
+	vol, rest := s[:volLen], s[volLen:]
+	if rest == "" {
+		if volLen > 1 && strings.HasPrefix(vol, `\\`) {
+			return vol
+		}
+		return s + "."
+	}
+	cleaned := path.Clean(strings.ReplaceAll(rest, `\`, "/"))
+	return vol + strings.ReplaceAll(cleaned, "/", `\`)
+}
+
+// windowsVolumeLen returns the length of the leading Windows volume prefix
+// (drive letter, UNC host/share, or device component) after separators have
+// been normalized to '\'.
+func windowsVolumeLen(s string) int {
+	switch {
+	case len(s) >= 2 && s[1] == ':':
+		return 2
+	case len(s) == 0 || s[0] != '\\':
+		return 0
+	case len(s) >= 8 && strings.EqualFold(s[:8], `\\?\UNC\`):
+		return uncVolumeLen(s, 8)
+	case len(s) >= 8 && strings.EqualFold(s[:8], `\\.\UNC\`):
+		return uncVolumeLen(s, 8)
+	case len(s) >= 2 && s[1] == '\\':
+		return uncVolumeLen(s, 2)
+	}
+	return 0
+}
+
+func uncVolumeLen(s string, prefixLen int) int {
+	count := 0
+	for i := prefixLen; i < len(s); i++ {
+		if s[i] == '\\' {
+			count++
+			if count == 2 {
+				return i
+			}
+		}
+	}
+	return len(s)
 }
 
 func safeName(name string) string {
@@ -70,9 +153,22 @@ func Dir(runtimeID string) string {
 func VenvDir(runtimeID string) string  { return filepath.Join(Dir(runtimeID), "venv") }
 func FingerprintPath(id string) string { return filepath.Join(Dir(id), ".venv-fingerprint") }
 
-// VenvPython returns the venv interpreter path (python3 preferred).
+// VenvPython returns the venv interpreter path (python3 preferred on Unix,
+// Scripts\python.exe on Windows).
 func VenvPython(runtimeID string) (string, error) {
+	return venvPythonFor(runtime.GOOS, runtimeID)
+}
+
+// venvPythonFor selects the interpreter layout for explicit host OS facts.
+func venvPythonFor(goos, runtimeID string) (string, error) {
 	root := VenvDir(runtimeID)
+	if goos == "windows" {
+		candidate := filepath.Join(root, "Scripts", "python.exe")
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, nil
+		}
+		return "", os.ErrNotExist
+	}
 	for _, name := range []string{"python3", "python"} {
 		candidate := filepath.Join(root, "bin", name)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {

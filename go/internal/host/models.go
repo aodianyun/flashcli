@@ -323,38 +323,6 @@ func runtimeSize(runtimeID string) int64 {
 	return bytes
 }
 
-// Storage returns unique allocated disk usage for the local cache areas.
-// Hardlinked files are counted once across all areas.
-func Storage() []Area {
-	items := []struct {
-		name string
-		path string
-	}{
-		{"bundles", paths.Bundles()},
-		{"models", paths.Models()},
-		{"runtimes", paths.Runtimes()},
-		{"cache", filepath.Join(paths.Home(), "cache")},
-		{"tools", filepath.Join(paths.Home(), "tools")},
-		{"python", filepath.Join(paths.Home(), "python")},
-	}
-	bytes := map[string]int64{}
-	seen := map[fileKey]bool{}
-	for _, item := range items {
-		bytes[item.name] = dirUsage(item.path, seen)
-	}
-	cacheRoot := filepath.Join(paths.Home(), "cache")
-	return []Area{
-		{Name: "bundles", Path: filepath.ToSlash(paths.Bundles()), Bytes: bytes["bundles"]},
-		{Name: "models", Path: filepath.ToSlash(paths.Models()), Bytes: bytes["models"]},
-		{Name: "runtimes", Path: filepath.ToSlash(paths.Runtimes()), Bytes: bytes["runtimes"]},
-		{
-			Name:  "cache",
-			Path:  filepath.ToSlash(cacheRoot),
-			Bytes: bytes["cache"] + bytes["tools"] + bytes["python"],
-		},
-	}
-}
-
 // StorageForDevice is Storage plus an informational rollup row for model cache
 // entries that are not visible to the current device. The rollup bytes are
 // already included in bundles/models/runtimes; clients must not add the row to
@@ -768,35 +736,6 @@ func dirSize(root string) int64 {
 		if info, err := d.Info(); err == nil {
 			total += info.Size()
 		}
-		return nil
-	})
-	return total
-}
-
-type fileKey struct {
-	dev uint64
-	ino uint64
-}
-
-// dirUsage sums allocated bytes while counting each inode only once. Hardlinked
-// files (uv cache <-> runtimes) would otherwise be double-counted across areas.
-func dirUsage(root string, seen map[fileKey]bool) int64 {
-	var total int64
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		if key, ok := fileKeyFor(info); ok {
-			if seen[key] {
-				return nil
-			}
-			seen[key] = true
-		}
-		total += allocatedBytes(info)
 		return nil
 	})
 	return total

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,18 +19,22 @@ import (
 // uv backend and checks reuse.
 func TestUVVenvIntegration(t *testing.T) {
 	base := ""
-	for _, name := range []string{"python3.12", "python3"} {
+	for _, name := range []string{"python3.12", "python3", "python"} {
 		if p, err := exec.LookPath(name); err == nil {
 			base = p
 			break
 		}
 	}
 	if base == "" {
-		t.Fatal("live profile requires python3")
+		t.Fatal("live profile requires a Python 3 interpreter on PATH")
 	}
+	abiOut, err := exec.Command(base, "-c", "import sys; print(f'{sys.version_info[0]}{sys.version_info[1]:02d}')").Output()
+	if err != nil {
+		t.Fatalf("probe base Python ABI: %v", err)
+	}
+	abi := strings.TrimSpace(string(abiOut))
 	ctx := context.Background()
 	var uvBin string
-	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		uvBin, err = uv.Ensure(ctx, true, true)
 		if err == nil {
@@ -57,7 +62,7 @@ func TestUVVenvIntegration(t *testing.T) {
 	t.Setenv("FLASHCLI_BUNDLE_PIP_SPEC", specDir+"[infer]")
 
 	m := &manifest.Manifest{Name: "uvtest", Root: t.TempDir(), Raw: map[string]any{
-		"python_abi":          "312",
+		"python_abi":          abi,
 		"python_dependencies": map[string]any{"pip": []any{}},
 	}}
 	py, err := Ensure(ctx, "uvtest-local", m, Options{Quiet: true, NoAutoInstall: true, BasePython: base})

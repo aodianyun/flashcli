@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -468,13 +469,8 @@ func TestSyncBundleSweepPreservesConcurrentDownloadTemp(t *testing.T) {
 	activePayload := []byte("active payload")
 	activeStarted := make(chan struct{}, 1)
 	releaseActive := make(chan struct{})
-	defer func() {
-		select {
-		case <-releaseActive:
-		default:
-			close(releaseActive)
-		}
-	}()
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseActive) }) }
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -482,7 +478,10 @@ func TestSyncBundleSweepPreservesConcurrentDownloadTemp(t *testing.T) {
 			w.Header().Set("Content-Length", fmt.Sprint(len(activePayload)))
 			_, _ = w.Write(activePayload[:1])
 			w.(http.Flusher).Flush()
-			activeStarted <- struct{}{}
+			select {
+			case activeStarted <- struct{}{}:
+			default:
+			}
 			<-releaseActive
 			_, _ = w.Write(activePayload[1:])
 		case "/index":
@@ -500,10 +499,23 @@ func TestSyncBundleSweepPreservesConcurrentDownloadTemp(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer srv.Close()
+	// Always unblock the active handler before Close waits on it, including
+	// after an assertion failure (t.Fatalf exits via runtime.Goexit).
+	defer func() {
+		release()
+		srv.Close()
+	}()
 
 	bundleDir := t.TempDir()
 	client := testDownloadClient(srv.Client())
+	// The active download is intentionally held open while SyncBundle runs;
+	// generous attempt limits keep scheduler/CPU contention from turning the
+	// held response into a retry.
+	client.policy.connectTimeout = 5 * time.Second
+	client.policy.headerTimeout = 5 * time.Second
+	client.policy.noProgress = 30 * time.Second
+	client.policy.attemptTimeout = 30 * time.Second
+	client.policy.maxAttempts = 1
 	activeDest := filepath.Join(bundleDir, "weights", "model.bin")
 	activeResult := make(chan error, 1)
 	go func() {
@@ -542,7 +554,7 @@ func TestSyncBundleSweepPreservesConcurrentDownloadTemp(t *testing.T) {
 	if _, err := os.Stat(matches[0]); err != nil {
 		t.Fatalf("SyncBundle removed active temporary file: %v", err)
 	}
-	close(releaseActive)
+	release()
 	if err := <-activeResult; err != nil {
 		t.Fatalf("concurrent DownloadFile: %v", err)
 	}

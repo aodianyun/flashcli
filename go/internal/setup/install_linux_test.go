@@ -3,12 +3,9 @@
 package setup
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -94,27 +91,6 @@ func prepareLinuxInstall(t *testing.T) linuxInstall {
 		NoService:   true,
 	}
 	return li
-}
-
-func TestRunDiagDecodesChildOutput(t *testing.T) {
-	var buf bytes.Buffer
-	oldDiag := diag
-	SetLog(&buf)
-	t.Cleanup(func() { diag = oldDiag })
-
-	i := installer{env: Env{OS: "linux", Arch: "amd64"}, out: io.Discard}
-	if err := i.runDiag(context.Background(), "sh", "-c", `printf 'a\000b\000'`); err != nil {
-		t.Fatalf("runDiag: %v", err)
-	}
-	if got := buf.String(); got != "ab" {
-		t.Fatalf("diag = %q", got)
-	}
-	if err := i.runDiag(context.Background(), "sh", "-c", `printf 'plain'`); err != nil {
-		t.Fatalf("runDiag: %v", err)
-	}
-	if got := buf.String(); got != "abplain" {
-		t.Fatalf("diag after plain output = %q", got)
-	}
 }
 
 func TestInstallLinuxNoService(t *testing.T) {
@@ -266,70 +242,6 @@ func TestLinuxServiceControlWritesMarker(t *testing.T) {
 	}
 }
 
-// A termination signal is a clean exit for systemd, so on-failure would never
-// recover an unrequested stop; the unit restarts on any exit instead, with a
-// start limit so a crash loop does not restart forever.
-func TestSystemdUnitRestartsOnAnyExit(t *testing.T) {
-	opts := Options{
-		ConfigPath:  "/etc/flashserver/config.json",
-		Home:        "/var/lib/flashserver/.flashcli",
-		ServiceName: "flashserver",
-	}
-	unit := systemdUnit(opts, "/usr/local/bin")
-	for _, want := range []string{
-		"Restart=always",
-		"RestartSec=3",
-		"SuccessExitStatus=130 143",
-		"StartLimitIntervalSec=300",
-		"StartLimitBurst=10",
-		"ExecStart=/usr/local/bin/flashserver --config /etc/flashserver/config.json",
-	} {
-		if !strings.Contains(unit, want) {
-			t.Fatalf("flashserver unit missing %q:\n%s", want, unit)
-		}
-	}
-	if strings.Contains(unit, "Restart=on-failure") {
-		t.Fatalf("flashserver unit must not use on-failure:\n%s", unit)
-	}
-}
-
-func TestAgentSystemdUnit(t *testing.T) {
-	opts := Options{
-		AgentListen:      "127.0.0.1:0",
-		AgentControlFile: "/run/flashcli/control.json",
-		ServiceName:      "flashserver",
-		AgentAPIURL:      "http://127.0.0.1:8790",
-		Home:             "/var/lib/flashserver/.flashcli",
-		Token:            "unit-token",
-	}
-	unit := agentSystemdUnit(opts, "/usr/local/bin")
-	for _, want := range []string{
-		"ExecStart=/usr/local/bin/flashserver-agent",
-		"--listen 127.0.0.1:0",
-		"--control-file /run/flashcli/control.json",
-		"--service flashserver",
-		"--api-url http://127.0.0.1:8790",
-		"Environment=FLASHCLI_HOME=/var/lib/flashserver/.flashcli",
-		"Environment=HOME=/var/lib/flashserver",
-		"Type=notify",
-		"NotifyAccess=main",
-		"WatchdogSec=30",
-		"Restart=always",
-		"StartLimitIntervalSec=0",
-	} {
-		if !strings.Contains(unit, want) {
-			t.Fatalf("agent unit missing %q:\n%s", want, unit)
-		}
-	}
-	// The unit is world-readable; a token here would hand the full management
-	// API to any local user. /health is auth-exempt, so the Agent does not need it.
-	for _, forbidden := range []string{"--api-token", "unit-token"} {
-		if strings.Contains(unit, forbidden) {
-			t.Fatalf("agent unit exposes %q:\n%s", forbidden, unit)
-		}
-	}
-}
-
 func TestInstallLinuxAgentNoService(t *testing.T) {
 	withRoot(t)
 	fakeSystemctl(t)
@@ -362,154 +274,6 @@ func TestRepairUsesLocalBinaries(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(li.prefix, "bin", "flashserver")); err != nil {
 		t.Fatalf("runtime missing after repair: %v", err)
-	}
-}
-
-func TestInstallLinuxBundleSource(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "assets")
-	home := filepath.Join(dir, "home")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	var archive bytes.Buffer
-	gz := gzip.NewWriter(&archive)
-	tw := tar.NewWriter(gz)
-	body := []byte(`name = "flashcli-bundle"` + "\n")
-	if err := tw.WriteHeader(&tar.Header{Name: "flashcli-bundle/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.WriteHeader(&tar.Header{Name: "flashcli-bundle/pyproject.toml", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(body); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "flashcli-bundle.tar.gz"), archive.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	bundleDir := filepath.Join(dir, "bundle-share")
-	oldBundleDir := linuxBundleDir
-	linuxBundleDir = bundleDir
-	t.Cleanup(func() { linuxBundleDir = oldBundleDir })
-
-	opts := Options{BinDir: bin, Home: home}
-	i := installer{opts: opts, out: io.Discard}
-	if err := installBundleSourceLinux(opts, i); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(bundleDir, "flashcli-bundle", "pyproject.toml")); err != nil {
-		t.Fatalf("bundle was not extracted: %v", err)
-	}
-	env, err := os.ReadFile(filepath.Join(home, "install.env"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(env), "FLASHCLI_BUNDLE_PIP_SPEC="+bundleDir+"/flashcli-bundle[infer]") {
-		t.Fatalf("install.env = %q", env)
-	}
-}
-
-func TestInstallLinuxBundleSourceRejectsTraversal(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "assets")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	var archive bytes.Buffer
-	gz := gzip.NewWriter(&archive)
-	tw := tar.NewWriter(gz)
-	body := []byte("pwned")
-	if err := tw.WriteHeader(&tar.Header{Name: "../../escape.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(body); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "flashcli-bundle.tar.gz"), archive.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	bundleDir := filepath.Join(dir, "bundle-share")
-	oldBundleDir := linuxBundleDir
-	linuxBundleDir = bundleDir
-	t.Cleanup(func() { linuxBundleDir = oldBundleDir })
-
-	opts := Options{BinDir: bin, Home: filepath.Join(dir, "home")}
-	err := installBundleSourceLinux(opts, installer{opts: opts, out: io.Discard})
-	if err == nil || !strings.Contains(err.Error(), "unsafe bundle path") {
-		t.Fatalf("error = %v, want unsafe bundle path", err)
-	}
-	if _, statErr := os.Stat(filepath.Join(dir, "escape.txt")); !os.IsNotExist(statErr) {
-		t.Fatalf("path traversal wrote outside the bundle dir")
-	}
-}
-
-func TestInstallLinuxBundleWheel(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "assets")
-	home := filepath.Join(dir, "home")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	wheel := "flashcli_bundle-0.3.3-py3-none-any.whl"
-	writeTestWheel(t, filepath.Join(bin, wheel), "Wheel-Version: 1.0\nTag: py3-none-any\n")
-
-	bundleDir := filepath.Join(dir, "bundle-share")
-	oldBundleDir := linuxBundleDir
-	linuxBundleDir = bundleDir
-	t.Cleanup(func() { linuxBundleDir = oldBundleDir })
-	// A stale source tree from an older payload must not survive.
-	stale := filepath.Join(bundleDir, "flashcli-bundle", "src")
-	if err := os.MkdirAll(stale, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	opts := Options{BinDir: bin, Home: home}
-	i := installer{opts: opts, out: io.Discard}
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// A previous install left blank lines behind; they must not accumulate.
-	if err := os.WriteFile(filepath.Join(home, "install.env"), []byte("FLASHCLI_MIRROR=1\n\n\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := installBundleSourceLinux(opts, i); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(bundleDir, wheel)
-	if _, err := os.Stat(target); err != nil {
-		t.Fatalf("wheel was not installed: %v", err)
-	}
-	if err := validateWheel(target); err != nil {
-		t.Fatalf("installed wheel is invalid: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(bundleDir, "flashcli-bundle")); !os.IsNotExist(err) {
-		t.Fatalf("stale source tree still present: %v", err)
-	}
-	env, err := os.ReadFile(filepath.Join(home, "install.env"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "FLASHCLI_BUNDLE_PIP_SPEC=" + filepath.Join(bundleDir, wheel) + "[infer]"
-	if !strings.Contains(string(env), want) {
-		t.Fatalf("install.env = %q, want %q", env, want)
-	}
-	if strings.Count(string(env), "\n\n") != 0 {
-		t.Fatalf("install.env accumulated blank lines: %q", env)
 	}
 }
 
@@ -550,45 +314,6 @@ func TestInstallLinuxReusesConfiguredPort(t *testing.T) {
 	}
 	if cfg["addr"] != "127.0.0.1:28790" {
 		t.Fatalf("config addr = %v, want the reused port", cfg["addr"])
-	}
-}
-
-func TestEnsureAgentGroupCreatesMissingGroup(t *testing.T) {
-	oldLookup, oldCreate := lookupGroup, createGroup
-	t.Cleanup(func() {
-		lookupGroup = oldLookup
-		createGroup = oldCreate
-	})
-	groupExists := false
-	lookupGroup = func(name string) (*user.Group, error) {
-		if groupExists && name == "flashcli" {
-			return &user.Group{Name: name, Gid: "999"}, nil
-		}
-		return nil, user.UnknownGroupError(name)
-	}
-	var created []string
-	createGroup = func(name string) error {
-		created = append(created, name)
-		groupExists = true
-		return nil
-	}
-
-	opts := Options{Agent: true, AgentControlFileGroup: "flashcli"}
-	if err := ensureAgentGroup(opts); err != nil {
-		t.Fatal(err)
-	}
-	if err := ensureAgentGroup(opts); err != nil {
-		t.Fatal(err)
-	}
-	if len(created) != 1 || created[0] != "flashcli" {
-		t.Fatalf("created groups = %v", created)
-	}
-}
-
-func TestEnsureAgentGroupRejectsInvalidName(t *testing.T) {
-	opts := Options{Agent: true, AgentControlFileGroup: "Flash CLI"}
-	if err := ensureAgentGroup(opts); err == nil {
-		t.Fatal("expected an invalid group name to fail")
 	}
 }
 

@@ -31,6 +31,19 @@ func TestWaitHealthOK(t *testing.T) {
 	}
 }
 
+func TestDetectReportsSupportedHostEnvironment(t *testing.T) {
+	env := Detect(context.Background())
+	if env.OS != "linux" && env.OS != "windows" {
+		t.Fatalf("Detect OS = %q, want a supported host", env.OS)
+	}
+	if env.Arch == "" {
+		t.Fatalf("Detect returned no architecture: %+v", env)
+	}
+	if env.WSL {
+		t.Fatalf("default host detection must not claim WSL: %+v", env)
+	}
+}
+
 func TestWaitHealthHonorsContext(t *testing.T) {
 	// Reserve and release a port so nothing listens there.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

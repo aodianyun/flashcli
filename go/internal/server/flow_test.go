@@ -42,7 +42,7 @@ func newFlowServer(t *testing.T, l Launcher) *Server {
 	manager := NewManagerWithOptions(l, ManagerOptions{Inspect: fakeInspect, ServeSettings: store})
 	scheduler := NewScheduler(manager, SchedulerOptions{
 		Inspect:         fakeInspect,
-		Inventory:       func(context.Context) DeviceInventory { return inventoryFrom(nil, "") },
+		Inventory:       func(context.Context) DeviceInventory { return testInventoryFrom(nil, "") },
 		IdleStopSeconds: 3600,
 	})
 	return &Server{

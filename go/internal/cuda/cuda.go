@@ -10,10 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
-
-	"github.com/ebitengine/purego"
 
 	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/paths"
@@ -115,24 +114,6 @@ func FindSoname(purelib, soname string) string {
 	return found
 }
 
-func loadable(path string) bool {
-	handle, err := purego.Dlopen(path, purego.RTLD_NOW)
-	if err != nil {
-		return false
-	}
-	_ = purego.Dlclose(handle)
-	return true
-}
-
-func loadableBare(soname string) bool {
-	handle, err := purego.Dlopen(soname, purego.RTLD_NOW)
-	if err != nil {
-		return false
-	}
-	_ = purego.Dlclose(handle)
-	return true
-}
-
 // PrependLDLibraryPath prepends dirs (deduped) to LD_LIBRARY_PATH; returns added.
 func PrependLDLibraryPath(dirs []string) []string {
 	if len(dirs) == 0 {
@@ -231,6 +212,11 @@ func CompatDir(purelib string, sonames []string) []string {
 func Ensure(ctx context.Context, python, cudaTag string, quiet, install bool, runner Runner) error {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("FLASHCLI_SKIP_CUDA_USERLAND"))) {
 	case "1", "true", "yes", "on":
+		return nil
+	}
+	if runtime.GOOS == "windows" {
+		// Python activation handles Windows CUDA DLL discovery/preload
+		// (flashcli_bundle.cuda_userland); Unix SONAMEs/LD_LIBRARY_PATH do not apply.
 		return nil
 	}
 	sonames := SonamesForTag(cudaTag)

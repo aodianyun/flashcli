@@ -1,4 +1,4 @@
-﻿; flashcli-desktop Windows UI installer (Inno Setup 6.6+).
+; flashcli-desktop Windows UI installer (Inno Setup 6.6+).
 ;
 ; Build on Windows after scripts/build_go.sh has produced dist/go:
 ;   powershell -ExecutionPolicy Bypass -File scripts/build_windows_installer.ps1
@@ -29,14 +29,14 @@ AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E22}
 AppName=flashcli-server
 DefaultDirName={autopf}\flashcli-server
 DefaultGroupName=flashcli-server
-OutputBaseFilename=flashcli-server-setup-windows-amd64
+OutputBaseFilename=flashcli-server-setup-windows-wsl-amd64
 UninstallDisplayIcon={app}\payload\flashserver-setup.exe
 #else
 AppId={{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E21}
 AppName=flashcli-desktop
 DefaultDirName={autopf}\flashcli-desktop
 DefaultGroupName=flashcli-desktop
-OutputBaseFilename=flashcli-desktop-setup-windows-amd64
+OutputBaseFilename=flashcli-desktop-setup-windows-wsl-amd64
 UninstallDisplayIcon={app}\flashcli-desktop.exe
 #endif
 AppVersion={#AppVersion}
@@ -57,6 +57,7 @@ CloseApplications=yes
 RestartApplications=no
 
 [Files]
+Source: "{#PayloadDir}\flashserver-setup-windows-amd64.exe"; DestDir: "{tmp}"; DestName: "flashserver-setup-windows-amd64.exe"; Flags: dontcopy
 Source: "{#PayloadDir}\flashserver-setup-windows-amd64.exe"; DestDir: "{app}\payload"; DestName: "flashserver-setup.exe"; Flags: ignoreversion
 Source: "{#PayloadDir}\flashserver-agent-windows-amd64.exe"; DestDir: "{app}\payload"; DestName: "flashserver-agent.exe"; Flags: ignoreversion
 #ifndef ServerOnly
@@ -84,6 +85,13 @@ Filename: "{app}\flashcli-desktop.exe"; Description: "Launch flashcli desktop"; 
 const
   CrLf = #13#10;
 
+var
+  OtherUninstaller: String;
+  OtherInstallDir: String;
+  OtherPurgeData: Boolean;
+  OtherFlavorPresent: Boolean;
+  ConflictPage, DataPage: TInputOptionWizardPage;
+
 // The UI and headless variants share the same WSL runtime/state and must not
 // be installed side by side. Block the second variant explicitly instead of
 // letting two uninstallers and two autostart tasks fight over one runtime.
@@ -99,6 +107,63 @@ begin
   Result := RegKeyExists(HKLM, Key) or RegKeyExists(HKCU, Key);
 end;
 
+function RegValue(const Key: String; const Name: String): String;
+begin
+  Result := '';
+  if RegQueryStringValue(HKCU, Key, Name, Result) then
+    Exit;
+  if RegQueryStringValue(HKLM, Key, Name, Result) then
+    Exit;
+  Result := '';
+end;
+
+function TrimTrailingBackslash(const Value: String): String;
+var
+  I: Integer;
+begin
+  I := Length(Value);
+  while (I > 3) and (Value[I] = '\') do
+    Dec(I);
+  Result := Copy(Value, 1, I);
+end;
+
+// A native Windows installation shares the desktop/server app names with this
+// WSL package but uses different AppIds. Detect it so the two flavors never
+// coexist; the user may uninstall it (optionally with its data) from here.
+function FindNativeFlavor: Boolean;
+var
+  Keys: array[0..1] of String;
+  I: Integer;
+  InstallLocation, UninstallString: String;
+begin
+  Result := False;
+  OtherUninstaller := '';
+  OtherInstallDir := '';
+  Keys[0] := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E23}_is1';
+  Keys[1] := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E24}_is1';
+  for I := 0 to 1 do
+  begin
+    InstallLocation := RegValue(Keys[I], 'InstallLocation');
+    UninstallString := RegValue(Keys[I], 'UninstallString');
+    if UninstallString <> '' then
+    begin
+      OtherUninstaller := RemoveQuotes(UninstallString);
+      OtherInstallDir := TrimTrailingBackslash(InstallLocation);
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function OtherNativeFlavorInstalled: Boolean;
+begin
+  Result :=
+    RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E23}_is1') or
+    RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E24}_is1') or
+    RegKeyExists(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E23}_is1') or
+    RegKeyExists(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D3F7A5E2-8C1B-4F6A-9E2D-7B4C1A9F3E24}_is1');
+end;
+
 function InitializeSetup: Boolean;
 begin
   Result := True;
@@ -107,7 +172,27 @@ begin
     MsgBox('flashcli-desktop and flashcli-server are mutually exclusive.' + CrLf +
       CrLf + 'Uninstall the other variant before installing this one.', mbError, MB_OK);
     Result := False;
+    Exit;
   end;
+  OtherUninstaller := '';
+  OtherInstallDir := '';
+  OtherPurgeData := False;
+  OtherFlavorPresent := FindNativeFlavor;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  NeedsRestart := False;
+  if OtherFlavorPresent then
+    OtherPurgeData := (ConflictPage.SelectedValueIndex = 0) and
+      (DataPage.SelectedValueIndex = 0)
+  else
+    OtherPurgeData := False;
+  if not OtherFlavorPresent then
+    Exit;
+  if (OtherUninstaller = '') or not FileExists(OtherUninstaller) then
+    Result := 'The previous native Windows installation uninstaller could not be found. Uninstall it manually and retry.';
 end;
 function SetupGetCurrentProcessId: Cardinal;
 external 'GetCurrentProcessId@kernel32.dll stdcall';
@@ -382,7 +467,7 @@ begin
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM flashcli-desktop.exe', '',
       SW_HIDE, ewWaitUntilTerminated, ResultCode);
 #endif
-    Args := '--uninstall' + GetPurgeArgs('') + CustomDistroArg('');
+    Args := '--uninstall --backend wsl' + GetPurgeArgs('') + CustomDistroArg('');
     if not Exec(ExpandConstant('{app}\payload\flashserver-setup.exe'), Args,
         ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
       MsgBox('Could not start flashserver-setup.exe.', mbError, MB_OK)
@@ -953,12 +1038,229 @@ begin
   end;
 end;
 
+procedure CleanupPreviousFlavor;
+var
+  ResultCode, Attempts, CleanupCode, Step, Total, Percent: Integer;
+  LogPath, ProgressPath, DonePath, Wrapper, Script, Args, Tail, DoneText: String;
+  CleanupHelper, StepText, InitialTail, CleanupDir, ExtractedHelper: String;
+  A: AnsiString;
+  HasDone, StepDone, Started: Boolean;
+  ProgressLog, LastTail: String;
+begin
+  if not OtherFlavorPresent then
+    Exit;
+  if (OtherUninstaller = '') or not FileExists(OtherUninstaller) then
+  begin
+    MsgBox('The previous native Windows installation uninstaller could not be found. Uninstall it manually and retry.',
+      mbError, MB_OK);
+    Abort;
+  end;
+  LogPath := StateDir + '\logs\setup.log';
+  // The elevated installer delegates the per-user uninstaller to the original
+  // token. Inno's protected {tmp} is not writable by that token, so keep the
+  // wrapper, progress file and completion marker in the user's state logs.
+  CleanupDir := StateDir + '\logs';
+  ForceDirectories(CleanupDir);
+  DonePath := CleanupDir + '\flashcli-old-uninstaller-' +
+    IntToStr(SetupGetCurrentProcessId) + '.done';
+  Wrapper := CleanupDir + '\flashcli-run-old-uninstaller.ps1';
+  ProgressPath := CleanupDir + '\flashcli-cleanup-progress-' +
+    IntToStr(SetupGetCurrentProcessId) + '.txt';
+  CleanupHelper := CleanupDir + '\flashcli-cleanup-setup.exe';
+  InitialTail := '';
+  if LoadStringFromFile(LogPath, A) then
+    InitialTail := ProgressTail(String(A), 10);
+  DeleteFile(DonePath);
+  DeleteFile(ProgressPath);
+  DeleteFile(CleanupHelper);
+  ProgressPage.Msg2Label.Visible := False;
+  ProgressPage.ProgressBar.Style := npbstNormal;
+  ProgressPage.SetProgress(1, 100);
+  ProgressCancelButton.Visible := False;
+  ProgressPage.Msg1Label.Caption :=
+    'Removing previous native Windows installation...' + CrLf + CrLf +
+    'Stage 1 of 2: removing the previous program.' + CrLf +
+    'Waiting for the previous uninstaller to write log lines...';
+  ProgressPage.Show;
+  LayoutProgressPage;
+  try
+    Script := 'param([string]$Exe,[string]$Arguments,[string]$WorkingDirectory,[string]$Done)' + CrLf +
+      '$ErrorActionPreference = ''Stop''' + CrLf +
+      'Set-Content -LiteralPath ($Done + ''.started'') -Value ''started'' -Encoding ASCII' + CrLf +
+      'try {' + CrLf +
+      '  $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -WorkingDirectory $WorkingDirectory -WindowStyle Hidden -PassThru' + CrLf +
+      '  $p.WaitForExit()' + CrLf +
+      '  $code = $p.ExitCode' + CrLf +
+      '  Set-Content -LiteralPath ($Done + ''.tmp'') -Value $code -Encoding ASCII' + CrLf +
+      '  Move-Item -LiteralPath ($Done + ''.tmp'') -Destination $Done -Force' + CrLf +
+      '} catch {' + CrLf +
+      '  $msg = $_.Exception.Message' + CrLf +
+      '  Set-Content -LiteralPath $Done -Value (''ERROR '' + $msg) -Encoding UTF8' + CrLf +
+      '  exit 2' + CrLf +
+      '}';
+    if not SaveStringToFile(Wrapper, Script, False) then
+    begin
+      MsgBox('Could not create the previous-uninstaller helper in the state log directory.', mbError, MB_OK);
+      Abort;
+    end;
+    Args := '-NoProfile -ExecutionPolicy Bypass -File "' + Wrapper + '" -Exe "' +
+      OtherUninstaller + '" -Arguments "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -WorkingDirectory "' +
+      OtherInstallDir + '" -Done "' + DonePath + '"';
+    // Keep the per-user native uninstaller at the original (non-elevated) token.
+    Started := ShellExecAsOriginalUser('open',
+      ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      Args, CleanupDir, SW_HIDE, ewNoWait, ResultCode);
+    if not Started then
+    begin
+      MsgBox('Could not start the previous native uninstaller helper.', mbError, MB_OK);
+      Abort;
+    end;
+    Attempts := 0;
+    LastTail := '';
+    repeat
+      Sleep(250);
+      Inc(Attempts);
+      if (Attempts = 80) and not FileExists(DonePath + '.started') then
+      begin
+        MsgBox('The previous native uninstaller helper did not start. Check that Windows PowerShell is available, then retry.',
+          mbError, MB_OK);
+        Abort;
+      end;
+      Tail := '';
+      if LoadStringFromFile(LogPath, A) then
+        Tail := ProgressTail(String(A), 10);
+      if (InitialTail <> '') and (Tail = InitialTail) then
+        Tail := 'Waiting for the previous uninstaller to write new log lines...';
+      Percent := 5 + (Attempts div 2);
+      if Percent > 45 then
+        Percent := 45;
+      if (Tail <> LastTail) or ((Attempts mod 4) = 0) then
+      begin
+        ProgressPage.Msg1Label.Caption :=
+          'Removing previous native Windows installation...' + CrLf +
+          'Stage 1 of 2: removing the previous program (' + IntToStr(Percent) + '%, ' +
+          IntToStr(Attempts div 4) + 's elapsed)' + CrLf + CrLf + Tail;
+        LastTail := Tail;
+      end;
+      ProgressPage.SetProgress(Percent, 100);
+      if Attempts > 7200 then
+      begin
+        MsgBox('The previous uninstaller did not finish within 30 minutes. Review ' + LogPath,
+          mbError, MB_OK);
+        Abort;
+      end;
+    until FileExists(DonePath);
+    CleanupCode := -1;
+    DoneText := '';
+    if LoadStringFromFile(DonePath, A) then
+    begin
+      DoneText := Trim(String(A));
+      CleanupCode := StrToIntDef(DoneText, -1);
+    end;
+    DeleteFile(DonePath);
+    DeleteFile(Wrapper);
+    if CleanupCode <> 0 then
+    begin
+      MsgBox('The previous native uninstaller failed (exit code ' + IntToStr(CleanupCode) + ').' + CrLf + CrLf +
+        DoneText + CrLf + 'Full log: ' + LogPath, mbError, MB_OK);
+      Abort;
+    end;
+    if OtherNativeFlavorInstalled then
+    begin
+      MsgBox('The previous native uninstaller did not finish; uninstall it manually and retry.',
+        mbError, MB_OK);
+      Abort;
+    end;
+
+    if OtherPurgeData then
+    begin
+      ExtractTemporaryFile('flashserver-setup-windows-amd64.exe');
+      ExtractedHelper := ExpandConstant('{tmp}\flashserver-setup-windows-amd64.exe');
+      if not FileExists(ExtractedHelper) or not CopyFile(ExtractedHelper, CleanupHelper, False) then
+      begin
+        MsgBox('Could not stage the previous-data cleanup helper.', mbError, MB_OK);
+        Abort;
+      end;
+      ProgressPage.ProgressBar.Style := npbstNormal;
+      ProgressPage.SetProgress(50, 100);
+      ProgressPage.Msg1Label.Caption :=
+        'Removing previous native installation data...' + CrLf + CrLf +
+        'Stage 2 of 2: models, weights, runtimes, CLI and client settings.' + CrLf + 'Live log:';
+      Args := '--uninstall --backend native --purge-models --purge-settings --remove-cli' +
+        ' --progress-file "' + ProgressPath + '"';
+      Started := ShellExecAsOriginalUser('open', CleanupHelper, Args, CleanupDir,
+        SW_HIDE, ewNoWait, ResultCode);
+      if not Started then
+      begin
+        MsgBox('Could not start the previous native data cleanup.', mbError, MB_OK);
+        Abort;
+      end;
+      Attempts := 0;
+      Step := 0; Total := 0; CleanupCode := -1;
+      HasDone := False;
+      LastTail := '';
+      while not HasDone do
+      begin
+        StepText := '';
+        StepDone := False;
+        ProgressLog := '';
+        LoadProgress(ProgressPath, Step, Total, StepText, StepDone, HasDone,
+          CleanupCode, ProgressLog);
+        Tail := ProgressLog;
+        if (Tail <> LastTail) or ((Attempts mod 4) = 0) then
+        begin
+          if Total > 0 then
+            Percent := 50 + (Step * 50) div Total
+          else
+            Percent := 50;
+          if Percent > 100 then
+            Percent := 100;
+          ProgressPage.Msg1Label.Caption :=
+            'Removing previous native installation data...' + CrLf +
+            'Stage 2 of 2 (' + IntToStr(Percent) + '%, step ' + IntToStr(Step) + ' of ' +
+            IntToStr(Total) + '): ' + StepText + CrLf + CrLf + Tail;
+          ProgressPage.SetProgress(Percent, 100);
+          LastTail := Tail;
+        end;
+        Sleep(250);
+        Inc(Attempts);
+        if Attempts > 7200 then
+        begin
+          MsgBox('The previous native data cleanup did not finish within 30 minutes. Review ' + LogPath,
+            mbError, MB_OK);
+          Abort;
+        end;
+      end;
+      DeleteFile(ProgressPath);
+      DeleteFile(ProgressPath + '.done');
+      if CleanupCode <> 0 then
+      begin
+        MsgBox('The previous native data cleanup failed (exit code ' + IntToStr(CleanupCode) + ').' + CrLf +
+          CrLf + ProgressLog + CrLf + 'Full log: ' + LogPath, mbError, MB_OK);
+        Abort;
+      end;
+    end;
+  finally
+    DeleteFile(DonePath);
+    DeleteFile(DonePath + '.started');
+    DeleteFile(Wrapper);
+    DeleteFile(CleanupHelper);
+    DeleteFile(ProgressPath);
+    DeleteFile(ProgressPath + '.done');
+    ProgressCancelButton.Visible := False;
+    ProgressPage.ProgressBar.Style := npbstNormal;
+    ProgressPage.Hide;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
   if CurStep = ssInstall then
   begin
+    if OtherFlavorPresent then
+      CleanupPreviousFlavor;
     // The client may still be running from a previous version. Restart Manager
     // does not detect it, and Windows keeps the old image alive when the exe is
     // replaced, so close it before the files are copied.
@@ -975,6 +1277,26 @@ procedure InitializeWizard;
 var
   ConsentExplanation: TNewStaticText;
 begin
+  if OtherFlavorPresent then
+  begin
+    ConflictPage := CreateInputOptionPage(wpWelcome,
+      'Existing native Windows FlashServer installation',
+      'A native Windows FlashServer installation is present.' + CrLf +
+      'Uninstall it and install the Windows + WSL version instead?',
+      'Choose how to continue, then click Next.', True, False);
+    ConflictPage.Add('Uninstall the native Windows installation and install the Windows + WSL version');
+    ConflictPage.Add('Keep the existing native Windows installation and exit Setup (click Cancel)');
+    ConflictPage.SelectedValueIndex := 0;
+
+    DataPage := CreateInputOptionPage(ConflictPage.ID,
+      'Previous installation data',
+      'Also delete the previous installation''s data?',
+      'Choose whether to remove data while uninstalling the old program.', True, False);
+    DataPage.Add('Yes: also delete models, weights, runtimes, CLI and client settings');
+    DataPage.Add('No: keep the data and remove only the old program');
+    DataPage.SelectedValueIndex := 0;
+  end;
+
   ProgressPage := CreateOutputProgressPage('Setting up {#ProductName}',
     '{#ProductName} runs inside WSL2. Setup installs Ubuntu and the resident service.');
   { The stock output page has two one-line labels. Turn the first one into a
@@ -1017,6 +1339,23 @@ begin
   ConsentExplanation.AutoSize := False;
   ConsentExplanation.WordWrap := True;
   ConsentExplanation.Caption := 'This can end running processes in other WSL distributions. The option is used only after a target-only move fails.';
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if not OtherFlavorPresent then
+    Exit;
+  if (PageID = DataPage.ID) and (ConflictPage.SelectedValueIndex <> 0) then
+    Result := True;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if OtherFlavorPresent then
+    if (CurPageID = ConflictPage.ID) and (ConflictPage.SelectedValueIndex <> 0) then
+      Result := False;
 end;
 
 function DefaultWSLDir: String;

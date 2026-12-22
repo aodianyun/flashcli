@@ -31,6 +31,20 @@ type Spec struct {
 	Env             map[string]string
 }
 
+// ErrUnsupported reports that native-exec execution is unavailable on the host
+// platform. Platform adapters wrap it so callers can detect the stable
+// fail-closed result with errors.Is.
+var ErrUnsupported = errors.New("native-exec is unsupported on this platform")
+
+// platformSupportedFor reports whether native-exec can run for an explicit
+// host OS fact. Only Windows defers native-exec in this version.
+func platformSupportedFor(goos string) error {
+	if goos == "windows" {
+		return fmt.Errorf("%w: native-exec is not supported on Windows in this version; use a Python bundle", ErrUnsupported)
+	}
+	return nil
+}
+
 // SpecFromEntry parses entry.<cap>.native for kind == native-exec.
 func SpecFromEntry(e *manifest.EntrySpec) (Spec, error) {
 	raw := e.Native
@@ -195,6 +209,9 @@ func (p *Process) Endpoint() string { return p.endpoint }
 
 // Start spawns the backend and waits for its readiness message.
 func Start(ctx context.Context, spec Spec, ph Placeholders, extraEnv []string) (*Process, error) {
+	if err := platformSupported(); err != nil {
+		return nil, err
+	}
 	argv := make([]string, len(spec.Command))
 	for i, a := range spec.Command {
 		argv[i] = ph.Resolve(a)

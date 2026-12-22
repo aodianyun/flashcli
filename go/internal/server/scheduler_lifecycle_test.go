@@ -75,7 +75,7 @@ func newSchedulerWith(t *testing.T, launcher Launcher, manifests map[string]*man
 }
 
 func singleGPUInventory(freeBytes int64) DeviceInventory {
-	return inventoryFrom([]gpu.Device{{
+	return testInventoryFrom([]gpu.Device{{
 		Index: 0, Name: "RTX 4060", MemoryTotal: 8 << 30, MemoryFree: freeBytes,
 		ComputeCap: "8.9",
 	}}, "")

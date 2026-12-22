@@ -68,7 +68,11 @@ type Options struct {
 	// Agent installs the local control plane (flashserver-agent) alongside the
 	// runtime. Linux registers a systemd unit; Windows installs are handled by
 	// the Windows package layer.
-	Agent                 bool
+	Agent bool
+	// AgentManaged marks a setup invocation made by the running Agent. The
+	// Agent must never stop or replace itself from inside a setup process it
+	// spawned; it starts the runtime after setup returns.
+	AgentManaged          bool
 	AgentServiceName      string
 	AgentListen           string
 	AgentControlFile      string
@@ -123,8 +127,19 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 		// change (or wake) the host. The CLI prints the plan separately.
 		return nil
 	}
-	opts = resolveDistro(ctx, env, opts)
-	if !opts.NoLock && opts.LockPath != "" {
+	backend := EffectiveBackend(env, opts.Backend)
+	if err := guardWindowsFlavorChoice(env, backend, opts); err != nil {
+		return err
+	}
+	if backend == "wsl" {
+		opts = resolveDistro(ctx, env, opts)
+	}
+	// Native Windows service control delegates to the Agent API, which takes
+	// the same cross-process runtime lock itself. Taking it here as well would
+	// deadlock the Agent's start/stop operation.
+	nativeAgentControl := env.OS == "windows" && backend == "native" &&
+		(opts.StopService || opts.StartService || opts.EnableAutostart || opts.DisableAutostart)
+	if !opts.NoLock && opts.LockPath != "" && !nativeAgentControl {
 		// A manual setup must not block forever behind a long Agent operation;
 		// report BUSY so the caller can retry.
 		lockCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -161,9 +176,11 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 			return err
 		}
 	}
-	backend := EffectiveBackend(env, opts.Backend)
 	switch backend {
 	case "native":
+		if env.OS == "windows" {
+			return installWindowsNative(ctx, env, opts, out)
+		}
 		return installLinux(ctx, env, opts, out)
 	case "wsl":
 		return installWSL(ctx, env, opts, out)
@@ -179,11 +196,16 @@ func normalizeOptions(env Env, opts Options) Options {
 	if opts.Backend == "" {
 		opts.Backend = "auto"
 	}
+	nativeWindows := env.OS == "windows" && EffectiveBackend(env, opts.Backend) == "native"
 	if opts.BinDir == "" {
 		opts.BinDir = executableDir()
 	}
-	if opts.Prefix == "" {
-		opts.Prefix = "/usr/local"
+	if opts.Prefix == "" || (nativeWindows && opts.Prefix == "/usr/local") {
+		if nativeWindows {
+			opts.Prefix = defaultNativeWindowsPrefix()
+		} else {
+			opts.Prefix = "/usr/local"
+		}
 	}
 	if opts.User == "" {
 		if u := strings.TrimSpace(os.Getenv("SUDO_USER")); u != "" {
@@ -192,7 +214,11 @@ func normalizeOptions(env Env, opts Options) Options {
 			opts.User = currentUser()
 		}
 	}
-	if opts.Home == "" {
+	if nativeWindows {
+		if opts.Home == "" {
+			opts.Home = paths.Home()
+		}
+	} else if opts.Home == "" {
 		opts.Home = homeForUser(opts.User)
 	}
 	if opts.Distro == "" {
@@ -209,7 +235,11 @@ func normalizeOptions(env Env, opts Options) Options {
 		opts.ServiceName = "flashserver"
 	}
 	if opts.ConfigPath == "" {
-		opts.ConfigPath = "/etc/flashserver/config.json"
+		if nativeWindows {
+			opts.ConfigPath = defaultNativeWindowsConfigPath()
+		} else {
+			opts.ConfigPath = "/etc/flashserver/config.json"
+		}
 	}
 	if opts.AgentServiceName == "" {
 		opts.AgentServiceName = "flashserver-agent"
@@ -218,7 +248,11 @@ func normalizeOptions(env Env, opts Options) Options {
 		opts.AgentListen = "127.0.0.1:0"
 	}
 	if opts.AgentControlFile == "" {
-		opts.AgentControlFile = "/run/flashcli/control.json"
+		if env.OS == "windows" {
+			opts.AgentControlFile = defaultWindowsAgentControlPath()
+		} else {
+			opts.AgentControlFile = "/run/flashcli/control.json"
+		}
 	}
 	if opts.AgentControlFileMode == "" {
 		// The control file carries a bearer token that can start, stop and

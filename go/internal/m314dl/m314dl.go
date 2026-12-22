@@ -216,7 +216,11 @@ func versionLess(a, b string) bool {
 }
 
 func binaryName() string {
-	if runtime.GOOS == "windows" {
+	return binaryNameFor(runtime.GOOS)
+}
+
+func binaryNameFor(goos string) string {
+	if goos == "windows" {
 		return "m314dl.exe"
 	}
 	return "m314dl"
@@ -224,26 +228,31 @@ func binaryName() string {
 
 // assetName is the upstream release asset for this platform.
 func assetName(version string) (string, error) {
-	arch := runtime.GOARCH
+	return assetNameFor(version, runtime.GOOS, runtime.GOARCH)
+}
+
+// assetNameFor resolves the upstream release asset for explicit host facts.
+func assetNameFor(version, goos, goarch string) (string, error) {
+	arch := goarch
 	if arch == "arm" {
 		arch = "armv7"
 	}
 	ext := "tar.gz"
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		ext = "zip"
 	}
-	switch runtime.GOOS {
+	switch goos {
 	case "linux", "darwin":
 	case "windows":
 	default:
-		return "", fmt.Errorf("m314dl has no release for %s/%s", runtime.GOOS, runtime.GOARCH)
+		return "", fmt.Errorf("m314dl has no release for %s/%s", goos, goarch)
 	}
 	switch arch {
 	case "amd64", "arm64", "armv7":
 	default:
-		return "", fmt.Errorf("m314dl has no release for %s/%s", runtime.GOOS, runtime.GOARCH)
+		return "", fmt.Errorf("m314dl has no release for %s/%s", goos, goarch)
 	}
-	return fmt.Sprintf("m314dl_%s_%s_%s.%s", version, runtime.GOOS, arch, ext), nil
+	return fmt.Sprintf("m314dl_%s_%s_%s.%s", version, goos, arch, ext), nil
 }
 
 // bases returns the download mirrors in priority order.

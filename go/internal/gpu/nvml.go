@@ -183,42 +183,6 @@ func nvmlReadSystemString(fn func(*byte, uint32) int32, size int) string {
 	return nvmlCString(buf)
 }
 
-func cudaTagFromNVMLVersion(version int32) string {
-	if version <= 0 {
-		return ""
-	}
-	major := int(version / 1000)
-	minor := int((version % 1000) / 10)
-	return cudaTagForMajorMinor(major, minor)
-}
-
-func cudaRawFromNVMLVersion(version int32) string {
-	if version <= 0 {
-		return ""
-	}
-	major := int(version / 1000)
-	minor := int((version % 1000) / 10)
-	if major <= 0 {
-		return ""
-	}
-	return fmt.Sprintf("%d.%d", major, minor)
-}
-
-func cudaTagForMajorMinor(major, minor int) string {
-	switch {
-	case major >= 13:
-		return "130"
-	case major == 12 && minor >= 8:
-		return "128"
-	case major == 12 && minor >= 4:
-		return "124"
-	case major == 12:
-		return "120"
-	default:
-		return ""
-	}
-}
-
 func probeNVMLStatic(ctx context.Context) ([]Device, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -368,10 +332,6 @@ func probeNVMLDynamic(ctx context.Context, static []Device) ([]Device, error) {
 
 // nvmlMemoryUnavailable reports whether an NVML memory call means "no dedicated
 // memory exposed" (unified-memory SoC) rather than a broken device.
-func nvmlMemoryUnavailable(ret int32) bool {
-	return ret == 3 || ret == 13 // NVML_ERROR_NOT_SUPPORTED / FUNCTION_NOT_FOUND
-}
-
 // ProbeNVML returns a fresh NVIDIA device snapshot through NVML. It is exported
 // for tests and diagnostics; normal callers use ProbeHost/Monitor so static
 // metadata is cached and process fallback remains unified.

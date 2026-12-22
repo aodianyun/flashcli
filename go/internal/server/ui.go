@@ -16,6 +16,7 @@ import (
 
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
@@ -134,7 +135,12 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 			out["cuda_version"] = info.CUDARaw
 		}
 	}
-	if blob, err := os.ReadFile("/etc/flashserver/autostart"); err == nil {
+	autostartPath := "/etc/flashserver/autostart"
+	if _, err := os.Stat(autostartPath); err != nil {
+		// Native Windows keeps the per-user marker under FLASHCLI_HOME.
+		autostartPath = filepath.Join(paths.Home(), "flashserver", "autostart")
+	}
+	if blob, err := os.ReadFile(autostartPath); err == nil {
 		if v := strings.TrimSpace(string(blob)); v != "" {
 			out["autostart"] = v
 		}

@@ -22,8 +22,8 @@ const appManifestFixture = `{
   "name": "demo",
   "version": "1.0.0",
   "display_name": "Demo",
-  "supported": {"os": ["linux"], "arch": ["x86_64", "arm64"]},
-  "install": {"commands": {"linux": "echo install-ok"}},
+  "supported": {"os": ["linux", "windows"], "arch": ["x86_64", "arm64"]},
+  "install": {"commands": {"linux": "echo install-ok", "windows": "echo install-ok"}},
   "model": {"bundles": [{"bundle": "a/one:1", "default": true, "serve": {"options": {}}}]},
   "config": []
 }`
@@ -37,6 +37,19 @@ const appManifestWindowsFixture = `{
   "display_name": "Demo",
   "supported": {"os": ["windows"], "arch": ["x86_64"]},
   "install": {"commands": {"windows": "echo should-not-run"}},
+  "model": {"bundles": [{"bundle": "a/one:1", "default": true, "serve": {"options": {}}}]},
+  "config": []
+}`
+
+const appManifestLinuxFixture = `{
+  "format": "flashcli-application",
+  "app_format_version": 1,
+  "protocol_version": 1,
+  "name": "demo",
+  "version": "1.0.0",
+  "display_name": "Demo",
+  "supported": {"os": ["linux"], "arch": ["x86_64", "arm64"]},
+  "install": {"commands": {"linux": "echo should-not-run"}},
   "model": {"bundles": [{"bundle": "a/one:1", "default": true, "serve": {"options": {}}}]},
   "config": []
 }`
@@ -73,6 +86,10 @@ func newAppTestServer(t *testing.T) (*Server, *httptest.Server, *appFakeLauncher
 }
 
 func newAppTestServerManifest(t *testing.T, manifest string) (*Server, *httptest.Server, *appFakeLauncher) {
+	return newAppTestServerManifestHost(t, manifest, "", "")
+}
+
+func newAppTestServerManifestHost(t *testing.T, manifest, hostOS, hostArch string) (*Server, *httptest.Server, *appFakeLauncher) {
 	t.Helper()
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -83,7 +100,7 @@ func newAppTestServerManifest(t *testing.T, manifest string) (*Server, *httptest
 					"list": []map[string]any{{
 						"id": 1, "name": "demo", "display_name": "Demo", "domain": "通用Agent",
 						"version": "1.0.0", "user": map[string]string{"username": "xueyueming"},
-						"supported_os": []string{"linux"}, "supported_arch": []string{"x86_64"},
+						"supported_os": []string{"linux", "windows"}, "supported_arch": []string{"x86_64", "arm64"},
 						"model_bundles": []map[string]any{{"bundle": "a/one:1", "is_default": true}},
 					}},
 					"total": 1, "page": 1, "page_size": 20,
@@ -102,6 +119,8 @@ func newAppTestServerManifest(t *testing.T, manifest string) (*Server, *httptest
 
 	launcher := &appFakeLauncher{}
 	svc := apps.New(home)
+	svc.HostOS = hostOS
+	svc.HostArch = hostArch
 	// Tests exercise app lifecycle offline; model refs are already concrete.
 	svc.Resolve = func(_ context.Context, ref string) (string, error) { return ref, nil }
 	svc.Prepare = func(context.Context, string, string) error { return nil }
@@ -198,18 +217,28 @@ func TestAppInstallUsesClientPlatform(t *testing.T) {
 	}
 }
 
-// Without a client platform the daemon keeps its own (linux) and rejects the
-// Windows-only app instead of silently installing something unusable.
-func TestAppInstallDaemonPlatformRejectsWindowsOnly(t *testing.T) {
-	s, ts, _ := newAppTestServerManifest(t, appManifestWindowsFixture)
-	status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/demo/install",
-		`{"version":"1.0.0","install_command":"skip"}`)
-	if status != http.StatusAccepted {
-		t.Fatalf("install = %d %v", status, body)
-	}
-	job := waitJob(t, s, fmt.Sprint(body["job_id"]))
-	if job.State != "failed" || !strings.Contains(job.Error, "does not support linux/") {
-		t.Fatalf("job = %s %s", job.State, job.Error)
+// Without a client platform the daemon keeps its own OS and rejects an app
+// that cannot run there instead of silently installing something unusable.
+func TestAppInstallDaemonPlatformRejectsOtherOS(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture, hostOS, hostArch string
+	}{
+		{"windows rejects linux app", appManifestLinuxFixture, "windows", "amd64"},
+		{"linux rejects windows app", appManifestWindowsFixture, "linux", "amd64"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, ts, _ := newAppTestServerManifestHost(t, tc.fixture, tc.hostOS, tc.hostArch)
+			status, body := appRequest(t, http.MethodPost, ts.URL+"/api/v1/apps/demo/install",
+				`{"version":"1.0.0","install_command":"skip"}`)
+			if status != http.StatusAccepted {
+				t.Fatalf("install = %d %v", status, body)
+			}
+			job := waitJob(t, s, fmt.Sprint(body["job_id"]))
+			want := "does not support " + tc.hostOS + "/" + tc.hostArch
+			if job.State != "failed" || !strings.Contains(job.Error, want) {
+				t.Fatalf("job = %s %s", job.State, job.Error)
+			}
+		})
 	}
 }
 

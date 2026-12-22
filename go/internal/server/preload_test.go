@@ -59,14 +59,16 @@ func newPreloadServer(t *testing.T, p Puller) *Server {
 	t.Helper()
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	return &Server{
-		Source:  fakeSource{},
-		Catalog: identityCatalog{},
-		Puller:  p,
-		Jobs:    NewJobManager(),
-		Preload: newPreloadStore(filepath.Join(t.TempDir(), "preload.json")),
-		LogDir:  t.TempDir(),
-		Started: time.Now(),
-		Inspect: func(string) (BundleInfo, error) { return BundleInfo{}, nil },
+		HostOS:   "linux",
+		HostArch: "amd64",
+		Source:   fakeSource{},
+		Catalog:  identityCatalog{},
+		Puller:   p,
+		Jobs:     NewJobManager(),
+		Preload:  newPreloadStore(filepath.Join(t.TempDir(), "preload.json")),
+		LogDir:   t.TempDir(),
+		Started:  time.Now(),
+		Inspect:  func(string) (BundleInfo, error) { return BundleInfo{}, nil },
 	}
 }
 

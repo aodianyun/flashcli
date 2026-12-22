@@ -15,6 +15,9 @@ const autostartMarker = "/etc/flashserver/autostart"
 // stopService stops the WSL service, disables auto-start and removes the
 // keepalive session.
 func stopService(ctx context.Context, env Env, opts Options, out io.Writer) error {
+	if EffectiveBackend(env, opts.Backend) == "native" {
+		return stopNativeService(ctx, opts, out)
+	}
 	i := installer{env: env, opts: opts, out: out}
 	if err := waitWSL(ctx, opts); err == nil {
 		_ = wslRoot(ctx, opts, "systemctl", "disable", "--now", opts.ServiceName)
@@ -37,6 +40,9 @@ func stopService(ctx context.Context, env Env, opts Options, out io.Writer) erro
 
 // enableAutostart registers logon auto-start without starting the service.
 func enableAutostart(ctx context.Context, env Env, opts Options, out io.Writer) error {
+	if EffectiveBackend(env, opts.Backend) == "native" {
+		return enableNativeAutostart(ctx, opts, out)
+	}
 	i := installer{env: env, opts: opts, out: out}
 	if err := waitWSL(ctx, opts); err != nil {
 		return err
@@ -55,6 +61,9 @@ func enableAutostart(ctx context.Context, env Env, opts Options, out io.Writer) 
 // disableAutostart removes boot/logon auto-start but leaves the running
 // service and keepalive session untouched.
 func disableAutostart(ctx context.Context, env Env, opts Options, out io.Writer) error {
+	if EffectiveBackend(env, opts.Backend) == "native" {
+		return disableNativeAutostart(ctx, opts, out)
+	}
 	i := installer{env: env, opts: opts, out: out}
 	var firstErr error
 	if err := waitWSL(ctx, opts); err == nil {
@@ -82,6 +91,9 @@ func disableAutostart(ctx context.Context, env Env, opts Options, out io.Writer)
 
 // startService re-enables the logon task and starts the daemon.
 func startService(ctx context.Context, env Env, opts Options, out io.Writer) error {
+	if EffectiveBackend(env, opts.Backend) == "native" {
+		return startNativeService(ctx, opts, out)
+	}
 	i := installer{env: env, opts: opts, out: out}
 	if err := waitWSL(ctx, opts); err != nil {
 		return err

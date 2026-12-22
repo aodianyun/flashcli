@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -28,6 +29,9 @@ func AutoInstallEnabled() bool {
 func Install(ctx context.Context, missing []Capability, abi string, quiet bool) error {
 	if len(missing) == 0 {
 		return nil
+	}
+	if err := installPlatformError(runtime.GOOS); err != nil {
+		return err
 	}
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("system package installation requires root; run the install command as root or install manually")
@@ -78,6 +82,13 @@ func Install(ctx context.Context, missing []Capability, abi string, quiet bool) 
 	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s failed: %w", strings.Join(argv, " "), err)
+	}
+	return nil
+}
+
+func installPlatformError(goos string) error {
+	if goos == "windows" {
+		return fmt.Errorf("automatic system capability installation is not supported on Windows; install Visual Studio Build Tools (MSVC cl/clang-cl), Windows SDK, or matching Python headers manually")
 	}
 	return nil
 }

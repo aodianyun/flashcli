@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -56,12 +57,23 @@ def activate_bundle_core(
         except FileNotFoundError:
             pip_python = None
 
-    # Before dlopen of native .so: ensure libcublas/libcudart for the artifact CUDA tag.
+    from flashcli_bundle.windows_runtime import ensure_windows_dll_dirs
+
+    ensure_windows_dll_dirs(
+        runtime_dir=runtime_dir,
+        python=pip_python or Path(sys.executable),
+    )
+
+    # Before dlopen of native libraries: ensure CUDA userland for the artifact tag.
     if has_native and pip_python is not None and gpu is not None:
         from flashcli_bundle.cuda_userland import ensure_cuda_userland_for_bundle
 
         ensure_cuda_userland_for_bundle(
-            bundle, python=pip_python, gpu=gpu, quiet=quiet
+            bundle,
+            python=pip_python,
+            gpu=gpu,
+            quiet=quiet,
+            runtime_dir=runtime_dir,
         )
 
     if has_native:

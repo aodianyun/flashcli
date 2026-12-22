@@ -38,19 +38,24 @@ type DeviceInfo struct {
 // DeviceInventory is the device and memory picture visible to the daemon.
 // Windows-native backends remain out of scope.
 type DeviceInventory struct {
-	Devices                []DeviceInfo `json:"devices"`
-	GPUError               string       `json:"gpu_error,omitempty"`
-	Vendor                 string       `json:"vendor,omitempty"`
-	Accel                  string       `json:"accel,omitempty"`
-	RuntimeTag             string       `json:"runtime_tag,omitempty"`
-	CUDATag                string       `json:"cuda_tag,omitempty"`
-	CPUModel               string       `json:"cpu_model,omitempty"`
-	MemoryTotalBytes       int64        `json:"memory_total_bytes,omitempty"`
-	MemoryFreeBytes        int64        `json:"memory_free_bytes,omitempty"`
-	MemoryUsedBytes        int64        `json:"memory_used_bytes,omitempty"`
-	CgroupMemoryLimitBytes int64        `json:"cgroup_memory_limit_bytes,omitempty"`
-	CgroupMemoryUsedBytes  int64        `json:"cgroup_memory_used_bytes,omitempty"`
-	CgroupCPUCores         float64      `json:"cgroup_cpu_cores,omitempty"`
+	Devices []DeviceInfo `json:"devices"`
+	// HostOS and HostArch are the platform facts used to resolve runtime cells.
+	// Empty values use the real host at the inventory boundary; tests inject
+	// explicit values so placement contracts run identically on every host.
+	HostOS                 string  `json:"-"`
+	HostArch               string  `json:"-"`
+	GPUError               string  `json:"gpu_error,omitempty"`
+	Vendor                 string  `json:"vendor,omitempty"`
+	Accel                  string  `json:"accel,omitempty"`
+	RuntimeTag             string  `json:"runtime_tag,omitempty"`
+	CUDATag                string  `json:"cuda_tag,omitempty"`
+	CPUModel               string  `json:"cpu_model,omitempty"`
+	MemoryTotalBytes       int64   `json:"memory_total_bytes,omitempty"`
+	MemoryFreeBytes        int64   `json:"memory_free_bytes,omitempty"`
+	MemoryUsedBytes        int64   `json:"memory_used_bytes,omitempty"`
+	CgroupMemoryLimitBytes int64   `json:"cgroup_memory_limit_bytes,omitempty"`
+	CgroupMemoryUsedBytes  int64   `json:"cgroup_memory_used_bytes,omitempty"`
+	CgroupCPUCores         float64 `json:"cgroup_cpu_cores,omitempty"`
 	// GPUUUIDs is internal device-identity input. Do not expose it in the API.
 	GPUUUIDs []string `json:"-"`
 }
@@ -155,7 +160,14 @@ func (s *Server) inventory(ctx context.Context) DeviceInventory {
 			devices = out
 		}
 	}
-	inv := inventoryFrom(devices, gpuErr)
+	goos, goarch := s.HostOS, s.HostArch
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
+	inv := inventoryFromFor(devices, gpuErr, goos, goarch)
 	amdDevice := false
 	for _, d := range devices {
 		if strings.EqualFold(d.Vendor, "amd") || strings.EqualFold(d.Kind, "rocm") {
@@ -196,7 +208,13 @@ func (s *Server) inventory(ctx context.Context) DeviceInventory {
 }
 
 func inventoryFrom(devices []gpu.Device, gpuErr string) DeviceInventory {
+	return inventoryFromFor(devices, gpuErr, runtime.GOOS, runtime.GOARCH)
+}
+
+// inventoryFromFor builds an inventory for explicit host OS/arch facts.
+func inventoryFromFor(devices []gpu.Device, gpuErr, goos, goarch string) DeviceInventory {
 	inv := DeviceInventory{GPUError: gpuErr}
+	inv.HostOS, inv.HostArch = goos, goarch
 	for _, d := range devices {
 		vendor := strings.ToLower(strings.TrimSpace(d.Vendor))
 		if vendor == "" {
@@ -319,18 +337,25 @@ func runtimeCells(m *manifest.Manifest, inv DeviceInventory, cudaTag string) (de
 		return nil, nil, false
 	}
 	abi := m.PythonABIOrEmpty()
+	goos, goarch := inv.HostOS, inv.HostArch
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
 	for _, d := range inv.Devices {
 		var key string
 		if d.Vendor == "amd" || d.Kind == "rocm" {
 			if d.Accel == "" || inv.RuntimeTag == "" {
 				continue
 			}
-			key = preflight.HostEnvKeyForAccel("amd", d.Accel, inv.RuntimeTag, runtime.GOOS, runtime.GOARCH, abi)
+			key = preflight.HostEnvKeyForAccel("amd", d.Accel, inv.RuntimeTag, goos, goarch, abi)
 		} else {
 			if d.Kind != "cuda" || d.ComputeCap == "" {
 				continue
 			}
-			key = preflight.HostEnvKeyFor(strings.ReplaceAll(d.ComputeCap, ".", ""), cudaTag, abi)
+			key = preflight.HostEnvKeyForOS(strings.ReplaceAll(d.ComputeCap, ".", ""), cudaTag, goos, goarch, abi)
 		}
 		resolved, err := m.ResolveEnvKey(key)
 		if err != nil || resolved == "" {
@@ -339,7 +364,7 @@ func runtimeCells(m *manifest.Manifest, inv DeviceInventory, cudaTag string) (de
 		cells = append(cells, resolved)
 		devices = append(devices, d)
 	}
-	cpuKey := preflight.HostEnvKey(nil, abi)
+	cpuKey := preflight.HostEnvKeyForOS("", "", goos, goarch, abi)
 	resolvedCPU, cpuErr := m.ResolveEnvKey(cpuKey)
 	return devices, cells, cpuErr == nil && resolvedCPU != ""
 }

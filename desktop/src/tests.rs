@@ -1310,6 +1310,13 @@ fn parse_agent_endpoint_accepts_loopback_control_file() {
     .unwrap();
     assert_eq!(ep.control_url, "http://127.0.0.1:45777");
     assert_eq!(ep.token, "abc");
+    assert_eq!(ep.backend, None);
+
+    let native = parse_agent_endpoint(
+        r#"{"schema":1,"control_url":"http://127.0.0.1:45778","token":"abc","backend":"native"}"#,
+    )
+    .unwrap();
+    assert_eq!(native.backend.as_deref(), Some("native"));
 }
 
 #[test]

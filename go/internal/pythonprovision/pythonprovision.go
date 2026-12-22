@@ -107,13 +107,28 @@ func Triplet() (string, error) {
 	if machine == "" {
 		machine = runtime.GOARCH
 	}
-	switch {
-	case machine == "amd64" || machine == "x86_64":
-		return "x86_64-unknown-linux-gnu", nil
-	case machine == "arm64" || machine == "aarch64":
-		return "aarch64-unknown-linux-gnu", nil
+	return tripletFor(runtime.GOOS, machine)
+}
+
+func tripletFor(goos, machine string) (string, error) {
+	arch := ""
+	switch strings.ToLower(strings.TrimSpace(machine)) {
+	case "amd64", "x86_64":
+		arch = "x86_64"
+	case "arm64", "aarch64":
+		arch = "aarch64"
 	}
-	return "", fmt.Errorf("Standalone Python install is not supported on this platform (%s)", machine)
+	switch strings.ToLower(strings.TrimSpace(goos)) {
+	case "linux":
+		if arch != "" {
+			return arch + "-unknown-linux-gnu", nil
+		}
+	case "windows":
+		if arch != "" {
+			return arch + "-pc-windows-msvc", nil
+		}
+	}
+	return "", fmt.Errorf("Standalone Python install is not supported on this platform (%s/%s)", goos, machine)
 }
 
 func mm(abi string) string { return abi[0:1] + "." + abi[1:] }
@@ -127,19 +142,71 @@ func Resolve(abi string) (string, bool) {
 		}
 		return "", false
 	}
-	provisioned := filepath.Join(Root(), mm(abi), "bin")
-	for _, name := range []string{"python" + mm(abi), "python3", "python"} {
-		candidate := filepath.Join(provisioned, name)
+	root := filepath.Join(Root(), mm(abi))
+	var provisionedCandidates []string
+	if runtime.GOOS == "windows" {
+		provisionedCandidates = []string{
+			filepath.Join(root, "python.exe"),
+			filepath.Join(root, "Scripts", "python.exe"),
+		}
+	} else {
+		binDir := filepath.Join(root, "bin")
+		for _, name := range []string{"python" + mm(abi), "python3", "python"} {
+			provisionedCandidates = append(provisionedCandidates, filepath.Join(binDir, name))
+		}
+	}
+	for _, candidate := range provisionedCandidates {
 		if isExecutable(candidate) && reportsMinor(candidate, abi) {
 			return candidate, true
 		}
 	}
-	for _, name := range []string{"python" + mm(abi), "python3." + abi[1:]} {
-		if p, err := exec.LookPath(name); err == nil && reportsMinor(p, abi) {
+	for _, p := range systemPythonCandidates(abi) {
+		if reportsMinor(p, abi) {
 			return p, true
 		}
 	}
 	return "", false
+}
+
+// systemPythonCandidates returns PATH/launcher interpreters to version-check.
+func systemPythonCandidates(abi string) []string {
+	var names []string
+	if runtime.GOOS == "windows" {
+		names = []string{"python", "python3", "python" + mm(abi), "python" + abi[1:]}
+	} else {
+		names = []string{"python" + mm(abi), "python3." + abi[1:]}
+	}
+	var out []string
+	if runtime.GOOS == "windows" {
+		// Prefer the py launcher over the Store alias that bare `python` may
+		// resolve to on a clean Windows machine.
+		if p := pyLauncherPython(abi); p != "" {
+			out = append(out, p)
+		}
+	}
+	for _, name := range names {
+		if p, err := exec.LookPath(name); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// pyLauncherPython resolves the Windows `py -3.X` launcher to its real exe.
+func pyLauncherPython(abi string) string {
+	py, err := exec.LookPath("py")
+	if err != nil {
+		return ""
+	}
+	out, err := exec.Command(py, "-"+mm(abi), "-c", "import sys; print(sys.executable)").Output()
+	if err != nil {
+		return ""
+	}
+	p := strings.TrimSpace(string(out))
+	if p == "" || !reportsMinor(p, abi) {
+		return ""
+	}
+	return p
 }
 
 // Ensure resolves or (when allowed) installs the interpreter.
@@ -173,7 +240,13 @@ func reportsMinor(pyBin, abi string) bool {
 
 func isExecutable(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0o111 != 0
 }
 
 // Asset is a resolved standalone tarball.
@@ -451,20 +524,32 @@ func InstallStandalone(ctx context.Context, abi string, quiet bool) (string, err
 	}
 	bin, ok := installedBin(dest, abi)
 	if !ok {
-		return "", fmt.Errorf("python-standalone extract produced no Python %s interpreter under %s/bin; remove it and retry", mm(abi), dest)
+		return "", fmt.Errorf("python-standalone extract produced no Python %s interpreter under %s; remove it and retry", mm(abi), dest)
 	}
-	link := filepath.Join(dest, "bin", "python"+mmStr)
-	if _, err := os.Lstat(link); err != nil {
-		_ = os.Symlink(filepath.Base(bin), link)
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(dest, "bin", "python"+mmStr)
+		if _, err := os.Lstat(link); err != nil {
+			_ = os.Symlink(filepath.Base(bin), link)
+		}
 	}
 	RegisterPythonBin(abi, bin)
 	return bin, nil
 }
 
 func installedBin(dest, abi string) (string, bool) {
-	binDir := filepath.Join(dest, "bin")
-	for _, name := range []string{"python" + mm(abi), "python3", "python"} {
-		candidate := filepath.Join(binDir, name)
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		candidates = []string{
+			filepath.Join(dest, "python.exe"),
+			filepath.Join(dest, "Scripts", "python.exe"),
+		}
+	} else {
+		binDir := filepath.Join(dest, "bin")
+		for _, name := range []string{"python" + mm(abi), "python3", "python"} {
+			candidates = append(candidates, filepath.Join(binDir, name))
+		}
+	}
+	for _, candidate := range candidates {
 		if isExecutable(candidate) && reportsMinor(candidate, abi) {
 			abs, err := filepath.Abs(candidate)
 			if err == nil {
@@ -635,6 +720,11 @@ func extractPython(tarball, dest string) error {
 				return err
 			}
 		case tar.TypeSymlink:
+			if runtime.GOOS == "windows" {
+				// Windows python-build-standalone archives do not need Unix
+				// symlinks; creating them can fail without developer mode.
+				continue
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}

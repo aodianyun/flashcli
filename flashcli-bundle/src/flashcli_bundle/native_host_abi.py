@@ -17,7 +17,6 @@ from pathlib import Path
 from flashcli_bundle.errors import NativeHostAbiError
 from flashcli_bundle.manifest import BundleManifest
 from flashcli_bundle.manifest_ext import bundle_active_native_dir, resolve_bundle_env_key
-from flashcli_bundle.native_naming import discover_native_module_bases, select_native_module_ranked
 from flashcli_bundle.runtime.detect import GpuInfo, detect_gpu, detect_gpu_or_raise
 
 _GLIBC_RE = re.compile(r"\bGLIBC_([0-9]+(?:\.[0-9]+)*)\b")
@@ -272,28 +271,19 @@ def selected_native_so_paths(
     *,
     gpu: GpuInfo | None = None,
 ) -> list[Path]:
-    """Paths of native modules selected for this host's runtime cell."""
+    """Every ELF .so directly inside the already-selected runtime directory."""
     gpu = gpu or detect_gpu_or_raise()
     env_key = resolve_bundle_env_key(bundle, gpu=gpu)
     native_dir = bundle_active_native_dir(bundle, gpu=gpu, env_key=env_key)
-    from flashcli_bundle.manifest_ext import bundle_python_abi
-
-    python_minor = bundle_python_abi(bundle)
-    bases = discover_native_module_bases(native_dir, env_key=env_key)
-    paths: list[Path] = []
-    for base in bases:
-        ranked = select_native_module_ranked(
-            native_dir,
-            base,
-            gpu,
-            python_minor=python_minor,
-            env_key=env_key,
-        )
-        if ranked:
-            paths.append(ranked[0])
-    if not paths and native_dir.is_dir():
-        paths = sorted(native_dir.glob("*.so"))
-    return paths
+    if not native_dir.is_dir():
+        return []
+    return sorted(
+        p
+        for p in native_dir.iterdir()
+        if p.is_file()
+        and p.suffix.lower() == ".so"
+        and p.name.split(".", 1)[0].split("-", 1)[0].startswith("flash_rt")
+    )
 
 
 def requirements_for_sos(paths: list[Path]) -> HostAbiRequirements:
@@ -355,6 +345,8 @@ def ensure_native_host_abi_for_bundle(
     quiet: bool = False,
 ) -> None:
     """Fail if the host cannot satisfy ABI needs of the selected native ``.so`` files."""
+    if os.name == "nt":
+        return
     skip = os.environ.get("FLASHCLI_SKIP_NATIVE_HOST_ABI", "").strip().lower()
     if skip in ("1", "true", "yes", "on"):
         return
@@ -364,6 +356,9 @@ def ensure_native_host_abi_for_bundle(
         return
 
     paths = selected_native_so_paths(bundle, gpu=gpu)
+    if not paths:
+        return
+    paths = [p for p in paths if p.suffix.lower() == ".so"]
     if not paths:
         return
 

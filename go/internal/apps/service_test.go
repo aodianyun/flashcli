@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +17,7 @@ import (
 )
 
 func manifestJSON(bundles ...string) []byte {
-	return manifestJSONFor(runtime.GOOS, "echo install-ok", bundles...)
+	return manifestJSONFor("linux", "echo install-ok", bundles...)
 }
 
 // manifestJSONFor builds a manifest for an explicit platform, used to test the
@@ -58,6 +57,8 @@ func newTestService(t *testing.T, raw []byte, _ *fakeLauncher) (*Service, *[]str
 	svc := &Service{
 		Home:           home,
 		Out:            io.Discard,
+		HostOS:         "linux",
+		HostArch:       "amd64",
 		Registry:       NewRegistry(home),
 		Now:            func() time.Time { return time.Unix(0, 0) },
 		PrepareTimeout: 2 * time.Second,

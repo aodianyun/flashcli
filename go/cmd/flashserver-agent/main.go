@@ -1,6 +1,6 @@
 // Command flashserver-agent is the resident local control plane for a shared
 // flashserver runtime. It exposes a loopback JSON/SSE API and delegates service
-// lifecycle to systemd (Linux) or WSL + systemd (Windows).
+// lifecycle to systemd (Linux), native Windows, or WSL + systemd.
 package main
 
 import (
@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/controlfile"
+	"github.com/aodianyun/flashcli/go/internal/lockfile"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/runtimecontrol"
 	"github.com/aodianyun/flashcli/go/internal/version"
@@ -34,32 +35,36 @@ type controlFile struct {
 	Token     string    `json:"token"`
 	PID       int       `json:"pid"`
 	Version   string    `json:"version"`
+	Backend   string    `json:"backend,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 }
 
 func main() {
 	var (
-		listen        = flag.String("listen", "127.0.0.1:0", "loopback listen address")
-		controlPath   = flag.String("control-file", "", "control endpoint file (default: platform state dir)")
-		controlMode   = flag.String("control-file-mode", "0640", "control endpoint file mode (0600/0640/0644)")
-		controlGroup  = flag.String("control-file-group", "", "control endpoint file group (Linux only)")
-		service       = flag.String("service", "flashserver", "systemd service name")
-		distro        = flag.String("distro", "flashserver_ubuntu", "WSL distribution (Windows only)")
-		apiURL        = flag.String("api-url", "http://127.0.0.1:8790", "flashserver API base URL for health checks")
-		apiToken      = flag.String("api-token", "", "optional flashserver API token for health checks")
-		token         = flag.String("token", "", "control API token (generated when empty)")
-		minCompatible = flag.String("min-compatible", "", "minimum compatible runtime version")
-		lockPath      = flag.String("lock-file", "", "cross-process runtime lock (default: FLASHCLI_HOME/runtime.lock)")
-		setupBin      = flag.String("setup-bin", "", "flashserver-setup executable (default: sibling of this binary)")
-		installBinDir = flag.String("install-bin-dir", "", "asset directory passed to flashserver-setup --bin-dir")
-		prefix        = flag.String("prefix", "", "installation prefix passed to flashserver-setup")
-		home          = flag.String("home", "", "FLASHCLI_HOME passed to flashserver-setup")
-		user          = flag.String("user", "", "service user passed to flashserver-setup")
-		configPath    = flag.String("config", "", "flashserver config path passed to flashserver-setup")
-		addr          = flag.String("addr", "", "flashserver API address passed to flashserver-setup")
-		healthTimeout = flag.Duration("health-timeout", 30*time.Second, "maximum time to wait for a lifecycle operation")
-		pollInterval  = flag.Duration("poll-interval", 250*time.Millisecond, "status poll interval")
-		showVersion   = flag.Bool("version", false, "print version")
+		listen         = flag.String("listen", "127.0.0.1:0", "loopback listen address")
+		controlPath    = flag.String("control-file", "", "control endpoint file (default: platform state dir)")
+		controlMode    = flag.String("control-file-mode", "0640", "control endpoint file mode (0600/0640/0644)")
+		controlGroup   = flag.String("control-file-group", "", "control endpoint file group (Linux only)")
+		service        = flag.String("service", "flashserver", "systemd service name")
+		backend        = flag.String("backend", "auto", "runtime backend: auto, native, or wsl")
+		flashserverBin = flag.String("flashserver-bin", "", "native flashserver executable (Windows native backend)")
+		stateDir       = flag.String("state-dir", "", "native adapter state directory (default: control file directory)")
+		distro         = flag.String("distro", "", "WSL distribution (Windows WSL backend; default flashserver_ubuntu)")
+		apiURL         = flag.String("api-url", "http://127.0.0.1:8790", "flashserver API base URL for health checks")
+		apiToken       = flag.String("api-token", "", "optional flashserver API token for health checks")
+		token          = flag.String("token", "", "control API token (generated when empty)")
+		minCompatible  = flag.String("min-compatible", "", "minimum compatible runtime version")
+		lockPath       = flag.String("lock-file", "", "cross-process runtime lock (default: FLASHCLI_HOME/runtime.lock)")
+		setupBin       = flag.String("setup-bin", "", "flashserver-setup executable (default: sibling of this binary)")
+		installBinDir  = flag.String("install-bin-dir", "", "asset directory passed to flashserver-setup --bin-dir")
+		prefix         = flag.String("prefix", "", "installation prefix passed to flashserver-setup")
+		home           = flag.String("home", "", "FLASHCLI_HOME passed to flashserver-setup")
+		user           = flag.String("user", "", "service user passed to flashserver-setup")
+		configPath     = flag.String("config", "", "flashserver config path passed to flashserver-setup")
+		addr           = flag.String("addr", "", "flashserver API address passed to flashserver-setup")
+		healthTimeout  = flag.Duration("health-timeout", 30*time.Second, "maximum time to wait for a lifecycle operation")
+		pollInterval   = flag.Duration("poll-interval", 250*time.Millisecond, "status poll interval")
+		showVersion    = flag.Bool("version", false, "print version")
 	)
 	flag.Parse()
 
@@ -83,8 +88,62 @@ func main() {
 	if err := validateLoopback(*listen); err != nil {
 		log.Fatalf("%v", err)
 	}
+	// The Windows logon wrapper can start more than once (manual start, logon
+	// entry, or a leftover second wrapper). Only one Agent may own the control
+	// endpoint and the daemon; a later process must exit instead of overwriting
+	// control.json and racing lifecycle operations.
+	releaseAgent, err := acquireAgentInstanceLock(path)
+	if err != nil {
+		log.Fatalf("another flashserver-agent is already running for %s: %v", path, err)
+	}
+	defer releaseAgent()
 
-	adapter := runtimecontrol.NewAdapter(*service, *distro)
+	resolvedBackend := strings.TrimSpace(*backend)
+	if resolvedBackend == "" || resolvedBackend == "auto" {
+		if runtime.GOOS == "windows" && strings.TrimSpace(*distro) != "" {
+			resolvedBackend = "wsl"
+		} else {
+			resolvedBackend = "native"
+		}
+	}
+	var adapter runtimecontrol.Adapter
+	switch resolvedBackend {
+	case "wsl":
+		if runtime.GOOS != "windows" {
+			log.Fatalf("wsl backend is only available on Windows")
+		}
+		wslDistro := strings.TrimSpace(*distro)
+		if wslDistro == "" {
+			wslDistro = "flashserver_ubuntu"
+		}
+		adapter = runtimecontrol.NewAdapter(*service, wslDistro)
+	case "native":
+		if runtime.GOOS == "windows" {
+			dir := strings.TrimSpace(*stateDir)
+			if dir == "" {
+				dir = filepath.Dir(path)
+			}
+			bin := strings.TrimSpace(*flashserverBin)
+			if bin == "" {
+				bin = defaultFlashserverPath()
+			}
+			native, err := runtimecontrol.NewNativeAdapter(runtimecontrol.NativeAdapterOptions{
+				Service:        *service,
+				FlashserverBin: bin,
+				ConfigPath:     *configPath,
+				StateDir:       dir,
+				Home:           *home,
+			})
+			if err != nil {
+				log.Fatalf("native Windows adapter: %v", err)
+			}
+			adapter = native
+		} else {
+			adapter = runtimecontrol.NewAdapter(*service, *distro)
+		}
+	default:
+		log.Fatalf("unknown backend %q (use auto, native, or wsl)", resolvedBackend)
+	}
 	setup := *setupBin
 	if setup == "" {
 		setup = defaultSetupPath()
@@ -105,7 +164,7 @@ func main() {
 	} else {
 		operator = &runtimecontrol.SetupOperator{
 			SetupPath: setup,
-			BaseArgs:  setupBaseArgs(*installBinDir, *prefix, *home, *user, *configPath, *addr, lock != ""),
+			BaseArgs:  setupBaseArgs(resolvedBackend, *installBinDir, *prefix, *home, *user, *configPath, *addr, lock != ""),
 		}
 	}
 	srv := runtimecontrol.New(runtimecontrol.Options{
@@ -134,6 +193,7 @@ func main() {
 		Token:     ctlToken,
 		PID:       os.Getpid(),
 		Version:   version.Version,
+		Backend:   resolvedBackend,
 		StartedAt: time.Now().UTC(),
 	}, mode, *controlGroup); err != nil {
 		// Without the endpoint file no host can discover the random port or
@@ -150,6 +210,15 @@ func main() {
 	go func() {
 		errCh <- httpSrv.Serve(ln)
 	}()
+	if starter, ok := adapter.(interface{ StartIfEnabled(context.Context) error }); ok {
+		go func() {
+			startCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := starter.StartIfEnabled(startCtx); err != nil {
+				log.Printf("autostart flashserver: %v", err)
+			}
+		}()
+	}
 	// Type=notify units wait for READY=1; the listener and the control file are
 	// already up, so clients can connect as soon as systemd reports started.
 	if err := notifyReady(); err != nil {
@@ -212,14 +281,25 @@ func defaultSetupPath() string {
 	return filepath.Join(filepath.Dir(exe), name)
 }
 
+func defaultFlashserverPath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "flashserver.exe"
+	}
+	return filepath.Join(filepath.Dir(exe), "flashserver.exe")
+}
+
 // setupBaseArgs forwards the Agent's install layout to flashserver-setup. It
-// deliberately omits --agent: the Agent is already running and must not
-// replace itself during a runtime install.
-func setupBaseArgs(binDir, prefix, home, user, configPath, addr string, noLock bool) []string {
-	var args []string
+// deliberately omits --agent and marks the invocation Agent-managed: the Agent
+// is already running and must not replace itself during a runtime install.
+func setupBaseArgs(backend, binDir, prefix, home, user, configPath, addr string, noLock bool) []string {
+	args := []string{"--agent-managed"}
 	if noLock {
 		// The Agent already holds the cross-process lock for this operation.
 		args = append(args, "--no-lock")
+	}
+	if strings.TrimSpace(backend) != "" {
+		args = append(args, "--backend", backend)
 	}
 	add := func(flagName, value string) {
 		if value = strings.TrimSpace(value); value != "" {
@@ -233,6 +313,19 @@ func setupBaseArgs(binDir, prefix, home, user, configPath, addr string, noLock b
 	add("--config", configPath)
 	add("--addr", addr)
 	return args
+}
+
+// acquireAgentInstanceLock holds a per-control-endpoint process lock for the
+// lifetime of the Agent. The lockfile package treats a dead PID as stale, so a
+// crashed Agent does not permanently block a restart.
+func acquireAgentInstanceLock(controlPath string) (func(), error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	lock, err := lockfile.Acquire(ctx, filepath.Join(filepath.Dir(controlPath), "agent.instance.lock"), 2*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	return lock.Release, nil
 }
 
 func defaultControlPath() string {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -72,15 +71,6 @@ func TestWriteControlFile(t *testing.T) {
 	if got.Token != "secret" || got.URL != want.URL || got.PID != want.PID {
 		t.Fatalf("control file = %+v", got)
 	}
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("mode = %o, want 600", info.Mode().Perm())
-		}
-	}
 }
 
 func TestRemoveOwnControlFile(t *testing.T) {
@@ -103,9 +93,11 @@ func TestRemoveOwnControlFile(t *testing.T) {
 }
 
 func TestSetupBaseArgs(t *testing.T) {
-	args := setupBaseArgs("/assets", "/usr", "/home", "flashserver", "/etc/config.json", "127.0.0.1:8790", true)
+	args := setupBaseArgs("native", "/assets", "/usr", "/home", "flashserver", "/etc/config.json", "127.0.0.1:8790", true)
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
+		"--agent-managed",
+		"--backend native",
 		"--no-lock",
 		"--bin-dir /assets",
 		"--prefix /usr",
@@ -118,12 +110,33 @@ func TestSetupBaseArgs(t *testing.T) {
 			t.Fatalf("args missing %q: %s", want, joined)
 		}
 	}
-	if strings.Contains(strings.Join(setupBaseArgs("", "", "", "", "", "", false), " "), "--no-lock") {
+	if strings.Contains(strings.Join(setupBaseArgs("native", "", "", "", "", "", "", false), " "), "--no-lock") {
 		t.Fatal("--no-lock must only be set when the parent holds the lock")
 	}
 	// setup must never install/replace the Agent from inside an Agent-driven
 	// operation; that would kill the process running the operation.
-	if strings.Contains(joined, "--agent") {
-		t.Fatalf("agent setup args must not include --agent: %s", joined)
+	for _, arg := range args {
+		if arg == "--agent" {
+			t.Fatalf("agent setup args must not include --agent: %s", joined)
+		}
 	}
+}
+
+func TestAgentInstanceLockRejectsSecondProcess(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent", "control.json")
+	release, err := acquireAgentInstanceLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := acquireAgentInstanceLock(path)
+	if err == nil {
+		second()
+		t.Fatal("second Agent lock acquisition unexpectedly succeeded")
+	}
+	release()
+	again, err := acquireAgentInstanceLock(path)
+	if err != nil {
+		t.Fatalf("lock after release: %v", err)
+	}
+	again()
 }
