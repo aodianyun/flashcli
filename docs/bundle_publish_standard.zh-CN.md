@@ -19,6 +19,8 @@
 
 **Python 与仅原生 bundle。** 常规 bundle 使用 Python `entry`，并可选携带 `flash_rt/` 树；`flash_rt/` 可位于 bundle 根，也可位于某个 environment 的 runtime 目录内。**仅原生** bundle 把 `entry.kind` 设为 `native-abi` 或 `native-exec`（见 [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) §6–7）：**不带** Python entry、**不带** `flash_rt/`，C 库放在选中的 runtime 目录（例如 `runtime/<runtime-dir>/substrate/`）。
 
+**Windows Python 原生扩展。** Windows 环境 cell 使用 `.pyd` 作为 Python 原生扩展模块（例如 `flash_rt_kernels-{abi}-sm120-cu130-windows-x86_64-py312.pyd`）；Unix cell 使用 `.so`。两者遵循相同的布局和命名规则，扩展名与环境 OS 一致（`windows` -> `.pyd`，`linux`/`macos` -> `.so`）。环境键的 OS 段应统一使用 `windows`。runtime 目录也可以只包含 Python 源码（没有原生文件），此时它是纯 Python 环境根目录。
+
 **v4 模型。** 一个 bundle = 一个模型 + 一个执行实现；平台差异放 `environments`。v4 不允许 `variants`、`backends`、`entries`；不同模型/后端拆成不同 bundle。
 
 终端用户通过 inline ref（`flashcli-bundle/<name>:<version>`）获取 bundle。flashcli 先下载 `flashcli-bundle.json`，匹配宿主环境，再只下载该 environment 声明的 runtime 目录。选中 runtime 目录之外的所有文件都是公共文件，每个 environment 都会下载。
@@ -172,7 +174,7 @@ native `.so` 直接从 runtime 目录查找，请直接放在该目录下，不�
 
 | 路径 / 文件 | 原因 |
 |-------------|------|
-| bundle 根目录下的 `flash_rt_*.so` | native 必须位于该 environment 声明的 runtime 目录 |
+| bundle 根目录下的 `flash_rt_*.so`/`.pyd` | native 必须位于该 environment 声明的 runtime 目录 |
 | `build.sh`、`.build-*`、测试、refs、示例、文档、缓存 | 非推理必需 |
 | 未使用的 `flash_rt` 模型/frontend/backend 模块 | entry 不可达，增大发布包 |
 | `flash_rt/` 内 `.so` / `.pyc` / `__pycache__` | `flash_rt/` 只放 Python 源码 |
@@ -523,7 +525,7 @@ host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。`--accu
 | `runtime_cache` | 否 | 平台派生运行时缓存预算（按 `defaults.runtime_cache` 合并/替换） |
 | `runtime_abi_version` / `exec_protocol_version` | 否 | native 版本轴 |
 
-没有 `match` 的条目是精确 env key。多个精确 env key 可以指向同一个 `runtime` 目录；该目录是无状态的。`runtime` 缺失/为空表示纯 Python（CPU fallback），不加载 native `.so`。
+没有 `match` 的条目是精确 env key。多个精确 env key 可以在引用兼容环境时指向同一个 `runtime` 目录；该目录无状态，且必须使用同一 OS 扩展族（Unix 用 `.so`，Windows 用 `.pyd`）。`runtime` 缺失/为空表示纯 Python（CPU fallback），不加载 native `.so`/`.pyd`。
 
 #### 3.9.1 fallback 匹配
 
@@ -642,15 +644,15 @@ host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。`--accu
 - 模块名通过 `importlib.import_module` 加载，因此路径段可以包含 `-`（例如 `sm120-cu130-linux-x86_64-py312.run`）。源码中不能写 `import sm120-cu...` 这种字面语法；请用相对 import 或 `importlib`。
 - entry 只能依赖 **`flashcli_bundle`**；不要 `import flashcli`（CLI 包）。
 
-### 4.2 Native `.so` 加载
+### 4.2 Native `.so`/`.pyd` 加载
 
 调用 entry 前，flashcli：
 
 1. 找到选中 environment 声明的 runtime 目录。
-2. 把其中 `.so` 注册为扩展模块（导入名如 `flash_rt_kernels`、`flash_rt_fa2`，不带 env 后缀）。runtime 目录没有 `.so` 也是合法的，此时视为纯 Python environment 根目录。
+2. 把其中 `.so`/`.pyd` 注册为扩展模块（导入名如 `flash_rt_kernels`、`flash_rt_fa2`，不带 env 后缀）。runtime 目录没有原生文件也是合法的，此时视为纯 Python environment 根目录。Windows 上在加载 `.pyd` 前会通过 `os.add_dll_directory` 注册 runtime/torch/CUDA DLL 目录。
 3. 先把 bundle 根加入 `sys.path`，再追加选中的 runtime 目录，使 `import flash_rt` 和本地 helper 可用。
 
-script 模式不得通过环境变量或手动 `dlopen` 加载 `.so`。
+script 模式不得通过环境变量或手动 `dlopen`/`LoadLibrary` 加载原生扩展。
 
 ### 4.3 Engine 模式
 
@@ -718,7 +720,7 @@ bundle 必须尽量缩短加载/启动时间，并**不得**在每次加载时�
 
 ---
 
-## 5. Native `.so` 目录与命名
+## 5. Native `.so`/`.pyd` 目录与命名
 
 ### 5.1 环境键
 
@@ -729,7 +731,7 @@ bundle 必须尽量缩短加载/启动时间，并**不得**在每次加载时�
 | 段 | 含义 | 示例 |
 |----|------|------|
 | `platform_tail` | 不透明平台/运行时标识 | `sm120-cu130` |
-| `os` | OS | `linux` |
+| `os` | OS | `linux` / `windows`（精确键的规范 OS 段） |
 | `arch` | CPU 架构 | `x86_64` |
 | `PY` | Python ABI | `312` |
 
@@ -737,23 +739,24 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 
 ### 5.2 目录规则
 
-1. native `.so` 直接放在 `environments.<key>.runtime` 声明的 runtime 目录下。路径任意；示例中的 `runtime/<dir>/` 只是约定。
-2. 多个 environment 可以指向同一个 runtime 目录并共享同一批 `.so`。
-3. 禁止在 bundle 根或 `lib/` 下放 `.so`。
-4. `flash_rt/` 可选；存在时只放 Python 源码，不含 `.so`、`.pyc`、`__pycache__`。
+1. native `.so`/`.pyd` 直接放在 `environments.<key>.runtime` 声明的 runtime 目录下。路径任意；示例中的 `runtime/<dir>/` 只是约定。
+2. 多个 environment 可以指向同一个 runtime 目录并共享同一批 `.so`/`.pyd`；该目录必须是单一 OS，混合 `.so` 与 `.pyd` 会被拒绝。
+3. 禁止在 bundle 根或 `lib/` 下放 `.so`/`.pyd`。
+4. `flash_rt/` 可选；存在时只放 Python 源码，不含 `.so`/`.pyd`、`.pyc`、`__pycache__`。
 5. sync 时下载选中的 runtime 目录，以及所有已声明 runtime 目录之外的公共文件；其他 environment 的 runtime 目录不下载。
-6. runtime 目录没有 `.so` 时视为纯 Python environment 根目录；放在其中的 per-environment 代码只会为该 environment 下载。
+6. runtime 目录没有 `.so`/`.pyd` 时视为纯 Python environment 根目录；放在其中的 per-environment 代码只会为该 environment 下载。
 
-### 5.3 文件名规则
+### 5.3 运行时加载与文件名约定
 
 ```text
-{module_base}-{flashrt_abi}-{build_tag}.so
+{module_base}-{flashrt_abi}-{build_tag}.{so|pyd}
 ```
 
-- `module_base`：逻辑导入名（`flash_rt_kernels`、`flash_rt_fa2` 等），必须有。
-- `flashrt_abi`：构建标识。
-- `build_tag`：任意可读 tag，不必等于任何 env key。
-- 每个 module 每个 runtime 目录建议只放一个 artifact。host 扫描选中目录下可识别的 native extension `.so`，不把文件名绑定到 env key。
+- 选中的 `environments.<key>.runtime` 目录已经绑定了 OS、架构、加速器和 Python ABI。host 直接扫描该目录下所有 `*.so`/`*.pyd` 文件；**单个文件名不是兼容性或可接受性的契约**。
+- Python 导入名取文件名去掉扩展名后、第一个 `.` 或 `-` 之前的前导标识符（例如 `flash_rt_fa2.cp312-win_amd64.pyd`、`flash_rt_fa2.cpython-312-x86_64-linux-gnu.so`、`flash_rt_fa2.pyd` 和 `flash_rt_fa2-{build_tag}.so` 都注册为 `flash_rt_fa2`）；扩展须导出匹配的 `PyInit_<name>` 符号。
+- 直接加载的 runtime 扩展保留 FlashRT 模块命名空间：逻辑导入名必须以 `flash_rt` 开头。宿主不得自动当作 Python 扩展加载的 native-only 辅助库放在 `substrate/` 下；由 bundle Python 代码显式加载的非扩展依赖（例如通过 `ctypes` 加载的 DLL）可以留在 runtime 代码旁。`flashcli bundle validate` 会拒绝选中 cell 中直接放置的非 `flash_rt` Python 扩展。
+- 上面的格式仍是 FlashRT 构建工具链推荐的构建标识约定（`{module_base}` 加可选 `flashrt_abi`/`build_tag`），但运行时不解析、不要求这些 tag，也不把它们绑定到 env key；CPython ABI 标记文件名或普通扩展名同样有效。扩展名族必须与环境 OS 一致（`linux`/`macos` -> `.so`，`windows` -> `.pyd`）。
+- 每个 module 每个 runtime 目录建议只放一个 artifact。若多个文件映射到同一导入名，host 按文件名顺序尝试加载并使用第一个可加载文件；兼容性仍由发布方负责。
 - 允许 fat binary（多 SM 架构/PTX）；兼容性由发布方负责。
 
 ### 5.4 矩阵说明
@@ -774,10 +777,10 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 - [ ] `flashcli-bundle.json` 位于发布根目录
 - [ ] 每个 Python `entry.*.module` 都有文件与符号
 - [ ] Python entry 有 `python_abi` + `python_dependencies`；env key 带 `-py` 后缀时必须与 `python_abi` 一致
-- [ ] 每个非空 `environments.<key>.runtime` 目录都存在；如果含 native `.so`，文件名可识别（native-only 可为 `substrate/*.so`）
+- [ ] 每个非空 `environments.<key>.runtime` 目录都存在；直接位于其中的 native `.so`/`.pyd` 扩展名与环境 OS 匹配，native-only 辅助库放在 `substrate/`，显式加载的 DLL 依赖遵循 bundle loader（或纯 Python 根目录没有 native 文件）
 - [ ] 不应共享的文件位于对应 environment 的 runtime 目录内；其余文件确认为公共文件
 - [ ] 共享 runtime 目录的 environments 兼容；fallback 无歧义
-- [ ] bundle 根、`lib/`、`flash_rt/` 内无 stray `.so`
+- [ ] bundle 根、`lib/`、`flash_rt/` 内无 stray `.so`/`.pyd`
 - [ ] `flash_rt/` 可选。位于 bundle 根时对所有 environment 公共；位于 runtime 目录内时属于该 environment
 - [ ] `dist/flashcli-bundle.json` 有 `build.sources[]`（`name` + `source` + `commit`）；所有 environment 使用同一组 sources
 - [ ] 所有 `weights` / `alternates` / `extra_weights` 的 revision 都是完整不可变 commit SHA（禁止 `main`/`master`/分支/tag）
@@ -791,7 +794,7 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 - [ ] 在目标 GPU 上 smoke `flashcli run` / `serve`
 - [ ] `dist/` 最小：无开发文件、测试、refs、缓存、未使用的模型/frontend 模块、权重
 - [ ] `flash_rt/` 只含 entry 与 manifest 声明的 option 可触达的模块
-- [ ] 上传后 `bundle.repo` 返回完整 `files[]`（含子目录 `.so` URL）
+- [ ] 上传后 `bundle.repo` 返回完整 `files[]`（含子目录 `.so`/`.pyd` URL）
 
 ---
 

@@ -37,14 +37,16 @@ So a TTS bundle is: **manifest + `serve.py` (ServeEngine) + `engine.py` (model m
 ├── serve.py                  # class ServeEngine                (§3; code in §12)
 ├── audio_encode.py           # response_format encoding         (§4; code in §12)
 ├── engine.py                 # model adapter                    (§5)
-├── flash_rt/                 # optional, Python only, no .so
-└── runtime/<env-key>/        # native .so, one dir per environment
+├── flash_rt/                 # optional, Python only, no .so/.pyd
+└── runtime/<env-key>/        # native .so (Unix) or .pyd (Windows), one dir per environment
 ```
+
+The per-environment root layout in [bundle_publish_standard.md](bundle_publish_standard.md) §2.3 is also valid: `serve.py`, `engine.py`, `audio_encode.py`, `flash_rt/`, and native artifacts may live directly under `runtime/<env-key>/` instead of the bundle root.
 
 Rules
 
 - Files at the bundle root are **public**: downloaded for every environment. Keep them small.
-- Native `.so` only inside an environment's `runtime` directory. Never at root, never in `flash_rt/`.
+- Native `.so` (Unix) or `.pyd` (Windows) only inside an environment's `runtime` directory. Never at root, never in `flash_rt/`.
 - Do **not** ship: tests, docs, `*.md` (optional short README aside), sample audio, caches, weights,
   build scripts, `__pycache__`, `.pyc`.
 - If a source tree already contains a self-hosted HTTP layer (own FastAPI routes, `main()` +
@@ -62,7 +64,7 @@ Rules
 | 1 | Bundle owns HTTP — no `uvicorn`, no `FastAPI(` |
 | 2 | Bundle declares routes — no `@app.`, no `@router.` |
 | 3 | Reads host-internal env — `FLASHCLI_RUNTIME_ID`, `FLASHCLI_IN_BUNDLE_VENV`, host paths |
-| 4 | Loads native libs itself — no `ctypes`/`dlopen` of `.so` |
+| 4 | Loads native libs itself — no `ctypes`/`dlopen` of `.so`/`.pyd` |
 | 5 | Ships weights or checkpoint files |
 | 6 | Legacy manifest shape — `variants`/`backends`/`entries`/top-level `runtime`/`format_version: 3` |
 | 7 | `python-multipart` in deps — JSON only, audio arrives as a path |
@@ -288,7 +290,7 @@ Rules
    itself. `pydantic`/`uvicorn` are not needed either — the host owns request models and the server.
 9. `resources.min_vram_mib`: measured peak with small margin (peak 11.4 GiB → `12288`).
 10. `build.sources[]` is written by `pack` into `dist/flashcli-bundle.json`; do not hand-write it.
-11. `runtime` dirs: native `.so` only; a runtime dir may be pure Python; multiple envs may share one.
+11. `runtime` dirs: native artifacts must match the environment OS (`.so` on Linux/macOS, `.pyd` on Windows); a runtime dir may be pure Python; multiple envs may share one.
 
 ---
 
@@ -296,11 +298,11 @@ Rules
 
 ```
 runtime/<env-key>/
-└── {module_base}-{flashrt_abi}-{build_tag}.so     # e.g. flash_rt_kernels-...-sm120-....so
+└── {module_base}-{flashrt_abi}-{build_tag}.{so|pyd}  # .so on Unix, .pyd on Windows
 ```
 
-- The host registers each `.so` as an extension module by `module_base` **before** importing the entry.
-- Do not hardcode env keys inside filenames; do not place `.so` at root or in `flash_rt/`.
+- The host registers each `.so`/`.pyd` as an extension module by `module_base` **before** importing the entry.
+- Do not hardcode env keys inside filenames; do not place `.so`/`.pyd` at root or in `flash_rt/`.
 - `flash_rt/` (if shipped) contains Python only; it is either public (root) or per-environment
   (inside a runtime dir).
 
@@ -332,7 +334,7 @@ Error paths are **not** re-listed here: run the eight assertions of §10.1 (one 
 
 `pack` (maintainer side) copies only the release set + the selected runtime unit into `dist/` and
 merges `build.sources[]` into `dist/flashcli-bundle.json`. Upload `dist/` as the new FlashHub version, then confirm the version endpoint returns the complete
-`files[]` — including `.so` URLs under `runtime/` subdirectories.
+`files[]` — including `.so`/`.pyd` URLs under `runtime/` subdirectories.
 
 ---
 
@@ -344,22 +346,22 @@ Start from the appendix, replace the model-specific parts, then run §10.
 
 ## 10. Acceptance checklist (authoritative)
 
-- [ ] Tree = §1 exactly; no tests/docs/caches/weights/build scripts
+- [ ] Tree = §1 or the per-environment root layout in the generic standard §2.3; no tests/docs/caches/weights/build scripts
 - [ ] `flashcli-bundle.json` at root; `format_version: 4`, `protocol_version: 1`
 - [ ] `defaults` present; `environments` non-empty; no `variants`/`backends`/`entries`/top-level `runtime`
 - [ ] `entry.serve`: `kind: python`, `mode: engine`, `module: serve`, `attr: ServeEngine`
 - [ ] `capabilities` = `["openai.audio.speech"]`; `concurrency: 1`
 - [ ] `python_abi` matches `-py{PY}` suffix of every env key
 - [ ] `python_dependencies.pip` includes `fastapi`/`soundfile`/`librosa` and the model package; excludes `python-multipart`
-- [ ] `.so` only inside runtime dirs; `flash_rt/` contains Python only
+- [ ] `.so` (Unix) / `.pyd` (Windows) only inside runtime dirs; `flash_rt/` contains Python only, with no `.pyc` or `__pycache__`
 - [ ] `weights.revision` (and any `extra_weights.*.revision`) = 40-hex SHA
 - [ ] `resources.min_vram_mib` set from a measured peak (recommended)
 - [ ] every non-empty `environments.<key>.runtime` directory exists; a **pure-Python/CPU env may omit `runtime`**
-- [ ] if a runtime dir contains `.so`, filenames are recognizable as extension modules (`{module_base}-…so`)
+- [ ] if a runtime dir contains native artifacts, filenames are recognizable extension modules and the suffix matches the server OS (`{module_base}-….so` on Unix, `.pyd` on Windows)
 - [ ] no ambiguous fallback entries: exact env keys first; fallbacks (if any) must differ by `os`/`arch`/`python_abi`/`vendor`/`sm`/`cuda`
 - [ ] files that must not be shared live inside the owning environment's runtime dir; everything else is public
 - [ ] `flash_rt/` (if shipped) contains **only modules reachable from the entry** (no unused model/frontend code)
-- [ ] uploaded version returns the complete `files[]`, including `.so` URLs under subdirectories
+- [ ] uploaded version returns the complete `files[]`, including `.so`/`.pyd` URLs under subdirectories
 - [ ] `ServeEngine` implements `model_id`, `load`, `warmup`, `speech`
 - [ ] `speech()` reads `reference_audio` / `reference_text` / `language` from `request.extras`
 - [ ] `speech()` validates: absolute path, regular file, ≤10 MiB, decodable (probe), duration cap,

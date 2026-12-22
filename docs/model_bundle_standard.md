@@ -2,7 +2,7 @@
 
 <p align="right"><strong>English</strong> · <a href="model_bundle_standard.zh-CN.md">简体中文</a></p>
 
-For **integrators** wiring bundle refs to FlashHub. Full manifest / entry / `.so` spec → **[bundle_publish_standard.md](bundle_publish_standard.md)**.
+For **integrators** wiring bundle refs to FlashHub. Full manifest / entry / `.so`/`.pyd` spec → **[bundle_publish_standard.md](bundle_publish_standard.md)**.
 
 ## Discovering bundles (FlashHub)
 
@@ -41,7 +41,7 @@ flashcli pull bundles/pi05_libero
 
 ## Environment selection
 
-The host first matches an exact `environments.<env>` key. If none matches, it evaluates fallback entries by their `match` dimensions (`os`, `arch`, `python_abi`, optional `vendor`, `sm`, `cuda`); more matching dimensions win. A second environment may share the same runtime directory. A runtime-less environment is pure Python/CPU fallback.
+The host first matches an exact `environments.<env>` key. If none matches, it evaluates fallback entries by their `match` dimensions (`os`, `arch`, `python_abi`, optional `vendor`, `sm`, `cuda`); more matching dimensions win. Use `windows` as the canonical env-key OS segment; `win32` is accepted only as a fallback `match.os` alias. A second environment may share the same runtime directory. A runtime-less environment is pure Python/CPU fallback.
 
 
 ## After sync
@@ -52,7 +52,7 @@ The host first matches an exact `environments.<env>` key. If none matches, it ev
 ├── run.py / serve.py            # may also live inside the runtime directory
 ├── flash_rt/                    # optional
 └── <runtime-dir>/               # declared by environments.<key>.runtime
-    └── *.so                     # loaded directly from this directory
+    └── *.so / *.pyd             # loaded directly from this directory
 ```
 
 Only the selected environment's declared runtime directory is downloaded. Every file outside all declared runtime directories is common and is downloaded for every environment. The path is arbitrary; examples commonly use `runtime/<runtime-dir>/`. `flash_rt/` is optional; a root `flash_rt/` is common and takes precedence, while a runtime-local one is importable because the selected runtime directory is appended to `sys.path`.
@@ -69,7 +69,7 @@ If the manifest declares `runtime_cache.capacity_bytes` (v4 only, see §3.4.3 of
 2. FlashHub manifest → **preflight** env key on this host
 3. Download the manifest, common files, and **only** the selected environment's declared runtime directory
 4. `kind=python`: create bundle venv (`python_abi`, manifest torch). Native kinds skip the venv.
-5. `kind=python`: **re-exec** infer inside the bundle venv — [architecture.md](architecture.md). `native-exec`/`native-abi`: the host spawns / `dlopen`s the bundle backend directly.
+5. `kind=python`: **re-exec** infer inside the bundle venv (Windows: `venv\Scripts\python.exe`) — [architecture.md](architecture.md). `native-exec`/`native-abi`: the host spawns / `dlopen`s the bundle backend directly on Linux; Windows native lanes are deferred and fail closed.
 6. **Host** (before inference): ensure `weights` + `extra_weights` + `post_pull`. The host writes the expected remote file set to `<weights_dir>/.flashcli_download.json` **before** transferring, resumes interrupted downloads, and accepts a complete manifest offline; `flashcli pull` re-lists and rewrites it. 7. **Bundle**: resolve local checkpoint only (`HF_HUB_OFFLINE=1`); run `entry` (or the native backend)
 
 `flashcli pull <ref>` runs steps 1–6 without inference. First `flashcli run` / `serve` also runs 1–6 automatically when cache is cold.
@@ -85,8 +85,8 @@ A bundle's `entry` selects how flashcli invokes inference. The user command is u
 | `entry.kind` | Backend |
 |--------------|---------|
 | `python` (default) | bundle venv re-exec → `python -m flashcli_bundle.infer` |
-| `native-exec` | host spawns a bundle executable (NDJSON stdio / HTTP) |
-| `native-abi` | host `dlopen`s an `frt_model_runtime_v1` `.so` and drives it in-process |
+| `native-exec` | host spawns a bundle executable (NDJSON stdio / HTTP; Linux-only, Windows fails closed) |
+| `native-abi` | host `dlopen`s an `frt_model_runtime_v1` `.so` and drives it in-process (Linux-only, Windows fails closed) |
 
 Bundles without `entry.kind` behave exactly as before. Full contract: [bundle_execution_abi.md](bundle_execution_abi.md).
 

@@ -154,20 +154,50 @@ only shows the state and calls the gateway for inference.
 `tests/e2e/desktop/verify_desktop_ui.ps1` drives the real desktop window with Windows UI
 Automation (AccessKit) against a running `flashserver`; it does not use a mock
 API. It opens a temporary `LOCALAPPDATA` so the normal desktop connection state
-is untouched.
+is untouched and removes that temporary state on success, failure, or timeout.
 
-Prerequisites: release `desktop/target/release/flashcli-desktop.exe`, a healthy
-`flashserver` with a visible NVIDIA or AMD GPU (AMD: native Linux), and **three** cached serve model ids
-(from `GET /api/v1/models`; never bundle refs):
-the first two are the scheduler/UI pair, the third is a disposable model for the
-unload flow. The first model must be stopped (restart the service or run a
-fresh one) before the gate. The `desktop` profile is the supported entry point:
+`python scripts/test.py desktop` is the supported entry point. By default it
+runs the `windows-wsl` target (the only auto target implemented today; native
+Windows/Linux targets are reserved) and provisions the disposable daemon
+automatically:
+
+- `tests/e2e/desktop/run_desktop_acceptance.py` cleans stale run state from
+  earlier interrupted runs, builds missing/stale Linux `flashcli`/`flashserver`
+  dev binaries from the current tree, and creates an isolated per-run home with
+  overlayfs on top of a prepared read-only base home inside the disposable test
+  WSL distro (`FLASHCLI_DESKTOP_BASE_HOME`, default
+  `/root/.flashcli/desktop-acceptance-base`). The base home must contain cached
+  serve models/bundles/runtimes; it is never mutated.
+- It starts the current `flashserver` on a free loopback port with the current
+  `flashcli` and `FLASHCLI_HOME` set to the run overlay. If WSL cannot reach
+  FlashHub directly, the harness starts a temporary host loopback HTTP proxy
+  and points the daemon at it; if WSL reaches FlashHub directly no proxy is
+  started.
+- It discovers cached serve model ids from `GET /api/v1/models` (or uses
+  `FLASHCLI_DESKTOP_MODELS`; bundle refs are ignored) and runs the flows. The
+  full default flow needs three models (first two = scheduler/UI pair, third =
+  disposable unload model); set `FLASHCLI_DESKTOP_MULTI=0` for the single-model
+  UI flow when the base home has only one/two models.
+- On success, failure, timeout, or cancellation it stops the daemon and child
+  processes, unmounts/removes the per-run overlay/home, closes the proxy and
+  port, verifies the port is closed, and terminates the disposable test distro.
+  Re-running is safe and does not reuse mutable daemon/app state.
+
+The explicit disposable-daemon mode remains supported by setting
+`FLASHCLI_DESKTOP_API_URL` (plus `FLASHCLI_DESKTOP_MODELS`,
+`FLASHCLI_DESKTOP_WSL_DISTRO`, `FLASHCLI_DESKTOP_WSL_HOME`) yourself; preflight
+then requires a disposable daemon with a disposable cache copy, never the
+user's host installation or the host runtime WSL distro (`flashserver_ubuntu`),
+and verifies the target rather than relying only on `/health`. The first model
+must be stopped before a full gate; the auto harness starts a fresh daemon.
 
 ```powershell
-$env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
-$env:FLASHCLI_DESKTOP_MODELS = "namespace/model:version,namespace/model:version,namespace/model:version"
-bash scripts/test.sh desktop
+$env:FLASHCLI_DESKTOP_MULTI = "0"   # optional: single-model UI-only run
+python scripts/test.py desktop
 ```
+
+The release `desktop/target/release/flashcli-desktop.exe` must already exist
+(`cargo build --release --manifest-path desktop/Cargo.toml`).
 
 Each flow is an independent desktop process with its own timeout
 (`FLASHCLI_DESKTOP_FLOW_TIMEOUT`, default 240 s): a flow that exceeds it is
@@ -178,15 +208,17 @@ order is:
 preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler
 ```
 
-- `preload` and `unload` run first and are the only cache-mutating flows. The
-  preload flow repairs/resyncs the first model; the unload flow deletes the
-  third (disposable) model.
-- `models` (options), `request`, `app`, and `ui` never delete a model cache. The
-  `ui` flow always cancels its unload dialog.
-- `hub` is opt-in (`FLASHCLI_DESKTOP_HUB=1`) and restores any file it removes.
+- `preload` and `unload` run first and own the main model disk-cache lifecycle:
+  preload repairs/resyncs the first model (including removing a weight file and
+  re-pulling it); unload deletes the third (disposable) model.
+- `models` (options) and `request` are read-only; `ui` and `app` never delete a
+  model cache, but `app` installs/configures/uninstalls the real app state and
+  `ui` saves scheduler settings. `ui` always cancels its unload dialog.
+- `hub` is opt-in (`FLASHCLI_DESKTOP_HUB=1`); it removes and restores a weight
+  file through a real FlashHub pull.
 - `scheduler` is the multi-model resident/LRU/eviction flow. It runs last with
-  `-NoUnload`, so it never deletes a cache; it may leave residents for the next
-  operator-run.
+  `-NoUnload`, so it never deletes a cache; it may leave residents, which are
+  cleaned up with the disposable daemon/home.
 - `FLASHCLI_DESKTOP_MULTI=0` skips the scheduler and unload flows (and the third
   model requirement) for a UI-only run.
 
@@ -323,8 +355,9 @@ token; it retries briefly on a connection failure or `401`. On Windows the
 `POST /v1/runtime/stop {"close_wsl":true|false}`; stopping always ends the
 keepalive, and only `close_wsl` terminates the distro. When the Agent is
 missing, stopped, wedged, or too old, the desktop falls back to `systemctl`
-(`pkexec` on Linux, `wsl.exe -u root` on Windows) and to
-`flashserver-setup --enable-autostart` for auto-start; only that fallback
-performs `wsl --terminate` itself. A user outside the `flashcli` group sees an
+(`pkexec` on Linux, `wsl.exe -u root` for the Windows WSL flavor) or
+`flashserver-setup --start-service`/`--stop-service` for native Windows, and to
+`flashserver-setup --enable-autostart` for auto-start; only the WSL fallback
+performs `wsl --terminate` itself or invokes `wsl.exe`. A user outside the `flashcli` group sees an
 explicit "re-login / usermod -aG flashcli" hint. A 5-second health watchdog
 keeps the displayed state accurate.

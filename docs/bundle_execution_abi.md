@@ -4,6 +4,12 @@
 
 Authoritative contract for **how flashcli invokes a bundle's inference entry**, independent of the implementation language. Bundles may use the Python `entry` (`python -m flashcli_bundle.infer`) or a native `entry.kind`; this layer lets a bundle ship a native process or native library — **without changing what end users type**.
 
+**Windows status.** `entry.kind = python` bundles run on Windows using the selected
+`...-windows-x86_64-py{PY}` runtime cell and `.pyd` native extension modules (see
+[bundle_publish_standard.md](bundle_publish_standard.md) §4.2/§5). The host `native-exec` and
+`native-abi` lanes are currently Linux-only and fail closed with an unsupported-platform error on
+Windows (see [plans/windows_native_bundle_plan.md](plans/windows_native_bundle_plan.md)).
+
 Related: [bundle_publish_standard.md](bundle_publish_standard.md) (manifest fields), [bundle_serve_protocols.md](bundle_serve_protocols.md) (engine-mode serve protocols), [architecture.md](architecture.md) (runtime flow), [module_layers.md](module_layers.md) (module placement).
 
 ---

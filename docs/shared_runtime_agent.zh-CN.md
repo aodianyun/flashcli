@@ -23,10 +23,11 @@
 - `ensure` 让运行时进入可用状态。未安装时，Agent 调用已安装的 `flashserver-setup install`；没有 setup 二进制则返回 `NOT_INSTALLED`。Agent 不重复实现安装。
 - setup 子命令：`install`、`repair`、`uninstall`。`repair` 用已安装 payload 重写二进制/服务/配置；更新运行时即安装新版本安装包/安装器，只有 CLI 支持自更新（`flashcli upgrade`）。
 - Agent 不卸载自己；卸载始终由 `flashserver-setup` 执行。
-- Agent 的 Linux 适配器通过 `systemctl` 操作；桌面端优先使用该控制 API（不需要 polkit 授权），仅在 Agent 不可用时回退到 `systemctl`/`pkexec`。Windows 上运行时位于 WSL，因此始终经 Agent 控制。
-- Windows 上 Agent 是按用户的登录任务，不是机器级服务：WSL 发行版按用户注册，
-  SYSTEM 服务无法启动当前用户的运行时。包装脚本会监督 Agent：进程退出或连续
-  `/health` 失败时重启。
+- Agent 的 Linux 适配器通过 `systemctl` 操作；桌面端优先使用该控制 API（不需要 polkit 授权），仅在 Agent 不可用时回退到 `systemctl`/`pkexec`。Windows 上 native 与 WSL 运行时都由 Agent 管理。
+- Windows 上 Agent 是按用户登录包装脚本（native 为 HKCU Run 登录项，WSL 为 ONLOGON
+  任务），不是机器级服务：WSL 发行版按用户注册，SYSTEM 服务无法启动当前用户的运行时。
+  包装脚本会监督 Agent：进程退出或连续 `/health` 失败时重启。每个控制端点由一个进程
+  锁保证只有一个 Agent；第二个 Agent 会退出而不是覆盖 `control.json`。
 
 ## 3. 控制 API
 
@@ -53,6 +54,8 @@ Windows 上 `stop` 总是停止 systemd unit 并结束 `sleep infinity` keepaliv
 探测会把发行版重新拉起）。Linux 上 `close_wsl` 为空操作。
 
 `ensure` 在 Agent 配置了 setup 二进制时，会通过 `flashserver-setup` 安装缺失的运行时，然后启动并等待 `/health`；没有 setup 二进制则返回 `NOT_INSTALLED`，宿主需先运行一次平台安装包。当 setup 以退出码 **3** 结束（Windows 需要重启才能完成 WSL2 启用）时，操作返回 `REBOOT_REQUIRED`，状态为 `reboot_required`，直到运行时恢复健康；宿主应提示用户重启后重试，而不是按安装失败处理。
+
+在原生 Windows 上，Agent 驱动的 `ensure` 会以 `--agent-managed` 调用 setup：setup 安装或更新运行时后返回，不安装或替换正在运行的 Agent 包装脚本；随后由 Agent 启动 daemon 并等待 `/health`。Windows 在复用或终止 PID 文件记录的进程前，原生适配器和 setup 会校验其可执行文件路径仍匹配预期的 flashserver/Agent 二进制；被复用的 PID 会按陈旧记录清除，不会被终止。
 
 状态：
 
@@ -93,7 +96,7 @@ event: heartbeat  data: {"type":"heartbeat","status":{...}}
 - 低于 `min_compatible` 的升级始终拒绝，即使 `allow_downgrade` 为真。
 - 变更操作使用跨进程锁：Linux 为 `FLASHCLI_HOME/runtime.lock`；Windows 为宿主状态
   目录下的 `runtime.lock`（`%FLASHCLI_HOME%`，默认 `%USERPROFILE%\.flashcli`），因为
-  setup 的 `--home` 是 WSL 路径。setup 与 Agent 不会并发安装/升级/启停；第二个调用方
+  setup 的 `--home` 是 WSL 路径。原生 Windows 的 setup 服务控制委托给 Agent API，由 Agent 持锁。setup 与 Agent 不会并发安装/升级/启停；第二个调用方
   会等待锁，若持有者在调用方超时前未完成则返回 `BUSY`/`TIMEOUT`。
 
 第一版传输为 loopback HTTP + SSE，并使用每个 Agent 独立的 token。后续可增加 Unix socket 或 Windows named pipe 适配器，不改变控制契约。
@@ -114,15 +117,27 @@ Linux：
 /run/flashcli/control.json            Agent 端点 + token
 ```
 
-Windows 使用共享 WSL 发行版（`flashserver_ubuntu`，或已有 `/etc/flashserver/config.json` 的旧 `Ubuntu`），按用户存放状态到 `%LOCALAPPDATA%\flashcli-desktop`（Agent 端点为 `agent\control.json`）。
+Windows 原生（默认、当前用户）：
+
+```text
+%LOCALAPPDATA%\Programs\flashcli-server\  flashcli.exe、flashserver.exe、payload\
+%LOCALAPPDATA%\flashcli-desktop\          config.json、api-url.txt、settings.json、agent\
+%LOCALAPPDATA%\flashcli-desktop\agent\    flashserver-agent.exe、control.json、logs\、脚本
+%USERPROFILE%\.flashcli\                  FLASHCLI_HOME、lib\flashcli_bundle-*.whl、logs\、flashserver\autostart
+HKCU\Software\Microsoft\Windows\CurrentVersion\Run\flashserver-agent
+                                         隐藏的 wscript.exe 登录包装脚本
+```
+
+原生 Agent 在 kill-on-close Job Object 中持有每用户唯一 `flashserver.exe`，并在登录时读取独立的自启动标记。Windows + WSL 形态则使用共享 WSL 发行版（`flashserver_ubuntu`，或已有 `/etc/flashserver/config.json` 的旧 `Ubuntu`）、`flashserver-wsl` 登录任务，按用户存放状态到 `%LOCALAPPDATA%\flashcli-desktop`（Agent 端点为 `agent\control.json`）。
 
 ## 5. 安装包
 
 最终用户安装包：
 
 ```text
-flashcli-desktop-linux-<arch>.deb        桌面客户端 + 共享运行时
-flashcli-desktop-setup-windows-amd64.exe     桌面客户端 + 共享运行时
+flashcli-desktop-linux-<arch>.deb            桌面客户端 + 共享运行时
+flashcli-desktop-setup-windows-amd64.exe     桌面客户端 + 原生 Windows 运行时（默认）
+flashcli-desktop-setup-windows-wsl-amd64.exe 桌面客户端 + Windows + WSL 运行时
 flashcli-linux-<arch>                        CLI 二进制
 ```
 

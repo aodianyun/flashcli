@@ -11,7 +11,7 @@ flowchart LR
   UI["Desktop client / browser"] -- "HTTP + /api/v1/ws" --> SRV["flashserver :8790"]
   SRV -- "prepare + spawn" --> CLI["flashcli serve"]
   CLI --> MODEL[(loaded model)]
-  SETUP["flashserver-setup"] -- "systemd unit / WSL2 distro" --> SRV
+  SETUP["flashserver-setup"] -- "systemd / native Windows / WSL2" --> SRV
   HOST["host installer"] -- "control API" --> AGENT["flashserver-agent"]
   AGENT -- "drives setup" --> SETUP
   AGENT -- "start/stop/health" --> SRV
@@ -32,16 +32,19 @@ flowchart LR
   `/api/v1/ws`.
 - **Desktop client** — Windows and Linux packages with overview, model
   management, logs, and settings.
-- **Linux and Windows** — a systemd unit and shared control agent on Linux; a
-  dedicated `flashserver_ubuntu` WSL2 distro, control agent, and logon task on
-  Windows.
+- **Linux and Windows** — a systemd unit and shared control agent on Linux;
+  native Windows processes (current-user Agent + HKCU logon wrapper) or the
+  optional Windows + WSL flavor with a `flashserver_ubuntu` distro, Agent, and
+  `flashserver-wsl` logon task.
 - **Local-first** — no remote mode; authentication is off by default and can be
   enabled with `--token`.
 
 ## Quick start
 
-Windows: run `flashcli-desktop-setup-windows-amd64.exe` (admin) and use the
-client it opens.
+Windows: run `flashcli-desktop-setup-windows-amd64.exe` (default, native, no
+admin for the default current-user location) and use the client it opens.
+Machines that need the integrated Linux/WSL runtime install
+`flashcli-desktop-setup-windows-wsl-amd64.exe` (admin) instead.
 
 Linux desktop:
 

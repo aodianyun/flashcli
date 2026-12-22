@@ -10,33 +10,84 @@ release gating is in
 
 ## 1. Principles
 
-1. **Tier + module + profile.** Directories encode the execution boundary and
-   the owning module. `tests/profiles.json` encodes the environment and which
-   modules run.
-2. **Selected means executed.** A test selected by a profile must run. Missing
-   hardware, network, binaries, or Python extras is a **profile failure**, not a
-   skipped test.
-3. **No hidden coverage.** A test outside the profile is not collected; it is
+1. **Tier + module + profile + platform variant.** Directories encode the
+   execution boundary and the owning module. `tests/profiles.json` defines
+   profile scenarios and explicit `platforms.linux` / `platforms.windows`
+   variants. Profile names, module names, and JSON keys are `snake_case`
+   (`install_smoke`, `gpu_block`, `platforms`, ...); OS+language profile names
+   such as `windows-python` are not allowed.
+2. **Current platform by default; WSL is explicit.** A profile runs its variant
+   for the host OS. On Windows, `--with-wsl` runs the native Windows variant
+   (when one exists) and also runs the Linux variant in the disposable WSL test
+   distro; it never silently replaces the Windows variant with WSL. A profile
+   with no variant for the current OS fails preflight with a remediation hint.
+3. **OS-independent tests for one caller contract.** Every shared functional
+   module exposes the same caller-visible API and behavior on every supported
+   OS. Shared/contract tests assert that contract from the caller's point of
+   view and must not inspect the host OS (`runtime.GOOS`, `platform.system()`,
+   `os.name`, `sys.platform`) or branch on path separators, executable suffixes,
+   permission bits, signals, or OS-specific error text. OS differences are
+   injected through an explicit platform value/fake adapter or exercised only
+   in a real-OS adapter test at the syscall boundary. The same test code runs
+   natively in every supported variant; a Linux pass never proves Windows
+   behavior, so every variant still needs its own native evidence.
+4. **Selected means executed.** A test selected by a profile variant must run.
+   Missing hardware, network, binaries, or Python extras is a **profile
+   failure**, not a skipped test. Only an explicit, declared capability waiver
+   (for example `--skip-gpu` for a declared `gpu_block`) may omit that capability
+   block; the waiver prints a warning and is recorded in the report. Required
+   suites still report `skipped == 0`.
+5. **No hidden coverage.** A test outside the profile is not collected; it is
    never silently skipped. Required profiles report `skipped == 0`.
-4. **Real boundaries where they matter.** Use real binaries, real HTTP sockets,
+6. **Real boundaries where they matter.** Use real binaries, real HTTP sockets,
    and real subprocesses for integration/E2E. Use local fakes only for external
    services (FlashHub, PyPI) that would make the test non-deterministic. Release
    tests must compile and package the real artifacts; a mocked build, a
    pre-baked binary, or a checksum-free install never counts as release evidence.
-5. **One behavior per test.** Prefer a focused test with an explicit failure
+7. **One behavior per test.** Prefer a focused test with an explicit failure
    message over a large flow that hides which assertion failed.
-6. **Isolated state.** Every test gets its own home/temp directory and ports.
-   Tests must not depend on a previous test or on the developer's `~/.flashcli`.
-7. **Bounded and auditable.** Every profile step has a hard timeout, a heartbeat,
-   and, for release steps, an expected duration and declared outputs. Every test
-   that runs a subprocess or network call sets an explicit timeout; the committed
-   pytest timeout (600 s) and the runner no-output stall bound (default 600 s)
-   are backstops, not substitutes. A stalled mirror or subprocess is a
+8. **Isolated state; disposable environments by default.** Every test gets its
+   own home/temp directory and ports. Tests must not depend on a previous test or
+   on the developer's `~/.flashcli`. Any flow that mutates runtime, cache, app,
+   service, package, registry, task, or host-install state runs in a disposable
+   environment (per-test temp state, dedicated daemon, disposable WSL distro, or
+   throwaway VM); it must never target the developer's live home, host daemon,
+   host runtime WSL distro, or installed product. Isolation must be verified,
+   not assumed from a health probe alone.
+9. **Bounded and auditable.** Every profile step has a hard timeout, a heartbeat,
+   and, for release/install steps, an expected duration and declared outputs.
+   Every test that runs a subprocess or network call sets an explicit timeout; the
+   committed pytest timeout (600 s) and the runner no-output stall bound (default
+   600 s) are backstops, not substitutes. A stalled mirror or subprocess is a
    timed failure with a remediation message, never an invisible wait. Release
    steps are resumable only for the same commit/tree and only when their declared
    outputs still exist. Long-running installer/setup acceptance must assert
    observable progress (for example the Inno progress trace in the installer
    log), not only exit code, health, or payload hashes.
+10. **Thin caches for large immutable resources.** Large fixed, pre-provisionable
+    resources (model weights, prepared bundle/model caches, toolchains, Python/uv
+    caches, clean rootfs/VM golden images, installers) may be prepared ahead of
+    time in stable cache directories such as `dist/` or the documented external
+    cache roots (`FLASHCLI_TEST_WSL_ROOT`, `FLASHCLI_ACCEPTANCE_HOME`, default
+    `dist/cache/acceptance`). Disposable
+    environments seed from those caches through symlink/junction, bind mount,
+    hardlink/reflink, overlay, or golden-image copy instead of re-downloading
+    them. Cache entries are read-only inputs: mutating flows copy or
+    copy-on-write into their disposable environment, and cleanup must never
+    mutate or delete through a link into the cache.
+11. **Reuse before rebuild.** Reuse prepared environments, toolchains, daemon
+    bases, OS templates, and caches whenever isolation still holds. Build an
+    expensive environment once per session/profile or persistent cache; reset
+    only the cheap mutable layer (temp home, logs, ports, overlay) per test or
+    per flow instead of recreating a venv, Python toolchain, distro, VM, or
+    re-downloading weights for every test/run. Any setup that takes significant
+    time or downloads/builds large artifacts must have a reusable/cached path
+    keyed by version, ABI, source revision, and checksum, invalidated only when
+    those inputs change. Reuse must not leak mutable state or secrets between
+    tests/runs, and cleanup deletes only per-run state/overlays, not the shared
+    prepared base/cache. Release evidence is never satisfied by a cached build
+    output or cached test result: release steps still build real artifacts from
+    the current tree and execute every selected test.
 
 ## 2. Layout and ownership
 
@@ -62,6 +113,7 @@ tests/
 | `e2e/scheduler` | real GPU, real VRAM, real child crash | fake GPU accounting |
 | `e2e/flashhub` | live FlashHub, PyPI | offline-only assertions |
 | `e2e/desktop` | real Windows window + UI Automation | HTML console/mock API |
+| `e2e/windows` | real native Windows CLI, uv venv, `Scripts\python.exe`, bundle run/serve, native setup/Agent/daemon lifecycle (HKCU logon entry, Job Object cleanup, Agent-managed `/v1/runtime/ensure`), fail-closed native lanes | POSIX-only fixtures or Linux ABI assumptions |
 | `release` | real release builds, installers, install scripts | ordinary feature assertions |
 
 Go tests stay in the package they cover. Use `//go:build live`,
@@ -72,34 +124,36 @@ environment-variable `t.Skip`.
 
 | Change | Tier | Typical command |
 |---|---|---|
-| Protocol/infer helper | `unit/bundle` or `unit/serve` | `scripts/test.sh dev` |
-| CLI command surface | `contract/conformance` | `scripts/test.sh pr` |
-| Manifest/ABI rule | `contract/conformance` + fixture | `scripts/test.sh pr` |
-| CLI behavior | `integration/cli` | `scripts/test.sh pr` |
-| Server API/settings/jobs | `integration/server` | `scripts/test.sh pr` |
-| App install/activation | `integration/apps` | `scripts/test.sh pr` |
-| Offline sync | `integration/sync` | `scripts/test.sh pr` |
-| Gateway request/scheduling | `e2e/gateway` | `scripts/test.sh gateway` |
-| Real bundle run/serve | `e2e/bundle` | `scripts/test.sh heavy` |
-| Real GPU placement/eviction | `e2e/scheduler` | `scripts/test.sh scheduler` |
-| Live FlashHub/PyPI contract | `e2e/flashhub` | `scripts/test.sh flashhub` |
-| Desktop UI | `e2e/desktop` | `scripts/test.sh desktop` |
-| Release artifact/install | `release` target `gate` | `scripts/test.sh release --target gate` |
-| Platform package | `release` target `linux`, `linux-arm64`, `windows` | `scripts/test.sh release --target <target>` |
+| Protocol/infer helper | `unit/bundle` or `unit/serve` | `python scripts/test.py dev` |
+| CLI command surface | `contract/conformance` | `python scripts/test.py pr` |
+| Manifest/ABI rule | `contract/conformance` + fixture | `python scripts/test.py pr` |
+| CLI behavior | `integration/cli` | `python scripts/test.py pr` |
+| Server API/settings/jobs | `integration/server` | `python scripts/test.py pr` |
+| App install/activation | `integration/apps` | `python scripts/test.py pr` |
+| Offline sync | `integration/sync` | `python scripts/test.py pr` |
+| Gateway request/scheduling | `e2e/gateway` | `python scripts/test.py gateway` |
+| Real bundle run/serve | `e2e/bundle` | `python scripts/test.py heavy` |
+| Real GPU placement/eviction | `e2e/scheduler` | `python scripts/test.py scheduler` |
+| Live FlashHub/PyPI contract | `e2e/flashhub` | `python scripts/test.py flashhub` |
+| Desktop Rust tests + UI | `desktop` profile (`cargo test`; `e2e/desktop` UI) | `python scripts/test.py desktop` |
+| Native Windows Python infer | `e2e/windows` | `python scripts/test.py gate` (Windows variant; also `heavy` Windows) |
+| Release correctness/artifacts | `release` | `python scripts/test.py gate` |
+| Platform package + install smoke | package scripts + `install_smoke` | `python scripts/test.py install_smoke` |
 
 If a test needs two tiers (for example “real daemon + fake GPU”), put it in the
 lowest tier that owns the environment and add a capability to the profile.
 
-The release workflow is one `release` profile with targets. Plain `release` is
-the most complete run for the current host: on Linux it runs the full gate plus
-the native package and, on an amd64 host, the cross arm64 package (`gate` +
-`linux` + `linux-arm64`; arm64 hosts omit `linux-arm64`); on Windows it runs the
-same Linux targets inside WSL, then the native `windows` package. `--target`
-narrows to exactly the named target(s) and runs the gate only when `gate` is
-included. `--gpu` makes the scheduler matrix mandatory and requires `gate` (on
-Windows it is forwarded to the WSL gate). See
+The release workflow is three profiles: `gate` (correctness gate with
+`platforms.linux` and `platforms.windows`), `install_smoke` (platform package
+build plus real install/startup smoke with `platforms.linux` and
+`platforms.windows`), and `release` (composition of both across all platforms).
+Plain `release` means **all platforms**: on Windows it runs native Windows
+`gate` + `install_smoke` and the Linux `gate` + `install_smoke` in WSL. On Linux
+it fails closed with a hint to run `release --platform linux`, because a Linux
+host cannot provide native Windows evidence. `gate` requires GPU resources by
+default; missing GPU fails preflight with a `--skip-gpu` hint. See
 [release_verification_standard.md](release_verification_standard.md) §3 for the
-exact modules and evidence each target produces.
+exact modules and evidence each profile produces.
 
 ### App install/prepare acceptance
 
@@ -164,23 +218,298 @@ inference belongs in `e2e/gateway`. Cover each changed flow:
   stdout/stderr tail.
 - A test that starts a process must stop it in `finally`/fixture teardown.
 
-## 5. Profiles and capabilities
+### Platform-independent contract tests
+
+- **Test as a caller.** Call the same exported/module interface on every OS and
+  assert caller-observable results (return values, state transitions, stable
+  error codes, CLI exit codes, HTTP schemas) rather than internal branches.
+- **Business and feature behavior is never platform-specific.** Do not create
+  `*_windows_test.go`/`*_linux_test.go` copies, platform-only fixtures/modules,
+  or profile exclusions for business rules or feature flows. If an expected
+  business result changes with the host OS, the module abstraction is leaking;
+  fix the contract/adapter boundary instead of writing an OS branch.
+- **Do not detect the host OS in shared tests.** `runtime.GOOS`,
+  `platform.system()`, `os.name`, `sys.platform`, `if is_windows` and equivalent
+  host checks are not valid inputs to a shared contract test. Do not hardcode a
+  host path separator, `.exe` suffix, permission-bit expectation, signal name,
+  or localized/OS-specific error wording there either.
+- **Inject platform facts.** Pass an explicit host/platform value (OS, arch,
+  executable suffix, path style, file-mode policy, process adapter, package
+  manager, probe) into core functions or construct the module with a fake
+  platform adapter. Table-driven tests may exercise both Linux and Windows
+  cases on either host. Thin host-default entry points/constructors may read
+  the real host OS only to build those facts or select an adapter; shared tests
+  must never read it.
+- **Keep the shared suite shared.** The same parametrized contract test runs on
+  Linux and Windows with native platform variants supplying only environment
+  capabilities (binaries, hardware, services). Do not duplicate a shared
+  contract into `_windows_test.go`/`_linux_test.go` or exclude whole packages
+  from a Windows/Linux variant because of host OS.
+- **Adapter tests are separate and narrow.** A build-tagged/platform-specific
+  integration test is allowed only when it verifies a real OS facility at the
+  syscall boundary (for example Job Objects, WSL, systemd, ELF/NVML probes).
+  It is not a business/feature test, uses the same contract expectations as the
+  shared suite, and never replaces shared contract coverage.
+
+### Disposable environments and large-resource caches
+
+Prefer the cheapest environment that fully isolates the side effects; escalate
+only when the test reaches a host-level facility:
+
+1. **Per-test process/temp isolation (default).** Use `tmp_path`,
+   `tmp_path_factory`, temp `FLASHCLI_HOME`/`UV_CACHE_DIR`/client state, a
+   `free_port()`, and a test-owned process tree. Stop processes and remove temp
+   state in `finally`/fixture teardown. Never share a mutable `FLASHCLI_HOME`
+   between tests; shared acceptance homes may only hold rebuildable caches.
+2. **Per-flow disposable runtime.** When a flow mutates a daemon (preload/unload,
+   app install/config, settings, cache pulls), start a dedicated daemon/CLI on an
+   isolated port with an isolated home, cache, and log directory, and remove it
+   afterwards. The target must be identified and checked as disposable; a
+   reachable `/health` endpoint is not proof of isolation.
+3. **Disposable OS environment.** System-wide mutations (installers, `.deb`/
+   package installation, systemd units, scheduler tasks, registry entries,
+   global ACLs, machine-wide services) require a disposable OS boundary: a
+   dedicated WSL distro with a role-specific test name created from a clean
+   rootfs or prepared template, a throwaway VM/clean snapshot, or an equivalent
+   container where the tested behavior is faithful. Daily-use distros, the host
+   runtime distro (`flashserver_ubuntu`), and a developer's installed product are
+   never valid targets. Windows-native tests that only touch temp files (or use
+   an isolated `LOCALAPPDATA`/home/prefix/port and unique HKCU Run value, like
+   the native lifecycle E2E) can run on the host; Windows installer smoke and
+   Linux package install smoke need a disposable host/VM/distro. Native
+   installer smoke uses a no-WSL checkpoint; WSL installer smoke uses a
+   WSL-ready checkpoint. **Windows Sandbox is not a WSL2/installer
+   substitute** (nested virtualization is unreliable), and a separate user
+   account is not isolation for machine-wide services, WSL, tasks, or
+   `%LOCALAPPDATA%`-adjacent state.
+4. **Desktop UI.** Keep the real Windows UI Automation boundary, but isolate the
+   client state (temporary `LOCALAPPDATA`) and point the flows at a disposable
+   daemon whose cache/apps may be mutated. Never point it at the user's host
+   installation or the host runtime WSL distro. The default `desktop` profile
+   runner auto-provisions the disposable `windows-wsl` daemon through
+   `tests/e2e/desktop/run_desktop_acceptance.py` (overlay per-run home on a
+   prepared read-only base, current Linux binaries, fresh port, optional host
+   loopback proxy, full cleanup/termination; re-runs clean stale state first).
+   Explicit `FLASHCLI_DESKTOP_API_URL` mode remains available for a caller-owned
+   disposable daemon; tests must not hardcode a host distro name for cache
+   manipulation, and the disposable daemon's distro/home must be passed through.
+   Native Windows/Linux auto targets are reserved; use a GPU-passthrough VM only
+   when a local disposable daemon cannot provide the required isolation.
+5. **GPU tests.** Reuse a dedicated GPU test home/cache rather than the main
+   `~/.flashcli`, keep cleanup scoped to that home, and isolate VRAM/GPU by
+   scheduling or a dedicated GPU host/VM; a shared GPU is a declared resource,
+   not something temp directories can isolate.
+
+Reuse before rebuild:
+
+- Prefer one prepared environment/toolchain/base per session or profile over
+  rebuilding it per test. Tests remain isolated by cheap per-test state: temp
+  `FLASHCLI_HOME`/client state/logs/ports, or a copy-on-write overlay/clone of
+  the prepared base. A shared base is read-only during tests; never install
+  packages or mutate venvs/toolchains in a base that other tests reuse.
+- Treat a setup as expensive when it downloads/builds large artifacts or takes
+  noticeable wall time: model weights, torch/CUDA/Python wheels, uv/pip caches,
+  prepared model/bundle venvs, Go/Rust build caches and dev binaries, clean
+  rootfs/prepared WSL distros, golden VHDX/VM images, and installer toolchains.
+  Prepare these once and reuse them; do not recreate them per test, per flow, or
+  on every rerun. For tests that must modify a prepared resource, seed a
+  disposable copy/overlay from it and keep the canonical cache untouched.
+- Cache entries are immutable inputs addressed by a stable key: source
+  revision/tag/commit, model revision/checksum, toolchain/compiler/Python ABI,
+  OS/arch, and format/protocol version. Validate presence and checksum/size
+  cheaply at preflight; fail with a documented preparation command instead of
+  silently rebuilding/downloading or using partial data. Prepare caches in
+  `dist/cache/...` (or the documented cache root) ahead of time where possible.
+- Reuse has a clean invalidation path: changing the source tree, ABI, toolchain,
+  model revision, or cache format invalidates the affected entry, and an explicit
+  cache clean/refresh command may remove or rebuild it. `--fresh` clears step
+  resume state and disposable run state; it must not force deleting expensive
+  shared resource caches unless an explicit cache invalidation is requested.
+- Reset functions must be cheap and safe: reset the disposable layer (temp home,
+  logs, ports, overlay, installed package state in a disposable OS) without
+  deleting the reusable base cache. If cheap copy-on-write is unavailable, copy
+  only the mutable slice needed for the test rather than cloning multi-GiB trees.
+- Reuse never replaces real boundaries or evidence: release/install steps still
+  build packages/installers from the current checkout (no cached/pre-baked release
+  artifact), dev binaries still follow the freshness rule, and every selected
+  test still executes and asserts results. A cache hit is an environment
+  precondition, not a substituted test outcome.
+
+Large fixed resources:
+
+- Model weights, downloaded bundles, package/toolchain caches, clean rootfs
+  tarballs, golden VHDX/VM images, and prebuilt fixtures may be prepared once in
+  a stable cache directory under `dist/` (for example `dist/cache/...`,
+  `dist/bundles/...`) or an explicitly documented external cache root. Do not
+  redownload multi-GiB resources on every run when a validated cache exists.
+- Seed disposable environments from the cache via read-only bind/symlink/
+  junction, hardlink/reflink, overlay, or a golden-image clone. Anything the
+  test mutates (missing-weight pull, resync, unload, app install, cache repair)
+  must operate on a copy/copy-on-write view inside the disposable environment,
+  never on the canonical cache entry.
+- Cache entries must be versioned or pinned (model revision, toolchain version,
+  rootfs/VM image checksum) and cheaply validated; a missing, stale, or corrupt
+  prerequisite fails preflight with a preparation instruction rather than
+  silently downloading or using partial data. Tests that require offline
+  execution must pass once the cache is prepared.
+- Disposable environments may be created by copying/linking from a golden
+  template, but private user data/secrets from a developer distro or home must
+  be excluded. Cache directories stay out of git and release artifacts unless an
+  explicit release step declares them as inputs; never cache secrets.
+
+### Cleanup and teardown
+
+Cleanup is part of the test contract, not best effort:
+
+- Run cleanup on **success, failure, timeout, and cancellation** via `finally`,
+  fixture teardown, `trap`, or the runner's process-tree kill. `SilentlyContinue`
+  must not swallow host-visible leftovers.
+- Stop every daemon, child, service, and process tree started by the flow; close
+  listeners; remove temporary directories, install directories, logs, sockets,
+  env overrides, symlinks/junctions, and references created for the run. Remove
+  installed packages/users/groups, systemd units, scheduled/logon tasks,
+  registry keys, ACLs, and WSL test distros/VM checkpoints created by the run.
+  Restore any global setting or path modified for the flow.
+- Leave only explicitly declared outputs/evidence under `dist/` and explicitly
+  reusable base/cache entries (weights, toolchains, prepared distros/golden
+  images). Remove per-test overlays, temporary homes, logs, and mutable clones.
+  Do not leave test scratch under the user's home, and never leave a running
+  service, listener, privileged task, mounted distro, or stale lock behind;
+  cleanup must not delete the reusable base environment or cache.
+- Cleanup must be link-safe: unlink symlinks/junctions/reparse points themselves
+  and never recurse through them into a shared cache; verify the resolved path
+  is inside the disposable root before recursive deletion, and have a copy
+  fallback where links are unsupported.
+- Use unique, test-owned names/paths under the cache root and delete only those.
+  Stale disposable environments from an interrupted prior run may be cleaned at
+  preflight only when ownership is unambiguous. Cleanup must be idempotent and
+  bounded in time.
+- A cleanup failure that leaves host-visible state is reported and fails the
+  flow (without hiding the primary failure); release/install/desktop evidence is
+  invalid if its disposable environment or privileged side effects were not
+  fully torn down. An explicit debug "keep" switch may preserve state for a
+  human, but must not be the default and is never used for evidence runs.
+
+### Elevated flows
+
+When a flow requires elevated privileges (Windows Administrator or Linux root):
+
+- Acquire elevation **once** at the flow entry point (the outer runner/wrapper).
+  Keep that elevated process/token for the entire flow until it exits; child
+  steps inherit it and must not invoke `RunAs`, `sudo`, or UAC again.
+- If already elevated, proceed without prompting. If not, either fail fast with
+  one clear instruction or self-elevate once at entry. Never prompt per test,
+  step, package, install, or cleanup step, and never drop/re-acquire elevation
+  mid-flow.
+- Child scripts invoked inside an elevated flow must assert elevation and fail
+  fast with a clear message when run directly non-elevated instead of prompting
+  again (for example `tests/release/windows_package.ps1 -InstallSmoke` inside
+  `install_smoke`).
+- When the flow exits (success, failure, or timeout), its elevated process and
+  temporary privileged state end; no background elevated service or lingering
+  privileged process may remain.
+
+## 5. Profiles, platform variants, and capabilities
 
 `tests/profiles.json` has two maps:
 
 - `modules`: named path globs (`gateway`, `scheduler`, `bundle`, ...)
-- `profiles`: environment requirements plus `include`/`modules` selection
+- `profiles`: profile scenarios. Each profile declares `platforms: {linux,
+  windows}`; each variant declares its `requires`, `budget_s`, and selection
+  (`include`, `modules`, `commands`, `steps`, `go_packages`, `gpu_block`, ...).
+  There is no implicit top-level `platform` fallback and no automatic WSL
+  delegation.
 
-Profiles may also run commands or steps. Each command/step is an object with
-`name`, `run`, `timeout_s`, and `expected_s`; release steps additionally declare
-`outputs`. Identical `run` commands across merged targets are deduplicated, and
-the runner uses the declared limits for heartbeats, slow-step warnings, and the
-hard timeout.
+Profile roles:
+
+| Profile | Purpose | Platform variants |
+|---|---|---|
+| `dev` | Fast unit/contract suite | linux and windows; shared tests run natively in both |
+| `pr` | dev + integration with real dev binaries | linux and windows where fixtures are portable; every remaining Linux-only fixture must be ported or owned by a platform-specific module |
+| `heavy` | dev/pr + gateway/bundle E2E and real Python infer | linux and windows; Windows includes native Python infer E2E (`e2e/windows`) |
+| `gateway` | Gateway module profile | no Windows variant is declared yet; native Windows gateway/server tests run in the Windows `dev`/`pr`/`heavy`/`gate` variants via `internal/server/...` |
+| `scheduler` | Scheduler module profile | linux: real GPU matrix; windows: native coverage gate + real Windows daemon/model matrix (`tests/e2e/scheduler/scheduler_windows.py`: preload, cross-model eviction, child crash recovery, idle stop/restart) |
+| `runtime`, `flashrt`, `flashhub`, `github` | Domain/module profiles | variants are declared only when real native support exists; no Windows variant fails preflight until implemented |
+| `desktop` | Desktop module | linux: `cargo test`; windows: `cargo test` + real Windows UI Automation; GPU required where declared and waivable only with `--skip-gpu` |
+| `gate` | Release correctness gate | linux and windows; shared tests run natively on each OS; GPU block required by default |
+| `install_smoke` | Package build + real install/startup smoke | linux and windows; root/admin required by platform |
+| `release` | Composition of `gate` + `install_smoke` | all platforms by default (native Windows + WSL Linux on Windows; Linux host fail-closed with `--platform linux`) |
+| `bench`, `coverage` | Non-gating utilities | declared variants |
+
+`windows-python` is retired. Tests that lived there move to the Windows variants
+of `dev`/`pr`/`heavy`/`runtime`/`gate`; `e2e/windows` is the native Windows
+module. Do not add new OS+language profile names.
+
+### Selection rules
+
+- Default: select only `platforms[host_os]`.
+- On Windows, `--with-wsl` additionally runs `platforms.linux` in WSL. If the
+  native Windows variant does not exist, it runs only the Linux variant and says
+  so; a missing native variant is never reported as passing Windows coverage.
+- On Linux, `--with-wsl` is rejected with an explicit message; Windows evidence
+  requires a Windows host.
+- A missing variant fails preflight with an actionable message, never an
+  automatic WSL fallback.
+- All selected variants must pass. Reports identify the OS/platform variant
+  (`platform`, `requested_platforms`, `wsl`) so native and WSL evidence cannot
+  be confused.
+
+### Shared tests and platform exclusions
+
+For every shared functional module, the contract test suite is the same test
+code on both variants. Paired variants use the same Go package entry (`./...`
+by default); a platform variant must not maintain a host-specific package or
+test allowlist for a shared module. A test may be absent from a variant only
+when it verifies a real OS-specific facility at the adapter boundary (for
+example `/proc`, systemd, ELF/`ldd`, POSIX shell fixtures, Windows UI
+Automation). Such adapter tests use build tags/platform directories and must
+not replace the shared contract suite or hide a missing capability with skip
+markers. Do not use “Linux passed” as a reason to omit a Windows test.
+
+Go tests put shared contract coverage in ordinary `*_test.go` files and keep
+only real adapter integration checks in `//go:build` OS-specific suites; those
+files must not contain business policies or feature flows. Python tests use a
+platform adapter/fake or explicit host value for shared behavior; only real
+OS-facility fixtures may be selected through platform-specific modules, never
+through `pytest.skip`. Shared tests must contain no host-OS branches or
+platform-only exclusions; platform-tagged files are limited to thin genuine
+OS-adapter integration tests, and any new exception is a defect.
+
+### Capability blocks and explicit waivers
+
+Capabilities remain fail-closed. A profile variant may declare a `gpu_block`
+with its GPU-only `modules`/`include`/`commands` and `requires: ["gpu"]`.
+Every variant that declares a `gpu_block` requires it by default (currently
+`gate.platforms.linux`, `gate.platforms.windows`, `scheduler`, and
+`desktop.platforms.windows`):
+
+- missing GPU (or another missing required capability) is a preflight failure
+  with a remediation hint naming `--skip-gpu` where applicable;
+- `--skip-gpu` explicitly waives the declared `gpu_block` only: print a warning,
+  skip that block, continue every required non-GPU test/command, and record the
+  waiver in the report (`waivers.gpu`, skipped block names);
+- if nothing executable remains after the waiver, fail with
+  `profile has no non-GPU tests`;
+- the waived block is not a `pytest.skip`; required suites still require
+  `skipped == 0`.
+
+Other capability/module waivers follow the same explicit, declared, and reported
+pattern; never auto-skip a missing capability based on host detection. All
+profile, module, and JSON identifiers use `snake_case` (`install_smoke`,
+`gpu_block`, `platforms`, `go_packages`, ...).
+
+Profiles also run commands or steps. Each command/step is an object with `name`,
+`run`, `timeout_s`, and `expected_s`; release/install steps additionally declare
+`outputs`. Identical `run` commands across selected variants are deduplicated,
+and the runner uses the declared limits for heartbeats, slow-step warnings, and
+the hard timeout.
 
 Add a capability to `tests/support/capabilities.py` when a new environment is
 needed (for example a new GPU vendor or external service). Then add it to every
-profile that runs the test. A missing capability fails preflight with a
-remediation message.
+profile variant that runs the test. A missing capability fails preflight with a
+remediation message. `test_extras` includes the pytest plugins required by the
+committed pytest configuration (`pytest`, `pytest-timeout`, and the in-process
+test dependencies).
 
 Every capability probe is independently timed and bounded (`FLASHCLI_TEST_PROBE_TIMEOUT_S`,
 `FLASHCLI_TEST_INDEX_TIMEOUT_S`). `go` means **Go >= 1.24** (the version is
@@ -201,18 +530,35 @@ pytest.importorskip("fastapi")
 
 Instead:
 
-- move the test to the module/profile that owns the requirement, or
-- make the profile require the capability and fail preflight.
+- move the test to the module/profile variant that owns the requirement, or
+- make the profile variant require the capability and fail preflight; use only
+  a declared explicit waiver such as `--skip-gpu` to omit its capability block.
 
 ## 6. Adding a test: checklist
 
 - [ ] The test is in the correct `tier/module` directory.
 - [ ] It has no `pytest.skip`, `skipif`, or `importorskip`.
 - [ ] It uses shared `support` paths/helpers and `tmp_path`.
+- [ ] It tests a caller-visible contract and does not read `runtime.GOOS`,
+      `platform.system()`, `os.name`, or `sys.platform` to choose assertions.
+- [ ] OS differences are injected through an explicit host value/fake adapter;
+      any real-OS adapter test is build-tagged/platform-specific and uses the
+      same contract expectations.
 - [ ] New capability is in `support/capabilities.py` and relevant profiles.
 - [ ] New directory is added to a module in `tests/profiles.json`.
 - [ ] New release step declares `name`, `timeout_s`, `expected_s`, and the
       `outputs` that prove it ran; an identical command is deduplicated.
+- [ ] The test runs in a disposable/isolated environment (temp home/port/process,
+      dedicated daemon, disposable WSL distro/VM) and cannot modify the
+      developer's live state.
+- [ ] Large fixed resources come from a prepared cache; mutating flows copy
+      them into the disposable environment instead of changing the cache.
+- [ ] Expensive setup (venv/toolchain/distro/VM/weights/wheels) is reused or
+      cached rather than rebuilt per test/run; reuse respects isolation and does
+      not leak mutable state or secrets.
+- [ ] Cleanup runs on success/failure/timeout and removes processes, services,
+      tasks, distro/VM state, temp files, and links without following them into
+      caches or deleting reusable base environments.
 - [ ] The owning profile passes with `skipped == 0`.
 - [ ] The report `dist/test-reports/<profile>.json` shows the new tests.
 - [ ] The test is mentioned in the relevant spec/standard if it pins behavior.
@@ -222,8 +568,24 @@ Instead:
 - [ ] Does the test fail for the bug/behavior it claims to cover?
 - [ ] Does it test the real boundary (binary/daemon/socket/GPU) when the risk is
       at that boundary?
+- [ ] Would the same shared test code and assertions run unchanged on Linux and
+      Windows, with only environment capabilities supplied by the variant?
+- [ ] Does it avoid host OS/path/suffix/permission/signal/error-text branches in
+      shared tests, and does OS-specific logic live behind an adapter instead of
+      being bypassed in the test?
 - [ ] Is the environment declared in a profile instead of hidden in a skip?
-- [ ] Is state isolated (home, ports, temp dirs, processes)?
+- [ ] Is state isolated (home, ports, temp dirs, processes)? Is a disposable
+      environment used for every mutating flow, and is the target verified
+      disposable instead of a host install/runtime distro?
+- [ ] Are large fixed resources reused from a prepared cache without mutation,
+      with copy/link-safe handling and version/checksum validation?
+- [ ] Does the test reuse prepared environments/caches instead of rebuilding
+      expensive toolchains/venvs/distros/VM/weights per test/run? Is only the
+      cheap mutable layer reset per test, with safe cache invalidation?
+- [ ] Does cleanup cover success/failure/timeout, stop all processes/services/
+      tasks, remove distro/VM/install/temp state, report failures, avoid
+      following links into shared caches, and preserve reusable bases?
+- [ ] Are host overrides explicit and excluded from release evidence?
 - [ ] Is the assertion specific enough to diagnose a regression?
 - [ ] Does a focused module profile still pass after the change?
 - [ ] Are English docs and the zh-CN mirror updated when behavior changes?
@@ -232,6 +594,10 @@ Instead:
 
 - **Fake FlashHub**: use a local `http.server`/`httptest` fixture. It must serve
   the same JSON shape as the real index, including both CDN layouts.
+- **Platform adapters**: shared contract tests inject explicit platform values
+  or fake adapters (filesystem/path rules, process control, permissions,
+  package manager, GPU/ABI probe) so the caller code runs unchanged on either
+  host. Use real platform adapters only in narrow adapter integration tests.
 - **Live services** belong in `e2e/flashhub` and must be cheap: index/manifest
   fetch, no multi-GiB download unless the test is explicitly a pull test.
 - **GPU** tests use the real device; do not model VRAM with a fake when the
@@ -239,14 +605,22 @@ Instead:
   allocator for policy branches.
 - **Desktop** tests use the real window via Windows UI Automation; mocks are not
   accepted for UI behavior. They mutate the target daemon (preload/unload and
-  app install/config/uninstall), so `FLASHCLI_DESKTOP_API_URL` must point at a
-  disposable runtime, never the user's host installation. Every button in
+  app install/config/uninstall) and may delete/repair weight files, so
+  the default auto harness (`tests/e2e/desktop/run_desktop_acceptance.py`) uses
+  a per-run overlay home on a prepared read-only base in a disposable test WSL
+  distro, or explicit `FLASHCLI_DESKTOP_API_URL` mode must point at a disposable
+  runtime with a disposable cache copy, never the user's host installation or
+  the host runtime distro. The client state uses a temporary `LOCALAPPDATA`;
+  scripts must not hardcode a host WSL distro for cache manipulation, and the
+  disposable daemon's distro/home must be explicit (see §4). Every button in
   `desktop/src/main.rs` must be listed
   in `tests/e2e/desktop/button_coverage.json` with a real check, a unit/backend
   test, or an explicit `not-reachable` reason. A state the acceptance host can
   produce is **not** a valid `not-reachable` reason: remove the dead branch or
-  drive the real flow (the app/model flows above run real installs, pulls, and
-  dialogs, so the manifest has zero `not-reachable` entries). The contract test
+  drive the real flow. The Windows acceptance host has explicit
+  `not-reachable` entries only for states it cannot produce (Linux-only data
+  access UI, the device-info error state, and typing into egui's custom
+  TextEdit for the logs search clear button). The contract test
   `tests/e2e/desktop/test_button_coverage.py` fails when a new button has no
   declared coverage or a manifest check does not exist. Browser and native-dialog
   buttons are still clicked for real; `FLASHCLI_DESKTOP_TEST_LINKS` and
@@ -254,22 +628,26 @@ Instead:
 
 ## 9. Reports, timing, and commands
 
-Every profile writes:
+Every profile variant writes:
 
 ```text
-dist/test-reports/<profile>.xml   JUnit
-dist/test-reports/<profile>.json  profile, commit, requirements, counts, timings
-dist/test-reports/timings.jsonl   one line per run (all profiles, both outcomes)
-dist/test-state/release.json      successful release step records (resume state)
+dist/test-reports/<profile>-<platform>.xml   JUnit for one selected platform variant
+dist/test-reports/<profile>-<platform>.json  variant, commit, requirements, counts, timings, waivers
+dist/test-reports/<profile>.json             aggregate result for all selected variants
+dist/test-reports/timings.jsonl              one line per variant run (successes and failures)
+dist/test-state/<base_label>-<platform>.json successful phase records for that profile variant
 ```
 
-For `release`, `<profile>` is the report label: `release` for a default run or an
-explicit `--target gate`; `release-<targets>` for explicit target selections
-(for example `release-linux` or `release-linux-linux-arm64`).
+Examples: `gate-windows.json`, `gate-linux.json` (with `"wsl": true` for the
+WSL variant), `release-windows.json`, `release-linux.json`, and an aggregate
+`release.json`. A report records `platform`, `requested_platforms`, `wsl`,
+`gpu_block` status, and explicit `waivers` (for example `--skip-gpu` with the
+skipped block names).
 
-Each report records `duration_s`, a `steps` array (name, status, exit,
-duration, declared outputs), and a `phases` array (`dev-bins`, `gofmt`,
-`pytest`, `go`, cargo, and every package/build step). A failed run still writes
+Each report records `duration_s`, `platform`, `requested_platforms`, `wsl`,
+`waivers`, a `steps` array (name, status, exit, duration, declared outputs), and a
+`phases` array (`dev-bins`, `gofmt`, `pytest`, `go`, cargo, and every
+package/build step). A failed run still writes
 its report and timing line, with `failed_phase`, so a slow broken phase is
 visible too; a missing capability writes a preflight report with
 `failed_phase: "preflight"` and the timed probe table. `pytest` runs with
@@ -289,30 +667,32 @@ and adjust the test instead of accepting a slow profile. Inspect recent runs:
 python scripts/test.py --timings
 ```
 
-### Resumable release steps
+### Resumable profile steps
 
-`release` is step-based. Each successful step is recorded in
-`dist/test-state/release.json` with its commit + working-tree fingerprint,
-resolved command, relevant `FLASHCLI_*` environment, platform, and declared
-outputs. On a rerun:
+Every profile variant is resumable by default: its phases (`dev-bins`, `gofmt`,
+`pytest`, `go`, commands, and package/install steps) are recorded in
+`dist/test-state/<base_label>-<platform>.json` with the commit + working-tree
+fingerprint, profile and platform variant, resolved command, relevant
+`FLASHCLI_*` environment, timeouts, selection metadata, and declared outputs.
+State is isolated per profile label and platform variant. On a rerun:
 
-- a step is **skipped** only when the fingerprint matches exactly and every
+- a phase is **skipped** only when the fingerprint matches exactly and every
   declared output still exists;
-- a failed or interrupted step is never recorded (its record is deleted before
-  execution), so it always reruns;
-- changing the commit, any working-tree file, the command, a declared output, or
-  a relevant environment value invalidates reuse (the tree fingerprint is
-  global, so a code change conservatively reruns the recorded steps);
-- `--fresh` executes every step again even on the same tree (use it after
-  changing a global toolchain or cache); `--resume` enables the same behavior
-  for non-release profiles;
-- `--list-steps` prints the step names, timeouts, expected budgets, and outputs.
+- a failed or interrupted phase is never recorded (its old record is deleted
+  before execution), so it always reruns;
+- changing the commit, any working-tree file, the profile/platform variant, the
+  command, a declared output, timeout, selection, or relevant environment value
+  invalidates reuse (the tree fingerprint is global, so a code change
+  conservatively reruns recorded phases);
+- `--fresh` clears the selected variant's state and executes every phase again
+  even on the same tree (use it after changing a global toolchain or cache);
+- `--list-steps` prints the phase names, timeouts, expected budgets, and outputs;
+  `--list`/`--check-env` never execute phases or use state.
 
-This is why a late package failure does not force a full gate rerun: if the
-gate steps passed on this exact tree, the rerun starts at the failed package
-step. Evidence is still re-validated by the packaging scripts and by
-`release_go.sh`; resumption only skips work whose artifact is present and whose
-inputs are unchanged.
+`release` is a composition of `gate` and `install_smoke`: each component runs
+with its own resumable variant state. A late package failure therefore resumes
+at the failed component/phase without repeating successful `gate` phases, while
+a later successful run still revalidates packaging evidence in `release_go.sh`.
 
 **Development loop:** run only the smallest profile that owns the change, then
 the module gate, and run the full `release` profile only before publishing:
@@ -320,26 +700,30 @@ the module gate, and run the full `release` profile only before publishing:
 ```bash
 bash scripts/test.sh dev --module models   # or the owning module
 bash scripts/test.sh gateway               # module gate
-bash scripts/test.sh scheduler
+bash scripts/test.sh scheduler             # GPU required by default
+bash scripts/test.sh scheduler --skip-gpu  # explicit, audited waiver
 bash scripts/test.sh pr                    # integration gate, before merge
-bash scripts/test.sh release --check-env   # probe the release environment only
-bash scripts/test.sh release --list-steps  # print the executable release plan
-bash scripts/test.sh release               # full host release: gate + host packages
-bash scripts/test.sh release --target gate # gate only
-bash scripts/test.sh release --gpu         # gate + packages, GPU matrix required
-bash scripts/test.sh release --target linux
-bash scripts/test.sh release --target windows
-bash scripts/test.sh release --fresh       # rerun every step; ignore saved results
+python scripts/test.py gate                # correctness gate for current OS
+python scripts/test.py gate --skip-gpu     # waive only the GPU block
+python scripts/test.py install_smoke       # package + real install smoke
+python scripts/test.py gate --with-wsl     # Windows: native + WSL Linux gate
+python scripts/test.py release --check-env # probe the selected release environment
+python scripts/test.py release --list-steps
+python scripts/test.py release             # full all-platform release (Windows + WSL)
+python scripts/test.py release --platform linux   # Linux host explicit partial release
+python scripts/test.py release --fresh     # rerun every step; ignore saved results
 ```
 
 Do not rerun `release` after every edit. Use `--timings` to compare a change
 against previous runs; if a simple change makes a profile much slower, find the
 regressed phase before merging.
 
-On Windows, profiles that require Linux are automatically delegated to the
-disposable `flashserver_test_ubuntu24` WSL distro (see
-[development_verification_standard.md](development_verification_standard.md) →
-Windows development execution). `desktop` and `bench` stay native.
+On Windows, profiles default to their native Windows variant. `--with-wsl`
+explicitly adds the Linux WSL variant; a profile without a Windows variant fails
+preflight with a hint instead of silently running Linux. `desktop`, `gate`,
+`install_smoke`, `release`, and `bench` have native Windows execution (see
+[development_verification_standard.md](development_verification_standard.md) —
+Windows development execution).
 
 `pytest` with no arguments runs `tests/unit` only. `pytest tests/<path>` is fine
 for a single file during development, but it does not replace the profile gate.
@@ -363,8 +747,24 @@ changes should inspect uncovered branches in `internal/server` before merging.
 | `pytest.skip` for a missing environment | Hides coverage and makes “green” meaningless |
 | `pytest.importorskip` in a required suite | Turns a broken setup into a passing run |
 | Shared `~/.flashcli` or fixed port | Order-dependent, flaky, destructive |
+| Testing against host daemon/`flashserver_ubuntu`/daily distro | Mutates user state; evidence is not isolated |
+| Mutating weights/apps in the shared cache | Corrupts later tests and offline runs |
+| Rebuilding a venv/toolchain/distro/VM or redownloading weights per test/run | Wastes large setup time; should reuse a prepared cache/base |
+| Resetting a test by deleting the shared reusable base/cache | Destroys expensive prepared environments for later tests/runs |
+| Cleanup deleting through symlinks/junctions into a cache | Destroys shared large resources |
+| Cleanup only on the happy path, or ignoring leftovers | Pollutes the host and the next run |
+| Assuming `/health` proves disposable | A reachable host daemon is still the host daemon |
 | `time.sleep` for readiness | Slow and racy; use readiness probes |
 | Network call in `unit` | Non-deterministic and slow |
+| Implicit WSL fallback for a Windows run | Reports Linux evidence as if it were Windows |
+| Linux-only pass cited as Windows coverage | Shared source still contains OS-specific branches |
+| Shared test reads `runtime.GOOS`/`platform.system()`/`os.name` | Makes the contract OS-dependent and hides an adapter boundary leak |
+| Shared contract test asserts host `.exe` suffix, path separator, permission bits, signal name, or OS wording | Pins an implementation/host detail instead of the caller contract |
+| Platform-only package or test exclusion for a shared module | Produces different suites instead of one shared contract with injected OS adapters |
+| Copying a shared contract into `_windows_test.go` / `_linux_test.go` | Duplicates the test and lets the two behaviors drift; parameterize/inject instead |
+| Putting business/feature tests into a platform-specific test file | Makes the functional contract depend on the host OS; business behavior must be tested once by the shared suite |
+| OS+language profile names (`windows-python`) | Fragments the test matrix; belongs in platform variants |
+| Auto-skipping a missing GPU instead of failing | Turns a required capability into a hidden skip |
 | Asserting on log text when a structured field exists | Brittle and hard to diagnose |
 | One giant E2E test covering ten behaviors | A failure does not identify the regression |
 | Copying helpers into a test file | Diverges from the shared host behavior |
@@ -377,12 +777,18 @@ drain/health, or the serve-host inference gate needs all four layers:
 1. **Branch unit tests** for every decision and failure branch.
 2. **Flow tests** that drive the real transition (queue then release, drain then
    resume, preempt then restart) rather than only calling helpers.
-3. **Real GPU acceptance**: the release `gate` always runs
-   `scripts/check_scheduler_coverage.py` and the scheduler Go tests; when GPU +
-   native ABI are present it also runs `e2e/scheduler/**` and
-   `tests/e2e/scheduler/scheduler_public.py`. `release --gpu` makes the matrix and
-   scheduler module mandatory. Locally, `bash scripts/test.sh scheduler` runs the
-   same coverage gate plus the scheduler profile.
+3. **Real GPU acceptance**: every `gate` and `scheduler` variant requires its
+   declared `gpu_block` by default. `gate` Linux runs scheduler coverage, the Go
+   matrix, `e2e/scheduler/**`, and `scheduler_public.py`; `gate` Windows runs
+   the GPU doctor/env-key acceptance block. The `scheduler` profile has native
+   variants too: Linux uses `scheduler_public.py`, while Windows runs
+   `scripts/check_scheduler_coverage.py` plus
+   `tests/e2e/scheduler/scheduler_windows.py` against real native OmniVoice and
+   Spark bundles (preload, LRU eviction, child crash recovery, idle stop and
+   restart). Missing GPU or native ABI fails preflight with a `--skip-gpu` hint;
+   passing `--skip-gpu` waives only the declared GPU block and is recorded in
+   the report. Locally, `python scripts/test.py scheduler` follows the same
+   fail-closed rule and accepts the same explicit waiver.
 4. **Race and log proof**: `go test -race ./internal/server` three consecutive
    runs, plus tests that assert the documented `sched` event/fields.
 
@@ -426,7 +832,9 @@ that still asserts the removed mechanism is a defect, even if it passes.
 ### Commands
 
 ```bash
-bash scripts/test.sh scheduler            # coverage gate + real GPU matrix
-go test -race -count=1 ./internal/server  # run three times
+python scripts/test.py scheduler              # coverage gate + real GPU matrix (GPU required)
+python scripts/test.py scheduler --skip-gpu   # explicit waiver; non-GPU checks still run
+python scripts/test.py gate                   # release correctness gate (GPU required)
+go test -race -count=1 ./internal/server      # run three times
 python scripts/check_scheduler_coverage.py
 ```

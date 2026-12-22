@@ -8,25 +8,63 @@
 
 ## 1. 原则
 
-1. **层级 + 模块 + profile。** 目录表达执行边界和归属模块；
-   `tests/profiles.json` 表达环境和选中哪些模块。
-2. **选中就必须执行。** 被 profile 选中的测试必须真正运行。缺硬件、网络、二进制或
-   Python 依赖是 **profile 失败**，不是 skipped。
-3. **不隐藏覆盖。** 不在 profile 中的测试不收集，绝不静默 skip。required profile
+1. **层级 + 模块 + profile + 平台变体。** 目录表达执行边界和归属模块；
+   `tests/profiles.json` 定义 profile 场景以及显式的 `platforms.linux` /
+   `platforms.windows` 变体。profile 名、模块名和 JSON 键统一用 `snake_case`
+   （`install_smoke`、`gpu_block`、`platforms`……）；禁止 `windows-python` 这类
+   OS+语言拼接的 profile 名。
+2. **默认当前平台；WSL 必须显式启用。** profile 默认运行当前宿主 OS 对应的
+   变体。Windows 上传 `--with-wsl` 会先跑原生 Windows 变体（若存在），再在一次性
+   WSL 测试发行版里追加 Linux 变体；绝不用 WSL 静默替代 Windows 变体。当前 OS
+   没有对应变体时 preflight 直接失败并给出修复提示。
+3. **统一调用契约，测试与宿主 OS 无关。** 每个共享功能模块在所有支持的 OS 上
+   暴露相同的调用方可见 API 和行为。共享/契约测试站在调用方角度断言该契约，
+   不得读取宿主 OS（`runtime.GOOS`、`platform.system()`、`os.name`、
+   `sys.platform`），也不得根据路径分隔符、可执行文件后缀、权限位、信号或 OS
+   专属错误文案分支。OS 差异通过显式平台值/fake 适配器注入，或只在系统调用边界
+   的真实 OS 适配器测试中覆盖。同一份测试代码在每个支持的变体中原生运行；Linux
+   通过不能证明 Windows 正确，每个变体仍必须提供自己的原生证据。
+4. **选中就必须执行。** 被 profile 变体选中的测试必须真正运行。缺硬件、网络、
+   二进制或 Python 依赖是 **profile 失败**，不是 skipped。只有显式声明的能力豁免
+   （例如通过 `--skip-gpu` 跳过声明的 `gpu_block`）才能省略对应能力块；豁免会打印
+   警告并写入报告。required 套件仍必须满足 `skipped == 0`。
+5. **不隐藏覆盖。** 不在 profile 中的测试不收集，绝不静默 skip；required profile
    必须满足 `skipped == 0`。
-4. **关键边界用真实实现。** 集成/E2E 使用真实二进制、真实 HTTP socket、真实子进程。
-   只有 FlashHub、PyPI 等外部服务可以用本地 fake 保证确定性。release 测试必须编译并
-   打包真实产物；mock 构建、预置假二进制、没有校验和的安装都不能作为发布证据。
-5. **一个测试只验证一个行为。** 失败信息要能直接指出断言的业务含义。
-6. **状态隔离。** 每个测试使用自己的 home/临时目录和端口，不依赖前一个测试，也不
-   依赖开发者的 `~/.flashcli`。
-7. **有界且可审计。** 每个 profile 步骤都有硬超时、心跳；release 步骤还声明预期耗时
-   和产物。每个运行子进程或网络调用的测试都必须设置显式超时；仓库配置的 pytest
-   超时（600 秒）和 runner 的无输出 stall 上限（默认 600 秒）只是兜底，不能替代显式
-   超时。镜像或子进程卡住会以可修复的超时失败，不能变成无感知等待。
-   release 步骤只允许在相同 commit/工作树、且声明的产物仍存在时复用。长耗时安装器/
-   setup 验收必须断言可观察的进度（例如安装器日志里的 Inno 进度追踪），不能只检查
-   退出码、health 或 payload 哈希。
+6. **关键边界用真实实现。** 集成/E2E 使用真实二进制、真实 HTTP socket、真实子进程。
+   只有 FlashHub、PyPI 等外部服务可以用本地 fake 保证确定性。release/install 测试
+   必须编译并打包真实产物；mock 构建、预置假二进制、没有校验和的安装都不能作为
+   发布证据。
+7. **一个测试只验证一个行为。** 失败信息要能直接指出断言的业务含义。
+8. **状态隔离；默认使用一次性环境。** 每个测试使用自己的 home/临时目录和端口，
+   不依赖前一个测试，也不依赖开发者的 `~/.flashcli`。任何会修改运行时、缓存、应用、
+   服务、安装包、注册表、计划任务或宿主安装状态的流程，都必须在一次性环境中运行
+   （单测试临时状态、专用 daemon、一次性 WSL 发行版或可丢弃 VM），绝不能指向开发者
+   正在使用的 home、宿主 daemon、宿主运行时 WSL 发行版或已安装产品。隔离必须经过
+   校验，不能仅凭 `/health` 可达就假设目标是一次性的。
+9. **有界且可审计。** 每个 profile 步骤都有硬超时、心跳；release/install 步骤还声明
+   预期耗时和产物。每个运行子进程或网络调用的测试都必须设置显式超时；仓库配置的
+   pytest 超时（600 秒）和 runner 的无输出 stall 上限（默认 600 秒）只是兜底，不能
+   替代显式超时。镜像或子进程卡住会以可修复的超时失败，不能变成无感知等待。release
+   步骤只允许在相同 commit/工作树、且声明的产物仍存在时复用。长耗时安装器/setup
+   验收必须断言可观察的进度（例如安装器日志里的 Inno 进度追踪），不能只检查退出码、
+   health 或 payload 哈希。
+10. **大体积固定资源使用瘦缓存。** 模型权重、准备好的 bundle/模型缓存、工具链、
+    Python/uv 缓存、干净 rootfs/VM 黄金镜像、安装器等大体积且可提前准备的固定资源，
+    可以预置在稳定的缓存目录中，例如 `dist/` 或文档化的外部缓存根
+    （`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`，默认
+    `dist/cache/acceptance`）。一次性环境通过符号链接/
+    junction、bind mount、硬链接/reflink、overlay 或黄金镜像克隆从缓存初始化，避免
+    每次重新下载。缓存条目是只读输入：会修改资源的流程先复制或 copy-on-write 到
+    自己的一次性环境；清理时绝不能沿链接修改或删除缓存内容。
+11. **复用优先于重建。** 只要能保持隔离，就复用已准备好的环境、工具链、daemon 基础
+    运行时、OS 模板和缓存。昂贵环境每个 session/profile 只构建一次或放进持久缓存；
+    每个测试/流程只重置廉价的易变层（临时 home、日志、端口、overlay），不要为每个
+    测试重新创建 venv、Python 工具链、发行版、VM 或重新下载权重。任何耗时明显或会
+    下载/构建大产物的初始化都必须有可复用/缓存路径，按版本、ABI、源码 revision 和
+    校验和寻址，只在输入变化时失效。复用不得在测试/运行间泄漏可变状态或密钥；清理
+    只删除本次运行的状态/overlay，不删除共享的准备基础环境/缓存。缓存的构建产物或
+    测试结果绝不能替代发布证据：release 步骤仍必须从当前工作树构建真实产物并执行
+    每个选中测试。
 
 ## 2. 目录与归属
 
@@ -52,6 +90,7 @@ tests/
 | `e2e/scheduler` | 真实 GPU、真实 VRAM、真实子进程崩溃 | 假 GPU 记账 |
 | `e2e/flashhub` | live FlashHub、PyPI | 仅离线断言 |
 | `e2e/desktop` | 真实 Windows 窗口 + UI Automation | HTML 控制台/mock API |
+| `e2e/windows` | 真实原生 Windows CLI、uv venv、`Scripts\python.exe`、bundle run/serve、原生 setup/Agent/daemon 生命周期（HKCU 登录项、Job Object 清理、Agent-managed `/v1/runtime/ensure`）、fail-closed native lane | POSIX-only fixture 或 Linux ABI 假设 |
 | `release` | 发布构建、安装器、安装脚本 | 普通功能断言 |
 
 Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
@@ -61,30 +100,33 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 
 | 变更 | 层级 | 常用命令 |
 |---|---|---|
-| 协议/infer 辅助 | `unit/bundle` 或 `unit/serve` | `scripts/test.sh dev` |
-| CLI 命令面 | `contract/conformance` | `scripts/test.sh pr` |
-| Manifest/ABI 规则 | `contract/conformance` + fixture | `scripts/test.sh pr` |
-| CLI 行为 | `integration/cli` | `scripts/test.sh pr` |
-| Server API/settings/jobs | `integration/server` | `scripts/test.sh pr` |
-| 应用安装/激活 | `integration/apps` | `scripts/test.sh pr` |
-| 离线同步 | `integration/sync` | `scripts/test.sh pr` |
-| 网关请求/调度 | `e2e/gateway` | `scripts/test.sh gateway` |
-| 真实 bundle run/serve | `e2e/bundle` | `scripts/test.sh heavy` |
-| 真实 GPU 放置/淘汰 | `e2e/scheduler` | `scripts/test.sh scheduler` |
-| live FlashHub/PyPI 契约 | `e2e/flashhub` | `scripts/test.sh flashhub` |
-| 桌面 UI | `e2e/desktop` | `scripts/test.sh desktop` |
-| 发布产物/安装 | `release` target `gate` | `scripts/test.sh release --target gate` |
-| 平台安装包 | `release` target `linux`、`linux-arm64`、`windows` | `scripts/test.sh release --target <target>` |
+| 协议/infer 辅助 | `unit/bundle` 或 `unit/serve` | `python scripts/test.py dev` |
+| CLI 命令面 | `contract/conformance` | `python scripts/test.py pr` |
+| Manifest/ABI 规则 | `contract/conformance` + fixture | `python scripts/test.py pr` |
+| CLI 行为 | `integration/cli` | `python scripts/test.py pr` |
+| Server API/settings/jobs | `integration/server` | `python scripts/test.py pr` |
+| 应用安装/激活 | `integration/apps` | `python scripts/test.py pr` |
+| 离线同步 | `integration/sync` | `python scripts/test.py pr` |
+| 网关请求/调度 | `e2e/gateway` | `python scripts/test.py gateway` |
+| 真实 bundle run/serve | `e2e/bundle` | `python scripts/test.py heavy` |
+| 真实 GPU 放置/淘汰 | `e2e/scheduler` | `python scripts/test.py scheduler` |
+| live FlashHub/PyPI 契约 | `e2e/flashhub` | `python scripts/test.py flashhub` |
+| 桌面 Rust 测试 + UI | `desktop` profile（`cargo test`；`e2e/desktop` UI） | `python scripts/test.py desktop` |
+| 原生 Windows Python infer | `e2e/windows` | Windows 上 `python scripts/test.py gate`（也包含在 `heavy` Windows） |
+| 发布正确性/产物 | `release` | `python scripts/test.py gate` |
+| 平台安装包 + 安装 smoke | 打包脚本 + `install_smoke` | `python scripts/test.py install_smoke` |
 
 如果一个测试同时需要两个层级（例如“真实 daemon + fake GPU”），把它放在拥有该
-环境的较低层级，并给 profile 增加对应能力。
+环境的较低层级，并给 profile 变体增加对应能力。
 
-发布流程是单一 `release` profile + target。直接运行 `release` 是当前宿主上最完整的
-运行：Linux 上跑完整门禁 + 原生包；amd64 主机还跑交叉 `linux-arm64`（`gate` +
-`linux` + `linux-arm64`，arm64 主机省略 `linux-arm64`）；Windows 上先在 WSL 跑同样的
-Linux targets，再跑本机 `windows` 打包。`--target` 收窄到
-指定 target，只有包含 `gate` 时才跑门禁。`--gpu` 强制调度矩阵并要求 `gate`（Windows
-会转发给 WSL 门禁）。每个 target 覆盖的模块和证据见
+发布流程由三个 profile 组成：`gate`（正确性门禁，含 `platforms.linux` 和
+`platforms.windows`）、`install_smoke`（平台打包 + 真实安装/启动验收，含
+`platforms.linux` 和 `platforms.windows`）和 `release`（默认跨全平台组合二者）。
+直接运行 `release` 表示**全平台**：Windows 上先跑原生 Windows `gate` +
+`install_smoke`，再在 WSL 跑 Linux `gate` + `install_smoke`；Linux 主机无法提供
+原生 Windows 证据，默认 fail-closed 并提示使用 `release --platform linux`。
+`gate` 默认要求 GPU 资源，缺失时 preflight 失败并提示 `--skip-gpu`。每个 profile
+覆盖的模块和证据见
 [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) §3。
 
 ### 应用安装/准备验收
@@ -139,27 +181,236 @@ Linux targets，再跑本机 `windows` 打包。`--target` 收窄到
 - 失败信息必须包含命令、退出码和关键 stdout/stderr 尾部。
 - 启动进程的测试必须在 `finally`/fixture teardown 中停止进程。
 
-## 5. Profile 与能力
+### 与平台无关的契约测试
+
+- **站在调用方测试。** 在每个 OS 调用相同的导出/模块接口，断言调用方可观察结果
+  （返回值、状态迁移、稳定错误码、CLI 退出码、HTTP schema），而不是内部实现分支。
+- **业务与功能行为绝不按平台分叉。** 不为业务规则或功能流程创建
+  `*_windows_test.go`/`*_linux_test.go` 副本、平台专属 fixture/模块或 profile 排除。
+  如果预期业务结果随宿主 OS 改变，说明模块抽象仍在泄漏；应修复契约/适配器边界，
+  而不是写 OS 分支。
+- **共享测试不得探测宿主 OS。** `runtime.GOOS`、`platform.system()`、`os.name`、
+  `sys.platform`、`if is_windows` 或等价宿主判断不能作为共享契约测试的输入；
+  也不得在其中硬编码宿主路径分隔符、`.exe` 后缀、权限位期望、信号名或本地化/
+  OS 专属错误文案。
+- **注入平台事实。** 把显式 host/platform 值（OS、arch、可执行后缀、路径风格、
+  文件模式策略、进程适配器、包管理器、探测能力）传给核心函数，或用 fake 平台
+  适配器构造模块。table-driven 测试可以在任意宿主上覆盖 Linux 与 Windows 两种
+  用例。只有很薄的宿主默认入口/构造器可以读取真实宿主 OS 来构造这些事实或选择
+  适配器；共享测试绝不能读取真实宿主 OS。
+- **共享套件保持共享。** 同一份参数化契约测试在 Linux 和 Windows 原生运行，
+  平台变体只提供环境能力（二进制、硬件、服务）。不得把共享契约复制成
+  `_windows_test.go`/`_linux_test.go`，也不得因宿主 OS 从某个 Windows/Linux
+  变体排除整个包。
+- **适配器测试独立且窄。** 只有验证系统调用边界的真实 OS 设施（例如 Job Object、
+  WSL、systemd、ELF/NVML 探测）时才允许 build-tagged/平台专属集成测试。它不是
+  业务/功能测试，使用与共享套件相同的契约期望，绝不替代共享契约覆盖。
+
+### 一次性环境与大体积资源缓存
+
+选择能完整隔离副作用的最低成本环境；只有测试真正触及系统级设施时才升级隔离层级：
+
+1. **单测试进程/临时隔离（默认）。** 使用 `tmp_path`、`tmp_path_factory`、临时
+   `FLASHCLI_HOME`/`UV_CACHE_DIR`/客户端状态、`free_port()` 和测试自有的进程树；
+   在 `finally`/fixture teardown 中停止进程并清理临时状态。禁止在测试间共享可变的
+   `FLASHCLI_HOME`；共享的 acceptance home 只能存放可重建的缓存。
+2. **按流程隔离的一次性运行时。** 会修改 daemon 的流程（preload/unload、应用安装/
+   配置、调度设置、缓存拉取）必须启动独立端口、独立 home/cache/日志的专用 daemon/
+   CLI，并在流程结束后移除。必须显式声明并校验目标是一次性环境；`/health` 可达
+   不能证明目标隔离。
+3. **一次性 OS 环境。** 系统级修改（安装器、`.deb`/包安装、systemd 服务、计划任务、
+   注册表、全局 ACL、机器级服务）必须使用一次性 OS 边界：由干净 rootfs 或已准备
+   模板创建、按用途命名的专用 WSL 发行版，可丢弃 VM/干净快照，或在被测行为真实
+   可信的前提下的等价容器。日常使用的发行版、宿主运行时发行版
+   （`flashserver_ubuntu`）和开发者已安装的产品都不是合法目标。只写临时文件的
+   Windows 原生测试可以在宿主运行；Windows 安装器 smoke 与 Linux 包安装 smoke
+   需要一次性主机/VM/发行版。Native 安装器 smoke 使用无 WSL 检查点；WSL 安装器
+   smoke 使用已启用 WSL 的检查点。**Windows Sandbox 不能替代 WSL2/安装器环境**（嵌套
+   虚拟化不可靠），单独建 Windows 用户也无法隔离机器级服务、WSL、计划任务以及
+   `%LOCALAPPDATA%` 周边状态。
+4. **Desktop UI。** 必须保留真实 Windows UI Automation 边界，但客户端状态要隔离
+   （临时 `LOCALAPPDATA`），并让流程指向允许被修改缓存/应用的一次性 daemon。绝不能指向
+   用户宿主安装或宿主运行时 WSL 发行版。默认 `desktop` profile 通过
+   `tests/e2e/desktop/run_desktop_acceptance.py` 自动准备 `windows-wsl` 一次性 daemon
+   （在只读基础 home 上用 overlay 创建每次隔离的 home、当前 Linux 二进制、新端口、按需临时
+   宿主回环代理、完整清理并终止发行版；重跑前先清理残留状态）。仍支持调用方自行设置
+   `FLASHCLI_DESKTOP_API_URL` 的显式一次性 daemon 模式；测试不得为操作缓存而硬编码宿主
+   发行版名，必须显式传入一次性 daemon 的发行版/home。原生 Windows/Linux 自动目标预留；
+   只有本地一次性 daemon 无法提供隔离时才使用 GPU 直通 VM。
+5. **GPU 测试。** 使用专用 GPU 测试 home/cache，而不是主 `~/.flashcli`；清理范围
+   限定在该 home，并通过调度或专用 GPU 主机/VM 隔离 VRAM/GPU。共享 GPU 是声明的
+   资源，不是临时目录能隔离的对象。
+
+复用优先于重建：
+
+- 优先每个 session/profile 准备一套环境/工具链/基础镜像，而不是每个测试重建。测试
+  之间通过廉价的单测试状态保持隔离：临时 `FLASHCLI_HOME`/客户端状态/日志/端口，或
+  准备基础环境的 copy-on-write overlay/克隆。共享基础环境在测试期间只读；不得在会被
+  其他测试复用的基础环境中安装包或修改 venv/工具链。
+- 若初始化会下载/构建大产物或耗时明显，即视为昂贵：模型权重、torch/CUDA/Python
+  wheel、uv/pip 缓存、准备好的模型/bundle venv、Go/Rust 构建缓存与 dev 二进制、干净
+  rootfs/已准备 WSL 发行版、黄金 VHDX/VM 镜像和安装器工具链。这些应准备一次并复用；
+  不要每个测试、每个流程、每次重跑都重新创建。必须修改已准备资源的测试应从中复制/
+  overlay 出一次性副本，规范缓存保持不变。
+- 缓存条目是不可变输入，使用稳定 key 寻址：源码 revision/tag/commit、模型 revision/
+  校验和、工具链/编译器/Python ABI、OS/arch 以及格式/协议版本。preflight 需要低成本
+  校验存在性和校验和/大小；缺失时给出文档化的准备命令，不能静默重建/下载或使用
+  不完整数据。尽量提前准备在 `dist/cache/...`（或文档化缓存根）中。
+- 缓存必须有清晰的失效路径：源码工作树、ABI、工具链、模型 revision 或缓存格式变化
+  会使对应条目失效；可以显式提供清理/刷新缓存的命令。`--fresh` 清空步骤恢复状态和
+  一次性运行状态，不强制删除昂贵的共享资源缓存，除非明确请求缓存失效。
+- 重置必须廉价且安全：只重置一次性层（临时 home、日志、端口、overlay、一次性 OS 中
+  安装的包状态），不删除可复用基础缓存。若没有廉价 copy-on-write，只复制测试需要的
+  可变部分，不克隆多 GiB 整树。
+- 复用不能替代真实边界或证据：release/install 步骤仍必须从当前 checkout 构建包/
+  安装器（不能用缓存/预烘焙的发布产物），dev 二进制仍遵循新鲜度规则，每个选中测试
+  仍必须执行并断言结果。缓存命中只是环境前提，不能替代测试结果。
+
+大体积固定资源：
+
+- 模型权重、已下载 bundle、包/工具链缓存、干净 rootfs 包、黄金 VHDX/VM 镜像和
+  预构建 fixture 可以一次性准备在 `dist/` 下的稳定缓存目录（例如 `dist/cache/...`、
+  `dist/bundles/...`）或明确记录的外部缓存根中。存在经过校验的缓存时，不要每次
+  重跑都重新下载多 GiB 资源。
+- 通过只读 bind/符号链接/junction、硬链接/reflink、overlay 或黄金镜像克隆从缓存
+  初始化一次性环境。任何会被测试修改的操作（缺权重重拉、resync、unload、应用安装、
+  缓存修复）必须在一次性环境内的副本/copy-on-write 视图上执行，绝不能修改规范缓存
+  条目。
+- 缓存条目必须版本化或钉住版本（模型 revision、工具链版本、rootfs/VM 镜像校验和），
+  并能低成本校验；缺失、过期或损坏的前提条件应在 preflight 失败并给出准备指令，
+  不能静默重下或使用不完整数据。要求离线执行的测试必须在缓存准备好后可以通过。
+- 可以从黄金模板复制/链接创建一次性环境，但必须排除开发者发行版或 home 中的私有
+  用户数据/密钥。缓存目录不进入 git 或发布产物，除非某个明确声明的 release 步骤把
+  它作为输入；绝不能缓存密钥。
+
+### 清理与收尾
+
+清理是测试契约的一部分，不是尽力而为：
+
+- 无论**成功、失败、超时还是取消**，都必须通过 `finally`、fixture teardown、`trap`
+  或 runner 的进程树终止执行清理。不得用 `SilentlyContinue` 吞掉宿主可见残留。
+- 停止流程启动的所有 daemon、子进程、服务和进程树；关闭监听端口；删除为本次运行
+  创建的临时目录、安装目录、日志、socket、环境变量覆盖、符号链接/junction 和引用。
+  删除本次安装产生的包/用户/组、systemd 单元、计划/登录任务、注册表键、ACL，以及
+  一次性 WSL 测试发行版/VM checkpoint；恢复流程修改过的全局设置或 PATH。
+- 只允许留下 `dist/` 下明确声明的输出/证据，以及明确可复用的基础环境/缓存（权重、
+  工具链、已准备发行版/黄金镜像）。删除单测试 overlay、临时 home、日志和可变克隆。
+  不得在用户 home 留下测试临时文件，不得遗留运行中的服务、监听端口、特权任务、挂载中
+  的发行版或过期锁；清理不得删除可复用基础环境或缓存。
+- 清理必须对链接安全：只删除符号链接/junction/reparse point 本身，绝不沿它们递归
+  进入共享缓存；递归删除前校验解析后的真实路径位于一次性根目录内；平台不支持链接
+  时提供复制回退。
+- 在缓存根下使用唯一、属于本次测试的命名/路径，只删除自己的内容。中断运行遗留的
+  过期一次性环境只有在归属明确时才允许在 preflight 清理。清理必须幂等且有超时
+  上限。
+- 遗留宿主可见状态的清理失败必须报告并使流程失败（不能掩盖主要失败）；
+  release/install/desktop 证据如果其一次性环境或特权副作用没有完整收尾则无效。
+  显式的调试“保留”开关可以供人工排查，但不能默认开启，也绝不用于证据运行。
+
+### 提升权限流程
+
+流程需要提升权限（Windows 管理员或 Linux root）时：
+
+- 只在流程入口（外层 runner/wrapper）**获取一次**权限；整个流程持续持有同一个
+  提升后的进程/令牌，直到流程结束；子步骤继承该权限，不得再次调用 `RunAs`、
+  `sudo` 或触发 UAC。
+- 如果已经处于提升状态，直接继续且不重复提示；如果未提升，要么快速失败并给出唯一
+  明确提示，要么只在入口自提升一次。禁止在每个测试、步骤、打包、安装或清理步骤
+  再次请求权限，也禁止流程中途降权后再重新提权。
+- 在提升流程内被调用的子脚本必须检查并假定已提升；被直接以普通权限调用时快速失败
+  并给出清晰提示，不能再次弹窗提权（例如 `install_smoke` 内的
+  `tests/release/windows_package.ps1 -InstallSmoke`）。
+- 流程退出（成功、失败或超时）后，其提升进程和临时特权状态必须结束；不能留下提升后
+  的后台服务或常驻特权进程。
+
+## 5. Profile、平台变体与能力
 
 `tests/profiles.json` 有两个 map：
 
 - `modules`：命名的路径 glob（`gateway`、`scheduler`、`bundle`……）
-- `profiles`：环境要求 + `include`/`modules` 选择
+- `profiles`：profile 场景。每个 profile 声明 `platforms: {linux, windows}`；
+  每个变体声明自己的 `requires`、`budget_s` 以及选择项（`include`、`modules`、
+  `commands`、`steps`、`go_packages`、`gpu_block`……）。不存在隐式的顶层
+  `platform` 回退，也不自动委托 WSL。
 
-profile 也可以执行命令或步骤。每条命令/步骤是一个对象，包含 `name`、`run`、
-`timeout_s`、`expected_s`；release 步骤还必须声明 `outputs`。合并 target 后完全相同的
-`run` 会去重；runner 用这些声明做心跳、慢步骤告警和硬超时。
+Profile 角色：
+
+| Profile | 用途 | 平台变体 |
+|---|---|---|
+| `dev` | 快速 unit/contract 套件 | linux 与 windows；共享测试在两个平台都原生运行 |
+| `pr` | dev + 使用真实 dev 二进制的 integration | fixture 可移植的 linux 与 windows；剩余 Linux-only fixture 必须移植或由平台专属模块拥有 |
+| `heavy` | dev/pr + gateway/bundle E2E 与真实 Python infer | linux 与 windows；Windows 包含原生 Python infer E2E（`e2e/windows`） |
+| `gateway` | 网关模块 profile | 当前未声明 Windows 变体；原生 Windows gateway/server 测试在 Windows `dev`/`pr`/`heavy`/`gate` 变体中通过 `internal/server/...` 运行 |
+| `scheduler` | 调度模块 profile | linux：真实 GPU 矩阵；windows：原生覆盖率门禁 + 真实 Windows daemon/模型矩阵（`tests/e2e/scheduler/scheduler_windows.py`：预加载、跨模型驱逐、子进程崩溃恢复、空闲停止/重启） |
+| `runtime`、`flashrt`、`flashhub`、`github` | 领域/模块 profile | 只有存在真实原生支持时才声明变体；未声明 Windows 变体时 preflight 直接失败 |
+| `desktop` | 桌面模块 | linux：`cargo test`；windows：`cargo test` + 真实 Windows UI Automation；声明的 GPU 默认必需，只能用 `--skip-gpu` 显式豁免 |
+| `gate` | 发布正确性门禁 | linux 与 windows；共享测试在两个 OS 各自原生运行；默认要求 GPU block |
+| `install_smoke` | 打包 + 真实安装/启动 smoke | linux 与 windows；按平台要求 root/admin |
+| `release` | `gate` + `install_smoke` 的组合 | 默认全平台（Windows 上原生 Windows + WSL Linux；Linux 主机 fail-closed 并提示 `--platform linux`） |
+| `bench`、`coverage` | 非门禁工具 | 按声明提供变体 |
+
+`windows-python` 取消。其中测试迁入 `dev`/`pr`/`heavy`/`runtime`/`gate` 的
+Windows 变体；`e2e/windows` 是原生 Windows 模块。不要新增 OS+语言拼接的 profile 名。
+
+### 选择规则
+
+- 默认：只选择 `platforms[host_os]`。
+- Windows 上 `--with-wsl` 额外在 WSL 中运行 `platforms.linux`。如果不存在原生
+  Windows 变体，则只运行 Linux 变体并明确说明；绝不把缺失的原生变体报告成通过了
+  Windows 覆盖。
+- Linux 上 `--with-wsl` 直接给出明确错误；Windows 证据必须在 Windows 主机获得。
+- 缺少变体时 preflight 失败并给出可操作提示，绝不自动回退 WSL。
+- 所有被选中的变体都必须通过。报告记录 OS/平台变体（`platform`、
+  `requested_platforms`、`wsl`），避免原生结果与 WSL 结果混淆。
+
+### 共享测试与平台排除
+
+对每个共享功能模块，契约测试套件在两个变体中必须是同一份测试代码。成对变体使用
+相同的 Go 测试包入口（默认 `./...`）；平台变体不得为共享模块维护宿主专属的包或
+测试白名单。只有验证适配器边界真实 OS 设施（例如 `/proc`、systemd、ELF/`ldd`、
+POSIX shell fixture、Windows UI Automation）的测试才可以不进入某个变体。这类
+适配器测试使用 build tag/平台目录，不得替代共享契约套件，也不得用 skip 隐藏缺失
+能力；不能以“Linux 已通过”为理由省略 Windows 测试。
+
+Go 共享契约覆盖放在普通 `*_test.go`，只有真实适配器集成检查放在 `//go:build` OS
+专属套件；这些文件不得包含业务策略或功能流程。Python 共享行为通过平台适配器/fake
+或显式宿主值覆盖；只有真实 OS 设施
+fixture 才可以通过平台专属模块选择，绝不使用 `pytest.skip`。共享测试中不得包含
+宿主 OS 分支或平台专属排除；平台标签文件仅限窄范围真实 OS 适配器集成测试，任何
+新增例外都视为缺陷。
+
+### 能力块与显式豁免
+
+能力要求始终 fail-closed。profile 变体可以声明 `gpu_block`，包含仅 GPU 使用的
+`modules`/`include`/`commands` 以及 `requires: ["gpu"]`。声明了 `gpu_block` 的
+变体默认都要求该 block（当前为 `gate.platforms.linux`、
+`gate.platforms.windows`、`scheduler`、`desktop.platforms.windows`）：
+
+- 缺少 GPU（或其他必需能力）时 preflight 失败，并在适用时提示使用 `--skip-gpu`；
+- `--skip-gpu` 只豁免声明的 `gpu_block`：打印 warning、跳过该 block、继续执行所有
+  必需的非 GPU 测试/命令，并把豁免写入报告（`waivers.gpu`、被跳过的 block 名）；
+- 豁免后如果没有任何可执行测试，显式失败并提示 `profile has no non-GPU tests`；
+- 被豁免的 block 不是 `pytest.skip`；required 套件仍必须满足 `skipped == 0`。
+
+其他能力/模块豁免遵循同样显式、声明并记录的模式；绝不根据宿主探测自动跳过缺失
+能力。所有 profile、模块和 JSON 标识符使用 `snake_case`（`install_smoke`、
+`gpu_block`、`platforms`、`go_packages`……）。
+
+profile 还可以执行命令或步骤。每条命令/步骤是一个对象，包含 `name`、`run`、
+`timeout_s`、`expected_s`；release/install 步骤还必须声明 `outputs`。跨选中变体的
+完全相同的 `run` 会去重；runner 用这些声明做心跳、慢步骤告警和硬超时。
 
 新增环境能力时，在 `tests/support/capabilities.py` 增加检查（例如新的 GPU 厂商或
-外部服务），然后加入所有运行该测试的 profile。缺能力时 preflight 直接失败并给出
-修复提示。
+外部服务），然后加入所有运行该测试的 profile 变体。缺能力时 preflight 直接失败并
+给出修复提示。`test_extras` 必须覆盖已提交的 pytest 配置所需插件（`pytest`、
+`pytest-timeout` 以及进程内测试依赖）。
 
 每个能力探测都独立计时并有上限（`FLASHCLI_TEST_PROBE_TIMEOUT_S`、
-`FLASHCLI_TEST_INDEX_TIMEOUT_S`）。`go` 表示 **Go >= 1.24**（解析版本，不只查
-`which go`）；`python_index` 会探测实际使用的 `UV_DEFAULT_INDEX` / `UV_INDEX_URL` /
-`PIP_INDEX_URL`（也读取 `~/.flashcli/mirror.env`；默认 PyPI），索引配错或不可达会在测试
-开始前失败。`--check-env`
-打印带耗时的完整 preflight 表后退出；`--list-steps` 打印可执行计划且不要求环境就绪。
+`FLASHCLI_TEST_INDEX_TIMEOUT_S`）。`go` 表示 **Go >= 1.24**（解析版本，不只是
+`which go`）；`python_index` 会探测实际使用的 `UV_DEFAULT_INDEX` /
+`UV_INDEX_URL` / `PIP_INDEX_URL`（也读取 `~/.flashcli/mirror.env`；默认 PyPI），
+索引配错或不可达会在测试开始前失败。`--check-env` 打印带耗时的完整 preflight 表后
+退出；`--list-steps` 打印可执行计划且不要求环境就绪。
 
 禁止：
 
@@ -171,18 +422,31 @@ pytest.importorskip("fastapi")
 
 应该：
 
-- 把测试移到拥有该要求的模块/profile；或
-- 让 profile 声明该能力并在 preflight 失败。
+- 把测试移到拥有该要求的模块/profile 变体；或
+- 让 profile 变体声明该能力并在 preflight 失败；只有声明的显式豁免（例如
+  `--skip-gpu`）才能跳过对应能力块。
 
 ## 6. 新增测试检查清单
 
 - [ ] 测试位于正确的 `tier/module` 目录。
 - [ ] 没有 `pytest.skip`、`skipif`、`importorskip`。
 - [ ] 使用共享 `support` 路径/helper 和 `tmp_path`。
+- [ ] 测试调用方可见契约，不读取 `runtime.GOOS`、`platform.system()`、`os.name`、
+      `sys.platform` 来决定断言。
+- [ ] OS 差异通过显式宿主值/fake 适配器注入；真实 OS 适配器测试使用 build tag 或
+      平台专属文件，并保持相同契约期望。
 - [ ] 新能力已加入 `support/capabilities.py` 和相关 profile。
 - [ ] 新目录已加入 `tests/profiles.json` 的某个模块。
 - [ ] 新 release 步骤声明 `name`、`timeout_s`、`expected_s` 和用于证明执行过的
       `outputs`；完全相同的命令会被去重。
+- [ ] 测试在一次性/隔离环境中运行（临时 home/端口/进程、专用 daemon、一次性 WSL
+      发行版/VM），不会修改开发者的真实状态。
+- [ ] 大体积固定资源来自准备好的缓存；会修改资源的流程先复制到一次性环境，不改变
+      规范缓存。
+- [ ] 昂贵初始化（venv/工具链/发行版/VM/权重/wheel）被复用或缓存，不会每个测试/每次
+      运行重建；复用遵守隔离，不泄漏可变状态或密钥。
+- [ ] 清理在成功/失败/超时都会执行，移除进程、服务、任务、发行版/VM 状态、临时文件
+      和链接，且不会沿链接进入缓存或删除可复用基础环境。
 - [ ] 所属 profile 通过且 `skipped == 0`。
 - [ ] `dist/test-reports/<profile>.json` 中能看到新增测试。
 - [ ] 如果测试固化了行为，相关 spec/standard 已更新。
@@ -191,8 +455,19 @@ pytest.importorskip("fastapi")
 
 - [ ] 测试能否为它声称覆盖的 bug/行为失败？
 - [ ] 风险在真实边界时，是否测了真实边界（二进制/daemon/socket/GPU）？
+- [ ] 同一份共享测试代码和断言是否能在 Linux 与 Windows 原样运行，平台变体只提供
+      环境能力？
+- [ ] 共享测试是否避免了宿主 OS/路径/后缀/权限/信号/错误文案分支，OS 专属逻辑是否
+      放在适配器内部而不是被测试绕过？
 - [ ] 环境是否声明在 profile 中，而不是藏在 skip 里？
-- [ ] 状态是否隔离（home、端口、临时目录、进程）？
+- [ ] 状态是否隔离（home、端口、临时目录、进程）？每个会修改状态的流程是否使用
+      一次性环境，且已验证目标是一次性的而不是宿主安装/运行时发行版？
+- [ ] 大体积固定资源是否从缓存复用且不被修改，复制/链接安全并有版本/校验和验证？
+- [ ] 是否复用已准备环境/缓存而不是每个测试/每次运行重建昂贵工具链/venv/发行版/VM/
+      权重？是否只重置廉价可变层并有安全的缓存失效路径？
+- [ ] 清理是否覆盖成功/失败/超时，停止所有进程/服务/任务，移除发行版/VM/安装/临时
+      状态，报告失败，避免沿链接进入共享缓存，并保留可复用基础环境？
+- [ ] 宿主覆盖开关是否显式且不用于 release 证据？
 - [ ] 断言是否足够具体，能定位回归？
 - [ ] 修改后聚焦模块 profile 是否仍通过？
 - [ ] 行为变化时，英文文档和中文镜像是否已更新？
@@ -201,37 +476,48 @@ pytest.importorskip("fastapi")
 
 - **Fake FlashHub**：使用本地 `http.server`/`httptest` fixture，必须提供与真实
   index 相同的 JSON 形状，包括两种 CDN layout。
+- **平台适配器**：共享契约测试注入显式平台值或 fake 适配器（文件系统/路径规则、
+  进程控制、权限、包管理器、GPU/ABI 探测），使调用代码在任一宿主上原样运行。只有
+  窄范围适配器集成测试才使用真实平台适配器。
 - **live 服务**只放在 `e2e/flashhub`，并且要便宜：只取 index/manifest；只有明确
   的拉取测试才能下载多 GiB 权重。
 - **GPU** 测试使用真实设备；当断言涉及放置、淘汰或 OOM 时，不要用 fake VRAM。
   单元测试可以用 fake allocator 覆盖策略分支。
 - **桌面**测试必须通过 Windows UI Automation 操作真实窗口；UI 行为不接受 mock。
-  测试会修改目标 daemon（preload/unload、应用安装/配置/卸载），因此
-  `FLASHCLI_DESKTOP_API_URL` 必须指向一次性运行时，绝不能指向用户的宿主安装。
+  测试会修改目标 daemon（preload/unload、应用安装/配置/卸载），还可能删除/修复权重
+  文件；默认自动 harness（`tests/e2e/desktop/run_desktop_acceptance.py`）在一次性测试 WSL
+  发行版的只读基础 home 上用 overlay 创建每次隔离的 home，显式
+  `FLASHCLI_DESKTOP_API_URL` 模式则必须指向带一次性缓存副本的一次性运行时，绝不能指向用户
+  的宿主安装或宿主运行时发行版。客户端状态使用临时 `LOCALAPPDATA`；脚本不得为操作缓存而
+  硬编码宿主 WSL 发行版，必须显式传入一次性 daemon 的发行版/home（见 §4）。
   `desktop/src/main.rs` 里的每个按钮都必须登记在
   `tests/e2e/desktop/button_coverage.json`，并写明真实检查、单元/后端测试，或显式的
   `not-reachable` 原因。验收机能够产生的状态**不能**作为 `not-reachable` 理由：删除死分支，
-  或驱动真实流程（应用/模型流程会执行真实安装、拉取和对话框，因此清单中 `not-reachable`
-  为 0）。契约测试 `tests/e2e/desktop/test_button_coverage.py` 会在新按钮没有覆盖声明、
+  或驱动真实流程。Windows 验收机仅对无法产生的状态保留显式 `not-reachable` 条目
+  （Linux-only 数据访问 UI、设备信息错误态，以及无法向 egui 自定义 TextEdit 输入日志搜索词）。
+  契约测试 `tests/e2e/desktop/test_button_coverage.py` 会在新按钮没有覆盖声明、
   或声明的检查不存在时失败。浏览器和原生对话框按钮仍然真实点击；
   `FLASHCLI_DESKTOP_TEST_LINKS` / `FLASHCLI_DESKTOP_TEST_EXPORT_DIR` 只替换外部副作用。
 
 ## 9. 报告、耗时与命令
 
-每个 profile 写入：
+每个 profile 变体写入：
 
 ```text
-dist/test-reports/<profile>.xml   JUnit
-dist/test-reports/<profile>.json  profile、commit、要求、计数、耗时
-dist/test-reports/timings.jsonl   每次运行一行（所有 profile，成功和失败）
-dist/test-state/release.json      成功的 release 步骤记录（恢复状态）
+dist/test-reports/<profile>-<platform>.xml   单个平台变体的 JUnit
+dist/test-reports/<profile>-<platform>.json  变体、commit、要求、计数、耗时、豁免
+dist/test-reports/<profile>.json             所有选中变体的聚合结果
+dist/test-reports/timings.jsonl              每个变体每次运行一行（成功和失败）
+dist/test-state/<base_label>-<platform>.json 该 profile 变体成功的阶段记录（恢复状态）
 ```
 
-`release` 的 `<profile>` 是报告标签：默认运行或显式 `--target gate` 为 `release`；
-显式指定 target 时为 `release-<targets>`（例如 `release-linux` 或
-`release-linux-linux-arm64`）。
+例如 `gate-windows.json`、`gate-linux.json`（WSL 变体带 `"wsl": true`）、
+`release-windows.json`、`release-linux.json` 以及聚合的 `release.json`。报告记录
+`platform`、`requested_platforms`、`wsl`、`gpu_block` 状态和显式 `waivers`
+（例如 `--skip-gpu` 及被跳过的 block 名）。
 
-报告记录 `duration_s`、`steps`（名称、状态、退出码、耗时、声明产物）和 `phases`
+报告记录 `duration_s`、`platform`、`requested_platforms`、`wsl`、`waivers`、
+`steps`（名称、状态、退出码、耗时、声明产物）和 `phases`
 （`dev-bins`、`gofmt`、`pytest`、`go`、cargo 以及每个打包/构建步骤）。失败运行也会写
 报告和耗时行，并带上 `failed_phase`，因此慢的坏阶段同样可见；缺能力会写
 `failed_phase: "preflight"` 的 preflight 报告和带耗时的探测表。`pytest` 使用
@@ -248,23 +534,25 @@ dist/test-state/release.json      成功的 release 步骤记录（恢复状态�
 python scripts/test.py --timings
 ```
 
-### 可恢复的 release 步骤
+### 可恢复的 profile 步骤
 
-`release` 按步骤执行。每个成功步骤记录到 `dist/test-state/release.json`，包含
-commit + 工作树指纹、解析后的命令、相关 `FLASHCLI_*` 环境、宿主平台和声明产物。
-重跑时：
+每个 profile 变体默认都可恢复：其阶段（`dev-bins`、`gofmt`、`pytest`、`go`、
+commands 以及打包/安装步骤）记录到 `dist/test-state/<base_label>-<platform>.json`，
+包含 commit + 工作树指纹、profile 和平台变体、解析后的命令、相关 `FLASHCLI_*`
+环境、超时、选择元数据和声明产物。状态按 profile label 和平台变体隔离。重跑时：
 
 - 只有指纹完全匹配且所有声明产物仍存在时才 **skip**；
-- 失败或中断的步骤不会被记录（执行前先删除旧记录），因此一定会重跑；
-- commit、任意工作树文件、命令、产物或相关环境值变化都会使复用失效（工作树指纹是全局
-  的，所以代码改动会保守地重跑已记录步骤）；
-- `--fresh` 在相同工作树上也强制全部重跑（更换全局工具链/缓存后使用）；`--resume`
-  让非 release profile 也启用同样行为；
-- `--list-steps` 打印步骤名、超时、预期预算和产物。
+- 失败或中断的阶段不会被记录（执行前先删除旧记录），因此一定会重跑；
+- commit、任意工作树文件、profile/平台变体、命令、产物、超时、选择或相关环境值变化
+  都会使复用失效（工作树指纹是全局的，所以代码改动会保守地重跑已记录阶段）；
+- `--fresh` 清空所选变体状态并在相同工作树上也强制全部重跑（更换全局工具链/缓存后
+  使用）；
+- `--list-steps` 打印阶段名、超时、预期预算和产物；`--list`/`--check-env` 不执行
+  阶段也不使用状态。
 
-因此后段安装包失败不会强制重跑整个门禁：如果门禁步骤在该工作树上已通过，重跑从失败
-的打包步骤开始。证据仍会被打包脚本和 `release_go.sh` 重新校验；复用只跳过“输入未变
-且产物仍在”的工作。
+`release` 只是 `gate` + `install_smoke` 的组合：每个组件使用自己的可恢复变体状态。
+因此后段安装包失败会从失败的组件/阶段继续，不重复已成功的 `gate` 阶段；后续成功
+运行仍会由 `release_go.sh` 重新校验打包证据。
 
 **开发循环：** 只运行拥有该变更的最小 profile，再跑模块门禁；完整 `release`
 只在发布前运行：
@@ -272,24 +560,28 @@ commit + 工作树指纹、解析后的命令、相关 `FLASHCLI_*` 环境、宿
 ```bash
 bash scripts/test.sh dev --module models   # 或对应模块
 bash scripts/test.sh gateway               # 模块门禁
-bash scripts/test.sh scheduler
+bash scripts/test.sh scheduler             # 默认要求 GPU
+bash scripts/test.sh scheduler --skip-gpu  # 显式、可审计豁免
 bash scripts/test.sh pr                    # 合并前集成门禁
-bash scripts/test.sh release --check-env   # 只探测发布环境
-bash scripts/test.sh release --list-steps  # 打印可执行发布计划
-bash scripts/test.sh release               # 完整宿主发布：门禁 + 本机可用安装包
-bash scripts/test.sh release --target gate # 只跑门禁
-bash scripts/test.sh release --gpu         # 门禁 + 安装包，强制 GPU 矩阵
-bash scripts/test.sh release --target linux
-bash scripts/test.sh release --target windows
-bash scripts/test.sh release --fresh       # 全部重跑，忽略已保存结果
+python scripts/test.py gate                # 当前 OS 的正确性门禁
+python scripts/test.py gate --skip-gpu     # 只豁免 GPU block
+python scripts/test.py install_smoke       # 打包 + 真实安装 smoke
+python scripts/test.py gate --with-wsl     # Windows：原生 + WSL Linux 门禁
+python scripts/test.py release --check-env # 探测选中的发布环境
+python scripts/test.py release --list-steps
+python scripts/test.py release             # 全平台完整发布（Windows + WSL）
+python scripts/test.py release --platform linux   # Linux 主机显式局部发布
+python scripts/test.py release --fresh     # 全部重跑，忽略已保存结果
 ```
 
 不要每次改动都重跑 `release`。用 `--timings` 与之前的运行对比；如果简单改动让
 profile 明显变慢，先定位回退的阶段再合并。
 
-Windows 上要求 Linux 的 profile 会自动交给一次性 `flashserver_test_ubuntu24` WSL
-发行版（见 [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md)
-→ Windows 开发执行）。`desktop` 和 `bench` 保持原生。
+Windows 上 profile 默认运行原生 Windows 变体。`--with-wsl` 才会额外运行 WSL Linux
+变体；没有 Windows 变体的 profile 会 preflight 失败并给出提示，而不是静默跑 Linux。
+`desktop`、`gate`、`install_smoke`、`release` 和 `bench` 支持原生 Windows 执行（见
+[development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md)
+— Windows 开发执行）。
 
 不带参数的 `pytest` 只运行 `tests/unit`。开发时可以用
 `pytest tests/<path>` 跑单个文件，但它不能替代 profile 门禁。
@@ -313,8 +605,24 @@ go tool cover -func=dist/test-reports/go-cover.out
 | 用 `pytest.skip` 处理缺环境 | 隐藏覆盖，让 “green” 失去意义 |
 | required 套件里用 `pytest.importorskip` | 把坏环境变成通过 |
 | 共享 `~/.flashcli` 或固定端口 | 顺序依赖、flake、破坏性 |
+| 对宿主 daemon/`flashserver_ubuntu`/日常发行版运行写测试 | 修改用户状态；证据不隔离 |
+| 修改共享缓存中的权重/应用 | 污染后续测试和离线运行 |
+| 每个测试/每次运行重建 venv/工具链/发行版/VM 或重下权重 | 浪费大量初始化时间；应复用准备缓存/基础环境 |
+| 通过删除共享可复用基础/缓存来重置测试 | 破坏后续测试/运行所需的昂贵准备环境 |
+| 沿符号链接/junction 递归删除缓存 | 破坏共享大体积资源 |
+| 只在成功路径清理或忽略残留 | 污染宿主和下一次运行 |
+| 假设 `/health` 可达就是一次性环境 | 可达的宿主 daemon 仍是宿主 daemon |
 | 用 `time.sleep` 等就绪 | 慢且不稳定；应使用 readiness 探测 |
 | `unit` 里联网 | 不确定且慢 |
+| Windows 运行隐式回退 WSL | 把 Linux 证据报告成 Windows 证据 |
+| 用 Linux-only 通过替代 Windows 覆盖 | 共享源码仍包含 OS 分支 |
+| 共享测试读取 `runtime.GOOS`/`platform.system()`/`os.name` | 让契约依赖 OS，掩盖适配器边界泄漏 |
+| 共享契约测试断言宿主 `.exe` 后缀、路径分隔符、权限位、信号名或 OS 文案 | 固化了宿主/实现细节，而不是调用方契约 |
+| 为共享模块维护平台专属包或测试排除 | 产生不同套件，而不是一份共享契约加注入的 OS 适配器 |
+| 把共享契约复制到 `_windows_test.go` / `_linux_test.go` | 重复测试且允许两端行为漂移；应参数化/注入 |
+| 把业务/功能测试放进平台专属测试文件 | 让功能契约依赖宿主 OS；业务行为必须由共享套件统一测试一次 |
+| `windows-python` 这类 OS+语言 profile 名 | 割裂测试矩阵；应归入平台变体 |
+| 缺 GPU 时自动跳过而不是 fail-closed | 把必需能力变成隐藏 skip |
 | 有结构化字段却断言日志文本 | 脆弱且难以定位 |
 | 一个巨大 E2E 测试覆盖十个行为 | 失败无法定位回归 |
 | 把 helper 复制进测试文件 | 与共享 host 行为漂移 |
@@ -327,11 +635,16 @@ serve-host 推理门控时，需要同时具备四层：
 1. **分支单元测试**：每个决策和失败分支都有。
 2. **流程测试**：驱动真实转换（排队后释放、drain 后 resume、抢占后重启），
    不能只调用 helper。
-3. **真实 GPU 验收**：release `gate` 始终运行
-   `scripts/check_scheduler_coverage.py` 和调度 Go 测试；GPU + native ABI 满足时
-   还运行 `e2e/scheduler/**` 与 `tests/e2e/scheduler/scheduler_public.py`。
-   `release --gpu` 把矩阵和调度模块变为硬要求。本地运行
-   `bash scripts/test.sh scheduler`，包含同一覆盖率门禁和 scheduler profile。
+3. **真实 GPU 验收**：每个 `gate` 和 `scheduler` 变体默认要求其声明的
+   `gpu_block`。`gate` Linux 运行调度覆盖率、Go 矩阵、`e2e/scheduler/**` 与
+   `scheduler_public.py`；`gate` Windows 运行真实 GPU doctor/env-key 验收块。
+   `scheduler` profile 也有原生的 Linux/Windows 变体：Linux 使用
+   `scheduler_public.py`，Windows 运行 `scripts/check_scheduler_coverage.py` 加
+   `tests/e2e/scheduler/scheduler_windows.py`，对真实原生 OmniVoice、Spark bundle
+   执行预加载、LRU 驱逐、子进程崩溃恢复、空闲停止与重启。缺 GPU 或 native ABI 时
+   preflight 失败并提示 `--skip-gpu`；传入 `--skip-gpu` 只豁免声明的 GPU block，并
+   记录到报告。本地 `python scripts/test.py scheduler` 遵循同样的 fail-closed 规则且
+   接受同样的显式豁免。
 4. **竞态与日志证明**：连续 3 次 `go test -race ./internal/server`，以及断言
    文档化 `sched` 事件/字段的测试。
 
@@ -369,7 +682,9 @@ serve-host 推理门控时，需要同时具备四层：
 ### 命令
 
 ```bash
-bash scripts/test.sh scheduler            # 覆盖率门禁 + 真实 GPU 矩阵
-go test -race -count=1 ./internal/server  # 连续运行 3 次
+python scripts/test.py scheduler              # 覆盖率门禁 + 真实 GPU 矩阵（默认要求 GPU）
+python scripts/test.py scheduler --skip-gpu   # 显式豁免；非 GPU 检查仍运行
+python scripts/test.py gate                   # 发布正确性门禁（默认要求 GPU）
+go test -race -count=1 ./internal/server      # 连续运行 3 次
 python scripts/check_scheduler_coverage.py
 ```

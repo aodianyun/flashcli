@@ -2135,7 +2135,7 @@ POST /api/v1/models/clean
 - `GET /api/v1/gpu/history?seconds=300` 与 `GET /api/v1/system/history?seconds=300`：
   近期遥测采样（`seconds` 10–900；`system/history` 是 GPU+CPU 别名）。
 - `GET /api/v1/resources`：调度准入视图（`gpu[]`、`loaded[]`、计数）。
-- `GET /api/v1/devices`：可见设备：NVIDIA GPU（`nvidia-smi`/NVML，含统一内存 SoC）、AMD GPU（native Linux 上的 `amd-smi`/`rocminfo`）、CPU、RAM、cgroup 限制与 `vram_headroom_mib`。设备 payload 带 `kind`（`cuda`/`rocm`/`cpu`）、`vendor`、`accel`、`unified_memory`。`unified_memory` 为 `true` 时（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU），设备的内存字段是共享宿主内存池（cgroup 裁剪后的 `MemTotal`/`MemAvailable`）的视图，不能与 CPU/RAM 行相加。AMD WSL 与 Windows native 不在范围。
+- `GET /api/v1/devices`：可见设备：NVIDIA GPU（`nvidia-smi`/NVML，含统一内存 SoC）、AMD GPU（native Linux 上的 `amd-smi`/`rocminfo`）、CPU、RAM、cgroup 限制与 `vram_headroom_mib`。设备 payload 带 `kind`（`cuda`/`rocm`/`cpu`）、`vendor`、`accel`、`unified_memory`。`unified_memory` 为 `true` 时（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU），设备的内存字段是共享宿主内存池（cgroup 裁剪后的 `MemTotal`/`MemAvailable`）的视图，不能与 CPU/RAM 行相加。AMD WSL 与原生 Windows 上的 AMD 设备不在范围。
 - `GET /api/v1/device-info`：loopback-only；返回设备身份（`device_id`、`gpu_model`、来源/类型）以及 flashserver 发给 FlashHub 的完整 device-report payload（含可选的 DMI 硬件 vendor/model/serial），供桌面 Settings → About 对话框使用。远程调用返回 `403`；推理请求和响应不会携带这些值。
 - `GET /api/v1/access/capabilities` 与 `POST /api/v1/access/check`：loopback-only，供桌面数据访问设置使用。`capabilities` 报告运行时服务账户以及 POSIX ACL 流程是否可用；`check` 报告该账户能否读写指定绝对路径且不会修改路径。路径不存在时返回 `200`，`readable: false` 并带原因。
 - `GET /api/v1/scheduler`：

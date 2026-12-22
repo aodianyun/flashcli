@@ -46,6 +46,11 @@ from flashcli_bundle.preset import Preset
 - **OS**：Linux x86_64
 - **Docker + NVIDIA Container Toolkit**（矩阵发布默认走容器）
 - **Go ≥ 1.24**（主机 CLI）；bundle venv 按 manifest 的 `python_abi` 固定
+- **Windows CLI / Windows Python bundle**：release 发布 `flashcli-windows-amd64.exe`；Windows
+  Python bundle 使用 `...-windows-x86_64-py{PY}` cell、`.pyd` 扩展和
+  `venv\Scripts\python.exe`。现有 `bundles/` 仍保持 Linux-only 和原有 POSIX shell 构建脚本；
+  本交付不计划仓库内专用 Windows bundle 示例/MSVC 构建流程，但共享 pack/manifest 工具接受
+  Windows cell。
 
 ### 国内 / 受限网络（推荐）
 
@@ -181,6 +186,9 @@ bash bundles/pi05_libero/build.sh --repo-root "$FLASHRT_REPO" -j "$(nproc)"
 ```
 
 **做什么**：`_bundle_build.sh` 调 FlashRT cmake，把 native `.so` 和 `flash_rt/` staging 到声明的 environment runtime 目录。
+现有 bundle 构建脚本仅支持 Linux/POSIX shell；本交付不计划仓库内专用 Windows bundle 示例，但共享
+辅助脚本接受 `windows` OS 段和 `.pyd` 制品，需在 Windows 上用 MSVC/clang-cl 构建
+（不能用 WSL/Linux 交叉生成）。
 
 **仅原生** bundle：构建 Python-free 的 C 库（如 FA2 raw → `flashrt_exec`/producer → Nexus），stage 到 `runtime/<runtime-dir>/substrate/`。
 
@@ -208,6 +216,7 @@ flashcli run "$BUNDLE" --help    # 查看 manifest run_options
 ```
 
 **做什么**：主机 CLI sync → 建 bundle venv（按 manifest 的 `python_abi`）→ 装 torch + **flashcli-bundle** → re-exec → 执行你的 `run.py`。
+Windows 上解释器为 `venv\Scripts\python.exe`；`native-exec`/`native-abi` 在 Windows 上 fail closed。
 
 v4 serve 本地测：
 
@@ -248,7 +257,8 @@ bash scripts/release_bundle.sh --bundle higgs_audio --clean
 bash scripts/release_bundle.sh --bundle pi05_libero --matrix --clean
 ```
 
-`--clean`：删除 `lib/`、`dist/`、`.build-matrix/` 等，避免脏缓存。`pack.sh` 也支持 `--all-envs` / `--verify-matrix` 做完整矩阵打包。矩阵校验按 manifest 声明的 runtime 路径进行，传统根 `runtime/<env-key>/` 和 per-environment 根目录都支持。
+`--clean`：删除 `lib/`、`dist/`、`.build-matrix/` 等，避免脏缓存。`pack.sh` 也支持 `--all-envs` / `--verify-matrix` 做完整矩阵打包，
+并可用 `--os-name windows --arch x86_64` 校验 Windows `.pyd` cell。矩阵校验按 manifest 声明的 runtime 路径进行，传统根 `runtime/<env-key>/` 和 per-environment 根目录都支持。
 
 ### 后台跑 + 看日志
 
@@ -370,6 +380,7 @@ bundles/pi05_libero/dist/
 | run 仍用旧 bundle | 看输出里的 `runtime_id` 与 `repo`；`flashcli doctor` / `flashcli models show <ref>` 对比 cached repo。然后 `flashcli bundle sync <ref> --force` |
 | bundle venv 缺 `flashcli_bundle` | 删 `~/.flashcli/runtimes/<id>/` 重跑；或 `flashcli run` 触发 venv 重建 |
 | bundle venv 缺 `flashcli-bundle` | 设 `FLASHCLI_BUNDLE_PIP_SPEC=/path/to/flashcli-bundle[infer]` 或 `~/.flashcli/install.env` 的 `FLASHCLI_INSTALL_REPO/REF`；**勿**在 bundle venv 内 `pip install flashcli` |
+| Windows `native-exec`/`native-abi` 失败 | Windows native lane 暂缓；请使用 Python bundle（`entry.kind = python`） |
 | 权重下载失败 | 在当前来源重试；HF 可用 `export HF_ENDPOINT=https://hf-mirror.com`，或指定已声明平台 `FLASHCLI_WEIGHTS_SOURCE=modelscope|huggingface` 后 `flashcli pull` |
 | pi05 `NativeEnvironmentNotSupportedError` | 确认 manifest 含本机 env key（含 `sm120-cu130`）；`flashcli bundle sync flashcli-bundle/pi05_libero:1.0.5 --force` |
 | qwen 在 cu124 上编译失败 | qwen **仅 cu130**；用 25.10-py3 容器 |
@@ -380,7 +391,7 @@ bundles/pi05_libero/dist/
 
 | 文档 | 内容 |
 |------|------|
-| [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) | **对外**发布标准：manifest、entry、.so、FlashHub 目录 |
+| [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) | **对外**发布标准：manifest、entry、`.so`/`.pyd`、FlashHub 目录 |
 | [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) | `entry.kind` 后端与原生契约 |
 | [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) | bundle ref 语法 + 运行时流程 |
 | [architecture.zh-CN.md](architecture.zh-CN.md) | 主机 CLI vs bundle venv vs flashcli-bundle |

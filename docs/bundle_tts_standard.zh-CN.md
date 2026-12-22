@@ -37,14 +37,16 @@
 ├── serve.py                  # class ServeEngine                (§3; code in §12)
 ├── audio_encode.py           # response_format encoding         (§4; code in §12)
 ├── engine.py                 # model adapter                    (§5)
-├── flash_rt/                 # optional, Python only, no .so
-└── runtime/<env-key>/        # native .so, one dir per environment
+├── flash_rt/                 # optional, Python only, no .so/.pyd
+└── runtime/<env-key>/        # native .so (Unix) or .pyd (Windows), one dir per environment
 ```
+
+通用规范 [bundle_publish_standard.md](bundle_publish_standard.md) §2.3 的按环境根目录布局同样有效：`serve.py`、`engine.py`、`audio_encode.py`、`flash_rt/` 和原生产物可以直接放在 `runtime/<env-key>/` 下，而不必放在 bundle 根目录。
 
 规则：
 
 - 位于 bundle 根目录的文件是**公开的**：每个环境都会下载。请保持体积小。
-- 原生 `.so` 只能放在某个环境的 `runtime` 目录内。不得放在根目录，也不得放入 `flash_rt/`。
+- 原生 `.so`（Unix）或 `.pyd`（Windows）只能放在某个环境的 `runtime` 目录内。不得放在根目录，也不得放入 `flash_rt/`。
 - **不要**打包：测试、文档、`*.md`（可留一个简短 README）、样例音频、缓存、权重、构建脚本、`__pycache__`、`.pyc`。
 - 若来源目录已含自建 HTTP 层（自有 FastAPI 路由、`main()` + uvicorn、读取 `FLASHCLI_CHECKPOINT`、响应计时头、`format_version: 3` 的 manifest），应丢弃并按上述文件重新生成，只保留模型数学部分。
 - **不要**写：`run.py`（除非同时声明 `run` 能力）、`openai_compat.py`、uvicorn 启动代码、自定义路由。
@@ -58,7 +60,7 @@
 | 1 | bundle 自建 HTTP —— 不得出现 `uvicorn`、`FastAPI(` |
 | 2 | bundle 声明路由 —— 不得出现 `@app.`、`@router.` |
 | 3 | 读取宿主内部环境变量 —— `FLASHCLI_RUNTIME_ID`、`FLASHCLI_IN_BUNDLE_VENV`、宿主路径 |
-| 4 | 自行加载原生库 —— 不得对本 bundle 的 `.so` 使用 `ctypes`/`dlopen` |
+| 4 | 自行加载原生库 —— 不得对本 bundle 的 `.so`/`.pyd` 使用 `ctypes`/`dlopen` |
 | 5 | 打包权重或 checkpoint 文件 |
 | 6 | 旧版 manifest 形状 —— `variants`/`backends`/`entries`/顶层 `runtime`/`format_version: 3` |
 | 7 | 依赖中出现 `python-multipart` —— 只有 JSON，音频以路径形式传入 |
@@ -258,7 +260,7 @@ denoise=True · preprocess_prompt=True · postprocess_output=True
 8. 不要把 `flashcli-bundle`（或 `flashcli`）写进 `pip`：宿主自己安装平台包。`pydantic`/`uvicorn` 也不需要 —— 请求模型与服务器都由宿主提供。
 9. `resources.min_vram_mib`：实测峰值留少量余量（峰值 11.4 GiB → `12288`）。
 10. `build.sources[]` 由 `pack` 写入 `dist/flashcli-bundle.json`；不要手写。
-11. `runtime` 目录：只放原生 `.so`；允许纯 Python 的 runtime 目录；多个环境可以共用一个。
+11. `runtime` 目录：原生产物必须匹配环境 OS（Linux/macOS 用 `.so`，Windows 用 `.pyd`）；允许纯 Python 的 runtime 目录；多个环境可以共用一个。
 
 ---
 
@@ -266,11 +268,11 @@ denoise=True · preprocess_prompt=True · postprocess_output=True
 
 ```
 runtime/<env-key>/
-└── {module_base}-{flashrt_abi}-{build_tag}.so     # e.g. flash_rt_kernels-...-sm120-....so
+└── {module_base}-{flashrt_abi}-{build_tag}.{so|pyd}  # Unix 用 .so，Windows 用 .pyd
 ```
 
-- 宿主在导入入口**之前**，按 `module_base` 把每个 `.so` 注册为扩展模块。
-- 不要在文件名里硬编码环境键；不要把 `.so` 放在根目录或 `flash_rt/` 内。
+- 宿主在导入入口**之前**，按 `module_base` 把每个 `.so`/`.pyd` 注册为扩展模块。
+- 不要在文件名里硬编码环境键；不要把 `.so`/`.pyd` 放在根目录或 `flash_rt/` 内。
 - `flash_rt/`（若随包提供）只含 Python：要么是公开的（根目录），要么属于某个环境（在 runtime 目录内）。
 
 ---
@@ -299,7 +301,7 @@ file /tmp/t.wav                    # RIFF, 24000 Hz, mono
 
 错误路径**不在此重复列出**：执行 §10.1 的八条断言（每条一个 `curl`）。
 
-`pack`（维护方）只把发布集与选中的 runtime 单元复制进 `dist/`，并把 `build.sources[]` 合并进 `dist/flashcli-bundle.json`。把 `dist/` 上传为新的 FlashHub 版本，然后确认版本接口返回完整的 `files[]` —— 包括 `runtime/` 子目录下的 `.so` URL。
+`pack`（维护方）只把发布集与选中的 runtime 单元复制进 `dist/`，并把 `build.sources[]` 合并进 `dist/flashcli-bundle.json`。把 `dist/` 上传为新的 FlashHub 版本，然后确认版本接口返回完整的 `files[]` —— 包括 `runtime/` 子目录下的 `.so`/`.pyd` URL。
 
 ---
 
@@ -309,22 +311,22 @@ file /tmp/t.wav                    # RIFF, 24000 Hz, mono
 
 ## 10. 验收清单（权威）
 
-- [ ] 目录树 = §1 严格一致；无测试/文档/缓存/权重/构建脚本
+- [ ] 目录树 = §1 或通用规范 §2.3 的按环境根目录布局；无测试/文档/缓存/权重/构建脚本
 - [ ] 根目录有 `flashcli-bundle.json`；`format_version: 4`、`protocol_version: 1`
 - [ ] 存在 `defaults`；`environments` 非空；无 `variants`/`backends`/`entries`/顶层 `runtime`
 - [ ] `entry.serve`：`kind: python`、`mode: engine`、`module: serve`、`attr: ServeEngine`
 - [ ] `capabilities` = `["openai.audio.speech"]`；`concurrency: 1`
 - [ ] `python_abi` 与每个环境键的 `-py{PY}` 后缀一致
 - [ ] `python_dependencies.pip` 含 `fastapi`/`soundfile`/`librosa` 与模型包；不含 `python-multipart`
-- [ ] `.so` 只在 runtime 目录内；`flash_rt/` 只含 Python
+- [ ] `.so`（Unix）/`.pyd`（Windows）只在 runtime 目录内；`flash_rt/` 只含 Python，且无 `.pyc`/`__pycache__`
 - [ ] `weights.revision`（以及任何 `extra_weights.*.revision`）= 40 位十六进制 SHA
 - [ ] `resources.min_vram_mib` 按实测峰值设置（推荐）
 - [ ] 每个非空 `environments.<key>.runtime` 目录都存在；**纯 Python/CPU 环境可以省略 `runtime`**
-- [ ] 若 runtime 目录含 `.so`，文件名可辨认出扩展模块（`{module_base}-…so`）
+- [ ] 若 runtime 目录含原生产物，文件名可辨认出扩展模块且后缀匹配服务端 OS（Unix 用 `{module_base}-….so`，Windows 用 `.pyd`）
 - [ ] 无歧义的 fallback 条目：精确环境键优先；fallback（如有）必须在 `os`/`arch`/`python_abi`/`vendor`/`sm`/`cuda` 上可区分
 - [ ] 不可共享的文件位于所属环境的 runtime 目录内；其余皆为公开
 - [ ] `flash_rt/`（若随包）只包含**从入口可达的模块**（无未使用的模型/前端代码）
-- [ ] 上传后的版本返回完整 `files[]`，包含子目录下的 `.so` URL
+- [ ] 上传后的版本返回完整 `files[]`，包含子目录下的 `.so`/`.pyd` URL
 - [ ] `ServeEngine` 实现 `model_id`、`load`、`warmup`、`speech`
 - [ ] `speech()` 从 `request.extras` 读取 `reference_audio` / `reference_text` / `language`
 - [ ] `speech()` 校验：绝对路径、普通文件、≤10 MiB、可解码（探测）、时长上限、

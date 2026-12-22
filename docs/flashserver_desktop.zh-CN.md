@@ -110,19 +110,39 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
 
 `tests/e2e/desktop/verify_desktop_ui.ps1` 通过 Windows UI Automation（AccessKit）驱动真实桌面
 窗口，连接正在运行的 `flashserver`，不使用 mock API；脚本使用临时
-`LOCALAPPDATA`，不会改动正常桌面连接状态。
+`LOCALAPPDATA`，不会改动正常桌面连接状态，并在成功、失败或超时后删除该临时状态。
 
-前置条件：release 版 `desktop/target/release/flashcli-desktop.exe`、健康的
-`flashserver`（可见 NVIDIA 或 AMD GPU；AMD 需原生 Linux），以及**三个**已缓存的可 serve model id（来自
-`GET /api/v1/models`，不是 bundle ref）：前两个用于
-调度/UI，第三个用于卸载流程的一次性模型。第一个模型在开始时必须不是 resident
-（重启服务或使用新服务）。推荐通过 `desktop` profile 执行：
+`python scripts/test.py desktop` 是受支持的入口。默认运行 `windows-wsl` 目标（当前唯一实现的
+自动目标；原生 Windows/Linux 目标预留），并自动准备一次性 daemon：
+
+- `tests/e2e/desktop/run_desktop_acceptance.py` 会清理之前中断运行留下的状态，按当前源码构建
+  缺失/过期的 Linux `flashcli`/`flashserver` 开发二进制，并在一次性测试 WSL 发行版内以只读准备
+  好的基础 home（`FLASHCLI_DESKTOP_BASE_HOME`，默认
+  `/root/.flashcli/desktop-acceptance-base`）为 lowerdir 用 overlayfs 创建每次隔离的 home。
+  基础 home 必须带已缓存的 serve 模型/bundle/runtime；测试不会修改它。
+- 测试使用当前 `flashserver`/`flashcli` 在空闲回环端口启动 daemon，并把 `FLASHCLI_HOME` 指向
+  本次 overlay。若 WSL 无法直连 FlashHub，harness 会启动临时宿主回环 HTTP 代理并让 daemon
+  使用它；若 WSL 可直连则不启动代理。
+- 它从 `GET /api/v1/models` 发现已缓存的可 serve model id（或使用
+  `FLASHCLI_DESKTOP_MODELS`；bundle ref 会被忽略）再执行流程。默认完整流程需要三个模型
+  （前两个 = 调度/UI，第三个 = 一次性卸载模型）；基础 home 只有一两个模型时设置
+  `FLASHCLI_DESKTOP_MULTI=0` 跑单模型 UI 流程。
+- 无论成功、失败、超时还是取消，都会停止 daemon 及子进程、卸载并删除本次 overlay/home、关闭
+  代理和端口、校验端口已关闭，并终止一次性测试发行版。可安全重跑，不残留可变 daemon/app 状态。
+
+仍支持显式一次性 daemon 模式：自行设置 `FLASHCLI_DESKTOP_API_URL`（以及
+`FLASHCLI_DESKTOP_MODELS`、`FLASHCLI_DESKTOP_WSL_DISTRO`、`FLASHCLI_DESKTOP_WSL_HOME`）；此时
+preflight 要求带一次性缓存副本的一次性 daemon，绝不能指向用户宿主安装或宿主运行时 WSL 发行版
+（`flashserver_ubuntu`），并且会校验目标而不只检查 `/health`。完整门禁前第一个模型必须停止；
+自动 harness 每次都会启动全新 daemon。
 
 ```powershell
-$env:FLASHCLI_DESKTOP_API_URL = "http://127.0.0.1:8793"
-$env:FLASHCLI_DESKTOP_MODELS = "namespace/model:version,namespace/model:version,namespace/model:version"
-bash scripts/test.sh desktop
+$env:FLASHCLI_DESKTOP_MULTI = "0"   # 可选：单模型 UI-only 运行
+python scripts/test.py desktop
 ```
+
+需要先存在 release 版 `desktop/target/release/flashcli-desktop.exe`
+（`cargo build --release --manifest-path desktop/Cargo.toml`）。
 
 每个流程是独立桌面进程，并有独立超时（`FLASHCLI_DESKTOP_FLOW_TIMEOUT`，默认
 240 秒）：超时的流程会被终止并报告失败，其余流程继续执行。默认顺序：
@@ -131,12 +151,15 @@ bash scripts/test.sh desktop
 preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler
 ```
 
-- `preload` 和 `unload` 最先执行，也是唯一修改缓存的流程：preload 修复/重新同步
-  第一个模型；unload 删除第三个（一次性）模型。
-- `models`（参数）、`request`、`app`、`ui` 不删除模型缓存；`ui` 的卸载对话框始终取消。
-- `hub` 为可选项（`FLASHCLI_DESKTOP_HUB=1`），删除的文件会恢复。
+- `preload` 和 `unload` 最先执行，负责主要的模型磁盘缓存生命周期：preload
+  修复/重新同步第一个模型（包含删除一个权重文件后重新拉取）；unload 删除第三个
+  （一次性）模型。
+- `models`（参数）和 `request` 只读；`ui`、`app` 不删除模型缓存，但 `app` 会真实
+  安装/配置/卸载应用状态，`ui` 会保存调度设置。`ui` 的卸载对话框始终取消。
+- `hub` 为可选项（`FLASHCLI_DESKTOP_HUB=1`），通过真实 FlashHub 拉取删除并恢复权重
+  文件。
 - `scheduler` 是多模型 resident/LRU/淘汰流程，最后执行并带 `-NoUnload`，不删除缓存；
-  它可能留下 resident，由下一次运行前手动重启服务清理。
+  它可能留下 resident，这些 resident 随一次性 daemon/home 一起清理。
 - `FLASHCLI_DESKTOP_MULTI=0` 跳过 scheduler/unload（以及第三个模型要求），只跑 UI。
 
 单独调试时也可以直接调用：
@@ -248,7 +271,8 @@ token，因此桌面端每次操作都重新读取该文件，并在连接失败
 上“停止服务时同时关闭 WSL 发行版”会作为
 `POST /v1/runtime/stop {"close_wsl":true|false}` 传给 Agent；停止总会结束 keepalive，
 只有 `close_wsl` 才会终止发行版。Agent 缺失、停止、卡死或版本过旧时，回退到
-`systemctl`（Linux 用 `pkexec`，Windows 用 `wsl.exe -u root`）；开机启动回退到
-`flashserver-setup --enable-autostart`。只有回退路径才会由桌面端自己执行
+`systemctl`（Linux 用 `pkexec`，Windows WSL 形态用 `wsl.exe -u root`）或 native
+Windows 的 `flashserver-setup --start-service`/`--stop-service`；开机启动回退到
+`flashserver-setup --enable-autostart`。只有 WSL 回退路径才会由桌面端自己执行
 `wsl --terminate`。用户不在 `flashcli` 组时会明确提示重新登录或执行
 `usermod -aG flashcli`。5 秒健康检查保证显示状态准确。

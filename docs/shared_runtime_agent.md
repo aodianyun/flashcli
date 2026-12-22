@@ -37,12 +37,13 @@ duplicate install/upgrade ownership.
 - An Agent never uninstalls itself; uninstall is always `flashserver-setup`.
 - The Agent's Linux adapter drives `systemctl`; the desktop uses this control
   API first (no polkit prompt) and falls back to `systemctl`/`pkexec` only when
-  the Agent is unavailable. Windows uses the Agent because the runtime lives in
-  WSL.
-- On Windows the Agent is a per-user logon task, not a machine service: WSL
-  distributions are registered per user, so a SYSTEM service cannot start the
-  user's runtime. The wrapper supervises the Agent and restarts it after an exit
-  or a failed `/health` probe.
+  the Agent is unavailable. Windows uses the Agent for both native and WSL
+  runtimes.
+- On Windows the Agent is a per-user logon wrapper (HKCU Run entry for native
+  Windows, ONLOGON task for WSL), not a machine service: WSL distributions are
+  registered per user, so a SYSTEM service cannot start the user's runtime. The
+  wrapper supervises the Agent and restarts it after an exit or a failed
+  `/health` probe.
 
 ## 3. Control API
 
@@ -79,6 +80,14 @@ operation returns `REBOOT_REQUIRED` and the status is `reboot_required` until th
 runtime becomes healthy; hosts should ask the user to restart and retry instead
 of treating it as a failed install.
 
+On native Windows the Agent invokes setup with `--agent-managed`: setup installs
+or updates the runtime and returns without installing or replacing the running
+Agent wrapper, and the Agent then starts the daemon and waits for `/health`.
+Before reusing or terminating a process recorded in a Windows PID file, the
+native adapter and setup verify that its executable path still matches the
+expected flashserver/Agent binary; a reused PID is cleared as stale and is not
+killed.
+
 Status states:
 
 ```text
@@ -96,7 +105,8 @@ then `WATCHDOG=1` every ten seconds. A hung Agent stops heartbeating, so systemd
 kills and restarts it instead of leaving a half-dead control plane. On Windows
 the logon wrapper probes `/health` every ten seconds and restarts the Agent after
 six consecutive failures (about one minute); it still restarts immediately when
-the process exits.
+the process exits. One Agent per control endpoint is enforced by a process lock;
+a second Agent exits instead of overwriting `control.json`.
 
 `GET /v1/runtime/events` emits three SSE event types:
 
@@ -149,10 +159,23 @@ Linux:
 /run/flashcli/control.json            Agent endpoint + token
 ```
 
-Windows uses a shared WSL distribution (`flashserver_ubuntu`, or a reused
-`Ubuntu` with an existing `/etc/flashserver/config.json`) and per-user state
-under `%LOCALAPPDATA%\flashcli-desktop` (the Agent endpoint is
-`agent\control.json`).
+Windows native (default, current user):
+
+```text
+%LOCALAPPDATA%\Programs\flashcli-server\  flashcli.exe, flashserver.exe, payload\
+%LOCALAPPDATA%\flashcli-desktop\          config.json, api-url.txt, settings.json, agent\
+%LOCALAPPDATA%\flashcli-desktop\agent\    flashserver-agent.exe, control.json, logs\, scripts
+%USERPROFILE%\.flashcli\                  FLASHCLI_HOME, lib\flashcli_bundle-*.whl, logs\, flashserver\autostart
+HKCU\Software\Microsoft\Windows\CurrentVersion\Run\flashserver-agent
+                                         hidden wscript.exe logon wrapper for the Agent
+```
+
+The native Agent owns a single per-user `flashserver.exe` inside a kill-on-close
+Job Object and reads its separate autostart marker at logon. The Windows + WSL
+flavor instead uses a shared WSL distribution (`flashserver_ubuntu`, or a reused
+`Ubuntu` with an existing `/etc/flashserver/config.json`), a `flashserver-wsl`
+logon task, and per-user state under `%LOCALAPPDATA%\flashcli-desktop` (the Agent
+endpoint is `agent\control.json`).
 
 ## 5. Packages
 
@@ -160,7 +183,8 @@ End-user packages:
 
 ```text
 flashcli-desktop-linux-<arch>.deb            desktop client + shared runtime
-flashcli-desktop-setup-windows-amd64.exe     desktop client + shared runtime
+flashcli-desktop-setup-windows-amd64.exe     desktop client + native Windows runtime (default)
+flashcli-desktop-setup-windows-wsl-amd64.exe desktop client + Windows + WSL runtime
 flashcli-linux-<arch>                        CLI binary
 ```
 
@@ -198,7 +222,8 @@ API. Optional UI is a client component; it does not install another service.
   daemon never changes permissions and only reports effective access through the
   loopback-only `/api/v1/access/*` routes. The Agent accepts no grant operation;
   a remote client uploads files instead.
-- Linux shared scope is machine-wide; Windows shared scope is per-user because
-  WSL distributions are registered per user.
+- Linux shared scope is machine-wide; Windows shared scope is per-user (one
+  native daemon for the current user, or WSL distributions registered per
+  user).
 - Private instances, remote UI, RPM/AppImage desktop packages, and macOS are not
   part of this baseline.

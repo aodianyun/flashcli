@@ -9,9 +9,35 @@ How to install, configure, run, and remove the resident scheduler. Start with
 
 ### Windows installers
 
-Use `flashcli-desktop-setup-windows-amd64.exe` (elevated) for the desktop UI
-plus the local runtime. It drives `flashserver-setup` behind a live progress
-page and opens the desktop client after a successful health check.
+Two installers are published; the default is native Windows and does **not**
+require or invoke WSL:
+
+- `flashcli-desktop-setup-windows-amd64.exe` (default, current user, no admin
+  needed for the default `%LOCALAPPDATA%\Programs\flashcli-server` location):
+  installs `flashcli.exe`, `flashserver.exe`, `flashserver-agent.exe`, the
+  bundled `flashcli-bundle` wheel, desktop client, and config; registers the
+  hidden `wscript.exe` wrapper in the current user's
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` logon entry; starts the
+  Agent and daemon and waits for `/health`. The Agent owns the single per-user
+  daemon in a kill-on-close Job Object; `flashserver` autostart is the separate
+  per-user marker under `%USERPROFILE%\.flashcli\flashserver\autostart`.
+- `flashcli-desktop-setup-windows-wsl-amd64.exe` (Windows + WSL flavor,
+  elevated): drives `flashserver-setup --backend wsl` behind a live progress
+  page and opens the desktop client after a successful health check.
+
+The two flavors have separate installer identities and cannot coexist; the
+other installer offers to uninstall the existing flavor first and optionally
+delete its data. The `flashserver-setup` CLI enforces the same rule for Windows
+install and repair by checking the installed-product record, its installed-flavor
+marker, and on-disk installation state; it refuses to mix flavors. Uninstall and
+service-control actions are not blocked. On the native flavor, `flashserver-setup --backend native`
+supports `--no-service`, `--start-service`, `--stop-service`,
+`--enable-autostart`, `--disable-autostart`, and `--uninstall` without
+elevation. Native runtime data stays in `%USERPROFILE%\.flashcli` and client /
+Agent state in `%LOCALAPPDATA%\flashcli-desktop`.
+
+The progress/WSL details below apply only when
+`flashcli-desktop-setup-windows-wsl-amd64.exe` (or `--backend wsl`) is used.
 
 ```text
 [1/8] check/enable WSL2  → [2/8] register the distro → [3/8] enable systemd
@@ -60,7 +86,8 @@ installer.
   `HKLM\SOFTWARE\FlashHub\flashcli-desktop\WSLInstallGuard` guard.
 - Windows-side client state lives in `%LOCALAPPDATA%\flashcli-desktop`; an
   upgrade renames the legacy `%LOCALAPPDATA%\FlashServer` directory
-  automatically. A clean install uses `%ProgramFiles%\flashcli-desktop`.
+  automatically. A clean WSL-flavor install uses `%ProgramFiles%\flashcli-desktop`;
+  the native flavor defaults to `%LOCALAPPDATA%\Programs\flashcli-server`.
 
 ### Linux
 
@@ -209,8 +236,10 @@ pending Ubuntu import. A same-user run ID mismatch is reconciled instead of
 blocking. It changes the recovery stage to `preflight-failed`
 and preserves transaction IDs and logs; it never unregisters a distro, removes
 a VHDX, or uninstalls WSL. If any check is inconclusive, preserve the records
-and investigate before retrying. `--uninstall --purge-settings` removes the
-client API URL but preserves WSL ownership, recovery records and logs.
+and investigate before retrying. On the WSL flavor `--uninstall
+--purge-settings` removes the client API URL but preserves WSL ownership,
+recovery records and logs; on the native flavor it also removes settings,
+config, Agent state and the HKCU logon entry while preserving logs.
 If Setup was interrupted during `wsl --import` and the record is stuck at
 `import-starting`, rerun Setup (not reset): an unregistered import whose target
 is empty is cleared automatically (the same proof covers `prepared`,
@@ -366,16 +395,24 @@ sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr  # keeps m
 |---|---|
 | `--purge-models` | `FLASHCLI_HOME` (bundles, weights, runtimes, derived runtime caches, shared caches) and the packaged `flashcli_bundle-*.whl` under `/usr/local/share/flashcli` |
 | `--remove-cli` | `<prefix>/bin/flashcli` (default `/usr/local/bin`; Linux packages install `/usr/bin/flashcli`) |
-| `--purge-settings` | Remove the client API URL only; preserve WSL ownership, recovery records, and installer logs under `%LOCALAPPDATA%\flashcli-desktop` |
-| `--purge-distro` | the active WSL distro and its `ext4.vhdx` (all data inside; WSL only) |
+| `--purge-settings` | Native: remove remaining client settings/UI state; the runtime config, API URL, Agent state, and logon entry are removed by uninstall regardless. WSL: remove the client API URL only. Both preserve logs and WSL ownership/recovery records under `%LOCALAPPDATA%\flashcli-desktop` |
+| `--purge-distro` | the active WSL distro and its `ext4.vhdx` (all data inside; WSL flavor only) |
 
-The Windows uninstaller offers the same four cleanups plus select-all; a silent
-uninstall keeps everything. Uninstalling during load/start stops the service and
-its jobs first (cached state resumes on the next install).
+The Windows uninstaller offers model-cache, CLI, and settings cleanups (the WSL
+flavor also offers distro cleanup) plus select-all; a silent uninstall keeps
+model caches, the CLI, remaining client settings, WSL ownership/recovery state,
+and logs. Native uninstall always removes the `HKCU\...\Run` logon entry, Agent
+state, config, API URL, and local autostart marker without touching WSL.
+Uninstalling during load/start stops the service and its jobs first (cached
+state resumes on the next install).
 
 ## Storage and networks
 
-- **Disk location**: weights, runtimes, and derived runtime caches live in the WSL `ext4.vhdx`, defaulting
+- **Native Windows disk location**: bundles, weights, runtimes, and derived caches
+  live under `%USERPROFILE%\.flashcli` (`FLASHCLI_HOME`), shared by the CLI,
+  daemon, and models. Windows bundle venvs use `venv\Scripts\python.exe` and
+  `.pyd` extensions; CUDA DLL directories are registered explicitly.
+- **WSL disk location**: for the WSL flavor, weights, runtimes, and derived runtime caches live in the WSL `ext4.vhdx`, defaulting
   to a sibling of the install directory (`%LOCALAPPDATA%\flashcli-desktop-wsl` under
   `Program Files`). Deleting data does not shrink it: clean with `flashcli du` /
   `flashcli cache clean` / `flashcli bundle clean`, then compact with
