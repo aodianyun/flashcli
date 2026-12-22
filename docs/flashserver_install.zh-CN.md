@@ -160,7 +160,7 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 
 | 参数 | 说明 |
 |---|---|
-| `--backend auto\|native\|wsl` | 默认 `auto`（Linux 用 native，Windows 用 WSL） |
+| `--backend auto\|native\|wsl` | 默认 `auto`（Linux 与 Windows 均用 native；Windows + WSL 形态需显式指定 `--backend wsl`） |
 | `--agent` | 安装常驻的 `flashserver-agent` 控制面及其 unit/任务 |
 | `--agent-control-file-mode` | Agent 端点文件权限；默认 `0640`（可选 `0600`/`0640`/`0644`） |
 | `--agent-control-file-group` | Linux 上端点文件的属组；默认 `flashcli` |

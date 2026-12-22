@@ -195,7 +195,7 @@ headless checks.
 
 | Flag | Purpose |
 |---|---|
-| `--backend auto\|native\|wsl` | Default `auto` (native on Linux, WSL on Windows) |
+| `--backend auto\|native\|wsl` | Default `auto` (native on Linux and Windows; Windows + WSL requires `--backend wsl`) |
 | `--agent` | Install the resident `flashserver-agent` control plane and its unit/task |
 | `--agent-control-file-mode` | Agent endpoint mode; default `0640` (`0600`/`0640`/`0644`) |
 | `--agent-control-file-group` | Group that owns the endpoint on Linux; default `flashcli` |
