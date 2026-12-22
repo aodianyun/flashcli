@@ -5,83 +5,54 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from support.acceptance import CELL, run_cli
+from support.acceptance import CELL, PY_ABI, run_cli
+
+RUN_PY = '''import json
+import os
+from pathlib import Path
+
+
+class RunEngine:
+    def load(self, checkpoint, preset, **options):
+        pass
+
+    def predict(self, *, prompt="", **kwargs):
+        cache = os.environ.get("FLASHCLI_CACHE_DIR", "")
+        cap = os.environ.get("FLASHCLI_CACHE_CAPACITY_BYTES", "")
+        had_cache = False
+        if cache:
+            marker = Path(cache) / "derived.bin"
+            had_cache = marker.exists()
+            if not had_cache:
+                Path(cache).mkdir(parents=True, exist_ok=True)
+                marker.write_text("built", encoding="utf-8")
+        result = {
+            "echo": prompt,
+            "cache_dir": cache,
+            "capacity": cap,
+            "had_cache": had_cache,
+        }
+        print(json.dumps(result), flush=True)
+        return result
+'''
 
 
 def _write_cache_bundle(root: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
-    (root / "bin").mkdir(exist_ok=True)
     (root / "runtime" / CELL).mkdir(parents=True, exist_ok=True)
-    script = root / "bin" / "cache_echo.py"
-    script.write_text(
-        """#!/usr/bin/env python3
-import json
-import os
-import sys
-from pathlib import Path
-
-cache = os.environ.get("FLASHCLI_CACHE_DIR", "")
-cap = os.environ.get("FLASHCLI_CACHE_CAPACITY_BYTES", "")
-env_cache = os.environ.get("FIXTURE_ENV_CACHE", "")
-had_cache = False
-if cache:
-    marker = Path(cache) / "derived.bin"
-    had_cache = marker.exists()
-    if not had_cache:
-        Path(cache).mkdir(parents=True, exist_ok=True)
-        marker.write_text("built", encoding="utf-8")
-
-
-def emit(obj):
-    sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\\n")
-    sys.stdout.flush()
-
-
-emit({"v": 1, "op": "ready", "payload": {"cache_dir": cache}})
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    req = json.loads(line)
-    op = req.get("op")
-    if op == "run":
-        prompt = (req.get("payload") or {}).get("prompt", "")
-        emit({
-            "v": 1,
-            "id": req.get("id"),
-            "ok": True,
-            "payload": {
-                "echo": prompt,
-                "cache_dir": cache,
-                "capacity": cap,
-                "env_cache": env_cache,
-                "had_cache": had_cache,
-            },
-        })
-    elif op == "shutdown":
-        emit({"v": 1, "id": req.get("id"), "ok": True, "payload": {}})
-        break
-    else:
-        emit({"v": 1, "id": req.get("id"), "ok": False, "error": {"code": 2, "message": "unsupported"}})
-""",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
+    (root / "checkpoint").mkdir(parents=True, exist_ok=True)
+    (root / "checkpoint" / "model.bin").write_bytes(b"\0" * 16)
+    (root / "run.py").write_text(RUN_PY, encoding="utf-8")
     manifest = {
         "format": "flashcli-model-bundle",
         "format_version": 4,
         "protocol_version": 1,
-        "exec_protocol_version": 1,
         "name": "cache_demo",
         "defaults": {
+            "python_abi": PY_ABI,
+            "python_dependencies": {"torch": False, "pip": []},
             "entry": {
-                "kind": "native-exec",
-                "native": {
-                    "command": ["bin/cache_echo.py"],
-                    "transport": "stdio",
-                    "env": {"FIXTURE_ENV_CACHE": "{cache_dir}/env"},
-                },
-                "run": {"kind": "native-exec"},
+                "run": {"kind": "python", "module": "run", "attr": "RunEngine"},
             },
             "runtime_cache": {"capacity_bytes": 1024},
             "run_options": [
@@ -102,6 +73,15 @@ for line in sys.stdin:
     return root
 
 
+def _result(proc) -> dict:
+    """Extract the final JSON result line; runtime logs may precede it."""
+    for line in reversed(proc.stdout.splitlines()):
+        candidate = line.strip()
+        if candidate.startswith("{"):
+            return json.loads(candidate)
+    raise AssertionError(f"no JSON result in stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
+
+
 def test_runtime_cache_first_start_and_restart(
     flashcli_bin: Path, cli_env: dict[str, str], tmp_path: Path
 ) -> None:
@@ -112,19 +92,18 @@ def test_runtime_cache_first_start_and_restart(
 
     first = run_cli(flashcli_bin, env, "run", str(bundle), "--prompt", "first")
     assert first.returncode == 0, first.stderr
-    out1 = json.loads(first.stdout)
+    out1 = _result(first)
     assert out1["echo"] == "first"
     assert out1["capacity"] == "1024"
     cache_dir = Path(out1["cache_dir"])
     assert cache_dir.is_dir()
     assert (cache_dir / "derived.bin").read_text(encoding="utf-8") == "built"
-    assert out1["env_cache"] == str(cache_dir / "env")
     assert "models" in cache_dir.parts and "derived" in cache_dir.parts
     assert out1["had_cache"] is False
 
     second = run_cli(flashcli_bin, env, "run", str(bundle), "--prompt", "second")
     assert second.returncode == 0, second.stderr
-    out2 = json.loads(second.stdout)
+    out2 = _result(second)
     assert out2["echo"] == "second"
     assert out2["cache_dir"] == out1["cache_dir"]
     assert out2["had_cache"] is True
@@ -143,6 +122,6 @@ def test_runtime_cache_first_start_and_restart(
 
     third = run_cli(flashcli_bin, env, "run", str(bundle), "--prompt", "third")
     assert third.returncode == 0, third.stderr
-    out3 = json.loads(third.stdout)
+    out3 = _result(third)
     assert out3["had_cache"] is False
     assert out3["cache_dir"] == out1["cache_dir"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from support.acceptance import free_port, http_json, wait_json
@@ -82,23 +83,29 @@ def _server(binary, cli_env, home, port, hub):
         FLASHCLI_DEVICE_ID="flc_test_device",
         FLASHCLI_FLASHHUB_WEB_API=f"http://127.0.0.1:{hub.server_port}/api/v1",
     )
+    log_path = home / "catalog-flashserver.log"
+    log_file = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
         [str(binary), "--config", str(cfg_path)],
         env=env,
-        stdout=subprocess.PIPE,
+        stdout=log_file,
         stderr=subprocess.STDOUT,
         text=True,
     )
+    log_file.close()
     try:
         wait_json(f"http://127.0.0.1:{port}/health", timeout=30)
     except Exception:
         proc.kill()
-        out = proc.stdout.read() if proc.stdout else ""
+        out = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
         raise AssertionError(f"server did not start:\n{out}")
     return proc
 
 
 def test_catalog_and_gateway_resolution(flashserver_bin, cli_env, home):
+    _Hub.device_id = ""
+    _Hub.requests.clear()
+    _Hub.report = {}
     hub = ThreadingHTTPServer(("127.0.0.1", 0), _Hub)
     thread = threading.Thread(target=hub.serve_forever, daemon=True)
     thread.start()
@@ -132,6 +139,11 @@ def test_catalog_and_gateway_resolution(flashserver_bin, cli_env, home):
         assert result["model"] == "Qwen/Qwen3-8B"
         assert result["removed"] is False
 
+        deadline = time.time() + 20
+        while time.time() < deadline and not (
+            _Hub.device_id == "flc_test_device" and _Hub.report.get("gpu_model")
+        ):
+            time.sleep(0.2)
         assert any("device_id=flc_test_device" in item for item in _Hub.requests)
         assert _Hub.device_id == "flc_test_device"
         assert _Hub.report.get("gpu_model"), _Hub.report

@@ -12,7 +12,6 @@ import asyncio
 import base64
 import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -25,9 +24,10 @@ import pytest
 import websockets
 
 from support.paths import ROOT, SUPPORT_DIR
+from support.acceptance import CELL, PY_ABI
 
 BUNDLE_SRC = ROOT / "flashcli-bundle" / "src"
-ENV_KEY = "test-linux-x86_64-py312"
+ENV_KEY = CELL
 
 LLM_CAPS = [
     "openai.chat",
@@ -75,28 +75,7 @@ BUNDLES: dict[str, tuple[list[str] | None, str]] = {
 CONCURRENCY = {"concurrent": 2}
 
 
-def _python312() -> str:
-    """Return an interpreter matching the fixtures' python_abi=312."""
-    candidates = [
-        os.environ.get("FLASHCLI_TEST_PY312"),
-        sys.executable,
-        shutil.which("python3.12"),
-        "/usr/local/bin/python3.12",
-        "/opt/python3.12/bin/python3.12",
-    ]
-    for candidate in candidates:
-        if not candidate or not os.path.isfile(candidate):
-            continue
-        probe = subprocess.run(
-            [candidate, "-c", "import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)"],
-            capture_output=True,
-        )
-        if probe.returncode == 0:
-            return candidate
-    return sys.executable
-
-
-PYTHON = _python312()
+PYTHON = sys.executable
 
 
 def _free_port() -> int:
@@ -133,7 +112,7 @@ def _write_bundle(
         "description": f"Serve acceptance fixture: {kind}.",
         "defaults": {
             "entry": {"serve": entry},
-            "python_abi": "312",
+            "python_abi": PY_ABI,
             "python_dependencies": {"torch": False, "pip": []},
             "serve_options": [
                 {
@@ -198,7 +177,7 @@ def _start(bundle: Path, log_dir: Path) -> dict[str, Any]:
     )
     base = f"http://127.0.0.1:{port}"
     deadline = time.time() + 25
-    with httpx.Client(timeout=1.0) as client:
+    with httpx.Client(timeout=1.0, trust_env=False) as client:
         while time.time() < deadline:
             if proc.poll() is not None:
                 break
@@ -312,7 +291,7 @@ def test_script_mode_rejects_capabilities(tmp_path: Path, flashcli_bin) -> None:
 def test_llm_openai_surface(serve_bundles) -> None:
     base = serve_bundles["servers"]["llm"]["base"]
     tools = [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}]
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         assert client.get(f"{base}/health").json()["model"] == "llm-fixture"
         assert client.get(f"{base}/v1/models").json()["object"] == "list"
         assert client.get(f"{base}/v1/models/llm-fixture").json()["object"] == "model"
@@ -487,7 +466,7 @@ def test_llm_openai_surface(serve_bundles) -> None:
 
 def test_code_bundle(serve_bundles) -> None:
     base = serve_bundles["servers"]["code"]["base"]
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         chat = client.post(
             f"{base}/v1/chat/completions",
             json={"messages": [{"role": "user", "content": "write a python function"}]},
@@ -510,7 +489,7 @@ def test_llm_anthropic_surface(serve_bundles) -> None:
     base = serve_bundles["servers"]["llm"]["base"]
     headers = {"anthropic-version": "2023-06-01"}
     cache = {"type": "ephemeral"}
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         listing = client.get(f"{base}/v1/models", headers=headers).json()
         assert listing["data"][0]["type"] == "model"
         assert client.get(f"{base}/v1/models/llm-fixture", headers=headers).json()["type"] == "model"
@@ -666,7 +645,7 @@ def test_llm_realtime_host_state_machine(serve_bundles) -> None:
 def test_asr_bundle(serve_bundles) -> None:
     base = serve_bundles["servers"]["asr"]["base"]
     files = {"file": ("a.wav", b"audio", "audio/wav")}
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         assert client.post(
             f"{base}/v1/audio/transcriptions", files=files
         ).json()["text"] == "Hello, this is a speech test."
@@ -712,7 +691,7 @@ def test_asr_bundle(serve_bundles) -> None:
 
 def test_tts_bundle(serve_bundles) -> None:
     base = serve_bundles["servers"]["tts"]["base"]
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         wav = client.post(
             f"{base}/v1/audio/speech",
             json={"input": "hi", "response_format": "wav"},
@@ -734,7 +713,7 @@ def test_tts_bundle(serve_bundles) -> None:
 def test_audio_bundle_combined(serve_bundles) -> None:
     base = serve_bundles["servers"]["audio"]["base"]
     files = {"file": ("a.wav", b"audio", "audio/wav")}
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         assert client.post(
             f"{base}/v1/audio/transcriptions", files=files
         ).json()["text"] == "Hello, this is a speech test."
@@ -747,7 +726,7 @@ def test_audio_bundle_combined(serve_bundles) -> None:
 
 def test_image_bundle(serve_bundles) -> None:
     base = serve_bundles["servers"]["image"]["base"]
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         generated = client.post(
             f"{base}/v1/images/generations",
             json={"prompt": "cat", "response_format": "url", "n": 2},
@@ -776,7 +755,7 @@ def test_image_bundle(serve_bundles) -> None:
 
 def test_video_bundle(serve_bundles) -> None:
     base = serve_bundles["servers"]["video"]["base"]
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         created = client.post(
             f"{base}/v1/videos", json={"prompt": "a cat"}
         ).json()
@@ -804,7 +783,7 @@ def test_video_bundle(serve_bundles) -> None:
 
 def test_audiogen_bundle(serve_bundles) -> None:
     base = serve_bundles["servers"]["audiogen"]["base"]
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         for path, obj, body, magic, media in (
             ("/v1/audios", "audio", {"prompt": "rain", "seconds": 3}, b"RIFF", "audio/wav"),
             ("/v1/music", "music", {"prompt": "pop", "lyrics": "la"}, b"ID3", "audio/mpeg"),
@@ -838,7 +817,7 @@ def test_audiogen_bundle(serve_bundles) -> None:
 def test_anthropic_only_bundle(serve_bundles) -> None:
     base = serve_bundles["servers"]["anthropic"]["base"]
     headers = {"anthropic-version": "2023-06-01"}
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         assert client.post(
             f"{base}/v1/messages",
             json={"max_tokens": 16, "messages": [{"role": "user", "content": "hi"}]},
@@ -857,7 +836,7 @@ def test_anthropic_only_bundle(serve_bundles) -> None:
 
 def test_capability_gating_by_bundle(serve_bundles) -> None:
     chat = {"messages": [{"role": "user", "content": "hi"}]}
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         for kind in ("asr", "tts", "audio", "image", "video", "audiogen", "embedding"):
             base = serve_bundles["servers"][kind]["base"]
             assert client.post(f"{base}/v1/chat/completions", json=chat).status_code == 404
@@ -868,7 +847,7 @@ def test_capability_gating_by_bundle(serve_bundles) -> None:
 
 def test_embedding_only_bundle_mounts_only_embeddings(serve_bundles) -> None:
     base = serve_bundles["servers"]["embedding"]["base"]
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         response = client.post(f"{base}/v1/embeddings", json={"input": "hi", "model": "llm-fixture"})
         assert response.status_code == 200
         assert response.json()["data"][0]["embedding"]
@@ -888,19 +867,21 @@ def test_configured_concurrency_overlaps_requests(serve_bundles) -> None:
     body = {"messages": [{"role": "user", "content": "hi"}], "model": "async-fixture"}
 
     def request() -> int:
-        return httpx.post(f"{base}/v1/chat/completions", json=body, timeout=10.0).status_code
+        return httpx.post(f"{base}/v1/chat/completions", json=body, timeout=10.0, trust_env=False).status_code
 
     started = time.perf_counter()
     with ThreadPoolExecutor(max_workers=2) as pool:
         statuses = list(pool.map(lambda _: request(), range(2)))
     elapsed = time.perf_counter() - started
     assert statuses == [200, 200]
-    assert elapsed < 0.55, f"concurrency=2 did not overlap: {elapsed:.2f}s"
+    # Each request sleeps 1.5s in the engine: overlap finishes near 1.5s,
+    # sequential execution needs at least 3s. Keep headroom for slower hosts.
+    assert elapsed < 2.4, f"concurrency=2 did not overlap: {elapsed:.2f}s"
 
 
 def test_legacy_bundle_gating(serve_bundles) -> None:
     base = serve_bundles["servers"]["legacy"]["base"]
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         assert client.get(f"{base}/health").status_code == 200
         assert client.get(f"{base}/v1/models").status_code == 200
         assert client.get(f"{base}/v1/models/llm-fixture").status_code == 200

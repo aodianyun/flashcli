@@ -21,10 +21,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from support.acceptance import free_port, http_json, wait_json
+from support.acceptance import CELL, PY_ABI, free_port, http_json, wait_json
 from support.paths import SUPPORT_DIR
+from support.processes import start_managed_process, stop_process_tree
 
-CELL = "sm89-cu124-linux-x86_64-py312"
 REF = "a/echo:1.0.0"
 NAME = "echo"
 VERSION = "1.0.0"
@@ -39,7 +39,7 @@ BUNDLE_MANIFEST = {
         {"name": "warmup", "type": "string", "help": "Warmup spec.", "phase": "warmup"}
     ],
     "defaults": {
-        "python_abi": "312",
+        "python_abi": PY_ABI,
         "resources": {"min_vram_mib": 1024},
         "entry": {
             "serve": {
@@ -163,13 +163,16 @@ def _start_daemon(flashserver_bin, flashcli_bin, cli_env, tmp_path, hub_port):
     env["FLASHCLI_HOME"] = str(tmp_path / "home")
     env["FLASHCLI_RUNTIME_ENV_KEY"] = CELL
     env["FLASHCLI_SKIP_CUDA_USERLAND"] = "1"
-    proc = subprocess.Popen(
+    log_path = tmp_path / "gateway-flashserver.log"
+    log_file = log_path.open("w", encoding="utf-8")
+    proc = start_managed_process(
         [str(flashserver_bin), "--config", str(cfg)],
         env=env,
-        stdout=subprocess.PIPE,
+        stdout=log_file,
         stderr=subprocess.STDOUT,
         text=True,
     )
+    log_file.close()
     return proc, f"http://127.0.0.1:{port}"
 
 
@@ -277,11 +280,7 @@ def test_gateway_real_bundle(flashserver_bin, flashcli_bin, cli_env, tmp_path):
 
         # Prepared disk state survives a daemon restart; the next request starts
         # a fresh resident child.
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        stop_process_tree(proc)
         proc, base = _start_daemon(flashserver_bin, flashcli_bin, cli_env, tmp_path, hub.server_port)
         wait_json(base + "/health", timeout=30)
         _, models = http_json(base + "/api/v1/models")
@@ -393,9 +392,5 @@ def test_gateway_real_bundle(flashserver_bin, flashcli_bin, cli_env, tmp_path):
         assert status == 200, body
         assert body["preload"] == "absent"
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        stop_process_tree(proc)
         hub.shutdown()

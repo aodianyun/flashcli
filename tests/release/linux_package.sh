@@ -51,6 +51,55 @@ else
   deb_arch="$host_deb_arch"
 fi
 out="$ROOT/dist/linux"
+TMP_PATHS=()
+PROBE_DIR=""
+SMOKE_INSTALLED=0
+cleanup_failed=0
+cleanup_smoke() {
+  set +e
+  if [ -n "$PROBE_DIR" ]; then
+    rm -rf "$PROBE_DIR"
+    PROBE_DIR=""
+  fi
+  if [ "$SMOKE_INSTALLED" = "1" ]; then
+    systemctl stop flashserver-agent flashserver >/dev/null 2>&1 || true
+    dpkg --purge flashcli-desktop flashserver >/dev/null 2>&1 || true
+    rm -rf /etc/flashserver /var/lib/flashserver /run/flashcli
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if id -u flashserver >/dev/null 2>&1; then
+      userdel -r flashserver >/dev/null 2>&1 || true
+    fi
+    if getent group flashcli >/dev/null 2>&1; then
+      groupdel flashcli >/dev/null 2>&1 || true
+    fi
+    if dpkg -s flashcli-desktop >/dev/null 2>&1 || dpkg -s flashserver >/dev/null 2>&1; then
+      echo "cleanup failed: flashcli package still installed" >&2
+      cleanup_failed=1
+    fi
+    if [ -e /etc/flashserver ] || [ -e /run/flashcli/control.json ]; then
+      echo "cleanup failed: flashcli runtime state still present" >&2
+      cleanup_failed=1
+    fi
+    if [ "${CLEAN_APT_DEPS:-0}" = "1" ]; then
+      apt-get purge -y xdg-utils fonts-noto-cjk acl >/dev/null 2>&1 || true
+    fi
+    SMOKE_INSTALLED=0
+  fi
+  set -e
+}
+cleanup() {
+  local rc=$?
+  set +e
+  cleanup_smoke
+  for path in "${TMP_PATHS[@]:-}"; do
+    [ -n "$path" ] && rm -rf "$path"
+  done
+  if [ "$rc" -eq 0 ] && [ "$cleanup_failed" != "0" ]; then
+    rc=1
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
 if [ "$BUILD" = "1" ]; then
   args=("--$MODE")
   [ -n "$TARGET_ARCH" ] && args+=("--arch" "$deb_arch")
@@ -79,6 +128,7 @@ check_deb() {
   echo "$got_conflicts" | grep -q 'flashserver' || { echo "$deb does not conflict with flashserver" >&2; exit 1; }
   local list
   list="$(mktemp)"
+  TMP_PATHS+=("$list")
   dpkg-deb -c "$deb" >"$list"
   # Packages must ship the prebuilt wheel; a source tree would be built in place
   # under root-owned /usr/local/share and fail for the flashserver user.
@@ -96,6 +146,7 @@ check_deb() {
   if command -v desktop-file-validate >/dev/null 2>&1; then
     local tmp
     tmp="$(mktemp -d)"
+    TMP_PATHS+=("$tmp")
     dpkg-deb --fsys-tarfile "$deb" | tar -x -C "$tmp" ./usr/share/applications/flashcli-desktop.desktop
     desktop-file-validate "$tmp/usr/share/applications/flashcli-desktop.desktop"
     rm -rf "$tmp"
@@ -110,6 +161,7 @@ check_embed() {
   [ -f "$tar" ] || { echo "missing $tar" >&2; exit 1; }
   local list
   list="$(mktemp)"
+  TMP_PATHS+=("$list")
   tar -tzf "$tar" >"$list"
   grep -q '/flashserver-setup$' "$list" || { echo "$tar missing setup" >&2; exit 1; }
   # The documented --bin-dir ./payload command must find setup in the payload
@@ -156,20 +208,40 @@ access_readable() {
 
 smoke=0
 ui_smoke=0
+host_override=0
 if [ "$SMOKE" = "1" ] && [ "$deb_arch" != "$host_deb_arch" ]; then
   echo "install smoke requires the native architecture ($host_deb_arch); pass --no-install-smoke for a cross build" >&2
   exit 1
 fi
-# The package install smoke installs the system-wide .deb and starts/stops the
-# flashserver service. Never do that inside the distro owned by the host's
-# installed flashcli-desktop: use a disposable WSL distro (or a dedicated
-# Linux VM/container). The runner checks this before delegation too.
-if [ "$SMOKE" = "1" ] && [ "${WSL_DISTRO_NAME:-}" = "flashserver_ubuntu" ] \
-  && [ "${FLASHCLI_ALLOW_HOST_WSL:-0}" != "1" ]; then
-  echo "refusing install smoke in the host runtime distro flashserver_ubuntu;" >&2
-  echo "set FLASHCLI_WSL_DISTRO to a disposable distro (for example Ubuntu-24.04)," >&2
-  echo "or FLASHCLI_ALLOW_HOST_WSL=1 if you accept the impact." >&2
-  exit 1
+# Package install smoke mutates the whole machine (.deb, systemd, users, config).
+# It is only valid in a dedicated disposable Ubuntu 22.04 WSL test distro,
+# disposable VM/snapshot, or a host explicitly marked disposable.
+if [ "$SMOKE" = "1" ]; then
+  disposable=0
+  host_override=0
+  case "${WSL_DISTRO_NAME:-}" in
+    flashserver_test_*) disposable=1 ;;
+    flashserver_ubuntu)
+      if [ "${FLASHCLI_ALLOW_HOST_WSL:-0}" = "1" ]; then disposable=1; host_override=1; fi ;;
+    *)
+      if [ "${FLASHCLI_DISPOSABLE_HOST:-0}" = "1" ]; then
+        disposable=1
+      fi
+      if [ "${FLASHCLI_ALLOW_HOST_WSL:-0}" = "1" ]; then
+        disposable=1
+        host_override=1
+      fi ;;
+  esac
+  if [ "$disposable" != "1" ]; then
+    echo "refusing Linux install smoke outside a disposable environment:" >&2
+    echo "  current WSL_DISTRO_NAME='${WSL_DISTRO_NAME:-}'; use a dedicated flashserver_test_* distro," >&2
+    echo "  a disposable VM/snapshot, or set FLASHCLI_DISPOSABLE_HOST=1 on a disposable host" >&2
+    echo "  (FLASHCLI_ALLOW_HOST_WSL=1 is an explicit audited override, not clean release evidence)." >&2
+    exit 1
+  fi
+  if [ "${FLASHCLI_ALLOW_HOST_WSL:-0}" = "1" ]; then
+    echo "[warn] FLASHCLI_ALLOW_HOST_WSL=1: running install smoke in non-dedicated distro '${WSL_DISTRO_NAME:-}'" >&2
+  fi
 fi
 if [ "$SMOKE" = "1" ]; then
   [ "$(id -u)" = "0" ] || { echo "install smoke requires root" >&2; exit 1; }
@@ -180,10 +252,20 @@ if [ "$SMOKE" = "1" ]; then
   # The package declares desktop-integration dependencies. A minimal WSL/container
   # image may not have them; install them so the release gate does not depend on
   # a pre-provisioned host.
+  installed_deps=0
   if ! dpkg -s xdg-utils fonts-noto-cjk acl >/dev/null 2>&1; then
     apt-get update -qq
     apt-get install -y --no-install-recommends xdg-utils fonts-noto-cjk acl
+    installed_deps=1
   fi
+  if [ "$installed_deps" = "1" ]; then
+    # Track that cleanup should remove smoke-only packages; keep it in TMP_PATHS
+    # as a marker handled after the package purge below.
+    CLEAN_APT_DEPS=1
+  else
+    CLEAN_APT_DEPS=0
+  fi
+  SMOKE_INSTALLED=1
   dpkg -i "$ui_deb"
   flashcli-desktop --version
   systemctl is-active flashserver || { echo "flashserver not active after install" >&2; exit 1; }
@@ -198,6 +280,7 @@ if [ "$SMOKE" = "1" ]; then
   # Data access: the desktop grants the service account ACL read access as the
   # signed-in user; the service must not read an ungranted 0600 file.
   probe="$(mktemp -d /var/tmp/flashcli-access-XXXXXX)"
+  PROBE_DIR="$probe"
   printf 'probe\n' >"$probe/secret"
   chmod 600 "$probe/secret"
   if setpriv --reuid=flashserver --regid=flashserver --init-groups test -r "$probe/secret"; then
@@ -221,13 +304,21 @@ if [ "$SMOKE" = "1" ]; then
   [ "$(access_readable "$probe/secret")" = "false" ] \
     || { echo "access check still reports the revoked file as readable" >&2; exit 1; }
   rm -rf "$probe"
+  PROBE_DIR=""
   ui_smoke=1
   smoke=1
+  # Tear down the disposable smoke install before writing evidence; a cleanup
+  # failure fails this step instead of producing a clean-looking record.
+  cleanup_smoke
+  if [ "$cleanup_failed" != "0" ]; then
+    echo "install smoke cleanup failed" >&2
+    exit 1
+  fi
 fi
 
-python3 - "$version" "$deb_arch" "$out" "$ui_deb" "$embed_tar" "$smoke" "$ui_smoke" <<'PY'
+python3 - "$version" "$deb_arch" "$out" "$ui_deb" "$embed_tar" "$smoke" "$ui_smoke" "$host_override" <<'PY'
 import hashlib, json, os, sys
-version, arch_deb, out, ui, embed, smoke, ui_smoke = sys.argv[1:]
+version, arch_deb, out, ui, embed, smoke, ui_smoke, host_override = sys.argv[1:]
 packages = []
 for kind, path in (("ui", ui), ("embed", embed)):
     if not os.path.isfile(path):
@@ -238,7 +329,13 @@ for kind, path in (("ui", ui), ("embed", embed)):
         "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest(),
         "install_smoke": bool(int(smoke) and kind == "ui" and int(ui_smoke)),
     })
-record = {"version": version, "arch": arch_deb, "packages": packages}
+record = {
+    "version": version,
+    "arch": arch_deb,
+    "packages": packages,
+    "cleanup_ok": True,
+    "host_install_override": bool(int(host_override)),
+}
 name = "linux-package.json" if arch_deb == "amd64" else f"linux-package-{arch_deb}.json"
 target = os.path.join(os.path.dirname(out), name)
 with open(target, "w", encoding="utf-8") as fh:

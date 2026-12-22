@@ -14,6 +14,8 @@ from flashcli_bundle.runtime.requirements_spec import (
 )
 
 
+from support.venvs import venv_python
+
 def test_melband_pypi_import_name() -> None:
     assert import_name_for_requirement("melband-roformer-infer==0.1.1") == "mel_band_roformer"
 
@@ -34,8 +36,13 @@ def test_requirement_unsatisfied_when_metadata_ok_but_import_missing(tmp_path: P
     """Metadata alone must not satisfy a spec (guards broken/partial installs)."""
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
-    site = py.parent.parent / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"
+    py = venv_python(venv)
+    site = Path(
+        subprocess.check_output(
+            [str(py), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+            text=True,
+        ).strip()
+    )
     dist = site / "click-8.1.8.dist-info"
     dist.mkdir(parents=True)
     (dist / "METADATA").write_text(
@@ -51,12 +58,12 @@ def test_requirement_satisfied_when_module_init_would_fail_at_runtime(
     """find_spec verifies pip layout; runtime import may still fail later in infer."""
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
-    site = (
-        py.parent.parent
-        / "lib"
-        / f"python{sys.version_info.major}.{sys.version_info.minor}"
-        / "site-packages"
+    py = venv_python(venv)
+    site = Path(
+        subprocess.check_output(
+            [str(py), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+            text=True,
+        ).strip()
     )
     pkg = site / "brokenpkg"
     pkg.mkdir(parents=True)
@@ -77,7 +84,7 @@ def test_requirement_satisfied_when_only_import_root_is_private(
     """top_level.txt may list only private modules (ROCm `_rocm_sdk_libraries`)."""
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    py = venv_python(venv)
     site = Path(
         subprocess.check_output(
             [str(py), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
@@ -117,7 +124,7 @@ def test_requirement_unsatisfied_when_private_top_level_module_missing(
     """Declaring a private module does not excuse a missing install."""
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    py = venv_python(venv)
     site = Path(
         subprocess.check_output(
             [str(py), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
@@ -140,7 +147,7 @@ def test_requirement_unsatisfied_when_private_top_level_module_missing(
 def test_requirement_failure_reason_reports_missing_distribution(tmp_path: Path) -> None:
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     reason = requirement_import_failure_reason("not-installed-pkg==1.0.0", python=py)
     assert reason is not None
     assert "not installed" in reason

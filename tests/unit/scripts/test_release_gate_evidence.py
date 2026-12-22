@@ -1,0 +1,118 @@
+"""Release evidence marker must require strict all-platform gate results."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+from support.paths import ROOT
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location(
+        "flashcli_release_gate_evidence", ROOT / "scripts" / "release_gate_evidence.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _record(platform: str, **overrides):
+    base = {"ok": True, "strict": True, "skipped": 0, "cleanup": {"status": "not-required"}}
+    base.update(overrides)
+    return {platform: base}
+
+
+def test_marker_requires_linux_and_windows_on_exact_commit() -> None:
+    module = _module()
+    marker = {
+        "commit": "abc",
+        "tree": "abc:clean",
+        "clean": True,
+        "modules": [],
+        "heavy": True,
+        "network": True,
+        "strict": True,
+        "skipped": 0,
+        "platforms": {
+            **_record("linux"),
+            **_record("windows"),
+        },
+    }
+    assert module.validate_marker(marker, "abc") == []
+
+    missing_window = {**marker, "platforms": _record("linux")}
+    assert any("windows" in error for error in module.validate_marker(missing_window, "abc"))
+    stale = {**marker, "commit": "old"}
+    assert any("commit mismatch" in error for error in module.validate_marker(stale, "abc"))
+    skipped = {**marker, "platforms": {**_record("linux"), **_record("windows", skipped=2)}}
+    assert any("windows gate skipped" in error for error in module.validate_marker(skipped, "abc"))
+    not_strict = {**marker, "platforms": {**_record("linux"), **_record("windows", strict=False)}}
+    assert any("windows gate not strict" in error for error in module.validate_marker(not_strict, "abc"))
+    host_waiver = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record(
+                "windows",
+                waivers={
+                    "host_install_smoke": {
+                        "env": "FLASHCLI_ALLOW_HOST_INSTALL_SMOKE",
+                        "clean_evidence": False,
+                    }
+                },
+            ),
+        },
+    }
+    assert any(
+        "host override waiver" in error for error in module.validate_marker(host_waiver, "abc")
+    )
+    cleanup_failed = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record("windows", cleanup={"status": "failed"}),
+        },
+    }
+    assert any("cleanup is not verified" in error for error in module.validate_marker(cleanup_failed, "abc"))
+    dirty = {**marker, "clean": False}
+    assert any("dirty working tree" in error for error in module.validate_marker(dirty, "abc"))
+    narrowed = {**marker, "modules": ["gateway"]}
+    assert any("narrowed --module" in error for error in module.validate_marker(narrowed, "abc"))
+    missing_cleanup = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            "windows": {"ok": True, "strict": True, "skipped": 0},
+        },
+    }
+    assert any("missing cleanup" in error for error in module.validate_marker(missing_cleanup, "abc"))
+
+
+def test_marker_cli_rejects_invalid_and_accepts_valid(tmp_path: Path) -> None:
+    module = _module()
+    marker = tmp_path / "e2e-pass.json"
+    marker.write_text("{}", encoding="utf-8")
+    assert module.main(["release_gate_evidence.py", str(marker), "abc"]) == 1
+    marker.write_text(
+        """
+{
+  "commit": "abc",
+  "tree": "abc:clean",
+  "clean": true,
+  "modules": [],
+  "heavy": true,
+  "network": true,
+  "strict": true,
+  "skipped": 0,
+  "platforms": {
+    "linux": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}},
+    "windows": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}}
+  }
+}
+""",
+        encoding="utf-8",
+    )
+    assert module.main(["release_gate_evidence.py", str(marker), "abc"]) == 0

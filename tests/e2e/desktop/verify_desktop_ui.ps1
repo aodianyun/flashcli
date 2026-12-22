@@ -477,8 +477,18 @@ function Remove-ModelWeightFile {
     $payload = Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/models") -TimeoutSec 20
     $row = @($payload.models) | Where-Object { $_.model -eq $Ref } | Select-Object -First 1
     if ($null -eq $row -or [string]::IsNullOrEmpty($row.weights_key)) { return $false }
-    $fcHome = if ($env:FLASHCLI_DESKTOP_WSL_HOME) { $env:FLASHCLI_DESKTOP_WSL_HOME } else { "/root/.flashcli" }
-    & wsl -d flashserver_ubuntu -- bash -lc "rm -f '$fcHome/models/$($row.weights_key)/$Relative'"
+    $distro = $env:FLASHCLI_DESKTOP_WSL_DISTRO
+    $fcHome = $env:FLASHCLI_DESKTOP_WSL_HOME
+    if (-not $distro -or -not $fcHome) {
+        throw "weight-file mutation requires FLASHCLI_DESKTOP_WSL_DISTRO and FLASHCLI_DESKTOP_WSL_HOME (disposable daemon target)"
+    }
+    if ($env:FLASHCLI_ALLOW_HOST_DESKTOP -ne "1" -and
+        ($distro -in @("flashserver_ubuntu", "Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04") -or
+         $fcHome.TrimEnd("/") -eq "/root/.flashcli")) {
+        throw "refusing weight-file mutation outside a disposable daemon target (set FLASHCLI_ALLOW_HOST_DESKTOP=1 to override)"
+    }
+    & wsl -d $distro -u root -- bash -lc "rm -f '$fcHome/models/$($row.weights_key)/$Relative'"
+    if ($LASTEXITCODE -ne 0) { throw "failed to remove weight file via disposable distro $distro" }
     Start-Sleep -Milliseconds 500
     return $true
 }
@@ -545,10 +555,14 @@ function Assert-InWindow {
     }
     $r = $Element.Current.BoundingRectangle
     $w = $script:root.Current.BoundingRectangle
+    # UIA's top-level window rectangle and AccessKit child coordinates can
+    # differ by the Windows frame border/DWM shadow (a few px); allow that
+    # frame slack while still catching real clipping.
+    $slack = 8
     $ok = ($r.Width -gt 0) -and ($r.Height -gt 0) -and
-        ($r.Left -ge $w.Left - 2) -and ($r.Top -ge $w.Top - 2) -and
-        ($r.Right -le $w.Right + 2) -and ($r.Bottom -le $w.Bottom + 2)
-    Check "layout: $Label stays inside the window" $ok ("rect={0},{1},{2},{3}" -f $r.Left, $r.Top, $r.Width, $r.Height)
+        ($r.Left -ge $w.Left - $slack) -and ($r.Top -ge $w.Top - $slack) -and
+        ($r.Right -le $w.Right + $slack) -and ($r.Bottom -le $w.Bottom + $slack)
+    Check "layout: $Label stays inside the window" $ok ("rect={0},{1},{2},{3} window={4},{5},{6},{7}" -f $r.Left, $r.Top, $r.Width, $r.Height, $w.Left, $w.Top, $w.Width, $w.Height)
 }
 
 function Assert-Above {
@@ -638,6 +652,8 @@ $script:T = @{
     cleanup = U "6E05 7406"
     confirm = U "786E 8BA4"
     clearNote = U "4EC5 663E 793A 6E05 7A7A 540E 7684 65B0 65E5 5FD7"
+    deviceInfo = U "8BBE 5907 4FE1 606F"
+    copyAll = U "590D 5236 5168 90E8"
     running = U "8FD0 884C 4E2D"
     startService = U "542F 52A8 670D 52A1"
     enableAutostart = U "542F 7528 5F00 673A 542F 52A8"
@@ -662,7 +678,7 @@ $script:T = @{
     bundleSize = U "0042 0075 006E 0064 006C 0065 0020 5927 5C0F"
     resync = U "91CD 65B0 540C 6B65"
     resyncStart = U "5F00 59CB 91CD 65B0 540C 6B65"
-    resyncHub = U "91CD 65B0 4ECE 0020 0046 006C 0061 0073 0068 0048 0075 0062 0020 83B7 53D6 8BE5 6A21 578B 7684 0020 0062 0075 006E 0064 006C 0065 0020 0072 0065 0066"
+    resyncHub = U "91CD 65B0 4ECE 0020 0046 006C 0061 0073 0068 0048 0075 0062 0020 89E3 6790 8BE5 6A21 578B"
     params = U "53C2 6570"
     modelDetail = U "6A21 578B 8BE6 60C5"
     runStatus = U "8FD0 884C 72B6 6001"
@@ -675,12 +691,12 @@ $script:T = @{
     appDownloadInstall = U "4E0B 8F7D 5E76 5B89 88C5"
     appDownloadPage = U "6253 5F00 4E0B 8F7D 9875"
     appApplyConfig = U "5E94 7528 914D 7F6E"
-    appSkipScript = U "8DF3 8FC7 811A 672C 5E76 542F 52A8"
-    appRunStart = U "6267 884C 5E76 542F 52A8"
+    appSkipScript = U "8DF3 8FC7 811A 672C 5E76 7EE7 7EED"
+    appRunStart = U "6267 884C 5E76 7EE7 7EED"
     appRunConfig = U "6267 884C 914D 7F6E"
     appSkipInstall = U "8DF3 8FC7 811A 672C 5B89 88C5"
     appInstallTitle = U "5B89 88C5 5E94 7528"
-    appStartTitle = U "542F 52A8 5E94 7528"
+    appStartTitle = U "914D 7F6E 5E94 7528"
     appUninstallTitle = U "5378 8F7D 5E94 7528"
     appUninstall = U "5378 8F7D"
     copyApp = U "590D 5236"
@@ -729,7 +745,8 @@ if (-not $SkipLoad) {
     }
 }
 
-$tempLocal = Join-Path ([System.IO.Path]::GetTempPath()) ("flashcli-desktop-ui-" + [guid]::NewGuid().ToString("N"))
+$tempBase = if ($env:FLASHCLI_DESKTOP_TEST_ROOT) { $env:FLASHCLI_DESKTOP_TEST_ROOT } else { [System.IO.Path]::GetTempPath() }
+$tempLocal = Join-Path $tempBase ("flashcli-desktop-ui-" + [guid]::NewGuid().ToString("N"))
 $stateDir = Join-Path $tempLocal "flashcli-desktop"
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
 Set-Content -Path (Join-Path $stateDir "api-url.txt") -Value $ApiUrl.TrimEnd("/") -Encoding ASCII
@@ -870,14 +887,14 @@ try {
         $appKey = "openhands"
         $appVersion = "1.0.0"
         try {
-            Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/apps/$appKey?version=$appVersion") `
+            Invoke-RestMethod -Uri ($ApiUrl.TrimEnd("/") + "/api/v1/apps/${appKey}?version=$appVersion") `
                 -Method Delete -TimeoutSec 60 | Out-Null
         } catch { }
         Check "app flow starts uninstalled" (Wait-AppState $appKey "absent" 60)
 
         Click-Tab $script:T.apps
         Start-Sleep -Seconds 1
-        Click-Name $script:T.modelresh 5
+        Click-Name $script:T.refresh 5
         Start-Sleep -Seconds 1
         $card = Find-Contains "OpenHands" 20
         Check "app catalog lists OpenHands" ($null -ne $card)
@@ -1189,10 +1206,10 @@ try {
 
     # Apps page loads FlashHub app data and exposes search/refresh.
     Click-Tab $script:T.apps
-    Check "apps page" (Wait-ForName $script:T.modelresh 15)
+    Check "apps page" (Wait-ForName $script:T.refresh 15)
     Assert-Control $script:T.search "apps search"
-    Assert-Control $script:T.modelresh "apps refresh"
-    Click-Name $script:T.modelresh 5
+    Assert-Control $script:T.refresh "apps refresh"
+    Click-Name $script:T.refresh 5
     Start-Sleep -Milliseconds 500
     Check "apps refresh keeps the page rendered" (Wait-ForName $script:T.search 10)
     Click-Name $script:T.search 5
@@ -1458,6 +1475,19 @@ try {
         Click-Name $script:T.cancel 5
         Start-Sleep -Milliseconds 400
         Check "settings WSL restart cancelled" ($null -ne (Find-Name $script:T.applyWsl 5))
+    }
+
+    Click-Name $script:T.deviceInfo 5
+    Check "device info dialog opens" (Wait-ForName $script:T.copyAll 10)
+    Assert-Control $script:T.refresh "device info dialog refresh"
+    Assert-Control $script:T.copy "device info dialog copy control"
+    if ($null -ne (Find-Name $script:T.copyAll 3)) {
+        Assert-Control $script:T.close "device info dialog close control"
+        Click-Name $script:T.close 5
+        Start-Sleep -Milliseconds 300
+        Check "device info dialog closes" (Wait-NameGone $script:T.copyAll 5)
+    } else {
+        Check "device info dialog closes" $false
     }
 
     Click-Name $script:T.apiDoc 5

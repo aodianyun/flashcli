@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import platform
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -14,8 +16,15 @@ from pathlib import Path
 from support.paths import CONFORMANCE_FIXTURES
 
 FIXTURES = CONFORMANCE_FIXTURES
-CELL = "sm89-cu124-linux-x86_64-py312"
-PY_ABI = "312"
+
+# Shared integration fixtures must declare an environment cell that matches the
+# host interpreter and OS: on Windows the gate runs the host Python (e.g. 3.11)
+# natively instead of downloading a Linux-targeted standalone 3.12.
+PY_ABI = f"{sys.version_info.major}{sys.version_info.minor:02d}"
+_ARCH = platform.machine().lower()
+_ARCH = "x86_64" if _ARCH in {"amd64", "x86_64"} else _ARCH
+_OS = "windows" if sys.platform == "win32" else "linux"
+CELL = f"sm89-cu124-{_OS}-{_ARCH}-py{PY_ABI}"
 
 
 def prepare_bundle(name: str, home: Path) -> Path:
@@ -44,7 +53,14 @@ def prepare_bundle(name: str, home: Path) -> Path:
 
 def run_cli(binary: Path, env: dict[str, str], *args: str, timeout: int = 600, input: str | None = None):
     return subprocess.run(
-        [str(binary), *args], env=env, capture_output=True, text=True, timeout=timeout, input=input
+        [str(binary), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        input=input,
     )
 
 
@@ -54,10 +70,14 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
-def wait_json(url: str, timeout: float = 30.0) -> dict:
+def wait_json(url: str, timeout: float = 30.0, process: subprocess.Popen | None = None) -> dict:
     deadline = time.time() + timeout
     last: Exception | None = None
     while time.time() < deadline:
+        if process is not None and process.poll() is not None:
+            raise AssertionError(
+                f"process exited with code {process.returncode} while waiting for {url}"
+            )
         try:
             with urllib.request.urlopen(url, timeout=5) as resp:
                 return json.loads(resp.read())

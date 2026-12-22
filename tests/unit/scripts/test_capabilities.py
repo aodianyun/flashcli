@@ -30,6 +30,26 @@ def test_go_requires_the_1_24_toolchain(monkeypatch: pytest.MonkeyPatch) -> None
     assert not ok and "GO=" in detail
 
 
+def test_git_bash_rejects_wsl_stub_and_needs_msys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(capabilities, "resolve_bash", lambda env=None: "C:/Git/bin/bash.exe")
+    monkeypatch.setattr(
+        capabilities,
+        "_run",
+        lambda *a, **k: _proc(stdout="GNU bash, version 5.2 (x86_64-pc-msys)"),
+    )
+    ok, detail = capabilities._check_requirement("git_bash")
+    assert ok and "Git for Windows Bash" in detail
+
+    monkeypatch.setattr(
+        capabilities,
+        "_run",
+        lambda *a, **k: _proc(stdout="GNU bash, version 5.2 (x86_64-pc-linux-gnu)"),
+    )
+    ok, detail = capabilities._check_requirement("git_bash")
+    assert not ok and "WindowsApps" in detail
+
+
 def test_python_index_uses_the_configured_mirror(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PIP_INDEX_URL", "https://mirror.example/simple/")
     monkeypatch.delenv("UV_INDEX_URL", raising=False)
@@ -59,21 +79,90 @@ def test_python_index_defaults_to_pypi(tmp_path, monkeypatch: pytest.MonkeyPatch
     assert capabilities.python_index_url() == capabilities.DEFAULT_PYPI_INDEX
 
 
-def test_desktop_env_requires_models_and_a_ready_api(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("FLASHCLI_DESKTOP_API_URL", "FLASHCLI_DESKTOP_MODELS", "FLASHCLI_DESKTOP_MULTI"):
+def test_desktop_env_auto_mode_checks_disposable_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in (
+        "FLASHCLI_DESKTOP_API_URL",
+        "FLASHCLI_DESKTOP_MODELS",
+        "FLASHCLI_DESKTOP_MULTI",
+        "FLASHCLI_DESKTOP_WSL_DISTRO",
+        "FLASHCLI_TEST_WSL_DISTRO",
+        "FLASHCLI_DESKTOP_BASE_HOME",
+        "FLASHCLI_ALLOW_HOST_DESKTOP",
+    ):
         monkeypatch.delenv(key, raising=False)
-    ok, detail = capabilities._check_requirement("desktop_env")
-    assert not ok and "FLASHCLI_DESKTOP_API_URL" in detail
+    monkeypatch.setattr(
+        capabilities.shutil,
+        "which",
+        lambda name: "wsl.exe" if name in {"wsl", "wsl.exe"} else None,
+    )
+    calls: list[list[str]] = []
 
+    class Result:
+        def __init__(self, returncode: int) -> None:
+            self.returncode = returncode
+            self.stdout = ""
+            self.stderr = ""
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(list(cmd))
+        return Result(1)
+
+    monkeypatch.setattr(capabilities.subprocess, "run", fake_run)
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "base home not found" in detail
+    assert calls and calls[0][:6] == [
+        "wsl.exe",
+        "-d",
+        "flashserver_test_ubuntu24",
+        "-u",
+        "root",
+        "--",
+    ]
+
+    monkeypatch.setattr(capabilities.subprocess, "run", lambda cmd, **_kw: Result(0))
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert ok and "auto disposable WSL daemon" in detail
+    assert "desktop-acceptance-base" in detail
+
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_ubuntu")
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "not a disposable test distro" in detail
+
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_test_ubuntu24")
+    monkeypatch.setenv("FLASHCLI_DESKTOP_BASE_HOME", "relative/base")
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "absolute WSL path" in detail
+
+
+def test_desktop_env_requires_models_and_a_ready_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in (
+        "FLASHCLI_DESKTOP_API_URL",
+        "FLASHCLI_DESKTOP_MODELS",
+        "FLASHCLI_DESKTOP_MULTI",
+        "FLASHCLI_DESKTOP_WSL_DISTRO",
+        "FLASHCLI_DESKTOP_WSL_HOME",
+        "FLASHCLI_ALLOW_HOST_DESKTOP",
+        "LOCALAPPDATA",
+    ):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("FLASHCLI_DESKTOP_API_URL", "http://127.0.0.1:8790")
     monkeypatch.setenv("FLASHCLI_DESKTOP_MODELS", "ns/a,ns/b")
     ok, detail = capabilities._check_requirement("desktop_env")
     assert not ok and "needs 3 model ids" in detail
 
     monkeypatch.setenv("FLASHCLI_DESKTOP_MULTI", "0")
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "FLASHCLI_DESKTOP_WSL_DISTRO" in detail
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_test_ubuntu24")
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_HOME", "/root/.flashcli-desktop-test")
     monkeypatch.setattr(capabilities, "_probe_desktop_health", lambda api: (True, api + "/health"))
     ok, detail = capabilities._check_requirement("desktop_env")
-    assert ok and "2 model id(s)" in detail
+    assert ok and "2 model id(s)" in detail and "flashserver_test_ubuntu24" in detail
+
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_ubuntu")
+    ok, detail = capabilities._check_requirement("desktop_env")
+    assert not ok and "not a disposable test distro" in detail
+    monkeypatch.setenv("FLASHCLI_DESKTOP_WSL_DISTRO", "flashserver_test_ubuntu24")
 
     monkeypatch.setattr(
         capabilities, "_probe_desktop_health", lambda api: (False, "connection refused")
@@ -99,6 +188,50 @@ def test_python_index_reads_the_install_mirror_file(
 
     monkeypatch.setenv("UV_DEFAULT_INDEX", "https://uv.example/simple/")
     assert capabilities.python_index_url() == "https://uv.example/simple/"
+
+
+def test_windows_probes_find_system_nvidia_smi_and_py312(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: None)
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    smi = tmp_path / "System32" / "nvidia-smi.exe"
+    smi.parent.mkdir(parents=True)
+    smi.write_bytes(b"MZ")
+    assert capabilities._nvidia_smi() == str(smi)
+
+    py312 = tmp_path / "python.exe"
+    py312.write_bytes(b"MZ")
+    monkeypatch.setattr(capabilities.shutil, "which", lambda name: "py" if name == "py" else None)
+
+    def fake_run(cmd, timeout=0):
+        if cmd[0] == "py":
+            return _proc(stdout=str(py312))
+        return _proc(returncode=0)
+
+    monkeypatch.setattr(capabilities, "_run", fake_run)
+    assert capabilities._python312_binary() == str(py312)
+
+
+def test_test_extras_requires_pytest_and_timeout_plugin(monkeypatch: pytest.MonkeyPatch) -> None:
+    present = set(capabilities._REQUIRED_MODULES["test_extras"]) - {"pytest_timeout"}
+    monkeypatch.setattr(
+        capabilities.importlib.util,
+        "find_spec",
+        lambda name: object() if name in present else None,
+    )
+    ok, detail = capabilities._check_requirement("test_extras")
+    assert not ok and "pytest_timeout" in detail
+
+    present.add("pytest_timeout")
+    monkeypatch.setattr(
+        capabilities.importlib.util,
+        "find_spec",
+        lambda name: object() if name in present else None,
+    )
+    ok, _detail = capabilities._check_requirement("test_extras")
+    assert ok
 
 
 def test_unknown_capability_is_a_hard_failure() -> None:
@@ -138,7 +271,19 @@ def test_evaluate_requirements_reports_time_and_never_raises(monkeypatch: pytest
     assert results[0]["seconds"] >= 0
 
 
-def test_stale_dev_bins_are_detected(tmp_path) -> None:
+def test_dev_bin_names_follow_host() -> None:
+    assert capabilities.dev_bin_names("Linux") == (
+        "flashcli-linux-amd64",
+        "flashserver-linux-amd64",
+    )
+    assert capabilities.dev_bin_names("Windows") == (
+        "flashcli-windows-amd64.exe",
+        "flashserver-windows-amd64.exe",
+    )
+
+
+def test_stale_dev_bins_are_detected(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Linux")
     go = tmp_path / "go" / "cmd" / "x"
     go.mkdir(parents=True)
     source = go / "main.go"

@@ -1,12 +1,9 @@
-"""Real ``flashcli run`` on v3/v4 python bundles and a native bundle.
+"""Real ``flashcli run`` on v3/v4 Python bundles.
 
-The host creates the bundle venv, re-execs the infer entry (or spawns the native
-process), and prints the entry result as JSON. Nothing is mocked.
+The host creates the bundle venv and re-execs the infer entry. Nothing is mocked.
 """
 
 from __future__ import annotations
-
-import json
 
 import pytest
 
@@ -22,10 +19,3 @@ def test_run_python_bundle(flashcli_bin, cli_env, home, fixture):
     # The python backend reports completion (the entry result is not always JSON).
     assert "Done. result type=dict" in out
     assert "Using bundle-local weights" in out
-
-
-def test_run_native_exec_bundle(flashcli_bin, cli_env, home):
-    bundle = prepare_bundle("exec_echo", home)
-    proc = run_cli(flashcli_bin, cli_env, "run", str(bundle), "--prompt", "hello", timeout=300)
-    assert proc.returncode == 0, proc.stderr[-4000:]
-    assert json.loads(proc.stdout)["echo"] == "hello"

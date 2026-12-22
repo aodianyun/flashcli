@@ -25,18 +25,21 @@ def _start_server(flashserver_bin, flashcli_bin, cli_env, home, port):
     cfg_path = home / "flashserver.json"
     cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
     env = dict(cli_env, FLASHCLI_SKIP_PREFLIGHT="1", FLASHCLI_BIN=str(flashcli_bin))
+    log_path = home / "flashserver-flow.log"
+    log_file = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
         [str(flashserver_bin), "--config", str(cfg_path)],
         env=env,
-        stdout=subprocess.PIPE,
+        stdout=log_file,
         stderr=subprocess.STDOUT,
         text=True,
     )
+    log_file.close()
     try:
         wait_json(f"http://127.0.0.1:{port}/health", timeout=30)
     except Exception:
         proc.kill()
-        out = proc.stdout.read() if proc.stdout else ""
+        out = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
         raise AssertionError(f"server did not start:\n{out}")
     return proc
 

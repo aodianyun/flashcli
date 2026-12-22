@@ -166,8 +166,15 @@ foreach ($r in $requested) { if ($available -notcontains $r) { throw "model not 
 $ordered = @($available | Where-Object { $requested -contains $_ })
 if ($ordered.Count -lt 2) { throw "need two selected cached models" }
 
+if (-not $NoUnload -and $env:FLASHCLI_ALLOW_HOST_DESKTOP -ne "1") {
+    $distro = $env:FLASHCLI_DESKTOP_WSL_DISTRO
+    if (-not $distro -or $distro -in @("flashserver_ubuntu", "Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04")) {
+        throw "cache-deleting multi-model unload requires a disposable daemon target (FLASHCLI_DESKTOP_WSL_DISTRO) or -NoUnload"
+    }
+}
 if (-not (Test-Path $Exe)) { throw "missing desktop binary: $Exe" }
-$tempLocal = Join-Path ([System.IO.Path]::GetTempPath()) ("flashcli-desktop-multi-" + [guid]::NewGuid().ToString("N"))
+$tempBase = if ($env:FLASHCLI_DESKTOP_TEST_ROOT) { $env:FLASHCLI_DESKTOP_TEST_ROOT } else { [System.IO.Path]::GetTempPath() }
+$tempLocal = Join-Path $tempBase ("flashcli-desktop-multi-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path (Join-Path $tempLocal "flashcli-desktop") | Out-Null
 Set-Content -Path (Join-Path $tempLocal "flashcli-desktop\api-url.txt") -Value $ApiUrl.TrimEnd("/") -Encoding ASCII
 $oldLocal = $env:LOCALAPPDATA

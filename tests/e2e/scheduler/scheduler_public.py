@@ -23,7 +23,7 @@ Model ids, the home directory, and the runtime cell are environment-overridable:
 
   FLASHCLI_SCHEDULER_MODEL_A   default Tencent-Hunyuan/Hunyuan-0.5B-Instruct:1.0.0
   FLASHCLI_SCHEDULER_MODEL_B   default PaddlePaddle/ERNIE-4.5-0.3B-PT:1.0.0
-  FLASHCLI_SCHEDULER_HOME      default ~/.flashcli/scheduler-acceptance
+  FLASHCLI_SCHEDULER_HOME      default <FLASHCLI_ACCEPTANCE_HOME or dist/cache/acceptance>/scheduler
   FLASHCLI_SCHEDULER_PORT      default 8795 (set another port if it is reserved)
   FLASHCLI_RUNTIME_ENV_KEY     default sm89-cu130-linux-x86_64-py312
   FLASHSERVER_BIN / FLASHCLI_BIN
@@ -36,6 +36,7 @@ Use FLASHCLI_SCHEDULER_FRESH=1 to start from an empty home.
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -52,12 +53,19 @@ ROOT = Path(__file__).resolve().parents[3]
 BUNDLE_SRC = ROOT / "flashcli-bundle"
 SERVER_BIN = Path(os.environ.get("FLASHSERVER_BIN", ROOT / "dist" / "go" / "flashserver-linux-amd64"))
 CLI_BIN = Path(os.environ.get("FLASHCLI_BIN", ROOT / "dist" / "go" / "flashcli-linux-amd64"))
-HOME = Path(
-    os.environ.get(
-        "FLASHCLI_SCHEDULER_HOME",
-        Path.home() / ".flashcli" / "scheduler-acceptance",
-    )
-)
+
+
+def _default_scheduler_home() -> Path:
+    explicit = os.environ.get("FLASHCLI_SCHEDULER_HOME", "").strip()
+    if explicit:
+        return Path(explicit)
+    cache_root = os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "").strip()
+    base = Path(cache_root) if cache_root else ROOT / "dist" / "cache" / "acceptance"
+    return base / "scheduler"
+
+
+HOME = _default_scheduler_home()
+HOME_MARKER = ".flashcli_scheduler_test_home"
 BASE = f"http://127.0.0.1:{int(os.environ.get('FLASHCLI_SCHEDULER_PORT', '8795'))}"
 MODEL_A = os.environ.get(
     "FLASHCLI_SCHEDULER_MODEL_A", "Tencent-Hunyuan/Hunyuan-0.5B-Instruct:1.0.0"
@@ -115,17 +123,36 @@ def daemon_env(extra_ld: str = "") -> dict[str, str]:
     return env
 
 
+def _bundle_source_hash() -> str:
+    digest = hashlib.sha256()
+    for path in sorted(BUNDLE_SRC.rglob("*")):
+        if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+            continue
+        digest.update(path.relative_to(BUNDLE_SRC).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
 def install_local_bundle() -> None:
-    """Install this checkout's flashcli-bundle into the cached model venvs.
+    """Reinstall this checkout's flashcli-bundle only when its sources changed.
 
     Public bundle venvs may have been created from a previously installed
     flashcli-bundle, which would hide serve-host gate changes from this
-    acceptance run. Reinstall the local source into every existing venv (no
-    dependencies, so torch is untouched); new venvs use the same spec through
-    daemon_env().
+    acceptance run. The prepared venv is reused across runs unless the local
+    bundle source hash changes (no dependencies, so torch is untouched).
     """
     if not (BUNDLE_SRC / "pyproject.toml").is_file():
         log("local flashcli-bundle not found; keeping the venv package")
+        return
+    venvs = sorted(glob.glob(str(HOME / "runtimes" / "*" / "venv" / "bin" / "python")))
+    if not venvs:
+        log("no cached model venv yet; the next start uses the local bundle spec")
+        return
+    source_hash = _bundle_source_hash()
+    marker = HOME / ".flashcli_bundle_source.sha"
+    if marker.is_file() and marker.read_text(encoding="utf-8").strip() == source_hash:
+        log("local flashcli-bundle source unchanged; reusing cached venvs")
         return
     uv = shutil.which("uv")
     if not uv:
@@ -133,10 +160,6 @@ def install_local_bundle() -> None:
             glob.glob(str(Path.home() / ".flashcli" / "tools" / "uv" / "*" / "uv"))
         )
         uv = candidates[-1] if candidates else None
-    venvs = sorted(glob.glob(str(HOME / "runtimes" / "*" / "venv" / "bin" / "python")))
-    if not venvs:
-        log("no cached model venv yet; the next start uses the local bundle spec")
-        return
     for python in venvs:
         log("installing local flashcli-bundle into", python)
         if uv:
@@ -150,6 +173,7 @@ def install_local_bundle() -> None:
         if result.returncode != 0:
             log("local bundle install failed:", result.stdout[-800:])
             raise RuntimeError("cannot install the local flashcli-bundle into the acceptance venv")
+    marker.write_text(source_hash + "\n", encoding="utf-8")
 
 
 def start_daemon(name: str, cfg: dict, env: dict[str, str]) -> subprocess.Popen:
@@ -165,10 +189,12 @@ def start_daemon(name: str, cfg: dict, env: dict[str, str]) -> subprocess.Popen:
     deadline = time.time() + 30
     while time.time() < deadline:
         try:
-            req("GET", "/health", timeout=2)
-            return proc
+            status, body = req("GET", "/health", timeout=2)
+            if status == 200 and body.get("status") == "ok":
+                return proc
         except Exception:
-            time.sleep(0.3)
+            pass
+        time.sleep(0.3)
     raise RuntimeError("daemon health timeout")
 
 
@@ -204,6 +230,11 @@ def stop_daemon(proc: subprocess.Popen | None) -> None:
     cleanup_children()
 
 
+# The daemon under test is always loopback: never let HTTP(S)_PROXY intercept
+# local requests (NO_PROXY suffix rules do not always cover 127.0.0.1).
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def req(method: str, path: str, payload: dict | None = None, timeout: int = 600):
     data = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(
@@ -213,7 +244,7 @@ def req(method: str, path: str, payload: dict | None = None, timeout: int = 600)
         headers={"Content-Type": "application/json"} if data else {},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _LOCAL_OPENER.open(request, timeout=timeout) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read() or b"{}")
@@ -405,9 +436,16 @@ def main() -> int:
         return skip("nvidia-smi not found")
     if not SERVER_BIN.is_file() or not CLI_BIN.is_file():
         return skip("dist/go binaries not found (run scripts/build_dev_bins.sh)")
-    if os.environ.get("FLASHCLI_SCHEDULER_FRESH") == "1":
-        shutil.rmtree(HOME, ignore_errors=True)
+    if os.environ.get("FLASHCLI_SCHEDULER_FRESH") == "1" and HOME.exists():
+        marker = HOME / HOME_MARKER
+        if not marker.is_file():
+            raise RuntimeError(
+                f"refusing to delete FLASHCLI_SCHEDULER_HOME={HOME}: missing ownership marker "
+                f"{HOME_MARKER} (use a disposable/cache directory)"
+            )
+        shutil.rmtree(HOME)
     HOME.mkdir(parents=True, exist_ok=True)
+    (HOME / HOME_MARKER).write_text("scheduler acceptance cache\n", encoding="utf-8")
     cleanup_children()
 
     log("== preload public models ==")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,8 @@ TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
+from support.acceptance import CELL as ACCEPTANCE_CELL  # noqa: E402
+from support.capabilities import _python312_binary, dev_bin_names  # noqa: E402
 from support.paths import ROOT  # noqa: E402
 
 _MIRROR_ENV_KEYS = (
@@ -107,12 +110,13 @@ def _binary(env_name: str, name: str) -> Path:
 
 @pytest.fixture(scope="session")
 def flashcli_bin() -> Path:
-    return _binary("FLASHCLI_GO_BIN", "flashcli-linux-amd64")
+    name = dev_bin_names()[0]
+    return _binary("FLASHCLI_GO_BIN", name)
 
 
 @pytest.fixture(scope="session")
 def flashserver_bin() -> Path:
-    return _binary("FLASHSERVER_BIN", "flashserver-linux-amd64")
+    return _binary("FLASHSERVER_BIN", dev_bin_names()[1])
 
 
 @pytest.fixture(scope="session")
@@ -136,35 +140,58 @@ def go_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="session")
-def home() -> Path:
-    """Stable acceptance home so uv/Python/venvs are cached between runs."""
-    path = Path(os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "/tmp/flashcli-acceptance"))
-    (path / "home").mkdir(parents=True, exist_ok=True)
+def acceptance_cache() -> Path:
+    """Shared cache root for expensive reusable artifacts (uv/venv/toolchains)."""
+    raw = os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "").strip()
+    path = Path(raw) if raw else ROOT / "dist" / "cache" / "acceptance"
+    path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 @pytest.fixture
-def cli_env(home: Path) -> dict[str, str]:
+def home(tmp_path: Path) -> Path:
+    """Per-test mutable acceptance root; never shared between tests/runs."""
+    path = tmp_path / "acceptance"
+    (path / "home").mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _reusable_uv(acceptance_cache: Path) -> Path | None:
+    """Prepared uv toolchain in the shared acceptance cache, if present."""
+    name = "uv.exe" if os.name == "nt" else "uv"
+    candidate = acceptance_cache / "tools" / "uv" / name
+    if candidate.is_file():
+        return candidate
+    return None
+
+
+@pytest.fixture
+def cli_env(home: Path, acceptance_cache: Path) -> dict[str, str]:
     env = dict(os.environ)
     env.update(
         {
             "FLASHCLI_HOME": str(home / "home"),
-            # The venv lives in each test's temp home, but the uv package cache
-            # must be shared or every install re-downloads the Python stack.
-            "UV_CACHE_DIR": str(home / "home" / "cache" / "uv"),
+            # Expensive uv/Python downloads are shared in the cache root; the
+            # mutable FLASHCLI_HOME above stays test-owned.
+            "UV_CACHE_DIR": str(acceptance_cache / "uv"),
             "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
             "FLASHCLI_SKIP_CUDA_USERLAND": "1",
             "FLASHCLI_SKIP_WEIGHTS": "1",
-            "FLASHCLI_RUNTIME_ENV_KEY": "sm89-cu124-linux-x86_64-py312",
+            "FLASHCLI_RUNTIME_ENV_KEY": ACCEPTANCE_CELL,
         }
     )
+    uv_bin = os.environ.get("FLASHCLI_UV_BIN", "").strip()
+    if not uv_bin:
+        cached = _reusable_uv(acceptance_cache)
+        if cached is not None:
+            env["FLASHCLI_UV_BIN"] = str(cached)
     if not env.get("FLASHCLI_PY312_BIN"):
-        for candidate in ("/usr/bin/python3.12", "/usr/bin/python3"):
-            if Path(candidate).exists():
-                env["FLASHCLI_PY312_BIN"] = candidate
-                break
+        python312 = _python312_binary()
+        if python312:
+            env["FLASHCLI_PY312_BIN"] = python312
     # Reuse the host's mirror settings when present so venv installs stay local-fast.
-    mirror = Path(os.environ.get("HOME", "~")).expanduser() / ".flashcli" / "mirror.env"
+    home_dir = os.environ.get("HOME") or os.environ.get("USERPROFILE") or "~"
+    mirror = Path(home_dir).expanduser() / ".flashcli" / "mirror.env"
     if mirror.is_file():
         for line in mirror.read_text(encoding="utf-8").splitlines():
             line = line.strip()

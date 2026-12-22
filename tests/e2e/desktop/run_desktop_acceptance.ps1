@@ -1,4 +1,7 @@
 # Desktop profile wrapper: real Windows UI Automation against a running flashserver.
+# Normally invoked by run_desktop_acceptance.py, which provisions, starts and
+# cleans up the disposable Windows+WSL daemon automatically. Direct invocation
+# uses explicit disposable-daemon mode and requires the environment below.
 #
 # Required environment:
 #   FLASHCLI_DESKTOP_API_URL   e.g. http://127.0.0.1:8790
@@ -16,8 +19,8 @@
 # Flow order (each is an independent desktop process with its own timeout):
 #   preload -> unload -> models -> request -> app -> ui -> [hub] -> scheduler
 # Preload/unload run first so scheduler placement/eviction starts from a known
-# cache state. Only the preload and unload flows touch the cache; the scheduler
-# flow uses -NoUnload, and the ui flow always cancels its unload dialog.
+# cache state. All flows must target a disposable daemon with a disposable cache
+# copy; the scheduler flow uses -NoUnload and the ui flow cancels its unload dialog.
 
 $ErrorActionPreference = "Stop"
 
@@ -28,6 +31,14 @@ if (-not $models) { throw "FLASHCLI_DESKTOP_MODELS is required" }
 
 $refs = @($models.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($refs.Count -eq 0) { throw "FLASHCLI_DESKTOP_MODELS is empty" }
+if (-not $env:FLASHCLI_DESKTOP_WSL_DISTRO -or -not $env:FLASHCLI_DESKTOP_WSL_HOME) {
+    throw "FLASHCLI_DESKTOP_WSL_DISTRO and FLASHCLI_DESKTOP_WSL_HOME are required for the disposable desktop target"
+}
+if ($env:FLASHCLI_ALLOW_HOST_DESKTOP -ne "1" -and
+    ($env:FLASHCLI_DESKTOP_WSL_DISTRO -in @("flashserver_ubuntu", "Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04") -or
+     $env:FLASHCLI_DESKTOP_WSL_HOME.TrimEnd("/") -eq "/root/.flashcli")) {
+    throw "refusing desktop acceptance outside a disposable daemon target (set FLASHCLI_ALLOW_HOST_DESKTOP=1 to override)"
+}
 
 $mode = if ($env:FLASHCLI_DESKTOP_UNLOAD_MODE) { $env:FLASHCLI_DESKTOP_UNLOAD_MODE } else { "Force" }
 $defaultTimeout = if ($env:FLASHCLI_DESKTOP_FLOW_TIMEOUT) { [int]$env:FLASHCLI_DESKTOP_FLOW_TIMEOUT } else { 240 }
@@ -72,49 +83,59 @@ if ($needPair -and $refs.Count -lt 3) {
     exit 2
 }
 
-# Model lifecycle first.
-Invoke-Flow "preload" $ui @(
-    "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-Flow", "preload", "-SkipLoad"
-) 300 | Out-Null
+$runRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("flashcli-desktop-run-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
+$oldTestRoot = $env:FLASHCLI_DESKTOP_TEST_ROOT
+$env:FLASHCLI_DESKTOP_TEST_ROOT = $runRoot
+try {
+    # Model lifecycle first.
+    Invoke-Flow "preload" $ui @(
+        "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-Flow", "preload", "-SkipLoad"
+    ) 300 | Out-Null
 
-if ($needPair) {
-    Invoke-Flow "unload" $ui @(
-        "-ApiUrl", $api, "-ModelRef", $refs[2], "-Exe", $exe,
-        "-Flow", "unload", "-UnloadMode", $mode
+    if ($needPair) {
+        Invoke-Flow "unload" $ui @(
+            "-ApiUrl", $api, "-ModelRef", $refs[2], "-Exe", $exe,
+            "-Flow", "unload", "-UnloadMode", $mode
+        ) 180 | Out-Null
+    }
+
+    # Non-destructive UI/API flows.
+    Invoke-Flow "models" $ui @(
+        "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-Flow", "models", "-SkipLoad"
     ) 180 | Out-Null
-}
 
-# Non-destructive UI/API flows.
-Invoke-Flow "models" $ui @(
-    "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-Flow", "models", "-SkipLoad"
-) 180 | Out-Null
+    Invoke-Flow "request" $request @(
+        "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe
+    ) 180 | Out-Null
 
-Invoke-Flow "request" $request @(
-    "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe
-) 180 | Out-Null
+    if ($env:FLASHCLI_DESKTOP_APPS -ne "0") {
+        Invoke-Flow "app" $ui @(
+            "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-Flow", "app", "-SkipLoad"
+        ) 300 | Out-Null
+    }
 
-if ($env:FLASHCLI_DESKTOP_APPS -ne "0") {
-    Invoke-Flow "app" $ui @(
-        "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-Flow", "app", "-SkipLoad"
-    ) 300 | Out-Null
-}
+    # The ui flow never deletes: it only opens and cancels the unload dialog.
+    Invoke-Flow "ui" $ui @(
+        "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-UnloadMode", "Cancel"
+    ) 240 | Out-Null
 
-# The ui flow never deletes: it only opens and cancels the unload dialog.
-Invoke-Flow "ui" $ui @(
-    "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-UnloadMode", "Cancel"
-) 240 | Out-Null
+    if ($env:FLASHCLI_DESKTOP_HUB -eq "1") {
+        Invoke-Flow "hub" $ui @(
+            "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-Flow", "hub", "-SkipLoad"
+        ) 600 | Out-Null
+    }
 
-if ($env:FLASHCLI_DESKTOP_HUB -eq "1") {
-    Invoke-Flow "hub" $ui @(
-        "-ApiUrl", $api, "-ModelRef", $refs[0], "-Exe", $exe, "-Flow", "hub", "-SkipLoad"
-    ) 600 | Out-Null
-}
+    # Scheduler placement/eviction last; it never unloads or deletes.
+    if ($needPair) {
+        Invoke-Flow "scheduler" $multi @(
+            "-ApiUrl", $api, "-ModelRefs", ($refs[0..1] -join ","), "-Exe", $exe, "-NoUnload"
+        ) 300 | Out-Null
+    }
 
-# Scheduler placement/eviction last; it never unloads or deletes.
-if ($needPair) {
-    Invoke-Flow "scheduler" $multi @(
-        "-ApiUrl", $api, "-ModelRefs", ($refs[0..1] -join ","), "-Exe", $exe, "-NoUnload"
-    ) 300 | Out-Null
+} finally {
+    if ($null -eq $oldTestRoot) { Remove-Item Env:FLASHCLI_DESKTOP_TEST_ROOT -ErrorAction SilentlyContinue } else { $env:FLASHCLI_DESKTOP_TEST_ROOT = $oldTestRoot }
+    Remove-Item -Recurse -Force $runRoot -ErrorAction SilentlyContinue
 }
 
 if ($script:failures -gt 0) {

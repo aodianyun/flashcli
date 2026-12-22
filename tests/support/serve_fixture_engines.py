@@ -272,7 +272,9 @@ class AsyncLLMEngine(LLMEngine):
     model_id = "async-fixture"
 
     async def chat(self, request: ChatRequest) -> ChatResult:
-        await asyncio.sleep(0.3)
+        # Long enough that two overlapped requests finish clearly before two
+        # sequential requests, including slower CI filesystems/schedulers.
+        await asyncio.sleep(1.5)
         return super().chat(request)
 
     async def chat_stream(self, request: ChatRequest):
