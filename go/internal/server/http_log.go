@@ -143,7 +143,7 @@ func redactQuery(raw string) string {
 	}
 	for key := range values {
 		switch strings.ToLower(key) {
-		case "api_key", "apikey", "token", "access_token", "key", "password", "secret":
+		case "api_key", "apikey", "token", "access_token", "key", "password", "secret", "license_code":
 			values.Set(key, "***")
 		}
 	}
@@ -197,7 +197,7 @@ func redactSecrets(v any) {
 	case map[string]any:
 		for key, item := range value {
 			switch strings.ToLower(key) {
-			case "api_key", "apikey", "token", "authorization", "password", "secret":
+			case "api_key", "apikey", "token", "authorization", "password", "secret", "license_code":
 				value[key] = "***"
 			default:
 				redactSecrets(item)
