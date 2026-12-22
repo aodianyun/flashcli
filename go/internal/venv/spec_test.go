@@ -135,6 +135,7 @@ func TestFlashcliBundleSpecBundledWheelInHomeLib(t *testing.T) {
 }
 
 func TestFlashcliBundleSpecGitDefault(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	t.Setenv("FLASHCLI_BUNDLE_PIP_SPEC", "")
 	t.Setenv("FLASHCLI_INSTALL_REPO", "")
 	t.Setenv("FLASHCLI_INSTALL_REF", "")
@@ -151,6 +152,7 @@ func TestFlashcliBundleSpecGitDefault(t *testing.T) {
 }
 
 func TestFlashcliBundleSpecInstallRepo(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	t.Setenv("FLASHCLI_BUNDLE_PIP_SPEC", "")
 	t.Setenv("FLASHCLI_INSTALL_REPO", "https://gitee.com/aodiansoft/flashcli.git")
 	t.Setenv("FLASHCLI_INSTALL_REF", "v1.2.3")
