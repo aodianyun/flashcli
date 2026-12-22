@@ -2106,7 +2106,7 @@ components:
         capabilities:
           type: [array, "null"]
           items: { type: string }
-          description: Host-owned serve protocol capabilities; null for script/native serve
+          description: Effective host-owned serve protocol capabilities for the runtime cell currently selected for the host; null for script/native or unknown
         bundle_bytes: { type: integer, format: int64 }
         runtime_id: { type: string, description: Per-bundle/version runtime directory id }
         runtime_bytes: { type: integer, format: int64, description: Allocated bytes of this model's runtime directory }
@@ -2117,8 +2117,8 @@ components:
         weights_repo: { type: string, description: Repo of the ready weights source }
         weights_revision: { type: string, description: Revision of the ready weights source }
         runtime_cache_bytes: { type: integer, format: int64, description: Actual bytes under models/derived for this bundle ref }
-        runtime_cache_capacity_bytes: { type: integer, format: int64, description: Manifest-declared runtime_cache.capacity_bytes }
-        runtime_cache_over_capacity: { type: boolean, description: True when actual runtime cache bytes exceed the declared capacity (warning only) }
+        runtime_cache_capacity_bytes: { type: integer, format: int64, description: runtime_cache.capacity_bytes from the environment overlay currently selected for the host }
+        runtime_cache_over_capacity: { type: boolean, description: True when actual runtime cache bytes exceed the capacity effective for the current host (warning only) }
         preload:
           type: string
           enum: [absent, preloading, preloaded, unloading]

@@ -1945,14 +1945,14 @@ A `models[]` element from `GET /api/v1/models`:
 ```
 
 - `model`: normalized external id (`namespace/model:version`). The cache identity is `(model_name, model_version, device_tag)`; the list returns one row per model+version.
-- `runtime_cache_bytes` / `runtime_cache_capacity_bytes` / `runtime_cache_over_capacity`: actual bytes under `models/derived` for this bundle ref, the manifest-declared runtime-cache budget (when declared), and whether actual usage exceeds it (warning/status only, never a rejection).
+- `runtime_cache_bytes` / `runtime_cache_capacity_bytes` / `runtime_cache_over_capacity`: actual bytes under `models/derived` for this bundle ref, the runtime-cache budget declared by the environment overlay currently selected for the host (when declared), and whether actual usage exceeds it (warning/status only, never a rejection). The list uses the current host selection, not the `env_key` recorded when the bundle was cached.
 - `weights_key` / `weights_source` / `weights_repo` / `weights_revision`: the ready weights cache actually in use (a v4 manifest may declare an `alternates` hub; local cache is checked across all declared sources before choosing one to download).
 - `bundle_ref`: the resolved internal ref the daemon currently routes to (display/diagnostics only; requests never accept it). When the cache holds several publishes of one identity, only this ref is shown; the others stay internal.
 - `requested` / `version_pinned`: the external id as originally requested and whether it carries an explicit version. Resync uses them to keep a pinned version and re-resolve only a versionless id to the current default version.
 - `repo` is not part of the identity or cache key. The list is scoped to the current device tag; legacy markers without a tag are accepted as current, caches from another device are hidden but stay on disk until cleaned.
 - `preload`: `absent` / `preloading` / `preloaded` / `unloading` (disk state).
 - `resident`: `stopped` / `starting` / `ready` / `busy` / `draining` / `stopping` (scheduler state).
-- `capabilities`: `null` means script/native or unknown; `[]` explicitly disables host inference routes.
+- `capabilities`: effective host-owned routes for the runtime cell currently selected for the host. `null` means script/native or unknown; `[]` explicitly disables host inference routes.
 - `loaded[]` lists resident instances (`model`, `state`, `endpoint`, `pid`,
   `loaded_at`, `capabilities`); `GET /api/v1/ws` uses the same enriched view.
 
