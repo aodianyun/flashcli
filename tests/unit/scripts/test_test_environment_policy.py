@@ -53,6 +53,7 @@ def test_linux_package_records_and_rejects_host_override_evidence() -> None:
     assert 'packages[p.get("name")] = (p, record)' in release
     assert 'owner.get("cleanup_ok") is not True' in release
     assert "owner.get(\"host_install_override\") is True" in release
+    assert "curl --noproxy '*' -fsS" in script
 
 
 def test_release_upload_requires_the_complete_published_asset_set() -> None:

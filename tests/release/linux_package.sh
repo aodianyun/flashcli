@@ -201,7 +201,7 @@ api_url() {
 access_readable() {
   local path="$1" base
   base="$(api_url)"
-  curl -fsS -X POST -H 'Content-Type: application/json' \
+  curl --noproxy '*' -fsS -X POST -H 'Content-Type: application/json' \
     -d "{\"path\":\"$path\"}" "$base/api/v1/access/check" |
     python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("readable", False)).lower())'
 }
@@ -275,8 +275,8 @@ if [ "$SMOKE" = "1" ]; then
   [ "$(stat -c '%a' "$control")" = "640" ] || { echo "agent control mode is not 0640: $(stat -c '%a' "$control")" >&2; exit 1; }
   [ "$(stat -c '%G' "$control")" = "flashcli" ] || { echo "agent control group is not flashcli: $(stat -c '%G' "$control")" >&2; exit 1; }
   agent_health="$(python3 -c 'import json; print(json.load(open("/run/flashcli/control.json"))["control_url"] + "/health")')"
-  curl -fsS "$agent_health" >/dev/null
-  curl -fsS "$(health_url)" >/dev/null
+  curl --noproxy '*' -fsS "$agent_health" >/dev/null
+  curl --noproxy '*' -fsS "$(health_url)" >/dev/null
   # Data access: the desktop grants the service account ACL read access as the
   # signed-in user; the service must not read an ungranted 0600 file.
   probe="$(mktemp -d /var/tmp/flashcli-access-XXXXXX)"
