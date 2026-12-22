@@ -153,7 +153,9 @@ def test_windows_e2e_reuses_cache_and_cleans_derived_state() -> None:
 
 def test_scheduler_acceptance_defaults_to_cache_root() -> None:
     text = _read("tests/e2e/scheduler/scheduler_public.py")
-    assert 'Path.home() / ".flashcli" / "scheduler-acceptance"' not in text
+    # WSL /mnt is 9p; large runtime venv walks must stay on the distro ext4.
+    assert 'ROOT.as_posix().startswith("/mnt/")' in text
+    assert 'Path.home() / ".flashcli" / "scheduler-acceptance"' in text
     assert 'ROOT / "dist" / "cache" / "acceptance"' in text
     assert "HOME_MARKER" in text
     assert "FLASHCLI_SCHEDULER_FRESH" in text

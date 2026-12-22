@@ -23,7 +23,8 @@ Model ids, the home directory, and the runtime cell are environment-overridable:
 
   FLASHCLI_SCHEDULER_MODEL_A   default Tencent-Hunyuan/Hunyuan-0.5B-Instruct:1.0.0
   FLASHCLI_SCHEDULER_MODEL_B   default PaddlePaddle/ERNIE-4.5-0.3B-PT:1.0.0
-  FLASHCLI_SCHEDULER_HOME      default <FLASHCLI_ACCEPTANCE_HOME or dist/cache/acceptance>/scheduler
+  FLASHCLI_SCHEDULER_HOME      default <FLASHCLI_ACCEPTANCE_HOME or dist/cache/acceptance>/scheduler,
+                               or ~/.flashcli/scheduler-acceptance when the repo is under WSL /mnt
   FLASHCLI_SCHEDULER_PORT      default 8795 (set another port if it is reserved)
   FLASHCLI_RUNTIME_ENV_KEY     default sm89-cu130-linux-x86_64-py312
   FLASHSERVER_BIN / FLASHCLI_BIN
@@ -60,8 +61,14 @@ def _default_scheduler_home() -> Path:
     if explicit:
         return Path(explicit)
     cache_root = os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "").strip()
-    base = Path(cache_root) if cache_root else ROOT / "dist" / "cache" / "acceptance"
-    return base / "scheduler"
+    if cache_root:
+        return Path(cache_root) / "scheduler"
+    # WSL's /mnt/<drive> is a slow 9p mount. Walking a large runtime venv
+    # (torch and CUDA packages) there blocks the daemon's startup listing past
+    # the health timeout, so keep the reusable cache on the distro's ext4 disk.
+    if ROOT.as_posix().startswith("/mnt/"):
+        return Path.home() / ".flashcli" / "scheduler-acceptance"
+    return ROOT / "dist" / "cache" / "acceptance" / "scheduler"
 
 
 HOME = _default_scheduler_home()
