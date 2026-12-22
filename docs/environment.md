@@ -40,7 +40,9 @@ short: `FLASHCLI_TEST_WSL_ROOT` (reusable cache root, default `D:/WSL`),
 `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`, `FLASHCLI_ACCEPTANCE_HOME` (reusable
 cache root, default `dist/cache/acceptance`), `FLASHCLI_SCHEDULER_HOME`
 (real-GPU scheduler acceptance home, default
-`<FLASHCLI_ACCEPTANCE_HOME>/scheduler`; forwarded into WSL gate runs),
+`<FLASHCLI_ACCEPTANCE_HOME>/scheduler`; checkouts under WSL `/mnt` default to
+`~/.flashcli/scheduler-acceptance` inside the distro's ext4 filesystem;
+forwarded into WSL gate runs),
 `FLASHCLI_ALLOW_HOST_WSL`, `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`,
 `FLASHCLI_ALLOW_HOST_DESKTOP`, `FLASHCLI_DISPOSABLE_HOST`, and
 `FLASHCLI_TEST_HEARTBEAT_S`. Reusable large
