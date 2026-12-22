@@ -607,7 +607,8 @@ Optional:
    telemetry sampler, and preflight host-identity detection share the same GPU
    probe module. Static GPU metadata caching/invalidation lives inside that
    module; callers must not add another GPU cache or another host-memory
-   probe. AMD WSL and Windows-native execution are out of scope.
+   probe. AMD WSL and Windows-native AMD GPU execution are out of scope; native
+   Windows supports the NVIDIA/CUDA Python-infer runtime scheduled by this host.
 2. Build runtime-compatible candidates for each device and the CPU. A device
    only matches a cell with the same vendor and accelerator architecture (for
    example `gfx1151` never runs a `gfx942` cell).
@@ -820,8 +821,9 @@ are fast (`FLASHCLI_SCHEDULER_HOME`, `FLASHCLI_SCHEDULER_FRESH=1` to reset).
 - Short names without a namespace, user-defined aliases without an explicit
   mapping, and unbounded `latest` drift. FlashHub `namespace/model` resolution is
   supported and pins the selected version; bundle refs are internal and rejected.
-- AMD WSL and Windows-native runtime, removal of WSL. AMD native Linux is
-  supported (NVIDIA and AMD GPUs, CPU fallback).
+- AMD WSL and AMD GPU support on native Windows, plus removal of WSL. AMD native
+  Linux is supported (NVIDIA and AMD GPUs, CPU fallback); native Windows supports
+  the NVIDIA/CUDA Python-infer runtime.
 - Cross-GPU tensor-parallel topology requirements beyond `gpu_count`.
 - Model-specific parameter schemas; future bundle specs will declare them and
   the gateway will apply generic schema validation.

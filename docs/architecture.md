@@ -33,10 +33,21 @@ The overview is a hand-laid SVG. Every flow diagram is generated from a Graphviz
 5. **Single Go host** — the host is a static Go binary; bundle venvs pip-install **`flashcli-bundle[infer]`** (never a host `flashcli` package).
 6. **One command** — `flashcli run <ref>` chains sync → weights (host download if missing, including `post_pull`) → venv/deps → CUDA userland → offline inference in the bundle venv.
 7. **One host cache layer** — `go/internal/host` is the single implementation of cache discovery, weights key/readiness, runtime IDs/paths, disk accounting, ref-path resolution, and cleanup. `flashcli` and `flashserver` are frontends: they parse input, call `host`, and format/transport results. They must not reimplement these checks.
+8. **One caller-visible contract across operating systems** — every shared functional module exposes the same callable interface, result/error contract, and CLI/HTTP behavior on every supported OS. Callers and tests are written against that contract, never against `runtime.GOOS` or host layout details. OS mechanics (paths and executable suffixes, file modes/permissions, signals and process control, services/elevation, package provisioning, GPU/ABI probing) are implementation details behind build-tagged platform adapters and must not leak into shared policy logic or platform-independent tests. An unsupported capability uses the same call shape and returns a stable fail-closed error or explicit typed unsupported result.
 
 ### Where modules live (required reading)
 
 **Host-only → `go/internal/`. Infer-only → `flashcli_bundle/infer/`. Both → `flashcli_bundle/` protocol.** Re-export is not an excuse to put single-layer logic in protocol. See [module_layers.md](module_layers.md).
+
+### Cross-platform module boundary (required reading)
+
+A functional module has one contract, with platform mechanics behind an adapter boundary:
+
+- **Core/use-case layer:** OS-independent behavior and policy. It accepts explicit inputs and injected platform capabilities (filesystem/path rules, command runner, process/job controller, file-mode policy, service/package manager, hardware/ABI probe). It must not call `runtime.GOOS` to change a decision that is part of the public contract.
+- **Platform adapter layer:** build-tagged or platform-suffixed implementations (`*_windows.go`, `*_linux.go`, `*_unix.go`, `*_other.go`) that perform the real OS calls and normalize them into the module's contract. Adapter selection belongs at the composition root, not in every caller.
+- **Platform-only capabilities:** WSL management, Windows Job Objects, systemd, elevation, and similar facilities may exist only behind an adapter interface or a separate adapter package. Other OSes still see a stable unsupported result through the same call shape; shared callers do not branch on host OS.
+- **Host facts are values, not ambient reads:** pass an explicit host/platform value or capability object into core functions and adapters. Ambient reads such as `runtime.GOOS`/`platform.system()` are limited to thin host-default entry points/constructors that construct those facts or select an adapter; they must not contain caller-visible policy. A pure function may be parameterized by an explicit OS/arch value so its behavior is table-testable for every platform on one host. Shared tests use injected facts/fakes and a guard rejects host-OS reads in test code.
+- **Tests are callers:** shared and contract tests exercise the caller-visible module contract with explicit host facts or fake adapters, so the same test code runs unchanged on Linux and Windows. Business/feature behavior is never platform-specific and gets no OS-tagged copies or profile exclusions. Real-OS adapter tests are narrow integration checks allowed only at the syscall boundary; they must use the same contract expectations and never replace shared contract tests.
 
 ## Host CLI vs bundle infer (important)
 
@@ -106,23 +117,27 @@ Four components ship together. None of them duplicates cache logic: they call
 | Component | Source | Role |
 |-----------|--------|------|
 | `flashserver` | `go/cmd/flashserver`, `go/internal/server` | Resident scheduler and local console: OpenAI gateway (`/v1`), management API (`/api/v1`), disk preload/unload, resident start/stop, GPU-aware admission, job queue, per-model serve logs, `GET /health`, `/docs`, `/openapi.yaml`; embeds the console UI (`go/internal/server/web`; `FLASHCLI_WEB_DIR` overrides it) |
-| `flashserver-agent` | `go/cmd/flashserver-agent`, `go/internal/runtimecontrol` | Loopback-only control plane for host installers and the desktop: status, install with progress, start/stop/restart/autostart, logs and SSE events. Holds the cross-process runtime lock and drives `flashserver-setup`; exposes unauthenticated `/health` and runs under a systemd watchdog; writes the endpoint file (`/run/flashcli/control.json`, `0640` group `flashcli`) |
-| `flashserver-setup` | `go/cmd/flashserver-setup`, `go/internal/setup` | Installer backend: Linux writes `/etc/flashserver/config.json` + `flashserver.service`; Windows imports the `flashserver_ubuntu` WSL2 distro, enables systemd and mirrors, and creates the logon task + model firewall rule. Also `--start-service` / `--stop-service`, `--enable-autostart` / `--disable-autostart`, `--uninstall` (`--purge-*`), `--dry-run`, `--progress-file` for the UI |
-| Desktop client | `desktop/` (Rust, egui/eframe) | Windows/Linux GUI: talks only to the daemon's HTTP API and `/api/v1/ws`, and starts/stops the service through `wsl.exe` or systemd; it never reads cache internals |
+| `flashserver-agent` | `go/cmd/flashserver-agent`, `go/internal/runtimecontrol` | Loopback-only control plane for host installers and the desktop: status, install with progress, start/stop/restart/autostart, logs and SSE events. Holds the cross-process runtime lock and drives `flashserver-setup`; exposes unauthenticated `/health`; writes the endpoint file (`/run/flashcli/control.json`, `0640` group `flashcli`; Windows `%LOCALAPPDATA%\flashcli-desktop\agent\control.json`). Windows selects the native adapter (one per-user `flashserver.exe` owned by a kill-on-close Job Object) or the WSL adapter (`--backend wsl`) |
+| `flashserver-setup` | `go/cmd/flashserver-setup`, `go/internal/setup` | Installer backend. Linux writes `/etc/flashserver/config.json` + `flashserver.service`. Windows native (default, current user, no admin) installs binaries under `%LOCALAPPDATA%\Programs\flashcli-server`, config under `%LOCALAPPDATA%\flashcli-desktop\config.json`, Agent state under `agent\`, and a hidden `wscript` wrapper in the HKCU Run logon entry; `flashserver-setup --backend wsl` imports/uses the `flashserver_ubuntu` WSL2 distro, systemd and the `flashserver-wsl` logon task. Also `--start-service` / `--stop-service`, `--enable-autostart` / `--disable-autostart`, `--uninstall` (`--purge-*`), `--dry-run`, `--progress-file` for the UI |
+| Desktop client | `desktop/` (Rust, egui/eframe) | Windows/Linux GUI: talks only to the daemon's HTTP API and `/api/v1/ws`, and starts/stops the service through the Agent/`flashserver-setup` (native Windows), WSL, or systemd; it never reads cache internals. Native Windows mode hides WSL-specific settings |
 
 ```mermaid
 flowchart LR
-  subgraph WIN[Windows package]
-    ISS["flashcli-desktop-setup-windows-amd64.exe<br/>Inno Setup"] --> CLIENT[flashcli-desktop.exe]
-    ISS --> SETUP[flashserver-setup.exe]
-    ISS --> AGENT[flashserver-agent.exe]
+  subgraph WIN[Windows packages]
+    ISSN["flashcli-desktop-setup-windows-amd64.exe<br/>native, default, no admin"] --> CLIENT[flashcli-desktop.exe]
+    ISSW["flashcli-desktop-setup-windows-wsl-amd64.exe<br/>Windows + WSL, admin"] --> CLIENT
+    ISSN --> SETUP[flashserver-setup.exe]
+    ISSW --> SETUP
+    ISSN --> AGENT[flashserver-agent.exe]
+    ISSW --> AGENT
   end
   CLIENT -- "HTTP + /api/v1/ws" --> SRV["flashserver :8790"]
+  CLIENT -- "HKCU logon / setup" --> SETUP
   CLIENT -- UAC --> SETUP
   INSTALLER["host installer"] -- "control API" --> AGENT
   AGENT -- "drives setup" --> SETUP
-  AGENT -- "start/stop/health" --> SRV
-  SETUP -- "systemd unit / WSL distro + logon task" --> SRV
+  AGENT -- "start/stop/health (Job Object / systemd)" --> SRV
+  SETUP -- "systemd unit / native HKCU logon + WSL task" --> SRV
   SRV -- "re-exec / serve" --> CLI[flashcli]
   CLI --> HOST[(~/.flashcli)]
   SRV --> HOST
@@ -169,8 +184,8 @@ lives under `$FLASHCLI_HOME/flashserver/` (`serve-options.json`, `preload.json`,
 Disk state (`absent → preloading → preloaded → unloading`) and resident state
 (`stopped → starting → ready ⇄ busy → draining → stopping`) are independent. Preload/unload
 are disk operations; resident start/stop is scheduler-owned. Automatic eviction
-only stops residents and never deletes assets. Each `flashcli serve` child runs
-in its own process group, a start is bounded by
+only stops residents and never deletes assets. Each `flashcli serve` child is owned per platform (its own process group on
+Unix, a kill-on-close Windows Job Object on native Windows), a start is bounded by
 `resident_start_timeout_seconds`, and daemon shutdown stops HTTP, in-flight
 starts, and residents in that order (bounded, logged) before the process exits.
 The authoritative contract is
@@ -192,10 +207,13 @@ flowchart LR
 **Re-exec command** (inside bundle venv):
 
 ```text
-bundle_venv/bin/python -m flashcli_bundle.infer run|serve …
+# Unix
+bundle_venv/bin/python -m flashcli_bundle.infer run|serve
+# Windows
+bundle_venv\Scripts\python.exe -m flashcli_bundle.infer run|serve …
 ```
 
-The bundle venv does **not** prepend host `PYTHONPATH`. Implementation: Go `internal/{inferexec,nativeexec,nativeabi}` + `flashcli_bundle.infer` in `flashcli-bundle[infer]`.
+The bundle venv does **not** prepend host `PYTHONPATH`. On Windows the interpreter is `bundle_venv\Scripts\python.exe`; Windows Python bundles use `.pyd` native extensions in the selected runtime cell, and `flashcli_bundle` registers runtime/torch/CUDA DLL directories (`os.add_dll_directory`) before loading them. `native-abi`/`native-exec` entries remain Linux-only and fail closed on Windows in this version. Implementation: Go `internal/{inferexec,nativeexec,nativeabi}` + `flashcli_bundle.infer` in `flashcli-bundle[infer]`.
 
 ### Do not (common mistakes)
 
@@ -214,7 +232,7 @@ During `activate_bundle()`, `PYTHONPATH` prepends the **bundle root** so `entry`
 | bundle venv, PYTHONPATH, pip | ✓ | `python_dependencies` |
 | OpenAI + Anthropic HTTP (`serve`) | ✓ | |
 | `RunEngine` / `ServeEngine` | | ✓ |
-| `flash_rt`, `*.so` | | ✓ |
+| `flash_rt`, `*.so`/`*.pyd` | | ✓ |
 
 flashcli does **not** pip-depend on `flash-rt`. `import flash_rt` is only valid after `activate_bundle()`.
 
@@ -355,13 +373,13 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
 - Provisioning prefers the configured **PyPI index** (latest stable wheel,
   sha256-verified). If the index is unreachable it asks the **GitHub latest
   release**, then a pinned default, and downloads the **GitHub release** tarball
-  (sha256-verified).
+  (Linux) or zip (Windows), sha256-verified.
 - `uv venv --python <base> --seed` creates the venv; `uv pip install --python …`
   installs `flashcli-bundle[infer]`, torch, and manifest deps. Protocol upgrades
   and CUDA userland installs go through the same installer.
 - `UV_CACHE_DIR` defaults to `~/.flashcli/cache/uv` (same filesystem as
   `runtimes/`, so uv **hardlinks** shared wheels and the heavy torch/CUDA layer
-  is stored once); `UV_LINK_MODE=hardlink`.
+  is stored once); `UV_LINK_MODE=hardlink` is set on Unix and omitted on Windows.
 - `FLASHCLI_VENV_BACKEND=pip` is an explicit escape hatch (deprecated) for
   environments where uv cannot run; the default `uv` fails clearly if uv is
   unavailable. Native bundles do not need uv.
@@ -419,7 +437,7 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
 ├── run.py                       # may also live inside the runtime directory
 ├── flash_rt/                    # optional
 └── <runtime-dir>/               # declared by environments.<key>.runtime
-    └── *.so                     # loaded in place from the selected directory
+    └── *.so / *.pyd             # loaded in place from the selected directory
 ```
 
 > Native-only bundles omit `run.py` / `flash_rt/` and keep their C libraries under the selected runtime directory (for example `runtime/<runtime-dir>/substrate/`). Files outside all declared runtime directories are common and are downloaded for every environment.

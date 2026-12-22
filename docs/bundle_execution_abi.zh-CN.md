@@ -4,6 +4,12 @@
 
 flashcli **如何调用某个 bundle 的推理入口**的权威契约，且与实现语言无关。bundle 可以使用 Python `entry`（`python -m flashcli_bundle.infer`）或原生 `entry.kind`；本层让 bundle 可以交付原生进程或原生库 —— 且**不改变用户输入的命令**。
 
+**Windows 状态。** `entry.kind = python` bundle 在 Windows 上使用选中的
+`...-windows-x86_64-py{PY}` runtime cell 与 `.pyd` 原生扩展模块运行（见
+[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.2/§5）。宿主的
+`native-exec` 与 `native-abi` lane 当前仅支持 Linux，在 Windows 上会以不支持的平台错误 fail closed
+（见 [plans/windows_native_bundle_plan.zh-CN.md](plans/windows_native_bundle_plan.zh-CN.md)）。
+
 相关文档：[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（manifest 字段）、[bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（engine 模式 serve 协议）、[architecture.zh-CN.md](architecture.zh-CN.md)（运行时流程）、[module_layers.zh-CN.md](module_layers.zh-CN.md)（模块分层）。
 
 ---

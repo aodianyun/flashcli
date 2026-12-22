@@ -513,7 +513,8 @@ GPU runtime 必填：
    driver/runtime tag）按有界 TTL 缓存，并在动态探测发现设备变化或失败时失效。
    scheduler、设备 API、GPU 状态、遥测采样和 preflight 的 host 身份探测共用同一个 GPU probe 模块。
    静态 GPU 元数据的缓存/失效由该模块内部负责，调用方不得再添加 GPU 缓存或另一套宿主内存探测。
-   AMD WSL 和 Windows native 暂不支持。
+   AMD WSL 和原生 Windows 上的 AMD GPU 不在范围内；原生 Windows 支持 NVIDIA/CUDA
+   Python-infer 运行时，由本 host 调度。
 2. 为每个设备和 CPU 构造 runtime 兼容候选；只有 vendor + 加速器架构一致的 cell 才能匹配
    （例如 `gfx1151` 不会运行 `gfx942` 的 cell）。
 3. 有兼容 GPU runtime 时优先 GPU。
@@ -687,7 +688,8 @@ bash scripts/test.sh scheduler
 - 不带 namespace 的短模型名、没有显式映射的用户 alias、无边界漂移的 `latest`。
   FlashHub `namespace/model` 解析属于支持范围，并会固定选中版本；bundle ref 只在内部
   使用，外部请求会被拒绝。
-- AMD WSL、Windows native、去掉 WSL。AMD 原生 Linux 已支持（NVIDIA + AMD GPU，CPU fallback）。
+- AMD WSL、原生 Windows 上的 AMD GPU 支持，以及移除 WSL。AMD 原生 Linux 已支持
+  （NVIDIA + AMD GPU，CPU fallback）；原生 Windows 支持 NVIDIA/CUDA Python-infer 运行时。
 - 超出 `gpu_count` 的跨 GPU tensor-parallel 拓扑要求。
 - 模型专属参数 schema；未来由 bundle 规范声明，网关做通用 schema 校验。
 - 应用级模型启停或 endpoint 访问。

@@ -271,8 +271,9 @@ Exit criteria:
   `Retry-After` while work continues.
 - Placement is host-only; bundles declare runtime cells and resource needs only.
 - CPU fallback happens only when no compatible GPU runtime exists.
-- WSL supports NVIDIA dGPU(s) and CPU runtime; iGPU/Windows native remain out of
-  scope.
+- WSL supports NVIDIA dGPU(s) and CPU runtime; iGPU remains out of scope. Native
+  Windows NVIDIA/CUDA Python-infer execution is delivered by the separate
+  [Windows-native plan](windows_native_bundle_plan.md).
 - Tests and docs (English + zh-CN) are updated in the same change.
 
 ## 5. Compliance rules

@@ -10,7 +10,7 @@ External specification for **third-party bundle authors**: directory layout, `fl
 
 | Concept | Description |
 |---------|-------------|
-| **Model Bundle** | A published inference runtime artifact: manifest + Python entry + optional `flash_rt/` + environment-scoped `.so` files |
+| **Model Bundle** | A published inference runtime artifact: manifest + Python entry + optional `flash_rt/` + environment-scoped `.so`/`.pyd` files |
 | **format_version** | **4** |
 | **protocol_version** | `flashcli-bundle` protocol API version; currently **1** |
 | **Weights** | **Not** shipped in the bundle; declared in the manifest and fetched on first run |
@@ -18,6 +18,8 @@ External specification for **third-party bundle authors**: directory layout, `fl
 | **Build provenance** | Recorded as `build.sources[]` (`name` + `source` + `commit`) in the published manifest |
 
 **Python vs native-only bundles.** A Python bundle uses a Python `entry` and may carry a `flash_rt/` tree. `flash_rt/` is optional and may live at the bundle root or inside an environment runtime directory. A **native-only** bundle sets `entry.kind` to `native-abi` or `native-exec` (see [bundle_execution_abi.md](bundle_execution_abi.md) §6–7): it ships **no** Python entry and **no** `flash_rt/`, and places its C libraries under the selected runtime directory (for example `runtime/<runtime-dir>/substrate/`).
+
+**Windows Python native extensions.** Python native extension modules use `.pyd` on Windows environment cells (for example `flash_rt_kernels-{abi}-sm120-cu130-windows-x86_64-py312.pyd`); Unix cells use `.so`. Both follow the same layout and naming rules below; the extension matches the environment OS (`windows` -> `.pyd`, `linux`/`macos` -> `.so`). Use `windows` as the canonical env-key OS segment. A runtime cell may contain only Python source (no native files); it is then a pure-Python environment root.
 
 **v4 model.** One bundle = one model + one execution implementation. Platform differences live in `environments`. `variants`, `backends`, and `entries` are not valid in v4; use separate bundles for different models/backends.
 
@@ -588,7 +590,7 @@ Host-provided flags such as `--checkpoint`, `--host`, and `--port` are not decla
 | `runtime_cache` | no | Platform-specific derived runtime-cache budget (merged/replaced per `defaults.runtime_cache`) |
 | `runtime_abi_version` / `exec_protocol_version` | no | Native version axes |
 
-An entry without `match` is an exact env key. Multiple exact env keys may point to the same `runtime` directory; the directory is stateless. A missing/empty `runtime` means pure Python (CPU fallback): no native `.so` is loaded.
+An entry without `match` is an exact env key. Multiple exact env keys may point to the same `runtime` directory when they reference compatible environments; the directory is stateless and must use one OS extension family (`.so` for Unix, `.pyd` for Windows). A missing/empty `runtime` means pure Python (CPU fallback): no native `.so`/`.pyd` is loaded.
 
 #### 3.9.1 Fallback matching
 
@@ -707,15 +709,15 @@ Published manifests record the immutable source repositories used to build the b
 - Module names are passed to `importlib.import_module`, so a path segment may contain `-` (for example `sm120-cu130-linux-x86_64-py312.run`). Literal `import sm120-cu...` syntax is not valid; use relative imports or `importlib` inside the module.
 - Entry code may depend on **`flashcli_bundle`** only. Do not `import flashcli` (the CLI package).
 
-### 4.2 Native `.so` loading
+### 4.2 Native `.so`/`.pyd` loading
 
 Before invoking the entry, flashcli:
 
 1. Selects the runtime directory declared by the selected environment.
-2. Registers its `.so` files as extension modules (import names such as `flash_rt_kernels`, `flash_rt_fa2`; no env suffix). A runtime directory with no `.so` is valid and is treated as a Python-only environment root.
+2. Registers its `.so`/`.pyd` files as extension modules (import names such as `flash_rt_kernels`, `flash_rt_fa2`; no env suffix). A runtime directory with no native files is valid and is treated as a Python-only environment root. On Windows, runtime/torch/CUDA DLL directories are registered with `os.add_dll_directory` before loading `.pyd` modules.
 3. Adds the bundle root to `sys.path` first, then appends the selected runtime directory so `import flash_rt` and local helpers work.
 
-Script mode must not load `.so` through environment variables or manual `dlopen`.
+Script mode must not load native extensions through environment variables or manual `dlopen`/`LoadLibrary`.
 
 ### 4.3 Engine mode
 
@@ -787,7 +789,7 @@ changing any of these MUST invalidate the entry.
 
 ---
 
-## 5. Native `.so` layout and naming
+## 5. Native `.so`/`.pyd` layout and naming
 
 ### 5.1 Environment key
 
@@ -798,7 +800,7 @@ changing any of these MUST invalidate the entry.
 | Segment | Meaning | Example |
 |---------|---------|---------|
 | `platform_tail` | Opaque platform/runtime id | `sm120-cu130` |
-| `os` | OS | `linux` |
+| `os` | OS | `linux` / `windows` (canonical exact-key segment) |
 | `arch` | CPU arch | `x86_64` |
 | `PY` | Python ABI | `312` |
 
@@ -806,23 +808,44 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 
 ### 5.2 Directory rules
 
-1. Native `.so` files live directly in the runtime directory declared by `environments.<key>.runtime`. The path is arbitrary; the examples use `runtime/<dir>/` as a convention.
-2. Multiple environments may point to the same runtime directory and share the same `.so` files.
-3. Do not ship `.so` at the bundle root or under `lib/`.
-4. `flash_rt/` is optional. If present, it contains Python source only, no `.so`, `.pyc`, or `__pycache__`.
+1. Native `.so`/`.pyd` files live directly in the runtime directory declared by `environments.<key>.runtime`. The path is arbitrary; the examples use `runtime/<dir>/` as a convention.
+2. Multiple environments may point to the same runtime directory and share the same `.so`/`.pyd` files. A shared directory must be single-OS: its native extensions must match every referencing environment's OS, so mixing `.so` and `.pyd` in one shared cell is rejected.
+3. Do not ship `.so`/`.pyd` at the bundle root or under `lib/`.
+4. `flash_rt/` is optional. If present, it contains Python source only, no `.so`/`.pyd`, `.pyc`, or `__pycache__`.
 5. On sync, end users download the selected runtime directory, plus every common file outside all declared runtime directories. Other environment runtime directories are not downloaded.
-6. A runtime directory with no `.so` is a Python-only environment root. Per-environment code placed there is downloaded only for that environment.
+6. A runtime directory with no `.so`/`.pyd` is a Python-only environment root. Per-environment code placed there is downloaded only for that environment.
 
-### 5.3 Filename pattern
+### 5.3 Runtime loading and filename conventions
 
 ```text
-{module_base}-{flashrt_abi}-{build_tag}.so
+{module_base}-{flashrt_abi}-{build_tag}.{so|pyd}
 ```
 
-- `module_base`: logical import name (`flash_rt_kernels`, `flash_rt_fa2`, …); required.
-- `flashrt_abi`: build id.
-- `build_tag`: arbitrary readable tag; does not have to equal any env key.
-- Prefer one artifact per module per runtime directory. The host loads recognized native extension `.so` files from the selected directory; it does not bind filenames to the selected env key.
+- The selected `environments.<key>.runtime` directory already binds OS, arch,
+  accelerator, and Python ABI. The host discovers every `*.so`/`*.pyd` file
+  directly inside that directory; **individual filenames are not a
+  compatibility or acceptance contract**.
+- The Python import name is the leading identifier before the first `.` or
+  `-` (for example `flash_rt_fa2.cp312-win_amd64.pyd`,
+  `flash_rt_fa2.cpython-312-x86_64-linux-gnu.so`, `flash_rt_fa2.pyd`, and
+  `flash_rt_fa2-{build_tag}.so` all register as `flash_rt_fa2`). The extension
+  must export the matching `PyInit_<name>` symbol.
+- Directly loaded runtime extensions keep the FlashRT module namespace: the
+  logical import name must start with `flash_rt`. Native-only helper libraries
+  that the host must not auto-load as Python extensions belong under
+  `substrate/`; non-extension dependencies explicitly loaded by bundle Python
+  code (for example a DLL loaded with `ctypes`) may stay beside the runtime
+  code. `flashcli bundle validate` rejects non-`flash_rt` Python extensions
+  directly in the selected cell.
+- The pattern above remains the recommended FlashRT build-tag convention for
+  tooling (`{module_base}`, optional `flashrt_abi` and `build_tag`), but the
+  runtime does not parse or require those tags, or bind them to the env key.
+  CPython ABI-tagged or plain extension names are equally valid. Extension
+  family must match the environment OS (`linux`/`macos` -> `.so`, `windows` ->
+  `.pyd`).
+- Prefer one artifact per module per runtime directory. If several files map to
+  the same import name, the host tries them in filename order and uses the
+  first that loads; compatibility remains the publisher's responsibility.
 - Fat binaries (multiple SM architectures/PTX) are allowed; compatibility is the publisher's responsibility.
 
 ### 5.4 Matrix notes
@@ -843,10 +866,10 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 - [ ] `flashcli-bundle.json` at publish root
 - [ ] Every Python `entry.*.module` has a matching file and symbol
 - [ ] `python_abi` + `python_dependencies` present for Python entries; any `-py` suffix on an env key matches `python_abi`
-- [ ] Every non-empty `environments.<key>.runtime` directory exists; if it contains native `.so` files, they are recognized (or `substrate/*.so` for native-only)
+- [ ] Every non-empty `environments.<key>.runtime` directory exists; any native `.so`/`.pyd` files directly inside it match the environment OS, native-only helpers live under `substrate/`, and explicitly loaded DLL dependencies follow the bundle loader (or no native files for a pure-Python root)
 - [ ] Files that must not be shared are inside the environment runtime directory; all other files are intentionally common
 - [ ] Shared runtime directories are referenced by compatible environments; no ambiguous fallback
-- [ ] No stray `.so` at bundle root, under `lib/`, or inside `flash_rt/`
+- [ ] No stray `.so`/`.pyd` at bundle root, under `lib/`, or inside `flash_rt/`
 - [ ] `flash_rt/` is optional. If present at the bundle root it is common to all environments; if per-environment it lives inside that runtime directory
 - [ ] `build.sources[]` present with `name` + `source` + `commit`; all environments use the same sources
 - [ ] Every `weights`, `alternates`, and `extra_weights` revision is a full immutable commit SHA (no `main`/`master`/branch/tag)

@@ -33,13 +33,15 @@ flashcli **distributes and loads** Model Bundles; inference lives in bundle `ent
 
 | Phase | Steps |
 |---|---|
-| **Develop** | Branch off `dev` → code → `bash scripts/test.sh dev` (unit + contract) → apply the contract checklist → PR into `dev`. |
-| **Integrate** | Review → `bash scripts/test.sh pr` (offline integration) → rebase/squash into `dev`; run `bash scripts/test.sh heavy` before `main` or a release candidate. |
-| **Release** | Bump versions on a release branch and merge them into `dev` by PR → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` on the final `dev` tip (full host gate + host-applicable Linux/Windows packages; the runner refuses a commit that is not on `origin/dev`; Windows host runs Linux targets in WSL, then native Windows) → fast-forward `main` to the gate-validated `dev` commit (maintainer approval) → write the release notes to an untracked file → `release_go.sh --upload --notes-file <file>` (creates/pushes the annotated tag) → `verify_release.sh`. |
+| **Develop** | Branch off `dev` → code → `bash scripts/test.sh dev` (unit + contract) → apply the contract and cross-platform checklists → PR into `dev`. |
+| **Integrate** | Review (including the cross-platform contract boundary) → `bash scripts/test.sh pr` (offline integration) → rebase/squash into `dev`; run `bash scripts/test.sh heavy` before `main` or a release candidate. |
+| **Release** | Bump versions on a release branch and merge them into `dev` by PR → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` on the final `dev` tip (full host gate + clean-VM package evidence; the runner refuses a commit that is not on `origin/dev`; on a Windows host it runs native Windows first, then the Linux variants in WSL) → fast-forward `main` to the gate-validated `dev` commit (maintainer approval) → write the release notes to an untracked file → `release_go.sh --upload --notes-file <file>` (creates/pushes the annotated tag) → `verify_release.sh`. |
 
 **`dev` is PR-only.** Never commit or push directly to `dev`, including maintenance work, version bumps, and release notes; do the work on a local branch and merge it through a reviewed PR. A commit that is not on `origin/dev` cannot be the release tip, and the release runner refuses to start the gate for it.
 
 Details: [development_verification_standard.md](docs/development_verification_standard.md) · [testing_standard.md](docs/testing_standard.md) · [logging_standard.md](docs/logging_standard.md) · [release_verification_standard.md](docs/release_verification_standard.md) · [Git workflow](#git-workflow).
+
+**Cross-platform contract first.** A shared functional module has one caller-visible API and behavior on every supported OS; callers do not know which OS they run on. OS mechanics stay behind build-tagged platform adapters, while business/feature tests stay OS-independent. Follow [architecture.md → Cross-platform module boundary](docs/architecture.md#cross-platform-module-boundary-required-reading) and [testing_standard.md → Platform-independent contract tests](docs/testing_standard.md#platform-independent-contract-tests) for every change.
 
 ## Development setup
 
@@ -52,6 +54,10 @@ pip install -e "./flashcli-bundle"   # protocol (for pytest)
 pip install -e "./flashcli-bundle[infer,test]"
 flashcli doctor
 ```
+
+On Windows, install Git for Windows (Bash) or set `FLASHCLI_BASH`; Windows
+profiles that run `bash` build/test steps check the `git_bash` preflight and
+reject the WindowsApps WSL alias.
 
 Verification has two authoritative process documents:
 
@@ -69,21 +75,30 @@ bash scripts/test.sh scheduler          # scheduler coverage gate + real GPU mat
 bash scripts/test.sh heavy              # + real gateway/bundle E2E
 bash scripts/test.sh flashhub           # live FlashHub/PyPI contracts
 bash scripts/test.sh github             # uv GitHub release fallback
-bash scripts/test.sh release            # full host release: gate + all host-applicable packages
-bash scripts/test.sh release --target gate         # gate only (full gate, all Go assets, staging, release install)
-bash scripts/test.sh release --gpu      # selected targets include gate; matrix + scheduler module required
-bash scripts/test.sh release --target linux        # Linux amd64 packages only
-bash scripts/test.sh release --target linux-arm64  # Linux arm64 packages only
-python scripts/test.py release          # Windows: Linux targets via WSL, then native windows
-python scripts/test.py release --target windows   # Windows: native package only
+python scripts/test.py gate             # current-OS correctness gate (GPU required by default)
+python scripts/test.py gate --skip-gpu  # explicit, recorded GPU waiver
+python scripts/test.py gate --with-wsl  # Windows: native Windows + WSL Linux gate
+python scripts/test.py install_smoke    # package + real install/startup smoke
+python scripts/test.py release          # all platforms (Windows + WSL; Linux host fails closed)
+python scripts/test.py release --platform linux   # Linux host explicit partial release
+python scripts/test.py release --platform windows
 bash scripts/test.sh coverage           # Go coverage report for review
-bash scripts/test.sh desktop            # Windows UI Automation
+bash scripts/test.sh desktop            # Linux cargo test; Windows cargo test + real UI Automation
 ```
 
-`tests/profiles.json` is the single source of truth for profile requirements and
-module selection. A selected test that cannot run fails the profile; it is never
-silently skipped. `scripts/verify_e2e.sh` remains a compatibility wrapper
-(`pr`, `--heavy` → `heavy`, `--heavy --network` → `release`).
+`tests/profiles.json` is the single source of truth for profile scenarios and
+their `platforms.linux` / `platforms.windows` variants. A selected test that
+cannot run fails the profile; it is never silently skipped. Linux evidence never
+substitutes for Windows evidence, and on Windows `--with-wsl` explicitly adds
+the Linux variant. `scripts/verify_e2e.sh` remains a compatibility wrapper
+(`pr`, `--heavy` → `heavy`, `--heavy --network` → `release --platform linux`).
+The old `--target`, `--gpu`, and `windows-python` forms were removed; use
+`gate`/`install_smoke`/`release --platform`, `--skip-gpu`, and the profile
+Windows variants respectively. Tests must isolate or run mutating flows in a
+disposable environment, reuse prepared environments and large fixed resources
+from cache directories such as `dist/` instead of rebuilding/redownloading per
+test, and clean up (link-safely, on success/failure/timeout) without deleting
+reusable caches; see [docs/testing_standard.md](docs/testing_standard.md).
 
 `scripts/build_go.sh` is **release-only** (Linux amd64/arm64 + Windows assets for `flashcli`, `flashserver`, `flashserver-agent`, and `flashserver-setup`);
 do not use it just to run tests. Profiles that use dev binaries refuse `dist/go`
@@ -241,21 +256,13 @@ Host releases are **incremental**: keep every published release and tag; remove 
 
 1. Bump `[project].version` in `pyproject.toml` (the single source), `version` in `desktop/Cargo.toml` (three-part prefix, e.g. `1.0.9`), and `info.version` in `go/internal/server/openapi.yaml` on a release branch; commit (`chore(release): bump version to X`) and merge it into `dev` through a PR. The bump must be on `origin/dev` before the gate. Packaging fails if the desktop prefix diverges, and `tests/unit/server/test_version_sync.py` fails if the OpenAPI version does. The host version is `X.Y.Z.YYYYMMDD` (no dots in the date); the release tag is `v<version>` (e.g. `v1.0.9.20261120`).
 2. Check the live FlashHub/PyPI contracts on `dev`: `bash scripts/test.sh flashhub`.
-3. **Gate on the `dev` tip.** Run `bash scripts/test.sh release` (the wrapper form is `bash scripts/verify_e2e.sh --heavy --network`); it must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, and `skipped=0`. The runner fetches `origin/dev` first and refuses to start unless the gate commit is reachable from it: a local or unpushed tip must be merged through a PR first. The `release` profile is one profile: plain `release` runs the full host gate plus every host-applicable package target (on Linux amd64 `gate` + `linux` + `linux-arm64`, on Linux arm64 `gate` + `linux`; on Windows the Linux targets run in WSL, then the native `windows` package). The `gate` target covers unit/contract/integration, `e2e/gateway`, `e2e/bundle`, `e2e/flashhub`, `tests/release`, all Go packages, **always runs `scripts/check_scheduler_coverage.py`** (100% scheduler-critical coverage), and **auto-runs the real GPU scheduler matrix plus `e2e/scheduler` when `nvidia-smi` sees a GPU and the host ABI can load the public bundles**. Without a GPU it prints a hint and runs the non-GPU gate; `bash scripts/test.sh release --gpu` makes the GPU matrix **and the scheduler module** hard requirements (the selected targets must include `gate`) and must be used for scheduler/gateway placement changes. `--target` narrows to exactly the named target(s); an explicit package target does not run the gate unless `gate` is included, and it does not replace the gate. If the gate fails, fix on `dev` through a PR and repeat — `main` must never point at an unvalidated commit. Run the checked-in command unchanged: do not inject environment variables, alternate git remotes, test selectors, pre-seeded caches, or host-specific overrides to make the gate pass; fix the host or the test instead.
+3. **Gate on the `dev` tip.** On a Windows release host with WSL run `python scripts/test.py release` (all platforms). On a Linux host, plain `release` fails closed; run the explicit partial command `python scripts/test.py release --platform linux` (the compatibility wrapper `bash scripts/verify_e2e.sh --heavy --network` maps to this Linux-only form; it cannot replace Windows evidence). The gate must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, `skipped=0`, and strict zero-skip gate entries for both `linux` and `windows`. The runner fetches `origin/dev` first and refuses to start unless the gate commit is reachable from it: a local or unpushed tip must be merged through a PR first. `gate` and `install_smoke` are standalone profiles with Linux and Windows variants; `release` composes both across platforms. The Linux `gate` variant covers unit/contract/integration, `e2e/gateway`, `e2e/bundle`, `e2e/flashhub`, `tests/release`, all Go packages, **always runs `scripts/check_scheduler_coverage.py`** (100% scheduler-critical coverage), and requires its declared `gpu_block` (real GPU scheduler matrix plus `e2e/scheduler`). Every GPU-dependent profile fails closed when the GPU/native ABI is missing; pass `--skip-gpu` only as an explicit, recorded waiver (never as GPU evidence). The Windows `gate` variant runs the same shared contract tests and Go `./...` entry as Linux, plus native Windows adapter/E2E acceptance (Python infer, fail-closed lanes) and `cargo test`; thin real-OS adapter tests remain platform-tagged, not business-test copies. If the gate fails, fix on `dev` through a PR and repeat — `main` must never point at an unvalidated commit. Run the checked-in command unchanged: do not inject environment variables, alternate git remotes, test selectors, pre-seeded gate outputs/results, or host-specific overrides to make the gate pass; pre-prepared immutable resource caches (weights, toolchains, rootfs/golden VM images) are environment prerequisites used through disposable copies/links, not injected results; fix the host or the test instead.
 4. **Fast-forward `main`** to that commit: `git switch main && git pull --ff-only origin main && git merge --ff-only dev && git push origin main`. Do not create the tag here: `release_go.sh --upload` (step 7) creates and pushes the annotated tag from `--notes-file`. Never squash or merge-commit into `main`.
 5. From `main`, verify packaging and build the installers.
-   On Linux, plain `bash scripts/test.sh release` runs the gate and both Linux package
-   targets in one pass; the explicit commands below narrow the run to packaging only.
-   `python scripts/test.py release` on Windows first runs the Linux targets in WSL, then
-   builds the `windows` package target (the desktop Inno installer) and writes
-   `dist/windows-package.json` evidence (`--target windows` is the native-only form).
-   `bash scripts/test.sh release --target linux`
-   on Ubuntu 22.04 builds the Linux desktop/embed packages and writes
-   `dist/linux-package.json`; `bash scripts/test.sh release --target linux-arm64` builds
-   the arm64 desktop/embed packages and writes `dist/linux-package-arm64.json`.
-   Release targets pass install smoke by default: Linux amd64 and Windows install/verify
-   the packages (run as root/elevated). The arm64 cross target records package inspection
-   only because it cannot install on an amd64 host.
+   On Windows, plain `python scripts/test.py release` runs both platforms' `gate` and `install_smoke`; `python scripts/test.py install_smoke` builds/verifies packages without re-running the gate.
+   On a Linux 22.04 host run `python scripts/test.py install_smoke` for Linux packages only.
+   Windows `install_smoke` builds both Inno installers (native default and WSL) and the host-embed zip, and writes `dist/windows-package.json` plus `dist/windows-wsl-package.json`; Linux `install_smoke` writes `dist/linux-package.json` and, on amd64, `dist/linux-package-arm64.json` for the cross arm64 package.
+   Install smoke is mandatory: Linux amd64 and both Windows flavors install/verify the packages in disposable environments (root / elevated clean VM with Hyper-V; Windows uses `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM` and both clean checkpoints). The arm64 cross package records package inspection only because it cannot install on an amd64 host.
    To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
    `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
 6. Write the release notes to an **untracked file** (for example `dist/release-notes.md`) per the standard below; never commit them. `release_go.sh --upload --notes-file <file>` uses the same text for the annotated tag body, GitHub, and Gitee.
@@ -270,17 +277,18 @@ Host releases are **incremental**: keep every published release and tag; remove 
      --linux-package dist/linux/flashcli-desktop-linux-arm64.deb \
      --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
      --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
+     --windows-wsl-installer dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe \
      --windows-embed dist/windows-embed/flashserver-embed-windows-amd64.zip
    ```
 
-   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, uploads the published asset set (CLI binaries, Linux desktop `.deb`/embed packages, Windows desktop installer/embed zip), and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
+   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, uploads the published asset set (CLI binaries, Linux desktop `.deb`/embed packages, both Windows installers and the embed zip), and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
    The Linux assets are reproducible; the Inno Setup installer is **not** byte-reproducible, so build it once and do not rebuild it after uploading — GitHub/Gitee display the uploaded asset SHA256.
    If the pinned **m314dl** version (or its release assets) changed, mirror it to the Gitee tools tag first: `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`). The host tries Gitee and GitHub in mirror-aware order, then falls back to the built-in downloader; CN users need this mirror for acceleration.
 8. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.
 9. Sanity-check the published installer/package names and SHA256, and that
    `flashcli-linux-{amd64,arm64}`, the Linux desktop `.deb`/embed packages,
-   the Windows desktop installer, and the Windows embed zip are present on both
-   hosts.
+   both Windows desktop installers (native and WSL), and the Windows embed zip
+   are present on both hosts.
 10. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
 
 #### Release notes standard
@@ -353,6 +361,19 @@ Procedure:
 8. **flashserver gateway/scheduler** — Follow [docs/flashserver_gateway_scheduler_spec.md](docs/flashserver_gateway_scheduler_spec.md) and [docs/plans/flashserver_gateway_scheduler_plan.md](docs/plans/flashserver_gateway_scheduler_plan.md). `/v1/*` is the OpenAI gateway, `/api/v1/*` is management; applications and the desktop must never start/stop/load/unload models or use child endpoints. Preload/unload are disk operations, resident start/stop is scheduler-owned, and placement is host-only. Update the spec and its zh-CN mirror for every behavior change.
 9. **PR base branch** — PRs must target `dev`. `.github/workflows/pr-target-dev.yml` comments on and closes any PR whose base is not `dev`; recreate the PR against `dev` instead of retargeting long-lived branches.
 10. **PR descriptions, docs, and release reports** — Treat PR descriptions, documentation/specs, and release notes/reports as UTF-8 Markdown. When creating or editing them through a shell or API, write the content to a UTF-8 file and encode it with a JSON serializer; never interpolate Markdown through a double-quoted PowerShell here-string, where backtick escapes inject control characters (for example `` `bash `` drops the leading `b`). Before committing or publishing, verify the content has no mojibake, no C0 control characters except newline/tab, and no `U+FFFD` replacement characters. Keep every statement relevant and intelligible: describe the change, contract, behavior, or verification in plain language, with no unrelated trivia, unexplained internal shorthand, or opaque filler. Do not paste untracked local artifact paths or hashes (such as a locally built installer under `dist/`); state that it was built and verified locally unless the artifact is part of the PR or an official release. Release notes follow the pure-English rules under [Releases](#releases), and docs follow [docs/documentation_standard.md](docs/documentation_standard.md).
+
+### Cross-platform contracts and tests
+
+Platform differences are implementation details of a shared functional module, never part of its caller contract or business tests.
+
+- **One module contract.** Shared functions, types, stable error codes, CLI behavior, and HTTP schemas are the same on every supported OS. Do not make callers or shared tests read `runtime.GOOS`, `platform.system()`, `os.name`, or `sys.platform`. Unsupported capabilities use the same call shape and return a stable fail-closed/unsupported result.
+- **Adapters own OS mechanics.** Path layout and separators, `.exe` suffixes, file permissions, signals/process/job control, service/elevation, package provisioning, and GPU/ABI probes belong behind platform adapters (build-tagged files or narrow capability interfaces). Thin host-default entry points/constructors may read the host OS to select an adapter or construct explicit platform facts/capabilities; core policy and caller-visible logic receive explicit facts or injected capabilities. Do not leak host-specific values or error wording into core policy.
+- **Write tests as callers.** Business/feature/contract tests are identical code and assertions on Linux and Windows. Do not create `*_windows_test.go`/`*_linux_test.go` copies, platform-only fixtures, or profile exclusions for business rules or feature flows. Inject explicit platform facts or fake adapters so both Windows and Linux cases can run on any host; if a business expectation changes by OS, fix the abstraction rather than branching in the test.
+- **Only thin real-OS adapter tests are platform-specific.** A build-tagged integration test is allowed only to prove a real syscall/facility works (for example Job Objects, WSL, systemd, POSIX signals, ELF/NVML probes). It uses the same adapter contract expectations as the shared suite, does not contain business policy, and never replaces shared contract coverage. Keep these tests narrow and clearly separated.
+- **Profiles follow the contract.** Paired Linux/Windows profile variants use the same Go package entry (`./...` by default), the same shared Python tests, and the same tags where the test is portable. Platform variants may differ only in required environment capabilities, real adapter steps, and declared GPU/installer steps. Do not add a host-OS package/test allowlist for a shared module.
+- **No new platform exceptions.** Host-OS checks in shared tests, duplicate platform business tests, POSIX assumptions in shared `live` tests, and platform-only profile exclusions are defects. Shared modules use one contract with explicit facts/fakes; only thin genuine real-OS adapter integration tests may remain tagged. A new exception requires an architecture-boundary decision, not a local test conditional.
+
+Reviewers should reject a PR that makes a business test OS-aware, changes assertions by host OS, adds a platform-only package/test allowlist for a shared module, or calls a platform API directly from shared policy code. See [architecture.md](docs/architecture.md#cross-platform-module-boundary-required-reading), [testing_standard.md](docs/testing_standard.md#platform-independent-contract-tests), and [development_verification_standard.md](docs/development_verification_standard.md#platform-neutral-functional-contracts).
 
 ### Shared code (CLI + flashserver)
 

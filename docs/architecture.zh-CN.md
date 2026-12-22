@@ -33,10 +33,21 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 5. **单一 Go 主机** — 主机为 `go/` 静态二进制；bundle venv 仅 pip **`flashcli-bundle[infer]`**（protocol + infer）。
 6. **一条命令** — `flashcli run <ref>` 串联：sync → 权重（主机缺失则下载，含 `post_pull`）→ venv/依赖 → CUDA userland → bundle venv 内离线推理。
 7. **单一 host 缓存层** — `go/internal/host` 是缓存发现、权重 key/就绪判断、runtime ID/路径、磁盘统计、ref 路径解析和清理的唯一实现。`flashcli` 与 `flashserver` 只是前端：解析输入、调用 `host`、格式化/传输结果；不得各自重写这些检查。
+8. **跨操作系统统一调用契约** — 每个共享功能模块在所有支持的 OS 上提供相同的可调用接口、结果/错误契约以及 CLI/HTTP 行为。调用方和测试只依赖该契约，绝不依赖 `runtime.GOOS` 或宿主路径布局。OS 机制（路径与可执行文件后缀、文件权限位、信号与进程控制、服务/提权、包环境准备、GPU/ABI 探测）必须封装在带 build tag 的平台适配器内部，不得泄漏到共享策略逻辑或与平台无关的测试中。暂不支持的能力保持同一调用形式，返回稳定的 fail-closed 错误或显式 typed unsupported 结果。
 
 ### 模块放哪（必读）
 
 **主机（Go）→ `go/internal/*`；只有 infer 用到 → `flashcli_bundle/infer/`；两层都用 → `flashcli_bundle/` protocol。** Re-export 不能作为把逻辑塞进 protocol 的理由。详见 [module_layers.zh-CN.md](module_layers.zh-CN.md)。
+
+### 跨平台模块边界（必读）
+
+一个功能模块只有一份契约，平台机制通过适配器边界隔离：
+
+- **核心/用例层：** 与 OS 无关的行为和策略。它接收显式输入以及注入的平台能力（文件系统/路径规则、命令执行器、进程/Job 控制器、文件模式策略、服务/包管理器、硬件/ABI 探测）。凡属于对外契约的决策，不得通过读取 `runtime.GOOS` 来改变。
+- **平台适配器层：** 带 build tag 或平台后缀的实现（`*_windows.go`、`*_linux.go`、`*_unix.go`、`*_other.go`），负责真实 OS 调用并归一化为模块契约。适配器选择发生在组合根，不发生在每个调用点。
+- **平台专属能力：** WSL 管理、Windows Job Object、systemd、提权等设施只能存在于适配器接口或独立的适配器包之后。其他 OS 通过相同调用形式获得稳定的 unsupported 结果；共享调用方不得判断宿主 OS。
+- **宿主事实是值，不是隐式环境读取：** 把显式 host/platform 值或能力对象传给核心函数和适配器。`runtime.GOOS`/`platform.system()` 等环境读取只允许出现在很薄的宿主默认入口/构造器中，用于构造这些事实或选择适配器，不得包含调用方可见策略。纯函数可以接收显式的 OS/arch 参数，从而在一台宿主上以 table-driven 方式测试所有平台行为。共享测试使用注入的事实/fake，并由守卫测试拒绝测试代码中的宿主 OS 读取。
+- **测试就是调用方：** 共享/契约测试用显式宿主事实或 fake 适配器验证调用方可见的模块契约，同一份测试代码在 Linux 和 Windows 上原样运行。业务/功能行为绝不按平台分叉，不创建 OS 专属测试副本或 profile 排除。真实 OS 适配器测试只是系统调用边界的窄范围集成检查，须使用相同契约期望，绝不替代共享契约测试。
 
 ## 主机 CLI 与 bundle infer（必读）
 
@@ -105,23 +116,27 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 | 组件 | 源码 | 职责 |
 |------|------|------|
 | `flashserver` | `go/cmd/flashserver`、`go/internal/server` | 常驻调度器 + 本地控制台：OpenAI 网关（`/v1`）、管理 API（`/api/v1`）、磁盘 preload/unload、resident 启停、按 GPU 准入、任务队列、每模型 serve 日志、`GET /health`、`/docs`、`/openapi.yaml`；内嵌控制台页面（`go/internal/server/web`，可用 `FLASHCLI_WEB_DIR` 覆盖） |
-| `flashserver-agent` | `go/cmd/flashserver-agent`、`go/internal/runtimecontrol` | 仅 loopback 的控制面，供宿主安装器与桌面端使用：状态、带进度的安装、启停/重启/开机启动、日志与 SSE 事件。持有跨进程运行时锁并驱动 `flashserver-setup`，提供免鉴权 `/health`，由 systemd watchdog 监管；写出端点文件（`/run/flashcli/control.json`，`0640`、组 `flashcli`） |
-| `flashserver-setup` | `go/cmd/flashserver-setup`、`go/internal/setup` | 安装后端：Linux 写 `/etc/flashserver/config.json` + `flashserver.service`；Windows 导入 `flashserver_ubuntu` WSL2 发行版、启用 systemd 与国内镜像、创建登录任务与模型防火墙规则。另有 `--start-service` / `--stop-service`、`--enable-autostart` / `--disable-autostart`、`--uninstall`（`--purge-*`）、`--dry-run`、供 UI 读取的 `--progress-file` |
-| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows/Linux GUI：只访问守护进程的 HTTP API 与 `/api/v1/ws`；启停/开机启动优先走 `flashserver-agent`，Agent 不可用时回退到 `wsl.exe` 或 `systemctl`，不直接读取缓存内部 |
+| `flashserver-agent` | `go/cmd/flashserver-agent`、`go/internal/runtimecontrol` | 仅 loopback 的控制面，供宿主安装器与桌面端使用：状态、带进度的安装、启停/重启/开机启动、日志与 SSE 事件。持有跨进程运行时锁并驱动 `flashserver-setup`，提供免鉴权 `/health`；Linux 由 systemd watchdog 监管，Windows 由登录包装脚本维持；写出端点文件（`/run/flashcli/control.json`，`0640`、组 `flashcli`；Windows 为 `%LOCALAPPDATA%\flashcli-desktop\agent\control.json`）。Windows 可选原生适配器（每用户一个 `flashserver.exe`，由 kill-on-close Job Object 持有）或 WSL 适配器（`--backend wsl`） |
+| `flashserver-setup` | `go/cmd/flashserver-setup`、`go/internal/setup` | 安装后端。Linux 写 `/etc/flashserver/config.json` + `flashserver.service`。Windows 原生（默认、当前用户、无需管理员）把二进制安装到 `%LOCALAPPDATA%\Programs\flashcli-server`，配置写入 `%LOCALAPPDATA%\flashcli-desktop\config.json`，Agent 状态在 `agent\`，并在 HKCU Run 登录项注册隐藏的 `wscript` 包装脚本；`flashserver-setup --backend wsl` 导入/使用 `flashserver_ubuntu` WSL2 发行版、systemd 与 `flashserver-wsl` 登录任务。另有 `--start-service` / `--stop-service`、`--enable-autostart` / `--disable-autostart`、`--uninstall`（`--purge-*`）、`--dry-run`、供 UI 读取的 `--progress-file` |
+| 桌面客户端 | `desktop/`（Rust，egui/eframe） | Windows/Linux GUI：只访问守护进程的 HTTP API 与 `/api/v1/ws`；启停/开机启动优先走 `flashserver-agent`，Agent 不可用时回退到 `flashserver-setup`（原生 Windows）、WSL 或 `systemctl`，不直接读取缓存内部；原生模式隐藏 WSL 专属设置 |
 
 ```mermaid
 flowchart LR
   subgraph WIN[Windows 安装包]
-    ISS["flashcli-desktop-setup-windows-amd64.exe<br/>Inno Setup"] --> CLIENT[flashcli-desktop.exe]
-    ISS --> SETUP[flashserver-setup.exe]
-    ISS --> AGENT[flashserver-agent.exe]
+    ISSN["flashcli-desktop-setup-windows-amd64.exe<br/>原生默认，无需管理员"] --> CLIENT[flashcli-desktop.exe]
+    ISSW["flashcli-desktop-setup-windows-wsl-amd64.exe<br/>Windows + WSL，管理员"] --> CLIENT
+    ISSN --> SETUP[flashserver-setup.exe]
+    ISSW --> SETUP
+    ISSN --> AGENT[flashserver-agent.exe]
+    ISSW --> AGENT
   end
   CLIENT -- "HTTP + /api/v1/ws" --> SRV["flashserver :8790"]
+  CLIENT -- "HKCU 登录项 / setup" --> SETUP
   CLIENT -- UAC --> SETUP
   INSTALLER["宿主安装器"] -- "控制 API" --> AGENT
   AGENT -- "驱动 setup" --> SETUP
-  AGENT -- "start/stop/health" --> SRV
-  SETUP -- "systemd 单元 / WSL 发行版 + 登录任务" --> SRV
+  AGENT -- "start/stop/health（Job Object / systemd）" --> SRV
+  SETUP -- "systemd 单元 / 原生 HKCU 登录项 + WSL 任务" --> SRV
   SRV -- "re-exec / serve" --> CLI[flashcli]
   CLI --> HOST[(~/.flashcli)]
   SRV --> HOST
@@ -156,7 +171,7 @@ flowchart LR
 磁盘状态（`absent → preloading → preloaded → unloading`）与 resident 状态
 （`stopped → starting → ready ⇄ busy → draining → stopping`）相互独立。preload/unload 是磁盘操作；
 resident 启停由调度器负责。自动淘汰只停止 resident，绝不删除资产。每个
-`flashcli serve` 子进程运行在独立进程组，单次启动受 `resident_start_timeout_seconds`
+`flashcli serve` 子进程按平台持有（Unix 独立进程组；原生 Windows 为 kill-on-close Job Object），单次启动受 `resident_start_timeout_seconds`
 约束，守护进程退出前按 HTTP、进行中的 start、resident 的顺序有界地停止并记录日志。
 权威契约见
 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
@@ -175,10 +190,18 @@ flowchart LR
 **Re-exec 命令**（在 bundle venv 内）：
 
 ```text
-bundle_venv/bin/python -m flashcli_bundle.infer run|serve …
+# Unix
+bundle_venv/bin/python -m flashcli_bundle.infer run|serve
+# Windows
+bundle_venv\Scripts\python.exe -m flashcli_bundle.infer run|serve …
 ```
 
 bundle venv **不** prepend 主机 `PYTHONPATH`。实现：Go `internal/{inferexec,nativeexec,nativeabi}` + `flashcli-bundle` 的 `flashcli_bundle.infer`。
+
+Windows 上 bundle venv 解释器位于 `bundle_venv\Scripts\python.exe`；选中的 runtime cell 中
+Windows Python 原生扩展使用 `.pyd`，`flashcli_bundle` 在加载前通过 `os.add_dll_directory` 注册
+runtime/torch/CUDA DLL 目录。`native-abi`/`native-exec` 在本版本仍仅支持 Linux，在 Windows 上
+会明确 fail closed。
 
 ### 禁止事项（避免再次跑偏）
 
@@ -197,7 +220,7 @@ bundle venv **不** prepend 主机 `PYTHONPATH`。实现：Go `internal/{inferex
 | bundle venv、PYTHONPATH、pip | ✓ | `python_dependencies` |
 | OpenAI + Anthropic HTTP（`serve`） | ✓ | |
 | `RunEngine` / `ServeEngine` | | ✓ |
-| `flash_rt`、`*.so` | | ✓ |
+| `flash_rt`、`*.so`/`*.pyd` | | ✓ |
 
 flashcli **不** pip 依赖 `flash-rt`。`import flash_rt` 仅在 `activate_bundle()` 之后可用。
 
@@ -302,9 +325,9 @@ sequenceDiagram
 
 bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv **不随 flashcli 发布**：`uv.Ensure` 依次解析 `FLASHCLI_UV_BIN` → `PATH` 上的 `uv` → 已供给的副本；否则从配置的 PyPI 索引（国内镜像）按需下载并校验 sha256，安装到 `~/.flashcli/tools/uv/<version>/`。
 
-- 供给优先使用配置的 **PyPI 索引**（最新稳定 wheel，校验 sha256）；索引不可达时先查 **GitHub latest release**，再退回内置默认版本，并下载 **GitHub Release** 的 tarball（校验 sha256）。
+- 供给优先使用配置的 **PyPI 索引**（最新稳定 wheel，校验 sha256）；索引不可达时先查 **GitHub latest release**，再退回内置默认版本，并下载 **GitHub Release** 的 tarball（Linux）或 zip（Windows），校验 sha256。
 - `uv venv --python <base> --seed` 建 venv；`uv pip install --python …` 安装 `flashcli-bundle[infer]`、torch 与 manifest 依赖。协议升级与 CUDA userland 安装也走同一安装器。
-- `UV_CACHE_DIR` 默认 `~/.flashcli/cache/uv`（与 `runtimes/` 同文件系统，uv 用**硬链接**共享 wheel，torch/CUDA 重层只存一份）；`UV_LINK_MODE=hardlink`。
+- `UV_CACHE_DIR` 默认 `~/.flashcli/cache/uv`（与 `runtimes/` 同文件系统，uv 用**硬链接**共享 wheel，torch/CUDA 重层只存一份）；Unix 设置 `UV_LINK_MODE=hardlink`，Windows 不强制该变量。
 - `FLASHCLI_VENV_BACKEND=pip` 是显式逃生口（已弃用）；默认 `uv` 在不可用时明确报错。native bundle 不需要 uv。
 - 系统崩溃可能在 uv 缓存里留下写了一半的 wheel。若 uv 报 `WHEEL` 无效/为空，host 会对该安装步骤自动改用 `--no-cache` 重试并重新解包真实 wheel；打包的 bundle wheel 在安装前也会校验完整性。无需手动清缓存即可恢复。
 - venv 建好后即可离线使用（uv 只在安装时需要）；`flashcli cache clean` 只清理共享缓存（`~/.flashcli/cache`、基础 Python、uv/m314dl 工具），不影响已建 venv、Bundle、权重、派生运行时缓存，也不清理设备相关的 `stale_models`；`flashcli cache prune` 清理 uv 中不可达的缓存对象（较保守；`cache clean` 才全部清空）。`flashcli du` 显示 bundles、models、runtimes、cache（含 Python/工具）的唯一分配占用，并附加信息性 `runtime_cache` 汇总（已包含在 `models` 中）。
@@ -341,7 +364,7 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 ├── run.py                       # 也可放在 runtime 目录内
 ├── flash_rt/                    # 可选
 └── <runtime-dir>/               # 由 environments.<key>.runtime 声明
-    └── *.so                     # 从选中的目录就地加载
+    └── *.so / *.pyd             # 从选中的目录就地加载
 ```
 
 > 仅原生 bundle 省略 `run.py` / `flash_rt/`，C 库放在选中的 runtime 目录（例如 `runtime/<runtime-dir>/substrate/`）。所有已声明 runtime 目录之外的文件都是公共文件，会为每个 environment 下载。
