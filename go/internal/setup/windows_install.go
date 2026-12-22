@@ -359,7 +359,8 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	}); err != nil {
 		return err
 	}
-	cfg, err := json.MarshalIndent(map[string]any{
+	licenseCode := resolveLicenseCode(opts.LicenseCode, readWSLConfigLicenseCode(ctx, opts))
+	config := map[string]any{
 		"addr":         exposedAddr(opts.Addr),
 		"token":        opts.Token,
 		"flashcli_bin": path.Join(binDir, "flashcli"),
@@ -367,7 +368,9 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 		"serve_host":   "0.0.0.0",
 		"log_dir":      path.Join(opts.Home, "logs", "serve"),
 		"max_loaded":   0,
-	}, "", "  ")
+	}
+	setLicenseCode(config, licenseCode)
+	cfg, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return err
 	}

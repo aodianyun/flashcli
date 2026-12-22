@@ -396,6 +396,7 @@ func installWindowsNative(ctx context.Context, env Env, opts Options, out io.Wri
 
 	emitPhase(out, "installing", 40, "writing configuration")
 	cfgPath := opts.ConfigPath
+	licenseCode := resolveLicenseCode(opts.LicenseCode, readConfigLicenseCode(cfgPath))
 	requested := opts.Addr
 	if data, err := os.ReadFile(cfgPath); err == nil {
 		var prev struct {
@@ -416,7 +417,7 @@ func installWindowsNative(ctx context.Context, env Env, opts Options, out io.Wri
 			i.printf("API address %s is unavailable; using %s\n", requested, addr)
 		}
 		opts.Addr = addr
-		cfg, err := json.MarshalIndent(map[string]any{
+		config := map[string]any{
 			"addr":         opts.Addr,
 			"token":        opts.Token,
 			"flashcli_bin": filepath.Join(opts.Prefix, "flashcli.exe"),
@@ -424,7 +425,9 @@ func installWindowsNative(ctx context.Context, env Env, opts Options, out io.Wri
 			"serve_host":   "127.0.0.1",
 			"log_dir":      filepath.Join(opts.Home, "logs", "serve"),
 			"max_loaded":   0,
-		}, "", "  ")
+		}
+		setLicenseCode(config, licenseCode)
+		cfg, err := json.MarshalIndent(config, "", "  ")
 		if err != nil {
 			return err
 		}

@@ -819,10 +819,10 @@ paths:
       description: |
         Loopback-only. This is the only endpoint that returns the internal
         FlashHub `device_id` and the exact device-report payload the daemon
-        sends to FlashHub (including optional DMI hardware vendor/model/serial);
-        it exists for the desktop Settings → About → 设备信息 dialog. Remote
-        callers receive `403`. Never send these values in inference requests or
-        to FlashHub clients.
+        sends to FlashHub (including the optional license code and DMI hardware
+        vendor/model/serial); it exists for the desktop Settings → About →
+        设备信息 dialog. Remote callers receive `403`. Never send these values
+        in inference requests or to FlashHub clients.
       responses:
         '200':
           description: Device identity plus the FlashHub report payload
@@ -848,6 +848,7 @@ paths:
                       gpu_model: { type: string }
                       device_name: { type: string }
                       cli_version: { type: string }
+                      license_code: { type: string, description: Optional FlashHub license code configured for this device }
                       hardware:
                         type: object
                         properties:
@@ -1285,6 +1286,9 @@ paths:
       description: |
         One typed settings document. Only fields listed in `writable` may be
         changed; scheduler/server/paths values are read-only effective state.
+        `flashhub` exposes only whether a License code is active and its masked
+        tail; the full code is returned only by the loopback-only device-info
+        diagnostics endpoint.
       responses:
         '200':
           description: Settings
@@ -1293,7 +1297,7 @@ paths:
               schema: { $ref: '#/components/schemas/Settings' }
     patch:
       summary: Update writable settings
-      description: "Partial update. Writable: `mirror.enabled`, `scheduler.idle_stop_seconds` (0 disables idle stop; 600 is the default) and `scheduler.max_loaded` (0 = no slot limit; a smaller limit never stops a running model). Other scheduler fields and unknown sections return 400."
+      description: "Partial update. Writable: `mirror.enabled`, `flashhub.license_code`, `scheduler.idle_stop_seconds` (0 disables idle stop; 600 is the default) and `scheduler.max_loaded` (0 = no slot limit; a smaller limit never stops a running model). Setting a non-empty `flashhub.license_code` persists a runtime override and immediately triggers a new FlashHub device report; an empty string clears the report code and shadows config/environment values. Other scheduler/flashhub fields and unknown sections return 400."
       requestBody:
         required: true
         content:
@@ -1735,6 +1739,15 @@ components:
       type: object
       properties:
         mirror: { $ref: '#/components/schemas/MirrorState' }
+        flashhub:
+          type: object
+          properties:
+            license_code_set:
+              type: boolean
+              description: Whether a License code is currently configured for the device report.
+            license_code_masked:
+              type: string
+              description: Masked tail of the configured License code (for example `****0001`); the full code is never returned by this endpoint.
         scheduler:
           type: object
           properties:
@@ -1812,6 +1825,12 @@ components:
           type: object
           properties:
             enabled: { type: boolean }
+        flashhub:
+          type: object
+          properties:
+            license_code:
+              type: string
+              description: Optional FlashHub License code. A non-empty value persists a runtime override and re-reports the device immediately; an empty string clears the report code and shadows config/environment values. Only this field is writable.
         scheduler:
           type: object
           properties:

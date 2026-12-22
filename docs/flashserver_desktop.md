@@ -119,7 +119,11 @@ Sidebar order: **应用 → 模型 → 状态 → 日志 → 设置**.
   cleanup, scheduler idle stop (`idle_stop_seconds`, 0 disables) and resident slot
   limit (`max_loaded`, 0 = unlimited; lowering it never stops a running model),
   WSL resources and firewall ports, theme (`Ctrl+T`), and the **关于** entry for
-  the device-info dialog, API docs and the local console. On Linux the page also
+  the device-info dialog, the **License 设置** dialog, API docs and the local
+  console. The License dialog loads the currently effective full code from the
+  loopback-only device-info payload (copy supported), sets or clears it through
+  `PATCH /api/v1/settings` (`flashhub.license_code`), and triggers a new device
+  report; `GET /api/v1/settings` itself exposes only a masked tail. On Linux the page also
   has **数据访问**: grant the runtime service account read-only or read-write
   access to the whole home or to specific directories (the first-run dialog
   defaults to the whole home, read-write).

@@ -2092,6 +2092,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 ```json
 {
   "mirror": {"enabled": false, "pip_index_url": "...", "hf_endpoint": "...", "git_proxy": "...", "install_repo": "..."},
+  "flashhub": {"license_code_set": false, "license_code_masked": ""},
   "scheduler": {
     "vram_headroom_mib": 512,
     "max_loaded": 0,
@@ -2112,7 +2113,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
   },
   "server": {"addr": "...", "auth_enabled": false, "version": "..."},
   "paths": {"home": "...", "bundles": "...", "models": "..."},
-  "writable": ["mirror.enabled", "scheduler.idle_stop_seconds", "scheduler.max_loaded"]
+  "writable": ["mirror.enabled", "flashhub.license_code", "scheduler.idle_stop_seconds", "scheduler.max_loaded"]
 }
 ```
 
@@ -2121,12 +2122,14 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 ```json
 {
   "mirror": {"enabled": true},
+  "flashhub": {"license_code": "FH-XXXX-XXXX-XXXX-XXXX"},
   "scheduler": {"idle_stop_seconds": 0, "max_loaded": 0}
 }
 ```
 
 - `scheduler.idle_stop_seconds`: 0 disables idle stop; default 600; stored in `$FLASHCLI_HOME/flashserver/settings.json`.
 - `scheduler.max_loaded`: 0 means no slot limit; a smaller value never stops a running model and applies to the next start.
+- `flashhub.license_code`: persists a runtime License override in `$FLASHCLI_HOME/flashserver/settings.json` (mode 0600) and immediately re-reports the device to FlashHub asynchronously. It takes precedence over the daemon config and `FLASHCLI_LICENSE_CODE`; an empty string clears the report code and shadows those fallback values. `GET /api/v1/settings` returns only `flashhub.license_code_set` and `flashhub.license_code_masked`; the full code is available only through the loopback-only `GET /api/v1/device-info` diagnostics payload.
 - Other scheduler/server fields are read-only and require editing the daemon config plus a restart. Unknown sections or non-writable fields return `400`.
 
 ### 7.8 System, devices, scheduling, and storage
@@ -2141,7 +2144,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
   recent telemetry samples (`seconds` 10–900; `system/history` is the GPU+CPU alias).
 - `GET /api/v1/resources`: scheduler admission view (`gpu[]`, `loaded[]`, counts).
 - `GET /api/v1/devices`: visible inventory: NVIDIA GPUs (`nvidia-smi`/NVML, including unified-memory SoCs), AMD GPUs (`amd-smi`/`rocminfo` on native Linux), the CPU, RAM, cgroup limits, and `vram_headroom_mib`. Device payloads carry `kind` (`cuda`/`rocm`/`cpu`), `vendor`, `accel`, and `unified_memory`. When `unified_memory` is `true` (integrated SoCs/APUs such as NVIDIA GB10/Grace-class or AMD APUs), the device's memory fields are a view of the shared host memory pool (`MemTotal`/`MemAvailable`, cgroup-limited) and are not additive with the CPU/RAM row. AMD WSL and native-Windows AMD devices are out of scope.
-- `GET /api/v1/device-info`: loopback-only; returns the device identity (`device_id`, `gpu_model`, source/kind) plus the exact FlashHub device-report payload (including optional DMI hardware vendor/model/serial) for the desktop Settings → About dialog. Remote callers get `403`; inference requests and responses never carry these values.
+- `GET /api/v1/device-info`: loopback-only; returns the device identity (`device_id`, `gpu_model`, source/kind) plus the exact FlashHub device-report payload (including the optional `license_code` and DMI hardware vendor/model/serial) for the desktop Settings → About dialog. Remote callers get `403`; inference requests and responses never carry these values.
 - `GET /api/v1/access/capabilities` and `POST /api/v1/access/check`: loopback-only diagnostics for the desktop data-access setting. `capabilities` reports the runtime service account and whether the POSIX ACL workflow is available; `check` reports whether that account can read/write an absolute path without changing it. A missing path returns `200` with `readable: false` and a reason.
 - `GET /api/v1/scheduler`:
 

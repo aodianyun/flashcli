@@ -2088,6 +2088,7 @@ POST /api/v1/models/clean
 ```json
 {
   "mirror": {"enabled": false, "pip_index_url": "...", "hf_endpoint": "...", "git_proxy": "...", "install_repo": "..."},
+  "flashhub": {"license_code_set": false, "license_code_masked": ""},
   "scheduler": {
     "vram_headroom_mib": 512,
     "max_loaded": 0,
@@ -2108,7 +2109,7 @@ POST /api/v1/models/clean
   },
   "server": {"addr": "...", "auth_enabled": false, "version": "..."},
   "paths": {"home": "...", "bundles": "...", "models": "..."},
-  "writable": ["mirror.enabled", "scheduler.idle_stop_seconds", "scheduler.max_loaded"]
+  "writable": ["mirror.enabled", "flashhub.license_code", "scheduler.idle_stop_seconds", "scheduler.max_loaded"]
 }
 ```
 
@@ -2117,12 +2118,14 @@ POST /api/v1/models/clean
 ```json
 {
   "mirror": {"enabled": true},
+  "flashhub": {"license_code": "FH-XXXX-XXXX-XXXX-XXXX"},
   "scheduler": {"idle_stop_seconds": 0, "max_loaded": 0}
 }
 ```
 
 - `scheduler.idle_stop_seconds`：0 关闭空闲停止，默认 600；保存在 `$FLASHCLI_HOME/flashserver/settings.json`。
 - `scheduler.max_loaded`：0 表示不限制槽位；调小不会停止正在运行的模型，只影响下一次启动。
+- `flashhub.license_code`：把运行时 License 覆盖值保存到 `$FLASHCLI_HOME/flashserver/settings.json`（权限 0600），并立即异步重新上报设备信息。它优先于 daemon 配置和 `FLASHCLI_LICENSE_CODE`；空字符串清除上报码并遮蔽这些回退值。`GET /api/v1/settings` 只返回 `flashhub.license_code_set` 和 `flashhub.license_code_masked`；完整 License 只能通过仅 loopback 可访问的 `GET /api/v1/device-info` 诊断载荷读取。
 - 其他 scheduler/server 字段只读，需修改 daemon 配置并重启。未知 section 或非可写字段返回 `400`。
 
 ### 7.8 系统、设备、调度与存储
@@ -2136,7 +2139,7 @@ POST /api/v1/models/clean
   近期遥测采样（`seconds` 10–900；`system/history` 是 GPU+CPU 别名）。
 - `GET /api/v1/resources`：调度准入视图（`gpu[]`、`loaded[]`、计数）。
 - `GET /api/v1/devices`：可见设备：NVIDIA GPU（`nvidia-smi`/NVML，含统一内存 SoC）、AMD GPU（native Linux 上的 `amd-smi`/`rocminfo`）、CPU、RAM、cgroup 限制与 `vram_headroom_mib`。设备 payload 带 `kind`（`cuda`/`rocm`/`cpu`）、`vendor`、`accel`、`unified_memory`。`unified_memory` 为 `true` 时（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU），设备的内存字段是共享宿主内存池（cgroup 裁剪后的 `MemTotal`/`MemAvailable`）的视图，不能与 CPU/RAM 行相加。AMD WSL 与原生 Windows 上的 AMD 设备不在范围。
-- `GET /api/v1/device-info`：loopback-only；返回设备身份（`device_id`、`gpu_model`、来源/类型）以及 flashserver 发给 FlashHub 的完整 device-report payload（含可选的 DMI 硬件 vendor/model/serial），供桌面 Settings → About 对话框使用。远程调用返回 `403`；推理请求和响应不会携带这些值。
+- `GET /api/v1/device-info`：loopback-only；返回设备身份（`device_id`、`gpu_model`、来源/类型）以及 flashserver 发给 FlashHub 的完整 device-report payload（含可选的 `license_code` 与 DMI 硬件 vendor/model/serial），供桌面 Settings → About 对话框使用。远程调用返回 `403`；推理请求和响应不会携带这些值。
 - `GET /api/v1/access/capabilities` 与 `POST /api/v1/access/check`：loopback-only，供桌面数据访问设置使用。`capabilities` 报告运行时服务账户以及 POSIX ACL 流程是否可用；`check` 报告该账户能否读写指定绝对路径且不会修改路径。路径不存在时返回 `200`，`readable: false` 并带原因。
 - `GET /api/v1/scheduler`：
 

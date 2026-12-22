@@ -78,7 +78,10 @@ Windows 和 Linux 安装包内置 `flashcli-desktop`（Rust + egui/eframe，不�
   不会写入日志。应用详情另有最近配置日志与「查看完整日志」。
 - **设置** —— 服务启停、开机启动、国内镜像、共享缓存清理、WSL 资源与防火墙端口、
   调度（空闲停止 `idle_stop_seconds`，0 关闭；最大驻留模型数 `max_loaded`，0 不限制，调小不会停止正在运行的模型）、
-  主题（`Ctrl+T`）、关于（设备信息弹窗、API 文档、本地控制台）。Linux 设置页还有
+  主题（`Ctrl+T`）、关于（设备信息弹窗、**License 设置**弹窗、API 文档、本地控制台）。
+  License 弹窗通过仅 loopback 的设备信息载荷读取当前生效的完整 License 码（支持复制），
+  通过 `PATCH /api/v1/settings`（`flashhub.license_code`）保存或清除并触发重新上报；
+  `GET /api/v1/settings` 本身只返回掩码尾号。Linux 设置页还有
   **数据访问**：授权运行时服务账户只读或读写整个用户目录或指定目录（首次启动对话框
   默认整个用户目录、读写）。
 

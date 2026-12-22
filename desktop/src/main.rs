@@ -589,6 +589,11 @@ enum Event {
     Settings(Value),
     DeviceInfo(Result<Value, String>),
     SchedulerSaved(Result<Value, String>),
+    LicenseLoaded(Result<String, String>),
+    LicenseSaved {
+        requested: String,
+        result: Result<Value, String>,
+    },
     Logs(Option<String>),
     LogLines(Vec<String>),
     LogsNote(String),
@@ -833,6 +838,17 @@ struct DeviceInfoState {
     data: Option<Value>,
 }
 
+/// State of the License dialog opened from Settings → About.
+#[derive(Clone, Default)]
+struct LicenseDialogState {
+    loading: bool,
+    saving: bool,
+    error: String,
+    license_code: String,
+    input: String,
+    note: Option<(String, bool)>,
+}
+
 pub struct App {
     rx: Receiver<Event>,
     tx: Sender<Event>,
@@ -890,6 +906,7 @@ pub struct App {
     cache_dialog: bool,
     cache_selected: HashSet<String>,
     device_info: Option<DeviceInfoState>,
+    license_dialog: Option<LicenseDialogState>,
     logs: String,
     logs_search: String,
     logs_busy: bool,
@@ -1020,6 +1037,7 @@ impl App {
             cache_dialog: false,
             cache_selected: HashSet::new(),
             device_info: None,
+            license_dialog: None,
             logs: String::new(),
             logs_search: String::new(),
             logs_busy: false,
@@ -1162,6 +1180,40 @@ impl App {
                         self.op_note = Some((format!("调度设置保存失败: {err}"), false, Instant::now()));
                     }
                 },
+                Event::LicenseLoaded(result) => {
+                    if let Some(state) = self.license_dialog.as_mut() {
+                        state.loading = false;
+                        match result {
+                            Ok(code) => {
+                                state.error.clear();
+                                state.license_code = code;
+                            }
+                            Err(err) => state.error = err,
+                        }
+                    }
+                }
+                Event::LicenseSaved { requested, result } => {
+                    if let Some(state) = self.license_dialog.as_mut() {
+                        state.saving = false;
+                        match result {
+                            Ok(_) => {
+                                state.license_code = requested;
+                                state.input.clear();
+                                state.note = Some((
+                                    if state.license_code.is_empty() {
+                                        "License 已清除，已触发重新上报".into()
+                                    } else {
+                                        "License 已保存，已触发重新上报".into()
+                                    },
+                                    true,
+                                ));
+                            }
+                            Err(err) => {
+                                state.note = Some((format!("License 保存失败：{err}"), false));
+                            }
+                        }
+                    }
+                }
                 Event::Logs(text) => {
                     match text {
                         Some(text) => self.logs = text,
@@ -5001,6 +5053,13 @@ impl App {
                             });
                             spawn_device_info(self.tx.clone(), ui.ctx().clone());
                         }
+                        if button(ui, "License 设置").clicked() {
+                            self.license_dialog = Some(LicenseDialogState {
+                                loading: true,
+                                ..Default::default()
+                            });
+                            spawn_load_license_dialog(self.tx.clone(), ui.ctx().clone());
+                        }
                         if button(ui, "API 文档").clicked() {
                             let _ = open_external(&format!("{}/docs", api_base()));
                         }
@@ -5530,6 +5589,12 @@ impl App {
                                 "cli_version",
                                 report["cli_version"].as_str().unwrap_or("-"),
                             );
+                            if let Some(license) = report["license_code"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                            {
+                                kv(ui, "License 码", license);
+                            }
                             if let Some(hardware) = report["hardware"].as_object() {
                                 kv(
                                     ui,
@@ -5623,6 +5688,162 @@ impl App {
         }
         if close {
             self.device_info = None;
+        }
+    }
+
+    fn show_license_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.license_dialog.clone() else {
+            return;
+        };
+        let dark = ctx.style().visuals.dark_mode;
+        let mut close = false;
+        let mut reload = false;
+        let mut save_requested: Option<String> = None;
+        let mut clear_requested = false;
+        modal_backdrop(ctx, dark, &mut close);
+        egui::Window::new("license_dialog")
+            .title_bar(false)
+            .order(egui::Order::Foreground)
+            .frame(dialog_frame(dark))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .collapsible(false)
+            .resizable(false)
+            .max_width(dialog_max_width(ctx))
+            .max_height(dialog_max_height(ctx))
+            .constrain_to(ctx.screen_rect().shrink(16.0))
+            .show(ctx, |ui| {
+                ui.set_width(dialog_width(ui.ctx(), 620.0));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("License 设置").size(16.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if close_button(ui).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "License 码由 FlashHub 运行时分组在「License 生成与管理」中生成，一码一机；保存后立即重新上报设备信息并优先绑定到该 License 所属分组。",
+                    )
+                    .weak()
+                    .small(),
+                );
+                ui.add_space(8.0);
+                if state.loading {
+                    ui.horizontal(|ui| {
+                        busy_spinner(ui, 14.0);
+                        ui.label("正在读取当前 License…");
+                    });
+                } else if !state.error.is_empty() {
+                    ui.colored_label(red(ui), &state.error);
+                    if button(ui, "重试").clicked() {
+                        reload = true;
+                    }
+                } else {
+                    ui.label(egui::RichText::new("当前 License").small().strong().weak());
+                    ui.add_space(4.0);
+                    if state.license_code.is_empty() {
+                        ui.label(egui::RichText::new("未设置").weak());
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&state.license_code)
+                                        .monospace()
+                                        .size(12.5),
+                                )
+                                .selectable(true)
+                                .wrap(),
+                            );
+                            copy_button(
+                                ui,
+                                "copy-license-code",
+                                "复制",
+                                &state.license_code,
+                                "复制完整 License 码",
+                            );
+                        });
+                    }
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("设置新 License")
+                            .small()
+                            .strong()
+                            .weak(),
+                    );
+                    ui.add_space(4.0);
+                    let can_edit = !state.saving;
+                    ui.add_enabled(
+                        can_edit,
+                        egui::TextEdit::singleline(&mut state.input)
+                            .hint_text("FH-XXXX-XXXX-XXXX-XXXX")
+                            .desired_width(360.0),
+                    );
+                    ui.add_space(6.0);
+                    let new_code = state.input.trim().to_string();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                can_edit && !new_code.is_empty(),
+                                egui::Button::new("保存并上报"),
+                            )
+                            .clicked()
+                        {
+                            save_requested = Some(new_code.clone());
+                        }
+                        if !state.license_code.is_empty()
+                            && ui
+                                .add_enabled(can_edit, egui::Button::new("清除 License"))
+                                .clicked()
+                        {
+                            clear_requested = true;
+                        }
+                        if state.saving {
+                            busy_spinner(ui, 14.0);
+                            ui.label("正在保存…");
+                        }
+                    });
+                    if let Some((message, ok)) = &state.note {
+                        ui.add_space(4.0);
+                        ui.colored_label(if *ok { green(ui) } else { red(ui) }, message);
+                    }
+                }
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if button(ui, "刷新").clicked() {
+                        reload = true;
+                    }
+                    if button(ui, "关闭").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if reload {
+            self.license_dialog = Some(LicenseDialogState {
+                loading: true,
+                ..Default::default()
+            });
+            spawn_load_license_dialog(self.tx.clone(), ctx.clone());
+            return;
+        }
+        if let Some(code) = save_requested {
+            state.saving = true;
+            state.note = None;
+            spawn_set_license_code(self.tx.clone(), ctx.clone(), code);
+        } else if clear_requested {
+            state.saving = true;
+            state.note = None;
+            spawn_set_license_code(self.tx.clone(), ctx.clone(), String::new());
+        }
+        if close {
+            self.license_dialog = None;
+        } else {
+            self.license_dialog = Some(state);
         }
     }
 
@@ -6717,6 +6938,7 @@ impl eframe::App for App {
 
         self.show_use_dialog(ctx);
         self.show_device_info_dialog(ctx);
+        self.show_license_dialog(ctx);
         self.show_cache_dialog(ctx);
         self.show_options_dialog(ctx);
         self.show_app_install_dialog(ctx);
@@ -9408,6 +9630,28 @@ fn spawn_patch_scheduler(
     });
 }
 
+fn spawn_set_license_code(tx: Sender<Event>, ctx: egui::Context, code: String) {
+    std::thread::spawn(move || {
+        let requested = code.trim().to_string();
+        let body = license_settings_body(&requested);
+        let result = patch_json_timeout("/api/v1/settings", &body, 20);
+        let _ = tx.send(Event::LicenseSaved { requested, result });
+        ctx.request_repaint();
+    });
+}
+
+fn license_settings_body(code: &str) -> Value {
+    serde_json::json!({ "flashhub": { "license_code": code.trim() } })
+}
+
+fn parse_license_code(v: &Value) -> String {
+    v["flashhub_report"]["license_code"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
 fn parse_idle_stop(v: &Value) -> String {
     v["scheduler"]["idle_stop_seconds"]
         .as_i64()
@@ -9432,31 +9676,43 @@ fn spawn_health(tx: Sender<Event>, ctx: egui::Context) {
 
 fn spawn_device_info(tx: Sender<Event>, ctx: egui::Context) {
     std::thread::spawn(move || {
-        let agent = agent_builder()
-            .timeout(Duration::from_secs(10))
-            .build();
-        let result = match agent
-            .get(&format!("{}/api/v1/device-info", api_base()))
-            .call()
-        {
-            Ok(resp) => resp
-                .into_json::<Value>()
-                .map_err(|e| format!("解析设备信息失败：{e}")),
-            Err(ureq::Error::Status(code, resp)) => {
-                let detail = resp
-                    .into_string()
-                    .ok()
-                    .map(|text| text.trim().to_string())
-                    .filter(|text| !text.is_empty());
-                Err(match (code, detail) {
-                    (403, Some(detail)) => format!("设备信息仅允许本机访问（HTTP 403）：{detail}"),
-                    (_, Some(detail)) => format!("读取设备信息失败（HTTP {code}）：{detail}"),
-                    (_, None) => format!("读取设备信息失败（HTTP {code}）"),
-                })
-            }
-            Err(err) => Err(format!("无法连接 flashserver：{err}")),
-        };
+        let result = fetch_device_info();
         let _ = tx.send(Event::DeviceInfo(result));
+        ctx.request_repaint();
+    });
+}
+
+fn fetch_device_info() -> Result<Value, String> {
+    let agent = agent_builder()
+        .timeout(Duration::from_secs(10))
+        .build();
+    match agent
+        .get(&format!("{}/api/v1/device-info", api_base()))
+        .call()
+    {
+        Ok(resp) => resp
+            .into_json::<Value>()
+            .map_err(|e| format!("解析设备信息失败：{e}")),
+        Err(ureq::Error::Status(code, resp)) => {
+            let detail = resp
+                .into_string()
+                .ok()
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty());
+            Err(match (code, detail) {
+                (403, Some(detail)) => format!("设备信息仅允许本机访问（HTTP 403）：{detail}"),
+                (_, Some(detail)) => format!("读取设备信息失败（HTTP {code}）：{detail}"),
+                (_, None) => format!("读取设备信息失败（HTTP {code}）"),
+            })
+        }
+        Err(err) => Err(format!("无法连接 flashserver：{err}")),
+    }
+}
+
+fn spawn_load_license_dialog(tx: Sender<Event>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let result = fetch_device_info().map(|value| parse_license_code(&value));
+        let _ = tx.send(Event::LicenseLoaded(result));
         ctx.request_repaint();
     });
 }

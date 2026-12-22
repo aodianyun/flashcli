@@ -224,12 +224,15 @@ func (c *Client) GetModel(ctx context.Context, namespace, model, version, repo, 
 	return out, nil
 }
 
-// DeviceReport is the PUT /devices/{device_id} payload. Hardware fields are
-// optional; FlashHub only accepts them as a pair (vendor + model).
+// DeviceReport is the PUT /devices/{device_id} payload. GPUModel and Hardware
+// are optional; FlashHub only accepts hardware as a pair (vendor + model).
+// LicenseCode is optional and, when valid, binds the device to the license's
+// runtime group ahead of the machine-model and GPU-tag matches.
 type DeviceReport struct {
 	GPUModel       string
 	DeviceName     string
 	CLIVersion     string
+	LicenseCode    string
 	HardwareVendor string
 	HardwareModel  string
 	HardwareSerial string
@@ -248,6 +251,9 @@ func (r DeviceReport) Payload() map[string]any {
 	}
 	if v := strings.TrimSpace(r.CLIVersion); v != "" {
 		body["cli_version"] = v
+	}
+	if v := strings.TrimSpace(r.LicenseCode); v != "" {
+		body["license_code"] = v
 	}
 	vendor := strings.TrimSpace(r.HardwareVendor)
 	model := strings.TrimSpace(r.HardwareModel)

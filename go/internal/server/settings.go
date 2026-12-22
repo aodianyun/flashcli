@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/mirror"
@@ -39,6 +41,28 @@ func (s *Server) effectiveIdleStopSeconds() int {
 	return 600
 }
 
+func maskLicenseCode(code string) string {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return ""
+	}
+	runes := []rune(code)
+	if len(runes) <= 4 {
+		return "****"
+	}
+	return "****" + string(runes[len(runes)-4:])
+}
+
+// flashhubSettingsState exposes only whether a License is active and its
+// masked tail. The full code remains in the loopback-only device-info payload.
+func (s *Server) flashhubSettingsState() map[string]any {
+	code := s.licenseCode()
+	return map[string]any{
+		"license_code_set":    code != "",
+		"license_code_masked": maskLicenseCode(code),
+	}
+}
+
 // settingsPayload is the read model for GET /api/v1/settings. Only fields
 // listed in `writable` may be changed through PATCH; the rest are effective
 // values from the daemon config and process environment.
@@ -50,7 +74,8 @@ func (s *Server) settingsPayload() map[string]any {
 		_, maxLoaded = s.Manager.Slots()
 	}
 	return map[string]any{
-		"mirror": mirrorState(),
+		"mirror":   mirrorState(),
+		"flashhub": s.flashhubSettingsState(),
 		"scheduler": map[string]any{
 			"vram_headroom_mib":              s.vramHeadroomMiB(),
 			"max_loaded":                     maxLoaded,
@@ -79,7 +104,7 @@ func (s *Server) settingsPayload() map[string]any {
 			"bundles": paths.Bundles(),
 			"models":  paths.Models(),
 		},
-		"writable": []string{"mirror.enabled", "scheduler.idle_stop_seconds", "scheduler.max_loaded"},
+		"writable": []string{"mirror.enabled", "flashhub.license_code", "scheduler.idle_stop_seconds", "scheduler.max_loaded"},
 	}
 }
 
@@ -89,14 +114,16 @@ func (s *Server) getSettings(w http.ResponseWriter, _ *http.Request) {
 
 // patchSettings serves PATCH /api/v1/settings. The body is a partial typed
 // object; unknown or read-only sections are rejected instead of silently
-// ignored. Hot-writable fields: mirror.enabled, scheduler.idle_stop_seconds
-// (0 disables idle stop) and scheduler.max_loaded (0 = no slot limit).
+// ignored. Hot-writable fields: mirror.enabled, flashhub.license_code,
+// scheduler.idle_stop_seconds (0 disables idle stop) and scheduler.max_loaded
+// (0 = no slot limit).
 func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Mirror *struct {
 			Enabled *bool `json:"enabled"`
 		} `json:"mirror"`
 		Scheduler json.RawMessage `json:"scheduler"`
+		Flashhub  json.RawMessage `json:"flashhub"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -108,6 +135,8 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 	maxLoaded := 0
 	hasIdle := false
 	hasMaxLoaded := false
+	hasLicense := false
+	licenseCode := ""
 	if len(req.Scheduler) > 0 {
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(req.Scheduler, &raw); err != nil {
@@ -149,6 +178,38 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 		changed = true
 	}
 
+	if len(req.Flashhub) > 0 {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(req.Flashhub, &raw); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		for key := range raw {
+			if key != "license_code" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error": "only flashhub.license_code is writable",
+				})
+				return
+			}
+		}
+		value, ok := raw["license_code"]
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error": "send flashhub.license_code",
+			})
+			return
+		}
+		if err := json.Unmarshal(value, &licenseCode); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error": "license_code must be a string",
+			})
+			return
+		}
+		licenseCode = strings.TrimSpace(licenseCode)
+		hasLicense = true
+		changed = true
+	}
+
 	if req.Mirror != nil && req.Mirror.Enabled != nil {
 		if err := mirror.SetEnabled(*req.Mirror.Enabled); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
@@ -159,7 +220,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 
 	if !changed {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": "no writable setting: send mirror.enabled and/or scheduler.idle_stop_seconds/scheduler.max_loaded",
+			"error": "no writable setting: send mirror.enabled, flashhub.license_code and/or scheduler.idle_stop_seconds/scheduler.max_loaded",
 		})
 		return
 	}
@@ -181,7 +242,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 			s.Manager.SetMaxLoaded(maxLoaded)
 		}
 	}
-	if hasIdle || hasMaxLoaded {
+	if hasIdle || hasMaxLoaded || hasLicense {
 		override, _ := loadSettingsOverride()
 		if hasIdle {
 			override.IdleStopSeconds = &idle
@@ -189,10 +250,19 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 		if hasMaxLoaded {
 			override.MaxLoaded = &maxLoaded
 		}
+		if hasLicense {
+			override.LicenseCode = &licenseCode
+		}
 		if err := saveSettingsOverride(override); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+	}
+	if hasLicense {
+		s.setRuntimeLicenseCode(licenseCode)
+		// Push the new binding immediately through the same asynchronous,
+		// non-blocking path used at startup. The setting is already persisted.
+		go s.reportDevice(context.Background())
 	}
 
 	writeJSON(w, http.StatusOK, s.settingsPayload())
