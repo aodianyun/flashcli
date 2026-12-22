@@ -809,6 +809,12 @@ func TestSettingsAPI(t *testing.T) {
 	if rec := call(http.MethodPatch, `{"flashhub":{"license_code":12}}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("PATCH non-string license_code status = %d, want 400", rec.Code)
 	}
+	if rec := call(http.MethodPatch, `{"flashhub":{"license_code":null}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH null license_code status = %d, want 400", rec.Code)
+	}
+	if got := s.licenseCode(); got != "FH-RUNTIME-0001" {
+		t.Fatalf("null license_code changed the active code to %q", got)
+	}
 	if rec := call(http.MethodPatch, `{"flashhub":{"other":"x"}}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("PATCH unknown flashhub field status = %d, want 400", rec.Code)
 	}

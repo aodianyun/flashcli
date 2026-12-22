@@ -199,6 +199,12 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		if strings.TrimSpace(string(value)) == "null" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error": "license_code must be a string",
+			})
+			return
+		}
 		if err := json.Unmarshal(value, &licenseCode); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{
 				"error": "license_code must be a string",

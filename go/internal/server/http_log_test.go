@@ -56,6 +56,24 @@ func TestRequestLogRedactsSecrets(t *testing.T) {
 		t.Fatalf("redaction marker missing: %q", text)
 	}
 
+	// PATCH settings must redact the license code before the request body is
+	// persisted to the service log or exposed through the logs UI.
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	t.Setenv("FLASHCLI_LICENSE_CODE", "")
+	s = &Server{Source: fakeSource{}}
+	req = httptest.NewRequest(http.MethodPatch, "/api/v1/settings",
+		strings.NewReader(`{"flashhub":{"license_code":"FH-SUPER-SECRET-0001"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	text = strings.Join(serverLogLines(40), "\n")
+	if strings.Contains(text, "FH-SUPER-SECRET-0001") {
+		t.Fatalf("license code leaked into the log: %q", text)
+	}
+	if !strings.Contains(text, `"license_code":"***"`) {
+		t.Fatalf("license code redaction marker missing: %q", text)
+	}
+
 	// Status/log polling must not fill the service log.
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
 	rec = httptest.NewRecorder()
