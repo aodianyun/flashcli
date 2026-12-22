@@ -14,7 +14,7 @@ if (-not $vc) {
 }
 
 if ($Restart) {
-    Stop-VM -Name $VMName -Force -ErrorAction SilentlyContinue
+    Stop-VM -Name $VMName -TurnOff -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
     Start-VM -Name $VMName
     Start-Sleep -Seconds 2

@@ -258,7 +258,7 @@ foreach ($name in $selected) {
 }
 
 if (-not $KeepRunning) {
-    Stop-VM -Name $VMName -Force -ErrorAction SilentlyContinue
+    Stop-VM -Name $VMName -TurnOff -Force -ErrorAction SilentlyContinue
 }
 
 $results | Format-Table -AutoSize | Out-String

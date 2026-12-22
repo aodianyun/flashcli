@@ -115,7 +115,7 @@ function Stop-GuestVM {
             return
         }
         if ($state -eq 'Running' -or $state -eq 'Paused') {
-            try { Stop-VM -Name $VMName -Force -ErrorAction Stop } catch {
+            try { Stop-VM -Name $VMName -TurnOff -Force -ErrorAction Stop } catch {
                 # The VM can be in a transient Starting/Stopping state; retry.
             }
         }

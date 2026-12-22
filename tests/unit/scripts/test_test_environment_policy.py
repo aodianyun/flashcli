@@ -89,6 +89,8 @@ def test_windows_package_builds_both_installer_flavors() -> None:
     assert "windows-wsl-package.json" in text
     assert "clean-no-wsl-v3" in text
     assert "wsl-ready-logon" in text
+    smoke_driver = _read("tests/release/windows-vm/scripts/run-installer-smoke.ps1")
+    assert "Stop-VM -Name $VMName -TurnOff -Force" in smoke_driver
     assert "native Windows installer smoke requires FLASHCLI_WINDOWS_INSTALL_SMOKE_VM" in text
     smoke = _read("tests/release/windows-vm/scenarios/11-installer-smoke.ps1")
     assert "$flavor -eq 'native'" in smoke
