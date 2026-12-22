@@ -268,8 +268,6 @@ When a Linux variant is selected explicitly or by `release`, the runner forwards
 PyPI/proxy/HuggingFace and test-timeout variables into WSL; path-valued variables
 (`FLASHCLI_ACCEPTANCE_HOME`, `FLASHCLI_TEST_PY312`, `FLASHRT_INCLUDE_DIRS`) must
 already be WSL paths. The distro's own `~/.flashcli/mirror.env` also applies.
-`FLASHCLI_TEST_WSL_DISABLE=1` forces native execution for debugging; it does not
-turn a missing Windows variant into a pass.
 
 `scripts/verify_e2e.sh` is a compatibility wrapper:
 

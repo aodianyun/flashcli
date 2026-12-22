@@ -102,20 +102,22 @@ is downloaded and executed, `.deb`/`.rpm` are installed through `pkexec`;
 
 ## Run / package
 
-- The Windows installer is produced by `scripts/build_windows_package.ps1` (client + Go assets + Inno Setup) and copies the binary to `{app}\flashcli-desktop.exe`, then opens it after installation.
+- Both Windows installers (native default and WSL) are produced by `scripts/build_windows_package.ps1` (client + Go assets + Inno Setup) and copy the binary to `{app}\flashcli-desktop.exe`, then open it after installation.
 - Install the Linux UI `.deb` (it brings the shared runtime) or run the built binary directly and add `desktop/linux/flashcli-desktop.desktop` to your launcher.
 - The Windows client looks for `flashserver-setup.exe` in `payload\flashserver-setup.exe`, `..\payload\flashserver-setup.exe` or next to itself; `FLASHSERVER_SETUP_BIN` overrides the path.
 - Service control is platform-specific. The desktop first uses the per-user
   local Agent (`%LOCALAPPDATA%\flashcli-desktop\agent\control.json` on Windows,
   `/run/flashcli/control.json` on Linux), re-reading the endpoint because the
   port and token rotate on every Agent restart; it retries briefly on a connection
-  failure or `401`. On Windows the stop checkbox is forwarded as
+  failure or `401`. On native Windows it falls back to
+  `flashserver-setup --backend native --start-service/--stop-service` and
+  `--enable-autostart/--disable-autostart`. On the Windows + WSL flavor the stop checkbox is forwarded as
   `POST /v1/runtime/stop {"close_wsl":true|false}`; stopping always ends the
   keepalive, and only `close_wsl` terminates the distro. When the Agent is
   unavailable it falls back to `wsl.exe -d <distro> -u root systemctl ...` on
-  Windows or `systemctl` through `pkexec` on Linux, and to
+  the WSL flavor or `systemctl` through `pkexec` on Linux, and to
   `flashserver-setup --enable-autostart/--disable-autostart` for auto-start;
-  only that direct fallback runs `wsl --terminate` itself. Long operations use a
+  only the WSL direct fallback runs `wsl --terminate` itself. Long operations use a
   modal progress overlay plus a result toast; the elevated console is hidden.
 - Settings live in `%LOCALAPPDATA%\flashcli-desktop\settings.json` on Windows and `~/.config/flashcli-desktop/settings.json` on Linux (theme; Windows also stores `wsl_ports`/`stop_wsl`); a UTF-8 BOM is tolerated.
 

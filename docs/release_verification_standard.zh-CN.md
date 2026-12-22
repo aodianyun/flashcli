@@ -374,7 +374,7 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 
 9. **检查**发布的安装包/包名称与 SHA256，以及两个平台上的
    `flashcli-linux-{amd64,arm64}`、`flashcli-windows-amd64.exe`、Linux 桌面 `.deb`/embed 包、
-   Windows 桌面安装包和 Windows embed zip 是否齐全。
+   Windows 原生与 WSL 安装包以及 Windows embed zip 是否齐全。
 
 ## 5. Release notes 规范
 
@@ -468,8 +468,8 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
       `skipped=0`；任何 `--skip-gpu` 豁免都是显式的并已记录，没有当作 GPU 证据。
 - [ ] tag `v<version>` 存在于发布 commit 并已推送。
 - [ ] GitHub 和 Gitee 都有完整 CLI（`flashcli-linux-{amd64,arm64}` 和
-      `flashcli-windows-amd64.exe`）、Linux 桌面 `.deb`/embed 包和 Windows 桌面安装包/
-      embed zip。
+      `flashcli-windows-amd64.exe`）、Linux 桌面 `.deb`/embed 包、Windows 原生与 WSL
+      安装包和 Windows embed zip。
 - [ ] Linux 包由发布 commit 上的 `install_smoke` Linux 变体在 Ubuntu 22.04 构建；
       `dist/linux-package.json` 和 `dist/linux-package-arm64.json` 的 SHA256 与之一致，
       并按需记录 `install_smoke`。

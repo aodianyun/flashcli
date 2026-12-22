@@ -340,9 +340,10 @@ Profile 角色：
 | `dev` | 快速 unit/contract 套件 | linux 与 windows；共享测试在两个平台都原生运行 |
 | `pr` | dev + 使用真实 dev 二进制的 integration | fixture 可移植的 linux 与 windows；剩余 Linux-only fixture 必须移植或由平台专属模块拥有 |
 | `heavy` | dev/pr + gateway/bundle E2E 与真实 Python infer | linux 与 windows；Windows 包含原生 Python infer E2E（`e2e/windows`） |
-| `gateway` | 网关模块 profile | 当前未声明 Windows 变体；原生 Windows gateway/server 测试在 Windows `dev`/`pr`/`heavy`/`gate` 变体中通过 `internal/server/...` 运行 |
+| `gateway` | 网关模块 profile | linux 与 windows；共享 gateway/server 测试在两个宿主原生运行 |
 | `scheduler` | 调度模块 profile | linux：真实 GPU 矩阵；windows：原生覆盖率门禁 + 真实 Windows daemon/模型矩阵（`tests/e2e/scheduler/scheduler_windows.py`：预加载、跨模型驱逐、子进程崩溃恢复、空闲停止/重启） |
-| `runtime`、`flashrt`、`flashhub`、`github` | 领域/模块 profile | 只有存在真实原生支持时才声明变体；未声明 Windows 变体时 preflight 直接失败 |
+| `runtime`、`flashhub`、`github` | 领域/模块 profile | linux 与 windows |
+| `flashrt` | 运行时矩阵 profile | 仅 linux |
 | `desktop` | 桌面模块 | linux：`cargo test`；windows：`cargo test` + 真实 Windows UI Automation；声明的 GPU 默认必需，只能用 `--skip-gpu` 显式豁免 |
 | `gate` | 发布正确性门禁 | linux 与 windows；共享测试在两个 OS 各自原生运行；默认要求 GPU block |
 | `install_smoke` | 打包 + 真实安装/启动 smoke | linux 与 windows；按平台要求 root/admin |

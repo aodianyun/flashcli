@@ -67,8 +67,8 @@ bash scripts/build_release.sh --collect-only
 powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
 ```
 
-脚本使用 WSL 完成 Linux 包/安装冒烟（Ubuntu-22.04 构建发行版提供安装包基线，
-`flashserver_test_ubuntu24` 做隔离的 Linux 冒烟）。构建发行版必须存在；请创建/导入它，
+脚本使用 WSL 完成 Linux 包/安装冒烟（专用的 Ubuntu-22.04 一次性发行版同时提供
+安装包基线和隔离的 Linux 冒烟，默认 `flashserver_test_ubuntu22`）。该发行版必须存在；请创建/导入它，
 或传 `-BuildDistro`。只有明确发布部分包时才使用 `-SkipWindows` 或 `-SkipLinux`。
 Windows 安装器冒烟仅允许 clean VM：运行 `install_smoke`/`release` 前设置
 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD`。默认验证两种形态：原生安装器使用

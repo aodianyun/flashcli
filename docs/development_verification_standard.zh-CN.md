@@ -240,8 +240,7 @@ Windows 上 profile 默认运行原生 Windows 变体。只有传 `--with-wsl`�
 当显式选择 Linux 变体或由 `release` 选中时，runner 会把 PyPI/代理/HuggingFace 和
 测试超时变量转发进 WSL；路径类变量（`FLASHCLI_ACCEPTANCE_HOME`、
 `FLASHCLI_TEST_PY312`、`FLASHRT_INCLUDE_DIRS`）必须已经是 WSL 路径。发行版内的
-`~/.flashcli/mirror.env` 同样生效。`FLASHCLI_TEST_WSL_DISABLE=1` 强制原生执行用于
-调试，但不会把缺失的 Windows 变体变成通过。
+`~/.flashcli/mirror.env` 同样生效。
 
 `scripts/verify_e2e.sh` 是兼容包装：
 
