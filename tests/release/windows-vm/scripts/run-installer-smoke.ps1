@@ -202,7 +202,7 @@ catch {
 finally {
     try {
         if ((Get-VM -Name $VMName -ErrorAction SilentlyContinue).State -ne 'Off') {
-            Stop-VM -Name $VMName -Force -ErrorAction SilentlyContinue
+            Stop-VM -Name $VMName -TurnOff -Force -ErrorAction SilentlyContinue
             $deadline = (Get-Date).AddMinutes(5)
             while ((Get-VM -Name $VMName).State -ne 'Off') {
                 if ((Get-Date) -gt $deadline) { throw "VM $VMName did not stop" }
