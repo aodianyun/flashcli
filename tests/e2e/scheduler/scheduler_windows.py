@@ -274,7 +274,9 @@ def start_daemon(name: str, overrides: dict | None = None) -> subprocess.Popen:
         except Exception:
             pass
         time.sleep(0.25)
-    raise RuntimeError(f"daemon health timeout: {_log_tail(log_path)}")
+    log_text = _log_tail(log_path)
+    stop_daemon(proc)
+    raise RuntimeError(f"daemon health timeout: {log_text}")
 
 
 def stop_daemon(proc: subprocess.Popen | None) -> None:
