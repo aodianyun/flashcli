@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 
 def _cuda_tag_from_env() -> str | None:
@@ -41,13 +42,41 @@ def torch_index_for_cuda_tag(cuda_tag: str) -> str:
     return "cu124"
 
 
+def _nvidia_smi_path(system: str | None = None) -> str | None:
+    found = shutil.which("nvidia-smi")
+    if found:
+        return found
+    if (platform.system() if system is None else system) == "Windows":
+        for base in (
+            os.environ.get("SystemRoot", "").strip(),
+            r"C:\Windows",
+        ):
+            if not base:
+                continue
+            candidate = Path(base) / "System32" / "nvidia-smi.exe"
+            if candidate.is_file():
+                return str(candidate)
+        return None
+    wsl = Path("/usr/lib/wsl/lib/nvidia-smi")
+    return str(wsl) if wsl.is_file() else None
+
+
+def _parse_cuda_banner(text: str) -> tuple[int, int] | None:
+    for key in ("CUDA UMD Version:", "CUDA Version:"):
+        match = re.search(re.escape(key) + r"\s*([0-9]+)\.([0-9]+)", text)
+        if match:
+            return int(match.group(1)), int(match.group(2))
+    return None
+
+
 def detect_cuda_tag_from_nvidia_smi() -> str | None:
     """Map driver-reported max CUDA (nvidia-smi banner) to runtime cuda_tag."""
-    if shutil.which("nvidia-smi") is None:
+    smi = _nvidia_smi_path()
+    if smi is None:
         return None
     try:
         out = subprocess.run(
-            ["nvidia-smi"],
+            [smi],
             capture_output=True,
             text=True,
             check=True,
@@ -55,10 +84,10 @@ def detect_cuda_tag_from_nvidia_smi() -> str | None:
         )
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return None
-    match = re.search(r"CUDA Version:\s*([0-9]+)\.([0-9]+)", out.stdout)
-    if not match:
+    parsed = _parse_cuda_banner(out.stdout or "")
+    if parsed is None:
         return None
-    major, minor = int(match.group(1)), int(match.group(2))
+    major, minor = parsed
     if major >= 13:
         return "130"
     if major == 12:
@@ -100,12 +129,13 @@ def detect_cuda_tag_from_nvcc() -> str | None:
 
 
 def detect_gpu() -> GpuInfo | None:
-    if shutil.which("nvidia-smi") is None:
+    smi = _nvidia_smi_path()
+    if smi is None:
         return None
     try:
         out = subprocess.run(
             [
-                "nvidia-smi",
+                smi,
                 "--query-gpu=name,compute_cap,driver_version",
                 "--format=csv,noheader",
             ],
@@ -133,10 +163,10 @@ def detect_gpu() -> GpuInfo | None:
         cuda_tag = detect_cuda_tag_from_nvidia_smi()
     if cuda_tag is None:
         cuda_tag = "128" if sm in ("120", "110") else "124"
-    arch = platform.machine()
-    if arch == "aarch64":
+    arch = platform.machine().lower()
+    if arch in ("aarch64", "arm64"):
         arch = "aarch64"
-    elif arch in ("x86_64", "AMD64"):
+    elif arch in ("x86_64", "amd64"):
         arch = "x86_64"
     return GpuInfo(
         sm=sm,
@@ -156,10 +186,10 @@ def detect_gpu_or_raise() -> GpuInfo:
             "No NVIDIA GPU detected (nvidia-smi unavailable). "
             "Model bundles require a CUDA GPU for inference."
         )
-    if info.os_name != "linux":
+    if info.os_name not in ("linux", "windows"):
         raise RuntimeError(
             f"Unsupported OS for flashcli: {info.os_name!r} "
-            "(v1 targets linux only)."
+            "(supported: linux, windows)."
         )
     return info
 

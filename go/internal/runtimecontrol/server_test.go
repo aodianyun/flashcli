@@ -37,6 +37,7 @@ type fakeAdapter struct {
 	autostartSet    *bool
 	closeHostCalls  int
 	closeHostErr    error
+	startIfEnabled  int
 }
 
 func (f *fakeAdapter) Installed(context.Context) (bool, error) {
@@ -79,6 +80,23 @@ func (f *fakeAdapter) Restart(context.Context) error {
 	f.restarted++
 	if f.restartErr != nil {
 		return f.restartErr
+	}
+	f.active = true
+	return nil
+}
+
+// StartIfEnabled mirrors the common adapter contract for the shared server
+// tests: start only when installed and autostart is enabled.
+func (f *fakeAdapter) StartIfEnabled(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startIfEnabled++
+	if !f.installed || !f.autostart {
+		return nil
+	}
+	f.started++
+	if f.startErr != nil {
+		return f.startErr
 	}
 	f.active = true
 	return nil

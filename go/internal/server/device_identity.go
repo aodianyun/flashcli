@@ -99,10 +99,14 @@ func (s *Server) deviceQueryID(ctx context.Context) string {
 // FlashHub can classify the device consistently. The device_id derivation still
 // uses the normalized CPU model, so this does not change an existing identity.
 func reportModel(identity deviceIdentity) string {
+	return reportModelFor(identity, runtime.GOOS, runtime.GOARCH)
+}
+
+func reportModelFor(identity deviceIdentity, goos, goarch string) string {
 	if identity.GPUModel != "" {
 		return identity.GPUModel
 	}
-	return preflight.HostEnvKeyFor("", "", "")
+	return preflight.HostEnvKeyForOS("", "", goos, goarch, "")
 }
 
 // deviceReport builds the payload published to FlashHub for this identity.

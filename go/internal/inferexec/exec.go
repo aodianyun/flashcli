@@ -3,8 +3,8 @@
 package inferexec
 
 import (
+	"runtime"
 	"strings"
-	"syscall"
 )
 
 // BuildArgv returns the infer command:
@@ -27,12 +27,7 @@ func BuildEnv(base []string, runtimeID, bundleRoot, venvRoot string) []string {
 		if i := strings.IndexByte(kv, '='); i >= 0 {
 			key = kv[:i]
 		}
-		switch key {
-		case "PYTHONPATH", "PYTHONSAFEPATH",
-			"HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_DATASETS_OFFLINE",
-			"FLASHCLI_IN_BUNDLE_VENV", "FLASHCLI_RUNTIME_ID", "FLASHCLI_BUNDLE_ROOT",
-			"FLASHCLI_STARTUP_T0_MS", "VIRTUAL_ENV",
-			"FLASHCLI_CACHE_DIR", "FLASHCLI_CACHE_CAPACITY_BYTES":
+		if isStrippedEnvKey(key) {
 			continue
 		}
 		env = append(env, kv)
@@ -49,7 +44,36 @@ func BuildEnv(base []string, runtimeID, bundleRoot, venvRoot string) []string {
 	return env
 }
 
-// Exec replaces the current process with the infer interpreter.
-func Exec(python string, argv, env []string) error {
-	return syscall.Exec(python, argv, env)
+// strippedEnvKeys are per-launch values the host owns. Windows environment
+// variable names are case-insensitive, so comparison uses EqualFold there.
+var strippedEnvKeys = map[string]bool{
+	"PYTHONPATH":                    true,
+	"PYTHONSAFEPATH":                true,
+	"PYTHONHOME":                    true,
+	"PYTHONSTARTUP":                 true,
+	"PYTHONUSERBASE":                true,
+	"HF_HUB_OFFLINE":                true,
+	"TRANSFORMERS_OFFLINE":          true,
+	"HF_DATASETS_OFFLINE":           true,
+	"FLASHCLI_IN_BUNDLE_VENV":       true,
+	"FLASHCLI_RUNTIME_ID":           true,
+	"FLASHCLI_BUNDLE_ROOT":          true,
+	"FLASHCLI_STARTUP_T0_MS":        true,
+	"VIRTUAL_ENV":                   true,
+	"FLASHCLI_CACHE_DIR":            true,
+	"FLASHCLI_CACHE_CAPACITY_BYTES": true,
+}
+
+func isStrippedEnvKey(key string) bool { return isStrippedEnvKeyFor(runtime.GOOS, key) }
+
+func isStrippedEnvKeyFor(goos, key string) bool {
+	if goos == "windows" {
+		for k := range strippedEnvKeys {
+			if strings.EqualFold(key, k) {
+				return true
+			}
+		}
+		return false
+	}
+	return strippedEnvKeys[key]
 }

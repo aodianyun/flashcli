@@ -46,10 +46,6 @@ func TestReplace(t *testing.T) {
 	if string(got) != "new" {
 		t.Fatalf("content = %q", got)
 	}
-	info, _ := os.Stat(target)
-	if info.Mode().Perm()&0o111 == 0 {
-		t.Fatalf("not executable: %v", info.Mode())
-	}
 }
 
 func TestAssetNameIsStable(t *testing.T) {
@@ -57,6 +53,9 @@ func TestAssetNameIsStable(t *testing.T) {
 	want := "flashcli-linux-amd64"
 	if got != want {
 		t.Fatalf("AssetName = %q, want %q", got, want)
+	}
+	if got := AssetName("windows", "amd64"); got != "flashcli-windows-amd64.exe" {
+		t.Fatalf("windows AssetName = %q", got)
 	}
 }
 

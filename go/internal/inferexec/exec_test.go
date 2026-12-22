@@ -18,6 +18,8 @@ func TestBuildEnvStripsAndSets(t *testing.T) {
 		"PATH=/usr/bin",
 		"PYTHONPATH=/host/src",
 		"PYTHONSAFEPATH=1",
+		"PYTHONHOME=/host/python",
+		"PYTHONSTARTUP=/host/startup.py",
 		"HF_HUB_OFFLINE=0",
 		"FLASHCLI_RUNTIME_ID=stale",
 		"FLASHCLI_STARTUP_T0_MS=1",
@@ -26,7 +28,7 @@ func TestBuildEnvStripsAndSets(t *testing.T) {
 	env := BuildEnv(base, "b-local-abc", "/bundle", "/rt/venv")
 	joined := strings.Join(env, "\n")
 
-	for _, banned := range []string{"PYTHONPATH=", "PYTHONSAFEPATH=", "FLASHCLI_RUNTIME_ID=stale", "FLASHCLI_STARTUP_T0_MS=", "HF_HUB_OFFLINE=0"} {
+	for _, banned := range []string{"PYTHONPATH=", "PYTHONSAFEPATH=", "PYTHONHOME=", "PYTHONSTARTUP=", "FLASHCLI_RUNTIME_ID=stale", "FLASHCLI_STARTUP_T0_MS=", "HF_HUB_OFFLINE=0"} {
 		if strings.Contains(joined, banned) {
 			t.Fatalf("env should not contain %q:\n%s", banned, joined)
 		}
@@ -42,5 +44,19 @@ func TestBuildEnvStripsAndSets(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("env missing %q:\n%s", want, joined)
 		}
+	}
+}
+
+func TestStrippedEnvKeysWindowsCaseInsensitive(t *testing.T) {
+	for _, key := range []string{"PythonPath", "pythonhome", "FLASHCLI_RUNTIME_ID", "Virtual_Env"} {
+		if !isStrippedEnvKeyFor("windows", key) {
+			t.Fatalf("windows should strip %q case-insensitively", key)
+		}
+	}
+	if isStrippedEnvKeyFor("linux", "PythonPath") {
+		t.Fatal("unix keys are case-sensitive")
+	}
+	if isStrippedEnvKeyFor("linux", "PYTHONHOME") == false {
+		t.Fatal("PYTHONHOME should be stripped")
 	}
 }

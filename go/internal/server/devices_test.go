@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
@@ -17,6 +16,12 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
+
+// testInventoryFrom fixes the simulated host to Linux amd64 so placement tests
+// are identical on every test host; production inventoryFrom reads real facts.
+func testInventoryFrom(devices []gpu.Device, gpuErr string) DeviceInventory {
+	return inventoryFromFor(devices, gpuErr, "linux", "amd64")
+}
 
 func placementManifestData(envs []string, resources map[string]any) map[string]any {
 	defaults := map[string]any{
@@ -49,7 +54,7 @@ func placementManifest(t *testing.T, envs []string, resources map[string]any) *m
 }
 
 func twoGPUInventory(freeSecond int64) DeviceInventory {
-	return inventoryFrom([]gpu.Device{
+	return testInventoryFrom([]gpu.Device{
 		{Index: 0, Name: "RTX 4090", MemoryTotal: 24 << 30, MemoryUsed: 4 << 30, MemoryFree: 20 << 30, ComputeCap: "8.9"},
 		{Index: 1, Name: "RTX 5090", MemoryTotal: 32 << 30, MemoryUsed: 32<<30 - freeSecond, MemoryFree: freeSecond, ComputeCap: "12.0"},
 	}, "")
@@ -126,7 +131,7 @@ func TestPlacementCPUFallbackOnlyWithoutGPURuntime(t *testing.T) {
 }
 
 func TestPlacementCPURAMAdmission(t *testing.T) {
-	inv := inventoryFrom(nil, "")
+	inv := testInventoryFrom(nil, "")
 	m := placementManifest(t, []string{"cpu-linux-x86_64-py312"}, map[string]any{"min_ram_mib": 1 << 20})
 	req := placementFor("xym/demo:1.0.0", m, inv, "", 512)
 	if !req.CPUCompatible || req.CPUAdmitted {
@@ -190,7 +195,9 @@ func TestSchedulerEndpointReportsPlacement(t *testing.T) {
 	}
 
 	s := &Server{
-		Source: serveSource{},
+		HostOS:   "linux",
+		HostArch: "amd64",
+		Source:   serveSource{},
 		GPU: func(context.Context) ([]gpu.Device, error) {
 			return []gpu.Device{{Index: 0, Name: "RTX 4090", MemoryTotal: 24 << 30, MemoryFree: 20 << 30, ComputeCap: "8.9"}}, nil
 		},
@@ -251,7 +258,7 @@ func TestVRAMNeedUsesDeclaredPeakAndLegacyFloor(t *testing.T) {
 }
 
 func amdInventory() DeviceInventory {
-	inv := inventoryFrom([]gpu.Device{{
+	inv := testInventoryFrom([]gpu.Device{{
 		Index: 0, Name: "Radeon 8060S", Vendor: "amd", Kind: "rocm",
 		Accel: "gfx1151", UnifiedMemory: true,
 		MemoryTotal: 122 << 30, MemoryFree: 120 << 30, MemoryUsed: 2 << 30,
@@ -275,7 +282,7 @@ func TestInventoryFromAMDUnified(t *testing.T) {
 }
 
 func TestPlacementAMDAPUUnifiedMemory(t *testing.T) {
-	envKey := preflight.HostEnvKeyForAccel("amd", "gfx1151", "102", runtime.GOOS, runtime.GOARCH, "312")
+	envKey := preflight.HostEnvKeyForAccel("amd", "gfx1151", "102", "linux", "amd64", "312")
 	m := placementManifest(t, []string{envKey}, map[string]any{"min_vram_mib": 24576})
 	req := placementFor("AMD/demo:1.0.0", m, amdInventory(), "", 512)
 	if !req.GPUCompatible || len(req.GPUs) != 1 || req.GPUs[0] != "0" {
@@ -290,7 +297,7 @@ func TestPlacementAMDAPUUnifiedMemory(t *testing.T) {
 }
 
 func TestPlacementAMDWrongGFX(t *testing.T) {
-	envKey := preflight.HostEnvKeyForAccel("amd", "gfx942", "102", runtime.GOOS, runtime.GOARCH, "312")
+	envKey := preflight.HostEnvKeyForAccel("amd", "gfx942", "102", "linux", "amd64", "312")
 	m := placementManifest(t, []string{envKey}, map[string]any{"min_vram_mib": 4096})
 	req := placementFor("AMD/demo:1.0.0", m, amdInventory(), "", 512)
 	if req.GPUCompatible || req.CPUCompatible {
@@ -323,7 +330,7 @@ func TestDevicesEndpointAMD(t *testing.T) {
 }
 
 func TestPlanLockedUsesAMDVisibilityEnv(t *testing.T) {
-	envKey := preflight.HostEnvKeyForAccel("amd", "gfx1151", "102", runtime.GOOS, runtime.GOARCH, "312")
+	envKey := preflight.HostEnvKeyForAccel("amd", "gfx1151", "102", "linux", "amd64", "312")
 	m := placementManifest(t, []string{envKey}, map[string]any{"min_vram_mib": 24576})
 	s := &Scheduler{opts: SchedulerOptions{VRAMHeadroomMiB: 512}}
 	plan, err := s.planLocked("AMD/demo:1.0.0", BundleInfo{Manifest: m}, amdInventory())
@@ -339,7 +346,7 @@ func TestPlanLockedUsesAMDVisibilityEnv(t *testing.T) {
 }
 
 func TestPlacementFitsDeclaredModelOnEightGBCard(t *testing.T) {
-	inv := inventoryFrom([]gpu.Device{{
+	inv := testInventoryFrom([]gpu.Device{{
 		Index: 0, Name: "RTX 4060", MemoryTotal: 8188 << 20, MemoryFree: 6 << 30,
 		ComputeCap: "8.9",
 	}}, "")

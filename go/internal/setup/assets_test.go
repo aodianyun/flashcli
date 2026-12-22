@@ -22,6 +22,15 @@ func TestAssetNames(t *testing.T) {
 	if !contains(win, "flashserver-agent-windows-amd64.exe") || contains(win, "flashserver-setup-windows-amd64.exe") {
 		t.Fatalf("windows names = %v", win)
 	}
+	for _, want := range []string{"flashcli-windows-amd64.exe", "flashserver-windows-amd64.exe"} {
+		if !contains(win, want) {
+			t.Fatalf("native windows names missing %q: %v", want, win)
+		}
+	}
+	wsl := assetNames(Env{OS: "windows", Arch: "amd64"}, Options{Action: "install", Agent: true, Backend: "wsl"})
+	if !contains(wsl, "flashserver-agent-windows-amd64.exe") || !contains(wsl, "flashcli-linux-amd64") {
+		t.Fatalf("wsl windows names = %v", wsl)
+	}
 }
 
 func contains(list []string, want string) bool {
@@ -46,9 +55,9 @@ func TestAssetsPresentAcceptsRenamedWindowsPayload(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	names := assetNames(Env{OS: "windows", Arch: "amd64"}, Options{Action: "install", Agent: true})
+	names := assetNames(Env{OS: "windows", Arch: "amd64"}, Options{Action: "install", Agent: true, Backend: "wsl"})
 	if !assetsPresent(dir, names) {
-		t.Fatalf("renamed Windows payload was not recognized: %v", names)
+		t.Fatalf("renamed Windows WSL payload was not recognized: %v", names)
 	}
 }
 
@@ -65,7 +74,7 @@ func TestCheckAssetsWithRenamedWindowsPayload(t *testing.T) {
 		}
 	}
 	var out strings.Builder
-	opts := Options{Action: "install", Agent: true, BinDir: dir}
+	opts := Options{Action: "install", Agent: true, BinDir: dir, Backend: "wsl"}
 	if err := CheckAssets(Env{OS: "windows", Arch: "amd64"}, opts, &out); err != nil {
 		t.Fatalf("CheckAssets: %v", err)
 	}

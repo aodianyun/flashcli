@@ -26,6 +26,21 @@ const DefaultOpenSymbol = "frt_model_runtime_open_v1"
 // ABIVersion mirrors FRT_MODEL_RUNTIME_ABI_VERSION.
 const ABIVersion = 1
 
+// ErrUnsupported reports that in-process native-abi loading is unavailable on
+// the host platform. Platform adapters wrap it so callers can detect the
+// stable fail-closed result with errors.Is.
+var ErrUnsupported = errors.New("native-abi is unsupported on this platform")
+
+// libraryLoadSupportFor reports whether openLibrary is implemented for an
+// explicit host OS fact. Only Windows defers native-abi loading in this
+// version; every other platform uses the Unix loader.
+func libraryLoadSupportFor(goos string) error {
+	if goos == "windows" {
+		return fmt.Errorf("%w: native-abi is not supported on Windows in this version; use a Python bundle", ErrUnsupported)
+	}
+	return nil
+}
+
 // mirrorRuntime reproduces the frt_model_runtime_v1 baseline field order to
 // derive the additive-tail-safe base size at runtime. Keep in sync with
 // FlashRT runtime/include/flashrt/model_runtime.h.
@@ -120,14 +135,14 @@ func Open(spec Spec, ph nativeexec.Placeholders) (*Library, error) {
 			l.Close()
 			return nil, err
 		}
-		handle, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		handle, err := openLibrary(path, true)
 		if err != nil {
 			l.Close()
 			return nil, fmt.Errorf("dlopen %s: %w", path, err)
 		}
 		l.handles = append(l.handles, handle)
 	}
-	handle, err := purego.Dlopen(libPath, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	handle, err := openLibrary(libPath, true)
 	if err != nil {
 		l.Close()
 		return nil, fmt.Errorf("dlopen %s: %w", libPath, err)
@@ -187,7 +202,7 @@ func (l *Library) Close() error {
 	}
 	var firstErr error
 	for i := len(l.handles) - 1; i >= 0; i-- {
-		if err := purego.Dlclose(l.handles[i]); err != nil && firstErr == nil {
+		if err := closeLibrary(l.handles[i]); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

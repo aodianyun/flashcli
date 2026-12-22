@@ -25,8 +25,3 @@ func exitFromSignal(sig os.Signal) {
 	}
 	os.Exit(exitCodeForSignal(s))
 }
-
-// exitCodeForSignal is the shell convention for "died from signal N".
-func exitCodeForSignal(s syscall.Signal) int {
-	return 128 + int(s)
-}

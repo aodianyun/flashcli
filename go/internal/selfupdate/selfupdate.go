@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/errs"
@@ -20,8 +21,16 @@ import (
 
 // AssetName is the stable release artifact filename for a platform.
 func AssetName(goos, goarch string) string {
-	return fmt.Sprintf("flashcli-%s-%s", goos, goarch)
+	name := fmt.Sprintf("flashcli-%s-%s", goos, goarch)
+	if goos == "windows" {
+		name += ".exe"
+	}
+	return name
 }
+
+// HostAssetName is the release artifact name for the current host. The host
+// runtime lookup stays in this platform boundary so callers never inspect GOOS.
+func HostAssetName() string { return AssetName(runtime.GOOS, runtime.GOARCH) }
 
 // ParseChecksums parses "<hex>  <name>" lines (sha256sum format).
 func ParseChecksums(text string) map[string]string {
@@ -80,6 +89,8 @@ func Download(ctx context.Context, client *http.Client, url string) ([]byte, err
 }
 
 // Replace atomically installs data as target, preserving the executable bit.
+// On Windows, a running executable is first renamed to "<target>.old" and
+// removed by CleanupOld on a later launch.
 func Replace(target string, data []byte) error {
 	dir := filepath.Dir(target)
 	tmp, err := os.CreateTemp(dir, ".flashcli-update-*")
@@ -95,11 +106,14 @@ func Replace(target string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmpName, 0o755); err != nil {
+	if err := prepareReplacement(tmpName); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, target)
+	return replaceFile(tmpName, target)
 }
+
+// CleanupOld removes a previous Windows executable left by a self-update.
+func CleanupOld(target string) { cleanupOld(target) }
 
 // Executable returns the resolved path of the running binary (symlinks resolved).
 func Executable() (string, error) {

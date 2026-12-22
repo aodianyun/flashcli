@@ -1,4 +1,4 @@
-"""Canonical filenames and host selection for FlashRT native ``.so`` artifacts."""
+"""Canonical filenames and host selection for FlashRT native artifacts (``.so``/``.pyd``)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,33 @@ from flashcli_bundle.runtime.detect import GpuInfo
 
 DEFAULT_NATIVE_LIB = "lib"  # build-time staging only; runtime loads runtime/<env-key>/
 
+NATIVE_SUFFIXES = (".so", ".pyd")
+
 _ABI_SANITIZE = re.compile(r"[^a-zA-Z0-9._-]+")
+
+
+def native_suffix(filename: str) -> str:
+    lower = filename.lower()
+    for suffix in NATIVE_SUFFIXES:
+        if lower.endswith(suffix):
+            return suffix
+    return ""
+
+
+def strip_native_suffix(filename: str) -> str:
+    suffix = native_suffix(filename)
+    return filename[: -len(suffix)] if suffix else filename
+
+
+def _iter_native_paths(directory: Path) -> list[Path]:
+    paths: list[Path] = []
+    seen: set[str] = set()
+    for suffix in NATIVE_SUFFIXES:
+        for path in directory.glob("*" + suffix):
+            if path.is_file() and path.name not in seen:
+                seen.add(path.name)
+                paths.append(path)
+    return sorted(paths, key=lambda p: p.name)
 
 
 @dataclass(frozen=True)
@@ -122,6 +148,10 @@ def native_so_filename(module_base: str, tag: str) -> str:
     return f"{module_base}-{tag}.so"
 
 
+def native_artifact_filename(module_base: str, tag: str, suffix: str = ".so") -> str:
+    return f"{module_base}-{tag}{suffix}"
+
+
 _KNOWN_OS = frozenset({"linux", "darwin", "win32", "windows"})
 _KNOWN_ARCH = frozenset({"x86_64", "aarch64", "arm64"})
 _FLASHRT_ABI_RE = re.compile(
@@ -195,10 +225,8 @@ def parse_native_artifact(
     *,
     env_key: str,
 ) -> ParsedNativeTag | None:
-    """Parse ``{module_base}-{flashrt_abi}-{env_key}.so`` or legacy ``{module_base}-{env_key}.so``."""
-    stem = Path(filename).name
-    if stem.endswith(".so"):
-        stem = stem[: -len(".so")]
+    """Parse a build-time FlashRT-tagged native artifact filename."""
+    stem = strip_native_suffix(Path(filename).name)
     suffix = f"-{env_key}"
     if not stem.endswith(suffix):
         return None
@@ -220,18 +248,17 @@ def parse_native_artifact(
 
 
 def logical_native_module_name(filename: str, *, env_key: str | None = None) -> str:
-    """Import name for pybind (``flash_rt_kernels``, not the full tagged stem)."""
-    key = env_key or infer_env_key_from_native_stem(
-        Path(filename).name[: -len(".so")] if filename.endswith(".so") else filename
-    )
-    if key:
-        parsed = parse_native_artifact(filename, env_key=key)
-        if parsed is not None:
-            return parsed.module_base
-    stem = Path(filename).name
-    if stem.endswith(".so"):
-        stem = stem[: -len(".so")]
-    return stem
+    """Import name for a native extension in a selected runtime directory.
+
+    The runtime cell already determines compatibility, so build tags
+    (``-{abi}-{env}``) and CPython ABI tags (``.cp312-win_amd64``,
+    ``.cpython-312-x86_64-linux-gnu``) are not consulted. The import name is
+    the leading identifier before the first '.' or '-'.
+    """
+    stem = strip_native_suffix(Path(filename).name)
+    if not stem or stem.startswith("."):
+        return ""
+    return re.split(r"[.-]", stem, maxsplit=1)[0]
 
 
 def parse_native_tag_suffix(tag_suffix: str) -> ParsedNativeTag | None:
@@ -254,31 +281,25 @@ def parse_native_tag_from_filename(
     *,
     env_key: str | None = None,
 ) -> ParsedNativeTag | None:
-    stem = Path(filename).name
-    if stem.endswith(".so"):
-        stem = stem[: -len(".so")]
+    stem = strip_native_suffix(Path(filename).name)
     key = env_key or infer_env_key_from_native_stem(stem)
     if key is None:
         return None
-    return parse_native_artifact(f"{stem}.so", env_key=key)
+    return parse_native_artifact(Path(filename).name, env_key=key)
 
 
 def discover_native_module_bases(
     native_dir: Path,
     env_key: str | None = None,
 ) -> tuple[str, ...]:
-    """Return ``module_base`` names from all tagged ``*.so`` in the cell directory."""
+    """Return logical module names of every .so/.pyd in the selected cell."""
     if not native_dir.is_dir():
         return ()
-    key = resolve_env_key_for_native_dir(native_dir, env_key)
     seen: set[str] = set()
-    for path in sorted(native_dir.glob("*.so")):
-        if key:
-            parsed = parse_native_artifact(path.name, env_key=key)
-        else:
-            parsed = parse_native_tag_from_filename(path.name)
-        if parsed is not None and parsed.module_base:
-            seen.add(parsed.module_base)
+    for path in _iter_native_paths(native_dir):
+        name = logical_native_module_name(path.name)
+        if name.startswith("flash_rt"):
+            seen.add(name)
     return tuple(sorted(seen))
 
 
@@ -295,16 +316,8 @@ def native_dir_has_tagged_native_artifacts(
     native_dir: Path,
     env_key: str | None = None,
 ) -> bool:
-    """True when a native dir holds ``*-{env_key}.so`` or inferrable env tags."""
-    if not native_dir.is_dir():
-        return False
-    key = resolve_env_key_for_native_dir(native_dir, env_key)
-    for path in native_dir.glob("*.so"):
-        if key and parse_native_artifact(path.name, env_key=key):
-            return True
-        if parse_native_tag_from_filename(path.name) is not None:
-            return True
-    return False
+    """True when a native dir holds at least one FlashRT extension."""
+    return native_dir.is_dir() and bool(discover_native_module_bases(native_dir, env_key=env_key))
 
 
 def lib_dir_has_tagged_native_artifacts(lib_dir: Path) -> bool:
@@ -359,21 +372,42 @@ def score_native_tag(
     return score_env_key_match(artifact_env, host)
 
 
+def _runtime_native_tag(path: Path, env_key: str | None) -> ParsedNativeTag | None:
+    """Synthetic metadata for a runtime file; filename tags are not required."""
+    module_base = logical_native_module_name(path.name)
+    if not module_base:
+        return None
+    key = env_key or ""
+    python_minor = ""
+    if key:
+        try:
+            python_minor = parse_variant_key(key).python_minor or ""
+        except ValueError:
+            python_minor = ""
+    if not python_minor:
+        match = re.search(r"(?:^|\.)(?:cp|cpython-)(3\d{2})-", path.name, re.IGNORECASE)
+        if match is not None:
+            python_minor = match.group(1)
+    return ParsedNativeTag(
+        module_base=module_base,
+        flashrt_abi="",
+        env_key=key,
+        python_minor=python_minor,
+    )
+
+
 def list_native_artifacts(
     lib_dir: Path,
     env_key: str | None = None,
 ) -> dict[str, list[tuple[ParsedNativeTag, Path]]]:
-    """Map module_base -> [(parsed tag, path), ...]."""
+    """Map logical module name -> [(metadata, path), ...] for .so/.pyd files."""
     out: dict[str, list[tuple[ParsedNativeTag, Path]]] = {}
     if not lib_dir.is_dir():
         return out
     key = resolve_env_key_for_native_dir(lib_dir, env_key)
-    for path in sorted(lib_dir.glob("*.so")):
-        if key:
-            parsed = parse_native_artifact(path.name, env_key=key)
-        else:
-            parsed = parse_native_tag_from_filename(path.name)
-        if parsed is None or not parsed.module_base:
+    for path in _iter_native_paths(lib_dir):
+        parsed = _runtime_native_tag(path, key)
+        if parsed is None or not parsed.module_base.startswith("flash_rt"):
             continue
         out.setdefault(parsed.module_base, []).append((parsed, path))
     return out
@@ -382,8 +416,8 @@ def list_native_artifacts(
 def _pick_best_artifact(
     items: list[tuple[ParsedNativeTag, Path]],
 ) -> Path:
-    """Choose one artifact when multiple ABI builds share a module_base."""
-    ranked = sorted(items, key=lambda item: (item[0].flashrt_abi, item[1].name))
+    """Choose deterministically when multiple files share a module name."""
+    ranked = sorted(items, key=lambda item: item[1].name)
     return ranked[0][1]
 
 
@@ -396,42 +430,20 @@ def select_native_module_for_host(
     python_minor: str | None = None,
     env_key: str | None = None,
 ) -> Path:
+    """Return a file for *module_base* from the already-selected runtime dir."""
+    del allowed_sm, python_minor  # runtime selection already happened in the manifest
     key = resolve_env_key_for_native_dir(lib_dir, env_key)
-    if key:
-        arts = list_native_artifacts(lib_dir, env_key=key).get(module_base, [])
-        if arts:
-            return _pick_best_artifact(arts)
-        raise NativeEnvironmentNotSupportedError(
-            module_base=module_base,
-            wanted=key,
-            lib_dir=lib_dir,
-            available=list(list_native_artifacts(lib_dir, env_key=key)),
-            gpu=gpu,
-        )
-
-    host = host_runtime_env_key(gpu, python_minor=python_minor or host_python_minor())
-    wanted = host.catalog_name()
-    ranked: list[tuple[int, str, Path]] = []
-    for parsed, path in list_native_artifacts(lib_dir).get(module_base, []):
-        score = score_native_tag(parsed, host, allowed_sm=allowed_sm)
-        if score > 0:
-            ranked.append((score, parsed.catalog_key(), path))
-    if not ranked:
-        avail_keys: list[str] = []
-        for _base, items in list_native_artifacts(lib_dir).items():
-            for parsed, _path in items:
-                key_name = parsed.catalog_key()
-                if key_name not in avail_keys:
-                    avail_keys.append(key_name)
-        raise NativeEnvironmentNotSupportedError(
-            module_base=module_base,
-            wanted=wanted,
-            lib_dir=lib_dir,
-            available=avail_keys,
-            gpu=gpu,
-        )
-    ranked.sort(key=lambda x: (-x[0], x[1]))
-    return ranked[0][2]
+    lookup_key = key or ""
+    arts = list_native_artifacts(lib_dir, env_key=lookup_key).get(module_base, [])
+    if arts:
+        return _pick_best_artifact(arts)
+    raise NativeEnvironmentNotSupportedError(
+        module_base=module_base,
+        wanted=key or lib_dir.name,
+        lib_dir=lib_dir,
+        available=sorted(list_native_artifacts(lib_dir, env_key=lookup_key)),
+        gpu=gpu,
+    )
 
 
 def select_native_module_ranked(
@@ -443,22 +455,14 @@ def select_native_module_ranked(
     python_minor: str | None = None,
     env_key: str | None = None,
 ) -> list[Path]:
-    """All matching ``.so`` paths for this host, best-first."""
-    key = resolve_env_key_for_native_dir(lib_dir, env_key)
-    if key:
-        arts = list_native_artifacts(lib_dir, env_key=key).get(module_base, [])
-        if not arts:
-            return []
-        return [_pick_best_artifact(arts)]
+    """All files for *module_base* in the selected runtime dir, sorted by name.
 
-    host = host_runtime_env_key(gpu, python_minor=python_minor or host_python_minor())
-    ranked: list[tuple[int, str, Path]] = []
-    for parsed, path in list_native_artifacts(lib_dir).get(module_base, []):
-        score = score_native_tag(parsed, host, allowed_sm=allowed_sm)
-        if score > 0:
-            ranked.append((score, parsed.catalog_key(), path))
-    ranked.sort(key=lambda x: (-x[0], x[1]))
-    return [path for _score, _key, path in ranked]
+    The caller probes actual loadability instead of ranking filename tags.
+    """
+    del gpu, allowed_sm, python_minor
+    key = resolve_env_key_for_native_dir(lib_dir, env_key)
+    arts = list_native_artifacts(lib_dir, env_key=key or "").get(module_base, [])
+    return [path for _tag, path in sorted(arts, key=lambda item: item[1].name)]
 
 
 def resolve_native_modules_for_host(
@@ -521,11 +525,16 @@ def find_native_so_files(
     if not lib_dir.is_dir():
         return []
     if artifact_tag:
-        exact = lib_dir / native_so_filename(module_base, artifact_tag)
-        if exact.is_file():
-            return [exact]
-    matches = sorted(lib_dir.glob(f"{module_base}-*.so"))
-    return [p for p in matches if p.is_file()]
+        for suffix in NATIVE_SUFFIXES:
+            exact = lib_dir / native_artifact_filename(module_base, artifact_tag, suffix)
+            if exact.is_file():
+                return [exact]
+    matches = sorted(
+        p
+        for p in _iter_native_paths(lib_dir)
+        if logical_native_module_name(p.name) == module_base
+    )
+    return matches
 
 
 def pick_native_so(

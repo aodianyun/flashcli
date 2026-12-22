@@ -23,8 +23,24 @@ func TestPlanLinuxNative(t *testing.T) {
 	}
 }
 
-func TestPlanWindowsWSL(t *testing.T) {
+func TestPlanWindowsNativeDefault(t *testing.T) {
 	steps, err := Plan(Env{OS: "windows", Arch: "amd64"}, "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := stepNames(steps)
+	for _, want := range []string{"install", "configure", "agent", "start", "health"} {
+		if !strings.Contains(names, want) {
+			t.Fatalf("missing %s in %s", want, names)
+		}
+	}
+	if strings.Contains(names, "wsl") || strings.Contains(names, "distro") {
+		t.Fatalf("default Windows plan must not depend on WSL: %s", names)
+	}
+}
+
+func TestPlanWindowsWSL(t *testing.T) {
+	steps, err := Plan(Env{OS: "windows", Arch: "amd64"}, "wsl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,9 +58,13 @@ func TestPlanUnsupportedOS(t *testing.T) {
 	}
 }
 
-func TestPlanWindowsNativeUnavailable(t *testing.T) {
-	if _, err := Plan(Env{OS: "windows", Arch: "amd64"}, "native"); err == nil {
-		t.Fatal("windows native must be unavailable in this build")
+func TestPlanWindowsNativeExplicit(t *testing.T) {
+	steps, err := Plan(Env{OS: "windows", Arch: "amd64"}, "native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stepNames(steps), "agent") {
+		t.Fatalf("native Windows plan missing agent: %s", stepNames(steps))
 	}
 }
 

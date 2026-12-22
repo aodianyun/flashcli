@@ -2,6 +2,7 @@ package venv
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,74 @@ name = "flashcli-bundle"
 	t.Setenv("FLASHCLI_BUNDLE_PIP_SPEC", dir+"[infer]")
 	if spec, _ := FlashcliBundleSpec(); spec != dir+"[infer]" {
 		t.Fatalf("spec = %q", spec)
+	}
+}
+
+func TestFlashcliBundleSpecLocalDirWithSpaces(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dir with spaces", "flashcli-bundle")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte("[project]\nname = \"flashcli-bundle\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLASHCLI_BUNDLE_PIP_SPEC", dir)
+	spec, origin, err := FlashcliBundleSpecOrigin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec != dir+"[infer]" || origin == "" {
+		t.Fatalf("spec=%q origin=%q", spec, origin)
+	}
+}
+
+func TestFlashcliBundleSpecBundledWheelNextToExecutable(t *testing.T) {
+	exeDir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	t.Setenv("FLASHCLI_BUNDLE_PIP_SPEC", "")
+	t.Chdir(t.TempDir())
+	oldExe, oldHome := osExecutable, homeDir
+	t.Cleanup(func() { osExecutable, homeDir = oldExe, oldHome })
+	osExecutable = func() (string, error) { return filepath.Join(exeDir, "flashcli.exe"), nil }
+	homeDir = func() string { return home }
+	wheel := filepath.Join(exeDir, "flashcli_bundle-0.3.4-py3-none-any.whl")
+	if err := os.WriteFile(wheel, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec, origin, err := FlashcliBundleSpecOrigin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec != wheel+"[infer]" || !strings.Contains(origin, "bundled wheel") {
+		t.Fatalf("spec=%q origin=%q", spec, origin)
+	}
+}
+
+func TestFlashcliBundleSpecBundledWheelInHomeLib(t *testing.T) {
+	exeDir := t.TempDir()
+	home := t.TempDir()
+	lib := filepath.Join(home, "lib")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wheel := filepath.Join(lib, "flashcli_bundle-0.3.4-py3-none-any.whl")
+	if err := os.WriteFile(wheel, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLASHCLI_HOME", home)
+	t.Setenv("FLASHCLI_BUNDLE_PIP_SPEC", "")
+	t.Chdir(t.TempDir())
+	oldExe, oldHome := osExecutable, homeDir
+	t.Cleanup(func() { osExecutable, homeDir = oldExe, oldHome })
+	osExecutable = func() (string, error) { return filepath.Join(exeDir, "flashcli.exe"), nil }
+	homeDir = func() string { return home }
+	spec, _, err := FlashcliBundleSpecOrigin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec != wheel+"[infer]" {
+		t.Fatalf("spec = %q, want %q", spec, wheel+"[infer]")
 	}
 }
 

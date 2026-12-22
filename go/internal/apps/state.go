@@ -220,10 +220,10 @@ func (r *Registry) lock() (func(), error) {
 			_ = f.Close()
 			return func() { _ = os.Remove(lockPath) }, nil
 		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
 		if time.Now().After(deadline) {
+			if !errors.Is(err, os.ErrExist) {
+				return nil, fmt.Errorf("application registry lock failed (%s): %w", lockPath, err)
+			}
 			return nil, fmt.Errorf("application registry is locked (%s); remove it if no other flashcli is running", lockPath)
 		}
 		time.Sleep(50 * time.Millisecond)

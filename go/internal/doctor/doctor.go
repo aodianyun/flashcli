@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -49,9 +50,10 @@ func ReportHostWithPython(goVersion, pythonOverride string) Report {
 		abi = pythonABI()
 	}
 
+	pythonDet := pythonDetail()
 	checks := []Check{
 		{Name: "flashcli-go", OK: true, Detail: goVersion},
-		{Name: "python3", OK: true, Detail: pythonDetail()},
+		{Name: "python3", OK: pythonDet != "not found", Detail: pythonDet},
 		optional("nvidia-smi", "-L"),
 		optional("nvcc", "--version"),
 		optional("amd-smi", "version"),
@@ -130,9 +132,17 @@ var (
 	ansiRe      = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 )
 
+func pythonCommands() [][]string {
+	cmds := [][]string{{"python3", "--version"}, {"python", "--version"}}
+	if runtime.GOOS == "windows" {
+		cmds = append(cmds, []string{"py", "-3", "--version"})
+	}
+	return cmds
+}
+
 func pythonDetail() string {
-	for _, name := range []string{"python3", "python"} {
-		if out, err := exec.Command(name, "--version").CombinedOutput(); err == nil {
+	for _, argv := range pythonCommands() {
+		if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err == nil {
 			line := strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]
 			if line != "" {
 				return line
@@ -143,8 +153,8 @@ func pythonDetail() string {
 }
 
 func pythonABI() string {
-	for _, name := range []string{"python3", "python"} {
-		out, err := exec.Command(name, "--version").CombinedOutput()
+	for _, argv := range pythonCommands() {
+		out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
 		if err != nil {
 			continue
 		}

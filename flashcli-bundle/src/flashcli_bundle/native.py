@@ -18,7 +18,6 @@ from flashcli_bundle.manifest_ext import bundle_active_native_dir, resolve_bundl
 from flashcli_bundle.native_naming import (
     NativeEnvironmentNotSupportedError,
     discover_native_module_bases,
-    list_native_artifacts,
     logical_native_module_name,
     select_native_module_ranked,
 )
@@ -29,9 +28,38 @@ def _so_basename_to_module_name(filename: str, *, env_key: str | None = None) ->
     return logical_native_module_name(filename, env_key=env_key)
 
 
+def _extension_spec(path: Path, module_name: str, *, windows: bool | None = None) -> Any:
+    """Build the import spec for a native extension.
+
+    Windows Python only puts ``.pyd`` in ``EXTENSION_SUFFIXES``; new Windows
+    cells must use ``.pyd`` and the shared validators reject ``.so``. The
+    loader still accepts a legacy PE image kept under an ``.so`` filename, so
+    Windows ``.so``/``.pyd`` both go through ExtensionFileLoader.
+    """
+    if windows is None:
+        windows = os.name == "nt"
+    if windows or path.suffix.lower() in {".pyd", ".so"}:
+        try:
+            from importlib.machinery import ExtensionFileLoader
+
+            loader = ExtensionFileLoader(module_name, str(path))
+            spec = importlib.util.spec_from_file_location(
+                module_name, str(path), loader=loader
+            )
+            if spec is not None and spec.loader is not None:
+                return spec
+        except Exception:  # noqa: BLE001 - fall back to suffix-based loader
+            pass
+    return importlib.util.spec_from_file_location(module_name, path)
+
+
 def _load_extension_from_path(path: Path, module_name: str) -> Any:
     path = path.resolve()
-    spec = importlib.util.spec_from_file_location(module_name, path)
+    if os.name == "nt":
+        from flashcli_bundle.windows_runtime import ensure_windows_dll_dirs
+
+        ensure_windows_dll_dirs(extra=[path.parent, path.parent / "substrate"])
+    spec = _extension_spec(path, module_name)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Cannot load native module from {path}")
     try:
@@ -62,8 +90,21 @@ def _load_extension_from_path(path: Path, module_name: str) -> Any:
             "libcublas" in msg
             or "libcudart" in msg
             or "libcuda" in msg
+            or "cudart64_" in msg.lower()
+            or "cublas64_" in msg.lower()
+            or "cublaslt64_" in msg.lower()
+            or "dll load failed" in msg.lower()
             or "cuda" in msg.lower()
         ):
+            if os.name == "nt":
+                raise RuntimeError(
+                    f"Failed to load native module {path.name}: {exc}\n"
+                    "  Windows needs CUDA runtime DLLs matching the artifact CUDA tag.\n"
+                    "  Put the matching CUDA DLLs in the runtime cell (recommended), install "
+                    "a matching CUDA Toolkit and set CUDA_PATH, or reinstall the bundle venv "
+                    "with matching torch/CUDA wheels.\n"
+                    "  Or set FLASHCLI_CUDA_TAG to pick another native build."
+                ) from exc
             raise RuntimeError(
                 f"Failed to load native module {path.name}: {exc}\n"
                 "  Install CUDA libs matching the artifact (cu124 → CUDA 12.x, cu130 → CUDA 13.x).\n"
@@ -74,14 +115,6 @@ def _load_extension_from_path(path: Path, module_name: str) -> Any:
                 "  Or set FLASHCLI_CUDA_TAG to pick another native build."
             ) from exc
         raise
-
-
-def _cuda_runtime_load_error(exc: BaseException) -> bool:
-    msg = str(exc).lower()
-    return any(
-        token in msg
-        for token in ("libcublas", "libcudart", "libcuda", "cannot open shared object")
-    )
 
 
 def _select_loadable_module(
@@ -109,8 +142,6 @@ def _select_loadable_module(
             return candidate
         except (ImportError, RuntimeError) as exc:
             last_exc = exc
-            if not _cuda_runtime_load_error(exc):
-                raise
     if last_exc is not None:
         raise last_exc
     return None
@@ -123,8 +154,7 @@ def _resolve_host_native_paths(
     """Pick native modules for this host from ``runtime/<env-key>/``."""
     env_key = resolve_bundle_env_key(bundle, gpu=gpu)
     native_dir = bundle_active_native_dir(bundle, gpu=gpu, env_key=env_key)
-    shared = native_dir.name.strip() != env_key
-    present = discover_native_module_bases(native_dir, env_key="" if shared else env_key)
+    present = discover_native_module_bases(native_dir)
     if not native_dir.is_dir() or not present:
         raise NativeEnvironmentNotSupportedError(
             module_base="native",
@@ -137,19 +167,13 @@ def _resolve_host_native_paths(
     python_minor = bundle_python_abi(bundle)
     paths: dict[str, Path] = {}
     for module_base in present:
-        if shared:
-            arts = list_native_artifacts(native_dir, env_key="").get(module_base, [])
-            selected = arts[0][1] if arts else None
-            if selected is not None:
-                _probe_so_file(selected, env_key=None, python_minor=python_minor)
-        else:
-            selected = _select_loadable_module(
-                native_dir,
-                module_base,
-                gpu,
-                python_minor=python_minor,
-                env_key=env_key,
-            )
+        selected = _select_loadable_module(
+            native_dir,
+            module_base,
+            gpu,
+            python_minor=python_minor,
+            env_key=env_key,
+        )
         if selected is not None:
             paths[module_base] = selected
 
@@ -281,13 +305,18 @@ def probe_native_python_abi(bundle: BundleManifest, *, gpu: GpuInfo | None = Non
 
 
 def runtime_has_native_artifacts(native_dir: Path) -> bool:
-    """True when a runtime directory contains native libraries."""
+    """True when a runtime directory contains native libraries (.so/.pyd)."""
     if not native_dir.is_dir():
         return False
-    if any(native_dir.glob("*.so")):
-        return True
+    for suffix in (".so", ".pyd"):
+        if any(native_dir.glob("*" + suffix)):
+            return True
     substrate = native_dir / "substrate"
-    return substrate.is_dir() and any(substrate.glob("*.so"))
+    if substrate.is_dir():
+        for suffix in (".so", ".pyd"):
+            if any(substrate.glob("*" + suffix)):
+                return True
+    return False
 
 
 def ensure_bundle_importable(bundle: BundleManifest, *, gpu: GpuInfo | None = None) -> None:

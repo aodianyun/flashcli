@@ -27,6 +27,11 @@ type Service struct {
 	Home   string
 	LogDir string
 	Out    io.Writer
+	// HostOS and HostArch are explicit host facts for platform-dependent
+	// decisions. Empty values default to the real host only at this boundary;
+	// tests inject explicit values to run both platform contracts on one host.
+	HostOS   string
+	HostArch string
 	// Stdin is given to install commands. The CLI passes its own stdin so a
 	// script may prompt; the daemon leaves it nil (child gets the null device)
 	// so an unattended install can never block on input.
@@ -212,7 +217,7 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 	defer unlock()
 	ctx = WithOwner(ctx, key)
 
-	goos, goarch := runtimeGOOS(), runtimeGOARCH()
+	goos, goarch := s.hostOS(), s.hostArch()
 	if opts.OS != "" {
 		goos = opts.OS
 	}
@@ -867,7 +872,7 @@ func (s *Service) SetupWithSetup(ctx context.Context, key string, setup SetupOpt
 }
 
 func (s *Service) runCommand(ctx context.Context, command string) error {
-	name, args := ShellInvocation(runtimeGOOS(), command)
+	name, args := ShellInvocation(runtime.GOOS, command)
 	cmd := execCommand(ctx, name, args...)
 	cmd.Stdout = s.out()
 	cmd.Stderr = s.out()
@@ -940,8 +945,20 @@ func (s *Service) prepareTimeout() time.Duration {
 	return s.PrepareTimeout
 }
 
-func runtimeGOOS() string   { return runtime.GOOS }
-func runtimeGOARCH() string { return runtime.GOARCH }
+func (s *Service) hostOS() string {
+	if strings.TrimSpace(s.HostOS) != "" {
+		return s.HostOS
+	}
+	return runtime.GOOS
+}
+
+func (s *Service) hostArch() string {
+	if strings.TrimSpace(s.HostArch) != "" {
+		return s.HostArch
+	}
+	return runtime.GOARCH
+}
+
 func execCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, name, args...)
 }

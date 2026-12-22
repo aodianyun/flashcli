@@ -380,7 +380,7 @@ func evictRetryFixture(t *testing.T, freeBytes int64) (*Scheduler, *mutableInven
 		a: vramManifest(t, 4096),
 		b: vramManifest(t, 12288),
 	}
-	inv := &mutableInventory{inv: inventoryFrom([]gpu.Device{{
+	inv := &mutableInventory{inv: testInventoryFrom([]gpu.Device{{
 		Index: 0, Name: "RTX", MemoryTotal: 24 << 30, MemoryFree: freeBytes, ComputeCap: "8.9",
 	}}, "")}
 	launcher := &recordingLauncher{}

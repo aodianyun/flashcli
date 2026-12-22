@@ -420,10 +420,23 @@ func validateNativeExec(cap string, native map[string]any) []string {
 	if cwd == "" {
 		cwd = "bundle"
 	}
-	if cwd != "bundle" && !strings.HasPrefix(cwd, "/") {
+	if cwd != "bundle" && !isAbsoluteNativePath(cwd) {
 		errors = append(errors, fmt.Sprintf("%s.native.cwd must be 'bundle' or an absolute path, got %q", cap, cwd))
 	}
 	return errors
+}
+
+func isAbsoluteNativePath(p string) bool {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\\`) {
+		return true
+	}
+	if len(p) >= 3 {
+		c := p[0]
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && p[1] == ':' && (p[2] == '/' || p[2] == '\\') {
+			return true
+		}
+	}
+	return false
 }
 
 func validateNativeABI(cap string, native map[string]any) []string {

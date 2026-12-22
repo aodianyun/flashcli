@@ -46,3 +46,31 @@ func WindowsStatePath(parts ...string) string {
 	}
 	return filepath.Join(append([]string{dir}, parts...)...)
 }
+
+func defaultNativeWindowsHome() string {
+	if home := os.Getenv("FLASHCLI_HOME"); home != "" {
+		return home
+	}
+	return filepath.Join(userHome(), ".flashcli")
+}
+
+func defaultNativeWindowsPrefix() string {
+	if base := os.Getenv("LOCALAPPDATA"); base != "" {
+		return filepath.Join(base, "Programs", "flashcli-server")
+	}
+	return filepath.Join(userHome(), "AppData", "Local", "Programs", "flashcli-server")
+}
+
+func defaultNativeWindowsConfigPath() string {
+	if p := WindowsStatePath("config.json"); p != "" {
+		return p
+	}
+	return filepath.Join(userHome(), ".flashcli", "flashserver", "config.json")
+}
+
+func defaultWindowsAgentControlPath() string {
+	if p := WindowsStatePath("agent", "control.json"); p != "" {
+		return p
+	}
+	return filepath.Join(userHome(), ".flashcli", "agent", "control.json")
+}

@@ -217,6 +217,7 @@ func (l FlashcliLauncher) StartWithOptions(ctx context.Context, refStr string, o
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	logPath := ""
+	var logFile *os.File
 	if l.LogDir != "" {
 		if err := os.MkdirAll(l.LogDir, 0o755); err != nil {
 			return nil, err
@@ -229,9 +230,18 @@ func (l FlashcliLauncher) StartWithOptions(ctx context.Context, refStr string, o
 		}
 		cmd.Stdout = f
 		cmd.Stderr = f
+		logFile = f
 	}
 	if err := cmd.Start(); err != nil {
+		if logFile != nil {
+			_ = logFile.Close()
+		}
 		return nil, err
+	}
+	// The child inherited the handle at Start; close the parent's copy so the
+	// log file is not held open (Windows temp-dir cleanup cannot delete it).
+	if logFile != nil {
+		_ = logFile.Close()
 	}
 	p := &process{
 		ref: refStr, cmd: cmd, port: opts.Port, logPath: logPath,
@@ -239,11 +249,20 @@ func (l FlashcliLauncher) StartWithOptions(ctx context.Context, refStr string, o
 		client:   &http.Client{Timeout: 5 * time.Second},
 		done:     make(chan struct{}),
 	}
+	p.attachTreeJob()
 	go func() {
 		p.waitErr = cmd.Wait()
+		if p.job != nil {
+			_ = p.job.Close()
+		}
 		close(p.done)
 	}()
 	return p, nil
+}
+
+type treeJob interface {
+	Terminate() error
+	Close() error
 }
 
 type process struct {
@@ -254,6 +273,7 @@ type process struct {
 	logPath string
 	done    chan struct{}
 	waitErr error
+	job     treeJob
 
 	endpointMu sync.Mutex
 	endpoint   string
@@ -440,14 +460,22 @@ func (p *process) Stop(ctx context.Context) error {
 		return nil
 	default:
 	}
-	_ = interruptChild(p.cmd.Process)
+	if p.job != nil {
+		_ = p.job.Terminate()
+	} else {
+		_ = interruptChild(p.cmd.Process)
+	}
 	select {
 	case <-p.done:
 		return nil
 	case <-time.After(interruptGrace):
 	case <-ctx.Done():
 	}
-	_ = killChild(p.cmd.Process)
+	if p.job != nil {
+		_ = p.job.Terminate()
+	} else {
+		_ = killChild(p.cmd.Process)
+	}
 	if err := waitReaped(p.done, reapGrace); err != nil {
 		return fmt.Errorf("%w (pid %d)", err, p.cmd.Process.Pid)
 	}

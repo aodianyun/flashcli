@@ -12,8 +12,15 @@ def venv_path(runtime_id: str) -> Path:
     return runtime_dir(runtime_id) / "venv"
 
 
-def venv_python(runtime_id: str) -> Path:
+def venv_python(runtime_id: str, *, windows: bool | None = None) -> Path:
+    if windows is None:
+        windows = os.name == "nt"
     root = venv_path(runtime_id)
+    if windows:
+        candidate = root / "Scripts" / "python.exe"
+        if candidate.is_file():
+            return candidate
+        raise FileNotFoundError(f"No python in bundle venv: {root}")
     for name in ("python3", "python"):
         candidate = root / "bin" / name
         if candidate.is_file():

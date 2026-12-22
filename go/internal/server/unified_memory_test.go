@@ -11,7 +11,7 @@ import (
 )
 
 func unifiedSocInventory(free int64) DeviceInventory {
-	return inventoryFrom([]gpu.Device{{
+	return testInventoryFrom([]gpu.Device{{
 		Index: 0, Name: "NVIDIA GB10", Vendor: "nvidia", Kind: "cuda",
 		Accel: "121", ComputeCap: "12.1", UnifiedMemory: true,
 		MemoryTotal: 128 << 30, MemoryUsed: (128 << 30) - free, MemoryFree: free,
@@ -19,7 +19,7 @@ func unifiedSocInventory(free int64) DeviceInventory {
 }
 
 func TestPlacementUnifiedSoCSharedMemoryPool(t *testing.T) {
-	envKey := preflight.HostEnvKeyFor("121", "130", "312")
+	envKey := preflight.HostEnvKeyForOS("121", "130", "linux", "amd64", "312")
 	m := placementManifest(t, []string{envKey}, map[string]any{"min_vram_mib": 65536})
 	req := placementFor("xym/gb10:1.0.0", m, unifiedSocInventory(100<<30), "130", 512)
 	if !req.GPUCompatible || len(req.GPUs) != 1 || req.GPUs[0] != "0" {
@@ -37,10 +37,10 @@ func TestPlacementUnifiedSoCSharedMemoryPool(t *testing.T) {
 }
 
 func TestPlacementUnifiedSoCSharedPoolIsCumulative(t *testing.T) {
-	envKey := preflight.HostEnvKeyFor("121", "130", "312")
+	envKey := preflight.HostEnvKeyForOS("121", "130", "linux", "amd64", "312")
 	m := placementManifest(t, []string{envKey}, map[string]any{"min_vram_mib": 4096, "gpu_count": 2})
 	devices := func(free int64) DeviceInventory {
-		return inventoryFrom([]gpu.Device{
+		return testInventoryFrom([]gpu.Device{
 			{Index: 0, Name: "SoC GPU0", Vendor: "nvidia", Kind: "cuda", Accel: "121", ComputeCap: "12.1", UnifiedMemory: true, MemoryTotal: 128 << 30, MemoryFree: free, MemoryUsed: (128 << 30) - free},
 			{Index: 1, Name: "SoC GPU1", Vendor: "nvidia", Kind: "cuda", Accel: "121", ComputeCap: "12.1", UnifiedMemory: true, MemoryTotal: 128 << 30, MemoryFree: free, MemoryUsed: (128 << 30) - free},
 		}, "")

@@ -50,7 +50,23 @@ func IsFlashHub(raw string) bool {
 	if strings.HasPrefix(body, "http://") || strings.HasPrefix(body, "https://") {
 		return true
 	}
+	if isWindowsPathSyntax(body) {
+		return false
+	}
 	return shortRefRe.MatchString(body)
+}
+
+// isWindowsPathSyntax reports whether raw uses Windows local path syntax
+// (drive-qualified, UNC, or backslash-separated), independent of the host OS.
+func isWindowsPathSyntax(raw string) bool {
+	if len(raw) >= 2 && raw[1] == ':' &&
+		((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) {
+		return true
+	}
+	if strings.HasPrefix(raw, `\\`) || strings.HasPrefix(raw, "//") {
+		return true
+	}
+	return strings.ContainsRune(raw, '\\')
 }
 
 // Parse parses a preset ref. Local paths keep Local=true and Name set to the
@@ -75,12 +91,48 @@ func Parse(raw string) (Parsed, error) {
 		}
 		return Parsed{}, fmt.Errorf("Cannot parse bundle:version from URL path: %q", body)
 	}
-	if m := shortRefRe.FindStringSubmatch(body); m != nil {
-		p.Namespace, p.Name, p.Version = m[1], m[2], m[3]
-		return p, nil
+	if !isWindowsPathSyntax(body) {
+		if m := shortRefRe.FindStringSubmatch(body); m != nil {
+			p.Namespace, p.Name, p.Version = m[1], m[2], m[3]
+			return p, nil
+		}
 	}
 	p.Local = true
-	segments := strings.Split(strings.TrimRight(body, "/"), "/")
-	p.Name = segments[len(segments)-1]
+	p.Name = localBase(body)
 	return p, nil
+}
+
+// localBase returns the last path segment of a local path using host-neutral
+// lexical rules: both '/' and '\' separate segments, "." elements are ignored,
+// and ".." removes the preceding non-root segment. This handles POSIX paths,
+// Windows drive/UNC paths, and mixed forward-slash Windows paths identically on
+// every host.
+func localBase(raw string) string {
+	s := strings.ReplaceAll(raw, `\`, "/")
+	var parts []string
+	for _, part := range strings.Split(s, "/") {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(parts) > 0 && parts[len(parts)-1] != ".." {
+				parts = parts[:len(parts)-1]
+			} else if !strings.HasPrefix(s, "/") {
+				parts = append(parts, "..")
+			}
+		default:
+			parts = append(parts, part)
+		}
+	}
+	if len(parts) == 0 {
+		if strings.HasPrefix(s, "/") {
+			return "/"
+		}
+		return "."
+	}
+	last := parts[len(parts)-1]
+	if len(parts) == 1 && len(last) == 2 && last[1] == ':' {
+		return "/"
+	}
+	return last
 }

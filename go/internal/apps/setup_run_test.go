@@ -247,7 +247,7 @@ func TestSetupScriptsRunInOrderAndStopOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(blob) != "one\ntwo\n" {
+	if strings.ReplaceAll(string(blob), "\r\n", "\n") != "one\ntwo\n" {
 		t.Fatalf("order = %q", blob)
 	}
 

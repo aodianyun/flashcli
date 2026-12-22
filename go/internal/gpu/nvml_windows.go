@@ -7,9 +7,9 @@ import (
 	"errors"
 )
 
-// Windows-native execution is out of scope for the flashserver GPU host (the
-// Windows installer ships the Linux server for WSL). Keep the shared Monitor
-// buildable and let it use the nvidia-smi fallback on Windows.
+// Native Windows execution uses the shared nvidia-smi fallback for GPU
+// probing; in-process NVML is not available in this build. Keep the shared
+// Monitor buildable and report the unavailable probe to its caller.
 func probeNVMLStatic(context.Context) ([]Device, error) {
 	return nil, errors.New("NVML probe unavailable on Windows-native builds")
 }

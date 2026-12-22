@@ -33,7 +33,7 @@ func TestProvisionIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(home, "tools", "uv", ver, "uv"); bin != want {
+	if want := filepath.Join(home, "tools", "uv", ver, uvBinaryName()); bin != want {
 		t.Fatalf("provisioned %q want %q", bin, want)
 	}
 	got, err := Version(ctx, bin)

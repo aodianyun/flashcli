@@ -1,4 +1,9 @@
-"""Validate ``runtime/<env-key>/`` native completeness and Python ABI vs filename tags."""
+"""Validate native extensions in each declared runtime directory.
+
+Runtime-cell selection binds the directory to an OS/Python ABI. Individual
+``.so``/``.pyd`` filenames are not a contract; only extension family and
+loadability against the selected cell's Python are checked.
+"""
 
 from __future__ import annotations
 
@@ -10,12 +15,11 @@ from pathlib import Path
 
 from flashcli_bundle.manifest_ext import BundleManifest, bundle_runtime_map
 from flashcli_bundle.native_naming import (
-    ParsedNativeTag,
-    discover_native_module_bases,
-    list_native_artifacts,
-    parse_native_tag_from_filename,
+    NATIVE_SUFFIXES,
+    logical_native_module_name,
+    native_suffix,
 )
-from flashcli_bundle.runtime_env import host_python_minor
+from flashcli_bundle.runtime_env import host_python_minor, parse_variant_key
 
 PythonForMinorFn = Callable[[str], Path | None]
 
@@ -25,16 +29,27 @@ _ABI_MISMATCH_MARKERS = (
     "Module use count",
     "undefined symbol: Py",
 )
-_CUDA_LOAD_MARKERS = ("libcublas", "libcudart", "libcuda", "cannot open shared object")
+_CUDA_LOAD_MARKERS = (
+    "libcublas", "libcudart", "libcuda", "cannot open shared object",
+    "cudart64_", "cublas64_", "cublaslt64_", "dll load failed",
+)
 _HOST_ABI_MARKERS = ("GLIBCXX_", "GLIBC_", "CXXABI_")
 _ELF_BAD_MARKERS = ("invalid ELF", "not an ELF", "Exec format error")
 
 _PROBE_SCRIPT = """
 import importlib.util
+import os
 import sys
+from pathlib import Path
 
 path = sys.argv[1]
-spec = importlib.util.spec_from_file_location("flashcli_native_probe", path)
+if os.name == "nt":
+    parent = Path(path).resolve().parent
+    for d in (parent, parent / "substrate"):
+        if d.is_dir():
+            os.add_dll_directory(str(d))
+module_name = sys.argv[2]
+spec = importlib.util.spec_from_file_location(module_name, path)
 if spec is None or spec.loader is None:
     raise SystemExit("cannot create extension spec")
 mod = importlib.util.module_from_spec(spec)
@@ -45,29 +60,31 @@ except ImportError as exc:
     if "Python version mismatch" in msg or "interpreter version is incompatible" in msg:
         print(msg, file=sys.stderr)
         raise SystemExit(2) from exc
-    raise SystemExit(0) from exc
+    lower = msg.lower()
+    if "not a valid win32 application" in lower or ("%1" in lower and "win32" in lower):
+        print(msg, file=sys.stderr)
+        raise SystemExit(1) from exc
+    if not any(
+        marker in lower
+        for marker in (
+            "libcublas", "libcudart", "libcuda", "cudart64_", "cublas64_",
+            "cublaslt64_", "dll load failed", "cannot open shared object",
+        )
+    ):
+        print(msg, file=sys.stderr)
+        raise SystemExit(1) from exc
 """
 
 
-def _required_module_bases(
-    _bundle: BundleManifest,
-    native_dir: Path,
-    *,
-    env_key: str,
-) -> tuple[str, ...]:
-    """Modules declared by ``*.so`` files under ``runtime/<env-key>/``."""
-    return discover_native_module_bases(native_dir, env_key=env_key)
-
-
-def _find_artifact(
-    arts: dict[str, list[tuple[ParsedNativeTag, Path]]],
-    module_base: str,
-    cell: str,
-) -> tuple[ParsedNativeTag, Path] | None:
-    for parsed, path in arts.get(module_base, []):
-        if parsed.catalog_key() == cell:
-            return parsed, path
-    return None
+def _native_files(directory: Path) -> list[Path]:
+    files: list[Path] = []
+    seen: set[str] = set()
+    for suffix in NATIVE_SUFFIXES:
+        for path in directory.glob("*" + suffix):
+            if path.is_file() and path.name not in seen:
+                seen.add(path.name)
+                files.append(path)
+    return sorted(files, key=lambda p: p.name)
 
 
 def _default_python_for_minor(py_minor: str) -> Path | None:
@@ -77,7 +94,7 @@ def _default_python_for_minor(py_minor: str) -> Path | None:
     override = os.environ.get(f"FLASHCLI_PY{py_minor}_BIN", "").strip()
     if override:
         p = Path(override).expanduser()
-        if p.is_file() and os.access(p, os.X_OK):
+        if p.is_file() and (os.name == "nt" or os.access(p, os.X_OK)):
             return p.resolve()
     return None
 
@@ -98,7 +115,13 @@ def probe_native_so_abi(
         )
     try:
         proc = subprocess.run(
-            [str(py), "-c", _PROBE_SCRIPT, str(path.resolve())],
+            [
+                str(py),
+                "-c",
+                _PROBE_SCRIPT,
+                str(path.resolve()),
+                logical_native_module_name(path.name),
+            ],
             capture_output=True,
             text=True,
             timeout=60,
@@ -112,19 +135,19 @@ def probe_native_so_abi(
         return None
     if proc.returncode == 2:
         return (
-            f"{path.name}: Python ABI does not match filename tag -py{python_minor} "
+            f"{path.name}: Python ABI does not match runtime environment -py{python_minor} "
             f"(probe with {py}): {(proc.stderr or proc.stdout).strip()[:240]}"
         )
     kind = _classify_probe_failure(proc.stderr, proc.stdout)
     if kind == "abi_mismatch":
         return (
-            f"{path.name}: Python ABI does not match filename tag -py{python_minor} "
+            f"{path.name}: Python ABI does not match runtime environment -py{python_minor} "
             f"(probe with {py}): {(proc.stderr or proc.stdout).strip()[:240]}"
         )
     if kind == "host_abi":
         detail = (proc.stderr or proc.stdout).strip().replace("\n", " ")[:240]
         return f"{path.name}: host ABI too old (probe with {py}): {detail}"
-    if kind in ("cuda_runtime", "load_failed"):
+    if kind == "cuda_runtime":
         return None
     detail = (proc.stderr or proc.stdout).strip().replace("\n", " ")[:240]
     return f"{path.name}: failed to load with {py} ({kind}): {detail}"
@@ -135,6 +158,8 @@ def _classify_probe_failure(stderr: str, stdout: str) -> str:
     lower = combined.lower()
     if any(m in combined for m in _ABI_MISMATCH_MARKERS):
         return "abi_mismatch"
+    if "not a valid win32 application" in lower or ("%1" in lower and "win32" in lower):
+        return "invalid_elf"
     # Host libstdc++/glibc before CUDA markers (messages may mention both).
     if any(m in combined for m in _HOST_ABI_MARKERS):
         return "host_abi"
@@ -157,56 +182,42 @@ def _validate_runtime_cell(
     if not native_dir.is_dir():
         return [f"missing {rel}/ for runtime {env_key!r}"]
 
-    # A runtime directory is stateless. When the environment key and directory
-    # name differ, the directory is shared by multiple environments and the
-    # filename tag is informational only.
-    shared = native_dir.name.strip() != env_key
-    lookup_key = "" if shared else env_key
-    arts = list_native_artifacts(native_dir, env_key=lookup_key)
-    matched_modules: set[str] = set()
+    try:
+        os_name = parse_variant_key(env_key).os_name.lower()
+    except ValueError:
+        os_name = ""
+    expected_suffix = ".pyd" if os_name == "windows" else ".so" if os_name in ("linux", "darwin") else ""
 
-    for path in sorted(native_dir.glob("*.so")):
-        parsed = parse_native_tag_from_filename(path.name, env_key=lookup_key)
-        if parsed is None:
+    for path in _native_files(native_dir):
+        if expected_suffix and native_suffix(path.name) != expected_suffix:
             errors.append(
-                f"{rel}/{path.name}: unrecognized native artifact filename "
-                "(expected a module_base prefix and build tag)"
+                f"{rel}/{path.name}: {env_key} requires {expected_suffix} native artifacts, "
+                f"got {native_suffix(path.name)}"
             )
-            continue
-        matched_modules.add(parsed.module_base)
+        module_name = logical_native_module_name(path.name)
+        if not module_name.startswith("flash_rt"):
+            errors.append(
+                f"{rel}/{path.name}: native extension import name must start with flash_rt "
+                "(put helper libraries under substrate/)"
+            )
 
-    if not matched_modules:
-        if (native_dir / "substrate").is_dir() and any((native_dir / "substrate").glob("*.so")):
+    if expected_suffix:
+        substrate = native_dir / "substrate"
+        for path in _native_files(substrate):
+            if native_suffix(path.name) != expected_suffix:
+                errors.append(
+                    f"{rel}/substrate/{path.name}: {env_key} requires "
+                    f"{expected_suffix} native artifacts, got {native_suffix(path.name)}"
+                )
+
+    if not _native_files(native_dir):
+        if (native_dir / "substrate").is_dir() and _native_files(native_dir / "substrate"):
             return errors
-        if allow_empty and not list(native_dir.glob("*.so")):
+        if allow_empty:
             # A declared runtime directory may be a pure-Python environment
             # root; native artifacts are optional unless the entry uses them.
             return errors
-        errors.append(f"{rel}/ has no recognized native .so artifacts")
-        return errors
-
-    required = tuple(sorted(matched_modules))
-    refs: list[tuple[str, ParsedNativeTag]] = []
-    for mod in required:
-        found = arts.get(mod, [])
-        if not found:
-            errors.append(f"missing {rel}/{mod}-*.so")
-            continue
-        refs.append((mod, found[0][0]))
-
-    if len(refs) >= 2:
-        _mod0, ref = refs[0]
-        for mod, tag in refs[1:]:
-            if tag.python_minor != ref.python_minor:
-                errors.append(
-                    f"{env_key}: inconsistent python_abi — {refs[0][0]} -py{ref.python_minor} "
-                    f"vs {mod} -py{tag.python_minor}"
-                )
-            if tag.flashrt_abi != ref.flashrt_abi:
-                errors.append(
-                    f"{env_key}: inconsistent FlashRT ABI segment "
-                    f"({refs[0][0]} {tag.flashrt_abi!r} vs {mod} {tag.flashrt_abi!r})"
-                )
+        errors.append(f"{rel}/ has no native artifacts (.so/.pyd)")
 
     return errors
 
@@ -243,7 +254,7 @@ def validate_native_runtime_abi(
     *,
     python_for_minor: PythonForMinorFn | None = None,
 ) -> list[str]:
-    """Probe-load each tagged ``runtime/<env-key>/*.so`` with its filename Python ABI."""
+    """Probe-load each native extension with the Python ABI of its runtime cell."""
     errors: list[str] = []
     try:
         runtime_map = bundle_runtime_map(bundle)
@@ -256,20 +267,27 @@ def validate_native_runtime_abi(
         native_dir = (bundle.bundle_root / rel_path.strip().lstrip("/")).resolve()
         if not native_dir.is_dir():
             continue
-        shared = native_dir.name.strip() != env_key
-        lookup_key = "" if shared else env_key
-        required = _required_module_bases(bundle, native_dir, env_key=lookup_key)
-        arts = list_native_artifacts(native_dir, env_key=lookup_key)
-        for mod in required:
-            for parsed, path in arts.get(mod, []):
-                err = probe_native_so_abi(
-                    path,
-                    python_minor=parsed.python_minor,
-                    python_for_minor=python_for_minor,
-                )
-                if err:
-                    errors.append(err)
+        python_minor = _runtime_python_minor(env_key)
+        if not python_minor:
+            continue
+        for path in _native_files(native_dir):
+            if native_suffix(path.name) != (".pyd" if os.name == "nt" else ".so"):
+                continue
+            err = probe_native_so_abi(
+                path,
+                python_minor=python_minor,
+                python_for_minor=python_for_minor,
+            )
+            if err:
+                errors.append(err)
     return errors
+
+
+def _runtime_python_minor(env_key: str) -> str:
+    try:
+        return parse_variant_key(env_key).python_minor or ""
+    except ValueError:
+        return ""
 
 
 def validate_native_runtime(
@@ -307,15 +325,17 @@ def validate_native_runtime(
         for key, native_dir in cells:
             if not native_dir.is_dir():
                 continue
-            required = _required_module_bases(bundle, native_dir, env_key=key)
-            arts = list_native_artifacts(native_dir, env_key=key)
-            for mod in required:
-                for parsed, path in arts.get(mod, []):
-                    err = probe_native_so_abi(
-                        path,
-                        python_minor=parsed.python_minor,
-                        python_for_minor=python_for_minor,
-                    )
-                    if err:
-                        errors.append(err)
+            python_minor = _runtime_python_minor(key)
+            if not python_minor:
+                continue
+            for path in _native_files(native_dir):
+                if native_suffix(path.name) != (".pyd" if os.name == "nt" else ".so"):
+                    continue
+                err = probe_native_so_abi(
+                    path,
+                    python_minor=python_minor,
+                    python_for_minor=python_for_minor,
+                )
+                if err:
+                    errors.append(err)
     return errors

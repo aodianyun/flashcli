@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -140,7 +141,11 @@ func SMIPath() string {
 	if p, err := exec.LookPath("nvidia-smi"); err == nil {
 		return p
 	}
-	for _, p := range []string{"/usr/lib/wsl/lib/nvidia-smi", `C:\Windows\System32\nvidia-smi.exe`} {
+	candidates := []string{"/usr/lib/wsl/lib/nvidia-smi", `C:\Windows\System32\nvidia-smi.exe`}
+	if root := strings.TrimSpace(os.Getenv("SystemRoot")); root != "" {
+		candidates = append([]string{filepath.Join(root, "System32", "nvidia-smi.exe")}, candidates...)
+	}
+	for _, p := range candidates {
 		if info, err := os.Stat(p); err == nil && !info.IsDir() {
 			return p
 		}

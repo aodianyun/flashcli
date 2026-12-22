@@ -13,9 +13,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/testutil"
 )
 
 func TestAtLeast(t *testing.T) {
@@ -37,13 +38,24 @@ func TestAtLeast(t *testing.T) {
 }
 
 func TestAssetName(t *testing.T) {
-	name, err := assetName("0.3.19")
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name, goos, goarch, want string
+	}{
+		{"linux-amd64", "linux", "amd64", "m314dl_0.3.19_linux_amd64.tar.gz"},
+		{"linux-arm", "linux", "arm", "m314dl_0.3.19_linux_armv7.tar.gz"},
+		{"windows-amd64", "windows", "amd64", "m314dl_0.3.19_windows_amd64.zip"},
+		{"darwin-arm64", "darwin", "arm64", "m314dl_0.3.19_darwin_arm64.tar.gz"},
 	}
-	want := fmt.Sprintf("m314dl_0.3.19_%s_%s.", runtime.GOOS, runtime.GOARCH)
-	if !strings.HasPrefix(name, want) {
-		t.Fatalf("assetName = %q, want prefix %q", name, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := assetNameFor("0.3.19", tc.goos, tc.goarch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("assetNameFor = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -111,7 +123,7 @@ func TestExtractTarGzBinary(t *testing.T) {
 	dir := t.TempDir()
 	archive := filepath.Join(dir, "m314dl.tar.gz")
 	body := []byte("#!/bin/sh\necho m314dl 0.3.19\n")
-	if err := os.WriteFile(archive, tarGz(t, "pkg/m314dl", body, 0o755), 0o644); err != nil {
+	if err := os.WriteFile(archive, tarGz(t, "pkg/"+binaryName(), body, 0o755), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	bin, err := extractBinary(archive, filepath.Join(dir, "out"))
@@ -125,13 +137,7 @@ func TestExtractTarGzBinary(t *testing.T) {
 	if !bytes.Equal(got, body) {
 		t.Fatalf("extracted = %q", got)
 	}
-	info, err := os.Stat(bin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS != "windows" && info.Mode()&0o100 == 0 {
-		t.Fatalf("binary is not executable: %v", info.Mode())
-	}
+	testutil.AssertExecutable(t, bin)
 }
 
 func TestExtractZipBinary(t *testing.T) {

@@ -3,7 +3,6 @@ package preflight
 import (
 	"context"
 	"os"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -95,8 +94,17 @@ func TestTorchIndexForTag(t *testing.T) {
 }
 
 func TestHostEnvKeyCPU(t *testing.T) {
-	if got := HostEnvKey(nil, "312"); got != "cpu-"+strings.ToLower(runtime.GOOS)+"-"+normalizeArch(runtime.GOARCH)+"-py312" {
-		t.Fatalf("CPU host key = %q", got)
+	cases := []struct {
+		goos, goarch, want string
+	}{
+		{"linux", "amd64", "cpu-linux-x86_64-py312"},
+		{"windows", "amd64", "cpu-windows-x86_64-py312"},
+		{"linux", "arm64", "cpu-linux-aarch64-py312"},
+	}
+	for _, tc := range cases {
+		if got := HostEnvKeyForOS("", "", tc.goos, tc.goarch, "312"); got != tc.want {
+			t.Fatalf("CPU host key for %s/%s = %q, want %q", tc.goos, tc.goarch, got, tc.want)
+		}
 	}
 }
 

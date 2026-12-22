@@ -57,8 +57,13 @@ func (d defaultSource) Storage(ctx context.Context) ([]host.Area, error) {
 // Server is the local flashserver daemon. It schedules models; inference runs
 // in separate `flashcli serve` processes.
 type Server struct {
-	Addr          string
-	Token         string
+	Addr  string
+	Token string
+	// HostOS and HostArch are explicit host facts used when resolving runtime
+	// cells. Empty values use the real host; tests inject explicit values so
+	// placement contracts run identically on every host.
+	HostOS        string
+	HostArch      string
 	Source        Source
 	Puller        Puller
 	Catalog       CatalogSource
@@ -389,8 +394,10 @@ const shutdownBudget = 45 * time.Second
 
 func (s *Server) Run(ctx context.Context) error {
 	// Persist the service log (API calls, job steps, scripts) so a restart
-	// still shows earlier activity.
+	// still shows earlier activity. Release the handle when Run returns so
+	// Windows can remove/rotate the file and tests can clean their temp dirs.
 	InitLogFile(filepath.Join(paths.Home(), "logs", "flashserver.log"))
+	defer InitLogFile("")
 	// Keep standard-library logs (device identity, manager persistence, panics
 	// recovered by handlers) in the same persisted file the console shows.
 	log.SetOutput(LogWriter())
@@ -403,6 +410,9 @@ func (s *Server) Run(ctx context.Context) error {
 			log.Printf("crash log: %v", err)
 		}
 	}
+	// SetCrashOutput duplicates the descriptor; release it before closing the
+	// log file so Windows can remove/rotate the file after Run returns.
+	defer func() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) }()
 	s.startGPUHistory(ctx)
 	s.reconcilePreloads(ctx)
 	s.ensureDeviceIdentity(ctx)

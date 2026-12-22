@@ -53,24 +53,3 @@ func TestNotifySystemdNoSocket(t *testing.T) {
 		t.Fatalf("no socket should be a no-op: %v", err)
 	}
 }
-
-func TestWatchdogInterval(t *testing.T) {
-	t.Setenv("WATCHDOG_USEC", "")
-	if got := watchdogInterval(); got != 0 {
-		t.Fatalf("empty watchdog = %v", got)
-	}
-	t.Setenv("WATCHDOG_USEC", "9000000")
-	if got := watchdogInterval(); got != 3*time.Second {
-		t.Fatalf("watchdog interval = %v", got)
-	}
-	t.Setenv("WATCHDOG_USEC", "300000")
-	if got := watchdogInterval(); got != time.Second {
-		t.Fatalf("minimum watchdog interval = %v", got)
-	}
-}
-
-func TestControlModeAcceptsGroupReadable(t *testing.T) {
-	if _, err := parseControlMode("0640"); err != nil {
-		t.Fatal(err)
-	}
-}

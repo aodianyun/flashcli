@@ -11,6 +11,9 @@ import (
 func uninstall(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	switch EffectiveBackend(env, opts.Backend) {
 	case "native":
+		if env.OS == "windows" {
+			return uninstallWindowsNative(ctx, env, opts, out)
+		}
 		return uninstallLinux(ctx, env, opts, out)
 	case "wsl":
 		return uninstallWSL(ctx, env, opts, out)

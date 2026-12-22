@@ -7,15 +7,21 @@ import (
 	"syscall"
 )
 
-func fileKeyFor(info os.FileInfo) (fileKey, bool) {
+// linuxDiskUsageProvider reads Linux stat data: st_dev + st_ino identify the
+// physical file and st_blocks (512-byte units) is its allocated disk usage.
+type linuxDiskUsageProvider struct{}
+
+var defaultDiskUsageProvider DiskUsageProvider = linuxDiskUsageProvider{}
+
+func (linuxDiskUsageProvider) FileIdentity(_ string, info os.FileInfo) (FileIdentity, bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fileKey{}, false
+		return FileIdentity{}, false
 	}
-	return fileKey{dev: uint64(st.Dev), ino: uint64(st.Ino)}, true
+	return FileIdentity{Device: uint64(st.Dev), File: uint64(st.Ino)}, true
 }
 
-func allocatedBytes(info os.FileInfo) int64 {
+func (linuxDiskUsageProvider) AllocatedBytes(_ string, info os.FileInfo) int64 {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
 		return int64(st.Blocks) * 512
 	}
