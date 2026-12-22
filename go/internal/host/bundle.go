@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"sync"
 
 	"github.com/aodianyun/flashcli/go/internal/cuda"
 	"github.com/aodianyun/flashcli/go/internal/errs"
@@ -326,20 +327,37 @@ func ResolveEnvKey(m *manifest.Manifest) string {
 	return key
 }
 
+// detectHostGPU is replaceable in tests.
+var detectHostGPU = preflight.DetectGPU
+
+// hostEnvResolver snapshots the host GPU facts at most once. ListBundleRows
+// reuses one resolver across cached bundles so resolving every v4 overlay costs
+// one GPU probe per list request instead of one probe per bundle. It is not a
+// cache across requests: every new listing sees current host facts.
+type hostEnvResolver struct {
+	once sync.Once
+	gpu  *preflight.GpuInfo
+}
+
+func (r *hostEnvResolver) hostGPU() *preflight.GpuInfo {
+	r.once.Do(func() {
+		r.gpu = detectHostGPU()
+	})
+	return r.gpu
+}
+
 // resolveEnvKey is ResolveEnvKey with the selection error preserved so callers
 // can report why a bundle cannot run here (wrong SM, driver too old, ...).
-func resolveEnvKey(m *manifest.Manifest) (string, error) {
-	hostKey := preflight.HostEnvKey(preflight.DetectGPU(), m.PythonABIOrEmpty())
+func (r *hostEnvResolver) resolveEnvKey(m *manifest.Manifest) (string, error) {
+	hostKey := preflight.HostEnvKey(r.hostGPU(), m.PythonABIOrEmpty())
 	return m.ResolveEnvKey(hostKey)
 }
 
-// ApplyEnv applies the selected v4 environment overlay. v3 manifests are
-// returned unchanged.
-func ApplyEnv(m *manifest.Manifest) (*manifest.Manifest, error) {
+func (r *hostEnvResolver) applyEnv(m *manifest.Manifest) (*manifest.Manifest, error) {
 	if m.FormatVersion < manifest.FormatVersionV4 {
 		return m, nil
 	}
-	key, err := resolveEnvKey(m)
+	key, err := r.resolveEnvKey(m)
 	if err != nil {
 		return nil, fmt.Errorf("bundle %q has no runtime environment for this host: %w", m.Name, err)
 	}
@@ -347,6 +365,18 @@ func ApplyEnv(m *manifest.Manifest) (*manifest.Manifest, error) {
 		return nil, fmt.Errorf("bundle %q has no runtime environment for this host", m.Name)
 	}
 	return m.ApplyEnv(key)
+}
+
+func resolveEnvKey(m *manifest.Manifest) (string, error) {
+	var resolver hostEnvResolver
+	return resolver.resolveEnvKey(m)
+}
+
+// ApplyEnv applies the selected v4 environment overlay. v3 manifests are
+// returned unchanged.
+func ApplyEnv(m *manifest.Manifest) (*manifest.Manifest, error) {
+	var resolver hostEnvResolver
+	return resolver.applyEnv(m)
 }
 
 // PreflightBundle validates the selected runtime cell on this host.

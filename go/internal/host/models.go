@@ -193,15 +193,17 @@ func ListBundleRows() ([]BundleRow, error) {
 	}
 	runtimes := readRuntimeIndex()
 	out := make([]BundleRow, 0, len(refs))
+	env := &hostEnvResolver{}
 	for _, item := range refs {
-		bundleOK := bundleRootUsable(item.BundleRoot)
+		m, bundleOK := loadUsableBundle(item.BundleRoot)
+		serves := bundleOK && bundleServes(item.BundleRoot)
 		weightsKey := markerWeightsKey(item.Marker, item.CacheKey, item.BundleRoot)
 		weightsOK, hitKey, source, repo, rev := weightsInfoAny(item.Marker, item.CacheKey, item.BundleRoot, item.Variant)
 		if weightsOK && hitKey != "" {
 			weightsKey = hitKey
 		}
 		runtimeID := markerRuntimeID(item.Marker, runtimes)
-		runtimeCache := markerRuntimeCacheStatus(item.Marker, item.BundleRoot)
+		runtimeCache := markerRuntimeCacheStatus(item.Marker, m, env)
 		out = append(out, BundleRow{
 			Marker:                    item.Marker,
 			Ref:                       item.Ref,
@@ -211,8 +213,8 @@ func ListBundleRows() ([]BundleRow, error) {
 			BundleRoot:                item.BundleRoot,
 			BundleCached:              bundleOK,
 			WeightsCached:             weightsOK,
-			Serve:                     bundleOK && bundleServes(item.BundleRoot),
-			Capabilities:              bundleServeCapabilities(item.BundleRoot, stringValue(item.Marker["env_key"])),
+			Serve:                     serves,
+			Capabilities:              bundleServeCapabilities(item.BundleRoot, m, serves, env),
 			BundleBytes:               dirSize(filepath.Join(paths.Bundles(), filepath.FromSlash(item.CacheKey))),
 			RuntimeID:                 runtimeID,
 			RuntimeBytes:              runtimeSize(runtimeID),
@@ -513,15 +515,23 @@ func readMarkers() ([]map[string]any, error) {
 }
 
 func bundleRootUsable(root string) bool {
+	_, ok := loadUsableBundle(root)
+	return ok
+}
+
+func loadUsableBundle(root string) (*manifest.Manifest, bool) {
 	if strings.TrimSpace(root) == "" {
-		return false
+		return nil, false
 	}
 	info, err := os.Stat(root)
 	if err != nil || !info.IsDir() {
-		return false
+		return nil, false
 	}
-	_, err = manifest.Load(root)
-	return err == nil
+	m, err := manifest.Load(root)
+	if err != nil {
+		return nil, false
+	}
+	return m, true
 }
 
 // BundleRootUsable reports whether root contains a loadable bundle manifest.
@@ -535,32 +545,30 @@ func MarkerWeightsKey(marker map[string]any, fallback, bundleRoot string) string
 	return markerWeightsKey(marker, fallback, bundleRoot)
 }
 
-func bundleServeCapabilities(root, envKey string) []string {
+func bundleServeCapabilities(root string, m *manifest.Manifest, serves bool, env *hostEnvResolver) []string {
 	if strings.TrimSpace(root) == "" {
 		return nil
 	}
 	cacheKey := root
-	if envKey != "" {
-		cacheKey = root + "\x00" + envKey
+	if serves && m != nil && m.FormatVersion >= manifest.FormatVersionV4 {
+		if envKey, err := env.resolveEnvKey(m); err == nil && envKey != "" {
+			cacheKey = root + "\x00" + envKey
+		}
 	}
 	if caps, ok := cachedCapabilitiesFor(cacheKey); ok {
 		return caps
 	}
 	var caps []string
-	if bundleServes(root) {
-		if m, err := manifest.Load(root); err == nil {
-			var env *manifest.Manifest
-			if m.FormatVersion >= manifest.FormatVersionV4 && envKey != "" {
-				if applied, aerr := m.ApplyEnv(envKey); aerr == nil {
-					env = applied
-				}
+	if serves && m != nil {
+		effective := m
+		if m.FormatVersion >= manifest.FormatVersionV4 {
+			effective = nil
+			if applied, err := env.applyEnv(m); err == nil {
+				effective = applied
 			}
-			if env == nil {
-				env, _ = ApplyEnv(m)
-			}
-			if env != nil {
-				caps = env.ServeCapabilities()
-			}
+		}
+		if effective != nil {
+			caps = effective.ServeCapabilities()
 		}
 	}
 	storeCapabilities(cacheKey, caps)
