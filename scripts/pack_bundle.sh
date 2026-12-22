@@ -31,8 +31,16 @@ VERIFY_MATRIX=0
 ALL_ENVS=0
 CURRENT_ENV_KEY="${FLASHCLI_RUNTIME_ENV_KEY:-}"
 ENV_KEY_FROM_HOST=0
-OS_NAME="linux"
+case "$(uname -s 2>/dev/null || echo Linux)" in
+  MINGW*|MSYS*|CYGWIN*) OS_NAME="windows" ;;
+  Darwin) OS_NAME="macos" ;;
+  *) OS_NAME="linux" ;;
+esac
 ARCH="x86_64"
+case "$(uname -m 2>/dev/null || echo x86_64)" in
+  amd64|x64) ARCH="x86_64" ;;
+  aarch64|arm64) ARCH="aarch64" ;;
+esac
 
 log() { printf '[pack] %s\n' "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
@@ -44,13 +52,15 @@ Use --all-envs/--verify-matrix for a full release matrix.
 
 Outputs under dist/:
   flashcli-bundle.json + bundle source tree (run.py, flash_rt/, …)
-  <runtime-dir>/ — per-env native .so files at manifest-declared paths
+  <runtime-dir>/ — per-env native .so/.pyd files at manifest-declared paths
 
 Usage:
   bash scripts/pack_bundle.sh [OPTIONS]
 
   --env-key KEY          Select an explicit runtime cell
   --env-key-from-host    Derive the current-host cell from 'flashcli doctor --json'
+  --os-name OS           Target OS for matrix verification (linux|windows; default host OS)
+  --arch ARCH            Target arch for matrix verification (default host arch)
 EOF
 }
 
@@ -94,6 +104,8 @@ while [[ $# -gt 0 ]]; do
     --verify-matrix) VERIFY_MATRIX=1; shift ;;
     --all-envs) ALL_ENVS=1; shift ;;
     --env-key) CURRENT_ENV_KEY="$2"; shift 2 ;;
+    --os-name) OS_NAME="$2"; shift 2 ;;
+    --arch) ARCH="$2"; shift 2 ;;
     --env-key-from-host) ENV_KEY_FROM_HOST=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown option: $1" ;;
@@ -197,6 +209,7 @@ for entry in ${PACK_FILES}; do
   fi
 done
 find "${OUTPUT_DIR}" -type f -name '*.so' -delete 2>/dev/null || true
+find "${OUTPUT_DIR}" -type f -name '*.pyd' -delete 2>/dev/null || true
 find "${OUTPUT_DIR}" -type f -name '*.pyc' -delete 2>/dev/null || true
 find "${OUTPUT_DIR}" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 log "Copied bundle tree to ${OUTPUT_DIR}"
@@ -342,12 +355,24 @@ else:
     runtime_map: dict[str, str] = {}
     if pack_layout == "runtime":
         runtime_root = bundle_dir / "runtime"
-        cells = [(d, sorted(d.glob("*.so"))) for d in sorted(runtime_root.iterdir()) if d.is_dir()]
-        cells = [(d, sos) for d, sos in cells if sos]
+        cells = []
+        for d in sorted(runtime_root.iterdir()):
+            if not d.is_dir():
+                continue
+            native = sorted(
+                [p for p in d.glob("*.so") if p.is_file()]
+                + [p for p in d.glob("*.pyd") if p.is_file()]
+            )
+            if native:
+                cells.append((d, native))
     else:
         lib = bundle_dir / "lib"
         parsed_cells: dict[str, list[Path]] = {}
-        for so in sorted(lib.glob("*.so")):
+        native = sorted(
+            [p for p in lib.glob("*.so") if p.is_file()]
+            + [p for p in lib.glob("*.pyd") if p.is_file()]
+        )
+        for so in native:
             parsed = parse_native_tag_from_filename(so.name)
             if parsed is None or parsed.python_minor != py_abi:
                 continue
@@ -373,7 +398,7 @@ else:
         for p in sos:
             shutil.copy2(p, dest / p.name)
         runtime_map[key] = f"runtime/{key}"
-        print(f"[pack] runtime/{key} ({len(sos)} .so)", file=sys.stderr)
+        print(f"[pack] runtime/{key} ({len(sos)} native artifacts)", file=sys.stderr)
 
     environments = manifest.get("environments")
     if isinstance(environments, dict):

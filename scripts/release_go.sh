@@ -20,6 +20,7 @@
 #   --upload                     Publish to GitHub + Gitee after building.
 #   --notes-file FILE            Release notes body (Markdown) for both hosts.
 #   --windows-installer FILE     Include flashcli-desktop-setup-windows-amd64.exe as an asset.
+#   --windows-wsl-installer FILE Include flashcli-desktop-setup-windows-wsl-amd64.exe as an asset.
 #   --windows-embed FILE         Include flashserver-embed-windows-amd64.zip as an asset.
 #   --linux-package FILE         Include a Linux desktop/embed package (repeatable).
 #   --linux-evidence FILE        Linux package evidence JSON; colon-separated for
@@ -35,7 +36,10 @@
 #
 # Environment:
 #   FLASHCLI_RELEASE_TARGET      Target branch (default main).
+#   FLASHCLI_GO_TARGETS          Linux packaging/CLI targets (default linux/amd64 linux/arm64).
+#   FLASHCLI_WINDOWS_CLI_TARGETS Windows CLI targets (default windows/amd64).
 #   FLASHCLI_WINDOWS_INSTALLER   Same as --windows-installer.
+#   FLASHCLI_WINDOWS_WSL_INSTALLER Same as --windows-wsl-installer.
 #   FLASHCLI_WINDOWS_EMBED       Same as --windows-embed.
 #   FLASHCLI_LINUX_PACKAGES      Colon-separated list; same as repeated --linux-package.
 #   FLASHCLI_LINUX_EVIDENCE      Same as --linux-evidence.
@@ -45,8 +49,10 @@
 #
 # Published assets (dist/release/v<version>/):
 #   flashcli-linux-<arch>                    (CLI binary)
+#   flashcli-windows-<arch>.exe              (CLI binary)
 #   flashcli-desktop-linux-<arch>.deb        (Linux desktop + shared runtime)
-#   flashcli-desktop-setup-windows-amd64.exe (Windows desktop installer)
+#   flashcli-desktop-setup-windows-amd64.exe (Windows desktop installer, native)
+#   flashcli-desktop-setup-windows-wsl-amd64.exe (Windows desktop installer, WSL)
 #   flashserver-embed-linux-<arch>.tar.gz    (third-party host-embed package)
 #   flashserver-embed-windows-amd64.zip      (third-party host-embed package)
 #   sha256sums.txt                           (every published asset)
@@ -67,6 +73,7 @@ UPLOAD=0
 ALLOW_NON_TARGET="${FLASHCLI_ALLOW_NON_TARGET:-0}"
 NOTES_FILE=""
 WINDOWS_INSTALLER="${FLASHCLI_WINDOWS_INSTALLER:-}"
+WINDOWS_WSL_INSTALLER="${FLASHCLI_WINDOWS_WSL_INSTALLER:-}"
 LINUX_PACKAGES=()
 LINUX_EVIDENCE="${FLASHCLI_LINUX_EVIDENCE:-$ASSET_ROOT/linux-package.json:$ASSET_ROOT/linux-package-arm64.json}"
 WINDOWS_EMBED="${FLASHCLI_WINDOWS_EMBED:-}"
@@ -78,9 +85,25 @@ STAGE_OVERRIDE=""
 
 die() { echo "error: $*" >&2; exit 1; }
 
-# require_e2e_gate refuses to publish without a full acceptance run for this
-# exact commit. `bash scripts/test.sh release` (full host gate) and
-# `scripts/verify_e2e.sh --heavy --network` both write the marker.
+sha256_file() {
+  local path="$1" out
+  if command -v sha256sum >/dev/null 2>&1; then
+    out="$(sha256sum -- "$path" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    out="$(shasum -a 256 -- "$path" | awk '{print $1}')"
+  else
+    die "neither sha256sum nor shasum is available"
+  fi
+  # GNU coreutils escapes a line whose filename contains a backslash (for
+  # example a Windows path passed from Git Bash): "\<hash>  <path>".
+  out="${out#\\}"
+  out="${out%$'\r'}"
+  printf '%s\n' "$out"
+}
+
+# require_e2e_gate refuses to publish without full all-platform acceptance
+# evidence for this exact commit: a strict, zero-skip gate result for both
+# Linux and Windows plus matching install-smoke package evidence.
 require_e2e_gate() {
   if [ "${FLASHCLI_SKIP_E2E_GATE:-0}" = "1" ]; then
     echo "[i] acceptance gate skipped (FLASHCLI_SKIP_E2E_GATE=1; tests only)"
@@ -89,17 +112,14 @@ require_e2e_gate() {
   local marker="$ROOT/dist/e2e-pass.json"
   local head
   head="$(git -C "$ROOT" rev-parse HEAD)"
-  [ -f "$marker" ] || die "no acceptance evidence: run 'bash scripts/test.sh release' (full host gate) or 'bash scripts/verify_e2e.sh --heavy --network' on this commit"
-  "$PY_BIN" -c 'import json,sys
-d=json.load(open(sys.argv[1]))
-sys.exit(0 if d.get("commit")==sys.argv[2] and d.get("heavy") and d.get("network") and d.get("strict") is True and int(d.get("skipped", -1))==0 else 1)' \
-    "$marker" "$head" \
-    || die "acceptance evidence in $marker is stale or incomplete (need a strict, zero-skip full release gate including 'gate' for $head)"
-  echo "[ok] full acceptance gate ($head)"
+  [ -f "$marker" ] || die "no acceptance evidence: run 'python scripts/test.py release' on a Windows host with WSL (or explicitly run gate + install_smoke for both platforms on this commit)"
+  "$PY_BIN" "$ROOT/scripts/release_gate_evidence.py" "$marker" "$head" \
+    || die "acceptance evidence in $marker is stale or incomplete (need a strict, zero-skip gate result for both Linux and Windows on $head)"
+  echo "[ok] full all-platform acceptance gate ($head)"
 }
 
 usage() {
-  sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,63p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -107,6 +127,7 @@ while [ $# -gt 0 ]; do
     --upload) UPLOAD=1; shift ;;
     --notes-file) NOTES_FILE="${2:-}"; shift 2 ;;
     --windows-installer) WINDOWS_INSTALLER="${2:-}"; shift 2 ;;
+    --windows-wsl-installer) WINDOWS_WSL_INSTALLER="${2:-}"; shift 2 ;;
     --windows-embed) WINDOWS_EMBED="${2:-}"; shift 2 ;;
     --linux-package) LINUX_PACKAGES+=("${2:-}"); shift 2 ;;
     --linux-evidence) LINUX_EVIDENCE="${2:-}"; shift 2 ;;
@@ -175,6 +196,40 @@ if [ "$NO_BUILD" != "1" ]; then
   bash "$ROOT/scripts/build_go.sh" "$OUT"
 fi
 
+cli_asset_name() {
+  local target="$1" goos goarch name
+  goos="${target%%/*}"
+  goarch="${target##*/}"
+  name="flashcli-${goos}-${goarch}"
+  if [ "$goos" = "windows" ]; then name="${name}.exe"; fi
+  printf '%s\n' "$name"
+}
+
+# CLI binaries selected by --linux-only / --windows-only / --go-only / default.
+desired_cli_targets() {
+  local target
+  case "$ONLY" in
+    linux)
+      for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
+        if [ "${target%%/*}" = "linux" ]; then printf '%s\n' "$target"; fi
+      done
+      ;;
+    windows)
+      for target in ${FLASHCLI_WINDOWS_CLI_TARGETS:-windows/amd64}; do
+        if [ -n "$target" ]; then printf '%s\n' "$target"; fi
+      done
+      ;;
+    *)
+      for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
+        if [ "${target%%/*}" = "linux" ]; then printf '%s\n' "$target"; fi
+      done
+      for target in ${FLASHCLI_WINDOWS_CLI_TARGETS:-windows/amd64}; do
+        if [ -n "$target" ]; then printf '%s\n' "$target"; fi
+      done
+      ;;
+  esac
+}
+
 discover_linux() {
   local arch name
   for arch in amd64 arm64; do
@@ -191,6 +246,9 @@ discover_linux() {
 discover_windows() {
   if [ -z "$WINDOWS_INSTALLER" ] && [ -f "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-amd64.exe" ]; then
     WINDOWS_INSTALLER="$ASSET_ROOT/windows/flashcli-desktop-setup-windows-amd64.exe"
+  fi
+  if [ -z "$WINDOWS_WSL_INSTALLER" ] && [ -f "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-wsl-amd64.exe" ]; then
+    WINDOWS_WSL_INSTALLER="$ASSET_ROOT/windows/flashcli-desktop-setup-windows-wsl-amd64.exe"
   fi
   if [ -z "$WINDOWS_EMBED" ] && [ -f "$ASSET_ROOT/windows-embed/flashserver-embed-windows-amd64.zip" ]; then
     WINDOWS_EMBED="$ASSET_ROOT/windows-embed/flashserver-embed-windows-amd64.zip"
@@ -216,12 +274,10 @@ if [ "$AUTO_ASSETS" = "1" ]; then
   if [ "$ALLOW_PARTIAL" != "1" ]; then
     missing=()
     go_assets=()
-    # Honor FLASHCLI_GO_TARGETS instead of always requiring both Linux arches.
-    for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
-      go_os="${target%%/*}"
-      go_arch="${target##*/}"
-      [ "$go_os" = "linux" ] || continue
-      go_assets+=("flashcli-${go_os}-${go_arch}")
+    # Honor FLASHCLI_GO_TARGETS / FLASHCLI_WINDOWS_CLI_TARGETS instead of
+    # always requiring both Linux arches plus the Windows CLI.
+    for target in $(desired_cli_targets); do
+      go_assets+=("$(cli_asset_name "$target")")
     done
     for name in "${go_assets[@]}"; do
       [ -f "$OUT/$name" ] || missing+=("$OUT/$name")
@@ -241,6 +297,7 @@ if [ "$AUTO_ASSETS" = "1" ]; then
       ""|windows)
         for name in \
           "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-amd64.exe" \
+          "$ASSET_ROOT/windows/flashcli-desktop-setup-windows-wsl-amd64.exe" \
           "$ASSET_ROOT/windows-embed/flashserver-embed-windows-amd64.zip"; do
           [ -f "$name" ] || missing+=("$name")
         done
@@ -262,47 +319,87 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/evidence"
 
 WIN_ASSET="flashcli-desktop-setup-windows-amd64.exe"
+WIN_WSL_ASSET="flashcli-desktop-setup-windows-wsl-amd64.exe"
 if [ -z "$WINDOWS_INSTALLER" ] && [ -n "${FLASHCLI_WINDOWS_INSTALLER:-}" ]; then
   WINDOWS_INSTALLER="$FLASHCLI_WINDOWS_INSTALLER"
 fi
+if [ -z "$WINDOWS_WSL_INSTALLER" ] && [ -n "${FLASHCLI_WINDOWS_WSL_INSTALLER:-}" ]; then
+  WINDOWS_WSL_INSTALLER="$FLASHCLI_WINDOWS_WSL_INSTALLER"
+fi
 # Publish stable, unversioned names so releases/latest/download/<name> always
-# works; the release tag carries the version. Only the CLI binary is published
+# works; the release tag carries the version. Only CLI binaries are published
 # standalone; the runtime binaries travel inside the desktop/embed packages.
-for target in ${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}; do
-  # Only the Linux CLI is a published asset; other GOOS values are build inputs.
-  [ "${target%%/*}" = "linux" ] || continue
-  name="flashcli-${target%%/*}-${target##*/}"
-  [ -f "$OUT/$name" ] || continue
+for target in $(desired_cli_targets); do
+  name="$(cli_asset_name "$target")"
+  [ -f "$OUT/$name" ] || die "missing CLI asset: $OUT/$name (run scripts/build_go.sh)"
   cp "$OUT/$name" "$STAGE/$name"
 done
 if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_INSTALLER" ]; then
   [ -f "$WINDOWS_INSTALLER" ] || die "Windows installer not found: $WINDOWS_INSTALLER"
   [ "$(basename "$WINDOWS_INSTALLER")" = "$WIN_ASSET" ] \
     || die "Windows installer must be named $WIN_ASSET"
-  if command -v sha256sum >/dev/null 2>&1; then
-    win_sha="$(sha256sum "$WINDOWS_INSTALLER" | awk '{print $1}')"
-  elif command -v shasum >/dev/null 2>&1; then
-    win_sha="$(shasum -a 256 "$WINDOWS_INSTALLER" | awk '{print $1}')"
-  else
-    die "neither sha256sum nor shasum is available"
-  fi
+  win_sha="$(sha256_file "$WINDOWS_INSTALLER")"
   EVIDENCE="${FLASHCLI_WINDOWS_EVIDENCE:-$ASSET_ROOT/windows-package.json}"
-  [ -f "$EVIDENCE" ] || die "missing Windows package evidence: $EVIDENCE (run 'python scripts/test.py release --target windows')"
+  [ -f "$EVIDENCE" ] || die "missing Windows native package evidence: $EVIDENCE (run 'python scripts/test.py install_smoke' on Windows)"
   [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
-  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_ASSET" "$win_sha" "$UPLOAD" <<'PY' \
-    || die "Windows package evidence does not match $WIN_ASSET or lacks install smoke (rerun release --target windows)"
+  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_ASSET" "$win_sha" "$UPLOAD" "native" <<'PY' \
+    || die "Windows native package evidence does not match $WIN_ASSET or lacks install smoke (rerun install_smoke on Windows)"
 import json, sys
 record = json.load(open(sys.argv[1], encoding="utf-8"))
 ok = (
     record.get("version") == sys.argv[2]
+    and record.get("flavor") == sys.argv[6]
     and record.get("name") == sys.argv[3]
     and str(record.get("sha256", "")).lower() == sys.argv[4].lower()
-    and (sys.argv[5] != "1" or record.get("install_smoke") is True)
+    and (
+        sys.argv[5] != "1"
+        or (
+            record.get("install_smoke") is True
+            and record.get("cleanup_ok") is True
+            and record.get("host_install_override") is not True
+            and isinstance(record.get("clean_vm"), dict)
+            and record["clean_vm"].get("cleanup_ok") is True
+        )
+    )
 )
 sys.exit(0 if ok else 1)
 PY
   cp "$WINDOWS_INSTALLER" "$STAGE/$WIN_ASSET"
-  echo "Windows installer sha256: $win_sha"
+  echo "Windows native installer sha256: $win_sha"
+fi
+
+if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_WSL_INSTALLER" ]; then
+  [ -f "$WINDOWS_WSL_INSTALLER" ] || die "Windows WSL installer not found: $WINDOWS_WSL_INSTALLER"
+  [ "$(basename "$WINDOWS_WSL_INSTALLER")" = "$WIN_WSL_ASSET" ] \
+    || die "Windows WSL installer must be named $WIN_WSL_ASSET"
+  win_wsl_sha="$(sha256_file "$WINDOWS_WSL_INSTALLER")"
+  EVIDENCE="${FLASHCLI_WINDOWS_WSL_EVIDENCE:-$ASSET_ROOT/windows-wsl-package.json}"
+  [ -f "$EVIDENCE" ] || die "missing Windows WSL package evidence: $EVIDENCE (run 'python scripts/test.py install_smoke' on Windows)"
+  [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
+  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_WSL_ASSET" "$win_wsl_sha" "$UPLOAD" "wsl" <<'PY' \
+    || die "Windows WSL package evidence does not match $WIN_WSL_ASSET or lacks install smoke (rerun install_smoke on Windows)"
+import json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+ok = (
+    record.get("version") == sys.argv[2]
+    and record.get("flavor") == sys.argv[6]
+    and record.get("name") == sys.argv[3]
+    and str(record.get("sha256", "")).lower() == sys.argv[4].lower()
+    and (
+        sys.argv[5] != "1"
+        or (
+            record.get("install_smoke") is True
+            and record.get("cleanup_ok") is True
+            and record.get("host_install_override") is not True
+            and isinstance(record.get("clean_vm"), dict)
+            and record["clean_vm"].get("cleanup_ok") is True
+        )
+    )
+)
+sys.exit(0 if ok else 1)
+PY
+  cp "$WINDOWS_WSL_INSTALLER" "$STAGE/$WIN_WSL_ASSET"
+  echo "Windows WSL installer sha256: $win_wsl_sha"
 fi
 
 WIN_EMBED_ASSET="flashserver-embed-windows-amd64.zip"
@@ -310,16 +407,12 @@ if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_EMBED" ]; then
   [ -f "$WINDOWS_EMBED" ] || die "Windows embed package not found: $WINDOWS_EMBED"
   [ "$(basename "$WINDOWS_EMBED")" = "$WIN_EMBED_ASSET" ] \
     || die "Windows embed package must be named $WIN_EMBED_ASSET"
-  if command -v sha256sum >/dev/null 2>&1; then
-    win_embed_sha="$(sha256sum "$WINDOWS_EMBED" | awk '{print $1}')"
-  else
-    win_embed_sha="$(shasum -a 256 "$WINDOWS_EMBED" | awk '{print $1}')"
-  fi
+  win_embed_sha="$(sha256_file "$WINDOWS_EMBED")"
   EVIDENCE="${FLASHCLI_WINDOWS_EVIDENCE:-$ASSET_ROOT/windows-package.json}"
   [ -f "$EVIDENCE" ] || die "missing Windows package evidence: $EVIDENCE"
   [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
   "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_EMBED_ASSET" "$win_embed_sha" <<'PY' \
-    || die "Windows package evidence does not match $WIN_EMBED_ASSET (rerun release --target windows)"
+    || die "Windows package evidence does not match $WIN_EMBED_ASSET (rerun install_smoke on Windows)"
 import json, sys
 record = json.load(open(sys.argv[1], encoding="utf-8"))
 embed = record.get("embed") or {}
@@ -382,15 +475,19 @@ for path in paths:
         # host records install_smoke=false for them explicitly.
         if "arm64" not in name:
             sys.exit(1)
+    if upload and record.get("cleanup_ok") is not True:
+        sys.exit(1)
+    if upload and record.get("host_install_override") is True:
+        sys.exit(1)
 PY
   elif [ "$UPLOAD" = "1" ]; then
-    die "missing Linux package evidence: $LINUX_EVIDENCE (run release --target linux)"
+    die "missing Linux package evidence: $LINUX_EVIDENCE (run install_smoke on Linux/22.04)"
   else
     echo "[i] Linux package evidence not found; staging only: $LINUX_EVIDENCE"
   fi
 fi
 
-for f in "$ASSET_ROOT"/linux-package*.json "$ASSET_ROOT"/windows-package.json; do
+for f in "$ASSET_ROOT"/linux-package*.json "$ASSET_ROOT"/windows-package.json "$ASSET_ROOT"/windows-wsl-package.json; do
   [ -f "$f" ] && cp "$f" "$STAGE/evidence/"
 done
 

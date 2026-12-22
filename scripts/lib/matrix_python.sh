@@ -13,6 +13,16 @@ python_candidates_for_minor() {
     printf '%s\n' "${override}"
     return
   fi
+  case "$(uname -s 2>/dev/null || echo unknown)" in
+    MINGW*|MSYS*|CYGWIN*)
+      printf '%s\n' \
+        "python" \
+        "${ver}.exe" \
+        "${root}/${major}.${minor}/python.exe" \
+        "${root}/${major}.${minor}/Scripts/python.exe"
+      return
+      ;;
+  esac
   printf '%s\n' \
     "${ver}" \
     "/usr/local/bin/${ver}" \

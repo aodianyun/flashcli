@@ -1,4 +1,4 @@
-# Matrix + ABI verification before packing lib/*.so or manifest-declared runtime dirs.
+# Matrix + ABI verification before packing lib/*.so/.pyd or manifest-declared runtime dirs.
 # Requires: log, die, verify_native_matrix_multi, verify_native_lib_python_abi
 
 pack_verify_runtime_matrix() {
@@ -29,7 +29,8 @@ PY
 )
   fi
 
-  local cuda py env_key rel cell_dir mod pattern
+  local cuda py env_key rel cell_dir mod pattern ext
+  ext="$(native_ext_for_os "${os_name}")"
   local -a matches=()
   for cuda in ${cuda_tags}; do
     for py in ${py_minors}; do
@@ -43,16 +44,16 @@ PY
       [[ -d "${cell_dir}" ]] || die "Missing ${rel} for environment ${env_key} (run build.sh first)"
       if [[ ${#modules[@]} -eq 0 ]]; then
         shopt -s nullglob
-        matches=( "${cell_dir}"/*-sm"${sm}"-cu"${cuda}"-"${os_name}"-"${arch}"-py"${py}".so )
+        matches=( "${cell_dir}"/*-sm"${sm}"-cu"${cuda}"-"${os_name}"-"${arch}"-py"${py}"${ext} )
         shopt -u nullglob
-        [[ ${#matches[@]} -ge 1 ]] || die "${rel} has no .so artifacts"
+        [[ ${#matches[@]} -ge 1 ]] || die "${rel} has no ${ext} artifacts"
       else
         for mod in "${modules[@]}"; do
-          pattern="${cell_dir}/${mod}*-sm${sm}-cu${cuda}-${os_name}-${arch}-py${py}.so"
+          pattern="${cell_dir}/${mod}*-sm${sm}-cu${cuda}-${os_name}-${arch}-py${py}${ext}"
           shopt -s nullglob
           matches=( ${pattern} )
           shopt -u nullglob
-          [[ ${#matches[@]} -ge 1 ]] || die "Missing ${rel}/${mod}*.so"
+          [[ ${#matches[@]} -ge 1 ]] || die "Missing ${rel}/${mod}*${ext}"
         done
       fi
       log "${rel} OK"

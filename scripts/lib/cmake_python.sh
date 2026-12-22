@@ -33,7 +33,7 @@ PY
 ensure_python_dev_headers() {
   local py_bin="$1"
   local include mm ver dev_pkg
-  [[ -n "${py_bin}" && -x "${py_bin}" ]] || return 1
+  [[ -n "${py_bin}" && ( -x "${py_bin}" || -f "${py_bin}" ) ]] || return 1
 
   include="$(cmake_python_include_dir "${py_bin}")"
   if [[ -n "${include}" && -f "${include}/Python.h" ]]; then
@@ -59,7 +59,7 @@ cmake_append_python3_args() {
   # Usage: local -a args=(); cmake_append_python3_args args "${PYTHON_BIN}"
   local -n _out="$1"
   local py_bin="$2"
-  [[ -n "${py_bin}" && -x "${py_bin}" ]] || return 1
+  [[ -n "${py_bin}" && ( -x "${py_bin}" || -f "${py_bin}" ) ]] || return 1
 
   ensure_python_dev_headers "${py_bin}" || {
     local include

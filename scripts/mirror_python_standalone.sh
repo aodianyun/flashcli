@@ -6,7 +6,7 @@
 #   bash scripts/mirror_python_standalone.sh --upload        # also publish to Gitee
 #   GITEE_TOKEN=... bash scripts/mirror_python_standalone.sh --upload
 #
-# Defaults: all Python ABIs 3.10-3.14 x linux/{x86_64,aarch64}, using the
+# Defaults: all Python ABIs 3.10-3.14 x {linux,windows}/{x86_64,aarch64}, using the
 # install_only_stripped archives (Gitee's per-file limit is 100 MiB).
 #
 # Gitee rewrites `+` in attachment names to a space, so the tarballs are
@@ -74,7 +74,7 @@ d = json.load(open(release))
 pat = re.compile(
     r"^cpython-(3\.(?:10|11|12|13|14)\.\d+)\+"
     + re.escape(tag)
-    + r"-(x86_64|aarch64)-unknown-linux-gnu-install_only_stripped\.tar\.gz$"
+    + r"-(x86_64|aarch64)-(unknown-linux-gnu|pc-windows-msvc)-install_only_stripped\.tar\.gz$"
 )
 assets = []
 sums = ""
@@ -86,17 +86,29 @@ for a in d.get("assets", []):
     m = pat.match(name)
     if not m:
         continue
-    version, arch = m.groups()
+    version, arch, platform = m.groups()
+    triplet = arch + "-" + platform
     assets.append({
         "name": name,
         "py_minor": version.replace(".", ""),
-        "triplet": arch + "-unknown-linux-gnu",
+        "triplet": triplet,
         "url": a["browser_download_url"],
         "size": int(a["size"]),
     })
 assets.sort(key=lambda x: (x["py_minor"], x["triplet"]))
-if len(assets) != 10:
-    raise SystemExit(f"expected 10 Linux assets, found {len(assets)}")
+abisin = ("310", "311", "312", "313", "314")
+required = {
+    (py, f"{arch}-{platform}")
+    for py in abisin
+    for arch in ("x86_64", "aarch64")
+    for platform in ("unknown-linux-gnu",)
+} | {
+    (py, "x86_64-pc-windows-msvc") for py in abisin
+}
+found = {(a["py_minor"], a["triplet"]) for a in assets}
+missing = sorted(required - found)
+if missing:
+    raise SystemExit(f"missing required assets: {missing}")
 if not sums:
     raise SystemExit("SHA256SUMS asset not found")
 print(sums)
@@ -171,8 +183,19 @@ for p in sorted(out.glob("cpython-*install_only_stripped.tar.gz")):
         "size": p.stat().st_size,
     })
 files.sort(key=lambda x: (x["py_minor"], x["triplet"]))
-if len(files) != 10:
-    raise SystemExit(f"expected 10 files, found {len(files)}")
+abisin = ("310", "311", "312", "313", "314")
+required = {
+    (py, f"{arch}-{platform}")
+    for py in abisin
+    for arch in ("x86_64", "aarch64")
+    for platform in ("unknown-linux-gnu",)
+} | {
+    (py, "x86_64-pc-windows-msvc") for py in abisin
+}
+found = {(f["py_minor"], f["triplet"]) for f in files}
+missing = sorted(required - found)
+if missing:
+    raise SystemExit(f"missing required mirrored files: {missing}")
 for f in files:
     if "+" in f["filename"]:
         raise SystemExit(f"upload name still contains '+': {f['filename']}")

@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
 """Profile-based test runner.
 
-Profiles select (tier, module) paths and an environment contract. The runner
-preflights required capabilities, runs pytest/go/cargo/commands, and fails when
-a selected test is skipped. The `release` profile is one profile with
-`--target gate|linux|linux-arm64|windows` and `--gpu`. Without `--target` it
-runs every target applicable to the current host: Linux runs gate + linux +
-linux-arm64; Windows runs the Linux targets inside WSL, then the native windows
-package. `--target` narrows the run to exactly the named targets. On Windows the
-Linux targets use a dedicated `flashserver_test_ubuntu24` WSL distro (cloned
-once from the prepared Ubuntu-24.04 template or, with
-`FLASHCLI_TEST_WSL_SOURCE=rootfs`, a clean rootfs) stored under `D:/WSL`; the
-host runtime distro `flashserver_ubuntu` is refused.
+Profiles are scenarios with explicit `platforms.linux` / `platforms.windows`
+variants. The runner selects the current host's variant by default, preflights
+its required capabilities, runs pytest/go/cargo/commands, and fails when a
+selected test is skipped. Shared tests run natively on each platform; Linux
+passing is never substituted for Windows evidence.
 
-Release runs are step-based and resumable: each successful step is recorded in
-`dist/test-state/` with the commit/tree, command, environment, and outputs it
-produced. A rerun on the same tree skips a step only when that fingerprint still
-matches and its outputs exist. `--fresh` executes every step again (useful after
-changing a global toolchain/cache); `--resume` enables the same behavior for
-non-release profiles. Every step has a bounded timeout and emits a heartbeat, so
-a stalled mirror or build is visible instead of hanging silently.
+On Windows, `--with-wsl` explicitly adds the Linux variant in the disposable
+`flashserver_test_ubuntu24` WSL distro; ordinary profiles never fall back to WSL.
+`gate` and `install_smoke` are standalone profiles; `release` composes both and
+defaults to all platforms (Windows native + WSL Linux on Windows; fail-closed on
+Linux with a `--platform linux` hint). GPU blocks are required by default and are
+waived only by the explicit, recorded `--skip-gpu` flag.
+
+Steps are resumable by default for every profile variant: each successful phase
+is recorded in `dist/test-state/<base-label>-<platform>.json` with the
+commit/tree, profile/platform, command, environment, and outputs it produced.
+`--fresh` executes every phase again and clears the variant's saved state.
 """
 
 from __future__ import annotations
@@ -44,6 +42,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tests.support.shell import resolve_bash  # noqa: E402
 TESTS = ROOT / "tests"
 PROFILES_PATH = TESTS / "profiles.json"
 DIST = ROOT / "dist"
@@ -51,14 +52,22 @@ REPORTS = DIST / "test-reports"
 TIMINGS = REPORTS / "timings.jsonl"
 STATE_DIR = DIST / "test-state"
 TIMING_HISTORY = 20
-STATE_VERSION = 1
+STATE_VERSION = 2
 HOST_RUNTIME_WSL_DISTRO = "flashserver_ubuntu"
 TEST_WSL_DISTRO = "flashserver_test_ubuntu24"
+PACKAGE_TEST_WSL_DISTRO = "flashserver_test_ubuntu22"
+DAILY_WSL_DISTROS = ("Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04")
 UBUNTU_ROOTFS_NAME = "noble-server-cloudimg-amd64-root.tar.xz"
 UBUNTU_ROOTFS_BASES = (
     "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cloud-images/noble/current",
     "https://mirrors.ustc.edu.cn/ubuntu-cloud-images/noble/current",
     "https://cloud-images.ubuntu.com/noble/current",
+)
+UBUNTU22_ROOTFS_NAME = "jammy-server-cloudimg-amd64-root.tar.xz"
+UBUNTU22_ROOTFS_BASES = (
+    "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cloud-images/jammy/current",
+    "https://mirrors.ustc.edu.cn/ubuntu-cloud-images/jammy/current",
+    "https://cloud-images.ubuntu.com/jammy/current",
 )
 # Values forwarded from the Windows runner into the WSL child. Path-valued
 # variables must already be WSL paths; Windows paths are not forwarded.
@@ -81,10 +90,16 @@ WSL_FORWARD_ENV = (
     "FLASHCLI_TEST_INDEX_TIMEOUT_S",
     "FLASHCLI_TEST_SLOW_PROBE_S",
     "FLASHCLI_ACCEPTANCE_HOME",
+    "FLASHCLI_SCHEDULER_HOME",
     "FLASHCLI_TEST_PY312",
     "FLASHRT_INCLUDE_DIRS",
 )
-WSL_PATH_ENV = {"FLASHCLI_ACCEPTANCE_HOME", "FLASHCLI_TEST_PY312", "FLASHRT_INCLUDE_DIRS"}
+WSL_PATH_ENV = {
+    "FLASHCLI_ACCEPTANCE_HOME",
+    "FLASHCLI_SCHEDULER_HOME",
+    "FLASHCLI_TEST_PY312",
+    "FLASHRT_INCLUDE_DIRS",
+}
 
 sys.path.insert(0, str(TESTS))
 from support.capabilities import (  # noqa: E402
@@ -143,17 +158,32 @@ def host_arch() -> str:
     return raw
 
 
-def profiles_need_wsl(profiles: list[dict]) -> bool:
-    """A profile needs the Linux test distro when it declares `linux`."""
-    return any("linux" in profile.get("requires", []) for profile in profiles)
+def host_os() -> str:
+    return platform.system().lower()
+
+
+def profile_has_variant(name: str, data: dict, os_name: str) -> bool:
+    raw = data["profiles"].get(name, {})
+    return os_name in raw.get("platforms", {})
+
+
+def profile_variants(name: str, data: dict) -> list[str]:
+    raw = data["profiles"].get(name, {})
+    return list(raw.get("platforms", {}))
 
 
 def resolve_profiles(
-    names: list[str], data: dict, targets: list[str], gpu: bool
-) -> tuple[list[dict], list[str]]:
+    names: list[str], data: dict, os_name: str | None = None, skip_gpu: bool = False
+) -> list[dict]:
+    """Resolve each profile to its explicit variant for `os_name`.
+
+    A missing variant is a ProfileError (with a --with-wsl hint on Windows);
+    there is no implicit Linux/WSL fallback. A declared `gpu_block` is merged
+    into the variant by default and omitted only when `skip_gpu` records an
+    explicit waiver.
+    """
     profiles = data["profiles"]
-    resolved: list[dict] = []
-    selected_targets: list[str] = []
+    os_name = os_name or host_os()
     list_keys = {
         "include",
         "modules",
@@ -162,149 +192,64 @@ def resolve_profiles(
         "steps",
         "go_packages",
         "go_tags",
-        "optional",
     }
-
-    def merge(base: dict, child: dict) -> dict:
-        out = dict(base)
-        for key, value in child.items():
-            if key in list_keys:
-                out[key] = list(out.get(key, [])) + list(value)
-            else:
-                out[key] = value
-        return out
-
-    def one(name: str, seen: set[str]) -> dict:
-        if name in seen:
-            raise ProfileError(f"profile extends cycle: {name}")
+    resolved: list[dict] = []
+    for name in names:
         if name not in profiles:
             raise ProfileError(f"unknown profile: {name}")
         raw = profiles[name]
-        if "extends" in raw:
-            base = one(raw["extends"], seen | {name})
-            merged = merge(base, raw)
-            merged.pop("extends", None)
-            return merged
-        return dict(raw)
-
-    def target_profile(name: str, raw: dict) -> dict:
-        nonlocal selected_targets
-        if targets:
-            unknown = [t for t in targets if t not in raw["targets"]]
-            if unknown:
-                raise ProfileError(
-                    f"unknown release target(s): {', '.join(unknown)}; "
-                    f"choose from {', '.join(raw['targets'])}"
+        if "compose" in raw:
+            raise ProfileError(
+                f"profile {name!r} is a composition; run its components or use the release profile"
+            )
+        variant = raw.get("platforms", {}).get(os_name)
+        if variant is None:
+            hint = ""
+            if os_name == "windows":
+                hint = (
+                    " Pass --with-wsl to run the Linux variant in WSL "
+                    "(explicit Linux coverage, not native Windows evidence)."
                 )
-            chosen = list(targets)
-        else:
-            current = platform.system().lower()
-            arch = host_arch()
-            chosen = [
-                target
-                for target, block in raw["targets"].items()
-                if (not block.get("platform") or block["platform"] == current)
-                and (not block.get("host_arch") or block["host_arch"] == arch)
-            ]
-            if not chosen:
-                raise ProfileError(
-                    f"the release profile has no target for host {current!r}; "
-                    f"targets: {', '.join(raw['targets'])}"
-                )
-        if gpu and "gate" not in chosen:
-            raise ProfileError("--gpu requires the release `gate` target")
-        merged: dict = {"budget_s": 0}
-        for target in chosen:
-            block = raw["targets"][target]
-            merged = merge(merged, block)
-        merged["budget_s"] = sum(
-            int(raw["targets"][target].get("budget_s", 0)) for target in chosen
-        )
-        merged["targets"] = chosen
-        platforms = {
-            raw["targets"][target].get("platform")
-            for target in chosen
-            if raw["targets"][target].get("platform")
-        }
-        if len(platforms) > 1:
+            available = ", ".join(sorted(raw.get("platforms", {}))) or "none"
             raise ProfileError(
-                "cannot mix release targets for different platforms: "
-                + ", ".join(sorted(platforms))
+                f"profile {name!r} has no {os_name} variant (available: {available}).{hint}"
             )
-        arches = {
-            raw["targets"][target].get("host_arch")
-            for target in chosen
-            if raw["targets"][target].get("host_arch")
-        }
-        if len(arches) > 1:
-            raise ProfileError(
-                "cannot mix release targets for different host architectures: "
-                + ", ".join(sorted(arches))
+        resolved_variant = dict(variant)
+        gpu_block = resolved_variant.pop("gpu_block", None)
+        gpu_info: dict = {"present": bool(gpu_block), "waived": False, "blocks_skipped": []}
+        if gpu_block:
+            gpu_info.update(
+                {
+                    "requires": list(gpu_block.get("requires", [])),
+                    "description": str(gpu_block.get("description", "gpu_block")),
+                    "hint": str(gpu_block.get("hint", "")),
+                }
             )
-        if gpu:
-            merged["requires"] = list(
-                dict.fromkeys([*merged.get("requires", []), "gpu", "native_host_abi"])
-            )
-            merged["gpu_required"] = True
-        selected_targets = chosen
-        return merged
-
-    for name in names:
-        raw = profiles[name]
-        if "targets" in raw:
-            resolved.append(target_profile(name, raw))
-        else:
-            if targets:
-                raise ProfileError("--target is only valid for the release profile")
-            if gpu:
-                raise ProfileError("--gpu is only valid for the release gate")
-            resolved.append(one(name, set()))
-    return resolved, selected_targets
+            if skip_gpu:
+                gpu_info["waived"] = True
+                gpu_info["blocks_skipped"] = ["gpu_block"]
+            else:
+                for key in list_keys:
+                    if key in gpu_block:
+                        resolved_variant[key] = list(resolved_variant.get(key, [])) + list(
+                            gpu_block[key]
+                        )
+                resolved_variant["budget_s"] = int(
+                    resolved_variant.get("budget_s", 0)
+                ) + int(gpu_block.get("budget_s", 0))
+        resolved_variant["profile"] = name
+        resolved_variant["platform_variant"] = os_name
+        resolved_variant["_gpu_block"] = gpu_info
+        resolved.append(resolved_variant)
+    return resolved
 
 
-def release_target_plan(
-    data: dict, requested: list[str], gpu: bool, host: str
-) -> tuple[list[str], list[str], list[str]]:
-    """Split release targets for a Windows host.
-
-    On Windows the Linux targets must run inside WSL; the windows target runs
-    natively. Linux hosts use the normal single-host resolution path.
-    """
-    raw = data["profiles"]["release"]["targets"]
-    if requested:
-        chosen = list(requested)
-        unknown = [t for t in chosen if t not in raw]
-        if unknown:
-            raise ProfileError(
-                f"unknown release target(s): {', '.join(unknown)}; "
-                f"choose from {', '.join(raw)}"
-            )
-    elif host == "windows":
-        # A Windows release host is expected to have WSL: run the complete
-        # Linux gate/package set there, then the native Windows package.
-        arch = host_arch()
-        chosen = [
-            target
-            for target, block in raw.items()
-            if not block.get("host_arch") or block["host_arch"] == arch
-        ]
-    else:
-        chosen = [
-            target
-            for target, block in raw.items()
-            if not block.get("platform") or block["platform"] == host
-        ]
-    if gpu and "gate" not in chosen:
-        raise ProfileError("--gpu requires the release `gate` target")
-    linux_targets = [t for t in chosen if raw[t].get("platform") == "linux"]
-    windows_targets = [t for t in chosen if raw[t].get("platform") == "windows"]
-    other = [t for t in chosen if not raw[t].get("platform")]
-    if other:
-        raise ProfileError(
-            "release target(s) without a platform cannot be split on Windows: "
-            + ", ".join(other)
-        )
-    return chosen, linux_targets, windows_targets
+def release_components(data: dict) -> list[str]:
+    raw = data["profiles"].get("release", {})
+    components = raw.get("compose")
+    if not isinstance(components, list) or not components:
+        raise ProfileError("release profile has no compose list")
+    return [str(name) for name in components]
 
 
 def command_phase(argv: list[str]) -> str:
@@ -327,11 +272,19 @@ def _resolve_argv(argv: list[str]) -> list[str]:
     return out
 
 
-def step_entries_to_steps(entries: list, default_timeout: float) -> list[Step]:
-    """Accept both the legacy `commands` list and named `steps` objects."""
+def step_entries_to_steps(
+    entries: list, default_timeout: float, arch: str | None = None
+) -> list[Step]:
+    """Accept both `commands` lists and named `steps` objects.
+
+    Steps with a `host_arch` field run only on that architecture.
+    """
+    current_arch = arch or host_arch()
     steps: list[Step] = []
     for index, entry in enumerate(entries, start=1):
         if isinstance(entry, dict):
+            if entry.get("host_arch") and entry["host_arch"] != current_arch:
+                continue
             run = entry.get("run")
             if not isinstance(run, list) or not run:
                 raise ProfileError(f"step #{index} has no `run` list")
@@ -394,48 +347,125 @@ def _wsl_distro_names(exe: str) -> list[str]:
     return [name for name in names if name]
 
 
-def _preferred_wsl_distro(exe: str) -> str:
-    """Pick the release distro, preferring Ubuntu 24.04 when available."""
-    names = _wsl_distro_names(exe)
-    for preferred in ("Ubuntu-24.04", "Ubuntu-22.04"):
-        if preferred in names:
-            return preferred
-    return ""
-
-
 def _release_wsl_distro(exe: str | None = None) -> str:
-    """The distro release tests will use, without starting it."""
+    """The disposable distro selected for this delegated run, without starting it.
+
+    Never implicitly select a developer's daily-use Ubuntu distro. When no
+    explicit FLASHCLI_WSL_DISTRO is set, only the dedicated test distro names
+    are considered; if only the host runtime distro exists, name it explicitly
+    so the release guard rejects it with an actionable error.
+    """
     exe = exe or _wsl_exe()
     explicit = os.environ.get("FLASHCLI_WSL_DISTRO", "").strip()
     if explicit:
         return explicit
-    preferred = _preferred_wsl_distro(exe)
-    if preferred:
-        return preferred
-    # If only the host runtime distro is installed, WSL may default to it.
-    # Name it explicitly so the release guard can reject it.
-    if HOST_RUNTIME_WSL_DISTRO in _wsl_distro_names(exe):
+    names = _wsl_distro_names(exe)
+    for dedicated in (TEST_WSL_DISTRO, PACKAGE_TEST_WSL_DISTRO):
+        if dedicated in names:
+            return dedicated
+    if HOST_RUNTIME_WSL_DISTRO in names:
         return HOST_RUNTIME_WSL_DISTRO
     return ""
 
 
-def require_disposable_wsl() -> str:
-    """Refuse to run release tests inside the host's flashserver_ubuntu runtime.
-
-    Release Linux targets install packages and start/stop systemd units; doing
-    that in the distro owned by the host-installed flashcli-desktop can disrupt
-    the user's runtime. Use a separate distro (for example Ubuntu-24.04) or set
-    FLASHCLI_ALLOW_HOST_WSL=1 when that impact is intentional.
-    """
-    distro = _release_wsl_distro()
-    if distro == HOST_RUNTIME_WSL_DISTRO and os.environ.get("FLASHCLI_ALLOW_HOST_WSL") != "1":
-        raise ProfileError(
-            f"refusing to run release tests in the host runtime distro "
-            f"{HOST_RUNTIME_WSL_DISTRO!r}: packaging install-smoke installs/starts "
-            "flashserver there and can disrupt the host flashcli-desktop. Set "
-            "FLASHCLI_WSL_DISTRO to a disposable distro (for example Ubuntu-24.04) "
-            "or FLASHCLI_ALLOW_HOST_WSL=1 if you accept the impact."
+def _reject_daily_or_host_distro(distro: str, action: str) -> None:
+    if os.environ.get("FLASHCLI_ALLOW_HOST_WSL") == "1":
+        print(
+            f"[test-profile] WARN: FLASHCLI_ALLOW_HOST_WSL=1 allows {action} in "
+            f"non-disposable distro {distro!r}; this is not clean release evidence",
+            flush=True,
         )
+        return
+    if distro == HOST_RUNTIME_WSL_DISTRO:
+        raise ProfileError(
+            f"refusing to {action} in the host runtime distro "
+            f"{HOST_RUNTIME_WSL_DISTRO!r}; use a dedicated disposable test distro "
+            "or set FLASHCLI_ALLOW_HOST_WSL=1 to accept the impact"
+        )
+    if distro in DAILY_WSL_DISTROS:
+        raise ProfileError(
+            f"refusing to {action} in daily-use WSL distro {distro!r}; use the "
+            "dedicated disposable test distro (for example "
+            f"{PACKAGE_TEST_WSL_DISTRO!r}/{TEST_WSL_DISTRO!r}) or set "
+            "FLASHCLI_ALLOW_HOST_WSL=1 to accept the impact"
+        )
+
+
+def _wsl_distro_version(distro: str) -> str:
+    """Best-effort Ubuntu version id inside a WSL distro."""
+    exe = _wsl_exe()
+    user = os.environ.get("FLASHCLI_WSL_USER", "root").strip()
+    cmd = [exe, "-d", distro]
+    if user:
+        cmd.extend(["-u", user])
+    cmd.extend(
+        [
+            "-e",
+            "sh",
+            "-c",
+            ". /etc/os-release 2>/dev/null && printf '%s' \"${VERSION_ID:-}\"",
+        ]
+    )
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""
+
+
+def ensure_package_wsl() -> str:
+    """Select/create a dedicated disposable Ubuntu 22.04 test distro.
+
+    Daily-use distros such as Ubuntu-22.04 are never selected implicitly. The
+    runner uses ``flashserver_test_ubuntu22`` (cloned once from the prepared
+    22.04 template or a clean 22.04 rootfs), or an explicit test distro named
+    by ``FLASHCLI_LINUX_PACKAGE_WSL_DISTRO``.
+    """
+    exe = _wsl_exe()
+    names = _wsl_distro_names(exe)
+    explicit = os.environ.get("FLASHCLI_LINUX_PACKAGE_WSL_DISTRO", "").strip()
+    if explicit:
+        if explicit not in names:
+            raise ProfileError(
+                f"Linux package WSL distro {explicit!r} is not registered; "
+                "set FLASHCLI_LINUX_PACKAGE_WSL_DISTRO to a disposable Ubuntu 22.04 test distro"
+            )
+        distro = explicit
+    else:
+        distro = (
+            os.environ.get("FLASHCLI_TEST_WSL_PACKAGE_DISTRO", "").strip()
+            or PACKAGE_TEST_WSL_DISTRO
+        )
+        if distro in DAILY_WSL_DISTROS or distro == HOST_RUNTIME_WSL_DISTRO:
+            _reject_daily_or_host_distro(distro, "build/install Linux packages")
+        distro = _ensure_disposable_wsl(
+            distro,
+            template_candidates=["Ubuntu-22.04"],
+            rootfs_name=UBUNTU22_ROOTFS_NAME,
+            rootfs_bases=UBUNTU22_ROOTFS_BASES,
+        )
+    _reject_daily_or_host_distro(distro, "build/install Linux packages")
+    version = _wsl_distro_version(distro)
+    if version != "22.04":
+        raise ProfileError(
+            f"Linux package builds require Ubuntu 22.04, but {distro!r} reports "
+            f"VERSION_ID={version or 'unknown'}; choose a disposable Ubuntu 22.04 test distro."
+        )
+    return distro
+
+
+def require_disposable_wsl() -> str:
+    """Refuse release tests in host-runtime or daily-use WSL distros."""
+    distro = _release_wsl_distro()
+    if not distro:
+        raise ProfileError(
+            "no disposable WSL test distro selected; set FLASHCLI_WSL_DISTRO to a "
+            "dedicated test distro or allow the runner to create "
+            f"{TEST_WSL_DISTRO!r}"
+        )
+    _reject_daily_or_host_distro(distro, "run release tests")
     return distro
 
 
@@ -540,22 +570,59 @@ def _download_rootfs(url: str, dest: Path) -> None:
             raise OSError(f"incomplete download: {written} of {total} bytes")
 
 
-def test_wsl_rootfs() -> Path:
-    """A clean Ubuntu 24.04 rootfs (never a clone of the user's distro)."""
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _artifact_cache_valid(path: Path, min_size: int, expected_sha: str = "") -> bool:
+    if not path.is_file() or path.stat().st_size <= min_size:
+        return False
+    sidecar = path.with_name(path.name + ".sha256")
+    expected = (expected_sha or "").strip().lower()
+    if not expected and sidecar.is_file():
+        parts = sidecar.read_text(encoding="utf-8").split()
+        expected = parts[0].lower() if parts else ""
+    if expected:
+        actual = _sha256_file(path)
+        if actual != expected:
+            raise ProfileError(
+                f"cached test artifact {path} failed checksum validation "
+                f"(expected {expected}, got {actual}); remove it or refresh the cache"
+            )
+    return True
+
+
+def _record_artifact_sha(path: Path) -> None:
+    try:
+        sidecar = path.with_name(path.name + ".sha256")
+        sidecar.write_text(f"{_sha256_file(path)}  {path.name}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _test_wsl_rootfs_for(rootfs_name: str, bases: tuple[str, ...], label: str) -> Path:
     override = os.environ.get("FLASHCLI_TEST_WSL_ROOTFS", "").strip()
     if override:
         path = Path(override)
         if not path.is_file():
             raise ProfileError(f"FLASHCLI_TEST_WSL_ROOTFS does not exist: {path}")
+        expected = os.environ.get("FLASHCLI_TEST_WSL_ROOTFS_SHA256", "")
+        if expected and _sha256_file(path) != expected.strip().lower():
+            raise ProfileError("FLASHCLI_TEST_WSL_ROOTFS_SHA256 does not match FLASHCLI_TEST_WSL_ROOTFS")
         return path
-    cache = _test_wsl_root() / "rootfs" / UBUNTU_ROOTFS_NAME
-    if cache.is_file() and cache.stat().st_size > 50 * 1024 * 1024:
-        print(f"[wsl] using cached Ubuntu rootfs: {cache}", flush=True)
+    cache = _test_wsl_root() / "rootfs" / rootfs_name
+    expected = os.environ.get("FLASHCLI_TEST_WSL_ROOTFS_SHA256", "")
+    if _artifact_cache_valid(cache, 50 * 1024 * 1024, expected):
+        print(f"[wsl] using cached {label} rootfs: {cache}", flush=True)
         return cache
     cache.parent.mkdir(parents=True, exist_ok=True)
     explicit = os.environ.get("FLASHCLI_TEST_WSL_ROOTFS_URL", "").strip()
     urls = [explicit] if explicit else [
-        base.rstrip("/") + "/" + UBUNTU_ROOTFS_NAME for base in UBUNTU_ROOTFS_BASES
+        base.rstrip("/") + "/" + rootfs_name for base in bases
     ]
     tmp = cache.with_suffix(cache.suffix + ".part")
     last_error = ""
@@ -563,6 +630,10 @@ def test_wsl_rootfs() -> Path:
         try:
             _download_rootfs(url, tmp)
             os.replace(tmp, cache)
+            if expected and _sha256_file(cache) != expected.strip().lower():
+                cache.unlink()
+                raise OSError("rootfs checksum mismatch")
+            _record_artifact_sha(cache)
             return cache
         except Exception as exc:  # noqa: BLE001 - retry the next mirror
             last_error = str(exc)
@@ -572,24 +643,33 @@ def test_wsl_rootfs() -> Path:
             except OSError:
                 pass
     raise ProfileError(
-        "cannot obtain an Ubuntu 24.04 rootfs for the test WSL distro: "
+        f"cannot obtain a {label} rootfs for the test WSL distro: "
         + (last_error or "no mirror responded")
         + "; set FLASHCLI_TEST_WSL_ROOTFS to a local rootfs tar, or "
         "FLASHCLI_TEST_WSL_ROOTFS_URL to a reachable mirror"
     )
 
 
-def _sanitize_cloned_distro(exe: str, distro: str) -> None:
-    """Drop user home/secrets copied from the prepared template.
+def test_wsl_rootfs() -> Path:
+    """A clean Ubuntu 24.04 rootfs (never a clone of the user's distro)."""
+    return _test_wsl_rootfs_for(UBUNTU_ROOTFS_NAME, UBUNTU_ROOTFS_BASES, "Ubuntu 24.04")
 
-    Toolchains in /usr/local and /root/.cargo remain; only per-user data and
-    caches are removed. This is best-effort: a stale file must not fail a run.
+
+def _sanitize_cloned_distro(exe: str, distro: str) -> None:
+    """Drop user home/secrets copied from the prepared template, fail closed.
+
+    Toolchains in /usr/local, /root/.cargo, and /root/.rustup are kept; all
+    private user/runtime state (including ~/.flashcli) is removed. Failure here
+    invalidates the disposable clone and must stop the run.
     """
     script = (
-        "find /home -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; "
+        "set -eu; "
+        "if [ -d /home ]; then find /home -mindepth 1 -maxdepth 1 -exec rm -rf {} +; fi; "
         "dpkg -r flashserver flashcli-desktop >/dev/null 2>&1 || true; "
-        "rm -rf /root/.ssh /root/.gnupg /root/.aws /root/.netrc "
-        "/root/.cache /root/.npm /root/.bash_history "
+        "rm -rf /root/.flashcli /root/.ssh /root/.gnupg /root/.aws /root/.netrc "
+        "/root/.cache /root/.npm /root/.pip /root/.config /root/.local "
+        "/root/.bash_history /root/.python_history /root/.lesshst "
+        "/home/*/.flashcli /home/*/.cache /home/*/.config /home/*/.local "
         "/etc/flashserver /var/lib/flashserver /usr/local/share/flashserver "
         "/usr/local/lib/flashserver /usr/local/bin/flashcli "
         "/usr/local/bin/flashserver /usr/local/bin/flashserver-setup "
@@ -600,16 +680,15 @@ def _sanitize_cloned_distro(exe: str, distro: str) -> None:
         "/etc/systemd/system/multi-user.target.wants/flashserver-agent.service"
     )
     result = run_process(
-        [exe, "-d", distro, "-u", "root", "--", "sh", "-c", script],
+        [exe, "-d", distro, "-u", "root", "-e", "sh", "-c", script],
         dict(os.environ),
         timeout=180,
         stream=True,
     )
     if result.returncode != 0:
-        print(
-            f"[i] could not fully sanitize cloned test distro {distro!r}; "
-            "use FLASHCLI_TEST_WSL_SOURCE=rootfs for a clean image",
-            flush=True,
+        raise ProfileError(
+            f"failed to sanitize cloned test distro {distro!r} (exit {result.returncode}); "
+            "use FLASHCLI_TEST_WSL_SOURCE=rootfs for a clean image"
         )
 
 
@@ -620,7 +699,7 @@ def _configure_test_distro(exe: str, distro: str) -> None:
         "printf '[boot]\\nsystemd=true\\n' >> /etc/wsl.conf"
     )
     result = run_process(
-        [exe, "-d", distro, "-u", "root", "--", "sh", "-c", script],
+        [exe, "-d", distro, "-u", "root", "-e", "sh", "-c", script],
         dict(os.environ),
         timeout=120,
         stream=True,
@@ -647,7 +726,7 @@ def _clone_template_image(exe: str, template: str) -> Path:
     cache_dir = _test_wsl_root() / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     image = cache_dir / f"{template}.tar"
-    if image.is_file() and image.stat().st_size > 100 * 1024 * 1024:
+    if _artifact_cache_valid(image, 100 * 1024 * 1024):
         print(f"[wsl] using cached template image: {image}", flush=True)
         return image
     print(
@@ -675,38 +754,20 @@ def _clone_template_image(exe: str, template: str) -> Path:
             f"wsl --export {template!r} failed (exit {result.returncode}); "
             "use FLASHCLI_TEST_WSL_SOURCE=rootfs for a clean image"
         )
+    _record_artifact_sha(image)
     return image
 
 
-def ensure_test_wsl() -> str:
-    """Return a disposable WSL distro for release Linux targets.
-
-    On Windows this creates (once) a dedicated import named
-    ``flashserver_test_ubuntu24`` from a clean Ubuntu 24.04 cloud rootfs. It
-    never clones the user's Ubuntu distro and never reuses the host runtime
-    distro ``flashserver_ubuntu``. Explicit ``FLASHCLI_WSL_DISTRO`` wins, but it
-    must already exist. ``FLASHCLI_TEST_WSL_CREATE=0`` disables auto-creation.
-    """
-    explicit = os.environ.get("FLASHCLI_WSL_DISTRO", "").strip()
+def _ensure_disposable_wsl(
+    distro: str,
+    *,
+    template_candidates: list[str],
+    rootfs_name: str,
+    rootfs_bases: tuple[str, ...],
+) -> str:
+    """Create/reuse a dedicated disposable distro from a template or clean rootfs."""
     exe = _wsl_exe()
     names = _wsl_distro_names(exe)
-    if explicit:
-        if explicit not in names:
-            raise ProfileError(
-                f"FLASHCLI_WSL_DISTRO={explicit!r} is not a registered WSL distro; "
-                "install it first or unset it to let the runner create "
-                f"{TEST_WSL_DISTRO!r}"
-            )
-        return explicit
-
-    distro = os.environ.get("FLASHCLI_TEST_WSL_DISTRO", TEST_WSL_DISTRO).strip()
-    if not distro:
-        distro = TEST_WSL_DISTRO
-    if distro == HOST_RUNTIME_WSL_DISTRO:
-        raise ProfileError(
-            f"FLASHCLI_TEST_WSL_DISTRO must not be the host runtime distro "
-            f"{HOST_RUNTIME_WSL_DISTRO!r}"
-        )
     if distro in names and os.environ.get("FLASHCLI_TEST_WSL_RESET") == "1":
         print(f"[wsl] reset requested; unregistering test distro {distro!r}", flush=True)
         run_process([exe, "--terminate", distro], dict(os.environ), timeout=60, stream=True)
@@ -734,7 +795,7 @@ def ensure_test_wsl() -> str:
             f"unknown FLASHCLI_TEST_WSL_SOURCE={source!r}; use auto, clone, or rootfs"
         )
     template = os.environ.get("FLASHCLI_TEST_WSL_TEMPLATE", "").strip()
-    candidates = [template] if template else ["Ubuntu-24.04", "Ubuntu-22.04"]
+    candidates = [template] if template else template_candidates
     selected_template = next(
         (name for name in candidates if name in names and name != HOST_RUNTIME_WSL_DISTRO),
         "",
@@ -752,17 +813,19 @@ def ensure_test_wsl() -> str:
     elif source == "clone":
         raise ProfileError(
             "FLASHCLI_TEST_WSL_SOURCE=clone requires an installed Ubuntu template "
-            "(Ubuntu-24.04 or FLASHCLI_TEST_WSL_TEMPLATE)"
+            "(Ubuntu-24.04/Ubuntu-22.04 or FLASHCLI_TEST_WSL_TEMPLATE)"
         )
     else:
         if source == "auto":
             print(
                 "[wsl] no prepared Ubuntu template found; importing a clean Ubuntu "
                 "rootfs. Install the Go/Rust/Python test toolchain in this distro "
-                "before running the gate, or install Ubuntu-24.04 and recreate it.",
+                "before running the gate, or use a prepared template.",
                 flush=True,
             )
-        image = test_wsl_rootfs()
+        image = _test_wsl_rootfs_for(
+            rootfs_name, rootfs_bases, f"Ubuntu {distro.removeprefix('flashserver_test_ubuntu') or 'test'}"
+        )
 
     target = Path(
         os.environ.get("FLASHCLI_TEST_WSL_DIR", "").strip()
@@ -812,12 +875,45 @@ def ensure_test_wsl() -> str:
     return distro
 
 
+def ensure_test_wsl() -> str:
+    """Return/create the dedicated disposable Ubuntu 24.04 test distro."""
+    explicit = os.environ.get("FLASHCLI_WSL_DISTRO", "").strip()
+    exe = _wsl_exe()
+    names = _wsl_distro_names(exe)
+    if explicit:
+        if explicit not in names:
+            raise ProfileError(
+                f"FLASHCLI_WSL_DISTRO={explicit!r} is not a registered WSL distro; "
+                "install it first or unset it to let the runner create "
+                f"{TEST_WSL_DISTRO!r}"
+            )
+        _reject_daily_or_host_distro(explicit, "run tests")
+        return explicit
+
+    distro = os.environ.get("FLASHCLI_TEST_WSL_DISTRO", TEST_WSL_DISTRO).strip()
+    if not distro:
+        distro = TEST_WSL_DISTRO
+    if distro == HOST_RUNTIME_WSL_DISTRO or distro in DAILY_WSL_DISTROS:
+        raise ProfileError(
+            f"FLASHCLI_TEST_WSL_DISTRO must be a dedicated disposable test distro, not {distro!r}"
+        )
+    return _ensure_disposable_wsl(
+        distro,
+        template_candidates=["Ubuntu-24.04", "Ubuntu-22.04"],
+        rootfs_name=UBUNTU_ROOTFS_NAME,
+        rootfs_bases=UBUNTU_ROOTFS_BASES,
+    )
+
+
 def _wsl_base() -> list[str]:
     exe = _wsl_exe()
-    cmd = [exe]
     distro = _release_wsl_distro(exe)
-    if distro:
-        cmd.extend(["-d", distro])
+    if not distro:
+        raise ProfileError(
+            "no disposable WSL test distro selected; set FLASHCLI_WSL_DISTRO or "
+            f"let the runner create {TEST_WSL_DISTRO!r}"
+        )
+    cmd = [exe, "-d", distro]
     # Linux package release smoke needs root (dpkg/systemctl). Default the
     # delegated release child to root; FLASHCLI_WSL_USER can override for a
     # custom image, but install smoke will then fail unless that user can
@@ -842,22 +938,85 @@ def _wsl_path() -> str:
     return proc.stdout.strip().splitlines()[-1]
 
 
-def run_release_in_wsl(args, targets: list[str], check_only: bool = False) -> int:
-    return run_profiles_in_wsl(args, ["release"], targets, check_only)
+def _cleanup_wsl_run(distro: str) -> bool:
+    """Terminate the disposable test distro after a delegated run.
+
+    This stops any lingering Linux test/daemon processes after normal exit,
+    failure, or a Windows-side timeout. The reusable base disk/template stays;
+    only the run's live process state is discarded.
+    """
+    if not distro:
+        return True
+    exe = _wsl_exe()
+    print(f"[wsl] cleanup: terminate test distro {distro}", flush=True)
+    result = run_process(
+        [exe, "--terminate", distro],
+        dict(os.environ),
+        timeout=120,
+        stream=True,
+    )
+    if result.returncode != 0:
+        print(
+            f"[test-profile] ERROR: cleanup failed: wsl --terminate {distro!r} "
+            f"exited {result.returncode}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
+    return True
+
+
+def _record_wsl_cleanup(profiles: list[str], distro: str, ok: bool) -> None:
+    """Attach the parent-managed cleanup outcome to delegated variant reports."""
+    cleanup = {
+        "status": "ok" if ok else "failed",
+        "distro": distro,
+        "action": "wsl --terminate",
+    }
+    for profile in profiles:
+        path = REPORTS / f"{profile}-linux.json"
+        if not path.is_file():
+            continue
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(report, dict):
+            continue
+        report["cleanup"] = cleanup
+        write_report(f"{profile}-linux", report)
+    if "gate" not in profiles:
+        return
+    # The WSL child writes the gate marker before the parent terminates the
+    # disposable distro. Propagate the real cleanup outcome so a marker from a
+    # run whose cleanup failed cannot satisfy release evidence.
+    marker = DIST / "e2e-pass.json"
+    if not marker.is_file():
+        return
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    platforms = data.get("platforms") if isinstance(data, dict) else None
+    if not isinstance(platforms, dict) or not isinstance(platforms.get("linux"), dict):
+        return
+    platforms["linux"]["cleanup"] = cleanup
+    marker.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def run_profiles_in_wsl(
     args,
     profiles: list[str],
-    targets: list[str] | None = None,
     check_only: bool = False,
 ) -> int:
     require_disposable_wsl()
+    distro = _release_wsl_distro()
     root = _wsl_path()
     profile_args = " ".join(shlex.quote(name) for name in profiles)
     child = (
         f"cd {shlex.quote(root)} && "
-        "export PATH=/usr/local/go/bin:$HOME/.cargo/bin:/usr/lib/wsl/lib:$PATH"
+        "export PATH=/usr/local/go/bin:$HOME/.cargo/bin:/usr/lib/wsl/lib:$PATH && "
+        "export FLASHCLI_TEST_WSL=1"
     )
     for key in WSL_FORWARD_ENV:
         value = os.environ.get(key, "")
@@ -867,32 +1026,309 @@ def run_profiles_in_wsl(
             continue
         child += f" && export {key}={shlex.quote(value)}"
     child += f" && python3 scripts/test.py {profile_args}"
-    if targets:
-        child += " --target " + shlex.quote(",".join(targets))
     if check_only:
         child += " --check-env"
-    if args.gpu:
-        child += " --gpu"
-    if args.no_build:
+    if getattr(args, "skip_gpu", False):
+        child += " --skip-gpu"
+    if getattr(args, "no_build", False):
         child += " --no-build"
-    if args.allow_skips:
+    if getattr(args, "allow_skips", False):
         child += " --allow-skips"
-    if args.fresh:
+    if getattr(args, "list", False):
+        child += " --list"
+    if getattr(args, "list_steps", False):
+        child += " --list-steps"
+    if getattr(args, "fresh", False):
         child += " --fresh"
-    if args.resume:
-        child += " --resume"
-    for module in args.module:
+    for module in getattr(args, "module", []):
         child += " --module " + shlex.quote(module)
     cmd = [*_wsl_base(), "-e", "bash", "-lc", child]
     label = "preflight" if check_only else "run"
-    target_text = f" targets={','.join(targets)}" if targets else ""
     print(
-        f"[wsl] delegating {label} {','.join(profiles)}{target_text} to "
+        f"[wsl] delegating {label} {','.join(profiles)} to "
         f"{_release_wsl_distro() or 'the WSL default distro'}",
         flush=True,
     )
     result = run_process(cmd, dict(os.environ), cwd=ROOT, stream=True)
+    if not check_only:
+        cleaned = _cleanup_wsl_run(distro)
+        _record_wsl_cleanup(profiles, distro, cleaned)
+        if result.returncode == 0 and not cleaned:
+            return 1
     return result.returncode
+
+
+def _forward_child_flags(args) -> list[str]:
+    flags: list[str] = []
+    if getattr(args, "skip_gpu", False):
+        flags.append("--skip-gpu")
+    if getattr(args, "no_build", False):
+        flags.append("--no-build")
+    if getattr(args, "allow_skips", False):
+        flags.append("--allow-skips")
+    if getattr(args, "list", False):
+        flags.append("--list")
+    if getattr(args, "list_steps", False):
+        flags.append("--list-steps")
+    if getattr(args, "check_env", False):
+        flags.append("--check-env")
+    if getattr(args, "fresh", False):
+        flags.append("--fresh")
+    for module in getattr(args, "module", []):
+        flags.extend(["--module", module])
+    return flags
+
+
+def _invoke_profile(name: str, args, extra_env: dict[str, str] | None = None) -> int:
+    """Run one component profile in a child process on the current host."""
+    cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        name,
+        *_forward_child_flags(args),
+    ]
+    env = dict(os.environ)
+    if extra_env:
+        env.update(extra_env)
+    print(f"[profile] -> {' '.join(cmd)}", flush=True)
+    proc = subprocess.run(cmd, cwd=ROOT, env=env)
+    return proc.returncode
+
+
+def _combine_variant_reports(base_label: str, platform_names: list[str], profile_names: list[str]) -> None:
+    """Write an aggregate report from per-platform variant reports."""
+    summaries: dict[str, dict] = {}
+    total_duration = 0.0
+    all_ok = True
+    failed_phase = None
+    for profile_name in profile_names:
+        for platform_name in platform_names:
+            path = REPORTS / f"{profile_name}-{platform_name}.json"
+            if not path.is_file():
+                continue
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            total_duration += float(data.get("duration_s") or 0)
+            ok = bool(data.get("ok"))
+            all_ok = all_ok and ok
+            if not ok and failed_phase is None:
+                failed_phase = data.get("failed_phase") or "failed"
+            summaries[f"{profile_name}.{platform_name}"] = {
+                "ok": ok,
+                "duration_s": data.get("duration_s"),
+                "failed_phase": data.get("failed_phase"),
+                "waivers": data.get("waivers", {}),
+                "cleanup": data.get("cleanup", {"status": "not-required"}),
+                "wsl": data.get("wsl", False),
+                "report": path.name,
+            }
+    if not summaries:
+        return
+    aggregate = {
+        "profile": profile_names,
+        "label": base_label,
+        "ok": all_ok,
+        "duration_s": round(total_duration, 2),
+        "variants": summaries,
+        "failed_phase": failed_phase,
+    }
+    if len(summaries) == 1:
+        only = next(iter(summaries.values()))
+        only_path = REPORTS / str(only["report"])
+        try:
+            report = json.loads(only_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            report = {}
+        report = dict(report)
+        report["label"] = base_label
+        report["variant_report"] = only_path.name
+        report["variants"] = summaries
+        write_report(base_label, report)
+    else:
+        write_report(base_label, aggregate)
+        if len(profile_names) > 1:
+            for platform_name in platform_names:
+                platform_summary = {
+                    key: value
+                    for key, value in summaries.items()
+                    if key.endswith("." + platform_name)
+                }
+                if not platform_summary:
+                    continue
+                platform_ok = all(value.get("ok") for value in platform_summary.values())
+                platform_failed = next(
+                    (value.get("failed_phase") for value in platform_summary.values() if not value.get("ok")),
+                    None,
+                )
+                write_report(
+                    f"{base_label}-{platform_name}",
+                    {
+                        "profile": profile_names,
+                        "label": f"{base_label}-{platform_name}",
+                        "platform": platform_name,
+                        "ok": platform_ok,
+                        "duration_s": round(
+                            sum(float(value.get("duration_s") or 0) for value in platform_summary.values()),
+                            2,
+                        ),
+                        "variants": platform_summary,
+                        "failed_phase": platform_failed,
+                    },
+                )
+
+
+def _run_component_in_wsl(
+    args, name: str, check_only: bool = False
+) -> int:
+    """Run one component in its dedicated distro without leaking env to siblings."""
+    previous = os.environ.get("FLASHCLI_WSL_DISTRO")
+    try:
+        distro = ensure_package_wsl() if name == "install_smoke" else ensure_test_wsl()
+        os.environ["FLASHCLI_WSL_DISTRO"] = distro
+        return run_profiles_in_wsl(args, [name], check_only=check_only)
+    finally:
+        if previous is None:
+            os.environ.pop("FLASHCLI_WSL_DISTRO", None)
+        else:
+            os.environ["FLASHCLI_WSL_DISTRO"] = previous
+
+
+def _run_release_in_wsl(args, components: list[str], check_only: bool = False) -> int:
+    for name in components:
+        code = _run_component_in_wsl(args, name, check_only=check_only)
+        if code != 0:
+            return code
+    return 0
+
+
+def _run_release(args, data: dict) -> int:
+    components = release_components(data)
+    requested = getattr(args, "platform", None) or "all"
+    host = host_os()
+    if args.with_wsl:
+        raise ProfileError(
+            "release uses --platform linux|windows|all; --with-wsl is for ordinary profiles"
+        )
+    if args.module:
+        raise ProfileError(
+            "--module cannot be combined with the release profile; the release gate must run every selected test"
+        )
+    if host == "linux":
+        if requested == "windows":
+            raise ProfileError(
+                "release --platform windows requires a Windows host; full release of all platforms "
+                "requires native Windows evidence"
+            )
+        if requested != "linux":
+            raise ProfileError(
+                "release requires all platforms by default; the current Linux host cannot "
+                "provide native Windows evidence. Run the explicit Linux-only partial release with:\n"
+                "  python scripts/test.py release --platform linux"
+            )
+        if not args.list and not args.list_steps:
+            require_release_commit_on_dev()
+        for name in components:
+            code = _invoke_profile(name, args)
+            if code != 0:
+                return code
+        if not args.list and not args.list_steps:
+            _combine_variant_reports("release", ["linux"], components)
+        return 0
+
+    if requested == "windows":
+        if not args.list and not args.list_steps:
+            require_release_commit_on_dev()
+        for name in components:
+            code = _invoke_profile(name, args)
+            if code != 0:
+                return code
+        if not args.list and not args.list_steps:
+            _combine_variant_reports("release", ["windows"], components)
+        return 0
+
+    if not args.list and not args.list_steps:
+        require_release_commit_on_dev()
+
+    platform_names: list[str] = []
+    if requested in {"windows", "all"}:
+        for name in components:
+            code = _invoke_profile(name, args)
+            if code != 0:
+                return code
+        platform_names.append("windows")
+    if requested in {"linux", "all"}:
+        if args.list or args.list_steps:
+            print(
+                "[i] Linux variants run in WSL on Windows; inspect them on a Linux host "
+                "or with `python scripts/test.py gate --with-wsl --list-steps` from WSL",
+                flush=True,
+            )
+        elif args.check_env:
+            for name in components:
+                code = _run_component_in_wsl(args, name, check_only=True)
+                if code != 0:
+                    return code
+        else:
+            code = _run_release_in_wsl(args, components)
+            if code != 0:
+                return code
+        platform_names.append("linux")
+    if not args.list and not args.list_steps:
+        _combine_variant_reports("release", platform_names, components)
+    return 0
+
+
+def _run_with_wsl(args, data: dict) -> int:
+    if host_os() != "windows":
+        raise ProfileError("--with-wsl is only valid on Windows")
+    names = list(args.profiles)
+    local_names = [name for name in names if profile_has_variant(name, data, "windows")]
+    missing_local = [name for name in names if name not in local_names]
+    if missing_local:
+        print(
+            "[i] no native Windows variant for "
+            + ", ".join(missing_local)
+            + "; running their Linux variants in WSL only (not native Windows evidence)",
+            flush=True,
+        )
+    def run_local() -> int:
+        if not local_names:
+            return 0
+        code = _invoke_profile(local_names[0], args)
+        if code != 0 or len(local_names) == 1:
+            return code
+        # Multiple local profiles are run one by one so each gets its own
+        # platform-variant report and state.
+        for name in local_names[1:]:
+            code = _invoke_profile(name, args)
+            if code != 0:
+                return code
+        return 0
+
+    if local_names and not (args.list or args.list_steps):
+        code = run_local()
+        if code != 0:
+            return code
+    if args.list or args.list_steps:
+        # Inspect without creating a WSL distro: report the local variant plan
+        # and note the explicit Linux/WSL addition.
+        if local_names:
+            code = run_local()
+            if code != 0:
+                return code
+        if missing_local:
+            print("[i] Linux/WSL variants available via --with-wsl: " + ", ".join(missing_local))
+        return 0
+    for name in names:
+        code = _run_component_in_wsl(args, name, check_only=args.check_env)
+        if code != 0:
+            return code
+    if not args.check_env:
+        for name in names:
+            _combine_variant_reports(name, ["windows", "linux"], [name])
+    return 0
 
 
 def expand_patterns(patterns: list[str], modules: dict, module_names: list[str]) -> set[Path]:
@@ -941,6 +1377,24 @@ def _kill_tree(proc: subprocess.Popen) -> None:
             pass
 
 
+def _resolve_windows_bash(env: dict[str, str]) -> str:
+    """Prefer Git for Windows Bash over the WindowsApps WSL bash stub."""
+    return resolve_bash(env)
+
+
+def _resolve_exec_argv(
+    argv: list[str], env: dict[str, str], is_windows: bool | None = None
+) -> list[str]:
+    out = [str(item) for item in argv]
+    if is_windows is None:
+        is_windows = os.name == "nt"
+    if is_windows and out and out[0] in {"bash", "bash.exe"}:
+        resolved = _resolve_windows_bash(env)
+        if resolved and resolved != "bash":
+            out[0] = resolved
+    return out
+
+
 def run_process(
     argv: list[str],
     env: dict[str, str],
@@ -966,7 +1420,8 @@ def run_process(
     except ValueError:
         stall_s = 600.0
     stall_s = max(0.0, stall_s)
-    print("+ " + " ".join(str(x) for x in argv), flush=True)
+    exec_argv = _resolve_exec_argv(argv, env)
+    print("+ " + " ".join(str(x) for x in exec_argv), flush=True)
     started = time.monotonic()
     kwargs: dict = {
         "cwd": str(cwd or ROOT),
@@ -976,10 +1431,10 @@ def run_process(
     log = None
     try:
         if stream:
-            proc = subprocess.Popen(argv, **kwargs)
+            proc = subprocess.Popen(exec_argv, **kwargs)
         else:
             log = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
-            proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, **kwargs)
+            proc = subprocess.Popen(exec_argv, stdout=log, stderr=subprocess.STDOUT, **kwargs)
     except OSError as exc:
         return StepResult(127, "", str(exc), round(time.monotonic() - started, 2))
 
@@ -1099,7 +1554,11 @@ def step_fingerprint(step: Step, tree: str, env: dict[str, str]) -> str:
         "name": step.name,
         "argv": step.argv,
         "outputs": step.outputs,
+        "timeout_s": step.timeout_s,
+        "expected_s": step.expected_s,
         "platform": platform.platform(),
+        "profile": env.get("FLASHCLI_TEST_PROFILE", ""),
+        "platform_variant": env.get("FLASHCLI_TEST_PLATFORM", ""),
         "env": relevant_env,
         "extra": step.extra,
     }
@@ -1129,6 +1588,12 @@ class StepState:
             return
         if isinstance(data.get("steps"), dict):
             self.data["steps"] = data["steps"]
+
+    def clear(self) -> None:
+        if not self.enabled:
+            return
+        self.data["steps"] = {}
+        self.save()
 
     def record(self, key: str) -> dict | None:
         value = self.data["steps"].get(key)
@@ -1375,27 +1840,76 @@ def write_report(name: str, report: dict) -> Path:
     return path
 
 
+def _env_waivers() -> dict:
+    """Record explicit host-environment overrides as non-clean evidence."""
+    waivers: dict = {}
+    for env_key, key, description in (
+        (
+            "FLASHCLI_ALLOW_HOST_WSL",
+            "host_wsl",
+            "allow non-disposable/host-runtime WSL distro (not clean release evidence)",
+        ),
+        (
+            "FLASHCLI_ALLOW_HOST_INSTALL_SMOKE",
+            "host_install_smoke",
+            "run Windows installer smoke on the host instead of a disposable VM (not clean evidence)",
+        ),
+        (
+            "FLASHCLI_ALLOW_HOST_DESKTOP",
+            "host_desktop",
+            "target the host desktop daemon/runtime instead of a disposable daemon (not clean evidence)",
+        ),
+        (
+            "FLASHCLI_DISPOSABLE_HOST",
+            "disposable_host",
+            "explicitly assert a disposable Linux host/VM/container for install smoke",
+        ),
+    ):
+        if os.environ.get(env_key) == "1":
+            waivers[key] = {
+                "env": env_key,
+                "value": "1",
+                "description": description,
+                "clean_evidence": False,
+            }
+            print(
+                f"[preflight] WARN: {env_key}=1 is recorded as a non-clean-evidence waiver: "
+                f"{description}",
+                flush=True,
+            )
+    return waivers
+
+
 def write_preflight_failure(
     label: str,
-    targets: list[str],
     requires: list[str],
     checks: list[dict],
     message: str,
     profiles: list[str] | None = None,
+    *,
+    base_label: str | None = None,
+    platform_os: str | None = None,
 ) -> None:
     """Persist a failed preflight so the environment failure is auditable too."""
+    current = platform_os or host_os()
     report = {
-        "profile": profiles or (["release"] if targets else [label]),
+        "profile": profiles or [label],
         "label": label,
-        "targets": targets,
+        "base_label": base_label or label,
+        "platform": current,
+        "platform_detail": platform.platform(),
+        "wsl": os.environ.get("FLASHCLI_TEST_WSL") == "1",
         "commit": subprocess.run(
             ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
         ).stdout.strip(),
-        "platform": platform.platform(),
         "requires": requires,
         "preflight": checks,
+        "gpu_required": False,
+        "gpu_waived": False,
+        "waivers": _env_waivers(),
+        "cleanup": {"status": "not-required"},
         "pytest": None,
         "go": None,
         "steps": [],
@@ -1408,6 +1922,18 @@ def write_preflight_failure(
     }
     try:
         path = write_report(label, report)
+        aggregate = dict(report)
+        aggregate["label"] = base_label or label
+        aggregate["variant_report"] = path.name
+        aggregate["variants"] = {
+            current: {
+                "ok": False,
+                "duration_s": 0,
+                "failed_phase": "preflight",
+                "report": path.name,
+            }
+        }
+        write_report(base_label or label, aggregate)
         append_timing(report)
         shown = path.relative_to(ROOT)
     except (OSError, ValueError) as exc:
@@ -1484,15 +2010,20 @@ def main() -> int:
     parser.add_argument("profiles", nargs="*", help="profile name(s), e.g. pr, gateway scheduler")
     parser.add_argument("--module", action="append", default=[], help="intersect with module globs")
     parser.add_argument(
-        "--target",
-        action="append",
-        default=[],
-        help="release target: gate, linux, linux-arm64, windows; default is every host-applicable target; repeat or comma-separate",
+        "--with-wsl",
+        action="store_true",
+        help="Windows: additionally run the Linux variant in the disposable WSL test distro",
     )
     parser.add_argument(
-        "--gpu",
+        "--skip-gpu",
         action="store_true",
-        help="require the real GPU scheduler matrix for the release gate",
+        help="explicitly waive the declared gpu_block (recorded in reports/evidence)",
+    )
+    parser.add_argument(
+        "--platform",
+        choices=("all", "linux", "windows"),
+        default=None,
+        help="release platform selection (default: all); Linux hosts require explicit --platform linux",
     )
     parser.add_argument("--no-build", action="store_true", help="reuse existing dist/go binaries")
     parser.add_argument("--allow-skips", action="store_true", help="do not fail on skipped tests")
@@ -1504,171 +2035,99 @@ def main() -> int:
         action="store_true",
         help="execute every step even when a successful result exists for this tree",
     )
-    parser.add_argument(
-        "--resume",
-        action="store_true",
-        help="reuse successful steps for other profiles (release resumes by default)",
-    )
     parser.add_argument("--timings", action="store_true", help="print recent profile timings and exit")
     args = parser.parse_args()
-    if args.module and "release" in args.profiles and not args.list:
+    if args.allow_skips and set(args.profiles) & {"pr", "release", "heavy", "gate"}:
         parser.error(
-            "--module cannot be combined with the release profile; the release gate must run every selected test"
+            "--allow-skips is not allowed for pr/release/heavy/gate; move the test to the profile that owns its environment"
         )
-    if args.allow_skips and set(args.profiles) & {"pr", "release", "heavy"}:
-        parser.error(
-            "--allow-skips is not allowed for pr/release/heavy; move the test to the profile that owns its environment"
-        )
-
     if args.timings:
         return show_timing_history()
     if not args.profiles:
         parser.error("at least one profile is required (or use --timings)")
 
-    raw_targets = list(
-        dict.fromkeys(
-            item.strip()
-            for value in args.target
-            for item in value.split(",")
-            if item.strip()
-        )
-    )
     data = load_data()
-
-    # The release profile is the publishing gate, not an edit loop: gate
-    # evidence is only valid for a commit that is already merged into dev (dev
-    # is PR-only). Refuse before any expensive preflight or package build.
-    if "release" in args.profiles and not args.list and not args.list_steps:
-        require_release_commit_on_dev()
-
-    # Windows development profiles that need Linux tools run in the same
-    # disposable test distro as release. UI Automation (`desktop`) and `bench`
-    # stay native. `--list`/`--list-steps` never create a distro.
-    if (
-        platform.system().lower() == "windows"
-        and args.profiles != ["release"]
-        and not args.list
-        and not args.list_steps
-    ):
-        preview, _ = resolve_profiles(args.profiles, data, raw_targets, args.gpu)
-        if profiles_need_wsl(preview):
-            if os.environ.get("FLASHCLI_TEST_WSL_DISABLE") == "1":
-                print(
-                    "[i] FLASHCLI_TEST_WSL_DISABLE=1: running this Linux profile "
-                    "natively; it will normally fail the linux capability check",
-                    flush=True,
-                )
-            else:
-                distro = ensure_test_wsl()
-                os.environ["FLASHCLI_WSL_DISTRO"] = distro
-                return run_profiles_in_wsl(
-                    args, args.profiles, None, check_only=args.check_env
-                )
-
-    # Windows release hosts run the Linux gate/packages inside WSL and the
-    # Windows package natively. Preflight both sides before the expensive run.
-    local_gpu = args.gpu
-    local_preflight: list[dict] | None = None
-    if (
-        args.profiles == ["release"]
-        and platform.system().lower() == "windows"
-        and not args.list
-        and not args.list_steps
-    ):
-        _, linux_targets, windows_targets = release_target_plan(
-            data, raw_targets, args.gpu, "windows"
+    if args.profiles == ["release"]:
+        if args.module:
+            parser.error(
+                "--module cannot be combined with the release profile; the release gate must run every selected test"
+            )
+        return _run_release(args, data)
+    if args.module and "gate" in args.profiles:
+        parser.error(
+            "--module cannot be combined with gate; the release gate must run every selected test"
         )
-        if windows_targets:
-            # Fail before the expensive WSL run when the native Windows
-            # prerequisites (for example an elevated shell) are missing.
-            local_profiles, _ = resolve_profiles(["release"], data, windows_targets, False)
-            local_requires = local_profiles[0].get("requires", [])
-            local_preflight = evaluate_requirements(local_requires)
-            local_missing = _print_preflight(local_preflight, args.check_env)
-            if local_missing:
-                message = "missing requirements: " + "; ".join(local_missing)
-                write_preflight_failure(
-                    "release-" + "-".join(windows_targets),
-                    windows_targets,
-                    local_requires,
-                    local_preflight,
-                    message,
-                    ["release"],
-                )
-                raise ProfileError(message)
-        if linux_targets:
-            distro = ensure_test_wsl()
-            os.environ["FLASHCLI_WSL_DISTRO"] = distro
-            code = run_release_in_wsl(args, linux_targets, check_only=True)
-            if code != 0:
-                return code
-            if args.check_env:
-                return 0
-            code = run_release_in_wsl(args, linux_targets)
-            if code != 0:
-                return code
-        if args.check_env:
-            return 0
-        if not windows_targets:
-            return 0
-        raw_targets = windows_targets
-        local_gpu = False
+    if "release" in args.profiles:
+        parser.error("the release profile cannot be combined with other profiles")
+    if args.platform:
+        parser.error("--platform is only valid for the release profile")
+    if args.with_wsl:
+        if host_os() != "windows":
+            raise ProfileError("--with-wsl is only valid on Windows")
+        return _run_with_wsl(args, data)
 
-    profiles, release_targets = resolve_profiles(args.profiles, data, raw_targets, local_gpu)
-    label = "-".join(args.profiles)
-    if release_targets:
-        if not raw_targets or release_targets == ["gate"]:
-            label = "release"
-        else:
-            label = "release-" + "-".join(release_targets)
+    profiles = resolve_profiles(args.profiles, data, host_os(), args.skip_gpu)
+    base_label = "-".join(args.profiles)
     if args.module:
-        label += "-" + "-".join(args.module)
+        base_label += "-" + "-".join(args.module)
+    current = host_os()
+    label = f"{base_label}-{current}"
 
     requires: list[str] = []
     include: list[str] = []
     modules: list[str] = []
     entries: list = []
-    optional_blocks: list[dict] = []
     go_packages: list[str] = []
     go_tags: list[str] = []
     go = False
     go_coverage = False
     gofmt = False
     build_bins = False
-    want_platform = None
+    gpu_block_info: list[dict] = []
     for profile in profiles:
         requires.extend(profile.get("requires", []))
         include.extend(profile.get("include", []))
         modules.extend(profile.get("modules", []))
         entries.extend(profile.get("commands", []))
         entries.extend(profile.get("steps", []))
-        optional_blocks.extend(profile.get("optional", []))
         go_packages.extend(profile.get("go_packages", []))
         go_tags.extend(profile.get("go_tags", []))
         go = go or bool(profile.get("go"))
         go_coverage = go_coverage or bool(profile.get("go_coverage"))
         gofmt = gofmt or bool(profile.get("gofmt"))
         build_bins = build_bins or bool(profile.get("build_dev_bins"))
-        if profile.get("platform"):
-            if want_platform and want_platform != profile["platform"]:
-                raise ProfileError(
-                    f"conflicting platforms: {want_platform} vs {profile['platform']}"
-                )
-            want_platform = profile["platform"]
+        if profile.get("_gpu_block", {}).get("present"):
+            gpu_block_info.append(profile["_gpu_block"])
 
     budgets = [p["budget_s"] for p in profiles if p.get("budget_s")]
-    budget_s = min(budgets) if budgets else None
+    budget_s = sum(budgets) if budgets else None
     default_timeout = max(300.0, float(budget_s or 1800) * 2)
 
     requires = list(dict.fromkeys(requires))
+    waived_gpu = any(item.get("waived") for item in gpu_block_info)
+    gpu_required = any(not item.get("waived") for item in gpu_block_info)
+    waivers: dict = {}
+    if waived_gpu and args.skip_gpu:
+        waived_blocks = list(
+            dict.fromkeys(
+                block
+                for item in gpu_block_info
+                if item.get("waived")
+                for block in item.get("blocks_skipped", [])
+            )
+        )
+        waivers["gpu"] = {
+            "flag": "--skip-gpu",
+            "blocks_skipped": waived_blocks or ["gpu_block"],
+        }
+        print(
+            "[preflight] WARN: --skip-gpu explicitly waives the declared gpu_block; "
+            "required non-GPU checks continue and the waiver is recorded",
+            flush=True,
+        )
+    waivers.update(_env_waivers())
 
-    current = platform.system().lower()
-    if want_platform and want_platform != current and not (args.list or args.list_steps):
-        raise ProfileError(f"profile requires {want_platform}, current host is {current}")
-
-    if local_preflight is not None:
-        checks = local_preflight
-    elif args.list or args.list_steps:
+    if args.list or args.list_steps:
         # Inspecting the plan must not require the plan's environment.
         checks = []
     else:
@@ -1683,24 +2142,23 @@ def main() -> int:
         missing = _print_preflight(checks, args.check_env)
         if missing:
             message = "missing requirements: " + "; ".join(missing)
-            write_preflight_failure(label, release_targets, requires, checks, message, args.profiles)
+            if gpu_block_info and any(not item.get("waived") for item in gpu_block_info):
+                message += "; pass --skip-gpu to explicitly waive the gpu_block"
+            write_preflight_failure(
+                label,
+                requires,
+                checks,
+                message,
+                args.profiles,
+                base_label=base_label,
+                platform_os=current,
+            )
             raise ProfileError(message)
 
     if args.check_env:
-        for block in optional_blocks:
-            want = list(block.get("requires", []))
-            unmet = missing_requirements(want)
-            if unmet:
-                print(
-                    f"[preflight] i      {block.get('description', 'optional block')}: "
-                    + "; ".join(unmet),
-                    flush=True,
-                )
-            else:
-                print(
-                    f"[preflight] ok     {block.get('description', 'optional block')}",
-                    flush=True,
-                )
+        for info in gpu_block_info:
+            state = "waived by --skip-gpu" if info.get("waived") else "required"
+            print(f"[preflight] i      gpu_block: {state} ({info.get('description', '')})", flush=True)
         return 0
 
     if not (args.list or args.list_steps) and "dev_bins" in requires and (
@@ -1711,44 +2169,14 @@ def main() -> int:
             raise ProfileError(
                 "--no-build/reused dev binaries are older than go/ sources ("
                 + ", ".join(stale)
-                + "); run scripts/build_dev_bins.sh (or release --target gate) and retry"
+                + "); run scripts/build_dev_bins.sh and retry"
             )
-
-    # Optional blocks add work only when their own capabilities are present. A
-    # missing optional capability prints a hint and keeps the base profile
-    # (for example, release without a GPU). Hard requirements still fail above.
-    optional_ran: list[dict] = []
-    optional_skipped: list[dict] = []
-    optional_budgets: list[int] = []
-    for block in optional_blocks:
-        want = list(block.get("requires", []))
-        unmet = missing_requirements(want)
-        record = {"requires": want, "description": block.get("description", "")}
-        if unmet:
-            hint = block.get("hint") or ("optional requirements not met: " + "; ".join(unmet))
-            print(f"[i] {hint}", flush=True)
-            record["ran"] = False
-            record["missing"] = unmet
-            optional_skipped.append(record)
-            continue
-        entries.extend(block.get("steps", []))
-        entries.extend(block.get("commands", []))
-        include.extend(block.get("include", []))
-        modules.extend(block.get("modules", []))
-        go_packages.extend(block.get("go_packages", []))
-        go_tags.extend(block.get("go_tags", []))
-        if block.get("budget_s"):
-            optional_budgets.append(int(block["budget_s"]))
-        record["ran"] = True
-        optional_ran.append(record)
-    if optional_budgets:
-        budget_s = sum([budget_s or 0, *optional_budgets])
 
     include = list(dict.fromkeys(include))
     modules = list(dict.fromkeys(modules))
     go_packages = list(dict.fromkeys(go_packages)) or ["./..."]
     go_tags = list(dict.fromkeys(go_tags))
-    steps = step_entries_to_steps(entries, default_timeout)
+    steps = step_entries_to_steps(entries, default_timeout, arch=host_arch())
 
     profile_module_paths: list[str] = []
     for name in modules:
@@ -1758,18 +2186,53 @@ def main() -> int:
     selected = expand_patterns(include + profile_module_paths, data["modules"], args.module)
     selected = sorted(selected)
 
-    dev_bins_step: Step | None = None
+    dev_bins_steps: list[Step] = []
     if build_bins and not args.no_build:
-        dev_bins_step = Step(
-            name="dev-bins",
-            argv=["bash", str(ROOT / "scripts" / "build_dev_bins.sh"), str(DIST / "go")],
-            timeout_s=600,
-            expected_s=120,
-            outputs=[
-                "dist/go/flashcli-linux-amd64",
-                "dist/go/flashserver-linux-amd64",
-            ],
-        )
+        if current == "windows":
+            version = "0.0.0"
+            pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+            for line in pyproject.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("version") and "=" in stripped:
+                    version = stripped.split("=", 1)[1].strip().strip('"')
+                    break
+            for name, cmd, output in (
+                ("dev-bins", "flashcli", "flashcli-windows-amd64.exe"),
+                ("dev-bins-server", "flashserver", "flashserver-windows-amd64.exe"),
+            ):
+                dev_bins_steps.append(
+                    Step(
+                        name=name,
+                        argv=[
+                            "go",
+                            "build",
+                            "-trimpath",
+                            "-buildvcs=false",
+                            "-ldflags",
+                            f"-X github.com/aodianyun/flashcli/go/internal/version.Version={version}",
+                            "-o",
+                            str(DIST / "go" / output),
+                            f"./cmd/{cmd}",
+                        ],
+                        timeout_s=600,
+                        expected_s=120,
+                        outputs=[f"dist/go/{output}"],
+                        cwd=str(ROOT / "go"),
+                    )
+                )
+        else:
+            dev_bins_steps.append(
+                Step(
+                    name="dev-bins",
+                    argv=["bash", str(ROOT / "scripts" / "build_dev_bins.sh"), str(DIST / "go")],
+                    timeout_s=600,
+                    expected_s=120,
+                    outputs=[
+                        "dist/go/flashcli-linux-amd64",
+                        "dist/go/flashserver-linux-amd64",
+                    ],
+                )
+            )
 
     if args.list:
         for path in selected:
@@ -1777,9 +2240,9 @@ def main() -> int:
         return 0
     if args.list_steps:
         plan: list[tuple[str, float | None, float | None, list[str]]] = []
-        if dev_bins_step is not None:
+        for dev_step in dev_bins_steps:
             plan.append(
-                (dev_bins_step.name, dev_bins_step.timeout_s, dev_bins_step.expected_s, dev_bins_step.outputs)
+                (dev_step.name, dev_step.timeout_s, dev_step.expected_s, dev_step.outputs)
             )
         if gofmt:
             plan.append(("gofmt", 120, 30, []))
@@ -1796,7 +2259,11 @@ def main() -> int:
             )
         return 0
 
-    if not selected and not steps and not go and dev_bins_step is None:
+    if not selected and not steps and not go and not dev_bins_steps:
+        if waived_gpu:
+            raise ProfileError(
+                "profile has no non-GPU tests after --skip-gpu; remove the waiver or select a non-GPU profile"
+            )
         raise ProfileError("profile selected no tests or commands")
 
     env = dict(os.environ)
@@ -1805,35 +2272,47 @@ def main() -> int:
     if os.name != "nt":
         env["PATH"] = "/usr/lib/wsl/lib:" + env.get("PATH", "")
     env["FLASHCLI_TEST_PROFILE"] = ",".join(args.profiles)
-    if release_targets:
-        env["FLASHCLI_TEST_TARGET"] = ",".join(release_targets)
+    env["FLASHCLI_TEST_PLATFORM"] = current
     env["FLASHCLI_TEST_STRICT"] = "0" if args.allow_skips else "1"
-    env.setdefault("FLASHCLI_ACCEPTANCE_HOME", "/tmp/flashcli-acceptance")
+    env.setdefault("FLASHCLI_ACCEPTANCE_HOME", str(DIST / "cache" / "acceptance"))
     env.setdefault("PYTHONUNBUFFERED", "1")
-    if "dev_bins" in requires or release_targets:
-        # Keep the fingerprint stable across target selections: a package-only
+    if "dev_bins" in requires:
+        # Keep the fingerprint stable across profile selections: a package-only
         # run sees the same binary pointers as a full gate run. The files are
         # produced by the dev-bins/go-assets step before any test consumes them.
-        env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / "flashcli-linux-amd64"))
-        env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / "flashserver-linux-amd64"))
+        if current == "windows":
+            env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / "flashcli-windows-amd64.exe"))
+            env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / "flashserver-windows-amd64.exe"))
+        else:
+            env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / "flashcli-linux-amd64"))
+            env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / "flashserver-linux-amd64"))
 
-    release_gate = "gate" in release_targets
+    gate_profile = any(item.get("profile") == "gate" for item in profiles)
+    wsl_run = os.environ.get("FLASHCLI_TEST_WSL") == "1"
     report: dict = {
         "profile": args.profiles,
         "label": label,
-        "targets": release_targets,
-        "gpu_required": bool(args.gpu),
-        "release_gate": release_gate,
+        "base_label": base_label,
+        "platform": current,
+        "platform_detail": platform.platform(),
+        "wsl": wsl_run,
+        "gpu_required": gpu_required,
+        "gpu_waived": waived_gpu,
+        "waivers": waivers,
+        "cleanup": (
+            {"status": "deferred-to-parent", "distro": os.environ.get("FLASHCLI_WSL_DISTRO", "")}
+            if wsl_run
+            else {"status": "not-required"}
+        ),
+        "release_gate": gate_profile,
         "modules": args.module,
         "commit": subprocess.run(
             ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
         ).stdout.strip(),
-        "platform": platform.platform(),
         "requires": requires,
         "preflight": checks,
-        "optional": {"ran": optional_ran, "skipped": optional_skipped},
         "pytest": None,
         "go": None,
         "steps": [],
@@ -1856,6 +2335,21 @@ def main() -> int:
         if failed_phase:
             report["failed_phase"] = failed_phase
         path = write_report(label, report)
+        aggregate = dict(report)
+        aggregate["label"] = base_label
+        aggregate["variant_report"] = path.name
+        aggregate["variants"] = {
+            current: {
+                "ok": report["ok"],
+                "duration_s": report.get("duration_s"),
+                "failed_phase": report.get("failed_phase"),
+                "waivers": report.get("waivers", {}),
+                "cleanup": report.get("cleanup", {"status": "not-required"}),
+                "wsl": report.get("wsl", False),
+                "report": path.name,
+            }
+        }
+        write_report(base_label, aggregate)
         append_timing(report)
         state = "PASS" if code == 0 else "FAIL"
         try:
@@ -1879,11 +2373,12 @@ def main() -> int:
             )
         return code
 
-    state_enabled = bool(release_targets) or args.resume
-    use_resume = state_enabled and not args.fresh
-    state = StepState(STATE_DIR / ("release.json" if release_targets else f"{label}.json"), state_enabled)
-    tree = tree_fingerprint(ROOT) if state_enabled else None
-    if state_enabled and tree is None:
+    state_enabled = True
+    use_resume = not args.fresh
+    state_name = f"{base_label}-{current}.json"
+    state = StepState(STATE_DIR / state_name, state_enabled)
+    tree = tree_fingerprint(ROOT)
+    if tree is None:
         print(
             "[i] cannot read git HEAD/status; step resume is disabled for this run",
             flush=True,
@@ -1892,6 +2387,8 @@ def main() -> int:
         use_resume = False
     if state.enabled:
         state.load()
+        if args.fresh:
+            state.clear()
 
     def fingerprint(step: Step) -> str:
         return step_fingerprint(step, tree or "", env)
@@ -1902,12 +2399,17 @@ def main() -> int:
             record_phase(step.name, result.duration_s)
         return result
 
-    if dev_bins_step is not None:
-        result = execute(dev_bins_step)
-        if result.returncode != 0:
-            return finish(result.returncode, "dev-bins")
-        env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / "flashcli-linux-amd64"))
-        env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / "flashserver-linux-amd64"))
+    if dev_bins_steps:
+        for dev_step in dev_bins_steps:
+            result = execute(dev_step)
+            if result.returncode != 0:
+                return finish(result.returncode, dev_step.name)
+        if current == "windows":
+            env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / "flashcli-windows-amd64.exe"))
+            env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / "flashserver-windows-amd64.exe"))
+        else:
+            env.setdefault("FLASHCLI_GO_BIN", str(DIST / "go" / "flashcli-linux-amd64"))
+            env.setdefault("FLASHSERVER_BIN", str(DIST / "go" / "flashserver-linux-amd64"))
 
     if gofmt:
         step = Step(
@@ -1990,12 +2492,15 @@ def main() -> int:
             cmd.append("-tags=" + ",".join(go_tags))
         cmd.extend(go_packages)
         go_log = str((REPORTS / "go-test.jsonl").relative_to(ROOT))
+        go_outputs = [go_log]
+        if cover_out:
+            go_outputs.append(str(Path(cover_out).relative_to(ROOT)))
         step = Step(
             name="go",
             argv=cmd,
             timeout_s=default_timeout,
             expected_s=float(budget_s or 0) or None,
-            outputs=[go_log],
+            outputs=go_outputs,
             extra={"packages": go_packages, "tags": go_tags},
             stream=False,
             cwd=str(ROOT / "go"),
@@ -2062,22 +2567,63 @@ def main() -> int:
                 )
             return finish(result.returncode, step.name)
 
-    if release_gate and not args.allow_skips:
+    if gate_profile and not args.allow_skips:
         marker = DIST / "e2e-pass.json"
         marker.parent.mkdir(parents=True, exist_ok=True)
+        existing: dict = {}
+        if marker.is_file():
+            try:
+                loaded = json.loads(marker.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and loaded.get("commit") == report["commit"]:
+                    existing = loaded
+            except (OSError, json.JSONDecodeError):
+                existing = {}
+        platforms = dict(existing.get("platforms") or {})
+        worktree_status = _git(ROOT, "status", "--porcelain=v1", "--untracked-files=all")
+        clean_worktree = worktree_status is not None and worktree_status.strip() == ""
         pytest_skipped = (report.get("pytest") or {}).get("skipped", 0)
         go_skipped = (report.get("go") or {}).get("skipped", 0)
+        platform_entry = {
+            "ok": True,
+            "strict": True,
+            "skipped": pytest_skipped + go_skipped,
+            "gpu_required": gpu_required,
+            "gpu_waived": waived_gpu,
+            "waivers": waivers,
+            "cleanup": report.get("cleanup", {"status": "not-required"}),
+            "profile": ",".join(args.profiles),
+            "modules": sorted(set(args.module)),
+            "wsl": wsl_run,
+            "steps_executed": sum(
+                1 for item in report["steps"] if item.get("status") == "passed"
+            ),
+            "steps_resumed": sum(
+                1 for item in report["steps"] if item.get("status") == "resumed"
+            ),
+            "report": f"{label}.json",
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        platforms[current] = platform_entry
+        total_skipped = sum(int(item.get("skipped", 0)) for item in platforms.values())
         marker.write_text(
             json.dumps(
                 {
                     "commit": report["commit"],
+                    "tree": tree or "",
+                    "clean": clean_worktree,
+                    "modules": sorted(set(args.module)),
                     "heavy": True,
                     "network": True,
                     "strict": True,
-                    "skipped": pytest_skipped + go_skipped,
+                    "skipped": total_skipped,
                     "profile": "release",
-                    "targets": release_targets,
-                    "gpu_required": bool(args.gpu),
+                    "platforms": platforms,
+                    "gpu_required": any(
+                        bool(item.get("gpu_required")) for item in platforms.values()
+                    ),
+                    "gpu_waived": any(
+                        bool(item.get("gpu_waived")) for item in platforms.values()
+                    ),
                     "steps_executed": sum(
                         1 for item in report["steps"] if item.get("status") == "passed"
                     ),
@@ -2091,7 +2637,11 @@ def main() -> int:
             + "\n",
             encoding="utf-8",
         )
-        print(f"[test-profile] wrote {marker.relative_to(ROOT)}")
+        try:
+            shown_marker = marker.relative_to(ROOT)
+        except ValueError:
+            shown_marker = marker
+        print(f"[test-profile] wrote {shown_marker}")
     return finish(0)
 
 

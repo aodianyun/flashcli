@@ -8,8 +8,14 @@
 #
 # Version is single-sourced from root pyproject.toml [project].version and
 # injected via -ldflags. Produces:
-#   dist/go/flashcli-<os>-<arch>
+#   dist/go/flashcli-<os>-<arch>[.exe]
+#   dist/go/flashserver-*(packaging inputs)
 #   dist/go/sha256sums.txt
+#
+# Environment:
+#   FLASHCLI_GO_TARGETS            packaging targets (default: linux/amd64 linux/arm64)
+#   FLASHCLI_WINDOWS_CLI_TARGETS   standalone Windows CLI targets (default: windows/amd64)
+#   FLASHCLI_SETUP_WINDOWS_TARGETS Windows setup/agent targets (default: windows/amd64)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -39,6 +45,7 @@ for target in ${targets[*]}; do
   goarch="${target##*/}"
   for cmd in flashcli flashserver flashserver-agent; do
     name="${cmd}-${goos}-${goarch}"
+    if [ "$goos" = "windows" ]; then name="${name}.exe"; fi
     echo "building $name ..."
     ( cd "$ROOT/go" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
         "$GO" build -trimpath -buildvcs=false -ldflags "-s -w -X ${GO_PKG}=${VERSION}" \
@@ -50,6 +57,23 @@ for target in ${targets[*]}; do
   ( cd "$ROOT/go" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
       "$GO" build -trimpath -buildvcs=false -ldflags "-s -w -X ${GO_PKG}=${VERSION}" \
       -o "$OUT/$setup_name" ./cmd/flashserver-setup )
+done
+
+# The standalone Windows CLI is a published release asset. Build it separately
+# from the Linux packaging targets (default: windows/amd64).
+for target in ${FLASHCLI_WINDOWS_CLI_TARGETS:-windows/amd64}; do
+  [ -n "$target" ] || continue
+  goos="${target%%/*}"
+  goarch="${target##*/}"
+  ext=""
+  if [ "$goos" = "windows" ]; then ext=".exe"; fi
+  for cmd in flashcli flashserver; do
+    name="${cmd}-${goos}-${goarch}${ext}"
+    echo "building $name ..."
+    ( cd "$ROOT/go" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+        "$GO" build -trimpath -buildvcs=false -ldflags "-s -w -X ${GO_PKG}=${VERSION}" \
+        -o "$OUT/$name" "./cmd/$cmd" )
+  done
 done
 
 # Windows setup needs the Linux binaries in its asset directory; build the
