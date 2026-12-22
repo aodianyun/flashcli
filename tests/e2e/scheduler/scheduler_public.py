@@ -356,7 +356,7 @@ def stream_in_thread(ref: str, max_tokens: int = 1024, delay: float = 0.005) -> 
                 method="POST",
                 headers={"Content-Type": "application/json"},
             )
-            with urllib.request.urlopen(request, timeout=600) as response:
+            with _LOCAL_OPENER.open(request, timeout=600) as response:
                 while True:
                     chunk = response.read(256)
                     if not chunk:
