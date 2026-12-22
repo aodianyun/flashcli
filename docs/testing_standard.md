@@ -427,9 +427,10 @@ Profile roles:
 | `dev` | Fast unit/contract suite | linux and windows; shared tests run natively in both |
 | `pr` | dev + integration with real dev binaries | linux and windows where fixtures are portable; every remaining Linux-only fixture must be ported or owned by a platform-specific module |
 | `heavy` | dev/pr + gateway/bundle E2E and real Python infer | linux and windows; Windows includes native Python infer E2E (`e2e/windows`) |
-| `gateway` | Gateway module profile | no Windows variant is declared yet; native Windows gateway/server tests run in the Windows `dev`/`pr`/`heavy`/`gate` variants via `internal/server/...` |
+| `gateway` | Gateway module profile | linux and windows; the shared gateway/server tests run natively on both hosts |
 | `scheduler` | Scheduler module profile | linux: real GPU matrix; windows: native coverage gate + real Windows daemon/model matrix (`tests/e2e/scheduler/scheduler_windows.py`: preload, cross-model eviction, child crash recovery, idle stop/restart) |
-| `runtime`, `flashrt`, `flashhub`, `github` | Domain/module profiles | variants are declared only when real native support exists; no Windows variant fails preflight until implemented |
+| `runtime`, `flashhub`, `github` | Domain/module profiles | linux and windows |
+| `flashrt` | Runtime matrix profile | linux only |
 | `desktop` | Desktop module | linux: `cargo test`; windows: `cargo test` + real Windows UI Automation; GPU required where declared and waivable only with `--skip-gpu` |
 | `gate` | Release correctness gate | linux and windows; shared tests run natively on each OS; GPU block required by default |
 | `install_smoke` | Package build + real install/startup smoke | linux and windows; root/admin required by platform |

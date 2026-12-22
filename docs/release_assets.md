@@ -78,9 +78,9 @@ directory is produced:
 powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
 ```
 
-The wrapper uses WSL for the Linux package/install half (an Ubuntu-22.04 build
-distro for the package baseline, `flashserver_test_ubuntu24` for the isolated
-Linux install smoke). The build distro must exist; create/import it or pass
+The wrapper uses WSL for the Linux package/install half (a dedicated disposable
+Ubuntu-22.04 distro for both the package baseline and the isolated Linux install
+smoke, `flashserver_test_ubuntu22` by default). The distro must exist; create/import it or pass
 `-BuildDistro`. Use `-SkipWindows` or `-SkipLinux` only for an explicit partial
 release. Windows installer smoke is clean-VM only: set
 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD` before running

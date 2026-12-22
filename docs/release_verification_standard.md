@@ -468,7 +468,7 @@ tests; never use it for a real release.
 
 9. **Sanity-check** the published installer and package names/SHA256, and that
    `flashcli-linux-{amd64,arm64}`, `flashcli-windows-amd64.exe`, the Linux desktop `.deb`
-   and embed packages, the Windows desktop installer, and the Windows embed zip exist on both hosts.
+   and embed packages, both Windows desktop installers (native and WSL), and the Windows embed zip exist on both hosts.
 
 ## 5. Release notes standard
 
@@ -571,7 +571,7 @@ Rules:
 - [ ] Tag `v<version>` exists at the release commit and is pushed.
 - [ ] GitHub and Gitee both have all CLI binaries (`flashcli-linux-{amd64,arm64}`
       and `flashcli-windows-amd64.exe`), Linux desktop `.deb`/embed packages, and
-      the Windows desktop installer/embed zip.
+      both Windows desktop installers (native and WSL) and the Windows embed zip.
 - [ ] Linux packages were built by the `install_smoke` Linux variant on the
       released commit on Ubuntu 22.04; `dist/linux-package.json` and
       `dist/linux-package-arm64.json` match their SHA256 and record
