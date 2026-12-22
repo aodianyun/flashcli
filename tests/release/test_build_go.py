@@ -762,3 +762,29 @@ def test_release_go_only_skips_platform_packages(tmp_path: Path) -> None:
     assert not (stage / "flashcli-desktop-linux-amd64.deb").exists()
     assert not (stage / "flashcli-desktop-setup-windows-amd64.exe").exists()
     assert not (stage / "flashcli-desktop-setup-windows-wsl-amd64.exe").exists()
+
+
+def test_release_go_upload_rejects_partial_asset_set(tmp_path: Path) -> None:
+    assets = tmp_path / "assets"
+    _fake_release_inputs(assets, windows=False)
+    _write_fake_evidence(assets, _pyproject_version())
+    proc = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "release_go.sh"),
+            "--no-build",
+            "--auto-assets",
+            "--linux-only",
+            "--upload",
+            "--stage",
+            str(tmp_path / "stage"),
+        ],
+        _release_env(
+            FLASHCLI_ASSET_ROOT=str(assets),
+            PYTHON_BIN=sys.executable,
+            FLASHCLI_ALLOW_NON_TARGET="1",
+            FLASHCLI_SKIP_E2E_GATE="1",
+        ),
+    )
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "upload requires the complete published asset set" in proc.stdout + proc.stderr

@@ -50,7 +50,27 @@ def test_linux_package_records_and_rejects_host_override_evidence() -> None:
     script = _read("tests/release/linux_package.sh")
     release = _read("scripts/release_go.sh")
     assert '"host_install_override": bool(int(host_override))' in script
-    assert 'record.get("host_install_override") is True' in release
+    assert 'packages[p.get("name")] = (p, record)' in release
+    assert 'owner.get("cleanup_ok") is not True' in release
+    assert "owner.get(\"host_install_override\") is True" in release
+
+
+def test_release_upload_requires_the_complete_published_asset_set() -> None:
+    release = _read("scripts/release_go.sh")
+    assert "upload requires the complete published asset set" in release
+    for asset in (
+        "flashcli-linux-amd64",
+        "flashcli-linux-arm64",
+        "flashcli-windows-amd64.exe",
+        "flashcli-desktop-linux-amd64.deb",
+        "flashcli-desktop-linux-arm64.deb",
+        "flashcli-desktop-setup-windows-amd64.exe",
+        "flashcli-desktop-setup-windows-wsl-amd64.exe",
+        "flashserver-embed-linux-amd64.tar.gz",
+        "flashserver-embed-linux-arm64.tar.gz",
+        "flashserver-embed-windows-amd64.zip",
+    ):
+        assert asset in release
 
 
 def test_install_smoke_wrapper_uses_disposable_22_04_and_cleanup() -> None:
@@ -108,6 +128,7 @@ def test_windows_installers_offer_cross_flavor_uninstall() -> None:
     assert "ProgressPage.SetProgress(" in native and "ProgressPage.SetProgress(" in wsl
     assert "Exec(OtherUninstaller" not in wsl
     assert "Exec(OtherUninstaller" not in native
+    assert "if not SetupOK then" in native
 
 
 def test_test_fixtures_separate_cache_from_mutable_home() -> None:

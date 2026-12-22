@@ -461,12 +461,13 @@ for path in evidence:
     if record.get("version") != version:
         sys.exit(1)
     for p in record.get("packages", []):
-        packages[p.get("name")] = p
+        packages[p.get("name")] = (p, record)
 for path in paths:
     name = os.path.basename(path)
-    p = packages.get(name)
-    if not p:
+    entry = packages.get(name)
+    if not entry:
         sys.exit(1)
+    p, owner = entry
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
     if str(p.get("sha256", "")).lower() != digest:
         sys.exit(1)
@@ -475,9 +476,9 @@ for path in paths:
         # host records install_smoke=false for them explicitly.
         if "arm64" not in name:
             sys.exit(1)
-    if upload and record.get("cleanup_ok") is not True:
+    if upload and owner.get("cleanup_ok") is not True:
         sys.exit(1)
-    if upload and record.get("host_install_override") is True:
+    if upload and owner.get("host_install_override") is True:
         sys.exit(1)
 PY
   elif [ "$UPLOAD" = "1" ]; then
@@ -490,6 +491,19 @@ fi
 for f in "$ASSET_ROOT"/linux-package*.json "$ASSET_ROOT"/windows-package.json "$ASSET_ROOT"/windows-wsl-package.json; do
   [ -f "$f" ] && cp "$f" "$STAGE/evidence/"
 done
+
+if [ "$UPLOAD" = "1" ]; then
+  for required in \
+    flashcli-linux-amd64 flashcli-linux-arm64 flashcli-windows-amd64.exe \
+    flashcli-desktop-linux-amd64.deb flashserver-embed-linux-amd64.tar.gz \
+    flashcli-desktop-linux-arm64.deb flashserver-embed-linux-arm64.tar.gz \
+    flashcli-desktop-setup-windows-amd64.exe \
+    flashcli-desktop-setup-windows-wsl-amd64.exe \
+    flashserver-embed-windows-amd64.zip; do
+    [ -f "$STAGE/$required" ] \
+      || die "upload requires the complete published asset set: missing $required"
+  done
+fi
 
 if command -v sha256sum >/dev/null 2>&1; then
   sha_cmd=(sha256sum)

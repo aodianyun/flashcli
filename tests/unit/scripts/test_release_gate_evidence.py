@@ -20,7 +20,14 @@ def _module():
 
 
 def _record(platform: str, **overrides):
-    base = {"ok": True, "strict": True, "skipped": 0, "cleanup": {"status": "not-required"}}
+    base = {
+        "ok": True,
+        "strict": True,
+        "skipped": 0,
+        "cleanup": {"status": "not-required"},
+        "tree": "abc:clean",
+        "clean": True,
+    }
     base.update(overrides)
     return {platform: base}
 
@@ -89,6 +96,43 @@ def test_marker_requires_linux_and_windows_on_exact_commit() -> None:
         },
     }
     assert any("missing cleanup" in error for error in module.validate_marker(missing_cleanup, "abc"))
+    mismatched_tree = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record("windows", tree="other-tree"),
+        },
+    }
+    assert any("tree fingerprint" in error for error in module.validate_marker(mismatched_tree, "abc"))
+    dirty_platform = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record("windows", clean=False),
+        },
+    }
+    assert any("dirty working tree" in error for error in module.validate_marker(dirty_platform, "abc"))
+    gpu_waived = {**marker, "gpu_waived": True}
+    assert any("GPU waiver" in error for error in module.validate_marker(gpu_waived, "abc"))
+    platform_gpu_waived = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record("windows", gpu_waived=True),
+        },
+    }
+    assert any("--skip-gpu" in error for error in module.validate_marker(platform_gpu_waived, "abc"))
+    platform_gpu_waiver = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record(
+                "windows",
+                waivers={"gpu": {"flag": "--skip-gpu", "blocks_skipped": ["gpu_block"]}},
+            ),
+        },
+    }
+    assert any("--skip-gpu" in error for error in module.validate_marker(platform_gpu_waiver, "abc"))
 
 
 def test_marker_cli_rejects_invalid_and_accepts_valid(tmp_path: Path) -> None:
@@ -108,8 +152,8 @@ def test_marker_cli_rejects_invalid_and_accepts_valid(tmp_path: Path) -> None:
   "strict": true,
   "skipped": 0,
   "platforms": {
-    "linux": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}},
-    "windows": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}}
+    "linux": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}, "tree": "abc:clean", "clean": true},
+    "windows": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}, "tree": "abc:clean", "clean": true}
   }
 }
 """,
