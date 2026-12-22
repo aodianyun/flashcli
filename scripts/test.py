@@ -758,6 +758,32 @@ def _clone_template_image(exe: str, template: str) -> Path:
     return image
 
 
+def _cleanup_import_image(image: Path | None) -> None:
+    if image and os.environ.get("FLASHCLI_TEST_WSL_KEEP_IMAGE") != "1":
+        try:
+            image.unlink()
+        except OSError:
+            pass
+
+
+def _rollback_failed_distro_import(
+    exe: str, distro: str, target: Path, image: Path | None
+) -> None:
+    run_process([exe, "--terminate", distro], dict(os.environ), timeout=120, stream=True)
+    removed = run_process(
+        [exe, "--unregister", distro], dict(os.environ), timeout=600, stream=True
+    )
+    if removed.returncode != 0:
+        print(
+            f"[test-profile] ERROR: cleanup failed: wsl --unregister {distro!r} "
+            f"exited {removed.returncode}",
+            file=sys.stderr,
+            flush=True,
+        )
+    shutil.rmtree(target, ignore_errors=True)
+    _cleanup_import_image(image)
+
+
 def _ensure_disposable_wsl(
     distro: str,
     *,
@@ -859,18 +885,19 @@ def _ensure_disposable_wsl(
     )
     if result.returncode != 0:
         shutil.rmtree(target, ignore_errors=True)
+        _cleanup_import_image(created_image)
         raise ProfileError(
             f"wsl --import {distro!r} failed (exit {result.returncode}); "
             "check that WSL2 is enabled and the disk has enough free space"
         )
-    if created_image:
-        _sanitize_cloned_distro(exe, distro)
-    _configure_test_distro(exe, distro)
-    if created_image and os.environ.get("FLASHCLI_TEST_WSL_KEEP_IMAGE") != "1":
-        try:
-            created_image.unlink()
-        except OSError:
-            pass
+    try:
+        if created_image:
+            _sanitize_cloned_distro(exe, distro)
+        _configure_test_distro(exe, distro)
+    except BaseException:
+        _rollback_failed_distro_import(exe, distro, target, created_image)
+        raise
+    _cleanup_import_image(created_image)
     print(f"[wsl] dedicated test distro ready: {distro}", flush=True)
     return distro
 
@@ -1049,7 +1076,13 @@ def run_profiles_in_wsl(
         f"{_release_wsl_distro() or 'the WSL default distro'}",
         flush=True,
     )
-    result = run_process(cmd, dict(os.environ), cwd=ROOT, stream=True)
+    try:
+        result = run_process(cmd, dict(os.environ), cwd=ROOT, stream=True)
+    except BaseException:
+        if not check_only:
+            cleaned = _cleanup_wsl_run(distro)
+            _record_wsl_cleanup(profiles, distro, cleaned)
+        raise
     if not check_only:
         cleaned = _cleanup_wsl_run(distro)
         _record_wsl_cleanup(profiles, distro, cleaned)
@@ -2570,17 +2603,22 @@ def main() -> int:
     if gate_profile and not args.allow_skips:
         marker = DIST / "e2e-pass.json"
         marker.parent.mkdir(parents=True, exist_ok=True)
+        worktree_status = _git(ROOT, "status", "--porcelain=v1", "--untracked-files=all")
+        clean_worktree = worktree_status is not None and worktree_status.strip() == ""
         existing: dict = {}
         if marker.is_file():
             try:
                 loaded = json.loads(marker.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict) and loaded.get("commit") == report["commit"]:
+                if (
+                    isinstance(loaded, dict)
+                    and loaded.get("commit") == report["commit"]
+                    and loaded.get("tree") == (tree or "")
+                    and loaded.get("clean") is clean_worktree
+                ):
                     existing = loaded
             except (OSError, json.JSONDecodeError):
                 existing = {}
         platforms = dict(existing.get("platforms") or {})
-        worktree_status = _git(ROOT, "status", "--porcelain=v1", "--untracked-files=all")
-        clean_worktree = worktree_status is not None and worktree_status.strip() == ""
         pytest_skipped = (report.get("pytest") or {}).get("skipped", 0)
         go_skipped = (report.get("go") or {}).get("skipped", 0)
         platform_entry = {
@@ -2594,6 +2632,8 @@ def main() -> int:
             "profile": ",".join(args.profiles),
             "modules": sorted(set(args.module)),
             "wsl": wsl_run,
+            "tree": tree or "",
+            "clean": clean_worktree,
             "steps_executed": sum(
                 1 for item in report["steps"] if item.get("status") == "passed"
             ),

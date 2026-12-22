@@ -623,10 +623,21 @@ def test_gate_marker_merges_platforms_and_records_resume(
     )
     monkeypatch.setattr(sys, "argv", ["test.py", "gate"])
     monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    git_status = {"text": ""}
+    real_git = runner._git
+
+    def fake_git(root, *args):
+        if args[:2] == ("status", "--porcelain=v1"):
+            return git_status["text"]
+        return real_git(root, *args)
+
+    monkeypatch.setattr(runner, "_git", fake_git)
     assert runner.main() == 0
     marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
     assert set(marker["platforms"]) == {"windows"}
     assert marker["platforms"]["windows"]["steps_resumed"] == 0
+    assert marker["platforms"]["windows"]["clean"] is True
+    assert marker["platforms"]["windows"]["tree"] == marker["tree"]
     assert runner.main() == 0
     marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
     assert marker["platforms"]["windows"]["steps_resumed"] == 1
@@ -635,6 +646,15 @@ def test_gate_marker_merges_platforms_and_records_resume(
     assert runner.main() == 0
     marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
     assert set(marker["platforms"]) == {"windows", "linux"}
+
+    # A dirty-tree run must not reuse clean platform records from another tree.
+    git_status["text"] = " M dirty.txt\n"
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    assert runner.main() == 0
+    marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
+    assert marker["clean"] is False
+    assert set(marker["platforms"]) == {"windows"}
+    assert marker["platforms"]["windows"]["clean"] is False
 
 
 def test_wsl_cleanup_updates_gate_marker_platform_status(monkeypatch, tmp_path) -> None:
@@ -985,3 +1005,35 @@ def test_run_profiles_in_wsl_forwards_scheduler_home_and_skips_windows_paths(mon
     command = " ".join(captured["argv"])
     assert "FLASHCLI_SCHEDULER_HOME=/root/.flashcli/scheduler-acceptance" in command
     assert "C:\\not-a-wsl-path" not in command
+
+
+def test_run_profiles_in_wsl_cleans_up_when_child_raises(monkeypatch) -> None:
+    runner = _runner()
+    cleaned: list[str] = []
+    recorded: list[tuple] = []
+    monkeypatch.setattr(runner, "require_disposable_wsl", lambda: "flashserver_test_ubuntu24")
+    monkeypatch.setattr(runner, "_release_wsl_distro", lambda exe=None: "flashserver_test_ubuntu24")
+    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
+    monkeypatch.setattr(runner, "_wsl_base", lambda: ["wsl.exe", "-d", "flashserver_test_ubuntu24", "-u", "root"])
+    monkeypatch.setattr(runner, "_wsl_path", lambda: "/mnt/d/flashcli")
+    monkeypatch.setattr(runner, "_cleanup_wsl_run", lambda distro: cleaned.append(distro) or True)
+    monkeypatch.setattr(runner, "_record_wsl_cleanup", lambda *a: recorded.append(a))
+
+    def interrupted(argv, env, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner, "run_process", interrupted)
+    args = SimpleNamespace(
+        skip_gpu=False,
+        no_build=False,
+        allow_skips=False,
+        list=False,
+        list_steps=False,
+        fresh=False,
+        module=[],
+        check_env=False,
+    )
+    with pytest.raises(KeyboardInterrupt):
+        runner.run_profiles_in_wsl(args, ["gate"])
+    assert cleaned == ["flashserver_test_ubuntu24"]
+    assert recorded == [(["gate"], "flashserver_test_ubuntu24", True)]

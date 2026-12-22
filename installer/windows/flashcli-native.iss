@@ -728,7 +728,11 @@ begin
 #endif
   end;
   if CurStep = ssPostInstall then
+  begin
     SetupOK := RunEnvironmentSetup;
+    if not SetupOK then
+      Abort;
+  end;
 end;
 
 procedure InitializeWizard;

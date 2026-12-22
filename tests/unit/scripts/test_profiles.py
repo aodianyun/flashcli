@@ -659,6 +659,36 @@ def test_ensure_test_wsl_clones_the_prepared_template_by_default(
     assert not image.exists(), "the temporary export image is removed after a successful import"
 
 
+def test_ensure_test_wsl_rolls_back_failed_post_import_setup(tmp_path, monkeypatch) -> None:
+    runner = _test_runner()
+    monkeypatch.delenv("FLASHCLI_WSL_DISTRO", raising=False)
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_DISTRO", raising=False)
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_DIR", raising=False)
+    monkeypatch.delenv("FLASHCLI_TEST_WSL_SOURCE", raising=False)
+    monkeypatch.setenv("FLASHCLI_TEST_WSL_ROOT", str(tmp_path / "WSL"))
+    image = tmp_path / "Ubuntu-24.04.tar"
+    image.write_bytes(b"template")
+    calls: list[list[str]] = []
+
+    def fake_run(argv, env, **kwargs):
+        calls.append([str(item) for item in argv])
+        return runner.StepResult(0, "", "", 0.0)
+
+    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
+    monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: ["Ubuntu-24.04"])
+    monkeypatch.setattr(runner, "_clone_template_image", lambda exe, template: image)
+    monkeypatch.setattr(runner, "run_process", fake_run)
+
+    def fail_sanitize(exe, distro):
+        raise runner.ProfileError("sanitize failed")
+
+    monkeypatch.setattr(runner, "_sanitize_cloned_distro", fail_sanitize)
+    with pytest.raises(runner.ProfileError, match="sanitize failed"):
+        runner.ensure_test_wsl()
+    assert any("--unregister" in call and runner.TEST_WSL_DISTRO in call for call in calls), calls
+    assert not image.exists(), "the temporary export image is removed after a failed import"
+
+
 def test_package_wsl_uses_only_dedicated_disposable_22_04(monkeypatch) -> None:
     runner = _test_runner()
     for key in (
