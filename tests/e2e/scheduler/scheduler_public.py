@@ -60,14 +60,16 @@ def _default_scheduler_home() -> Path:
     explicit = os.environ.get("FLASHCLI_SCHEDULER_HOME", "").strip()
     if explicit:
         return Path(explicit)
-    cache_root = os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "").strip()
-    if cache_root:
-        return Path(cache_root) / "scheduler"
     # WSL's /mnt/<drive> is a slow 9p mount. Walking a large runtime venv
     # (torch and CUDA packages) there blocks the daemon's startup listing past
     # the health timeout, so keep the reusable cache on the distro's ext4 disk.
+    # The runner sets FLASHCLI_ACCEPTANCE_HOME to the Windows checkout's
+    # dist/cache/acceptance path; ignore that default here on /mnt checkouts.
     if ROOT.as_posix().startswith("/mnt/"):
         return Path.home() / ".flashcli" / "scheduler-acceptance"
+    cache_root = os.environ.get("FLASHCLI_ACCEPTANCE_HOME", "").strip()
+    if cache_root:
+        return Path(cache_root) / "scheduler"
     return ROOT / "dist" / "cache" / "acceptance" / "scheduler"
 
 
