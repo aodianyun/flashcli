@@ -766,7 +766,7 @@ def test_release_go_only_skips_platform_packages(tmp_path: Path) -> None:
 
 def test_release_go_upload_rejects_partial_asset_set(tmp_path: Path) -> None:
     assets = tmp_path / "assets"
-    _fake_release_inputs(assets, windows=False)
+    _fake_release_inputs(assets, windows=True)
     _write_fake_evidence(assets, _pyproject_version())
     proc = _run(
         [
