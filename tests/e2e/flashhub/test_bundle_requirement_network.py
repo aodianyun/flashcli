@@ -5,6 +5,7 @@ Collected by the ``flashhub`` and ``release`` profiles.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,11 +15,10 @@ import pytest
 from flashcli_bundle.runtime.requirements_spec import (
     requirement_import_satisfied,
 )
+from support.venvs import venv_python
 
 
 @pytest.mark.network
-from support.venvs import venv_python
-
 def test_requirement_satisfied_dm_tree_when_installed(tmp_path: Path) -> None:
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
