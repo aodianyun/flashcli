@@ -10,35 +10,43 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import os
-import signal
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from support.acceptance import free_port, http_json, wait_json
+from support.acceptance import CELL, PY_ABI, free_port, http_json, wait_json
+from support.processes import start_managed_process, stop_process_tree
 
 BUNDLE = "a/one:1.0.0"
 # The external model id is deliberately different from the bundle ref so the
 # tests can prove that HTTP payloads (including job progress text) never leak
 # the internal ref.
 MODEL = "a/one-model:1.0.0"
-CELL = "sm89-cu124-linux-x86_64-py312"
-
 BUNDLE_MANIFEST = {
     "format": "flashcli-model-bundle",
     "format_version": 4,
     "protocol_version": 1,
     "name": "one",
     "defaults": {
-        "python_abi": "312",
+        "python_abi": PY_ABI,
         "entry": {"run": {"kind": "python", "module": "run", "attr": "RunEngine"}},
         "python_dependencies": {"torch": False, "pip": []},
     },
     "environments": {CELL: {"runtime": f"runtime/{CELL}"}},
 }
 RUN_PY = "class RunEngine:\n    def predict(self, **kw):\n        return {'echo': 'x'}\n"
+
+
+def _read_shell_marker(path) -> str:
+    """Shell redirection encoding differs (UTF-16 on cmd.exe, UTF-8 on sh)."""
+    data = path.read_bytes()
+    for encoding in ("utf-8-sig", "utf-16"):
+        try:
+            return data.decode(encoding).strip()
+        except UnicodeDecodeError:
+            continue
+    raise AssertionError(f"cannot decode shell output: {data!r}")
 
 
 def app_manifest(
@@ -227,39 +235,19 @@ def _start_daemon(flashserver_bin, flashcli_bin, cli_env, tmp_path, hub):
     # start_new_session makes the daemon a process-group leader so teardown can
     # stop the runtime installer (script/uv) with it; otherwise an orphaned
     # installer keeps the shared uv cache locks and fails the next test.
-    proc = subprocess.Popen(
+    proc = start_managed_process(
         [str(flashserver_bin), "--config", str(cfg)],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
         text=True,
-        start_new_session=True,
     )
     return proc, f"http://127.0.0.1:{port}"
 
 
 def _stop_daemon(proc) -> None:
     """Stop the daemon and every child it spawned (script/uv installs)."""
-    # start_new_session makes pid the process-group id; keep using it after the
-    # leader exits so surviving children are still stopped.
-    pgid = proc.pid
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        pass
-    try:
-        proc.wait(timeout=10)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+    stop_process_tree(proc)
 
 
 def test_server_apps_list_and_manifest(flashserver_bin, flashcli_bin, cli_env, tmp_path):
@@ -401,7 +389,7 @@ def test_server_app_install_requires_script_decision(flashserver_bin, flashcli_b
 
 def test_server_app_install_skip_does_not_run_script(flashserver_bin, flashcli_bin, cli_env, tmp_path):
     marker = tmp_path / "script-ran"
-    command = f"printf ran > {marker}"
+    command = f'echo ran > "{marker}"'
     with _fake_hub(command) as hub, _daemon(
         flashserver_bin, flashcli_bin, cli_env, tmp_path, hub
     ) as base:
@@ -432,7 +420,7 @@ def test_server_app_install_skip_does_not_run_script(flashserver_bin, flashcli_b
 
 def test_server_app_install_run_executes_script(flashserver_bin, flashcli_bin, cli_env, tmp_path):
     marker = tmp_path / "script-ran"
-    command = f"printf ran > {marker}"
+    command = f'echo ran > "{marker}"'
     with _fake_hub(command) as hub, _daemon(
         flashserver_bin, flashcli_bin, cli_env, tmp_path, hub
     ) as base:
@@ -443,7 +431,7 @@ def test_server_app_install_run_executes_script(flashserver_bin, flashcli_bin, c
         assert status == 202, body
         state, job = _wait_job(base, body["job_id"])
         assert state == "done", job.get("error") or job
-        assert marker.read_text(encoding="utf-8") == "ran"
+        assert _read_shell_marker(marker) == "ran"
 
         status, st = http_json(base + "/api/v1/apps/demo/status?version=1.0.0")
         assert status == 200, st
@@ -555,7 +543,7 @@ def test_server_app_install_uses_the_client_platform(
 ):
     """A Windows-only app installs from Windows while the daemon runs in WSL."""
     marker = tmp_path / "client-script-ran"
-    command = f"printf ran > {marker}"
+    command = f'echo ran > "{marker}"'
     with _fake_hub(command, supported_os=["windows"]) as hub, _daemon(
         flashserver_bin, flashcli_bin, cli_env, tmp_path, hub
     ) as base:

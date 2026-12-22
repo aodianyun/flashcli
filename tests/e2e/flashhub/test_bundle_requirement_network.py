@@ -17,10 +17,12 @@ from flashcli_bundle.runtime.requirements_spec import (
 
 
 @pytest.mark.network
+from support.venvs import venv_python
+
 def test_requirement_satisfied_dm_tree_when_installed(tmp_path: Path) -> None:
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     subprocess.run(
         [str(py), "-m", "pip", "install", "-q", "dm-tree"],
         check=True,
@@ -33,7 +35,7 @@ def test_requirement_satisfied_dm_tree_when_installed(tmp_path: Path) -> None:
 def test_requirement_satisfied_opencv_headless_when_installed(tmp_path: Path) -> None:
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     subprocess.run(
         [str(py), "-m", "pip", "install", "-q", "opencv-python-headless==4.10.0.84"],
         check=True,
@@ -46,7 +48,7 @@ def test_requirement_satisfied_opencv_headless_when_installed(tmp_path: Path) ->
 def test_requirement_satisfied_by_distribution_metadata(tmp_path: Path) -> None:
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     subprocess.run(
         [str(py), "-m", "pip", "install", "-q", "packaging>=23.0"],
         check=True,
@@ -59,7 +61,7 @@ def test_requirement_satisfied_by_distribution_metadata(tmp_path: Path) -> None:
 def test_requirement_unsatisfied_when_version_below_specifier(tmp_path: Path) -> None:
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     subprocess.run(
         [str(py), "-m", "pip", "install", "-q", "packaging==23.2"],
         check=True,
@@ -77,7 +79,7 @@ def test_requirement_satisfied_when_bundle_root_shadows_pypi_name(
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     subprocess.run(
         [str(py), "-m", "pip", "install", "-q", "packaging==23.2", "dm-tree"],
         check=True,
@@ -97,7 +99,7 @@ def test_requirement_satisfied_ignores_host_pythonpath_shadow(tmp_path: Path) ->
     shadow = tmp_path / "shadow"
     shadow.mkdir()
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     subprocess.run(
         [str(py), "-m", "pip", "install", "-q", "packaging==23.2", "dm-tree"],
         check=True,
@@ -105,8 +107,6 @@ def test_requirement_satisfied_ignores_host_pythonpath_shadow(tmp_path: Path) ->
     )
     (shadow / "packaging.py").write_text("raise ImportError('shadow')\n", encoding="utf-8")
     (shadow / "tree.py").write_text("raise ImportError('shadow')\n", encoding="utf-8")
-    import os
-
     prev = os.environ.get("PYTHONPATH")
     os.environ["PYTHONPATH"] = str(shadow)
     try:

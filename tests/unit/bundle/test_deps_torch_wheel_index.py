@@ -16,6 +16,8 @@ from flashcli_bundle.runtime.requirements_spec import (
 )
 
 
+from support.venvs import venv_python
+
 def test_uses_torch_cuda_wheel_index() -> None:
     assert uses_torch_cuda_wheel_index("torchaudio>=2.4")
     assert uses_torch_cuda_wheel_index("torchvision")
@@ -97,7 +99,7 @@ def test_venv_purelib_uses_sysconfig(tmp_path: Path) -> None:
 
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     site = venv_purelib(py)
     assert site is not None
     assert site.name == "site-packages"
@@ -111,7 +113,7 @@ def test_query_installed_torch_ecosystem_versions_uses_pip_show(tmp_path) -> Non
 
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     subprocess.run(
         [str(py), "-m", "pip", "install", "-q", "pip"],
         check=True,
@@ -153,6 +155,6 @@ def test_constraints_path_does_not_escape_venv(tmp_path) -> None:
 
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    py = venv / "bin" / "python"
+    py = venv_python(venv)
     path = torch_ecosystem_constraints_path(py)
     assert path == venv / "torch-ecosystem.constraints.txt"

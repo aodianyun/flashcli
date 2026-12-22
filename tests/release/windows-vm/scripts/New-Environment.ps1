@@ -75,6 +75,9 @@ function Get-StageStatus {
         'clean-checkpoint' {
             if (-not (Get-VMCheckpoint -VMName $VMName -Name 'clean-no-wsl-v2' -ErrorAction SilentlyContinue)) { return 'pending' }
         }
+        'baseline-checkpoint' {
+            if (-not (Get-VMCheckpoint -VMName $VMName -Name 'clean-no-wsl-v3' -ErrorAction SilentlyContinue)) { return 'pending' }
+        }
         'installed-checkpoint' {
             if (-not (Get-VMCheckpoint -VMName $VMName -Name 'installed-logon' -ErrorAction SilentlyContinue)) { return 'pending' }
         }
@@ -190,11 +193,16 @@ $stages = [ordered]@{
     'vm'                 = 'create the Gen2/vTPM/nested VM (or attach -VhdxPath)'
     'wait'               = 'wait for PowerShell Direct and the console session'
     'no-wsl'             = 'remove WSL and disable its features'
-    'clean-checkpoint'   = 'create the clean-no-wsl-v2 checkpoint'
+    'clean-checkpoint'   = 'create the pristine clean-no-wsl-v2 checkpoint'
 }
 if ($WithBaseline) {
     $stages['app-installer'] = 'install the official App Installer (signed winget)'
     $stages['wsl-msi'] = 'install the official WSL MSI'
+    # clean-no-wsl-v3 keeps WSL features disabled and no distro, but includes
+    # the signed App Installer and official WSL MSI needed by default-install
+    # on this image; the pristine v2 checkpoint still covers the unresolved
+    # recovery guard before any WSL runtime is installed.
+    $stages['baseline-checkpoint'] = 'create the preflight-baseline clean-no-wsl-v3 checkpoint'
     $stages['install'] = 'run the installer once to create the installed baseline'
     $stages['installed-checkpoint'] = 'create the installed-logon checkpoint'
     $stages['wsl-ready-checkpoint'] = 'unregister the distro and create wsl-ready-logon'
@@ -322,6 +330,15 @@ if ($WithBaseline) {
         $result = Invoke-GuestScript -VMName $VMName -TimeoutSec 1800 `
             -Script (Join-Path $HarnessRoot 'scenarios\10c-install-wsl-msi.ps1')
         if ($result.Exit -ne 0) { throw "WSL MSI stage failed`n$($result.Log)" }
+    }
+
+    Invoke-Stage -Name 'baseline-checkpoint' -Action {
+        if ((Get-VM -Name $VMName).State -ne 'Running') { Start-GuestVMAndWait }
+        Enable-GuestAutoLogon
+        Stop-GuestVM
+        if (-not (Get-VMCheckpoint -VMName $VMName -Name 'clean-no-wsl-v3' -ErrorAction SilentlyContinue)) {
+            & (Join-Path $PSScriptRoot 'New-VMCheckpoint.ps1') -VMName $VMName -Name 'clean-no-wsl-v3'
+        }
     }
 
     Invoke-Stage -Name 'install' -Action {

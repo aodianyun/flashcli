@@ -185,7 +185,8 @@ if (-not $ModelRef) { throw "no cached chat model on flashserver; preload one fi
 if (@($models.models | Where-Object { $_.model -eq $ModelRef -and (@($_.capabilities) -contains "openai.chat") }).Count -eq 0) { throw "model not cached or not chat-capable: $ModelRef" }
 if (-not (Test-Path $Exe)) { throw "missing desktop binary: $Exe" }
 
-$tempLocal = Join-Path ([System.IO.Path]::GetTempPath()) ("flashcli-request-test-" + [guid]::NewGuid().ToString("N"))
+$tempBase = if ($env:FLASHCLI_DESKTOP_TEST_ROOT) { $env:FLASHCLI_DESKTOP_TEST_ROOT } else { [System.IO.Path]::GetTempPath() }
+$tempLocal = Join-Path $tempBase ("flashcli-request-test-" + [guid]::NewGuid().ToString("N"))
 $stateDir = Join-Path $tempLocal "flashcli-desktop"
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
 Set-Content -Path (Join-Path $stateDir "api-url.txt") -Value $ApiUrl.TrimEnd("/") -Encoding ASCII
@@ -308,6 +309,7 @@ finally {
     if ($null -ne $script:proc) {
         try { $script:proc.Kill() } catch { }
     }
+    Remove-Item -Recurse -Force $tempLocal -ErrorAction SilentlyContinue
 }
 
 Write-Host ""

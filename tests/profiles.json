@@ -2,11 +2,14 @@
   "modules": {
     "gateway": [
       "unit/serve/**",
+      "unit/server/**",
       "integration/server/**",
       "e2e/gateway/**"
     ],
     "scheduler": [
-      "integration/server/**",
+      "integration/server/**"
+    ],
+    "scheduler_gpu": [
       "e2e/scheduler/**"
     ],
     "bundle": [
@@ -44,273 +47,573 @@
     ],
     "release": [
       "release/**"
+    ],
+    "windows": [
+      "e2e/windows/**"
+    ],
+    "windows_gpu": [
+      "e2e/windows_gpu/**"
     ]
   },
   "profiles": {
     "dev": {
       "description": "Fast offline unit and contract suite.",
-      "budget_s": 240,
-      "requires": [
-        "python",
-        "go",
-        "linux",
-        "c_compiler",
-        "test_extras"
-      ],
-      "include": [
-        "unit/**",
-        "contract/**"
-      ],
-      "go": true,
-      "gofmt": true
+      "platforms": {
+        "linux": {
+          "budget_s": 240,
+          "requires": [
+            "python",
+            "go",
+            "linux",
+            "c_compiler",
+            "test_extras"
+          ],
+          "include": [
+            "unit/**",
+            "contract/**"
+          ],
+          "go": true,
+          "gofmt": true
+        },
+        "windows": {
+          "budget_s": 420,
+          "requires": [
+            "windows",
+            "git_bash",
+            "python",
+            "go",
+            "test_extras"
+          ],
+          "include": [
+            "unit/**",
+            "contract/conformance/test_*_parity.py",
+            "contract/conformance/test_execution_abi.py"
+          ],
+          "go": true,
+          "gofmt": true
+        }
+      }
     },
     "pr": {
       "description": "Offline acceptance: unit, contract, and integration with real dev binaries.",
-      "budget_s": 600,
-      "requires": [
-        "python",
-        "python312",
-        "go",
-        "linux",
-        "c_compiler",
-        "test_extras",
-        "dev_bins"
-      ],
-      "include": [
-        "unit/**",
-        "contract/**",
-        "integration/**"
-      ],
-      "build_dev_bins": true,
-      "go": true,
-      "gofmt": true
+      "platforms": {
+        "linux": {
+          "budget_s": 600,
+          "requires": [
+            "python",
+            "python312",
+            "go",
+            "linux",
+            "c_compiler",
+            "test_extras",
+            "dev_bins"
+          ],
+          "include": [
+            "unit/**",
+            "contract/**",
+            "integration/**"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "gofmt": true
+        },
+        "windows": {
+          "budget_s": 600,
+          "requires": [
+            "windows",
+            "git_bash",
+            "python",
+            "go",
+            "test_extras",
+            "dev_bins",
+            "python_index"
+          ],
+          "include": [
+            "unit/**",
+            "contract/conformance/test_*_parity.py",
+            "contract/conformance/test_execution_abi.py",
+            "integration/**"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "gofmt": true
+        }
+      }
     },
     "gateway": {
       "description": "Gateway routes, custom paths, and server API.",
-      "budget_s": 300,
-      "requires": [
-        "python",
-        "go",
-        "linux",
-        "test_extras",
-        "dev_bins"
-      ],
-      "modules": [
-        "gateway"
-      ],
-      "build_dev_bins": true,
-      "go": true,
-      "go_packages": [
-        "./internal/server/..."
-      ]
+      "platforms": {
+        "linux": {
+          "budget_s": 300,
+          "requires": [
+            "python",
+            "go",
+            "linux",
+            "test_extras",
+            "dev_bins"
+          ],
+          "modules": [
+            "gateway"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "go_packages": [
+            "./internal/server/..."
+          ]
+        },
+        "windows": {
+          "budget_s": 300,
+          "requires": [
+            "python",
+            "go",
+            "windows",
+            "test_extras",
+            "dev_bins"
+          ],
+          "modules": [
+            "gateway"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "go_packages": [
+            "./internal/server/..."
+          ]
+        }
+      }
     },
     "scheduler": {
-      "description": "Scheduler-critical acceptance: coverage gate, unit branch matrix, real GPU admission/drain/preemption/eviction matrix, and host GPU reporting.",
-      "budget_s": 600,
-      "requires": [
-        "python",
-        "go",
-        "linux",
-        "network",
-        "native_host_abi",
-        "test_extras",
-        "dev_bins",
-        "gpu"
-      ],
-      "modules": [
-        "scheduler"
-      ],
-      "build_dev_bins": true,
-      "go": true,
-      "go_packages": [
-        "./internal/server/..."
-      ],
-      "commands": [
-        {
-          "name": "scheduler-coverage",
-          "run": [
-            "{python}",
-            "scripts/check_scheduler_coverage.py"
+      "description": "Scheduler-critical acceptance: coverage gate, unit branch matrix, real GPU admission/drain/preemption/eviction matrix on Linux, and real Windows native model switching/crash/idle scheduling.",
+      "platforms": {
+        "linux": {
+          "budget_s": 600,
+          "requires": [
+            "python",
+            "go",
+            "linux",
+            "test_extras",
+            "dev_bins"
           ],
-          "timeout_s": 900,
-          "expected_s": 300
+          "modules": [
+            "scheduler"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "go_packages": [
+            "./internal/server/..."
+          ],
+          "commands": [
+            {
+              "name": "scheduler-coverage",
+              "run": [
+                "{python}",
+                "scripts/check_scheduler_coverage.py"
+              ],
+              "timeout_s": 900,
+              "expected_s": 300
+            }
+          ],
+          "gpu_block": {
+            "description": "Real GPU scheduler matrix (required by default; explicit --skip-gpu waiver).",
+            "requires": [
+              "gpu",
+              "native_host_abi",
+              "network"
+            ],
+            "modules": [
+              "scheduler_gpu"
+            ],
+            "budget_s": 1200,
+            "commands": [
+              {
+                "name": "scheduler-matrix",
+                "run": [
+                  "{python}",
+                  "tests/e2e/scheduler/scheduler_public.py",
+                  "--strict"
+                ],
+                "timeout_s": 1800,
+                "expected_s": 1200
+              }
+            ],
+            "hint": "GPU scheduler prerequisites not met (needs an NVIDIA GPU plus glibc>=2.38 / GLIBCXX>=3.4.32, e.g. Ubuntu 24.04); pass --skip-gpu to explicitly waive the gpu_block."
+          }
         },
-        {
-          "name": "scheduler-matrix",
-          "run": [
-            "{python}",
-            "tests/e2e/scheduler/scheduler_public.py",
-            "--strict"
+        "windows": {
+          "budget_s": 900,
+          "requires": [
+            "python",
+            "go",
+            "windows",
+            "test_extras",
+            "dev_bins"
           ],
-          "timeout_s": 1800,
-          "expected_s": 1200
+          "build_dev_bins": true,
+          "go": true,
+          "go_packages": [
+            "./internal/server/..."
+          ],
+          "commands": [
+            {
+              "name": "scheduler-coverage",
+              "run": [
+                "{python}",
+                "scripts/check_scheduler_coverage.py"
+              ],
+              "timeout_s": 900,
+              "expected_s": 300
+            }
+          ],
+          "gpu_block": {
+            "description": "Real Windows native GPU scheduler matrix with native OmniVoice and Spark bundles (required by default; explicit --skip-gpu waiver).",
+            "requires": [
+              "gpu",
+              "network"
+            ],
+            "budget_s": 1500,
+            "commands": [
+              {
+                "name": "scheduler-windows-native",
+                "run": [
+                  "{python}",
+                  "tests/e2e/scheduler/scheduler_windows.py",
+                  "--strict"
+                ],
+                "timeout_s": 2400,
+                "expected_s": 900
+              }
+            ],
+            "hint": "Native Windows GPU scheduler prerequisites not met (needs Windows, nvidia-smi, and network for the Windows native bundles); pass --skip-gpu to explicitly waive the gpu_block.",
+            "include": [
+              "e2e/scheduler/test_host_gpu.py"
+            ]
+          },
+          "modules": [
+            "scheduler"
+          ]
         }
-      ]
+      }
     },
     "heavy": {
       "description": "Full suite, including real bundle venvs and the gateway E2E (no live FlashHub).",
-      "budget_s": 900,
-      "requires": [
-        "python",
-        "python312",
-        "go",
-        "linux",
-        "c_compiler",
-        "python_index",
-        "test_extras",
-        "dev_bins"
-      ],
-      "include": [
-        "unit/**",
-        "contract/**",
-        "integration/**"
-      ],
-      "modules": [
-        "gateway",
-        "bundle"
-      ],
-      "build_dev_bins": true,
-      "go": true,
-      "gofmt": true
+      "platforms": {
+        "linux": {
+          "budget_s": 900,
+          "requires": [
+            "python",
+            "python312",
+            "go",
+            "linux",
+            "c_compiler",
+            "python_index",
+            "test_extras",
+            "dev_bins"
+          ],
+          "include": [
+            "unit/**",
+            "contract/**",
+            "integration/**"
+          ],
+          "modules": [
+            "gateway",
+            "bundle"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "gofmt": true
+        },
+        "windows": {
+          "budget_s": 900,
+          "requires": [
+            "windows",
+            "git_bash",
+            "go",
+            "python",
+            "python_index",
+            "test_extras",
+            "dev_bins"
+          ],
+          "include": [
+            "unit/**",
+            "contract/conformance/test_*_parity.py",
+            "contract/conformance/test_execution_abi.py",
+            "integration/**",
+            "e2e/bundle/test_run.py",
+            "e2e/gateway/test_gateway_server.py",
+            "e2e/scheduler/test_host_gpu.py"
+          ],
+          "modules": [
+            "windows"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "gofmt": true
+        }
+      }
     },
     "flashhub": {
       "description": "Live FlashHub and PyPI contracts.",
-      "budget_s": 900,
-      "requires": [
-        "python",
-        "go",
-        "linux",
-        "network",
-        "python_index",
-        "test_extras",
-        "dev_bins"
-      ],
-      "modules": [
-        "flashhub"
-      ],
-      "build_dev_bins": true,
-      "go": true,
-      "go_tags": [
-        "live"
-      ],
-      "go_packages": [
-        "./internal/weights/...",
-        "./internal/pythonprovision/...",
-        "./internal/uv/...",
-        "./internal/venv/..."
-      ]
+      "platforms": {
+        "linux": {
+          "budget_s": 900,
+          "requires": [
+            "python",
+            "go",
+            "linux",
+            "network",
+            "python_index",
+            "test_extras",
+            "dev_bins"
+          ],
+          "modules": [
+            "flashhub"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "go_tags": [
+            "live"
+          ],
+          "go_packages": [
+            "./internal/weights/...",
+            "./internal/winjob/...",
+            "./internal/pythonprovision/...",
+            "./internal/uv/...",
+            "./internal/venv/..."
+          ]
+        },
+        "windows": {
+          "budget_s": 900,
+          "requires": [
+            "python",
+            "windows",
+            "go",
+            "network",
+            "python_index",
+            "test_extras",
+            "dev_bins"
+          ],
+          "modules": [
+            "flashhub"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "go_tags": [
+            "live"
+          ],
+          "go_packages": [
+            "./internal/weights/...",
+            "./internal/winjob/...",
+            "./internal/pythonprovision/...",
+            "./internal/uv/...",
+            "./internal/venv/..."
+          ]
+        }
+      }
     },
     "github": {
       "description": "uv GitHub release fallback (separate from PyPI/FlashHub network).",
-      "budget_s": 300,
-      "requires": [
-        "go",
-        "linux",
-        "network_github"
-      ],
-      "go": true,
-      "go_tags": [
-        "github"
-      ],
-      "go_packages": [
-        "./internal/uv/..."
-      ]
+      "platforms": {
+        "linux": {
+          "budget_s": 300,
+          "requires": [
+            "go",
+            "linux",
+            "network_github"
+          ],
+          "go": true,
+          "go_tags": [
+            "github"
+          ],
+          "go_packages": [
+            "./internal/uv/..."
+          ]
+        },
+        "windows": {
+          "budget_s": 300,
+          "requires": [
+            "go",
+            "windows",
+            "network_github"
+          ],
+          "go": true,
+          "go_tags": [
+            "github"
+          ],
+          "go_packages": [
+            "./internal/uv/..."
+          ]
+        }
+      }
     },
     "runtime": {
       "description": "Install/runtime matrix, including privileged system package paths.",
-      "budget_s": 900,
-      "requires": [
-        "python",
-        "go",
-        "linux",
-        "c_compiler",
-        "root",
-        "test_extras",
-        "dev_bins"
-      ],
-      "modules": [
-        "runtime"
-      ],
-      "build_dev_bins": true,
-      "go": true,
-      "go_packages": [
-        "./internal/runtime/...",
-        "./internal/nativeabi/...",
-        "./internal/nativeexec/..."
-      ]
+      "platforms": {
+        "linux": {
+          "budget_s": 900,
+          "requires": [
+            "python",
+            "go",
+            "linux",
+            "c_compiler",
+            "root",
+            "test_extras",
+            "dev_bins"
+          ],
+          "modules": [
+            "runtime"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "go_packages": [
+            "./internal/runtime/...",
+            "./internal/nativeabi/...",
+            "./internal/nativeexec/..."
+          ]
+        },
+        "windows": {
+          "budget_s": 600,
+          "requires": [
+            "windows",
+            "go",
+            "python",
+            "test_extras"
+          ],
+          "include": [
+            "unit/runtime/**",
+            "unit/scripts/test_build_script_bootstrap.py",
+            "unit/scripts/test_profiles.py",
+            "unit/scripts/test_capabilities.py",
+            "unit/bundle/test_preset_ref.py",
+            "unit/bundle/test_entry_env.py",
+            "unit/bundle/test_runtime_cache.py",
+            "unit/bundle/test_v4_manifest.py",
+            "unit/bundle/test_preset_protocol.py",
+            "unit/bundle/test_activate_core_stack_check.py",
+            "unit/bundle/test_bundle_layout_activation.py",
+            "unit/bundle/test_pyproject_deps.py"
+          ],
+          "go": true,
+          "go_packages": [
+            "./internal/runtime/...",
+            "./internal/nativeabi/...",
+            "./internal/nativeexec/..."
+          ],
+          "gofmt": true
+        }
+      }
     },
     "flashrt": {
       "description": "Real FlashRT headers and native ABI echo.",
-      "budget_s": 300,
-      "requires": [
-        "python",
-        "go",
-        "linux",
-        "c_compiler",
-        "flashrt",
-        "test_extras"
-      ],
-      "modules": [
-        "flashrt"
-      ],
-      "go": true,
-      "go_tags": [
-        "flashrt"
-      ],
-      "go_packages": [
-        "./internal/nativeabi/..."
-      ]
+      "platforms": {
+        "linux": {
+          "budget_s": 300,
+          "requires": [
+            "python",
+            "go",
+            "linux",
+            "c_compiler",
+            "flashrt",
+            "test_extras"
+          ],
+          "modules": [
+            "flashrt"
+          ],
+          "go": true,
+          "go_tags": [
+            "flashrt"
+          ],
+          "go_packages": [
+            "./internal/nativeabi/..."
+          ]
+        }
+      }
     },
     "desktop": {
-      "description": "Windows desktop unit tests and real UI Automation acceptance with separate preload/unload, UI, and scheduler flows (per-flow timeout).",
-      "budget_s": 900,
-      "platform": "windows",
-      "requires": [
-        "windows",
-        "cargo",
-        "desktop_exe",
-        "desktop_env",
-        "network",
-        "python_index",
-        "gpu"
-      ],
-      "modules": [
-        "desktop"
-      ],
-      "commands": [
-        {
-          "name": "desktop-cargo-test",
-          "run": [
+      "description": "Desktop module: Linux Rust tests; Windows Rust tests plus real UI Automation acceptance.",
+      "platforms": {
+        "linux": {
+          "budget_s": 600,
+          "requires": [
+            "python",
+            "linux",
             "cargo",
-            "test",
-            "--manifest-path",
-            "desktop/Cargo.toml"
+            "test_extras"
           ],
-          "timeout_s": 600,
-          "expected_s": 300
+          "modules": [
+            "desktop"
+          ],
+          "commands": [
+            {
+              "name": "desktop-cargo-test",
+              "run": [
+                "cargo",
+                "test",
+                "--manifest-path",
+                "desktop/Cargo.toml"
+              ],
+              "timeout_s": 600,
+              "expected_s": 300
+            }
+          ]
         },
-        {
-          "name": "desktop-acceptance",
-          "run": [
-            "powershell",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            "tests/e2e/desktop/run_desktop_acceptance.ps1"
-          ],
-          "timeout_s": 1800,
-          "expected_s": 1200
-        }
-      ]
-    },
-    "release": {
-      "description": "Unified release workflow. Plain `release` runs the full host gate plus every host-applicable package target (Linux amd64: gate + linux + linux-arm64; Linux arm64: gate + linux; Windows amd64: the Linux targets via WSL, then windows natively). `--target` narrows to exactly the named target(s); `--gpu` makes the scheduler matrix and scheduler module mandatory and requires `gate`.",
-      "budget_s": 3600,
-      "targets": {
-        "gate": {
-          "description": "Full host release gate: unit, contract, integration, heavy gateway/bundle, live FlashHub, published Go assets, staged install, release builds, and the scheduler coverage gate.",
+        "windows": {
           "budget_s": 900,
-          "platform": "linux",
+          "requires": [
+            "windows",
+            "python",
+            "go",
+            "cargo",
+            "test_extras"
+          ],
+          "modules": [
+            "desktop"
+          ],
+          "commands": [
+            {
+              "name": "desktop-cargo-test",
+              "run": [
+                "cargo",
+                "test",
+                "--manifest-path",
+                "desktop/Cargo.toml"
+              ],
+              "timeout_s": 600,
+              "expected_s": 300
+            }
+          ],
+          "gpu_block": {
+            "description": "Windows desktop UI Automation acceptance with real preload/unload, UI and scheduler flows.",
+            "requires": [
+              "gpu",
+              "desktop_exe",
+              "desktop_env",
+              "network",
+              "python_index"
+            ],
+            "modules": [
+              "desktop"
+            ],
+            "budget_s": 1200,
+            "commands": [
+              {
+                "name": "desktop-acceptance",
+                "run": [
+                  "{python}",
+                  "tests/e2e/desktop/run_desktop_acceptance.py"
+                ],
+                "timeout_s": 1800,
+                "expected_s": 1200
+              }
+            ],
+            "hint": "Desktop UI automation prerequisites not met; pass --skip-gpu to waive the UI block and run cargo tests only."
+          }
+        }
+      }
+    },
+    "gate": {
+      "description": "Release correctness gate, with native Linux and Windows variants and fail-closed GPU blocks.",
+      "platforms": {
+        "linux": {
+          "budget_s": 900,
           "requires": [
             "python",
             "python312",
@@ -360,40 +663,95 @@
               "expected_s": 300
             }
           ],
-          "optional": [
-            {
-              "description": "Real GPU scheduler matrix and scheduler module tests (auto-run when an NVIDIA GPU and a supported host ABI are present).",
-              "requires": [
-                "gpu",
-                "native_host_abi"
-              ],
-              "modules": [
-                "scheduler"
-              ],
-              "include": [
-                "e2e/scheduler/**"
-              ],
-              "commands": [
-                {
-                  "name": "scheduler-matrix",
-                  "run": [
-                    "{python}",
-                    "tests/e2e/scheduler/scheduler_public.py",
-                    "--strict"
-                  ],
-                  "timeout_s": 1800,
-                  "expected_s": 1200
-                }
-              ],
-              "budget_s": 1200,
-              "hint": "GPU scheduler prerequisites not met (needs an NVIDIA GPU plus glibc>=2.38 / GLIBCXX>=3.4.32, e.g. Ubuntu 24.04); rerun `bash scripts/test.sh release --gpu` on a supported host for the full publishing gate."
-            }
-          ]
+          "gpu_block": {
+            "description": "Real GPU scheduler matrix and scheduler module tests (required by default).",
+            "requires": [
+              "gpu",
+              "native_host_abi",
+              "network"
+            ],
+            "modules": [
+              "scheduler_gpu"
+            ],
+            "budget_s": 1200,
+            "commands": [
+              {
+                "name": "scheduler-matrix",
+                "run": [
+                  "{python}",
+                  "tests/e2e/scheduler/scheduler_public.py",
+                  "--strict"
+                ],
+                "timeout_s": 1800,
+                "expected_s": 1200
+              }
+            ],
+            "hint": "GPU scheduler prerequisites not met (needs an NVIDIA GPU plus glibc>=2.38 / GLIBCXX>=3.4.32, e.g. Ubuntu 24.04); pass --skip-gpu to explicitly waive the gpu_block."
+          }
         },
-        "linux": {
-          "description": "Linux native-arch packaging: Go assets, desktop release build, desktop .deb and host-embed package, package inspection, mandatory install smoke.",
+        "windows": {
           "budget_s": 1200,
-          "platform": "linux",
+          "requires": [
+            "windows",
+            "git_bash",
+            "python",
+            "go",
+            "cargo",
+            "python_index",
+            "test_extras",
+            "dev_bins",
+            "network"
+          ],
+          "include": [
+            "unit/**",
+            "contract/conformance/test_*_parity.py",
+            "contract/conformance/test_execution_abi.py",
+            "integration/**",
+            "e2e/bundle/test_run.py",
+            "e2e/gateway/test_gateway_server.py",
+            "e2e/scheduler/test_host_gpu.py"
+          ],
+          "modules": [
+            "windows"
+          ],
+          "build_dev_bins": true,
+          "go": true,
+          "gofmt": true,
+          "commands": [
+            {
+              "name": "desktop-cargo-test",
+              "run": [
+                "cargo",
+                "test",
+                "--manifest-path",
+                "desktop/Cargo.toml"
+              ],
+              "timeout_s": 600,
+              "expected_s": 300
+            }
+          ],
+          "gpu_block": {
+            "description": "Real Windows GPU detection and CUDA env-key acceptance.",
+            "requires": [
+              "gpu"
+            ],
+            "modules": [
+              "windows_gpu"
+            ],
+            "budget_s": 120,
+            "hint": "Windows GPU prerequisites not met (nvidia-smi must see a device); pass --skip-gpu to explicitly waive the gpu_block."
+          },
+          "go_tags": [
+            "live"
+          ]
+        }
+      }
+    },
+    "install_smoke": {
+      "description": "Package build plus real install/startup smoke, with Linux and Windows platform variants.",
+      "platforms": {
+        "linux": {
+          "budget_s": 1800,
           "requires": [
             "linux",
             "go",
@@ -414,14 +772,55 @@
                 "dist/go/sha256sums.txt",
                 "dist/go/flashcli-linux-amd64",
                 "dist/go/flashserver-linux-amd64",
+                "dist/go/flashserver-agent-linux-amd64",
+                "dist/go/flashserver-setup-linux-amd64",
                 "dist/go/flashcli-linux-arm64",
-                "dist/go/flashserver-linux-arm64"
+                "dist/go/flashserver-linux-arm64",
+                "dist/go/flashserver-agent-linux-arm64",
+                "dist/go/flashserver-setup-linux-arm64",
+                "dist/go/flashcli-windows-amd64.exe",
+                "dist/go/flashserver-windows-amd64.exe",
+                "dist/go/flashserver-agent-windows-amd64.exe",
+                "dist/go/flashserver-setup-windows-amd64.exe"
               ],
               "timeout_s": 900,
               "expected_s": 300
             },
             {
               "name": "linux-package-amd64",
+              "host_arch": "amd64",
+              "run": [
+                "bash",
+                "tests/release/linux_package.sh",
+                "--all",
+                "--install-smoke"
+              ],
+              "outputs": [
+                "dist/linux-package.json"
+              ],
+              "timeout_s": 1800,
+              "expected_s": 900
+            },
+            {
+              "name": "linux-package-arm64",
+              "host_arch": "amd64",
+              "run": [
+                "bash",
+                "tests/release/linux_package.sh",
+                "--all",
+                "--arch",
+                "arm64",
+                "--no-install-smoke"
+              ],
+              "outputs": [
+                "dist/linux-package-arm64.json"
+              ],
+              "timeout_s": 1800,
+              "expected_s": 900
+            },
+            {
+              "name": "linux-package-arm64-native",
+              "host_arch": "arm64",
               "run": [
                 "bash",
                 "tests/release/linux_package.sh",
@@ -436,16 +835,15 @@
             }
           ]
         },
-        "linux-arm64": {
-          "description": "Linux arm64 packaging: desktop .deb and host-embed package cross-built from the amd64 host. Cross-arch packages cannot install-smoke on an amd64 host; an arm64 host uses the native `linux` target instead.",
-          "budget_s": 900,
-          "platform": "linux",
-          "host_arch": "amd64",
+        "windows": {
+          "budget_s": 1800,
           "requires": [
-            "linux",
-            "go",
+            "windows",
+            "git_bash",
+            "admin",
             "cargo",
-            "dpkg",
+            "inno_setup",
+            "go",
             "python",
             "python_index"
           ],
@@ -460,45 +858,20 @@
                 "dist/go/sha256sums.txt",
                 "dist/go/flashcli-linux-amd64",
                 "dist/go/flashserver-linux-amd64",
+                "dist/go/flashserver-agent-linux-amd64",
+                "dist/go/flashserver-setup-linux-amd64",
                 "dist/go/flashcli-linux-arm64",
-                "dist/go/flashserver-linux-arm64"
+                "dist/go/flashserver-linux-arm64",
+                "dist/go/flashserver-agent-linux-arm64",
+                "dist/go/flashserver-setup-linux-arm64",
+                "dist/go/flashcli-windows-amd64.exe",
+                "dist/go/flashserver-windows-amd64.exe",
+                "dist/go/flashserver-agent-windows-amd64.exe",
+                "dist/go/flashserver-setup-windows-amd64.exe"
               ],
               "timeout_s": 900,
               "expected_s": 300
             },
-            {
-              "name": "linux-package-arm64",
-              "run": [
-                "bash",
-                "tests/release/linux_package.sh",
-                "--all",
-                "--arch",
-                "arm64",
-                "--no-install-smoke"
-              ],
-              "outputs": [
-                "dist/linux-package-arm64.json"
-              ],
-              "timeout_s": 1800,
-              "expected_s": 900
-            }
-          ]
-        },
-        "windows": {
-          "description": "Windows packaging: native Windows setup Go tests, real desktop release build, Inno installer, host-embed zip, metadata/checksum verification, mandatory elevated install smoke.",
-          "budget_s": 900,
-          "platform": "windows",
-          "requires": [
-            "windows",
-            "admin",
-            "cargo",
-            "inno_setup",
-            "go",
-            "dev_bins",
-            "python",
-            "python_index"
-          ],
-          "steps": [
             {
               "name": "windows-native-setup-go-tests",
               "run": [
@@ -508,7 +881,9 @@
                 "-File",
                 "{root}/scripts/test_windows_setup.ps1"
               ],
-              "outputs": ["dist/windows-native-setup-go-tests.json"],
+              "outputs": [
+                "dist/windows-native-setup-go-tests.json"
+              ],
               "timeout_s": 300,
               "expected_s": 120
             },
@@ -524,35 +899,76 @@
               ],
               "outputs": [
                 "dist/windows-package.json",
+                "dist/windows-wsl-package.json",
                 "dist/windows/flashcli-desktop-setup-windows-amd64.exe",
+                "dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe",
                 "dist/windows-embed/flashserver-embed-windows-amd64.zip"
               ],
-              "timeout_s": 3600,
-              "expected_s": 1800
+              "timeout_s": 1800,
+              "expected_s": 900
             }
           ]
         }
       }
     },
+    "release": {
+      "description": "All-platform release composition: gate + install_smoke on Linux and Windows; Linux hosts fail closed unless --platform linux is explicit.",
+      "compose": [
+        "gate",
+        "install_smoke"
+      ]
+    },
     "bench": {
       "description": "Benchmark helper tests; never part of a correctness gate.",
-      "budget_s": 120,
-      "include": [
-        "bench/**"
-      ]
+      "platforms": {
+        "linux": {
+          "budget_s": 120,
+          "requires": [
+            "linux"
+          ],
+          "include": [
+            "bench/**"
+          ]
+        },
+        "windows": {
+          "budget_s": 120,
+          "requires": [
+            "windows"
+          ],
+          "include": [
+            "bench/**"
+          ]
+        }
+      }
     },
     "coverage": {
       "description": "Go package coverage report for review; not a correctness gate by itself.",
-      "budget_s": 600,
-      "requires": [
-        "go",
-        "linux"
-      ],
-      "go": true,
-      "go_coverage": true,
-      "go_packages": [
-        "./..."
-      ]
+      "platforms": {
+        "linux": {
+          "budget_s": 600,
+          "requires": [
+            "go",
+            "linux"
+          ],
+          "go": true,
+          "go_coverage": true,
+          "go_packages": [
+            "./..."
+          ]
+        },
+        "windows": {
+          "budget_s": 600,
+          "requires": [
+            "go",
+            "windows"
+          ],
+          "go": true,
+          "go_coverage": true,
+          "go_packages": [
+            "./..."
+          ]
+        }
+      }
     }
   }
 }

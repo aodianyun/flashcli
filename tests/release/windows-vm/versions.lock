@@ -64,7 +64,7 @@
     "captured_at": "clean-no-wsl-v2",
     "size_bytes": 25908215808,
     "sha256": "c58a68537892df260d80b3e25bac0e16313c9134e7f8149cb69dbabbc4a35870",
-    "validated": "FLASHTEST-VHD: 11/11 stages, three checkpoints (2026-12-11)"
+    "validated": "FLASHTEST-VHD: 12/12 stages, four checkpoints (clean-no-wsl-v2/v3, installed-logon, wsl-ready-logon); scenarios 01-08 PASS in D:\\vm\\evidence-clean (2026-12-18)"
   },
   "notes": [
     "Test-only evaluation VM; do not use the vagrant credentials outside the VM.",

@@ -46,11 +46,13 @@ def test_prepend_ld_library_path_prepends(
     b.mkdir()
     monkeypatch.setenv("LD_LIBRARY_PATH", "/already")
     added = prepend_ld_library_path([a, b])
-    assert a in added and b in added
-    parts = os.environ["LD_LIBRARY_PATH"].split(":")
-    assert str(a.resolve()) in parts
-    assert str(b.resolve()) in parts
-    assert parts.index(str(a.resolve())) < parts.index("/already")
+    assert a.resolve() in added and b.resolve() in added
+    raw_parts = os.environ["LD_LIBRARY_PATH"].split(os.pathsep)
+    parts = [Path(p) for p in raw_parts]
+    assert a.resolve() in parts
+    assert b.resolve() in parts
+    already_idx = next(i for i, p in enumerate(raw_parts) if "already" in p)
+    assert parts.index(a.resolve()) < already_idx
 
 
 def test_prepend_ld_library_path_idempotent(

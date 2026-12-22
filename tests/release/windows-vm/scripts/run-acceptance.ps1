@@ -13,7 +13,8 @@ param(
     [string]$SetupExe = '',
     [switch]$ValidateOnly,
     [string]$PayloadDir = '',
-    [string]$CleanCheckpoint = 'clean-no-wsl-v2',
+    [string]$CleanCheckpoint = 'clean-no-wsl-v3',
+    [string]$PreflightCheckpoint = 'clean-no-wsl-v2',
     [string]$InstalledCheckpoint = 'installed-logon',
     [string]$WSLReadyCheckpoint = 'wsl-ready-logon',
     [string]$EvidenceDir = (Join-Path $PSScriptRoot '..\..\..\..\dist\windows-vm-evidence'),
@@ -126,7 +127,9 @@ function Invoke-Scenario02 {
 }
 
 function Invoke-Scenario03 {
-    Start-ScenarioVM -Checkpoint $CleanCheckpoint
+    # The unresolved-recovery guard only runs before installing WSL; use the
+    # pristine checkpoint without the baseline WSL MSI.
+    Start-ScenarioVM -Checkpoint $PreflightCheckpoint
     Prepare-Guest
     $blocked = Invoke-GuestScript -VMName $VMName -Script (Join-Path $ScenarioDir '03a-unresolved-block.ps1') -TimeoutSec 900
     Assert-Exit $blocked 2 '03a'
@@ -198,7 +201,7 @@ $selected = if ($Scenario -eq 'all') { $all } else { @($Scenario) }
 $ledger = Read-LedgerResults
 if ($ValidateOnly) {
     "setup=$SetupExe version=$setupVersion payload=$PayloadDir"
-    "checkpoints: clean=$CleanCheckpoint installed=$InstalledCheckpoint wsl=$WSLReadyCheckpoint"
+    "checkpoints: clean=$CleanCheckpoint preflight=$PreflightCheckpoint installed=$InstalledCheckpoint wsl=$WSLReadyCheckpoint"
     "ledger=$LedgerPath"
     foreach ($name in $all) {
         $status = if ($ledger.ContainsKey($name)) { $ledger[$name].status } else { 'pending' }

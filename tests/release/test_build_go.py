@@ -29,13 +29,16 @@ from support.paths import ROOT
 
 GO_TARGETS = "linux/amd64 linux/arm64"
 SETUP_WINDOWS_TARGETS = "windows/amd64"
-# Everything build_go.sh produces for the packages. Only the CLI binary is
+WINDOWS_CLI_TARGETS = "windows/amd64"
+# Everything build_go.sh produces for the packages. Only CLI binaries are
 # published standalone; the runtime binaries travel inside the packages.
 GO_BUILD_ASSETS = [
     "flashcli-linux-amd64",
     "flashcli-linux-arm64",
+    "flashcli-windows-amd64.exe",
     "flashserver-linux-amd64",
     "flashserver-linux-arm64",
+    "flashserver-windows-amd64.exe",
     "flashserver-agent-linux-amd64",
     "flashserver-agent-linux-arm64",
     "flashserver-setup-linux-amd64",
@@ -48,8 +51,10 @@ PUBLISHED_ASSETS = [
     "flashcli-desktop-linux-amd64.deb",
     "flashcli-desktop-linux-arm64.deb",
     "flashcli-desktop-setup-windows-amd64.exe",
+    "flashcli-desktop-setup-windows-wsl-amd64.exe",
     "flashcli-linux-amd64",
     "flashcli-linux-arm64",
+    "flashcli-windows-amd64.exe",
     "flashserver-embed-linux-amd64.tar.gz",
     "flashserver-embed-linux-arm64.tar.gz",
     "flashserver-embed-windows-amd64.zip",
@@ -75,6 +80,7 @@ def _release_env(**overrides: str) -> dict[str, str]:
     env = dict(
         os.environ,
         FLASHCLI_GO_TARGETS=GO_TARGETS,
+        FLASHCLI_WINDOWS_CLI_TARGETS=WINDOWS_CLI_TARGETS,
         FLASHCLI_SETUP_WINDOWS_TARGETS=SETUP_WINDOWS_TARGETS,
     )
     env.update(overrides)
@@ -129,7 +135,9 @@ def test_release_build_publishes_only_the_cli_binaries(release_assets: ReleaseAs
         for path in stage.iterdir()
         if path.is_file() and path.name not in ("sha256sums.txt", "release.json")
     )
-    expected = ["flashcli-linux-amd64", "flashcli-linux-arm64"]
+    expected = sorted(
+        ["flashcli-linux-amd64", "flashcli-linux-arm64", "flashcli-windows-amd64.exe"]
+    )
     assert names == expected, names
     assert (stage / "sha256sums.txt").is_file()
     assert (stage / "release.json").is_file()
@@ -143,10 +151,17 @@ def test_release_build_publishes_only_the_cli_binaries(release_assets: ReleaseAs
         assert sums[name] == _sha256(path), f"sha256 mismatch: {name}"
         assert release_assets.version.encode() in path.read_bytes(), f"missing injected version: {name}"
         data = path.read_bytes()
-        assert data[:4] == b"\x7fELF", f"{name} is not an ELF executable"
-        machine = struct.unpack_from("<H", data, 18)[0]
-        want = 62 if name.endswith("amd64") else 183
-        assert machine == want, f"{name} ELF machine {machine} != {want}"
+        if name.endswith(".exe"):
+            assert data[:2] == b"MZ", f"{name} is not a PE executable"
+            pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+            assert data[pe_offset : pe_offset + 4] == b"PE\0\0", f"{name} missing PE header"
+            machine = struct.unpack_from("<H", data, pe_offset + 4)[0]
+            assert machine == 0x8664, f"{name} PE machine {machine:#x} != amd64"
+        else:
+            assert data[:4] == b"\x7fELF", f"{name} is not an ELF executable"
+            machine = struct.unpack_from("<H", data, 18)[0]
+            want = 62 if name.endswith("amd64") else 183
+            assert machine == want, f"{name} ELF machine {machine} != {want}"
 
     flashcli = _run([str(stage / "flashcli-linux-amd64"), "version"], _release_env())
     assert flashcli.returncode == 0, flashcli.stderr
@@ -194,9 +209,10 @@ def _fake_release_inputs(root: Path, *, windows: bool) -> None:
     if windows:
         for directory, name in (
             ("windows", "flashcli-desktop-setup-windows-amd64.exe"),
+            ("windows", "flashcli-desktop-setup-windows-wsl-amd64.exe"),
             ("windows-embed", "flashserver-embed-windows-amd64.zip"),
         ):
-            (root / directory).mkdir()
+            (root / directory).mkdir(exist_ok=True)
             (root / directory / name).write_text(name, encoding="utf-8")
 
 
@@ -237,14 +253,45 @@ def test_release_go_auto_assets_collects_one_versioned_directory(tmp_path: Path)
 
 def _write_fake_evidence(root: Path, version: str) -> None:
     win = root / "windows" / "flashcli-desktop-setup-windows-amd64.exe"
+    win_wsl = root / "windows" / "flashcli-desktop-setup-windows-wsl-amd64.exe"
     embed = root / "windows-embed" / "flashserver-embed-windows-amd64.zip"
     (root / "windows-package.json").write_text(
         json.dumps(
             {
                 "version": version,
+                "flavor": "native",
                 "name": win.name,
                 "sha256": _sha256(win),
+                "install_smoke": True,
+                "cleanup_ok": True,
+                "host_install_override": False,
+                "clean_vm": {
+                    "flavor": "native",
+                    "vm": "FLASHTEST-VHD",
+                    "checkpoint": "clean-no-wsl-v3",
+                    "cleanup_ok": True,
+                },
                 "embed": {"name": embed.name, "sha256": _sha256(embed)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root / "windows-wsl-package.json").write_text(
+        json.dumps(
+            {
+                "version": version,
+                "flavor": "wsl",
+                "name": win_wsl.name,
+                "sha256": _sha256(win_wsl),
+                "install_smoke": True,
+                "cleanup_ok": True,
+                "host_install_override": False,
+                "clean_vm": {
+                    "flavor": "wsl",
+                    "vm": "FLASHTEST-VHD",
+                    "checkpoint": "wsl-ready-logon",
+                    "cleanup_ok": True,
+                },
             }
         ),
         encoding="utf-8",
@@ -260,7 +307,7 @@ def _write_fake_evidence(root: Path, version: str) -> None:
     ]
     for evidence in ("linux-package.json", "linux-package-arm64.json"):
         (root / evidence).write_text(
-            json.dumps({"version": version, "packages": packages}),
+            json.dumps({"version": version, "packages": packages, "cleanup_ok": True}),
             encoding="utf-8",
         )
 
@@ -548,7 +595,24 @@ def test_release_go_requires_windows_package_evidence(
         ),
     )
     assert proc.returncode != 0, proc.stdout
-    assert "missing Windows package evidence" in proc.stdout + proc.stderr
+    assert "missing Windows native package evidence" in proc.stdout + proc.stderr
+
+
+def test_release_go_requires_windows_wsl_package_evidence(
+    tmp_path: Path, release_assets: ReleaseAssets
+) -> None:
+    fake = tmp_path / "flashcli-desktop-setup-windows-wsl-amd64.exe"
+    fake.write_bytes(b"MZ")
+    proc = _run(
+        ["bash", str(ROOT / "scripts" / "release_go.sh"), "--windows-wsl-installer", str(fake)],
+        _release_env(
+            FLASHCLI_GO_DIST=str(release_assets.out),
+            FLASHCLI_RELEASE_STAGE=str(tmp_path / "stage"),
+            FLASHCLI_WINDOWS_WSL_EVIDENCE=str(tmp_path / "missing.json"),
+        ),
+    )
+    assert proc.returncode != 0, proc.stdout
+    assert "missing Windows WSL package evidence" in proc.stdout + proc.stderr
 
 
 def test_release_go_stages_linux_package(
@@ -568,6 +632,7 @@ def test_release_go_stages_linux_package(
                         "install_smoke": True,
                     }
                 ],
+                "cleanup_ok": True,
             }
         ),
         encoding="utf-8",
@@ -670,6 +735,8 @@ def test_release_go_linux_only_ignores_windows_assets(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert (stage / "flashcli-desktop-linux-amd64.deb").is_file()
     assert not (stage / "flashcli-desktop-setup-windows-amd64.exe").exists()
+    assert not (stage / "flashcli-desktop-setup-windows-wsl-amd64.exe").exists()
+    assert not (stage / "flashcli-windows-amd64.exe").exists()
 
 
 def test_release_go_only_skips_platform_packages(tmp_path: Path) -> None:
@@ -690,6 +757,8 @@ def test_release_go_only_skips_platform_packages(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert (stage / "flashcli-linux-amd64").is_file()
+    assert (stage / "flashcli-windows-amd64.exe").is_file()
     assert not (stage / "flashserver-linux-amd64").exists()
     assert not (stage / "flashcli-desktop-linux-amd64.deb").exists()
     assert not (stage / "flashcli-desktop-setup-windows-amd64.exe").exists()
+    assert not (stage / "flashcli-desktop-setup-windows-wsl-amd64.exe").exists()

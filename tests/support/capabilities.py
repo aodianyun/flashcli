@@ -22,9 +22,19 @@ import urllib.request
 from pathlib import Path
 
 from support.paths import ROOT
+from support.shell import resolve_bash
 
 _REQUIRED_MODULES = {
-    "test_extras": ("fastapi", "uvicorn", "httpx", "httpx2", "websockets", "multipart"),
+    "test_extras": (
+        "pytest",
+        "pytest_timeout",
+        "fastapi",
+        "uvicorn",
+        "httpx",
+        "httpx2",
+        "websockets",
+        "multipart",
+    ),
 }
 
 def _env_float(name: str, default: float) -> float:
@@ -53,6 +63,12 @@ def _nvidia_smi() -> str | None:
     found = shutil.which("nvidia-smi")
     if found:
         return found
+    if platform.system() == "Windows":
+        root = os.environ.get("SystemRoot", "").strip() or r"C:\Windows"
+        candidate = Path(root) / "System32" / "nvidia-smi.exe"
+        if candidate.is_file():
+            return str(candidate)
+        return None
     # WSL exposes the Windows driver here; `flashserver` also adds this PATH.
     wsl = Path("/usr/lib/wsl/lib/nvidia-smi")
     return str(wsl) if wsl.is_file() else None
@@ -92,6 +108,24 @@ def _check_go() -> tuple[bool, str]:
         return False, f"go>=1.24 (unrecognized: {proc.stdout.strip()[:80]})"
     text = ".".join(str(part) for part in version)
     return version >= (1, 24, 0), f"go {text} ({binary})"
+
+
+def _check_git_bash() -> tuple[bool, str]:
+    if platform.system() != "Windows":
+        return True, "Git Bash (not required on this host)"
+    candidate = resolve_bash(os.environ)
+    if candidate == "bash":
+        candidate = shutil.which("bash") or "bash"
+    proc = _run([candidate, "--version"])
+    text = (proc.stdout if proc else "") or ""
+    if proc is not None and proc.returncode == 0 and any(
+        marker in text.lower() for marker in ("msys", "mingw", "cygwin")
+    ):
+        return True, f"Git for Windows Bash ({candidate})"
+    return False, (
+        "Git for Windows Bash (set FLASHCLI_BASH or install Git for Windows; "
+        "the WindowsApps bash alias is not a native shell)"
+    )
 
 
 def _check_gpu() -> tuple[bool, str]:
@@ -165,6 +199,46 @@ def _probe_desktop_health(api: str) -> tuple[bool, str]:
 
 def _check_desktop_env() -> tuple[bool, str]:
     api = os.environ.get("FLASHCLI_DESKTOP_API_URL", "").strip()
+    if not api:
+        distro = (
+            os.environ.get("FLASHCLI_DESKTOP_WSL_DISTRO", "").strip()
+            or os.environ.get("FLASHCLI_TEST_WSL_DISTRO", "").strip()
+            or "flashserver_test_ubuntu24"
+        )
+        base = os.environ.get("FLASHCLI_DESKTOP_BASE_HOME", "").strip()
+        if not base:
+            base = "/root/.flashcli/desktop-acceptance-base"
+        allow_host = os.environ.get("FLASHCLI_ALLOW_HOST_DESKTOP") == "1"
+        if not allow_host and distro in {
+            "flashserver_ubuntu",
+            "Ubuntu",
+            "Ubuntu-24.04",
+            "Ubuntu-22.04",
+        }:
+            return False, (
+                f"FLASHCLI_DESKTOP_WSL_DISTRO={distro!r} is not a disposable test distro; "
+                "use a dedicated flashserver_test_* distro or set FLASHCLI_ALLOW_HOST_DESKTOP=1"
+            )
+        if not base.startswith("/"):
+            return False, f"FLASHCLI_DESKTOP_BASE_HOME must be an absolute WSL path, got {base!r}"
+        wsl = shutil.which("wsl.exe") or shutil.which("wsl")
+        if not wsl:
+            return False, "desktop auto mode needs wsl.exe"
+        try:
+            proc = subprocess.run(
+                [wsl, "-d", distro, "-u", "root", "--", "test", "-d", base],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return False, f"cannot check disposable WSL desktop base home ({distro}:{base}): {exc}"
+        if proc.returncode != 0:
+            return False, (
+                f"disposable WSL desktop base home not found: {distro}:{base}; "
+                "prepare it or set FLASHCLI_DESKTOP_BASE_HOME"
+            )
+        return True, f"auto disposable WSL daemon distro={distro} base={base}"
     models = [
         item.strip()
         for item in os.environ.get("FLASHCLI_DESKTOP_MODELS", "").split(",")
@@ -172,6 +246,9 @@ def _check_desktop_env() -> tuple[bool, str]:
     ]
     multi = os.environ.get("FLASHCLI_DESKTOP_MULTI", "1") != "0"
     needed = 3 if multi else 1
+    distro = os.environ.get("FLASHCLI_DESKTOP_WSL_DISTRO", "").strip()
+    home = os.environ.get("FLASHCLI_DESKTOP_WSL_HOME", "").strip()
+    allow_host = os.environ.get("FLASHCLI_ALLOW_HOST_DESKTOP") == "1"
     missing = []
     if not api:
         missing.append("FLASHCLI_DESKTOP_API_URL")
@@ -180,12 +257,44 @@ def _check_desktop_env() -> tuple[bool, str]:
             f"FLASHCLI_DESKTOP_MODELS needs {needed} model ids "
             f"(got {len(models)}; set FLASHCLI_DESKTOP_MULTI=0 for a UI-only run)"
         )
+    if not distro:
+        missing.append(
+            "FLASHCLI_DESKTOP_WSL_DISTRO (disposable WSL distro for the test daemon)"
+        )
+    if not home:
+        missing.append(
+            "FLASHCLI_DESKTOP_WSL_HOME (disposable daemon FLASHCLI_HOME inside that distro)"
+        )
     if missing:
         return False, "; ".join(missing)
+    if not allow_host:
+        if distro in {"flashserver_ubuntu", "Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04"}:
+            return False, (
+                f"FLASHCLI_DESKTOP_WSL_DISTRO={distro!r} is not a disposable test distro; "
+                "use a dedicated flashserver_test_* distro or set FLASHCLI_ALLOW_HOST_DESKTOP=1"
+            )
+        if home.rstrip("/") in {"/root/.flashcli", "~/.flashcli"}:
+            return False, (
+                f"FLASHCLI_DESKTOP_WSL_HOME={home!r} is the shared daemon home; use a "
+                "disposable home/copy or set FLASHCLI_ALLOW_HOST_DESKTOP=1"
+            )
+        host_state = os.environ.get("LOCALAPPDATA", "").strip()
+        if host_state:
+            host_url = Path(host_state) / "flashcli-desktop" / "api-url.txt"
+            if host_url.is_file():
+                try:
+                    host_api = host_url.read_text(encoding="utf-8").strip().rstrip("/")
+                except OSError:
+                    host_api = ""
+                if host_api and host_api == api.rstrip("/"):
+                    return False, (
+                        f"FLASHCLI_DESKTOP_API_URL matches the host desktop state ({api}); "
+                        "point it at a disposable runtime or set FLASHCLI_ALLOW_HOST_DESKTOP=1"
+                    )
     ok, detail = _probe_desktop_health(api)
     if not ok:
         return False, f"desktop API not ready ({detail})"
-    return True, f"{api} ready; {len(models)} model id(s)"
+    return True, f"{api} ready; {len(models)} model id(s); disposable distro={distro} home={home}"
 
 
 def _mirror_env_value(keys: tuple[str, ...]) -> str:
@@ -260,6 +369,22 @@ def _python312_binary() -> str | None:
         "/usr/local/bin/python3.12",
         "/opt/python3.12/bin/python3.12",
     ]
+    if platform.system() == "Windows":
+        for name in ("python3.12", "python"):
+            found = shutil.which(name)
+            if found:
+                candidates.append(found)
+        local = os.environ.get("LOCALAPPDATA", "").strip()
+        files = os.environ.get("ProgramFiles", "").strip()
+        if local:
+            candidates.append(str(Path(local) / "Programs" / "Python" / "Python312" / "python.exe"))
+        if files:
+            candidates.append(str(Path(files) / "Python312" / "python.exe"))
+        py = shutil.which("py")
+        if py:
+            proc = _run([py, "-3.12", "-c", "import sys; print(sys.executable)"])
+            if proc is not None and proc.returncode == 0 and proc.stdout.strip():
+                candidates.insert(0, proc.stdout.strip())
     for candidate in candidates:
         if not candidate or not Path(candidate).is_file():
             continue
@@ -302,11 +427,18 @@ def newest_go_source(root: Path = ROOT) -> float:
     return newest
 
 
+def dev_bin_names(system: str | None = None) -> tuple[str, ...]:
+    os_name = (system or platform.system()).lower()
+    if os_name == "windows":
+        return ("flashcli-windows-amd64.exe", "flashserver-windows-amd64.exe")
+    return ("flashcli-linux-amd64", "flashserver-linux-amd64")
+
+
 def stale_dev_bins(root: Path = ROOT) -> list[str]:
     """Dev binaries older than go/ sources cannot represent the current code."""
     newest = newest_go_source(root)
     stale: list[str] = []
-    for name in ("flashcli-linux-amd64", "flashserver-linux-amd64"):
+    for name in dev_bin_names():
         path = root / "dist" / "go" / name
         if not path.is_file():
             continue
@@ -331,6 +463,8 @@ def _check_requirement(req: str) -> tuple[bool, str]:
     if req == "admin":
         ok = _has_admin()
         return ok, "administrator/elevated shell" if ok else "administrator/elevated shell required"
+    if req == "git_bash":
+        return _check_git_bash()
     if req == "gpu":
         return _check_gpu()
     if req == "native_host_abi":
@@ -356,7 +490,7 @@ def _check_requirement(req: str) -> tuple[bool, str]:
     if req == "dev_bins":
         missing = [
             f"dist/go/{name}"
-            for name in ("flashcli-linux-amd64", "flashserver-linux-amd64")
+            for name in dev_bin_names()
             if not (ROOT / "dist" / "go" / name).is_file()
         ]
         return not missing, ("dev binaries" if not missing else ", ".join(missing))
