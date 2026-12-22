@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/flashhub"
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
@@ -647,6 +648,75 @@ func TestBuildSchedulerAppliesMaxLoadedOverride(t *testing.T) {
 	}
 }
 
+type deviceRecordingCatalog struct {
+	reported chan flashhub.DeviceReport
+}
+
+func (*deviceRecordingCatalog) ListModels(context.Context, string, string, int, string, int, int) ([]flashhub.Repository, int, int, error) {
+	return nil, 0, 0, nil
+}
+
+func (*deviceRecordingCatalog) GetModel(context.Context, string, string, string, string, string) (flashhub.Repository, error) {
+	return flashhub.Repository{}, nil
+}
+
+func (*deviceRecordingCatalog) ListTags(context.Context) ([]flashhub.Tag, error) {
+	return nil, nil
+}
+
+func (c *deviceRecordingCatalog) PutDevice(_ context.Context, _ string, report flashhub.DeviceReport) error {
+	c.reported <- report
+	return nil
+}
+
+func TestPatchLicenseTriggersDeviceReport(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	t.Setenv("FLASHCLI_LICENSE_CODE", "")
+	t.Setenv("FLASHCLI_HARDWARE_VENDOR", "ASUSTeK COMPUTER INC.")
+	t.Setenv("FLASHCLI_HARDWARE_MODEL", "ESC4000A-E10")
+	t.Setenv("FLASHCLI_HARDWARE_SERIAL", "SRV-ASUS-9001")
+	catalog := &deviceRecordingCatalog{reported: make(chan flashhub.DeviceReport, 4)}
+	s := &Server{
+		Addr:        "127.0.0.1:8790",
+		DeviceID:    "flc_test",
+		Catalog:     catalog,
+		LicenseCode: "FH-CONFIG-0001",
+	}
+	s.buildScheduler()
+	patch := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := patch(`{"flashhub":{"license_code":" FH-RUNTIME-0001 "}}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH license_code = %d: %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case report := <-catalog.reported:
+		if report.LicenseCode != "FH-RUNTIME-0001" || report.Payload()["license_code"] != "FH-RUNTIME-0001" {
+			t.Fatalf("reported license_code = %q payload=%v", report.LicenseCode, report.Payload())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("PATCH license_code did not trigger a device report")
+	}
+	if rec := patch(`{"flashhub":{"license_code":""}}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH clear license_code = %d: %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case report := <-catalog.reported:
+		if report.LicenseCode != "" {
+			t.Fatalf("cleared report license_code = %q", report.LicenseCode)
+		}
+		if _, ok := report.Payload()["license_code"]; ok {
+			t.Fatalf("cleared report still has license_code: %v", report.Payload())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("clearing license_code did not trigger a device report")
+	}
+}
+
 func TestSettingsAPI(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	s := &Server{Addr: "127.0.0.1:8790"}
@@ -725,10 +795,88 @@ func TestSettingsAPI(t *testing.T) {
 	if rec := call(http.MethodPatch, `{"scheduler":{"idle_stop_seconds":-1}}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("PATCH negative idle status = %d, want 400", rec.Code)
 	}
+	rec = call(http.MethodPatch, `{"flashhub":{"license_code":"  FH-RUNTIME-0001  "}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH license_code status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "FH-RUNTIME-0001") || !strings.Contains(rec.Body.String(), `"license_code_set":true`) ||
+		!strings.Contains(rec.Body.String(), `"license_code_masked":"****0001"`) {
+		t.Fatalf("license_code settings response = %s", rec.Body.String())
+	}
+	if got := s.licenseCode(); got != "FH-RUNTIME-0001" {
+		t.Fatalf("runtime licenseCode = %q", got)
+	}
+	if rec := call(http.MethodPatch, `{"flashhub":{"license_code":12}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH non-string license_code status = %d, want 400", rec.Code)
+	}
+	if rec := call(http.MethodPatch, `{"flashhub":{"other":"x"}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH unknown flashhub field status = %d, want 400", rec.Code)
+	}
+	if rec := call(http.MethodPatch, `{"flashhub":{}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH empty flashhub status = %d, want 400", rec.Code)
+	}
+	rec = call(http.MethodPatch, `{"flashhub":{"license_code":""}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"license_code_set":false`) ||
+		!strings.Contains(rec.Body.String(), `"license_code_masked":""`) {
+		t.Fatalf("PATCH clear license_code = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := s.licenseCode(); got != "" {
+		t.Fatalf("cleared runtime licenseCode = %q", got)
+	}
 	if override, ok := loadSettingsOverride(); !ok || override.IdleStopSeconds == nil || *override.IdleStopSeconds != 0 {
 		t.Fatalf("persisted idle override = %+v ok=%v", override, ok)
 	}
 	if override, _ := loadSettingsOverride(); override.MaxLoaded == nil || *override.MaxLoaded != 2 {
 		t.Fatalf("persisted max_loaded override = %+v", override)
+	}
+	if override, _ := loadSettingsOverride(); override.LicenseCode == nil || *override.LicenseCode != "" {
+		t.Fatalf("persisted cleared license_code override = %+v", override)
+	}
+}
+
+func TestLicenseSettingsOverridePersistsAndShadowsConfigEnv(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	t.Setenv("FLASHCLI_LICENSE_CODE", "FH-ENV-0001")
+	s := &Server{Addr: "127.0.0.1:8790", LicenseCode: "FH-CONFIG-0001"}
+	s.buildScheduler()
+	call := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call(`{"flashhub":{"license_code":" FH-RUNTIME-0001 "}}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH license_code = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := s.licenseCode(); got != "FH-RUNTIME-0001" {
+		t.Fatalf("runtime licenseCode = %q", got)
+	}
+
+	restarted := &Server{LicenseCode: "FH-CONFIG-0001"}
+	restarted.buildScheduler()
+	if got := restarted.licenseCode(); got != "FH-RUNTIME-0001" {
+		t.Fatalf("persisted licenseCode = %q", got)
+	}
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil)
+	getRec := httptest.NewRecorder()
+	restarted.Handler().ServeHTTP(getRec, getReq)
+	if strings.Contains(getRec.Body.String(), "FH-RUNTIME-0001") || !strings.Contains(getRec.Body.String(), `"license_code_set":true`) {
+		t.Fatalf("GET settings leaked or lost license state: %s", getRec.Body.String())
+	}
+
+	if rec := call(`{"flashhub":{"license_code":""}}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH clear license_code = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := s.licenseCode(); got != "" {
+		t.Fatalf("cleared override fell back to %q", got)
+	}
+	restarted = &Server{LicenseCode: "FH-CONFIG-0001"}
+	restarted.buildScheduler()
+	if got := restarted.licenseCode(); got != "" {
+		t.Fatalf("persisted cleared override fell back to %q", got)
+	}
+	if override, ok := loadSettingsOverride(); !ok || override.LicenseCode == nil || *override.LicenseCode != "" {
+		t.Fatalf("persisted license override = %+v ok=%v", override, ok)
 	}
 }

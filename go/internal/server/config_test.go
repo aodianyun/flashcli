@@ -117,6 +117,22 @@ func TestLoadConfigKeepsAdmissionDefaultsWhenAbsent(t *testing.T) {
 	}
 }
 
+func TestLoadConfigCarriesLicenseCode(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "flashserver.json")
+	if err := os.WriteFile(path, []byte(`{"addr":"127.0.0.1:8790","license_code":"FH-CONFIG-0001"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewFromConfig(cfg)
+	if s.LicenseCode != "FH-CONFIG-0001" {
+		t.Fatalf("LicenseCode = %q", s.LicenseCode)
+	}
+}
+
 func TestApplyRuntimeConfigSplitsAdmissionSettings(t *testing.T) {
 	s := &Server{}
 	applyRuntimeConfig(s, Config{

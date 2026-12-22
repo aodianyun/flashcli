@@ -200,6 +200,7 @@ headless checks.
 | `--agent-control-file-mode` | Agent endpoint mode; default `0640` (`0600`/`0640`/`0644`) |
 | `--agent-control-file-group` | Group that owns the endpoint on Linux; default `flashcli` |
 | `--bin-dir DIR` | Local payload directory: `flashcli`/`flashserver` or `flashcli-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux. Packages and embed archives pass it automatically |
+| `--license-code CODE` | Optional FlashHub License code written to the flashserver config for device binding; omitted/blank preserves an existing configured value |
 | `--wsl-dir DIR` | Place a new distro at DIR; an existing FlashServer-owned `flashserver_ubuntu` can be moved after BasePath and ownership checks. An existing legacy or custom distro at another path is left unchanged and an explicit move request fails before WSL installation. If the VHDX is still held after a target-only terminate, the move requires `--allow-global-wsl-shutdown` |
 | `--wsl-dir-default` | Installer-only: treat DIR as a suggestion for a new distro; reuse any existing owned distro at its registered BasePath |
 | `--distro NAME` | Distribution name to prepare (default `flashserver_ubuntu`) |
@@ -258,6 +259,7 @@ inspection or `--reset-wsl-recovery`.
 ```json
 {
   "addr": "127.0.0.1:8790",
+  "license_code": "FH-XXXX-XXXX-XXXX-XXXX",
   "flashcli_bin": "/usr/local/bin/flashcli",
   "public_host": "127.0.0.1",
   "serve_host": "127.0.0.1",
@@ -315,6 +317,16 @@ inspection or `--reset-wsl-recovery`.
 - `token` is optional. When set, every path except `/health`, `/`, `/docs`,
   `/ui/*`, and `/openapi.yaml` requires `Authorization: Bearer <token>` or
   `X-Flashcli-Token`. The gateway strips the client token before forwarding.
+- `license_code` is optional. Set it in the config (or pass `--license-code`
+  to setup/flashserver) to report it with the device identity and bind this
+  device to the license's runtime group. It can also be set at runtime from
+  desktop Settings or `PATCH /api/v1/settings` (`flashhub.license_code`), which
+  persists an override and re-reports immediately. A blank config value falls
+  back to `FLASHCLI_LICENSE_CODE`; repair/upgrade preserves an existing config
+  value.
+  The code stays in the mode-0600 config, is returned only by the loopback
+  device-info diagnostics payload, and flashserver does not log it or send it
+  in inference requests.
 - Mirrors: `PATCH /api/v1/settings {"mirror":{"enabled":true}}` (or the desktop toggle) writes
   `~/.flashcli/mirror.env` (Aliyun pip, hf-mirror, gh-proxy, Gitee, SJTU torch)
   and applies to new downloads without restarting the service.

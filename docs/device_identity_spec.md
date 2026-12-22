@@ -16,6 +16,7 @@ clients; the local desktop may read it from the loopback-only
 | `gpu_uuid` | internal only | physical GPU identity used by the device hash |
 | `gpu_model` | reported | normalized host GPU model, e.g. `sm89-cu130-linux-x86_64` (NVIDIA) or `gfx1151-rocm102-linux-x86_64` (AMD) |
 | `hardware` | reported; local desktop only | raw DMI vendor/model/serial sent to FlashHub; returned only by the loopback-only `GET /api/v1/device-info` diagnostics endpoint (normalized server-side, never sent in inference requests) |
+| `license_code` | reported; local desktop only | optional FlashHub License code configured on this host; returned only by the loopback-only diagnostics endpoint and never sent in inference requests |
 
 External clients never send `device_id`. The local desktop may read it from the
 loopback-only `GET /api/v1/device-info` diagnostics endpoint; OpenAI clients and
@@ -61,14 +62,34 @@ device_id = "flc_" + hex(SHA-256(
 )[:16])
 ```
 
-`normalized_gpu_model` removes the trailing `-pyNNN` suffix. Changing only the
-Python ABI therefore does not change the device id. CUDA/ROCm, platform,
-architecture (SM or gfx), GPU UUID set, device UUID, or CPU model changes do
-change it. An integrated GPU uses the host UUID, `gpu_model`, and CPU model
-because the driver exposes no stable per-GPU UUID.
+Normalization is part of the hash contract:
+
+- `device_uuid` is trimmed, stripped of surrounding braces and CR/LF, and lowercased.
+- `device_uuid_source` is trimmed and lowercased.
+- `gpu_model` is trimmed and lowercased; a trailing `-pyNNN` suffix is removed.
+  Changing only the Python ABI therefore does not change the device id.
+- `cpu_model` is trimmed, lowercased, and internal whitespace is collapsed to one space.
+- GPU UUIDs are trimmed, stripped of surrounding braces and CR/LF, lowercased,
+  deduplicated, and sorted.
+
+Which facts change the id depends on the identity kind:
+
+- `kind=gpu`: host UUID + source, normalized `gpu_model`, and the GPU UUID set.
+  The GPU model encodes compute architecture (SM/gfx), runtime tag (CUDA/ROCm),
+  OS, and CPU architecture, so changing any of those components changes the id.
+  CPU model, hostname, hardware DMI, and `license_code` are not in this hash.
+- `kind=gpu-integrated`: host UUID + source, normalized `gpu_model`, and
+  normalized CPU model. CPU model changes do change this id.
+- `kind=cpu`: host UUID + source and normalized CPU model. CPU model changes do
+  change this id.
 
 The id is 36 characters (`flc_` + 32 hex) and satisfies FlashHub's
 `^[A-Za-z0-9_-]{8,64}$`.
+
+flashserver resolves the id once at daemon start and caches it in memory for
+that process; restart the daemon after changing hardware facts.
+Windows-managed WSL uses the id injected into its service environment, so rerun
+setup after replacing a GPU or changing host hardware to refresh that value.
 
 ## 3. Input priority
 
@@ -76,7 +97,9 @@ The id is 36 characters (`flc_` + 32 hex) and satisfies FlashHub's
 0. FLASHCLI_DEVICE_ID (final override, validated, never persisted)
 1. SMBIOS system UUID
 2. Windows MachineGuid / Linux machine-id / macOS IOPlatformUUID
-3. GPU UUID set (GPU hosts without a host UUID)
+3. No host UUID: a GPU host still derives `kind=gpu` with empty
+   `device_uuid_source` / `device_uuid` fields and distinguishes the host by
+   its GPU UUID set; a CPU-only host has no stable identity
 4. unavailable (device catalog without device_id)
 ```
 
@@ -87,7 +110,7 @@ The id is 36 characters (`flc_` + 32 hex) and satisfies FlashHub's
 
 Use every physical GPU UUID:
 
-- normalize whitespace/case
+- trim surrounding whitespace and braces, remove CR/LF, and lowercase
 - remove duplicates
 - sort by UUID, never by index
 - use parent GPU UUIDs, not MIG instance UUIDs
@@ -107,6 +130,11 @@ example `cpu-linux-x86_64`), not a CPU marketing name. `device_uuid` and
 derived id. If no stable device UUID is available, device identity is
 unavailable; flashserver does not invent a random id or use hostname/MAC.
 
+The daemon's inventory CPU model probe currently reads `/proc/cpuinfo`, so
+CPU-only derivation is available on Linux and WSL. Native Windows and macOS
+have no `cpu_model` from that probe and therefore report identity unavailable
+for CPU-only hosts (no hostname/MAC fallback).
+
 ## 6. Windows-managed WSL
 
 Windows owns the host facts and computes the final id:
@@ -120,9 +148,16 @@ Windows installer/launcher
      into the WSL service unit environment
 ```
 
-The GPU component is the same normalized runtime cell key WSL reports
-(`sm<cap>-cu<tag>-linux-<arch>`), so the hash inputs match the direct-WSL path
-whenever both can read the same host UUID.
+For the discrete-GPU path, the GPU component is the same normalized runtime
+cell key WSL reports (`sm<cap>-cu<tag>-linux-<arch>`), so the hash inputs match
+the direct-WSL path whenever both can read the same host UUID and GPU UUID set.
+Windows setup currently sets host UUID, CPU model, the Linux runtime GPU key,
+and physical GPU UUIDs, but does not set the `Integrated` flag; an integrated
+GPU without a per-GPU UUID is therefore not derived on the Windows side (the
+injected variable is omitted and WSL derives locally when possible). For a
+CPU-only WSL host, Windows uses `PROCESSOR_IDENTIFIER` / Win32 processor name
+while Linux uses `/proc/cpuinfo`, so the injected Windows id can differ from the
+direct-WSL-local id; the injected id wins when present.
 
 WSL's own `/sys/class/dmi/id/*` is virtual-machine data, not the Windows host.
 The injected `FLASHCLI_HARDWARE_*` values take precedence in the Linux reader;
@@ -145,10 +180,28 @@ the direct-WSL path.
 
 - Start: asynchronous `PUT /api/v1/devices/{device_id}` with the runtime key
   (`gpu_model`: GPU cell key, or `cpu-<os>-<arch>` on CPU-only hosts),
-  `device_name`, `cli_version`, and the optional raw DMI
+  `device_name`, `cli_version`, the optional `license_code`, and the optional raw DMI
   `hardware: {vendor, model, serial}`. Vendor and model are sent together;
-  serial is optional. FlashHub normalizes the values and uses the whole-machine
-  model before the GPU tag for organization matching.
+  serial is optional. FlashHub normalizes the DMI values and matches the device
+  to a runtime group by valid `license_code`, then whole-machine model, then GPU
+  tag; `serial` never participates in binding. A valid license binds the device
+  to that runtime group ahead of the other matches. An invalid, voided, or
+  other-device license returns HTTP 400; the report failure is only logged.
+- Effective `license_code` precedence: runtime settings override
+  (`PATCH /api/v1/settings` with `flashhub.license_code`, also used by desktop
+  Settings) > flashserver config `license_code` (set by `flashserver
+  --license-code` or `flashserver-setup --license-code`) >
+  `FLASHCLI_LICENSE_CODE`. The runtime override is persisted in
+  `$FLASHCLI_HOME/flashserver/settings.json` (mode 0600) and immediately triggers
+  a new device report; an empty string explicitly clears/shadows the config and
+  environment values. Only the `license_code` field name is sent (never legacy
+  `license`); it is trimmed and omitted when empty. Repair or upgrade preserves
+  an existing config value when no new code is supplied. `GET /api/v1/settings`
+  returns only `flashhub.license_code_set` and `license_code_masked`; the full
+  code remains in the loopback-only device-info payload.
+- A GPU host whose probe has no real model does not send the internal `unknown`
+  placeholder as `gpu_model`; it can still bind through `license_code` or
+  `hardware`.
 - Catalog: `GET /api/v1/models/{namespace}/{model}?device_id=<id>` (plus
   optional `version`/`repo`); without an id, omit the parameter. When FlashHub
   reports the device as unbound (`organization_id: 0`), the model list is
@@ -157,7 +210,8 @@ the direct-WSL path.
 - FlashHub URLs embedded in errors/logs redact the internal `device_id`
   (`device_id=redacted`, `/devices/redacted`). It is never returned by inference
   responses; only the loopback-only `GET /api/v1/device-info` returns `device_id`
-  and the exact device-report payload (including optional DMI hardware fields)
+  and the exact device-report payload (including the optional license code and
+  DMI hardware fields)
   for the local desktop's diagnostics dialog.
 - A device id change invalidates the model alias cache.
 

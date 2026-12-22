@@ -165,6 +165,7 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 | `--agent-control-file-mode` | Agent 端点文件权限；默认 `0640`（可选 `0600`/`0640`/`0644`） |
 | `--agent-control-file-group` | Linux 上端点文件的属组；默认 `flashcli` |
 | `--bin-dir DIR` | 本地 payload 目录：`flashcli`/`flashserver` 或 `flashcli-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>`。安装包与 embed 包会自动传入 |
+| `--license-code CODE` | 可选：写入 flashserver 配置的 FlashHub License 码，用于设备绑定；省略或为空时保留已有配置值 |
 | `--wsl-dir DIR` | 把新发行版放在 DIR；已有且经所有权核验的 `flashserver_ubuntu` 可以迁移。旧版或自定义发行版如位于其他路径，显式迁移请求会在安装 WSL 前失败，已有数据保持不变。若仅终止目标发行版后 VHDX 仍被占用，迁移需要 `--allow-global-wsl-shutdown` |
 | `--wsl-dir-default` | 仅供安装器使用：DIR 只是新发行版的建议路径，已有产品发行版按真实 BasePath 原位复用 |
 | `--distro NAME` | 要准备的发行版名称（默认 `flashserver_ubuntu`） |
@@ -211,6 +212,7 @@ API URL，保留 WSL 所有权、恢复记录与日志。如果 Setup 在 `wsl -
 ```json
 {
   "addr": "127.0.0.1:8790",
+  "license_code": "FH-XXXX-XXXX-XXXX-XXXX",
   "flashcli_bin": "/usr/local/bin/flashcli",
   "public_host": "127.0.0.1",
   "serve_host": "127.0.0.1",
@@ -260,6 +262,13 @@ API URL，保留 WSL 所有权、恢复记录与日志。如果 Setup 在 `wsl -
 - `token` 可选。设置后除 `/health`、`/`、`/docs`、`/ui/*`、`/openapi.yaml` 外的所有
   路径都需要 `Authorization: Bearer <token>` 或 `X-Flashcli-Token`。网关转发前会移除
   客户端 token。
+- `license_code` 可选。在配置中设置它（或给 setup/flashserver 传 `--license-code`），
+  会随设备身份上报，并将本设备绑定到该 License 所属运行时分组。配置为空时回退到
+  `FLASHCLI_LICENSE_CODE`；repair/升级会保留配置中已有的值。也可在桌面设置中运行时
+  设置，或调用 `PATCH /api/v1/settings`（`flashhub.license_code`），会持久化覆盖值并
+  立即重新上报。该码只保存在权限 0600
+  的配置中，仅由 loopback 的设备信息诊断载荷返回；flashserver 不记录它，也不会在
+  推理请求中发送。
 - 镜像：`PATCH /api/v1/settings {"mirror":{"enabled":true}}`（或桌面开关）会写
   `~/.flashcli/mirror.env`（阿里云 pip、hf-mirror、gh-proxy、Gitee、SJTU torch），
   对新下载立即生效，不需要重启服务。

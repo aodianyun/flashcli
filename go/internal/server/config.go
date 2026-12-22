@@ -14,6 +14,7 @@ import (
 type Config struct {
 	Addr            string `json:"addr"`
 	Token           string `json:"token,omitempty"`
+	LicenseCode     string `json:"license_code,omitempty"`
 	FlashcliBin     string `json:"flashcli_bin,omitempty"`
 	PublicHost      string `json:"public_host,omitempty"`
 	ServeHost       string `json:"serve_host,omitempty"`
@@ -136,6 +137,7 @@ func LoadConfig(path string) (Config, error) {
 func NewFromConfig(cfg Config) *Server {
 	s := New(cfg.Addr)
 	s.Token = cfg.Token
+	s.LicenseCode = cfg.LicenseCode
 	if cfg.LogDir != "" {
 		s.LogDir = cfg.LogDir
 	}

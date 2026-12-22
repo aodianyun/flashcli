@@ -43,6 +43,7 @@ func runArgs(argv []string) int {
 	flag.StringVar(&opts.Distro, "distro", "", "WSL distribution (default: the recorded FlashServer distribution or flashserver_ubuntu)")
 	flag.StringVar(&opts.Addr, "addr", "127.0.0.1:8790", "flashserver listen address")
 	flag.StringVar(&opts.Token, "token", "", "local API token (generated when omitted)")
+	flag.StringVar(&opts.LicenseCode, "license-code", "", "optional FlashHub license code stored in the flashserver config")
 	flag.StringVar(&opts.ServiceName, "service-name", "flashserver", "service name")
 	flag.StringVar(&opts.ConfigPath, "config", "", "flashserver config path (default: /etc/flashserver/config.json on Linux/WSL, per-user state config on Windows native)")
 	flag.BoolVar(&opts.NoService, "no-service", false, "install binaries/config only; do not install or start a service")

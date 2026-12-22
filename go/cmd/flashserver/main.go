@@ -26,6 +26,7 @@ func main() {
 	configPath := flag.String("config", "", "JSON config file")
 	addr := flag.String("addr", "", "HTTP listen address (default 127.0.0.1:8790)")
 	token := flag.String("token", "", "local API token")
+	licenseCode := flag.String("license-code", "", "FlashHub license code for this device (optional)")
 	flashcliBin := flag.String("flashcli-bin", "", "path to flashcli binary")
 	publicHost := flag.String("public-host", "", "host name returned in model endpoints")
 	logDir := flag.String("log-dir", "", "directory for per-model serve logs")
@@ -40,7 +41,7 @@ func main() {
 
 	cfg := server.Config{
 		Addr: *addr, Token: *token, FlashcliBin: *flashcliBin, PublicHost: *publicHost,
-		LogDir: *logDir, MaxLoaded: *maxLoaded,
+		LogDir: *logDir, MaxLoaded: *maxLoaded, LicenseCode: *licenseCode,
 	}
 	if *configPath != "" {
 		loaded, err := server.LoadConfig(*configPath)
@@ -95,6 +96,9 @@ func mergeConfig(base, override server.Config) server.Config {
 	}
 	if override.Token != "" {
 		base.Token = override.Token
+	}
+	if override.LicenseCode != "" {
+		base.LicenseCode = override.LicenseCode
 	}
 	if override.FlashcliBin != "" {
 		base.FlashcliBin = override.FlashcliBin

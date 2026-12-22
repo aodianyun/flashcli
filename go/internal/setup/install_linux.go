@@ -144,7 +144,8 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		}
 		opts.Addr = addr
 	}
-	cfg, err := json.MarshalIndent(map[string]any{
+	licenseCode := resolveLicenseCode(opts.LicenseCode, readConfigLicenseCode(opts.ConfigPath))
+	config := map[string]any{
 		"addr":         opts.Addr,
 		"token":        opts.Token,
 		"flashcli_bin": filepath.Join(binDir, "flashcli"),
@@ -152,7 +153,9 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		"serve_host":   "127.0.0.1",
 		"log_dir":      filepath.Join(opts.Home, "logs", "serve"),
 		"max_loaded":   0,
-	}, "", "  ")
+	}
+	setLicenseCode(config, licenseCode)
+	cfg, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return err
 	}

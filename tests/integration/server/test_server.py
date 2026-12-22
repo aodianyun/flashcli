@@ -80,6 +80,7 @@ def test_server_settings(flashserver_bin, flashcli_bin, cli_env, home):
         assert set(settings) >= {"mirror", "scheduler", "server", "paths", "writable"}
         assert settings["writable"] == [
             "mirror.enabled",
+            "flashhub.license_code",
             "scheduler.idle_stop_seconds",
             "scheduler.max_loaded",
         ]

@@ -8,7 +8,8 @@ import (
 )
 
 func TestDeviceInfoLoopbackOnly(t *testing.T) {
-	s := &Server{DeviceID: "flc_test"}
+	t.Setenv("FLASHCLI_LICENSE_CODE", "")
+	s := &Server{DeviceID: "flc_test", LicenseCode: "FH-LOCAL-0001"}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/device-info", nil)
 	req.RemoteAddr = "127.0.0.1:54321"
 	rec := httptest.NewRecorder()
@@ -38,6 +39,9 @@ func TestDeviceInfoLoopbackOnly(t *testing.T) {
 	}
 	if report["device_name"] == "" || report["device_name"] == nil {
 		t.Fatalf("flashhub_report.device_name = %v", report["device_name"])
+	}
+	if report["license_code"] != "FH-LOCAL-0001" {
+		t.Fatalf("flashhub_report.license_code = %v", report["license_code"])
 	}
 }
 

@@ -103,10 +103,41 @@ func reportModel(identity deviceIdentity) string {
 }
 
 func reportModelFor(identity deviceIdentity, goos, goarch string) string {
-	if identity.GPUModel != "" {
-		return identity.GPUModel
+	if model := strings.TrimSpace(identity.GPUModel); model != "" {
+		// "unknown" is an internal identity placeholder, not a FlashHub GPU
+		// key. Omit it so the report is not rejected as a malformed gpu_model;
+		// binding can still happen through license_code or hardware.
+		if model == "unknown" {
+			return ""
+		}
+		return model
 	}
 	return preflight.HostEnvKeyForOS("", "", goos, goarch, "")
+}
+
+// licenseCode is the optional FlashHub license code sent with the device
+// report. A runtime settings override (PATCH /api/v1/settings or desktop
+// Settings) wins, including an explicit empty value that clears the report
+// code. Otherwise an explicitly configured value (config file or
+// --license-code) wins over FLASHCLI_LICENSE_CODE.
+func (s *Server) licenseCode() string {
+	s.licenseMu.RLock()
+	overrideSet, override := s.licenseOverrideSet, s.licenseOverrideCode
+	s.licenseMu.RUnlock()
+	if overrideSet {
+		return strings.TrimSpace(override)
+	}
+	if v := strings.TrimSpace(s.LicenseCode); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("FLASHCLI_LICENSE_CODE"))
+}
+
+func (s *Server) setRuntimeLicenseCode(code string) {
+	s.licenseMu.Lock()
+	s.licenseOverrideSet = true
+	s.licenseOverrideCode = strings.TrimSpace(code)
+	s.licenseMu.Unlock()
 }
 
 // deviceReport builds the payload published to FlashHub for this identity.
@@ -117,6 +148,7 @@ func (s *Server) deviceReport(ctx context.Context, identity deviceIdentity) flas
 		GPUModel:       reportModel(identity),
 		DeviceName:     hostname,
 		CLIVersion:     version.Version,
+		LicenseCode:    s.licenseCode(),
 		HardwareVendor: hardware.Vendor,
 		HardwareModel:  hardware.Model,
 		HardwareSerial: hardware.Serial,

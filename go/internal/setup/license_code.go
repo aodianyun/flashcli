@@ -1,0 +1,60 @@
+package setup
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// configLicenseCode extracts the optional FlashHub license code from an
+// existing flashserver config. Invalid JSON yields no code so a repair can
+// still proceed; the daemon reports the real parse error itself.
+func configLicenseCode(data []byte) string {
+	var prev struct {
+		LicenseCode string `json:"license_code"`
+	}
+	if err := json.Unmarshal(data, &prev); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(prev.LicenseCode)
+}
+
+func readConfigLicenseCode(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return configLicenseCode(data)
+}
+
+// resolveLicenseCode prefers an explicit setup value and otherwise preserves
+// the code already stored in the config, so repair/upgrade does not silently
+// unbind a licensed device.
+func resolveLicenseCode(explicit, previous string) string {
+	if code := strings.TrimSpace(explicit); code != "" {
+		return code
+	}
+	return strings.TrimSpace(previous)
+}
+
+func setLicenseCode(config map[string]any, code string) {
+	if code = strings.TrimSpace(code); code != "" {
+		config["license_code"] = code
+	}
+}
+
+// readWSLConfigLicenseCode reads the existing config inside the WSL distro
+// before setup rewrites it. A missing file (first install) is not an error.
+func readWSLConfigLicenseCode(ctx context.Context, opts Options) string {
+	if opts.DryRun || strings.TrimSpace(opts.ConfigPath) == "" {
+		return ""
+	}
+	cmd := exec.CommandContext(ctx, sysExe("wsl.exe"), "-d", opts.Distro, "-u", "root", "--", "cat", opts.ConfigPath)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return configLicenseCode(out)
+}

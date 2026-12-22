@@ -95,6 +95,9 @@ type Options struct {
 	HardwareVendor string
 	HardwareModel  string
 	HardwareSerial string
+	// LicenseCode is the optional FlashHub license code stored in the
+	// flashserver config (mode 0600) and reported with the device.
+	LicenseCode string
 }
 
 func cancellationErr(ctx context.Context, opts Options) error {

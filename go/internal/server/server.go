@@ -59,6 +59,16 @@ func (d defaultSource) Storage(ctx context.Context) ([]host.Area, error) {
 type Server struct {
 	Addr  string
 	Token string
+	// LicenseCode is the optional FlashHub license code sent with the device
+	// report. It binds this device to the license's runtime group. Empty falls
+	// back to FLASHCLI_LICENSE_CODE. The full value is only exposed by the
+	// loopback-only device diagnostics payload; settings return a masked tail.
+	LicenseCode string
+	licenseMu   sync.RWMutex
+	// Runtime settings override (PATCH /api/v1/settings). Set distinguishes
+	// no override from an explicit empty value that clears the report code.
+	licenseOverrideSet  bool
+	licenseOverrideCode string
 	// HostOS and HostArch are explicit host facts used when resolving runtime
 	// cells. Empty values use the real host; tests inject explicit values so
 	// placement contracts run identically on every host.
@@ -232,6 +242,9 @@ func (s *Server) buildScheduler() {
 		}
 		if override.MaxLoaded != nil && s.Manager != nil {
 			s.Manager.SetMaxLoaded(*override.MaxLoaded)
+		}
+		if override.LicenseCode != nil {
+			s.setRuntimeLicenseCode(*override.LicenseCode)
 		}
 	}
 	maxLoaded := 0

@@ -87,13 +87,14 @@ func TestListModelsAndGetModel(t *testing.T) {
 		GPUModel:       "sm89-cu130-linux-x86_64",
 		DeviceName:     "host",
 		CLIVersion:     "1.2.3",
+		LicenseCode:    "FH-TEST-0001",
 		HardwareVendor: "ASUSTeK COMPUTER INC.",
 		HardwareModel:  "ESC4000A-E10",
 		HardwareSerial: "SRV-ASUS-9001",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if deviceBody["gpu_model"] != "sm89-cu130-linux-x86_64" || deviceBody["device_name"] != "host" || deviceBody["cli_version"] != "1.2.3" {
+	if deviceBody["gpu_model"] != "sm89-cu130-linux-x86_64" || deviceBody["device_name"] != "host" || deviceBody["cli_version"] != "1.2.3" || deviceBody["license_code"] != "FH-TEST-0001" {
 		t.Fatalf("device body = %+v", deviceBody)
 	}
 	hardware, _ := deviceBody["hardware"].(map[string]any)
@@ -188,11 +189,18 @@ func TestDeviceIDRedactedFromErrors(t *testing.T) {
 func TestDeviceReportPayload(t *testing.T) {
 	report := DeviceReport{
 		GPUModel: "sm89-cu130-linux-x86_64", DeviceName: "host", CLIVersion: "1.1.2",
+		LicenseCode:    "  FH-LICENSE-0001  ",
 		HardwareVendor: "ASUS", HardwareModel: "System Product Name", HardwareSerial: "serial",
 	}
 	body := report.Payload()
 	if body["gpu_model"] != report.GPUModel || body["device_name"] != "host" || body["cli_version"] != "1.1.2" {
 		t.Fatalf("payload = %v", body)
+	}
+	if body["license_code"] != "FH-LICENSE-0001" {
+		t.Fatalf("license_code = %v", body["license_code"])
+	}
+	if _, ok := body["license"]; ok {
+		t.Fatalf("legacy license field must not be sent: %v", body)
 	}
 	hardware, ok := body["hardware"].(map[string]string)
 	if !ok || hardware["vendor"] != "ASUS" || hardware["model"] != "System Product Name" || hardware["serial"] != "serial" {
@@ -202,6 +210,9 @@ func TestDeviceReportPayload(t *testing.T) {
 	lone := DeviceReport{HardwareVendor: "ASUS"}
 	if _, ok := lone.Payload()["hardware"]; ok {
 		t.Fatalf("lone hardware vendor was uploaded: %v", lone.Payload())
+	}
+	if _, ok := (DeviceReport{LicenseCode: "   "}).Payload()["license_code"]; ok {
+		t.Fatal("blank license_code was uploaded")
 	}
 }
 

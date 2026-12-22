@@ -1414,3 +1414,24 @@ fn parse_storage_counts_rollup_only_for_cache_target() {
     assert!(rows.iter().any(|(name, _)| name == "旧设备模型缓存"));
     assert_eq!(cache_target_bytes(&sizes), 100.0);
 }
+
+#[test]
+fn license_dialog_reads_current_code_from_device_info() {
+    let set = serde_json::json!({
+        "flashhub_report": {"license_code": " FH-ADMIN-0001 "}
+    });
+    assert_eq!(parse_license_code(&set), "FH-ADMIN-0001");
+    let unset = serde_json::json!({"flashhub_report": {}});
+    assert_eq!(parse_license_code(&unset), "");
+    let missing = serde_json::json!({});
+    assert_eq!(parse_license_code(&missing), "");
+}
+
+#[test]
+fn license_settings_body_sets_and_clears_only_flashhub_license_code() {
+    let body = license_settings_body(" FH-NEW-0001 ");
+    assert_eq!(body["flashhub"]["license_code"], "FH-NEW-0001");
+    assert!(body["flashhub"].get("license").is_none());
+    let clear = license_settings_body("  ");
+    assert_eq!(clear["flashhub"]["license_code"], "");
+}

@@ -97,6 +97,7 @@ func TestInstallLinuxNoService(t *testing.T) {
 	withRoot(t)
 	fakeSystemctl(t)
 	li := prepareLinuxInstall(t)
+	li.opts.LicenseCode = "  FH-LINUX-0001  "
 
 	var out bytes.Buffer
 	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &out); err != nil {
@@ -126,6 +127,9 @@ func TestInstallLinuxNoService(t *testing.T) {
 	}
 	if cfg["addr"] != "127.0.0.1:18790" || cfg["token"] != "unit-token" {
 		t.Fatalf("config = %v", cfg)
+	}
+	if cfg["license_code"] != "FH-LINUX-0001" {
+		t.Fatalf("license_code = %v", cfg["license_code"])
 	}
 	// Clients discover the selected port from this 0644 file.
 	apiURL, err := os.ReadFile(filepath.Join(filepath.Dir(li.config), "api-url"))
@@ -292,7 +296,7 @@ func TestInstallLinuxReusesConfiguredPort(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(li.config), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prev := `{"addr":"127.0.0.1:28790"}`
+	prev := `{"addr":"127.0.0.1:28790","license_code":"FH-PRESERVED-0001"}`
 	if err := os.WriteFile(li.config, []byte(prev), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -314,6 +318,9 @@ func TestInstallLinuxReusesConfiguredPort(t *testing.T) {
 	}
 	if cfg["addr"] != "127.0.0.1:28790" {
 		t.Fatalf("config addr = %v, want the reused port", cfg["addr"])
+	}
+	if cfg["license_code"] != "FH-PRESERVED-0001" {
+		t.Fatalf("license_code = %v, want the existing config value preserved", cfg["license_code"])
 	}
 }
 

@@ -20,6 +20,7 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | `FLASHCLI_FLASHHUB_WEB_API` | `https://flashhub-api.aodianyun.com/api/v1` | FlashHub web API 基址，用于目录/设备/模型解析（`/models`、`/devices`、`/tags`）。只覆盖 `FLASHCLI_FLASHHUB_API` 时，会去掉 `/repos` 自动推导。 |
 | `FLASHCLI_DEVICE_ID` | 未设置 | 可选的内部 FlashHub device_id 最终覆盖值；公开 API 不暴露，flashserver 也不会写盘。 |
 | `FLASHCLI_HARDWARE_VENDOR` / `_MODEL` / `_SERIAL` | 未设置 | 设备上报的可选原始 DMI 覆盖值。Windows 管理的 WSL 由 setup 注入 Windows 主机值；直连 WSL/Linux 读取 `/sys/class/dmi/id`。公开 API 不暴露。 |
+| `FLASHCLI_LICENSE_CODE` | 未设置 | 设备上报中可选的回退 FlashHub License 码。运行时 `PATCH /api/v1/settings` 覆盖（桌面设置）或已配置的 flashserver `license_code`（来自 `--license-code` 或 setup `--license-code`）优先。不会出现在推理请求中；只有仅 loopback 的设备诊断接口会返回完整上报载荷（settings API 只返回掩码尾号）。 |
 | `FLASHCLI_GO_RELEASE_BASE` | 未设置 | `install.sh` 与 `flashcli upgrade` 的 release 资产根地址（用于本地镜像或验收 HTTP 服务），需包含 `v<version>/<asset>` 与 `v<version>/sha256sums.txt`。 |
 | `FLASHCLI_WSL_DISTRO` | 未设置 → 专用 `flashserver_test_ubuntu24`（在 `D:\WSL` 下创建/复用） | Windows gate/开发 `--with-wsl` 使用的显式一次性 WSL 发行版。未设置时 runner 从已准备的 `Ubuntu-24.04` 模板克隆/复用一次性测试发行版；测试发行版和模板是可复用缓存，绝不是宿主运行时发行版 `flashserver_ubuntu`。 |
 | `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` | 未设置 → 专用一次性 Ubuntu 22.04 测试发行版（绝不是日常使用的 `Ubuntu-22.04`） | `install_smoke` 中 Linux 打包和安装 smoke 使用的一次性 Ubuntu 22.04 测试发行版；runner 校验 `VERSION_ID=22.04`，拒绝用户日常发行版，并在运行后清理安装的包/服务或注销测试发行版。 |

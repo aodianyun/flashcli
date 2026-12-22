@@ -13,6 +13,7 @@
 | `gpu_uuid` | 仅内部 | 物理 GPU 身份，参与 device_id 哈希 |
 | `gpu_model` | 会上报 | 规范化 GPU 型号，如 `sm89-cu130-linux-x86_64`（NVIDIA）或 `gfx1151-rocm102-linux-x86_64`（AMD） |
 | `hardware` | 会上报；仅本机 desktop 可读 | 原始 DMI vendor/model/serial，交给 FlashHub 归一；只由仅 loopback 可访问的 `GET /api/v1/device-info` 诊断接口返回（不会出现在推理请求/响应中） |
+| `license_code` | 会上报；仅本机 desktop 可读 | 可选的 FlashHub License 码，来自本机配置；只由仅 loopback 可访问的诊断接口返回，不会出现在推理请求/响应中 |
 
 外部客户端不发送 `device_id`。本机 desktop 可通过仅 loopback 可访问的 `GET /api/v1/device-info` 诊断接口读取；OpenAI 客户端及其他远程调用方不会收到。只有 flashserver 访问 FlashHub。
 
@@ -56,9 +57,25 @@ device_id = "flc_" + hex(SHA-256(
 )[:16])
 ```
 
-`normalized_gpu_model` 去掉结尾 `-pyNNN`。只改 Python ABI 不改变 device_id；CUDA/ROCm、平台、架构（SM 或 gfx）、GPU UUID 集合、device UUID、CPU 型号变化都会改变。集成 GPU 因驱动不暴露稳定 per-GPU UUID，使用 host UUID + `gpu_model` + CPU 型号派生。
+规范化是哈希契约的一部分：
+
+- `device_uuid`：去首尾空白、去外层花括号、去 CR/LF、转小写。
+- `device_uuid_source`：去首尾空白、转小写。
+- `gpu_model`：去首尾空白、转小写，去掉结尾 `-pyNNN`。因此只改 Python ABI 不改变 device_id。
+- `cpu_model`：去首尾空白、转小写，连续空白压缩为一个空格。
+- GPU UUID：去首尾空白、去外层花括号、去 CR/LF、转小写、去重、排序。
+
+不同身份类型实际参与哈希的信息不同：
+
+- `kind=gpu`：host UUID 及 source、规范化 `gpu_model`、GPU UUID 集合。`gpu_model` 的组成包含计算架构（SM/gfx）、运行时 tag（CUDA/ROCm）、OS 和 CPU 架构，任一项变化都会改变 ID。CPU 型号、hostname、硬件 DMI、`license_code` 不在该哈希中。
+- `kind=gpu-integrated`：host UUID 及 source、规范化 `gpu_model`、规范化 CPU 型号；CPU 型号变化会改变 ID。
+- `kind=cpu`：host UUID 及 source、规范化 CPU 型号；CPU 型号变化会改变 ID。
 
 ID 为 36 字符（`flc_` + 32 hex），满足 FlashHub 的 `^[A-Za-z0-9_-]{8,64}$`。
+
+flashserver 在进程启动时解析一次 ID 并在该进程内缓存；硬件事实变化后需重启
+daemon。Windows 管理的 WSL 使用注入 service 环境的 ID，更换 GPU 或主机硬件后
+需重新运行 setup 刷新该值。
 
 ## 3. 输入优先级
 
@@ -66,7 +83,7 @@ ID 为 36 字符（`flc_` + 32 hex），满足 FlashHub 的 `^[A-Za-z0-9_-]{8,64
 0. FLASHCLI_DEVICE_ID（最终覆盖，校验格式，不持久化）
 1. SMBIOS system UUID
 2. Windows MachineGuid / Linux machine-id / macOS IOPlatformUUID
-3. GPU UUID 集合（没有 host UUID 的 GPU 主机）
+3. 没有 host UUID 时：GPU 主机仍以空的 `device_uuid_source` / `device_uuid` 字段和 GPU UUID 集合派生 `kind=gpu`；仅 CPU 主机没有稳定身份
 4. unavailable（无 device_id 的目录）
 ```
 
@@ -76,7 +93,7 @@ ID 为 36 字符（`flc_` + 32 hex），满足 FlashHub 的 `^[A-Za-z0-9_-]{8,64
 
 使用全部物理 GPU UUID：
 
-- 去空白、统一大小写
+- 去首尾空白和花括号、去 CR/LF、统一小写
 - 去重
 - 按 UUID 排序，不按 index
 - 使用父 GPU UUID，不使用 MIG instance UUID
@@ -86,6 +103,8 @@ ID 为 36 字符（`flc_` + 32 hex），满足 FlashHub 的 `^[A-Za-z0-9_-]{8,64
 ## 5. 仅 CPU
 
 派生子哈希时 `gpu_model` 与 `gpu_uuids` 为空。上报 FlashHub 时仍发送 `gpu_model`，值为 CPU 运行时 key `cpu-<os>-<arch>`（例如 `cpu-linux-x86_64`），而不是 CPU 商品名。`device_uuid` 与 `cpu_model` 参与哈希；上报值不影响派生出的 device_id。没有稳定 device UUID 时返回不可用，不生成随机 ID，也不用 hostname/MAC 兜底。
+
+daemon 的 inventory CPU 型号探针目前读取 `/proc/cpuinfo`，因此仅 CPU 派生在 Linux/WSL 可用；原生 Windows 与 macOS 通过该探针拿不到 `cpu_model`，仅 CPU 主机会报告身份不可用（不会回退到 hostname/MAC）。
 
 ## 6. Windows 管理 WSL
 
@@ -100,8 +119,8 @@ Windows installer/launcher
      FLASHCLI_HARDWARE_{VENDOR,MODEL,SERIAL}
 ```
 
-GPU 分量与 WSL 上报的规范化 runtime cell key 一致
-（`sm<cap>-cu<tag>-linux-<arch>`）；当两边能读到同一 host UUID 时，哈希输入与直连 WSL 相同。
+在独立 GPU 路径上，GPU 分量与 WSL 上报的规范化 runtime cell key 一致
+（`sm<cap>-cu<tag>-linux-<arch>`）；当两边能读到同一 host UUID 与 GPU UUID 集合时，哈希输入与直连 WSL 相同。Windows setup 目前设置 host UUID、CPU 型号、Linux runtime GPU key 与物理 GPU UUID，但不设置 `Integrated` 标志；没有 per-GPU UUID 的集成 GPU 不会在 Windows 侧派生（无法派生时省略注入变量，由 WSL 在本地可派生时自行派生）。仅 CPU 的 WSL 主机中，Windows 使用 `PROCESSOR_IDENTIFIER` / Win32 处理器名称，Linux 使用 `/proc/cpuinfo`，因此 Windows 注入 ID 可能与 WSL 本地派生 ID 不同；有注入值时以注入值为准。
 
 WSL 自身的 `/sys/class/dmi/id/*` 是虚拟机 DMI，不是 Windows 主机。Linux 侧优先使用注入的
 `FLASHCLI_HARDWARE_*`；直连 WSL/原生 Linux 才读取本机 DMI。
@@ -116,11 +135,13 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 
 ## 8. 出站行为
 
-- 启动：异步 `PUT /api/v1/devices/{device_id}`，上报运行时 key（`gpu_model`：GPU 运行时 key，纯 CPU 为 `cpu-<os>-<arch>`）、`device_name`、`cli_version`，以及可选的原始 DMI `hardware: {vendor, model, serial}`。vendor 与 model 必须成对；serial 可选。FlashHub 负责归一，并优先用整机型号、其次用 GPU 标签匹配组织。
+- 启动：异步 `PUT /api/v1/devices/{device_id}`，上报运行时 key（`gpu_model`：GPU 运行时 key，纯 CPU 为 `cpu-<os>-<arch>`）、`device_name`、`cli_version`、可选的 `license_code`，以及可选的原始 DMI `hardware: {vendor, model, serial}`。vendor 与 model 必须成对；serial 可选。FlashHub 负责归一 DMI，并按有效 `license_code`、整机型号、GPU 标签的顺序匹配运行时分组；`serial` 不参与归属。有效 License 优先绑定到其运行时分组。失效、已作废或已绑定其他设备的 License 会返回 HTTP 400；上报失败只记录日志。
+- `license_code` 的生效优先级：运行时设置覆盖（通过 `PATCH /api/v1/settings` 的 `flashhub.license_code`，桌面设置也使用它）> flashserver 配置的 `license_code`（由 `flashserver --license-code` 或 `flashserver-setup --license-code` 写入）> `FLASHCLI_LICENSE_CODE`。运行时覆盖保存在 `$FLASHCLI_HOME/flashserver/settings.json`（权限 0600），保存后立即重新上报设备信息；空字符串会显式清除并遮蔽配置/环境变量值。只发送 `license_code` 字段（不发送旧的 `license` 字段）；空值会去除空白后省略。未提供新码时，repair/升级会保留配置中已有的值。`GET /api/v1/settings` 只返回 `flashhub.license_code_set` 和 `license_code_masked`；完整 License 仍只出现在仅 loopback 可访问的设备信息载荷中。
+- GPU 探测拿不到真实型号时，不把内部占位值 `unknown` 作为 `gpu_model` 上报；仍可通过 `license_code` 或 `hardware` 绑定。
 - 目录：`GET /api/v1/models/{namespace}/{model}?device_id=<id>`（可再加 `version`/`repo`）；无 ID 时不带该参数。
   FlashHub 返回设备未绑定（`organization_id: 0`）时模型列表为空，不回退到公共目录。
 - 上报失败不阻塞网关。
-- 错误/日志里的 FlashHub URL 会脱敏内部 `device_id`（`device_id=redacted`、`/devices/redacted`）；推理响应永不返回。只有仅 loopback 可访问的 `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回 `device_id` 以及完整的 device-report 载荷（含可选的 DMI 硬件字段）。
+- 错误/日志里的 FlashHub URL 会脱敏内部 `device_id`（`device_id=redacted`、`/devices/redacted`）；推理响应永不返回。只有仅 loopback 可访问的 `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回 `device_id` 以及完整的 device-report 载荷（含可选的 License 码和 DMI 硬件字段）。
 - device_id 变化时清空模型 alias 缓存。
 
 ## 9. 模型映射

@@ -93,6 +93,7 @@ func TestInstallWindowsNativeNoService(t *testing.T) {
 	err := Run(context.Background(), Env{OS: "windows", Arch: "amd64"}, Options{
 		Action: "install", Backend: "native", BinDir: payload,
 		Prefix: prefix, Home: home, NoService: true, Addr: "127.0.0.1:18790",
+		LicenseCode: "  FH-WINDOWS-0001  ",
 	}, out)
 	if err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
@@ -116,6 +117,9 @@ func TestInstallWindowsNativeNoService(t *testing.T) {
 	}
 	if cfg["flashcli_bin"] != filepath.Join(prefix, "flashcli.exe") {
 		t.Fatalf("flashcli_bin = %v", cfg["flashcli_bin"])
+	}
+	if cfg["license_code"] != "FH-WINDOWS-0001" {
+		t.Fatalf("license_code = %v", cfg["license_code"])
 	}
 	if api, _ := os.ReadFile(filepath.Join(local, "flashcli-desktop", "api-url.txt")); !strings.Contains(string(api), "18790") {
 		t.Fatalf("api-url = %q", api)
