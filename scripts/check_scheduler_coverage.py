@@ -45,6 +45,8 @@ def run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
         cmd,
         cwd=ROOT / "go",
         text=True,
+        encoding="utf-8",
+        errors="replace",
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         check=False,

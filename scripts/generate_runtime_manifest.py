@@ -171,9 +171,22 @@ def main() -> int:
     runtime_artifacts: dict[str, str] = {}
 
     if args.matrix_manifest:
-        from flashcli_bundle.native_naming import parse_native_tag_from_filename
+        from flashcli_bundle.native_naming import (
+            NATIVE_SUFFIXES,
+            parse_native_tag_from_filename,
+        )
 
-        flat_sos = sorted(lib_dir.glob("*.so"))
+        def _native_files(directory: Path) -> list[Path]:
+            files: list[Path] = []
+            seen: set[str] = set()
+            for suffix in NATIVE_SUFFIXES:
+                for path in directory.glob("*" + suffix):
+                    if path.is_file() and path.name not in seen:
+                        seen.add(path.name)
+                        files.append(path)
+            return sorted(files, key=lambda p: p.name)
+
+        flat_sos = _native_files(lib_dir)
         if flat_sos:
             for so in flat_sos:
                 parsed = parse_native_tag_from_filename(so.name)
@@ -188,7 +201,7 @@ def main() -> int:
             for cell_dir in sorted(lib_dir.iterdir()):
                 if not cell_dir.is_dir():
                     continue
-                cell_sos = sorted(cell_dir.glob("*.so"))
+                cell_sos = _native_files(cell_dir)
                 if not cell_sos:
                     continue
                 cell_name = cell_dir.name

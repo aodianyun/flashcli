@@ -1,4 +1,4 @@
-# Verify lib/*.so Python ABI tags with matrix interpreters (FLASHCLI_PY*_BIN).
+# Verify lib/*.so/.pyd Python ABI tags with matrix interpreters (FLASHCLI_PY*_BIN).
 #
 # Requires:
 #   probe_native_so_python_abi  (scripts/lib/probe_native_abi.sh)
@@ -13,6 +13,8 @@ verify_native_lib_python_abi() {
   local bundle_dir="$1" sm="$2" cuda_tags="$3" os_name="$4" arch="$5" py_minors="$6"
   local strict_missing="${7:-1}"
   local native_lib="${bundle_dir}/lib"
+  local ext
+  ext="$(native_ext_for_os "${os_name}")"
   local py cuda py_mod pattern so rc err py_bin probe_env
   local -a py_mods=()
   if [[ -n "${RELEASE_NATIVE_MODULES:-}" ]]; then
@@ -25,7 +27,7 @@ verify_native_lib_python_abi() {
   }
 
   probe_env=()
-  if [[ -n "${CUDA_HOME:-}" ]]; then
+  if [[ -n "${CUDA_HOME:-}" && "${os_name}" != "windows" && "${os_name}" != "win32" ]]; then
     local cuda_lib=""
     for cuda_lib in "${CUDA_HOME}/lib64" "${CUDA_HOME}/lib" "${CUDA_HOME}/targets/x86_64-linux/lib"; do
       [[ -d "${cuda_lib}" ]] || continue
@@ -49,11 +51,11 @@ verify_native_lib_python_abi() {
     for cuda in ${cuda_tags}; do
       shopt -s nullglob
       if [[ ${#py_mods[@]} -eq 0 ]]; then
-        local -a matches=( "${native_lib}"/*-sm${sm}-cu${cuda}-${os_name}-${arch}-py${py}.so )
+        local -a matches=( "${native_lib}"/*-sm${sm}-cu${cuda}-${os_name}-${arch}-py${py}${ext} )
       else
         local -a matches=()
         for py_mod in "${py_mods[@]}"; do
-          pattern="${native_lib}/${py_mod}*-sm${sm}-cu${cuda}-${os_name}-${arch}-py${py}.so"
+          pattern="${native_lib}/${py_mod}*-sm${sm}-cu${cuda}-${os_name}-${arch}-py${py}${ext}"
           local -a mod_matches=( ${pattern} )
           matches+=( "${mod_matches[@]}" )
         done

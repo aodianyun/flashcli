@@ -14,9 +14,10 @@
 #     evidence/, release.json, sha256sums.txt
 #
 # Linux packages must be built on Linux/WSL; Windows installers on Windows
-# (or through powershell.exe from WSL). Native package install smoke requires
-# root on Linux and an elevated shell on Windows. Use --collect-only on either
-# host after both platform builds to assemble the complete directory.
+# (or through powershell.exe from WSL). This script builds/stages packages only;
+# run `python scripts/test.py install_smoke` (or `release`) for clean install
+# smoke evidence. Use --collect-only on either host after both platform builds
+# to assemble the complete directory.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -62,7 +63,9 @@ if [ "$COLLECT_ONLY" != "1" ]; then
   fi
   if [ "$build_linux" = "1" ]; then
     if [ "$(uname -s)" = "Linux" ]; then
-      bash "$ROOT/tests/release/linux_package.sh" --all --install-smoke
+      # Build/package only; real install smoke is a separate disposable-env
+      # stage (test.py install_smoke or scripts/test_install_smoke.ps1).
+      bash "$ROOT/tests/release/linux_package.sh" --all --no-install-smoke
       case "$(uname -m)" in
         aarch64|arm64)
           echo "[i] arm64 host: skipped the amd64 Linux packages; build them on an amd64 host" >&2
@@ -83,8 +86,8 @@ if [ "$COLLECT_ONLY" != "1" ]; then
       elif command -v cygpath >/dev/null 2>&1; then
         win_root="$(cygpath -w "$ROOT")"
       fi
-      powershell.exe -ExecutionPolicy Bypass -File "${win_root}\\tests\\release\\windows_package.ps1" -InstallSmoke \
-        || die "Windows UI package build/smoke failed"
+      powershell.exe -ExecutionPolicy Bypass -File "${win_root}\\tests\\release\\windows_package.ps1" \
+        || die "Windows UI package build failed"
     else
       echo "[i] Windows installers require Windows/PowerShell; using existing dist/windows*" >&2
     fi

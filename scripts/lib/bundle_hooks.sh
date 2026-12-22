@@ -29,8 +29,8 @@
 #   plus RELEASE_CELL_EXTRA from release-matrix.env
 #
 # MUST:
-#   - Add/update only this cell's tagged .so under lib/
-#   - Leave other lib/*.so cells untouched (--merge-native semantics)
+#   - Add/update only this cell's tagged .so/.pyd under lib/
+#   - Leave other lib/*.so/.pyd cells untouched (--merge-native semantics)
 #   - Stage a minimal flash_rt/ tree (only modules reachable from the entry)
 #   - NOT modify flashcli-bundle.json (author manifest; write overlay only on finalize)
 #   - NOT write dist/ or delete lib/ siblings
@@ -38,7 +38,7 @@
 # finalize contract
 # -----------------
 # Called with: --repo-root DIR --sm SM --cuda-tag TAG --git-ref REF
-# MUST: scan lib/*.so and write .build/manifest-overlay.json (not flashcli-bundle.json)
+# MUST: scan lib/*.so/.pyd and write .build/manifest-overlay.json (not flashcli-bundle.json)
 # MUST NOT: run cmake or remove lib/ artifacts
 #
 # pack contract (scripts/pack_bundle.sh)
