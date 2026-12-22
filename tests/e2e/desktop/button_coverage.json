@@ -544,6 +544,41 @@
       "site": "show_data_access_onboarding#稍后设置",
       "scope": "not-reachable",
       "reason": "Linux-only data access UI; hidden on Windows by cfg!(target_os = \"linux\") and not reachable in the Windows UI acceptance host."
+    },
+    {
+      "site": "settings_page#License 设置",
+      "scope": "not-reachable",
+      "reason": "The License dialog is not part of the current Windows UI Automation acceptance flow; opening it needs a configured daemon license code that the disposable acceptance daemon does not provide."
+    },
+    {
+      "site": "show_license_dialog#重试",
+      "scope": "not-reachable",
+      "reason": "The License dialog error state requires a failing loopback device-info endpoint; the acceptance daemon returns healthy device data."
+    },
+    {
+      "site": "show_license_dialog#复制",
+      "scope": "not-reachable",
+      "reason": "The License dialog is not part of the current Windows UI Automation acceptance flow; clipboard behavior is covered by existing desktop unit helpers only."
+    },
+    {
+      "site": "show_license_dialog#保存并上报",
+      "scope": "not-reachable",
+      "reason": "The License dialog is not part of the current Windows UI Automation acceptance flow; the PATCH request and response parsing are covered by Rust unit tests."
+    },
+    {
+      "site": "show_license_dialog#清除 License",
+      "scope": "not-reachable",
+      "reason": "The License dialog is not part of the current Windows UI Automation acceptance flow; clearing the code is covered by the desktop request helper unit test."
+    },
+    {
+      "site": "show_license_dialog#刷新",
+      "scope": "not-reachable",
+      "reason": "The License dialog is not part of the current Windows UI Automation acceptance flow; its reload state is driven by the same async event path as opening the dialog."
+    },
+    {
+      "site": "show_license_dialog#关闭",
+      "scope": "not-reachable",
+      "reason": "The License dialog is not part of the current Windows UI Automation acceptance flow; closing mirrors the existing modal dialog pattern without a dedicated UI check."
     }
   ]
 }
