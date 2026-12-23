@@ -132,6 +132,20 @@ irm https://cli.flashhub.top/flashcli/install | iex
 curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 ```
 
+GitHub 访问较慢时使用镜像模式。Linux 使用 `--mirror`（或
+`FLASHCLI_USE_MIRROR=1`）；Windows 的 `install.ps1` 支持 `-Mirror` / `-Gitee`
+或环境变量 `FLASHCLI_USE_MIRROR=1`/`true`/`yes`/`on`，显式 `-Github` 优先于
+环境变量。镜像模式从 Gitee 下载、写入 `mirror.env`，并为后续 bundle 准备启用
+国内 pip/HF/Git 镜像源。
+
+```powershell
+$env:FLASHCLI_USE_MIRROR='1'; irm https://cli.flashhub.top/flashcli/install | iex
+```
+
+```sh
+curl -fsSL https://cli.flashhub.top/flashcli/install | sh -s -- --mirror
+```
+
 它与 flashserver/desktop 完全独立：一个根目录包含 `bin/`（二进制、bundle wheel、
 安装标记）和数据，可用 `-InstallDir`/`-HomeDir`（Windows）或 `--dir`/`--home`
 （Linux）覆盖；Windows 默认根目录 `%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`。

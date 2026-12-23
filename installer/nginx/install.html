@@ -122,6 +122,15 @@
     .option p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
     .option code { display: block; color: #c9f5ff; font: 12px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: normal; }
     .option code.inline { display: inline; color: #c7d7ee; background: rgba(148, 163, 184, .11); border-radius: 5px; padding: 1px 5px; font-size: 11.5px; white-space: normal; }
+    .mirror-panel { margin-top: 18px; }
+    .mirror-panel .panel-head { margin-bottom: 9px; }
+    .mirror-panel .tag { margin-left: 2px; padding: 2px 8px; border: 1px solid rgba(103, 232, 249, .22); border-radius: 999px; color: var(--accent); font-size: 11px; font-weight: 500; background: rgba(103, 232, 249, .06); }
+    .mirror-note { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+    .mirror-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .mirror-item { min-width: 0; }
+    .mirror-label { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; color: #cbd5e1; font-size: 12.5px; font-weight: 600; }
+    .mirror-item .copy { height: 30px; padding: 0 9px; font-size: 12px; }
+    .mirror-item .terminal { border-color: rgba(129, 140, 248, .24); }
     footer { display: flex; gap: 8px 22px; flex-wrap: wrap; justify-content: flex-start; align-items: center; padding: 20px 3px 0; color: var(--faint); font-size: 12px; }
     footer code { color: var(--faint); }
     .toast { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 14px); opacity: 0; pointer-events: none; padding: 9px 17px; border-radius: 999px; background: #dcfce7; color: #14532d; font-size: 13px; font-weight: 600; box-shadow: 0 12px 32px rgba(0, 0, 0, .28); transition: .2s ease; z-index: 4; }
@@ -130,6 +139,7 @@
       .hero { padding-top: 38px; }
       .grid { grid-template-columns: 1fr; }
       .options { grid-template-columns: 1fr; }
+      .mirror-grid { grid-template-columns: 1fr; }
     }
     @media (max-width: 520px) {
       body { padding: 0 13px 28px; }
@@ -223,6 +233,35 @@
             <pre class="cmd"><code id="cmd-linux">curl -fsSL https://cli.flashhub.top/flashcli/install | sh</code></pre>
           </div>
         </article>
+        </div>
+      </section>
+
+      <section class="panel mirror-panel" aria-labelledby="mirror-title">
+        <h2 class="panel-head" id="mirror-title"><span class="mini"></span>国内镜像安装 <span class="tag">国内网络推荐</span></h2>
+        <p class="mirror-note">使用 Gitee 与国内镜像源准备环境，避免 GitHub 访问缓慢；安装后的 <code class="inline">mirror.env</code> 会自动启用。</p>
+        <div class="mirror-grid">
+          <div class="mirror-item">
+            <div class="mirror-label">
+              <span>Windows PowerShell</span>
+              <button class="copy" type="button" data-copy="cmd-windows-mirror" aria-label="复制 Windows 镜像安装命令">
+                <svg class="clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
+                <svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+                <span class="label">复制</span>
+              </button>
+            </div>
+            <div class="terminal"><pre class="cmd"><code id="cmd-windows-mirror">$env:FLASHCLI_USE_MIRROR='1'; irm https://cli.flashhub.top/flashcli/install | iex</code></pre></div>
+          </div>
+          <div class="mirror-item">
+            <div class="mirror-label">
+              <span>Linux shell</span>
+              <button class="copy" type="button" data-copy="cmd-linux-mirror" aria-label="复制 Linux 镜像安装命令">
+                <svg class="clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
+                <svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+                <span class="label">复制</span>
+              </button>
+            </div>
+            <div class="terminal"><pre class="cmd"><code id="cmd-linux-mirror">curl -fsSL https://cli.flashhub.top/flashcli/install | sh -s -- --mirror</code></pre></div>
+          </div>
         </div>
       </section>
 

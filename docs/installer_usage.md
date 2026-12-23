@@ -155,6 +155,20 @@ irm https://cli.flashhub.top/flashcli/install | iex
 curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 ```
 
+For networks where GitHub is slow, use mirror mode. Linux accepts `--mirror`
+(or `FLASHCLI_USE_MIRROR=1`), and Windows `install.ps1` accepts `-Mirror` /
+`-Gitee` or `FLASHCLI_USE_MIRROR=1`/`true`/`yes`/`on`; `-Github` overrides the
+environment. Mirror mode downloads from Gitee, writes `mirror.env`, and enables
+the domestic pip/HF/Git mirrors for later bundle preparation.
+
+```powershell
+$env:FLASHCLI_USE_MIRROR='1'; irm https://cli.flashhub.top/flashcli/install | iex
+```
+
+```sh
+curl -fsSL https://cli.flashhub.top/flashcli/install | sh -s -- --mirror
+```
+
 It is independent of flashserver/desktop: one root directory contains `bin/`
 (binary, bundle wheel, install marker) and its data, with optional
 `-InstallDir`/`-HomeDir` (Windows) or `--dir`/`--home` (Linux). The default
