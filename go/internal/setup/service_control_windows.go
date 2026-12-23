@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+
+	"github.com/aodianyun/flashcli/go/internal/autostart"
 )
 
-const autostartMarker = "/etc/flashserver/autostart"
+const autostartMarker = autostart.LinuxMarkerPath
 
 // stopService stops the WSL service, disables auto-start and removes the
 // keepalive session.

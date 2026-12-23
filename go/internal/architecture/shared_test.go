@@ -24,6 +24,16 @@ var frontendPatterns = []struct {
 	{"rocminfo", "internal/gpu for GPU probing"},
 	{"/proc/meminfo", "internal/gpu.HostMemory for the shared compute memory probe"},
 	{"/sys/fs/cgroup/memory", "internal/gpu.HostMemory for the shared compute memory probe"},
+	{"/proc/cpuinfo", "internal/cpustat for the shared host CPU facts"},
+	{"/proc/stat", "internal/cpustat for the shared host CPU facts"},
+	{"/proc/loadavg", "internal/cpustat for the shared host CPU facts"},
+	{"/sys/fs/cgroup/cpu", "internal/cpustat for the shared container CPU-limit probe"},
+	{"/proc/sys/kernel/osrelease", "internal/hostinfo for shared host kernel/WSL facts"},
+	{"/proc/version", "internal/hostinfo for shared host kernel/WSL facts"},
+	{"/etc/flashserver/autostart", "internal/autostart for the shared autostart marker contract"},
+	{`"flashserver", "autostart"`, "internal/autostart for the shared autostart marker contract"},
+	{"gpu.Probe(", "gpu.ProbeHost for the authoritative cached GPU probe"},
+	{"gpu.ProbeAMD(", "gpu.ProbeHost for the authoritative cached GPU probe"},
 	{
 		`strings.NewReplacer("/", "_", "\\", "_", ":", "_")`,
 		"internal/modelrun.LogName for serve log names",
@@ -39,7 +49,7 @@ func TestSharedLogicIsNotDuplicatedInFrontends(t *testing.T) {
 		t.Fatal("cannot locate the test source")
 	}
 	goRoot := filepath.Join(filepath.Dir(file), "..", "..")
-	for _, dir := range []string{"internal/cli", "internal/server", "internal/preflight"} {
+	for _, dir := range []string{"internal/cli", "internal/server", "internal/preflight", "internal/device"} {
 		root := filepath.Join(goRoot, dir)
 		entries, err := os.ReadDir(root)
 		if err != nil {

@@ -44,6 +44,24 @@ func TestCombineHostMemoryCgroupLimit(t *testing.T) {
 	}
 }
 
+func TestCombineWindowsMemory(t *testing.T) {
+	got := combineWindowsMemory(32<<30, 20<<30, 40<<30, 26<<30)
+	if got.Total != 32<<30 || got.Available != 20<<30 || got.Used != 12<<30 {
+		t.Fatalf("physical memory = %+v", got)
+	}
+	if got.SwapTotal != 8<<30 || got.SwapFree != 6<<30 {
+		t.Fatalf("page-file portion = %+v", got)
+	}
+	// Available physical memory can never exceed the total.
+	got = combineWindowsMemory(16<<30, 20<<30, 16<<30, 20<<30)
+	if got.Total != 16<<30 || got.Available != 16<<30 || got.Used != 0 {
+		t.Fatalf("clamped memory = %+v", got)
+	}
+	if got.SwapTotal != 0 || got.SwapFree != 0 {
+		t.Fatalf("unexpected swap when page file equals physical memory: %+v", got)
+	}
+}
+
 func TestReadCgroupMemoryV2AndV1(t *testing.T) {
 	v2 := t.TempDir()
 	if err := os.WriteFile(filepath.Join(v2, "memory.max"), []byte("17179869184\n"), 0o644); err != nil {
@@ -113,8 +131,7 @@ func TestFillUnifiedMemoryWith(t *testing.T) {
 		t.Fatal("fillUnifiedMemoryWith mutated the input slice")
 	}
 
-	// Without a shared snapshot (non-Linux/absent meminfo), existing values stay
-	// as the fallback.
+	// Without a shared snapshot, existing values stay as the fallback.
 	fallback := []Device{{Vendor: "amd", UnifiedMemory: true, MemoryTotal: 122 << 30, MemoryFree: 119 << 30}}
 	got = fillUnifiedMemoryWith(fallback, MemorySnapshot{})
 	if got[0].MemoryTotal != 122<<30 || got[0].MemoryFree != 119<<30 {

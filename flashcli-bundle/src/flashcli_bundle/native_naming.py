@@ -449,7 +449,7 @@ def select_native_module_for_host(
 def select_native_module_ranked(
     lib_dir: Path,
     module_base: str,
-    gpu: GpuInfo,
+    gpu: GpuInfo | None = None,
     *,
     allowed_sm: list[str] | None = None,
     python_minor: str | None = None,

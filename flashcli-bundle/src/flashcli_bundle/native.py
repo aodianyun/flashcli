@@ -21,7 +21,7 @@ from flashcli_bundle.native_naming import (
     logical_native_module_name,
     select_native_module_ranked,
 )
-from flashcli_bundle.runtime.detect import GpuInfo, detect_gpu_or_raise
+from flashcli_bundle.runtime.detect import GpuInfo
 
 
 def _so_basename_to_module_name(filename: str, *, env_key: str | None = None) -> str:
@@ -120,7 +120,7 @@ def _load_extension_from_path(path: Path, module_name: str) -> Any:
 def _select_loadable_module(
     native_dir: Path,
     module_base: str,
-    gpu: GpuInfo,
+    gpu: GpuInfo | None,
     *,
     python_minor: str,
     env_key: str,
@@ -149,7 +149,7 @@ def _select_loadable_module(
 
 def _resolve_host_native_paths(
     bundle: BundleManifest,
-    gpu: GpuInfo,
+    gpu: GpuInfo | None,
 ) -> dict[str, Path]:
     """Pick native modules for this host from ``runtime/<env-key>/``."""
     env_key = resolve_bundle_env_key(bundle, gpu=gpu)
@@ -250,12 +250,10 @@ def register_native_modules(
     *,
     gpu: GpuInfo | None = None,
 ) -> list[str]:
-    gpu = gpu or detect_gpu_or_raise()
     return _register_from_paths(_resolve_host_native_paths(bundle, gpu))
 
 
 def verify_native_modules(bundle: BundleManifest, *, gpu: GpuInfo | None = None) -> None:
-    gpu = gpu or detect_gpu_or_raise()
     _resolve_host_native_paths(bundle, gpu)
 
 
@@ -294,7 +292,6 @@ def _probe_so_file(
 
 
 def probe_native_python_abi(bundle: BundleManifest, *, gpu: GpuInfo | None = None) -> None:
-    gpu = gpu or detect_gpu_or_raise()
     env_key = resolve_bundle_env_key(bundle, gpu=gpu)
     native_dir = bundle_active_native_dir(bundle, gpu=gpu, env_key=env_key)
     shared = native_dir.name.strip() != env_key

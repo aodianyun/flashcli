@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/aodianyun/flashcli/go/internal/hostinfo"
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
@@ -23,10 +24,6 @@ func (s *Server) deviceInfo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	identity := s.ensureDeviceIdentity(ctx)
 	hostname, _ := os.Hostname()
-	kernel := ""
-	if blob, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
-		kernel = strings.TrimSpace(string(blob))
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"device_id":        identity.ID,
 		"device_id_source": identity.Source,
@@ -35,8 +32,8 @@ func (s *Server) deviceInfo(w http.ResponseWriter, r *http.Request) {
 		"hostname":         hostname,
 		"os":               runtime.GOOS,
 		"arch":             runtime.GOARCH,
-		"kernel":           kernel,
-		"wsl":              isWSL(),
+		"kernel":           hostinfo.KernelRelease(),
+		"wsl":              hostinfo.IsWSL(),
 		"version":          version.Version,
 		"flashhub_report":  s.deviceReport(ctx, identity).Payload(),
 	})

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/apps"
+	"github.com/aodianyun/flashcli/go/internal/cpustat"
 	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
 	"github.com/aodianyun/flashcli/go/internal/gpu"
@@ -151,7 +152,7 @@ type Server struct {
 	gpuWarnOnce sync.Once
 
 	cpuMu      sync.Mutex
-	cpuPrev    []cpuCounters
+	cpuPrev    []cpustat.Counter
 	cpuUsage   float64
 	cpuPerCore []float64
 

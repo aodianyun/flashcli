@@ -19,9 +19,8 @@ from pathlib import Path
 
 from flashcli_bundle.errors import CudaUserlandError
 from flashcli_bundle.manifest import BundleManifest
-from flashcli_bundle.runtime.detect import GpuInfo, detect_gpu
 from flashcli_bundle.runtime.requirements_spec import venv_purelib
-from flashcli_bundle.runtime_env import cuda_runtime_family, parse_variant_key
+from flashcli_bundle.runtime_env import cuda_runtime_family, runtime_cuda_tag
 
 # cu124/cu128 → CUDA 12.x SONAMEs; cu130 → CUDA 13.x
 _SONAMES_BY_FAMILY: dict[str, tuple[str, ...]] = {
@@ -237,25 +236,15 @@ def _pip_install(python: Path, packages: tuple[str, ...], *, quiet: bool) -> Non
 
 def resolve_artifact_cuda_tag(
     bundle: BundleManifest,
-    *,
-    gpu: GpuInfo | None = None,
 ) -> str:
-    """CUDA tag from the selected bundle runtime cell (not only host nvidia-smi)."""
+    """CUDA tag from the host-selected runtime cell (or host-injected tag)."""
     from flashcli_bundle.manifest_ext import resolve_bundle_env_key
 
-    gpu = gpu or detect_gpu()
-    if gpu is None:
-        return "124"
     try:
-        env_key = resolve_bundle_env_key(bundle, gpu=gpu)
-        tag = parse_variant_key(env_key).cuda_tag
-        if tag:
-            return tag
-    except (RuntimeError, ValueError):
-        # v4 fallback/shared-runtime environment keys are not catalog keys;
-        # fall back to the detected GPU CUDA tag.
-        pass
-    return gpu.cuda_tag or "124"
+        env_key = resolve_bundle_env_key(bundle)
+    except RuntimeError:
+        return ""
+    return runtime_cuda_tag(env_key)
 
 
 def ensure_cuda_userland_libs(
@@ -459,13 +448,14 @@ def ensure_cuda_userland_for_bundle(
     bundle: BundleManifest,
     *,
     python: Path,
-    gpu: GpuInfo | None = None,
     quiet: bool = False,
     install: bool = True,
     runtime_dir: Path | None = None,
 ) -> str:
     """Resolve artifact CUDA tag and ensure matching userland libs. Returns cuda_tag."""
-    tag = resolve_artifact_cuda_tag(bundle, gpu=gpu)
+    tag = resolve_artifact_cuda_tag(bundle)
+    if not tag:
+        return ""
     ensure_cuda_userland_libs(
         python=python,
         cuda_tag=tag,

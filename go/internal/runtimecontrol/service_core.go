@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/autostart"
 )
 
 // commandOutcome is the normalized result of one adapter command invocation.
@@ -179,7 +182,8 @@ func (a *systemdCore) SetAutostart(ctx context.Context, enabled bool) error {
 		}
 		// The marker only feeds /api/v1/system; a failure here must not undo a
 		// successful systemd change.
-		_ = a.run(ctx, "sh", "-c", "mkdir -p /etc/flashserver && printf '%s\\n' "+strings.TrimSuffix(marker, "\n")+" > /etc/flashserver/autostart")
+		_ = a.run(ctx, "sh", "-c", "mkdir -p "+path.Dir(autostart.LinuxMarkerPath)+
+			" && printf '%s\\n' "+strings.TrimSuffix(marker, "\n")+" > "+autostart.LinuxMarkerPath)
 		return nil
 	}
 	// The marker only feeds /api/v1/system; a failure here must not undo a

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aodianyun/flashcli/go/internal/cpustat"
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/modelview"
@@ -36,7 +37,6 @@ type DeviceInfo struct {
 }
 
 // DeviceInventory is the device and memory picture visible to the daemon.
-// Windows-native backends remain out of scope.
 type DeviceInventory struct {
 	Devices []DeviceInfo `json:"devices"`
 	// HostOS and HostArch are the platform facts used to resolve runtime cells.
@@ -243,9 +243,10 @@ func inventoryFromFor(devices []gpu.Device, gpuErr, goos, goarch string) DeviceI
 		}
 	}
 
-	model, threads, physical, _ := readCPUStatic()
+	cpu := cpustat.Static(context.Background())
+	model, threads, physical := cpu.Model, cpu.Threads, cpu.PhysicalCores
 	mem := gpu.HostMemory()
-	cgCores := readCgroupCPUCores()
+	cgCores := cpustat.CgroupCPUCores()
 
 	inv.Devices = append(inv.Devices, DeviceInfo{
 		Kind: "cpu", ID: "cpu", Name: model,
@@ -460,32 +461,4 @@ func dotSM(sm string) string {
 		return sm[:1] + "." + sm[1:]
 	}
 	return sm
-}
-
-func readCgroupCPUCores() float64 {
-	if blob, err := os.ReadFile("/sys/fs/cgroup/cpu.max"); err == nil {
-		fields := strings.Fields(string(blob))
-		if len(fields) >= 2 && fields[0] != "max" {
-			quota, err1 := strconv.ParseFloat(fields[0], 64)
-			period, err2 := strconv.ParseFloat(fields[1], 64)
-			if err1 == nil && err2 == nil && quota > 0 && period > 0 {
-				return quota / period
-			}
-		}
-		return 0
-	}
-	quota, err1 := readInt64File("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
-	period, err2 := readInt64File("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
-	if err1 == nil && err2 == nil && quota > 0 && period > 0 {
-		return float64(quota) / float64(period)
-	}
-	return 0
-}
-
-func readInt64File(path string) (int64, error) {
-	blob, err := os.ReadFile(path)
-	if err != nil {
-		return 0, err
-	}
-	return strconv.ParseInt(strings.TrimSpace(string(blob)), 10, 64)
 }

@@ -72,7 +72,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `flashhub.py`、`flashhub_errors.py` | FlashHub index/manifest 下载 |
 | `openai_compat.py` | OpenAI 兼容 helper（不含 starlette） |
 | `native*.py`、`layout.py`、`checkpoint.py`、`weights_spec.py` | bundle 布局 + checkpoint 规则 |
-| `runtime/detect.py`、`runtime/requirements_spec.py`、`runtime/mirror.py` | GPU/CUDA、pip spec、镜像 |
+| `runtime/detect.py`、`runtime/requirements_spec.py`、`runtime/mirror.py` | 独立 NVIDIA/CUDA 辅助（不用于 infer runtime 选择）、pip spec、镜像 |
 | `util/download_progress.py` | HTTP 下载（延迟加载 tqdm） |
 | `cache.py`、`post_pull.py`、`resolve.py`、`weights.py`（解析）、`activate_core.py`、`runtime_cache_spec.py` | 两层共用；下载/HF 逻辑留在 host；`cache.py` 同时提供可选运行时缓存 helper |
 
@@ -103,6 +103,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `winproc` | Windows PID 文件归属校验：复用或终止前检查进程可执行文件路径 |
 | `setup` | `flashserver-setup`：Linux systemd 单元；Windows 原生当前用户安装/Agent HKCU 登录项；Windows WSL 形态（`flashserver_ubuntu` 发行版 + `flashserver-wsl` 登录任务 + 防火墙规则）；安装/修复时强制 native/WSL 形态互斥（已安装产品登记、形态标记、磁盘安装状态）；卸载/清理 |
 | `serveopts`、`gpu`、`system`、`progress`、`mirror` | 已保存的每模型 serve 参数、共享算力资源探测（`gpu.Monitor`/`ProbeHost`，NVML + 进程回退，内部静态缓存 + 实时动态遥测，`gpu.HostMemory` 为 CPU 与统一内存 SoC 提供共享内存/cgroup 快照）、宿主能力探测、任务进度、镜像环境 |
+| `cpustat`、`hostinfo`、`autostart` | 共享平台适配器：宿主 CPU 事实（型号、物理/逻辑核心数、MHz、整机/每核心计数器、负载均值、cgroup 配额）、内核版本/WSL 事实，以及 installer、runtime Agent 与 server 共用的 autostart/start-once 标记路径与读写契约 |
 | `paths`、`runtime`、`selfupdate`、`postpull`、`version`、`errs` | 支撑 |
 
 `go/cmd/` 下的二进制只做参数解析与组装：`flashcli`（CLI）、`flashserver`
@@ -130,7 +131,8 @@ bundle venv 入口：`python -m flashcli_bundle.infer run|serve`。
 
 - **Protocol** `flashcli-bundle/pyproject.toml` 保持 `dependencies = []`；infer extra 含 serve 栈、不含 `huggingface_hub`。
 - **执行 ABI / host 对等**由 `tests/contract/conformance/` 强制（命令面对等、Py↔Go execution ABI 一致、re-exec/原生 backend）。
-- **唯一 GPU 探测**由 `go test ./internal/architecture/...` 强制：直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用以及 `/proc/meminfo`/`/sys/fs/cgroup/memory` 读取只留在 `go/internal/gpu`；`preflight.DetectGPU` 从 `gpu.ProbeHost` 转换且不得自有缓存，调用方不得再添加 GPU 缓存或宿主内存探测。
+- **平台探测各有唯一归属**并由 `go test ./internal/architecture/...` 强制：直接 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用以及 `/proc/meminfo`/`/sys/fs/cgroup/memory` 读取只留在 `go/internal/gpu`；`/proc` CPU/cgroup 读取只留在 `go/internal/cpustat`；内核/WSL 读取只留在 `go/internal/hostinfo`；autostart 标记路径与读写在 `go/internal/autostart`。`preflight.DetectGPU` 从 `gpu.ProbeHost` 转换且不得自有缓存；调用方不得再添加 GPU 缓存、宿主内存/CPU 探测或标记状态实现。
+- **运行时选择由宿主负责**：Go `run`/`serve` 解析 runtime cell 后注入 `FLASHCLI_RUNTIME_ENV_KEY`，CUDA cell 还注入 `FLASHCLI_RUNTIME_CUDA_TAG`。Python `flashcli_bundle.infer` 只对照 manifest 校验 host key，不调用 `detect_gpu`/`detect_gpu_or_raise`；`runtime_env.py`/`detect.py` 的 NVIDIA 辅助仅保留给非 infer 独立工具与 CUDA 专属库准备输入。
 - **Go host** 由 `go test ./...` 覆盖。
 - **共享 host 逻辑**由 `go/internal/host` 测试 + `go/internal/cli` 的 `du`/`models list`/`bundle clean` 测试强制，这些测试走 flashserver 同一套 host 函数。运行时缓存路径、准入、大小状态和清理位于 `host`（`runtime_cache.go`）与 `manifest`（`runtime_cache.go`），Python 校验位于 `runtime_cache_spec.py`；禁止在 `cli`/`server` 再写派生缓存遍历或路径解析。禁止在 `cli`/`server` 再写 marker 遍历、权重就绪判断、大小遍历或清理路径解析；新逻辑放进 `host` 并同时覆盖两个前端。
 - Python host（`src/flashcli/`）已移除；不要重新把 host 专有代码放回 `flashcli_bundle/`。
