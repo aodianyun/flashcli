@@ -19,6 +19,7 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 | `FLASHCLI_FLASHHUB_API` | `https://flashhub-api.aodianyun.com/api/v1/repos` | 模型/bundle 解析使用的 FlashHub API 基址；浏览 [flashhub.top](https://flashhub.top)。 |
 | `FLASHCLI_FLASHHUB_WEB_API` | `https://flashhub-api.aodianyun.com/api/v1` | FlashHub web API 基址，用于目录/设备/模型解析（`/models`、`/devices`、`/tags`）。只覆盖 `FLASHCLI_FLASHHUB_API` 时，会去掉 `/repos` 自动推导。 |
 | `FLASHCLI_DEVICE_ID` | 未设置 | 可选的内部 FlashHub device_id 最终覆盖值；公开 API 不暴露，flashserver 也不会写盘。 |
+| `FLASHCLI_WINDOWS_FLAVOR_PROBE` | `1` | 仅用于隔离的 E2E：设为 `0` 时忽略机器注册表中的 FlashServer 形态记录（此时 `LOCALAPPDATA`/`FLASHCLI_HOME` 指向临时目录）。 |
 | `FLASHCLI_HARDWARE_VENDOR` / `_MODEL` / `_SERIAL` | 未设置 | 设备上报的可选原始 DMI 覆盖值。Windows 管理的 WSL 由 setup 注入 Windows 主机值；直连 WSL/Linux 读取 `/sys/class/dmi/id`。公开 API 不暴露。 |
 | `FLASHCLI_LICENSE_CODE` | 未设置 | 设备上报中可选的回退 FlashHub License 码。运行时 `PATCH /api/v1/settings` 覆盖（桌面设置）或已配置的 flashserver `license_code`（来自 `--license-code` 或 setup `--license-code`）优先。不会出现在推理请求中；只有仅 loopback 的设备诊断接口会返回完整上报载荷（settings API 只返回掩码尾号）。 |
 | `FLASHCLI_GO_RELEASE_BASE` | 未设置 | `install.sh` 与 `flashcli upgrade` 的 release 资产根地址（用于本地镜像或验收 HTTP 服务），需包含 `v<version>/<asset>` 与 `v<version>/sha256sums.txt`。 |
