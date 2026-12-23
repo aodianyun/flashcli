@@ -111,6 +111,11 @@ func counters() ([]Counter, error) {
 		}
 		var total, idle uint64
 		for i, raw := range fields[1:] {
+			// guest/guest_nice are already included in user/nice; summing
+			// them again would inflate Total and under-report usage.
+			if i >= 8 {
+				break
+			}
 			v, err := strconv.ParseUint(raw, 10, 64)
 			if err != nil {
 				continue
