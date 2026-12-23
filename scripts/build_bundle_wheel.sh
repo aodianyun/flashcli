@@ -22,7 +22,7 @@ rm -f "$OUT"/flashcli_bundle-*.whl
 if command -v uv >/dev/null 2>&1; then
   uv build --wheel --out-dir "$OUT" "$ROOT/flashcli-bundle" >/dev/null
 else
-  "$PY_BIN" -m pip wheel --no-deps --no-build-isolation --wheel-dir "$OUT" "$ROOT/flashcli-bundle" >/dev/null
+  "$PY_BIN" -m pip wheel --no-deps --wheel-dir "$OUT" "$ROOT/flashcli-bundle" >/dev/null
 fi
 wheel="$(ls "$OUT"/flashcli_bundle-*.whl 2>/dev/null | tail -n1 || true)"
 [ -n "$wheel" ] || { echo "error: no flashcli_bundle wheel was produced" >&2; exit 1; }

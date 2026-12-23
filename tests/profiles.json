@@ -805,7 +805,7 @@
               "name": "go-assets",
               "run": [
                 "bash",
-                "scripts/build_go.sh"
+                "scripts/build_go_assets.sh"
               ],
               "outputs": [
                 "dist/go/sha256sums.txt",
@@ -915,7 +915,7 @@
               "name": "go-assets",
               "run": [
                 "bash",
-                "scripts/build_go.sh"
+                "scripts/build_go_assets.sh"
               ],
               "outputs": [
                 "dist/go/sha256sums.txt",

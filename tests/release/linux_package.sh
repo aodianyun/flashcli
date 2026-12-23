@@ -138,6 +138,10 @@ check_deb() {
     exit 1
   fi
   grep -q '/usr/bin/flashcli-desktop' "$list" || { echo "$deb missing UI binary" >&2; exit 1; }
+  if grep -q '/usr/bin/flashcli$' "$list"; then
+    echo "$deb must not ship a bundled flashcli CLI" >&2
+    exit 1
+  fi
   grep -q '/usr/share/applications/flashcli-desktop.desktop' "$list" || { echo "$deb missing desktop entry" >&2; exit 1; }
   echo "$got_depends" | grep -q 'libx11' || { echo "$deb missing libx11 dependency" >&2; exit 1; }
   for dep in systemd acl pkexec fonts-noto-cjk xdg-utils; do
@@ -168,6 +172,10 @@ check_embed() {
   # so the embed stays self-contained.
   grep -q '/payload/flashserver-setup$' "$list" || { echo "$tar missing payload setup" >&2; exit 1; }
   grep -q '/payload/flashserver-agent$' "$list" || { echo "$tar missing agent" >&2; exit 1; }
+  if grep -q '/payload/flashcli$' "$list"; then
+    echo "$tar must not ship a bundled flashcli CLI" >&2
+    exit 1
+  fi
   grep -q '/payload/flashcli_bundle-.*\.whl$' "$list" || { echo "$tar missing bundle wheel" >&2; exit 1; }
   grep -q '/ui/flashcli-desktop$' "$list" || { echo "$tar missing optional UI binary" >&2; exit 1; }
   grep -q '/install-ui.sh$' "$list" || { echo "$tar missing install-ui.sh" >&2; exit 1; }

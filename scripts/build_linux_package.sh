@@ -81,7 +81,6 @@ require_go() {
   [ -f "$GO_DIST/$name" ] || die "missing $GO_DIST/$name; run scripts/build_go.sh first"
 }
 
-require_go "flashcli-linux-$deb_arch"
 require_go "flashserver-linux-$deb_arch"
 require_go "flashserver-agent-linux-$deb_arch"
 require_go "flashserver-setup-linux-$deb_arch"
@@ -325,7 +324,6 @@ build_embed_tar() {
   # The documented `--bin-dir ./payload` command looks for setup there too;
   # without this the embed is not self-contained.
   cp "$GO_DIST/flashserver-setup-linux-$deb_arch" "$root/payload/flashserver-setup"
-  cp "$GO_DIST/flashcli-linux-$deb_arch" "$root/payload/flashcli"
   cp "$GO_DIST/flashserver-linux-$deb_arch" "$root/payload/flashserver"
   cp "$GO_DIST/flashserver-agent-linux-$deb_arch" "$root/payload/flashserver-agent"
   create_bundle_wheel "$root/payload"

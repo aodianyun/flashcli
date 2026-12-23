@@ -100,6 +100,7 @@ def main() -> int:
         "binary_sha256": _sha256(binary_src),
         "wheel_sha256": "",
         "checks": [],
+        "cleanup_ok": False,
         "error": "",
     }
     uid = gid = None
@@ -280,12 +281,19 @@ def main() -> int:
     finally:
         if server is not None:
             server.shutdown()
-        shutil.rmtree(work, ignore_errors=True)
+        try:
+            shutil.rmtree(work)
+            record["cleanup_ok"] = True
+        except Exception as cleanup_exc:  # noqa: BLE001 - evidence captures cleanup failure
+            record["cleanup_ok"] = False
+            record["cleanup_error"] = f"{type(cleanup_exc).__name__}: {cleanup_exc}"
+            if not record["error"]:
+                record["error"] = "cleanup failed: " + record["cleanup_error"]
 
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(record, indent=2))
-    return 0 if record["ok"] else 1
+    return 0 if record["ok"] and record["cleanup_ok"] else 1
 
 
 if __name__ == "__main__":

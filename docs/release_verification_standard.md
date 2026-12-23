@@ -471,7 +471,7 @@ This flow avoids a `dev` PR and a new `dev` commit for every review or test iter
 
 #### Step 12 — Prepare release notes and local staging
 - **Action:** write untracked `dist/release-notes.md` per §5. On the machine holding all final artifacts run `bash scripts/build_release.sh --collect-only`, producing `dist/release/v<version>/`.
-- **Exit criteria:** notes follow §5 against `vPREV`; staging contains `release.json` naming the exact final commit, `sha256sums.txt`, `evidence/`, CLI binaries, Linux `.deb`/embed packages, both Windows installers and the Windows embed zip; checksums match; no hand-edited metadata.
+- **Exit criteria:** notes follow §5 against `vPREV`; staging contains `release.json` naming the exact final commit, `sha256sums.txt`, `evidence/`, CLI binaries, the `flashcli_bundle-*.whl` wheel, Linux `.deb`/embed packages, both Windows installers and the Windows embed zip; checksums match; no hand-edited metadata.
 - **If not met:** if Step 11 ran `release`, packages and evidence already exist for this exact commit—do not rebuild or rerun identical passed steps. Evidence or artifacts that name only a different branch commit are not a substitute for the final commit; if the final commit differs, run the missing official profile on the final commit. If a final artifact is missing or was built on another host, run `python scripts/test.py install_smoke` on that host at the same final `dev` commit per §3; rebuilding any artifact requires rerunning its matching profile variant so hashes match. Staging before the `main` fast-forward is valid because the commit does not change. To embed exact published binaries, build them first with `bash scripts/build_go.sh` and pass `-SkipGo` to Windows packaging; if the pinned m314dl version/assets changed, mirror first with `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`).
 - **Human confirmation:** none.
 
@@ -509,7 +509,7 @@ This flow avoids a `dev` PR and a new `dev` commit for every review or test iter
 
 #### Step 16 — Verify the published release
 - **Action:** in a clean isolated environment run `bash scripts/verify_release.sh --version X` (add `--mirror` for Gitee). Check asset names/SHA256 and both hosts; complete §8.
-- **Exit criteria:** verification passes; both hosts contain `flashcli-linux-{amd64,arm64}`, `flashcli-windows-amd64.exe`, the Linux `.deb`/embed packages, both native + WSL Windows installers and the Windows embed zip; stable links resolve; no leftover state.
+- **Exit criteria:** verification passes; both hosts contain `flashcli-linux-{amd64,arm64}`, `flashcli-windows-amd64.exe`, the `flashcli_bundle-*.whl` wheel, the Linux `.deb`/embed packages, both native + WSL Windows installers and the Windows embed zip; stable links resolve; no leftover state.
 - **If not met:** if a bad release was published, fix forward with a new version/tag; never rewrite/delete published history. Clean disposable state and start the next development cycle from updated `dev`.
 - **Human confirmation:** none; report the result.
 
@@ -642,8 +642,9 @@ Rules:
       explicit and recorded, not reported as GPU evidence.
 - [ ] Tag `v<version>` exists at the release commit and is pushed.
 - [ ] GitHub and Gitee both have all CLI binaries (`flashcli-linux-{amd64,arm64}`
-      and `flashcli-windows-amd64.exe`), Linux desktop `.deb`/embed packages, and
-      both Windows desktop installers (native and WSL) and the Windows embed zip.
+      and `flashcli-windows-amd64.exe`), the `flashcli_bundle-*.whl` wheel, Linux desktop
+      `.deb`/embed packages, both Windows desktop installers (native and WSL), and the
+      Windows embed zip.
 - [ ] Neither host was silently skipped: GitHub (`gh` or token) and
       `GITEE_TOKEN` were configured, and both release pages were checked.
 - [ ] Linux packages were built by the `install_smoke` Linux variant on the

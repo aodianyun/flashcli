@@ -389,7 +389,7 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 
 #### 步骤 12 — 准备 release notes 与本地 staging
 - **做什么：**按 §5 写未跟踪的 `dist/release-notes.md`。在持有全部最终产物的机器上运行 `bash scripts/build_release.sh --collect-only`，生成 `dist/release/v<version>/`。
-- **通过条件：**notes 相对 `vPREV` 符合 §5；staging 含指向确切最终 commit 的 `release.json`、`sha256sums.txt`、`evidence/`、CLI 二进制、Linux `.deb`/embed 包、两个 Windows 安装器和 Windows embed zip；校验和一致；没有手改元数据。
+- **通过条件：**notes 相对 `vPREV` 符合 §5；staging 含指向确切最终 commit 的 `release.json`、`sha256sums.txt`、`evidence/`、CLI 二进制、`flashcli_bundle-*.whl` wheel、Linux `.deb`/embed 包、两个 Windows 安装器和 Windows embed zip；校验和一致；没有手改元数据。
 - **不通过时：**若步骤 11 已运行 `release`，该确切 commit 的包和证据已经存在，不要重建或重跑相同的已通过步骤。只指向其他分支 commit 的证据或产物不能替代最终 commit；若最终 commit 不同，在最终 commit 上运行缺失的正式 profile。若最终产物缺失或在另一主机构建，在该主机同一最终 `dev` commit 上按 §3 运行 `python scripts/test.py install_smoke`；重建任何产物必须重跑对应 profile 变体使哈希匹配。在 `main` fast-forward 前组装 staging 有效，因为 commit 不变。要内嵌确切的已发布二进制，先用 `bash scripts/build_go.sh` 构建，并向 Windows 打包传 `-SkipGo`；若固定版本的 m314dl 或资产变化，先用 `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` 镜像（tag `tools-m314dl-v<version>`）。
 - **人工确认：**不需要。
 
@@ -427,7 +427,7 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 
 #### 步骤 16 — 验证已发布 release
 - **做什么：**在干净隔离环境中运行 `bash scripts/verify_release.sh --version X`（Gitee 加 `--mirror`）。检查资产名/SHA256 与两个主机；完成 §8。
-- **通过条件：**验证通过；两个主机都含 `flashcli-linux-{amd64,arm64}`、`flashcli-windows-amd64.exe`、Linux `.deb`/embed 包、native+WSL Windows 安装包和 Windows embed zip；稳定链接可解析；无残留状态。
+- **通过条件：**验证通过；两个主机都含 `flashcli-linux-{amd64,arm64}`、`flashcli-windows-amd64.exe`、`flashcli_bundle-*.whl` wheel、Linux `.deb`/embed 包、native+WSL Windows 安装包和 Windows embed zip；稳定链接可解析；无残留状态。
 - **不通过时：**若发布了坏版本，用新版本/tag 向前修复；绝不重写/删除已发布历史。清理一次性状态，下一开发周期从更新后的 `dev` 开始。
 - **人工确认：**不需要；报告结果。
 
@@ -543,7 +543,7 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
       `skipped=0`；任何 `--skip-gpu` 豁免都是显式的并已记录，没有当作 GPU 证据。
 - [ ] tag `v<version>` 存在于发布 commit 并已推送。
 - [ ] GitHub 和 Gitee 都有完整 CLI（`flashcli-linux-{amd64,arm64}` 和
-      `flashcli-windows-amd64.exe`）、Linux 桌面 `.deb`/embed 包、Windows 原生与 WSL
+      `flashcli-windows-amd64.exe`）、`flashcli_bundle-*.whl` wheel、Linux 桌面 `.deb`/embed 包、Windows 原生与 WSL
       安装包和 Windows embed zip。
 - [ ] 两个 host 都没有被静默跳过：已配置 GitHub（`gh` 或 token）和 `GITEE_TOKEN`，
       并已核对两个 release 页面。
