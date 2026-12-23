@@ -11,7 +11,7 @@ map "$arg_os|$http_user_agent" $flashcli_install_file {
     "~*^windows"                             /install.ps1;
     "~*^linux"                               /install.sh;
     "~*(WindowsPowerShell|PowerShell/)"      /install.ps1;
-    "~*(^|\s)(curl|Wget)/"                   /install.sh;
+    "~*(curl|Wget)/"                         /install.sh;
 }
 
 server {

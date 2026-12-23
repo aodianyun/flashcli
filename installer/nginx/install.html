@@ -1,14 +1,297 @@
-flashcli standalone CLI installer
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>安装 flashcli</title>
+  <meta name="description" content="安装 flashcli 独立命令行工具：Windows PowerShell 或 Linux shell 一行命令。">
+  <link rel="icon" type="image/png" href="flashcli-desktop.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d1a;
+      --panel: rgba(17, 26, 48, .82);
+      --panel-top: rgba(26, 38, 68, .9);
+      --line: rgba(148, 163, 184, .16);
+      --line-strong: rgba(125, 211, 252, .3);
+      --text: #edf4ff;
+      --muted: #98a8c3;
+      --faint: #70809c;
+      --accent: #67e8f9;
+      --accent-2: #818cf8;
+      --code: #070e1c;
+      --ok: #86efac;
+    }
+    * { box-sizing: border-box; }
+    html { min-height: 100%; }
+    body {
+      min-height: 100vh; margin: 0; padding: 0 20px 42px;
+      color: var(--text);
+      background:
+        radial-gradient(800px 420px at 10% -6%, rgba(34, 211, 238, .16), transparent 64%),
+        radial-gradient(760px 440px at 96% 2%, rgba(99, 102, 241, .17), transparent 62%),
+        linear-gradient(180deg, #080d1a, #0a1121 50%, #080d1a);
+      font: 15.5px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .shell { width: min(1120px, 100%); margin: 0 auto; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      min-height: 72px; border-bottom: 1px solid rgba(148, 163, 184, .1);
+    }
+    .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--text); font-weight: 700; font-size: 19px; letter-spacing: -.01em; }
+    .brand:hover { text-decoration: none; }
+    .brand img { width: 42px; height: 42px; display: block; border-radius: 12px; box-shadow: 0 8px 24px rgba(34, 211, 238, .18); }
+    .nav { display: flex; gap: 18px; align-items: center; font-size: 13.5px; color: var(--muted); }
+    .nav a { color: var(--muted); }
+    .nav a:hover { color: var(--text); }
+    .github-link {
+      display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px;
+      color: #ecfeff !important; font-weight: 650; text-decoration: none !important;
+      border: 1px solid rgba(103, 232, 249, .36); border-radius: 999px;
+      background: rgba(34, 211, 238, .09); transition: .15s ease;
+    }
+    .github-link:hover { border-color: rgba(103, 232, 249, .75); background: rgba(34, 211, 238, .17); color: #fff !important; }
+    .github-link svg { width: 15px; height: 15px; flex: none; }
+    .hero { padding: 48px 0 32px; max-width: 960px; }
+    .kicker {
+      display: inline-flex; align-items: center; gap: 9px; margin-bottom: 14px;
+      color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
+    }
+    .kicker .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 14px var(--accent); }
+    h1 { margin: 0 0 14px; font-size: clamp(32px, 4.7vw, 56px); line-height: 1.18; letter-spacing: -.04em; text-wrap: balance; }
+    h1 .grad { background: linear-gradient(110deg, #c5f8ff 8%, #a5b4fc 58%, #c4b5fd); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .lead { margin: 0; max-width: 900px; color: var(--muted); font-size: clamp(15px, 1.55vw, 17px); line-height: 1.8; }
+    .lead .nowrap { white-space: nowrap; }
+    .lead strong { color: #dbeafe; font-weight: 600; }
+    .lead code { color: #c9f5ff; background: rgba(148, 163, 184, .11); border-radius: 5px; padding: 1px 5px; font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .highlights { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 0; padding: 0; list-style: none; }
+    .highlights li {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
+      border: 1px solid rgba(103, 232, 249, .18); border-radius: 999px;
+      color: #cbd5e1; font-size: 12.5px; line-height: 1.4; background: rgba(15, 23, 42, .55);
+    }
+    .highlights li::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); flex: none; }
+    .section-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; margin: 2px 0 16px; }
+    .section-head h2 { margin: 0; font-size: 22px; line-height: 1.3; letter-spacing: -.02em; }
+    .section-head h2 .mark { display: inline-block; width: 6px; height: 6px; margin-right: 9px; vertical-align: 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 11px var(--accent); }
+    .section-head p { margin: 0; color: var(--muted); font-size: 13px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin: 0 0 18px; }
+    .card {
+      min-width: 0; padding: 24px; border-radius: 18px; border: 1px solid var(--line);
+      background: linear-gradient(150deg, var(--panel-top), var(--panel));
+      box-shadow: 0 20px 46px rgba(0, 0, 0, .24);
+      position: relative; overflow: hidden;
+    }
+    .card::before { content: ""; position: absolute; top: 0; left: 22px; right: 22px; height: 1px; background: linear-gradient(90deg, transparent, rgba(103, 232, 249, .5), transparent); opacity: .65; }
+    .platform-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 17px; }
+    .platform-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .platform-icon { width: 42px; height: 42px; flex: none; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--line); background: rgba(103, 232, 249, .08); color: var(--accent); }
+    .platform-icon svg { width: 22px; height: 22px; }
+    .platform-id h2 { margin: 0 0 2px; font-size: 20px; line-height: 1.25; }
+    .platform-id p { margin: 0; color: var(--muted); font-size: 12.5px; }
+    .copy {
+      display: inline-flex; align-items: center; gap: 6px; flex: none;
+      height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px;
+      background: rgba(8, 15, 30, .55); color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer;
+      transition: border-color .15s ease, color .15s ease, background .15s ease;
+    }
+    .copy:hover { color: var(--text); border-color: var(--line-strong); background: rgba(15, 27, 49, .9); }
+    .copy svg { width: 14px; height: 14px; }
+    .copy .check { display: none; }
+    .copy.done { color: var(--ok); border-color: rgba(134, 239, 172, .45); }
+    .copy.done .clip { display: none; }
+    .copy.done .check { display: inline; }
+    .terminal { border: 1px solid rgba(103, 232, 249, .20); border-radius: 12px; background: var(--code); overflow: hidden; box-shadow: inset 0 1px 0 rgba(255,255,255,.03); }
+    .terminal-bar { display: flex; align-items: center; gap: 6px; padding: 9px 13px; border-bottom: 1px solid rgba(148, 163, 184, .1); background: rgba(255,255,255,.02); }
+    .terminal-bar i { width: 8px; height: 8px; border-radius: 50%; background: #475569; display: block; }
+    .terminal-bar i:first-child { background: #f87171aa; }
+    .terminal-bar i:nth-child(2) { background: #fbbf24aa; }
+    .terminal-bar i:nth-child(3) { background: #34d399aa; }
+    .terminal-bar span { margin-left: 5px; color: var(--faint); font: 11px ui-monospace, SFMono-Regular, Consolas, monospace; }
+    pre.cmd { margin: 0; padding: 15px 16px 16px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; color: #d3f8ff; font: 13px/1.75 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; }
+    code.inline { color: #c7d7ee; background: rgba(148, 163, 184, .11); border-radius: 5px; padding: 1.5px 5px; font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; white-space: normal; overflow-wrap: anywhere; }
+    .panel { border: 1px solid var(--line); border-radius: 18px; background: rgba(13, 22, 41, .58); padding: 24px; }
+    .panel-head { display: flex; align-items: center; gap: 9px; margin: 0 0 15px; font-size: 15px; font-weight: 650; letter-spacing: .01em; }
+    .panel-head .mini { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-2); box-shadow: 0 0 11px var(--accent-2); }
+    .options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .option { padding: 14px 15px; border: 1px solid rgba(148, 163, 184, .1); border-radius: 12px; background: rgba(8, 15, 30, .32); min-width: 0; }
+    .option h3 { margin: 0 0 7px; font-size: 12.5px; color: #cbd5e1; font-weight: 600; }
+    .option p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+    .option code { display: block; color: #c9f5ff; font: 12px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: normal; }
+    .option code.inline { display: inline; color: #c7d7ee; background: rgba(148, 163, 184, .11); border-radius: 5px; padding: 1px 5px; font-size: 11.5px; white-space: normal; }
+    footer { display: flex; gap: 8px 22px; flex-wrap: wrap; justify-content: flex-start; align-items: center; padding: 20px 3px 0; color: var(--faint); font-size: 12px; }
+    footer code { color: var(--faint); }
+    .toast { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 14px); opacity: 0; pointer-events: none; padding: 9px 17px; border-radius: 999px; background: #dcfce7; color: #14532d; font-size: 13px; font-weight: 600; box-shadow: 0 12px 32px rgba(0, 0, 0, .28); transition: .2s ease; z-index: 4; }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    @media (max-width: 860px) {
+      .hero { padding-top: 38px; }
+      .grid { grid-template-columns: 1fr; }
+      .options { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 520px) {
+      body { padding: 0 13px 28px; }
+      .topbar { min-height: 62px; }
+      .brand { font-size: 17px; gap: 9px; }
+      .brand img { width: 33px; height: 33px; }
+      .nav { gap: 12px; font-size: 12px; }
+      .card, .panel { padding: 17px; border-radius: 15px; }
+      .platform-head { align-items: center; }
+      .platform-icon { width: 36px; height: 36px; border-radius: 10px; }
+      .platform-id h2 { font-size: 18px; }
+      .platform-id p { font-size: 11.5px; }
+      .copy { height: 31px; padding: 0 9px; }
+      .copy .label { display: none; }
+      pre.cmd { font-size: 12px; padding: 13px; }
+      .hero { padding-bottom: 25px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="https://github.com/aodianyun/flashcli" aria-label="flashcli on GitHub">
+        <img src="flashcli-desktop.png" alt="flashcli icon" width="42" height="42">
+        <span>flashcli</span>
+      </a>
+      <nav class="nav" aria-label="链接">
+        <a href="https://flashhub.top" target="_blank" rel="noreferrer">FlashHub</a>
+        <a class="github-link" href="https://github.com/aodianyun/flashcli" target="_blank" rel="noreferrer">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          GitHub 仓库 ↗
+        </a>
+      </nav>
+    </header>
 
-Windows PowerShell:
-  irm https://cli.flashhub.top/flashcli/install | iex
+    <main>
+      <section class="hero">
+        <div class="kicker"><span class="dot"></span> flashcli · FlashRT Model Bundles</div>
+        <h1><span class="grad">一条命令</span>，搞定环境与推理。</h1>
+        <p class="lead"><strong>flashcli</strong> 自动完成 GPU 运行时匹配、Python 环境与依赖准备、版本化 Model Bundle 拉取和权重缓存；<br><code>run</code> 一键推理，<code>serve</code> 启动本地 OpenAI / Anthropic <span class="nowrap">兼容服务</span>。</p>
+        <ul class="highlights" aria-label="核心能力">
+          <li>环境自动准备</li>
+          <li>GPU runtime 自动匹配</li>
+          <li>断点续传 · 离线复用</li>
+          <li>OpenAI / Anthropic 兼容</li>
+        </ul>
+      </section>
 
-Linux:
-  curl -fsSL https://cli.flashhub.top/flashcli/install | sh
+      <section aria-labelledby="install-title">
+        <div class="section-head">
+          <h2 id="install-title"><span class="mark" aria-hidden="true"></span>安装 flashcli</h2>
+          <p>选择你的平台，复制命令执行即可安装最新版本。</p>
+        </div>
+        <div class="grid" aria-label="安装命令">
+        <article class="card">
+          <div class="platform-head">
+            <div class="platform-id">
+              <span class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 4.5 10.7 3.4v8.2H3zm8.9-1.3L21 1.8v9.8h-9.1zM3 12.8h7.7v8.2L3 19.9zm8.9 0H21v9.4l-9.1-1.2z"/></svg>
+              </span>
+              <div><h2>Windows</h2><p>Windows 10/11 · PowerShell 5.1+</p></div>
+            </div>
+            <button class="copy" type="button" data-copy="cmd-windows" aria-label="复制 Windows 安装命令">
+              <svg class="clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
+              <svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+              <span class="label">复制</span>
+            </button>
+          </div>
+          <div class="terminal">
+            <div class="terminal-bar"><i></i><i></i><i></i><span>PowerShell</span></div>
+            <pre class="cmd"><code id="cmd-windows">irm https://cli.flashhub.top/flashcli/install | iex</code></pre>
+          </div>
+        </article>
 
-Or pass ?os=windows / ?os=linux to force the script variant.
-Windows default root: %LOCALAPPDATA%\flashcli
-Linux default root:   ~/.flashcli
-Use -InstallDir / -HomeDir (Windows) or --dir / --home (Linux) to override.
-Uninstall keeps data: flashcli uninstall
-Remove program and data: flashcli purge
+        <article class="card">
+          <div class="platform-head">
+            <div class="platform-id">
+              <span class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m6.5 9 3 3-3 3M12.5 15h5"/></svg>
+              </span>
+              <div><h2>Linux</h2><p>amd64 / arm64 · POSIX sh</p></div>
+            </div>
+            <button class="copy" type="button" data-copy="cmd-linux" aria-label="复制 Linux 安装命令">
+              <svg class="clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
+              <svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+              <span class="label">复制</span>
+            </button>
+          </div>
+          <div class="terminal">
+            <div class="terminal-bar"><i></i><i></i><i></i><span>sh</span></div>
+            <pre class="cmd"><code id="cmd-linux">curl -fsSL https://cli.flashhub.top/flashcli/install | sh</code></pre>
+          </div>
+        </article>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="常用选项">
+        <h2 class="panel-head"><span class="mini"></span>常用选项</h2>
+        <div class="options">
+          <div class="option">
+            <h3>自定义安装位置</h3>
+            <p>Windows:<br><code>install.ps1<br>  -InstallDir D:\Tools\flashcli<br>  -HomeDir D:\Data\flashcli</code></p>
+            <p style="margin-top:8px">Linux:<br><code>install.sh<br>  --dir /opt/flashcli<br>  --home /data/flashcli</code></p>
+          </div>
+          <div class="option">
+            <h3>卸载但保留数据</h3>
+            <p><code>flashcli uninstall</code></p>
+            <p style="margin-top:5px">移除程序、wheel、PATH 项，保留模型、bundle 和 runtime 缓存。</p>
+          </div>
+          <div class="option">
+            <h3>彻底卸载</h3>
+            <p><code>flashcli purge</code></p>
+            <p style="margin-top:5px">在卸载基础上删除该安装的 <code class="inline">FLASHCLI_HOME</code> 下全部数据。</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>需要强制指定脚本类型时，在地址后加 <code>?os=windows</code> 或 <code>?os=linux</code>。</span>
+    </footer>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite">已复制到剪贴板</div>
+
+  <script>
+    (function () {
+      var toast = document.getElementById("toast");
+      var timer = null;
+      function showToast() {
+        toast.classList.add("show");
+        clearTimeout(timer);
+        timer = setTimeout(function () { toast.classList.remove("show"); }, 1600);
+      }
+      function copied(btn) {
+        btn.classList.add("done");
+        showToast();
+        setTimeout(function () { btn.classList.remove("done"); }, 1600);
+      }
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text);
+        }
+        return new Promise(function (resolve, reject) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand("copy") ? resolve() : reject(); } catch (e) { reject(e); }
+          document.body.removeChild(ta);
+        });
+      }
+      document.querySelectorAll(".copy").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var code = document.getElementById(btn.getAttribute("data-copy"));
+          if (!code) return;
+          copyText(code.textContent.trim()).then(function () { copied(btn); }, function () {});
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
