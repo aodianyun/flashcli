@@ -52,7 +52,7 @@ func prepareLinuxInstall(t *testing.T) linuxInstall {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"flashcli", "flashserver", "flashserver-agent", "flashserver-setup"} {
+	for _, name := range []string{"flashserver", "flashserver-agent", "flashserver-setup"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -103,15 +103,13 @@ func TestInstallLinuxNoService(t *testing.T) {
 	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &out); err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
-	for _, name := range []string{"flashcli", "flashserver"} {
-		path := filepath.Join(li.prefix, "bin", name)
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatalf("missing %s: %v", path, err)
-		}
-		if info.Mode().Perm() != 0o755 {
-			t.Fatalf("%s mode = %v", path, info.Mode().Perm())
-		}
+	flashserverPath := filepath.Join(li.prefix, "bin", "flashserver")
+	info, err := os.Stat(flashserverPath)
+	if err != nil {
+		t.Fatalf("missing %s: %v", flashserverPath, err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Fatalf("flashserver mode = %v", info.Mode().Perm())
 	}
 	if !strings.Contains(out.String(), "service install skipped") {
 		t.Fatalf("output missing NoService hint:\n%s", out.String())
@@ -139,10 +137,10 @@ func TestInstallLinuxNoService(t *testing.T) {
 	if strings.TrimSpace(string(apiURL)) != "http://127.0.0.1:18790" {
 		t.Fatalf("api-url = %q", apiURL)
 	}
-	if cfg["flashcli_bin"] != filepath.Join(li.prefix, "bin", "flashcli") {
-		t.Fatalf("flashcli_bin = %v", cfg["flashcli_bin"])
+	if _, ok := cfg["flashcli_bin"]; ok {
+		t.Fatalf("flashserver package must not configure a bundled flashcli: %v", cfg["flashcli_bin"])
 	}
-	info, err := os.Stat(li.config)
+	info, err = os.Stat(li.config)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("config mode = %v (%v)", info, err)
 	}
@@ -175,10 +173,8 @@ func TestUninstallLinuxKeepsModelData(t *testing.T) {
 	if _, err := os.Stat(li.config); !os.IsNotExist(err) {
 		t.Fatalf("config still exists: %v", err)
 	}
-	for _, name := range []string{"flashcli", "flashserver"} {
-		if _, err := os.Stat(filepath.Join(li.prefix, "bin", name)); !os.IsNotExist(err) {
-			t.Fatalf("%s still exists: %v", name, err)
-		}
+	if _, err := os.Stat(filepath.Join(li.prefix, "bin", "flashserver")); !os.IsNotExist(err) {
+		t.Fatalf("flashserver still exists: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(li.home, "mirror.env")); err != nil {
 		t.Fatalf("model data was not kept: %v", err)
