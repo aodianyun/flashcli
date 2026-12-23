@@ -36,10 +36,13 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # Fully isolated from any real install.
+export HOME="$work/userhome"
+export SHELL=/bin/sh
 export FLASHCLI_HOME="$work/home"
-export FLASHCLI_GO_INSTALL_DIR="$work/bin"
+export FLASHCLI_INSTALL_HOME="$work/home"
+export FLASHCLI_GO_INSTALL_DIR="$work/root"
 export FLASHCLI_CLONE_DIR="$work/src"   # only used by --source-dir clone fallback
-mkdir -p "$FLASHCLI_GO_INSTALL_DIR"
+mkdir -p "$HOME" "$FLASHCLI_GO_INSTALL_DIR"
 
 args=()
 [ -n "$VERSION" ] && args+=(--version "$VERSION")
@@ -50,7 +53,7 @@ echo "[verify] prefix=$FLASHCLI_GO_INSTALL_DIR  FLASHCLI_HOME=$FLASHCLI_HOME"
 echo "[verify] installing (source=${SOURCE_DIR:-release}) ..."
 bash "$ROOT/install.sh" "${args[@]}"
 
-bin="$FLASHCLI_GO_INSTALL_DIR/flashcli"
+bin="$FLASHCLI_GO_INSTALL_DIR/bin/flashcli"
 [ -x "$bin" ] || { echo "FAIL: $bin not installed" >&2; exit 1; }
 
 got="$("$bin" version | tr -d '[:space:]')"

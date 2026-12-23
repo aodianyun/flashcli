@@ -266,6 +266,12 @@ def test_install_smoke_variants_build_and_smoke_real_packages() -> None:
         for step in windows_steps
         if step["name"] == "go-assets"
     )
+    for steps in (linux_steps, windows_steps):
+        go_assets = next(step for step in steps if step["name"] == "go-assets")
+        assert "scripts/build_go_assets.sh" in go_assets["run"]
+    wrapper = (ROOT / "scripts" / "build_go_assets.sh").read_text(encoding="utf-8")
+    assert "scripts/build_go.sh" in wrapper
+    assert "scripts/build_bundle_wheel.sh" in wrapper
     assert "linux-package-amd64" in linux_by_name
     assert "--install-smoke" in linux_by_name["linux-package-amd64"]["run"]
     assert linux_by_name["linux-package-amd64"]["host_arch"] == "amd64"

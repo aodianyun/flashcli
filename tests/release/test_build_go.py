@@ -435,6 +435,8 @@ def test_install_sh_builds_from_source(tmp_path: Path) -> None:
     env = dict(
         os.environ,
         FLASHCLI_HOME=str(home),
+        HOME=str(tmp_path / "userhome"),
+        SHELL="/bin/sh",
         FLASHCLI_GO_TARGETS="linux/amd64",
         PATH=_go_path() + os.pathsep + os.environ.get("PATH", ""),
     )
@@ -487,6 +489,8 @@ def _install_env(base: str, version: str, tmp_path: Path) -> dict[str, str]:
     return dict(
         os.environ,
         FLASHCLI_HOME=str(tmp_path / "home"),
+        HOME=str(tmp_path / "userhome"),
+        SHELL="/bin/sh",
         FLASHCLI_GO_INSTALL_DIR=str(tmp_path / "bin"),
         FLASHCLI_GO_VERSION=version,
         FLASHCLI_GO_RELEASE_BASE=base,

@@ -335,13 +335,13 @@ for target in $(desired_cli_targets); do
   [ -f "$OUT/$name" ] || die "missing CLI asset: $OUT/$name (run scripts/build_go.sh)"
   cp "$OUT/$name" "$STAGE/$name"
 done
-wheel_asset=""
-for wheel in "$OUT"/flashcli_bundle-*.whl; do
-  [ -f "$wheel" ] || continue
-  wheel_asset="$(basename "$wheel")"
-  cp "$wheel" "$STAGE/$wheel_asset"
-done
-[ -n "$wheel_asset" ] || die "missing flashcli bundle wheel in $OUT (run scripts/build_bundle_wheel.sh)"
+shopt -s nullglob
+wheel_files=("$OUT"/flashcli_bundle-*.whl)
+shopt -u nullglob
+[ "${#wheel_files[@]}" -gt 0 ] || die "missing flashcli bundle wheel in $OUT (run scripts/build_bundle_wheel.sh)"
+[ "${#wheel_files[@]}" -eq 1 ] || die "expected exactly one flashcli bundle wheel in $OUT, found ${#wheel_files[@]}: ${wheel_files[*]}"
+wheel_asset="$(basename "${wheel_files[0]}")"
+cp "${wheel_files[0]}" "$STAGE/$wheel_asset"
 if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_INSTALLER" ]; then
   [ -f "$WINDOWS_INSTALLER" ] || die "Windows installer not found: $WINDOWS_INSTALLER"
   [ "$(basename "$WINDOWS_INSTALLER")" = "$WIN_ASSET" ] \
@@ -499,6 +499,12 @@ fi
 for f in "$ASSET_ROOT"/linux-package*.json "$ASSET_ROOT"/windows-package.json "$ASSET_ROOT"/windows-wsl-package.json; do
   [ -f "$f" ] && cp "$f" "$STAGE/evidence/"
 done
+for f in "$ASSET_ROOT"/cli-install-smoke-*.json; do
+  [ -f "$f" ] && cp "$f" "$STAGE/evidence/"
+done
+for f in "$ASSET_ROOT"/test-reports/cli-install-matrix-*.xml; do
+  [ -f "$f" ] && cp "$f" "$STAGE/evidence/"
+done
 
 if [ "$UPLOAD" = "1" ]; then
   for required in \
@@ -511,6 +517,63 @@ if [ "$UPLOAD" = "1" ]; then
     [ -f "$STAGE/$required" ] \
       || die "upload requires the complete published asset set: missing $required"
   done
+  [ -n "$PY_BIN" ] || die "python3/python is required to verify standalone CLI acceptance evidence"
+  "$PY_BIN" - "$ASSET_ROOT" "$OUT" "$VERSION" "$wheel_asset" "$UPLOAD" <<'PY' \
+    || die "standalone CLI install/smoke evidence is missing, failed, skipped, stale, or left cleanup state"
+import hashlib
+import json
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+asset_root, out_dir, version, wheel_asset, upload = sys.argv[1:6]
+root = Path(asset_root)
+out = Path(out_dir)
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+expected_binary = {
+    "linux": out / "flashcli-linux-amd64",
+    "windows": out / "flashcli-windows-amd64.exe",
+}
+for platform in ("linux", "windows"):
+    record_path = root / f"cli-install-smoke-{platform}.json"
+    if not record_path.is_file():
+        sys.exit(f"missing CLI smoke record: {record_path}")
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    if record.get("ok") is not True or record.get("cleanup_ok") is not True:
+        sys.exit(f"CLI smoke record is not ok/clean: {platform}: {record.get('error', '')}")
+    if record.get("error"):
+        sys.exit(f"CLI smoke record carries an error: {platform}: {record['error']}")
+    if record.get("platform") != platform or str(record.get("version", "")) != version:
+        sys.exit(f"CLI smoke record identity/version mismatch: {platform}")
+    if str(record.get("binary_sha256", "")).lower() != sha256(expected_binary[platform]):
+        sys.exit(f"CLI smoke record tested a different binary: {platform}")
+    if not record.get("checks") and platform == "linux":
+        sys.exit("Linux CLI smoke record has no completed checks")
+    if platform == "windows":
+        server = out / "flashserver-windows-amd64.exe"
+        if str(record.get("server_sha256", "")).lower() != sha256(server):
+            sys.exit("Windows CLI smoke record tested a different flashserver binary")
+        if int(record.get("guest_exit", 1)) != 0:
+            sys.exit("Windows CLI smoke guest did not exit successfully")
+    xml_path = root / "test-reports" / f"cli-install-matrix-{platform}.xml"
+    if not xml_path.is_file():
+        sys.exit(f"missing CLI install matrix report: {xml_path}")
+    xml_root = ET.parse(xml_path).getroot()
+    suites = [xml_root] if xml_root.tag == "testsuite" else list(xml_root.findall("testsuite"))
+    totals = {
+        key: sum(int(suite.get(key, "0") or 0) for suite in suites)
+        for key in ("tests", "failures", "errors", "skipped")
+    }
+    if totals["tests"] <= 0 or totals["failures"] or totals["errors"] or totals["skipped"]:
+        sys.exit(f"CLI install matrix is not strict/green: {platform}: {totals}")
+PY
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then

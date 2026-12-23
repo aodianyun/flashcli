@@ -426,7 +426,6 @@ def _prepare_run(
 ) -> tuple[str, str]:
     run_dir = f"{RUN_ROOT}/{run_id}"
     home = f"{run_dir}/home"
-    wsl_cli = _wsl_path(distro, flashcli_bin)
     wsl_srv = _wsl_path(distro, flashserver_bin)
     proxy_lines = (
         "unset " + " ".join(PROXY_ENV_KEYS)
@@ -451,15 +450,14 @@ if [ ! -d "$base" ]; then
 fi
 mkdir -p "$run/upper" "$run/work" "$home" "$run/logs" "$run/tmp" "$run/bin"
 mount -t overlay overlay -o "lowerdir=$base,upperdir=$run/upper,workdir=$run/work" "$home"
-cp {shlex.quote(wsl_cli)} "$run/bin/flashcli"
 cp {shlex.quote(wsl_srv)} "$run/bin/flashserver"
-chmod 755 "$run/bin/flashcli" "$run/bin/flashserver"
+chmod 755 "$run/bin/flashserver"
 export FLASHCLI_HOME="$home"
 export TMPDIR="$run/tmp"
 export NO_PROXY={shlex.quote(LOOPBACK_NO_PROXY)}
 export no_proxy={shlex.quote(LOOPBACK_NO_PROXY)}
 {proxy_lines}
-setsid nohup "$run/bin/flashserver" -addr 127.0.0.1:{port} -flashcli-bin "$run/bin/flashcli" \
+setsid nohup "$run/bin/flashserver" -addr 127.0.0.1:{port} \
   > "$run/logs/flashserver.log" 2>&1 < /dev/null &
 pid=$!
 echo "$pid" > "$run/daemon.pid"
