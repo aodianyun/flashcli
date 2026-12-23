@@ -15,6 +15,13 @@ desktop mode, and dual native/WSL installers now exist; the Windows + WSL
 flavor remains an explicit alternative. Sections 1–7 remain the native-lane
 reference.
 
+> Historical note: checklist rows below that mention Python `detect_gpu`,
+> `detect_gpu_or_raise`, `runtime/detect.py` probing, or Python runtime-key
+> scoring record the original delivery context. Those helpers have been
+> removed; GPU probing and runtime-cell selection are owned by the Go host.
+> Current contracts are in [architecture.md](../architecture.md) and
+> [module_layers.md](../module_layers.md).
+
 Scope (revised): **Windows-native is the default Windows delivery** and must
 not probe or invoke WSL. Python bundles (`entry.kind = python`) remain the
 supported execution path; sections 1–7 are retained as the reference for the

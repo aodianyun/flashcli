@@ -66,7 +66,7 @@ profile 与手工 UI 脚本的必需项；`FLASHCLI_ALLOW_HOST_DESKTOP=1` 是显
 | `FLASHCLI_CUDA_TAG` | 自动 | 覆盖检测到的 CUDA tag（`124`/`128`/`130`），用于 env key 匹配与 torch index。 |
 | `FLASHCLI_ROCM_TAG` | 自动 | 覆盖检测到的 AMD ROCm tag（`63`/`102`/...），用于 env key 匹配与 torch index。 |
 | `FLASHCLI_RUNTIME_ENV_KEY` | 自动 | 强制选中 runtime 目录（如 `sm120-cu130-linux-x86_64-py312`、`gfx1151-rocm102-linux-x86_64-py312`）。Go `run`/`serve` 会把解析结果注入 `flashcli_bundle.infer` 子进程，作为权威 runtime cell。 |
-| `FLASHCLI_RUNTIME_CUDA_TAG` | 自动（内部） | 当选中的 runtime 为 CUDA 时，Go 宿主向 `flashcli_bundle.infer` 子进程注入的 CUDA tag（`124`/`128`/`130`）。infer 用它准备 CUDA userland；不要手动设置。 |
+| `FLASHCLI_RUNTIME_CUDA_TAG` | 自动（内部） | 宿主选中 runtime cell 的权威 CUDA tag（`124`/`128`/`130`）。Go `run`/`serve` 对 CUDA cell（包括名字里没有 tag 语法的 v4 符号回退 key）注入该值；infer 用它选择 torch wheel index 并准备 CUDA userland。通常由宿主管理；直接执行 `python -m flashcli_bundle.infer` 且所选 CUDA cell 的 key 不带 tag 语法时，必须显式设置。 |
 | `FLASHCLI_TORCH_INDEX` | 自动 | 覆盖 torch wheel index 名（`cu124`/`cu128`/`rocm10.2`）。 |
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | 跳过 `libcublas`/`libcudart` 探测/安装。 |
 | `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | 跳过针对所选 ELF `.so` 的 glibc/libstdc++（`GLIBC_`/`GLIBCXX_`）门禁；Windows 跳过 ELF 检查，`.pyd` 不是 ELF。 |

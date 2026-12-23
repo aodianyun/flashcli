@@ -24,7 +24,7 @@ func stopService(ctx context.Context, env Env, opts Options, out io.Writer) erro
 	if err := waitWSL(ctx, opts); err == nil {
 		_ = wslRoot(ctx, opts, "systemctl", "disable", "--now", opts.ServiceName)
 		_ = wslRoot(ctx, opts, "pkill", "-f", "sleep infinity")
-		_ = writeToWSL(ctx, opts, autostartMarker, []byte("disabled\n"), 0o644)
+		_ = writeToWSL(ctx, opts, autostartMarker, []byte(autostart.EnabledMarker(false)), 0o644)
 	} else {
 		i.printf("warn: WSL is not reachable: %v\n", err)
 	}
@@ -55,7 +55,7 @@ func enableAutostart(ctx context.Context, env Env, opts Options, out io.Writer) 
 	if err := createStartupTask(ctx, opts, &i, false); err != nil {
 		return err
 	}
-	_ = writeToWSL(ctx, opts, autostartMarker, []byte("enabled\n"), 0o644)
+	_ = writeToWSL(ctx, opts, autostartMarker, []byte(autostart.EnabledMarker(true)), 0o644)
 	fmt.Fprintln(out, "Auto-start enabled; FlashServer is not started.")
 	return nil
 }
@@ -72,7 +72,7 @@ func disableAutostart(ctx context.Context, env Env, opts Options, out io.Writer)
 		if err := wslRoot(ctx, opts, "systemctl", "disable", opts.ServiceName); err != nil {
 			firstErr = fmt.Errorf("disable systemd unit: %w", err)
 		} else {
-			_ = writeToWSL(ctx, opts, autostartMarker, []byte("disabled\n"), 0o644)
+			_ = writeToWSL(ctx, opts, autostartMarker, []byte(autostart.EnabledMarker(false)), 0o644)
 		}
 	} else {
 		firstErr = fmt.Errorf("WSL is not reachable: %w", err)
@@ -106,7 +106,7 @@ func startService(ctx context.Context, env Env, opts Options, out io.Writer) err
 	if err := createStartupTask(ctx, opts, &i, true); err != nil {
 		return err
 	}
-	_ = writeToWSL(ctx, opts, autostartMarker, []byte("enabled\n"), 0o644)
+	_ = writeToWSL(ctx, opts, autostartMarker, []byte(autostart.EnabledMarker(true)), 0o644)
 	fmt.Fprintln(out, "FlashServer started and auto-start enabled.")
 	fmt.Fprintln(out, "Console: "+clientAPIURL()+"/")
 	return nil

@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/aodianyun/flashcli/go/internal/autostart"
 	"github.com/aodianyun/flashcli/go/internal/device"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/version"
@@ -445,7 +446,7 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 		if err := createStartupTask(ctx, opts, &i, true); err != nil {
 			return err
 		}
-		if err := writeToWSL(ctx, opts, autostartMarker, []byte("enabled\n"), 0o644); err != nil {
+		if err := writeToWSL(ctx, opts, autostartMarker, []byte(autostart.EnabledMarker(true)), 0o644); err != nil {
 			return err
 		}
 		ensureModelFirewall(ctx, &i)

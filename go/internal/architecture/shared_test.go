@@ -74,3 +74,71 @@ func TestSharedLogicIsNotDuplicatedInFrontends(t *testing.T) {
 		}
 	}
 }
+
+// platformContracts are behaviors with one owning package across the whole Go
+// host. Unlike frontendPatterns, these are not limited to CLI/server callers:
+// installer, Agent, and adapter packages must also call the shared owner.
+var platformContracts = []struct {
+	needle string
+	owner  string
+}{
+	{"/proc/meminfo", "gpu"},
+	{"/sys/fs/cgroup/memory", "gpu"},
+	{"/proc/cpuinfo", "cpustat"},
+	{"/proc/stat", "cpustat"},
+	{"/proc/loadavg", "cpustat"},
+	{"/sys/fs/cgroup/cpu", "cpustat"},
+	{"/proc/sys/kernel/osrelease", "hostinfo"},
+	{"/proc/version", "hostinfo"},
+	{"/etc/flashserver/autostart", "autostart"},
+	{`"flashserver", "autostart"`, "autostart"},
+	{`"enabled\n"`, "autostart"},
+	{`"disabled\n"`, "autostart"},
+	{"gpu.Probe(", "gpu"},
+	{"gpu.ProbeAMD(", "gpu"},
+	{"gpu.DetectAMD(", "gpu"},
+}
+
+func TestSharedPlatformContractsHaveSingleOwner(t *testing.T) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate the test source")
+	}
+	goRoot := filepath.Join(filepath.Dir(file), "..", "..")
+	internalRoot := filepath.Join(goRoot, "internal")
+	err := filepath.WalkDir(internalRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(internalRoot, path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		blob, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		src := string(blob)
+		for _, contract := range platformContracts {
+			ownerPrefix := contract.owner + "/"
+			if relSlash == contract.owner || strings.HasPrefix(relSlash, ownerPrefix) {
+				continue
+			}
+			if strings.Contains(src, contract.needle) {
+				t.Errorf("%s duplicates shared platform contract %q; use internal/%s", path, contract.needle, contract.owner)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk internal packages: %v", err)
+	}
+}

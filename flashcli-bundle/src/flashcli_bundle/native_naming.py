@@ -8,13 +8,8 @@ from pathlib import Path
 
 from flashcli_bundle.runtime_env import (
     RuntimeEnvKey,
-    cuda_runtime_family,
-    host_python_minor,
     parse_variant_key,
-    score_env_key_match,
-    variant_dir_name,
 )
-from flashcli_bundle.runtime.detect import GpuInfo
 
 DEFAULT_NATIVE_LIB = "lib"  # build-time staging only; runtime loads runtime/<env-key>/
 
@@ -92,7 +87,7 @@ class NativeEnvironmentNotSupportedError(RuntimeError):
         wanted: str,
         lib_dir: Path,
         available: list[str],
-        gpu: GpuInfo | None = None,
+        gpu: object | None = None,
     ) -> None:
         self.module_base = module_base
         self.wanted = wanted
@@ -324,54 +319,6 @@ def lib_dir_has_tagged_native_artifacts(lib_dir: Path) -> bool:
     return native_dir_has_tagged_native_artifacts(lib_dir)
 
 
-def host_runtime_env_key(gpu: GpuInfo, *, python_minor: str | None = None) -> RuntimeEnvKey:
-    return parse_variant_key(variant_dir_name(gpu, python_minor=python_minor))
-
-
-def _sm_artifact_compatible(
-    host_sm: str | None, artifact_sm: str | None, allowed_sm: list[str] | None
-) -> bool:
-    if not host_sm or not artifact_sm:
-        return True
-    if artifact_sm == host_sm:
-        return True
-    if allowed_sm:
-        allowed = {str(s).strip() for s in allowed_sm}
-        return host_sm in allowed and artifact_sm in allowed
-    return True
-
-
-def score_native_tag(
-    artifact: ParsedNativeTag,
-    host: RuntimeEnvKey,
-    *,
-    allowed_sm: list[str] | None = None,
-) -> int:
-    if artifact.env_key == host.catalog_name():
-        return 100
-    if artifact.python_minor and artifact.python_minor != host.python_minor:
-        return 0
-    if artifact.os_name and (
-        artifact.os_name != host.os_name or artifact.arch != host.arch
-    ):
-        return 0
-    if (
-        artifact.cuda_tag
-        and host.cuda_tag
-        and artifact.cuda_tag != host.cuda_tag
-        and cuda_runtime_family(artifact.cuda_tag)
-        != cuda_runtime_family(host.cuda_tag)
-    ):
-        return 0
-    if not _sm_artifact_compatible(host.sm, artifact.sm, allowed_sm):
-        return 0
-    try:
-        artifact_env = parse_variant_key(artifact.env_key)
-    except ValueError:
-        return 0
-    return score_env_key_match(artifact_env, host)
-
-
 def _runtime_native_tag(path: Path, env_key: str | None) -> ParsedNativeTag | None:
     """Synthetic metadata for a runtime file; filename tags are not required."""
     module_base = logical_native_module_name(path.name)
@@ -421,35 +368,10 @@ def _pick_best_artifact(
     return ranked[0][1]
 
 
-def select_native_module_for_host(
-    lib_dir: Path,
-    module_base: str,
-    gpu: GpuInfo,
-    *,
-    allowed_sm: list[str] | None = None,
-    python_minor: str | None = None,
-    env_key: str | None = None,
-) -> Path:
-    """Return a file for *module_base* from the already-selected runtime dir."""
-    del allowed_sm, python_minor  # runtime selection already happened in the manifest
-    key = resolve_env_key_for_native_dir(lib_dir, env_key)
-    lookup_key = key or ""
-    arts = list_native_artifacts(lib_dir, env_key=lookup_key).get(module_base, [])
-    if arts:
-        return _pick_best_artifact(arts)
-    raise NativeEnvironmentNotSupportedError(
-        module_base=module_base,
-        wanted=key or lib_dir.name,
-        lib_dir=lib_dir,
-        available=sorted(list_native_artifacts(lib_dir, env_key=lookup_key)),
-        gpu=gpu,
-    )
-
-
 def select_native_module_ranked(
     lib_dir: Path,
     module_base: str,
-    gpu: GpuInfo | None = None,
+    gpu: object | None = None,
     *,
     allowed_sm: list[str] | None = None,
     python_minor: str | None = None,
@@ -463,54 +385,6 @@ def select_native_module_ranked(
     key = resolve_env_key_for_native_dir(lib_dir, env_key)
     arts = list_native_artifacts(lib_dir, env_key=key or "").get(module_base, [])
     return [path for _tag, path in sorted(arts, key=lambda item: item[1].name)]
-
-
-def resolve_native_modules_for_host(
-    bundle_root: Path,
-    gpu: GpuInfo,
-    *,
-    native_dir_rel: str | None = None,
-    native_lib_rel: str | None = None,
-    allowed_sm: list[str] | None = None,
-    required_modules: tuple[str, ...] | None = None,
-    python_minor: str | None = None,
-) -> dict[str, Path]:
-    """Pick one ``.so`` per module present in the runtime cell (or *required_modules*)."""
-    rel = native_dir_rel if native_dir_rel is not None else native_lib_rel
-    native_dir = bundle_native_lib_dir(bundle_root, rel)
-    env_key = resolve_env_key_for_native_dir(native_dir)
-    if not native_dir.is_dir():
-        raise NativeEnvironmentNotSupportedError(
-            module_base="native",
-            wanted=host_runtime_env_key(gpu).catalog_name(),
-            lib_dir=native_dir,
-            available=[],
-            gpu=gpu,
-        )
-    modules = (
-        required_modules
-        if required_modules is not None
-        else discover_native_module_bases(native_dir, env_key=env_key)
-    )
-    if not modules:
-        raise NativeEnvironmentNotSupportedError(
-            module_base="native",
-            wanted=env_key or host_runtime_env_key(gpu).catalog_name(),
-            lib_dir=native_dir,
-            available=[],
-            gpu=gpu,
-        )
-    resolved: dict[str, Path] = {}
-    for base in modules:
-        resolved[base] = select_native_module_for_host(
-            native_dir,
-            base,
-            gpu,
-            allowed_sm=allowed_sm,
-            python_minor=python_minor,
-            env_key=env_key,
-        )
-    return resolved
 
 
 def find_native_so_files(

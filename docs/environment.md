@@ -75,7 +75,7 @@ lives under `~/.flashcli/src` unless overridden.
 | `FLASHCLI_CUDA_TAG` | auto | Override detected CUDA tag (`124`/`128`/`130`) for env-key matching and torch index. |
 | `FLASHCLI_ROCM_TAG` | auto | Override detected AMD ROCm tag (`63`/`102`/...) for env-key matching and torch index. |
 | `FLASHCLI_RUNTIME_ENV_KEY` | auto | Force the selected runtime directory (e.g. `sm120-cu130-linux-x86_64-py312`, `gfx1151-rocm102-linux-x86_64-py312`). Go `run`/`serve` inject the resolved value into the `flashcli_bundle.infer` child as the authoritative runtime cell. |
-| `FLASHCLI_RUNTIME_CUDA_TAG` | auto (internal) | CUDA tag (`124`/`128`/`130`) injected by the Go host into the `flashcli_bundle.infer` child only when the selected runtime is CUDA. Infer uses it for CUDA userland; do not set it manually. |
+| `FLASHCLI_RUNTIME_CUDA_TAG` | auto (internal) | Authoritative CUDA tag (`124`/`128`/`130`) for the host-selected runtime cell. Go `run`/`serve` inject it for CUDA cells, including symbolic v4 fallback keys whose name has no tag syntax; infer uses it to select the torch wheel index and prepare CUDA userland. Normally host-owned; a direct `python -m flashcli_bundle.infer` invocation for a CUDA cell whose key has no tag syntax must set it explicitly. |
 | `FLASHCLI_TORCH_INDEX` | auto | Override torch wheel index name (`cu124`/`cu128`/`rocm10.2`). |
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | Skip `libcublas`/`libcudart` probing/install (host CUDA userland). |
 | `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | Skip host glibc/libstdc++ (`GLIBC_`/`GLIBCXX_`) gate against the selected ELF `.so` (Windows skips the ELF check; `.pyd` files are not ELF). |

@@ -21,7 +21,6 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/nativeexec"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/postpull"
-	"github.com/aodianyun/flashcli/go/internal/preflight"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/ref"
 )
@@ -155,11 +154,11 @@ func runPythonBackend(ctx context.Context, m *manifest.Manifest, root, version, 
 	}
 	timer.mark("runtime")
 
-	// Forward the original argv (ref + flags) to infer, as reexec.py does.
+	// Forward the original argv (ref + flags) to infer.
 	argv := inferexec.BuildArgv(python, capability, args)
 	env := inferexec.BuildEnv(os.Environ(), runtimeID, root, filepath.Dir(filepath.Dir(python)))
 	env = append(env, extraEnv...)
-	env = append(env, runtimeInferEnv(resolveEnvKey(m))...)
+	env = append(env, runtimeInferEnv(m, resolveEnvKey(m))...)
 	if spec := m.EntryFor(capability, variant); spec != nil && spec.Mode != "script" && hf.MTPCheckpoint != "" {
 		env = append(env, "FLASHRT_QWEN36_MTP_CKPT_DIR="+hf.MTPCheckpoint)
 	}
@@ -177,13 +176,13 @@ func runPythonBackend(ctx context.Context, m *manifest.Manifest, root, version, 
 // runtimeInferEnv is the host-owned runtime selection contract for the infer
 // child. Symbolic v4 fallback keys have no CUDA syntax, so the host also
 // injects the probe-derived CUDA tag when the selected environment is CUDA.
-func runtimeInferEnv(envKey string) []string {
+func runtimeInferEnv(m *manifest.Manifest, envKey string) []string {
 	envKey = strings.TrimSpace(envKey)
 	if envKey == "" {
 		return nil
 	}
 	out := []string{"FLASHCLI_RUNTIME_ENV_KEY=" + envKey}
-	if cudaTag := preflight.RuntimeCudaTag(envKey); cudaTag != "" {
+	if cudaTag := m.RuntimeCudaTag(envKey); cudaTag != "" {
 		out = append(out, "FLASHCLI_RUNTIME_CUDA_TAG="+cudaTag)
 	}
 	return out

@@ -420,9 +420,11 @@ func TestTorchIndexForRuntime(t *testing.T) {
 
 func TestGPUInfoFromDevices(t *testing.T) {
 	t.Setenv("FLASHCLI_CUDA_TAG", "")
-	ctx := context.Background()
+	if got := GPUInfoFromDevices(nil); got != nil {
+		t.Fatalf("empty inventory info = %+v, want nil", got)
+	}
 
-	info := gpuInfoFromDevices(ctx, []gpu.Device{{
+	info := GPUInfoFromDevices([]gpu.Device{{
 		Vendor: "nvidia", Kind: "cuda", Name: "NVIDIA Test GPU", Accel: "120",
 		RuntimeTag: "130", CUDARaw: "13.1", DriverVersion: "999.1",
 	}})
@@ -434,7 +436,7 @@ func TestGPUInfoFromDevices(t *testing.T) {
 	}
 
 	// Without an NVML tag the raw CUDA version is mapped to the tag.
-	info = gpuInfoFromDevices(ctx, []gpu.Device{{
+	info = GPUInfoFromDevices([]gpu.Device{{
 		Vendor: "nvidia", Kind: "cuda", Name: "RAW GPU", CUDARaw: "13.0",
 	}})
 	if info == nil || info.CudaTag != "130" || info.CUDARaw != "13.0" {
@@ -443,14 +445,14 @@ func TestGPUInfoFromDevices(t *testing.T) {
 
 	// Tag override still wins, and ComputeCap is the fallback SM source.
 	t.Setenv("FLASHCLI_CUDA_TAG", "cu124")
-	info = gpuInfoFromDevices(ctx, []gpu.Device{{
+	info = GPUInfoFromDevices([]gpu.Device{{
 		Vendor: "nvidia", Kind: "cuda", Name: "Fallback GPU", ComputeCap: "12.0",
 	}})
 	if info == nil || info.SM != "120" || info.CudaTag != "124" || info.CUDARaw != "" {
 		t.Fatalf("override info = %+v", info)
 	}
 
-	info = gpuInfoFromDevices(ctx, []gpu.Device{{
+	info = GPUInfoFromDevices([]gpu.Device{{
 		Vendor: "amd", Kind: "rocm", Name: "Radeon", Accel: "gfx1151",
 		RuntimeTag: "102", DriverVersion: "6.0", UnifiedMemory: true,
 	}})
@@ -492,6 +494,36 @@ func TestRuntimeCudaTagFromCanonicalEnvKeys(t *testing.T) {
 	} {
 		if got := RuntimeCudaTag(key); got != want {
 			t.Errorf("RuntimeCudaTag(%q) = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestRuntimeCudaTagForSymbolicFallbackMetadata(t *testing.T) {
+	nvidiaMatch := map[string]any{
+		"vendor":     "nvidia",
+		"cuda":       []any{"130"},
+		"os":         "linux",
+		"arch":       "x86_64",
+		"python_abi": "312",
+	}
+	for _, key := range []string{
+		"shared-nvidia",
+		"shared-nvidia-linux-x86_64",
+		"nvidia-sm120-cu130",
+	} {
+		if got := RuntimeCudaTagFor(key, nvidiaMatch); got != "130" {
+			t.Errorf("RuntimeCudaTagFor(%q, nvidia match) = %q, want 130", key, got)
+		}
+	}
+	cpuMatch := map[string]any{
+		"vendor":     "cpu",
+		"os":         "linux",
+		"arch":       "x86_64",
+		"python_abi": "312",
+	}
+	for _, key := range []string{"shared-cpu", "shared-cpu-linux-x86_64"} {
+		if got := RuntimeCudaTagFor(key, cpuMatch); got != "" {
+			t.Errorf("RuntimeCudaTagFor(%q, cpu match) = %q, want empty", key, got)
 		}
 	}
 }

@@ -315,7 +315,7 @@ Any behavior needed by both `go/internal/cli` and `go/internal/server` **must be
 | Host CPU / memory probes | `cpustat.*` (CPU model, cores, frequency, counters, load averages, cgroup quota), `gpu.HostMemory` |
 | Host metadata / autostart state | `hostinfo.KernelRelease`/`IsWSL`, `autostart.*` (marker/start-once paths, read/write/status) |
 | Device identity facts | `device.HostFacts`, `device.HostFactsForTarget`, `device.Resolve` |
-| Infer runtime selection | Go `preflight` resolves the cell; host injects `FLASHCLI_RUNTIME_ENV_KEY` (+ `FLASHCLI_RUNTIME_CUDA_TAG` for CUDA); `flashcli_bundle.infer` validates only |
+| Infer runtime selection | Go `preflight` resolves the cell; host injects `FLASHCLI_RUNTIME_ENV_KEY` (+ `FLASHCLI_RUNTIME_CUDA_TAG` for CUDA); `flashcli_bundle` contains no GPU probe or runtime-cell selector and only validates/consumes the host choice |
 | System requirements | `host.EnsureSystemRequirements` |
 
 Before adding code, search for an existing shared function; if the behavior is missing, add it to the shared package first. `go test ./internal/architecture/...` fails on the mechanical re-introductions (direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` and low-level `gpu.Probe*`, `/proc` CPU/kernel reads, hardcoded autostart markers, log-name `NewReplacer`, `filepath.Walk*`, `.flashcli_download.incomplete`). Full rules: [docs/architecture.md → Shared host and service modules](docs/architecture.md#shared-host-and-service-modules-cli--flashserver).

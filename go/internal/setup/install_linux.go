@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/autostart"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 )
 
@@ -230,7 +231,7 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 			return err
 		}
 	}
-	_ = os.WriteFile(autostartMarker, []byte("enabled\n"), 0o644)
+	_ = autostart.WriteEnabled(autostartMarker, true)
 	if opts.DryRun {
 		return nil
 	}

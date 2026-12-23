@@ -32,9 +32,9 @@ type Service struct {
 	// tests inject explicit values to run both platform contracts on one host.
 	HostOS   string
 	HostArch string
-	// Stdin is given to install commands. The CLI passes its own stdin so a
-	// script may prompt; the daemon leaves it nil (child gets the null device)
-	// so an unattended install can never block on input.
+	// Stdin is given to install commands for callers that allow interactive
+	// scripts. The daemon leaves it nil (child gets the null device) so an
+	// unattended install can never block on input.
 	Stdin    io.Reader
 	Registry *Registry
 	Prepare  func(ctx context.Context, modelID, ref string) error
@@ -47,14 +47,15 @@ type Service struct {
 	// to a FlashHub bundle ref. It must resolve; an unknown model is an error.
 	Resolve func(context.Context, string) (string, error)
 	// DeviceID supplies the device id that scopes the shared model alias cache.
-	// The daemon passes its derived id; the CLI falls back to FLASHCLI_DEVICE_ID.
+	// The daemon passes its derived id; standalone construction defaults to
+	// device.HostID (which honors FLASHCLI_DEVICE_ID).
 	DeviceID func(context.Context) string
 	// GatewayBaseURL is what setup scripts receive as {base_url}. Apps call the
 	// flashserver OpenAI gateway; they never receive a model's child endpoint.
 	// Empty uses http://127.0.0.1:8790/v1.
 	GatewayBaseURL string
 	// ConfirmSetup asks the local user before running a setup script. The daemon
-	// leaves it nil (the client sends confirmed script keys); the CLI prompts.
+	// leaves it nil because clients send already-confirmed script keys.
 	ConfirmSetup func(SetupScript) bool
 	Now          func() time.Time
 	// PrepareTimeout bounds one model preparation stage. It no longer starts a
@@ -416,9 +417,9 @@ func (s *Service) Install(ctx context.Context, rawRef string, opts InstallOption
 	return res, nil
 }
 
-// applySetupScripts runs setup scripts after activation. For the CLI,
-// ConfirmSetup prompts for each manifest script; the daemon passes the
-// already-confirmed keys. A failure is logged and stops the remaining scripts.
+// applySetupScripts runs setup scripts after activation. Interactive callers
+// provide ConfirmSetup; the daemon passes already-confirmed keys. A failure is
+// logged and stops the remaining scripts.
 func (s *Service) applySetupScripts(ctx context.Context, key string, st *AppState, setup SetupOptions, m *Manifest) {
 	// A restore (no explicit selection; the daemon has no terminal) replays the
 	// pinned definitions from the last confirmed run. The scripts need the new

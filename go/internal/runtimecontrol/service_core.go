@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -166,11 +164,9 @@ func (a *systemdCore) Autostart(ctx context.Context) (bool, error) {
 
 func (a *systemdCore) SetAutostart(ctx context.Context, enabled bool) error {
 	action := "disable"
-	marker := "disabled\n"
 	taskFlag := "/DISABLE"
 	if enabled {
 		action = "enable"
-		marker = "enabled\n"
 		taskFlag = "/ENABLE"
 	}
 	if out := a.run(ctx, "systemctl", action, a.service); out.Err != nil {
@@ -182,15 +178,14 @@ func (a *systemdCore) SetAutostart(ctx context.Context, enabled bool) error {
 		}
 		// The marker only feeds /api/v1/system; a failure here must not undo a
 		// successful systemd change.
+		marker := strings.TrimSuffix(autostart.EnabledMarker(enabled), "\n")
 		_ = a.run(ctx, "sh", "-c", "mkdir -p "+path.Dir(autostart.LinuxMarkerPath)+
-			" && printf '%s\\n' "+strings.TrimSuffix(marker, "\n")+" > "+autostart.LinuxMarkerPath)
+			" && printf '%s\\n' '"+marker+"' > "+autostart.LinuxMarkerPath)
 		return nil
 	}
 	// The marker only feeds /api/v1/system; a failure here must not undo a
 	// successful systemd change.
-	if err := os.MkdirAll(filepath.Dir(a.markerPath), 0o755); err == nil {
-		_ = os.WriteFile(a.markerPath, []byte(marker), 0o644)
-	}
+	_ = autostart.WriteEnabled(a.markerPath, enabled)
 	return nil
 }
 

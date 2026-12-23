@@ -1,5 +1,5 @@
 // Package inferexec builds the argv/env for the bundle infer process and
-// re-execs into it. Mirrors src/flashcli/runtime/reexec.py.
+// re-execs into it.
 package inferexec
 
 import (
@@ -57,6 +57,7 @@ var strippedEnvKeys = map[string]bool{
 	"HF_DATASETS_OFFLINE":           true,
 	"FLASHCLI_IN_BUNDLE_VENV":       true,
 	"FLASHCLI_RUNTIME_ID":           true,
+	"FLASHCLI_RUNTIME_ENV_KEY":      true,
 	"FLASHCLI_RUNTIME_CUDA_TAG":     true,
 	"FLASHCLI_BUNDLE_ROOT":          true,
 	"FLASHCLI_STARTUP_T0_MS":        true,

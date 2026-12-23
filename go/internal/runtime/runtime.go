@@ -1,7 +1,5 @@
-// Package runtime tracks per-bundle runtime identity and the bundle venv.
-//
-// Mirrors src/flashcli/bundle/runtime_id.py + marker.py + runtime/bundle_venv.py
-// enough for the Go host to re-exec into “flashcli_bundle.infer“.
+// Package runtime tracks per-bundle runtime identity and the bundle venv
+// used when the Go host re-execs into flashcli_bundle.infer.
 package runtime
 
 import (

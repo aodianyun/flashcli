@@ -1,7 +1,6 @@
 // Package pythonprovision resolves (and optionally installs) the interpreter a
-// bundle needs, mirroring src/flashcli/bundle/python_install.py:
-// env override -> provisioned standalone -> system python -> auto-install from
-// a Gitee or GitHub python-build-standalone release.
+// bundle needs: env override -> provisioned standalone -> system python ->
+// auto-install from a Gitee or GitHub python-build-standalone release.
 package pythonprovision
 
 import (

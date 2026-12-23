@@ -7,8 +7,6 @@ import re
 import sys
 from dataclasses import dataclass
 
-from flashcli_bundle.runtime.detect import GpuInfo
-
 _PY_SUFFIX_RE = re.compile(r"^py(3\d{2})$")
 
 
@@ -42,20 +40,6 @@ class RuntimeEnvKey:
 def host_python_minor() -> str:
     """Two-digit minor for catalog keys: 3.10 -> '310', 3.12 -> '312'."""
     return f"{sys.version_info.major}{sys.version_info.minor:02d}"
-
-
-def variant_dir_name(gpu: GpuInfo, *, python_minor: str | None = None) -> str:
-    """Environment key for this machine (NVIDIA; includes ``-pyNNN``)."""
-    py = python_minor if python_minor is not None else host_python_minor()
-    platform_tail = f"sm{gpu.sm}-cu{gpu.cuda_tag}"
-    return RuntimeEnvKey(
-        platform_tail=platform_tail,
-        os_name=gpu.os_name,
-        arch=gpu.arch,
-        python_minor=py,
-        sm=gpu.sm,
-        cuda_tag=gpu.cuda_tag,
-    ).catalog_name()
 
 
 def parse_variant_key(name: str) -> RuntimeEnvKey:
@@ -93,18 +77,22 @@ def key_has_python_tag(name: str) -> bool:
 def runtime_cuda_tag(env_key: str | None = None) -> str:
     """CUDA tag for the host-selected cell.
 
-    Canonical CUDA cells carry the tag (``sm...-cu130-...``); canonical
-    non-CUDA cells return empty. Symbolic v4 fallback cells such as
-    ``shared-nvidia`` carry no syntax, so the Go host injects the authorized
-    tag as FLASHCLI_RUNTIME_CUDA_TAG. No GPU probe happens here.
+    The Go host injects FLASHCLI_RUNTIME_CUDA_TAG for every selected CUDA
+    cell, including symbolic fallback names and keys whose tag cannot be parsed
+    from the name. That value is authoritative when present. Direct callers
+    without it may still pass a canonical CUDA key (``sm...-cu130-...``); other
+    keys carry no CUDA tag. No GPU probe happens here.
     """
     key = (env_key or os.environ.get("FLASHCLI_RUNTIME_ENV_KEY", "")).strip()
+    injected = os.environ.get("FLASHCLI_RUNTIME_CUDA_TAG", "").strip()
+    if injected:
+        return injected.lstrip("cuCU")
     if key:
         try:
             return parse_variant_key(key).cuda_tag or ""
         except ValueError:
             pass
-    return os.environ.get("FLASHCLI_RUNTIME_CUDA_TAG", "").strip()
+    return ""
 
 
 def env_key_is_cuda(name: str) -> bool:
@@ -120,58 +108,3 @@ def cuda_runtime_family(cuda_tag: str) -> str:
     if tag.startswith("12") or tag in ("124", "128", "120"):
         return "12"
     return tag[:2] if len(tag) >= 2 else tag
-
-
-def score_env_key_match(artifact: RuntimeEnvKey, host: RuntimeEnvKey) -> int:
-    """Rank manifest ``runtime`` keys against this machine (higher = better)."""
-    if artifact.python_minor != host.python_minor:
-        return 0
-    if artifact.os_name != host.os_name or artifact.arch != host.arch:
-        return 0
-
-    score = 20
-    if artifact.platform_tail == host.platform_tail:
-        score += 15
-        return score
-
-    if artifact.sm and host.sm:
-        if artifact.sm == host.sm:
-            score += 10
-        else:
-            score += 6
-    if artifact.cuda_tag and host.cuda_tag:
-        if artifact.cuda_tag == host.cuda_tag:
-            score += 5
-        elif cuda_runtime_family(artifact.cuda_tag) == cuda_runtime_family(host.cuda_tag):
-            score += 3
-    elif artifact.platform_tail == host.platform_tail:
-        score += 10
-    return score
-
-
-def resolve_runtime_env_key(
-    runtime_map: dict[str, str],
-    host_key: str,
-) -> str | None:
-    """Pick the best ``runtime`` map key for *host_key* (exact or fuzzy)."""
-    override = os.environ.get("FLASHCLI_RUNTIME_ENV_KEY", "").strip()
-    if override and override in runtime_map:
-        return override
-    if host_key in runtime_map:
-        return host_key
-    try:
-        host = parse_variant_key(host_key)
-    except ValueError:
-        return None
-    best_key: str | None = None
-    best_score = 0
-    for key in runtime_map:
-        try:
-            artifact = parse_variant_key(key)
-        except ValueError:
-            continue
-        score = score_env_key_match(artifact, host)
-        if score > best_score:
-            best_score = score
-            best_key = key
-    return best_key if best_score > 0 else None
