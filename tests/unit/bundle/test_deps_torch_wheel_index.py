@@ -64,6 +64,24 @@ def test_resolve_torch_index_url_cu128() -> None:
     assert "cu128" in url
 
 
+def test_torch_index_urls_for_cpu_and_rocm(monkeypatch) -> None:
+    from flashcli_bundle.runtime.detect import torch_index_url
+
+    monkeypatch.setenv("FLASHCLI_NO_MIRROR", "1")
+    assert torch_index_url("cpu") == "https://download.pytorch.org/whl/cpu"
+    assert torch_index_url("rocm7.0") == "https://download.pytorch.org/whl/rocm7.0"
+    assert torch_index_url("rocm102") == "https://download.pytorch.org/whl/rocm10.2"
+    assert torch_index_url("128") == "https://download.pytorch.org/whl/cu128"
+    assert torch_index_url("https://example.test/whl/custom") == "https://example.test/whl/custom"
+    assert resolve_torch_index_url("cpu") == "https://download.pytorch.org/whl/cpu"
+    assert resolve_torch_index_url("rocm7.0") == "https://download.pytorch.org/whl/rocm7.0"
+    assert resolve_torch_index_url("128") == "https://download.pytorch.org/whl/cu128"
+    monkeypatch.setenv("FLASHCLI_USE_MIRROR", "1")
+    monkeypatch.delenv("FLASHCLI_NO_MIRROR", raising=False)
+    assert resolve_torch_index_url("128").endswith("/cu128/")
+    assert resolve_torch_index_url("rocm7.0") == "https://download.pytorch.org/whl/rocm7.0"
+
+
 def test_torch_index_pip_args_uses_pypi_primary(monkeypatch) -> None:
     from flashcli_bundle.infer.deps import _torch_index_pip_args
 
