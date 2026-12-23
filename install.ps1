@@ -71,14 +71,44 @@ function Test-UnderDir([string]$Path, [string]$Parent) {
     $q = [IO.Path]::GetFullPath($Parent).TrimEnd("\") + "\"
     return $p.StartsWith($q, [StringComparison]::OrdinalIgnoreCase)
 }
+function Test-BroadRoot([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd("\")
+    $root = [IO.Path]::GetPathRoot($full).TrimEnd("\")
+    if (-not $root -or $full -ieq $root) { return $true }
+    $protected = @(
+        $env:USERPROFILE,
+        $env:LOCALAPPDATA,
+        $env:APPDATA,
+        $env:ProgramFiles,
+        ${env:ProgramFiles(x86)},
+        $env:ProgramData,
+        $env:SystemRoot
+    )
+    foreach ($dir in $protected) {
+        if (-not $dir) { continue }
+        $resolved = [IO.Path]::GetFullPath($dir).TrimEnd("\")
+        if ($full -ieq $resolved) { return $true }
+        # Also reject ancestors such as C:\Users or C:\Program Files parents.
+        if (Test-UnderDir $resolved $full) { return $true }
+    }
+    return $false
+}
+foreach ($candidate in @($InstallDir, $HomeDir)) {
+    if (Test-BroadRoot $candidate) {
+        Fail "refusing unsafe standalone path '$candidate'; choose a dedicated directory such as '$LocalAppData\flashcli'"
+    }
+}
 if ($serverHome -and ((Test-UnderDir $InstallDir $serverHome) -or (Test-UnderDir $serverHome $InstallDir))) {
     Fail "install root '$InstallDir' overlaps the native flashserver data directory '$serverHome'"
 }
-if ($HomeDir -eq $serverHome -or (Test-UnderDir $HomeDir $serverHome)) {
+if ($serverHome -and ((Test-UnderDir $HomeDir $serverHome) -or (Test-UnderDir $serverHome $HomeDir))) {
     Fail "home directory '$HomeDir' overlaps the native flashserver data directory '$serverHome'"
 }
-if ((Test-UnderDir $InstallDir $serverPrefix) -or (Test-UnderDir $HomeDir $serverPrefix)) {
+if ((Test-UnderDir $InstallDir $serverPrefix) -or (Test-UnderDir $serverPrefix $InstallDir) -or (Test-UnderDir $HomeDir $serverPrefix) -or (Test-UnderDir $serverPrefix $HomeDir)) {
     Fail "refusing to install into the native flashserver program directory '$serverPrefix'"
+}
+if ($HomeDir -ne $InstallDir -and (Test-UnderDir $InstallDir $HomeDir)) {
+    Fail "the standalone data home '$HomeDir' must not contain the install root '$InstallDir'"
 }
 
 if (Test-Path -LiteralPath (Join-Path $BinDir "flashcli.exe")) {
@@ -222,6 +252,8 @@ try {
             "FLASHCLI_GIT_PROXY=$gitProxy"
         ) -join "`n"
         [IO.File]::WriteAllText((Join-Path $HomeDir "mirror.env"), $mirrorEnv + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    } elseif ($Github) {
+        Remove-Item -LiteralPath (Join-Path $HomeDir "mirror.env") -Force -ErrorAction SilentlyContinue
     }
 
     $marker = [ordered]@{

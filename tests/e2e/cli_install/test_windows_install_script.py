@@ -96,3 +96,33 @@ def test_install_ps1_rejects_legacy_config_home_overlap(
     assert proc.returncode != 0
     assert "overlaps" in (proc.stdout + proc.stderr).lower()
     assert not (server_home / "flashcli" / "bin" / "flashcli.exe").exists()
+
+
+def test_install_ps1_rejects_data_home_containing_server_home(
+    lc: Lifecycle, artifacts: dict[str, object]
+) -> None:
+    wheel1 = str(artifacts["wheel1"])
+    prepare_release(lc, TEST_VERSION_1, Path(artifacts["v1"]), {wheel1: b"wheel-one"})
+    parent = lc.make_dir(lc.work / "shared-data-parent")
+    server_home = lc.make_dir(parent / "native-server-home")
+    state = lc.make_dir(lc.localappdata / "flashcli-desktop")
+    (state / "server-home.txt").write_text(str(server_home), encoding="utf-8")
+    root = lc.work / "separate-install-root"
+    with serve_release(lc.releases) as base:
+        proc = lc.install(base, TEST_VERSION_1, install_dir=root, home_dir=parent)
+    assert proc.returncode != 0
+    assert "overlaps" in (proc.stdout + proc.stderr).lower()
+    assert not (root / "bin" / "flashcli.exe").exists()
+
+
+def test_install_ps1_rejects_broad_localappdata_home(
+    lc: Lifecycle, artifacts: dict[str, object]
+) -> None:
+    wheel1 = str(artifacts["wheel1"])
+    prepare_release(lc, TEST_VERSION_1, Path(artifacts["v1"]), {wheel1: b"wheel-one"})
+    root = lc.work / "broad-home-install-root"
+    with serve_release(lc.releases) as base:
+        proc = lc.install(base, TEST_VERSION_1, install_dir=root, home_dir=lc.localappdata)
+    assert proc.returncode != 0
+    assert "unsafe standalone path" in (proc.stdout + proc.stderr).lower()
+    assert not (root / "bin" / "flashcli.exe").exists()

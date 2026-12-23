@@ -59,6 +59,14 @@ func runUninstall(out interface{ Write([]byte) (int, error) }, purge bool) error
 		if strings.TrimSpace(home) == "" {
 			home = paths.Home()
 		}
+		if purge {
+			if err := validateStandalonePurgePaths(root, home); err != nil {
+				return err
+			}
+		}
+	}
+	if legacy && purge {
+		return errors.New("purge requires an installer-managed standalone installation marker; run uninstall for an unmarked legacy binary")
 	}
 	// Remove only the standalone CLI's own PATH link/entry. Installer-managed
 	// flashserver directories never contain this marker.
@@ -95,4 +103,32 @@ func removeEmptyDir(dir string) {
 		return
 	}
 	_ = os.Remove(dir)
+}
+
+// standaloneDataEntries are the only children a standalone install owns inside
+// its data home. Purging a home that is also the install root removes these
+// entries rather than recursively deleting a possibly shared directory.
+var standaloneDataEntries = []string{
+	"lib", "bundles", "models", "runtimes", "cache", "tools", "logs",
+	"src", "python", "setup-cache", "flashserver",
+}
+
+var standaloneEnvFiles = []string{
+	"mirror.env", "install.env", "python-runtime.env", "runtime.lock",
+}
+
+func removeStandaloneDataEntries(home string) error {
+	var firstErr error
+	for _, name := range standaloneDataEntries {
+		if err := os.RemoveAll(filepath.Join(home, name)); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	for _, name := range standaloneEnvFiles {
+		p := filepath.Join(home, name)
+		if err := os.RemoveAll(p); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }

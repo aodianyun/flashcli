@@ -47,6 +47,10 @@ func Load(path string) (*Marker, error) {
 	if m.Owner != OwnerStandalone {
 		return nil, errors.New("not a standalone flashcli installation marker")
 	}
+	if (m.InstallRoot != "" && !filepath.IsAbs(m.InstallRoot)) ||
+		(m.HomeDir != "" && !filepath.IsAbs(m.HomeDir)) {
+		return nil, errors.New("standalone flashcli installation marker paths must be absolute")
+	}
 	return &m, nil
 }
 
@@ -80,7 +84,7 @@ func Save(path string, m Marker) error {
 // valid standalone marker next to exe.
 func MarkerDirHome(exe string) string {
 	m, err := Load(Path(exe))
-	if err != nil || strings.TrimSpace(m.HomeDir) == "" {
+	if err != nil || strings.TrimSpace(m.HomeDir) == "" || !filepath.IsAbs(m.HomeDir) {
 		return ""
 	}
 	return filepath.Clean(m.HomeDir)

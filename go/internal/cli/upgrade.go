@@ -62,6 +62,7 @@ func upgradeCmd() *cobra.Command {
 			if target == "" {
 				target = exe
 			}
+			sameTarget := sameInstallPath(exe, target)
 
 			if check {
 				latest := targetVersion
@@ -84,7 +85,11 @@ func upgradeCmd() *cobra.Command {
 			var sums map[string]string
 			markerPath := installmeta.Path(exe)
 			marker, markerErr := installmeta.Load(markerPath)
+			if markerErr != nil && !os.IsNotExist(markerErr) {
+				return fmt.Errorf("invalid install marker %s: %w (reinstall with the installer before upgrading)", markerPath, markerErr)
+			}
 			standaloneMarker := markerErr == nil
+			standaloneCurrent := standaloneMarker && sameTarget
 			if url == "" {
 				if ver == "" {
 					var err error
@@ -95,17 +100,20 @@ func upgradeCmd() *cobra.Command {
 				}
 				asset = selfupdate.AssetName(goruntime.GOOS, goruntime.GOARCH)
 				url = selfupdate.ReleaseURL(base, ver, asset)
-				if want == "" || standaloneMarker {
+				if (want == "" && !insecure) || standaloneCurrent {
 					sumsURL := selfupdate.ReleaseURL(base, ver, checksumsAsset)
 					blob, err := selfupdate.Download(ctx, client, sumsURL)
 					if err != nil {
+						if standaloneCurrent {
+							return fmt.Errorf("could not download checksum manifest needed to update the bundled wheel: %w", err)
+						}
 						return fmt.Errorf("%w (pass --sha256 or --insecure to override)", err)
 					}
 					sums = selfupdate.ParseChecksums(string(blob))
 					if want == "" {
 						want = sums[asset]
 					}
-					if want == "" {
+					if want == "" && !insecure {
 						return fmt.Errorf("%s not found in %s", asset, sumsURL)
 					}
 				}
@@ -123,7 +131,7 @@ func upgradeCmd() *cobra.Command {
 				return errors.New("refusing to install without a checksum (pass --sha256 or --insecure)")
 			}
 			wheelName, wheelData := "", []byte(nil)
-			if fromRelease && standaloneMarker && sums != nil {
+			if fromRelease && standaloneCurrent && sums != nil {
 				wheelName = selectWheelAsset(sums)
 				if wheelName != "" {
 					wheelURL := selfupdate.ReleaseURL(base, ver, wheelName)
@@ -136,17 +144,31 @@ func upgradeCmd() *cobra.Command {
 					}
 				}
 			}
+			var previousBinary []byte
+			if standaloneCurrent {
+				previousBinary, _ = os.ReadFile(target)
+			}
 			if err := selfupdate.Replace(target, data); err != nil {
 				return err
 			}
-			if fromRelease && standaloneMarker {
+			if fromRelease && standaloneCurrent {
 				if wheelName != "" {
 					wheelTarget := filepath.Join(filepath.Dir(target), wheelName)
 					if err := selfupdate.Replace(wheelTarget, wheelData); err != nil {
+						if previousBinary != nil {
+							if rerr := selfupdate.Replace(target, previousBinary); rerr != nil {
+								fmt.Fprintf(cmd.ErrOrStderr(), "warn: restore previous binary: %v\n", rerr)
+							}
+						}
 						return fmt.Errorf("update bundled bundle wheel: %w", err)
 					}
 				}
 				removeOldWheels(filepath.Dir(target), wheelName)
+				if wheelName != "" {
+					if err := venv.DropLocalBundleSpec(); err != nil {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warn: update install.env bundle source: %v\n", err)
+					}
+				}
 				if marker != nil {
 					marker.Version = ver
 					if err := installmeta.Save(markerPath, *marker); err != nil {
@@ -173,6 +195,27 @@ func upgradeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&target, "target", "", "Install path (default: running binary)")
 	cmd.Flags().BoolVar(&insecure, "insecure", false, "Allow installing without a checksum")
 	return cmd
+}
+
+func sameInstallPath(a, b string) bool {
+	aa, err := filepath.Abs(a)
+	if err != nil {
+		return false
+	}
+	bb, err := filepath.Abs(b)
+	if err != nil {
+		return false
+	}
+	if resolved, rerr := filepath.EvalSymlinks(aa); rerr == nil {
+		aa = resolved
+	}
+	if resolved, rerr := filepath.EvalSymlinks(bb); rerr == nil {
+		bb = resolved
+	}
+	if goruntime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
+	}
+	return filepath.Clean(aa) == filepath.Clean(bb)
 }
 
 func selectWheelAsset(sums map[string]string) string {

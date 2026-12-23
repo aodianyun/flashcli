@@ -6,6 +6,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/aodianyun/flashcli/go/internal/installmeta"
 )
@@ -19,8 +20,13 @@ func Home() string {
 		if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
 			exe = resolved
 		}
-		if home := installmeta.MarkerDirHome(exe); home != "" {
-			return home
+		// The marker belongs to the standalone CLI itself; another binary that
+		// happens to share its bin directory must not inherit CLI data state.
+		switch strings.ToLower(filepath.Base(exe)) {
+		case "flashcli", "flashcli.exe":
+			if home := installmeta.MarkerDirHome(exe); home != "" {
+				return home
+			}
 		}
 	}
 	return filepath.Join(userHome(), ".flashcli")
