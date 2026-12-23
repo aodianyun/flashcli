@@ -23,6 +23,12 @@
       "contract/conformance/**",
       "integration/cli/**"
     ],
+    "cli_commands": [
+      "e2e/cli_commands/**"
+    ],
+    "cli_install_matrix": [
+      "e2e/cli_install/**"
+    ],
     "apps": [
       "integration/apps/**"
     ],
@@ -527,6 +533,35 @@
         }
       }
     },
+    "cli_commands": {
+      "description": "Standalone CLI command surface: real-binary help/version/doctor/du/models/bundle/cache/completion commands and clean argument errors.",
+      "platforms": {
+        "linux": {
+          "budget_s": 600,
+          "requires": [
+            "linux",
+            "python",
+            "go",
+            "test_extras"
+          ],
+          "modules": [
+            "cli_commands"
+          ]
+        },
+        "windows": {
+          "budget_s": 600,
+          "requires": [
+            "windows",
+            "python",
+            "go",
+            "test_extras"
+          ],
+          "modules": [
+            "cli_commands"
+          ]
+        }
+      }
+    },
     "desktop": {
       "description": "Desktop module: Linux Rust tests; Windows Rust tests plus real UI Automation acceptance.",
       "platforms": {
@@ -635,6 +670,9 @@
             "e2e/flashhub/**",
             "release/**"
           ],
+          "modules": [
+            "cli_commands"
+          ],
           "build_dev_bins": true,
           "go": true,
           "go_tags": [
@@ -712,7 +750,8 @@
             "e2e/scheduler/test_host_gpu.py"
           ],
           "modules": [
-            "windows"
+            "windows",
+            "cli_commands"
           ],
           "build_dev_bins": true,
           "go": true,
@@ -786,21 +825,45 @@
               "timeout_s": 900,
               "expected_s": 300
             },
-            {
-              "name": "linux-package-amd64",
-              "host_arch": "amd64",
-              "run": [
-                "bash",
-                "tests/release/linux_package.sh",
-                "--all",
-                "--install-smoke"
-              ],
-              "outputs": [
-                "dist/linux-package.json"
-              ],
-              "timeout_s": 1800,
-              "expected_s": 900
-            },
+        {
+          "name": "linux-package-amd64",
+          "host_arch": "amd64",
+          "run": [
+            "bash",
+            "tests/release/linux_package.sh",
+            "--all",
+            "--install-smoke"
+          ],
+          "outputs": [
+            "dist/linux-package.json"
+          ],
+          "timeout_s": 1800,
+          "expected_s": 900
+        },
+        {
+          "name": "cli-install-matrix",
+          "run": [
+            "bash",
+            "tests/release/run_cli_install_matrix.sh"
+          ],
+          "outputs": [
+            "dist/test-reports/cli-install-matrix-linux.xml"
+          ],
+          "timeout_s": 600,
+          "expected_s": 180
+        },
+        {
+          "name": "cli-standalone-linux-smoke",
+          "run": [
+            "{python}",
+            "tests/release/cli_install_smoke_linux.py"
+          ],
+          "outputs": [
+            "dist/cli-install-smoke-linux.json"
+          ],
+          "timeout_s": 900,
+          "expected_s": 300
+        },
             {
               "name": "linux-package-arm64",
               "host_arch": "amd64",
@@ -872,8 +935,8 @@
               "timeout_s": 900,
               "expected_s": 300
             },
-            {
-              "name": "windows-native-setup-go-tests",
+        {
+          "name": "windows-native-setup-go-tests",
               "run": [
                 "powershell",
                 "-ExecutionPolicy",
@@ -884,29 +947,59 @@
               "outputs": [
                 "dist/windows-native-setup-go-tests.json"
               ],
-              "timeout_s": 300,
-              "expected_s": 120
-            },
-            {
-              "name": "windows-installer-ui",
-              "run": [
-                "powershell",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "{root}\\tests\\release\\windows_package.ps1",
-                "-InstallSmoke"
-              ],
-              "outputs": [
-                "dist/windows-package.json",
-                "dist/windows-wsl-package.json",
-                "dist/windows/flashcli-desktop-setup-windows-amd64.exe",
-                "dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe",
-                "dist/windows-embed/flashserver-embed-windows-amd64.zip"
-              ],
-              "timeout_s": 1800,
-              "expected_s": 900
-            }
+          "timeout_s": 300,
+          "expected_s": 120
+        },
+        {
+          "name": "cli-install-matrix",
+          "run": [
+            "powershell",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "{root}\\tests\\release\\run_cli_install_matrix.ps1"
+          ],
+          "outputs": [
+            "dist/test-reports/cli-install-matrix-windows.xml"
+          ],
+          "timeout_s": 600,
+          "expected_s": 180
+        },
+        {
+          "name": "windows-installer-ui",
+          "run": [
+            "powershell",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "{root}\\tests\\release\\windows_package.ps1",
+            "-InstallSmoke"
+          ],
+          "outputs": [
+            "dist/windows-package.json",
+            "dist/windows-wsl-package.json",
+            "dist/windows/flashcli-desktop-setup-windows-amd64.exe",
+            "dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe",
+            "dist/windows-embed/flashserver-embed-windows-amd64.zip"
+          ],
+          "timeout_s": 1800,
+          "expected_s": 900
+        },
+        {
+          "name": "cli-standalone-windows-smoke",
+          "run": [
+            "powershell",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "{root}\\tests\\release\\cli_install_smoke_windows.ps1"
+          ],
+          "outputs": [
+            "dist/cli-install-smoke-windows.json"
+          ],
+          "timeout_s": 1200,
+          "expected_s": 600
+        }
           ]
         }
       }

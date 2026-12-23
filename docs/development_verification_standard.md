@@ -164,8 +164,9 @@ variant, and a missing variant fails preflight with a remediation hint.
 | `runtime` | Linux runtime/install matrix | Windows runtime/venv/uv/provision/cache contract tests; only genuine POSIX root/mode/ELF runtime adapter checks remain Linux-tagged | Runtime changes |
 | `flashrt` | real FlashRT headers and ABI echo | only when Windows FlashRT headers/artifacts exist | Native ABI changes |
 | `desktop` | `cargo test --manifest-path desktop/Cargo.toml` | `cargo test` + real Windows UI Automation acceptance; GPU block required by default | Desktop changes |
+| `cli_commands` | real-binary standalone CLI command-surface smoke | the same command-surface smoke natively on Windows | CLI command changes; also selected by `gate` |
 | `gate` | Linux correctness gate (shared tests, Go `./...`, format, release checks, scheduler GPU block) | native Windows correctness gate (same shared tests and Go `./...` as Linux, Python infer, gateway/scheduler/API tests, fail-closed lanes, Windows GPU block) | Release correctness gate |
-| `install_smoke` | Linux package build + mandatory real install/startup smoke | Windows native+WSL installer/embed build + mandatory clean-VM install, reinstall, and flavor-switch smoke | Release packaging/install acceptance |
+| `install_smoke` | Linux package build + mandatory real install/startup smoke + standalone CLI install/upgrade/uninstall matrix and clean-environment CLI smoke | Windows native+WSL installer/embed build + mandatory clean-VM install, reinstall, and flavor-switch smoke + standalone CLI install/upgrade/uninstall matrix and clean-VM CLI smoke | Release packaging/install acceptance |
 | `release` | Composition of `gate` + `install_smoke`; on Windows the Linux variants run in WSL | Native Windows `gate` + `install_smoke`; default full release runs both platforms | Publish gate and packaging |
 | `bench` | benchmark helpers | benchmark helpers | Manual performance work |
 | `coverage` | all Go packages | the same all-Go-packages coverage run natively on Windows | Coverage review |
@@ -187,6 +188,7 @@ python scripts/test.py flashhub
 python scripts/test.py github
 python scripts/test.py runtime
 python scripts/test.py desktop
+python scripts/test.py cli_commands              # standalone CLI command surface
 python scripts/test.py gate                      # current OS correctness gate
 python scripts/test.py gate --skip-gpu           # waive only declared GPU block
 python scripts/test.py gate --with-wsl           # Windows: native + WSL Linux gate

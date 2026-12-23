@@ -35,6 +35,8 @@ PYTHON_COMMANDS_FOLDED = {
 GO_ONLY_COMMANDS = {
     "version",
     "upgrade",
+    "uninstall",
+    "purge",
     "cache",
     "cache clean",
     "cache prune",
