@@ -1244,11 +1244,11 @@ curl http://127.0.0.1:8790/v1/audio/speech \
 
 ### 6.3 Audio separation
 
-Audio-separation bundles expose a **bundle custom route** through `register_routes`:
+Audio-separation bundles expose a **bundle custom route** through `register_routes`. Any model that separates part of the sound from input audio (dialogue speech/ambience, music vocals/accompaniment, etc., whether the audio is music or anything else) belongs to audio separation and uses the default `voice` / `ambience` stems; the full contract is in [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md).
 
 | Method | Path | Notes | Gateway model selection |
 |---|---|---|---|
-| `POST` | `/v1/audio/separations` | Separate dialogue speech from everything else | `?model=<model>` |
+| `POST` | `/v1/audio/separations` | Separate audio into human voice and everything else | `?model=<model>` |
 
 - A direct `flashcli serve` deployment is the model; the request body has **no** `model` field.
 - Through the flashserver gateway, select the model with the query: `POST /v1/audio/separations?model=<model>`. The gateway resolves the resident, strips the query, and forwards the path and body unchanged.
@@ -1315,8 +1315,8 @@ Rules:
 
 Semantics:
 
-- `voice`: dialogue speech only; no singing, lead vocals, or harmonies.
-- `ambience`: all remaining sound (background music, singing, instruments, room tone, etc.).
+- `voice`: human voice; includes dialogue, narration and similar speech, as well as singing, lead vocals and harmonies in music (each model outputs the voice type it supports).
+- `ambience`: all remaining sound (accompaniment, background music, instruments, room tone, etc.).
 - Both stems come from the same input and must stay time-aligned.
 - Only **requested and successfully produced** stems are returned.
 - Paths are server-local; cross-machine access needs a shared mount.
@@ -1328,7 +1328,7 @@ Semantics:
 | 400 | `invalid_input` | conflicting source field | Zero or multiple input sources |
 | 400 | `unsupported_audio_format` | `file`/`audio_url`/`audio_path` | Non-WAV/MP3 or undecodable |
 | 400 | `unsupported_stem` | `stems` | Stem is not `voice`/`ambience` |
-| 400 | `unsupported_separation_capability` | — | The model cannot distinguish speech from singing |
+| 400 | `unsupported_separation_capability` | — | The model cannot separate human voice from the rest of the sound |
 | 404 | `file_not_found` | `audio_path` | Local input missing/unreadable |
 | 500 | `separation_failed` | — | Inference or encoding failure |
 

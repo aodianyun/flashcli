@@ -41,6 +41,8 @@ Everything else is a convention or recommendation: the `runtime/` directory name
 
 Some model categories have additional serving and packaging rules. A bundle in one of these categories **MUST** also satisfy its category standard; a bundle that does not is not publishable.
 
+**Audio-separation category rule (mandatory):** Any model that separates part of the sound from input audio belongs to the audio-separation category—whether the audio is music or anything else, including dialogue speech/ambience, music vocals/accompaniment, and speech/background music. Such bundles MUST be packaged in engine mode per [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md) and expose `POST /v1/audio/separations` through `register_routes`, using the default `voice`/`ambience` stems. A `voice` stem containing singing (for example in a music vocal-separation model) is a normal scenario and is **not** a reason to omit the route.
+
 | Category | FlashHub tag | Standard | Typical integration |
 |---|---|---|---|
 | LLM | `LLM` | [bundle_llm_standard.md](bundle_llm_standard.md) | engine + capabilities (`ServeEngine.chat`) |
@@ -864,6 +866,7 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 - [ ] No `variants`, `backends`, `entries`, or top-level `runtime`
 - [ ] Native entries: `runtime_abi_version` / `exec_protocol_version` set exactly for the declared `kind`
 - [ ] `flashcli-bundle.json` at publish root
+- [ ] Audio-separation bundles expose `POST /v1/audio/separations` using the default `voice`/`ambience` stems; the route is not omitted because a voice stem contains singing (for example in a music vocal-separation model)
 - [ ] Every Python `entry.*.module` has a matching file and symbol
 - [ ] `python_abi` + `python_dependencies` present for Python entries; any `-py` suffix on an env key matches `python_abi`
 - [ ] Every non-empty `environments.<key>.runtime` directory exists; any native `.so`/`.pyd` files directly inside it match the environment OS, native-only helpers live under `substrate/`, and explicitly loaded DLL dependencies follow the bundle loader (or no native files for a pure-Python root)

@@ -7,8 +7,10 @@
 > **由宿主负责的服务行为。** engine 模式下标准路由、鉴权、推理槽位并发、请求日志、SSE 传输与协议错误转换均由宿主负责，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（英文版：[bundle_serve_protocols.md](bundle_serve_protocols.md)）。本页不重新定义这些行为。
 >
 > **网关模型选择。** 直连 `flashcli serve` 时一个部署就是一个模型，因此请求不带 `model` 字段。多模型 flashserver `/v1` 网关对自定义路径使用查询选择器：`POST /v1/audio/separations?model=<namespace/name:version>`。网关解析常驻模型后**在转发前移除该查询参数**，路径与请求体原样转发。请求体契约不会新增 `model` 字段，响应中也不包含该字段。
+>
+> **分类边界（强制）。** 任何从输入音频中分离出一部分声音的模型都属于音频分离分类——无论音频内容是音乐还是其他：对话人声/环境声、音乐人声/伴奏、语音/背景音乐等。这类 bundle 必须提供 `POST /v1/audio/separations`，并统一使用默认的 `voice` / `ambience` 两条分轨。人声分轨包含歌声（如音乐人声分离模型）是正常场景，**不是**省略该路由或声称不满足 `voice`/`ambience` 语义的理由。
 
-本规范定义音频分离 bundle 的调用契约：将输入录音分离为**对话人声**（`voice`）与**其他所有声音**（`ambience`）的模型。内容覆盖 `POST /v1/audio/separations` 的线格式、音轨语义、响应/错误结构、执行要求与安全限制。
+本规范定义音频分离 bundle 的调用契约：将输入录音分离为**人声**（`voice`）与**其余所有声音**（`ambience`）的模型。音频分离覆盖所有从音频中分离出一部分声音的场景（包括对话人声与环境声、音乐人声与伴奏等）。内容覆盖 `POST /v1/audio/separations` 的线格式、音轨语义、响应/错误结构、执行要求与安全限制。
 
 ```bash
 # 直连部署（一个端点一个模型）
@@ -33,9 +35,9 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 | 输出 | `wav`、`mp3`，直接写入请求指定的服务端本地目录 |
 | 结果 | JSON，返回音轨的服务端本地路径 |
 
-- 一个 bundle 代表**一个分离模型**，调用方不在请求体中选择模型。鼓、贝斯、吉他、钢琴等乐器级分离不属于本版本范围。
+- 一个 bundle 代表**一个分离模型**，调用方不在请求体中选择模型；模型统一使用 `voice` / `ambience` 两条分轨输出。
 - API 仅在**风格上**与 OpenAI 对齐（资源命名、JSON 参数、error 对象），OpenAI 并没有原生音频分离端点；该路径及其字段属于本地扩展，不代表 OpenAI 官方支持。
-- 模型 MUST 提供 §3 定义的语义。仅把通用“人声/伴奏”分离器的输出改名**不构成**符合规范；能力不足时服务必须报告（§7）。
+- 模型 MUST 提供 §3 定义的语义。音乐人声分离模型（人声分轨可包含歌声、主唱与和声）同样属于本分类，按默认 `voice` / `ambience` 提供路由与结果；不得因此不提供 `/v1/audio/separations` 或报告能力不足。
 - 执行是同步的。v1 不定义流式响应，也不定义异步任务或状态轮询。响应中的 `id` 仅标识本次请求，不是任务 ID。
 - 音频分离 bundle 统一以 **engine 模式**打包，并把该路由作为自定义路由提供。宿主通过 `register_routes(app)` 挂载自定义路由，且其优先级高于宿主路由；标准路由仍由宿主提供。bundle 声明该路由占槽（`return [("POST", "/v1/audio/separations")]`），因此宿主会像其他推理路由一样通过共享 gate 串行化它；bundle 仍需自行校验请求、实施自身限制，并遵循 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 描述的宿主鉴权与日志行为。
 
@@ -62,14 +64,14 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 
 | Stem | 名称 | 定义 |
 |---|---|---|
-| `voice` | 对话人声 | 仅包含人类说话：对话、旁白、采访等语音内容。MUST NOT 包含歌曲演唱、主唱或和声。 |
-| `ambience` | 其他声音 | 除对话人声以外的所有声音：背景音乐、歌曲演唱、和声、鼓、贝斯、吉他、钢琴、环境声、机械声、动物声及其他非对话音频。 |
+| `voice` | 人声 | 输入音频中的人声部分：包括对话、旁白、采访等语音，以及音乐中的演唱、主唱、和声等歌唱人声。具体模型按其能力输出对应的人声类型（对话语音模型输出对话人声；音乐人声分离模型输出含歌声的人声轨）。 |
+| `ambience` | 其余声音 | 除 `voice` 以外的所有声音：伴奏、背景音乐、乐器、环境声、机械声、动物声及其他非人声音频。 |
 
 ### 3.1 选择与默认行为
 
 - 不传 `stems` 时，同时生成 `voice` 与 `ambience`，顺序即此顺序。
 - 传入 `stems` 时，只生成请求指定的类型，并按请求顺序返回。
-- 只请求 `voice` 时仅输出对话人声；只请求 `ambience` 时输出其余全部声音。
+- 只请求 `voice` 时仅输出人声；只请求 `ambience` 时输出其余全部声音。
 - 模型 MUST 支持请求中的每一种音轨类型。未知取值返回 `400 unsupported_stem`；类型已定义但模型无能力生成时返回 `400 unsupported_separation_capability`。
 - `ambience` 是通用的“剩余音频”类别，不代表“仅环境氛围声”。
 
@@ -77,13 +79,14 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 
 - `voice` 与 `ambience` MUST 是**同一输入**的两个分离结果。
 - 音轨 MUST 尽可能保持原始时间轴：起始位置、时长、采样率、声道数以及音轨间的同步关系。
-- `voice` MUST NOT 包含歌曲演唱、主唱或和声；`ambience` MUST 包含其余全部声音，且 MUST NOT 对具体乐器分类。
+- `voice` MUST 承载人声（允许语音与歌唱人声）；`ambience` MUST 包含其余全部声音，且 MUST NOT 对具体乐器分类。
 - 只返回确实已生成的请求音轨；部分成功时 MUST NOT 声明 `status: "completed"`。
 
 ### 3.3 模型能力
 
-- 模型 MUST 具备区分对话语音与其他声音的能力。
-- 只能做“人声（说话与演唱）对伴奏”分离的模型，在能够排除演唱与音乐人声之前不满足 `voice` 语义。此时服务 MUST 返回 `unsupported_separation_capability`，不得返回语义错误的音轨。
+- 模型 MUST 具备将输入音频中的人声（按模型能力为对话语音和/或演唱人声）与其余声音分开的能力。
+- 只能做“人声（说话与演唱）对伴奏”分离的音乐人声分离模型（例如 MelBand-Roformer）满足本分类：人声轨（可包含歌声、主唱与和声）作为 `voice`，伴奏/其余声音作为 `ambience`。服务 MUST NOT 因此不提供 `/v1/audio/separations` 路由或返回 `unsupported_separation_capability`。
+- 模型无法分离人声与其余声音时返回 `unsupported_separation_capability`，不得返回语义错误的音轨。
 - 能力 MUST 在请求时校验。禁止静默降级为语义不同的输出。
 
 ---
@@ -342,7 +345,7 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 | 400 | `invalid_input` | 问题来源字段 | 未提供输入来源，或 `file` / `audio_url` / `audio_path` 提供多个 |
 | 400 | `unsupported_audio_format` | `file` / `audio_url` / `audio_path` | 输入不是 WAV/MP3，或无法按声明格式解码 |
 | 400 | `unsupported_stem` | `stems` | 请求的音轨不是 `voice` / `ambience` |
-| 400 | `unsupported_separation_capability` | — | 模型无法满足请求的音轨语义（例如无法排除演唱） |
+| 400 | `unsupported_separation_capability` | — | 模型无法满足请求的音轨语义（例如无法分离人声与其余声音） |
 | 404 | `file_not_found` | `audio_path` | 服务端本地输入文件不存在或不可读 |
 | 500 | `separation_failed` | — | 推理或输出编码失败 |
 
@@ -351,6 +354,7 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 - `message` 为人类可读信息；4xx 的 `type` 为 `invalid_request_error`，5xx 为 `server_error`。
 - `param` 指明问题字段；没有单一字段可归因时省略。
 - 失败的请求 MUST NOT 返回 `status: "completed"`，也不得为未生成的音轨返回路径。
+- 人声分轨包含歌声（如音乐人声分离模型的 `voice`）属于正常场景，不是错误。
 - 该路由由 bundle 自身提供，因此由 bundle 负责按本结构输出错误；宿主的协议错误转换只覆盖宿主挂载的路由。
 
 ---
@@ -375,8 +379,8 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 - 同步请求 MUST 等待所有请求的音轨写入完成后再返回成功。
 - 响应中的每个音轨路径 MUST 是 `output_directory` 的直接子项（`<output_directory>/<stem>.<ext>`）。服务 MUST NOT 自行创建按请求或按任务的子目录；需要隔离的调用方为每个任务传入独立的 `output_directory`，并避免对同一目录发起并发请求。目标文件已存在时允许覆盖。
 - 音频分离受 GPU 约束：宿主 gate 会把声明的路由与其他门控路由串行化。bundle SHOULD 对自身启动的工作在单设备上一次只执行一个推理，并 MUST 实施自身的请求限制。
-- `voice` MUST NOT 包含演唱或和声；`ambience` MUST 包含其余全部声音，且不做乐器级分类。
-- 模型无法满足“对话语音与演唱”区分要求时，必须报告 `unsupported_separation_capability`；不得静默降级并返回语义错误的音轨。
+- `voice` MUST 承载人声（允许语音与歌唱人声）；`ambience` MUST 包含其余全部声音，且不做乐器级分类。
+- 模型无法分离人声与其余声音时，必须报告 `unsupported_separation_capability`；不得静默降级并返回语义错误的音轨。音乐人声分离模型输出含歌声的 `voice` 是正常行为。
 - 模型不支持 `prompt` 时忽略该参数，不得因此返回参数错误。
 
 ---
@@ -404,26 +408,27 @@ curl -X POST "http://gateway:8790/v1/audio/separations?model=aodianyun/audio-sep
 | URL 输入 | 支持 |
 | 服务端本地路径输入 | 支持 |
 | 服务端本地路径输出 | 支持 |
-| 对话人声音轨 `voice` | 支持，取决于模型能力 |
+| 人声音轨 `voice`（含对话语音与演唱人声） | 支持，取决于模型能力 |
 | 剩余声音音轨 `ambience` | 支持，取决于模型能力 |
 | 默认输出两条音轨 | 支持 |
+| 任意音频分离场景（对话人声/环境声、音乐人声/伴奏、语音/背景音乐等） | 支持，统一映射为 `voice` / `ambience` |
 | `prompt` 提示 | 模型具备提示分离能力时支持，否则忽略 |
 | 请求 `model` 字段 | 不提供（由部署的 bundle 或网关选择器决定模型） |
 | 同步执行 | 支持 |
 | 流式执行 | 不支持 |
 | 异步任务/状态轮询 | 不支持 |
 | 视频输入/音轨提取 | 不支持 |
-| 乐器音轨（鼓、贝斯、吉他、钢琴） | 不属于本版本范围 |
 
 ---
 
 ## 11. 一致性检查清单
 
+- [ ] 任意从音频中分离出一部分声音的模型（含音乐人声/伴奏分离、人声轨包含歌声的模型）都提供 `POST /v1/audio/separations`，不因分轨包含歌声而省略路由。
 - [ ] `POST /v1/audio/separations` 同时接受 `multipart/form-data` 与 `application/json`。
 - [ ] 强制 `file` / `audio_url` / `audio_path` 三选一；违规返回 `400 invalid_input` 并给出问题 `param`。
 - [ ] `stems` 默认 `["voice","ambience"]`，支持子集，并按请求顺序返回。
-- [ ] 演唱、主唱与和声不会出现在 `voice` 中；`ambience` 承载其余全部声音。
-- [ ] 模型不具备所需区分能力时返回 `400 unsupported_separation_capability`，而不是错误的音轨。
+- [ ] `voice` 承载人声（允许对话语音与演唱人声）；`ambience` 承载其余全部声音。
+- [ ] 模型不具备所需分离能力时返回 `400 unsupported_separation_capability`，而不是错误的音轨。
 - [ ] 模型不支持 `prompt` 时忽略且不报错；`prompt` 不改变音轨语义。
 - [ ] `output_format` 支持 `wav` 与 `mp3`，默认 `wav`，并与 `output.format` / 音轨 `format` 一致。
 - [ ] 正确使用 `output_directory`，可按需创建，音轨文件直接写入其中且不创建子目录；隔离由调用方通过不同目录控制。

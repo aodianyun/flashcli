@@ -41,6 +41,8 @@
 
 部分模型分类有额外的服务与打包规则。属于这些分类的 bundle **必须**同时满足对应分类规范；不满足则不可发布。
 
+**音频分离分类判定（强制）：** 任何从输入音频中分离出一部分声音的模型都属于「音频分离」分类——无论音频是音乐还是其他，包括对话人声/环境声、音乐人声/伴奏、语音/背景音乐等。这类 bundle 必须按 [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md) 以 engine 模式打包，并通过 `register_routes` 提供 `POST /v1/audio/separations`，统一使用默认的 `voice`/`ambience` 两条分轨。人声分轨包含歌声（如音乐人声分离模型）是正常场景，**不是**省略该路由的理由。
+
 | 分类 | FlashHub tag | 规范 | 常见集成方式 |
 |---|---|---|---|
 | LLM | `LLM` | [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md) | engine + capability（`ServeEngine.chat`） |
@@ -775,6 +777,7 @@ native-only bundle 省略 `-py{PY}`。允许非 NVIDIA platform_tail（如 `gfx9
 - [ ] 无 `variants`、`backends`、`entries`、顶层 `runtime`
 - [ ] native entry：按 `kind` 精确设置 `runtime_abi_version` / `exec_protocol_version`
 - [ ] `flashcli-bundle.json` 位于发布根目录
+- [ ] 音频分离 bundle 提供 `POST /v1/audio/separations`，统一使用默认 `voice`/`ambience` 两条分轨；不得因人声分轨包含歌声（如音乐人声分离模型）而省略路由
 - [ ] 每个 Python `entry.*.module` 都有文件与符号
 - [ ] Python entry 有 `python_abi` + `python_dependencies`；env key 带 `-py` 后缀时必须与 `python_abi` 一致
 - [ ] 每个非空 `environments.<key>.runtime` 目录都存在；直接位于其中的 native `.so`/`.pyd` 扩展名与环境 OS 匹配，native-only 辅助库放在 `substrate/`，显式加载的 DLL 依赖遵循 bundle loader（或纯 Python 根目录没有 native 文件）

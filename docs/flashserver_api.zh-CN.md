@@ -1247,11 +1247,11 @@ curl http://127.0.0.1:8790/v1/audio/speech \
 
 ### 6.3 音频分离
 
-音频分离 bundle 通过 `register_routes` 暴露 **bundle 自定义路由**：
+音频分离 bundle 通过 `register_routes` 暴露 **bundle 自定义路由**。任何从输入音频中分离出一部分声音的模型（对话人声/环境声、音乐人声/伴奏等，无论音频是音乐还是其他）都属于音频分离，统一使用默认的 `voice` / `ambience` 两条分轨；完整契约见 [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md)。
 
 | 方法 | 路径 | 说明 | 网关模型选择 |
 |---|---|---|---|
-| `POST` | `/v1/audio/separations` | 把人声与环境声分离 | `?model=<model>` |
+| `POST` | `/v1/audio/separations` | 把音频分离为人声与其余声音 | `?model=<model>` |
 
 - 直接 `flashcli serve` 部署时，服务即为模型，请求体**没有** `model` 字段。
 - 经 flashserver 网关时，必须用 query 选择模型：`POST /v1/audio/separations?model=<model>`；网关解析 resident、剥离 query 后原样转发路径与 body。
@@ -1320,8 +1320,8 @@ curl http://127.0.0.1:8790/v1/audio/speech \
 
 语义：
 
-- `voice`：仅对话人声；不得包含唱歌、主唱、和声。
-- `ambience`：其余所有声音（背景音乐、唱歌、乐器、环境声等）。
+- `voice`：人声；包括对话、旁白等语音，以及音乐中的演唱、主唱、和声等歌唱人声（模型按其能力输出对应人声类型）。
+- `ambience`：其余所有声音（伴奏、背景音乐、乐器、环境声等）。
 - 两个 stem 来自同一输入，必须时间对齐。
 - 只为**请求且成功生成**的 stem 返回路径。
 - 返回路径是服务器本地路径；跨机器读取需要共享挂载。
@@ -1333,7 +1333,7 @@ curl http://127.0.0.1:8790/v1/audio/speech \
 | 400 | `invalid_input` | 冲突的源字段 | 零个或多个输入源 |
 | 400 | `unsupported_audio_format` | `file`/`audio_url`/`audio_path` | 非 WAV/MP3 或无法解码 |
 | 400 | `unsupported_stem` | `stems` | stem 不是 `voice`/`ambience` |
-| 400 | `unsupported_separation_capability` | — | 模型无法满足语音/唱歌区分 |
+| 400 | `unsupported_separation_capability` | — | 模型无法分离人声与其余声音 |
 | 404 | `file_not_found` | `audio_path` | 本地输入不存在或不可读 |
 | 500 | `separation_failed` | — | 推理或编码失败 |
 
