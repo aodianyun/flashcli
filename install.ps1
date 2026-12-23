@@ -90,7 +90,9 @@ if (Test-Path -LiteralPath (Join-Path $BinDir "flashcli.exe")) {
 
 New-Item -ItemType Directory -Force -Path $InstallDir, $BinDir, $HomeDir | Out-Null
 
-$useGitee = ($Mirror -or $Gitee) -and -not $Github
+$envMirrorText = ("" + $env:FLASHCLI_USE_MIRROR).Trim().ToLowerInvariant()
+$envMirror = $envMirrorText -in @("1", "true", "yes", "on")
+$useGitee = ($Mirror -or $Gitee -or $envMirror) -and -not $Github
 if ($useGitee) {
     $ghBase = "https://gitee.com/aodiansoft/flashcli/releases/download"
     $altBase = "https://github.com/aodianyun/flashcli/releases/download"
@@ -206,7 +208,7 @@ try {
         "FLASHCLI_INSTALL_REF=v$Version"
     ) -join "`n"
     [IO.File]::WriteAllText((Join-Path $HomeDir "install.env"), $installEnv + "`n", (New-Object System.Text.UTF8Encoding($false)))
-    if ($Mirror -or $Gitee) {
+    if ($useGitee) {
         $pip = if ($env:PIP_INDEX_URL) { $env:PIP_INDEX_URL } else { "https://mirrors.aliyun.com/pypi/simple/" }
         $hostName = if ($env:PIP_TRUSTED_HOST) { $env:PIP_TRUSTED_HOST } else { "mirrors.aliyun.com" }
         $hf = if ($env:HF_ENDPOINT) { $env:HF_ENDPOINT } else { "https://hf-mirror.com" }

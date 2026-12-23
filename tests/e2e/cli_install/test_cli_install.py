@@ -120,6 +120,29 @@ def test_install_directory_combinations(
     assert "FLASHCLI_USE_MIRROR=1" in (expected_home / "mirror.env").read_text(encoding="utf-8")
 
 
+def test_install_reads_mirror_mode_from_environment(
+    lc: Lifecycle, artifacts: dict[str, object]
+) -> None:
+    wheel1 = str(artifacts["wheel1"])
+    prepare_release(lc, V1, Path(artifacts["v1"]), {wheel1: b"wheel-one"})
+    root = lc.work / "env-mirror-root"
+    home = lc.work / "env-mirror-home"
+    with serve_release(lc.releases) as base:
+        proc = lc.install(
+            base,
+            V1,
+            install_dir=root,
+            home_dir=home,
+            mirror=False,
+            extra_env={"FLASHCLI_USE_MIRROR": "true"},
+        )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert lc.version(lc.binary(root)) == V1
+    install_env = lc.install_env(home)
+    assert "FLASHCLI_INSTALL_REPO=https://gitee.com/aodiansoft/flashcli.git" in install_env
+    assert "FLASHCLI_USE_MIRROR=1" in (home / "mirror.env").read_text(encoding="utf-8")
+
+
 def test_purge_removes_program_and_home(lc: Lifecycle, artifacts: dict[str, object]) -> None:
     _prepare_pair(lc, artifacts)
     root = lc.work / "purge-root"

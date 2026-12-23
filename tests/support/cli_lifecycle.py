@@ -277,6 +277,7 @@ class Lifecycle:
         home_dir: Path | None = None,
         extra_args: list[str] | None = None,
         extra_env: dict[str, str] | None = None,
+        mirror: bool = True,
     ) -> subprocess.CompletedProcess[str]:
         extra_env = dict(extra_env or {})
         extra_env["FLASHCLI_GO_RELEASE_BASE"] = base_url
@@ -290,9 +291,10 @@ class Lifecycle:
                 str(ROOT / "install.ps1"),
                 "-Version",
                 version,
-                "-Mirror",
-                "-NoModifyPath",
             ]
+            if mirror:
+                argv += ["-Mirror"]
+            argv += ["-NoModifyPath"]
             if install_dir is not None:
                 argv += ["-InstallDir", str(install_dir)]
             if home_dir is not None:
@@ -300,7 +302,10 @@ class Lifecycle:
             if extra_args:
                 argv += extra_args
         else:
-            argv = ["sh", str(ROOT / "install.sh"), "--mirror", "--version", version]
+            argv = ["sh", str(ROOT / "install.sh")]
+            if mirror:
+                argv.append("--mirror")
+            argv += ["--version", version]
             if install_dir is not None:
                 argv += ["--dir", str(install_dir)]
             if home_dir is not None:
