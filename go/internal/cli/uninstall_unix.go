@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,12 +76,19 @@ func removeStandaloneProgram(exe, root, home string, purge bool) error {
 	exeDir := filepath.Dir(exe)
 	removeEmptyDir(exeDir)
 	if purge {
-		if err := os.RemoveAll(home); err != nil {
-			return err
-		}
-		if root != "" && filepath.Clean(root) != filepath.Clean(home) {
-			if err := os.RemoveAll(root); err != nil {
+		if home != "" {
+			if root != "" && filepath.Clean(root) == filepath.Clean(home) {
+				if err := removeStandaloneDataEntries(home); err != nil {
+					return err
+				}
+			} else if err := os.RemoveAll(home); err != nil {
 				return err
+			}
+		}
+		if root != "" {
+			if root == home || filepath.Clean(root) != filepath.Clean(home) {
+				removeEmptyDir(filepath.Join(root, "bin"))
+				removeEmptyDir(root)
 			}
 		}
 		return nil
@@ -88,6 +96,37 @@ func removeStandaloneProgram(exe, root, home string, purge bool) error {
 	if root != "" {
 		removeEmptyDir(filepath.Dir(exeDir))
 		removeEmptyDir(root)
+	}
+	return nil
+}
+
+func validateStandalonePurgePaths(root, home string) error {
+	if strings.TrimSpace(home) == "" || !filepath.IsAbs(home) {
+		return fmt.Errorf("refusing purge with invalid data home %q", home)
+	}
+	clean := filepath.Clean(home)
+	forbidden := map[string]bool{
+		"/": true, "/bin": true, "/boot": true, "/dev": true, "/etc": true,
+		"/home": true, "/lib": true, "/lib64": true, "/opt": true, "/proc": true,
+		"/root": true, "/run": true, "/sbin": true, "/srv": true, "/sys": true,
+		"/tmp": true, "/usr": true, "/usr/bin": true, "/usr/lib": true,
+		"/usr/local": true, "/usr/local/bin": true, "/usr/sbin": true,
+		"/var": true, "/var/lib": true, "/var/tmp": true,
+	}
+	if forbidden[clean] {
+		return fmt.Errorf("refusing to purge unsafe data home %q", clean)
+	}
+	if userHome, err := os.UserHomeDir(); err == nil {
+		userHome = filepath.Clean(userHome)
+		if clean == userHome {
+			return fmt.Errorf("refusing to purge the user home directory %q", clean)
+		}
+		if strings.HasPrefix(userHome, clean+string(filepath.Separator)) {
+			return fmt.Errorf("refusing to purge %q because it contains the user home directory", clean)
+		}
+	}
+	if root != "" && !filepath.IsAbs(root) {
+		return fmt.Errorf("refusing purge with invalid install root %q", root)
 	}
 	return nil
 }

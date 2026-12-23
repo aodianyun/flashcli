@@ -8,8 +8,9 @@ versioning, and publish rules remain authoritative in
 
 ## 1. Published assets
 
-Every release publishes exactly this stable, unversioned set (the tag carries
-the version):
+Every release publishes exactly this set (the tag carries the version; CLI
+binaries and packages use stable, unversioned names, while the bundle wheel
+carries the `flashcli-bundle` package version):
 
 | Asset | Platform | Contents |
 |---|---|---|
@@ -128,4 +129,4 @@ Explicit `--linux-package` / `--windows-installer` / `--windows-wsl-installer` /
 - Install the desktop package on clean machines and confirm `/health` and the
   control endpoint.
 - Confirm a host-embed package can reuse an existing shared runtime.
-- Confirm `flashcli upgrade` still replaces only the CLI binary.
+- Confirm `flashcli upgrade` updates the CLI binary, bundled wheel, and install marker together.

@@ -69,3 +69,40 @@ func PinInstallRef(releaseVersion string) error {
 	}
 	return nil
 }
+
+// DropLocalBundleSpec removes a source-install FLASHCLI_BUNDLE_PIP_SPEC line so
+// a standalone install upgraded from source to a release uses the release's
+// bundled wheel instead of the old checkout. It is a no-op for non-source
+// installs and missing files.
+func DropLocalBundleSpec() error {
+	file := filepath.Join(paths.Home(), "install.env")
+	blob, err := os.ReadFile(file)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	lines := strings.Split(string(blob), "\n")
+	kept := make([]string, 0, len(lines))
+	changed := false
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "FLASHCLI_BUNDLE_PIP_SPEC=") {
+			changed = true
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if !changed {
+		return nil
+	}
+	tmp := file + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.Join(kept, "\n")), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}

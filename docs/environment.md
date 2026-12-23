@@ -63,9 +63,11 @@ disposable daemon distro) and `FLASHCLI_DESKTOP_WSL_HOME` (disposable daemon
 home/cache copy) are required by the `desktop` profile and manual UI scripts;
 `FLASHCLI_ALLOW_HOST_DESKTOP=1` is the explicit non-clean-evidence override.
 
-`~/.flashcli` holds runtime data only. The host binary is installed to
-`/usr/local/bin` (root) or `~/.local/bin` (user); a `--from-source` checkout
-lives under `~/.flashcli/src` unless overridden.
+`~/.flashcli` is the default standalone root: the binary lives in
+`<install-root>/bin/flashcli` (a managed PATH symlink points to it), while the
+data home defaults to the same root and can be set separately with `--home`.
+The install marker records both paths. A `--from-source` checkout lives under
+`~/.flashcli/src` unless overridden.
 
 ## GPU / native preflight
 
@@ -177,8 +179,8 @@ mirror a release with `bash scripts/mirror_m314dl.sh --upload` (Gitee tag
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FLASHCLI_BUNDLE_PIP_SPEC` | — | Pip spec for `flashcli-bundle[infer]` installed into bundle venvs. Packages set it to the bundled `flashcli_bundle-<version>-py3-none-any.whl[infer]`; a local `…/flashcli-bundle[infer]` source tree also works (it must be writable: pip/uv build it in place). Highest precedence. |
-| `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | from `~/.flashcli/install.env` | Release-install fallback for `flashcli-bundle[infer]`; release installs pin the ref to the release tag (`v<version>`), any `flashcli` command re-pins it after an upgrade, and source builds write `FLASHCLI_BUNDLE_PIP_SPEC` instead. |
-| `FLASHCLI_INSTALL_COMMIT` | from `~/.flashcli/install.env` | Source-build commit (diagnostics; not used for resolution). |
+| `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | from `<data home>/install.env` (default `~/.flashcli/install.env`; standalone marker-selected on Windows) | Release-install fallback for `flashcli-bundle[infer]`; release installs pin the ref to the release tag (`v<version>`), any `flashcli` command re-pins it after an upgrade, and source builds write `FLASHCLI_BUNDLE_PIP_SPEC` instead. |
+| `FLASHCLI_INSTALL_COMMIT` | from `<data home>/install.env` | Source-build commit (diagnostics; not used for resolution). |
 | `FLASHCLI_BASE_PYTHON` | auto | Base interpreter for the bundle venv. |
 | `FLASHCLI_PYTHON` | auto | Interpreter used by `bundle validate`'s best-effort serve AST check; falls back to `python3` / `python` / `py`. |
 | `FLASHCLI_PY<abi>_BIN` | auto | Pin the interpreter for a `python_abi` (e.g. `FLASHCLI_PY312_BIN`, `FLASHCLI_PY310_BIN`). |

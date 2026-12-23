@@ -96,3 +96,24 @@ func TestPinInstallRefIgnoresDevAndMissingFile(t *testing.T) {
 		t.Fatalf("install.env should not be created: %v", err)
 	}
 }
+
+func TestDropLocalBundleSpecSwitchesToReleaseWheel(t *testing.T) {
+	body := "FLASHCLI_BUNDLE_PIP_SPEC=/opt/flashcli/flashcli-bundle[infer]\nFLASHCLI_INSTALL_REPO=https://github.com/aodianyun/flashcli.git\nFLASHCLI_INSTALL_REF=main\n"
+	home := writeInstallEnv(t, body)
+	if err := DropLocalBundleSpec(); err != nil {
+		t.Fatal(err)
+	}
+	got := readInstallEnv(t, home)
+	if strings.Contains(got, "FLASHCLI_BUNDLE_PIP_SPEC=") {
+		t.Fatalf("source pip spec kept: %q", got)
+	}
+	if !strings.Contains(got, "FLASHCLI_INSTALL_REPO=") || !strings.Contains(got, "FLASHCLI_INSTALL_REF=main") {
+		t.Fatalf("unrelated install.env lines lost: %q", got)
+	}
+	if err := PinInstallRef("1.2.5.20261224"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readInstallEnv(t, home); !strings.Contains(got, "FLASHCLI_INSTALL_REF=v1.2.5.20261224") {
+		t.Fatalf("release ref not pinned after source switch: %q", got)
+	}
+}

@@ -55,8 +55,9 @@ Desktop 测试目标变量：`FLASHCLI_DESKTOP_WSL_DISTRO`（专用一次性 dae
 profile 与手工 UI 脚本的必需项；`FLASHCLI_ALLOW_HOST_DESKTOP=1` 是显式的非干净证据
 覆盖。
 
-`~/.flashcli` 只存运行数据。host 二进制装到 `/usr/local/bin`（root）或
-`~/.local/bin`（普通用户）；`--from-source` 的源码默认在 `~/.flashcli/src`。
+`~/.flashcli` 是默认的独立安装根目录：二进制位于 `<install-root>/bin/flashcli`
+（由受管理的 PATH 符号链接指向），数据 home 默认与根目录相同，也可用 `--home`
+单独指定。安装标记会记录这两个路径；`--from-source` 的源码默认在 `~/.flashcli/src`。
 
 ## GPU / 原生预检
 
@@ -165,8 +166,8 @@ m314dl **不会随 flashcli 发布**。按需下载固定版本，用
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `FLASHCLI_BUNDLE_PIP_SPEC` | — | 装进 bundle venv 的 `flashcli-bundle[infer]` pip spec。安装包写的是内置 `flashcli_bundle-<version>-py3-none-any.whl[infer]`；也支持本地 `…/flashcli-bundle[infer]` 源码目录（该目录必须可写：pip/uv 会在原地构建）。优先级最高。 |
-| `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | 来自 `~/.flashcli/install.env` | 发布安装时 `flashcli-bundle[infer]` 的 git 回退来源；发布安装会把 ref 固定到发布 tag（`v<version>`），升级后任意 `flashcli` 命令都会重新固定；源码构建改写 `FLASHCLI_BUNDLE_PIP_SPEC`。 |
-| `FLASHCLI_INSTALL_COMMIT` | 来自 `~/.flashcli/install.env` | 源码构建 commit（诊断用，不参与解析）。 |
+| `FLASHCLI_INSTALL_REPO` / `FLASHCLI_INSTALL_REF` | 来自 `<数据 home>/install.env`（默认 `~/.flashcli/install.env`；Windows 独立安装由标记选择） | 发布安装时 `flashcli-bundle[infer]` 的 git 回退来源；发布安装会把 ref 固定到发布 tag（`v<version>`），升级后任意 `flashcli` 命令都会重新固定；源码构建改写 `FLASHCLI_BUNDLE_PIP_SPEC`。 |
+| `FLASHCLI_INSTALL_COMMIT` | 来自 `<数据 home>/install.env` | 源码构建 commit（诊断用，不参与解析）。 |
 | `FLASHCLI_BASE_PYTHON` | 自动 | bundle venv 的基础解释器。 |
 | `FLASHCLI_PYTHON` | 自动 | `bundle validate` 的 serve 静态 AST 检查使用的解释器；回退 `python3` / `python` / `py`。 |
 | `FLASHCLI_PY<abi>_BIN` | 自动 | 固定某 `python_abi` 的解释器（如 `FLASHCLI_PY312_BIN`、`FLASHCLI_PY310_BIN`）。 |

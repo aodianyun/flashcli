@@ -39,6 +39,7 @@ INSTALL_DIR="${FLASHCLI_GO_INSTALL_DIR:-}"
 BIN_DIR=""
 WHEEL_USED=""
 MIRROR=0
+REMOVE_MIRROR_ENV=0
 FROM_SOURCE=0
 APT_DISABLED=0
 
@@ -113,8 +114,7 @@ usage() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --mirror|--gitee) MIRROR=1; shift ;;
-    --github) MIRROR=0; shift ;;
-    --global|--no-mirror) MIRROR=0; shift ;;
+    --github|--global|--no-mirror) MIRROR=0; REMOVE_MIRROR_ENV=1; shift ;;
     --pip-mirror|--pypi-mirror) PIP_MIRROR_CHOICE="$2"; MIRROR=1; shift 2 ;;
     --pip-probe) PIP_MIRROR_PROBE=1; shift ;;
     --ref|--branch) REF="$2"; shift 2 ;;
@@ -149,8 +149,29 @@ fi
 if [ -z "$HOME_DIR" ]; then
   HOME_DIR="$INSTALL_DIR"
 fi
+mkdir -p "$INSTALL_DIR" "$HOME_DIR"
+INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
+HOME_DIR="$(cd "$HOME_DIR" && pwd -P)"
+_user_home="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
+for _chosen in "$INSTALL_DIR" "$HOME_DIR"; do
+  case "$_chosen" in
+    /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/opt|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/usr/bin|/usr/lib|/usr/local|/usr/local/bin|/usr/sbin|/var|/var/lib|/var/tmp)
+      die "refusing unsafe standalone install path: $_chosen (choose a dedicated directory such as ~/.flashcli or /opt/flashcli)" ;;
+  esac
+  if [ "$_chosen" = "$_user_home" ]; then
+    die "refusing to install flashcli directly into the user home directory; choose a dedicated directory"
+  fi
+  case "$_user_home/" in
+    "$_chosen"/*) die "refusing an install path that contains the user home directory: $_chosen" ;;
+  esac
+done
+if [ "$HOME_DIR" != "$INSTALL_DIR" ]; then
+  case "$INSTALL_DIR/" in
+    "$HOME_DIR"/*) die "the standalone data home must not contain the install root: $HOME_DIR" ;;
+  esac
+fi
 BIN_DIR="$INSTALL_DIR/bin"
-mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$HOME_DIR"
+mkdir -p "$BIN_DIR"
 
 # ---- OS package auto-install (mirrors the legacy installer) ----------------
 _apt_backup_once() {
@@ -410,6 +431,7 @@ home="$HOME_DIR"
 mkdir -p "$home" 2>/dev/null || true
 had_old_env=0
 [ -f "$HOME/.flashcli/install.env" ] && had_old_env=1
+[ -f "$home/install.env" ] && had_old_env=1
 {
   if [ -n "$SOURCE_USED" ] && [ -f "$SOURCE_USED/flashcli-bundle/pyproject.toml" ]; then
     echo "FLASHCLI_BUNDLE_PIP_SPEC=$SOURCE_USED/flashcli-bundle[infer]"
@@ -439,6 +461,9 @@ if [ "$MIRROR" = 1 ]; then
     echo "FLASHCLI_GIT_PROXY=${FLASHCLI_GIT_PROXY:-$DEFAULT_GIT_PROXY_PREFIX}"
   } > "$home/mirror.env"
   info "Wrote $home/mirror.env (run/serve use mirrors: pip/HF/GitHub)"
+elif [ "$REMOVE_MIRROR_ENV" = 1 ]; then
+  rm -f "$home/mirror.env"
+  info "Removed $home/mirror.env (mirror mode disabled)"
 fi
 
 _json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }

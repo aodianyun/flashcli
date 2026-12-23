@@ -321,6 +321,24 @@ def test_legacy_unmarked_uninstall_keeps_data(lc: Lifecycle, artifacts: dict[str
     assert keep.is_file()
 
 
+def test_legacy_unmarked_purge_refuses_and_keeps_binary(
+    lc: Lifecycle, artifacts: dict[str, object]
+) -> None:
+    root = lc.make_dir(lc.work / "legacy-purge-root")
+    bin_dir = lc.make_dir(root / "bin")
+    binary = bin_dir / host_executable("flashcli")
+    shutil.copy2(Path(artifacts["v1"]), binary)
+    home = lc.make_dir(lc.work / "legacy-purge-home")
+    keep = home / "models" / "keep.txt"
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    keep.write_text("keep", encoding="utf-8")
+    proc = lc.cli(binary, "purge", extra_env={"FLASHCLI_HOME": str(home)})
+    assert proc.returncode != 0
+    assert "installer-managed" in (proc.stdout + proc.stderr)
+    assert binary.is_file()
+    assert keep.is_file()
+
+
 def test_modelserve_entrypoint_without_flashcli_on_path(
     lc: Lifecycle, artifacts: dict[str, object]
 ) -> None:

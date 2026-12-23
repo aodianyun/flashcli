@@ -43,11 +43,18 @@ func psSingleQuoted(s string) string {
 func removeStandaloneProgram(exe, root, home string, purge bool) error {
 	if err := os.Remove(exe); err == nil || os.IsNotExist(err) {
 		if purge {
-			if err := os.RemoveAll(home); err != nil {
-				return err
+			if root != "" && sameWindowsPath(root, home) {
+				if err := removeStandaloneDataEntries(home); err != nil {
+					return err
+				}
+			} else if home != "" {
+				if err := os.RemoveAll(home); err != nil {
+					return err
+				}
 			}
-			if root != "" && !sameWindowsPath(root, home) {
-				return os.RemoveAll(root)
+			if root != "" {
+				_ = os.Remove(filepath.Join(root, "bin"))
+				_ = os.Remove(root)
 			}
 		}
 		return nil
@@ -59,15 +66,29 @@ func removeStandaloneProgram(exe, root, home string, purge bool) error {
 	if err := os.Rename(exe, backup); err != nil {
 		return fmt.Errorf("replace running executable: %w", err)
 	}
+	// Remove the marker/wheels now while the old process is exiting; the
+	// detached helper below only handles locked executables and final dirs.
 	lines := []string{
 		"$ErrorActionPreference='SilentlyContinue'",
 		"Start-Sleep -Seconds 2",
 		"Remove-Item -LiteralPath " + psSingleQuoted(backup) + " -Force",
 	}
 	if purge {
-		lines = append(lines, "Remove-Item -LiteralPath "+psSingleQuoted(home)+" -Recurse -Force")
-		if root != "" && !sameWindowsPath(root, home) {
-			lines = append(lines, "Remove-Item -LiteralPath "+psSingleQuoted(root)+" -Recurse -Force")
+		if root != "" && sameWindowsPath(root, home) {
+			for _, name := range standaloneDataEntries {
+				lines = append(lines, "Remove-Item -LiteralPath "+psSingleQuoted(filepath.Join(home, name))+" -Recurse -Force")
+			}
+			for _, name := range standaloneEnvFiles {
+				lines = append(lines, "Remove-Item -LiteralPath "+psSingleQuoted(filepath.Join(home, name))+" -Force")
+			}
+		} else if home != "" {
+			lines = append(lines, "Remove-Item -LiteralPath "+psSingleQuoted(home)+" -Recurse -Force")
+		}
+		if root != "" {
+			lines = append(lines,
+				"Remove-Item -LiteralPath "+psSingleQuoted(filepath.Join(root, "bin"))+" -Force",
+				"Remove-Item -LiteralPath "+psSingleQuoted(root)+" -Force",
+			)
 		}
 	} else {
 		lines = append(lines,
@@ -77,6 +98,7 @@ func removeStandaloneProgram(exe, root, home string, purge bool) error {
 	}
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", strings.Join(lines, "; "))
 	if err := cmd.Start(); err != nil {
+		_ = os.Rename(backup, exe)
 		return fmt.Errorf("start self-removal helper: %w", err)
 	}
 	return nil
@@ -84,4 +106,32 @@ func removeStandaloneProgram(exe, root, home string, purge bool) error {
 
 func sameWindowsPath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+func validateStandalonePurgePaths(root, home string) error {
+	if strings.TrimSpace(home) == "" || !filepath.IsAbs(home) {
+		return fmt.Errorf("refusing purge with invalid data home %q", home)
+	}
+	clean := filepath.Clean(home)
+	if sameWindowsPath(clean, string(filepath.Separator)) || strings.EqualFold(clean, filepath.VolumeName(clean)+`\`) {
+		return fmt.Errorf("refusing to purge filesystem root %q", clean)
+	}
+	var protected []string
+	for _, key := range []string{"USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemRoot"} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			protected = append(protected, filepath.Clean(value))
+		}
+	}
+	for _, dir := range protected {
+		if sameWindowsPath(clean, dir) {
+			return fmt.Errorf("refusing to purge protected directory %q", clean)
+		}
+		if len(clean)+1 < len(dir) && strings.EqualFold(dir[:len(clean)+1], clean+string(filepath.Separator)) {
+			return fmt.Errorf("refusing to purge %q because it contains protected directory %q", clean, dir)
+		}
+	}
+	if root != "" && !filepath.IsAbs(root) {
+		return fmt.Errorf("refusing purge with invalid install root %q", root)
+	}
+	return nil
 }

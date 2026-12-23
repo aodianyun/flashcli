@@ -7,7 +7,7 @@
 
 ## 1. 发布资产
 
-每个 release 只发布以下稳定、不带版本号的文件（版本由 tag 表示）：
+每个 release 只发布以下文件（版本由 tag 表示；CLI 二进制与安装包使用稳定、不带版本号的文件名，bundle wheel 则携带 `flashcli-bundle` 包版本）：
 
 | 资产 | 平台 | 内容 |
 |---|---|---|
@@ -111,4 +111,4 @@ bash scripts/release_go.sh --upload --no-build --auto-assets \
 - 用 `sha256sums.txt` 校验每个资产的 SHA256。
 - 在干净机器上安装桌面包，确认 `/health` 和控制端点。
 - 确认宿主内嵌包可以复用已有共享运行时。
-- 确认 `flashcli upgrade` 只替换 CLI 二进制。
+- 确认 `flashcli upgrade` 会一起更新 CLI 二进制、内置 bundle wheel 与安装标记。
