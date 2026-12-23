@@ -121,7 +121,19 @@ def pip_install_extra_args() -> list[str]:
 def resolve_torch_index_url(torch_index: str) -> str:
     """PyTorch wheel index — Aliyun mirror when mirror mode is on."""
     apply_mirror_env()
-    name = torch_index if torch_index.startswith("cu") else f"cu{torch_index}"
+    raw = torch_index.strip()
+    name = raw.lower()
+    if "://" in raw:
+        return raw
+    if name == "cpu":
+        return "https://download.pytorch.org/whl/cpu"
+    if name.startswith("rocm"):
+        rest = name[len("rocm"):]
+        if "." not in rest and len(rest) > 1:
+            name = "rocm" + rest[:-1] + "." + rest[-1:]
+        return f"https://download.pytorch.org/whl/{name}"
+    if not name.startswith("cu"):
+        name = f"cu{name}"
     if mirror_enabled():
         return f"{MIRROR_TORCH_INDEX_BASE}/{name}/"
     from flashcli_bundle.runtime.detect import torch_index_url

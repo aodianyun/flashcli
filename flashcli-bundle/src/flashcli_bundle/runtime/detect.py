@@ -33,5 +33,17 @@ def torch_index_for_cuda_tag(cuda_tag: str) -> str:
 
 
 def torch_index_url(index_name: str) -> str:
-    name = index_name if index_name.startswith("cu") else f"cu{index_name}"
+    raw = index_name.strip()
+    name = raw.lower()
+    if "://" in raw:
+        return raw
+    if name == "cpu":
+        return "https://download.pytorch.org/whl/cpu"
+    if name.startswith("rocm"):
+        rest = name[len("rocm"):]
+        if "." not in rest and len(rest) > 1:
+            name = "rocm" + rest[:-1] + "." + rest[-1:]
+        return f"https://download.pytorch.org/whl/{name}"
+    if not name.startswith("cu"):
+        name = "cu" + name
     return f"https://download.pytorch.org/whl/{name}"
