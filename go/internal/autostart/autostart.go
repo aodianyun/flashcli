@@ -53,10 +53,7 @@ func EnabledMarker(enabled bool) string {
 // WriteEnabled persists the enabled/disabled marker atomically enough for the
 // single-writer installer/Agent flows.
 func WriteEnabled(path string, enabled bool) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(EnabledMarker(enabled)), 0o644)
+	return writeMarker(path, []byte(EnabledMarker(enabled)))
 }
 
 // ReadStatus returns the trimmed marker text for /api/v1/system.
@@ -71,8 +68,20 @@ func ReadStatus(path string) (string, error) {
 // WriteStartOnce requests one Agent-started daemon run without changing the
 // user's autostart preference.
 func WriteStartOnce(path string) error {
+	return writeMarker(path, []byte("1\n"))
+}
+
+func writeMarker(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte("1\n"), 0o644)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
