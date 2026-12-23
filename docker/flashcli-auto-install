@@ -1,0 +1,19 @@
+# flashcli standalone installer page: nginx image with the unified entry URL.
+#
+# The nginx server/map config is supplied by the k8s ConfigMap at
+# /etc/nginx/nginx.conf; it serves /flashcli/install from
+# /usr/share/nginx/html/flashcli and falls back to install.html.
+# /flashcli/auto_install.sh is kept as a compatibility entry for now.
+#
+# Build from the repository root:
+#   docker build -f docker/flashcli-auto-install -t flashcli-auto-install:20261223 .
+# Run locally:
+#   docker run --rm -p 8996:80 flashcli-auto-install:20261223
+#   curl -fsSL http://localhost:8996/flashcli/install | head
+
+FROM docker.m.daocloud.io/library/nginx:alpine
+
+COPY auto_install.sh install.sh install.ps1 installer/nginx/install.html installer/nginx/flashcli-desktop.png /usr/share/nginx/html/flashcli/
+
+RUN chmod -R 755 /usr/share/nginx/html/flashcli \
+    && rm -f /etc/nginx/conf.d/default.conf
