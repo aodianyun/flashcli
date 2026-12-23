@@ -35,7 +35,7 @@ flashcli **distributes and loads** Model Bundles; inference lives in bundle `ent
 |---|---|
 | **Develop** | Branch off `dev` → code → `bash scripts/test.sh dev` (unit + contract) → apply the contract and cross-platform checklists → PR into `dev`. |
 | **Integrate** | Review (including the cross-platform contract boundary) → `bash scripts/test.sh pr` (offline integration) → rebase/squash into `dev`; run `bash scripts/test.sh heavy` before `main` or a release candidate. |
-| **Release** | Bump versions on a release branch and merge them into `dev` by PR → `bash scripts/test.sh flashhub` → `bash scripts/test.sh release` on the final `dev` tip (full host gate + clean-VM package evidence; the runner refuses a commit that is not on `origin/dev`; on a Windows host it runs native Windows first, then the Linux variants in WSL) → fast-forward `main` to the gate-validated `dev` commit (maintainer approval) → write the release notes to an untracked file → `release_go.sh --upload --notes-file <file>` (creates/pushes the annotated tag) → `verify_release.sh`. |
+| **Release** | Follow the single authoritative [release verification standard](docs/release_verification_standard.md): complete one release review branch/PR with review report and pre-merge candidate `gate`/`install_smoke` → merge once into `dev` → run `flashhub` + official `release` on the final `dev` tip → maintainer approval → fast-forward `main` → stage packages/notes → upload → verify. |
 
 **`dev` is PR-only.** Never commit or push directly to `dev`, including maintenance work, version bumps, and release notes; do the work on a local branch and merge it through a reviewed PR. A commit that is not on `origin/dev` cannot be the release tip, and the release runner refuses to start the gate for it.
 
@@ -149,7 +149,7 @@ Rules:
 
 - Branch work off `dev`; open PRs **into `dev`**. Do not open PRs against `main`.
 - **Never commit or push directly to `dev`** — it is PR-only. This includes "local-only" maintenance, version bumps, and release notes: do the work on a local branch and merge it through a reviewed PR. A commit that has not been merged into `origin/dev` cannot be the release tip; `scripts/test.py release` refuses to start unless HEAD is reachable from `origin/dev`.
-- **Never rewrite pushed history** — no force-push to `main`/`dev`; fix forward with new commits.
+- **Never rewrite pushed history** — no force-push to `main`/`dev`; fix forward with new commits except for the unmerged release review branch described under Commit hygiene below.
 - Rebase your branch on `dev` before merging; resolve conflicts locally (do not merge `main` into a feature branch just to update it).
 - `main` advances only by **fast-forward** to a `dev` commit that passed the full gate:
 
@@ -209,6 +209,7 @@ A PR should read as a short series where every commit has one reason to exist �
 - **Do not stack self-corrections.** WIP, fixup, "address review", and "fix typo" commits must not reach `dev`: fold them into the commit they correct with `git rebase -i dev` or `git commit --amend` while the branch is unpushed.
 - **Keep the series self-consistent.** Each commit should build and pass tests where practical, so `dev` stays bisectable and no later commit exists only to repair an earlier one.
 - **Clean up before review.** Rebase on `dev` and squash leftovers before opening or updating a PR; once pushed, fix forward instead of rewriting shared history.
+- **Release review exception.** The dedicated, unmerged release review branch is the one place where pushed history may be rewritten: before its final candidate run and merge, fold review and self-correction commits into the logical commit they correct (release standard §4 Step 6), and force-push only that branch with `--force-with-lease`. This exception never applies to `dev`, `main`, or shared feature branches.
 
 ### Merging
 
@@ -252,94 +253,17 @@ Validate host changes on `dev` by building from source — `bash install.sh --fr
 
 Host releases are **incremental**: keep every published release and tag; remove only unpublished test/draft releases.
 
-**Host (Go) release checklist:**
+Host releases follow [docs/release_verification_standard.md](docs/release_verification_standard.md) as the **single authoritative process**; keep this summary aligned and do not add a competing checklist here.
 
-1. Bump `[project].version` in `pyproject.toml` (the single source), `version` in `desktop/Cargo.toml` (three-part prefix, e.g. `1.0.9`), and `info.version` in `go/internal/server/openapi.yaml` on a release branch; commit (`chore(release): bump version to X`) and merge it into `dev` through a PR. The bump must be on `origin/dev` before the gate. Packaging fails if the desktop prefix diverges, and `tests/unit/server/test_version_sync.py` fails if the OpenAPI version does. The host version is `X.Y.Z.YYYYMMDD` (no dots in the date); the release tag is `v<version>` (e.g. `v1.0.9.20261120`).
-2. Check the live FlashHub/PyPI contracts on `dev`: `bash scripts/test.sh flashhub`.
-3. **Gate on the `dev` tip.** On a Windows release host with WSL run `python scripts/test.py release` (all platforms). On a Linux host, plain `release` fails closed; run the explicit partial command `python scripts/test.py release --platform linux` (the compatibility wrapper `bash scripts/verify_e2e.sh --heavy --network` maps to this Linux-only form; it cannot replace Windows evidence). The gate must be green and `dist/e2e-pass.json` must record the `dev` HEAD commit with `heavy=true`, `network=true`, `strict=true`, `skipped=0`, and strict zero-skip gate entries for both `linux` and `windows`. The runner fetches `origin/dev` first and refuses to start unless the gate commit is reachable from it: a local or unpushed tip must be merged through a PR first. `gate` and `install_smoke` are standalone profiles with Linux and Windows variants; `release` composes both across platforms. The Linux `gate` variant covers unit/contract/integration, `e2e/gateway`, `e2e/bundle`, `e2e/flashhub`, `tests/release`, all Go packages, **always runs `scripts/check_scheduler_coverage.py`** (100% scheduler-critical coverage), and requires its declared `gpu_block` (real GPU scheduler matrix plus `e2e/scheduler`). Every GPU-dependent profile fails closed when the GPU/native ABI is missing; pass `--skip-gpu` only as an explicit, recorded waiver (never as GPU evidence). The Windows `gate` variant runs the same shared contract tests and Go `./...` entry as Linux, plus native Windows adapter/E2E acceptance (Python infer, fail-closed lanes) and `cargo test`; thin real-OS adapter tests remain platform-tagged, not business-test copies. If the gate fails, fix on `dev` through a PR and repeat — `main` must never point at an unvalidated commit. Run the checked-in command unchanged: do not inject environment variables, alternate git remotes, test selectors, pre-seeded gate outputs/results, or host-specific overrides to make the gate pass; pre-prepared immutable resource caches (weights, toolchains, rootfs/golden VM images) are environment prerequisites used through disposable copies/links, not injected results; fix the host or the test instead.
-4. **Fast-forward `main`** to that commit: `git switch main && git pull --ff-only origin main && git merge --ff-only dev && git push origin main`. Do not create the tag here: `release_go.sh --upload` (step 7) creates and pushes the annotated tag from `--notes-file`. Never squash or merge-commit into `main`.
-5. From `main`, verify packaging and build the installers.
-   On Windows, plain `python scripts/test.py release` runs both platforms' `gate` and `install_smoke`; `python scripts/test.py install_smoke` builds/verifies packages without re-running the gate.
-   On a Linux 22.04 host run `python scripts/test.py install_smoke` for Linux packages only.
-   Windows `install_smoke` builds both Inno installers (native default and WSL) and the host-embed zip, and writes `dist/windows-package.json` plus `dist/windows-wsl-package.json`; Linux `install_smoke` writes `dist/linux-package.json` and, on amd64, `dist/linux-package-arm64.json` for the cross arm64 package.
-   Install smoke is mandatory: Linux amd64 and both Windows flavors install/verify the packages in disposable environments (root / elevated clean VM with Hyper-V; Windows uses `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM` and both clean checkpoints). The arm64 cross package records package inspection only because it cannot install on an amd64 host.
-   To embed exactly the published binaries (or when Go is not installed on Windows), build them first with
-   `bash scripts/build_go.sh` and pass `-SkipGo`; Go builds are reproducible (`-buildvcs=false`).
-6. Write the release notes to an **untracked file** (for example `dist/release-notes.md`) per the standard below; never commit them. `release_go.sh --upload --notes-file <file>` uses the same text for the annotated tag body, GitHub, and Gitee.
-7. On Linux/macOS (or Windows Git Bash) from `main`, publish both hosts in one command:
+In short:
 
-   ```bash
-   FLASHCLI_LINUX_EVIDENCE=dist/linux-package.json:dist/linux-package-arm64.json \
-   bash scripts/release_go.sh --upload \
-     --notes-file <notes.md> \
-     --linux-package dist/linux/flashcli-desktop-linux-amd64.deb \
-     --linux-package dist/linux/flashserver-embed-linux-amd64.tar.gz \
-     --linux-package dist/linux/flashcli-desktop-linux-arm64.deb \
-     --linux-package dist/linux/flashserver-embed-linux-arm64.tar.gz \
-     --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe \
-     --windows-wsl-installer dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe \
-     --windows-embed dist/windows-embed/flashserver-embed-windows-amd64.zip
-   ```
+1. Read the preconditions in the standard §4.1. Create one release review branch from `origin/dev` containing the version bump and all review fixes; only one release PR is merged.
+2. Execute the review process in §4.2 (Steps 1–8): scope, code, tests, docs, untracked review report, normalized commit series, candidate `gate`/`install_smoke` checks on the release branch, then approve and merge. While checks are red, fix on the same release branch/PR and rerun the standalone profiles; do not open a per-fix PR to `dev`. Before the final candidate run and merge, fold self-corrections and repeated fixes for the same problem/class into their original logical commit; no WIP/fixup/"address review" chains may reach `dev`. Merge with rebase-and-merge only after checks are green on the final head and review approval is given; freeze `dev` until publication or explicit abandonment.
+3. Execute the release process in §4.3 (Steps 9–16) on the final `origin/dev` commit: `python scripts/test.py flashhub`; `python scripts/test.py release` (Windows host with WSL; Linux hosts are explicit partial runs only; never use `--fresh` routinely); write untracked release notes and assemble local staging with `bash scripts/build_release.sh --collect-only`. Evidence is valid for the commit it names: if the released SHA equals the checked branch head and publication validation passes, that evidence is usable; if rebase-and-merge creates a new SHA (normal), the old marker no longer matches and the new commit's selected phases must run. The fingerprint includes `HEAD`, so it does not reuse candidate phases across SHA changes.
+4. Present the review report, release notes, evidence and staging to the maintainer; wait for explicit confirmation. Only then fast-forward `main` to the validated `dev` commit and push it (no squash, no merge commit), so `main` equals `origin/main` before publishing.
+5. Publish from `main` with `release_go.sh --upload --no-build --auto-assets --stage dist/release/v<version> --notes-file dist/release-notes.md`; never hand-edit generated metadata/evidence or published assets. Configure both GitHub and `GITEE_TOKEN` credentials and check both hosts: missing credentials are skipped, not reported as a script failure. Run `verify_release.sh --version X` (add `--mirror` for Gitee) and complete the standard §8 checklist.
 
-   The script requires a clean `main` equal to `origin/main`, creates/pushes tag `vX` at HEAD, uploads the published asset set (CLI binaries, Linux desktop `.deb`/embed packages, both Windows installers and the embed zip), and fails if either GitHub or Gitee upload fails. Use `FLASHCLI_RELEASE_TARGET` only for a different release branch; `--allow-non-target` is for tests only.
-   The Linux assets are reproducible; the Inno Setup installer is **not** byte-reproducible, so build it once and do not rebuild it after uploading — GitHub/Gitee display the uploaded asset SHA256.
-   If the pinned **m314dl** version (or its release assets) changed, mirror it to the Gitee tools tag first: `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`). The host tries Gitee and GitHub in mirror-aware order, then falls back to the built-in downloader; CN users need this mirror for acceleration.
-8. Verify the published assets in a clean environment: `bash scripts/verify_release.sh --version X` (isolated prefix; add `--mirror` for Gitee). `release_go.sh --upload` refuses without the matching `dist/e2e-pass.json`.
-9. Sanity-check the published installer/package names and SHA256, and that
-   `flashcli-linux-{amd64,arm64}`, the Linux desktop `.deb`/embed packages,
-   both Windows desktop installers (native and WSL), and the Windows embed zip
-   are present on both hosts.
-10. Published asset names are **stable and unversioned** (the release tag carries the version). Share stable links: `https://github.com/aodianyun/flashcli/releases/latest/download/<name>` and `https://gitee.com/aodiansoft/flashcli/releases/download/latest/<name>`. Do not add `-v<version>` to published asset names.
-
-#### Release notes standard
-
-Concise; **Features** and **Fixes** only. Bold the key terms. Same text on GitHub and Gitee; host releases are **incremental** (keep previous releases/tags).
-
-```markdown
-# flashcli <version>
-
-<one-line overview; bold the headline>
-
-## Features
-- **<area>**: <what changed, user-visible>
-
-## Fixes
-<!-- optional: only behavior broken in vPREV; omit this section when empty -->
-- **<area>**: <what was broken → fixed>
-
-**Full Changelog**: <compare or commits link>
-```
-
-Rules: short bullets, no raw commit dump, no extra sections; **English only** — no Chinese UI labels or translated summary lines; use English action names (Install, Start, Re-sync, Logs, Settings). Do not repeat the asset list or sha256: GitHub/Gitee render the uploaded assets automatically.
-
-The notes are **release metadata, not repository content**. Keep them in an untracked file (for example `dist/release-notes.md`) and pass that file to `release_go.sh --notes-file`; do not add or update a `release-notes/` file in the tree.
-
-**Write against the previous release, not against the commits.** The body is a
-comparison: every bullet must be traceable to a difference between the previous
-published tag (`vPREV`) and the new one (`vNEW`). Commit messages are raw
-material only. **Omit `## Fixes` entirely when no `vPREV` behavior was broken**;
-fixes made while building a feature introduced in `vNEW` belong inside that
-Feature bullet.
-
-Procedure:
-
-1. `git log --oneline vPREV..vNEW` — understand what happened (do not copy it).
-2. `git diff --stat vPREV..vNEW` and review the user-visible surface (commands,
-   flags, APIs, manifests, installers). For each bullet ask: *could a user of
-   `vPREV` have done this before?*
-3. Classify honestly:
-   - **Features** — capabilities that did not exist in `vPREV` (new commands,
-     new components, changed defaults, new asset/format contracts).
-   - **Fixes** — behavior that was **broken in `vPREV`** and now works. Include
-     the observed failure (error text / symptom), not the internal commit.
-   - Drop internal churn from developing unreleased code (fixes made while
-     building a brand-new component are part of that feature, not fixes for
-     `vPREV` users), refactors with no visible effect, and test/doc-only work.
-4. Verify each claim against the diff or a real run; remove anything you cannot
-   demonstrate. Prefer concrete user outcomes ("`du` counted hardlinked layers
-   per runtime") over internal names.
-5. End with the compare link `.../compare/vPREV...vNEW`. Do not repeat the asset
-   list or sha256 — GitHub/Gitee render the uploaded assets automatically.
+Do not open a chain of follow-up PRs to `dev` for issues that the release review or pre-merge candidate checks can find, and do not merge a release PR whose history contains repeated fixes for the same problem or class. Version bump rules, the release notes standard, artifact naming, failure rules, and the post-release checklist live only in [docs/release_verification_standard.md](docs/release_verification_standard.md) and its Chinese mirror.
 
 ## Pull request guidelines
 
@@ -360,7 +284,7 @@ Procedure:
 7. **Commits** — Follow the [Git workflow](#git-workflow) section: Conventional Commits (`type(scope): imperative`), **one logical change per commit**, no pushed-history rewrites.
 8. **flashserver gateway/scheduler** — Follow [docs/flashserver_gateway_scheduler_spec.md](docs/flashserver_gateway_scheduler_spec.md) and [docs/plans/flashserver_gateway_scheduler_plan.md](docs/plans/flashserver_gateway_scheduler_plan.md). `/v1/*` is the OpenAI gateway, `/api/v1/*` is management; applications and the desktop must never start/stop/load/unload models or use child endpoints. Preload/unload are disk operations, resident start/stop is scheduler-owned, and placement is host-only. Update the spec and its zh-CN mirror for every behavior change.
 9. **PR base branch** — PRs must target `dev`. `.github/workflows/pr-target-dev.yml` comments on and closes any PR whose base is not `dev`; recreate the PR against `dev` instead of retargeting long-lived branches.
-10. **PR descriptions, docs, and release reports** — Treat PR descriptions, documentation/specs, and release notes/reports as UTF-8 Markdown. When creating or editing them through a shell or API, write the content to a UTF-8 file and encode it with a JSON serializer; never interpolate Markdown through a double-quoted PowerShell here-string, where backtick escapes inject control characters (for example `` `bash `` drops the leading `b`). Before committing or publishing, verify the content has no mojibake, no C0 control characters except newline/tab, and no `U+FFFD` replacement characters. Keep every statement relevant and intelligible: describe the change, contract, behavior, or verification in plain language, with no unrelated trivia, unexplained internal shorthand, or opaque filler. Do not paste untracked local artifact paths or hashes (such as a locally built installer under `dist/`); state that it was built and verified locally unless the artifact is part of the PR or an official release. Release notes follow the pure-English rules under [Releases](#releases), and docs follow [docs/documentation_standard.md](docs/documentation_standard.md).
+10. **PR descriptions, docs, and release reports** — Treat PR descriptions, documentation/specs, and release notes/reports as UTF-8 Markdown. When creating or editing them through a shell or API, write the content to a UTF-8 file and encode it with a JSON serializer; never interpolate Markdown through a double-quoted PowerShell here-string, where backtick escapes inject control characters (for example `` `bash `` drops the leading `b`). Before committing or publishing, verify the content has no mojibake, no C0 control characters except newline/tab, and no `U+FFFD` replacement characters. Keep every statement relevant and intelligible: describe the change, contract, behavior, or verification in plain language, with no unrelated trivia, unexplained internal shorthand, or opaque filler. Do not paste untracked local artifact paths or hashes (such as a locally built installer under `dist/`); state that it was built and verified locally unless the artifact is part of the PR or an official release. Release notes follow the pure-English rules in [the release notes standard](docs/release_verification_standard.md#5-release-notes-standard), and docs follow [docs/documentation_standard.md](docs/documentation_standard.md).
 
 ### Cross-platform contracts and tests
 
