@@ -35,7 +35,7 @@
 | [bundle_asr_standard.zh-CN.md](bundle_asr_standard.zh-CN.md) | bundle 作者 | ASR 分类补充：OpenAI 形状转写、能力声明、说话人分离、限制 |
 | [bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md) | bundle 作者 | TTS 分类补充：`ServeEngine.speech`、参考音频扩展、音频编码 |
 | [bundle_ocr_standard.zh-CN.md](bundle_ocr_standard.zh-CN.md) | bundle 作者 | OCR 分类补充：`ocr_serve`、多图/批量、`/v1/ocr*` 路由 |
-| [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md) | bundle 作者 | 音频分离补充：`voice`/`ambience` 音轨、文件/URL/路径输入、本地输出 |
+| [bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md) | bundle 作者 | 音频分离补充：任意音频分离场景（含音乐人声/伴奏）的 `voice`/`ambience` 音轨、文件/URL/路径输入、本地输出 |
 | [bundle_image_standard.zh-CN.md](bundle_image_standard.zh-CN.md) | bundle 作者 | 图像生成分类补充：`openai.images.*`、同步生成、掩码语义、PNG/JPEG/WebP 输出 |
 | [bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md) | bundle 作者 | 音频生成（非 TTS）分类补充：`openai.audios` job、音效/环境声、持久化任务存储、音频编码 |
 | [bundle_music_standard.zh-CN.md](bundle_music_standard.zh-CN.md) | bundle 作者 | 音乐生成分类补充：`openai.music` job、prompt + 歌词、纯音乐、持久化任务存储 |

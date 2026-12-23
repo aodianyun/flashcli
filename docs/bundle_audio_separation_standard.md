@@ -7,8 +7,10 @@
 > **Host-owned serving behavior.** In engine mode the host owns the standard routes, authentication, inference-slot concurrency, request logging, SSE transport and protocol-error translation, all defined in [bundle_serve_protocols.md](bundle_serve_protocols.md) (zh: [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)). This page does not redefine them.
 >
 > **Gateway model selection.** A direct `flashcli serve` deployment serves exactly one model, so requests carry no `model` field. The multi-model flashserver `/v1` gateway routes custom paths with a query selector: `POST /v1/audio/separations?model=<namespace/name:version>`. The gateway resolves the resident model, **strips the query before forwarding**, and leaves the path and body unchanged. The body contract never gains a `model` field, and responses never contain one.
+>
+> **Category boundary (mandatory).** Any model that separates a part of the sound from input audio belongs to the audio-separation category—regardless of whether the audio is music or anything else: dialogue speech/ambience, music vocals/accompaniment, speech/background music, etc. Such bundles MUST expose `POST /v1/audio/separations` and use the default `voice` / `ambience` stems. A `voice` stem containing singing (for example in a music vocal-separation model) is a normal scenario and is **not** a reason to omit the route or claim it does not satisfy `voice`/`ambience` semantics.
 
-This standard defines the calling contract for audio-separation bundles: models that split an input recording into **dialogue speech** (`voice`) and **everything else** (`ambience`). It covers the wire format, stem semantics, response/error shapes, execution requirements, and security limits for `POST /v1/audio/separations`.
+This standard defines the calling contract for audio-separation bundles: models that split an input recording into **voice** (`voice`) and **everything else** (`ambience`). Audio separation covers every scenario that separates part of the sound from audio (including dialogue speech vs. ambience and music vocals vs. accompaniment). It covers the wire format, stem semantics, response/error shapes, execution requirements, and security limits for `POST /v1/audio/separations`.
 
 ```bash
 # Direct deployment (one model per endpoint)
@@ -33,9 +35,9 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 | Output | `wav`, `mp3`, written directly into the requested server-local directory |
 | Result | JSON with server-local stem file paths |
 
-- One bundle represents **one separation model**; callers do not choose a model inside the payload. Instrument-level separation (drums, bass, guitar, piano) is outside this version's scope.
+- One bundle represents **one separation model**; callers do not choose a model inside the payload; the model outputs the `voice` / `ambience` stems.
 - The API is OpenAI-*shaped* (resource naming, JSON parameters, error object), but OpenAI has no native audio-separation endpoint; this path and its fields are local extensions, and the design does not imply official OpenAI support.
-- The model MUST provide the semantics defined in §3. Renaming the outputs of a generic vocal/accompaniment separator is **not** conformance; if the capability is missing, the service reports it (§7).
+- The model MUST provide the semantics defined in §3. A music vocal-separation model (whose vocal stem may contain singing, lead vocals and harmonies) also belongs to this category and serves the route and results with the default `voice` / `ambience`; it MUST NOT omit `/v1/audio/separations` or report missing capability because of that.
 - Execution is synchronous. v1 defines no streaming response and no asynchronous job or status-polling API. The response `id` identifies the request only; it is not a job id.
 - Audio separation bundles are packaged in **engine mode** and expose this route as a custom route. The host mounts custom routes from `register_routes(app)` ahead of its own routes and keeps the standard routes host-owned. The bundle declares the route as gated (`return [("POST", "/v1/audio/separations")]`), so the host treats it like any other inference route and serializes it through the shared gate; the bundle still validates requests, enforces its own limits, and follows the host's auth and logging behavior described in [bundle_serve_protocols.md](bundle_serve_protocols.md).
 
@@ -62,14 +64,14 @@ Exactly two stem types are defined. Do not subdivide instruments.
 
 | Stem | Name | Definition |
 |---|---|---|
-| `voice` | Dialogue speech | Human speaking only: conversation, narration, interviews, and similar speech. MUST NOT contain singing, lead vocals, or backing harmonies. |
-| `ambience` | Everything else | All sound other than dialogue speech: background music, singing, harmonies, drums, bass, guitar, piano, room tone, machinery, animals, and any other non-dialogue audio. |
+| `voice` | Voice | The human-voice part of the input audio: dialogue, narration, interviews and similar speech, as well as singing, lead vocals, harmonies and other musical vocals. Each model outputs the voice type it supports (a speech model outputs dialogue speech; a music vocal-separation model outputs a vocal stem containing singing). |
+| `ambience` | Everything else | All sound other than `voice`: accompaniment, background music, instruments, room tone, machinery, animals, and any other non-voice audio. |
 
 ### 3.1 Selection and defaults
 
 - When `stems` is omitted, both `voice` and `ambience` are produced, in that order.
 - When `stems` is present, only the requested types are produced, returned in request order.
-- Requesting only `voice` yields dialogue speech only; requesting only `ambience` yields all remaining sound.
+- Requesting only `voice` yields voice only; requesting only `ambience` yields all remaining sound.
 - The model MUST support every requested stem type. An unknown stem value returns `400 unsupported_stem`; a defined type the model cannot produce returns `400 unsupported_separation_capability`.
 - `ambience` is the general residual class. It does not mean "ambient/atmosphere sounds only".
 
@@ -77,13 +79,14 @@ Exactly two stem types are defined. Do not subdivide instruments.
 
 - `voice` and `ambience` MUST be two separations of the **same input**.
 - The stems MUST preserve the original timeline as closely as possible: start position, duration, sample rate, channel count, and inter-stem synchronization.
-- `voice` MUST NOT contain singing, lead vocals, or harmonies. `ambience` MUST contain all remaining sound and MUST NOT classify individual instruments.
+- `voice` MUST carry human voice (speech and singing vocals allowed); `ambience` MUST contain all remaining sound and MUST NOT classify individual instruments.
 - Requested stems are returned only when they were actually generated; a partially successful response MUST NOT claim `status: "completed"`.
 
 ### 3.3 Model capability
 
-- The model MUST distinguish dialogue speech from all other sound.
-- A model that only separates "vocals (speech and singing) vs. accompaniment" does not satisfy `voice` until it can exclude singing and music vocals. Until then the service MUST report `unsupported_separation_capability` instead of emitting mislabeled stems.
+- The model MUST separate human voice (dialogue speech and/or singing vocals, depending on model capability) from the rest of the sound.
+- A music vocal-separation model that only separates "vocals (speech and singing) vs. accompaniment" (for example MelBand-Roformer) satisfies this category: its vocal stem (which may contain singing, lead vocals and harmonies) is `voice`, and the accompaniment/rest is `ambience`. The service MUST NOT omit `/v1/audio/separations` or return `unsupported_separation_capability` because of that.
+- If the model cannot separate human voice from the rest of the sound, return `unsupported_separation_capability`; never emit mislabeled stems.
 - Capability MUST be validated at request time. Silent degradation to a semantically different output is forbidden.
 
 ---
@@ -342,7 +345,7 @@ Errors use JSON and the OpenAI-style error object:
 | 400 | `invalid_input` | offending source field | Zero input sources, or more than one of `file` / `audio_url` / `audio_path` |
 | 400 | `unsupported_audio_format` | `file` / `audio_url` / `audio_path` | Input is not WAV/MP3, or cannot be decoded as the declared format |
 | 400 | `unsupported_stem` | `stems` | A requested stem is not one of `voice` / `ambience` |
-| 400 | `unsupported_separation_capability` | — | The model cannot produce the requested stem semantics (for example, it cannot exclude singing) |
+| 400 | `unsupported_separation_capability` | — | The model cannot fulfill the requested stem semantics (for example, it cannot separate human voice from the rest) |
 | 404 | `file_not_found` | `audio_path` | Server-local input file does not exist or is unreadable |
 | 500 | `separation_failed` | — | Inference or output encoding failed |
 
@@ -351,6 +354,7 @@ Rules:
 - `message` is human-readable; `type` is `invalid_request_error` for 4xx and `server_error` for 5xx.
 - `param` names the offending field and is omitted when no single field applies.
 - A failed request MUST NOT return `status: "completed"` or stem paths for stems that were not produced.
+- A `voice` stem containing singing (for example a music vocal-separation model) is a normal scenario, not an error.
 - Because this route is bundle-owned, the bundle is responsible for emitting this shape; the host's protocol-error translation covers host-mounted routes.
 
 ---
@@ -375,8 +379,8 @@ Additional requirements:
 - A synchronous request MUST wait until every requested stem is written before returning success.
 - Every returned stem path MUST be a direct child of `output_directory` (`<output_directory>/<stem>.<ext>`). The service MUST NOT synthesize per-request or per-job subdirectories; callers that need isolation pass a distinct `output_directory` for each job and avoid concurrent requests against the same directory. An existing target file may be overwritten.
 - Audio separation is GPU-bound: the host gate serializes the declared route against other gated routes. The bundle SHOULD still run one inference at a time per device internally (for work it starts itself) and MUST enforce its own request limits.
-- `voice` MUST NOT contain singing or harmonies; `ambience` MUST contain all remaining sound without instrument-level classification.
-- If the model cannot meet the speech-versus-singing requirement, report `unsupported_separation_capability`; never silently downgrade and return a semantically wrong stem.
+- `voice` MUST carry human voice (speech and singing vocals allowed); `ambience` MUST contain all remaining sound without instrument-level classification.
+- If the model cannot separate human voice from the rest of the sound, report `unsupported_separation_capability`; never silently downgrade and return a semantically wrong stem. A music vocal-separation model producing a `voice` stem containing singing is normal behavior.
 - If the model does not support `prompt`, ignore it rather than returning a parameter error.
 
 ---
@@ -404,26 +408,27 @@ Additional requirements:
 | URL input | Supported |
 | Server-local path input | Supported |
 | Server-local path output | Supported |
-| Dialogue speech stem `voice` | Supported, subject to model capability |
+| Voice stem `voice` (dialogue speech and singing vocals) | Supported, subject to model capability |
 | Residual stem `ambience` | Supported, subject to model capability |
 | Default two-stem output | Supported |
+| Any audio-separation scenario (dialogue/ambience, music vocals/accompaniment, speech/background music, etc.) | Supported, mapped to `voice` / `ambience` |
 | `prompt` hint | Supported where the model has the capability; ignored otherwise |
 | `model` request field | Not provided (the deployed bundle or gateway selector determines the model) |
 | Synchronous execution | Supported |
 | Streaming execution | Not supported |
 | Asynchronous jobs / status polling | Not supported |
 | Video input / audio-track extraction | Not supported |
-| Instrument stems (drums, bass, guitar, piano) | Outside this version's scope |
 
 ---
 
 ## 11. Conformance checklist
 
+- [ ] Every model that separates part of the sound from audio (including music vocal/accompaniment separation and models whose vocal stem contains singing) exposes `POST /v1/audio/separations`; the route is not omitted because a stem contains singing.
 - [ ] `POST /v1/audio/separations` accepts both `multipart/form-data` and `application/json`.
 - [ ] Exactly one of `file` / `audio_url` / `audio_path` is enforced; violations return `400 invalid_input` with the offending `param`.
 - [ ] `stems` defaults to `["voice","ambience"]`, honors subsets, and returns stems in request order.
-- [ ] Singing, lead vocals, and harmonies never appear in `voice`; `ambience` carries all remaining sound.
-- [ ] Models without the required discrimination return `400 unsupported_separation_capability` instead of mislabeled output.
+- [ ] `voice` carries human voice (dialogue speech and singing vocals allowed); `ambience` carries all remaining sound.
+- [ ] Models without the required separation capability return `400 unsupported_separation_capability` instead of mislabeled output.
 - [ ] `prompt` is ignored without error when unsupported and never changes stem semantics.
 - [ ] `output_format` supports `wav` and `mp3`, defaults to `wav`, and matches `output.format` / stem `format`.
 - [ ] `output_directory` is respected, may be created, and stem files are written directly into it with no subdirectories; isolation is caller-controlled through distinct directories.

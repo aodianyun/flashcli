@@ -36,7 +36,7 @@ every file to its audience and content.
 | [bundle_asr_standard.md](bundle_asr_standard.md) | bundle authors | ASR category supplement: OpenAI-shaped transcription, capability declarations, diarization, limits |
 | [bundle_tts_standard.md](bundle_tts_standard.md) | bundle authors | TTS category supplement: `ServeEngine.speech`, reference-audio extras, audio encoding |
 | [bundle_ocr_standard.md](bundle_ocr_standard.md) | bundle authors | OCR category supplement: `ocr_serve`, multi-image/batch, `/v1/ocr*` routes |
-| [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md) | bundle authors | Audio-separation supplement: `voice`/`ambience` stems, file/URL/path input, local outputs |
+| [bundle_audio_separation_standard.md](bundle_audio_separation_standard.md) | bundle authors | Audio-separation supplement: `voice`/`ambience` stems for any audio-separation scenario (including music vocals/accompaniment), file/URL/path input, local outputs |
 | [bundle_image_standard.md](bundle_image_standard.md) | bundle authors | Image-generation category supplement: `openai.images.*`, synchronous generation, mask semantics, PNG/JPEG/WebP output |
 | [bundle_audio_standard.md](bundle_audio_standard.md) | bundle authors | Audio-generation (non-TTS) category supplement: `openai.audios` jobs, sound effects/ambience, persistent job store, audio encoding |
 | [bundle_music_standard.md](bundle_music_standard.md) | bundle authors | Music-generation category supplement: `openai.music` jobs, prompt + lyrics, instrumental, persistent job store |
