@@ -57,6 +57,7 @@ var strippedEnvKeys = map[string]bool{
 	"HF_DATASETS_OFFLINE":           true,
 	"FLASHCLI_IN_BUNDLE_VENV":       true,
 	"FLASHCLI_RUNTIME_ID":           true,
+	"FLASHCLI_RUNTIME_CUDA_TAG":     true,
 	"FLASHCLI_BUNDLE_ROOT":          true,
 	"FLASHCLI_STARTUP_T0_MS":        true,
 	"VIRTUAL_ENV":                   true,

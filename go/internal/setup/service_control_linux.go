@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/aodianyun/flashcli/go/internal/autostart"
 )
 
 // autostartMarker records the last auto-start action; a variable so tests can
 // point it at a temporary file.
-var autostartMarker = "/etc/flashserver/autostart"
+var autostartMarker = autostart.LinuxMarkerPath
 
 func stopService(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	if geteuid() != 0 {

@@ -482,3 +482,16 @@ func TestGPUInfoUnifiedSoCEnvKey(t *testing.T) {
 		t.Fatalf("unified env key = %q", got)
 	}
 }
+
+func TestRuntimeCudaTagFromCanonicalEnvKeys(t *testing.T) {
+	for key, want := range map[string]string{
+		"sm120-cu130-linux-x86_64-py312":     "130",
+		"gfx1151-rocm102-linux-x86_64-py312": "",
+		"cpu-windows-x86_64-py312":           "",
+		"xelpg-ze-windows-x86_64-py312":      "",
+	} {
+		if got := RuntimeCudaTag(key); got != want {
+			t.Errorf("RuntimeCudaTag(%q) = %q, want %q", key, got, want)
+		}
+	}
+}

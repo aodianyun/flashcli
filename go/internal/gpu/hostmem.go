@@ -21,12 +21,6 @@ type MemorySnapshot struct {
 	CgroupUsed  int64
 }
 
-// HostMemory reads /proc/meminfo and the container cgroup memory limit.
-// Non-Linux hosts return a zero snapshot, matching the previous server probe.
-func HostMemory() MemorySnapshot {
-	return hostMemoryAt("/proc/meminfo", "/sys/fs/cgroup")
-}
-
 func hostMemoryAt(meminfoPath, cgroupRoot string) MemorySnapshot {
 	raw := parseProcMemInfo(readFileString(meminfoPath))
 	limit, used := readCgroupMemoryAt(cgroupRoot)
@@ -107,6 +101,34 @@ func combineHostMemory(raw procMemInfo, cgLimit, cgUsed int64) MemorySnapshot {
 		SwapFree:    raw.SwapFree,
 		CgroupLimit: cgLimit,
 		CgroupUsed:  cgUsed,
+	}
+}
+
+// combineWindowsMemory normalizes GlobalMemoryStatusEx fields. Windows reports
+// the commit limit (physical + page file) as TotalPageFile/AvailPageFile, so
+// the page-file portion is the total/available pair beyond physical memory.
+func combineWindowsMemory(totalPhys, availPhys, totalPage, availPage uint64) MemorySnapshot {
+	total := int64(totalPhys)
+	available := int64(availPhys)
+	if available > total {
+		available = total
+	}
+	var swapTotal, swapFree int64
+	if totalPage > totalPhys {
+		swapTotal = int64(totalPage - totalPhys)
+	}
+	if availPage > availPhys {
+		swapFree = int64(availPage - availPhys)
+	}
+	if swapFree > swapTotal {
+		swapFree = swapTotal
+	}
+	return MemorySnapshot{
+		Total:     total,
+		Available: available,
+		Used:      total - available,
+		SwapTotal: swapTotal,
+		SwapFree:  swapFree,
 	}
 }
 

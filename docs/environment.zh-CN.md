@@ -65,7 +65,8 @@ profile 与手工 UI 脚本的必需项；`FLASHCLI_ALLOW_HOST_DESKTOP=1` 是显
 | `FLASHCLI_NVML_LIB` | 自动 | 覆盖 Unix 进程内 GPU 探测使用的 NVML 库路径（`libnvidia-ml.so.1`）。未设置时按平台搜索路径查找；NVML 不可用时回退到 `nvidia-smi`。原生 Windows 构建使用 `nvidia-smi` 回退，不在进程内加载 NVML。 |
 | `FLASHCLI_CUDA_TAG` | 自动 | 覆盖检测到的 CUDA tag（`124`/`128`/`130`），用于 env key 匹配与 torch index。 |
 | `FLASHCLI_ROCM_TAG` | 自动 | 覆盖检测到的 AMD ROCm tag（`63`/`102`/...），用于 env key 匹配与 torch index。 |
-| `FLASHCLI_RUNTIME_ENV_KEY` | 自动 | 强制选中 runtime 目录（如 `sm120-cu130-linux-x86_64-py312`、`gfx1151-rocm102-linux-x86_64-py312`）。 |
+| `FLASHCLI_RUNTIME_ENV_KEY` | 自动 | 强制选中 runtime 目录（如 `sm120-cu130-linux-x86_64-py312`、`gfx1151-rocm102-linux-x86_64-py312`）。Go `run`/`serve` 会把解析结果注入 `flashcli_bundle.infer` 子进程，作为权威 runtime cell。 |
+| `FLASHCLI_RUNTIME_CUDA_TAG` | 自动（内部） | 当选中的 runtime 为 CUDA 时，Go 宿主向 `flashcli_bundle.infer` 子进程注入的 CUDA tag（`124`/`128`/`130`）。infer 用它准备 CUDA userland；不要手动设置。 |
 | `FLASHCLI_TORCH_INDEX` | 自动 | 覆盖 torch wheel index 名（`cu124`/`cu128`/`rocm10.2`）。 |
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | 跳过 `libcublas`/`libcudart` 探测/安装。 |
 | `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | 跳过针对所选 ELF `.so` 的 glibc/libstdc++（`GLIBC_`/`GLIBCXX_`）门禁；Windows 跳过 ELF 检查，`.pyd` 不是 ELF。 |

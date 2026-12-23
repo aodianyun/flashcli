@@ -104,7 +104,7 @@ daemon。Windows 管理的 WSL 使用注入 service 环境的 ID，更换 GPU �
 
 派生子哈希时 `gpu_model` 与 `gpu_uuids` 为空。上报 FlashHub 时仍发送 `gpu_model`，值为 CPU 运行时 key `cpu-<os>-<arch>`（例如 `cpu-linux-x86_64`），而不是 CPU 商品名。`device_uuid` 与 `cpu_model` 参与哈希；上报值不影响派生出的 device_id。没有稳定 device UUID 时返回不可用，不生成随机 ID，也不用 hostname/MAC 兜底。
 
-daemon 的 inventory CPU 型号探针目前读取 `/proc/cpuinfo`，因此仅 CPU 派生在 Linux/WSL 可用；原生 Windows 与 macOS 通过该探针拿不到 `cpu_model`，仅 CPU 主机会报告身份不可用（不会回退到 hostname/MAC）。
+CPU 型号来自共享 `cpustat` 探针的平台适配器：Linux 读取 `/proc/cpuinfo`；Windows 使用 `PROCESSOR_IDENTIFIER`，缺失时回退到 `Win32_Processor.Name`。因此原生 Windows 的仅 CPU 主机也能派生并上报身份，包括 `license_code`。macOS 没有 CPU 型号来源，仅 CPU 主机仍报告身份不可用（不会回退到 hostname/MAC）。
 
 ## 6. Windows 管理 WSL
 
@@ -120,7 +120,7 @@ Windows installer/launcher
 ```
 
 在独立 GPU 路径上，GPU 分量与 WSL 上报的规范化 runtime cell key 一致
-（`sm<cap>-cu<tag>-linux-<arch>`）；当两边能读到同一 host UUID 与 GPU UUID 集合时，哈希输入与直连 WSL 相同。Windows setup 目前设置 host UUID、CPU 型号、Linux runtime GPU key 与物理 GPU UUID，但不设置 `Integrated` 标志；没有 per-GPU UUID 的集成 GPU 不会在 Windows 侧派生（无法派生时省略注入变量，由 WSL 在本地可派生时自行派生）。仅 CPU 的 WSL 主机中，Windows 使用 `PROCESSOR_IDENTIFIER` / Win32 处理器名称，Linux 使用 `/proc/cpuinfo`，因此 Windows 注入 ID 可能与 WSL 本地派生 ID 不同；有注入值时以注入值为准。
+（`sm<cap>-cu<tag>-linux-<arch>`）；当两边能读到同一 host UUID 与 GPU UUID 集合时，哈希输入与直连 WSL 相同。Windows setup 与原生 flashserver 使用同一套共享主机事实装配（目标指向 Linux runtime cell）：传入 host UUID、CPU 型号、Linux runtime GPU key、物理 GPU UUID 和集成 GPU 标志。仅 CPU 的 WSL 主机中，Windows 使用 `PROCESSOR_IDENTIFIER` / Win32 处理器名称，Linux 使用 `/proc/cpuinfo`，因此 Windows 注入 ID 可能与 WSL 本地派生 ID 不同；有注入值时以注入值为准。
 
 WSL 自身的 `/sys/class/dmi/id/*` 是虚拟机 DMI，不是 Windows 主机。Linux 侧优先使用注入的
 `FLASHCLI_HARDWARE_*`；直连 WSL/原生 Linux 才读取本机 DMI。

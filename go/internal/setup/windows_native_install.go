@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/autostart"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/winproc"
 )
@@ -160,39 +161,31 @@ func nativeStateAgentDir(opts Options) string {
 	return dir
 }
 
-func nativeAutostartPath(opts Options) string {
+func nativeHome(opts Options) string {
 	home := strings.TrimSpace(opts.Home)
 	if home == "" {
 		home = defaultNativeWindowsHome()
 	}
-	return filepath.Join(home, "flashserver", "autostart")
+	return home
+}
+
+func nativeAutostartPath(opts Options) string {
+	return autostart.NativeMarkerPath(nativeHome(opts), "")
 }
 
 func nativeStartOncePath(opts Options) string {
-	return filepath.Join(filepath.Dir(nativeAutostartPath(opts)), "start-once")
+	return autostart.NativeStartOncePath(nativeHome(opts), "")
 }
 
 // writeNativeStartOnce asks the next Agent startup to start the daemon once
 // without changing the user's autostart marker. Setup holds the runtime lock,
 // so it cannot call the Agent start API directly.
 func writeNativeStartOnce(opts Options) error {
-	path := nativeStartOncePath(opts)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte("1\n"), 0o644)
+	return autostart.WriteStartOnce(nativeStartOncePath(opts))
 }
 
 func writeNativeAutostartMarker(opts Options, enabled bool) error {
-	path := nativeAutostartPath(opts)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	value := "disabled\n"
-	if enabled {
-		value = "enabled\n"
-	}
-	return os.WriteFile(path, []byte(value), 0o644)
+	return autostart.WriteEnabled(nativeAutostartPath(opts), enabled)
 }
 
 func killWindowsProcessesWithCommandLine(ctx context.Context, name, needle string) {

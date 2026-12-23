@@ -17,7 +17,7 @@ from pathlib import Path
 from flashcli_bundle.errors import NativeHostAbiError
 from flashcli_bundle.manifest import BundleManifest
 from flashcli_bundle.manifest_ext import bundle_active_native_dir, resolve_bundle_env_key
-from flashcli_bundle.runtime.detect import GpuInfo, detect_gpu, detect_gpu_or_raise
+from flashcli_bundle.runtime.detect import GpuInfo
 
 _GLIBC_RE = re.compile(r"\bGLIBC_([0-9]+(?:\.[0-9]+)*)\b")
 _GLIBCXX_RE = re.compile(r"\bGLIBCXX_([0-9]+(?:\.[0-9]+)*)\b")
@@ -272,9 +272,9 @@ def selected_native_so_paths(
     gpu: GpuInfo | None = None,
 ) -> list[Path]:
     """Every ELF .so directly inside the already-selected runtime directory."""
-    gpu = gpu or detect_gpu_or_raise()
-    env_key = resolve_bundle_env_key(bundle, gpu=gpu)
-    native_dir = bundle_active_native_dir(bundle, gpu=gpu, env_key=env_key)
+    del gpu
+    env_key = resolve_bundle_env_key(bundle)
+    native_dir = bundle_active_native_dir(bundle, env_key=env_key)
     if not native_dir.is_dir():
         return []
     return sorted(
@@ -351,11 +351,8 @@ def ensure_native_host_abi_for_bundle(
     if skip in ("1", "true", "yes", "on"):
         return
 
-    gpu = gpu or detect_gpu()
-    if gpu is None:
-        return
-
-    paths = selected_native_so_paths(bundle, gpu=gpu)
+    del gpu
+    paths = selected_native_so_paths(bundle)
     if not paths:
         return
     paths = [p for p in paths if p.suffix.lower() == ".so"]

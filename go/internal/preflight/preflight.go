@@ -428,6 +428,28 @@ func HostEnvKeyForInfo(info *GpuInfo, pythonABI string) string {
 	return HostEnvKeyForOS(info.SM, info.CudaTag, info.OSName, info.Arch, pythonABI)
 }
 
+// RuntimeCudaTag returns the CUDA tag needed by infer-side CUDA userland for a
+// selected runtime environment. Canonical cell keys carry their own tag (or
+// explicitly select a non-CUDA vendor and return empty). Symbolic v4 fallback
+// keys such as "shared-nvidia" have no tag syntax, so the host's authorized GPU
+// probe supplies the tag that the Go host injects into the infer child.
+func RuntimeCudaTag(envKey string) string {
+	envKey = strings.TrimSpace(envKey)
+	if envKey == "" {
+		return ""
+	}
+	if parsed, err := ParseEnvKey(envKey); err == nil {
+		if parsed.Vendor == "nvidia" {
+			return parsed.CudaTag
+		}
+		return ""
+	}
+	if info := DetectGPU(); info != nil && strings.EqualFold(info.Vendor, "nvidia") {
+		return info.CudaTag
+	}
+	return ""
+}
+
 // ResolveEnvironment resolves a v4 environment by exact key, then by explicit
 // fallback match entries. Fallback entries with the same specificity that can
 // match the same host are rejected during manifest validation.

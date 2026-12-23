@@ -59,7 +59,7 @@ def bundle_torch_index(
     env_key: str | None = None,
     gpu: "GpuInfo | None" = None,
 ) -> str:
-    from flashcli_bundle.runtime_env import parse_variant_key
+    from flashcli_bundle.runtime_env import runtime_cuda_tag
     from flashcli_bundle.runtime.detect import GpuInfo, detect_gpu, torch_index_for_cuda_tag
     from flashcli_bundle.runtime.requirements_spec import parse_torch_dependency
 
@@ -71,11 +71,14 @@ def bundle_torch_index(
     if idx and idx.lower() != "auto":
         return idx
 
+    env_key = env_key or os.environ.get("FLASHCLI_RUNTIME_ENV_KEY", "").strip()
     if env_key:
-        try:
-            return torch_index_for_cuda_tag(parse_variant_key(env_key).cuda_tag)
-        except ValueError:
-            pass
+        tag = runtime_cuda_tag(env_key)
+        if tag:
+            return torch_index_for_cuda_tag(tag)
+        # ROCm/Level-Zero/CPU runtimes do not use CUDA wheel indexes. An
+        # explicit torch index in python_dependencies was returned above.
+        return "cpu"
 
     gpu = gpu or detect_gpu()
     if gpu is not None:
@@ -88,24 +91,28 @@ def resolve_bundle_env_key(
     *,
     gpu: "GpuInfo | None" = None,
 ) -> str:
-    from flashcli_bundle.runtime_env import resolve_runtime_env_key, variant_dir_name
-    from flashcli_bundle.runtime.detect import detect_gpu_or_raise
+    """Return the runtime cell selected by the Go host.
 
+    Runtime selection is host-owned: Go preflight handles NVIDIA/AMD/Intel
+    cells and v4 ``match`` fallbacks, then injects FLASHCLI_RUNTIME_ENV_KEY
+    into the infer child. Re-running NVIDIA-only probing here would drift.
+    ``gpu`` remains accepted for older callers but is intentionally unused.
+    """
     runtime_map = bundle_runtime_map(bundle)
     override = os.environ.get("FLASHCLI_RUNTIME_ENV_KEY", "").strip()
-    if override and override in runtime_map:
-        return override
-    gpu = gpu or detect_gpu_or_raise()
-    python_abi = bundle_python_abi(bundle)
-    host_key = variant_dir_name(gpu, python_minor=python_abi)
-    env_key = resolve_runtime_env_key(runtime_map, host_key)
-    if env_key is None:
-        matrix = bundle_runtime_matrix(bundle)
+    del gpu
+    if not override:
         raise RuntimeError(
-            f"Bundle {bundle.name!r} does not support runtime environment {host_key!r}. "
-            f"Supported: {', '.join(matrix)}"
+            "FLASHCLI_RUNTIME_ENV_KEY is required: runtime selection is owned by "
+            "the Go host (flashcli run/serve injects it). Direct infer invocation "
+            f"must set it to one of: {', '.join(bundle_runtime_matrix(bundle))}"
         )
-    return env_key
+    if override not in runtime_map:
+        raise RuntimeError(
+            f"FLASHCLI_RUNTIME_ENV_KEY={override!r} is not declared by bundle "
+            f"{bundle.name!r}. Supported: {', '.join(bundle_runtime_matrix(bundle))}"
+        )
+    return override
 
 
 def bundle_active_native_dir(

@@ -90,6 +90,28 @@ def key_has_python_tag(name: str) -> bool:
     return bool(re.search(r"-py3\d{2}$", name.strip()))
 
 
+def runtime_cuda_tag(env_key: str | None = None) -> str:
+    """CUDA tag for the host-selected cell.
+
+    Canonical CUDA cells carry the tag (``sm...-cu130-...``); canonical
+    non-CUDA cells return empty. Symbolic v4 fallback cells such as
+    ``shared-nvidia`` carry no syntax, so the Go host injects the authorized
+    tag as FLASHCLI_RUNTIME_CUDA_TAG. No GPU probe happens here.
+    """
+    key = (env_key or os.environ.get("FLASHCLI_RUNTIME_ENV_KEY", "")).strip()
+    if key:
+        try:
+            return parse_variant_key(key).cuda_tag or ""
+        except ValueError:
+            pass
+    return os.environ.get("FLASHCLI_RUNTIME_CUDA_TAG", "").strip()
+
+
+def env_key_is_cuda(name: str) -> bool:
+    """True only for CUDA cells, including symbolic cells with a host tag."""
+    return bool(runtime_cuda_tag(name))
+
+
 def cuda_runtime_family(cuda_tag: str) -> str:
     """Group CUDA tags for fuzzy catalog match (12.x vs 13.x runtime)."""
     tag = cuda_tag.strip()

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/autostart"
 )
 
 // normalizeNativeAdapterOptions validates and fills defaults for the native
@@ -33,17 +35,11 @@ func normalizeNativeAdapterOptions(opts NativeAdapterOptions) (NativeAdapterOpti
 }
 
 func nativeAutostartFile(home, stateDir string) string {
-	if home := strings.TrimSpace(home); home != "" {
-		return filepath.Join(home, "flashserver", "autostart")
-	}
-	return filepath.Join(stateDir, "autostart")
+	return autostart.NativeMarkerPath(home, stateDir)
 }
 
 func nativeStartOnceFile(home, stateDir string) string {
-	if home := strings.TrimSpace(home); home != "" {
-		return filepath.Join(home, "flashserver", "start-once")
-	}
-	return filepath.Join(stateDir, "start-once")
+	return autostart.NativeStartOncePath(home, stateDir)
 }
 
 func nativeLogFile(logPath, stateDir string) string {
@@ -92,25 +88,11 @@ func verifyRecordedPID(pid int, alive func(int) bool, matches func(int) (bool, e
 }
 
 func readNativeAutostart(path string) (bool, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, fmt.Errorf("read autostart marker: %w", err)
-	}
-	return strings.TrimSpace(strings.ToLower(string(data))) == "enabled", nil
+	return autostart.ReadEnabled(path)
 }
 
 func writeNativeAutostart(path string, enabled bool) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	value := "disabled\n"
-	if enabled {
-		value = "enabled\n"
-	}
-	return os.WriteFile(path, []byte(value), 0o644)
+	return autostart.WriteEnabled(path, enabled)
 }
 
 // runStartIfEnabled applies the Agent-start policy: an installed runtime starts

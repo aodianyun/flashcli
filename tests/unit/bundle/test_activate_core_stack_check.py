@@ -13,11 +13,14 @@ import flashcli_bundle.activate_core as core
 
 @pytest.fixture
 def bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    monkeypatch.delenv("FLASHCLI_RUNTIME_ENV_KEY", raising=False)
+    monkeypatch.setenv("FLASHCLI_RUNTIME_ENV_KEY", "cpu-test")
+    monkeypatch.setattr(core, "resolve_bundle_env_key", lambda b: "cpu-test")
+    monkeypatch.setattr(core, "bundle_runtime_map", lambda b: {"cpu-test": ""})
     monkeypatch.setattr(core, "set_active_bundle", lambda b: None)
-    monkeypatch.setattr(core, "detect_gpu", lambda: None)
     monkeypatch.setattr(core, "check_bundle_python_abi", lambda b: None)
-    monkeypatch.setattr(core, "bundle_torch_index", lambda b, gpu=None: "cpu")
+    monkeypatch.setattr(
+        core, "bundle_torch_index", lambda b, env_key=None, gpu=None: "cpu"
+    )
     monkeypatch.setattr(core, "ensure_bundle_importable", lambda b, gpu=None: None)
     return SimpleNamespace(bundle_root=tmp_path)
 

@@ -9,14 +9,19 @@ from pathlib import Path
 
 from flashcli_bundle.context import set_active_bundle
 from flashcli_bundle.manifest import BundleManifest
-from flashcli_bundle.manifest_ext import bundle_torch_index, check_bundle_python_abi, bundle_runtime_map
+from flashcli_bundle.manifest_ext import (
+    bundle_torch_index,
+    check_bundle_python_abi,
+    bundle_runtime_map,
+    resolve_bundle_env_key,
+)
 from flashcli_bundle.native import (
     ensure_bundle_importable,
     probe_native_python_abi,
     runtime_has_native_artifacts,
     verify_native_modules,
 )
-from flashcli_bundle.runtime.detect import detect_gpu, detect_gpu_or_raise
+from flashcli_bundle.runtime_env import runtime_cuda_tag
 
 VenvPythonFn = Callable[[str], Path]
 StackSatisfiedFn = Callable[..., bool]
@@ -42,13 +47,15 @@ def activate_bundle_core(
     bundle_root = bundle.bundle_root.resolve()
     runtime_id = runtime_id or os.environ.get("FLASHCLI_RUNTIME_ID", "")
 
-    env_key = os.environ.get("FLASHCLI_RUNTIME_ENV_KEY", "").strip()
-    runtime_rel = bundle_runtime_map(bundle).get(env_key, "") if env_key else ""
+    env_key = resolve_bundle_env_key(bundle)
+    runtime_rel = bundle_runtime_map(bundle).get(env_key, "")
     runtime_dir = (
         (bundle.bundle_root / runtime_rel).resolve() if runtime_rel else None
     )
     has_native = bool(runtime_dir and runtime_has_native_artifacts(runtime_dir))
-    gpu = detect_gpu_or_raise() if has_native else detect_gpu()
+    # The Go host already selected the runtime and, for CUDA (including symbolic
+    # v4 cells), injected FLASHCLI_RUNTIME_CUDA_TAG. No GPU probe happens here.
+    cuda_tag = runtime_cuda_tag(env_key)
 
     pip_python: Path | None = None
     if runtime_id:
@@ -65,25 +72,24 @@ def activate_bundle_core(
     )
 
     # Before dlopen of native libraries: ensure CUDA userland for the artifact tag.
-    if has_native and pip_python is not None and gpu is not None:
+    if has_native and pip_python is not None and cuda_tag:
         from flashcli_bundle.cuda_userland import ensure_cuda_userland_for_bundle
 
         ensure_cuda_userland_for_bundle(
             bundle,
             python=pip_python,
-            gpu=gpu,
             quiet=quiet,
             runtime_dir=runtime_dir,
         )
 
     if has_native:
-        verify_native_modules(bundle, gpu=gpu)
+        verify_native_modules(bundle)
     check_bundle_python_abi(bundle)
     if has_native:
-        probe_native_python_abi(bundle, gpu=gpu)
+        probe_native_python_abi(bundle)
 
     if install_python:
-        torch_index = bundle_torch_index(bundle, gpu=gpu)
+        torch_index = bundle_torch_index(bundle, env_key=env_key)
         satisfied = (
             pip_python is not None
             and bundle_python_stack_satisfied(
@@ -117,7 +123,7 @@ def activate_bundle_core(
                     quiet=quiet,
                 )
 
-    ensure_bundle_importable(bundle, gpu=gpu)
+    ensure_bundle_importable(bundle)
     return bundle_root
 
 
@@ -127,5 +133,7 @@ def resolve_torch_index_from_bundle() -> str | None:
     b = _active()
     if b is None:
         return None
-    idx = bundle_torch_index(b, gpu=detect_gpu())
+    idx = bundle_torch_index(
+        b, env_key=os.environ.get("FLASHCLI_RUNTIME_ENV_KEY", "").strip() or None
+    )
     return idx if idx else None

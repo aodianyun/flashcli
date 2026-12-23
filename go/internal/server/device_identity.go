@@ -23,6 +23,10 @@ type deviceIdentity struct {
 	CPUModel string
 }
 
+// hostDeviceFacts is the shared identity-facts assembly. It is a variable only
+// so tests can inject explicit host facts without touching real hardware.
+var hostDeviceFacts = device.HostFacts
+
 func (s *Server) ensureDeviceIdentity(ctx context.Context) deviceIdentity {
 	s.deviceOnce.Do(func() {
 		if s.DeviceID != "" {
@@ -30,44 +34,7 @@ func (s *Server) ensureDeviceIdentity(ctx context.Context) deviceIdentity {
 			s.deviceIDSource = "configured"
 			return
 		}
-		inv := s.inventory(ctx)
-		gpuModel := ""
-		integrated := false
-		if inv.Vendor == "amd" && inv.Accel != "" {
-			gpuModel = preflight.HostEnvKeyForAccel("amd", inv.Accel, inv.RuntimeTag, runtime.GOOS, runtime.GOARCH, "")
-			integrated = true
-		} else if info := s.gpuStaticInfo(); info != nil {
-			gpuModel = preflight.HostEnvKeyForInfo(info, "")
-			integrated = info.Vendor == "amd" || info.Unified
-		}
-		if gpuModel == "" {
-			for _, d := range inv.Devices {
-				if d.Kind != "cuda" || d.ID != "0" {
-					continue
-				}
-				sm := strings.ReplaceAll(d.ComputeCap, ".", "")
-				if sm != "" {
-					gpuModel = preflight.HostEnvKeyFor(sm, inv.CUDATag, "")
-				}
-				break
-			}
-		}
-		if len(inv.GPUUUIDs) > 0 && gpuModel == "" {
-			gpuModel = "unknown"
-		}
-		for _, d := range inv.Devices {
-			if d.UnifiedMemory {
-				integrated = true
-			}
-		}
-		facts := device.Facts{
-			Host:       device.ResolveHostUUID(ctx),
-			GPUModel:   gpuModel,
-			GPUUUIDs:   inv.GPUUUIDs,
-			CPUModel:   inv.CPUModel,
-			Integrated: integrated && len(inv.GPUUUIDs) == 0,
-		}
-		result, err := device.Resolve(os.Getenv("FLASHCLI_DEVICE_ID"), facts)
+		result, err := device.Resolve(os.Getenv("FLASHCLI_DEVICE_ID"), hostDeviceFacts(ctx))
 		if err != nil {
 			log.Printf("device identity unavailable: %v", err)
 			return

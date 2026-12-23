@@ -130,10 +130,11 @@ example `cpu-linux-x86_64`), not a CPU marketing name. `device_uuid` and
 derived id. If no stable device UUID is available, device identity is
 unavailable; flashserver does not invent a random id or use hostname/MAC.
 
-The daemon's inventory CPU model probe currently reads `/proc/cpuinfo`, so
-CPU-only derivation is available on Linux and WSL. Native Windows and macOS
-have no `cpu_model` from that probe and therefore report identity unavailable
-for CPU-only hosts (no hostname/MAC fallback).
+The CPU model comes from the shared `cpustat` probe behind platform adapters:
+Linux reads `/proc/cpuinfo`; Windows uses `PROCESSOR_IDENTIFIER` and falls back
+to `Win32_Processor.Name`. Native Windows CPU-only hosts therefore derive and
+report identity, including `license_code`. macOS has no CPU-model source and
+still reports CPU-only identity unavailable (no hostname/MAC fallback).
 
 ## 6. Windows-managed WSL
 
@@ -151,12 +152,11 @@ Windows installer/launcher
 For the discrete-GPU path, the GPU component is the same normalized runtime
 cell key WSL reports (`sm<cap>-cu<tag>-linux-<arch>`), so the hash inputs match
 the direct-WSL path whenever both can read the same host UUID and GPU UUID set.
-Windows setup currently sets host UUID, CPU model, the Linux runtime GPU key,
-and physical GPU UUIDs, but does not set the `Integrated` flag; an integrated
-GPU without a per-GPU UUID is therefore not derived on the Windows side (the
-injected variable is omitted and WSL derives locally when possible). For a
-CPU-only WSL host, Windows uses `PROCESSOR_IDENTIFIER` / Win32 processor name
-while Linux uses `/proc/cpuinfo`, so the injected Windows id can differ from the
+Windows setup uses the same shared host-facts assembly as native flashserver,
+targeted at the Linux runtime cell; it passes the host UUID, CPU model, Linux
+runtime GPU key, physical GPU UUIDs, and the integrated-GPU flag. For a CPU-only
+WSL host, Windows uses `PROCESSOR_IDENTIFIER` / Win32 processor name while Linux
+uses `/proc/cpuinfo`, so the injected Windows id can differ from the
 direct-WSL-local id; the injected id wins when present.
 
 WSL's own `/sys/class/dmi/id/*` is virtual-machine data, not the Windows host.

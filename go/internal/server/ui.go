@@ -14,7 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/autostart"
 	"github.com/aodianyun/flashcli/go/internal/gpu"
+	"github.com/aodianyun/flashcli/go/internal/hostinfo"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
@@ -69,14 +71,14 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 		"arch":                  runtime.GOARCH,
 		"started_at":            s.Started.UTC().Format(time.RFC3339),
 		"uptime_seconds":        int64(time.Since(s.Started).Seconds()),
-		"wsl":                   isWSL(),
+		"wsl":                   hostinfo.IsWSL(),
 		"auth":                  s.Token != "",
 	}
 	if host, err := os.Hostname(); err == nil {
 		out["hostname"] = host
 	}
-	if blob, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
-		out["kernel"] = strings.TrimSpace(string(blob))
+	if kernel := hostinfo.KernelRelease(); kernel != "" {
+		out["kernel"] = kernel
 	}
 	var devices []gpu.Device
 	if s.GPU != nil {
@@ -135,17 +137,11 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 			out["cuda_version"] = info.CUDARaw
 		}
 	}
-	autostartPath := "/etc/flashserver/autostart"
-	if _, err := os.Stat(autostartPath); err != nil {
-		// Native Windows keeps the per-user marker under FLASHCLI_HOME.
-		autostartPath = filepath.Join(paths.Home(), "flashserver", "autostart")
-	}
-	if blob, err := os.ReadFile(autostartPath); err == nil {
-		if v := strings.TrimSpace(string(blob)); v != "" {
-			out["autostart"] = v
-		}
-	} else {
+	status, err := autostart.ReadStatus(autostart.SystemMarkerPath(paths.Home()))
+	if err != nil {
 		out["autostart"] = "unknown"
+	} else if status != "" {
+		out["autostart"] = status
 	}
 	out["cpu"] = s.cpuPayload()
 	if s.Manager != nil {
@@ -155,14 +151,6 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 		out["loaded"] = s.loaded()
 	}
 	return out
-}
-
-func isWSL() bool {
-	if os.Getenv("WSL_DISTRO_NAME") != "" {
-		return true
-	}
-	blob, err := os.ReadFile("/proc/version")
-	return err == nil && strings.Contains(strings.ToLower(string(blob)), "microsoft")
 }
 
 func (s *Server) logs(w http.ResponseWriter, r *http.Request) {

@@ -74,7 +74,8 @@ lives under `~/.flashcli/src` unless overridden.
 | `FLASHCLI_NVML_LIB` | auto | Override the NVML library path (`libnvidia-ml.so.1`) for the Unix in-process GPU probe. When unset the host uses the platform search paths and falls back to `nvidia-smi` when NVML is unavailable. Native Windows builds use the `nvidia-smi` fallback and do not load NVML in-process. |
 | `FLASHCLI_CUDA_TAG` | auto | Override detected CUDA tag (`124`/`128`/`130`) for env-key matching and torch index. |
 | `FLASHCLI_ROCM_TAG` | auto | Override detected AMD ROCm tag (`63`/`102`/...) for env-key matching and torch index. |
-| `FLASHCLI_RUNTIME_ENV_KEY` | auto | Force the selected runtime directory (e.g. `sm120-cu130-linux-x86_64-py312`, `gfx1151-rocm102-linux-x86_64-py312`). |
+| `FLASHCLI_RUNTIME_ENV_KEY` | auto | Force the selected runtime directory (e.g. `sm120-cu130-linux-x86_64-py312`, `gfx1151-rocm102-linux-x86_64-py312`). Go `run`/`serve` inject the resolved value into the `flashcli_bundle.infer` child as the authoritative runtime cell. |
+| `FLASHCLI_RUNTIME_CUDA_TAG` | auto (internal) | CUDA tag (`124`/`128`/`130`) injected by the Go host into the `flashcli_bundle.infer` child only when the selected runtime is CUDA. Infer uses it for CUDA userland; do not set it manually. |
 | `FLASHCLI_TORCH_INDEX` | auto | Override torch wheel index name (`cu124`/`cu128`/`rocm10.2`). |
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | Skip `libcublas`/`libcudart` probing/install (host CUDA userland). |
 | `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | Skip host glibc/libstdc++ (`GLIBC_`/`GLIBCXX_`) gate against the selected ELF `.so` (Windows skips the ELF check; `.pyd` files are not ELF). |

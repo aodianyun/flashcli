@@ -83,7 +83,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 | 规范 ref/cache key | `host.RefCacheKey` | ref 解析 | 清理 |
 | 清理路径选择 + 删除 | `host.RefPaths`、`host.RuntimePaths`、`host.OrphanPaths`、`host.AllDataPaths`、`host.SharedCachePaths`、`host.RemovePaths`、`host.RuntimeCachePathsForRef` | `flashcli bundle clean`、`flashcli cache clean` | `/api/v1/models/clean`、`/api/v1/storage/clean` |
 | 删除模型缓存 | `host.RemoveCachedRef`（定向时用 `host.RemoveRuntimeCache`） | `bundle clean` 语义 | `/api/v1/models/clean` |
-| GPU / 系统探测 | `gpu.Monitor`/`gpu.ProbeHost`（唯一权威 GPU 接口；进程内 NVML 快路径、进程回退、内部静态元数据缓存 + 动态值实时查询）、`gpu.HostMemory`（CPU/RAM 与统一内存 SoC 共用的唯一宿主内存 + cgroup 快照）、`preflight.DetectGPU`（仅做适配转换）、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、scheduler inventory、`/api/v1/system`、设备/GPU 遥测 |
+| GPU / 系统探测 | `gpu.Monitor`/`gpu.ProbeHost`（唯一权威 GPU 接口；进程内 NVML 快路径、进程回退、内部静态元数据缓存 + 动态值实时查询）、`gpu.HostMemory`（CPU/RAM 与统一内存 SoC 共用的唯一宿主内存 + cgroup 快照）、`cpustat`（平台适配器背后唯一的宿主 CPU 型号、物理/逻辑核心数、频率、计数器、每核心使用率、负载均值与容器 CPU 配额）、`hostinfo`（唯一的宿主内核版本/WSL 事实）、`preflight.DetectGPU`（仅做适配转换）、`host.EnsureSystemRequirements` | run/serve、models | Manager 准入、scheduler inventory、`/api/v1/system`、设备/GPU 遥测 |
 
 规则：
 
@@ -94,6 +94,8 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 - **应用安装/配置/状态判定**只在 `apps`（`Service.Manifest`、`Service.Installed`、`Service.Status`、`Registry`）实现，daemon 和桌面端不得各自推导。
 - **就绪由 pull 证明**：`host.ModelReady` 是唯一的本地缓存就绪判断，由 `host.Pull` 强制执行。应用安装/预加载只能调用 pull，不得另写就绪判断。
 - **GPU 遥测统一为一个 probe 服务**：scheduler placement、Manager 准入、设备/GPU 状态、系统快照、GPU 历史和 preflight 的 host 身份探测都走共享的 `gpu.Monitor`/`gpu.ProbeHost` 路径。统一内存 SoC（例如 NVIDIA GB10/Grace 级和 AMD APU）由同一探测按厂商内存能力识别（`[N/A]`/`Not Supported`/NVML 不支持内存时保留为 `unified_memory`），其内存预算使用 `gpu.HostMemory` 的 cgroup 裁剪共享宿主内存池（`MemTotal`/`MemAvailable`）；CPU/RAM 消费方读取同一快照。动态显存每次重新查询；只有慢变化的静态元数据由 GPU 模块内部缓存，并带刷新和设备变化失效机制。调用方不得再添加 GPU 缓存、另一套宿主内存探测，也不要在 `go/internal/server` 为不同端点另写 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用。
+- **宿主 CPU 事实统一为一个 probe 服务**：设备身份（`device.HostFacts`）、inventory 的 CPU 行、CPU 型号、物理/逻辑核心数、标称 MHz、整机/每核心使用率、负载均值和容器 CPU 配额都读取 `cpustat`；`/proc` 与 Win32 调用只存在于其按平台构建的适配器中。Windows 通过 `GetLogicalProcessorInformationEx` 读取物理核心数、`NtQuerySystemInformation` 读取每核心计数器、CPU 注册表键读取标称 MHz，并用忙逻辑处理器数的 EWMA 报告与 Linux 同量纲的 1/5/15 分钟负载均值。原生 Windows 与 macOS 路径不依赖 Linux `/proc` 文件；调用方不得在 `go/internal/server` 或 `go/internal/device` 另写 CPU 探针。
+- **OS 元数据与自启动状态是共享契约**：内核版本/WSL 探测走 `hostinfo`（Linux 读 `/proc`，原生 Windows 稳定返回空/false，其他平台同一契约）；自启动标记的路径、读写与状态逻辑走 `autostart`，供 installer、runtime Agent 与 `/api/v1/system` 共用。前端不得再读取 `/proc/sys/kernel/osrelease`、`/proc/version`，也不得硬编码 `/etc/flashserver/autostart` 或原生标记路径。
 - **flashserver 是桌面的权威数据源**：桌面是纯 HTTP 客户端，应用/模型/安装/任务数据只在内存中用于展示，不得持久化自己的副本；只保存客户端连接/UI 偏好（`settings.json`、`api-url.txt`、`distro.txt`）。操作后和重连时从 `/api/v1/*` 刷新。
 - **对外只有一个模型标识**：所有 flashserver 请求/响应字段、应用 manifest/配置、任务目标、调度行、日志选择器都使用 FlashHub **model id**（`namespace/model[:version]`）。解析后的 bundle ref 只在内部使用，`/v1` 和管理端模型操作都拒绝它；模型列表 payload（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）是唯一允许暴露 bundle ref 的 API 接口，字段为仅用于展示的 `bundle_ref`，且不得作为输入接受。CLI 是 bundle 开发/测试工具：`run`/`serve`/`pull`/`bundle sync`/`bundle clean` 接受 bundle ref 或本地路径，不解析 model id；`models list`/`models show` 只显示 bundle ref，CLI 没有 `app` 命令。本地映射为 `(model_name, version, device_tag) -> bundle_ref`：不带版本表示 latest，带版本精确匹配，一个身份只有一个 active ref，`repo` 只是高级解析 hint；preload 本地优先，clean 按版本（不带版本删所有版本），resync 可替换同一身份的 ref。
 - **隔离**：daemon 可以用 Launcher/Stopper 包装共享服务（例如带 owner 的 Manager 准入），但生命周期逻辑仍在 `apps`；CLI 不得另写一份。
@@ -202,6 +204,8 @@ Windows 上 bundle venv 解释器位于 `bundle_venv\Scripts\python.exe`；选�
 Windows Python 原生扩展使用 `.pyd`，`flashcli_bundle` 在加载前通过 `os.add_dll_directory` 注册
 runtime/torch/CUDA DLL 目录。`native-abi`/`native-exec` 在本版本仍仅支持 Linux，在 Windows 上
 会明确 fail closed。
+
+运行时选择由宿主负责：`flashcli run`/`serve`（以及复用同一路径的 flashserver `modelserve` 子进程）在 Go 中解析 v4/旧版环境——包括 CUDA、AMD ROCm 与 `match` 回退——然后把 `FLASHCLI_RUNTIME_ENV_KEY` 注入 infer 子进程；若选中的是 CUDA cell（包括名字里没有 tag 的 v4 符号回退 key），同时注入 `FLASHCLI_RUNTIME_CUDA_TAG`。`flashcli_bundle.infer` 将这些值视为权威，仅对照 manifest 校验 env key，不做任何 NVIDIA GPU 探测。CUDA userland（为 native `.so` 准备/预加载 `libcublas`、`libcudart`）只消费注入的 tag。直接执行 `python -m flashcli_bundle.infer` 必须设置 `FLASHCLI_RUNTIME_ENV_KEY`，符号 CUDA cell 还需设置 `FLASHCLI_RUNTIME_CUDA_TAG`。
 
 ### 禁止事项（避免再次跑偏）
 
