@@ -30,16 +30,8 @@ def test_activate_core_accepts_amd_env_without_nvidia_probe(
     monkeypatch.setattr(core, "set_active_bundle", lambda b: None)
     monkeypatch.setattr(core, "runtime_has_native_artifacts", lambda d: True)
     monkeypatch.setattr(core, "check_bundle_python_abi", lambda b: None)
-    monkeypatch.setattr(
-        detect,
-        "detect_gpu",
-        lambda: (_ for _ in ()).throw(AssertionError("NVIDIA probe must not run")),
-    )
-    monkeypatch.setattr(
-        detect,
-        "detect_gpu_or_raise",
-        lambda: (_ for _ in ()).throw(AssertionError("NVIDIA probe must not run")),
-    )
+    assert not hasattr(detect, "detect_gpu")
+    assert not hasattr(detect, "detect_gpu_or_raise")
     monkeypatch.setattr(
         core,
         "verify_native_modules",

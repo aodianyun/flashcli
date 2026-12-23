@@ -21,6 +21,19 @@ func (m *Manifest) EnvironmentMatches() map[string]map[string]any {
 	return out
 }
 
+// RuntimeCudaTag returns the CUDA tag for a selected environment. Canonical
+// keys carry the tag; v4 match entries provide the vendor/cuda declaration for
+// symbolic fallback names.
+func (m *Manifest) RuntimeCudaTag(envKey string) string {
+	var match map[string]any
+	if m != nil {
+		if block, ok := m.Environments[envKey]; ok {
+			match, _ = block["match"].(map[string]any)
+		}
+	}
+	return preflight.RuntimeCudaTagFor(envKey, match)
+}
+
 // ResolveEnvKey resolves an exact v4 environment first, then explicit fallback
 // match blocks. v3 keeps the legacy resolver.
 func (m *Manifest) ResolveEnvKey(hostKey string) (string, error) {

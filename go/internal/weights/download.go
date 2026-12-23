@@ -1,8 +1,5 @@
-// Package weights downloads model weights into the flashcli cache.
-//
-// It mirrors the host-only behaviour of src/flashcli/models/{pull,hf_hub,ms_hub}.py
-// while replacing the Hugging Face CLI / Python ModelScope SDK with native Go
-// HTTP clients (see docs/host_go_migration.md section on weights).
+// Package weights downloads model weights into the flashcli cache using native
+// Go HTTP clients for Hugging Face and ModelScope.
 package weights
 
 import (

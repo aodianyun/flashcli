@@ -14,10 +14,44 @@ func staticInfo(context.Context) StaticInfo {
 	if err != nil {
 		return StaticInfo{}
 	}
+	return parseCPUInfo(string(blob))
+}
+
+// parseCPUInfo normalizes /proc/cpuinfo. Physical cores are counted from unique
+// (physical id, core id) pairs so multi-socket hosts report all packages;
+// cpu cores alone is only the per-socket count.
+func parseCPUInfo(blob string) StaticInfo {
 	var out StaticInfo
 	var mhzSum float64
 	var mhzN int
-	for _, line := range strings.Split(string(blob), "\n") {
+	sockets := map[string]struct{}{}
+	cores := map[string]struct{}{}
+	coresPerSocket := 0
+	block := map[string]string{}
+	flush := func() {
+		if len(block) == 0 {
+			return
+		}
+		physical := strings.TrimSpace(block["physical id"])
+		core := strings.TrimSpace(block["core id"])
+		if physical != "" {
+			sockets[physical] = struct{}{}
+			if core != "" {
+				cores[physical+"\x00"+core] = struct{}{}
+			}
+		}
+		if raw := strings.TrimSpace(block["cpu cores"]); raw != "" {
+			if v, err := strconv.Atoi(raw); err == nil && v > coresPerSocket {
+				coresPerSocket = v
+			}
+		}
+		block = map[string]string{}
+	}
+	for _, line := range strings.Split(blob, "\n") {
+		if strings.TrimSpace(line) == "" {
+			flush()
+			continue
+		}
 		key, value, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
@@ -25,29 +59,37 @@ func staticInfo(context.Context) StaticInfo {
 		key = strings.TrimSpace(key)
 		value = strings.TrimSpace(value)
 		switch key {
+		case "processor":
+			flush()
+			out.Threads++
+			block[key] = value
 		case "model name":
 			if out.Model == "" {
 				out.Model = value
-			}
-		case "processor":
-			out.Threads++
-		case "cpu cores":
-			if out.PhysicalCores == 0 {
-				if v, err := strconv.Atoi(value); err == nil {
-					out.PhysicalCores = v
-				}
 			}
 		case "cpu MHz":
 			if v, err := strconv.ParseFloat(value, 64); err == nil {
 				mhzSum += v
 				mhzN++
 			}
+		case "physical id", "core id", "cpu cores":
+			block[key] = value
 		}
 	}
+	flush()
 	if mhzN > 0 {
 		out.MHz = mhzSum / float64(mhzN)
 	}
-	if out.PhysicalCores == 0 {
+	switch {
+	case len(cores) > 0:
+		out.PhysicalCores = len(cores)
+	case coresPerSocket > 0:
+		socketCount := len(sockets)
+		if socketCount == 0 {
+			socketCount = 1
+		}
+		out.PhysicalCores = coresPerSocket * socketCount
+	default:
 		out.PhysicalCores = out.Threads
 	}
 	return out

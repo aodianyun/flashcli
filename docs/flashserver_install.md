@@ -452,13 +452,22 @@ state resumes on the next install).
 
 ## Troubleshooting
 
-Inspect the running process inside WSL:
+On native Windows, check the processes, control endpoint, and logs:
+
+```powershell
+Get-Process flashserver, flashserver-agent
+Get-Content "$env:LOCALAPPDATA\flashcli-desktop\agent\control.json"
+Get-Content "$env:LOCALAPPDATA\flashcli-desktop\agent\logs\flashserver.log" -Tail 100
+Get-Content "$env:LOCALAPPDATA\flashcli-desktop\logs\setup.log" -Tail 100
+```
+
+For the WSL flavor, inspect the running process inside WSL:
 
 ```bash
 wsl -d flashserver_ubuntu
 ps -ef | grep '[f]lashserver.*modelserve'
 cat /proc/<pid>/cmdline | tr '\0' ' '; echo   # NUL-separated args
-cat /root/.flashcli/flashserver/serve-options.json
+cat /var/lib/flashserver/.flashcli/flashserver/serve-options.json  # fresh installs; older ones inherit /root/.flashcli
 journalctl -u flashserver -n 100 --no-pager
 ```
 

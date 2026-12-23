@@ -24,6 +24,9 @@ func TestNativeMarkerPaths(t *testing.T) {
 }
 
 func TestMarkerReadWriteContract(t *testing.T) {
+	if EnabledMarker(true) != "enabled\n" || EnabledMarker(false) != "disabled\n" {
+		t.Fatalf("marker content contract changed")
+	}
 	path := filepath.Join(t.TempDir(), "nested", "autostart")
 	if enabled, err := ReadEnabled(path); err != nil || enabled {
 		t.Fatalf("missing marker = %v, %v; want false, nil", enabled, err)

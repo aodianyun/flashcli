@@ -8,7 +8,9 @@ import pytest
 
 from flashcli_bundle.cuda_userland import resolve_artifact_cuda_tag
 from flashcli_bundle.manifest_ext import bundle_torch_index, resolve_bundle_env_key
-from flashcli_bundle.runtime_env import env_key_is_cuda
+from flashcli_bundle.runtime import detect
+from flashcli_bundle.runtime.detect import torch_index_for_cuda_tag
+from flashcli_bundle.runtime_env import env_key_is_cuda, runtime_cuda_tag
 
 AMD_KEY = "gfx1151-rocm102-linux-x86_64-py312"
 INTEL_KEY = "xelpg-ze-windows-x86_64-py312"
@@ -65,8 +67,11 @@ def test_explicit_torch_index_still_wins_for_non_cuda(
 
 def test_missing_host_key_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FLASHCLI_RUNTIME_ENV_KEY", raising=False)
+    monkeypatch.delenv("FLASHCLI_RUNTIME_CUDA_TAG", raising=False)
     with pytest.raises(RuntimeError, match="runtime selection is owned by the Go host"):
         resolve_bundle_env_key(_bundle())  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="explicit gpu"):
+        bundle_torch_index(_bundle())  # type: ignore[arg-type]
 
 
 def test_unknown_host_key_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -98,3 +103,35 @@ def test_symbolic_cpu_key_does_not_probe_or_select_cuda(
     assert env_key_is_cuda("shared-cpu") is False
     assert bundle_torch_index(bundle) == "cpu"  # type: ignore[arg-type]
     assert resolve_artifact_cuda_tag(bundle) == ""  # type: ignore[arg-type]
+
+
+def test_parseable_symbolic_cuda_key_still_uses_host_injected_tag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bundle = _bundle()
+    for key in ("shared-nvidia-linux-x86_64", "nvidia-sm120-cu130"):
+        bundle.raw["runtime"][key] = "runtime/shared"
+    monkeypatch.setenv("FLASHCLI_RUNTIME_ENV_KEY", "shared-nvidia-linux-x86_64")
+    monkeypatch.setenv("FLASHCLI_RUNTIME_CUDA_TAG", "130")
+    assert runtime_cuda_tag("shared-nvidia-linux-x86_64") == "130"
+    assert env_key_is_cuda("shared-nvidia-linux-x86_64") is True
+    assert bundle_torch_index(bundle) == "cu128"  # type: ignore[arg-type]
+    assert resolve_artifact_cuda_tag(bundle) == "130"  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("tag", "want"),
+    [("124", "cu124"), ("128", "cu128"), ("130", "cu128"), ("131", "cu128")],
+)
+def test_cuda_tag_torch_index_mapping_matches_go(tag: str, want: str) -> None:
+    assert torch_index_for_cuda_tag(tag) == want
+
+
+def test_runtime_detect_exposes_no_host_gpu_probe() -> None:
+    for name in (
+        "detect_gpu",
+        "detect_gpu_or_raise",
+        "detect_cuda_tag_from_nvidia_smi",
+        "detect_cuda_tag_from_nvcc",
+    ):
+        assert not hasattr(detect, name)

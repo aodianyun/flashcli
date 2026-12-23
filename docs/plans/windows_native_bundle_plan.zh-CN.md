@@ -11,6 +11,12 @@ fail closed（第 8 节）。Windows 原生 `flashserver` 守护进程、Agent�
 以及原生/WSL 双安装器均已实现；Windows + WSL 形态保留为显式可选的形态。第 1–7 节
 保留作为 native lane 参考。
 
+> 历史说明：下方检查表中提到 Python `detect_gpu`、`detect_gpu_or_raise`、
+> `runtime/detect.py` 探测或 Python runtime key 评分的条目记录的是原始交付背景。
+> 这些辅助已移除；GPU 探测和 runtime cell 选择由 Go 宿主负责。当前契约见
+> [architecture.zh-CN.md](../architecture.zh-CN.md) 与
+> [module_layers.zh-CN.md](../module_layers.zh-CN.md)。
+
 范围（修正）：**原生 Windows 是默认 Windows 交付形态**，不得探测或调用 WSL。
 Python bundle（`entry.kind = python`）仍为受支持执行路径；第 1–7 节保留作为
 **暂缓的**实验性 native lane（`native-abi` / `native-exec`）参考。Windows + WSL

@@ -16,7 +16,6 @@ from flashcli_bundle.cuda_userland import (
     _WINDOWS_DLLS_BY_FAMILY,
     _windows_find_dll,
 )
-from flashcli_bundle.runtime import detect
 from flashcli_bundle.windows_runtime import candidate_dll_dirs
 
 
@@ -205,36 +204,6 @@ def test_windows_dll_tables_and_lookup(tmp_path: Path) -> None:
     dll = tmp_path / "CUDART64_12.DLL"
     dll.write_bytes(b"x")
     assert _windows_find_dll([tmp_path], "cudart64_12.dll") == dll
-
-
-def test_detect_cuda_banner_parses_windows_umd_line() -> None:
-    text = "| NVIDIA-SMI 572.00 | Driver Version: 572.00 | CUDA UMD Version: 13.1 |"
-    assert detect._parse_cuda_banner(text) == (13, 1)
-    assert detect._parse_cuda_banner("| CUDA Version: 12.8 |") == (12, 8)
-    assert detect._parse_cuda_banner("no banner") is None
-
-
-def test_detect_gpu_path_uses_systemroot_on_windows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(detect.shutil, "which", lambda _name: None)
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
-    smi = tmp_path / "System32" / "nvidia-smi.exe"
-    smi.parent.mkdir(parents=True)
-    smi.write_bytes(b"x")
-    assert detect._nvidia_smi_path("Windows") == str(smi)
-
-
-def test_detect_gpu_or_raise_accepts_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    info = detect.GpuInfo(
-        sm="120",
-        cuda_tag="130",
-        os_name="windows",
-        arch="x86_64",
-        recommended_torch_index="cu128",
-    )
-    monkeypatch.setattr(detect, "detect_gpu", lambda: info)
-    assert detect.detect_gpu_or_raise() == info
 
 
 def test_ensure_windows_dll_dirs_registers_and_prepends_path(

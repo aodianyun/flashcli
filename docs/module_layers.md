@@ -70,7 +70,7 @@ Canonical home for shared types, manifest/options, paths, FlashHub client, prese
 | `flashhub.py`, `flashhub_errors.py` | FlashHub index/manifest download |
 | `openai_compat.py` | OpenAI-compat helpers (no starlette) |
 | `native*.py`, `layout.py`, `checkpoint.py`, `weights_spec.py` | Bundle layout + checkpoint rules |
-| `runtime/detect.py`, `runtime/requirements_spec.py`, `runtime/mirror.py` | Standalone NVIDIA/CUDA helpers (not used for infer runtime selection), pip specs, mirrors |
+| `runtime/detect.py`, `runtime/requirements_spec.py`, `runtime/mirror.py` | Torch wheel-index/URL helpers, pip specs, mirrors (no GPU probing) |
 | `util/download_progress.py` | HTTP download (lazy tqdm) |
 | `cache.py`, `post_pull.py`, `resolve.py`, `weights.py` (resolve), `activate_core.py`, `runtime_cache_spec.py` | Shared when both layers import; download/HF stays host; `cache.py` also exposes the optional runtime-cache helper |
 
@@ -122,7 +122,7 @@ Bundle venv entry: `python -m flashcli_bundle.infer run|serve`.
 | `deps.py`, `runtime/bundle_venv.py` | Bundle venv pip (read-only paths) |
 | `bundle/resolve.py` | `activate_for_preset` (infer activation path) |
 
-**Re-export only** (shared protocol): `preset.py`, `preset_ref.py`, `cache.py`, `runtime/detect.py`, `runtime/mirror.py` (pip/HF only), etc.
+**Re-export only** (shared protocol): `preset.py`, `preset_ref.py`, `cache.py`, `runtime/mirror.py` (pip/HF only), etc.
 
 **Infer-only wrappers**: `bundle/weights.py`, `bundle/activate.py`.
 
@@ -131,8 +131,8 @@ Bundle venv entry: `python -m flashcli_bundle.infer run|serve`.
 - **Protocol** `flashcli-bundle/pyproject.toml` keeps `dependencies = []`; the infer extra includes the serve stack and excludes `huggingface_hub`.
 - **Execution ABI / host parity** is enforced by `tests/contract/conformance/` (command-surface parity, Py↔Go execution-ABI agreement, re-exec/native backends).
 - **Shared host logic** is enforced by `go/internal/host` tests plus `go/internal/cli` tests for `du`, `models list`, and `bundle clean`, which exercise the same host functions used by flashserver. Runtime-cache paths, admission, size status, and cleanup live in `host` (`runtime_cache.go`) and `manifest` (`runtime_cache.go`), with Python validation in `runtime_cache_spec.py`; do not add another derived-cache walker or path resolver to `cli`/`server`. Do not add another marker walker, weights-readiness check, size walker, or cleanup path resolver to `cli`/`server`; add it to `host` and test both frontends.
-- **Platform probes have one owner** and this is enforced by `go test ./internal/architecture/...`: direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` calls and `/proc/meminfo`/`/sys/fs/cgroup/memory` reads stay in `go/internal/gpu`; `/proc` CPU/cgroup reads stay in `go/internal/cpustat`; kernel/WSL reads stay in `go/internal/hostinfo`; autostart marker paths/writes stay in `go/internal/autostart`. `preflight.DetectGPU` converts `gpu.ProbeHost` and must not own a cache; callers must not add another GPU cache, host-memory/CPU probe, or marker-state implementation.
-- **Runtime selection is host-owned:** Go `run`/`serve` resolves the runtime cell and injects `FLASHCLI_RUNTIME_ENV_KEY` plus, for CUDA cells, `FLASHCLI_RUNTIME_CUDA_TAG`. Python `flashcli_bundle.infer` validates the host key against the manifest and does not call `detect_gpu`/`detect_gpu_or_raise`; `runtime_env.py`/`detect.py` NVIDIA helpers remain only for non-infer standalone tooling and CUDA-specific library provisioning inputs.
+- **Platform probes have one owner:** direct `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` calls and `/proc/meminfo`/`/sys/fs/cgroup/memory` reads stay in `go/internal/gpu`; `/proc` CPU/cgroup reads stay in `go/internal/cpustat`; kernel/WSL reads stay in `go/internal/hostinfo`; autostart marker paths/content and writes stay in `go/internal/autostart`. `go test ./internal/architecture/...` enforces the `/proc`, autostart, and low-level GPU contracts across every non-test Go file under `go/internal` (only the owning package is exempt); frontend guards cover direct vendor-tool calls in `cli`/`server`/`preflight`/`device`. `preflight.DetectGPU` converts `gpu.ProbeHost` and must not own a cache or call another GPU probe; callers must not add another GPU cache, host-memory/CPU probe, or marker-state implementation.
+- **Runtime selection is host-owned:** Go `run`/`serve` resolves the runtime cell and injects `FLASHCLI_RUNTIME_ENV_KEY` plus, for CUDA cells, `FLASHCLI_RUNTIME_CUDA_TAG` derived from the selected key or its manifest `match` declaration. Python `flashcli_bundle` does not probe host GPUs or choose a runtime cell: `resolve_bundle_env_key` validates the host key against the manifest, `runtime_env.py` parses keys/tags only, and `runtime/detect.py` only maps a CUDA tag to a torch wheel index/URL. `flashcli_bundle.infer` consumes those values for torch installation and CUDA userland.
 - **Go host** packages are checked by `go test ./...` (manifest/native/preflight/weights/venv/backends).
 - The Python host (`src/flashcli/`) was removed; do not reintroduce host-only code under `flashcli_bundle/`.
 

@@ -40,17 +40,23 @@ func ReadEnabled(path string) (bool, error) {
 	return strings.TrimSpace(strings.ToLower(string(data))) == "enabled", nil
 }
 
+// EnabledMarker is the on-disk marker content for an enabled/disabled state.
+// Callers that must write the marker through another process (for example the
+// WSL shell) use this instead of reproducing the file format.
+func EnabledMarker(enabled bool) string {
+	if enabled {
+		return "enabled\n"
+	}
+	return "disabled\n"
+}
+
 // WriteEnabled persists the enabled/disabled marker atomically enough for the
 // single-writer installer/Agent flows.
 func WriteEnabled(path string, enabled bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	value := "disabled\n"
-	if enabled {
-		value = "enabled\n"
-	}
-	return os.WriteFile(path, []byte(value), 0o644)
+	return os.WriteFile(path, []byte(EnabledMarker(enabled)), 0o644)
 }
 
 // ReadStatus returns the trimmed marker text for /api/v1/system.

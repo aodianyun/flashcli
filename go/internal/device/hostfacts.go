@@ -11,8 +11,8 @@ import (
 )
 
 // HostFacts collects the stable facts used to derive this host's device id.
-// CLI, flashserver, and the Windows WSL installer all call this assembly;
-// platform mechanics come from the device and cpustat adapters.
+// flashserver and the Windows WSL installer call this assembly; platform
+// mechanics come from the device and cpustat adapters.
 func HostFacts(ctx context.Context) Facts { return hostFacts(ctx, "", "") }
 
 // HostFactsForTarget collects the same facts for a runtime on another target
@@ -23,24 +23,23 @@ func HostFactsForTarget(ctx context.Context, goos, goarch string) Facts {
 
 func hostFacts(ctx context.Context, targetOS, targetArch string) Facts {
 	facts := Facts{Host: ResolveHostUUID(ctx), CPUModel: cpustat.Model(ctx)}
-	if info := preflight.DetectGPU(); info != nil {
-		switch {
-		case targetOS == "" || targetArch == "":
-			facts.GPUModel = preflight.HostEnvKeyForInfo(info, "")
-		case strings.EqualFold(info.Vendor, "amd"):
-			facts.GPUModel = preflight.HostEnvKeyForAccel("amd", info.Accel, info.RuntimeTag, targetOS, targetArch, "")
-		default:
-			facts.GPUModel = preflight.HostEnvKeyForOS(info.SM, info.CudaTag, targetOS, targetArch, "")
-		}
-		if info.Vendor == "amd" || info.Unified {
-			facts.Integrated = true
-		}
-	}
-	// Use the authoritative GPU monitor path (NVML/process/AMD fallbacks live
-	// there) so identity facts share the same probe and static cache as the
-	// scheduler and preflight.
+	// Use one authoritative GPU monitor snapshot for both the runtime key and
+	// the physical UUID set.
 	devices, err := gpu.ProbeHost(ctx)
 	if err == nil {
+		if info := preflight.GPUInfoFromDevices(devices); info != nil {
+			switch {
+			case targetOS == "" || targetArch == "":
+				facts.GPUModel = preflight.HostEnvKeyForInfo(info, "")
+			case strings.EqualFold(info.Vendor, "amd"):
+				facts.GPUModel = preflight.HostEnvKeyForAccel("amd", info.Accel, info.RuntimeTag, targetOS, targetArch, "")
+			default:
+				facts.GPUModel = preflight.HostEnvKeyForOS(info.SM, info.CudaTag, targetOS, targetArch, "")
+			}
+			if info.Vendor == "amd" || info.Unified {
+				facts.Integrated = true
+			}
+		}
 		for _, d := range devices {
 			if strings.TrimSpace(d.UUID) != "" {
 				facts.GPUUUIDs = append(facts.GPUUUIDs, d.UUID)

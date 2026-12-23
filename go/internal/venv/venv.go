@@ -1,8 +1,6 @@
-// Package venv creates and reuses the per-bundle Python virtualenv.
-//
-// Mirrors the essential behaviour of src/flashcli/runtime/bundle_venv.py:
-// a venv keyed by manifest python_abi + torch index + python_dependencies,
-// with a fingerprint file to avoid rebuilding.
+// Package venv creates and reuses the per-bundle Python virtualenv: a venv
+// keyed by manifest python_abi + torch index + python_dependencies, with a
+// fingerprint file to avoid rebuilding.
 package venv
 
 import (

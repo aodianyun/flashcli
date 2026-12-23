@@ -219,15 +219,20 @@ func ParseEnvKey(name string) (EnvKey, error) {
 func DetectGPU() *GpuInfo {
 	ctx := context.Background()
 	devices, err := gpu.ProbeHost(ctx)
-	if err == nil {
-		if info := gpuInfoFromDevices(ctx, devices); info != nil {
-			return info
-		}
+	if err != nil {
+		return nil
 	}
-	if acc := gpu.DetectAMD(ctx); acc != nil {
-		return amdAcceleratorInfo(acc)
+	return gpuInfoFromDevices(ctx, devices)
+}
+
+// GPUInfoFromDevices converts one gpu.ProbeHost snapshot into the host
+// accelerator identity. Callers that also need the device inventory (for
+// example device identity) should probe once and reuse the same snapshot.
+func GPUInfoFromDevices(devices []gpu.Device) *GpuInfo {
+	if len(devices) == 0 {
+		return nil
 	}
-	return nil
+	return gpuInfoFromDevices(context.Background(), devices)
 }
 
 func gpuInfoFromDevices(ctx context.Context, devices []gpu.Device) *GpuInfo {
@@ -304,23 +309,6 @@ func nvidiaGpuInfo(ctx context.Context, d gpu.Device) *GpuInfo {
 		Driver:     strings.TrimSpace(d.DriverVersion),
 		GPUName:    strings.TrimSpace(d.Name),
 		Unified:    d.UnifiedMemory,
-	}
-}
-
-func amdAcceleratorInfo(acc *gpu.Accelerator) *GpuInfo {
-	if acc == nil {
-		return nil
-	}
-	return &GpuInfo{
-		Vendor:     "amd",
-		Kind:       "rocm",
-		Accel:      acc.Accel,
-		RuntimeTag: acc.RuntimeTag,
-		OSName:     strings.ToLower(runtime.GOOS),
-		Arch:       normalizeArch(runtime.GOARCH),
-		GPUName:    acc.Model,
-		Driver:     acc.Driver,
-		Unified:    acc.Unified,
 	}
 }
 
@@ -428,26 +416,109 @@ func HostEnvKeyForInfo(info *GpuInfo, pythonABI string) string {
 	return HostEnvKeyForOS(info.SM, info.CudaTag, info.OSName, info.Arch, pythonABI)
 }
 
-// RuntimeCudaTag returns the CUDA tag needed by infer-side CUDA userland for a
-// selected runtime environment. Canonical cell keys carry their own tag (or
-// explicitly select a non-CUDA vendor and return empty). Symbolic v4 fallback
-// keys such as "shared-nvidia" have no tag syntax, so the host's authorized GPU
-// probe supplies the tag that the Go host injects into the infer child.
+// RuntimeCudaTag returns the CUDA tag for an environment key without manifest
+// match metadata. Callers with a manifest should use
+// RuntimeCudaTagFor(envKey, match) so symbolic fallback keys use their declared
+// vendor/tag rather than guessing from the key text.
 func RuntimeCudaTag(envKey string) string {
+	return RuntimeCudaTagFor(envKey, nil)
+}
+
+// RuntimeCudaTagFor returns the CUDA tag needed by infer-side CUDA userland and
+// torch wheel selection for a host-selected runtime environment. A canonical
+// CUDA key carries its tag. Symbolic v4 fallback keys may carry that metadata
+// in their manifest match block (vendor/cuda); only when neither key nor match
+// identifies the accelerator does the host's authorized probe supply the tag.
+func RuntimeCudaTagFor(envKey string, match map[string]any) string {
 	envKey = strings.TrimSpace(envKey)
 	if envKey == "" {
 		return ""
 	}
-	if parsed, err := ParseEnvKey(envKey); err == nil {
-		if parsed.Vendor == "nvidia" {
+	parsed, parseErr := ParseEnvKey(envKey)
+	if parseErr == nil {
+		if parsed.Vendor == "nvidia" && parsed.CudaTag != "" {
 			return parsed.CudaTag
 		}
+		if parsed.Vendor != "" && !strings.EqualFold(parsed.Vendor, "nvidia") {
+			return ""
+		}
+	}
+	vendors := lowerStrings(matchStringValues(match["vendor"]))
+	if len(vendors) > 0 && !containsString(vendors, "nvidia") {
 		return ""
 	}
+	cudaTags := make([]string, 0, len(matchStringValues(match["cuda"])))
+	for _, tag := range matchStringValues(match["cuda"]) {
+		if normalized := normalizeCudaTag(tag); normalized != "" {
+			cudaTags = append(cudaTags, normalized)
+		}
+	}
+	if len(cudaTags) == 1 {
+		return cudaTags[0]
+	}
+	hostTag := ""
 	if info := DetectGPU(); info != nil && strings.EqualFold(info.Vendor, "nvidia") {
-		return info.CudaTag
+		hostTag = normalizeCudaTag(info.CudaTag)
+	}
+	if len(cudaTags) > 0 {
+		if hostTag != "" && containsString(cudaTags, hostTag) {
+			return hostTag
+		}
+		return cudaTags[0]
+	}
+	declaredNVIDIA := parseErr == nil && strings.EqualFold(parsed.Vendor, "nvidia")
+	if declaredNVIDIA || containsString(vendors, "nvidia") || (parseErr != nil && len(vendors) == 0) {
+		return hostTag
 	}
 	return ""
+}
+
+func matchStringValues(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		if value := strings.TrimSpace(v); value != "" {
+			return []string{value}
+		}
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+		return out
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if strings.TrimSpace(item) != "" {
+				out = append(out, strings.TrimSpace(item))
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func lowerStrings(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		out = append(out, strings.ToLower(strings.TrimSpace(value)))
+	}
+	return out
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeCudaTag(raw string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	return strings.TrimPrefix(value, "cu")
 }
 
 // ResolveEnvironment resolves a v4 environment by exact key, then by explicit

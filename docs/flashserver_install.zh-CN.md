@@ -385,7 +385,7 @@ WSL 形态在 WSL 内检查实际进程：
 wsl -d flashserver_ubuntu
 ps -ef | grep '[f]lashserver.*modelserve'
 cat /proc/<pid>/cmdline | tr '\0' ' '; echo   # 参数以 NUL 分隔
-cat /root/.flashcli/flashserver/serve-options.json
+cat /var/lib/flashserver/.flashcli/flashserver/serve-options.json  # 全新安装；旧安装继承 /root/.flashcli
 journalctl -u flashserver -n 100 --no-pager
 ```
 

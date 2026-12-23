@@ -59,8 +59,14 @@ def bundle_torch_index(
     env_key: str | None = None,
     gpu: "GpuInfo | None" = None,
 ) -> str:
+    """Select the torch wheel index for the host-selected runtime cell.
+
+    Runtime selection is host-owned. A caller that already has explicit GPU
+    metadata may pass ``gpu`` for standalone tooling, but this function never
+    probes the host GPU itself.
+    """
     from flashcli_bundle.runtime_env import runtime_cuda_tag
-    from flashcli_bundle.runtime.detect import GpuInfo, detect_gpu, torch_index_for_cuda_tag
+    from flashcli_bundle.runtime.detect import torch_index_for_cuda_tag
     from flashcli_bundle.runtime.requirements_spec import parse_torch_dependency
 
     py = bundle.raw.get("python_dependencies")
@@ -80,10 +86,12 @@ def bundle_torch_index(
         # explicit torch index in python_dependencies was returned above.
         return "cpu"
 
-    gpu = gpu or detect_gpu()
     if gpu is not None:
         return gpu.recommended_torch_index
-    return "cpu"
+    raise RuntimeError(
+        "FLASHCLI_RUNTIME_ENV_KEY or an explicit gpu is required: runtime "
+        "selection is owned by the Go host (flashcli run/serve injects it)"
+    )
 
 
 def resolve_bundle_env_key(
