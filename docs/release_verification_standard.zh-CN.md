@@ -15,8 +15,13 @@
   PR（rebase-and-merge）。版本号变更、release notes 和所谓“本地”维护同样必须走
   PR；不在 `origin/dev` 上的提交不能作为发布 tip，直接推送不会因为发布而变成已
   review。
-- 门禁启动前会 fetch `origin/dev`，只有 HEAD 可从 `origin/dev` 到达才会继续（见
-  §3）。
+- 组合 `release` profile 启动前会 fetch `origin/dev`，只有 HEAD 可从 `origin/dev`
+  到达才会继续（见 §3）。独立的 `gate` 和 `install_smoke` 不受此限制，可以为发布
+  审查分支产生按 commit 绑定的证据（§4）。
+- 每次 host 发布使用**一个发布审查分支/PR**：合入前运行候选检查，合入后在最终
+  `origin/dev` commit 上运行发布 commit 验证；从该 PR 合入到发布完成（或明确放弃）
+  期间 `dev` 保持冻结。完整流程是 §4 的步骤 1–16；证据按 commit 绑定，而不是按阶段
+  身份。发布审查报告不跟踪、绝不提交。
 - release notes **不提交**：它是发布元数据文件，通过 `release_go.sh --notes-file`
   传入，并原样用于 annotated tag、GitHub 和 Gitee。
 
@@ -59,9 +64,11 @@ python scripts/test.py release --platform linux   # Linux 主机显式局部运�
 python scripts/test.py release --platform windows # Windows 主机显式局部运行
 ```
 
-正式证据运行前，runner 会 fetch `origin/dev`，并要求 HEAD 可从 `origin/dev` 到达。
-因此证据只对已经合入 `dev` 的 commit 有效；未合并的本地 tip 必须先走 PR。
-`--list` 和 `--list-steps` 不执行任何步骤，因此跳过该检查。
+组合 `release` profile 运行前，runner 会 fetch `origin/dev`，并要求 HEAD 可从
+`origin/dev` 到达；未合并的本地 tip 必须先走 PR 才能运行 `release`。
+`--list` 和 `--list-steps` 不执行任何步骤，因此跳过该检查。独立的 `gate` 和
+`install_smoke` 没有这个限制：它们可以在发布审查分支上运行，产生的证据指向该
+commit。能否用于发布由 §4 的 commit 绑定规则决定，而不是由哪个 profile 产生。
 
 ### 默认平台行为
 
@@ -135,8 +142,11 @@ Linux-only 报告永远不能满足 Windows 门禁要求。`dist/e2e-pass.json` 
   更早的包。`release` 组合独立的 `gate` 与 `install_smoke` 子状态，因此已通过的
   `gate` 不会在安装步骤失败后被重复执行。任何代码改动都会改变工作树指纹，因此已记录
   阶段会保守地重跑。
-- `--fresh` 清空所选变体状态并强制全部重跑（更换全局工具链/缓存，或阶段行为变化后
-  使用）；`--list-steps` 打印计划、超时和预期预算。
+- 默认不要使用 `--fresh`：fingerprint 已会在 commit/工作树、命令、环境或缺失产物
+  变化时自动失效。只有更换全局工具链/缓存、阶段行为变化、已知保存状态损坏，或明确
+  要求干净的完整复验时才传 `--fresh`。它会清空所选变体状态并强制全部重跑；
+  `release --fresh` 会清空所有已选平台状态并强制每个步骤重跑。`--list-steps` 打印
+  计划、超时和预期预算。
 - 复用不会绕过证据校验：打包脚本会重新哈希/检查产物，`release_go.sh --upload` 仍会
   核对证据、文件、平台覆盖和 `install_smoke`。
 - 长跑前执行 `release --check-env`（直接 `release` 也会先 preflight）。它会探测
@@ -151,8 +161,10 @@ Linux-only 报告永远不能满足 Windows 门禁要求。`dist/e2e-pass.json` 
 
 ### 不允许向 gate 注入输入
 
-gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。只有 `origin/dev` 上的准确
-commit 和未修改的调用方式才产生有效结果。
+gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用于发布的结果只对确切的
+发布 commit（且该 commit 必须在 `origin/dev` 上）和未修改的调用方式有效。在审查分支
+上通过独立 profile 检查产生的证据指向该分支 commit；只有它就是最终发布的同一 SHA
+时，才可用于发布（§4）。
 
 - **禁止**注入环境变量、替换 git remote、挑选/排除测试、预置 gate 输出/结果状态、
   宿主专属覆盖来让失败步骤通过。`PIP_INDEX_URL`、`GIT_CONFIG_*`、`PYTEST_ADDOPTS`、
@@ -252,7 +264,9 @@ commit 和未修改的调用方式才产生有效结果。
 
 `gate` 和 `install_smoke` 可以独立运行；只运行打包/安装不会包含正确性门禁，除非同时
 运行 `gate` 或 `release`。如果门禁已在同一工作树通过，打包步骤会复用自身记录，因此
-某个包失败后重试不会重建其他包。
+某个包失败后重试不会重建其他包。它们也可以在未合入的发布审查分支上作为候选检查运行
+（§4.2）。该运行写出的是针对分支 commit 的证据；只有这个确切 commit 是最终发布 commit
+且发布校验通过时，它才能用于发布（§4）。
 
 该 GPU block 会加载公共 bundle，宿主需提供它们要求的 glibc/libstdc++ 版本（例如
 Ubuntu 24.04 或 NVIDIA PyTorch 容器）。构建 Ubuntu 22.04 安装包不受影响，但在 22.04
@@ -273,108 +287,149 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 运行或显式 `--skip-gpu` 豁免会被如实记录，不能当作完整 GPU/全平台证据。
 `FLASHCLI_SKIP_E2E_GATE=1` 仅用于流水线测试，真实发布绝不使用。
 
-## 4. 发布顺序
+## 4. 发布审查与发布顺序
 
-1. **在 release 分支升版本**（§2），通过 PR 合入 `dev`。门禁启动前版本号变更必须
-   已在 `origin/dev` 上。
-2. **在 `dev` 检查实时 FlashHub index 契约**（只读 index JSON，几 KiB）：
+这是一个按顺序执行的过程。**步骤 1–8** 在合入前的唯一发布审查分支上进行；**步骤 9–16** 在该 PR 合入后进行，先基于最终 `dev` commit，再在 `main` 上操作。每个步骤都满足通过条件后才能继续；失败时按该步骤的失败处理执行。
 
-   ```bash
-   python scripts/test.py flashhub
-   ```
+### 证据绑定的是 commit，不是阶段标签
 
-3. **在 `dev` tip 跑 gate/install smoke**（§3）。证据必须对应该准确 commit；运行器
-   会拒绝不在 `origin/dev` 上的提交。门禁未绿不得移动 `main`、打 tag 或发布。Windows
-   上直接 `release`（或 `release --platform all`）会跑原生 Windows `gate` +
-   `install_smoke` 以及 WSL 中的 Linux 变体。Linux 构建主机上 `release` 会
-   fail-closed；仅做 Linux 检查时使用显式局部命令
-   `python scripts/test.py release --platform linux`，并在发布前从同一 commit 的
-   Windows 主机收集 Windows 证据。修复后段失败后重跑同一命令；未改动工作树上已成功
-   的步骤会被跳过（需要干净重跑时用 `--fresh`）。
-4. **将 `main` fast-forward 到已验证的 `dev` 提交**
-   （`git switch main && git merge --ff-only dev`）。需要维护者明确批准；
-   不要 squash，不要生成 merge commit，未批准不得推送 `main`。
-5. **在 `main` 构建并验证各平台安装包。**
+`dist/e2e-pass.json` 没有独立的“候选”或“正式”身份。它记录实际测试的确切 commit，以及代码树状态、各平台记录、strict/skip/waiver 结果和清理状态。验收规则依据这些记录内容：
 
-   Windows 上直接 `python scripts/test.py release` 会运行两个平台的 `gate` +
-   `install_smoke`；若门禁已在同一 commit 通过，`python scripts/test.py install_smoke`
-   只构建/验证包。`--platform windows` / `--platform linux` 显式只跑某一个平台的
-   profile 半部。`release --list-steps` 显示准确顺序和预算。
+- `scripts/release_go.sh --upload` 用 `release_gate_evidence.py` 将 marker 与即将发布的 HEAD 对照：marker 的 `commit` 必须等于 `main` HEAD，并通过 tree/platform/strict/skip/waiver/cleanup 条件；同时按证据哈希和安装验收记录校验所提供的安装包产物。
+- `python scripts/test.py release` 在启动前要求 HEAD 可从 `origin/dev` 到达（会先 fetch）。这是对调用组合 profile 的限制，不是另一种证据。独立的 `gate` 和 `install_smoke` profile 可以在未合入的审查分支上运行：`gate` 写出指向该分支 HEAD 的 `dist/e2e-pass.json`，`install_smoke` 写出按产物哈希和 smoke 状态校验的包/安装记录。
+- 因此，审查期间产生的证据对它记录的 commit 是有效的。如果最终发布的 commit 就是这个相同的 SHA，且发布校验通过，它就可以使用；不存在因为它产生于合入前就拒绝的规则。如果 rebase-and-merge 产生了新的 SHA（PR 合入的常规情况），marker 仍指向旧分支 commit，与最终发布的 `dev`/`main` HEAD 不一致，因此必须在最终 commit 上运行验证并产生指向它的证据。决定因素是 commit SHA，而不是运行发生的时间或分支。
+- 阶段复用的身份相同：runner 的 fingerprint 包含 `HEAD`。同一 commit 上重跑可能恢复匹配的阶段；不同 commit（即使代码树内容相同）不会复用这些阶段，新 commit 的所选阶段需要执行。不要用 `--fresh` 强行使其失效。
 
-   Linux 安装包必须在 Ubuntu 22.04 基线上构建。在 Linux 22.04 主机上运行显式 Linux
-   profile：
+该流程避免在每次审查或测试迭代时向 `dev` 提 PR、产生新的 `dev` commit：这些修复都留在同一个分支/PR 上。它不能消除对新的已合入 commit 的验证；合入后才发现发布阻断级代码改动时，仍然需要一个 reviewed 修复 PR。
 
-   ```bash
-   python scripts/test.py install_smoke
-   ```
+### 4.1 前置说明
 
-   Windows 上可在专用一次性 22.04 WSL 发行版（设置
-   `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO=<22.04-test-distro>`）运行 Linux 变体，或在
-   一次性 Linux 22.04 主机/VM 构建；不得使用日常使用的发行版。安装 smoke 后必须清理
-   一次性环境（或注销它），并确认没有遗留安装包/服务。amd64 包步骤（root）会真实安装
-   桌面 `.deb`，检查 `flashserver`/`flashserver-agent` 的 `systemctl is-active`、运行时
-   `/health`、Agent `/health`，以及 `0640 root:flashcli` 的 control file，并记录
-   `install_smoke=true`；这是发布的强制步骤。arm64 交叉包无法在 amd64 主机安装，只
-   记录包检查。安装步骤会写入 `dist/linux-package.json` 和
-   `dist/linux-package-arm64.json`。
+- 基线是上一个已发布 tag `vPREV`；候选是从当前 `origin/dev` 创建的**唯一**发布审查分支 HEAD。
+- 分支包含版本 bump（§2）和全部审查修复；只向 `dev` 合并一个发布 PR。
+- 宿主/工具前提见 §3（带 WSL 的 Windows 主机、有 Hyper-V clean-VM 权限的管理员 shell、一次性 Ubuntu 22.04 打包环境、GPU 加兼容 native ABI、网络/GitHub/Gitee 访问）。禁止注入 gate 输入（§3）。
+- 审查报告 `dist/release-review-<version>.md` 和 release notes `dist/release-notes.md` 均为未跟踪文件，绝不提交。
+- 从发布 PR 合入开始到发布完成（或明确放弃）期间冻结 `dev`。
 
-   Windows 打包在 Windows 主机运行：
+### 4.2 合入前审查（发布审查分支）
 
-   ```powershell
-   python scripts/test.py install_smoke
-   ```
+#### 步骤 1 — 创建发布审查分支并确定范围
+- **做什么：**`git fetch origin`；从当前 `origin/dev` 创建一个分支。在该分支上完成版本 bump（§2）和全部审查修复。用 `git log --oneline vPREV..HEAD` 和 `git diff --stat vPREV...HEAD` 记录发布范围。
+- **通过条件：**分支基于最新 `origin/dev`；工作树干净；范围覆盖 `vPREV` 后的全部改动，并区分已合入 `dev` 的工作与本分支的 bump/修复；只有一个分支、一个发往 `dev` 的 PR。
+- **不通过时：**在最新 `origin/dev` 上 rebase 或重建分支；不要直接在 `dev` 上工作或推送 `dev`。
+- **人工确认：**暂时不需要。
 
-   该步骤运行 Windows 原生 setup Go 测试，构建真实桌面客户端、两种 Inno Setup 安装器
-   （默认 native 与 WSL）和宿主内嵌 zip，并校验文件名、PE/版本元数据与内嵌输入校验和。
-   它需要 Go 工具链、`dist/go`、`cargo`、Inno Setup 6.6 或更新版本，以及 Git for
-   Windows Bash（或 `FLASHCLI_BASH`）。普通管理员 shell 不足以产生强制 `-InstallSmoke`
-   的 clean-VM 证据；必须在带 Hyper-V 访问的管理员 shell 中设置
-   `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD` 后运行 `install_smoke`/`release`。
-   宿主负责构建与校验双安装包，随后 `run-installer-smoke.ps1` 恢复一次性 Hyper-V
-   checkpoint（native 使用 `clean-no-wsl-v3`，WSL 使用 `wsl-ready-logon`），把安装包
-    复制进 guest，运行 `scenarios/11-installer-smoke.ps1`（真实安装、进度断言、运行时/
-    Agent/payload 校验、卸载与清理），并在 WSL 场景中继续验证 WSL 覆盖安装 WSL、
-    WSL→native 切换、native→WSL 切换；每阶段检查 flavor、Agent-ready 健康状态与 payload
-    哈希，最后再次恢复 checkpoint。生成的
-   `dist/windows-package.json` 与 `dist/windows-wsl-package.json` 均记录
-   `host_install_override: false` 和 `clean_vm` 信息；干净证据不得设置
-   `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`。`gate` 仍按常规在原生 Windows 主机和 WSL 上
-   运行；只有 `install_smoke` 需要 clean VM。`tests/release/windows-vm/README.zh-CN.md`
-   中的 Hyper-V 可复现环境还用于运行安装器场景矩阵。产物与两份
-   `windows*-package.json` 证据才是上传对象；`release_go.sh` 会拒绝缺失、不匹配或
-   未做 clean-VM 安装验证的证据。
+#### 步骤 2 — 审查代码改动
+- **做什么：**检查完整 diff 的正确性、失败路径、安全/隐私、兼容性、架构与契约。每个发现记录严重程度和处置。
+- **通过条件：**每个改动的生产行为都已审查；每个发现都是 `fixed`、`not a defect`，或带明确原因与风险的 `deferred`；没有未解决的发布阻断项；修复都在本分支。
+- **不通过时：**在本分支修复后重新审查；不得延期已知发布阻断项，也不得直接修改 `dev`。
+- **人工确认：**由审查人完成本步，暂无单独批准关口。
 
-   两个主机各自构建完成后，合并为一个版本目录（CLI 二进制 + 桌面/embed 包 + 证据）：
+#### 步骤 3 — 审查测试覆盖
+- **做什么：**把每个改动行为映射到 unit/contract/integration/E2E 测试及相关平台变体；补齐缺失的正向/负向回归测试；迭代时先跑定向测试。
+- **通过条件：**每个改动行为都有直接覆盖，或已在审查报告中明确记录可接受的风险；改动测试通过；必需套件不得用 skip 或 waiver 隐藏缺失环境。
+- **不通过时：**在本分支修正测试或夹具（行为有误则同时修正实现）；若行为变化，回到步骤 2。
+- **人工确认：**不需要。
 
-   ```bash
-   bash scripts/build_release.sh --collect-only
-   # dist/release/v<version>/  （含 release.json 与 sha256sums.txt）
-   ```
+#### 步骤 4 — 审查文档与 release notes
+- **做什么：**检查受影响的权威规范、用户文档/API/OpenAPI 及对应 `*.zh-CN.md` 镜像。按 §5 起草未跟踪的 `dist/release-notes.md`，并对照 diff 或实际运行核对每条声称。
+- **通过条件：**文档与行为一致；镜像同步；版本引用和链接有效；release notes 只用英文并符合 §5；无过期矛盾。
+- **不通过时：**在本分支修正文档/notes；不要提交 notes 或审查报告。
+- **人工确认：**不需要。
 
-   若手工重建某个产物，必须重跑对应 profile 变体，确保证据与新哈希一致
-   （`FLASHCLI_WINDOWS_EVIDENCE` / `FLASHCLI_LINUX_EVIDENCE` 可覆盖证据路径）。
-6. **把 release notes 写到未跟踪文件**（例如 `dist/release-notes.md`，§5），以上一个
-   已发布版本为基准。不要提交；下一步的 `--notes-file` 会用同一份文本作为 tag 正文、
-   GitHub 和 Gitee 正文。
-7. **从 `main` 发布：**
+#### 步骤 5 — 编写发布审查报告
+- **做什么：**创建未跟踪的 `dist/release-review-<version>.md`，包含 `vPREV` 与候选 commit、范围、发现及处置、测试/覆盖证据、文档/notes 状态、候选检查结果和 go/no-go。
+- **通过条件：**报告完整；每个声称都能追溯到 diff 或运行；go/no-go 为 `go`；不把本地产物路径或哈希当作已发布元数据粘贴。
+- **不通过时：**`no-go` 禁止合入；修复或明确解决每个未关闭发现，并更新报告。
+- **人工确认：**不需要。
 
-   ```bash
-   bash scripts/release_go.sh --upload --auto-assets \
-     --stage dist/release/v<version> --notes-file dist/release-notes.md
-   ```
+#### 步骤 6 — 整理 commit 序列（最终候选运行前必须完成）
+- **做什么：**检查 `git log --oneline origin/dev..HEAD`。让最终每个 commit 对应一个逻辑原因或根因；同一原因的实现、测试和文档放在同一个 commit。后续为修补本 PR 中更早 commit、或再次修复同一类问题的 commit，必须折叠回被修正的 commit，例如 `git rebase -i --autosquash origin/dev`（把后续 commit 标为 `fixup`/`squash`）。版本 bump 保持为独立逻辑 commit。这是唯一允许重写历史的场景：仅限这个专用的、未合入的发布审查分支，使用 `git push --force-with-lease`，绝不触碰 `dev` 或 `main`。
+- **通过条件：**最终序列每个独立原因恰有一个 commit；不残留 `WIP`、`fixup`、“address review”、“fix test”、“fix review”、重复修复同一问题或同一类问题的自修正 commit；`git diff origin/dev...HEAD` 恰好是预期改动。只有当多个 commit 有独立根因时，保留多个 commit 才是正确的。
+- **不通过时：**把冗余 commit 折叠进其原始逻辑 commit，并更新审查报告中的分支 SHA。重写会改变 `HEAD`：在新 head 上重新请求审查，并重新执行步骤 7。
+- **人工确认：**如果批准后 head 改变，需要重新审查。
 
-   脚本会校验全平台 gate/install 证据、`main == origin/main` 且干净，用 `--notes-file`
-   在 HEAD 创建/推送 tag，收集并上传发布资产集；GitHub 或 Gitee 任一失败即整体失败。
-8. **在干净隔离环境中验证已发布资产：**
+#### 步骤 7 — 在整理后的分支 head 上运行候选检查
+- **做什么：**工作树干净时记录 `git rev-parse HEAD`，然后在该分支上运行独立 profile：
 
-   ```bash
-   bash scripts/verify_release.sh --version X
-   # 验证 Gitee / 国内镜像时加 --mirror
-   ```
+  ```bash
+  python scripts/test.py gate --with-wsl
+  python scripts/test.py install_smoke --with-wsl
+  ```
 
-9. **检查**发布的安装包/包名称与 SHA256，以及两个平台上的
-   `flashcli-linux-{amd64,arm64}`、`flashcli-windows-amd64.exe`、Linux 桌面 `.deb`/embed 包、
-   Windows 原生与 WSL 安装包以及 Windows embed zip 是否齐全。
+  按 §3 在带 WSL 的 Windows 主机上运行（Linux 包安装验收使用一次性 Ubuntu 22.04）。这些独立 profile 可以在未合入分支上合法运行；`gate` 写出指向该分支 commit 的 marker，`install_smoke` 写出这些产物的包/安装记录。
+- **通过条件：**两个 profile 均通过 strict、zero-skip 检查，无非 clean waiver；`dist/e2e-pass.json` 的 commit 与分支 HEAD 相同；审查报告记录该 SHA 和结果。按上面的规则，该证据对那个 SHA 有效；只有最终发布 commit 是同一 SHA 且发布校验通过时，它才可用于发布。
+- **不通过时：**未变 commit 上的瞬时失败用同一命令重试，不带 `--fresh`。跟踪缺陷则在本分支修复根因并补齐测试/文档，不向 `dev` 提 PR；回到步骤 6 把修复折叠进正确的逻辑 commit，再重做本步。编辑期间跑定向测试；对每个准备合入的完整 head 运行完整的一对 profile。任何新 commit 或重写都会改变 `HEAD`，使该分支已保存阶段失效，因此应预期所选阶段重新运行。不要在这里运行组合后的 `release` profile：在 commit 进入 `origin/dev` 前它会按 fail-closed 拒绝运行。仅按 §3 条件使用 `--fresh`。
+- **人工确认：**不需要。
+
+#### 步骤 8 — 定稿唯一发布 PR 并合入 dev
+- **做什么：**用最终分支 SHA 更新审查报告。确认 PR 目标为 `dev`，只含版本 bump 与经审查的修复，工作树干净，commit 序列通过步骤 6。在该最终 head 上请求 review 批准；批准后使用 rebase-and-merge。
+- **通过条件：**最终 head 的批准 review 已记录；该 head 上候选检查全绿；commit 序列干净；合入完成，没有直接 push `dev`。
+- **不通过时：**若 review 要求修改或冲突解决改写了分支，在本分支修复，在新 head 上重做步骤 6–7 并重新请求批准。绝不绕过 `dev` 保护。
+- **人工确认：****需要 PR review 批准；等待批准后再合并。**合入后即冻结 `dev`（步骤 9）。
+
+### 4.3 合入后的发布（最终 dev commit 与 main）
+
+#### 步骤 9 — 从最终 dev tip 开始并冻结 dev
+- **做什么：**fetch 并确认 `HEAD` 是已合入 `origin/dev` 的发布结果；记录其确切 SHA。保持 `dev` 冻结到发布完成或明确放弃。
+- **通过条件：**工作树干净，`HEAD == origin/dev`，审查 PR 已合入，最终 SHA 已记录在审查报告中。
+- **不通过时：**未变工作树上的瞬时或后段检查失败按步骤 11 用同一命令重试，不改代码。只有发布阻断级跟踪缺陷才是例外：停止，把修复批量放入一个合入 `dev` 的 reviewed PR（按步骤 6 保持 commit 序列干净），更新审查报告，并在新 `dev` tip 上从步骤 11 重来。记录候选检查为何漏掉它。不要每次门禁变红就开一个 PR。
+- **人工确认：**不需要；PR 批准已在合入前完成。
+
+#### 步骤 10 — 检查实时 FlashHub/PyPI 契约
+- **做什么：**在最终 `dev` commit 上运行 `python scripts/test.py flashhub`（`bash scripts/test.sh flashhub` 等价）。
+- **通过条件：**退出码 0；实时契约检查通过。
+- **不通过时：**不要绕过网络；若需要跟踪文件修复，走步骤 9 例外，在新 tip 上从步骤 11 重来。
+- **人工确认：**不需要。
+
+#### 步骤 11 — 在确切的 dev commit 上运行发布验证
+- **做什么：**在该确切 `dev` commit 上运行 `python scripts/test.py release`（带 WSL 的 Windows 主机，全平台）。按仓库内命令原样执行：不注入环境变量、替代 remote、测试选择器、预置输出/状态或宿主覆盖。默认不传 `--fresh`：同一 commit 上匹配的阶段按 fingerprint 恢复；仅按 §3 条件使用 `--fresh`（工具链/缓存或阶段行为变化、已知坏状态、明确要求干净重跑）。
+- **通过条件：**`dist/e2e-pass.json` 指向该确切 `origin/dev` commit，并记录 `heavy=true`、`network=true`、`strict=true`、`skipped=0`；`linux` 与 `windows` 均有严格零 skip gate 条目；无非 clean waiver，`gpu_waived=false`；必需 GPU block 通过；双平台 install-smoke 证据 clean 且与这里生成的产物匹配。
+- **不通过时：**若合入后的 SHA 与步骤 7 检查的分支 head 不同，之前的 marker 指向旧 SHA，因此本次运行会为新 SHA 执行所选阶段；这是预期的 commit 绑定，不是使用 `--fresh` 的理由。未变 commit 上的瞬时/后段失败用同一命令重试。需要修改跟踪文件时走步骤 9 例外。门禁红时绝不打 tag 或发布；绝不手改证据。
+- **人工确认：**不需要。
+
+#### 步骤 12 — 准备 release notes 与本地 staging
+- **做什么：**按 §5 写未跟踪的 `dist/release-notes.md`。在持有全部最终产物的机器上运行 `bash scripts/build_release.sh --collect-only`，生成 `dist/release/v<version>/`。
+- **通过条件：**notes 相对 `vPREV` 符合 §5；staging 含指向确切最终 commit 的 `release.json`、`sha256sums.txt`、`evidence/`、CLI 二进制、Linux `.deb`/embed 包、两个 Windows 安装器和 Windows embed zip；校验和一致；没有手改元数据。
+- **不通过时：**若步骤 11 已运行 `release`，该确切 commit 的包和证据已经存在，不要重建或重跑相同的已通过步骤。只指向其他分支 commit 的证据或产物不能替代最终 commit；若最终 commit 不同，在最终 commit 上运行缺失的正式 profile。若最终产物缺失或在另一主机构建，在该主机同一最终 `dev` commit 上按 §3 运行 `python scripts/test.py install_smoke`；重建任何产物必须重跑对应 profile 变体使哈希匹配。在 `main` fast-forward 前组装 staging 有效，因为 commit 不变。要内嵌确切的已发布二进制，先用 `bash scripts/build_go.sh` 构建，并向 Windows 打包传 `-SkipGo`；若固定版本的 m314dl 或资产变化，先用 `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` 镜像（tag `tools-m314dl-v<version>`）。
+- **人工确认：**不需要。
+
+#### 步骤 13 — 获得维护者明确确认
+- **做什么：**提交审查报告、release notes、最终证据摘要、staging 验证和确切 commit SHA；请求明确批准更新 `main`、创建/推送 tag 并上传。
+- **通过条件：**收到针对该确切 commit、notes、证据和产物的明确批准。
+- **不通过时：**没有批准或被拒 -> 停止：不改 `main`、不打 tag、不上传。批准后任何代码/证据/notes/产物变化都需重新确认。
+- **人工确认：****需要；在此等待维护者确认。**
+
+#### 步骤 14 — 将 main fast-forward 到批准的 dev commit
+- **做什么：**步骤 13 批准后，确认 `main` 干净且等于 `origin/main`。然后 fast-forward 并推送批准的 commit：
+
+  ```bash
+  git switch main
+  git pull --ff-only origin main
+  git merge --ff-only dev
+  git push origin main
+  ```
+
+  确认 `main`、`origin/main` 与批准的 SHA 相同。不要在这里创建 tag。
+- **通过条件：**仅 fast-forward（无 squash 或 merge commit），工作树干净，已推送的 `main` 等于批准的 `dev` commit。
+- **不通过时：**未经批准绝不推送 `main`；若 `main` 分叉或 commit/证据/notes 改变，停止并重新取得确认。
+- **人工确认：**commit/证据/notes 未变时沿用步骤 13 的批准。
+
+#### 步骤 15 — 从 main 发布
+- **做什么：**在 `main` 上运行
+
+  ```bash
+  bash scripts/release_go.sh --upload --no-build --auto-assets \
+    --stage dist/release/v<version> --notes-file dist/release-notes.md
+  ```
+- **通过条件：**脚本退出码 0；annotated tag `v<version>` 指向批准 commit；GitHub 与 Gitee 的 notes 正文相同且资产齐全；校验和验证通过。
+- **不通过时：**`--no-build` 让上传直接使用已批准构建产生的现有 `dist/go` 输出和安装包，而不是再次调用 `build_go.sh`。脚本校验全平台 gate/install 证据和干净 `main == origin/main`；校验失败则停止；单主机上传失败则修凭据后重试。开始前配置 GitHub（`gh` 或 `GITHUB_TOKEN`/`GH_TOKEN`）和 `GITEE_TOKEN`：缺少凭据只报告为跳过该 host，脚本仍可能以 0 退出，所以退出码 0 本身不能证明两个 host 都已发布。不要手改已发布资产/证据，不要重建已上传安装包；已批准状态变化需重新确认。`FLASHCLI_RELEASE_TARGET` 只用于不同发布分支；`--allow-non-target` 仅用于测试。
+- **人工确认：**沿用步骤 13 的批准；发布状态变化需重新确认。
+
+#### 步骤 16 — 验证已发布 release
+- **做什么：**在干净隔离环境中运行 `bash scripts/verify_release.sh --version X`（Gitee 加 `--mirror`）。检查资产名/SHA256 与两个主机；完成 §8。
+- **通过条件：**验证通过；两个主机都含 `flashcli-linux-{amd64,arm64}`、`flashcli-windows-amd64.exe`、Linux `.deb`/embed 包、native+WSL Windows 安装包和 Windows embed zip；稳定链接可解析；无残留状态。
+- **不通过时：**若发布了坏版本，用新版本/tag 向前修复；绝不重写/删除已发布历史。清理一次性状态，下一开发周期从更新后的 `dev` 开始。
+- **人工确认：**不需要；报告结果。
 
 ## 5. Release notes 规范
 
@@ -450,26 +505,47 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 
 | 情况 | 处理 |
 |---|---|
-| 门禁未绿 | 停止。修复后重跑；不得打 tag 或发布。 |
+| 合入前 `gate`/`install_smoke` 未绿，或审查需要修复 | 在同一发布审查分支/PR 修复根因；不要逐次向 `dev` 提 PR，也不要此时合入。按步骤 6–7 执行：把自修正折叠进原始逻辑 commit，再在整理后的 head 上运行独立 profile。 |
+| 未变 commit 上的合入前失败是瞬时问题 | 不带 `--fresh` 重跑同一独立命令；匹配的已通过阶段按 fingerprint 恢复。 |
+| 分支序列只是在修补本 PR 中更早的 commit，或重复修复同一类问题 | 不要合入。按步骤 6 把这些 commit 折叠进原始逻辑 commit（只有这个未合入的审查分支可用 `--force-with-lease` 重写），更新报告中的 SHA；如有必要重新请求审查，并在新 head 上重跑步骤 7。 |
+| 发布 commit 上的验证未绿 | 停止。未变 commit 上的瞬时失败用同一命令重试；需要修复跟踪文件时按步骤 9 的发布阻断例外处理。不得打 tag 或发布。 |
+| 发布 PR 经 rebase-and-merge 合入，且合入后的 SHA 与已检查的分支 head 不同 | marker 仍指向旧分支 commit，与新 `dev` HEAD 不一致。在新的 `dev` commit 上运行 `release`，预期为该 SHA 执行所选阶段；不要修改或复制旧 marker。 |
+| 最终发布的 SHA 与已有证据所指向的 SHA 相同 | 该证据指向发布 commit，只要发布校验通过就可以使用；不存在按“候选身份”拒绝的规则。阶段复用仍按该 SHA 的 fingerprint 正常判定。 |
+| 未变 commit 上的发布验证出现后段失败 | 不带 `--fresh` 重跑同一命令；匹配的已通过阶段按 fingerprint 恢复。 |
+| 发布 PR 合入后才发现测试/工具链问题 | 停止；按发布阻断例外处理：经一个具有干净 commit 序列（步骤 6）的 reviewed PR 修复，更新审查报告，并在新的 `dev` tip 上重跑发布验证。不得形成常规修复 PR 链。 |
 | HEAD 不在 `origin/dev` 上 | 先通过 PR 合入；不得绕过 `dev` 保护去发布未合并的提交。 |
 | Linux 上 `release` 报需要全平台 | 用 `python scripts/test.py release --platform linux` 做显式局部 Linux 运行，或在带 WSL 的 Windows 主机跑完整全平台发布；不得伪造 Windows 证据。 |
 | 缺少 GPU 能力 | 使用具备兼容 native ABI 的 GPU 主机，或传 `--skip-gpu` 作为针对声明 `gpu_block` 的显式记录豁免；豁免不算通过 GPU 矩阵。 |
 | 提示 `profile has no <os> variant` | 在对应 OS 运行；或在 Windows 上传 `--with-wsl` 显式运行 Linux 变体；这不算原生 Windows 证据。 |
 | `dist/e2e-pass.json` 缺失/过期或缺少平台 | 在当前 HEAD 为缺失平台重跑所需门禁。 |
 | `main` 不干净或与 `origin/main` 不一致 | 先解决；HEAD 变化后必须重跑门禁。 |
-| GitHub 或 Gitee 上传失败 | 脚本会失败；修复凭据后重跑。不要手工修改已发布资产。 |
+| GitHub 或 Gitee 上传失败，或因缺少凭据跳过某个 host | 配置两个 host 的凭据。缺少 token 是跳过，不代表已发布；修复凭据后重跑并核对两个 host。不要手工修改已发布资产。 |
 | Windows 安装包或 Linux 包已上传 | 不要重建；只能在上传前重建。 |
 | 发布了坏版本 | 用新版本/新 tag 向前修复；绝不重写或删除已发布历史。 |
 | 清理后仍遗留宿主状态、服务、任务或测试发行版 | 修复清理并移除过期环境，在干净一次性环境中用 `--fresh` 重跑；之前的结果不能作为有效证据。 |
 
 ## 8. 发布后检查清单
 
+- [ ] 按 §4.2 完成发布审查报告，所有发现都已修复或带风险说明明确延期，且合并前
+      候选 `gate`/`install_smoke` 已通过。
+- [ ] 发布通过一个发布审查 PR 进入 `dev`；从该合并到发布完成期间没有修改 `dev`
+      （任何有记录的例外都遵循 §4.3）。
+- [ ] 用于发布的证据指向确切的最终发布 commit，并通过 `release_go.sh` 校验
+      （元数据、平台、strict、zero-skip、无非 clean waiver、产物哈希匹配）。没有把
+      相同代码树内容或更早的分支 commit 当作等价证据。
+- [ ] 验证在最终 `origin/dev` commit 上执行，没有注入输入或习惯性 `--fresh` 重跑。
+      若 rebase-and-merge 生成了新 SHA，则已对新 commit 验证；若发布 SHA 就是已经验证过
+      的同一 SHA，则其证据本来就有效，按正常规则复用。
+- [ ] 最终发布 commit 序列满足步骤 6：每个独立原因/根因恰有一个 commit，不包含
+      WIP/fixup/review 修复 commit，也不包含重复修复同一问题/同一类问题的自修正 commit。
 - [ ] 发布 commit 的全平台 `gate` 已在 Linux 与 Windows 通过，`strict=true` 且
       `skipped=0`；任何 `--skip-gpu` 豁免都是显式的并已记录，没有当作 GPU 证据。
 - [ ] tag `v<version>` 存在于发布 commit 并已推送。
 - [ ] GitHub 和 Gitee 都有完整 CLI（`flashcli-linux-{amd64,arm64}` 和
       `flashcli-windows-amd64.exe`）、Linux 桌面 `.deb`/embed 包、Windows 原生与 WSL
       安装包和 Windows embed zip。
+- [ ] 两个 host 都没有被静默跳过：已配置 GitHub（`gh` 或 token）和 `GITEE_TOKEN`，
+      并已核对两个 release 页面。
 - [ ] Linux 包由发布 commit 上的 `install_smoke` Linux 变体在 Ubuntu 22.04 构建；
       `dist/linux-package.json` 和 `dist/linux-package-arm64.json` 的 SHA256 与之一致，
       并按需记录 `install_smoke`。
@@ -481,5 +557,7 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
       `dist/` 证据/输出和可复用缓存。
 - [ ] `verify_release.sh --version X` 通过（Gitee 加 `--mirror`）。
 - [ ] 两个平台的 release notes 符合 §5，包括 UTF-8 与内容相关性规则。
+- [ ] 本地 staging 由 `build_release.sh --collect-only`（或等价的 `release_go.sh`
+      staging 调用）生成，未手工修改元数据或证据。
 - [ ] 稳定下载链接可访问。
 - [ ] 下一个开发周期从更新后的 `dev` 开始。

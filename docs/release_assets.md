@@ -111,8 +111,8 @@ install/startup evidence in §3.
 smoke-less evidence on upload. The unified directory can be uploaded directly:
 
 ```bash
-bash scripts/release_go.sh --upload --auto-assets \
-  --stage dist/release/v<version>
+bash scripts/release_go.sh --upload --no-build --auto-assets \
+  --stage dist/release/v<version> --notes-file dist/release-notes.md
 ```
 
 Explicit `--linux-package` / `--windows-installer` / `--windows-wsl-installer` /

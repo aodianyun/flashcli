@@ -96,8 +96,8 @@ payload（默认）、WSL payload 和 Windows Agent。底层的 `build_go.sh`、
 可以直接上传统一目录：
 
 ```bash
-bash scripts/release_go.sh --upload --auto-assets \
-  --stage dist/release/v<version>
+bash scripts/release_go.sh --upload --no-build --auto-assets \
+  --stage dist/release/v<version> --notes-file dist/release-notes.md
 ```
 
 调试或一次性上传仍支持显式的 `--linux-package` / `--windows-installer` /
