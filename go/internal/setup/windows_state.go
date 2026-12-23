@@ -1,8 +1,10 @@
 package setup
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Windows keeps its per-user state (client settings, the WSL distro marker and
@@ -52,6 +54,47 @@ func defaultNativeWindowsHome() string {
 		return home
 	}
 	return filepath.Join(userHome(), ".flashcli")
+}
+
+// nativeWindowsServerHome returns the runtime home an upgraded native install
+// must keep using. Fresh installs default to the program directory; existing
+// installs keep their recorded home, or the home derived from the legacy
+// config's log_dir so old model caches are reused without moving anything.
+func nativeWindowsServerHome(prefix, configPath string) string {
+	if home := strings.TrimSpace(os.Getenv("FLASHCLI_HOME")); home != "" {
+		return home
+	}
+	if p := WindowsStatePath("server-home.txt"); p != "" {
+		if blob, err := os.ReadFile(p); err == nil {
+			if home := strings.TrimSpace(string(blob)); home != "" {
+				return home
+			}
+		}
+	}
+	if data, err := os.ReadFile(configPath); err == nil {
+		var prev struct {
+			LogDir string `json:"log_dir"`
+		}
+		if json.Unmarshal(data, &prev) == nil {
+			logDir := filepath.Clean(strings.TrimSpace(prev.LogDir))
+			if filepath.Base(logDir) == "serve" && filepath.Base(filepath.Dir(logDir)) == "logs" {
+				if home := filepath.Dir(filepath.Dir(logDir)); home != "" && home != "." {
+					return home
+				}
+			}
+		}
+	}
+	return prefix
+}
+
+func recordNativeWindowsServerHome(home string) error {
+	if p := WindowsStatePath("server-home.txt"); p != "" {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(p, []byte(home+"\n"), 0o644)
+	}
+	return nil
 }
 
 func defaultNativeWindowsPrefix() string {

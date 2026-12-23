@@ -477,6 +477,7 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 |---|---|
 | `flashcli-linux-<arch>` | CLI：pull/run/serve/models/cache/… |
 | `flashcli-windows-amd64.exe` | Windows CLI：pull/run/serve/models/cache/upgrade |
+| `flashcli_bundle-<version>-py3-none-any.whl` | 独立 CLI 的 bundle wheel（包版本，不是 host 版本） |
 | `flashcli-desktop-linux-<arch>.deb` | Linux 桌面 + 共享运行时包 |
 | `flashcli-desktop-setup-windows-amd64.exe` | Windows 桌面安装包（原生运行时，默认） |
 | `flashcli-desktop-setup-windows-wsl-amd64.exe` | Windows 桌面安装包（Windows + WSL 运行时） |
@@ -484,14 +485,14 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 | `flashserver-embed-windows-amd64.zip` | Windows 宿主内嵌包 |
 | `sha256sums.txt` | 每个发布资产的 SHA256 |
 
-- 安装包内置 `flashserver`、`flashserver-setup`、`flashserver-agent` 和 `flashcli` CLI；
-  它们**不再**作为独立资产发布。
+- 安装包内置 `flashserver`、`flashserver-setup` 和 `flashserver-agent`，**不再包含
+  `flashcli` CLI**（模型子进程使用 `flashserver modelserve`）；运行时二进制不作为独立资产发布。
 - Linux arm64 发布桌面 `.deb` 和 embed 包；UI 通过 aarch64 Rust 目标从 amd64 基线交叉构建。
 - `scripts/build_go.sh` 构建完整 Go 二进制供打包使用，外加独立 Windows CLI；它不是
   测试构建。只有 CLI 二进制（`flashcli-linux-<arch>` 和 `flashcli-windows-amd64.exe`）
-  单独发布。
-- 发布资产名**稳定且不带版本号**，版本由 tag 表示。不要给 Go 资产加
-  `-v<version>`。
+  以及 `flashcli_bundle-<version>-py3-none-any.whl` 单独发布。
+- 除 wheel 外发布资产名**稳定且不带版本号**；wheel 的版本是 `flashcli-bundle`
+  包版本，host 版本由 tag 表示。不要给 Go 资产加 `-v<version>`。
 - Linux 资产可复现（`-buildvcs=false`）。Inno Setup 安装包**不是**字节可复现的：
   只构建一次、上传后不要重建。
 - 分享稳定链接：

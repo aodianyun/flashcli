@@ -1,0 +1,29 @@
+# Example Nginx route for the unified standalone CLI entry:
+#   https://cli.flashhub.top/flashcli/install
+#
+# Copy install.ps1, install.sh, and install.html from the repository root /
+# installer/nginx into the web root below, and keep them in sync with main.
+# The exact-match location returns the platform-specific script by explicit
+# ?os= override or User-Agent; it never returns an error page to a shell pipe.
+
+map "$arg_os|$http_user_agent" $flashcli_install_file {
+    default                                  /install.html;
+    "~*^windows"                             /install.ps1;
+    "~*^linux"                               /install.sh;
+    "~*(WindowsPowerShell|PowerShell/)"      /install.ps1;
+    "~*(^|\s)(curl|Wget)/"                   /install.sh;
+}
+
+server {
+    listen 443 ssl;
+    server_name cli.flashhub.top;
+
+    location = /flashcli/install {
+        root /srv/flashcli/install;
+        try_files $flashcli_install_file =404;
+        default_type text/plain;
+        charset utf-8;
+        add_header Vary User-Agent always;
+        add_header Cache-Control "no-store" always;
+    }
+}

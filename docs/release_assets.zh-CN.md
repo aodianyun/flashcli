@@ -18,6 +18,7 @@
 | `flashcli-linux-amd64` | Linux amd64 | CLI（`flashcli`），用于 pull/run/serve/models/cache |
 | `flashcli-linux-arm64` | Linux arm64 | CLI（`flashcli`），用于 pull/run/serve/models/cache |
 | `flashcli-windows-amd64.exe` | Windows amd64 | 独立 CLI（`flashcli.exe`），用于 pull/run/serve/models/cache |
+| `flashcli_bundle-<version>-py3-none-any.whl` | 全平台 | 预构建的纯 Python bundle 协议/infer 包；`<version>` 是 `flashcli-bundle` 包自身版本，与 host 版本无关 |
 | `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | 宿主内嵌包：setup、payload、bundle wheel、UI |
 | `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | 宿主内嵌包：setup、payload、bundle wheel、UI |
 | `flashserver-embed-windows-amd64.zip` | Windows | 宿主内嵌包：setup、原生 Windows + Linux（WSL）payload、Agent、bundle wheel、UI |
@@ -27,17 +28,19 @@
 `flashserver-embed-*` 内嵌共享运行时：解压后运行包内的 `flashserver-setup`，
 并用 `--bin-dir` 指向其 payload。
 
-每个 release 都会与 Linux CLI 一同发布 `flashcli-windows-amd64.exe`。Windows 上的
-`flashcli upgrade` 会下载该资产、校验 `sha256sums.txt`，通过 `.old` 备份安全替换正在运行的
-可执行文件，并在下次启动时清理备份。独立 Windows CLI 按以下顺序获取 `flashcli-bundle[infer]`：
-`FLASHCLI_BUNDLE_PIP_SPEC`、本地 checkout、与 `flashcli.exe` 同目录或 `%FLASHCLI_HOME%\lib`
-下的预构建 `flashcli_bundle-*.whl`，最后是已配置的 git fallback。桌面安装包和 Windows
-embed zip 已在 `payload/` 内附带 wheel；离线使用独立 CLI 时将其解压或复制到 CLI 同目录即可。
+每个 release 与独立 CLI 二进制一起发布带版本的 `flashcli_bundle-*.whl`。两个安装脚本
+把二进制、wheel 和独立安装标记放进 `<root>/bin`；`flashcli upgrade` 同时替换二进制和
+wheel（Windows 通过 `.old` 备份）。wheel 版本来自 `flashcli-bundle/pyproject.toml`，
+不是 host 版本，脚本从 `sha256sums.txt` 的 `flashcli_bundle-*.whl` 条目查找。已有
+bundle venv 只在 `CACHE_SCHEMA_VERSION` 低于 host 的 `RequiredCacheSchema`（当前 8）
+时重装 `flashcli-bundle[infer]`；单纯包版本升级不强制更新。没有 wheel 条目的旧 release
+沿用之前的 `install.env` git 源回退；清单列了 wheel 但下载/校验失败会报错。
 Windows `native-abi`/`native-exec` bundle lane 会 fail closed。
 
 `flashserver`、`flashserver-agent`、`flashserver-setup` **不再**作为独立二进制发布，
-它们位于桌面包和内嵌包内，宿主不会从 release 下载运行时二进制。更新运行时即安装新
-版本安装包；只有 CLI 支持自更新（`flashcli upgrade`）。
+它们位于桌面包和内嵌包内，宿主不会从 release 下载运行时二进制。桌面包和内嵌包
+**不再包含 `flashcli` 二进制**：`flashserver` 通过内部 `modelserve` 子命令启动模型进程。
+更新运行时即安装新版本安装包；只有独立 CLI 支持自更新（`flashcli upgrade`）。
 
 ## 2. 构建
 

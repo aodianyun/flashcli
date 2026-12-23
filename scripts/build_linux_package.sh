@@ -119,7 +119,6 @@ create_bundle_wheel() {
 common_payload() {
   local dest="$1"
   mkdir -p "$dest"
-  cp "$GO_DIST/flashcli-linux-$deb_arch" "$dest/flashcli"
   cp "$GO_DIST/flashserver-linux-$deb_arch" "$dest/flashserver"
   cp "$GO_DIST/flashserver-agent-linux-$deb_arch" "$dest/flashserver-agent"
   cp "$GO_DIST/flashserver-setup-linux-$deb_arch" "$dest/flashserver-setup"

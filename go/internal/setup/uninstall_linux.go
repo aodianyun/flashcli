@@ -31,9 +31,6 @@ func uninstallLinux(ctx context.Context, env Env, opts Options, out io.Writer) e
 	_ = os.Remove(apiURLPath(opts))
 	_ = os.Remove(filepath.Join(opts.Prefix, "bin", "flashserver"))
 	_ = os.Remove(filepath.Join(opts.Prefix, "bin", "flashserver-setup"))
-	if opts.RemoveCLI {
-		_ = os.Remove(filepath.Join(opts.Prefix, "bin", "flashcli"))
-	}
 	if opts.PurgeModels && strings.HasPrefix(opts.Home, "/") && opts.Home != "/" {
 		i.printf("remove model caches %s\n", opts.Home)
 		_ = os.RemoveAll(opts.Home)

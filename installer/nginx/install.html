@@ -1,0 +1,14 @@
+flashcli standalone CLI installer
+
+Windows PowerShell:
+  irm https://cli.flashhub.top/flashcli/install | iex
+
+Linux:
+  curl -fsSL https://cli.flashhub.top/flashcli/install | sh
+
+Or pass ?os=windows / ?os=linux to force the script variant.
+Windows default root: %LOCALAPPDATA%\flashcli
+Linux default root:   ~/.flashcli
+Use -InstallDir / -HomeDir (Windows) or --dir / --home (Linux) to override.
+Uninstall keeps data: flashcli uninstall
+Remove program and data: flashcli purge

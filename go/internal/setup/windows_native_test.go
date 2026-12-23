@@ -15,7 +15,6 @@ func writeNativePayload(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, name := range []string{
-		"flashcli-windows-amd64.exe",
 		"flashserver-windows-amd64.exe",
 		"flashserver-agent-windows-amd64.exe",
 	} {
@@ -49,6 +48,71 @@ func TestNormalizeNativeWindowsOptions(t *testing.T) {
 	}
 }
 
+func TestNativeWindowsFreshHomeDefaultsToProgramDirectory(t *testing.T) {
+	local := t.TempDir()
+	t.Setenv("LOCALAPPDATA", local)
+	t.Setenv("FLASHCLI_HOME", "")
+	opts := normalizeOptions(Env{OS: "windows", Arch: "amd64"}, Options{Action: "install", Backend: "native", Prefix: filepath.Join(local, "Programs", "flashcli-server")})
+	if opts.Home != opts.Prefix {
+		t.Fatalf("fresh Home = %q, want program directory %q", opts.Home, opts.Prefix)
+	}
+}
+
+func TestNativeWindowsUpgradeInheritsLegacyHomeFromConfig(t *testing.T) {
+	local := t.TempDir()
+	oldHome := filepath.Join(t.TempDir(), "old-home")
+	t.Setenv("LOCALAPPDATA", local)
+	t.Setenv("FLASHCLI_HOME", "")
+	state := filepath.Join(local, "flashcli-desktop")
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]any{"log_dir": filepath.Join(oldHome, "logs", "serve")}
+	blob, _ := json.Marshal(cfg)
+	if err := os.WriteFile(filepath.Join(state, "config.json"), blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := normalizeOptions(Env{OS: "windows", Arch: "amd64"}, Options{Action: "install", Backend: "native", Prefix: filepath.Join(local, "Programs", "flashcli-server")})
+	if opts.Home != oldHome {
+		t.Fatalf("upgrade Home = %q, want inherited %q", opts.Home, oldHome)
+	}
+	// A new install records the chosen home; later upgrades keep it even if the
+	// legacy config is rewritten.
+	if err := recordNativeWindowsServerHome(oldHome); err != nil {
+		t.Fatal(err)
+	}
+	opts = normalizeOptions(Env{OS: "windows", Arch: "amd64"}, Options{Action: "install", Backend: "native", Prefix: filepath.Join(local, "Programs", "flashcli-server")})
+	if opts.Home != oldHome {
+		t.Fatalf("recorded Home = %q, want %q", opts.Home, oldHome)
+	}
+}
+
+func TestNativePurgeWhenHomeIsProgramDirectoryKeepsBinaries(t *testing.T) {
+	prefix := t.TempDir()
+	for _, name := range []string{"flashserver.exe", filepath.Join("payload", "setup.exe"), filepath.Join("models", "weights.bin"), filepath.Join("logs", "serve.log"), "mirror.env"} {
+		p := filepath.Join(prefix, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := &bytes.Buffer{}
+	i := installer{out: out}
+	removeNativeServerData(&i, prefix)
+	for _, keep := range []string{"flashserver.exe", filepath.Join("payload", "setup.exe")} {
+		if _, err := os.Stat(filepath.Join(prefix, keep)); err != nil {
+			t.Fatalf("purge removed program file %s: %v", keep, err)
+		}
+	}
+	for _, gone := range []string{"models", "logs", "mirror.env"} {
+		if _, err := os.Stat(filepath.Join(prefix, gone)); !os.IsNotExist(err) {
+			t.Fatalf("purge kept %s: %v", gone, err)
+		}
+	}
+}
+
 func TestNativeWindowsPlanAndAssets(t *testing.T) {
 	payload := writeNativePayload(t)
 	out := &bytes.Buffer{}
@@ -62,7 +126,7 @@ func TestNativeWindowsPlanAndAssets(t *testing.T) {
 	}
 	// A no-service install does not require the agent payload.
 	onlyCLI := t.TempDir()
-	for _, name := range []string{"flashcli-windows-amd64.exe", "flashserver-windows-amd64.exe"} {
+	for _, name := range []string{"flashserver-windows-amd64.exe"} {
 		if err := os.WriteFile(filepath.Join(onlyCLI, name), []byte("stub"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -98,10 +162,13 @@ func TestInstallWindowsNativeNoService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
-	for _, name := range []string{"flashcli.exe", "flashserver.exe"} {
+	for _, name := range []string{"flashserver.exe"} {
 		if info, err := os.Stat(filepath.Join(prefix, name)); err != nil || info.IsDir() {
 			t.Fatalf("installed %s: %v", name, err)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(prefix, "flashcli.exe")); !os.IsNotExist(err) {
+		t.Fatalf("bundled flashcli.exe must not be installed: %v", err)
 	}
 	cfgPath := filepath.Join(local, "flashcli-desktop", "config.json")
 	blob, err := os.ReadFile(cfgPath)
@@ -115,8 +182,8 @@ func TestInstallWindowsNativeNoService(t *testing.T) {
 	if cfg["addr"] != "127.0.0.1:18790" {
 		t.Fatalf("addr = %v", cfg["addr"])
 	}
-	if cfg["flashcli_bin"] != filepath.Join(prefix, "flashcli.exe") {
-		t.Fatalf("flashcli_bin = %v", cfg["flashcli_bin"])
+	if _, ok := cfg["flashcli_bin"]; ok {
+		t.Fatalf("native config must not contain flashcli_bin: %v", cfg["flashcli_bin"])
 	}
 	if cfg["license_code"] != "FH-WINDOWS-0001" {
 		t.Fatalf("license_code = %v", cfg["license_code"])
@@ -134,7 +201,7 @@ func TestInstallWindowsNativeAgentManagedSkipsAgentAndHealth(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	prefix := filepath.Join(t.TempDir(), "prefix")
 	payload := t.TempDir()
-	for _, name := range []string{"flashcli-windows-amd64.exe", "flashserver-windows-amd64.exe"} {
+	for _, name := range []string{"flashserver-windows-amd64.exe"} {
 		if err := os.WriteFile(filepath.Join(payload, name), []byte("stub"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +219,7 @@ func TestInstallWindowsNativeAgentManagedSkipsAgentAndHealth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
-	for _, name := range []string{"flashcli.exe", "flashserver.exe"} {
+	for _, name := range []string{"flashserver.exe"} {
 		if _, err := os.Stat(filepath.Join(prefix, name)); err != nil {
 			t.Fatalf("installed %s: %v", name, err)
 		}

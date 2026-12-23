@@ -65,7 +65,6 @@ Source: "{#PayloadDir}\flashcli-desktop.exe"; DestDir: "{app}"; Flags: ignorever
 #endif
 Source: "{#PayloadDir}\flashcli_bundle-*.whl"; DestDir: "{app}\payload"; Flags: ignoreversion
 ; x64-only installer: WSL2 is amd64 here, so the arm64 pair is not shipped.
-Source: "{#PayloadDir}\flashcli-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#PayloadDir}\flashserver-linux-amd64"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#PayloadDir}\sha256sums.txt"; DestDir: "{app}\payload"; Flags: ignoreversion
 
@@ -199,7 +198,6 @@ external 'GetCurrentProcessId@kernel32.dll stdcall';
 
 var
   PurgeModels: Boolean;
-  RemoveCLI: Boolean;
   PurgeSettings: Boolean;
   PurgeDistro: Boolean;
   SetupOK: Boolean;
@@ -215,7 +213,7 @@ var
   WSLDirPage: TInputDirWizardPage;
   WSLShutdownConsent: TNewCheckBox;
   UninstallForm: TSetupForm;
-  CbAll, CbModels, CbCli, CbSettings, CbDistro: TCheckBox;
+  CbAll, CbModels, CbSettings, CbDistro: TCheckBox;
 
 // The setup engine keeps Windows-side state (client settings, the distro
 // marker and the setup log) under %LOCALAPPDATA%\flashcli-desktop. Older
@@ -240,8 +238,6 @@ begin
   Result := '';
   if PurgeModels then
     Result := Result + ' --purge-models';
-  if RemoveCLI then
-    Result := Result + ' --remove-cli';
   if PurgeSettings then
     Result := Result + ' --purge-settings';
   if PurgeDistro then
@@ -341,11 +337,9 @@ end;
 procedure SyncDistroDependent;
 begin
   CbModels.Enabled := not CbDistro.Checked;
-  CbCli.Enabled := not CbDistro.Checked;
   if CbDistro.Checked then
   begin
     CbModels.Checked := True;
-    CbCli.Checked := True;
   end;
 end;
 
@@ -357,7 +351,6 @@ end;
 procedure SelectAllClick(Sender: TObject);
 begin
   CbModels.Checked := CbAll.Checked;
-  CbCli.Checked := CbAll.Checked;
   CbSettings.Checked := CbAll.Checked;
   CbDistro.Checked := CbAll.Checked;
   SyncDistroDependent;
@@ -400,18 +393,10 @@ begin
     CbModels.Caption := '模型缓存、权重和运行环境（~/.flashcli，不可恢复）';
     CbModels.Checked := False;
 
-    CbCli := TCheckBox.Create(UninstallForm);
-    CbCli.Parent := UninstallForm;
-    CbCli.Left := ScaleX(16);
-    CbCli.Top := ScaleY(114);
-    CbCli.Width := ScaleX(508);
-    CbCli.Caption := 'flashcli 命令行（/usr/local/bin/flashcli）';
-    CbCli.Checked := False;
-
     CbSettings := TCheckBox.Create(UninstallForm);
     CbSettings.Parent := UninstallForm;
     CbSettings.Left := ScaleX(16);
-    CbSettings.Top := ScaleY(148);
+    CbSettings.Top := ScaleY(114);
     CbSettings.Width := ScaleX(508);
     CbSettings.Caption := '客户端 API URL（保留 WSL 所有权、恢复记录与日志）';
     CbSettings.Checked := False;
@@ -419,7 +404,7 @@ begin
     CbDistro := TCheckBox.Create(UninstallForm);
     CbDistro.Parent := UninstallForm;
     CbDistro.Left := ScaleX(16);
-    CbDistro.Top := ScaleY(182);
+    CbDistro.Top := ScaleY(148);
     CbDistro.Width := ScaleX(508);
     CbDistro.Caption := '删除 Ubuntu 发行版及虚拟磁盘（释放 VHDX 空间，Ubuntu 内所有数据丢失）';
     CbDistro.Checked := False;
@@ -432,13 +417,12 @@ begin
     Btn.ModalResult := mrOk;
     Btn.Default := True;
     Btn.Left := ScaleX(408);
-    Btn.Top := ScaleY(254);
+    Btn.Top := ScaleY(220);
     Btn.Width := ScaleX(116);
     Btn.Height := ScaleY(30);
 
     UninstallForm.ShowModal;
     PurgeModels := CbModels.Checked;
-    RemoveCLI := CbCli.Checked;
     PurgeSettings := CbSettings.Checked;
     PurgeDistro := CbDistro.Checked;
   finally
@@ -1185,8 +1169,8 @@ begin
       ProgressPage.SetProgress(50, 100);
       ProgressPage.Msg1Label.Caption :=
         'Removing previous native installation data...' + CrLf + CrLf +
-        'Stage 2 of 2: models, weights, runtimes, CLI and client settings.' + CrLf + 'Live log:';
-      Args := '--uninstall --backend native --purge-models --purge-settings --remove-cli' +
+        'Stage 2 of 2: models, weights, runtimes and client settings.' + CrLf + 'Live log:';
+      Args := '--uninstall --backend native --purge-models --purge-settings' +
         ' --progress-file "' + ProgressPath + '"';
       Started := ShellExecAsOriginalUser('open', CleanupHelper, Args, CleanupDir,
         SW_HIDE, ewNoWait, ResultCode);

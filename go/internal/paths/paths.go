@@ -6,12 +6,22 @@ package paths
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/aodianyun/flashcli/go/internal/installmeta"
 )
 
 // Home returns FLASHCLI_HOME (default ~/.flashcli).
 func Home() string {
 	if v := os.Getenv("FLASHCLI_HOME"); v != "" {
 		return expandHome(v)
+	}
+	if exe, err := os.Executable(); err == nil {
+		if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+			exe = resolved
+		}
+		if home := installmeta.MarkerDirHome(exe); home != "" {
+			return home
+		}
 	}
 	return filepath.Join(userHome(), ".flashcli")
 }

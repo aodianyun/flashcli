@@ -6,10 +6,9 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
-	"runtime"
 	"runtime/debug"
 
+	"github.com/aodianyun/flashcli/go/internal/cli"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/server"
@@ -17,6 +16,12 @@ import (
 )
 
 func main() {
+	// Internal child entry used by the daemon to serve one model bundle. It is
+	// intentionally undocumented: users run `flashcli serve`, while flashserver
+	// re-execs itself as `flashserver modelserve ...` to isolate model processes.
+	if len(os.Args) > 1 && os.Args[1] == "modelserve" {
+		os.Exit(cli.RunModelserve(os.Args[2:]))
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			log.Printf("panic: %v\n%s", recovered, debug.Stack())
@@ -27,7 +32,6 @@ func main() {
 	addr := flag.String("addr", "", "HTTP listen address (default 127.0.0.1:8790)")
 	token := flag.String("token", "", "local API token")
 	licenseCode := flag.String("license-code", "", "FlashHub license code for this device (optional)")
-	flashcliBin := flag.String("flashcli-bin", "", "path to flashcli binary")
 	publicHost := flag.String("public-host", "", "host name returned in model endpoints")
 	logDir := flag.String("log-dir", "", "directory for per-model serve logs")
 	maxLoaded := flag.Int("max-loaded", 0, "maximum resident models (0 = no slot limit)")
@@ -40,7 +44,7 @@ func main() {
 	}
 
 	cfg := server.Config{
-		Addr: *addr, Token: *token, FlashcliBin: *flashcliBin, PublicHost: *publicHost,
+		Addr: *addr, Token: *token, PublicHost: *publicHost,
 		LogDir: *logDir, MaxLoaded: *maxLoaded, LicenseCode: *licenseCode,
 	}
 	if *configPath != "" {
@@ -49,9 +53,6 @@ func main() {
 			log.Fatalf("load config: %v", err)
 		}
 		cfg = mergeConfig(loaded, cfg)
-	}
-	if cfg.FlashcliBin == "" {
-		cfg.FlashcliBin = defaultFlashcliBin()
 	}
 	if cfg.Addr == "" {
 		cfg.Addr = "127.0.0.1:8790"
@@ -100,9 +101,6 @@ func mergeConfig(base, override server.Config) server.Config {
 	if override.LicenseCode != "" {
 		base.LicenseCode = override.LicenseCode
 	}
-	if override.FlashcliBin != "" {
-		base.FlashcliBin = override.FlashcliBin
-	}
 	if override.PublicHost != "" {
 		base.PublicHost = override.PublicHost
 	}
@@ -113,23 +111,4 @@ func mergeConfig(base, override server.Config) server.Config {
 		base.MaxLoaded = override.MaxLoaded
 	}
 	return base
-}
-
-func defaultFlashcliBin() string {
-	if v := os.Getenv("FLASHCLI_BIN"); v != "" {
-		return v
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	name := "flashcli"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	candidate := filepath.Join(filepath.Dir(exe), name)
-	if _, err := os.Stat(candidate); err == nil {
-		return candidate
-	}
-	return ""
 }

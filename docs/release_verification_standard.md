@@ -564,6 +564,7 @@ Rules:
 |---|---|
 | `flashcli-linux-<arch>` | CLI: pull/run/serve/models/cache/… |
 | `flashcli-windows-amd64.exe` | Windows CLI: pull/run/serve/models/cache/upgrade |
+| `flashcli_bundle-<version>-py3-none-any.whl` | Standalone CLI bundle wheel (package version, not host version) |
 | `flashcli-desktop-linux-<arch>.deb` | Linux desktop + shared runtime package |
 | `flashcli-desktop-setup-windows-amd64.exe` | Windows desktop installer, native runtime (default) |
 | `flashcli-desktop-setup-windows-wsl-amd64.exe` | Windows desktop installer, Windows + WSL runtime |
@@ -571,14 +572,17 @@ Rules:
 | `flashserver-embed-windows-amd64.zip` | Windows host-embed package |
 | `sha256sums.txt` | SHA256 of every published asset |
 
-- Packages bundle `flashserver`, `flashserver-setup`, `flashserver-agent`, and the
-  `flashcli` CLI; these are **not** published as standalone assets.
+- Packages bundle `flashserver`, `flashserver-setup`, and `flashserver-agent`;
+  they do **not** contain a `flashcli` CLI (model children use
+  `flashserver modelserve`). Runtime binaries are not published standalone.
 - Linux arm64 publishes the desktop `.deb` and embed package; the UI is
   cross-built from the amd64 baseline with the aarch64 Rust target.
 - `scripts/build_go.sh` builds the full Go binary set for packaging plus the
   standalone Windows CLI; it is not a test build. Only CLI binaries
-  (`flashcli-linux-<arch>` and `flashcli-windows-amd64.exe`) are published standalone.
-- Published asset names are **stable and unversioned**; the tag carries the
+  (`flashcli-linux-<arch>` and `flashcli-windows-amd64.exe`) and the
+  `flashcli_bundle-<version>-py3-none-any.whl` wheel are published standalone.
+- Published asset names are **stable and unversioned** except the wheel, whose
+  version is the `flashcli-bundle` package version. The tag carries the host
   version. Do not add `-v<version>` to Go asset names.
 - The Linux assets are reproducible (`-buildvcs=false`). The Inno Setup
   installer is **not** byte-reproducible: build it once, upload it, and do not

@@ -314,6 +314,23 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	}
 	i.targetSID = targetSID
 	linuxArch := env.Arch
+	// WSL follows the Linux flashserver package layout: /usr/bin programs and,
+	// for fresh installs, /var/lib/flashserver/.flashcli data. Existing WSL
+	// installs keep the home recorded by their previous config (historically
+	// /root/.flashcli) so cached model data is reused without migration.
+	if strings.TrimSpace(opts.Prefix) == "" || opts.Prefix == "/usr/local" {
+		opts.Prefix = "/usr"
+	}
+	if strings.ContainsAny(opts.Home, `:\`) {
+		opts.Home = ""
+	}
+	if strings.TrimSpace(opts.Home) == "" {
+		opts.Home = readWSLServerHome(ctx, opts)
+		if opts.Home == "" {
+			opts.Home = defaultWSLServerHome
+		}
+	}
+	opts.User = "root"
 	binDir := path.Join(opts.Prefix, "bin")
 	total := 8
 	if opts.DryRun {
@@ -328,10 +345,6 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	if err := stepf(out, 3, total, "Enabling systemd", func() error { return ensureSystemd(ctx, opts, &i) }); err != nil {
 		return err
 	}
-	if strings.ContainsAny(opts.Home, ":\\") {
-		opts.Home = "/root/.flashcli"
-	}
-	opts.User = "root"
 	// systemd's default PATH omits the WSL2 driver mount, which hides nvidia-smi
 	// from the service and from bundle subprocesses.
 	opts.PathEnv = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib"
@@ -348,12 +361,15 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 			return fmt.Errorf("write client API URL: %w", err)
 		}
 	}
-	if err := stepf(out, 4, total, "Installing flashcli/flashserver", func() error {
-		if err := copyToWSL(ctx, opts, resolveBinary(opts.BinDir, "flashcli", "linux", linuxArch), path.Join(binDir, "flashcli")); err != nil {
-			return err
-		}
+	if err := stepf(out, 4, total, "Installing flashserver", func() error {
 		if err := copyToWSL(ctx, opts, resolveBinary(opts.BinDir, "flashserver", "linux", linuxArch), path.Join(binDir, "flashserver")); err != nil {
 			return err
+		}
+		// The old WSL layout exposed a bundled flashcli under /usr/local/bin.
+		// The new install uses /usr/bin/flashserver modelserve and needs no
+		// CLI binary; remove the obsolete files after installing the runtime.
+		if err := wslRoot(ctx, opts, "rm", "-f", "/usr/local/bin/flashcli", "/usr/local/bin/flashserver"); err != nil {
+			i.printf("warn: clean legacy WSL binaries: %v\n", err)
 		}
 		return installBundleSource(ctx, opts, &i)
 	}); err != nil {
@@ -361,13 +377,12 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	}
 	licenseCode := resolveLicenseCode(opts.LicenseCode, readWSLConfigLicenseCode(ctx, opts))
 	config := map[string]any{
-		"addr":         exposedAddr(opts.Addr),
-		"token":        opts.Token,
-		"flashcli_bin": path.Join(binDir, "flashcli"),
-		"public_host":  "localhost",
-		"serve_host":   "0.0.0.0",
-		"log_dir":      path.Join(opts.Home, "logs", "serve"),
-		"max_loaded":   0,
+		"addr":        exposedAddr(opts.Addr),
+		"token":       opts.Token,
+		"public_host": "localhost",
+		"serve_host":  "0.0.0.0",
+		"log_dir":     path.Join(opts.Home, "logs", "serve"),
+		"max_loaded":  0,
 	}
 	setLicenseCode(config, licenseCode)
 	cfg, err := json.MarshalIndent(config, "", "  ")

@@ -171,7 +171,7 @@ flowchart LR
 磁盘状态（`absent → preloading → preloaded → unloading`）与 resident 状态
 （`stopped → starting → ready ⇄ busy → draining → stopping`）相互独立。preload/unload 是磁盘操作；
 resident 启停由调度器负责。自动淘汰只停止 resident，绝不删除资产。每个
-`flashcli serve` 子进程按平台持有（Unix 独立进程组；原生 Windows 为 kill-on-close Job Object），单次启动受 `resident_start_timeout_seconds`
+`flashserver modelserve` 子进程按平台持有（Unix 独立进程组；原生 Windows 为 kill-on-close Job Object），单次启动受 `resident_start_timeout_seconds`
 约束，守护进程退出前按 HTTP、进行中的 start、resident 的顺序有界地停止并记录日志。
 权威契约见
 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
@@ -183,7 +183,7 @@ flowchart LR
   G --> S["调度器（lease、placement）"]
   C --> S
   S --> M["Resident 管理"]
-  M -- "仅 loopback" --> P["flashcli serve child"]
+  M -- "仅 loopback" --> P["flashserver modelserve child"]
   C -- "preload / unload（磁盘）" --> H[(bundle、权重、运行时)]
 ```
 

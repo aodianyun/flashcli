@@ -10,10 +10,13 @@ import (
 func TestAssetNames(t *testing.T) {
 	linux := Env{OS: "linux", Arch: "amd64"}
 	got := assetNames(linux, Options{Action: "install", Agent: true})
-	for _, want := range []string{"flashcli-linux-amd64", "flashserver-linux-amd64", "flashserver-setup-linux-amd64", "flashserver-agent-linux-amd64"} {
+	for _, want := range []string{"flashserver-linux-amd64", "flashserver-setup-linux-amd64", "flashserver-agent-linux-amd64"} {
 		if !contains(got, want) {
 			t.Fatalf("install names missing %q: %v", want, got)
 		}
+	}
+	if contains(got, "flashcli-linux-amd64") {
+		t.Fatalf("Linux payload must not require a bundled flashcli: %v", got)
 	}
 	if got := assetNames(linux, Options{Action: "repair"}); len(got) != 0 {
 		t.Fatalf("repair names = %v", got)
@@ -22,14 +25,20 @@ func TestAssetNames(t *testing.T) {
 	if !contains(win, "flashserver-agent-windows-amd64.exe") || contains(win, "flashserver-setup-windows-amd64.exe") {
 		t.Fatalf("windows names = %v", win)
 	}
-	for _, want := range []string{"flashcli-windows-amd64.exe", "flashserver-windows-amd64.exe"} {
+	for _, want := range []string{"flashserver-windows-amd64.exe"} {
 		if !contains(win, want) {
 			t.Fatalf("native windows names missing %q: %v", want, win)
 		}
 	}
+	if contains(win, "flashcli-windows-amd64.exe") {
+		t.Fatalf("native Windows payload must not require a bundled flashcli: %v", win)
+	}
 	wsl := assetNames(Env{OS: "windows", Arch: "amd64"}, Options{Action: "install", Agent: true, Backend: "wsl"})
-	if !contains(wsl, "flashserver-agent-windows-amd64.exe") || !contains(wsl, "flashcli-linux-amd64") {
+	if !contains(wsl, "flashserver-agent-windows-amd64.exe") || !contains(wsl, "flashserver-linux-amd64") {
 		t.Fatalf("wsl windows names = %v", wsl)
+	}
+	if contains(wsl, "flashcli-linux-amd64") {
+		t.Fatalf("WSL payload must not require a bundled flashcli: %v", wsl)
 	}
 }
 
@@ -47,7 +56,6 @@ func TestAssetsPresentAcceptsRenamedWindowsPayload(t *testing.T) {
 	for _, name := range []string{
 		"flashserver-setup.exe",
 		"flashserver-agent.exe",
-		"flashcli-linux-amd64",
 		"flashserver-linux-amd64",
 		"flashcli-bundle.tar.gz",
 	} {
@@ -66,7 +74,6 @@ func TestCheckAssetsWithRenamedWindowsPayload(t *testing.T) {
 	for _, name := range []string{
 		"flashserver-setup.exe",
 		"flashserver-agent.exe",
-		"flashcli-linux-amd64",
 		"flashserver-linux-amd64",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o755); err != nil {
@@ -85,7 +92,7 @@ func TestCheckAssetsWithRenamedWindowsPayload(t *testing.T) {
 
 func TestRequireLocalAssetsAcceptsShortNames(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"flashcli", "flashserver", "flashserver-setup"} {
+	for _, name := range []string{"flashserver", "flashserver-setup"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("local"), 0o755); err != nil {
 			t.Fatal(err)
 		}

@@ -219,7 +219,11 @@ func normalizeOptions(env Env, opts Options) Options {
 	}
 	if nativeWindows {
 		if opts.Home == "" {
-			opts.Home = paths.Home()
+			cfgPath := opts.ConfigPath
+			if cfgPath == "" {
+				cfgPath = defaultNativeWindowsConfigPath()
+			}
+			opts.Home = nativeWindowsServerHome(opts.Prefix, cfgPath)
 		}
 	} else if opts.Home == "" {
 		opts.Home = homeForUser(opts.User)

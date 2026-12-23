@@ -26,7 +26,9 @@ bundle 专属参数用 `flashcli <command> <ref> --help`。
 | `flashcli cache prune` | 清理未使用的 uv 缓存项。 |
 | `flashcli doctor` | 探测主机能力与 accelerator env-key。`--json`、`--python-abi`。 |
 | `flashcli du` | 显示 bundles、models、runtimes、caches 的唯一磁盘占用，并显示信息性 `runtime_cache` 汇总（已包含在 `models` 中）。 |
-| `flashcli upgrade` | 用 release 二进制替换当前 CLI。`--check`、`--version`、`--base-url`、`--url`、`--sha256`、`--target`、`--insecure`。 |
+| `flashcli upgrade` | 用 release 二进制替换独立 CLI，同时替换自身安装目录中的 `flashcli_bundle-*.whl`；旧 release 没有 wheel 时回退二进制 + `install.env`。`--check`、`--version`、`--base-url`、`--url`、`--sha256`、`--target`、`--insecure`。 |
+| `flashcli uninstall` | 卸载独立 CLI（程序、wheel、安装标记、PATH 项/软链接），保留模型、bundle、runtime 等数据。 |
+| `flashcli purge` | 执行 uninstall 并删除该安装数据目录下的全部 flashcli 数据。 |
 | `flashcli version` | 打印 CLI 版本。 |
 | `flashcli completion <shell>` | 生成 shell 补全脚本；不在 `flashcli -h` 中显示。 |
 | `flashcli help [command]` | Cobra 内置帮助。 |
@@ -35,16 +37,25 @@ bundle 专属参数用 `flashcli <command> <ref> --help`。
 
 ## 平台说明
 
-release 发布 `flashcli-windows-amd64.exe`；Windows 上的 `flashcli upgrade` 会下载该资产并校验
-`sha256sums.txt`，安全替换正在运行的可执行文件（旧副本下次启动清理），也可以使用
+release 发布 `flashcli-windows-amd64.exe`、Linux 二进制和带版本的
+`flashcli_bundle-*.whl`。独立 CLI 使用单一安装根目录（Windows 默认
+`%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`），程序与 wheel 在 `bin/` 下，
+数据在同一根目录。`install.ps1`/`install.sh` 支持 `-InstallDir`/`-HomeDir` 与
+`--dir`/`--home`，只有独立 CLI 进入 PATH。`flashcli upgrade` 校验
+`sha256sums.txt` 并同时替换二进制与 wheel（Windows 以 `.old` 备份），也可以使用
 `go build -o flashcli.exe ./cmd/flashcli` 的源码构建。Python bundle 使用选中的
 `...-windows-x86_64-py{PY}` runtime cell 与 `.pyd` 原生扩展，bundle venv 解释器位于
 `venv\Scripts\python.exe`；bundle 校验拒绝 Windows cell 中的 `.so`（运行时加载器仍保留对已发布
 PE `.so` 映像的兼容回退）。`run`/`serve` 通过子进程执行 `python -m flashcli_bundle.infer` 并透传
 退出码。独立 Windows CLI 按 `FLASHCLI_BUNDLE_PIP_SPEC`、
 本地 checkout、exe 同目录或 `%FLASHCLI_HOME%\lib` 下的 `flashcli_bundle-*.whl`、git fallback
-的顺序解析 `flashcli-bundle[infer]`。Windows 的 `native-exec`/`native-abi` bundle 会明确
-fail closed（本版本暂不支持）。
+的顺序解析 `flashcli-bundle[infer]`。已有 bundle venv 只在 `CACHE_SCHEMA_VERSION`
+低于 host 的 `RequiredCacheSchema` 时自动重装 `flashcli-bundle[infer]`。Windows 的
+`native-exec`/`native-abi` bundle 会明确 fail closed（本版本暂不支持）。
+
+flashserver/desktop 安装包不再附带 `flashcli`；flashserver 通过内部
+`flashserver modelserve <bundle-ref> ...` 启动模型子进程。WSL 也使用同一方案，
+程序位于 `/usr/bin/flashserver`，支持文件位于 `/usr/lib/flashserver`。
 
 ## Shell 补全
 

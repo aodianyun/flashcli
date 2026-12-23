@@ -245,7 +245,8 @@ try {
         if ($runValue -notmatch 'flashserver-agent\.vbs') {
             throw "native logon entry does not launch the hidden agent wrapper: $runValue"
         }
-        $marker = Join-Path $env:USERPROFILE '.flashcli\flashserver\autostart'
+        # Fresh native installs keep their data/home in the program directory.
+        $marker = Join-Path $installDir 'flashserver\autostart'
         if (-not (Test-Path -LiteralPath $marker)) { throw "missing native autostart marker: $marker" }
         if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne 'enabled') {
             throw 'native autostart marker is not enabled after install'
@@ -334,7 +335,7 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $stateDir 'config.json'))) { throw 'native flavor config missing after switch' }
         $runValue = (Get-ItemProperty -Path $runKey -Name 'flashserver-agent' -ErrorAction SilentlyContinue).'flashserver-agent'
         if (-not $runValue -or $runValue -notmatch 'flashserver-agent\.vbs') { throw 'native logon entry missing after switch' }
-        $marker = Join-Path $env:USERPROFILE '.flashcli\flashserver\autostart'
+        $marker = Join-Path $installDir 'flashserver\autostart'
         if (-not (Test-Path -LiteralPath $marker) -or ((Get-Content -LiteralPath $marker -Raw).Trim() -ne 'enabled')) {
             throw 'native autostart marker missing after switch'
         }
@@ -411,7 +412,7 @@ finally {
     if ($installed -and (Test-Path -LiteralPath (Join-Path $stateDir 'config.json'))) {
         $cleanupErrors += 'uninstaller left native config.json behind'
     }
-    if ($installed -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.flashcli\flashserver\autostart'))) {
+    if ($installed -and (Test-Path -LiteralPath (Join-Path $installDir 'flashserver\autostart'))) {
         $cleanupErrors += 'uninstaller left native autostart marker behind'
     }
     $remainingRun = (Get-ItemProperty -Path $runKey -Name 'flashserver-agent' -ErrorAction SilentlyContinue).'flashserver-agent'

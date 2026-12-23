@@ -194,6 +194,7 @@ fi
 
 if [ "$NO_BUILD" != "1" ]; then
   bash "$ROOT/scripts/build_go.sh" "$OUT"
+  bash "$ROOT/scripts/build_bundle_wheel.sh" "$OUT" >/dev/null
 fi
 
 cli_asset_name() {
@@ -334,6 +335,13 @@ for target in $(desired_cli_targets); do
   [ -f "$OUT/$name" ] || die "missing CLI asset: $OUT/$name (run scripts/build_go.sh)"
   cp "$OUT/$name" "$STAGE/$name"
 done
+wheel_asset=""
+for wheel in "$OUT"/flashcli_bundle-*.whl; do
+  [ -f "$wheel" ] || continue
+  wheel_asset="$(basename "$wheel")"
+  cp "$wheel" "$STAGE/$wheel_asset"
+done
+[ -n "$wheel_asset" ] || die "missing flashcli bundle wheel in $OUT (run scripts/build_bundle_wheel.sh)"
 if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_INSTALLER" ]; then
   [ -f "$WINDOWS_INSTALLER" ] || die "Windows installer not found: $WINDOWS_INSTALLER"
   [ "$(basename "$WINDOWS_INSTALLER")" = "$WIN_ASSET" ] \
@@ -494,7 +502,7 @@ done
 
 if [ "$UPLOAD" = "1" ]; then
   for required in \
-    flashcli-linux-amd64 flashcli-linux-arm64 flashcli-windows-amd64.exe \
+    flashcli-linux-amd64 flashcli-linux-arm64 flashcli-windows-amd64.exe "$wheel_asset" \
     flashcli-desktop-linux-amd64.deb flashserver-embed-linux-amd64.tar.gz \
     flashcli-desktop-linux-arm64.deb flashserver-embed-linux-arm64.tar.gz \
     flashcli-desktop-setup-windows-amd64.exe \

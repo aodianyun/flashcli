@@ -60,11 +60,9 @@ $expected = @{}
 $expected['payload\flashserver-setup.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-setup-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($Flavor -eq 'native') {
     $expected['payload\flashserver-agent-windows-amd64.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-agent-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-    $expected['payload\flashcli-windows-amd64.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashcli-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
     $expected['payload\flashserver-windows-amd64.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
 } else {
     $expected['payload\flashserver-agent.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-agent-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-    $expected['payload\flashcli-linux-amd64'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashcli-linux-amd64') -Algorithm SHA256).Hash.ToLowerInvariant()
     $expected['payload\flashserver-linux-amd64'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-linux-amd64') -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 if (-not $ServerOnly) {
@@ -79,11 +77,9 @@ if ($SwitchInstallerPath) {
     $switchExpected['payload\flashserver-setup.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-setup-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($switchFlavor -eq 'native') {
         $switchExpected['payload\flashserver-agent-windows-amd64.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-agent-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-        $switchExpected['payload\flashcli-windows-amd64.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashcli-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
         $switchExpected['payload\flashserver-windows-amd64.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
     } else {
         $switchExpected['payload\flashserver-agent.exe'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-agent-windows-amd64.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-        $switchExpected['payload\flashcli-linux-amd64'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashcli-linux-amd64') -Algorithm SHA256).Hash.ToLowerInvariant()
         $switchExpected['payload\flashserver-linux-amd64'] = (Get-FileHash -LiteralPath (Join-Path $GoDist 'flashserver-linux-amd64') -Algorithm SHA256).Hash.ToLowerInvariant()
     }
     if (-not $ServerOnly) {

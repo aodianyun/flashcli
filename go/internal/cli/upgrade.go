@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	goruntime "runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/aodianyun/flashcli/go/internal/installmeta"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/selfupdate"
 	"github.com/aodianyun/flashcli/go/internal/venv"
@@ -53,11 +55,11 @@ func upgradeCmd() *cobra.Command {
 			base := firstNonEmpty(baseURL, os.Getenv("FLASHCLI_GO_RELEASE_BASE"), defaultBase)
 			api := firstNonEmpty(os.Getenv("FLASHCLI_GO_RELEASE_API"), defaultAPI)
 
+			exe, err := selfupdate.Executable()
+			if err != nil {
+				return err
+			}
 			if target == "" {
-				exe, err := selfupdate.Executable()
-				if err != nil {
-					return err
-				}
 				target = exe
 			}
 
@@ -79,6 +81,10 @@ func upgradeCmd() *cobra.Command {
 			want := strings.TrimSpace(sha256Hex)
 			url := downloadURL
 			ver := targetVersion
+			var sums map[string]string
+			markerPath := installmeta.Path(exe)
+			marker, markerErr := installmeta.Load(markerPath)
+			standaloneMarker := markerErr == nil
 			if url == "" {
 				if ver == "" {
 					var err error
@@ -89,13 +95,16 @@ func upgradeCmd() *cobra.Command {
 				}
 				asset = selfupdate.AssetName(goruntime.GOOS, goruntime.GOARCH)
 				url = selfupdate.ReleaseURL(base, ver, asset)
-				if want == "" {
+				if want == "" || standaloneMarker {
 					sumsURL := selfupdate.ReleaseURL(base, ver, checksumsAsset)
-					sums, err := selfupdate.Download(ctx, client, sumsURL)
+					blob, err := selfupdate.Download(ctx, client, sumsURL)
 					if err != nil {
 						return fmt.Errorf("%w (pass --sha256 or --insecure to override)", err)
 					}
-					want = selfupdate.ParseChecksums(string(sums))[asset]
+					sums = selfupdate.ParseChecksums(string(blob))
+					if want == "" {
+						want = sums[asset]
+					}
 					if want == "" {
 						return fmt.Errorf("%s not found in %s", asset, sumsURL)
 					}
@@ -113,8 +122,37 @@ func upgradeCmd() *cobra.Command {
 			} else if !insecure {
 				return errors.New("refusing to install without a checksum (pass --sha256 or --insecure)")
 			}
+			wheelName, wheelData := "", []byte(nil)
+			if fromRelease && standaloneMarker && sums != nil {
+				wheelName = selectWheelAsset(sums)
+				if wheelName != "" {
+					wheelURL := selfupdate.ReleaseURL(base, ver, wheelName)
+					wheelData, err = selfupdate.Download(ctx, client, wheelURL)
+					if err != nil {
+						return err
+					}
+					if err := selfupdate.Verify(wheelData, sums[wheelName]); err != nil {
+						return fmt.Errorf("verify %s: %w", wheelName, err)
+					}
+				}
+			}
 			if err := selfupdate.Replace(target, data); err != nil {
 				return err
+			}
+			if fromRelease && standaloneMarker {
+				if wheelName != "" {
+					wheelTarget := filepath.Join(filepath.Dir(target), wheelName)
+					if err := selfupdate.Replace(wheelTarget, wheelData); err != nil {
+						return fmt.Errorf("update bundled bundle wheel: %w", err)
+					}
+				}
+				removeOldWheels(filepath.Dir(target), wheelName)
+				if marker != nil {
+					marker.Version = ver
+					if err := installmeta.Save(markerPath, *marker); err != nil {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warn: update install marker: %v\n", err)
+					}
+				}
 			}
 			if fromRelease {
 				// Keep the bundle protocol pinned to the release we just installed
@@ -135,6 +173,44 @@ func upgradeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&target, "target", "", "Install path (default: running binary)")
 	cmd.Flags().BoolVar(&insecure, "insecure", false, "Allow installing without a checksum")
 	return cmd
+}
+
+func selectWheelAsset(sums map[string]string) string {
+	best := ""
+	for name := range sums {
+		if !strings.HasPrefix(name, "flashcli_bundle-") || !strings.HasSuffix(name, ".whl") {
+			continue
+		}
+		if best == "" {
+			best = name
+			continue
+		}
+		if version.Compare(wheelVersion(name), wheelVersion(best)) > 0 {
+			best = name
+		}
+	}
+	return best
+}
+
+func wheelVersion(name string) string {
+	rest := strings.TrimPrefix(filepath.Base(name), "flashcli_bundle-")
+	if i := strings.IndexByte(rest, '-'); i > 0 {
+		return rest[:i]
+	}
+	return rest
+}
+
+// removeOldWheels keeps at most keep in the standalone bin directory. When a
+// target release has no wheel (legacy release), every old wheel is removed so
+// the existing install.env git fallback is used instead of a stale wheel.
+func removeOldWheels(dir, keep string) {
+	matches, _ := filepath.Glob(filepath.Join(dir, "flashcli_bundle-*.whl"))
+	for _, p := range matches {
+		if keep != "" && filepath.Base(p) == keep {
+			continue
+		}
+		_ = os.Remove(p)
+	}
 }
 
 func firstNonEmpty(values ...string) string {

@@ -20,6 +20,7 @@ the version):
 | `flashcli-linux-amd64` | Linux amd64 | CLI (`flashcli`) for pull/run/serve/models/cache |
 | `flashcli-linux-arm64` | Linux arm64 | CLI (`flashcli`) for pull/run/serve/models/cache |
 | `flashcli-windows-amd64.exe` | Windows amd64 | Standalone CLI (`flashcli.exe`) for pull/run/serve/models/cache |
+| `flashcli_bundle-<version>-py3-none-any.whl` | All | Prebuilt pure-Python bundle protocol/infer package; `<version>` is the `flashcli-bundle` package version (independent of the host version) |
 | `flashserver-embed-linux-amd64.tar.gz` | Linux amd64 | Host-embed package: setup, payload, bundle wheel, UI |
 | `flashserver-embed-linux-arm64.tar.gz` | Linux arm64 | Host-embed package: setup, payload, bundle wheel, UI |
 | `flashserver-embed-windows-amd64.zip` | Windows | Host-embed package: setup, native Windows + Linux (WSL) payload, agent, bundle wheel, UI |
@@ -30,21 +31,24 @@ Third-party applications embed the shared runtime with the
 `flashserver-embed-*` packages: extract the archive and run the bundled
 `flashserver-setup` with `--bin-dir` pointing at its payload.
 
-Every release publishes `flashcli-windows-amd64.exe` alongside the Linux CLI binaries.
-`flashcli upgrade` on Windows downloads that asset, verifies `sha256sums.txt`, swaps the
-running executable through a `.old` backup, and removes the backup on the next launch.
-Standalone Windows CLI installs obtain `flashcli-bundle[infer]` from, in order:
-`FLASHCLI_BUNDLE_PIP_SPEC`, a local checkout, a prebuilt `flashcli_bundle-*.whl` beside
-`flashcli.exe` or under `%FLASHCLI_HOME%\lib`, or the configured git fallback. The
-desktop installer and Windows embed zip already ship the wheel under `payload/`; extract or
-copy it next to a standalone CLI for offline use. Windows `native-abi`/`native-exec` bundle
-lanes fail closed.
+Every release publishes the standalone CLI binaries plus the versioned
+`flashcli_bundle-*.whl`. Both install scripts place the binary, wheel, and a
+standalone marker in `<root>/bin`; `flashcli upgrade` replaces the binary and
+wheel together (`.old` backup on Windows). The wheel version comes from
+`flashcli-bundle/pyproject.toml`, not the host version, so scripts discover it
+from the `sha256sums.txt` entry. Existing bundle venvs only reinstall
+`flashcli-bundle[infer]` when `CACHE_SCHEMA_VERSION` is older than the host's
+`RequiredCacheSchema` (currently 8); a pure package-version bump does not force
+an update. Old releases without a wheel entry keep the previous `install.env`
+git-source fallback; a listed wheel that fails download/checksum is an error.
+Windows `native-abi`/`native-exec` bundle lanes fail closed.
 
 `flashserver`, `flashserver-agent`, and `flashserver-setup` are **not** published
 as standalone binaries. They travel inside the desktop and embed packages, so a
-host never downloads runtime binaries from a release. Updating a runtime means
-installing the new package; only the CLI supports self-update (`flashcli
-upgrade`).
+host never downloads runtime binaries from a release. Desktop and embed packages
+no longer contain a `flashcli` binary: `flashserver` serves model children via
+its internal `modelserve` subcommand. Updating a runtime means installing the
+new package; only the standalone CLI supports self-update (`flashcli upgrade`).
 
 ## 2. Build
 

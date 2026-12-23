@@ -184,7 +184,7 @@ lives under `$FLASHCLI_HOME/flashserver/` (`serve-options.json`, `preload.json`,
 Disk state (`absent → preloading → preloaded → unloading`) and resident state
 (`stopped → starting → ready ⇄ busy → draining → stopping`) are independent. Preload/unload
 are disk operations; resident start/stop is scheduler-owned. Automatic eviction
-only stops residents and never deletes assets. Each `flashcli serve` child is owned per platform (its own process group on
+only stops residents and never deletes assets. Each `flashserver modelserve` child is owned per platform (its own process group on
 Unix, a kill-on-close Windows Job Object on native Windows), a start is bounded by
 `resident_start_timeout_seconds`, and daemon shutdown stops HTTP, in-flight
 starts, and residents in that order (bounded, logged) before the process exits.
@@ -199,7 +199,7 @@ flowchart LR
   G --> S["Scheduler (leases, placement)"]
   C --> S
   S --> M["Resident manager"]
-  M -- "loopback only" --> P["flashcli serve children"]
+  M -- "loopback only" --> P["flashserver modelserve children"]
   C -- "preload / unload (disk)" --> H[(bundle, weights, runtime)]
 ```
 

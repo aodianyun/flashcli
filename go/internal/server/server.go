@@ -79,7 +79,6 @@ type Server struct {
 	Catalog       CatalogSource
 	Jobs          *JobManager
 	Manager       *Manager
-	FlashcliBin   string
 	GPU           func(context.Context) ([]gpu.Device, error)
 	LogDir        string
 	Started       time.Time
@@ -175,7 +174,7 @@ func New(addr string) *Server {
 		Puller:          hostPuller{},
 		Catalog:         flashhub.NewClient(),
 		Jobs:            NewJobManager(),
-		Manager:         NewManagerWithOptions(modelrun.FlashcliLauncher{LogDir: logDir}, ManagerOptions{GPU: gpuProbe, ServeSettings: store}),
+		Manager:         NewManagerWithOptions(modelrun.ModelserveLauncher{LogDir: logDir}, ManagerOptions{GPU: gpuProbe, ServeSettings: store}),
 		GPU:             gpuProbe,
 		Started:         time.Now(),
 		LogDir:          logDir,

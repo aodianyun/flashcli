@@ -208,9 +208,7 @@ if (-not $ServerOnly) {
         Expand-Archive -Path $EmbedPath -DestinationPath $verifyDir -Force
         foreach ($rel in @(
             "flashserver-embed-windows-amd64\flashserver-setup.exe",
-            "flashserver-embed-windows-amd64\payload\flashcli-linux-amd64",
             "flashserver-embed-windows-amd64\payload\flashserver-linux-amd64",
-            "flashserver-embed-windows-amd64\payload\flashcli-windows-amd64.exe",
             "flashserver-embed-windows-amd64\payload\flashserver-windows-amd64.exe",
             "flashserver-embed-windows-amd64\payload\flashserver-agent-windows-amd64.exe",
             "flashserver-embed-windows-amd64\install-ui.ps1"
@@ -230,7 +228,6 @@ try {
     New-Item -ItemType Directory -Force -Path $checkDir | Out-Null
     Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $checkDir "flashserver-setup.exe")
     Copy-Item (Join-Path $GoDist "flashserver-agent-windows-amd64.exe") (Join-Path $checkDir "flashserver-agent.exe")
-    Copy-Item (Join-Path $GoDist "flashcli-linux-amd64") (Join-Path $checkDir "flashcli-linux-amd64")
     Copy-Item (Join-Path $GoDist "flashserver-linux-amd64") (Join-Path $checkDir "flashserver-linux-amd64")
     $setupCheck = Join-Path $GoDist "flashserver-setup-windows-amd64.exe"
     $checkOutput = & $setupCheck --check-assets --backend wsl --bin-dir $checkDir --agent 2>&1
@@ -245,7 +242,6 @@ try {
         New-Item -ItemType Directory -Force -Path $nativeCheckDir | Out-Null
         Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $nativeCheckDir "flashserver-setup.exe")
         Copy-Item (Join-Path $GoDist "flashserver-agent-windows-amd64.exe") (Join-Path $nativeCheckDir "flashserver-agent.exe")
-        Copy-Item (Join-Path $GoDist "flashcli-windows-amd64.exe") (Join-Path $nativeCheckDir "flashcli.exe")
         Copy-Item (Join-Path $GoDist "flashserver-windows-amd64.exe") (Join-Path $nativeCheckDir "flashserver.exe")
         $nativeCheck = & $setupCheck --check-assets --backend native --bin-dir $nativeCheckDir --agent 2>&1
         if ($LASTEXITCODE -ne 0) {
@@ -496,7 +492,6 @@ elseif ($InstallSmoke) {
         $checks = @{
             "payload\flashserver-setup.exe" = (Join-Path $GoDist "flashserver-setup-windows-amd64.exe")
             "payload\flashserver-agent.exe" = (Join-Path $GoDist "flashserver-agent-windows-amd64.exe")
-            "payload\flashcli-linux-amd64" = (Join-Path $GoDist "flashcli-linux-amd64")
             "payload\flashserver-linux-amd64" = (Join-Path $GoDist "flashserver-linux-amd64")
         }
         if (-not $ServerOnly) {
