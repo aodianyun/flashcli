@@ -282,6 +282,22 @@ def test_install_smoke_variants_build_and_smoke_real_packages() -> None:
     installer_step = windows_by_name["windows-installer-ui"]
     assert installer_step["timeout_s"] <= variants["windows"]["budget_s"]
     assert installer_step["expected_s"] <= installer_step["timeout_s"]
+    assert "cli-standalone-linux-smoke" in linux_by_name
+    assert "cli_install_smoke_linux.py" in " ".join(
+        linux_by_name["cli-standalone-linux-smoke"]["run"]
+    )
+    assert "cli-standalone-windows-smoke" in windows_by_name
+    assert "cli_install_smoke_windows.ps1" in " ".join(
+        windows_by_name["cli-standalone-windows-smoke"]["run"]
+    )
+    assert "cli-install-matrix" in linux_by_name
+    assert "run_cli_install_matrix.sh" in " ".join(
+        linux_by_name["cli-install-matrix"]["run"]
+    )
+    assert "cli-install-matrix" in windows_by_name
+    assert "run_cli_install_matrix.ps1" in " ".join(
+        windows_by_name["cli-install-matrix"]["run"]
+    )
 
 
 def test_desktop_has_linux_and_windows_variants() -> None:
@@ -305,6 +321,26 @@ def test_desktop_has_linux_and_windows_variants() -> None:
         "preload/unload must run before the scheduler flow"
     )
     assert "-NoUnload" in wrapper, "the scheduler flow must not delete the cache"
+
+
+def test_cli_commands_profile_is_platform_complete_and_in_gate() -> None:
+    profiles = PROFILES["profiles"]
+    commands = profiles["cli_commands"]["platforms"]
+    assert set(commands) == {"linux", "windows"}
+    assert commands["linux"]["modules"] == ["cli_commands"]
+    assert commands["windows"]["modules"] == ["cli_commands"]
+    gate = profiles["gate"]["platforms"]
+    assert "cli_commands" in gate["linux"]["modules"]
+    assert "cli_commands" in gate["windows"]["modules"]
+    runner = _test_runner()
+    data = json.loads((TESTS_DIR / "profiles.json").read_text(encoding="utf-8"))
+    for platform_name in ("linux", "windows"):
+        variant = runner.resolve_profiles(["cli_commands"], data, platform_name)[0]
+        assert variant["platform_variant"] == platform_name
+    # Layer-3 lifecycle tests must not be part of the gate command profile.
+    for name in ("cli_lifecycle", "cli_lifecycle_linux", "cli_lifecycle_windows"):
+        assert name not in profiles["gate"]["platforms"]["linux"].get("modules", [])
+        assert name not in PROFILES["modules"]
 
 
 def _test_runner():
@@ -333,7 +369,7 @@ def test_profiles_resolve_only_the_host_variant() -> None:
         assert "no windows variant" in str(exc.value)
         assert "--with-wsl" in str(exc.value), "missing Windows variants must explain explicit WSL coverage"
 
-    for name in ("gateway", "scheduler", "dev", "pr", "heavy", "runtime", "desktop", "gate", "install_smoke", "bench", "github", "flashhub", "coverage"):
+    for name in ("gateway", "scheduler", "dev", "pr", "heavy", "runtime", "desktop", "cli_commands", "gate", "install_smoke", "bench", "github", "flashhub", "coverage"):
         assert runner.resolve_profiles([name], data, "windows")
 
 
@@ -759,6 +795,9 @@ WINDOWS_LINUX_ONLY_CONTRACT = {
 
 WINDOWS_LINUX_ONLY_E2E = {
     "bundle/test_run_native_posix.py": "POSIX shell native-exec adapter fixture",
+    "cli_install/test_cli_install.py": "install_smoke layer-3 CLI lifecycle matrix step",
+    "cli_install/test_install_sh_lifecycle.py": "install_smoke layer-3 POSIX installer mechanics",
+    "cli_install/test_windows_install_script.py": "install_smoke layer-3 Windows installer mechanics",
     "flashrt/test_abi_echo_flashrt.py": "requires FlashRT headers/ELF native ABI on Linux",
     "runtime/test_go_v4_runtime_matrix.py": "Linux runtime cell/ELF/native matrix",
 }

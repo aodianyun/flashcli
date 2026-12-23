@@ -104,6 +104,7 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 | CLI 命令面 | `contract/conformance` | `python scripts/test.py pr` |
 | Manifest/ABI 规则 | `contract/conformance` + fixture | `python scripts/test.py pr` |
 | CLI 行为 | `integration/cli` | `python scripts/test.py pr` |
+| 独立 CLI 命令面 | `e2e/cli_commands` | `python scripts/test.py cli_commands`（也包含在 `gate`） |
 | Server API/settings/jobs | `integration/server` | `python scripts/test.py pr` |
 | 应用安装/激活 | `integration/apps` | `python scripts/test.py pr` |
 | 离线同步 | `integration/sync` | `python scripts/test.py pr` |
@@ -114,20 +115,55 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 | 桌面 Rust 测试 + UI | `desktop` profile（`cargo test`；`e2e/desktop` UI） | `python scripts/test.py desktop` |
 | 原生 Windows Python infer | `e2e/windows` | Windows 上 `python scripts/test.py gate`（也包含在 `heavy` Windows） |
 | 发布正确性/产物 | `release` | `python scripts/test.py gate` |
-| 平台安装包 + 安装 smoke | 打包脚本 + `install_smoke` | `python scripts/test.py install_smoke` |
+| 平台安装包 + 安装 smoke | 打包脚本 + `install_smoke`（包含独立 CLI 安装/升级/卸载矩阵与干净环境安装 smoke） | `python scripts/test.py install_smoke` |
 
 如果一个测试同时需要两个层级（例如“真实 daemon + fake GPU”），把它放在拥有该
 环境的较低层级，并给 profile 变体增加对应能力。
 
 发布流程由三个 profile 组成：`gate`（正确性门禁，含 `platforms.linux` 和
-`platforms.windows`）、`install_smoke`（平台打包 + 真实安装/启动验收，含
-`platforms.linux` 和 `platforms.windows`）和 `release`（默认跨全平台组合二者）。
+`platforms.windows`，并运行 `cli_commands` profile 的测试）、`install_smoke`
+（平台打包 + 真实安装/启动验收以及独立 CLI 安装/升级/卸载生命周期矩阵和
+干净环境安装 smoke，含 `platforms.linux` 和 `platforms.windows`）和 `release`
+（默认跨全平台组合二者）。
 直接运行 `release` 表示**全平台**：Windows 上先跑原生 Windows `gate` +
 `install_smoke`，再在 WSL 跑 Linux `gate` + `install_smoke`；Linux 主机无法提供
 原生 Windows 证据，默认 fail-closed 并提示使用 `release --platform linux`。
 `gate` 默认要求 GPU 资源，缺失时 preflight 失败并提示 `--skip-gpu`。每个 profile
 覆盖的模块和证据见
 [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md) §3。
+
+### 独立 CLI 命令与安装验收
+
+独立 `flashcli` 的验证按职责严格分层：
+
+1. **第二层 — 命令行为（`cli_commands`，Linux/Windows 均进入 `gate`）。**
+   `tests/e2e/cli_commands` 对编译后的真实二进制运行命令面 smoke：覆盖所有顶级
+   命令和文档中的子命令（`--help`/`version`/`help`、`doctor`、`du`、
+   `models list/show`、`bundle validate`、`cache clean`、`bundle clean`、各 shell
+   completion，以及 `pull`/`run`/`serve`/`bundle install|sync|validate` 缺少参数
+   时的干净报错）。`pull`/`run`/`serve` 的深入功能执行仍由 integration/e2e
+   profiles 覆盖。该 profile 不安装、升级、卸载或 purge CLI。
+2. **第三层 — 安装/升级/卸载生命周期（`install_smoke`，因此随 `release` 门禁
+   执行）。** `install_smoke` 在每个平台有两类 CLI 生命周期步骤：
+   - `cli-install-matrix` 从当前 checkout 构建真实 `flashcli` 与 `flashserver`
+     二进制，通过本地回环 HTTP 提供假 release，在隔离临时目录中运行真实的
+     PowerShell 或 POSIX 安装脚本。所有安装统一使用镜像模式
+     （`install.ps1 -Mirror` / `install.sh --mirror`）并指向本地 release，测试
+     离线且不依赖 GitHub 速度。覆盖目录组合（默认、只指定安装目录、只指定 home、
+     两者都指定）、wheel 下载/校验失败、旧 release 无 wheel、带/不带 wheel 的
+     升级、marker 缺失/损坏、旧版未标记卸载、`uninstall` 与 `purge` 的区别、
+     POSIX PATH 软链与受管 rc block、Windows 不依赖 HKCU PATH 的默认目录与
+     未知二进制 `-Force`，以及 PATH 中没有 `flashcli` 时的
+     `flashserver modelserve --help`。
+   - `cli-standalone-linux-smoke` 在一次性 Linux 测试发行版中运行
+     `install.sh --mirror`；`cli-standalone-windows-smoke` 在干净 Windows VM
+     检查点 `clean-no-wsl-v3` 中运行 `install.ps1 -Mirror`。两者使用当前
+     checkout 构建的真实 `dist/go` 二进制和真实 `flashcli_bundle-*.whl`，覆盖
+     默认安装根目录、PATH 生效、版本检查、`uninstall` 保留数据与 `purge` 清理
+     数据，并完成清理。
+
+   这些步骤验证发布前由当前 commit 构建的产物；公网已发布 release URL 的验证仍是
+   独立的发布后检查。
 
 ### 应用安装/准备验收
 
@@ -345,8 +381,9 @@ Profile 角色：
 | `runtime`、`flashhub`、`github` | 领域/模块 profile | linux 与 windows |
 | `flashrt` | 运行时矩阵 profile | 仅 linux |
 | `desktop` | 桌面模块 | linux：`cargo test`；windows：`cargo test` + 真实 Windows UI Automation；声明的 GPU 默认必需，只能用 `--skip-gpu` 显式豁免 |
+| `cli_commands` | 独立 CLI 命令面 | linux 与 windows；真实宿主二进制；同时被 `gate` 选择 |
 | `gate` | 发布正确性门禁 | linux 与 windows；共享测试在两个 OS 各自原生运行；默认要求 GPU block |
-| `install_smoke` | 打包 + 真实安装/启动 smoke | linux 与 windows；按平台要求 root/admin |
+| `install_smoke` | 打包 + 真实安装/启动 smoke，包含独立 CLI 安装/升级/卸载生命周期矩阵与干净环境安装 smoke | linux 与 windows；按平台要求 root/admin |
 | `release` | `gate` + `install_smoke` 的组合 | 默认全平台（Windows 上原生 Windows + WSL Linux；Linux 主机 fail-closed 并提示 `--platform linux`） |
 | `bench`、`coverage` | 非门禁工具 | 按声明提供变体 |
 
@@ -565,6 +602,7 @@ bash scripts/test.sh scheduler             # 默认要求 GPU
 bash scripts/test.sh scheduler --skip-gpu  # 显式、可审计豁免
 bash scripts/test.sh pr                    # 合并前集成门禁
 python scripts/test.py gate                # 当前 OS 的正确性门禁
+python scripts/test.py cli_commands        # 独立 CLI 命令面（也包含在 gate）
 python scripts/test.py gate --skip-gpu     # 只豁免 GPU block
 python scripts/test.py install_smoke       # 打包 + 真实安装 smoke
 python scripts/test.py gate --with-wsl     # Windows：原生 + WSL Linux 门禁

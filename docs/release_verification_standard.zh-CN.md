@@ -96,10 +96,10 @@ commit。能否用于发布由 §4 的 commit 绑定规则决定，而不是由�
 
 | Profile 变体 | 运行内容 | 证据/产物 |
 |---|---|---|
-| `gate.platforms.linux` | 共享 unit/contract/integration、`e2e/gateway/**`、`e2e/bundle/**`、`e2e/flashhub/**`、`release/**`、带 `live` 的 Go `./...`、gofmt、dev 二进制、桌面 `cargo test`、scheduler 覆盖率，以及必需的 GPU block（`scheduler` 模块、`e2e/scheduler/**`、真实 GPU 矩阵） | `dist/test-reports/gate-linux.json`（及 `.xml`）、聚合 `dist/test-reports/gate.json`、gate 证据 |
-| `gate.platforms.windows` | 所有可在 Windows 原生运行的共享测试（unit、可移植 contract/parity manifest、CLI integration + 离线 sync）、共享 Go 包矩阵（含平台感知的 `internal/server` gateway/scheduler/API 测试）、`e2e/windows/**` 原生 Python infer run/serve、upgrade E2E 与 fail-closed native lane、Windows 桌面 `cargo test`，以及必需的 Windows GPU block（`e2e/windows_gpu/**` 真实 doctor GPU/env-key 验收）；尚未原生支持的模块 fail-closed 或明确归类为 Linux-only | `dist/test-reports/gate-windows.json`（及 `.xml`）、聚合 `dist/test-reports/gate.json`、gate 证据 |
-| `install_smoke.platforms.linux` | `scripts/build_go.sh`、Linux 桌面 `.deb` + 宿主内嵌包、包检查、强制真实安装/启动 smoke；amd64 主机上的 arm64 交叉包只做检查 | `dist/linux-package.json`、`dist/linux-package-arm64.json`、安装包产物 |
-| `install_smoke.platforms.windows` | Windows 原生 setup Go 测试、真实桌面 release 构建、双 Inno 安装包（原生默认 + WSL）、宿主内嵌 zip、元数据/校验和检查，以及覆盖干净 native 安装、干净 WSL 安装、WSL 覆盖安装 WSL、WSL→native 切换、native→WSL 切换的强制 clean-VM smoke | `dist/windows-package.json`、`dist/windows-wsl-package.json`、`dist/windows/flashcli-desktop-setup-windows-amd64.exe`、`dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe`、`dist/windows-embed/flashserver-embed-windows-amd64.zip` |
+| `gate.platforms.linux` | 共享 unit/contract/integration、`e2e/gateway/**`、`e2e/bundle/**`、`e2e/flashhub/**`、`release/**`、`e2e/cli_commands/**` 独立 CLI 命令面 smoke、带 `live` 的 Go `./...`、gofmt、dev 二进制、桌面 `cargo test`、scheduler 覆盖率，以及必需的 GPU block（`scheduler` 模块、`e2e/scheduler/**`、真实 GPU 矩阵） | `dist/test-reports/gate-linux.json`（及 `.xml`）、聚合 `dist/test-reports/gate.json`、gate 证据 |
+| `gate.platforms.windows` | 所有可在 Windows 原生运行的共享测试（unit、可移植 contract/parity manifest、CLI integration + 离线 sync、独立 CLI 命令面）、共享 Go 包矩阵（含平台感知的 `internal/server` gateway/scheduler/API 测试）、`e2e/windows/**` 原生 Python infer run/serve、upgrade E2E 与 fail-closed native lane、Windows 桌面 `cargo test`，以及必需的 Windows GPU block（`e2e/windows_gpu/**` 真实 doctor GPU/env-key 验收）；尚未原生支持的模块 fail-closed 或明确归类为 Linux-only | `dist/test-reports/gate-windows.json`（及 `.xml`）、聚合 `dist/test-reports/gate.json`、gate 证据 |
+| `install_smoke.platforms.linux` | `scripts/build_go.sh`、Linux 桌面 `.deb` + 宿主内嵌包、包检查、强制真实安装/启动 smoke、独立 CLI 安装/升级/卸载矩阵（`e2e/cli_install`，本地假 mirror release），以及干净环境 `install.sh --mirror` smoke；amd64 主机上的 arm64 交叉包只做检查 | `dist/linux-package.json`、`dist/linux-package-arm64.json`、`dist/test-reports/cli-install-matrix-linux.xml`、`dist/cli-install-smoke-linux.json`、安装包产物 |
+| `install_smoke.platforms.windows` | Windows 原生 setup Go 测试、独立 CLI 安装/升级/卸载矩阵（`e2e/cli_install`，本地假 mirror release）、真实桌面 release 构建、双 Inno 安装包（原生默认 + WSL）、宿主内嵌 zip、元数据/校验和检查，覆盖干净 native 安装、干净 WSL 安装、WSL 覆盖安装 WSL、WSL→native 切换、native→WSL 切换的强制 clean-VM smoke，以及干净 VM 的独立 CLI 安装（`install.ps1 -Mirror`）smoke | `dist/windows-package.json`、`dist/windows-wsl-package.json`、`dist/test-reports/cli-install-matrix-windows.xml`、`dist/cli-install-smoke-windows.json`、`dist/windows/flashcli-desktop-setup-windows-amd64.exe`、`dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe`、`dist/windows-embed/flashserver-embed-windows-amd64.zip` |
 
 Linux `gate` 覆盖包含仅发布使用的构建/安装检查（`tests/release`）：构建完整 Go
 二进制集，校验 release 目录只包含 CLI 二进制和平台包资产并与 `sha256sums.txt` 一致，
@@ -553,6 +553,12 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 - [ ] Windows 安装包（native 与 WSL）由发布 commit 上的 `install_smoke` Windows
       变体生成；`dist/windows-package.json` 与 `dist/windows-wsl-package.json` 的
       SHA256 与之一致，并记录 `install_smoke` 与 clean-VM checkpoint。
+- [ ] `install_smoke` 的独立 CLI 步骤在发布 commit 上通过：
+      `dist/test-reports/cli-install-matrix-linux.xml` 与
+      `dist/test-reports/cli-install-matrix-windows.xml` 通过，且
+      `dist/cli-install-smoke-linux.json` 与 `dist/cli-install-smoke-windows.json`
+      的 `ok=true`，并记录安装、PATH 版本、卸载保留数据、purge 清理数据、
+      `modelserve` 检查以及清理结果。
 - [ ] 发布验证在一次性/隔离环境中运行，大体积固定资源只从经过校验的缓存复用，且没有
       遗留安装包/服务、登录任务、监听端口、WSL 测试发行版/VM 或临时状态；只留下声明的
       `dist/` 证据/输出和可复用缓存。

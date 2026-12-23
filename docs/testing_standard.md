@@ -128,6 +128,7 @@ environment-variable `t.Skip`.
 | CLI command surface | `contract/conformance` | `python scripts/test.py pr` |
 | Manifest/ABI rule | `contract/conformance` + fixture | `python scripts/test.py pr` |
 | CLI behavior | `integration/cli` | `python scripts/test.py pr` |
+| Standalone CLI command surface | `e2e/cli_commands` | `python scripts/test.py cli_commands` (also in `gate`) |
 | Server API/settings/jobs | `integration/server` | `python scripts/test.py pr` |
 | App install/activation | `integration/apps` | `python scripts/test.py pr` |
 | Offline sync | `integration/sync` | `python scripts/test.py pr` |
@@ -138,15 +139,18 @@ environment-variable `t.Skip`.
 | Desktop Rust tests + UI | `desktop` profile (`cargo test`; `e2e/desktop` UI) | `python scripts/test.py desktop` |
 | Native Windows Python infer | `e2e/windows` | `python scripts/test.py gate` (Windows variant; also `heavy` Windows) |
 | Release correctness/artifacts | `release` | `python scripts/test.py gate` |
-| Platform package + install smoke | package scripts + `install_smoke` | `python scripts/test.py install_smoke` |
+| Platform package + install smoke | package scripts + `install_smoke` (includes standalone CLI clean-environment install smoke) | `python scripts/test.py install_smoke` |
 
 If a test needs two tiers (for example “real daemon + fake GPU”), put it in the
 lowest tier that owns the environment and add a capability to the profile.
 
 The release workflow is three profiles: `gate` (correctness gate with
-`platforms.linux` and `platforms.windows`), `install_smoke` (platform package
-build plus real install/startup smoke with `platforms.linux` and
-`platforms.windows`), and `release` (composition of both across all platforms).
+`platforms.linux` and `platforms.windows`, including the `cli_commands`
+profile's tests), `install_smoke` (platform package build plus real
+install/startup smoke and the standalone CLI install/upgrade/uninstall lifecycle
+matrix and clean-environment install smoke with `platforms.linux` and
+`platforms.windows`), and `release` (composition
+of both across all platforms).
 Plain `release` means **all platforms**: on Windows it runs native Windows
 `gate` + `install_smoke` and the Linux `gate` + `install_smoke` in WSL. On Linux
 it fails closed with a hint to run `release --platform linux`, because a Linux
@@ -154,6 +158,44 @@ host cannot provide native Windows evidence. `gate` requires GPU resources by
 default; missing GPU fails preflight with a `--skip-gpu` hint. See
 [release_verification_standard.md](release_verification_standard.md) §3 for the
 exact modules and evidence each profile produces.
+
+### Standalone CLI command and install acceptance
+
+The standalone `flashcli` verification is split strictly by responsibility:
+
+1. **Layer 2 — command behavior (`cli_commands`, gated on both platforms).**
+   `tests/e2e/cli_commands` runs a real-binary command-surface smoke covering
+   every top-level command and documented subcommand (`--help`/`version`/`help`,
+   `doctor`, `du`, `models list/show`, `bundle validate`, `cache clean`,
+   `bundle clean`, shell completions, and clean argument errors for
+   `pull`/`run`/`serve`/`bundle install|sync|validate`). Deep functional
+   execution of `pull`/`run`/`serve` remains in the integration/e2e profiles.
+   This profile does not install, upgrade, uninstall, or purge the CLI.
+2. **Layer 3 — install/upgrade/uninstall lifecycle (`install_smoke`, thus in
+   `release`).** `install_smoke` has two CLI lifecycle steps on each platform:
+   - `cli-install-matrix` builds real `flashcli` and `flashserver` binaries from
+     the checkout, serves a local fake release over loopback HTTP, and runs the
+     real PowerShell or POSIX installer in isolated temporary directories.
+     Every installation uses mirror mode (`install.ps1 -Mirror` /
+     `install.sh --mirror`) and the local release base so the tests stay
+     offline. Cases cover directory combinations (default, only install dir,
+     only home, both), wheel download/checksum failures, legacy release without
+     a wheel, upgrade with and without wheel replacement, missing/invalid
+     markers, legacy uninstall, `uninstall` vs `purge`, POSIX PATH symlink and
+     managed rc blocks, Windows HKCU PATH-independent default paths and
+     unknown-binary `-Force`, and the `flashserver modelserve --help` entry with
+     no `flashcli` on PATH.
+   - `cli-standalone-linux-smoke` runs `install.sh --mirror` in the disposable
+     Linux test distro, and `cli-standalone-windows-smoke` runs `install.ps1
+     -Mirror` in the clean Windows VM checkpoint (`clean-no-wsl-v3`). Both
+     consume the real `dist/go` binaries and a real `flashcli_bundle-*.whl`
+     built from the current checkout, exercise the default install root, PATH
+     activation, version, uninstall-keeps-data and purge-removes-data, and clean
+     up after themselves.
+
+   These steps test artifacts built from the current commit before publishing;
+   verifying the public published release URL remains a separate post-publish
+   check.
 
 ### App install/prepare acceptance
 
@@ -432,8 +474,9 @@ Profile roles:
 | `runtime`, `flashhub`, `github` | Domain/module profiles | linux and windows |
 | `flashrt` | Runtime matrix profile | linux only |
 | `desktop` | Desktop module | linux: `cargo test`; windows: `cargo test` + real Windows UI Automation; GPU required where declared and waivable only with `--skip-gpu` |
+| `cli_commands` | Standalone CLI command surface | linux and windows; real host binary; selected by `gate` |
 | `gate` | Release correctness gate | linux and windows; shared tests run natively on each OS; GPU block required by default |
-| `install_smoke` | Package build + real install/startup smoke | linux and windows; root/admin required by platform |
+| `install_smoke` | Package build + real install/startup smoke, including standalone CLI install/upgrade/uninstall lifecycle matrix and clean-environment install smoke | linux and windows; root/admin required by platform |
 | `release` | Composition of `gate` + `install_smoke` | all platforms by default (native Windows + WSL Linux on Windows; Linux host fail-closed with `--platform linux`) |
 | `bench`, `coverage` | Non-gating utilities | declared variants |
 
@@ -705,6 +748,7 @@ bash scripts/test.sh scheduler             # GPU required by default
 bash scripts/test.sh scheduler --skip-gpu  # explicit, audited waiver
 bash scripts/test.sh pr                    # integration gate, before merge
 python scripts/test.py gate                # correctness gate for current OS
+python scripts/test.py cli_commands        # standalone CLI command surface (also in gate)
 python scripts/test.py gate --skip-gpu     # waive only the GPU block
 python scripts/test.py install_smoke       # package + real install smoke
 python scripts/test.py gate --with-wsl     # Windows: native + WSL Linux gate
