@@ -55,6 +55,9 @@ func uninstallWSL(ctx context.Context, env Env, opts Options, out io.Writer) err
 		}
 		if home == "" {
 			home = readWSLServerHome(ctx, opts)
+			if !safeWSLDataPath(home) {
+				home = ""
+			}
 			if home == "" {
 				home = defaultWSLServerHome
 			}
@@ -77,7 +80,7 @@ func uninstallWSL(ctx context.Context, env Env, opts Options, out io.Writer) err
 		}
 		if opts.PurgeModels {
 			// Never delete an unexpected root path.
-			if strings.HasPrefix(home, "/") && home != "/" {
+			if safeWSLDataPath(home) {
 				i.printf("remove model caches %s\n", home)
 				if err := wslRoot(ctx, opts, "rm", "-rf", home); err != nil {
 					i.printf("warn: remove %s: %v\n", home, err)

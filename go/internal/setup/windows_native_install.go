@@ -595,11 +595,24 @@ func safeNativeDataPath(path string) bool {
 	if clean == "" || clean == "." || clean == string(filepath.Separator) {
 		return false
 	}
-	if vol := filepath.VolumeName(clean); vol == "" || clean == vol+string(filepath.Separator) {
+	if vol := filepath.VolumeName(clean); vol != "" && clean == vol+string(filepath.Separator) {
 		return false
 	}
 	if strings.EqualFold(clean, filepath.Clean(userHome())) {
 		return false
+	}
+	for _, key := range []string{"USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemRoot"} {
+		value := strings.TrimSpace(os.Getenv(key))
+		if value == "" {
+			continue
+		}
+		protected := filepath.Clean(value)
+		if strings.EqualFold(clean, protected) {
+			return false
+		}
+		if len(clean)+1 < len(protected) && strings.EqualFold(protected[:len(clean)+1], clean+string(filepath.Separator)) {
+			return false
+		}
 	}
 	return true
 }
@@ -616,9 +629,12 @@ func removeNativeServerData(i *installer, home string) {
 	i.printf("remove model caches %s\n", home)
 	for _, name := range []string{
 		"lib", "bundles", "models", "runtimes", "cache", "tools", "logs",
-		"flashserver", "mirror.env", "install.env", "runtime.lock",
+		"flashserver", "python", "setup-cache", "src",
+		"mirror.env", "install.env", "python-runtime.env", "runtime.lock",
 	} {
-		_ = os.RemoveAll(filepath.Join(home, name))
+		if err := os.RemoveAll(filepath.Join(home, name)); err != nil {
+			i.printf("warn: remove %s: %v\n", filepath.Join(home, name), err)
+		}
 	}
 }
 

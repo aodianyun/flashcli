@@ -70,10 +70,19 @@ func readWSLServerHome(ctx context.Context, opts Options) string {
 	}
 	cmd := exec.CommandContext(ctx, sysExe("wsl.exe"), "-d", opts.Distro, "-u", "root", "--", "cat", opts.ConfigPath)
 	out, err := cmd.Output()
-	if err != nil {
-		return ""
+	if err == nil {
+		if home := configServerHome(out); home != "" {
+			return home
+		}
 	}
-	return configServerHome(out)
+	// An uninstall without purge removes the config while keeping the legacy
+	// data home; a reinstall must keep using those cached models/runtimes.
+	probe := exec.CommandContext(ctx, sysExe("wsl.exe"), "-d", opts.Distro, "-u", "root", "--",
+		"sh", "-c", "if [ -d /root/.flashcli ]; then printf /root/.flashcli; fi")
+	if legacy, perr := probe.Output(); perr == nil && strings.TrimSpace(string(legacy)) == "/root/.flashcli" {
+		return "/root/.flashcli"
+	}
+	return ""
 }
 
 func configServerHome(data []byte) string {
@@ -92,4 +101,22 @@ func configServerHome(data []byte) string {
 		return ""
 	}
 	return home
+}
+
+// safeWSLDataPath rejects config-derived homes that would make purge target a
+// shared or system directory instead of a dedicated flashserver data root.
+func safeWSLDataPath(home string) bool {
+	home = strings.TrimSpace(home)
+	if home == "" || !strings.HasPrefix(home, "/") {
+		return false
+	}
+	clean := path.Clean(home)
+	switch clean {
+	case "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64",
+		"/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp",
+		"/usr", "/usr/bin", "/usr/lib", "/usr/local", "/usr/local/bin",
+		"/usr/sbin", "/var", "/var/lib", "/var/tmp":
+		return false
+	}
+	return true
 }
