@@ -322,15 +322,6 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	if strings.TrimSpace(opts.Prefix) == "" || opts.Prefix == "/usr/local" {
 		opts.Prefix = "/usr"
 	}
-	if strings.ContainsAny(opts.Home, `:\`) {
-		opts.Home = ""
-	}
-	if strings.TrimSpace(opts.Home) == "" {
-		opts.Home = readWSLServerHome(ctx, opts)
-		if opts.Home == "" {
-			opts.Home = defaultWSLServerHome
-		}
-	}
 	opts.User = "root"
 	binDir := path.Join(opts.Prefix, "bin")
 	total := 8
@@ -339,6 +330,21 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	}
 	if err := prepareWSLGuestForInstall(ctx, opts, &i, out, total); err != nil {
 		return err
+	}
+	// Resolve the data home only after the guest passed ownership verification
+	// and is ready to execute commands. Existing installs keep their previous
+	// home (read from the config) so caches are not orphaned.
+	if strings.ContainsAny(opts.Home, `:\`) {
+		opts.Home = ""
+	}
+	if strings.TrimSpace(opts.Home) == "" {
+		opts.Home = readWSLServerHome(ctx, opts)
+		if !safeWSLDataPath(opts.Home) {
+			opts.Home = ""
+		}
+		if opts.Home == "" {
+			opts.Home = defaultWSLServerHome
+		}
 	}
 	if err := cancellationErr(ctx, opts); err != nil {
 		return err

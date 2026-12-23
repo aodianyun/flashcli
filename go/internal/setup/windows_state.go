@@ -67,7 +67,9 @@ func nativeWindowsServerHome(prefix, configPath string) string {
 	if p := WindowsStatePath("server-home.txt"); p != "" {
 		if blob, err := os.ReadFile(p); err == nil {
 			if home := strings.TrimSpace(string(blob)); home != "" {
-				return home
+				if safeNativeDataPath(home) {
+					return home
+				}
 			}
 		}
 	}
@@ -78,7 +80,7 @@ func nativeWindowsServerHome(prefix, configPath string) string {
 		if json.Unmarshal(data, &prev) == nil {
 			logDir := filepath.Clean(strings.TrimSpace(prev.LogDir))
 			if filepath.Base(logDir) == "serve" && filepath.Base(filepath.Dir(logDir)) == "logs" {
-				if home := filepath.Dir(filepath.Dir(logDir)); home != "" && home != "." {
+				if home := filepath.Dir(filepath.Dir(logDir)); home != "" && home != "." && safeNativeDataPath(home) {
 					return home
 				}
 			}

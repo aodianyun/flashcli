@@ -435,11 +435,11 @@ state resumes on the next install).
   `.pyd` extensions; CUDA DLL directories are registered explicitly.
 - **WSL disk location**: for the WSL flavor, weights, runtimes, and derived runtime caches live in the WSL `ext4.vhdx`, defaulting
   to a sibling of the install directory (`%LOCALAPPDATA%\flashcli-desktop-wsl` under
-  `Program Files`). Deleting data does not shrink it: clean with `flashcli du` /
-  `flashcli cache clean` / `flashcli bundle clean`, then compact with
-  `wsl --manage <distro> --set-sparse true` or `diskpart`. Fresh WSL installs
-  use `/var/lib/flashserver/.flashcli`; older WSL installs inherit
-  `/root/.flashcli`.
+  `Program Files`). Deleting data does not shrink it: clean the data home
+  (`/var/lib/flashserver/.flashcli` on fresh installs; older installs inherit
+  `/root/.flashcli`) with a standalone `flashcli` installed in that environment
+  or by removing cache entries, then compact with
+  `wsl --manage <distro> --set-sparse true` or `diskpart`.
 - **Ubuntu distro download**: the default `flashserver_ubuntu` distribution is
   imported from the official Ubuntu 24.04 rootfs using `wsl --import`. The
   Tsinghua and USTC mirrors are tried before `cloud-images.ubuntu.com`; use
@@ -475,7 +475,8 @@ The service runs as root (`FLASHCLI_HOME=/var/lib/flashserver/.flashcli` for
 fresh installs, or the inherited old home such as `/root/.flashcli`); the active
 distro name is in `%LOCALAPPDATA%\flashcli-desktop\distro.txt`.
 Setup and daemon logs: `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log` on Windows,
-`~/.flashcli/logs` inside the distro.
+`logs/` under the data home inside the distro (`/var/lib/flashserver/.flashcli/logs`
+on fresh installs; older installs inherit `/root/.flashcli/logs`).
 
 Typical timings (RTX 4060 8 GB, ~100 Mbit/s): installer 4–6 s warm (5–15 min and
 one reboot when WSL2 is missing); bundle sync ~46 s per 181 MiB; weights ~6–7 min

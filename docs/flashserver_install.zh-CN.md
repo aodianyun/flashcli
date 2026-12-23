@@ -357,10 +357,9 @@ Windows 卸载器提供模型缓存、设置清理（WSL 形态另提供发行�
   `venv\Scripts\python.exe` 与 `.pyd` 扩展名，并显式注册 CUDA DLL 目录。
 - **WSL 形态磁盘位置**：权重、运行时和派生运行时缓存在 WSL 的 `ext4.vhdx` 里，默认与安装目录同级
   （安装在 `Program Files` 下时为 `%LOCALAPPDATA%\flashcli-desktop-wsl`）。删除数据不会
-  自动缩小：先用 `flashcli du` / `flashcli cache clean` / `flashcli bundle clean`
-  清理，再用 `wsl --manage <distro> --set-sparse true` 或 `diskpart` 压缩。
-  全新 WSL 安装的数据在 `/var/lib/flashserver/.flashcli`；旧 WSL 安装继承
-  `/root/.flashcli`。
+  自动缩小：请清理数据 home（全新安装在 `/var/lib/flashserver/.flashcli`，旧安装继承
+  `/root/.flashcli`），可用同一环境中的独立 `flashcli` 或删除缓存条目，再用
+  `wsl --manage <distro> --set-sparse true` 或 `diskpart` 压缩。
 - **Ubuntu 发行版下载**：默认的 `flashserver_ubuntu` 通过 `wsl --import` 导入官方
   Ubuntu 24.04 rootfs，依次尝试清华、中科大镜像和 `cloud-images.ubuntu.com`；使用
   `--distro-rootfs FILE` 可离线安装。自定义发行版名称会先运行 `wsl --install -d`，
@@ -392,7 +391,7 @@ journalctl -u flashserver -n 100 --no-pager
 服务以 root 运行（全新安装 `FLASHCLI_HOME=/var/lib/flashserver/.flashcli`，旧安装继承
 例如 `/root/.flashcli`）；实际发行版
 名称见 `%LOCALAPPDATA%\flashcli-desktop\distro.txt`。安装与守护进程日志：Windows 在
-`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`，发行版内在 `~/.flashcli/logs`。
+`%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`，发行版内在数据 home 下的 `logs/`（全新安装为 `/var/lib/flashserver/.flashcli/logs`，旧安装继承 `/root/.flashcli/logs`）。
 
 耗时参考（RTX 4060 8 GB、约 100 Mbit/s）：安装器已缓存 4–6 秒（缺少 WSL2 时
 5–15 分钟并通常需重启一次）；Bundle 同步约 46 秒 / 181 MiB；权重约 6–7 分钟 /
