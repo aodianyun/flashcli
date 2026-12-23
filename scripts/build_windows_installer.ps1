@@ -80,7 +80,6 @@ function Build-Flavor([string]$Kind) {
         if ($Kind -eq "native") {
             $payloadChecksums = @()
             foreach ($name in @(
-                "flashcli-windows-amd64.exe",
                 "flashserver-windows-amd64.exe",
                 "flashserver-agent-windows-amd64.exe",
                 "flashserver-setup-windows-amd64.exe"
@@ -98,7 +97,7 @@ function Build-Flavor([string]$Kind) {
             $Iss = $NativeIss
         } else {
             $payloadChecksums = @()
-            foreach ($name in @("flashcli-linux-amd64", "flashserver-linux-amd64")) {
+            foreach ($name in @("flashserver-linux-amd64")) {
                 $src = Get-CheckedDistFile $name
                 Copy-Item -LiteralPath $src -Destination (Join-Path $Payload $name)
                 $payloadChecksums += "$($ChecksumEntries[$name])  $name"

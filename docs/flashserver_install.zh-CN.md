@@ -12,12 +12,13 @@
 发布两个安装器；默认是原生 Windows，不探测、不调用也不依赖 WSL：
 
 - `flashcli-desktop-setup-windows-amd64.exe`（默认、当前用户；默认安装到
-  `%LOCALAPPDATA%\Programs\flashcli-server` 时无需管理员）：安装 `flashcli.exe`、
-  `flashserver.exe`、`flashserver-agent.exe`、内置 `flashcli-bundle` wheel、桌面客户端
-  和配置；在当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 登录项中
+  `%LOCALAPPDATA%\Programs\flashcli-server` 时无需管理员）：安装 `flashserver.exe`、
+  `flashserver-agent.exe`、内置 `flashcli-bundle` wheel、桌面客户端和配置（**不含
+  `flashcli` CLI**，模型子进程由 `flashserver modelserve` 启动）；在当前用户的
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 登录项中
   注册隐藏的 `wscript.exe` 包装脚本；启动 Agent/daemon 并等待 `/health`。Agent 在
   kill-on-close Job Object 中持有每用户唯一 daemon；`flashserver` 开机启动由
-  `%USERPROFILE%\.flashcli\flashserver\autostart` 独立控制。
+  `<server home>\flashserver\autostart` 独立控制。
 - `flashcli-desktop-setup-windows-wsl-amd64.exe`（Windows + WSL 形态，管理员）：通过
   `flashserver-setup --backend wsl` 安装并在健康检查通过后打开客户端。
 
@@ -26,8 +27,10 @@
 已安装形态标记和磁盘上的安装状态，拒绝混装；卸载和服务控制操作不受此阻断。原生形态的
 `flashserver-setup --backend native` 支持 `--no-service`、
 `--start-service`、`--stop-service`、`--enable-autostart`、`--disable-autostart` 与
-`--uninstall`，均无需提权。原生运行时数据位于 `%USERPROFILE%\.flashcli`，客户端/Agent
-状态位于 `%LOCALAPPDATA%\flashcli-desktop`。
+`--uninstall`，均无需提权。全新原生安装的数据目录默认就是程序目录
+`%LOCALAPPDATA%\Programs\flashcli-server`；旧版原生安装升级继承原 home（通常是
+`%USERPROFILE%\.flashcli`），继续使用旧缓存，不迁移、不删除。客户端/Agent 状态位于
+`%LOCALAPPDATA%\flashcli-desktop`。
 
 以下 WSL 专属细节仅适用于 `flashcli-desktop-setup-windows-wsl-amd64.exe`（或
 `--backend wsl`）：它以实时进度页驱动 `flashserver-setup`，健康检查成功后打开桌面客户端：
@@ -86,8 +89,10 @@ sudo apt install ./flashcli-desktop-linux-amd64.deb
 单独的无 UI 安装器。解压后运行包内的 `flashserver-setup`，并用
 `--bin-dir ./payload` 指向 payload。
 
-安装包会安装二进制、内置 `flashcli-bundle` wheel、`flashserver` 服务用户、
-`/etc/flashserver/config.json` 以及 `flashserver`/`flashserver-agent` systemd 单元。
+安装包会安装二进制（`flashserver`、`flashserver-agent`、setup）、内置
+`flashcli-bundle` wheel、`flashserver` 服务用户、`/etc/flashserver/config.json`
+以及 `flashserver`/`flashserver-agent` systemd 单元。它不安装 `flashcli` 命令；
+旧包残留的 `/usr/bin/flashcli` 不处理。
 安装包会替换旧的 `flashserver` 无 UI 包，升级时不会留下两套运行时。
 包内安装器仍可用于修复：
 
@@ -164,7 +169,7 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 | `--agent` | 安装常驻的 `flashserver-agent` 控制面及其 unit/任务 |
 | `--agent-control-file-mode` | Agent 端点文件权限；默认 `0640`（可选 `0600`/`0640`/`0644`） |
 | `--agent-control-file-group` | Linux 上端点文件的属组；默认 `flashcli` |
-| `--bin-dir DIR` | 本地 payload 目录：`flashcli`/`flashserver` 或 `flashcli-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>`。安装包与 embed 包会自动传入 |
+| `--bin-dir DIR` | 本地 payload 目录：`flashserver` 或 `flashserver-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>`。安装包与 embed 包会自动传入 |
 | `--license-code CODE` | 可选：写入 flashserver 配置的 FlashHub License 码，用于设备绑定；省略或为空时保留已有配置值 |
 | `--wsl-dir DIR` | 把新发行版放在 DIR；已有且经所有权核验的 `flashserver_ubuntu` 可以迁移。旧版或自定义发行版如位于其他路径，显式迁移请求会在安装 WSL 前失败，已有数据保持不变。若仅终止目标发行版后 VHDX 仍被占用，迁移需要 `--allow-global-wsl-shutdown` |
 | `--wsl-dir-default` | 仅供安装器使用：DIR 只是新发行版的建议路径，已有产品发行版按真实 BasePath 原位复用 |
@@ -213,7 +218,6 @@ API URL，保留 WSL 所有权、恢复记录与日志。如果 Setup 在 `wsl -
 {
   "addr": "127.0.0.1:8790",
   "license_code": "FH-XXXX-XXXX-XXXX-XXXX",
-  "flashcli_bin": "/usr/local/bin/flashcli",
   "public_host": "127.0.0.1",
   "serve_host": "127.0.0.1",
   "log_dir": "/home/me/.flashcli/logs/serve",
@@ -338,21 +342,25 @@ sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr   # 保留
 | 参数 | 删除内容 |
 |---|---|
 | `--purge-models` | `FLASHCLI_HOME`（bundle、权重、运行时、派生运行时缓存、共享缓存）以及 `/usr/local/share/flashcli` 下打包的 `flashcli_bundle-*.whl` |
-| `--remove-cli` | `<prefix>/bin/flashcli`（默认 `/usr/local/bin`；Linux 安装包为 `/usr/bin/flashcli`） |
+| `--remove-cli` | 仅遗留参数；新安装包已无内置 CLI |
 | `--purge-settings` | 原生：删除其余客户端设置/UI 状态；运行时配置、API URL、Agent 状态和登录项无论是否带该标志都会在卸载时移除。WSL：仅删除客户端 API URL。两者都保留 `%LOCALAPPDATA%\flashcli-desktop` 下的日志与 WSL 所有权/恢复记录 |
 | `--purge-distro` | 当前 WSL 发行版及其 `ext4.vhdx`（内部数据全部丢失；仅 WSL 形态） |
 
-Windows 卸载器提供模型缓存、CLI、设置清理（WSL 形态另提供发行版清理）及全选；静默卸载保留模型缓存、CLI、其余客户端设置、WSL 所有权/恢复状态和日志。原生卸载始终移除 `HKCU\...\Run` 登录项、Agent 状态、配置、API URL 和本地开机启动标记，不触碰 WSL。卸载时若模型正在加载或启动，会先停止服务和相关任务（缓存状态会在下次安装后继续）。
+Windows 卸载器提供模型缓存、设置清理（WSL 形态另提供发行版清理）及全选；静默卸载保留模型缓存、其余客户端设置、WSL 所有权/恢复状态和日志。原生卸载始终移除 `HKCU\...\Run` 登录项、Agent 状态、配置、API URL 和本地开机启动标记，不触碰 WSL。卸载时若模型正在加载或启动，会先停止服务和相关任务（缓存状态会在下次安装后继续）。
 
 ## 存储与网络
 
-- **原生 Windows 磁盘位置**：bundle、权重、运行时和派生缓存位于 `%USERPROFILE%\.flashcli`
-  （`FLASHCLI_HOME`），由 CLI、daemon 与模型共享。Windows bundle venv 使用
+- **原生 Windows 磁盘位置**：全新安装的 bundle、权重、运行时和派生缓存位于程序目录
+  `%LOCALAPPDATA%\Programs\flashcli-server`（`FLASHCLI_HOME`）；旧版原生安装升级
+  继承旧 home（通常是 `%USERPROFILE%\.flashcli`）。这些数据只属于 flashserver，
+  不与独立 CLI 共享。Windows bundle venv 使用
   `venv\Scripts\python.exe` 与 `.pyd` 扩展名，并显式注册 CUDA DLL 目录。
 - **WSL 形态磁盘位置**：权重、运行时和派生运行时缓存在 WSL 的 `ext4.vhdx` 里，默认与安装目录同级
   （安装在 `Program Files` 下时为 `%LOCALAPPDATA%\flashcli-desktop-wsl`）。删除数据不会
   自动缩小：先用 `flashcli du` / `flashcli cache clean` / `flashcli bundle clean`
   清理，再用 `wsl --manage <distro> --set-sparse true` 或 `diskpart` 压缩。
+  全新 WSL 安装的数据在 `/var/lib/flashserver/.flashcli`；旧 WSL 安装继承
+  `/root/.flashcli`。
 - **Ubuntu 发行版下载**：默认的 `flashserver_ubuntu` 通过 `wsl --import` 导入官方
   Ubuntu 24.04 rootfs，依次尝试清华、中科大镜像和 `cloud-images.ubuntu.com`；使用
   `--distro-rootfs FILE` 可离线安装。自定义发行版名称会先运行 `wsl --install -d`，
@@ -375,13 +383,14 @@ WSL 形态在 WSL 内检查实际进程：
 
 ```bash
 wsl -d flashserver_ubuntu
-ps -ef | grep '[f]lashcli.*serve'
+ps -ef | grep '[f]lashserver.*modelserve'
 cat /proc/<pid>/cmdline | tr '\0' ' '; echo   # 参数以 NUL 分隔
 cat /root/.flashcli/flashserver/serve-options.json
 journalctl -u flashserver -n 100 --no-pager
 ```
 
-服务以 root 运行（除非用了 `--home`，`FLASHCLI_HOME=/root/.flashcli`）；实际发行版
+服务以 root 运行（全新安装 `FLASHCLI_HOME=/var/lib/flashserver/.flashcli`，旧安装继承
+例如 `/root/.flashcli`）；实际发行版
 名称见 `%LOCALAPPDATA%\flashcli-desktop\distro.txt`。安装与守护进程日志：Windows 在
 `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`，发行版内在 `~/.flashcli/logs`。
 

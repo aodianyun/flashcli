@@ -30,6 +30,16 @@ from support.paths import ROOT
 GO_TARGETS = "linux/amd64 linux/arm64"
 SETUP_WINDOWS_TARGETS = "windows/amd64"
 WINDOWS_CLI_TARGETS = "windows/amd64"
+
+
+def _bundle_version() -> str:
+    text = (ROOT / "flashcli-bundle" / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    assert match
+    return match.group(1)
+
+
+BUNDLE_WHEEL = f"flashcli_bundle-{_bundle_version()}-py3-none-any.whl"
 # Everything build_go.sh produces for the packages. Only CLI binaries are
 # published standalone; the runtime binaries travel inside the packages.
 GO_BUILD_ASSETS = [
@@ -58,6 +68,7 @@ PUBLISHED_ASSETS = [
     "flashserver-embed-linux-amd64.tar.gz",
     "flashserver-embed-linux-arm64.tar.gz",
     "flashserver-embed-windows-amd64.zip",
+    BUNDLE_WHEEL,
 ]
 
 
@@ -136,7 +147,7 @@ def test_release_build_publishes_only_the_cli_binaries(release_assets: ReleaseAs
         if path.is_file() and path.name not in ("sha256sums.txt", "release.json")
     )
     expected = sorted(
-        ["flashcli-linux-amd64", "flashcli-linux-arm64", "flashcli-windows-amd64.exe"]
+        ["flashcli-linux-amd64", "flashcli-linux-arm64", "flashcli-windows-amd64.exe", BUNDLE_WHEEL]
     )
     assert names == expected, names
     assert (stage / "sha256sums.txt").is_file()
@@ -149,6 +160,8 @@ def test_release_build_publishes_only_the_cli_binaries(release_assets: ReleaseAs
         path = stage / name
         assert path.is_file() and path.stat().st_size > 0, name
         assert sums[name] == _sha256(path), f"sha256 mismatch: {name}"
+        if name == BUNDLE_WHEEL:
+            continue
         assert release_assets.version.encode() in path.read_bytes(), f"missing injected version: {name}"
         data = path.read_bytes()
         if name.endswith(".exe"):
@@ -180,6 +193,7 @@ def test_installer_scripts_syntax() -> None:
         assert proc.returncode == 0, f"{script}: {proc.stderr}"
     for script in [
         "scripts/build_go.sh",
+        "scripts/build_bundle_wheel.sh",
         "scripts/build_linux_package.sh",
         "scripts/build_release.sh",
         "tests/release/linux_package.sh",
@@ -203,6 +217,7 @@ def _fake_release_inputs(root: Path, *, windows: bool) -> None:
     (root / "go").mkdir(parents=True)
     for name in GO_BUILD_ASSETS:
         (root / "go" / name).write_text(name, encoding="utf-8")
+    (root / "go" / BUNDLE_WHEEL).write_bytes(b"wheel")
     (root / "linux").mkdir()
     for name in LINUX_ASSETS:
         (root / "linux" / name).write_text(name, encoding="utf-8")
@@ -236,7 +251,7 @@ def test_release_go_auto_assets_collects_one_versioned_directory(tmp_path: Path)
         ),
     )
     assert proc.returncode == 0, proc.stderr + proc.stdout
-    expected = ["flashcli-linux-amd64", "flashcli-linux-arm64"] + LINUX_ASSETS
+    expected = ["flashcli-linux-amd64", "flashcli-linux-arm64", BUNDLE_WHEEL] + LINUX_ASSETS
     for name in expected:
         assert (stage / name).is_file(), name
     # Go runtime binaries are packaging inputs, not published assets.
@@ -432,7 +447,7 @@ def test_install_sh_builds_from_source(tmp_path: Path) -> None:
         timeout=300,
     )
     assert proc.returncode == 0, proc.stderr
-    binary = bindir / "flashcli"
+    binary = bindir / "bin" / "flashcli"
     assert binary.is_file()
     version = subprocess.run([str(binary), "version"], capture_output=True, text=True)
     assert version.stdout.strip() == _pyproject_version()
@@ -499,14 +514,52 @@ def test_install_sh_downloads_and_verifies_release_assets(
         )
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
-    binary = tmp_path / "bin" / "flashcli"
+    binary = tmp_path / "bin" / "bin" / "flashcli"
     assert binary.is_file()
+    assert (tmp_path / "bin" / "bin" / BUNDLE_WHEEL).is_file()
+    marker = json.loads((tmp_path / "bin" / "bin" / ".flashcli-standalone.json").read_text(encoding="utf-8"))
+    assert marker["owner"] == "standalone"
+    assert marker["install_root"] == str(tmp_path / "bin")
+    assert marker["home_dir"] == str(tmp_path / "home")
     version = subprocess.run([str(binary), "version"], capture_output=True, text=True)
     assert version.stdout.strip() == release_assets.version
 
     install_env = (tmp_path / "home" / "install.env").read_text(encoding="utf-8")
     assert f"FLASHCLI_INSTALL_REF=v{release_assets.version}" in install_env
     assert "FLASHCLI_INSTALL_REPO=https://github.com/aodianyun/flashcli.git" in install_env
+
+
+def test_install_sh_old_release_without_wheel_falls_back(
+    tmp_path: Path, release_assets: ReleaseAssets
+) -> None:
+    work = tmp_path / "assets"
+    target = work / f"v{release_assets.version}"
+    target.mkdir(parents=True)
+    for path in release_assets.stage.iterdir():
+        if path.name in ("sha256sums.txt", BUNDLE_WHEEL):
+            continue
+        (target / path.name).symlink_to(path)
+    lines = [
+        line
+        for line in (release_assets.stage / "sha256sums.txt").read_text(encoding="utf-8").splitlines()
+        if not line.rstrip().endswith(".whl")
+    ]
+    (target / "sha256sums.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with _AssetServer(work, release_assets.version) as base:
+        env = _install_env(base, release_assets.version, tmp_path)
+        proc = subprocess.run(
+            ["sh", str(ROOT / "install.sh")],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (tmp_path / "bin" / "bin" / "flashcli").is_file()
+    assert not (tmp_path / "bin" / "bin" / BUNDLE_WHEEL).exists()
+    install_env = (tmp_path / "home" / "install.env").read_text(encoding="utf-8")
+    assert f"FLASHCLI_INSTALL_REF=v{release_assets.version}" in install_env
 
 
 def test_install_sh_accepts_binary_checksum_manifest(
@@ -541,7 +594,7 @@ def test_install_sh_accepts_binary_checksum_manifest(
         )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     version = subprocess.run(
-        [str(tmp_path / "bin" / "flashcli"), "version"], capture_output=True, text=True
+        [str(tmp_path / "bin" / "bin" / "flashcli"), "version"], capture_output=True, text=True
     )
     assert version.stdout.strip() == release_assets.version
 
@@ -577,7 +630,7 @@ def test_install_sh_rejects_a_bad_release_checksum(
         )
     assert proc.returncode != 0, proc.stdout
     assert "checksum mismatch" in (proc.stdout + proc.stderr).lower()
-    assert not (tmp_path / "bin" / "flashcli").exists()
+    assert not (tmp_path / "bin" / "bin" / "flashcli").exists()
 
 
 def test_release_go_requires_windows_package_evidence(
@@ -714,7 +767,7 @@ def test_install_sh_missing_manifest_entry_fails(
         )
     assert proc.returncode != 0, proc.stdout
     assert "not listed in sha256sums.txt" in proc.stdout + proc.stderr
-    assert not (tmp_path / "bin" / "flashcli").exists()
+    assert not (tmp_path / "bin" / "bin" / "flashcli").exists()
 
 def test_release_go_linux_only_ignores_windows_assets(tmp_path: Path) -> None:
     assets = tmp_path / "assets"

@@ -1,5 +1,5 @@
 #!/bin/sh
-# flashcli installer — installs the Go host binary (`flashcli`).
+# flashcli standalone installer — installs the Go host binary (`flashcli`).
 #
 # Default: download release assets (flashcli-<os>-<arch> + sha256sums.txt).
 #   -> requires only curl/wget + a sha256 tool (+ ca-certificates). No Go.
@@ -7,7 +7,8 @@
 #   -> requires git + Go (auto-installed when possible).
 # Missing system tools are detected and installed via the OS package manager
 # (apt/dnf/yum/apk/zypper) when running as root; otherwise it prints hints.
-# Always writes ~/.flashcli/install.env for bundle venvs (flashcli-bundle[infer]).
+# Installs one root directory (bin/ + data), creates only the standalone PATH
+# entry, and writes <home>/install.env for bundle venvs.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install.sh | sh
@@ -15,7 +16,7 @@
 #   ./install.sh                       # release
 #   ./install.sh --from-source --branch dev   # update ~/.flashcli/src + rebuild
 #   ./install.sh --source-dir DIR --update-source
-#   ./install.sh --version 1.2.3 --dir /usr/local/bin
+#   ./install.sh --version 1.2.3 --dir /usr/local/flashcli --home /data/flashcli
 #
 # Env: FLASHCLI_INSTALL_REPO, FLASHCLI_INSTALL_REF, FLASHCLI_GO_VERSION,
 #      FLASHCLI_GO_INSTALL_DIR, FLASHCLI_SOURCE_DIR, FLASHCLI_CLONE_DIR,
@@ -31,9 +32,12 @@ VERSION="${FLASHCLI_GO_VERSION:-}"
 SOURCE_DIR="${FLASHCLI_SOURCE_DIR:-}"
 SOURCE_UPDATE="${FLASHCLI_SOURCE_UPDATE:-}"
 SOURCE_EXPLICIT=0
+HOME_DIR="${FLASHCLI_INSTALL_HOME:-${FLASHCLI_HOME:-}}"
 FLASHCLI_HOME="${FLASHCLI_HOME:-$HOME/.flashcli}"
 CLONE_DIR="${FLASHCLI_CLONE_DIR:-$FLASHCLI_HOME/src}"
 INSTALL_DIR="${FLASHCLI_GO_INSTALL_DIR:-}"
+BIN_DIR=""
+WHEEL_USED=""
 MIRROR=0
 FROM_SOURCE=0
 APT_DISABLED=0
@@ -102,7 +106,7 @@ apply_mirror_endpoints() {
 
 usage() {
   if [ -f "$0" ]; then sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; else
-    echo "usage: install.sh [--mirror|--gitee] [--github] [--no-mirror] [--pip-mirror NAME] [--pip-probe] [--from-source] [--ref REF|--branch REF] [--version V] [--dir DIR] [--source-dir DIR] [--update-source|--no-update-source]"
+    echo "usage: install.sh [--mirror|--gitee] [--github] [--no-mirror] [--pip-mirror NAME] [--pip-probe] [--from-source] [--ref REF|--branch REF] [--version V] [--dir DIR] [--home DIR] [--source-dir DIR] [--update-source|--no-update-source]"
   fi
 }
 
@@ -116,6 +120,8 @@ while [ $# -gt 0 ]; do
     --ref|--branch) REF="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
     --dir) INSTALL_DIR="$2"; shift 2 ;;
+    --install-dir) INSTALL_DIR="$2"; shift 2 ;;
+    --home|--home-dir) HOME_DIR="$2"; shift 2 ;;
     --from-source|--source) FROM_SOURCE=1; shift ;;
     --source-dir) FROM_SOURCE=1; SOURCE_DIR="$2"; SOURCE_EXPLICIT=1; shift 2 ;;
     --update-source|--update) SOURCE_UPDATE=1; shift ;;
@@ -138,13 +144,13 @@ if [ "$MIRROR" = 1 ]; then
 fi
 
 if [ -z "$INSTALL_DIR" ]; then
-  if [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ] && [ -w /usr/local/bin ] 2>/dev/null; then
-    INSTALL_DIR=/usr/local/bin
-  else
-    INSTALL_DIR="$HOME/.local/bin"
-  fi
+  INSTALL_DIR="$HOME/.flashcli"
 fi
-mkdir -p "$INSTALL_DIR"
+if [ -z "$HOME_DIR" ]; then
+  HOME_DIR="$INSTALL_DIR"
+fi
+BIN_DIR="$INSTALL_DIR/bin"
+mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$HOME_DIR"
 
 # ---- OS package auto-install (mirrors the legacy installer) ----------------
 _apt_backup_once() {
@@ -320,9 +326,9 @@ install_source() {
   info "building flashcli from $SOURCE_DIR"
   ( cd "$SOURCE_DIR" && bash scripts/build_go.sh >/dev/null )
   [ -f "$SOURCE_DIR/dist/go/$asset" ] || die "build did not produce $SOURCE_DIR/dist/go/$asset"
-  install -m 0755 "$SOURCE_DIR/dist/go/$asset" "$INSTALL_DIR/flashcli"
+  install -m 0755 "$SOURCE_DIR/dist/go/$asset" "$BIN_DIR/flashcli"
   SOURCE_USED="$SOURCE_DIR"
-  info "installed $INSTALL_DIR/flashcli (built from $SOURCE_USED)"
+  info "installed $BIN_DIR/flashcli (built from $SOURCE_USED)"
 }
 
 install_release() {
@@ -363,14 +369,47 @@ install_release() {
   [ -n "$want" ] || die "$release_asset not listed in sha256sums.txt"
   have="$($SHA "$tmp/$release_asset" | awk '{print $1}')"
   [ "$have" = "$want" ] || die "checksum mismatch for $release_asset (have $have, want $want)"
-  install -m 0755 "$tmp/$release_asset" "$INSTALL_DIR/flashcli"
-  info "installed $INSTALL_DIR/flashcli ($VERSION)"
+  # The bundle package has its own version (not the host version). Find the
+  # wheel by its checksum-manifest entry; old releases without one fall back
+  # to the previous install.env git source behavior.
+  wheel_name="$(awk '{name=$2; sub(/^\*/, "", name); if (name ~ /^flashcli_bundle-.*\.whl$/) print name}' "$tmp/sha256sums.txt" | tail -1)"
+  if [ -n "$wheel_name" ]; then
+    wheel_want="$(awk -v a="$wheel_name" '{name=$2; sub(/^\*/, "", name); if (name==a) print $1}' "$tmp/sha256sums.txt" | head -1)"
+    [ -n "$wheel_want" ] || die "$wheel_name not listed in sha256sums.txt"
+    fetch_retry "${base}/v${VERSION}/${wheel_name}" "$tmp/$wheel_name" 3 \
+      || { warn "falling back to alternate release host: ${alt_base}"; \
+           fetch_retry "${alt_base}/v${VERSION}/${wheel_name}" "$tmp/$wheel_name" 3; } \
+      || die "could not download ${wheel_name} (tried ${base} and ${alt_base})"
+    wheel_have="$($SHA "$tmp/$wheel_name" | awk '{print $1}')"
+    [ "$wheel_have" = "$wheel_want" ] || die "checksum mismatch for $wheel_name (have $wheel_have, want $wheel_want)"
+  fi
+  tmpbin="$BIN_DIR/.flashcli.new.$$"
+  install -m 0755 "$tmp/$release_asset" "$tmpbin" && mv -f "$tmpbin" "$BIN_DIR/flashcli"
+  if [ -n "$wheel_name" ]; then
+    install -m 0644 "$tmp/$wheel_name" "$BIN_DIR/$wheel_name"
+    WHEEL_USED="$wheel_name"
+  fi
+  # Keep exactly the wheel this installation just put in place. A legacy
+  # release without a wheel also drops stale wheels so git fallback applies.
+  for old_wheel in "$BIN_DIR"/flashcli_bundle-*.whl; do
+    [ -e "$old_wheel" ] || continue
+    [ -n "$WHEEL_USED" ] && [ "$old_wheel" = "$BIN_DIR/$WHEEL_USED" ] && continue
+    rm -f "$old_wheel"
+  done
+  info "installed $BIN_DIR/flashcli ($VERSION)"
+  if [ -n "$WHEEL_USED" ]; then
+    info "installed $BIN_DIR/$WHEEL_USED"
+  else
+    info "release $VERSION has no flashcli_bundle wheel; using git/install.env fallback"
+  fi
 }
 
 if [ "$FROM_SOURCE" = 1 ]; then install_source; else install_release; fi
 
-home="${FLASHCLI_HOME:-$HOME/.flashcli}"
+home="$HOME_DIR"
 mkdir -p "$home" 2>/dev/null || true
+had_old_env=0
+[ -f "$HOME/.flashcli/install.env" ] && had_old_env=1
 {
   if [ -n "$SOURCE_USED" ] && [ -f "$SOURCE_USED/flashcli-bundle/pyproject.toml" ]; then
     echo "FLASHCLI_BUNDLE_PIP_SPEC=$SOURCE_USED/flashcli-bundle[infer]"
@@ -402,5 +441,79 @@ if [ "$MIRROR" = 1 ]; then
   info "Wrote $home/mirror.env (run/serve use mirrors: pip/HF/GitHub)"
 fi
 
-echo "[ok] flashcli -> $INSTALL_DIR/flashcli"
-case ":$PATH:" in *":$INSTALL_DIR:"*) ;; *) echo "[i] add $INSTALL_DIR to PATH" ;; esac
+_json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+write_standalone_marker() {
+  [ -n "$VERSION" ] || VERSION="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$SOURCE_USED/pyproject.toml" 2>/dev/null | head -1 || true)"
+  cat > "$BIN_DIR/.flashcli-standalone.json" <<EOF
+{
+  "schema": 1,
+  "owner": "standalone",
+  "version": "$(_json_escape "${VERSION:-}")",
+  "install_root": "$(_json_escape "$INSTALL_DIR")",
+  "home_dir": "$(_json_escape "$HOME_DIR")"
+}
+EOF
+}
+
+add_path_block() {
+  _dir="$1"
+  _shell="$(basename "${SHELL:-sh}")"
+  if [ "$_shell" = "fish" ]; then
+    _fishdir="$HOME/.config/fish"
+    mkdir -p "$_fishdir"
+    _f="$_fishdir/config.fish"
+    if ! grep -Fqs "# >>> flashcli standalone PATH >>>" "$_f" 2>/dev/null; then
+      printf '\n# >>> flashcli standalone PATH >>>\nfish_add_path "%s"\n# <<< flashcli standalone PATH <<<\n' "$_dir" >> "$_f"
+    fi
+    return
+  fi
+  for _f in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+    if [ "$_f" != "$HOME/.profile" ] && [ ! -e "$_f" ]; then continue; fi
+    if ! grep -Fqs "# >>> flashcli standalone PATH >>>" "$_f" 2>/dev/null; then
+      printf '\n# >>> flashcli standalone PATH >>>\nexport PATH="%s:$PATH"\n# <<< flashcli standalone PATH <<<\n' "$_dir" >> "$_f"
+    fi
+  done
+}
+
+ensure_standalone_path() {
+  _target="$BIN_DIR/flashcli"
+  _resolved="$(command -v flashcli 2>/dev/null || true)"
+  if [ -n "$_resolved" ]; then
+    _real="$(readlink -f "$_resolved" 2>/dev/null || printf '%s' "$_resolved")"
+    [ "$_real" = "$(readlink -f "$_target" 2>/dev/null || printf '%s' "$_target")" ] && return 0
+  fi
+  if [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]; then
+    _link_dir=/usr/local/bin
+  else
+    _link_dir="$HOME/.local/bin"
+  fi
+  mkdir -p "$_link_dir"
+  _link="$_link_dir/flashcli"
+  if [ "$_link" != "$_target" ]; then
+    if [ -e "$_link" ] && [ ! -L "$_link" ]; then
+      # Old standalone installs put the real binary directly in ~/.local/bin
+      # (or /usr/local/bin for root) and wrote ~/.flashcli/install.env.
+      if [ "$had_old_env" != 1 ]; then
+        die "refusing to overwrite unknown file $_link; pass --dir to choose another root or move it manually"
+      fi
+      rm -f "$_link"
+    fi
+    ln -sfn "$_target" "$_link"
+  fi
+  _resolved="$(command -v flashcli 2>/dev/null || true)"
+  if [ -n "$_resolved" ]; then
+    _real="$(readlink -f "$_resolved" 2>/dev/null || printf '%s' "$_resolved")"
+    [ "$_real" = "$(readlink -f "$_target" 2>/dev/null || printf '%s' "$_target")" ] && return 0
+  fi
+  # The current PATH still resolves an older flashcli (typically the legacy
+  # /usr/bin/flashcli). Put the standalone link directory first for new shells.
+  add_path_block "$_link_dir"
+  info "added $_link_dir to PATH for new shells (managed block); reopen your terminal"
+}
+
+write_standalone_marker
+ensure_standalone_path
+echo "[ok] flashcli -> $BIN_DIR/flashcli"
+echo "[i] data home: $HOME_DIR"
+if [ -n "$WHEEL_USED" ]; then echo "[i] bundle wheel: $WHEEL_USED"; fi

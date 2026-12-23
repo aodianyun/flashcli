@@ -15,7 +15,6 @@ type Config struct {
 	Addr            string `json:"addr"`
 	Token           string `json:"token,omitempty"`
 	LicenseCode     string `json:"license_code,omitempty"`
-	FlashcliBin     string `json:"flashcli_bin,omitempty"`
 	PublicHost      string `json:"public_host,omitempty"`
 	ServeHost       string `json:"serve_host,omitempty"`
 	LogDir          string `json:"log_dir,omitempty"`
@@ -141,17 +140,16 @@ func NewFromConfig(cfg Config) *Server {
 	if cfg.LogDir != "" {
 		s.LogDir = cfg.LogDir
 	}
-	s.FlashcliBin = cfg.FlashcliBin
 	s.ServeHost = cfg.ServeHost
 	s.PublicHost = cfg.PublicHost
 	// Apply the runtime knobs before building the manager: the manager owns the
 	// readiness budget, which the scheduler mirrors as a backstop.
 	applyRuntimeConfig(s, cfg)
 	if s.Manager != nil {
-		s.Manager = NewManagerWithOptions(modelrun.FlashcliLauncher{
+		s.Manager = NewManagerWithOptions(modelrun.ModelserveLauncher{
 			// Child serve endpoints are internal to the gateway: always bind
 			// loopback, never the configured LAN host.
-			Bin: cfg.FlashcliBin, Host: "127.0.0.1", PublicHost: cfg.PublicHost, LogDir: s.LogDir,
+			Host: "127.0.0.1", PublicHost: cfg.PublicHost, LogDir: s.LogDir,
 		}, ManagerOptions{
 			MaxLoaded:     cfg.MaxLoaded,
 			GPU:           s.GPU,

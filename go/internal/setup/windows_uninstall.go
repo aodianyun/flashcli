@@ -50,15 +50,23 @@ func uninstallWSL(ctx context.Context, env Env, opts Options, out io.Writer) err
 
 	if !distroAbsent {
 		home := strings.TrimSpace(opts.Home)
-		if home == "" || strings.ContainsAny(home, ":\\") {
-			home = "/root/.flashcli"
+		if strings.ContainsAny(home, `:\`) {
+			home = ""
+		}
+		if home == "" {
+			home = readWSLServerHome(ctx, opts)
+			if home == "" {
+				home = defaultWSLServerHome
+			}
 		}
 		steps := [][]string{
 			{"systemctl", "disable", "--now", opts.ServiceName},
 			{"rm", "-f", "/etc/systemd/system/" + opts.ServiceName + ".service"},
 			{"systemctl", "daemon-reload"},
 			{"rm", "-f", opts.ConfigPath},
+			{"rm", "-f", "/usr/bin/flashserver"},
 			{"rm", "-f", "/usr/local/bin/flashserver"},
+			{"rm", "-f", "/usr/local/bin/flashcli"},
 			{"systemctl", "reset-failed", opts.ServiceName},
 			{"pkill", "-f", "sleep infinity"},
 		}
@@ -79,11 +87,6 @@ func uninstallWSL(ctx context.Context, env Env, opts Options, out io.Writer) err
 			}
 			if err := wslRoot(ctx, opts, "rm", "-rf", "/usr/local/share/flashcli"); err != nil {
 				i.printf("warn: remove bundle source: %v\n", err)
-			}
-		}
-		if opts.RemoveCLI {
-			if err := wslRoot(ctx, opts, "rm", "-f", "/usr/local/bin/flashcli"); err != nil {
-				i.printf("warn: remove flashcli: %v\n", err)
 			}
 		}
 	}

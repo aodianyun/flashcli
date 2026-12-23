@@ -10,7 +10,7 @@ preflight, weight downloads, the bundle venv, and serve. Anything not listed her
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FLASHCLI_HOME` | `~/.flashcli` | Data root (`runtimes/`, `models/`, `bundles/`, `src/`, `cache/`, `tools/`, `python/`, `flashserver/`, `logs/`, `install.env`, `mirror.env`). |
+| `FLASHCLI_HOME` | `~/.flashcli` (standalone marker or server service overrides it) | Data root (`runtimes/`, `models/`, `bundles/`, `src/`, `cache/`, `tools/`, `python/`, `flashserver/`, `logs/`, `install.env`, `mirror.env`). Standalone CLI installs default to `%LOCALAPPDATA%\flashcli` on Windows and the install marker records the chosen data home; FlashServer services set it explicitly. |
 | `FLASHCLI_CLONE_DIR` | `$FLASHCLI_HOME/src` | Source checkout for `install.sh --from-source` (build input, not runtime data). |
 | `FLASHCLI_SOURCE_DIR` | unset | Existing checkout for `--from-source`; overrides `FLASHCLI_CLONE_DIR`. |
 | `FLASHCLI_SOURCE_UPDATE` | auto | Update an existing checkout before building (`1`/`0`). Explicit `--source-dir` defaults to `0`. |
@@ -237,7 +237,7 @@ satisfies `python_abi=312`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FLASHCLI_BIN` | same directory as `flashserver` | `flashcli` binary the daemon spawns for serve children; also used by `modelrun` when the binary is not beside it or on `PATH`. |
+| `FLASHCLI_BIN` | unset (removed for FlashServer) | Legacy launcher override only. `flashserver` now starts model children by re-executing itself with the internal `modelserve` subcommand; it never locates a `flashcli` binary. |
 | `FLASHCLI_SETUP_PYTHON` | `python3` / `python` | Interpreter used to run application `setup.scripts`; set it when the daemon's default interpreter cannot run the script. |
 
 ## Mirrors (China-friendly)

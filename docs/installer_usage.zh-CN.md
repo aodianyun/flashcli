@@ -13,8 +13,9 @@
 | `flashcli-desktop-setup-windows-amd64.exe`（默认） | 原生 Windows 运行时；不依赖 WSL | 当前用户；默认安装到 `%LOCALAPPDATA%\Programs\flashcli-server` 时无需管理员权限 |
 | `flashcli-desktop-setup-windows-wsl-amd64.exe` | Windows + WSL2（`flashserver_ubuntu` 发行版、systemd） | 管理员（需要启用/准备 WSL2） |
 
-两者都安装桌面客户端、共享运行时和控制 Agent。原生安装器直接以 Windows 进程运行
-`flashcli`/`flashserver`，加载 Windows Python bundle（`.pyd`），并在当前用户的
+两者都安装桌面客户端、共享运行时和控制 Agent，**不再附带 `flashcli` 命令行程序**：
+`flashserver` 通过内部 `flashserver modelserve` 入口启动模型子进程。原生安装器
+直接以 Windows 进程运行 `flashserver`，加载 Windows Python bundle（`.pyd`），并在当前用户的
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 登录项中注册隐藏的
 `wscript.exe` 包装脚本。`ONLOGON` 计划任务需要管理员权限；当前用户的 Run 登录项
 无需提权，在用户登录后启动。`flashserver` 的开机启动是独立设置，Agent 登录后只在
@@ -25,7 +26,7 @@
 卸载旧版本，并可选择一并清理旧数据。直接调用 `flashserver-setup` CLI 时也执行同样的
 安装/修复互斥检查。另一种形态的卸载器按其自身权限运行：从已提权的
 WSL 安装器启动 native 卸载器时保持非提权；从 native 安装器启动 WSL 卸载器时请求提权。
-卸载始终移除运行时二进制/配置、Agent 状态和登录项；模型缓存、CLI、其余客户端设置、
+卸载始终移除运行时二进制/配置、Agent 状态和登录项；模型缓存、其余客户端设置、
 WSL 归属/恢复状态和日志默认保留，除非选择对应清理项。静默卸载保留这些用户数据。
 原生安装器尊重用户选择的安装目录。
 
@@ -36,7 +37,9 @@ flashcli-desktop-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTAR
 flashcli-desktop-setup-windows-wsl-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
-不再提供无 UI 的 Windows 安装器。只需要运行时的宿主应用请使用
+不再提供无 UI 的 Windows 安装器。全新原生安装的数据目录默认就是程序目录
+`%LOCALAPPDATA%\Programs\flashcli-server`；从旧原生版本升级时继承原有 home
+（通常是 `%USERPROFILE%\.flashcli`），不迁移、不删除旧数据。只需要运行时的宿主应用请使用
 `flashserver-embed-windows-amd64.zip`（§3）；其 payload 同时包含原生 Windows 与
 Linux（WSL）二进制。
 
@@ -49,7 +52,10 @@ curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_lin
   | sudo sh -s -- --desktop
 ```
 
-安装桌面客户端并确保共享运行时。安装后从应用菜单打开 **flashcli Desktop**。
+安装桌面客户端并确保共享运行时：程序位于 `/usr/bin`、支持文件位于
+`/usr/lib/flashserver`、数据位于 `/var/lib/flashserver/.flashcli`（服务账户
+`flashserver`）。安装包不再附带或暴露 `flashcli` 命令，模型子进程由
+`flashserver modelserve` 提供。安装后从应用菜单打开 **flashcli Desktop**。
 
 不再提供无 UI 的 `.deb`。宿主应用请使用
 `flashserver-embed-linux-<arch>.tar.gz`（§3）。
@@ -70,7 +76,7 @@ sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --ag
 .\flashserver-setup.exe --backend wsl --bin-dir .\payload --agent
 ```
 
-读取控制端点，然后使用 Agent API：
+payload 不含 `flashcli` 二进制。读取控制端点，然后使用 Agent API：
 
 ```text
 /run/flashcli/control.json                    Linux（0640，组 flashcli）
@@ -101,15 +107,43 @@ GET  /v1/runtime/logs
 
 ## 5. 升级与卸载
 
-- 更新运行时即安装新版本的安装包/安装器，运行时数据保留。
+- 更新运行时即安装新版本的安装包/安装器。Windows 全新安装的数据在
+  `%LOCALAPPDATA%\Programs\flashcli-server`，旧版升级继承原 home（通常是
+  `%USERPROFILE%\.flashcli`），不移动；Linux 数据保持在
+  `/var/lib/flashserver/.flashcli`。
 - 就地修复：用包内 payload 执行 `flashserver-setup repair`（`--bin-dir`）。
-- CLI 通过 `flashcli upgrade` 自更新。`flashserver-setup` 不再提供
-  `upgrade`/`upgrade-agent` 命令，Agent 也没有升级端点。
+- 独立 CLI 通过 `flashcli upgrade` 自更新，同时替换自身安装目录中的
+  `flashcli_bundle` wheel。`flashserver-setup` 不再提供 `upgrade`/`upgrade-agent`
+  命令，Agent 也没有升级端点。
 - Linux：`apt remove` 保留模型；`apt purge` 会删除配置和 `/var/lib/flashserver`
   （模型与权重）。需要保留共享缓存时用 `remove`；手动安装用
   `flashserver-setup --uninstall --purge-models` 明确删除数据。
-- Windows：卸载器提供模型缓存、CLI、设置清理选项；WSL 形态额外提供发行版清理。原生形态始终移除 `HKCU\...\Run` 登录项、Agent 状态、配置和本地开机启动标记，但保留 setup/Agent 日志以及 WSL 归属/恢复状态。其他应用可能仍在使用共享模型时请保留。
+- Windows：卸载器提供模型缓存和设置清理选项；WSL 形态额外提供发行版清理。安装器管理的运行时不再包含 CLI。原生形态始终移除 `HKCU\...\Run` 登录项、Agent 状态、配置和本地开机启动标记，但保留 setup/Agent 日志以及 WSL 归属/恢复状态。其他应用可能仍在使用共享模型时请保留。
 
-## 6. 就绪语义
+## 6. 独立 CLI（Windows 与 Linux）
+
+唯一面向用户的 `flashcli` 产品通过统一入口安装：
+
+```powershell
+irm https://cli.flashhub.top/flashcli/install | iex
+```
+
+```sh
+curl -fsSL https://cli.flashhub.top/flashcli/install | sh
+```
+
+它与 flashserver/desktop 完全独立：一个根目录包含 `bin/`（二进制、bundle wheel、
+安装标记）和数据，可用 `-InstallDir`/`-HomeDir`（Windows）或 `--dir`/`--home`
+（Linux）覆盖；Windows 默认根目录 `%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`。
+只有独立 CLI 会加入 PATH。`flashcli uninstall` 删除程序、保留数据；
+`flashcli purge` 同时删除全部数据。Linux 安装脚本不删除旧桌面包残留的
+`/usr/bin/flashcli`。release 没有 `flashcli_bundle` wheel 时回退旧的 `install.env`
+git 源；清单中列了 wheel 但下载/校验失败则直接报错。
+
+WSL 同样不再附带 `flashcli`：程序与 Linux flashserver 包一致放在 `/usr/bin`、
+支持文件在 `/usr/lib/flashserver`，全新安装数据在 `/var/lib/flashserver/.flashcli`，
+默认以 root 运行；旧 WSL 安装继承原有 home（如 `/root/.flashcli`）。
+
+## 7. 就绪语义
 
 只有运行时已安装、服务正在运行且 `/health` 成功时，安装器才报告就绪。模型 bundle 和 weights 在首次使用时下载，不属于安装器就绪条件。

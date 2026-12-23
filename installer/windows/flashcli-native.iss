@@ -53,7 +53,6 @@ RestartApplications=no
 Source: "{#PayloadDir}\flashserver-setup-windows-amd64.exe"; DestDir: "{tmp}"; DestName: "flashserver-setup-windows-amd64.exe"; Flags: dontcopy
 Source: "{#PayloadDir}\flashserver-setup-windows-amd64.exe"; DestDir: "{app}\payload"; DestName: "flashserver-setup.exe"; Flags: ignoreversion
 Source: "{#PayloadDir}\flashserver-agent-windows-amd64.exe"; DestDir: "{app}\payload"; Flags: ignoreversion
-Source: "{#PayloadDir}\flashcli-windows-amd64.exe"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#PayloadDir}\flashserver-windows-amd64.exe"; DestDir: "{app}\payload"; Flags: ignoreversion
 #ifndef ServerOnly
 Source: "{#PayloadDir}\flashcli-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -87,9 +86,8 @@ var
   ProgressCancelled: Boolean;
   CancelPath: String;
   UninstallForm: TSetupForm;
-  CbAll, CbModels, CbCli, CbSettings: TCheckBox;
+  CbAll, CbModels, CbSettings: TCheckBox;
   PurgeModels: Boolean;
-  RemoveCLI: Boolean;
   PurgeSettings: Boolean;
   OtherUninstaller: String;
   OtherInstallDir: String;
@@ -125,8 +123,6 @@ begin
   Result := '';
   if PurgeModels then
     Result := Result + ' --purge-models';
-  if RemoveCLI then
-    Result := Result + ' --remove-cli';
   if PurgeSettings then
     Result := Result + ' --purge-settings';
 end;
@@ -801,7 +797,6 @@ begin
   if CbAll.Checked then
   begin
     CbModels.Checked := True;
-    CbCli.Checked := True;
     CbSettings.Checked := True;
   end;
 end;
@@ -832,7 +827,7 @@ begin
     CbAll.Left := ScaleX(16);
     CbAll.Top := ScaleY(46);
     CbAll.Width := ScaleX(508);
-    CbAll.Caption := 'Select all (models, CLI, settings)';
+    CbAll.Caption := 'Select all (models, settings)';
     CbAll.Checked := False;
     CbAll.OnClick := @SelectAllClick;
     CbModels := TCheckBox.Create(UninstallForm);
@@ -840,15 +835,8 @@ begin
     CbModels.Left := ScaleX(16);
     CbModels.Top := ScaleY(80);
     CbModels.Width := ScaleX(508);
-    CbModels.Caption := 'Model caches, weights and runtimes (FLASHCLI_HOME, default ~/.flashcli)';
+    CbModels.Caption := 'Model caches, weights and runtimes managed by this flashserver';
     CbModels.Checked := False;
-    CbCli := TCheckBox.Create(UninstallForm);
-    CbCli.Parent := UninstallForm;
-    CbCli.Left := ScaleX(16);
-    CbCli.Top := ScaleY(114);
-    CbCli.Width := ScaleX(508);
-    CbCli.Caption := 'flashcli command-line program';
-    CbCli.Checked := False;
     CbSettings := TCheckBox.Create(UninstallForm);
     CbSettings.Parent := UninstallForm;
     CbSettings.Left := ScaleX(16);
@@ -867,7 +855,6 @@ begin
     Btn.Height := ScaleY(30);
     UninstallForm.ShowModal;
     PurgeModels := CbModels.Checked;
-    RemoveCLI := CbCli.Checked;
     PurgeSettings := CbSettings.Checked;
   finally
     UninstallForm.Free;
@@ -878,7 +865,6 @@ function InitializeUninstall: Boolean;
 begin
   Result := True;
   PurgeModels := False;
-  RemoveCLI := False;
   PurgeSettings := False;
   if UninstallSilent then
     Exit;

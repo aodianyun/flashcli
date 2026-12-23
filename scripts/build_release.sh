@@ -60,6 +60,7 @@ esac
 if [ "$COLLECT_ONLY" != "1" ]; then
   if [ "$build_go" = "1" ]; then
     bash "$ROOT/scripts/build_go.sh"
+    bash "$ROOT/scripts/build_bundle_wheel.sh" "$ROOT/dist/go" >/dev/null
   fi
   if [ "$build_linux" = "1" ]; then
     if [ "$(uname -s)" = "Linux" ]; then

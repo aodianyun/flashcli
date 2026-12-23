@@ -26,7 +26,6 @@ func assetNames(env Env, opts Options) []string {
 	}
 	if env.OS == "windows" && EffectiveBackend(env, opts.Backend) == "native" {
 		names := []string{
-			"flashcli-windows-" + arch + ".exe",
 			"flashserver-windows-" + arch + ".exe",
 		}
 		if (opts.Agent || !opts.NoService) && !opts.AgentManaged {
@@ -38,7 +37,6 @@ func assetNames(env Env, opts Options) []string {
 		return names
 	}
 	names := []string{
-		"flashcli-linux-" + arch,
 		"flashserver-linux-" + arch,
 	}
 	if opts.Agent {

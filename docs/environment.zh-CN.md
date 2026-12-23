@@ -9,7 +9,7 @@ serve。未列出的变量**无效**。布尔开关：`1`、`true`、`yes`、`on
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `FLASHCLI_HOME` | `~/.flashcli` | 数据根（`runtimes/`、`models/`、`bundles/`、`src/`、`cache/`、`tools/`、`python/`、`flashserver/`、`logs/`、`install.env`、`mirror.env`）。 |
+| `FLASHCLI_HOME` | `~/.flashcli`（独立安装标记或服务显式覆盖） | 数据根（`runtimes/`、`models/`、`bundles/`、`src/`、`cache/`、`tools/`、`python/`、`flashserver/`、`logs/`、`install.env`、`mirror.env`）。Windows 独立 CLI 默认安装根目录为 `%LOCALAPPDATA%\flashcli`，安装标记记录数据 home；FlashServer 服务显式设置它。 |
 | `FLASHCLI_CLONE_DIR` | `$FLASHCLI_HOME/src` | `install.sh --from-source` 的源码 checkout（构建输入，不是运行数据）。 |
 | `FLASHCLI_SOURCE_DIR` | 未设置 | `--from-source` 使用的已有 checkout；覆盖 `FLASHCLI_CLONE_DIR`。 |
 | `FLASHCLI_SOURCE_UPDATE` | auto | 构建前更新已有 checkout（`1`/`0`）；显式 `--source-dir` 默认 `0`。 |
@@ -222,7 +222,7 @@ bundle `python_abi` 的解析顺序：
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `FLASHCLI_BIN` | 与 `flashserver` 同目录 | 守护进程启动 serve 子进程时使用的 `flashcli` 二进制；`modelrun` 在二进制不在旁边或 `PATH` 中时也用它。 |
+| `FLASHCLI_BIN` | 未设置（FlashServer 已移除） | 仅遗留 launcher 覆盖项。`flashserver` 现在通过自身内部 `modelserve` 子命令重新执行来启动模型子进程，不再查找 `flashcli` 二进制。 |
 | `FLASHCLI_SETUP_PYTHON` | `python3` / `python` | 运行应用 `setup.scripts` 的解释器；默认解释器无法运行时设置。 |
 
 ## 镜像（国内友好）

@@ -4,7 +4,7 @@ Two Windows UI entry points are published:
 
 - `flashcli-desktop-setup-windows-amd64.exe` — **default**, native Windows runtime for the current
   user (no WSL dependency, no admin needed for the default `%LOCALAPPDATA%\Programs\flashcli-server`
-  location). It bundles the native Windows payload (`flashcli.exe`, `flashserver.exe`,
+  location). It bundles the native Windows payload (`flashserver.exe`,
   `flashserver-agent.exe`) and registers a hidden `wscript.exe` wrapper in the current user's
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` logon entry. It never probes or invokes WSL.
 - `flashcli-desktop-setup-windows-wsl-amd64.exe` — optional Windows + WSL flavor. It bundles the
@@ -86,9 +86,11 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows_installer.ps1
 Native UI installer (current user, default)
   → install payload under %LOCALAPPDATA%\Programs\flashcli-server\payload
   → flashserver-setup.exe --backend native --bin-dir ... --progress-file ...
-  → install binaries + config.json + bundled wheel under %USERPROFILE%\.flashcli\lib
+  → install flashserver binaries + config.json + bundled wheel under the server home
+    (fresh installs: the program directory; old native upgrades inherit the previous home)
   → register hidden wscript wrapper in HKCU\...\Run (flashserver-agent)
-  → Agent starts one per-user flashserver.exe inside a kill-on-close Job Object
+  → Agent starts one per-user flashserver.exe inside a kill-on-close Job Object;
+    model children re-exec `flashserver modelserve` (no flashcli binary)
   → wait for /health; launch flashcli-desktop.exe
 
 WSL UI installer (admin)
@@ -97,8 +99,8 @@ WSL UI installer (admin)
   → [1/8] reuse or prepare WSL runtime (verified Store/WinGet route, then the supported CLI compatibility path)
   → [2/8] register the flashcli-desktop WSL distro (new: import as `flashserver_ubuntu`; legacy `Ubuntu` with config reused)
   → [3/8] enable systemd
-  → [4/8] copy flashcli/flashserver into WSL
-  → [5/8] write /etc/flashserver/config.json + systemd unit
+  → [4/8] copy flashserver into /usr/bin and clean legacy /usr/local/bin/flashcli|flashserver
+  → [5/8] write /etc/flashserver/config.json + systemd unit (fresh data /var/lib/flashserver/.flashcli; old installs inherit /root/.flashcli)
   → [6/8] start flashserver.service
   → [7/8] create the Windows ONLOGON keepalive task + model firewall rule
   → [8/8] wait for /health
@@ -160,13 +162,13 @@ marker are kept. An existing install keeps its previous directory on upgrade
 
 The payload also contains a prebuilt `flashcli_bundle-<version>-py3-none-any.whl`.
 Setup copies it to `/usr/local/share/flashcli/` and writes
-`FLASHCLI_BUNDLE_PIP_SPEC` to `~/.flashcli/install.env`; bundle venv creation no
+`FLASHCLI_BUNDLE_PIP_SPEC` to the server home's `install.env`; bundle venv creation no
 longer needs a GitHub clone from WSL. A wheel (not a source tree) also means the
 venv install never builds inside the root-owned `/usr/local/share` directory,
 which the `flashserver` service user cannot write.
 
 WSL payload contents: `flashserver-setup.exe` (the setup engine),
-`flashcli-linux-amd64`, `flashserver-linux-amd64`,
+`flashserver-linux-amd64` (it also provides `flashserver modelserve`),
 `flashserver-agent-windows-amd64.exe` (installed as `flashserver-agent.exe`),
 `sha256sums.txt` (a build-time subset manifest for the bundled binaries, not a
 full payload manifest), and
@@ -175,12 +177,12 @@ the `flashcli_bundle-*.whl` wheel. The installer is x64-only
 is not bundled. Setup never downloads runtime binaries; it requires the bundled
 `--bin-dir` payload.
 
-The WSL flavor uninstall asks four optional cleanup checkboxes (model caches, the `flashcli`
-CLI, the client API URL, and the whole flashcli-desktop WSL distro) and passes them to
-`flashserver-setup --uninstall` (`--purge-models`, `--remove-cli`,
-`--purge-settings`, `--purge-distro`). A select-all checkbox toggles all four;
-selecting the distro forces (and disables) the model/CLI options because they
-live inside it. Silent uninstall keeps model caches, the CLI, the client API
+The WSL flavor uninstall asks three optional cleanup checkboxes (model caches,
+the client API URL, and the whole flashcli-desktop WSL distro) and passes them to
+`flashserver-setup --uninstall` (`--purge-models`, `--purge-settings`,
+`--purge-distro`). A select-all checkbox toggles all three;
+selecting the distro forces (and disables) the model options because they
+live inside it. Silent uninstall keeps model caches, the client API
 URL, WSL ownership/recovery state, and logs; the WSL runtime service/config and
 Windows logon/Agent state are always removed.
 `--purge-distro` runs `wsl --unregister <distro>` (read from `distro.txt`): it
@@ -191,7 +193,8 @@ compact` or move the distro to reclaim it). The setup engine runs from
 install time; `--purge-settings` removes the client API URL but preserves the
 WSL ownership marker, recovery records and diagnostic logs so an uncertain
 Store or import operation cannot be bypassed by uninstalling. `--purge-models`
-removes the WSL `FLASHCLI_HOME` (default `/root/.flashcli`).
+removes the WSL `FLASHCLI_HOME` (fresh default `/var/lib/flashserver/.flashcli`;
+old WSL installs inherit `/root/.flashcli`).
 
 The install wizard also asks for a **WSL data directory** (default: a sibling of
 the install directory, e.g. `D:\software\flashcli-desktop-wsl` when installing to

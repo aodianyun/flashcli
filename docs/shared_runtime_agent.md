@@ -149,7 +149,6 @@ Linux:
 
 ```text
 /usr/lib/flashserver/                 packaged payload
-/usr/bin/flashcli                     installed by setup
 /usr/bin/flashserver
 /usr/bin/flashserver-agent
 /usr/bin/flashserver-setup
@@ -162,10 +161,10 @@ Linux:
 Windows native (default, current user):
 
 ```text
-%LOCALAPPDATA%\Programs\flashcli-server\  flashcli.exe, flashserver.exe, payload\
+%LOCALAPPDATA%\Programs\flashcli-server\  flashserver.exe, payload\, fresh-install data (models\, runtimes\, lib\, logs\)
 %LOCALAPPDATA%\flashcli-desktop\          config.json, api-url.txt, settings.json, agent\
 %LOCALAPPDATA%\flashcli-desktop\agent\    flashserver-agent.exe, control.json, logs\, scripts
-%USERPROFILE%\.flashcli\                  FLASHCLI_HOME, lib\flashcli_bundle-*.whl, logs\, flashserver\autostart
+%USERPROFILE%\.flashcli\                  legacy native server home inherited by upgrades (no migration)
 HKCU\Software\Microsoft\Windows\CurrentVersion\Run\flashserver-agent
                                          hidden wscript.exe logon wrapper for the Agent
 ```
@@ -186,6 +185,8 @@ flashcli-desktop-linux-<arch>.deb            desktop client + shared runtime
 flashcli-desktop-setup-windows-amd64.exe     desktop client + native Windows runtime (default)
 flashcli-desktop-setup-windows-wsl-amd64.exe desktop client + Windows + WSL runtime
 flashcli-linux-<arch>                        CLI binary
+flashcli-windows-amd64.exe                   standalone CLI binary
+flashcli_bundle-<version>-py3-none-any.whl   standalone CLI bundle wheel
 ```
 
 Host-embed packages:

@@ -182,9 +182,7 @@ if (-not $ServerOnly) {
         New-Item -ItemType Directory -Force -Path $Payload | Out-Null
         Copy-Item (Join-Path $GoDist "flashserver-setup-windows-amd64.exe") (Join-Path $EmbedRoot "flashserver-setup.exe")
         foreach ($name in @(
-            "flashcli-linux-amd64",
             "flashserver-linux-amd64",
-            "flashcli-windows-amd64.exe",
             "flashserver-windows-amd64.exe",
             "flashserver-agent-windows-amd64.exe"
         )) {

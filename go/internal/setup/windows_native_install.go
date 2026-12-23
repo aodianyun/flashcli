@@ -349,23 +349,21 @@ func installWindowsNative(ctx context.Context, env Env, opts Options, out io.Wri
 	}
 
 	arch := env.Arch
-	for _, spec := range []struct {
-		base string
-		dest string
-	}{
-		{"flashcli", filepath.Join(opts.Prefix, "flashcli.exe")},
-		{"flashserver", filepath.Join(opts.Prefix, "flashserver.exe")},
-	} {
-		src := resolveNativeWindowsBinary(opts.BinDir, spec.base, arch)
-		if !fileExists(src) {
-			return fmt.Errorf("missing Windows binary in payload: %s", src)
+	src := resolveNativeWindowsBinary(opts.BinDir, "flashserver", arch)
+	dest := filepath.Join(opts.Prefix, "flashserver.exe")
+	if !fileExists(src) {
+		return fmt.Errorf("missing Windows binary in payload: %s", src)
+	}
+	i.printf("install %s -> %s\n", src, dest)
+	if !opts.DryRun && filepath.Clean(src) != filepath.Clean(dest) {
+		if err := copyWindowsFile(src, dest); err != nil {
+			return fmt.Errorf("install flashserver: %w", err)
 		}
-		i.printf("install %s -> %s\n", src, spec.dest)
-		if !opts.DryRun && filepath.Clean(src) != filepath.Clean(spec.dest) {
-			if err := copyWindowsFile(src, spec.dest); err != nil {
-				return fmt.Errorf("install %s: %w", spec.base, err)
-			}
-		}
+	}
+	if !opts.DryRun {
+		// Remove the bundled CLI left by older native builds. It is no longer
+		// shipped: model children are started by `flashserver modelserve`.
+		_ = os.Remove(filepath.Join(opts.Prefix, "flashcli.exe"))
 	}
 	if err := cancellationErr(ctx, opts); err != nil {
 		return err
@@ -418,13 +416,12 @@ func installWindowsNative(ctx context.Context, env Env, opts Options, out io.Wri
 		}
 		opts.Addr = addr
 		config := map[string]any{
-			"addr":         opts.Addr,
-			"token":        opts.Token,
-			"flashcli_bin": filepath.Join(opts.Prefix, "flashcli.exe"),
-			"public_host":  "127.0.0.1",
-			"serve_host":   "127.0.0.1",
-			"log_dir":      filepath.Join(opts.Home, "logs", "serve"),
-			"max_loaded":   0,
+			"addr":        opts.Addr,
+			"token":       opts.Token,
+			"public_host": "127.0.0.1",
+			"serve_host":  "127.0.0.1",
+			"log_dir":     filepath.Join(opts.Home, "logs", "serve"),
+			"max_loaded":  0,
 		}
 		setLicenseCode(config, licenseCode)
 		cfg, err := json.MarshalIndent(config, "", "  ")
@@ -436,6 +433,9 @@ func installWindowsNative(ctx context.Context, env Env, opts Options, out io.Wri
 		}
 		if err := writeClientAPI(opts.Addr); err != nil {
 			return err
+		}
+		if err := recordNativeWindowsServerHome(opts.Home); err != nil {
+			return fmt.Errorf("record server home: %w", err)
 		}
 		if err := i.writeFile(filepath.Join(opts.Home, mirror.EnvFile), mirrorEnvContent(), 0o644, "domestic mirrors"); err != nil {
 			return err
@@ -518,11 +518,13 @@ func uninstallWindowsNative(ctx context.Context, env Env, opts Options, out io.W
 			i.printf("warn: remove %s: %v\n", name, err)
 		}
 	}
-	if opts.RemoveCLI {
-		_ = os.Remove(filepath.Join(opts.Prefix, "flashcli.exe"))
-	}
+	// Remove the bundled CLI from older native installs; uninstalling the
+	// package must not leave server-owned binaries behind.
+	_ = os.Remove(filepath.Join(opts.Prefix, "flashcli.exe"))
 	if opts.PurgeModels {
-		if safeNativeDataPath(opts.Home) {
+		if samePath(opts.Home, opts.Prefix) {
+			removeNativeServerData(&i, opts.Home)
+		} else if safeNativeDataPath(opts.Home) {
 			i.printf("remove model caches %s\n", opts.Home)
 			if err := os.RemoveAll(opts.Home); err != nil {
 				i.printf("warn: remove %s: %v\n", opts.Home, err)
@@ -530,6 +532,7 @@ func uninstallWindowsNative(ctx context.Context, env Env, opts Options, out io.W
 		} else {
 			i.printf("warn: refusing to purge unsafe path %q\n", opts.Home)
 		}
+		_ = os.Remove(WindowsStatePath("server-home.txt"))
 	}
 	if opts.PurgeSettings {
 		purgeNativeClientSettings(&i, stateDir)
@@ -606,6 +609,24 @@ func safeNativeDataPath(path string) bool {
 		return false
 	}
 	return true
+}
+
+func samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+// removeNativeServerData deletes only flashserver-owned data entries. When the
+// fresh-install default places data in the program directory, purge must not
+// remove the directory itself: payload/setup/agent binaries live there and the
+// running uninstaller may still be executing from it.
+func removeNativeServerData(i *installer, home string) {
+	i.printf("remove model caches %s\n", home)
+	for _, name := range []string{
+		"lib", "bundles", "models", "runtimes", "cache", "tools", "logs",
+		"flashserver", "mirror.env", "install.env", "runtime.lock",
+	} {
+		_ = os.RemoveAll(filepath.Join(home, name))
+	}
 }
 
 func stopNativeService(ctx context.Context, opts Options, out io.Writer) error {

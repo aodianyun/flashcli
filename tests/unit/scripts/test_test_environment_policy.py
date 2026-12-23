@@ -109,7 +109,8 @@ def test_windows_installers_offer_cross_flavor_uninstall() -> None:
     assert "FindOtherFlavor" in native
     assert "FindNativeFlavor" in wsl
     assert "PrepareToInstall" in wsl
-    assert "--backend native --purge-models --purge-settings --remove-cli" in wsl
+    assert "--backend native --purge-models --purge-settings" in wsl
+    assert "--remove-cli" not in wsl
     assert "--backend wsl --purge-models --purge-settings --purge-distro --remove-cli" in native
     # Never elevate an uninstaller recorded in HKCU/user-writable storage.
     assert "RegQueryStringValue(HKLM, Keys[I], 'UninstallString'" in native

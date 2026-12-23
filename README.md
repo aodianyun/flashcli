@@ -40,27 +40,33 @@ Full history: `git log`.
 
 ### Install the host (`flashcli`)
 
-**One-click (recommended)**
+The standalone CLI installer uses one URL and selects the native script by
+platform (the company Nginx endpoint serves `install.ps1` / `install.sh`):
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install.sh | sh
-# CN mirror: curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
+```powershell
+# Windows PowerShell
+irm https://cli.flashhub.top/flashcli/install | iex
 ```
 
-`install.sh` installs the `flashcli` binary: by default it downloads
-`flashcli-<os>-<arch>` + `sha256sums.txt` from the latest release (no Go needed),
-verifies sha256, and writes `~/.flashcli/install.env`. Pass `--from-source` to
-clone or update the checkout under `~/.flashcli/src` (override with
-`--source-dir` / `FLASHCLI_CLONE_DIR`) and build with Go instead. Missing system
-tools (curl/wget, sha256, git) are auto-installed via the OS package manager
-when running as root. `~/.flashcli` is runtime data; a source checkout is a
-build input.
-
-**Auto (picks GitHub/Gitee by reachability)**
-
 ```bash
-curl -fsSL https://cli.flashhub.top/flashcli/auto_install.sh | sh
+# Linux
+curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 ```
+
+It downloads `flashcli-<os>-<arch>`, the versioned `flashcli_bundle-*.whl`, and
+`sha256sums.txt`, verifies sha256, and installs one root directory: `<root>/bin`
+holds the binary, wheel, and standalone marker while model data lives under the
+same root. Defaults are `%LOCALAPPDATA%\flashcli` on Windows and `~/.flashcli`
+on Linux. `-InstallDir`/`-HomeDir` (Windows) and `--dir`/`--home` (Linux) are
+optional. Only the standalone CLI is added to PATH. Use `flashcli uninstall` to
+remove the program (keeping data) or `flashcli purge` to remove program and
+data. `--mirror` selects the Gitee mirror; Linux also keeps `--from-source`.
+Legacy releases without a wheel fall back to the previous `install.env` git
+source.
+
+The standalone CLI is independent of flashserver/desktop packages, which no
+longer ship a `flashcli` command. For the older Linux reachability wrapper see
+`auto_install.sh`; new installs should use the unified URL above.
 
 **From source (developers)**
 

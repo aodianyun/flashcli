@@ -40,23 +40,29 @@ Ref 语法：`flashcli-bundle/<name>:<version>`（FlashHub）或 `bundles/<name>
 
 ### 安装 host（`flashcli`）
 
-**一键（推荐）**
+独立 CLI 使用统一 URL，由公司 Nginx 按平台返回原生脚本（`install.ps1` / `install.sh`）：
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install.sh | sh
-# 国内镜像：curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
+```powershell
+# Windows PowerShell
+irm https://cli.flashhub.top/flashcli/install | iex
 ```
 
-`install.sh` 安装 `flashcli` 二进制：默认从最新 release 下载
-`flashcli-<os>-<arch>` + `sha256sums.txt`（无需 Go），校验 sha256，并写入
-`~/.flashcli/install.env`。加 `--from-source` 则改为 clone 后用 Go 构建。缺失的系统工具
-（curl/wget、sha256、git）在 root 下会经系统包管理器自动安装。
-
-**自动（按可达性选 GitHub/Gitee）**
-
 ```bash
-curl -fsSL https://cli.flashhub.top/flashcli/auto_install.sh | sh
+# Linux
+curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 ```
+
+脚本下载 `flashcli-<os>-<arch>`、带版本的 `flashcli_bundle-*.whl` 和
+`sha256sums.txt`，校验 sha256 后安装到单一根目录：`<root>/bin` 放二进制、wheel
+和独立安装标记，模型数据也在同一根目录下。Windows 默认根目录
+`%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`；可用
+`-InstallDir`/`-HomeDir`（Windows）或 `--dir`/`--home`（Linux）覆盖。只有独立 CLI
+会加入 PATH。`flashcli uninstall` 删除程序、保留数据；`flashcli purge` 同时删除
+数据。`--mirror` 走 Gitee 镜像；Linux 仍保留 `--from-source`。没有 wheel 的旧
+release 回退旧的 `install.env` git 源。
+
+独立 CLI 与 flashserver/desktop 安装包完全独立；后者不再附带 `flashcli` 命令。
+旧的 Linux 可达性包装 `auto_install.sh` 仅作兼容保留，新安装请使用上面的统一 URL。
 
 **源码构建（开发）**
 

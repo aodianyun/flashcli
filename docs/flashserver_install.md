@@ -14,13 +14,14 @@ require or invoke WSL:
 
 - `flashcli-desktop-setup-windows-amd64.exe` (default, current user, no admin
   needed for the default `%LOCALAPPDATA%\Programs\flashcli-server` location):
-  installs `flashcli.exe`, `flashserver.exe`, `flashserver-agent.exe`, the
-  bundled `flashcli-bundle` wheel, desktop client, and config; registers the
+  installs `flashserver.exe`, `flashserver-agent.exe`, the bundled
+  `flashcli-bundle` wheel, desktop client, and config (no `flashcli` CLI);
+  model children run through `flashserver modelserve`. It registers the
   hidden `wscript.exe` wrapper in the current user's
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` logon entry; starts the
   Agent and daemon and waits for `/health`. The Agent owns the single per-user
   daemon in a kill-on-close Job Object; `flashserver` autostart is the separate
-  per-user marker under `%USERPROFILE%\.flashcli\flashserver\autostart`.
+  per-user marker under `<server home>\flashserver\autostart`.
 - `flashcli-desktop-setup-windows-wsl-amd64.exe` (Windows + WSL flavor,
   elevated): drives `flashserver-setup --backend wsl` behind a live progress
   page and opens the desktop client after a successful health check.
@@ -33,8 +34,11 @@ marker, and on-disk installation state; it refuses to mix flavors. Uninstall and
 service-control actions are not blocked. On the native flavor, `flashserver-setup --backend native`
 supports `--no-service`, `--start-service`, `--stop-service`,
 `--enable-autostart`, `--disable-autostart`, and `--uninstall` without
-elevation. Native runtime data stays in `%USERPROFILE%\.flashcli` and client /
-Agent state in `%LOCALAPPDATA%\flashcli-desktop`.
+elevation. A fresh native install keeps runtime data in the program directory
+`%LOCALAPPDATA%\Programs\flashcli-server`; upgrades from older native builds
+inherit the previous home (usually `%USERPROFILE%\.flashcli`) and keep using its
+caches without moving or deleting them. Client / Agent state stays in
+`%LOCALAPPDATA%\flashcli-desktop`.
 
 The progress/WSL details below apply only when
 `flashcli-desktop-setup-windows-wsl-amd64.exe` (or `--backend wsl`) is used.
@@ -102,9 +106,12 @@ Third-party applications embed the shared runtime with the
 installer. Extract the archive and run its `flashserver-setup` with
 `--bin-dir ./payload`.
 
-The package installs the binaries, the bundled `flashcli-bundle` wheel, the
+The package installs the binaries (`flashserver`, `flashserver-agent`, setup),
+the bundled `flashcli-bundle` wheel, the
 `flashserver` service user, `/etc/flashserver/config.json`, and the
-`flashserver`/`flashserver-agent` systemd units. It replaces the legacy
+`flashserver`/`flashserver-agent` systemd units. It installs no `flashcli`
+command; old `/usr/bin/flashcli` files left by previous packages are not
+removed. It replaces the legacy
 `flashserver` headless package, so an upgrade cannot leave two runtimes running. The packaged installer remains
 available for repair:
 
@@ -199,7 +206,7 @@ headless checks.
 | `--agent` | Install the resident `flashserver-agent` control plane and its unit/task |
 | `--agent-control-file-mode` | Agent endpoint mode; default `0640` (`0600`/`0640`/`0644`) |
 | `--agent-control-file-group` | Group that owns the endpoint on Linux; default `flashcli` |
-| `--bin-dir DIR` | Local payload directory: `flashcli`/`flashserver` or `flashcli-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux. Packages and embed archives pass it automatically |
+| `--bin-dir DIR` | Local payload directory: `flashserver` or `flashserver-<os>-<arch>`, plus `flashserver-agent-<os>-<arch>` when `--agent` is set and `flashserver-setup-linux-<arch>` on Linux. Packages and embed archives pass it automatically |
 | `--license-code CODE` | Optional FlashHub License code written to the flashserver config for device binding; omitted/blank preserves an existing configured value |
 | `--wsl-dir DIR` | Place a new distro at DIR; an existing FlashServer-owned `flashserver_ubuntu` can be moved after BasePath and ownership checks. An existing legacy or custom distro at another path is left unchanged and an explicit move request fails before WSL installation. If the VHDX is still held after a target-only terminate, the move requires `--allow-global-wsl-shutdown` |
 | `--wsl-dir-default` | Installer-only: treat DIR as a suggestion for a new distro; reuse any existing owned distro at its registered BasePath |
@@ -260,7 +267,6 @@ inspection or `--reset-wsl-recovery`.
 {
   "addr": "127.0.0.1:8790",
   "license_code": "FH-XXXX-XXXX-XXXX-XXXX",
-  "flashcli_bin": "/usr/local/bin/flashcli",
   "public_host": "127.0.0.1",
   "serve_host": "127.0.0.1",
   "log_dir": "/home/me/.flashcli/logs/serve",
@@ -391,7 +397,7 @@ sudo /usr/lib/flashserver/flashserver-setup repair --bin-dir /usr/lib/flashserve
 Update the runtime by installing the new release package or installer; setup
 replaces the binaries and restarts the service. `flashserver-setup` has no
 standalone `upgrade`/`upgrade-agent` commands and the control Agent has no
-upgrade endpoint. Only the CLI self-updates:
+upgrade endpoint. Only the standalone CLI self-updates (and replaces its wheel):
 
 ```bash
 flashcli upgrade
@@ -406,13 +412,13 @@ sudo /usr/lib/flashserver/flashserver-setup --uninstall --prefix /usr  # keeps m
 | Flag | Removes |
 |---|---|
 | `--purge-models` | `FLASHCLI_HOME` (bundles, weights, runtimes, derived runtime caches, shared caches) and the packaged `flashcli_bundle-*.whl` under `/usr/local/share/flashcli` |
-| `--remove-cli` | `<prefix>/bin/flashcli` (default `/usr/local/bin`; Linux packages install `/usr/bin/flashcli`) |
+| `--remove-cli` | legacy flag only; new packages contain no bundled CLI |
 | `--purge-settings` | Native: remove remaining client settings/UI state; the runtime config, API URL, Agent state, and logon entry are removed by uninstall regardless. WSL: remove the client API URL only. Both preserve logs and WSL ownership/recovery records under `%LOCALAPPDATA%\flashcli-desktop` |
 | `--purge-distro` | the active WSL distro and its `ext4.vhdx` (all data inside; WSL flavor only) |
 
-The Windows uninstaller offers model-cache, CLI, and settings cleanups (the WSL
+The Windows uninstaller offers model-cache and settings cleanups (the WSL
 flavor also offers distro cleanup) plus select-all; a silent uninstall keeps
-model caches, the CLI, remaining client settings, WSL ownership/recovery state,
+model caches, remaining client settings, WSL ownership/recovery state,
 and logs. Native uninstall always removes the `HKCU\...\Run` logon entry, Agent
 state, config, API URL, and local autostart marker without touching WSL.
 Uninstalling during load/start stops the service and its jobs first (cached
@@ -420,15 +426,20 @@ state resumes on the next install).
 
 ## Storage and networks
 
-- **Native Windows disk location**: bundles, weights, runtimes, and derived caches
-  live under `%USERPROFILE%\.flashcli` (`FLASHCLI_HOME`), shared by the CLI,
-  daemon, and models. Windows bundle venvs use `venv\Scripts\python.exe` and
+- **Native Windows disk location**: fresh installs keep bundles, weights,
+  runtimes, and derived caches in the program directory
+  (`%LOCALAPPDATA%\Programs\flashcli-server`, `FLASHCLI_HOME`); upgrades from
+  older native builds inherit the old home (usually `%USERPROFILE%\.flashcli`).
+  This data is private to flashserver and not shared with a standalone CLI.
+  Windows bundle venvs use `venv\Scripts\python.exe` and
   `.pyd` extensions; CUDA DLL directories are registered explicitly.
 - **WSL disk location**: for the WSL flavor, weights, runtimes, and derived runtime caches live in the WSL `ext4.vhdx`, defaulting
   to a sibling of the install directory (`%LOCALAPPDATA%\flashcli-desktop-wsl` under
   `Program Files`). Deleting data does not shrink it: clean with `flashcli du` /
   `flashcli cache clean` / `flashcli bundle clean`, then compact with
-  `wsl --manage <distro> --set-sparse true` or `diskpart`.
+  `wsl --manage <distro> --set-sparse true` or `diskpart`. Fresh WSL installs
+  use `/var/lib/flashserver/.flashcli`; older WSL installs inherit
+  `/root/.flashcli`.
 - **Ubuntu distro download**: the default `flashserver_ubuntu` distribution is
   imported from the official Ubuntu 24.04 rootfs using `wsl --import`. The
   Tsinghua and USTC mirrors are tried before `cloud-images.ubuntu.com`; use
@@ -445,14 +456,15 @@ Inspect the running process inside WSL:
 
 ```bash
 wsl -d flashserver_ubuntu
-ps -ef | grep '[f]lashcli.*serve'
+ps -ef | grep '[f]lashserver.*modelserve'
 cat /proc/<pid>/cmdline | tr '\0' ' '; echo   # NUL-separated args
 cat /root/.flashcli/flashserver/serve-options.json
 journalctl -u flashserver -n 100 --no-pager
 ```
 
-The service runs as root (`FLASHCLI_HOME=/root/.flashcli` unless `--home` was
-used); the active distro name is in `%LOCALAPPDATA%\flashcli-desktop\distro.txt`.
+The service runs as root (`FLASHCLI_HOME=/var/lib/flashserver/.flashcli` for
+fresh installs, or the inherited old home such as `/root/.flashcli`); the active
+distro name is in `%LOCALAPPDATA%\flashcli-desktop\distro.txt`.
 Setup and daemon logs: `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log` on Windows,
 `~/.flashcli/logs` inside the distro.
 

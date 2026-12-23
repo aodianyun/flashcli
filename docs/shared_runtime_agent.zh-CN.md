@@ -107,7 +107,6 @@ Linux：
 
 ```text
 /usr/lib/flashserver/                 打包 payload
-/usr/bin/flashcli                     setup 安装
 /usr/bin/flashserver
 /usr/bin/flashserver-agent
 /usr/bin/flashserver-setup
@@ -120,10 +119,10 @@ Linux：
 Windows 原生（默认、当前用户）：
 
 ```text
-%LOCALAPPDATA%\Programs\flashcli-server\  flashcli.exe、flashserver.exe、payload\
+%LOCALAPPDATA%\Programs\flashcli-server\  flashserver.exe、payload\、全新安装的数据（models\、runtimes\、lib\、logs\）
 %LOCALAPPDATA%\flashcli-desktop\          config.json、api-url.txt、settings.json、agent\
 %LOCALAPPDATA%\flashcli-desktop\agent\    flashserver-agent.exe、control.json、logs\、脚本
-%USERPROFILE%\.flashcli\                  FLASHCLI_HOME、lib\flashcli_bundle-*.whl、logs\、flashserver\autostart
+%USERPROFILE%\.flashcli\                  旧版原生 server home；升级继承，不迁移
 HKCU\Software\Microsoft\Windows\CurrentVersion\Run\flashserver-agent
                                          隐藏的 wscript.exe 登录包装脚本
 ```
@@ -139,6 +138,8 @@ flashcli-desktop-linux-<arch>.deb            桌面客户端 + 共享运行时
 flashcli-desktop-setup-windows-amd64.exe     桌面客户端 + 原生 Windows 运行时（默认）
 flashcli-desktop-setup-windows-wsl-amd64.exe 桌面客户端 + Windows + WSL 运行时
 flashcli-linux-<arch>                        CLI 二进制
+flashcli-windows-amd64.exe                   独立 CLI 二进制
+flashcli_bundle-<version>-py3-none-any.whl   独立 CLI 的 bundle wheel
 ```
 
 宿主内嵌包：

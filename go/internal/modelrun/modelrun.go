@@ -153,7 +153,9 @@ type LoadOptions struct {
 	Env []string
 }
 
-// FlashcliLauncher starts `flashcli serve` as a separate process.
+// FlashcliLauncher starts `flashcli serve` as a separate process. It is kept
+// for standalone CLI compatibility and tests; flashserver uses
+// ModelserveLauncher so it no longer ships or locates a second CLI binary.
 type FlashcliLauncher struct {
 	Bin        string
 	Host       string
@@ -190,14 +192,48 @@ func (l FlashcliLauncher) StartWithOptions(ctx context.Context, refStr string, o
 	if err != nil {
 		return nil, err
 	}
+	return startServeProcess(bin, "serve", l.Host, l.PublicHost, l.LogDir, l.ExtraEnv, refStr, opts)
+}
+
+// ModelserveLauncher starts the current flashserver executable in its internal
+// `modelserve` child mode. The child is still a separate process with its own
+// process group/Job Object, but there is only one executable to install.
+type ModelserveLauncher struct {
+	// Bin is the flashserver executable to re-exec. Empty uses os.Executable().
+	Bin        string
+	Host       string
+	PublicHost string
+	LogDir     string
+	ExtraEnv   []string
+}
+
+// Start starts a modelserve child on the given port.
+func (l ModelserveLauncher) Start(ctx context.Context, refStr string, port int) (ServeProcess, error) {
+	return l.StartWithOptions(ctx, refStr, LoadOptions{Port: port})
+}
+
+// StartWithOptions starts a modelserve child with per-model options and logs.
+func (l ModelserveLauncher) StartWithOptions(ctx context.Context, refStr string, opts LoadOptions) (ServeProcess, error) {
+	bin := strings.TrimSpace(l.Bin)
+	if bin == "" {
+		var err error
+		bin, err = os.Executable()
+		if err != nil {
+			return nil, fmt.Errorf("resolve flashserver executable: %w", err)
+		}
+	}
+	return startServeProcess(bin, "modelserve", l.Host, l.PublicHost, l.LogDir, l.ExtraEnv, refStr, opts)
+}
+
+func startServeProcess(bin, command, defaultHost, defaultPublicHost, logDir string, extraEnv []string, refStr string, opts LoadOptions) (ServeProcess, error) {
 	hostAddr := strings.TrimSpace(opts.Host)
 	if hostAddr == "" {
-		hostAddr = l.Host
+		hostAddr = defaultHost
 	}
 	if hostAddr == "" {
 		hostAddr = "127.0.0.1"
 	}
-	publicHost := l.PublicHost
+	publicHost := defaultPublicHost
 	if publicHost == "" {
 		if hostAddr == "0.0.0.0" || hostAddr == "::" || hostAddr == "[::]" {
 			publicHost = "127.0.0.1"
@@ -205,25 +241,25 @@ func (l FlashcliLauncher) StartWithOptions(ctx context.Context, refStr string, o
 			publicHost = hostAddr
 		}
 	}
-	args := []string{"serve", refStr, "--host", hostAddr, "--port", strconv.Itoa(opts.Port)}
+	args := []string{command, refStr, "--host", hostAddr, "--port", strconv.Itoa(opts.Port)}
 	args = append(args, opts.Flags...)
 	cmd := exec.Command(bin, args...)
 	// Give the child its own process group/session. Stopping a model must never
 	// be able to signal the daemon that supervises it, and the daemon's own
 	// shutdown must not have to guess which descendants belong to a model.
 	configureChildProcess(cmd)
-	cmd.Env = append(os.Environ(), l.ExtraEnv...)
+	cmd.Env = append(os.Environ(), extraEnv...)
 	cmd.Env = mergeEnv(cmd.Env, opts.Env)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	logPath := ""
 	var logFile *os.File
-	if l.LogDir != "" {
-		if err := os.MkdirAll(l.LogDir, 0o755); err != nil {
+	if logDir != "" {
+		if err := os.MkdirAll(logDir, 0o755); err != nil {
 			return nil, err
 		}
 		name := LogName(refStr)
-		logPath = filepath.Join(l.LogDir, name)
+		logPath = filepath.Join(logDir, name)
 		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
 			return nil, err

@@ -27,7 +27,9 @@ options.
 | `flashcli cache prune` | Prune unused uv cache entries. |
 | `flashcli doctor` | Probe host capabilities and the accelerator env-key. `--json`, `--python-abi`. |
 | `flashcli du` | Show unique disk usage for bundles, models, runtimes, and caches, plus the informational `runtime_cache` rollup (already included in `models`). |
-| `flashcli upgrade` | Replace the running CLI with a release binary. `--check`, `--version`, `--base-url`, `--url`, `--sha256`, `--target`, `--insecure`. |
+| `flashcli upgrade` | Replace the running standalone CLI and the `flashcli_bundle-*.whl` in its own install directory; old releases without a wheel fall back to binary-only + `install.env`. `--check`, `--version`, `--base-url`, `--url`, `--sha256`, `--target`, `--insecure`. |
+| `flashcli uninstall` | Uninstall the standalone CLI (program, wheel, marker, PATH entry/symlink) while keeping model, bundle, and runtime data. |
+| `flashcli purge` | Run uninstall and remove all flashcli data under the installation data home. |
 | `flashcli version` | Print the CLI version. |
 | `flashcli completion <shell>` | Generate a shell completion script. Kept out of `flashcli -h`. |
 | `flashcli help [command]` | Cobra's built-in help. |
@@ -37,9 +39,14 @@ for the single shared pull pipeline.
 
 ## Platform notes
 
-Releases publish `flashcli-windows-amd64.exe`; `flashcli upgrade` downloads the Windows asset,
-verifies `sha256sums.txt`, safely swaps the running executable (old copy removed on next launch),
-and can also be run from a `go build -o flashcli.exe ./cmd/flashcli` checkout. Python bundles use
+Releases publish `flashcli-windows-amd64.exe`, the Linux binaries, and a versioned
+`flashcli_bundle-*.whl`. The standalone CLI uses one install root (default
+`%LOCALAPPDATA%\flashcli` on Windows, `~/.flashcli` on Linux) with the program and wheel in
+`bin/` and data below the same root. `install.ps1` / `install.sh` accept
+`-InstallDir`/`-HomeDir` and `--dir`/`--home`; only the standalone CLI enters PATH.
+`flashcli upgrade` verifies `sha256sums.txt` and replaces binary + wheel together (Windows
+uses a `.old` backup). A source build with `go build -o flashcli.exe ./cmd/flashcli` also works.
+Python bundles use
 the selected `...-windows-x86_64-py{PY}` runtime cell with `.pyd` native extensions and a
 bundle venv interpreter at `venv\Scripts\python.exe`; bundle validation rejects `.so` in
 Windows cells (the runtime loader keeps a compatibility fallback for already-published PE
@@ -47,7 +54,13 @@ images that kept `.so` filenames). `run`/`serve` execute `python -m flashcli_bun
 through a child process and propagate its exit code. A standalone Windows CLI resolves
 `flashcli-bundle[infer]` from `FLASHCLI_BUNDLE_PIP_SPEC`, a local checkout, a
 `flashcli_bundle-*.whl` beside the exe or under `%FLASHCLI_HOME%\lib`, then the git fallback.
-Windows `native-exec`/`native-abi` bundles fail closed (not supported in this version).
+Existing bundle venvs only reinstall `flashcli-bundle[infer]` when `CACHE_SCHEMA_VERSION`
+is below the host's `RequiredCacheSchema`. Windows `native-exec`/`native-abi` bundles fail
+closed (not supported in this version).
+
+flashserver/desktop packages no longer bundle `flashcli`; flashserver starts model children
+with the internal `flashserver modelserve <bundle-ref> ...` entry. WSL follows the same
+approach: `/usr/bin/flashserver` with support files in `/usr/lib/flashserver`.
 
 ## Shell completion
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path"
 	"strings"
 )
 
@@ -57,4 +58,38 @@ func readWSLConfigLicenseCode(ctx context.Context, opts Options) string {
 		return ""
 	}
 	return configLicenseCode(out)
+}
+
+const defaultWSLServerHome = "/var/lib/flashserver/.flashcli"
+
+// readWSLServerHome derives the runtime home of an existing WSL install from
+// its config's log_dir. Empty means there is no previous install to inherit.
+func readWSLServerHome(ctx context.Context, opts Options) string {
+	if opts.DryRun || strings.TrimSpace(opts.ConfigPath) == "" {
+		return ""
+	}
+	cmd := exec.CommandContext(ctx, sysExe("wsl.exe"), "-d", opts.Distro, "-u", "root", "--", "cat", opts.ConfigPath)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return configServerHome(out)
+}
+
+func configServerHome(data []byte) string {
+	var prev struct {
+		LogDir string `json:"log_dir"`
+	}
+	if json.Unmarshal(data, &prev) != nil {
+		return ""
+	}
+	logDir := path.Clean(strings.TrimSpace(prev.LogDir))
+	if path.Base(logDir) != "serve" || path.Base(path.Dir(logDir)) != "logs" {
+		return ""
+	}
+	home := path.Dir(path.Dir(logDir))
+	if home == "/" || home == "." {
+		return ""
+	}
+	return home
 }

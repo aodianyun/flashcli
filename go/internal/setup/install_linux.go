@@ -88,9 +88,6 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	if err := i.installSetupBinary(filepath.Join(binDir, "flashserver-setup")); err != nil {
 		return err
 	}
-	if err := i.copyBinary("flashcli", filepath.Join(binDir, "flashcli")); err != nil {
-		return err
-	}
 	if err := i.copyBinary("flashserver", filepath.Join(binDir, "flashserver")); err != nil {
 		return err
 	}
@@ -146,13 +143,12 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	}
 	licenseCode := resolveLicenseCode(opts.LicenseCode, readConfigLicenseCode(opts.ConfigPath))
 	config := map[string]any{
-		"addr":         opts.Addr,
-		"token":        opts.Token,
-		"flashcli_bin": filepath.Join(binDir, "flashcli"),
-		"public_host":  "127.0.0.1",
-		"serve_host":   "127.0.0.1",
-		"log_dir":      filepath.Join(opts.Home, "logs", "serve"),
-		"max_loaded":   0,
+		"addr":        opts.Addr,
+		"token":       opts.Token,
+		"public_host": "127.0.0.1",
+		"serve_host":  "127.0.0.1",
+		"log_dir":     filepath.Join(opts.Home, "logs", "serve"),
+		"max_loaded":  0,
 	}
 	setLicenseCode(config, licenseCode)
 	cfg, err := json.MarshalIndent(config, "", "  ")

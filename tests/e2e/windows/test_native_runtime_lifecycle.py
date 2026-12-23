@@ -21,7 +21,6 @@ from support.paths import ROOT
 
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _BINARIES = {
-    "flashcli": "flashcli-windows-amd64.exe",
     "flashserver": "flashserver-windows-amd64.exe",
     "flashserver-agent": "flashserver-agent-windows-amd64.exe",
     "flashserver-setup": "flashserver-setup-windows-amd64.exe",
@@ -144,7 +143,6 @@ def test_windows_native_setup_agent_daemon_lifecycle(tmp_path: Path) -> None:
     payload.mkdir()
     local.mkdir()
     for name in (
-        "flashcli-windows-amd64.exe",
         "flashserver-windows-amd64.exe",
         "flashserver-agent-windows-amd64.exe",
     ):
@@ -194,7 +192,7 @@ def test_windows_native_setup_agent_daemon_lifecycle(tmp_path: Path) -> None:
         assert _wait(lambda: _health(addr), 30), "daemon /health did not become ready"
         cfg = json.loads(config.read_text(encoding="utf-8"))
         assert cfg["addr"] == addr
-        assert Path(cfg["flashcli_bin"]) == prefix / "flashcli.exe"
+        assert "flashcli_bin" not in cfg
         assert _wait(control.exists, 15), f"missing Agent control file: {control}"
         ctl = json.loads(control.read_text(encoding="utf-8"))
         assert ctl.get("backend") == "native", ctl
@@ -299,7 +297,6 @@ def test_windows_native_agent_managed_ensure(tmp_path: Path) -> None:
     payload.mkdir()
     local.mkdir()
     for name in (
-        "flashcli-windows-amd64.exe",
         "flashserver-windows-amd64.exe",
     ):
         shutil.copy2(tmp_path / "built" / name, payload / name)
@@ -380,7 +377,7 @@ def test_windows_native_agent_managed_ensure(tmp_path: Path) -> None:
         assert status["service_active"] is True, status
         assert status["health"] is True, status
         assert (prefix / "flashserver.exe").is_file()
-        assert (prefix / "flashcli.exe").is_file()
+        assert not (prefix / "flashcli.exe").exists()
         cfg = json.loads(config.read_text(encoding="utf-8"))
         assert cfg["addr"] == daemon_addr
         assert _health(daemon_addr)
