@@ -5,6 +5,7 @@ package setup
 import (
 	"errors"
 	"fmt"
+	"os"
 	"syscall"
 )
 
@@ -21,6 +22,11 @@ var windowsRegistryViews = []uint32{syscall.KEY_WOW64_64KEY, syscall.KEY_WOW64_3
 
 func installedWindowsFlavorsRegistry() (windowsFlavorState, error) {
 	var state windowsFlavorState
+	// Isolated E2E runs point LOCALAPPDATA/FLASHCLI_HOME at temp directories;
+	// they must not pick up a real host installation from the machine registry.
+	if os.Getenv("FLASHCLI_WINDOWS_FLAVOR_PROBE") == "0" {
+		return state, nil
+	}
 	wslKeys := []string{windowsWSLUninstallDesktop, windowsWSLUninstallServer}
 	nativeKeys := []string{windowsNativeUninstallServer, windowsNativeUninstallDesktop}
 	wsl, err := windowsRegistryAnyKey(syscall.Handle(syscall.HKEY_LOCAL_MACHINE), wslKeys)

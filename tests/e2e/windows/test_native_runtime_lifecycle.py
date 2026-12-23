@@ -155,6 +155,7 @@ def test_windows_native_setup_agent_daemon_lifecycle(tmp_path: Path) -> None:
         os.environ,
         LOCALAPPDATA=str(local),
         FLASHCLI_HOME=str(home),
+        FLASHCLI_WINDOWS_FLAVOR_PROBE="0",
         NO_PROXY="127.0.0.1,localhost",
     )
     state = local / "flashcli-desktop"
@@ -307,6 +308,7 @@ def test_windows_native_agent_managed_ensure(tmp_path: Path) -> None:
         os.environ,
         LOCALAPPDATA=str(local),
         FLASHCLI_HOME=str(home),
+        FLASHCLI_WINDOWS_FLAVOR_PROBE="0",
         NO_PROXY="127.0.0.1,localhost",
     )
     state = local / "flashcli-desktop"
