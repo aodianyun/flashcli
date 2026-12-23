@@ -14,6 +14,7 @@ func TestBuildArgv(t *testing.T) {
 }
 
 func TestBuildEnvStripsAndSets(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", "/data/flashcli-custom")
 	base := []string{
 		"PATH=/usr/bin",
 		"PYTHONPATH=/host/src",
@@ -24,6 +25,7 @@ func TestBuildEnvStripsAndSets(t *testing.T) {
 		"FLASHCLI_RUNTIME_ID=stale",
 		"FLASHCLI_RUNTIME_ENV_KEY=stale-cell",
 		"FLASHCLI_RUNTIME_CUDA_TAG=124",
+		"FLASHCLI_HOME=/stale/home",
 		"FLASHCLI_STARTUP_T0_MS=1",
 		"FOO=bar",
 	}
@@ -39,6 +41,7 @@ func TestBuildEnvStripsAndSets(t *testing.T) {
 		"FOO=bar",
 		"HF_HUB_OFFLINE=1",
 		"FLASHCLI_IN_BUNDLE_VENV=1",
+		"FLASHCLI_HOME=/data/flashcli-custom",
 		"FLASHCLI_RUNTIME_ID=b-local-abc",
 		"FLASHCLI_BUNDLE_ROOT=/bundle",
 		"VIRTUAL_ENV=/rt/venv",

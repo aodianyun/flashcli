@@ -5,6 +5,8 @@ package inferexec
 import (
 	"runtime"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/paths"
 )
 
 // BuildArgv returns the infer command:
@@ -37,6 +39,7 @@ func BuildEnv(base []string, runtimeID, bundleRoot, venvRoot string) []string {
 		"TRANSFORMERS_OFFLINE=1",
 		"HF_DATASETS_OFFLINE=1",
 		"FLASHCLI_IN_BUNDLE_VENV=1",
+		"FLASHCLI_HOME="+paths.Home(),
 		"FLASHCLI_RUNTIME_ID="+runtimeID,
 		"FLASHCLI_BUNDLE_ROOT="+bundleRoot,
 		"VIRTUAL_ENV="+venvRoot,
@@ -59,6 +62,7 @@ var strippedEnvKeys = map[string]bool{
 	"FLASHCLI_RUNTIME_ID":           true,
 	"FLASHCLI_RUNTIME_ENV_KEY":      true,
 	"FLASHCLI_RUNTIME_CUDA_TAG":     true,
+	"FLASHCLI_HOME":                 true,
 	"FLASHCLI_BUNDLE_ROOT":          true,
 	"FLASHCLI_STARTUP_T0_MS":        true,
 	"VIRTUAL_ENV":                   true,
