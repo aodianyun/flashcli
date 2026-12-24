@@ -33,6 +33,7 @@
 #   --allow-partial              Do not require every platform asset.
 #   --no-build                   Use the existing dist/go binaries (do not rebuild).
 #   --allow-non-target           Allow publishing from a branch other than the target.
+#   --verify-artifacts           Validate final artifact/evidence hashes before staging.
 #
 # Environment:
 #   FLASHCLI_RELEASE_TARGET      Target branch (default main).
@@ -70,6 +71,7 @@ GH_REPO="${GH_REPO:-aodianyun/flashcli}"
 GITEE_REPO="${GITEE_REPO:-aodiansoft/flashcli}"
 TARGET="${FLASHCLI_RELEASE_TARGET:-main}"
 UPLOAD=0
+VERIFY_ARTIFACTS=0
 ALLOW_NON_TARGET="${FLASHCLI_ALLOW_NON_TARGET:-0}"
 NOTES_FILE=""
 WINDOWS_INSTALLER="${FLASHCLI_WINDOWS_INSTALLER:-}"
@@ -125,6 +127,7 @@ usage() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --upload) UPLOAD=1; shift ;;
+    --verify-artifacts) VERIFY_ARTIFACTS=1; shift ;;
     --notes-file) NOTES_FILE="${2:-}"; shift 2 ;;
     --windows-installer) WINDOWS_INSTALLER="${2:-}"; shift 2 ;;
     --windows-wsl-installer) WINDOWS_WSL_INSTALLER="${2:-}"; shift 2 ;;
@@ -143,6 +146,12 @@ while [ $# -gt 0 ]; do
     *) die "unknown option: $1" ;;
   esac
 done
+
+if [ "$UPLOAD" = "1" ] || [ "$VERIFY_ARTIFACTS" = "1" ]; then
+  VALIDATE=1
+else
+  VALIDATE=0
+fi
 
 if [ -n "${FLASHCLI_LINUX_PACKAGES:-}" ]; then
   IFS=':' read -r -a _linux_env <<<"$FLASHCLI_LINUX_PACKAGES"
@@ -350,7 +359,7 @@ if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_INSTALLER" ]; then
   EVIDENCE="${FLASHCLI_WINDOWS_EVIDENCE:-$ASSET_ROOT/windows-package.json}"
   [ -f "$EVIDENCE" ] || die "missing Windows native package evidence: $EVIDENCE (run 'python scripts/test.py install_smoke' on Windows)"
   [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
-  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_ASSET" "$win_sha" "$UPLOAD" "native" <<'PY' \
+  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_ASSET" "$win_sha" "$VALIDATE" "native" <<'PY' \
     || die "Windows native package evidence does not match $WIN_ASSET or lacks install smoke (rerun install_smoke on Windows)"
 import json, sys
 record = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -384,7 +393,7 @@ if [ "$WANT_WINDOWS" = "1" ] && [ -n "$WINDOWS_WSL_INSTALLER" ]; then
   EVIDENCE="${FLASHCLI_WINDOWS_WSL_EVIDENCE:-$ASSET_ROOT/windows-wsl-package.json}"
   [ -f "$EVIDENCE" ] || die "missing Windows WSL package evidence: $EVIDENCE (run 'python scripts/test.py install_smoke' on Windows)"
   [ -n "$PY_BIN" ] || die "python3/python is required to verify Windows package evidence"
-  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_WSL_ASSET" "$win_wsl_sha" "$UPLOAD" "wsl" <<'PY' \
+  "$PY_BIN" - "$EVIDENCE" "$VERSION" "$WIN_WSL_ASSET" "$win_wsl_sha" "$VALIDATE" "wsl" <<'PY' \
     || die "Windows WSL package evidence does not match $WIN_WSL_ASSET or lacks install smoke (rerun install_smoke on Windows)"
 import json, sys
 record = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -456,7 +465,7 @@ if [ "$WANT_LINUX" = "1" ] && [ "${#LINUX_PACKAGES[@]}" -gt 0 ]; then
   done
   if [ "${#EVIDENCE_FILES[@]}" -gt 0 ]; then
     [ -n "$PY_BIN" ] || die "python3/python is required to verify Linux package evidence"
-    "$PY_BIN" - "$VERSION" "$UPLOAD" "${EVIDENCE_FILES[@]}" -- "${LINUX_PACKAGES[@]}" <<'PY' \
+    "$PY_BIN" - "$VERSION" "$VALIDATE" "${EVIDENCE_FILES[@]}" -- "${LINUX_PACKAGES[@]}" <<'PY' \
       || die "Linux package evidence does not match the supplied packages or lacks install smoke"
 import hashlib, json, os, sys
 version, upload = sys.argv[1], sys.argv[2] == "1"
@@ -489,7 +498,7 @@ for path in paths:
     if upload and owner.get("host_install_override") is True:
         sys.exit(1)
 PY
-  elif [ "$UPLOAD" = "1" ]; then
+  elif [ "$VALIDATE" = "1" ]; then
     die "missing Linux package evidence: $LINUX_EVIDENCE (run install_smoke on Linux/22.04)"
   else
     echo "[i] Linux package evidence not found; staging only: $LINUX_EVIDENCE"
@@ -506,7 +515,7 @@ for f in "$ASSET_ROOT"/test-reports/cli-install-matrix-*.xml; do
   [ -f "$f" ] && cp "$f" "$STAGE/evidence/"
 done
 
-if [ "$UPLOAD" = "1" ]; then
+if [ "$VALIDATE" = "1" ]; then
   for required in \
     flashcli-linux-amd64 flashcli-linux-arm64 flashcli-windows-amd64.exe "$wheel_asset" \
     flashcli-desktop-linux-amd64.deb flashserver-embed-linux-amd64.tar.gz \
@@ -518,7 +527,7 @@ if [ "$UPLOAD" = "1" ]; then
       || die "upload requires the complete published asset set: missing $required"
   done
   [ -n "$PY_BIN" ] || die "python3/python is required to verify standalone CLI acceptance evidence"
-  "$PY_BIN" - "$ASSET_ROOT" "$OUT" "$VERSION" "$wheel_asset" "$UPLOAD" <<'PY' \
+  "$PY_BIN" - "$ASSET_ROOT" "$OUT" "$VERSION" "$wheel_asset" "$VALIDATE" <<'PY' \
     || die "standalone CLI install/smoke evidence is missing, failed, skipped, stale, or left cleanup state"
 import hashlib
 import json
@@ -554,6 +563,11 @@ for platform in ("linux", "windows"):
         sys.exit(f"CLI smoke record identity/version mismatch: {platform}")
     if str(record.get("binary_sha256", "")).lower() != sha256(expected_binary[platform]):
         sys.exit(f"CLI smoke record tested a different binary: {platform}")
+    expected_wheel = out / wheel_asset
+    if record.get("wheel") != wheel_asset:
+        sys.exit(f"CLI smoke record wheel name mismatch: {platform}: {record.get('wheel')!r} != {wheel_asset!r}")
+    if str(record.get("wheel_sha256", "")).lower() != sha256(expected_wheel):
+        sys.exit(f"CLI smoke record tested a different wheel: {platform}")
     if not record.get("checks") and platform == "linux":
         sys.exit("Linux CLI smoke record has no completed checks")
     if platform == "windows":

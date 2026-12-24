@@ -101,6 +101,9 @@ case "$MODE" in
   windows) args+=(--windows-only) ;;
   go) args+=(--go-only) ;;
 esac
+if [ "$MODE" = "all" ] && [ "$ALLOW_PARTIAL" != "1" ]; then
+  args+=(--verify-artifacts)
+fi
 [ -n "$OUT" ] && args+=(--stage "$OUT")
 [ "$ALLOW_PARTIAL" = "1" ] && args+=(--allow-partial)
 bash "$ROOT/scripts/release_go.sh" "${args[@]}"

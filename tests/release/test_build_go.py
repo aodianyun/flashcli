@@ -109,6 +109,42 @@ def _run(cmd: list[str], env: dict[str, str], timeout: int = 900) -> subprocess.
     )
 
 
+def _temp_release_repo(tmp_path: Path, *, with_origin: bool = False) -> Path:
+    """Create an isolated git repository for release-script upload tests."""
+    repo = tmp_path / "temp-release-repo"
+    scripts = repo / "scripts"
+    scripts.mkdir(parents=True)
+    for name in ("release_go.sh", "release_gate_evidence.py"):
+        shutil.copy2(ROOT / "scripts" / name, scripts / name)
+    shutil.copy2(ROOT / "pyproject.toml", repo / "pyproject.toml")
+    for args in (
+        ["init", "-q"],
+        ["config", "user.email", "release-test@example.invalid"],
+        ["config", "user.name", "Release Test"],
+        ["add", "-A"],
+        ["commit", "-q", "-m", "release test fixture"],
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    if with_origin:
+        origin = tmp_path / "temp-release-origin.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "remote", "add", "origin", str(origin)],
+            check=True,
+            capture_output=True,
+        )
+    return repo
+
+
+def _git_refs(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "for-each-ref", "--format=%(refname) %(objectname)"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
 @dataclass(frozen=True)
 class ReleaseAssets:
     version: str
@@ -183,6 +219,45 @@ def test_release_build_publishes_only_the_cli_binaries(release_assets: ReleaseAs
     for name in ("flashserver-linux-amd64", "flashserver-agent-linux-amd64", "flashserver-setup-linux-amd64"):
         assert (release_assets.out / name).is_file(), name
         assert not (stage / name).exists(), f"{name} must not be published"
+
+
+def test_linux_platform_go_assets_do_not_overwrite_windows_outputs(tmp_path: Path) -> None:
+    assert shutil.which("bash"), "release profile requires bash"
+    out = tmp_path / "go-assets"
+    out.mkdir()
+    sentinels = {
+        "flashcli-windows-amd64.exe": b"windows-cli-sentinel",
+        "flashserver-windows-amd64.exe": b"windows-server-sentinel",
+        "flashserver-agent-windows-amd64.exe": b"windows-agent-sentinel",
+        "flashserver-setup-windows-amd64.exe": b"windows-setup-sentinel",
+        "flashcli_bundle-9.9.9-py3-none-any.whl": b"wheel-sentinel",
+    }
+    for name, data in sentinels.items():
+        (out / name).write_bytes(data)
+    proc = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "build_go_assets.sh"),
+            "--platform",
+            "linux",
+            str(out),
+        ],
+        _release_env(),
+        timeout=600,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    for name, data in sentinels.items():
+        assert (out / name).read_bytes() == data, f"{name} was overwritten by Linux go-assets"
+    for name in (
+        "flashcli-linux-amd64",
+        "flashcli-linux-arm64",
+        "flashserver-linux-amd64",
+        "flashserver-linux-arm64",
+        "flashserver-agent-linux-amd64",
+        "flashserver-setup-linux-amd64",
+    ):
+        assert (out / name).is_file(), name
+    assert list(out.glob("flashcli_bundle-*.whl"))
 
 
 def test_installer_scripts_syntax() -> None:
@@ -325,6 +400,162 @@ def _write_fake_evidence(root: Path, version: str) -> None:
             json.dumps({"version": version, "packages": packages, "cleanup_ok": True}),
             encoding="utf-8",
         )
+
+
+def _write_fake_cli_evidence(root: Path, version: str) -> None:
+    go = root / "go"
+    wheel = go / BUNDLE_WHEEL
+    linux = {
+        "ok": True,
+        "platform": "linux",
+        "version": version,
+        "binary_sha256": _sha256(go / "flashcli-linux-amd64"),
+        "wheel": BUNDLE_WHEEL,
+        "wheel_sha256": _sha256(wheel),
+        "checks": ["install", "uninstall-keeps-data"],
+        "cleanup_ok": True,
+        "error": "",
+    }
+    windows = {
+        "ok": True,
+        "platform": "windows",
+        "version": version,
+        "binary_sha256": _sha256(go / "flashcli-windows-amd64.exe"),
+        "server_sha256": _sha256(go / "flashserver-windows-amd64.exe"),
+        "wheel": BUNDLE_WHEEL,
+        "wheel_sha256": _sha256(wheel),
+        "guest_exit": 0,
+        "cleanup_ok": True,
+        "error": "",
+    }
+    (root / "cli-install-smoke-linux.json").write_text(json.dumps(linux), encoding="utf-8")
+    (root / "cli-install-smoke-windows.json").write_text(json.dumps(windows), encoding="utf-8")
+    reports = root / "test-reports"
+    reports.mkdir(exist_ok=True)
+    for platform in ("linux", "windows"):
+        (reports / f"cli-install-matrix-{platform}.xml").write_text(
+            '<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase name="install"/></testsuite>\n',
+            encoding="utf-8",
+        )
+
+
+def test_release_verify_artifacts_checks_cli_hashes(tmp_path: Path) -> None:
+    assets = tmp_path / "assets"
+    _fake_release_inputs(assets, windows=True)
+    version = _pyproject_version()
+    _write_fake_evidence(assets, version)
+    _write_fake_cli_evidence(assets, version)
+    env = _release_env(FLASHCLI_ASSET_ROOT=str(assets), PYTHON_BIN=sys.executable)
+    proc = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "release_go.sh"),
+            "--no-build",
+            "--auto-assets",
+            "--verify-artifacts",
+            "--stage",
+            str(tmp_path / "stage-ok"),
+        ],
+        env,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    tampered = assets / "go" / "flashcli-windows-amd64.exe"
+    tampered.write_bytes(tampered.read_bytes() + b"tampered")
+    proc = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "release_go.sh"),
+            "--no-build",
+            "--auto-assets",
+            "--verify-artifacts",
+            "--stage",
+            str(tmp_path / "stage-bad"),
+        ],
+        env,
+    )
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "different binary" in proc.stdout + proc.stderr
+
+
+def test_release_verify_artifacts_checks_final_wheel_hash(tmp_path: Path) -> None:
+    assets = tmp_path / "assets"
+    _fake_release_inputs(assets, windows=True)
+    version = _pyproject_version()
+    _write_fake_evidence(assets, version)
+    _write_fake_cli_evidence(assets, version)
+    (assets / "go" / BUNDLE_WHEEL).write_bytes(b"rebuilt-after-smoke")
+    proc = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "release_go.sh"),
+            "--no-build",
+            "--auto-assets",
+            "--verify-artifacts",
+            "--stage",
+            str(tmp_path / "stage-bad-wheel"),
+        ],
+        _release_env(FLASHCLI_ASSET_ROOT=str(assets), PYTHON_BIN=sys.executable),
+    )
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "different wheel" in proc.stdout + proc.stderr
+
+
+def test_build_release_partial_staging_does_not_require_full_evidence(tmp_path: Path) -> None:
+    assets = tmp_path / "assets"
+    _fake_release_inputs(assets, windows=True)
+    _write_fake_evidence(assets, _pyproject_version())
+    stage = tmp_path / "stage"
+    proc = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "build_release.sh"),
+            "--collect-only",
+            "--linux",
+            "--allow-partial",
+            "--out",
+            str(stage),
+        ],
+        _release_env(FLASHCLI_ASSET_ROOT=str(assets), PYTHON_BIN=sys.executable),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (stage / "release.json").is_file()
+    assert not (stage / "flashcli-windows-amd64.exe").exists()
+
+
+def test_build_release_full_collect_only_runs_final_hash_validation(tmp_path: Path) -> None:
+    assets = tmp_path / "assets"
+    _fake_release_inputs(assets, windows=True)
+    version = _pyproject_version()
+    _write_fake_evidence(assets, version)
+    _write_fake_cli_evidence(assets, version)
+    env = _release_env(FLASHCLI_ASSET_ROOT=str(assets), PYTHON_BIN=sys.executable)
+    proc = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "build_release.sh"),
+            "--collect-only",
+            "--out",
+            str(tmp_path / "stage-ok"),
+        ],
+        env,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    tampered = assets / "go" / "flashcli-linux-amd64"
+    tampered.write_bytes(tampered.read_bytes() + b"tampered")
+    proc = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "build_release.sh"),
+            "--collect-only",
+            "--out",
+            str(tmp_path / "stage-bad"),
+        ],
+        env,
+    )
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "different binary" in proc.stdout + proc.stderr
 
 
 def test_release_go_stages_exactly_the_published_asset_set(tmp_path: Path) -> None:
@@ -825,23 +1056,107 @@ def test_release_go_upload_rejects_partial_asset_set(tmp_path: Path) -> None:
     assets = tmp_path / "assets"
     _fake_release_inputs(assets, windows=True)
     _write_fake_evidence(assets, _pyproject_version())
-    proc = _run(
-        [
-            "bash",
-            str(ROOT / "scripts" / "release_go.sh"),
-            "--no-build",
-            "--auto-assets",
-            "--linux-only",
-            "--upload",
-            "--stage",
-            str(tmp_path / "stage"),
-        ],
-        _release_env(
-            FLASHCLI_ASSET_ROOT=str(assets),
-            PYTHON_BIN=sys.executable,
-            FLASHCLI_ALLOW_NON_TARGET="1",
-            FLASHCLI_SKIP_E2E_GATE="1",
-        ),
+    repo = _temp_release_repo(tmp_path)
+    real_refs_before = _git_refs(ROOT)
+    temp_refs_before = _git_refs(repo)
+    stub_dir = tmp_path / "stub-bin"
+    stub_dir.mkdir()
+    marker = tmp_path / "external-tool-called.txt"
+    for tool in ("gh", "curl"):
+        stub = stub_dir / tool
+        stub.write_text(
+            '#!/bin/sh\necho "$0" >> "$TEST_EXTERNAL_TOOL_MARKER"\nexit 0\n',
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+    env = _release_env(
+        FLASHCLI_ASSET_ROOT=str(assets),
+        PYTHON_BIN=sys.executable,
+        FLASHCLI_ALLOW_NON_TARGET="1",
+        FLASHCLI_SKIP_E2E_GATE="1",
+        TEST_EXTERNAL_TOOL_MARKER=str(marker),
     )
-    assert proc.returncode != 0, proc.stdout + proc.stderr
-    assert "upload requires the complete published asset set" in proc.stdout + proc.stderr
+    env["PATH"] = str(stub_dir) + os.pathsep + env["PATH"]
+    try:
+        proc = _run(
+            [
+                "bash",
+                str(repo / "scripts" / "release_go.sh"),
+                "--no-build",
+                "--auto-assets",
+                "--linux-only",
+                "--upload",
+                "--stage",
+                str(tmp_path / "stage"),
+            ],
+            env,
+        )
+        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert "upload requires the complete published asset set" in proc.stdout + proc.stderr
+        assert not marker.exists(), "release validation reached an external upload tool"
+        assert _git_refs(repo) == temp_refs_before, "sandbox repo refs changed before upload validation"
+    finally:
+        assert _git_refs(ROOT) == real_refs_before, "real repository refs/tags changed"
+
+
+def test_release_upload_creates_tag_and_publishes_only_in_sandbox_repo(tmp_path: Path) -> None:
+    assets = tmp_path / "assets"
+    _fake_release_inputs(assets, windows=True)
+    version = _pyproject_version()
+    _write_fake_evidence(assets, version)
+    _write_fake_cli_evidence(assets, version)
+    repo = _temp_release_repo(tmp_path, with_origin=True)
+    real_refs_before = _git_refs(ROOT)
+    stub_dir = tmp_path / "stub-bin"
+    stub_dir.mkdir()
+    marker = tmp_path / "gh-called.log"
+    gh = stub_dir / "gh"
+    gh.write_text('#!/bin/sh\necho "$@" >> "$TEST_GH_MARKER"\nexit 0\n', encoding="utf-8")
+    gh.chmod(0o755)
+    env = _release_env(
+        FLASHCLI_ASSET_ROOT=str(assets),
+        PYTHON_BIN=sys.executable,
+        FLASHCLI_ALLOW_NON_TARGET="1",
+        FLASHCLI_SKIP_E2E_GATE="1",
+        TEST_GH_MARKER=str(marker),
+        GITEE_TOKEN="",
+    )
+    env["PATH"] = str(stub_dir) + os.pathsep + env["PATH"]
+    tag = f"v{version}"
+    try:
+        proc = _run(
+            [
+                "bash",
+                str(repo / "scripts" / "release_go.sh"),
+                "--no-build",
+                "--auto-assets",
+                "--upload",
+                "--stage",
+                str(tmp_path / "stage-upload"),
+            ],
+            env,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert marker.exists(), "stubbed GitHub publisher was not invoked"
+        head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        tagged = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", f"refs/tags/{tag}^{{}}"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        assert tagged == head
+        remote_tagged = subprocess.run(
+            ["git", "--git-dir", str(tmp_path / "temp-release-origin.git"), "rev-parse", f"refs/tags/{tag}^{{}}"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        assert remote_tagged == head
+    finally:
+        assert _git_refs(ROOT) == real_refs_before, "real repository refs/tags changed"

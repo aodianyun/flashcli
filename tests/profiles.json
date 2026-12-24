@@ -649,6 +649,7 @@
       "platforms": {
         "linux": {
           "budget_s": 900,
+          "early_compile": true,
           "requires": [
             "python",
             "python312",
@@ -729,6 +730,7 @@
         },
         "windows": {
           "budget_s": 1200,
+          "early_compile": true,
           "requires": [
             "windows",
             "git_bash",
@@ -805,7 +807,9 @@
               "name": "go-assets",
               "run": [
                 "bash",
-                "scripts/build_go_assets.sh"
+                "scripts/build_go_assets.sh",
+                "--platform",
+                "linux"
               ],
               "outputs": [
                 "dist/go/sha256sums.txt",
@@ -816,11 +820,7 @@
                 "dist/go/flashcli-linux-arm64",
                 "dist/go/flashserver-linux-arm64",
                 "dist/go/flashserver-agent-linux-arm64",
-                "dist/go/flashserver-setup-linux-arm64",
-                "dist/go/flashcli-windows-amd64.exe",
-                "dist/go/flashserver-windows-amd64.exe",
-                "dist/go/flashserver-agent-windows-amd64.exe",
-                "dist/go/flashserver-setup-windows-amd64.exe"
+                "dist/go/flashserver-setup-linux-arm64"
               ],
               "timeout_s": 900,
               "expected_s": 300
