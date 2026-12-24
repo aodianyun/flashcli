@@ -33,7 +33,8 @@ func TestUVVenvIntegration(t *testing.T) {
 		t.Fatalf("probe base Python ABI: %v", err)
 	}
 	abi := strings.TrimSpace(string(abiOut))
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
 	var uvBin string
 	for attempt := 0; attempt < 3; attempt++ {
 		uvBin, err = uv.Ensure(ctx, true, true)

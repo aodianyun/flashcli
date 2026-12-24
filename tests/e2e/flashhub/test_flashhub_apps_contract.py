@@ -52,4 +52,4 @@ def test_live_app_manifests_match_standard() -> None:
 
         # Defaults must be resolvable (at least one default, or a first fallback).
         defaults = [b for b in data["model"]["bundles"] if b.get("default")]
-        assert defaults or data["model"]["bundles"], (org, name)
+        assert defaults or data["model"]["bundles"], (name, version)

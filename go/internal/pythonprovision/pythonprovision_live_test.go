@@ -17,7 +17,9 @@ func TestLiveToolsMirrorStandalone(t *testing.T) {
 	var asset Asset
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
-		asset, err = ResolveAsset(context.Background(), "312", "x86_64-unknown-linux-gnu", DefaultStandaloneTag)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		asset, err = ResolveAsset(ctx, "312", "x86_64-unknown-linux-gnu", DefaultStandaloneTag)
+		cancel()
 		if err == nil {
 			break
 		}
@@ -42,7 +44,9 @@ func TestLiveToolsMirrorStandalone(t *testing.T) {
 func TestLiveGitHubStandalone(t *testing.T) {
 	t.Setenv("FLASHCLI_USE_MIRROR", "0")
 	t.Setenv("FLASHCLI_NO_MIRROR", "1")
-	asset, err := ResolveAsset(context.Background(), "312", "x86_64-unknown-linux-gnu", DefaultStandaloneTag)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	asset, err := ResolveAsset(ctx, "312", "x86_64-unknown-linux-gnu", DefaultStandaloneTag)
 	if err != nil {
 		t.Fatalf("ResolveAsset: %v", err)
 	}

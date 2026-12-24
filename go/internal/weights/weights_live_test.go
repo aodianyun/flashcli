@@ -14,10 +14,14 @@ func liveDownload(t *testing.T, spec Spec, dest string) error {
 	t.Helper()
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
-		if err = Download(context.Background(), spec, dest, true, true); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		err = Download(ctx, spec, dest, true, true)
+		cancel()
+		if err == nil {
 			return nil
 		}
-		time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
+		timer := time.NewTimer(time.Duration(attempt+1) * 2 * time.Second)
+		<-timer.C
 	}
 	return err
 }

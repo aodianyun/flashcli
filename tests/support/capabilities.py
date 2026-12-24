@@ -175,9 +175,27 @@ def _probe_url(url: str, timeout: float = PROBE_TIMEOUT_S) -> tuple[bool, str]:
 
 
 def _check_network() -> tuple[bool, str]:
-    url = "https://flashhub.aodianyun.com/api/v1/models?page=1&page_size=1"
-    ok, detail = _probe_url(url, timeout=15)
-    return ok, f"FlashHub reachable ({detail})" if ok else f"FlashHub unreachable ({detail})"
+    probes = (
+        ("FlashHub", "https://flashhub-api.aodianyun.com/api/v1/apps?page=1&page_size=1"),
+        (
+            "hf-mirror",
+            "https://hf-mirror.com/hf-internal-testing/tiny-random-gpt2/resolve/main/config.json",
+        ),
+        ("ModelScope", "https://www.modelscope.cn"),
+        ("GitHub", "https://github.com"),
+        ("Gitee", "https://gitee.com"),
+    )
+    failures: list[str] = []
+    details: list[str] = []
+    for name, url in probes:
+        ok, detail = _probe_url(url, timeout=15)
+        if not ok:
+            failures.append(f"{name}: {detail}")
+        else:
+            details.append(f"{name} {detail}")
+    if failures:
+        return False, "network prerequisites unreachable (" + "; ".join(failures) + ")"
+    return True, "live endpoints reachable (" + "; ".join(details) + ")"
 
 
 def _check_network_github() -> tuple[bool, str]:

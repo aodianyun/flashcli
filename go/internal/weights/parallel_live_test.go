@@ -32,7 +32,9 @@ func TestLiveParallelSpeed(t *testing.T) {
 
 	dest := filepath.Join(t.TempDir(), "prefix.bin")
 	start := time.Now()
-	if err := downloadFileWithResume(context.Background(), url, dest, size, nil, nil); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	if err := downloadFileWithResume(ctx, url, dest, size, nil, nil); err != nil {
 		t.Fatalf("download: %v", err)
 	}
 	elapsed := time.Since(start)

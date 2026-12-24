@@ -76,7 +76,9 @@ func TestUVBundleBench(t *testing.T) {
 		id := "uvbench-" + sanitize(b.name)
 		ids = append(ids, id)
 		start := time.Now()
-		py, err := Ensure(context.Background(), id, m, Options{Quiet: true, Force: true})
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		py, err := Ensure(ctx, id, m, Options{Quiet: true, Force: true})
+		cancel()
 		dur := time.Since(start)
 		if err != nil {
 			t.Logf("%-16s abi=%s FAIL %6.1fs: %v", b.name, m.PythonABIOrEmpty(), dur.Seconds(), err)
