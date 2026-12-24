@@ -90,7 +90,7 @@ for a in d.get("assets", []):
     triplet = arch + "-" + platform
     assets.append({
         "name": name,
-        "py_minor": version.replace(".", ""),
+        "py_minor": version.rsplit(".", 1)[0].replace(".", ""),
         "triplet": triplet,
         "url": a["browser_download_url"],
         "size": int(a["size"]),
