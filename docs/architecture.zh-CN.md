@@ -336,7 +336,7 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 - `FLASHCLI_VENV_BACKEND=pip` 是显式逃生口（已弃用）；默认 `uv` 在不可用时明确报错。native bundle 不需要 uv。
 - 系统崩溃可能在 uv 缓存里留下写了一半的 wheel。若 uv 报 `WHEEL` 无效/为空，host 会对该安装步骤自动改用 `--no-cache` 重试并重新解包真实 wheel；打包的 bundle wheel 在安装前也会校验完整性。无需手动清缓存即可恢复。
 - venv 建好后即可离线使用（uv 只在安装时需要）；`flashcli cache clean` 只清理共享缓存（`~/.flashcli/cache`、基础 Python、uv/m314dl 工具），不影响已建 venv、Bundle、权重、派生运行时缓存，也不清理设备相关的 `stale_models`；`flashcli cache prune` 清理 uv 中不可达的缓存对象（较保守；`cache clean` 才全部清空）。`flashcli du` 显示 bundles、models、runtimes、cache（含 Python/工具）的唯一分配占用，并附加信息性 `runtime_cache` 汇总（已包含在 `models` 中）。
-- `flashcli bundle clean <ref>` 只删该 ref 的 runtime；`--runtime-cache` 只删该 ref 的派生运行时缓存（不带 ref 时删所有派生缓存）；加 `--all` 同时删其 bundle 树、权重和派生缓存。共享权重/运行时在还有其他缓存 ref 引用时保留（剩余 bundle marker 即引用计数）。`flashcli bundle clean` 删除所有 runtime；`flashcli bundle clean --all` 重置全部 runtime、bundles、models 和派生缓存。所有模式先打印受影响路径及大小并询问 `Continue? [y/N]`；脚本用 `--yes` 跳过确认。
+- `flashcli bundle clean <ref>` 只删该 ref 的 runtime；`--runtime-cache` 只删该 ref 的派生运行时缓存（不带 ref 时删所有派生缓存）；加 `--all` 同时删其 bundle 树、权重和派生缓存。共享权重/运行时在还有其他缓存 ref 引用时保留（剩余 bundle marker 即引用计数）。`flashcli bundle clean` 删除所有 runtime；`flashcli bundle clean --all` 重置全部 runtime、bundles、models 和派生缓存。交互模式先打印受影响路径及大小并询问 `Continue? [y/N]`；脚本用 `--yes` 跳过确认及其删除前大小遍历，只打印路径。CLI 删除同时跳过删除前后的全库空间核算遍历，因为结果 `freed_bytes` 会被丢弃；API 清理使用 `host.RemovePaths`，保留该核算供调用方返回。CLI 删除保持同步，并按文件系统条目（文件与目录）显示 `Removing... done/total (percent)`：交互终端在同一行原地刷新，重定向输出只接收稀疏的 10% 里程碑；只有全部条目物理删除完后才返回。
 - `flashcli bundle clean --orphans` 清理 bundle marker 的 `bundle_root` 已失效的 bundle/model 缓存、没有有效 bundle root 的 runtime，以及没有可用 marker 的派生缓存；有效缓存不动。删除本地 bundle 或测试缓存后使用。
 
 ## 本机目录

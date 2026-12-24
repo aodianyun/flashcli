@@ -415,9 +415,16 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
   derived cache. Shared weights/runtime stay while another cached ref references
   them (the remaining bundle markers are the reference count).
   `flashcli bundle clean` removes all runtimes; `flashcli bundle clean --all`
-  resets all runtimes, bundles, models, and derived caches. Every mode prints the
-  affected paths with sizes and asks `Continue? [y/N]`; `--yes` skips the prompt
-  for scripts.
+  resets all runtimes, bundles, models, and derived caches. Interactive cleanup
+  prints the affected paths with sizes and asks `Continue? [y/N]`; `--yes`
+  skips the prompt and its pre-delete size walk, printing paths only. CLI
+  deletion also skips the before/after whole-storage accounting walk because it
+  discards `freed_bytes`; API cleanup uses `host.RemovePaths` and keeps that
+  accounting for its caller-visible result. CLI removal remains synchronous and
+  reports `Removing... done/total (percent)` by filesystem entry (files and
+  directories): an interactive terminal updates one line in place, while
+  redirected output receives sparse 10% milestones. It returns only after all
+  entries are physically removed.
 - `flashcli bundle clean --orphans` removes stale bundle/model cache entries
   whose bundle marker `bundle_root` no longer exists, runtime dirs with no valid
   bundle root, and derived caches with no usable marker. Valid caches are

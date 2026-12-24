@@ -2,6 +2,7 @@ package host
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,19 +105,113 @@ func CleanSharedCachesForDevice(targets []string, deviceTag string) (int64, erro
 // bytes freed. Both flashcli and flashserver use this for cleanup.
 func RemovePaths(pathsToRemove []string) (int64, error) {
 	before := storageTotal()
-	for _, path := range pathsToRemove {
-		if !safeUnder(paths.Home(), path) {
-			return 0, fmt.Errorf("refusing to remove %s", path)
-		}
-		if err := os.RemoveAll(path); err != nil {
-			return 0, err
-		}
+	if err := RemovePathsWithoutAccounting(pathsToRemove); err != nil {
+		return 0, err
 	}
 	freed := before - storageTotal()
 	if freed < 0 {
 		freed = 0
 	}
 	return freed, nil
+}
+
+// RemovePathsWithoutAccounting removes cache paths under FLASHCLI_HOME without
+// scanning the rest of the storage for before/after accounting. CLI cleanup
+// discards the freed-byte result, so paying for two full-home allocated-size
+// walks (on Windows, two metadata queries per file) is pure latency. APIs that
+// return freed_bytes use RemovePaths and keep that accounting.
+func RemovePathsWithoutAccounting(pathsToRemove []string) error {
+	return RemovePathsWithProgress(pathsToRemove, nil)
+}
+
+// RemovePathsWithProgress removes cache paths synchronously without
+// before/after whole-storage accounting. onProgress, when non-nil, receives
+// monotonic completed/total entry counts after the initial count and after
+// each unlinked file or directory. It returns only after physical deletion has
+// been attempted for every entry; entries that could not be removed remain for
+// the caller when an error is returned.
+func RemovePathsWithProgress(pathsToRemove []string, onProgress func(done, total int64)) error {
+	for _, path := range pathsToRemove {
+		if !safeUnder(paths.Home(), path) {
+			return fmt.Errorf("refusing to remove %s", path)
+		}
+	}
+	total := countRemovalEntries(pathsToRemove)
+	done := int64(0)
+	if onProgress != nil {
+		onProgress(done, total)
+	}
+	for _, path := range pathsToRemove {
+		if err := removeTree(path, func() {
+			done++
+			if onProgress != nil {
+				onProgress(done, total)
+			}
+		}); err != nil {
+			return err
+		}
+	}
+	if onProgress != nil && done < total {
+		done = total
+		onProgress(done, total)
+	}
+	return nil
+}
+
+func countRemovalEntries(pathsToRemove []string) int64 {
+	var total int64
+	for _, root := range pathsToRemove {
+		_ = filepath.WalkDir(root, func(_ string, _ fs.DirEntry, err error) error {
+			if err == nil {
+				total++
+			}
+			return nil
+		})
+	}
+	return total
+}
+
+// removeTree mirrors os.RemoveAll's depth-first, symlink-safe behavior while
+// reporting each successful unlink. It removes files (including read-only
+// files via os.Remove's Windows handling), then their parent directories.
+func removeTree(root string, onRemoved func()) error {
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if err := os.Remove(root); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if onRemoved != nil {
+			onRemoved()
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, entry := range entries {
+		if err := removeTree(filepath.Join(root, entry.Name()), onRemoved); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if err := os.Remove(root); err != nil && !os.IsNotExist(err) {
+		if firstErr == nil {
+			firstErr = err
+		}
+	} else if err == nil && onRemoved != nil {
+		onRemoved()
+	}
+	return firstErr
 }
 
 func storageTotal() int64 {

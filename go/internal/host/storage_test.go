@@ -80,3 +80,69 @@ func TestStorageGroupsCacheAreas(t *testing.T) {
 		t.Fatalf("cache group bytes = %d, want cache+python+tools", cacheBytes)
 	}
 }
+
+func TestRemovePathsWithoutAccountingValidatesAllBeforeDeleting(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	writeStorageFixture(t, home)
+	cache := filepath.Join(home, "cache")
+	outside := filepath.Join(filepath.Dir(home), filepath.Base(home)+"-outside")
+	if err := os.WriteFile(outside, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RemovePathsWithoutAccounting([]string{cache, outside}); err == nil {
+		t.Fatal("path outside FLASHCLI_HOME must be refused")
+	}
+	if _, err := os.Stat(cache); err != nil {
+		t.Fatalf("validation must finish before deleting any target: %v", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside path was removed: %v", err)
+	}
+	if err := RemovePathsWithoutAccounting([]string{cache, filepath.Join(home, "python")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cache", "python"} {
+		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "runtimes")); err != nil {
+		t.Fatalf("unrelated area removed: %v", err)
+	}
+}
+
+func TestRemovePathsWithProgressCompletesSynchronously(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FLASHCLI_HOME", home)
+	writeStorageFixture(t, home)
+	cache := filepath.Join(home, "cache")
+	// os.RemoveAll clears the Windows read-only attribute when retrying a
+	// failed delete; the progress-reporting tree removal must preserve that.
+	if err := os.Chmod(filepath.Join(cache, "payload.bin"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	type sample struct{ done, total int64 }
+	var samples []sample
+	if err := RemovePathsWithProgress([]string{cache}, func(done, total int64) {
+		samples = append(samples, sample{done, total})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cache); !os.IsNotExist(err) {
+		t.Fatalf("method returned before physical removal completed: %v", err)
+	}
+	if len(samples) < 3 || samples[0].done != 0 || samples[0].total == 0 {
+		t.Fatalf("missing initial count: %v", samples)
+	}
+	last := samples[len(samples)-1]
+	if last.done != last.total {
+		t.Fatalf("last progress = %d/%d", last.done, last.total)
+	}
+	for i := 1; i < len(samples); i++ {
+		if samples[i].done < samples[i-1].done || samples[i].total != samples[0].total {
+			t.Fatalf("progress not monotonic: %v", samples)
+		}
+	}
+}
