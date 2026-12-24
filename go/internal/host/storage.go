@@ -136,22 +136,26 @@ func RemovePathsWithProgress(pathsToRemove []string, onProgress func(done, total
 			return fmt.Errorf("refusing to remove %s", path)
 		}
 	}
+	if onProgress == nil {
+		for _, path := range pathsToRemove {
+			if err := removeTree(path, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	total := countRemovalEntries(pathsToRemove)
 	done := int64(0)
-	if onProgress != nil {
-		onProgress(done, total)
-	}
+	onProgress(done, total)
 	for _, path := range pathsToRemove {
 		if err := removeTree(path, func() {
 			done++
-			if onProgress != nil {
-				onProgress(done, total)
-			}
+			onProgress(done, total)
 		}); err != nil {
 			return err
 		}
 	}
-	if onProgress != nil && done < total {
+	if done < total {
 		done = total
 		onProgress(done, total)
 	}
