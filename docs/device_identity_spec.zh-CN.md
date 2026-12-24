@@ -135,12 +135,13 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 
 ## 8. 出站行为
 
-- 启动：异步 `PUT /api/v1/devices/{device_id}`，上报运行时 key（`gpu_model`：GPU 运行时 key，纯 CPU 为 `cpu-<os>-<arch>`）、`device_name`、`cli_version`、可选的 `license_code`，以及可选的原始 DMI `hardware: {vendor, model, serial}`。vendor 与 model 必须成对；serial 可选。FlashHub 负责归一 DMI，并按有效 `license_code`、整机型号、GPU 标签的顺序匹配运行时分组；`serial` 不参与归属。有效 License 优先绑定到其运行时分组。失效、已作废或已绑定其他设备的 License 会返回 HTTP 400；上报失败只记录日志。
-- `license_code` 的生效优先级：运行时设置覆盖（通过 `PATCH /api/v1/settings` 的 `flashhub.license_code`，桌面设置也使用它）> flashserver 配置的 `license_code`（由 `flashserver --license-code` 或 `flashserver-setup --license-code` 写入）> `FLASHCLI_LICENSE_CODE`。运行时覆盖保存在 `$FLASHCLI_HOME/flashserver/settings.json`（权限 0600），保存后立即重新上报设备信息；空字符串会显式清除并遮蔽配置/环境变量值。只发送 `license_code` 字段（不发送旧的 `license` 字段）；空值会去除空白后省略。未提供新码时，repair/升级会保留配置中已有的值。`GET /api/v1/settings` 只返回 `flashhub.license_code_set` 和 `license_code_masked`；完整 License 仍只出现在仅 loopback 可访问的设备信息载荷中。
+- 启动：异步 `PUT /api/v1/devices/{device_id}`，上报运行时 key（`gpu_model`：GPU 运行时 key，纯 CPU 为 `cpu-<os>-<arch>`）、`device_name`、`cli_version`、可选的 `license_code`，以及可选的原始 DMI `hardware: {vendor, model, serial}`。vendor 与 model 必须成对；serial 可选。FlashHub 负责归一 DMI，并按有效 `license_code`、整机型号、GPU 标签的顺序匹配运行时分组；`serial` 不参与归属。有效 License 优先绑定到其运行时分组。失效、已作废或已绑定其他设备的 License 会返回 HTTP 400。
+- 每次跳过的上报都会带原因写日志（catalog 未配置，或无法解析设备身份），不会被静默丢弃。失败的 PUT 在首次尝试后最多重试 3 次（共 4 次尝试），采用 1s、2s、4s 指数退避；每次尝试仍受 `PutDevice` 自身的 8s 超时约束。若生效的 `license_code` 已变化（新设置已经触发自己的上报）或上下文被取消，等待中的重试会放弃。最终失败会记录尝试次数；上报不阻塞网关，也不会让设置 PATCH 失败。
+- `license_code` 的生效优先级：运行时设置覆盖（通过 `PATCH /api/v1/settings` 的 `flashhub.license_code`，桌面设置也使用它）> flashserver 配置的 `license_code`（由 `flashserver --license-code` 或 `flashserver-setup --license-code` 写入）> `FLASHCLI_LICENSE_CODE`。运行时覆盖保存在 `$FLASHCLI_HOME/flashserver/settings.json`（权限 0600），保存后触发一次异步重新上报；PATCH 在上传结束前就返回，因此上传失败只能在 flashserver 日志中看到。空字符串会显式清除并遮蔽配置/环境变量值。只发送 `license_code` 字段（不发送旧的 `license` 字段）；空值会去除空白后省略。未提供新码时，repair/升级会保留配置中已有的值。`GET /api/v1/settings` 只返回 `flashhub.license_code_set` 和 `license_code_masked`；完整 License 仍只出现在仅 loopback 可访问的设备信息载荷中。
 - GPU 探测拿不到真实型号时，不把内部占位值 `unknown` 作为 `gpu_model` 上报；仍可通过 `license_code` 或 `hardware` 绑定。
 - 目录：`GET /api/v1/models/{namespace}/{model}?device_id=<id>`（可再加 `version`/`repo`）；无 ID 时不带该参数。
   FlashHub 返回设备未绑定（`organization_id: 0`）时模型列表为空，不回退到公共目录。
-- 上报失败不阻塞网关。
+- 上报是异步的；成功、跳过、重试、放弃和最终失败都会写日志，上报失败不阻塞网关。
 - 错误/日志里的 FlashHub URL 会脱敏内部 `device_id`（`device_id=redacted`、`/devices/redacted`）；推理响应永不返回。只有仅 loopback 可访问的 `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回 `device_id` 以及完整的 device-report 载荷（含可选的 License 码和 DMI 硬件字段）。
 - device_id 变化时清空模型 alias 缓存。
 
