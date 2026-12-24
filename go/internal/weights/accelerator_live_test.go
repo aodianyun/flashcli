@@ -34,7 +34,9 @@ func TestLiveAcceleratorSpeed(t *testing.T) {
 
 	var got atomic.Int64
 	start := time.Now()
-	if err := downloadFileWithResume(context.Background(), url, dest, size, nil, func(n int) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	if err := downloadFileWithResume(ctx, url, dest, size, nil, func(n int) {
 		got.Add(int64(n))
 	}); err != nil {
 		t.Fatal(err)

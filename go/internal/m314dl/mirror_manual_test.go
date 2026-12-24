@@ -5,6 +5,7 @@ package m314dl
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // Opt-in check that the real mirrored release provisions end to end:
@@ -16,11 +17,13 @@ func TestProvisionFromEnvMirror(t *testing.T) {
 	// With FLASHCLI_M314DL_BASE unset the default chain runs: the Gitee mirror
 	// first, then the upstream GitHub release.
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
-	bin, err := Provision(context.Background(), DefaultVersion, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	bin, err := Provision(ctx, DefaultVersion, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := Version(context.Background(), bin)
+	v, err := Version(ctx, bin)
 	if err != nil {
 		t.Fatal(err)
 	}

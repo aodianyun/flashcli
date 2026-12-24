@@ -79,6 +79,30 @@ def test_python_index_defaults_to_pypi(tmp_path, monkeypatch: pytest.MonkeyPatch
     assert capabilities.python_index_url() == capabilities.DEFAULT_PYPI_INDEX
 
 
+def test_network_preflight_probes_live_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    def reachable(url: str, timeout: float = 0) -> tuple[bool, str]:
+        seen.append(url)
+        return True, "HTTP 200"
+
+    monkeypatch.setattr(capabilities, "_probe_url", reachable)
+    ok, detail = capabilities._check_requirement("network")
+    assert ok and len(seen) == 5 and "hf-mirror" in detail and "ModelScope" in detail
+    assert any("flashhub-api.aodianyun.com" in url for url in seen)
+    assert any("gitee.com" in url for url in seen)
+    assert any("github.com" in url for url in seen)
+
+    def hf_down(url: str, timeout: float = 0) -> tuple[bool, str]:
+        if "hf-mirror" in url:
+            return False, "HTTP 503"
+        return True, "HTTP 200"
+
+    monkeypatch.setattr(capabilities, "_probe_url", hf_down)
+    ok, detail = capabilities._check_requirement("network")
+    assert not ok and "hf-mirror" in detail and "503" in detail
+
+
 def test_desktop_env_auto_mode_checks_disposable_base(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in (
         "FLASHCLI_DESKTOP_API_URL",
