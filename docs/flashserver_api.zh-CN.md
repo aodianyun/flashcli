@@ -2125,7 +2125,7 @@ POST /api/v1/models/clean
 
 - `scheduler.idle_stop_seconds`：0 关闭空闲停止，默认 600；保存在 `$FLASHCLI_HOME/flashserver/settings.json`。
 - `scheduler.max_loaded`：0 表示不限制槽位；调小不会停止正在运行的模型，只影响下一次启动。
-- `flashhub.license_code`：把运行时 License 覆盖值保存到 `$FLASHCLI_HOME/flashserver/settings.json`（权限 0600），并立即异步重新上报设备信息。它优先于 daemon 配置和 `FLASHCLI_LICENSE_CODE`；空字符串清除上报码并遮蔽这些回退值。`GET /api/v1/settings` 只返回 `flashhub.license_code_set` 和 `flashhub.license_code_masked`；完整 License 只能通过仅 loopback 可访问的 `GET /api/v1/device-info` 诊断载荷读取。
+- `flashhub.license_code`：把运行时 License 覆盖值保存到 `$FLASHCLI_HOME/flashserver/settings.json`（权限 0600），并立即异步重新上报设备信息；PATCH 不等待上传完成，上报失败最多重试 3 次并采用指数退避（见 `device_identity_spec.zh-CN.md`）。它优先于 daemon 配置和 `FLASHCLI_LICENSE_CODE`；空字符串清除上报码并遮蔽这些回退值。`GET /api/v1/settings` 只返回 `flashhub.license_code_set` 和 `flashhub.license_code_masked`；完整 License 只能通过仅 loopback 可访问的 `GET /api/v1/device-info` 诊断载荷读取。
 - 其他 scheduler/server 字段只读，需修改 daemon 配置并重启。未知 section 或非可写字段返回 `400`。
 
 ### 7.8 系统、设备、调度与存储

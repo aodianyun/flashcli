@@ -2129,7 +2129,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 
 - `scheduler.idle_stop_seconds`: 0 disables idle stop; default 600; stored in `$FLASHCLI_HOME/flashserver/settings.json`.
 - `scheduler.max_loaded`: 0 means no slot limit; a smaller value never stops a running model and applies to the next start.
-- `flashhub.license_code`: persists a runtime License override in `$FLASHCLI_HOME/flashserver/settings.json` (mode 0600) and immediately re-reports the device to FlashHub asynchronously. It takes precedence over the daemon config and `FLASHCLI_LICENSE_CODE`; an empty string clears the report code and shadows those fallback values. `GET /api/v1/settings` returns only `flashhub.license_code_set` and `flashhub.license_code_masked`; the full code is available only through the loopback-only `GET /api/v1/device-info` diagnostics payload.
+- `flashhub.license_code`: persists a runtime License override in `$FLASHCLI_HOME/flashserver/settings.json` (mode 0600) and immediately re-reports the device to FlashHub asynchronously; the PATCH does not wait for the upload, and a failed report is retried up to 3 times with exponential backoff (see `device_identity_spec.md`). It takes precedence over the daemon config and `FLASHCLI_LICENSE_CODE`; an empty string clears the report code and shadows those fallback values. `GET /api/v1/settings` returns only `flashhub.license_code_set` and `flashhub.license_code_masked`; the full code is available only through the loopback-only `GET /api/v1/device-info` diagnostics payload.
 - Other scheduler/server fields are read-only and require editing the daemon config plus a restart. Unknown sections or non-writable fields return `400`.
 
 ### 7.8 System, devices, scheduling, and storage

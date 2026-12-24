@@ -132,6 +132,7 @@ type Server struct {
 	DeviceID       string
 	deviceOnce     sync.Once
 	deviceID       string
+	deviceIDErr    error
 	deviceIDSource string
 	deviceKind     string
 	deviceGPUModel string

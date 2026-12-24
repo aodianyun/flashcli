@@ -186,16 +186,27 @@ the direct-WSL path.
   to a runtime group by valid `license_code`, then whole-machine model, then GPU
   tag; `serial` never participates in binding. A valid license binds the device
   to that runtime group ahead of the other matches. An invalid, voided, or
-  other-device license returns HTTP 400; the report failure is only logged.
+  other-device license returns HTTP 400 and is retried under the failure policy
+  below.
+- Every report that is skipped is logged with its reason (catalog not
+  configured, or no resolvable device identity); it is never dropped silently.
+  A failed PUT is retried up to 3 times after the initial attempt (4 attempts
+  total) with exponential backoff of 1s, 2s, and 4s; each attempt keeps
+  `PutDevice`'s own 8s timeout. A pending retry is abandoned when the effective
+  `license_code` changed (a newer setting already triggered its own report) or
+  the context is canceled. The final failure is logged with the attempt count,
+  and reporting never blocks the gateway or fails the settings PATCH.
 - Effective `license_code` precedence: runtime settings override
   (`PATCH /api/v1/settings` with `flashhub.license_code`, also used by desktop
   Settings) > flashserver config `license_code` (set by `flashserver
   --license-code` or `flashserver-setup --license-code`) >
   `FLASHCLI_LICENSE_CODE`. The runtime override is persisted in
-  `$FLASHCLI_HOME/flashserver/settings.json` (mode 0600) and immediately triggers
-  a new device report; an empty string explicitly clears/shadows the config and
-  environment values. Only the `license_code` field name is sent (never legacy
-  `license`); it is trimmed and omitted when empty. Repair or upgrade preserves
+  `$FLASHCLI_HOME/flashserver/settings.json` (mode 0600) and triggers a new
+  asynchronous device report; the PATCH returns before the upload finishes, so
+  a failed upload is only visible in the flashserver log. An empty string
+  explicitly clears/shadows the config and environment values. Only the
+  `license_code` field name is sent (never legacy `license`); it is trimmed and
+  omitted when empty. Repair or upgrade preserves
   an existing config value when no new code is supplied. `GET /api/v1/settings`
   returns only `flashhub.license_code_set` and `license_code_masked`; the full
   code remains in the loopback-only device-info payload.
@@ -206,7 +217,9 @@ the direct-WSL path.
   optional `version`/`repo`); without an id, omit the parameter. When FlashHub
   reports the device as unbound (`organization_id: 0`), the model list is
   empty; there is no public-catalog fallback.
-- A report failure never blocks the gateway.
+- Reporting is asynchronous; successful, skipped, retried, abandoned, and
+  finally failed reports are all logged, and a report failure never blocks the
+  gateway.
 - FlashHub URLs embedded in errors/logs redact the internal `device_id`
   (`device_id=redacted`, `/devices/redacted`). It is never returned by inference
   responses; only the loopback-only `GET /api/v1/device-info` returns `device_id`

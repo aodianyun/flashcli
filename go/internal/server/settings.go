@@ -267,7 +267,8 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 	if hasLicense {
 		s.setRuntimeLicenseCode(licenseCode)
 		// Push the new binding immediately through the same asynchronous,
-		// non-blocking path used at startup. The setting is already persisted.
+		// non-blocking, retrying path used at startup. The setting is already
+		// persisted.
 		go s.reportDevice(context.Background())
 	}
 
