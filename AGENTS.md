@@ -25,7 +25,7 @@ Distribution:
 bash install.sh [--mirror]          # one-click host install (build-from-source, else release assets)
 bash scripts/build_go.sh [OUT]      # cross-compile + sha256sums (version from pyproject)
 bash scripts/build_release.sh --all  # one dist/release/v<version>/ with Go + Linux + Windows assets
-powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1  # Windows-first + Linux install smoke; collect only on pass
+python scripts/test.py install_smoke --with-wsl  # Windows + WSL Linux install smoke; profile declares admin/root
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1  # client + Go + Windows installer
 bash scripts/release_go.sh [--upload] [--auto-assets]  # build/stage, optionally publish to GitHub + Gitee
 bash scripts/verify_release.sh [--version X]  # isolated install + smoke (never touches host state)

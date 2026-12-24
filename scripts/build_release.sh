@@ -65,7 +65,7 @@ if [ "$COLLECT_ONLY" != "1" ]; then
   if [ "$build_linux" = "1" ]; then
     if [ "$(uname -s)" = "Linux" ]; then
       # Build/package only; real install smoke is a separate disposable-env
-      # stage (test.py install_smoke or scripts/test_install_smoke.ps1).
+      # stage (test.py install_smoke).
       bash "$ROOT/tests/release/linux_package.sh" --all --no-install-smoke
       case "$(uname -m)" in
         aarch64|arm64)

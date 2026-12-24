@@ -74,7 +74,7 @@ commit。能否用于发布由 §4 的 commit 绑定规则决定，而不是由�
 
 | 宿主 | 直接运行 `release` | 说明 |
 |---|---|---|
-| Windows amd64（有 WSL） | 全平台：先原生 Windows `gate` + `install_smoke`，再在一次性 WSL 发行版运行 Linux `gate` + `install_smoke` | 标准完整发布宿主；需要管理员 shell、Hyper-V 和 Git for Windows Bash |
+| Windows amd64（有 WSL） | 全平台：先原生 Windows `gate` + `install_smoke`，再在一次性 WSL 发行版运行 Linux `gate` + `install_smoke` | 标准完整发布宿主；需要管理员权限（runner 按需启动/复用提升 worker）、Hyper-V 和 Git for Windows Bash |
 | Linux amd64/arm64 | **Fail-closed**，明确报错并给出仅 Linux 命令 | `python scripts/test.py release --platform linux` 只运行 Linux `gate` + `install_smoke`，不能提供原生 Windows 证据 |
 
 直接运行 `release` 绝不静默降级为当前平台。Linux 主机上的 `--platform linux` 是
@@ -98,13 +98,21 @@ commit。能否用于发布由 §4 的 commit 绑定规则决定，而不是由�
 |---|---|---|
 | `gate.platforms.linux` | 共享 unit/contract/integration、`e2e/gateway/**`、`e2e/bundle/**`、`e2e/flashhub/**`、`release/**`、`e2e/cli_commands/**` 独立 CLI 命令面 smoke、带 `live` 的 Go `./...`、gofmt、dev 二进制、桌面 `cargo test`、scheduler 覆盖率，以及必需的 GPU block（`scheduler` 模块、`e2e/scheduler/**`、真实 GPU 矩阵） | `dist/test-reports/gate-linux.json`（及 `.xml`）、聚合 `dist/test-reports/gate.json`、gate 证据 |
 | `gate.platforms.windows` | 所有可在 Windows 原生运行的共享测试（unit、可移植 contract/parity manifest、CLI integration + 离线 sync、独立 CLI 命令面）、共享 Go 包矩阵（含平台感知的 `internal/server` gateway/scheduler/API 测试）、`e2e/windows/**` 原生 Python infer run/serve、upgrade E2E 与 fail-closed native lane、Windows 桌面 `cargo test`，以及必需的 Windows GPU block（`e2e/windows_gpu/**` 真实 doctor GPU/env-key 验收）；尚未原生支持的模块 fail-closed 或明确归类为 Linux-only | `dist/test-reports/gate-windows.json`（及 `.xml`）、聚合 `dist/test-reports/gate.json`、gate 证据 |
-| `install_smoke.platforms.linux` | `scripts/build_go.sh`、Linux 桌面 `.deb` + 宿主内嵌包、包检查、强制真实安装/启动 smoke、独立 CLI 安装/升级/卸载矩阵（`e2e/cli_install`，本地假 mirror release），以及干净环境 `install.sh --mirror` smoke；amd64 主机上的 arm64 交叉包只做检查 | `dist/linux-package.json`、`dist/linux-package-arm64.json`、`dist/test-reports/cli-install-matrix-linux.xml`、`dist/cli-install-smoke-linux.json`、安装包产物 |
+| `install_smoke.platforms.linux` | `scripts/build_go_assets.sh --platform linux`、Linux 桌面 `.deb` + 宿主内嵌包、包检查、强制真实安装/启动 smoke、独立 CLI 安装/升级/卸载矩阵（`e2e/cli_install`，本地假 mirror release），以及干净环境 `install.sh --mirror` smoke；amd64 主机上的 arm64 交叉包只做检查 | `dist/linux-package.json`、`dist/linux-package-arm64.json`、`dist/test-reports/cli-install-matrix-linux.xml`、`dist/cli-install-smoke-linux.json`、安装包产物 |
 | `install_smoke.platforms.windows` | Windows 原生 setup Go 测试、独立 CLI 安装/升级/卸载矩阵（`e2e/cli_install`，本地假 mirror release）、真实桌面 release 构建、双 Inno 安装包（原生默认 + WSL）、宿主内嵌 zip、元数据/校验和检查，覆盖干净 native 安装、干净 WSL 安装、WSL 覆盖安装 WSL、WSL→native 切换、native→WSL 切换的强制 clean-VM smoke，以及干净 VM 的独立 CLI 安装（`install.ps1 -Mirror`）smoke | `dist/windows-package.json`、`dist/windows-wsl-package.json`、`dist/test-reports/cli-install-matrix-windows.xml`、`dist/cli-install-smoke-windows.json`、`dist/windows/flashcli-desktop-setup-windows-amd64.exe`、`dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe`、`dist/windows-embed/flashserver-embed-windows-amd64.zip` |
 
 Linux `gate` 覆盖包含仅发布使用的构建/安装检查（`tests/release`）：构建完整 Go
 二进制集，校验 release 目录只包含 CLI 二进制和平台包资产并与 `sha256sums.txt` 一致，
 通过本地 HTTP 服务安装这些资产，并验证错误校验和/缺失清单条目会被拒绝。两个 Linux
-包步骤消费预构建的 `dist/go`；跨选中变体的相同命令会去重。
+包步骤消费预构建的 `dist/go`；跨选中变体的相同命令会去重。Windows `install_smoke` 变体先构建完整 Go 集合，因为其 WSL 安装包需要内嵌 Linux
+runtime 二进制；Linux `install_smoke` 运行 `scripts/build_go_assets.sh --platform
+linux`，必须保持已有 `*-windows-*` 输出字节不变，并保留已经 smoke 过的 wheel，
+不能重建它。在 Linux smoke 之后重跑 Windows 变体可能重建共享 Linux/wheel 输出；
+最终校验会报告哈希不一致，此时必须对最终产物重跑所属的 Linux smoke 并重新生成
+staging，绝不能依赖旧证据。最终 `dist/go` CLI 和 wheel 哈希必须与同一 commit 的
+两个平台 CLI smoke 记录及包证据一致；完整且非 partial 的
+`scripts/build_release.sh --collect-only` 和 upload 校验都会检查
+（`release_go.sh --verify-artifacts`）。
 
 `install_smoke` 的 Linux amd64 原生包必须执行强制真实安装 smoke
 （`install_smoke=true`）；arm64 交叉包无法在 amd64 主机安装，只记录包检查结果。
@@ -155,6 +163,11 @@ Linux-only 报告永远不能满足 Windows 门禁要求。`dist/e2e-pass.json` 
   的耗时。Windows 会在真正的 WSL 运行前先在 WSL 内 preflight Linux 变体。探测过慢
   会打印需要修复的镜像/配置提示；依赖 GPU 的变体缺 GPU 会 fail-closed 并提示
   `--skip-gpu`。
+- Preflight 会实际运行工具 `--version`（不把 WindowsApps store alias 当作工具），
+  并带 bounded timeout 探测测试实际使用的 live 网络 endpoint
+  （`flashhub-api.aodianyun.com`、`hf-mirror.com` 跟随重定向、ModelScope、
+  GitHub、Gitee）；外部 endpoint 不可达在 preflight 报宿主
+  前提错误，而不是拖到 gate 后段才失败。
 - 每个步骤每 `FLASHCLI_TEST_HEARTBEAT_S` 秒（默认 20）打印心跳，超时后杀掉整个进程
   树并以 124 失败。超过 `expected_s` 打印 `WARN`；报告和 `--timings` 会列出最慢的
   步骤、pytest 测试和 Go 测试，慢子步骤可直接定位。
@@ -184,12 +197,15 @@ gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用�
 
 发布验证是破坏性操作，不能重新配置用户实际在用的机器：
 
-- **提升权限只在流程入口获取一次，并持续到流程结束。** `install_smoke`/`release`
-  在 preflight 检查 `admin`/`root`；提升包装脚本（例如
-  `scripts/test_install_smoke.ps1`）只在入口自提升一次，子步骤继承该提升令牌，不能
-  再次弹窗提权。`tests/release/windows_package.ps1 -InstallSmoke` 等子脚本在普通
-  权限下被直接调用时必须快速失败，不能自行提权。流程退出后提升进程结束，不留下特权
-  后台服务。
+- **提升权限由 profile 声明，并由 runner 获取一次。** `scripts/test.py` 解析所选
+  Windows 变体并检查其 `requires`：声明 `admin` 的 profile（例如
+  `install_smoke.windows`；组合 `release` 继承它）已是管理员时直接运行，否则复用该
+  checkout 的常驻提升测试 worker，仅当不存在时调用一次 UAC 启动。子步骤及后续失败
+  排查/重跑沿用同一令牌，绝不调用 RunAs；用 `python scripts/test.py --stop-elevated`
+  或 idle 过期（默认 480 分钟）停止。`gate`、`pr`、`dev` 等未声明 admin 的 profile
+  不会弹窗。Linux 的 `root` 由 preflight 检测；一次性 WSL install-smoke 以其 distro
+  root 运行。`tests/release/windows_package.ps1 -InstallSmoke` 等子脚本在普通权限下
+  被直接调用时必须快速失败；只有 runner 拥有的 worker 可以在发布/调试会话中保留。
 
 - **复用已准备环境并缓存昂贵初始化。** 模型权重、准备好的 bundle/模型缓存、torch/
   CUDA/Python wheel、uv/pip 与 Go/Rust 缓存、干净 rootfs 包、已准备 WSL 发行版模板、
@@ -279,8 +295,8 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 需要 24.04 的 libstdc++/glibc），但这不会强迫 host CLI/daemon/desktop 包也使用新基线。
 在 22.04 上构建 host 包不会降低 24.04 用户的支持，反而最大化兼容范围。若要把安装包
 基线改为 24.04，这是支持策略变更：必须同步修改 `build_linux_package.sh` 的依赖
-（跨架构 UI 的 `libc6 >= 2.35`）、包检查、发布机、`test_install_smoke.ps1`、本规范
-和 release notes；只改文档不够。
+（跨架构 UI 的 `libc6 >= 2.35`）、包检查、发布机、`scripts/test.py install_smoke`、
+本规范和 release notes；只改文档不够。
 
 `scripts/release_go.sh --upload` 只有在证据与当前 HEAD 完全匹配、覆盖所有必需平台、
 `strict=true`、`skipped=0` 且平台安装 smoke 记录匹配时才允许发布。Linux-only/局部
@@ -306,7 +322,7 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 
 - 基线是上一个已发布 tag `vPREV`；候选是从当前 `origin/dev` 创建的**唯一**发布审查分支 HEAD。
 - 分支包含版本 bump（§2）和全部审查修复；只向 `dev` 合并一个发布 PR。
-- 宿主/工具前提见 §3（带 WSL 的 Windows 主机、有 Hyper-V clean-VM 权限的管理员 shell、一次性 Ubuntu 22.04 打包环境、GPU 加兼容 native ABI、网络/GitHub/Gitee 访问）。禁止注入 gate 输入（§3）。
+- 宿主/工具前提见 §3（带 WSL 的 Windows 主机、有 Hyper-V clean-VM 权限的管理员能力、一次性 Ubuntu 22.04 打包环境、GPU 加兼容 native ABI、网络/GitHub/Gitee 访问）。禁止注入 gate 输入（§3）。
 - 审查报告 `dist/release-review-<version>.md` 和 release notes `dist/release-notes.md` 均为未跟踪文件，绝不提交。
 - 从发布 PR 合入开始到发布完成（或明确放弃）期间冻结 `dev`。
 
@@ -325,8 +341,8 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 - **人工确认：**由审查人完成本步，暂无单独批准关口。
 
 #### 步骤 3 — 审查测试覆盖
-- **做什么：**把每个改动行为映射到 unit/contract/integration/E2E 测试及相关平台变体；补齐缺失的正向/负向回归测试；迭代时先跑定向测试。
-- **通过条件：**每个改动行为都有直接覆盖，或已在审查报告中明确记录可接受的风险；改动测试通过；必需套件不得用 skip 或 waiver 隐藏缺失环境。
+- **做什么：**把每个改动行为映射到 unit/contract/integration/E2E 测试及相关平台变体；补齐缺失的正向/负向回归测试；迭代时先跑定向测试。启动完整 `gate --with-wsl` 前，在双平台运行受影响包的快速矩阵：Windows 与 WSL 对改动 Go 包的 `go test ./...`（共享 helper 则覆盖所有调用包）、对应 Windows/WSL pytest 文件、改动脚本的 `bash -n`/PowerShell parser 检查，以及 `scripts/**`/profiles 改动的聚焦 release 脚本测试。
+- **通过条件：**每个改动行为都有直接覆盖，或已在审查报告中明确记录可接受的风险；改动测试通过；必需套件不得用 skip 或 waiver 隐藏缺失环境；完整 gate 前完成并记录 Windows+WSL 受影响包快速矩阵。测试不得依赖交互式 UAC 或防火墙 Allow，监听地址必须为 loopback，必须隔离 Windows 主机全局状态，live 网络测试必须有 committed timeout。
 - **不通过时：**在本分支修正测试或夹具（行为有误则同时修正实现）；若行为变化，回到步骤 2。
 - **人工确认：**不需要。
 
@@ -356,8 +372,8 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
   python scripts/test.py install_smoke --with-wsl
   ```
 
-  按 §3 在带 WSL 的 Windows 主机上运行（Linux 包安装验收使用一次性 Ubuntu 22.04）。这些独立 profile 可以在未合入分支上合法运行；`gate` 写出指向该分支 commit 的 marker，`install_smoke` 写出这些产物的包/安装记录。
-- **通过条件：**两个 profile 均通过 strict、zero-skip 检查，无非 clean waiver；`dist/e2e-pass.json` 的 commit 与分支 HEAD 相同；审查报告记录该 SHA 和结果。按上面的规则，该证据对那个 SHA 有效；只有最终发布 commit 是同一 SHA 且发布校验通过时，它才可用于发布。
+  按 §3 在带 WSL 的 Windows 主机上运行（Linux 包安装验收使用一次性 Ubuntu 22.04）。在 Windows 上由 `scripts/test.py` 根据所选 profile 声明处理提权：已是管理员则直接执行、绝不提权；声明 `admin` 的 profile 否则复用该 checkout 的常驻提升测试 worker，仅当其不存在时调用一次 UAC 启动，并在多个 profile、失败排查修复及后续重跑期间持续持有（`python scripts/test.py --stop-elevated` 或 `FLASHCLI_ELEVATED_IDLE_MINUTES` 过期，默认 480 分钟停止）。仅 `gate` 不声明 admin、不会弹窗；`install_smoke`/`release` 会需要。绝不按步骤/重试/重跑重复 UAC 或阻塞等待人工确认。这些独立 profile 可以在未合入分支上合法运行；`gate` 写出指向该分支 commit 的 marker，`install_smoke` 写出这些产物的包/安装记录。
+- **通过条件：**两个 profile 均通过 strict、zero-skip 检查，无非 clean waiver；`dist/e2e-pass.json` 的 commit 与分支 HEAD 相同；最终 `dist/go` 哈希与 CLI smoke/包证据一致（`build_release.sh --collect-only` 通过 `--verify-artifacts`）；审查报告记录该 SHA 和结果。按上面的规则，该证据对那个 SHA 有效；只有最终发布 commit 是同一 SHA 且发布校验通过时，它才可用于发布。
 - **不通过时：**未变 commit 上的瞬时失败用同一命令重试，不带 `--fresh`。跟踪缺陷则在本分支修复根因并补齐测试/文档，不向 `dev` 提 PR；回到步骤 6 把修复折叠进正确的逻辑 commit，再重做本步。编辑期间跑定向测试；对每个准备合入的完整 head 运行完整的一对 profile。任何新 commit 或重写都会改变 `HEAD`，使该分支已保存阶段失效，因此应预期所选阶段重新运行。不要在这里运行组合后的 `release` profile：在 commit 进入 `origin/dev` 前它会按 fail-closed 拒绝运行。仅按 §3 条件使用 `--fresh`。
 - **人工确认：**不需要。
 
@@ -382,14 +398,14 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 - **人工确认：**不需要。
 
 #### 步骤 11 — 在确切的 dev commit 上运行发布验证
-- **做什么：**在该确切 `dev` commit 上运行 `python scripts/test.py release`（带 WSL 的 Windows 主机，全平台）。按仓库内命令原样执行：不注入环境变量、替代 remote、测试选择器、预置输出/状态或宿主覆盖。默认不传 `--fresh`：同一 commit 上匹配的阶段按 fingerprint 恢复；仅按 §3 条件使用 `--fresh`（工具链/缓存或阶段行为变化、已知坏状态、明确要求干净重跑）。
-- **通过条件：**`dist/e2e-pass.json` 指向该确切 `origin/dev` commit，并记录 `heavy=true`、`network=true`、`strict=true`、`skipped=0`；`linux` 与 `windows` 均有严格零 skip gate 条目；无非 clean waiver，`gpu_waived=false`；必需 GPU block 通过；双平台 install-smoke 证据 clean 且与这里生成的产物匹配。
+- **做什么：**在该确切 `dev` commit 上运行 `python scripts/test.py release`（带 WSL 的 Windows 主机，全平台）。该 profile 通过组合的 `install_smoke` 声明 Windows `admin`；已是管理员直接执行，否则一次启动常驻提升测试 worker 并在整个流程及失败排查重跑期间持有，直到 `--stop-elevated` 或 idle 过期。按仓库内命令原样执行：不注入环境变量、替代 remote、测试选择器、预置输出/状态或宿主覆盖。默认不传 `--fresh`：同一 commit 上匹配的阶段按 fingerprint 恢复；仅按 §3 条件使用 `--fresh`（工具链/缓存或阶段行为变化、已知坏状态、明确要求干净重跑）。
+- **通过条件：**`dist/e2e-pass.json` 指向该确切 `origin/dev` commit，并记录 `heavy=true`、`network=true`、`strict=true`、`skipped=0`；`linux` 与 `windows` 均有严格零 skip gate 条目；无非 clean waiver，`gpu_waived=false`；必需 GPU block 通过；双平台 install-smoke 证据 clean 且**最终产物哈希与已测产物匹配**（CLI smoke 记录匹配最终 `dist/go` CLI/server 二进制；包证据匹配 staging 包；`build_release.sh --collect-only`/`release_go.sh --verify-artifacts` 通过）。rebase-and-merge 即使 tree 相同也会产生新 SHA；旧 marker 故意失效，所有阶段在新 dev SHA 上不用 `--fresh` 重跑（`release` 预算约 30–45 分钟，`flashhub` 约 3 分钟）。
 - **不通过时：**若合入后的 SHA 与步骤 7 检查的分支 head 不同，之前的 marker 指向旧 SHA，因此本次运行会为新 SHA 执行所选阶段；这是预期的 commit 绑定，不是使用 `--fresh` 的理由。未变 commit 上的瞬时/后段失败用同一命令重试。需要修改跟踪文件时走步骤 9 例外。门禁红时绝不打 tag 或发布；绝不手改证据。
 - **人工确认：**不需要。
 
 #### 步骤 12 — 准备 release notes 与本地 staging
-- **做什么：**按 §5 写未跟踪的 `dist/release-notes.md`。在持有全部最终产物的机器上运行 `bash scripts/build_release.sh --collect-only`，生成 `dist/release/v<version>/`。
-- **通过条件：**notes 相对 `vPREV` 符合 §5；staging 含指向确切最终 commit 的 `release.json`、`sha256sums.txt`、`evidence/`、CLI 二进制、`flashcli_bundle-*.whl` wheel、Linux `.deb`/embed 包、两个 Windows 安装器和 Windows embed zip；校验和一致；没有手改元数据。
+- **做什么：**按 §5 写未跟踪的 `dist/release-notes.md`。在持有全部最终产物的机器上运行 `bash scripts/build_release.sh --collect-only`，生成 `dist/release/v<version>/`；该命令现在运行 `release_go.sh --verify-artifacts`，最终 `dist/go` 哈希与 CLI smoke/包证据不一致即失败。
+- **通过条件：**notes 相对 `vPREV` 符合 §5；staging 含指向确切最终 commit 的 `release.json`、`sha256sums.txt`、`evidence/`、CLI 二进制、`flashcli_bundle-*.whl` wheel、Linux `.deb`/embed 包、两个 Windows 安装器和 Windows embed zip；校验和一致；最终产物哈希校验通过；没有手改元数据。若某个最终产物在 smoke 之后被覆盖，必须对最终产物重跑所属 clean-VM/包检查并重新生成 staging，绝不能手改证据。
 - **不通过时：**若步骤 11 已运行 `release`，该确切 commit 的包和证据已经存在，不要重建或重跑相同的已通过步骤。只指向其他分支 commit 的证据或产物不能替代最终 commit；若最终 commit 不同，在最终 commit 上运行缺失的正式 profile。若最终产物缺失或在另一主机构建，在该主机同一最终 `dev` commit 上按 §3 运行 `python scripts/test.py install_smoke`；重建任何产物必须重跑对应 profile 变体使哈希匹配。在 `main` fast-forward 前组装 staging 有效，因为 commit 不变。要内嵌确切的已发布二进制，先用 `bash scripts/build_go.sh` 构建，并向 Windows 打包传 `-SkipGo`；若固定版本的 m314dl 或资产变化，先用 `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` 镜像（tag `tools-m314dl-v<version>`）。
 - **人工确认：**不需要。
 
@@ -541,6 +557,9 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
       WIP/fixup/review 修复 commit，也不包含重复修复同一问题/同一类问题的自修正 commit。
 - [ ] 发布 commit 的全平台 `gate` 已在 Linux 与 Windows 通过，`strict=true` 且
       `skipped=0`；任何 `--skip-gpu` 豁免都是显式的并已记录，没有当作 GPU 证据。
+- [ ] 最终产物哈希与发布 commit 的 CLI smoke/包证据一致（`build_release.sh --collect-only`/`--verify-artifacts` 通过）；多平台 `go-assets` 没有覆盖另一平台已测二进制。
+- [ ] 需要管理员时从单一持续持有提权入口运行（已是管理员直接使用，否则仅入口一次自我提权），没有重复 UAC/阻塞确认；测试监听 loopback、不依赖防火墙 Allow、隔离 Windows 主机全局状态；live 网络测试有 committed timeout。
+- [ ] release 脚本 upload/tag 测试使用临时隔离 git 仓库，真实仓库 refs/tags 未变化。
 - [ ] tag `v<version>` 存在于发布 commit 并已推送。
 - [ ] GitHub 和 Gitee 都有完整 CLI（`flashcli-linux-{amd64,arm64}` 和
       `flashcli-windows-amd64.exe`）、`flashcli_bundle-*.whl` wheel、Linux 桌面 `.deb`/embed 包、Windows 原生与 WSL

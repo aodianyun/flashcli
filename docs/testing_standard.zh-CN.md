@@ -277,6 +277,21 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
    限定在该 home，并通过调度或专用 GPU 主机/VM 隔离 VRAM/GPU。共享 GPU 是声明的
    资源，不是临时目录能隔离的对象。
 
+**Windows 一次性状态隔离。** 启动 setup/installer flavor guard 的测试必须使用
+`tests/support/windows_isolation.py` 的 `isolated_windows_env(...)`：重定向
+`LOCALAPPDATA`/`FLASHCLI_HOME`、设置 `FLASHCLI_WINDOWS_FLAVOR_PROBE=0` 和 loopback
+no-proxy，避免宿主已有的 native/WSL 安装注册表记录改变结果；native lifecycle 与
+installer guard 测试必须使用该 helper，不能复制零散键。仅 PowerShell 的 desktop
+E2E 脚本必须在临时 `LOCALAPPDATA` 期间设置同样的
+`FLASHCLI_WINDOWS_FLAVOR_PROBE=0` 并在 `finally` 恢复。该 helper **不**虚拟化
+HKCU Run/登录项、计划任务、服务、防火墙规则、WSL 发行版或 PATH。确实断言这些
+主机级写入的测试（例如 native lifecycle 自启动测试）必须使用唯一的测试自有名称、
+在 `finally` 清理，并视为会修改宿主的测试：发布证据优先用一次性 VM，或明确接受
+基于清理的隔离。不读取 flavor guard 的其他临时状态测试只需隔离各自临时目录/env，
+且不得留下主机全局状态。
+
+**测试监听地址仅限 loopback。** 所有测试自有服务器/Agent/HTTP 监听器必须绑定显式回环地址，如 `127.0.0.1:0` 或 `[::1]:0`；测试不得绑定 `0.0.0.0`、`[::]` 或 `:port` 通配地址，也不得调用探测通配 socket 的端口 helper。这样可避免 Windows Defender 防火墙对临时测试二进制弹交互式提示；管理员令牌不意味着自动放行防火墙。确实要测试 LAN/通配绑定的用例必须放到有明确防火墙策略的一次性 clean VM，不能放进默认宿主 gate。
+
 复用优先于重建：
 
 - 优先每个 session/profile 准备一套环境/工具链/基础镜像，而不是每个测试重建。测试
@@ -342,6 +357,7 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 - 遗留宿主可见状态的清理失败必须报告并使流程失败（不能掩盖主要失败）；
   release/install/desktop 证据如果其一次性环境或特权副作用没有完整收尾则无效。
   显式的调试“保留”开关可以供人工排查，但不能默认开启，也绝不用于证据运行。
+- **release/upload 脚本测试使用 git sandbox。** 覆盖 `release_go.sh --upload`、tag、GitHub/Gitee 发布的测试必须在临时 git 仓库/clone/worktree（或拥有独立 refs 的等价副本）中运行，并 stub 外部 `gh`/`curl` 命令。测试不得在开发者真实仓库创建、移动或推送 tag；每个测试后断言真实仓库的 `git tag -l` 和 refs 未变化并清理 sandbox。负向 upload/校验测试必须在任何 tag 创建或上传调用之前失败。
 
 ### 提升权限流程
 
@@ -356,8 +372,17 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 - 在提升流程内被调用的子脚本必须检查并假定已提升；被直接以普通权限调用时快速失败
   并给出清晰提示，不能再次弹窗提权（例如 `install_smoke` 内的
   `tests/release/windows_package.ps1 -InstallSmoke`）。
-- 流程退出（成功、失败或超时）后，其提升进程和临时特权状态必须结束；不能留下提升后
-  的后台服务或常驻特权进程。
+- 旧的独立 Hyper-V 验收入口（`tests/release/windows-vm/scripts/New-Environment.ps1`、
+  `run-acceptance.ps1`）是各自独立的外层流程：`GuestLib.ps1` 可以在入口为它们
+  自提升一次；它们不是 `test.py` 的子步骤。`install_smoke` 内调用的安装器冒烟
+  子脚本（`run-installer-smoke.ps1`、`windows_package.ps1 -InstallSmoke`）只断言
+  已提升，绝不自行弹窗。
+- 一次性流程退出（成功、失败或超时）后，其提升进程和临时特权状态必须结束。Windows
+  `scripts/test.py` runner 可以保留一个显式归其所有的提升 **worker** 到该发布/调试
+  会话结束（有界 idle 超时或 `python scripts/test.py --stop-elevated`），这样失败
+  排查修复后的重跑复用同一令牌，不再弹 UAC；这是唯一允许的常驻提升进程，会话结束
+  必须停止，其他提升后台服务不得残留。
+- **按 profile 声明的提权。** `scripts/test.py` 解析所选 Windows profile 变体并检查其 `requires`；只有声明 `admin` 的 profile（当前为 `install_smoke.windows`，组合 `release` 继承）才可使用常驻提升测试 worker。已是管理员时直接运行、绝不启动 worker 或提权；否则复用该 checkout 存活 worker，仅当不存在时调用一次 UAC 启动（`dist/elevated-runner/worker.json`；idle 过期由 `FLASHCLI_ELEVATED_IDLE_MINUTES` 控制，默认 480 分钟），并在失败步骤、修复、重试、后续 profile 和新脚本调用中持续持有同一令牌。用 `python scripts/test.py --stop-elevated` 或 idle 过期停止。worker 写 `dist/elevated-runner/status.json` 和 `dist/elevated-runner/logs/` 下的 UTF-8 请求日志，子步骤绝不 RunAs。只读命令（`--list`、`--list-steps`、`--check-env`、`--timings`）及未声明 `admin`/`root` 的 profile 永不弹窗。严禁按步骤/重试/重跑重复请求权限，自动化流程禁止阻塞式人工确认等待。
 
 ## 5. Profile、平台变体与能力
 
@@ -479,6 +504,9 @@ pytest.importorskip("fastapi")
       `outputs`；完全相同的命令会被去重。
 - [ ] 测试在一次性/隔离环境中运行（临时 home/端口/进程、专用 daemon、一次性 WSL
       发行版/VM），不会修改开发者的真实状态。
+- [ ] Windows 临时环境 E2E 使用 `tests/support/windows_isolation.py`（或等价主机全局隔离，包含 `FLASHCLI_WINDOWS_FLAVOR_PROBE=0`），在已有真实 native/WSL 安装的主机上也能通过。
+- [ ] 测试自有服务器/监听器绑定显式 loopback（`127.0.0.1:0`/`[::1]:0`），不绑定通配地址，不依赖交互式防火墙 Allow。
+- [ ] live/网络测试有 committed 的每请求/每次尝试 timeout 与有界重试预算；preflight 探测外部 endpoint。
 - [ ] 大体积固定资源来自准备好的缓存；会修改资源的流程先复制到一次性环境，不改变
       规范缓存。
 - [ ] 昂贵初始化（venv/工具链/发行版/VM/权重/wheel）被复用或缓存，不会每个测试/每次
@@ -499,7 +527,8 @@ pytest.importorskip("fastapi")
       放在适配器内部而不是被测试绕过？
 - [ ] 环境是否声明在 profile 中，而不是藏在 skip 里？
 - [ ] 状态是否隔离（home、端口、临时目录、进程）？每个会修改状态的流程是否使用
-      一次性环境，且已验证目标是一次性的而不是宿主安装/运行时发行版？
+      一次性环境，且已验证目标是一次性的而不是宿主安装/运行时发行版？Windows 是否隔离了注册表/uninstall、HKCU Run、计划任务、服务、防火墙、WSL 和 PATH（关闭 flavor probe），使宿主已有安装不影响结果？
+- [ ] 测试监听是否为 loopback-only、live 测试是否有界超时、release upload/tag 测试是否只在临时 git sandbox 中运行且不改变真实仓库 refs/tags？
 - [ ] 大体积固定资源是否从缓存复用且不被修改，复制/链接安全并有版本/校验和验证？
 - [ ] 是否复用已准备环境/缓存而不是每个测试/每次运行重建昂贵工具链/venv/发行版/VM/
       权重？是否只重置廉价可变层并有安全的缓存失效路径？
@@ -517,8 +546,7 @@ pytest.importorskip("fastapi")
 - **平台适配器**：共享契约测试注入显式平台值或 fake 适配器（文件系统/路径规则、
   进程控制、权限、包管理器、GPU/ABI 探测），使调用代码在任一宿主上原样运行。只有
   窄范围适配器集成测试才使用真实平台适配器。
-- **live 服务**只放在 `e2e/flashhub`，并且要便宜：只取 index/manifest；只有明确
-  的拉取测试才能下载多 GiB 权重。
+- **live 服务**只放在 `e2e/flashhub`，并且要便宜：只取 index/manifest；只有明确的拉取测试才能下载多 GiB 权重。所有 live 网络测试的每次请求/尝试必须包在 committed timeout 内（禁止无界 `context.Background()`），限制重试次数，并由 runner 的 endpoint preflight 覆盖（跟随 HTTP 重定向）。只有明确外部瞬态失败才允许原命令不带 `--fresh` 重试；endpoint 缺失是快速宿主前提失败，不能拖成 gate 后段卡住。
 - **GPU** 测试使用真实设备；当断言涉及放置、淘汰或 OOM 时，不要用 fake VRAM。
   单元测试可以用 fake allocator 覆盖策略分支。
 - **桌面**测试必须通过 Windows UI Automation 操作真实窗口；UI 行为不接受 mock。
@@ -547,6 +575,8 @@ dist/test-reports/<profile>-<platform>.json  变体、commit、要求、计数�
 dist/test-reports/<profile>.json             所有选中变体的聚合结果
 dist/test-reports/timings.jsonl              每个变体每次运行一行（成功和失败）
 dist/test-state/<base_label>-<platform>.json 该 profile 变体成功的阶段记录（恢复状态）
+dist/test-reports/go-test-<platform>.jsonl   各平台独立的 Go test JSON 流
+dist/test-reports/<label>-go-failure.log     go 阶段失败时的失败详情
 ```
 
 例如 `gate-windows.json`、`gate-linux.json`（WSL 变体带 `"wsl": true`）、
@@ -556,7 +586,7 @@ dist/test-state/<base_label>-<platform>.json 该 profile 变体成功的阶段�
 
 报告记录 `duration_s`、`platform`、`requested_platforms`、`wsl`、`waivers`、
 `steps`（名称、状态、退出码、耗时、声明产物）和 `phases`
-（`dev-bins`、`gofmt`、`pytest`、`go`、cargo 以及每个打包/构建步骤）。失败运行也会写
+（`dev-bins`、`gofmt`、`pytest`、`go`、cargo 以及每个打包/构建步骤；gate profile 还会在 pytest 前运行 `go-compile` 早期阶段，使跨平台 build tag/$GOOS 编译错误快速失败）。runner 日志统一 UTF-8 且按平台隔离，Windows/Linux 不得复用同一个可变 `go-test.jsonl`。Go 阶段失败时报告与 `<label>-go-failure.log` 保留失败输出，不必为了诊断重跑。失败运行也会写
 报告和耗时行，并带上 `failed_phase`，因此慢的坏阶段同样可见；缺能力会写
 `failed_phase: "preflight"` 的 preflight 报告和带耗时的探测表。`pytest` 使用
 `--durations=10`；报告还保留最慢的 10 个 pytest 和 Go 测试，单个慢测试可直接定位，

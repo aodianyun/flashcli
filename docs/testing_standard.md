@@ -342,6 +342,32 @@ only when the test reaches a host-level facility:
    scheduling or a dedicated GPU host/VM; a shared GPU is a declared resource,
    not something temp directories can isolate.
 
+**Windows disposable-state isolation.** Tests that launch the setup/installer
+flavor guard must use `tests/support/windows_isolation.py`
+(`isolated_windows_env(...)`), which redirects `LOCALAPPDATA`/`FLASHCLI_HOME`,
+sets `FLASHCLI_WINDOWS_FLAVOR_PROBE=0`, and sets loopback no-proxy env. This
+prevents an existing host native/WSL install registry record from changing the
+result; native lifecycle and installer guard tests must use this helper rather
+than copying keys. PowerShell-only desktop E2E scripts must set the same
+`FLASHCLI_WINDOWS_FLAVOR_PROBE=0` around their temporary `LOCALAPPDATA` and
+restore it in `finally`. The helper does **not** virtualize HKCU Run/logon
+entries, scheduled tasks, services, firewall rules, WSL distros, or PATH.
+Tests that assert such a host-global write (for example the native lifecycle
+autostart test) must use unique test-owned names, clean up in `finally`, and be
+treated as host-mutating tests: prefer a disposable VM for release evidence or
+explicitly accept cleanup-based isolation. Other temp-state tests that do not
+read flavor guards need only isolate their own temp dirs/env and must not leave
+host-global state behind.
+
+**Test listeners are loopback-only.** Every test-owned server/Agent/HTTP
+listener binds an explicit loopback address such as `127.0.0.1:0` or `[::1]:0`;
+tests must not bind `0.0.0.0`, `[::]`, or `:port` wildcard addresses (and must
+not call port helpers that probe wildcard sockets). This avoids Windows
+Defender Firewall interactive prompts on temporary test binaries; an
+administrator token does not imply automatic firewall consent. A test that
+genuinely exercises LAN/wildcard binding belongs in a disposable clean VM with
+explicit firewall policy, not the default host gate.
+
 Reuse before rebuild:
 
 - Prefer one prepared environment/toolchain/base per session or profile over
@@ -431,6 +457,14 @@ Cleanup is part of the test contract, not best effort:
   invalid if its disposable environment or privileged side effects were not
   fully torn down. An explicit debug "keep" switch may preserve state for a
   human, but must not be the default and is never used for evidence runs.
+- **Release/upload script tests use a git sandbox.** Tests covering
+  `release_go.sh --upload`, tags, or GitHub/Gitee publishing must run in a
+  temporary git repository/clone/worktree (or equivalent copy with its own
+  refs) and stub external `gh`/`curl` commands. They must not create, move, or
+  push tags in the developer's real repository; after each test assert the real
+  repository's `git tag -l` and refs are unchanged and clean up the sandbox.
+  Negative upload/validation tests must fail before any tag creation or upload
+  call is attempted.
 
 ### Elevated flows
 
@@ -447,9 +481,36 @@ When a flow requires elevated privileges (Windows Administrator or Linux root):
   fast with a clear message when run directly non-elevated instead of prompting
   again (for example `tests/release/windows_package.ps1 -InstallSmoke` inside
   `install_smoke`).
-- When the flow exits (success, failure, or timeout), its elevated process and
-  temporary privileged state end; no background elevated service or lingering
-  privileged process may remain.
+- The legacy standalone Hyper-V harness entry points
+  (`tests/release/windows-vm/scripts/New-Environment.ps1`, `run-acceptance.ps1`)
+  are their own outer flows: `GuestLib.ps1` may self-elevate those entry
+  scripts once at entry. They are not children of `test.py`. Installer-smoke
+  children invoked inside `install_smoke` (`run-installer-smoke.ps1`,
+  `windows_package.ps1 -InstallSmoke`) only assert elevation and never prompt.
+- When a one-shot flow exits (success, failure, or timeout), its elevated
+  process and temporary privileged state end. The Windows `scripts/test.py`
+  runner may keep one explicitly-owned elevated **worker** alive for its
+  release/debug session (bounded idle expiry or `python scripts/test.py
+  --stop-elevated`) so reruns after diagnosing/fixing a failure reuse the same
+  token without another UAC prompt; this is the only allowed long-lived elevated
+  process and must be stopped when the session is finished. No other background
+  elevated service may remain.
+- **Profile-declared elevation.** `scripts/test.py` resolves the selected
+  Windows profile variants and checks their `requires`; a profile declaring
+  `admin` (currently `install_smoke.windows`; composed `release` inherits it)
+  is the only kind that may use the persistent elevated test worker. If the
+  caller is already elevated, `test.py` runs directly and never starts a worker
+  or prompts. Otherwise it reuses a live worker for this checkout or starts one
+  with UAC exactly once (`dist/elevated-runner/worker.json`; idle expiry is
+  `FLASHCLI_ELEVATED_IDLE_MINUTES`, default 480) and holds that token across
+  failed steps, fixes, retries, later profiles and new script invocations. Stop
+  it with `python scripts/test.py --stop-elevated` or idle expiry. The worker
+  writes `dist/elevated-runner/status.json` and UTF-8 request logs under
+  `dist/elevated-runner/logs/`; child steps never invoke RunAs. Read-only
+  commands (`--list`, `--list-steps`, `--check-env`, `--timings`) and profiles
+  without `admin`/`root` requirements never prompt. Never re-request elevation
+  per step/retry/rerun or use a blocking human-confirmation wait in the
+  automated flow.
 
 ## 5. Profiles, platform variants, and capabilities
 
@@ -595,6 +656,13 @@ Instead:
 - [ ] The test runs in a disposable/isolated environment (temp home/port/process,
       dedicated daemon, disposable WSL distro/VM) and cannot modify the
       developer's live state.
+- [ ] Windows temp-state E2E uses `tests/support/windows_isolation.py` (or sets
+      equivalent host-global isolation including `FLASHCLI_WINDOWS_FLAVOR_PROBE=0`)
+      and passes on a host with an existing real native/WSL installation.
+- [ ] Test-owned servers/listeners bind explicit loopback (`127.0.0.1:0`/
+      `[::1]:0`), never wildcard, and do not depend on interactive firewall Allow.
+- [ ] Live/network tests have committed per-request/attempt timeouts and bounded
+      retry budgets; external endpoints are probed by preflight.
 - [ ] Large fixed resources come from a prepared cache; mutating flows copy
       them into the disposable environment instead of changing the cache.
 - [ ] Expensive setup (venv/toolchain/distro/VM/weights/wheels) is reused or
@@ -620,7 +688,13 @@ Instead:
 - [ ] Is the environment declared in a profile instead of hidden in a skip?
 - [ ] Is state isolated (home, ports, temp dirs, processes)? Is a disposable
       environment used for every mutating flow, and is the target verified
-      disposable instead of a host install/runtime distro?
+      disposable instead of a host install/runtime distro? For Windows, are
+      registry/uninstall, HKCU Run, scheduled tasks, services, firewall, WSL and
+      PATH state isolated (flavor probe disabled) so previous host installs do
+      not affect results?
+- [ ] Are test listeners loopback-only, live tests timeout-bounded, and
+      release upload/tag tests executed only in a temporary git sandbox that
+      leaves the real repository refs/tags unchanged?
 - [ ] Are large fixed resources reused from a prepared cache without mutation,
       with copy/link-safe handling and version/checksum validation?
 - [ ] Does the test reuse prepared environments/caches instead of rebuilding
@@ -643,7 +717,13 @@ Instead:
   package manager, GPU/ABI probe) so the caller code runs unchanged on either
   host. Use real platform adapters only in narrow adapter integration tests.
 - **Live services** belong in `e2e/flashhub` and must be cheap: index/manifest
-  fetch, no multi-GiB download unless the test is explicitly a pull test.
+  fetch, no multi-GiB download unless the test is explicitly a pull test. Every
+  live network test must wrap each request/attempt in a committed timeout
+  (never an unbounded `context.Background()`), limit retries, and be covered by
+  the runner's endpoint preflight (including HTTP redirects). Only an explicit
+  external transient failure may be retried with the same command without
+  `--fresh`; a missing endpoint is a fast host-prerequisite failure, not a late
+  gate hang.
 - **GPU** tests use the real device; do not model VRAM with a fake when the
   claim is about placement, eviction, or OOM behavior. Unit tests may use a fake
   allocator for policy branches.
@@ -680,6 +760,8 @@ dist/test-reports/<profile>-<platform>.json  variant, commit, requirements, coun
 dist/test-reports/<profile>.json             aggregate result for all selected variants
 dist/test-reports/timings.jsonl              one line per variant run (successes and failures)
 dist/test-state/<base_label>-<platform>.json successful phase records for that profile variant
+dist/test-reports/go-test-<platform>.jsonl   per-platform Go test JSON stream
+dist/test-reports/<label>-go-failure.log     Go failure detail when a go phase fails
 ```
 
 Examples: `gate-windows.json`, `gate-linux.json` (with `"wsl": true` for the
@@ -691,7 +773,11 @@ skipped block names).
 Each report records `duration_s`, `platform`, `requested_platforms`, `wsl`,
 `waivers`, a `steps` array (name, status, exit, duration, declared outputs), and a
 `phases` array (`dev-bins`, `gofmt`, `pytest`, `go`, cargo, and every
-package/build step). A failed run still writes
+package/build step; gate profiles also run an early `go-compile` phase before
+pytest so cross-platform build-tag/$GOOS compile errors fail fast). All runner
+logs are UTF-8 and per-platform: never reuse one mutable `go-test.jsonl` across
+Windows/Linux runs. On a failed Go phase keep the failure output in the report
+and its `<label>-go-failure.log` so diagnosis does not require a rerun. A failed run still writes
 its report and timing line, with `failed_phase`, so a slow broken phase is
 visible too; a missing capability writes a preflight report with
 `failed_phase: "preflight"` and the timed probe table. `pytest` runs with
