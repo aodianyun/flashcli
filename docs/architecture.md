@@ -381,6 +381,18 @@ sha256 verification into `~/.flashcli/tools/uv/<version>/`.
 - `uv venv --python <base> --seed` creates the venv; `uv pip install --python …`
   installs `flashcli-bundle[infer]`, torch, and manifest deps. Protocol upgrades
   and CUDA userland installs go through the same installer.
+- Installer commands with host-rendered output (non-quiet foreground
+  `run`/`serve`, the CLI `pull` renderer, and flashserver/desktop jobs) run
+  through a pseudo-terminal so uv emits byte/percentage progress even though
+  its output is captured by `lineWriter`. Linux uses `script(1)` and Windows
+  uses ConPTY. uv's wide multi-package progress table is aggregated into one
+  short summary line with package count, bytes and percent. A foreground
+  terminal updates that line in place (it never echoes the raw uv table) and
+  repaints it once per second with host-measured elapsed seconds even while uv
+  is quiet between frames (for example while unpacking a large wheel);
+  sinks, redirected output and non-interactive logs receive sparse milestones.
+  Quiet commands without a job and hosts where ConPTY is unavailable keep the
+  normal pipe path with summary lines.
 - `UV_CACHE_DIR` defaults to `~/.flashcli/cache/uv` (same filesystem as
   `runtimes/`, so uv **hardlinks** shared wheels and the heavy torch/CUDA layer
   is stored once); `UV_LINK_MODE=hardlink` is set on Unix and omitted on Windows.

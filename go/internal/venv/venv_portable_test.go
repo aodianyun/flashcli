@@ -7,9 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/manifest"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
@@ -142,7 +145,7 @@ func TestCleanProgressLine(t *testing.T) {
 	}
 }
 
-func TestLineWriterThrottlesProgressMilestones(t *testing.T) {
+func TestLineWriterReportsAggregateProgressMilestones(t *testing.T) {
 	var updates []string
 	ctx := progress.WithSink(context.Background(), func(u progress.Update) {
 		updates = append(updates, u.Detail)
@@ -153,20 +156,253 @@ func TestLineWriterThrottlesProgressMilestones(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("nvidia-cudnn-cu13 100.00 MiB/620.82 MiB") // first line emits
-	write("nvidia-cudnn-cu13 104.51 MiB/620.82 MiB") // same package, <10% later
-	write("nvidia-cudnn-cu13 118.19 MiB/620.82 MiB") // still suppressed
-	write("nvidia-cudnn-cu13 200.00 MiB/620.82 MiB") // +10% milestone emits
-	write("torch 50.00 MiB/700.00 MiB")              // package change emits
+	write("nvidia-cudnn-cu13 100.00 MiB/620.82 MiB")                            // first aggregate frame emits
+	write("nvidia-cudnn-cu13 104.51 MiB/620.82 MiB")                            // <10% later: suppressed
+	write("nvidia-cudnn-cu13 118.19 MiB/620.82 MiB")                            // still suppressed
+	write("nvidia-cudnn-cu13 200.00 MiB/620.82 MiB")                            // +10% milestone emits
+	write("nvidia-cudnn-cu13 280.00 MiB/620.82 MiB")                            // next milestone emits
+	write("nvidia-cudnn-cu13 280.00 MiB/620.82 MiB torch 50.00 MiB/700.00 MiB") // active new package lowers overall %, emits once
 	w.Flush()
-	if len(updates) < 3 {
+	if len(updates) != 4 {
 		t.Fatalf("updates = %v", updates)
 	}
-	if len(updates) > 4 {
-		t.Fatalf("progress flooded updates: %v", updates)
-	}
-	if !strings.Contains(updates[0], "16%") || !strings.Contains(updates[1], "32%") || !strings.Contains(updates[2], "torch") {
+	if !strings.Contains(updates[0], "16%") || !strings.Contains(updates[1], "32%") ||
+		!strings.Contains(updates[2], "45%") || !strings.Contains(updates[3], "25%") {
 		t.Fatalf("milestone updates = %v", updates)
+	}
+	for _, update := range updates {
+		if !strings.HasPrefix(update, "Preparing packages...") || strings.Contains(update, "nvidia-cudnn-cu13") || strings.Contains(update, "torch") {
+			t.Fatalf("raw uv package table leaked into update: %q", update)
+		}
+	}
+}
+
+func TestLineWriterAggregatesWideMultiPackageFrame(t *testing.T) {
+	var updates []string
+	ctx := progress.WithSink(context.Background(), func(u progress.Update) {
+		updates = append(updates, u.Detail)
+	})
+	w := &lineWriter{ctx: ctx, tail: &tailWriter{}}
+	// Representative uv 0.14 frame: many concurrent packages are redrawn as one
+	// long table. Host output is one concise aggregate line, not that table.
+	frame := "Preparing packages... (14/23) " +
+		"nvidia-cudnn-cu13 ----- 100.00 MiB/200.00 MiB " +
+		"torch ----- 200.00 MiB/800.00 MiB 100%"
+	if _, err := w.Write([]byte(frame + "\r")); err != nil {
+		t.Fatal(err)
+	}
+	w.Flush()
+	if len(updates) != 1 {
+		t.Fatalf("updates = %v", updates)
+	}
+	got := updates[0]
+	for _, want := range []string{"Preparing packages... 14/23", "61%", "300.0 MiB/1000.0 MiB"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("aggregate %q missing %q", got, want)
+		}
+	}
+	for _, raw := range []string{"nvidia-cudnn-cu13", "torch", "-----"} {
+		if strings.Contains(got, raw) {
+			t.Fatalf("aggregate leaked raw table token %q: %q", raw, got)
+		}
+	}
+}
+
+func TestLineWriterUpdatesForegroundProgressInPlace(t *testing.T) {
+	var out strings.Builder
+	w := &lineWriter{ctx: context.Background(), out: &out, live: true, tail: &tailWriter{}}
+	for _, frame := range []string{
+		"Preparing packages... (0/1) idna ----- 0 B/100.00 MiB\r",
+		"Preparing packages... (0/1) idna ----- 25.00 MiB/100.00 MiB\r",
+		"Preparing packages... (0/1) idna ----- 100.00 MiB/100.00 MiB\r",
+		"Prepared 1 package in 1.0s\r",
+	} {
+		if _, err := w.Write([]byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Flush()
+	text := out.String()
+	if !strings.Contains(text, "\r\x1b[KPreparing packages...") {
+		t.Fatalf("foreground progress did not use in-place carriage return: %q", text)
+	}
+	if strings.Contains(text, "idna") || strings.Contains(text, "-----") {
+		t.Fatalf("raw per-package table was printed instead of aggregate progress: %q", text)
+	}
+	if strings.Count(text, "Preparing packages...") > 3 {
+		t.Fatalf("foreground progress flooded lines: %q", text)
+	}
+	if !strings.Contains(text, "100%") {
+		t.Fatalf("final in-place progress did not reach 100%%: %q", text)
+	}
+}
+
+type lockedOutput struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (o *lockedOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.b.Write(p)
+}
+
+func (o *lockedOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.b.String()
+}
+
+func TestLineWriterHeartbeatUpdatesDuringQuietProgress(t *testing.T) {
+	oldInterval := progressHeartbeatInterval
+	progressHeartbeatInterval = 10 * time.Millisecond
+	defer func() { progressHeartbeatInterval = oldInterval }()
+
+	out := &lockedOutput{}
+	w := &lineWriter{ctx: context.Background(), out: out, live: true, tail: &tailWriter{}}
+	if _, err := w.Write([]byte("Preparing packages... (0/2) alpha ----- 100.00 KiB/100.00 KiB\r")); err != nil {
+		t.Fatal(err)
+	}
+	// Make elapsed visible immediately without waiting a real second.
+	w.mu.Lock()
+	w.packageStartedAt = time.Now().Add(-65 * time.Second)
+	w.mu.Unlock()
+	deadline := time.Now().Add(time.Second)
+	for {
+		text := out.String()
+		if strings.Contains(text, "KiB · 65s") || strings.Contains(text, "KiB · 66s") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no heartbeat painted during quiet uv output: %q", text)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if strings.Contains(out.String(), "alpha") {
+		t.Fatalf("heartbeat echoed raw uv package table: %q", out.String())
+	}
+	w.Flush()
+	afterFlush := out.String()
+	time.Sleep(30 * time.Millisecond)
+	if got := out.String(); got != afterFlush {
+		t.Fatalf("heartbeat kept writing after Flush: before=%q after=%q", afterFlush, got)
+	}
+}
+
+func TestMultiPackageProgressDoesNotFinishBeforePrepared(t *testing.T) {
+	var updates []string
+	ctx := progress.WithSink(context.Background(), func(u progress.Update) {
+		updates = append(updates, u.Detail)
+	})
+	w := &lineWriter{ctx: ctx, tail: &tailWriter{}}
+	for _, frame := range []string{
+		"Preparing packages... (0/2) alpha ----- 100.00 KiB/100.00 KiB\r",
+		"Preparing packages... (0/2) alpha ----- 100.00 KiB/100.00 KiB beta ----- 0 B/100.00 KiB\r",
+		"Prepared 2 packages in 1.0s\r",
+	} {
+		if _, err := w.Write([]byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Flush()
+	if !strings.Contains(updates[0], "0/2") || !strings.Contains(updates[0], "· 0%") || strings.Contains(updates[0], "100%") {
+		t.Fatalf("partial byte aggregate claimed completion: %q", updates[0])
+	}
+	if !strings.Contains(updates[1], "2/2") || !strings.Contains(updates[1], "100%") {
+		t.Fatalf("final summary = %q", updates[1])
+	}
+	if updates[len(updates)-1] != "Prepared 2 packages in 1.0s" {
+		t.Fatalf("normal Prepared line lost: %v", updates)
+	}
+}
+
+func TestLineWriterShortensUserHomePaths(t *testing.T) {
+	home := paths.UserHome()
+	if home == "" || home == "." || home == string(filepath.Separator) {
+		t.Fatalf("test environment has no usable user home: %q", home)
+	}
+	var updates []string
+	ctx := progress.WithSink(context.Background(), func(u progress.Update) {
+		updates = append(updates, u.Detail)
+	})
+	w := &lineWriter{ctx: ctx, tail: &tailWriter{}}
+	dir := filepath.Join(home, "runtimes", "demo", "venv")
+	if _, err := w.Write([]byte("venv: creating " + dir + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	w.Flush()
+	if len(updates) != 1 || !strings.HasPrefix(updates[0], "venv: creating ~") || strings.Contains(updates[0], home) {
+		t.Fatalf("updates = %q, home = %q", updates, home)
+	}
+}
+
+func TestLineWriterSplitsConPTYCursorFrames(t *testing.T) {
+	var updates []string
+	ctx := progress.WithSink(context.Background(), func(u progress.Update) {
+		updates = append(updates, u.Detail)
+	})
+	w := &lineWriter{ctx: ctx, tail: &tailWriter{}}
+	// ConPTY repaints the same progress rows using absolute cursor positions
+	// rather than CR between frames. Both repaint boundaries must reach the
+	// aggregate parser/throttler as separate frames.
+	raw := "\x1b[3;1H⠸ Preparing packages... (0/2) idna ----- 16.00 KiB/69.34 KiB\x1b[4;240H" +
+		"\x1b[3;1H⠹ Preparing packages... (1/2) idna ----- 52.00 KiB/69.34 KiB\x1b[?25h\x1b[4;240H"
+	if _, err := w.Write([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	w.Flush()
+	all := strings.Join(updates, "\n")
+	if !strings.Contains(all, "Preparing packages...") || !strings.Contains(all, "0/2 · 0%") || !strings.Contains(all, "1/2 · 50%") {
+		t.Fatalf("cursor-position frames were not split/throttled: %v", updates)
+	}
+	if strings.ContainsAny(all, "\x1b[]⠸⠹") || strings.Contains(all, "-----") {
+		t.Fatalf("terminal decoration leaked: %q", all)
+	}
+}
+
+func TestCleanLineStripsOSCTitle(t *testing.T) {
+	line := cleanLine("Using Python 3.12\x1b]0;C:\\Users\\demo\\uv.exe\x07 environment")
+	if line != "Using Python 3.12 environment" {
+		t.Fatalf("line = %q", line)
+	}
+}
+
+func TestLineWriterDeduplicatesSpinnerFrames(t *testing.T) {
+	var updates []string
+	ctx := progress.WithSink(context.Background(), func(u progress.Update) {
+		updates = append(updates, u.Detail)
+	})
+	w := &lineWriter{ctx: ctx, tail: &tailWriter{}}
+	for _, spinner := range []string{"⠋", "⠹", "⠸", "⠴"} {
+		if _, err := w.Write([]byte(spinner + " Resolving dependencies...\r")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Flush()
+	if len(updates) != 1 || updates[0] != "Resolving dependencies..." {
+		t.Fatalf("duplicate spinner frames leaked: %v", updates)
+	}
+}
+
+func TestInstallerOutputCaptureIncludesForegroundRuns(t *testing.T) {
+	cases := []struct {
+		name    string
+		stdio   bool
+		hasSink bool
+		want    bool
+	}{
+		{name: "foreground run", stdio: true, want: true},
+		{name: "pull renderer", hasSink: true, want: true},
+		{name: "desktop or server job", stdio: true, hasSink: true, want: true},
+		{name: "quiet without job", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := installerOutputCaptured(tc.stdio, tc.hasSink); got != tc.want {
+				t.Fatalf("installerOutputCaptured(%v, %v) = %v, want %v", tc.stdio, tc.hasSink, got, tc.want)
+			}
+		})
 	}
 }
 
