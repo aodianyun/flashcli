@@ -7,7 +7,10 @@
 One install, one bundle ref — flashcli resolves the right native runtime for your GPU, fetches a versioned **Model Bundle** from FlashHub, installs its Python dependencies, caches weights, and runs **`run`** (inference) or **`serve`** (OpenAI/Anthropic-compatible HTTP) without hand-wiring FlashRT, CUDA tags, or pip matrices.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install.sh | sh
+# Linux: default
+curl -fsSL https://cli.flashhub.top/flashcli/install | sh
+# Linux: Mainland China mirror
+curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
 flashcli doctor
 flashcli run flashcli-bundle/<name>:<version>
 ```
@@ -43,6 +46,8 @@ Full history: `git log`.
 The standalone CLI installer uses one URL and selects the native script by
 platform (the company Nginx endpoint serves `install.ps1` / `install.sh`):
 
+Default (global sources):
+
 ```powershell
 # Windows PowerShell
 irm https://cli.flashhub.top/flashcli/install | iex
@@ -53,6 +58,24 @@ irm https://cli.flashhub.top/flashcli/install | iex
 curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 ```
 
+Mainland China mirror (official Gitee script and release source):
+
+```powershell
+# Windows PowerShell (Mainland China mirror)
+& ([scriptblock]::Create((irm https://gitee.com/aodiansoft/flashcli/raw/main/install.ps1))) -Mirror
+```
+
+```bash
+# Linux (Mainland China mirror)
+curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
+```
+
+The mirror commands fetch the official installer script from Gitee and prefer
+Gitee for release assets, then persist `mirror.env` in the install root so
+later downloads (pip, Hugging Face, GitHub tools, releases) use domestic
+mirrors. Do not pass `-Mirror`/`--mirror` with the default commands; the flags
+are not needed for the default global sources.
+
 It downloads `flashcli-<os>-<arch>`, the versioned `flashcli_bundle-*.whl`, and
 `sha256sums.txt`, verifies sha256, and installs one root directory: `<root>/bin`
 holds the binary, wheel, and standalone marker while model data lives under the
@@ -61,8 +84,8 @@ on Linux. `-InstallDir`/`-HomeDir` (Windows) and `--dir`/`--home` (Linux) are
 optional. Only the standalone CLI is added to PATH. Use `flashcli uninstall` to
 remove the program (keeping data) or `flashcli purge` to remove program and
 data; both ask for interactive confirmation by default, and `-y`/`--yes` skips
-the prompt for non-interactive use. `--mirror` selects the Gitee mirror; Linux
-also keeps `--from-source`.
+the prompt for non-interactive use. `-Mirror`/`--mirror` selects the Gitee
+mirror; Linux also keeps `--from-source`.
 Legacy releases without a wheel fall back to the previous `install.env` git
 source.
 
