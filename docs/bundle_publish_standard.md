@@ -579,6 +579,7 @@ Host-provided flags such as `--checkpoint`, `--host`, and `--port` are not decla
 |----------|----------|-------------|
 | `runtime` | conditional | Relative path to a shared runtime directory; optional for pure-Python/CPU environments and required for native entries |
 | `match` | fallback only | Multi-dimensional fallback selector (`os`, `arch`, `python_abi`, optional `vendor`, `sm`, `cuda`, `gfx`/`rocm`, or the generic `accel`/`runtime`) |
+| `default` | no | Boolean. The single environment used when no exact key, explicit `match`, or compatible loose runtime matches. At most one environment may be `true`; zero is valid for existing bundles |
 | `entry` | no | Platform-specific entry override |
 | `python_abi` | no | Platform Python ABI override |
 | `python_dependencies` | no | Full replacement of defaults |
@@ -620,6 +621,8 @@ An entry without `match` is an exact env key. Multiple exact env keys may point 
 - More match dimensions = higher priority. No `priority` field.
 - Two fallbacks with the same specificity that can match the same host are invalid and MUST fail `bundle validate`/`pack`.
 - Mutually exclusive fallbacks (e.g. `vendor: nvidia` vs `vendor: amd`) are allowed.
+- A final fallback may set `"default": true` on one complete environment (for example `"portable-linux-py312": {"runtime": "runtime/portable-linux-py312", "default": true}`). It is used only after exact matching, explicit `match`, and the compatible loose match all fail; the selected default applies its full environment overlay. An `FLASHCLI_RUNTIME_ENV_KEY` override must name a declared environment, and an ambiguous match still fails rather than silently using the default. Zero defaults is valid; more than one `default: true`, or a non-boolean value, MUST fail `bundle validate`/`pack`.
+- Legacy format_version 3 flattened `runtime` maps keep accepting `"env_key": "runtime/path"`; they may also use `"env_key": {"path": "runtime/path", "default": true}` for the same single-default fallback semantics.
 - `runtime` may be omitted for a CPU fallback.
 - AMD fallbacks use `vendor: amd` plus `gfx` (for example `gfx1151`) and `rocm` (for example `102`). A loose match never crosses vendors or gfx architectures.
 - `vendor: cpu` on a non-CPU runtime cell is a **legacy compatibility workaround** from the first AMD bundles. New bundles MUST use the exact `gfx...-rocm...` key or an AMD-specific `match` block; `bundle validate` warns for the legacy form, and packagers must not use it for new bundles.

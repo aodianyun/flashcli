@@ -150,7 +150,7 @@ Native-only bundles (`defaults.entry.kind = native-abi|native-exec`) omit `run.p
 
 - `defaults` and `environments` are required. Entry may be defined in `defaults.entry` or per environment under `environments.<key>.entry`.
 - `runtime` is required for native environments; Python/CPU environments may omit it.
-- Multiple environments may point to the same runtime directory. Fallback entries use `match` (no `priority`); equal-specificity overlapping fallbacks fail `bundle validate`.
+- Multiple environments may point to the same runtime directory. Fallback entries use `match` (no `priority`); equal-specificity overlapping fallbacks fail `bundle validate`. One complete environment may additionally declare `"default": true` as the final fallback when nothing matches; zero or one default is valid, and multiple defaults fail validation.
 - `protocol_version` must equal the installed `flashcli-bundle` `PROTOCOL_VERSION` (currently **1**).
 - One bundle = one model + one implementation. Do not use `variants`, `backends`, or `entries`; split bundles instead.
 - `run_options` / `serve_options` are the single source of CLI flags + defaults; read them via `run_option_defaults()` — never hardcode.

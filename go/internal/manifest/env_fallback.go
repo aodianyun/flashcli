@@ -37,8 +37,18 @@ func (m *Manifest) RuntimeCudaTag(envKey string) string {
 // ResolveEnvKey resolves an exact v4 environment first, then explicit fallback
 // match blocks. v3 keeps the legacy resolver.
 func (m *Manifest) ResolveEnvKey(hostKey string) (string, error) {
+	defaultKey, err := m.DefaultRuntimeKey()
+	if err != nil {
+		return "", err
+	}
 	if m.FormatVersion < FormatVersionV4 {
-		key := preflight.ResolveRuntimeEnvKey(m.RuntimeMap(), hostKey)
+		key, err := preflight.ResolveRuntimeEnvKeyChecked(m.RuntimeMap(), hostKey)
+		if err != nil {
+			return "", err
+		}
+		if key == "" {
+			key = defaultKey
+		}
 		if key == "" {
 			return "", fmt.Errorf("bundle %q has no runtime environment for host %q", m.Name, hostKey)
 		}
@@ -48,7 +58,7 @@ func (m *Manifest) ResolveEnvKey(hostKey string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return preflight.ResolveEnvironment(m.EnvironmentKeys(), m.EnvironmentMatches(), host, os.Getenv("FLASHCLI_RUNTIME_ENV_KEY"))
+	return preflight.ResolveEnvironmentWithDefault(m.EnvironmentKeys(), m.EnvironmentMatches(), host, os.Getenv("FLASHCLI_RUNTIME_ENV_KEY"), defaultKey)
 }
 
 func validateEnvironmentFallbacks(envs map[string]map[string]any) error {
