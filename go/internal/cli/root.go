@@ -70,23 +70,7 @@ func doctorCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(out).Encode(report)
 			}
-			failed := false
-			for _, c := range report.Checks {
-				mark := "[ok]"
-				if !c.OK {
-					mark = "[--]"
-					if !c.Optional {
-						failed = true
-					}
-				}
-				fmt.Fprintf(out, "%s %-12s %s\n", mark, c.Name, c.Detail)
-			}
-			if report.Home != "" {
-				fmt.Fprintf(out, "[ok] %-12s %s\n", "home", report.Home)
-			}
-			if report.FlashcliHome != "" {
-				fmt.Fprintf(out, "[ok] %-12s %s\n", "flashcli-home", report.FlashcliHome)
-			}
+			failed := writeDoctorReport(out, report)
 			for _, line := range mirror.StatusLines() {
 				fmt.Fprintln(out, line)
 			}
@@ -101,6 +85,30 @@ func doctorCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit machine-readable JSON (vendor, accel, runtime_tag, env_key)")
 	cmd.Flags().StringVar(&pythonABI, "python-abi", "", "Override the python_abi suffix for env_key (for example 310)")
 	return cmd
+}
+
+// writeDoctorReport renders the human-readable report. Structured callers use
+// doctor --json so they retain the absolute display anchors; human output uses
+// the same home abbreviation as the rest of the CLI.
+func writeDoctorReport(out interface{ Write([]byte) (int, error) }, report doctor.Report) bool {
+	failed := false
+	for _, c := range report.Checks {
+		mark := "[ok]"
+		if !c.OK {
+			mark = "[--]"
+			if !c.Optional {
+				failed = true
+			}
+		}
+		fmt.Fprintf(out, "%s %-12s %s\n", mark, c.Name, c.Detail)
+	}
+	if report.Home != "" {
+		fmt.Fprintf(out, "[ok] %-12s %s\n", "home", paths.Display(report.Home))
+	}
+	if report.FlashcliHome != "" {
+		fmt.Fprintf(out, "[ok] %-12s %s\n", "flashcli-home", paths.Display(report.FlashcliHome))
+	}
+	return failed
 }
 
 type validateResult struct {
@@ -167,7 +175,7 @@ func bundleValidateCmd() *cobra.Command {
 				blob, _ := json.MarshalIndent(validateResult{OK: ok, Bundle: path, Errors: errs, Warnings: warnings}, "", "  ")
 				fmt.Fprintln(cmd.OutOrStdout(), string(blob))
 			} else if ok {
-				fmt.Fprintf(cmd.OutOrStdout(), "[ok] bundle: %s\n", path)
+				fmt.Fprintf(cmd.OutOrStdout(), "[ok] bundle: %s\n", paths.Display(path))
 				for _, w := range warnings {
 					fmt.Fprintf(cmd.OutOrStderr(), "[!] %s\n", w)
 				}

@@ -59,6 +59,22 @@ func TestModelsShowLocal(t *testing.T) {
 	}
 }
 
+func TestBundleValidateHumanOutputAbbreviatesHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("FLASHCLI_HOME", home)
+	bundle := filepath.Join(home, "demo")
+	writeServeValidateBundle(t, bundle, "class ServeEngine:\n    pass\n", []string{"openai.chat"}, 1)
+	out := cliOutput(t, "bundle", "validate", bundle, "--skip-abi-probe", "--skip-static-serve")
+	if want := "[ok] bundle: " + paths.Display(bundle); !strings.Contains(out, want) {
+		t.Fatalf("missing abbreviated bundle path %q:\n%s", want, out)
+	}
+	if strings.Contains(out, bundle) {
+		t.Fatalf("human validation output leaked the absolute home path:\n%s", out)
+	}
+}
+
 func writeRuntimeMarker(t *testing.T, id, preset string) string {
 	t.Helper()
 	dir := filepath.Join(paths.Runtimes(), id)
