@@ -3195,6 +3195,7 @@ impl App {
         let mut logs_request = None;
         let mut use_request: Option<ModelRow> = None;
         let list_height = ui.available_height().max(220.0);
+        let row_height = local_row_height(ui);
         TableBuilder::new(ui)
             .striped(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
@@ -3203,7 +3204,7 @@ impl App {
             .column(Column::exact(74.0))
             .column(Column::exact(82.0))
             .column(Column::exact(104.0))
-            .column(Column::exact(84.0))
+            .column(Column::exact(LOCAL_TOTAL_COLUMN_WIDTH))
             .column(Column::exact(64.0))
             .column(Column::exact(120.0))
             .max_scroll_height(list_height)
@@ -3225,7 +3226,7 @@ impl App {
             })
             .body(|mut body| {
                 for m in &self.models {
-                    body.row(46.0, |mut row| {
+                    body.row(row_height, |mut row| {
                         row.col(|ui| {
                             let mut checked = selected.contains(&m.name);
                             let response =
@@ -3242,32 +3243,9 @@ impl App {
                             }
                         });
                         row.col(|ui| {
-                            let title = m.name.clone();
-                            ui.vertical(|ui| {
-                                let response = ui
-                                    .add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&title).monospace(),
-                                        )
-                                        .truncate()
-                                        .sense(egui::Sense::click()),
-                                    )
-                                    .on_hover_text(format!(
-                                        "模型 ID: {}\nBundle ref: {}",
-                                        m.name, m.bundle_ref
-                                    ));
-                                if response.clicked() {
-                                    detail_request = Some(m.clone());
-                                }
-                                if !m.bundle_ref.is_empty() && m.bundle_ref != m.name {
-                                    ui.label(
-                                        egui::RichText::new(&m.bundle_ref)
-                                            .monospace()
-                                            .weak()
-                                            .small(),
-                                    );
-                                }
-                            });
+                            if model_name_cell(ui, m) {
+                                detail_request = Some(m.clone());
+                            }
                         });
                         row.col(|ui| {
                             size_cell(ui, m.bundle_ready, m.bundle_bytes);
@@ -3279,21 +3257,7 @@ impl App {
                             weights_cell(ui, m, shared_weights.contains(m.weights_key.as_str()));
                         });
                         row.col(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(fmt_bytes(m.total_bytes()));
-                                if m.runtime_cache_over_capacity {
-                                    ui.label(
-                                        egui::RichText::new("运行时缓存超限")
-                                            .color(red(ui))
-                                            .small(),
-                                    )
-                                    .on_hover_text(format!(
-                                        "运行时缓存 {} / 声明容量 {}",
-                                        fmt_bytes(m.runtime_cache_bytes),
-                                        fmt_bytes(m.runtime_cache_capacity_bytes)
-                                    ));
-                                }
-                            });
+                            total_cell(ui, m);
                         });
                         row.col(|ui| {
                             ui.label(egui::RichText::new(m.status()).color(m.status_color(ui)))
@@ -3504,6 +3468,11 @@ impl App {
         }
 
         let list_height = ui.available_height().max(220.0);
+        let row_heights: Vec<f32> = self
+            .hub_repos
+            .iter()
+            .map(|r| hub_row_height(ui, r))
+            .collect();
         let mut preload_request: Option<(String, Option<String>)> = None;
         let mut unload_request: Option<String> = None;
         let mut copied_name: Option<String> = None;
@@ -3513,7 +3482,7 @@ impl App {
             .striped(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::remainder())
-            .column(Column::exact(160.0))
+            .column(Column::exact(HUB_VERSION_COLUMN_WIDTH))
             .column(Column::exact(160.0))
             .column(Column::exact(260.0))
             .max_scroll_height(list_height)
@@ -3525,8 +3494,8 @@ impl App {
                 }
             })
             .body(|mut body| {
-                for r in &self.hub_repos {
-                    body.row(50.0, |mut row| {
+                for (r, row_height) in self.hub_repos.iter().zip(row_heights) {
+                    body.row(row_height, |mut row| {
                         row.col(|ui| {
                             let label = if r.model_name.is_empty() {
                                 format!("{}/{}", r.namespace, r.name)
@@ -3547,34 +3516,7 @@ impl App {
                             ui.label(egui::RichText::new(r.tags.join(" ")).small());
                         });
                         row.col(|ui| {
-                            ui.vertical(|ui| {
-                                if r.version.is_empty() {
-                                    if r.versions > 0 {
-                                        ui.monospace(format!("{} 个版本", r.versions));
-                                    } else {
-                                        ui.monospace("—");
-                                    }
-                                } else {
-                                    ui.monospace(&r.version);
-                                    ui.label(
-                                        egui::RichText::new(format!("共 {} 个版本", r.versions))
-                                            .weak()
-                                            .small(),
-                                    );
-                                }
-                                let mut meta: Vec<String> = Vec::new();
-                                if r.downloads > 0 {
-                                    meta.push(format!("{} 次下载", r.downloads));
-                                }
-                                if !r.updated.is_empty() {
-                                    meta.push(format!("更新 {}", r.updated));
-                                }
-                                if !meta.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new(meta.join(" · ")).weak().small(),
-                                    );
-                                }
-                            });
+                            hub_version_cell(ui, r);
                         });
                         row.col(|ui| {
                             let copy_name = if r.model_name.is_empty() {
@@ -3582,7 +3524,7 @@ impl App {
                             } else {
                                 r.model_name.clone()
                             };
-                            ui.horizontal(|ui| {
+                            centered_action_row(ui, |ui| {
                                 let copy_id = format!(
                                     "copy-hub-model-{}-{}-{}",
                                     r.namespace, r.name, r.version
@@ -7122,6 +7064,262 @@ fn size_text(ready: bool, bytes: f64) -> String {
     }
 }
 
+/// Height of a top-down stack of text lines, including the spacing between
+/// them. The heights are measured from the same galleys the cell renders
+/// (see [`label_layout_height`]), so the block is sized exactly as laid out.
+fn stacked_lines_height(ui: &egui::Ui, line_heights: &[f32]) -> f32 {
+    let spacing = ui.spacing().item_spacing.y;
+    line_heights.iter().sum::<f32>() + spacing * line_heights.len().saturating_sub(1) as f32
+}
+
+/// Lay out a top-down block of text lines centered inside a table cell.
+///
+/// Table cells use `Layout::left_to_right(Align::Center)`, which centers leaf
+/// widgets but not nested `Ui`s: `ui.vertical` creates a full-height child
+/// whose top-down layout starts at the cell top, so a multi-line cell sticks
+/// to the row top while its single-line neighbours are centered. Allocating a
+/// block of exactly the measured line height lets the cell layout center the
+/// whole block instead.
+fn centered_lines<R>(
+    ui: &mut egui::Ui,
+    line_heights: &[f32],
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let height = stacked_lines_height(ui, line_heights);
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        add_contents,
+    )
+    .inner
+}
+
+/// Rendered height of a label using `text`: the actual galley layout egui
+/// uses for the cell, including fallback CJK font line metrics. `wrap_mode`
+/// and `wrap_width` must match the label the cell renders.
+fn label_layout_height(
+    ui: &egui::Ui,
+    text: egui::RichText,
+    wrap_width: f32,
+    wrap_mode: egui::TextWrapMode,
+) -> f32 {
+    egui::WidgetText::from(text)
+        .into_galley(
+            ui,
+            Some(wrap_mode),
+            wrap_width,
+            egui::FontSelection::Default,
+        )
+        .size()
+        .y
+}
+
+/// Height the local models table uses per row: the existing compact height,
+/// widened only if the tallest two-line cells (monospace model name plus a
+/// small bundle note, or the weight value plus a small "shared" note) need
+/// more room with padding above and below.
+fn local_row_height(ui: &egui::Ui) -> f32 {
+    const MIN_ROW_HEIGHT: f32 = 46.0;
+    let line = |text: egui::RichText| {
+        label_layout_height(ui, text, f32::INFINITY, egui::TextWrapMode::Extend)
+    };
+    let model = line(egui::RichText::new("模型 demo/model:1.0.0").monospace());
+    let note = line(
+        egui::RichText::new("flashcli-bundle/demo:1.0.0")
+            .monospace()
+            .small(),
+    );
+    let weight = line(egui::RichText::new("12.3 GiB"));
+    let shared_note = line(egui::RichText::new("共享").small().weak());
+    let two_lines = stacked_lines_height(ui, &[model, note])
+        .max(stacked_lines_height(ui, &[weight, shared_note]));
+    MIN_ROW_HEIGHT.max(two_lines + 2.0 * ui.spacing().item_spacing.y)
+}
+
+/// Width of the local models 合计 column: enough for the largest shown byte
+/// value plus the single-line over-capacity marker.
+const LOCAL_TOTAL_COLUMN_WIDTH: f32 = 96.0;
+
+/// Width of the FlashHub catalog version column.
+const HUB_VERSION_COLUMN_WIDTH: f32 = 160.0;
+
+/// `Column::exact` cells clip, and egui_extras turns that into `Truncate` on
+/// the cell style. The version column is exact, so its labels are single-line
+/// elided; measure them the same way when sizing rows outside the cell.
+const HUB_VERSION_WRAP_MODE: egui::TextWrapMode = egui::TextWrapMode::Truncate;
+
+/// Height a FlashHub catalog row needs: the compact minimum, or its measured
+/// version block (up to three lines) plus padding above and below.
+fn hub_row_height(ui: &egui::Ui, r: &HubRepo) -> f32 {
+    const MIN_ROW_HEIGHT: f32 = 50.0;
+    let lines = hub_version_line_heights(ui, r, HUB_VERSION_COLUMN_WIDTH, HUB_VERSION_WRAP_MODE);
+    let block = stacked_lines_height(ui, &lines);
+    MIN_ROW_HEIGHT.max(block + 2.0 * ui.spacing().item_spacing.y)
+}
+
+/// Vertically centered group of table row action buttons.
+fn centered_action_row<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal_centered(add_contents).inner
+}
+
+/// Wrap mode a label gets inside [`centered_lines`]. `centered_lines` creates
+/// a top-down child, which wraps by default; but a table cell whose column
+/// clips (`Column::exact`) already set `Truncate` on the style, and that
+/// inherited mode wins. Measure labels with this mode so their heights match
+/// what is actually rendered.
+fn block_wrap_mode(ui: &egui::Ui) -> egui::TextWrapMode {
+    ui.style().wrap_mode.unwrap_or(egui::TextWrapMode::Wrap)
+}
+
+/// Model name plus optional bundle reference, centered as one block. Returns
+/// true when the name label was clicked (open model details).
+fn model_name_cell(ui: &mut egui::Ui, m: &ModelRow) -> bool {
+    let has_ref = !m.bundle_ref.is_empty() && m.bundle_ref != m.name;
+    let width = ui.available_width();
+    let mut lines = vec![label_layout_height(
+        ui,
+        egui::RichText::new(&m.name).monospace(),
+        width,
+        egui::TextWrapMode::Truncate,
+    )];
+    if has_ref {
+        let note = egui::RichText::new(&m.bundle_ref)
+            .monospace()
+            .weak()
+            .small();
+        lines.push(label_layout_height(
+            ui,
+            note,
+            width,
+            egui::TextWrapMode::Wrap,
+        ));
+    }
+    centered_lines(ui, &lines, |ui| {
+        let response = ui
+            .add(
+                egui::Label::new(egui::RichText::new(&m.name).monospace())
+                    .truncate()
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_text(format!("模型 ID: {}\nBundle ref: {}", m.name, m.bundle_ref));
+        if has_ref {
+            ui.label(
+                egui::RichText::new(&m.bundle_ref)
+                    .monospace()
+                    .weak()
+                    .small(),
+            );
+        }
+        response.clicked()
+    })
+}
+
+/// 合计 cell: the byte total stays a single centered line. An over-capacity
+/// runtime cache adds a compact red marker on that same line, with the full
+/// explanation and numbers in its hover tooltip.
+fn total_cell(ui: &mut egui::Ui, m: &ModelRow) {
+    ui.label(fmt_bytes(m.total_bytes()));
+    if m.runtime_cache_over_capacity {
+        ui.label(egui::RichText::new("超限").color(red(ui)).small())
+            .on_hover_text(format!(
+                "运行时缓存超限\n运行时缓存 {} / 声明容量 {}",
+                fmt_bytes(m.runtime_cache_bytes),
+                fmt_bytes(m.runtime_cache_capacity_bytes)
+            ));
+    }
+}
+
+/// Download/update metadata line of a FlashHub catalog row, or an empty
+/// string when there is nothing to show.
+fn hub_version_meta(r: &HubRepo) -> String {
+    let mut meta: Vec<String> = Vec::new();
+    if r.downloads > 0 {
+        meta.push(format!("{} 次下载", r.downloads));
+    }
+    if !r.updated.is_empty() {
+        meta.push(format!("更新 {}", r.updated));
+    }
+    meta.join(" · ")
+}
+
+/// Line heights of the FlashHub version block, in render order: version (or
+/// the version-count/placeholder line), optional version count, optional
+/// download/update metadata. Measured at `width` with the cell's wrap mode.
+fn hub_version_line_heights(
+    ui: &egui::Ui,
+    r: &HubRepo,
+    width: f32,
+    wrap_mode: egui::TextWrapMode,
+) -> Vec<f32> {
+    let meta = hub_version_meta(r);
+    let mut lines = Vec::new();
+    if r.version.is_empty() {
+        let text = if r.versions > 0 {
+            format!("{} 个版本", r.versions)
+        } else {
+            "—".to_string()
+        };
+        lines.push(label_layout_height(
+            ui,
+            egui::RichText::new(text).monospace(),
+            width,
+            wrap_mode,
+        ));
+    } else {
+        lines.push(label_layout_height(
+            ui,
+            egui::RichText::new(&r.version).monospace(),
+            width,
+            wrap_mode,
+        ));
+        lines.push(label_layout_height(
+            ui,
+            egui::RichText::new(format!("共 {} 个版本", r.versions))
+                .weak()
+                .small(),
+            width,
+            wrap_mode,
+        ));
+    }
+    if !meta.is_empty() {
+        lines.push(label_layout_height(
+            ui,
+            egui::RichText::new(&meta).weak().small(),
+            width,
+            wrap_mode,
+        ));
+    }
+    lines
+}
+
+/// FlashHub version cell: version, version count and download/update metadata
+/// as one vertically centered block of up to three lines.
+fn hub_version_cell(ui: &mut egui::Ui, r: &HubRepo) {
+    let width = ui.available_width();
+    let meta = hub_version_meta(r);
+    let lines = hub_version_line_heights(ui, r, width, block_wrap_mode(ui));
+    centered_lines(ui, &lines, |ui| {
+        if r.version.is_empty() {
+            if r.versions > 0 {
+                ui.monospace(format!("{} 个版本", r.versions));
+            } else {
+                ui.monospace("—");
+            }
+        } else {
+            ui.monospace(&r.version);
+            ui.label(
+                egui::RichText::new(format!("共 {} 个版本", r.versions))
+                    .weak()
+                    .small(),
+            );
+        }
+        if !meta.is_empty() {
+            ui.label(egui::RichText::new(&meta).weak().small());
+        }
+    });
+}
+
 fn size_cell(ui: &mut egui::Ui, ready: bool, bytes: f64) {
     if ready {
         ui.label(fmt_bytes(bytes));
@@ -7148,11 +7346,29 @@ fn weights_cell(ui: &mut egui::Ui, model: &ModelRow, shared: bool) {
         ui.label(egui::RichText::new("缺失").color(red(ui)).small());
         return;
     }
-    ui.label(fmt_bytes(model.weights_bytes));
+    let width = ui.available_width();
+    let wrap_mode = block_wrap_mode(ui);
+    let mut lines = vec![label_layout_height(
+        ui,
+        egui::RichText::new(fmt_bytes(model.weights_bytes)),
+        width,
+        wrap_mode,
+    )];
     if shared {
-        ui.label(egui::RichText::new("共享").small().weak())
-            .on_hover_text("多个模型共用同一 source/repo@revision 权重目录");
+        lines.push(label_layout_height(
+            ui,
+            egui::RichText::new("共享").small().weak(),
+            width,
+            wrap_mode,
+        ));
     }
+    centered_lines(ui, &lines, |ui| {
+        ui.label(fmt_bytes(model.weights_bytes));
+        if shared {
+            ui.label(egui::RichText::new("共享").small().weak())
+                .on_hover_text("多个模型共用同一 source/repo@revision 权重目录");
+        }
+    });
 }
 
 fn kv(ui: &mut egui::Ui, key: &str, value: &str) {
@@ -8138,6 +8354,7 @@ fn client_home() -> String {
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_default()
 }
+
 fn display_path(path: &str) -> String {
     display_text(path)
 }
@@ -8239,7 +8456,6 @@ fn display_boundary_after(text: &str, index: usize, windows: bool) -> bool {
     }
     !(next.is_alphanumeric() || matches!(next, '_' | '-' | '.'))
 }
-
 
 fn install_command(manifest: &Value) -> Option<String> {
     let key = app_platform_command_key(manifest)?;
@@ -11666,7 +11882,7 @@ fn main() -> eframe::Result<()> {
 }
 
 #[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod display_tests;
-mod tests;
