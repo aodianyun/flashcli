@@ -4,7 +4,11 @@
 # Release/packaging only. For local tests use scripts/build_dev_bins.sh: it
 # builds just the two Linux/amd64 binaries that pytest actually needs.
 #
-# Usage: bash scripts/build_go.sh [OUT_DIR]
+# Usage: bash scripts/build_go.sh [--platform all|linux|windows] [OUT_DIR]
+#
+# --platform linux builds only the Linux packaging/CLI targets and leaves any
+# existing Windows outputs untouched. This is used by the Linux install_smoke
+# variant so it cannot overwrite Windows-built binaries after their smoke tests.
 #
 # Version is single-sourced from root pyproject.toml [project].version and
 # injected via -ldflags. Produces:
@@ -19,7 +23,21 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="${1:-$ROOT/dist/go}"
+OUT=""
+PLATFORM="all"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --platform) PLATFORM="${2:-}"; shift 2 ;;
+    --platform=*) PLATFORM="${1#--platform=}"; shift ;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) OUT="$1"; shift ;;
+  esac
+done
+OUT="${OUT:-$ROOT/dist/go}"
+case "$PLATFORM" in
+  all|linux|windows) ;;
+  *) echo "error: unknown platform '$PLATFORM' (use all, linux, or windows)" >&2; exit 2 ;;
+esac
 GO_PKG="github.com/aodianyun/flashcli/go/internal/version.Version"
 
 read_version() {
@@ -43,6 +61,12 @@ targets=("${FLASHCLI_GO_TARGETS:-linux/amd64 linux/arm64}")
 for target in ${targets[*]}; do
   goos="${target%%/*}"
   goarch="${target##*/}"
+  if [ "$PLATFORM" = "linux" ] && [ "$goos" != "linux" ]; then
+    continue
+  fi
+  if [ "$PLATFORM" = "windows" ] && [ "$goos" != "windows" ]; then
+    continue
+  fi
   for cmd in flashcli flashserver flashserver-agent; do
     name="${cmd}-${goos}-${goarch}"
     if [ "$goos" = "windows" ]; then name="${name}.exe"; fi
@@ -61,6 +85,7 @@ done
 
 # The standalone Windows CLI is a published release asset. Build it separately
 # from the Linux packaging targets (default: windows/amd64).
+if [ "$PLATFORM" != "linux" ]; then
 for target in ${FLASHCLI_WINDOWS_CLI_TARGETS:-windows/amd64}; do
   [ -n "$target" ] || continue
   goos="${target%%/*}"
@@ -75,9 +100,11 @@ for target in ${FLASHCLI_WINDOWS_CLI_TARGETS:-windows/amd64}; do
         -o "$OUT/$name" "./cmd/$cmd" )
   done
 done
+fi
 
 # Windows setup needs the Linux binaries in its asset directory; build the
 # Windows installer for the default release architecture as well.
+if [ "$PLATFORM" != "linux" ]; then
 for target in ${FLASHCLI_SETUP_WINDOWS_TARGETS:-windows/amd64}; do
   goos="${target%%/*}"
   goarch="${target##*/}"
@@ -92,6 +119,7 @@ for target in ${FLASHCLI_SETUP_WINDOWS_TARGETS:-windows/amd64}; do
       "$GO" build -trimpath -buildvcs=false -ldflags "-s -w -X ${GO_PKG}=${VERSION}" \
       -o "$OUT/$agent_name" ./cmd/flashserver-agent )
 done
+fi
 
 if command -v sha256sum >/dev/null 2>&1; then
   sha_cmd=(sha256sum)

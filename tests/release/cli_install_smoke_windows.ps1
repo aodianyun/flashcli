@@ -70,10 +70,18 @@ try {
     $releaseStage = Join-Path (Join-Path $staging 'release') "v$version"
     New-Item -ItemType Directory -Force -Path $releaseStage | Out-Null
     $wheelDest = $releaseStage
-    . (Join-Path $root 'scripts\bundle_wheel.ps1')
-    $wheelPath = Build-BundleWheel -SourceDir (Join-Path $root 'flashcli-bundle') -DestDir $wheelDest
-    $wheelPath = [string]$wheelPath
-    if (-not (Test-Path -LiteralPath $wheelPath)) { throw "bundle wheel build produced no wheel: $wheelPath" }
+    $existingWheels = @(Get-ChildItem -LiteralPath $GoDist -Filter 'flashcli_bundle-*.whl' -File -ErrorAction SilentlyContinue)
+    if ($existingWheels.Count -eq 1) {
+        $wheelPath = Join-Path $wheelDest $existingWheels[0].Name
+        Copy-Item -LiteralPath $existingWheels[0].FullName -Destination $wheelPath -Force
+    } elseif ($existingWheels.Count -gt 1) {
+        throw "expected at most one bundle wheel in $GoDist, got $($existingWheels.Count)"
+    } else {
+        . (Join-Path $root 'scripts\bundle_wheel.ps1')
+        $wheelPath = Build-BundleWheel -SourceDir (Join-Path $root 'flashcli-bundle') -DestDir $wheelDest
+        $wheelPath = [string]$wheelPath
+    }
+    if (-not (Test-Path -LiteralPath $wheelPath)) { throw "bundle wheel not available: $wheelPath" }
     $wheelName = Split-Path $wheelPath -Leaf
     $wheelSha = (Get-FileHash -LiteralPath $wheelPath -Algorithm SHA256).Hash.ToLowerInvariant()
     Copy-Item -LiteralPath $binaryPath -Destination (Join-Path $wheelDest $asset) -Force

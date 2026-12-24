@@ -122,21 +122,27 @@ def main() -> int:
         if uid is not None:
             os.chown(user_home / ".profile", uid, gid)
 
-        wheel_dest = work / "wheel-output"
-        wheel_dest.mkdir(parents=True, exist_ok=True)
-        build = subprocess.run(
-            ["bash", "scripts/build_bundle_wheel.sh", str(wheel_dest)],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        if build.returncode != 0:
-            raise RuntimeError(f"wheel build failed:\n{build.stdout}\n{build.stderr}")
-        wheels = sorted(wheel_dest.glob("flashcli_bundle-*.whl"))
-        if len(wheels) != 1:
-            raise RuntimeError(f"expected one bundle wheel, got {[p.name for p in wheels]}")
-        wheel = wheels[0]
+        wheels = sorted(go_dist.glob("flashcli_bundle-*.whl"))
+        if len(wheels) == 1:
+            wheel = wheels[0]
+        elif len(wheels) == 0:
+            wheel_dest = work / "wheel-output"
+            wheel_dest.mkdir(parents=True, exist_ok=True)
+            build = subprocess.run(
+                ["bash", "scripts/build_bundle_wheel.sh", str(wheel_dest)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            if build.returncode != 0:
+                raise RuntimeError(f"wheel build failed:\n{build.stdout}\n{build.stderr}")
+            wheels = sorted(wheel_dest.glob("flashcli_bundle-*.whl"))
+            if len(wheels) != 1:
+                raise RuntimeError(f"expected one bundle wheel, got {[p.name for p in wheels]}")
+            wheel = wheels[0]
+        else:
+            raise RuntimeError(f"expected one final bundle wheel, got {[p.name for p in wheels]}")
         asset = release / "flashcli-linux-amd64"
         wheel_copy = release / wheel.name
         shutil.copy2(binary_src, asset)

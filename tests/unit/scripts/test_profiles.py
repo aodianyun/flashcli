@@ -35,6 +35,7 @@ VARIANT_KEYS = {
     "go_tags",
     "go_coverage",
     "gofmt",
+    "early_compile",
     "build_dev_bins",
     "gpu_block",
 }
@@ -256,16 +257,18 @@ def test_install_smoke_variants_build_and_smoke_real_packages() -> None:
     windows_steps = variants["windows"]["steps"]
     linux_by_name = {step["name"]: step for step in linux_steps}
     windows_by_name = {step["name"]: step for step in windows_steps}
-    assert any(
-        any("flashcli-windows-amd64.exe" in output for output in step["outputs"])
-        for step in linux_steps
-        if step["name"] == "go-assets"
-    )
+    linux_go_assets = next(step for step in linux_steps if step["name"] == "go-assets")
+    assert "--platform" in linux_go_assets["run"]
+    assert linux_go_assets["run"][linux_go_assets["run"].index("--platform") + 1] == "linux"
+    assert not any("windows" in output for output in linux_go_assets["outputs"])
     assert any(
         any("flashcli-windows-amd64.exe" in output for output in step["outputs"])
         for step in windows_steps
         if step["name"] == "go-assets"
     )
+    windows_go_assets = next(step for step in windows_steps if step["name"] == "go-assets")
+    assert windows_go_assets["run"] == ["bash", "scripts/build_go_assets.sh"]
+    assert any("flashcli-linux-amd64" in output for output in windows_go_assets["outputs"])
     for steps in (linux_steps, windows_steps):
         go_assets = next(step for step in steps if step["name"] == "go-assets")
         assert "scripts/build_go_assets.sh" in go_assets["run"]
@@ -347,6 +350,14 @@ def test_cli_commands_profile_is_platform_complete_and_in_gate() -> None:
     for name in ("cli_lifecycle", "cli_lifecycle_linux", "cli_lifecycle_windows"):
         assert name not in profiles["gate"]["platforms"]["linux"].get("modules", [])
         assert name not in PROFILES["modules"]
+
+
+def test_gate_has_early_platform_compile_check() -> None:
+    gate = PROFILES["profiles"]["gate"]["platforms"]
+    assert gate["linux"]["early_compile"] is True
+    assert gate["windows"]["early_compile"] is True
+    heavy = PROFILES["profiles"]["heavy"]["platforms"]["linux"]
+    assert "early_compile" not in heavy
 
 
 def _test_runner():
