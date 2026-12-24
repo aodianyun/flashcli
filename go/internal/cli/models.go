@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -105,11 +104,7 @@ func modelsListCmd() *cobra.Command {
 }
 
 func cacheRootDisplay() string {
-	home := paths.Home()
-	if userHome, err := os.UserHomeDir(); err == nil && home == filepath.Join(userHome, ".flashcli") {
-		return "~/.flashcli"
-	}
-	return filepath.ToSlash(home)
+	return filepath.ToSlash(paths.Display(paths.Home()))
 }
 
 func weightsCachedFromMarker(m map[string]any) bool {
@@ -148,7 +143,7 @@ func modelsEnvBlock(out interface{ Write([]byte) (int, error) }, m *manifest.Man
 	} else {
 		fmt.Fprintf(out, "  this machine: %s (python_abi=%s)\n", hostKey, abi)
 		if py, perr := venv.ResolveBasePython(abi); perr == nil {
-			fmt.Fprintf(out, "  python 3.%s: %s\n", abi[1:], py)
+			fmt.Fprintf(out, "  python 3.%s: %s\n", abi[1:], paths.Display(py))
 		} else {
 			fmt.Fprintf(out, "  python 3.%s: NOT FOUND (will auto-install on run, or set FLASHCLI_PY%s_BIN)\n", abi[1:], abi)
 		}
@@ -262,7 +257,7 @@ func showOne(out interface{ Write([]byte) (int, error) }, refStr string, gpu *pr
 	if p.Local {
 		root, _, _ := ref.SplitVariant(refStr)
 		abs, _ := filepath.Abs(root)
-		fmt.Fprintf(out, "local_root: %s\n", abs)
+		fmt.Fprintf(out, "local_root: %s\n", paths.Display(abs))
 		expectedRID = runtime.IDFromPath(abs, p.Name)
 	} else {
 		repoURL := repoURLFor(p)
@@ -295,10 +290,10 @@ func showOne(out interface{ Write([]byte) (int, error) }, refStr string, gpu *pr
 		if p.Local {
 			root, _, _ := ref.SplitVariant(refStr)
 			if abs, _ := filepath.Abs(root); filepath.Clean(br) != filepath.Clean(abs) {
-				fmt.Fprintf(out, "  bundle_root: %s\n", br)
+				fmt.Fprintf(out, "  bundle_root: %s\n", paths.Display(br))
 			}
 		} else if br != "" {
-			fmt.Fprintf(out, "  bundle_root: %s\n", br)
+			fmt.Fprintf(out, "  bundle_root: %s\n", paths.Display(br))
 		}
 		if rid := strOf(marker["runtime_id"]); rid != "" && rid != expectedRID {
 			fmt.Fprintf(out, "  runtime_id: %s (expected %s)\n", rid, expectedRID)
@@ -344,12 +339,7 @@ func displayCachePath(path string) string {
 	if path == "" {
 		return ""
 	}
-	home := filepath.Clean(paths.Home())
-	clean := filepath.Clean(path)
-	if rel, err := filepath.Rel(home, clean); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return filepath.ToSlash(filepath.Join(cacheRootDisplay(), rel))
-	}
-	return filepath.ToSlash(path)
+	return filepath.ToSlash(paths.Display(path))
 }
 
 func printRuntimeCacheInfo(out interface{ Write([]byte) (int, error) }, m *manifest.Manifest, key string) {

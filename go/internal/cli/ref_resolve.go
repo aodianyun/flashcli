@@ -7,6 +7,7 @@ import (
 
 	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/ref"
 )
@@ -93,7 +94,7 @@ func bundleSyncCmd() *cobra.Command {
 					return failed(cmd, rerr)
 				}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "[ok] bundle: %s\n", bundleRoot)
+			fmt.Fprintf(cmd.OutOrStdout(), "[ok] bundle: %s\n", paths.Display(bundleRoot))
 			return nil
 		},
 	}

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
@@ -50,6 +51,12 @@ func TestReportHostPythonABIOverride(t *testing.T) {
 	}
 	if report.Checks == nil {
 		t.Fatal("checks must be populated")
+	}
+	if report.Home == "" || report.FlashcliHome == "" {
+		t.Fatalf("display anchors missing: home=%q flashcli_home=%q", report.Home, report.FlashcliHome)
+	}
+	if got := paths.Display(report.Home); got != "~" {
+		t.Fatalf("user home display = %q, want ~", got)
 	}
 }
 

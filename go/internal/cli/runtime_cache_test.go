@@ -108,7 +108,7 @@ func TestBundleCleanRuntimeCacheOnly(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("runtime-cache confirmation execute: %v", err)
 	}
-	if !strings.Contains(out.String(), derived) || !strings.Contains(out.String(), "(10 B)") || !strings.Contains(out.String(), "Continue? [y/N]") {
+	if !strings.Contains(out.String(), paths.Display(derived)) || !strings.Contains(out.String(), "(10 B)") || !strings.Contains(out.String(), "Continue? [y/N]") {
 		t.Fatalf("confirmation output missing derived path/size:\n%s", out.String())
 	}
 	if _, err := os.Stat(derived); err != nil {

@@ -10,13 +10,14 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/ref"
 	"github.com/aodianyun/flashcli/go/internal/runtime"
 	"github.com/aodianyun/flashcli/go/internal/venv"
 )
 
 func failed(cmd *cobra.Command, err error) error {
-	fmt.Fprintf(cmd.OutOrStderr(), "[!] %s\n", err)
+	fmt.Fprintf(cmd.OutOrStderr(), "[!] %s\n", paths.ShortenText(err.Error()))
 	if errors.Is(err, errs.Environment) {
 		return &exitError{code: 2, err: err}
 	}

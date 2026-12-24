@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/errs"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
@@ -206,7 +207,7 @@ func msDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 	}
 	if len(manifestMissing(dest, selected)) == 0 {
 		if !quiet {
-			progress.NoteCtx(ctx, "Weights already cached: %s", dest)
+			progress.NoteCtx(ctx, "Weights already cached: %s", paths.Display(dest))
 		}
 		return nil
 	}

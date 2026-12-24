@@ -294,7 +294,7 @@ func (w *lineWriter) handleLine(raw string) {
 	if w.tail != nil {
 		w.tail.Add(ansiRe.ReplaceAllString(raw, ""))
 	}
-	line := withPercent(cleanLine(raw))
+	line := paths.ShortenText(withPercent(cleanLine(raw)))
 	if line == "" {
 		return
 	}
@@ -362,7 +362,7 @@ func (w *lineWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	rest := string(w.buf)
-	line := withPercent(cleanLine(rest))
+	line := paths.ShortenText(withPercent(cleanLine(rest)))
 	w.buf = nil
 	if w.tail != nil && strings.TrimSpace(rest) != "" {
 		w.tail.Add(ansiRe.ReplaceAllString(rest, ""))
@@ -446,9 +446,9 @@ func Ensure(ctx context.Context, runtimeID string, m *manifest.Manifest, opt Opt
 		}
 	}
 	if !opt.Quiet {
-		progress.NoteCtx(ctx, "venv: creating %s (Python 3.%s, base %s)", venv, abi[1:], basePython)
+		progress.NoteCtx(ctx, "venv: creating %s (Python 3.%s, base %s)", paths.Display(venv), abi[1:], paths.Display(basePython))
 		if _, origin, oerr := FlashcliBundleSpecOrigin(); oerr == nil {
-			progress.NoteCtx(ctx, "venv: flashcli-bundle[infer] from %s", origin)
+			progress.NoteCtx(ctx, "venv: flashcli-bundle[infer] from %s", paths.Display(origin))
 		}
 		if torchPkg, _ := ParseTorchDependency(m.PythonDependencies()["torch"]); torchPkg != "" {
 			idx := "PyPI default index"
@@ -464,7 +464,7 @@ func Ensure(ctx context.Context, runtimeID string, m *manifest.Manifest, opt Opt
 	}
 	if !opt.Quiet {
 		if inst.UV != "" {
-			progress.NoteCtx(ctx, "venv: installer uv (%s)", inst.UV)
+			progress.NoteCtx(ctx, "venv: installer uv (%s)", paths.Display(inst.UV))
 		} else {
 			progress.NoteCtx(ctx, "venv: installer pip (FLASHCLI_VENV_BACKEND=pip)")
 		}

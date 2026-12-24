@@ -18,6 +18,7 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/native"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/pythonprovision"
 	"github.com/aodianyun/flashcli/go/internal/selfupdate"
@@ -79,6 +80,12 @@ func doctorCmd() *cobra.Command {
 					}
 				}
 				fmt.Fprintf(out, "%s %-12s %s\n", mark, c.Name, c.Detail)
+			}
+			if report.Home != "" {
+				fmt.Fprintf(out, "[ok] %-12s %s\n", "home", report.Home)
+			}
+			if report.FlashcliHome != "" {
+				fmt.Fprintf(out, "[ok] %-12s %s\n", "flashcli-home", report.FlashcliHome)
 			}
 			for _, line := range mirror.StatusLines() {
 				fmt.Fprintln(out, line)
@@ -221,7 +228,7 @@ func run(args []string, standalone bool) int {
 		if errors.Is(err, ErrFailed) {
 			return 1
 		}
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", paths.ShortenText(err.Error()))
 		if errors.Is(err, errs.Environment) {
 			return 2
 		}
@@ -256,7 +263,7 @@ func uvStatusLine() string {
 		return "[i] uv        not found (auto-provisioned on the first Python bundle run; or set FLASHCLI_UV_BIN)"
 	}
 	v, _ := uv.Version(context.Background(), bin)
-	return fmt.Sprintf("[ok] uv        %s  %s", v, bin)
+	return fmt.Sprintf("[ok] uv        %s  %s", v, paths.Display(bin))
 }
 
 func m314dlStatusLine() string {
@@ -265,7 +272,7 @@ func m314dlStatusLine() string {
 		return "[i] m314dl     not found (optional download accelerator; built-in downloader is used)"
 	}
 	v, _ := m314dl.Version(context.Background(), bin)
-	return fmt.Sprintf("[ok] m314dl     %s  %s", v, bin)
+	return fmt.Sprintf("[ok] m314dl     %s  %s", v, paths.Display(bin))
 }
 
 func cacheCmd() *cobra.Command {

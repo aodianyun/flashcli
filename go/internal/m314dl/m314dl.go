@@ -339,7 +339,7 @@ func provisionFrom(ctx context.Context, base, version, asset string, quiet bool)
 		return "", err
 	}
 	if !quiet {
-		progress.NoteCtx(ctx, "m314dl: installed %s", bin)
+		progress.NoteCtx(ctx, "m314dl: installed %s", paths.Display(bin))
 	}
 	return bin, nil
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/errs"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
@@ -300,7 +301,7 @@ func hfDownloadOnce(ctx context.Context, base string, spec Spec, dest string, he
 	}
 	if len(manifestMissing(dest, selected)) == 0 && !relist {
 		if !quiet {
-			progress.NoteCtx(ctx, "Weights already cached: %s", dest)
+			progress.NoteCtx(ctx, "Weights already cached: %s", paths.Display(dest))
 		}
 		return nil
 	}

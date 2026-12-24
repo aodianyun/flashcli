@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aodianyun/flashcli/go/internal/host"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 )
 
 func cliOutput(t *testing.T, args ...string) string {
@@ -205,10 +206,10 @@ func TestModelsShowLocalVariantUsesVariantlessRoot(t *testing.T) {
 	}
 	writeBundle(t, bundle)
 	out := cliOutput(t, "models", "show", bundle+"@abi")
-	if strings.Contains(out, "local_root: "+bundle+"@abi") {
+	if strings.Contains(out, "local_root: "+paths.Display(bundle)+"@abi") {
 		t.Fatalf("local_root must not include the @variant suffix:\n%s", out)
 	}
-	if !strings.Contains(out, "local_root: "+filepath.Clean(bundle)) {
+	if !strings.Contains(out, "local_root: "+paths.Display(bundle)) {
 		t.Fatalf("missing variantless local_root:\n%s", out)
 	}
 	if !strings.Contains(out, "variant: abi") {

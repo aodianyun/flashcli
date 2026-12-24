@@ -22,7 +22,7 @@ func duCmd() *cobra.Command {
 }
 
 func printDiskUsage(out interface{ Write([]byte) (int, error) }) {
-	fmt.Fprintf(out, "Disk usage (unique allocated) at %s:\n", paths.Home())
+	fmt.Fprintf(out, "Disk usage (unique allocated) at %s:\n", paths.Display(paths.Home()))
 	var total int64
 	for _, area := range host.Storage() {
 		total += area.Bytes
