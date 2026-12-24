@@ -257,6 +257,7 @@ class Lifecycle:
         extra_env: dict[str, str] | None = None,
         timeout: int = 180,
         cwd: Path | None = None,
+        input: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         cmd = [*self._drop_prefix, *argv]
         return subprocess.run(
@@ -268,6 +269,7 @@ class Lifecycle:
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            input=input,
         )
 
     def install(
@@ -322,8 +324,9 @@ class Lifecycle:
         *args: str,
         extra_env: dict[str, str] | None = None,
         timeout: int = 120,
+        input: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        return self.run([str(binary), *args], extra_env=extra_env, timeout=timeout)
+        return self.run([str(binary), *args], extra_env=extra_env, timeout=timeout, input=input)
 
     def version(self, binary: Path, extra_env: dict[str, str] | None = None) -> str:
         proc = self.cli(binary, "version", extra_env=extra_env, timeout=60)

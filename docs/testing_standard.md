@@ -184,7 +184,9 @@ The standalone `flashcli` verification is split strictly by responsibility:
      markers, legacy uninstall, `uninstall` vs `purge`, POSIX PATH symlink and
      managed rc blocks, Windows HKCU PATH-independent default paths and
      unknown-binary `-Force`, and the `flashserver modelserve --help` entry with
-     no `flashcli` on PATH.
+     no `flashcli` on PATH. Destructive lifecycle cases also verify that
+     `uninstall`/`purge` abort without changes on EOF, Enter, `n`, or `yes`,
+     accept explicit `y`, and that `-y`/`--yes` skips only the confirmation.
    - `cli-standalone-linux-smoke` runs `install.sh --mirror` in the disposable
      Linux test distro, and `cli-standalone-windows-smoke` runs `install.ps1
      -Mirror` in the clean Windows VM checkpoint (`clean-no-wsl-v3`). Both

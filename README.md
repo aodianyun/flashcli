@@ -60,7 +60,9 @@ same root. Defaults are `%LOCALAPPDATA%\flashcli` on Windows and `~/.flashcli`
 on Linux. `-InstallDir`/`-HomeDir` (Windows) and `--dir`/`--home` (Linux) are
 optional. Only the standalone CLI is added to PATH. Use `flashcli uninstall` to
 remove the program (keeping data) or `flashcli purge` to remove program and
-data. `--mirror` selects the Gitee mirror; Linux also keeps `--from-source`.
+data; both ask for interactive confirmation by default, and `-y`/`--yes` skips
+the prompt for non-interactive use. `--mirror` selects the Gitee mirror; Linux
+also keeps `--from-source`.
 Legacy releases without a wheel fall back to the previous `install.env` git
 source.
 

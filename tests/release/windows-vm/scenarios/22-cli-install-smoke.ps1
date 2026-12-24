@@ -107,7 +107,7 @@ try {
     $keep = Join-Path $root 'models\keep.txt'
     New-Item -ItemType Directory -Force -Path (Split-Path $keep -Parent) | Out-Null
     [IO.File]::WriteAllText($keep, 'keep', (New-Object Text.UTF8Encoding($false)))
-    & $binary uninstall
+    & $binary uninstall --yes
     if ($LASTEXITCODE -ne 0) { throw "flashcli uninstall exited $LASTEXITCODE" }
     if (-not (Wait-ForPathGone -Path $binDir -Seconds 30)) { throw 'uninstall left bin directory behind' }
     if (-not (Test-Path -LiteralPath $keep) -or -not (Test-Path -LiteralPath $installEnvPath)) { throw 'uninstall did not preserve data' }
@@ -117,7 +117,7 @@ try {
 
     Run-Installer
     if (-not (Test-Path -LiteralPath $binary) -or -not (Test-Path -LiteralPath $keep)) { throw 'reinstall did not restore binary or unexpectedly removed data' }
-    & $binary purge
+    & $binary purge --yes
     if ($LASTEXITCODE -ne 0) { throw "flashcli purge exited $LASTEXITCODE" }
     if (-not (Wait-ForPathGone -Path $root -Seconds 30)) { throw 'purge left the standalone install root behind' }
     $afterPurgePath = Get-UserPath

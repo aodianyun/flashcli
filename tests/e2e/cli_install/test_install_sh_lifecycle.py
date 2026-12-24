@@ -31,7 +31,7 @@ def test_install_sh_symlink_and_managed_path_roundtrip(
     profile = lc.user_home / ".profile"
     assert "# >>> flashcli standalone PATH >>>" in profile.read_text(encoding="utf-8")
 
-    proc = lc.cli(binary, "uninstall")
+    proc = lc.cli(binary, "uninstall", "--yes")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     lc.wait_gone(root)
     assert not link.is_symlink()

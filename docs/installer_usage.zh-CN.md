@@ -150,7 +150,8 @@ curl -fsSL https://cli.flashhub.top/flashcli/install | sh -s -- --mirror
 安装标记）和数据，可用 `-InstallDir`/`-HomeDir`（Windows）或 `--dir`/`--home`
 （Linux）覆盖；Windows 默认根目录 `%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`。
 只有独立 CLI 会加入 PATH。`flashcli uninstall` 删除程序、保留数据；
-`flashcli purge` 同时删除全部数据。Linux 安装脚本不删除旧桌面包残留的
+`flashcli purge` 同时删除全部数据。两者默认要求输入 `y` 确认，非交互脚本必须传
+`-y`/`--yes`。Linux 安装脚本不删除旧桌面包残留的
 `/usr/bin/flashcli`。release 没有 `flashcli_bundle` wheel 时回退旧的 `install.env`
 git 源；清单中列了 wheel 但下载/校验失败则直接报错。
 
