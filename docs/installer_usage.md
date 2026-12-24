@@ -174,7 +174,9 @@ It is independent of flashserver/desktop: one root directory contains `bin/`
 `-InstallDir`/`-HomeDir` (Windows) or `--dir`/`--home` (Linux). The default
 Windows root is `%LOCALAPPDATA%\flashcli`; Linux is `~/.flashcli`. Only the
 standalone CLI is added to PATH. `flashcli uninstall` removes the program and
-keeps model data; `flashcli purge` removes both program and data. The Linux
+keeps model data; `flashcli purge` removes both program and data. Both ask for
+an explicit `y` confirmation by default; non-interactive scripts must pass
+`-y`/`--yes`. The Linux
 standalone installer/compat code never deletes a legacy `/usr/bin/flashcli`
 left by an old desktop package. Releases without a `flashcli_bundle` wheel fall
 back to the previous `install.env` git source; a corrupted or missing listed

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -15,28 +16,35 @@ import (
 )
 
 func uninstallCmd() *cobra.Command {
-	return &cobra.Command{
+	var yes bool
+	cmd := &cobra.Command{
 		Use:   "uninstall",
 		Short: "Uninstall the standalone flashcli program, keeping model data",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runUninstall(cmd.OutOrStdout(), false)
+			return runUninstall(cmd, false, yes)
 		},
 	}
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the Y/N confirmation (for scripts)")
+	return cmd
 }
 
 func purgeCmd() *cobra.Command {
-	return &cobra.Command{
+	var yes bool
+	cmd := &cobra.Command{
 		Use:   "purge",
 		Short: "Uninstall the standalone flashcli program and remove all its data",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runUninstall(cmd.OutOrStdout(), true)
+			return runUninstall(cmd, true, yes)
 		},
 	}
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the Y/N confirmation (for scripts)")
+	return cmd
 }
 
-func runUninstall(out interface{ Write([]byte) (int, error) }, purge bool) error {
+func runUninstall(cmd *cobra.Command, purge bool, yes bool) error {
+	out := cmd.OutOrStdout()
 	exe, err := selfupdate.Executable()
 	if err != nil {
 		return fmt.Errorf("resolve running flashcli: %w", err)
@@ -45,7 +53,7 @@ func runUninstall(out interface{ Write([]byte) (int, error) }, purge bool) error
 	legacy := false
 	if markerErr != nil {
 		if !errors.Is(markerErr, os.ErrNotExist) {
-			return fmt.Errorf("invalid install marker %s: %w (reinstall with the installer before removing)", installmeta.Path(exe), markerErr)
+			return fmt.Errorf("invalid install marker %s: %w (reinstall with the installer before removing)", paths.Display(installmeta.Path(exe)), markerErr)
 		}
 		legacy = true
 	}
@@ -67,6 +75,19 @@ func runUninstall(out interface{ Write([]byte) (int, error) }, purge bool) error
 	}
 	if legacy && purge {
 		return errors.New("purge requires an installer-managed standalone installation marker; run uninstall for an unmarked legacy binary")
+	}
+	if !yes {
+		question := fmt.Sprintf("Uninstall flashcli at %s? Model data at %s will be kept.", paths.Display(exe), paths.Display(home))
+		if purge {
+			question = fmt.Sprintf("Permanently delete the flashcli program at %s and ALL data at %s? This cannot be undone.", paths.Display(exe), paths.Display(home))
+		}
+		confirmed, err := confirmUninstall(cmd, question)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			return nil
+		}
 	}
 	// Remove only the standalone CLI's own PATH link/entry. Installer-managed
 	// flashserver directories never contain this marker.
@@ -95,6 +116,26 @@ func runUninstall(out interface{ Write([]byte) (int, error) }, purge bool) error
 		fmt.Fprintf(out, "[ok] uninstalled flashcli program; kept data at %s\n", paths.Display(home))
 	}
 	return nil
+}
+
+// confirmUninstall requires an explicit y/Y unless --yes skipped this call.
+// EOF without input fails closed so non-interactive scripts cannot accidentally
+// delete the installation; a non-affirmative answer simply aborts successfully.
+func confirmUninstall(cmd *cobra.Command, question string) (bool, error) {
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "%s\nContinue? [y/N]: ", question)
+	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(out, "\nAborted (confirmation required; use --yes).")
+		return false, ErrFailed
+	}
+	switch strings.TrimSpace(line) {
+	case "y", "Y":
+		return true, nil
+	default:
+		fmt.Fprintln(out, "Aborted.")
+		return false, nil
+	}
 }
 
 // removeEmptyDir removes a directory only when it is empty; errors are ignored.

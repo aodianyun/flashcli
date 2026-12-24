@@ -154,7 +154,9 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
      升级、marker 缺失/损坏、旧版未标记卸载、`uninstall` 与 `purge` 的区别、
      POSIX PATH 软链与受管 rc block、Windows 不依赖 HKCU PATH 的默认目录与
      未知二进制 `-Force`，以及 PATH 中没有 `flashcli` 时的
-     `flashserver modelserve --help`。
+     `flashserver modelserve --help`。破坏性生命周期用例还验证：`uninstall`/`purge`
+     在 EOF、空 Enter、`n` 或 `yes` 时不做修改并中止，明确输入 `y` 才执行，
+     `-y`/`--yes` 只跳过确认。
    - `cli-standalone-linux-smoke` 在一次性 Linux 测试发行版中运行
      `install.sh --mirror`；`cli-standalone-windows-smoke` 在干净 Windows VM
      检查点 `clean-no-wsl-v3` 中运行 `install.ps1 -Mirror`。两者使用当前

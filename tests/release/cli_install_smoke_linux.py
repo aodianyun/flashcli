@@ -239,7 +239,7 @@ def main() -> int:
             keep.write_text("keep", encoding="utf-8")
             if uid is not None:
                 _chown_tree(keep.parent, uid, gid)
-            proc = run([str(link), "uninstall"])
+            proc = run([str(link), "uninstall", "--yes"])
             if proc.returncode != 0:
                 raise RuntimeError(f"flashcli uninstall failed:\n{proc.stdout}\n{proc.stderr}")
             if binary.exists() or (root / "bin").exists():
@@ -258,7 +258,7 @@ def main() -> int:
                 raise RuntimeError(f"reinstall failed:\n{proc.stdout}\n{proc.stderr}")
             if not binary.is_file() or not link.is_symlink():
                 raise RuntimeError("reinstall did not restore binary/symlink")
-            proc = run([str(link), "purge"])
+            proc = run([str(link), "purge", "--yes"])
             if proc.returncode != 0:
                 raise RuntimeError(f"flashcli purge failed:\n{proc.stdout}\n{proc.stderr}")
             deadline = time.monotonic() + 10

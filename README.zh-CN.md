@@ -58,8 +58,9 @@ curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 `%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`；可用
 `-InstallDir`/`-HomeDir`（Windows）或 `--dir`/`--home`（Linux）覆盖。只有独立 CLI
 会加入 PATH。`flashcli uninstall` 删除程序、保留数据；`flashcli purge` 同时删除
-数据。`--mirror` 走 Gitee 镜像；Linux 仍保留 `--from-source`。没有 wheel 的旧
-release 回退旧的 `install.env` git 源。
+程序与数据。两者默认都会交互式确认；非交互场景用 `-y`/`--yes` 跳过确认。
+`-Mirror`/`--mirror` 选择 Gitee 镜像；Linux 仍保留 `--from-source`。没有 wheel
+的旧 release 回退旧的 `install.env` git 源。
 
 独立 CLI 与 flashserver/desktop 安装包完全独立；后者不再附带 `flashcli` 命令。
 旧的 Linux 可达性包装 `auto_install.sh` 仅作兼容保留，新安装请使用上面的统一 URL。

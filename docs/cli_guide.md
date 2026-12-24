@@ -25,17 +25,23 @@ options.
 | `flashcli models show [ref]` | Show a cached bundle, runtime env, paths, and runtime-cache stats; without a ref, list cached bundles. |
 | `flashcli cache clean` | Remove shared caches (downloads, base Python, uv/m314dl). Model data is handled by `bundle clean`; stale/other-device model data is cleaned by flashserver/API. `--yes`. |
 | `flashcli cache prune` | Prune unused uv cache entries. |
-| `flashcli doctor` | Probe host capabilities and the accelerator env-key. `--json`, `--python-abi`. |
+| `flashcli doctor` | Probe host capabilities and the accelerator env-key, and report the full user home and FlashCLI data home as display-path anchors. `--json`, `--python-abi`. |
 | `flashcli du` | Show unique disk usage for bundles, models, runtimes, and caches, plus the informational `runtime_cache` rollup (already included in `models`). |
 | `flashcli upgrade` | Replace the running standalone CLI and the `flashcli_bundle-*.whl` in its own install directory; old releases without a wheel fall back to binary-only + `install.env`. `--check`, `--version`, `--base-url`, `--url`, `--sha256`, `--target`, `--insecure`. |
-| `flashcli uninstall` | Uninstall the standalone CLI (program, wheel, marker, PATH entry/symlink) while keeping model, bundle, and runtime data. |
-| `flashcli purge` | Run uninstall and remove all flashcli data under the installation data home. |
+| `flashcli uninstall` | Uninstall the standalone CLI (program, wheel, marker, PATH entry/symlink) while keeping model, bundle, and runtime data. Interactive confirmation is required by default; `-y`/`--yes` skips it for scripts. |
+| `flashcli purge` | Run uninstall and remove all flashcli data under the installation data home. Interactive confirmation is required by default; `-y`/`--yes` skips it for scripts. |
 | `flashcli version` | Print the CLI version. |
 | `flashcli completion <shell>` | Generate a shell completion script. Kept out of `flashcli -h`. |
 | `flashcli help [command]` | Cobra's built-in help. |
 
 `weights pull` was removed: use `flashcli pull <ref>` (local paths are accepted)
 for the single shared pull pipeline.
+
+## Human-readable paths and confirmation
+
+Human CLI status, path results, and desktop log views abbreviate absolute paths below the operating-system user home with `~` (for example `~/.flashcli/runtimes/...` on Linux or `~\AppData\Local\flashcli\runtimes\...` on Windows). JSON/API values, file operations, raw log files, and exported diagnostic logs retain full paths. `flashcli doctor --json` reports full `home` and `flashcli_home` fields so abbreviated paths can be resolved.
+
+`uninstall` and `purge` ask for confirmation. Only `y`/`Y` proceeds; Enter, `n`, or any other answer prints `Aborted` and leaves everything intact with exit code 0. With no input (non-interactive EOF), the command fails with exit code 1 and suggests `--yes`. The flag skips only the prompt: marker validation, legacy-install refusal, and purge path-safety checks still run before any removal.
 
 ## Platform notes
 

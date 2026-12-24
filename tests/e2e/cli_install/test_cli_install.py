@@ -81,7 +81,7 @@ def test_install_upgrade_uninstall_roundtrip(lc: Lifecycle, artifacts: dict[str,
         assert f"FLASHCLI_INSTALL_REF=v{V2}" in lc.install_env(home)
         assert not (root / "bin" / (binary.name + ".old")).exists()
 
-        proc = lc.cli(binary, "uninstall")
+        proc = lc.cli(binary, "uninstall", "-y")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         lc.wait_gone(root)
         assert keep.is_file()
@@ -155,7 +155,17 @@ def test_purge_removes_program_and_home(lc: Lifecycle, artifacts: dict[str, obje
         keep.parent.mkdir(parents=True, exist_ok=True)
         keep.write_text("keep", encoding="utf-8")
         lc.make_dir(keep.parent)
-        proc = lc.cli(binary, "purge")
+        # Default purge is interactive. A declined confirmation must leave both
+        # roots intact; --yes then skips only the prompt.
+        proc = lc.cli(binary, "purge", input="n\n")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "Aborted" in proc.stdout
+        assert root.is_dir() and home.is_dir()
+        proc = lc.cli(binary, "purge", input="")
+        assert proc.returncode != 0
+        assert "confirmation required; use --yes" in proc.stdout + proc.stderr
+        assert root.is_dir() and keep.is_file()
+        proc = lc.cli(binary, "purge", "--yes")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         lc.wait_gone(root)
         lc.wait_gone(home)
@@ -314,9 +324,39 @@ def test_legacy_unmarked_uninstall_keeps_data(lc: Lifecycle, artifacts: dict[str
     keep = home / "models" / "keep.txt"
     keep.parent.mkdir(parents=True, exist_ok=True)
     keep.write_text("keep", encoding="utf-8")
-    proc = lc.cli(binary, "uninstall", extra_env={"FLASHCLI_HOME": str(home)})
+    proc = lc.cli(binary, "uninstall", "--yes", extra_env={"FLASHCLI_HOME": str(home)})
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "treating unmarked" in proc.stdout
+    lc.wait_gone(binary)
+    assert keep.is_file()
+
+
+def test_uninstall_only_accepts_explicit_y_or_yes_flag(
+    lc: Lifecycle, artifacts: dict[str, object]
+) -> None:
+    root = lc.make_dir(lc.work / "confirm-root")
+    bin_dir = lc.make_dir(root / "bin")
+    binary = bin_dir / host_executable("flashcli")
+    shutil.copy2(Path(artifacts["v1"]), binary)
+    home = lc.make_dir(lc.work / "confirm-home")
+    keep = home / "models" / "keep.txt"
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    keep.write_text("keep", encoding="utf-8")
+    env = {"FLASHCLI_HOME": str(home)}
+
+    proc = lc.cli(binary, "uninstall", extra_env=env, input="")
+    assert proc.returncode != 0
+    assert "confirmation required; use --yes" in proc.stdout + proc.stderr
+    assert binary.is_file()
+
+    for answer in ("n\n", "\n", "yes\n"):
+        proc = lc.cli(binary, "uninstall", extra_env=env, input=answer)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "Aborted" in proc.stdout
+        assert binary.is_file()
+
+    proc = lc.cli(binary, "uninstall", extra_env=env, input="y\n")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
     lc.wait_gone(binary)
     assert keep.is_file()
 
