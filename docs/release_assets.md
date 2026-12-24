@@ -80,14 +80,16 @@ assembles `dist/release/v<version>/`; any failure stops before the final
 directory is produced:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
+python scripts/test.py install_smoke --with-wsl
 ```
 
-The wrapper uses WSL for the Linux package/install half (a dedicated disposable
+The `--with-wsl` variant adds the Linux package/install half in WSL (a dedicated disposable
 Ubuntu-22.04 distro for both the package baseline and the isolated Linux install
-smoke, `flashserver_test_ubuntu22` by default). The distro must exist; create/import it or pass
-`-BuildDistro`. Use `-SkipWindows` or `-SkipLinux` only for an explicit partial
-release. Windows installer smoke is clean-VM only: set
+smoke, `flashserver_test_ubuntu22` by default); plain `install_smoke` runs only
+the current host variant. `--platform` is only for the `release` profile. The profile declares `admin` on
+Windows (`root` inside the disposable WSL distro); `test.py` runs directly when
+already elevated or once starts/reuses the persistent elevated worker. Windows
+installer smoke is clean-VM only: set
 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD` before running
 `install_smoke`/`release`. By default both flavors are verified: the native
 installer in a no-WSL checkpoint (`FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT`,

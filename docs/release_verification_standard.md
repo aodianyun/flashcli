@@ -87,7 +87,7 @@ by the commit-bound rules in §4, not by which profile produced it.
 
 | Host | Plain `release` behavior | Notes |
 |---|---|---|
-| Windows amd64 (with WSL) | All platforms: native Windows `gate` + `install_smoke`, then Linux `gate` + `install_smoke` in the disposable WSL distro | Standard full-release host; elevated shell, Hyper-V, and Git for Windows Bash required |
+| Windows amd64 (with WSL) | All platforms: native Windows `gate` + `install_smoke`, then Linux `gate` + `install_smoke` in the disposable WSL distro | Standard full-release host; administrator capability (runner starts/reuses its elevated worker when needed), Hyper-V, and Git for Windows Bash required |
 | Linux amd64/arm64 | **Fail-closed** with an explicit message and the Linux-only command | `python scripts/test.py release --platform linux` runs Linux `gate` + `install_smoke` only; it cannot provide native Windows evidence |
 
 Plain `release` never silently downgrades to the current platform. `--platform
@@ -114,7 +114,7 @@ Every `gate` variant declares a required `gpu_block` by default:
 |---|---|---|
 | `gate.platforms.linux` | Shared unit/contract/integration tests, `e2e/gateway/**`, `e2e/bundle/**`, `e2e/flashhub/**`, `release/**`, `e2e/cli_commands/**` standalone CLI command-surface smoke, Go `./...` with `live`, gofmt, dev binaries, desktop `cargo test`, scheduler coverage, and the required GPU block (`scheduler` module, `e2e/scheduler/**`, real GPU matrix) | `dist/test-reports/gate-linux.json` (+ `.xml`), aggregate `dist/test-reports/gate.json`, gate evidence |
 | `gate.platforms.windows` | All Windows-runnable shared tests natively (unit, portable contract/parity manifests, CLI integration + offline sync, standalone CLI command surface), the shared Go package matrix including the platform-aware `internal/server` gateway/scheduler/API tests, `e2e/windows/**` native Python infer run/serve, upgrade E2E and fail-closed native lanes, Windows desktop `cargo test`, and the required Windows GPU block (`e2e/windows_gpu/**` real doctor GPU/env-key acceptance); unsupported native modules fail closed or are explicitly classified Linux-only | `dist/test-reports/gate-windows.json` (+ `.xml`), aggregate `dist/test-reports/gate.json`, gate evidence |
-| `install_smoke.platforms.linux` | `scripts/build_go.sh`, Linux desktop `.deb` + host-embed packages, package inspection, mandatory native install/startup smoke, the standalone CLI install/upgrade/uninstall matrix (`e2e/cli_install`, local fake mirror release), and the clean-environment `install.sh --mirror` smoke; on an amd64 host the cross arm64 package is inspection-only | `dist/linux-package.json`, `dist/linux-package-arm64.json`, `dist/test-reports/cli-install-matrix-linux.xml`, `dist/cli-install-smoke-linux.json`, package artifacts |
+| `install_smoke.platforms.linux` | `scripts/build_go_assets.sh --platform linux`, Linux desktop `.deb` + host-embed packages, package inspection, mandatory native install/startup smoke, the standalone CLI install/upgrade/uninstall matrix (`e2e/cli_install`, local fake mirror release), and the clean-environment `install.sh --mirror` smoke; on an amd64 host the cross arm64 package is inspection-only | `dist/linux-package.json`, `dist/linux-package-arm64.json`, `dist/test-reports/cli-install-matrix-linux.xml`, `dist/cli-install-smoke-linux.json`, package artifacts |
 | `install_smoke.platforms.windows` | Windows native setup Go tests, standalone CLI install/upgrade/uninstall matrix (`e2e/cli_install`, local fake mirror release), real desktop release build, dual Inno installers (native default + WSL), host-embed zip, metadata/checksum verification, mandatory clean-VM smoke covering clean native install, clean WSL install, WSL-over-WSL reinstall, WSL→native switch, and native→WSL switch, plus clean-VM standalone CLI install (`install.ps1 -Mirror`) smoke | `dist/windows-package.json`, `dist/windows-wsl-package.json`, `dist/test-reports/cli-install-matrix-windows.xml`, `dist/cli-install-smoke-windows.json`, `dist/windows/flashcli-desktop-setup-windows-amd64.exe`, `dist/windows/flashcli-desktop-setup-windows-wsl-amd64.exe`, `dist/windows-embed/flashserver-embed-windows-amd64.zip` |
 
 Linux `gate` coverage includes release-only build/install checks (`tests/release`):
@@ -122,7 +122,17 @@ build the full Go binary set, verify that only CLI binaries and packaged assets
 are staged and listed in `sha256sums.txt`, install from those assets through a
 local HTTP server, and prove a corrupt checksum or missing manifest entry is
 rejected. Both Linux package steps consume prebuilt `dist/go` binaries; identical
-commands across selected variants are deduplicated.
+commands across selected variants are deduplicated. The Windows `install_smoke` variant builds the full Go set first because its
+WSL installer payload embeds Linux runtime binaries; the Linux `install_smoke`
+variant runs `scripts/build_go_assets.sh --platform linux`, must leave existing
+`*-windows-*` outputs byte-identical, and must keep the smoke-tested wheel
+rather than rebuilding it. Rerunning the Windows variant after Linux smoke can
+rebuild shared Linux/wheel outputs; final validation then reports a hash
+mismatch, in which case rerun the owning Linux smoke on the final artifacts and
+regenerate staging. Never rely on stale evidence. The final `dist/go` CLI and
+wheel hashes must match both platform CLI smoke records and package evidence
+for the exact commit; full non-partial `scripts/build_release.sh --collect-only`
+and upload validation check this (`release_go.sh --verify-artifacts`).
 
 The `install_smoke` Linux amd64 native package must perform the mandatory real
 install smoke (`install_smoke=true`); the arm64 cross package cannot install on
@@ -186,6 +196,12 @@ selection metadata, and declared outputs.
   preflighted inside WSL before the real WSL run. A slow probe prints a warning
   with the mirror/profile to fix; missing GPU fails closed with a `--skip-gpu`
   hint for GPU-dependent variants.
+- Preflight verifies real tool binaries (`--version` output, not a WindowsApps
+  store alias) and probes the live network endpoints used by tests
+  (`flashhub-api.aodianyun.com`, `hf-mirror.com` with redirects followed,
+  ModelScope, GitHub, and Gitee) with bounded timeouts.
+  A missing live endpoint fails preflight with a host-prerequisite message
+  rather than surfacing as a late, hard-to-diagnose gate failure.
 - Each step heartbeats every `FLASHCLI_TEST_HEARTBEAT_S` seconds (default 20) and
   is killed on timeout (exit 124). Exceeding `expected_s` prints a WARN; the
   report and `--timings` list the slowest steps, pytest tests, and Go tests so a
@@ -225,13 +241,19 @@ user actually runs. Prefer an isolated/disposable environment for every
 mutating flow (see [testing_standard.md](testing_standard.md) → Disposable
 environments and large-resource caches):
 
-- **Elevation is acquired once at flow entry and held until the flow exits.**
-  The `install_smoke`/`release` flow checks `admin`/`root` in preflight; an
-  elevated wrapper (for example `scripts/test_install_smoke.ps1`) self-elevates
-  once at entry, and child steps inherit that elevated token without prompting
-  again. Child scripts such as `tests/release/windows_package.ps1 -InstallSmoke`
-  fail fast when called non-elevated; they never re-prompt. On exit the elevated
-  process ends and no privileged background service remains.
+- **Elevation is declared by profiles and acquired once by the runner.**
+  `scripts/test.py` resolves the selected Windows variants and checks their
+  `requires`: profiles declaring `admin` (for example `install_smoke.windows`;
+  composed `release` inherits it) either run directly when already elevated or
+  reuse a persistent elevated test worker for this checkout, starting it with
+  UAC only once. Child steps and subsequent retry/fix runs inherit the same
+  token and never invoke RunAs; stop the worker with
+  `python scripts/test.py --stop-elevated` or let it expire (default 480 min).
+  Non-admin profiles (`gate`, `pr`, `dev`, ...) never prompt. `root` on Linux
+  is detected by preflight; disposable WSL install-smoke runs as its distro root.
+  Child scripts such as `tests/release/windows_package.ps1 -InstallSmoke` fail
+  fast when called non-elevated; only this runner-owned worker may remain for a
+  release/debug session.
 
 - **Reuse prepared environments and cache expensive setup.** Model weights,
   prepared bundles/model caches, torch/CUDA/Python wheels, uv/pip and
@@ -359,8 +381,8 @@ force the host CLI/daemon/desktop packages onto a newer baseline. Building the
 host on 22.04 therefore maximizes compatibility at no cost to 24.04 users.
 Moving the package baseline to 24.04 is a support-policy change: it must update
 `build_linux_package.sh` dependencies (the cross-UI `libc6 >= 2.35`), package
-inspection, the release host, `test_install_smoke.ps1`, this standard, and the
-release notes; docs alone are not sufficient.
+inspection, the release host, `scripts/test.py install_smoke`, this standard,
+and the release notes; docs alone are not sufficient.
 
 `scripts/release_go.sh --upload` refuses to publish unless the evidence matches
 the exact HEAD, covers all required platforms, is strict, reports `skipped=0`,
@@ -388,7 +410,7 @@ This flow avoids a `dev` PR and a new `dev` commit for every review or test iter
 
 - Baseline is the previous published tag `vPREV`; the candidate is the HEAD of **one** release review branch created from current `origin/dev`.
 - The branch contains the version bump (§2) and all review fixes. Only one release PR is merged to `dev`.
-- Required host/tool prerequisites are in §3 (Windows host with WSL, elevated shell with Hyper-V clean-VM access, disposable Ubuntu 22.04 package environment, GPU plus compatible native ABI, network/GitHub/Gitee access). Never inject gate inputs (§3).
+- Required host/tool prerequisites are in §3 (Windows host with WSL, administrator capability with Hyper-V clean-VM access, disposable Ubuntu 22.04 package environment, GPU plus compatible native ABI, network/GitHub/Gitee access). Never inject gate inputs (§3).
 - Review report `dist/release-review-<version>.md` and release notes `dist/release-notes.md` are untracked and never committed.
 - Starting with the release PR merge, `dev` is frozen until publication completes or the release is explicitly abandoned.
 
@@ -407,8 +429,8 @@ This flow avoids a `dev` PR and a new `dev` commit for every review or test iter
 - **Human confirmation:** reviewer completes this step; no separate approval gate yet.
 
 #### Step 3 — Review test coverage
-- **Action:** map each changed behavior to unit/contract/integration/E2E tests and the relevant platform variants. Add missing positive/negative regression tests; run focused tests while iterating.
-- **Exit criteria:** each changed behavior has direct coverage or an explicitly accepted risk recorded in the review report; changed tests pass; required suites do not skip or waive missing environments.
+- **Action:** map each changed behavior to unit/contract/integration/E2E tests and the relevant platform variants. Add missing positive/negative regression tests; run focused tests while iterating. Before starting the full `gate --with-wsl`, run the affected-package fast matrix on both platforms: Windows and WSL `go test ./...` for changed packages (shared helpers: all callers), corresponding Windows/WSL pytest files, `bash -n`/PowerShell parser checks for changed scripts, and focused release-script tests for `scripts/**`/profiles changes.
+- **Exit criteria:** each changed behavior has direct coverage or an explicitly accepted risk recorded in the review report; changed tests pass; required suites do not skip or waive missing environments; the affected-package Windows+WSL fast matrix passes and is recorded in the review report before the full gate starts. Tests must not rely on interactive UAC or firewall Allow dialogs, must use loopback listeners, must isolate host-global Windows state, and live network tests must have committed timeouts.
 - **If not met:** fix the test or fixture on this branch (and the implementation if it is wrong); return to Step 2 if behavior changes.
 - **Human confirmation:** none.
 
@@ -438,8 +460,8 @@ This flow avoids a `dev` PR and a new `dev` commit for every review or test iter
   python scripts/test.py install_smoke --with-wsl
   ```
 
-  Run them on the Windows host with WSL per §3 (Linux package smoke uses disposable Ubuntu 22.04). These standalone profiles are legal on an unmerged branch; `gate` writes the marker naming this branch commit, and `install_smoke` writes the package/install records for these artifacts.
-- **Exit criteria:** both profiles pass with strict, zero-skip checks and no non-clean waiver; `dist/e2e-pass.json` names the same commit as branch HEAD; the review report records that SHA and the results. The evidence is valid for that SHA under the rule above; it is usable for publication only if the final released commit is that same SHA and publication validation passes.
+  Run them on the Windows host with WSL per §3 (Linux package smoke uses disposable Ubuntu 22.04). On Windows, `scripts/test.py` handles elevation from the selected profile declarations: an already-elevated shell runs directly without any prompt; otherwise a profile declaring `admin` reuses a persistent elevated test worker, starting it with UAC only once for the checkout and holding that token across profiles, failure diagnosis/fixes and subsequent reruns (`python scripts/test.py --stop-elevated`, or `FLASHCLI_ELEVATED_IDLE_MINUTES` expiry, default 480 minutes, ends it). `gate` alone declares no admin requirement and never prompts; `install_smoke`/`release` do. Never re-prompt per step, retry or rerun and never use a blocking user confirmation in the automated flow. These standalone profiles are legal on an unmerged branch; `gate` writes the marker naming this branch commit, and `install_smoke` writes the package/install records for these artifacts.
+- **Exit criteria:** both profiles pass with strict, zero-skip checks and no non-clean waiver; `dist/e2e-pass.json` names the same commit as branch HEAD; final `dist/go` hashes match the CLI smoke/package evidence (`build_release.sh --collect-only` passes `--verify-artifacts`) and the review report records that SHA and the results. The evidence is valid for that SHA under the rule above; it is usable for publication only if the final released commit is that same SHA and publication validation passes.
 - **If not met:** a transient failure on an unchanged commit is retried with the same command without `--fresh`. For a tracked defect, fix the root cause on this branch with its tests/docs, do not open a PR to `dev`, return to Step 6 to fold the fix into the correct logical commit, then repeat this step. Run focused tests while editing; run the complete pair on each coherent head proposed for merge. Any new or rewritten commit changes `HEAD` and invalidates this branch's saved phases, so expect the selected phases to run again. Do not run the composed `release` profile here: it fails closed until the commit is on `origin/dev`. Use `--fresh` only under §3.
 - **Human confirmation:** none.
 
@@ -464,14 +486,14 @@ This flow avoids a `dev` PR and a new `dev` commit for every review or test iter
 - **Human confirmation:** none.
 
 #### Step 11 — Run release verification on the exact dev commit
-- **Action:** on the exact `dev` commit run `python scripts/test.py release` (Windows host with WSL, all platforms). Execute the checked-in command unchanged: no injected environment variables, alternate remotes, test selectors, pre-seeded outputs/state or host overrides. Default to no `--fresh`: on the same commit, matching phases resume by fingerprint; `--fresh` is only for the §3 conditions (toolchain/cache or phase behavior change, known-bad saved state, explicit clean rerun).
-- **Exit criteria:** `dist/e2e-pass.json` names this exact `origin/dev` commit and records `heavy=true`, `network=true`, `strict=true`, `skipped=0`, strict zero-skip `linux` + `windows` gate entries, no non-clean waiver and `gpu_waived=false`; required GPU blocks pass; both platforms' install-smoke evidence is clean and matches the artifacts produced here.
+- **Action:** on the exact `dev` commit run `python scripts/test.py release` (Windows host with WSL, all platforms). This profile declares Windows `admin` through its composed `install_smoke`; an elevated shell runs directly, otherwise one persistent elevated test worker holds the token for the whole flow and all diagnosis/reruns until `--stop-elevated` or idle expiry. Execute the checked-in command unchanged: no injected environment variables, alternate remotes, test selectors, pre-seeded outputs/state or host overrides. Default to no `--fresh`: on the same commit, matching phases resume by fingerprint; `--fresh` is only for the §3 conditions (toolchain/cache or phase behavior change, known-bad saved state, explicit clean rerun).
+- **Exit criteria:** `dist/e2e-pass.json` names this exact `origin/dev` commit and records `heavy=true`, `network=true`, `strict=true`, `skipped=0`, strict zero-skip `linux` + `windows` gate entries, no non-clean waiver and `gpu_waived=false`; required GPU blocks pass; both platforms' install-smoke evidence is clean and **final artifact hashes match the tested artifacts** (CLI smoke records match final `dist/go` CLI/server binaries; package evidence matches staged packages; `build_release.sh --collect-only`/`release_go.sh --verify-artifacts` succeeds). A rebase-and-merge SHA differs from the branch candidate SHA even when the tree is identical; its marker is intentionally invalid and every phase reruns on the final dev SHA without `--fresh` (budget roughly 30–45 minutes for `release` plus ~3 minutes for `flashhub`).
 - **If not met:** if the merged SHA differs from the branch head checked in Step 7, the earlier marker names the old SHA, so this run executes the selected phases for the new SHA; this is expected commit binding, not a reason for `--fresh`. A transient/late failure on the unchanged commit is retried with the same command. A needed tracked change uses the Step 9 exception. Never tag or publish while red; never hand-edit evidence.
 - **Human confirmation:** none.
 
 #### Step 12 — Prepare release notes and local staging
-- **Action:** write untracked `dist/release-notes.md` per §5. On the machine holding all final artifacts run `bash scripts/build_release.sh --collect-only`, producing `dist/release/v<version>/`.
-- **Exit criteria:** notes follow §5 against `vPREV`; staging contains `release.json` naming the exact final commit, `sha256sums.txt`, `evidence/`, CLI binaries, the `flashcli_bundle-*.whl` wheel, Linux `.deb`/embed packages, both Windows installers and the Windows embed zip; checksums match; no hand-edited metadata.
+- **Action:** write untracked `dist/release-notes.md` per §5. On the machine holding all final artifacts run `bash scripts/build_release.sh --collect-only`, producing `dist/release/v<version>/`; this now runs `release_go.sh --verify-artifacts` and fails if final `dist/go` hashes disagree with CLI smoke/package evidence.
+- **Exit criteria:** notes follow §5 against `vPREV`; staging contains `release.json` naming the exact final commit, `sha256sums.txt`, `evidence/`, CLI binaries, the `flashcli_bundle-*.whl` wheel, Linux `.deb`/embed packages, both Windows installers and the Windows embed zip; checksums match; final-artifact hash validation passes; no hand-edited metadata. If a final artifact was overwritten after its smoke, rerun the owning clean-VM/package check against the final artifact and regenerate staging; never hand-edit evidence.
 - **If not met:** if Step 11 ran `release`, packages and evidence already exist for this exact commit—do not rebuild or rerun identical passed steps. Evidence or artifacts that name only a different branch commit are not a substitute for the final commit; if the final commit differs, run the missing official profile on the final commit. If a final artifact is missing or was built on another host, run `python scripts/test.py install_smoke` on that host at the same final `dev` commit per §3; rebuilding any artifact requires rerunning its matching profile variant so hashes match. Staging before the `main` fast-forward is valid because the commit does not change. To embed exact published binaries, build them first with `bash scripts/build_go.sh` and pass `-SkipGo` to Windows packaging; if the pinned m314dl version/assets changed, mirror first with `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`).
 - **Human confirmation:** none.
 
@@ -640,6 +662,9 @@ Rules:
 - [ ] All-platform `gate` passed for the released commit on both Linux and
       Windows with `strict=true` and `skipped=0`; any `--skip-gpu` waiver is
       explicit and recorded, not reported as GPU evidence.
+- [ ] Final artifact hashes match CLI smoke/package evidence for the released commit (`build_release.sh --collect-only`/`--verify-artifacts` passed); multi-platform `go-assets` did not overwrite another platform's tested binaries.
+- [ ] Candidate/release checks ran from one persistent elevated entry when needed (already-admin reused, otherwise one self-elevation), with no repeated UAC/blocking prompts; tests bound loopback, did not require firewall Allow, and isolated host-global Windows state; live network tests had committed timeouts.
+- [ ] Release-script upload/tag tests used an isolated temporary git repository and left the real repository refs/tags unchanged.
 - [ ] Tag `v<version>` exists at the release commit and is pushed.
 - [ ] GitHub and Gitee both have all CLI binaries (`flashcli-linux-{amd64,arm64}`
       and `flashcli-windows-amd64.exe`), the `flashcli_bundle-*.whl` wheel, Linux desktop

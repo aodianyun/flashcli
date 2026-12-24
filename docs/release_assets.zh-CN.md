@@ -67,13 +67,15 @@ bash scripts/build_release.sh --collect-only
 全部成功后才组装 `dist/release/v<version>/`；任一步失败都会在生成最终目录前停止：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/test_install_smoke.ps1
+python scripts/test.py install_smoke --with-wsl
 ```
 
-脚本使用 WSL 完成 Linux 包/安装冒烟（专用的 Ubuntu-22.04 一次性发行版同时提供
-安装包基线和隔离的 Linux 冒烟，默认 `flashserver_test_ubuntu22`）。该发行版必须存在；请创建/导入它，
-或传 `-BuildDistro`。只有明确发布部分包时才使用 `-SkipWindows` 或 `-SkipLinux`。
-Windows 安装器冒烟仅允许 clean VM：运行 `install_smoke`/`release` 前设置
+`--with-wsl` 变体会在 WSL 中追加 Linux 包/安装冒烟（专用的 Ubuntu-22.04 一次性
+发行版同时提供安装包基线和隔离的 Linux 冒烟，默认 `flashserver_test_ubuntu22`）；
+单独运行 `install_smoke` 只执行当前宿主变体。`--platform` 只适用于 `release`。
+该 profile 在 Windows 声明
+`admin`（一次性 WSL distro 内为 `root`）；已是管理员时 `test.py` 直接运行，否则仅
+一次启动并复用常驻提升 worker。Windows 安装器冒烟仅允许 clean VM：运行 `install_smoke`/`release` 前设置
 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD`。默认验证两种形态：原生安装器使用
 无 WSL 的 checkpoint（`FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT`，默认
 `clean-no-wsl-v3`），WSL 安装器使用 WSL-ready checkpoint
