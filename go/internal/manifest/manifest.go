@@ -124,7 +124,7 @@ func (m *Manifest) RuntimeMap() map[string]string {
 	raw, _ := m.Raw["runtime"].(map[string]any)
 	out := map[string]string{}
 	for k, v := range raw {
-		if s, ok := v.(string); ok {
+		if s, ok := runtimeEntryPath(v); ok {
 			out[k] = s
 		}
 	}
@@ -477,6 +477,7 @@ func validateNativeABI(cap string, native map[string]any) []string {
 // Validate runs structural + execution validation (no native .so probing yet).
 func Validate(m *Manifest) []string {
 	var errors []string
+	errors = append(errors, validateRuntimeDeclarations(m)...)
 	pythonBundle := hasPythonEntryForAnyEnvironment(m)
 	if pythonBundle {
 		if abi := m.PythonABIOrEmpty(); abi == "" {

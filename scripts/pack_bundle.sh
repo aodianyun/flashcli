@@ -353,6 +353,11 @@ if is_v4:
         shutil.rmtree(out_dir / "runtime", ignore_errors=True)
 else:
     runtime_map: dict[str, str] = {}
+    source_runtime = manifest.get("runtime")
+    default_runtime_keys = {
+        key for key, value in (source_runtime.items() if isinstance(source_runtime, dict) else [])
+        if isinstance(value, dict) and value.get("default") is True
+    }
     if pack_layout == "runtime":
         runtime_root = bundle_dir / "runtime"
         cells = []
@@ -411,7 +416,14 @@ else:
     manifest["format_version"] = 3
     manifest["python_abi"] = py_abi
     if runtime_map:
-        manifest["runtime"] = runtime_map
+        manifest["runtime"] = {
+            key: (
+                {"path": rel, "default": True}
+                if key in default_runtime_keys
+                else rel
+            )
+            for key, rel in runtime_map.items()
+        }
 
 (out_dir / "flashcli-bundle.json").write_text(json.dumps(manifest, indent=2) + "\n")
 print(f"[pack] Wrote {out_dir / 'flashcli-bundle.json'}", file=sys.stderr)

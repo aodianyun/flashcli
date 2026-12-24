@@ -77,6 +77,9 @@ func loadV4(data map[string]any, root string) (*Manifest, error) {
 	if err := validateEnvironmentFallbacks(envs); err != nil {
 		return nil, err
 	}
+	if _, err := validateEnvironmentDefaults(envs); err != nil {
+		return nil, err
+	}
 	raw["runtime"] = runtimeMap
 	return buildV4Manifest(raw, root, str(data["name"]), str(data["description"]), envs)
 }

@@ -525,6 +525,17 @@ func normalizeCudaTag(raw string) string {
 // fallback match entries. Fallback entries with the same specificity that can
 // match the same host are rejected during manifest validation.
 func ResolveEnvironment(keys []string, matches map[string]map[string]any, host EnvKey, override string) (string, error) {
+	return resolveEnvironment(keys, matches, host, override, "")
+}
+
+// ResolveEnvironmentWithDefault is ResolveEnvironment with an optional final
+// fallback key. The fallback is used only when no usable runtime matches; an
+// invalid override or ambiguous match still fails closed.
+func ResolveEnvironmentWithDefault(keys []string, matches map[string]map[string]any, host EnvKey, override, defaultKey string) (string, error) {
+	return resolveEnvironment(keys, matches, host, override, defaultKey)
+}
+
+func resolveEnvironment(keys []string, matches map[string]map[string]any, host EnvKey, override, defaultKey string) (string, error) {
 	if override = strings.TrimSpace(override); override != "" {
 		for _, key := range keys {
 			if key == override {
@@ -565,7 +576,7 @@ func ResolveEnvironment(keys []string, matches map[string]map[string]any, host E
 		}
 	}
 	if !found {
-		return resolveEnvironmentLoose(keys, host)
+		return resolveEnvironmentLoose(keys, host, defaultKey)
 	}
 	if len(ties) > 1 {
 		sort.Strings(ties)
@@ -579,7 +590,7 @@ func ResolveEnvironment(keys []string, matches map[string]map[string]any, host E
 // Python (never run an sm89 binary on an sm86 GPU, or a gfx942 binary on
 // gfx1151) and must not require a newer runtime than the host supports; the
 // remaining cells are ranked with ScoreEnvKeyMatch.
-func resolveEnvironmentLoose(keys []string, host EnvKey) (string, error) {
+func resolveEnvironmentLoose(keys []string, host EnvKey, defaultKey string) (string, error) {
 	host = host.normalized()
 	bestScore := 0
 	bestKey := ""
@@ -618,6 +629,9 @@ func resolveEnvironmentLoose(keys []string, host EnvKey) (string, error) {
 		}
 		sort.Strings(ties)
 		return "", fmt.Errorf("ambiguous environments for host %q: %s", host.Name(), strings.Join(ties, ", "))
+	}
+	if defaultKey != "" {
+		return defaultKey, nil
 	}
 	if len(tooNew) > 0 {
 		sort.Strings(tooNew)
@@ -755,17 +769,26 @@ func matchPythonABI(raw any, got string) bool {
 
 // ResolveRuntimeEnvKey picks the best manifest runtime key (exact then fuzzy).
 func ResolveRuntimeEnvKey(runtimeMap map[string]string, hostKey string) string {
+	key, _ := ResolveRuntimeEnvKeyChecked(runtimeMap, hostKey)
+	return key
+}
+
+// ResolveRuntimeEnvKeyChecked is ResolveRuntimeEnvKey with an explicit error
+// for an invalid FLASHCLI_RUNTIME_ENV_KEY override. It never falls back past
+// an override the user explicitly requested.
+func ResolveRuntimeEnvKeyChecked(runtimeMap map[string]string, hostKey string) (string, error) {
 	if override := strings.TrimSpace(os.Getenv("FLASHCLI_RUNTIME_ENV_KEY")); override != "" {
 		if _, ok := runtimeMap[override]; ok {
-			return override
+			return override, nil
 		}
+		return "", fmt.Errorf("FLASHCLI_RUNTIME_ENV_KEY %q is not declared in runtime", override)
 	}
 	if _, ok := runtimeMap[hostKey]; ok {
-		return hostKey
+		return hostKey, nil
 	}
 	host, err := ParseEnvKey(hostKey)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	bestKey := ""
 	bestScore := 0
@@ -780,9 +803,9 @@ func ResolveRuntimeEnvKey(runtimeMap map[string]string, hostKey string) string {
 		}
 	}
 	if bestScore > 0 {
-		return bestKey
+		return bestKey, nil
 	}
-	return ""
+	return "", nil
 }
 
 // ScoreEnvKeyMatch ranks an artifact key against the host key (higher = better).

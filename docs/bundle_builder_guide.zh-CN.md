@@ -160,7 +160,7 @@ Python bundle 的 `flash_rt/` 是可选的。每个 environment 的 `runtime` �
 
 - **`defaults` / `environments`**：均必填。entry 可放在 `defaults.entry`，也可放在 `environments.<key>.entry`。
 - native environment 必须有 `runtime`；Python/CPU environment 可省略。
-- 多个 environment 可指向同一 runtime 目录。fallback 用 `match`（无 `priority`）；同维度且可重叠的 fallback 会在 `bundle validate` 失败。
+- 多个 environment 可指向同一 runtime 目录。fallback 用 `match`（无 `priority`）；同维度且可重叠的 fallback 会在 `bundle validate` 失败。可另在唯一一个完整 environment 上声明 `"default": true`，在没有可用匹配时作最终回退；允许 0 个或 1 个默认项，多于一个会使校验失败。
 - **`protocol_version`**：必须与已安装 `flashcli-bundle` 的 `PROTOCOL_VERSION` 一致（当前为 **1**）。
 - 一个 bundle = 一个模型 + 一个实现；不要用 `variants`、`backends`、`entries`，拆成不同 bundle。
 - **`run_options` / `serve_options`**：CLI 参数与默认值唯一来源；`run.py` 用 `run_option_defaults()`，勿写死字面量。

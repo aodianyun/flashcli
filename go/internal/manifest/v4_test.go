@@ -207,6 +207,164 @@ func TestV4SharedRuntimeAndRuntimeLessEnvironment(t *testing.T) {
 	}
 }
 
+func TestV4DefaultEnvironmentIsFinalFallback(t *testing.T) {
+	t.Setenv("FLASHCLI_RUNTIME_ENV_KEY", "")
+	data := v4Fixture()
+	envs := data["environments"].(map[string]any)
+	envs["portable"] = map[string]any{
+		"runtime": "runtime/portable",
+		"default": true,
+		"python_dependencies": map[string]any{
+			"torch": map[string]any{"package": "torch", "index": "cu128"},
+			"pip":   []any{"portable-dep"},
+		},
+	}
+	m, err := LoadData(data, "/tmp/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.DefaultRuntimeKey(); err != nil || got != "portable" {
+		t.Fatalf("default = %q, %v", got, err)
+	}
+	key, err := m.ResolveEnvKey("sm86-cu128-linux-x86_64-py312")
+	if err != nil || key != "portable" {
+		t.Fatalf("unmatched host resolved = %q, %v; want portable", key, err)
+	}
+	selected, err := m.ApplyEnv(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pip, _ := selected.PythonDependencies()["pip"].([]any)
+	if len(pip) != 1 || pip[0] != "portable-dep" || m.RuntimeMap()[key] != "runtime/portable" {
+		t.Fatalf("default overlay = %v, runtime = %v", pip, m.RuntimeMap())
+	}
+	exactData := v4Fixture()
+	exactEnvs := exactData["environments"].(map[string]any)
+	exactEnvs["portable"] = map[string]any{"runtime": "runtime/portable", "default": true}
+	exactEnvs["sm86-cu128-linux-x86_64-py312"] = map[string]any{"runtime": "runtime/exact"}
+	exactManifest, err := LoadData(exactData, "/tmp/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact, err := exactManifest.ResolveEnvKey("sm86-cu128-linux-x86_64-py312")
+	if err != nil || exact != "sm86-cu128-linux-x86_64-py312" {
+		t.Fatalf("exact host key resolved = %q, %v; want exact key", exact, err)
+	}
+}
+
+func TestV4DefaultEnvironmentValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(map[string]any)
+		want string
+	}{
+		{
+			name: "multiple defaults",
+			edit: func(envs map[string]any) {
+				envs["a"] = map[string]any{"runtime": "runtime/a", "default": true}
+				envs["b"] = map[string]any{"runtime": "runtime/b", "default": true}
+			},
+			want: "multiple default runtimes",
+		},
+		{
+			name: "non boolean default",
+			edit: func(envs map[string]any) {
+				envs["a"] = map[string]any{"runtime": "runtime/a", "default": "true"}
+			},
+			want: "must be a boolean",
+		},
+		{
+			name: "false defaults are allowed",
+			edit: func(envs map[string]any) {
+				envs["a"] = map[string]any{"runtime": "runtime/a", "default": false}
+				envs["b"] = map[string]any{"runtime": "runtime/b", "default": false}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := v4Fixture()
+			envs := data["environments"].(map[string]any)
+			tc.edit(envs)
+			m, err := LoadData(data, "/tmp/demo")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if errs := validateRuntimeDeclarations(m); len(errs) != 0 {
+					t.Fatalf("validation errors = %v", errs)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want contains %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestV3StructuredRuntimeDefault(t *testing.T) {
+	t.Setenv("FLASHCLI_RUNTIME_ENV_KEY", "")
+	data := map[string]any{
+		"format": Format, "format_version": 3, "protocol_version": 1, "name": "demo",
+		"runtime": map[string]any{
+			"cpu-fallback": map[string]any{"path": "runtime/cpu", "default": true},
+			"gpu-other":    "runtime/gpu",
+		},
+	}
+	m, err := LoadData(data, "/tmp/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.RuntimeMap()["cpu-fallback"] != "runtime/cpu" || m.RuntimeMap()["gpu-other"] != "runtime/gpu" {
+		t.Fatalf("runtime map = %v", m.RuntimeMap())
+	}
+	if got, err := m.DefaultRuntimeKey(); err != nil || got != "cpu-fallback" {
+		t.Fatalf("default = %q, %v", got, err)
+	}
+	if got, err := m.ResolveEnvKey("sm89-cu124-linux-x86_64-py312"); err != nil || got != "cpu-fallback" {
+		t.Fatalf("unmatched host resolved = %q, %v", got, err)
+	}
+
+	data["runtime"].(map[string]any)["another"] = map[string]any{"path": "runtime/another", "default": true}
+	bad, err := LoadData(data, "/tmp/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if errs := validateRuntimeDeclarations(bad); len(errs) == 0 || !strings.Contains(errs[0], "multiple default runtimes") {
+		t.Fatalf("validation errors = %v", errs)
+	}
+	if _, err := bad.ResolveEnvKey("sm89-cu124-linux-x86_64-py312"); err == nil || !strings.Contains(err.Error(), "multiple default runtimes") {
+		t.Fatalf("resolver error = %v", err)
+	}
+}
+
+func TestV3RuntimeStructuredEntryValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		val  any
+		want string
+	}{
+		{name: "non boolean default", val: map[string]any{"path": "runtime/a", "default": "true"}, want: "must be a boolean"},
+		{name: "missing path", val: map[string]any{"default": true}, want: "path is required"},
+		{name: "non string path", val: map[string]any{"path": 3, "default": true}, want: "path must be a string"},
+		{name: "unknown field", val: map[string]any{"path": "runtime/a", "defualt": true}, want: "unsupported field"},
+		{name: "non object value", val: 3, want: "must be a path string or an object"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Manifest{
+				FormatVersion: 3,
+				Raw:           map[string]any{"runtime": map[string]any{"a": tc.val}},
+			}
+			errs := validateRuntimeDeclarations(m)
+			if len(errs) == 0 || !strings.Contains(errs[0], tc.want) {
+				t.Fatalf("errors = %v, want contains %q", errs, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateEnvironmentFallbacks(t *testing.T) {
 	m := func(match map[string]any) map[string]any { return map[string]any{"match": match} }
 	cases := []struct {

@@ -87,6 +87,14 @@ func TestResolveRuntimeEnvKeyOverride(t *testing.T) {
 	}
 }
 
+func TestResolveRuntimeEnvKeyRejectsUndeclaredOverride(t *testing.T) {
+	t.Setenv("FLASHCLI_RUNTIME_ENV_KEY", "missing")
+	rm := map[string]string{"sm89-cu124-linux-x86_64-py312": "a"}
+	if got, err := ResolveRuntimeEnvKeyChecked(rm, "sm89-cu124-linux-x86_64-py312"); err == nil || got != "" {
+		t.Fatalf("checked override = %q, %v; want undeclared override error", got, err)
+	}
+}
+
 func TestTorchIndexForTag(t *testing.T) {
 	if TorchIndexForTag("130") != "cu128" || TorchIndexForTag("128") != "cu128" || TorchIndexForTag("124") != "cu124" {
 		t.Fatal("torch index mapping wrong")
@@ -130,6 +138,68 @@ func TestResolveEnvironmentFallback(t *testing.T) {
 	}
 	if got != "cpu-linux" {
 		t.Fatalf("CPU resolved = %q", got)
+	}
+}
+
+func TestResolveEnvironmentWithDefault(t *testing.T) {
+	host, _ := ParseEnvKey("sm86-cu128-linux-x86_64-py312")
+	keys := []string{"exact", "specific", "older", "newer", "default", "exact-host"}
+	keys = append(keys, "sm86-cu128-linux-x86_64-py312")
+	matches := map[string]map[string]any{
+		"specific": {
+			"os": "linux", "arch": "x86_64", "python_abi": "312",
+			"vendor": "nvidia", "sm": "86", "cuda": "128",
+		},
+	}
+	cases := []struct {
+		name     string
+		keys     []string
+		matches  map[string]map[string]any
+		host     EnvKey
+		override string
+		want     string
+		wantErr  string
+	}{
+		{name: "exact beats default", keys: keys, matches: matches, host: host, want: "sm86-cu128-linux-x86_64-py312"},
+		{name: "explicit match beats default", keys: []string{"specific", "default"}, matches: matches, host: host, want: "specific"},
+		{
+			name: "loose compatible cell beats default",
+			keys: []string{"sm86-cu124-linux-x86_64-py312", "default"},
+			host: host,
+			want: "sm86-cu124-linux-x86_64-py312",
+		},
+		{name: "no match uses default", keys: []string{"windows", "default"}, host: host, want: "default"},
+		{
+			name: "newer runtime unavailable uses default",
+			keys: []string{"sm86-cu130-linux-x86_64-py312", "default"},
+			host: host,
+			want: "default",
+		},
+		{name: "invalid override does not fall back", keys: []string{"default"}, host: host, override: "missing", wantErr: "not declared"},
+		{
+			name: "ambiguous explicit match does not fall back",
+			keys: []string{"a", "b", "default"},
+			matches: map[string]map[string]any{
+				"a": {"os": "linux", "arch": "x86_64", "python_abi": "312"},
+				"b": {"os": "linux", "arch": "x86_64", "python_abi": "312"},
+			},
+			host:    host,
+			wantErr: "ambiguous fallback",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ResolveEnvironmentWithDefault(tc.keys, tc.matches, tc.host, tc.override, "default")
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want contains %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("resolved = %q, %v; want %q", got, err, tc.want)
+			}
+		})
 	}
 }
 
