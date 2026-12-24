@@ -137,6 +137,7 @@ type Server struct {
 	deviceKind     string
 	deviceGPUModel string
 	deviceCPUModel string
+	deviceReportMu sync.Mutex
 
 	modelCacheMu       sync.Mutex
 	modelCache         *modelref.Cache
