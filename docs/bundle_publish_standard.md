@@ -773,12 +773,12 @@ Bundles MUST minimize load/startup time and MUST NOT repeat expensive determinis
 
 - **Persist reusable startup artifacts.** Any load/startup step that deterministically derives reusable artifacts from the bundle's declared inputs and takes non-trivial time MUST write them under `FLASHCLI_CACHE_DIR` (`defaults.runtime_cache`, §3.4.3) and load them from there on later runs. Examples: quantized/calibrated/rotated/converted/fused/packed checkpoint weights; derived tokenizer/processor/index tables; expensive kernel/tuning selection results; model-specific serialized preprocessing outputs. Request outputs and persistent job stores are forbidden there (§3.4.3).
 - **Cache hit MUST skip preprocessing.** When a matching cache entry exists and passes cheap validation, the bundle MUST load the derived artifact directly and MUST NOT invoke the generation/preprocessing path again, recompute the artifact, or overwrite it. Cache validation MUST reject stale or incompatible entries when any key input changes.
-- **Complete cache key.** Cache key material MUST cover every input that can change the derived result: schema/version, source identity (weights `source`/`repo`/`revision`), bundle name/version, preprocessing code version, relevant options/parameters, and target hardware/runtime env key. Store the material (for example `key.json`) in the entry for diagnosis. Anything not represented in the key MUST NOT affect the result.
+- **Complete cache key.** Cache key material MUST cover every input that can change the derived result: schema/version, source identity (weights `source`/`repo`/`revision`), bundle name/version, preprocessing code version (the code that produces the cached bytes, not loader or serving code; §4.8.4), relevant options/parameters, and target hardware/runtime env key. Store the material (for example `key.json`) in the entry for diagnosis. Anything not represented in the key MUST NOT affect the result.
 - **Atomic entry contract.** Bundle owns layout, keys, markers, and validation. Cache metadata MUST include the complete key material above and allow detecting truncated/partial payloads (for example size/checksum). Writes MUST stage under a temporary path inside `FLASHCLI_CACHE_DIR`, write a completeness marker last, then atomically rename; concurrent writers MUST be serialized (lock or single-writer discipline) or use create-or-reuse atomic rename so a losing writer discards its temporary copy and uses the existing entry. Partial/temporary entries MUST never be treated as hits. The bundle MUST clean obsolete schema and temporary entries. Self-limit writes with `FLASHCLI_CACHE_CAPACITY_BYTES` when present by replacing/cleaning its own obsolete entries rather than expecting host eviction; exceeding the budget is warning-only and MUST NOT by itself fail startup. Missing `FLASHCLI_CACHE_DIR` (older host) falls back to uncached startup unless the bundle requires a newer host (§3.4.3).
 - **Cache failures MUST NOT fail `load()` or startup.** A corrupt, unreadable, or incompatible entry is logged, treated as a miss, rebuilt from source, and replaced. If saving the new entry fails (read-only filesystem, disk full, permission error), log the failure and continue serving from the in-memory result.
 - **Startup cache observability.** Log one hit/miss line per startup cache lookup with entry path and timing: on a hit include the loaded path and load time; on a miss include generation/calibration time and the saved path. For engine-mode serve this time falls inside `load_ms` of `startup phase=infer_prepare` ([logging_standard.md](logging_standard.md)).
 - **Prefer published prepared weights.** When quantization, calibration, or other deterministic preprocessing can be performed ahead of time and published as pre-quantized/prepared weights, publishing them is preferred; target-host startup caching remains the fallback for artifacts that must be derived on the target.
-- **Startup path hygiene.** Avoid side effects and heavy work at module import; keep optional/heavy dependencies lazy; do not read the checkpoint repeatedly or copy large tensors redundantly; do not perform network calls during load/startup (the host prepares weights offline); capture only required CUDA graphs/warmup work and defer optional modalities/features until requested; do not recompute immutable startup metadata/tuning on every start when it can be cached.
+- **Startup path hygiene.** Avoid side effects and heavy work at module import; keep optional/heavy dependencies lazy; do not read the checkpoint repeatedly or copy large tensors redundantly; do not perform network calls during load/startup (the host prepares weights offline); capture only required CUDA graphs/warmup work and defer optional modalities/features until requested; do not recompute immutable startup metadata/tuning on every start when it can be cached. Large prepared weights additionally follow the load-path rules in §4.8.
 - **Acceptance verification.** Before publishing, verify on the target runtime that: (1) first load writes the derived entry under `FLASHCLI_CACHE_DIR`; (2) a second load with the cache present hits it and skips the preprocessing path; (3) corrupt/partial cache rebuilds correctly; (4) a failed save still serves and is logged; (5) over-capacity is warning-only; (6) targeted cleanup removes the cache and the next start rebuilds; (7) hit/miss log lines include path and timing. Publishers SHOULD record first-vs-cached load timing in the bundle README or validation notes.
 
 **GPTQ calibration caches.** A load-time GPTQ calibration cache (quantization
@@ -786,6 +786,61 @@ and any scales computed in the same calibration pass) MUST also include the
 calibration data content hash, sample count, and calibration algorithm settings
 (damping, group size, act order, sequential mode, target precision) in its key;
 changing any of these MUST invalidate the entry.
+
+### 4.8 Large-weight load path and memory residency (normative)
+
+§4.7 makes expensive preparation run once. This section governs how prepared weights are **loaded** on a cache hit, so that startup is bounded by what the first request needs instead of by the total model size. It applies to every bundle whose prepared or cached weights exceed about 1 GB; it matters most for MoE models and for models larger than device memory.
+
+#### 4.8.1 Classify tensors by runtime residency
+
+Every prepared tensor belongs to exactly one class. The cache layout and the load path follow the class.
+
+| Class | Typical tensors | Load rule |
+|---|---|---|
+| Device-resident | Dense/attention/norm weights, router and shared experts, `lm_head`, MoE experts when all of them fit in VRAM | MUST be on the device before the first request; load in bulk (below) |
+| Host-resident, read by device kernels | MoE routed experts that do not fit in VRAM, offloaded layers, host-side embedding tables | MUST NOT be copied into page-locked memory on every start when the platform can read pageable memory; memory-map the cache file (below) |
+| Host-only small state | Per-expert scales/alphas, small tables the Python side may modify | Read into ordinary memory |
+| Large sparse lookup tables | Tables of tens of GB of which a request reads a few rows | Memory-map from the checkpoint or cache; never load whole |
+
+- **Layout follows residency.** Store each class in one (or a few) large files, not in per-tensor containers: device-resident tensors aligned to at least 256 bytes, host-mapped tensors aligned to 2 MiB and ordered as the forward pass reads them (layer order). Keep tensor offsets, dtypes and shapes in a metadata file and write the completeness marker last (§4.7). Deserializing per-tensor containers into temporary CPU tensors and copying them again doubles memory traffic and MUST NOT be the hit path for large weights.
+- **Device-resident bulk load.** Read the file with several threads into a few small page-locked bounce buffers (at most about 4 MiB each, double-buffered per worker) and copy them asynchronously into one preallocated device arena; tensors are views into the arena. Do not allocate page-locked buffers per tensor or one buffer the size of the model: once the page cache fills RAM (the steady state of a cached model), large page-locked allocations stall in kernel memory compaction, and caching pinned allocators may round requests up to the next power of two.
+- **Host-resident tensors are mapped, not copied.** When the device can read pageable host memory (NVIDIA: `CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS` = 1, i.e. HMM or ATS), map the cache file read-only and pass the mapped addresses to the kernels; pages are faulted in when first used. A page-locked copy costs about as much as reading the file, keeps a second copy in RAM, and pushes the cache file out of the page cache, so every start reads the disk again. Without pageable access, fall back to copying into page-locked memory, one allocation per tensor. Registering file mappings as page-locked memory (`cuMemHostRegister`) is not supported and is not a substitute.
+- **Mappings are read-only and live for the process.** Keep the mapping object alive as long as any tensor or captured graph holds its addresses. Code that modifies host-resident weights (for example re-calibration) MUST work on a private copy.
+- **Fallbacks never regenerate.** A valid cache entry that fails on the fast path (mapping, allocation) MUST be retried through a slower path (for example page-locked copy) before it is treated as a miss; a miss re-runs the whole preparation.
+- **Layout migration.** When the cache layout changes but the prepared bytes do not, convert an existing entry of the previous layout once, under the cache lock, and remove it afterwards, instead of preparing from the checkpoint again.
+
+#### 4.8.2 Weights larger than device memory (MoE and offload)
+
+| Model shape | Startup plan |
+|---|---|
+| All weights fit in VRAM (dense or MoE) | Everything is device-resident (§4.8.1); no host tier |
+| MoE whose routed experts do not fit | Dense layers, router and shared experts device-resident; routed experts host-mapped behind a device expert cache filled on demand. The first request reads only the experts it routes to |
+| Dense model larger than VRAM | Offloaded layers host-mapped and streamed layer by layer with the next layer prefetched |
+| Model with very large sparse tables | Tables memory-mapped from the checkpoint; rows gathered per request |
+
+- **Ready means device-resident only.** The first request may start as soon as the device-resident class is loaded; the host tier is read on demand.
+- **No speculative bulk work on the critical path.** Do not fill the device expert cache, or pre-build device mappings for the whole host tier (for example `cuMemAdvise(SET_ACCESSED_BY)` + `cuMemPrefetchAsync` on HMM memory), before or during the first requests by default. Bulk mapping competes with the requests' own page faults and allocations inside the driver and adds teardown time at exit; offer it only as an opt-in.
+- **Document the RAM needed to keep the host tier cached** (host tier + process + headroom) in the bundle README; below that the bundle still works but re-reads from disk.
+
+#### 4.8.3 Cold start (cache files not in the page cache)
+
+- **Background fill.** A background thread reads the missing parts of the host-tier file in file (= layer) order; it checks residency first (`mincore`) and skips cached ranges, so a warm start costs nothing.
+- **Demand readahead.** When the model knows which parts it needs shortly before using them (an MoE layer's routing, a prediction of the next layer's routing), read exactly those byte ranges ahead of the device, with a pool of threads issuing buffered reads of at most about 1 MiB and many requests in flight. On NVMe this is several times faster than `posix_fadvise(WILLNEED)` on the same ranges. Pause the background fill while demand reads run. Do this only on eager paths, never while a CUDA graph is being captured.
+- **Hand-off at exit.** If the process exits before the fill completes (for example a one-shot `flashcli run`), hand the remaining fill to a detached, low-priority reader (one at a time per file) so the next start is warm.
+
+#### 4.8.4 Startup overlap and one-shot runs
+
+- **Overlap independent work.** Start CPU-only startup work (tokenizer/processor construction) on a thread before importing the heavy framework, so it overlaps the framework import and the weight load. When the tokenizer class is known from the checkpoint config (for example `auto_map`), load that class directly instead of a generic auto-loader that imports every model package; verify identical token ids and chat rendering.
+- **Capture graphs that will be replayed.** Capture per-shape CUDA graphs on serve warmup or when a shape recurs, not on the first request of a one-shot run; keep benchmark modes measuring replays.
+- **Background CUDA work vs. capture.** Background threads that issue CUDA calls (stream/event queries or synchronizations) MUST be serialized with CUDA graph capture (for example a lock held around capture), because such calls from another thread invalidate a global-mode capture.
+- **Cache key vs. loader code.** The "preprocessing code version" in the cache key (§4.7) identifies the code that produces the cached bytes; it MUST NOT be a hash of loader or serving code, so that load-path changes keep existing caches valid.
+
+#### 4.8.5 Measuring startup
+
+- Report the time until the first output is printed and the process exit time separately, for a **warm** start (cache files in the page cache) and a **cold** start (page cache dropped, as after a reboot), with at least three runs each.
+- After a run, check the page-cache residency of the cache files (`mincore`/`fincore`): a warm start must leave them cached.
+- Show that the new load path changes nothing else: identical greedy outputs against the previous release, identical cache bytes from a fresh preparation and from a layout conversion, and no steady-state throughput regression.
+- Record the numbers in the bundle README (§4.7 acceptance verification).
 
 ---
 
@@ -877,6 +932,8 @@ Native-only bundles omit the `-py{PY}` segment. Non-NVIDIA platform tails are al
 - [ ] Reusable load-time preprocessing is declared via `runtime_cache` (v4-only, only `capacity_bytes`) and verified to write once, hit cache and skip generation on later loads, rebuild on corrupt/stale cache, keep cache failures non-fatal and logged, emit a hit/miss log line with path/timing, and fall back when `FLASHCLI_CACHE_DIR` is absent (§4.7)
 - [ ] `dist/` contains no derived runtime-cache artifacts; generated outputs and job stores stay outside `FLASHCLI_CACHE_DIR` (§3.4.3)
 - [ ] Startup avoids import-time heavy work, redundant checkpoint reads, and network calls; first-vs-cached load timing verified where caching applies (§4.7)
+- [ ] Prepared weights above about 1 GB follow §4.8: cache files laid out by residency class; device-resident tensors bulk-loaded through small page-locked bounce buffers; host-resident tensors memory-mapped (page-locked copy only as the fallback without pageable device access); a valid entry that fails on the fast path is retried before it counts as a miss
+- [ ] MoE and larger-than-VRAM models: the first request waits only for the device-resident class; no default bulk pre-mapping of the host tier; cold start uses demand readahead plus background fill with exit hand-off; warm and cold startup measured (first output and exit, at least three runs each) with outputs identical to the previous release (§4.8.5)
 - [ ] `flashcli bundle validate` passes (static format only)
 - [ ] Engine mode: `model` is opaque; the bundle never validates it against `model_id` (see §4.3.1)
 - [ ] Bundles that support dynamic precision switching declare `accuracy_level` / `--accuracy-level` (see §2.7)

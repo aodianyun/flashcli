@@ -293,6 +293,7 @@ bundles/pi05_libero/dist/
 - [ ] 所有 `weights` / `alternates` / `extra_weights` 的 revision 都是完整不可变 commit SHA
 - [ ] 若声明 `alternates`，两个互补平台都已用 `FLASHCLI_WEIGHTS_SOURCE=<source>` 实际拉取验证
 - [ ] 目标 GPU 上 `flashcli run` / `serve` smoke 通过
+- [ ] 带大体积预处理权重的 bundle（MoE、超出显存）：按 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.8 测量热/冷启动并记录到 README
 - [ ] `dist/` 无开发垃圾文件
 
 ---

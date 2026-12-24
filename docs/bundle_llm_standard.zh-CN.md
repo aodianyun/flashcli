@@ -355,6 +355,7 @@ export MODEL=<model-id>
 | 5. 鲁棒性 | 断连释放 GPU/槽位、采样切换后可复现、长上下文、超长报错、`max_tokens` 截断 | 全部 PASS |
 | 6. 智能体场景 | opencode 日常场景 / Claude Code 多步工具任务 | 无 HTTP 错误（除正确 400）、无工具标签泄漏、无失控生成 |
 | 7. `flashcli run` | 默认参数与模型专有测速参数 | 正常 |
+| 8. 启动 | 一次性 `flashcli run` 与 `flashcli serve` 的启动，热启动与冷启动，按 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.8.5 测量 | 数据记录在 bundle README；输出与上一版本完全一致 |
 
 注意：
 
@@ -363,6 +364,10 @@ export MODEL=<model-id>
   `LLM_SERVE_DEBUG_DIR`。
 - 精度参考：用简单一问一答对比首个答案 token 与 HF bf16 原模型（transformers 版本需
   与 checkpoint 自带代码匹配；先确认两边 token id 完全一致）。
+- MoE LLM：路由专家放不进显存时，遵循
+  [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.8.2：稠密层、router 与共享
+  专家设备常驻；路由专家保持内存映射，前面是设备专家缓存，请求路由到时才读取，首个请求不必等待
+  全部专家。全部专家能放进显存时，全部加载到设备（§4.8.1）。
 - 跑 opencode 必须同时设置 `--dir`、环境变量 `PWD` 与 `OPENCODE_CONFIG`，并关闭 stdin，
   否则它可能根本没有请求被测服务；以服务端日志中确有请求为准。
 
