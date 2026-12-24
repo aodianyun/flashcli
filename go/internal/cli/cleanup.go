@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aodianyun/flashcli/go/internal/host"
+	pathutil "github.com/aodianyun/flashcli/go/internal/paths"
 )
 
 // confirmCleanup prints the exact paths that will be removed and asks for
@@ -22,7 +23,7 @@ func confirmCleanup(cmd *cobra.Command, paths []string, yes bool) ([]string, err
 	}
 	fmt.Fprintf(out, "Will remove %d path(s):\n", len(paths))
 	for _, p := range paths {
-		fmt.Fprintf(out, "  %s  (%s)\n", p, humanSize(host.PathBytes(p)))
+		fmt.Fprintf(out, "  %s  (%s)\n", pathutil.Display(p), humanSize(host.PathBytes(p)))
 	}
 	if yes {
 		return paths, nil
@@ -56,7 +57,7 @@ func removePaths(cmd *cobra.Command, paths []string) error {
 		return failed(cmd, err)
 	}
 	for _, p := range paths {
-		fmt.Fprintf(cmd.OutOrStdout(), "Removed %s\n", p)
+		fmt.Fprintf(cmd.OutOrStdout(), "Removed %s\n", pathutil.Display(p))
 	}
 	return nil
 }

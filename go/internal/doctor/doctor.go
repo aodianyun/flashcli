@@ -5,11 +5,13 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
@@ -28,6 +30,10 @@ type Report struct {
 	Accel      string  `json:"accel,omitempty"`
 	RuntimeTag string  `json:"runtime_tag,omitempty"`
 	EnvKey     string  `json:"env_key,omitempty"`
+	// Home and FlashcliHome are full absolute display anchors. Human-facing
+	// CLI/desktop text abbreviates paths below Home with "~".
+	Home         string `json:"home,omitempty"`
+	FlashcliHome string `json:"flashcli_home,omitempty"`
 }
 
 // Run probes the host for the tools flashcli needs.
@@ -79,12 +85,25 @@ func ReportHostWithPython(goVersion, pythonOverride string) Report {
 	checks = append(checks, Check{Name: "env-key", OK: true, Detail: envKey})
 
 	return Report{
-		Checks:     checks,
-		Vendor:     vendor,
-		Accel:      accel,
-		RuntimeTag: runtimeTag,
-		EnvKey:     envKey,
+		Checks:       checks,
+		Vendor:       vendor,
+		Accel:        accel,
+		RuntimeTag:   runtimeTag,
+		EnvKey:       envKey,
+		Home:         absolutePath(paths.UserHome()),
+		FlashcliHome: absolutePath(paths.Home()),
 	}
+}
+
+func absolutePath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
 }
 
 func acceleratorDetail(info *preflight.GpuInfo) string {

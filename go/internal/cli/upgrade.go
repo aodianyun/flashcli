@@ -13,6 +13,7 @@ import (
 
 	"github.com/aodianyun/flashcli/go/internal/installmeta"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/selfupdate"
 	"github.com/aodianyun/flashcli/go/internal/venv"
 	"github.com/aodianyun/flashcli/go/internal/version"
@@ -183,7 +184,7 @@ func upgradeCmd() *cobra.Command {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warn: update install.env: %v\n", err)
 				}
 			}
-			fmt.Fprintf(out, "[ok] upgraded %s -> %s\n", target, firstNonEmpty(ver, "latest"))
+			fmt.Fprintf(out, "[ok] upgraded %s -> %s\n", paths.Display(target), firstNonEmpty(ver, "latest"))
 			return nil
 		},
 	}

@@ -411,7 +411,7 @@ func provisionPyPI(ctx context.Context, version string, quiet bool) (string, err
 		return "", err
 	}
 	if !quiet {
-		progress.NoteCtx(ctx, "uv: installed %s", bin)
+		progress.NoteCtx(ctx, "uv: installed %s", paths.Display(bin))
 	}
 	return bin, nil
 }

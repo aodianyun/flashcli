@@ -195,9 +195,9 @@ func EnsureBundleContext(ctx context.Context, refStr string, quiet, force bool) 
 		if progress.SinkFromContext(ctx) != nil {
 			// Structured consumers (flashserver jobs, CLI pull) must not see the
 			// internal bundle ref; the caller already named the external model id.
-			progress.NoteCtx(ctx, "Synced bundle -> %s (env %s)", bundleDir, envKey)
+			progress.NoteCtx(ctx, "Synced bundle -> %s (env %s)", paths.Display(bundleDir), envKey)
 		} else {
-			fmt.Fprintf(os.Stderr, "Synced %s -> %s (env %s)\n", refStr, bundleDir, envKey)
+			fmt.Fprintf(os.Stderr, "Synced %s -> %s (env %s)\n", refStr, paths.Display(bundleDir), envKey)
 		}
 	}
 	InvalidateCaches()

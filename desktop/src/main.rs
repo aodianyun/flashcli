@@ -1251,13 +1251,13 @@ impl App {
                 Event::OpDone(result) => {
                     self.op_busy = None;
                     self.op_note = match result {
-                        Ok(message) => Some((message, true, Instant::now())),
-                        Err(error) => Some((error, false, Instant::now())),
+                        Ok(message) => Some((display_text(&message), true, Instant::now())),
+                        Err(error) => Some((display_text(&error), false, Instant::now())),
                     };
                 }
                 Event::Autostart(enabled) => self.autostart_known = Some(enabled),
                 Event::Status(text) => {
-                    self.load_status = text;
+                    self.load_status = display_text(&text);
                     self.load_status_at = Some(Instant::now());
                 }
                 Event::ProbeUpdate { reference, line } => {
@@ -3984,7 +3984,7 @@ impl App {
                             kv_wrap(ui, "权重 key", &model.weights_key);
                         }
                         if !model.directory.is_empty() {
-                            kv_wrap(ui, "目录", &model.directory);
+                            kv_wrap(ui, "目录", &display_path(&model.directory));
                         }
                         if !model.last_used.is_empty() {
                             kv(ui, "上次使用", &model.last_used);
@@ -4630,7 +4630,11 @@ impl App {
             ui.label(egui::RichText::new(&self.logs_note).weak().small());
         }
         ui.add_space(6.0);
-        let (_, total_lines, matched_lines) = log_lines_matching(&self.logs, &self.logs_search);
+        // Log files/API payloads stay verbatim for support export. Only the UI
+        // view abbreviates the current user's home prefix.
+        let display_logs = display_text(&self.logs);
+        let (_, total_lines, matched_lines) =
+            log_lines_matching(&display_logs, &self.logs_search);
         let search_active = !self.logs_search.trim().is_empty();
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 150.0).max(180.0);
@@ -4682,7 +4686,7 @@ impl App {
             }
         }
         ui.add_space(8.0);
-        let (visible_logs, _, _) = log_lines_matching(&self.logs, &self.logs_search);
+        let (visible_logs, _, _) = log_lines_matching(&display_logs, &self.logs_search);
         card_frame(ui)
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
@@ -4795,7 +4799,7 @@ impl App {
                         ui.label(
                             egui::RichText::new(format!(
                                 "全局配置 {}（影响所有 WSL2 发行版）",
-                                wsl_path
+                                display_path(&wsl_path)
                             ))
                             .weak()
                             .small(),
@@ -8123,7 +8127,7 @@ fn app_last_log(detail: &Value) -> Vec<String> {
             items
                 .iter()
                 .filter_map(|v| v.as_str())
-                .map(|s| s.to_string())
+                .map(display_text)
                 .collect()
         })
         .unwrap_or_default()
@@ -8134,6 +8138,108 @@ fn client_home() -> String {
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_default()
 }
+fn display_path(path: &str) -> String {
+    display_text(path)
+}
+
+/// Abbreviate the current OS user's home prefix for human-facing desktop
+/// text. Raw logs and API values keep full paths; diagnostic export continues
+/// to fetch the original log from the daemon.
+fn display_text(text: &str) -> String {
+    shorten_user_home_paths(text, &client_home(), cfg!(windows))
+}
+
+/// Pure core of desktop display-path shortening. `windows` is explicit so
+/// tests can cover both path families on either host.
+fn shorten_user_home_paths(text: &str, home: &str, windows: bool) -> String {
+    let mut normalized = home.trim().to_string();
+    while normalized.len() > 1
+        && (normalized.ends_with('/') || (windows && normalized.ends_with('\\')))
+        && !(windows && normalized.len() <= 3)
+    {
+        normalized.pop();
+    }
+    if normalized.is_empty()
+        || normalized == "/"
+        || (windows && (normalized.len() <= 3 || normalized.ends_with(':')))
+    {
+        return text.to_string();
+    }
+    let mut needles = if windows {
+        vec![
+            normalized.replace('/', "\\"),
+            normalized.replace('\\', "/"),
+        ]
+    } else {
+        vec![normalized]
+    };
+    needles.sort_by(|a, b| b.len().cmp(&a.len()));
+    needles.dedup();
+
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    let mut changed = false;
+    while index < bytes.len() {
+        let mut matched: Option<&str> = None;
+        for needle in &needles {
+            let end = index + needle.len();
+            if end <= bytes.len()
+                && display_fold_eq(&bytes[index..end], needle.as_bytes(), windows)
+                && display_boundary_before(text, index, windows)
+                && display_boundary_after(text, end, windows)
+            {
+                matched = Some(needle);
+                break;
+            }
+        }
+        if let Some(needle) = matched {
+            out.push('~');
+            index += needle.len();
+            changed = true;
+            continue;
+        }
+        let ch = text[index..].chars().next().unwrap_or('\u{fffd}');
+        let size = ch.len_utf8();
+        out.push_str(&text[index..index + size]);
+        index += size;
+    }
+    if changed { out } else { text.to_string() }
+}
+
+fn display_fold_eq(a: &[u8], b: &[u8], windows: bool) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(&left, &right)| {
+            if windows {
+                left.to_ascii_lowercase() == right.to_ascii_lowercase()
+            } else {
+                left == right
+            }
+        })
+}
+
+fn display_boundary_before(text: &str, index: usize, windows: bool) -> bool {
+    if index == 0 {
+        return true;
+    }
+    let prev = text[..index].chars().next_back().unwrap_or('\0');
+    if prev.is_alphanumeric() || matches!(prev, '_' | '-' | '.' | '/') {
+        return false;
+    }
+    !(windows && prev == '\\')
+}
+
+fn display_boundary_after(text: &str, index: usize, windows: bool) -> bool {
+    if index >= text.len() {
+        return true;
+    }
+    let next = text[index..].chars().next().unwrap_or('\0');
+    if next == '/' || (windows && next == '\\') {
+        return true;
+    }
+    !(next.is_alphanumeric() || matches!(next, '_' | '-' | '.'))
+}
+
 
 fn install_command(manifest: &Value) -> Option<String> {
     let key = app_platform_command_key(manifest)?;
@@ -8559,7 +8665,8 @@ fn app_reference(name: &str, version: &str) -> String {
 
 /// Append a job log line, ignoring the duplicate the poller re-reads.
 fn append_app_log(log: &mut String, line: &str) {
-    let line = line.trim_end();
+    let shortened = display_text(line);
+    let line = shortened.trim_end();
     if line.is_empty() {
         return;
     }
@@ -11559,4 +11666,7 @@ fn main() -> eframe::Result<()> {
 }
 
 #[cfg(test)]
+
+#[cfg(test)]
+mod display_tests;
 mod tests;

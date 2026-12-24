@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/errs"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 )
 
@@ -91,7 +92,7 @@ func Download(ctx context.Context, spec Spec, dest string, quiet, verifyRemote b
 	case "bundled":
 		if bundleWeightsReady(dest, spec) {
 			if !quiet {
-				progress.NoteCtx(ctx, "Weights already cached: %s", dest)
+				progress.NoteCtx(ctx, "Weights already cached: %s", paths.Display(dest))
 			}
 			return nil
 		}
@@ -124,7 +125,7 @@ func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRe
 			}
 			_ = os.Remove(marker)
 			if !quiet {
-				progress.NoteCtx(ctx, "Weights already cached: %s", dest)
+				progress.NoteCtx(ctx, "Weights already cached: %s", paths.Display(dest))
 			}
 			return nil
 		}
@@ -134,7 +135,7 @@ func downloadRemote(ctx context.Context, spec Spec, dest string, quiet, verifyRe
 		// An interrupted download leaves incompleteMarker, so it is never
 		// mistaken for a legacy ready cache.
 		if !quiet {
-			progress.NoteCtx(ctx, "Weights already cached (bundle readiness; no download manifest): %s", dest)
+			progress.NoteCtx(ctx, "Weights already cached (bundle readiness; no download manifest): %s", paths.Display(dest))
 		}
 		return nil
 	}
@@ -217,7 +218,7 @@ func prepareDest(ctx context.Context, dest string, quiet bool, spec Spec) error 
 		if spec.Source == "modelscope" {
 			hub = "ModelScope"
 		}
-		progress.NoteCtx(ctx, "Resuming incomplete %s download (%d cached entries): %s", hub, count, dest)
+		progress.NoteCtx(ctx, "Resuming incomplete %s download (%d cached entries): %s", hub, count, paths.Display(dest))
 	}
 	return nil
 }

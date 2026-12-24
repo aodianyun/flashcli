@@ -52,7 +52,7 @@ func runUninstall(out interface{ Write([]byte) (int, error) }, purge bool) error
 	root, home := "", ""
 	if legacy {
 		home = paths.Home()
-		fmt.Fprintf(out, "treating unmarked %s as a legacy standalone install\n", exe)
+		fmt.Fprintf(out, "treating unmarked %s as a legacy standalone install\n", paths.Display(exe))
 	} else {
 		root = marker.InstallRoot
 		home = marker.HomeDir
@@ -78,7 +78,7 @@ func runUninstall(out interface{ Write([]byte) (int, error) }, purge bool) error
 	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), "flashcli_bundle-*.whl"))
 	for _, wheel := range matches {
 		if err := os.Remove(wheel); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintf(out, "warn: remove %s: %v\n", wheel, err)
+			fmt.Fprintf(out, "warn: remove %s: %v\n", paths.Display(wheel), err)
 		}
 	}
 	if !legacy {
@@ -90,9 +90,9 @@ func runUninstall(out interface{ Write([]byte) (int, error) }, purge bool) error
 		return err
 	}
 	if purge {
-		fmt.Fprintf(out, "[ok] purged flashcli program and data (%s)\n", home)
+		fmt.Fprintf(out, "[ok] purged flashcli program and data (%s)\n", paths.Display(home))
 	} else {
-		fmt.Fprintf(out, "[ok] uninstalled flashcli program; kept data at %s\n", home)
+		fmt.Fprintf(out, "[ok] uninstalled flashcli program; kept data at %s\n", paths.Display(home))
 	}
 	return nil
 }
