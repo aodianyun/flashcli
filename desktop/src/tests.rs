@@ -1435,3 +1435,464 @@ fn license_settings_body_sets_and_clears_only_flashhub_license_code() {
     let clear = license_settings_body("  ");
     assert_eq!(clear["flashhub"]["license_code"], "");
 }
+
+fn collect_painted_text(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+    match shape {
+        egui::Shape::Text(text) => out.push((
+            text.galley.text().to_owned(),
+            // `pos` is the top-left of the galley; the galley rect is one
+            // line-box per row of text, which is what the layout centers.
+            egui::Rect::from_min_size(text.pos, text.galley.size()),
+        )),
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_painted_text(shape, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn painted_text_rects(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+    let mut out = Vec::new();
+    for clipped in &output.shapes {
+        collect_painted_text(&clipped.shape, &mut out);
+    }
+    out
+}
+
+fn painted_text_rect(output: &egui::FullOutput, text: &str) -> egui::Rect {
+    let matches: Vec<_> = painted_text_rects(output)
+        .into_iter()
+        .filter(|(painted, _)| painted == text)
+        .map(|(_, rect)| rect)
+        .collect();
+    assert_eq!(
+        matches.len(),
+        1,
+        "expected exactly one painted {text:?}, got {matches:?}"
+    );
+    matches[0]
+}
+
+/// Painted rects of `text` whose vertical center falls inside the row centered
+/// on `center_y`. Needed for labels that repeat in every row (action buttons,
+/// the shared-weights note).
+fn painted_text_in_row(
+    output: &egui::FullOutput,
+    text: &str,
+    center_y: f32,
+    row_height: f32,
+) -> egui::Rect {
+    let matches: Vec<_> = painted_text_rects(output)
+        .into_iter()
+        .filter(|(painted, rect)| {
+            painted == text && (rect.center().y - center_y).abs() <= row_height / 2.0
+        })
+        .map(|(_, rect)| rect)
+        .collect();
+    assert_eq!(
+        matches.len(),
+        1,
+        "expected exactly one {text:?} in the row at {center_y}, got {matches:?}"
+    );
+    matches[0]
+}
+
+/// Run a table headlessly for a few frames so the table layout has settled,
+/// then return the final frame's painted shapes.
+fn run_table_headless(
+    ctx: &egui::Context,
+    mut add_contents: impl FnMut(&mut egui::Ui),
+) -> egui::FullOutput {
+    let mut raw = egui::RawInput::default();
+    raw.screen_rect = Some(egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(1200.0, 520.0),
+    ));
+    let mut output = None;
+    for _ in 0..3 {
+        output = Some(ctx.run(raw.clone(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| add_contents(ui));
+        }));
+    }
+    output.expect("egui ran at least once")
+}
+
+/// Assert a painted line/block is centered on `center_y`. Layout rounds to
+/// sub-pixel steps, so allow less than one pixel of rounding slack.
+fn assert_centered_y(rect: egui::Rect, center_y: f32, what: &str) {
+    let actual = rect.center().y;
+    assert!(
+        (actual - center_y).abs() <= 0.51,
+        "{what} should be vertically centered at {center_y}, got {actual} ({rect:?})"
+    );
+}
+
+fn gib(n: f64) -> f64 {
+    n * 1024.0 * 1024.0 * 1024.0
+}
+
+#[test]
+fn local_table_centers_single_line_values_and_multiline_blocks() {
+    let ctx = egui::Context::default();
+    install_fonts(&ctx);
+    let models = vec![
+        // No secondary bundle-ref line: every value is a single centered line.
+        ModelRow {
+            name: "plain/model:1.0.0".into(),
+            bundle_ref: "plain/model:1.0.0".into(),
+            bundle_ready: true,
+            bundle_bytes: 1024.0 * 1024.0,
+            weights_ready: true,
+            weights_bytes: 12.5 * 1024.0 * 1024.0,
+            serve: true,
+            ..Default::default()
+        },
+        // Two-line model name, shared weights (two lines) and an
+        // over-capacity runtime cache whose marker must stay on the total line.
+        ModelRow {
+            name: "beta/model:2.0.0".into(),
+            bundle_ref: "flashcli-bundle/beta:2.0.0".into(),
+            weights_ready: true,
+            weights_bytes: gib(3.5),
+            weights_key: "shared-weights-key".into(),
+            bundle_bytes: gib(94.9),
+            runtime_bytes: gib(1.0),
+            runtime_cache_bytes: gib(0.5),
+            runtime_cache_capacity_bytes: gib(0.25),
+            runtime_cache_over_capacity: true,
+            ..Default::default()
+        },
+        ModelRow {
+            name: "gamma/model:3.0.0".into(),
+            bundle_ref: "flashcli-bundle/gamma:3.0.0".into(),
+            weights_ready: true,
+            weights_bytes: gib(4.0),
+            weights_key: "shared-weights-key".into(),
+            bundle_bytes: gib(0.5),
+            ..Default::default()
+        },
+    ];
+    let shared_weights = shared_weights_set(&models);
+    assert_eq!(
+        shared_weights.len(),
+        1,
+        "the two rows with the same weights key are marked 共享"
+    );
+    let baseline = |m: &ModelRow| format!("基线 {}", m.name);
+    let row_height = std::cell::Cell::new(0.0f32);
+    let output = run_table_headless(&ctx, |ui| {
+        let height = local_row_height(ui);
+        row_height.set(height);
+        TableBuilder::new(ui)
+            .id_salt("local_models_layout_test")
+            .striped(true)
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+            .column(Column::remainder().at_least(100.0))
+            .column(Column::exact(104.0))
+            .column(Column::exact(LOCAL_TOTAL_COLUMN_WIDTH))
+            .column(Column::exact(64.0))
+            .header(26.0, |mut header| {
+                for title in ["模型", "权重", "合计", "状态"] {
+                    header.col(|ui| {
+                        ui.strong(title);
+                    });
+                }
+            })
+            .body(|mut body| {
+                for m in &models {
+                    body.row(height, |mut row| {
+                        row.col(|ui| {
+                            model_name_cell(ui, m);
+                        });
+                        row.col(|ui| {
+                            weights_cell(ui, m, shared_weights.contains(m.weights_key.as_str()));
+                        });
+                        row.col(|ui| {
+                            total_cell(ui, m);
+                        });
+                        row.col(|ui| {
+                            ui.label(baseline(m));
+                        });
+                    });
+                }
+            });
+    });
+    let row_height = row_height.get();
+    assert!(row_height >= 46.0, "existing compact row height is kept");
+
+    // A plain single-line label in the same centered cell layout defines
+    // the vertical center of its row.
+    for m in &models {
+        let center = painted_text_rect(&output, &baseline(m)).center().y;
+        let row_top = center - row_height / 2.0;
+        let row_bottom = center + row_height / 2.0;
+
+        // 合计: the value is a single centered line even when the runtime
+        // cache is over capacity.
+        let total_text = fmt_bytes(m.total_bytes());
+        let total_rect = painted_text_in_row(&output, &total_text, center, row_height);
+        assert_centered_y(total_rect, center, "合计 total value");
+        let markers = painted_text_rects(&output)
+            .into_iter()
+            .filter(|(text, rect)| {
+                text == "超限" && (rect.center().y - center).abs() <= row_height / 2.0
+            })
+            .map(|(_, rect)| rect)
+            .collect::<Vec<_>>();
+        if m.runtime_cache_over_capacity {
+            assert_eq!(total_text, "99.9 GiB", "exercise a wide total value");
+            assert_eq!(markers.len(), 1, "over-capacity row shows one 超限 marker");
+            let badge = markers[0];
+            assert_centered_y(badge, center, "over-capacity marker");
+            assert!(
+                badge.left() >= total_rect.right() - 0.01,
+                "marker should follow the total on the same line: total {total_rect:?} badge {badge:?}"
+            );
+            assert!(
+                badge.right() - total_rect.left() <= LOCAL_TOTAL_COLUMN_WIDTH + 0.51,
+                "total plus marker must fit the 合计 column: total {total_rect:?} badge {badge:?}"
+            );
+        } else {
+            assert!(markers.is_empty(), "only over-capacity rows show 超限");
+        }
+
+        // Model name plus optional bundle-ref note: the whole block is centered.
+        let primary = painted_text_in_row(&output, &m.name, center, row_height);
+        let model_block = if m.bundle_ref != m.name {
+            let note = painted_text_in_row(&output, &m.bundle_ref, center, row_height);
+            assert!(
+                note.top() >= primary.bottom() - 0.01,
+                "bundle ref should be the second line under the model name"
+            );
+            primary.union(note)
+        } else {
+            primary
+        };
+        assert_centered_y(model_block, center, "model name block");
+        assert!(
+            model_block.top() >= row_top - 0.51 && model_block.bottom() <= row_bottom + 0.51,
+            "model block {model_block:?} should fit row {row_top}..{row_bottom}"
+        );
+
+        // Weight value plus optional shared note: the whole block is centered.
+        let weight = painted_text_in_row(&output, &fmt_bytes(m.weights_bytes), center, row_height);
+        let weights_block = if shared_weights.contains(m.weights_key.as_str()) {
+            let shared = painted_text_in_row(&output, "共享", center, row_height);
+            assert!(
+                shared.top() >= weight.bottom() - 0.01,
+                "shared note should be the second line under the weight"
+            );
+            weight.union(shared)
+        } else {
+            weight
+        };
+        assert_centered_y(weights_block, center, "weights block");
+        assert!(
+            weights_block.top() >= row_top - 0.51 && weights_block.bottom() <= row_bottom + 0.51,
+            "weights block {weights_block:?} should fit row {row_top}..{row_bottom}"
+        );
+    }
+}
+
+#[test]
+fn hub_table_centers_version_block_and_action_group() {
+    let ctx = egui::Context::default();
+    install_fonts(&ctx);
+    let rows = vec![
+        HubRepo {
+            namespace: "demo".into(),
+            name: "three-line".into(),
+            model_name: "demo/three-line-model".into(),
+            platform: String::new(),
+            tags: vec!["text".into(), "vision".into()],
+            version: "1.2.3".into(),
+            versions: 12,
+            downloads: 123,
+            updated: "2026-12-01".into(),
+            hardware: Vec::new(),
+        },
+        HubRepo {
+            namespace: "demo".into(),
+            name: "single-line".into(),
+            model_name: "demo/single-line-model".into(),
+            platform: String::new(),
+            tags: vec!["audio".into()],
+            version: String::new(),
+            versions: 0,
+            downloads: 0,
+            updated: String::new(),
+            hardware: Vec::new(),
+        },
+        HubRepo {
+            namespace: "demo".into(),
+            name: "count-only".into(),
+            model_name: "demo/count-only-model".into(),
+            platform: String::new(),
+            tags: vec!["embedding".into()],
+            version: String::new(),
+            versions: 3,
+            downloads: 0,
+            updated: String::new(),
+            hardware: Vec::new(),
+        },
+        // Metadata that overflows the fixed-width version column: it is elided
+        // to one line (full text on hover) and must not shift the 3-line block
+        // or grow the row.
+        HubRepo {
+            namespace: "demo".into(),
+            name: "long-meta".into(),
+            model_name: "demo/long-meta-model".into(),
+            platform: String::new(),
+            tags: vec!["rerank".into()],
+            version: "2.0.0".into(),
+            versions: 5,
+            downloads: 123_456_789,
+            updated: "2026-12-01 12:00:00 +08:00 (catalog revision 9f3a7c2d1e)".into(),
+            hardware: Vec::new(),
+        },
+    ];
+    let action_label = "测试动作";
+    let row_heights = std::cell::RefCell::new(Vec::new());
+    let output = run_table_headless(&ctx, |ui| {
+        let heights: Vec<f32> = rows.iter().map(|r| hub_row_height(ui, r)).collect();
+        *row_heights.borrow_mut() = heights.clone();
+        TableBuilder::new(ui)
+            .id_salt("hub_repos_layout_test")
+            .striped(true)
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+            .column(Column::remainder())
+            .column(Column::exact(160.0))
+            .column(Column::exact(HUB_VERSION_COLUMN_WIDTH))
+            .column(Column::exact(260.0))
+            .header(26.0, |mut header| {
+                for title in ["模型", "分类", "版本", "操作"] {
+                    header.col(|ui| {
+                        ui.strong(title);
+                    });
+                }
+            })
+            .body(|mut body| {
+                for (r, height) in rows.iter().zip(heights) {
+                    body.row(height, |mut row| {
+                        row.col(|ui| {
+                            // Same labels as the real table: the remainder
+                            // name column extends, the exact tags column elides
+                            // with hover; neither is hard-clipped.
+                            let label = if r.model_name.is_empty() {
+                                format!("{}/{}", r.namespace, r.name)
+                            } else {
+                                r.model_name.clone()
+                            };
+                            ui.label(egui::RichText::new(&label).monospace());
+                        });
+                        row.col(|ui| {
+                            ui.label(egui::RichText::new(r.tags.join(" ")).small());
+                        });
+                        row.col(|ui| {
+                            hub_version_cell(ui, r);
+                        });
+                        row.col(|ui| {
+                            centered_action_row(ui, |ui| {
+                                let copy_id = format!("copy-test-{}", r.name);
+                                table_copy_button(ui, &copy_id, "复制", &r.model_name, "");
+                                table_button(ui, action_label);
+                            });
+                        });
+                    });
+                }
+            });
+    });
+    let row_heights = row_heights.into_inner();
+    assert_eq!(row_heights.len(), rows.len());
+    assert!(
+        row_heights.iter().all(|height| *height >= 50.0),
+        "existing compact row height is kept"
+    );
+
+    for (index, r) in rows.iter().enumerate() {
+        let row_height = row_heights[index];
+        let center = painted_text_rect(&output, &r.model_name).center().y;
+        let row_top = center - row_height / 2.0;
+        let row_bottom = center + row_height / 2.0;
+        // Single-line tags stay centered too (long tags are not wrapped or clipped).
+        assert_centered_y(
+            painted_text_rect(&output, &r.tags.join(" ")),
+            center,
+            "tags",
+        );
+        // Every action button and its label sit on the row's vertical center.
+        let copy = painted_text_in_row(&output, "复制", center, row_height);
+        let action = painted_text_in_row(&output, action_label, center, row_height);
+        assert_centered_y(copy, center, "copy button label");
+        assert_centered_y(action, center, "action button label");
+        assert!(
+            copy.right() <= action.left() + 0.01,
+            "copy button should stay left of the action button"
+        );
+        for rendered in [copy, action] {
+            assert!(
+                rendered.top() >= row_top - 0.51 && rendered.bottom() <= row_bottom + 0.51,
+                "action text {rendered:?} should fit the row"
+            );
+        }
+    }
+
+    // 3-line version block: monospace version, count note, metadata note.
+    let mono = painted_text_rect(&output, "1.2.3");
+    let count = painted_text_rect(&output, "共 12 个版本");
+    let meta = painted_text_rect(&output, "123 次下载 · 更新 2026-12-01");
+    assert!(
+        mono.bottom() <= count.top() + 0.01,
+        "version should sit above the version count"
+    );
+    assert!(
+        count.bottom() <= meta.top() + 0.01,
+        "version count should sit above the metadata note"
+    );
+    let block = mono.union(count).union(meta);
+    let row0_center = painted_text_rect(&output, &rows[0].model_name).center().y;
+    let row0_height = row_heights[0];
+    assert_centered_y(block, row0_center, "3-line version block");
+    assert!(
+        block.top() >= row0_center - row0_height / 2.0 - 0.51
+            && block.bottom() <= row0_center + row0_height / 2.0 + 0.51,
+        "3-line version block {block:?} must fit the {row0_height}px row centered at {row0_center}"
+    );
+
+    // Shorter version states are centered as well.
+    let dash = painted_text_rect(&output, "—");
+    let row1_center = painted_text_rect(&output, &rows[1].model_name).center().y;
+    assert_centered_y(dash, row1_center, "missing-version placeholder");
+    let only_count = painted_text_rect(&output, "3 个版本");
+    let row2_center = painted_text_rect(&output, &rows[2].model_name).center().y;
+    assert_centered_y(only_count, row2_center, "version-count-only line");
+
+    // The version column is an exact (clipping) column: long metadata is
+    // shortened to one elided line with the full text on hover, so the block
+    // keeps three lines, stays centered and does not grow or clip the row.
+    let long_meta =
+        "123456789 次下载 · 更新 2026-12-01 12:00:00 +08:00 (catalog revision 9f3a7c2d1e)";
+    let elided = painted_text_rect(&output, long_meta);
+    let count_height = painted_text_rect(&output, "共 5 个版本").height();
+    assert!(
+        (elided.height() - count_height).abs() <= 0.51,
+        "long metadata should stay on one line in the clipping column: {elided:?}"
+    );
+    let long_block = painted_text_rect(&output, "2.0.0")
+        .union(painted_text_rect(&output, "共 5 个版本"))
+        .union(elided);
+    let row3_center = painted_text_rect(&output, &rows[3].model_name).center().y;
+    let row3_height = row_heights[3];
+    assert_eq!(
+        row3_height, row0_height,
+        "three lines keep the same row height"
+    );
+    assert_centered_y(long_block, row3_center, "elided version block");
+    assert!(
+        long_block.top() >= row3_center - row3_height / 2.0 - 0.51
+            && long_block.bottom() <= row3_center + row3_height / 2.0 + 0.51,
+        "elided version block {long_block:?} must fit the {row3_height}px row centered at {row3_center}"
+    );
+}
