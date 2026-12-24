@@ -24,6 +24,7 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/errs"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
+	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 	"github.com/aodianyun/flashcli/go/internal/progress"
 	"github.com/aodianyun/flashcli/go/internal/pythonprovision"
@@ -100,8 +101,12 @@ func (t *tailWriter) String() string {
 
 // commandError wraps a failed command and appends the captured output tail.
 func commandError(argv []string, err error, tail string) error {
-	wrapped := fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
-	tail = strings.TrimSpace(tail)
+	displayArgv := make([]string, len(argv))
+	for i, arg := range argv {
+		displayArgv[i] = paths.Display(arg)
+	}
+	wrapped := fmt.Errorf("%s: %w", strings.Join(displayArgv, " "), err)
+	tail = strings.TrimSpace(paths.ShortenText(tail))
 	if tail == "" {
 		return wrapped
 	}
@@ -132,23 +137,34 @@ func (e ExecRunner) Run(ctx context.Context, argv []string, env []string) error 
 }
 
 // streamRunner runs commands and forwards their output lines to the context
-// progress sink. On Linux it runs interactive installers through `script` so
-// uv emits its download progress bars (it disables them when stderr is a pipe).
+// progress sink. When output is captured, a platform adapter gives interactive
+// installers a pseudo-terminal so uv emits its download progress bars.
 type streamRunner struct{ stdio bool }
 
 func (r streamRunner) Run(ctx context.Context, argv []string, env []string) error {
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Env = env
-	if progress.SinkFromContext(ctx) != nil && stdruntime.GOOS == "linux" {
-		if script, err := exec.LookPath("script"); err == nil {
-			cmd = exec.CommandContext(ctx, script, "-qefc", shellJoin(argv), "/dev/null")
-			cmd.Env = append(append([]string{}, env...), "TERM=xterm-256color")
+	sink := progress.SinkFromContext(ctx)
+	liveOutput := r.stdio && sink == nil && terminalWriter(os.Stdout)
+	out := &lineWriter{ctx: ctx, tail: &tailWriter{}, live: liveOutput}
+	if r.stdio && sink == nil {
+		out.out = os.Stdout
+	}
+	// streamRunner always pipes child output through lineWriter, including a
+	// non-quiet foreground CLI run. Therefore uv never sees a terminal unless
+	// this wrapper gives it a pseudo console; checking our own stderr for a TTY
+	// would wrongly keep foreground run/serve on the progress-less pipe path.
+	if installerOutputCaptured(r.stdio, sink != nil) {
+		if used, err := runInPseudoConsole(ctx, argv, env, out); used {
+			out.Flush()
+			if err != nil {
+				return commandError(argv, err, out.tail.String())
+			}
+			return nil
 		}
 	}
-	out := &lineWriter{ctx: ctx, tail: &tailWriter{}}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = env
 	errOut := &lineWriter{ctx: ctx, tail: out.tail}
-	if r.stdio && progress.SinkFromContext(ctx) == nil {
-		out.out = os.Stdout
+	if r.stdio && sink == nil {
 		errOut.out = os.Stderr
 	}
 	cmd.Stdout = out
@@ -163,6 +179,24 @@ func (r streamRunner) Run(ctx context.Context, argv []string, env []string) erro
 	return nil
 }
 
+// installerOutputCaptured reports whether an installer command will emit
+// host-rendered output: non-quiet foreground runs and any command with a sink
+// (pull renderer or flashserver/desktop job). Quiet, non-job commands keep the
+// plain pipe path and only produce final summaries on failure.
+func installerOutputCaptured(stdio, hasSink bool) bool { return stdio || hasSink }
+
+// terminalWriter reports whether w is a real character-device terminal. It is
+// only used to choose in-place rendering of already-captured progress; it must
+// never decide whether the installer receives a pseudo console.
+func terminalWriter(w io.Writer) bool {
+	file, ok := w.(*os.File)
+	if !ok || file == nil {
+		return false
+	}
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 func shellJoin(argv []string) string {
 	parts := make([]string, len(argv))
 	for i, a := range argv {
@@ -172,11 +206,16 @@ func shellJoin(argv []string) string {
 }
 
 var (
-	ansiRe     = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-	byteFracRe = regexp.MustCompile(`([0-9]+(?:\.[0-9]+)?)\s*([KMGTP]i?B)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*([KMGTP]i?B)`)
+	ansiRe             = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+	oscRe              = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	byteFracRe         = regexp.MustCompile(`([0-9]+(?:\.[0-9]+)?)\s*((?:[KMGTP]i?)?B)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*((?:[KMGTP]i?)?B)`)
+	packageProgressRe  = regexp.MustCompile(`(?:^|\s)([A-Za-z0-9_.@+/-]+)\s+([0-9]+(?:\.[0-9]+)?)\s*((?:[KMGTP]i?)?B)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*((?:[KMGTP]i?)?B)`)
+	packageCountRe     = regexp.MustCompile(`\((\d+)/(\d+)\)`)
+	packagePreparedMsg = "Prepared "
 )
 
 func cleanLine(s string) string {
+	s = oscRe.ReplaceAllString(s, "")
 	s = ansiRe.ReplaceAllString(s, "")
 	s = strings.ReplaceAll(s, "\x1b", "")
 	s = strings.TrimLeftFunc(s, func(r rune) bool {
@@ -250,37 +289,67 @@ func byteValue(num, unit string) float64 {
 	return v
 }
 
-// lineWriter forwards complete output lines to the progress sink. Installer
-// progress lines (for example uv's "nvidia-cudnn-cu13 104.51 MiB/620.82 MiB
-// 17%") are emitted only on a new package, a 10% milestone, or after 15s so a
-// terminal refresh does not flood the job log/CLI. It also keeps the last
-// lines for the failure message.
-type lineWriter struct {
-	ctx  context.Context
-	out  io.Writer
-	tail *tailWriter
-	mu   sync.Mutex
-	buf  []byte
+// packageTransfer is the last observed byte counters for one uv package.
+type packageTransfer struct {
+	done  int64
+	total int64
+}
 
-	lastEmit    time.Time
-	lastPct     int
-	lastPctAt   time.Time
-	lastPkg     string
-	hasProgress bool
-	pending     string
+// packageProgress is one aggregated frame parsed from uv's possibly very wide
+// multi-package progress table.
+type packageProgress struct {
+	transfers  map[string]packageTransfer
+	hasCount   bool
+	doneCount  int
+	totalCount int
+}
+
+// lineWriter forwards output to a live terminal or the progress sink. uv
+// renders multi-package progress as a wide redrawn table; the writer parses
+// that table into one short aggregate line (bytes, percent and package count)
+// instead of echoing every frame/package. Interactive foreground output updates
+// one line in place; sinks and redirected output receive sparse 10% milestones.
+// It also keeps the last lines for the failure message.
+type lineWriter struct {
+	ctx      context.Context
+	out      io.Writer
+	tail     *tailWriter
+	live     bool
+	mu       sync.Mutex
+	buf      []byte
+	finished bool
+
+	lastEmit         time.Time
+	pending          string
+	lastLine         string
+	packages         map[string]packageTransfer
+	progressLive     bool
+	progressAt       time.Time
+	lastReportedPct  int
+	hasCount         bool
+	doneCount        int
+	totalCount       int
+	packageStartedAt time.Time
+	lastLiveSummary  string
+	heartbeatMu      sync.Mutex
+	heartbeatStop    chan struct{}
+	heartbeatDone    chan struct{}
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.finished {
+		return len(p), nil
+	}
 	w.buf = append(w.buf, p...)
 	for {
-		i := bytes.IndexAny(w.buf, "\r\n")
+		i, sep := nextTerminalBreak(w.buf)
 		if i < 0 {
 			break
 		}
 		raw := string(w.buf[:i])
-		w.buf = w.buf[i+1:]
+		w.buf = w.buf[i+sep:]
 		w.handleLine(raw)
 	}
 	if len(w.buf) > 4096 {
@@ -290,55 +359,337 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// nextTerminalBreak finds a line break or a cursor-control sequence that
+// starts a new rendered frame. ConPTY repaints multi-line progress with
+// absolute cursor positions instead of CR between some updates; treating those
+// positions as frame boundaries keeps the existing line throttling and parser
+// useful for both ConPTY and ordinary pipes. The returned sep consumes the
+// separator (CR/LF byte or complete ANSI cursor sequence).
+func nextTerminalBreak(buf []byte) (index, sep int) {
+	for i := 0; i < len(buf); i++ {
+		switch buf[i] {
+		case '\r', '\n':
+			return i, 1
+		case 0x1b:
+			if i+1 >= len(buf) {
+				return -1, 0
+			}
+			switch buf[i+1] {
+			case '[':
+				j := i + 2
+				for j < len(buf) && (buf[j] < 0x40 || buf[j] > 0x7e) {
+					j++
+				}
+				if j >= len(buf) {
+					return -1, 0
+				}
+				switch buf[j] {
+				case 'H', 'f', 'G', 'A', 'B', 'E', 'F', 'd':
+					return i, j - i + 1
+				}
+				i = j
+			case ']':
+				j := i + 2
+				closed := false
+				for j < len(buf) {
+					if buf[j] == 0x07 {
+						j++
+						closed = true
+						break
+					}
+					if buf[j] == 0x1b && j+1 < len(buf) && buf[j+1] == '\\' {
+						j += 2
+						closed = true
+						break
+					}
+					j++
+				}
+				if !closed {
+					return -1, 0
+				}
+				i = j - 1
+			default:
+				i++
+			}
+		}
+	}
+	return -1, 0
+}
+
 func (w *lineWriter) handleLine(raw string) {
 	if w.tail != nil {
-		w.tail.Add(ansiRe.ReplaceAllString(raw, ""))
+		w.tail.Add(cleanLine(raw))
 	}
-	line := paths.ShortenText(withPercent(cleanLine(raw)))
+	cleaned := cleanLine(raw)
+	now := time.Now()
+	if frame, ok := parsePackageProgress(cleaned); ok {
+		w.handlePackageProgress(frame, now)
+		return
+	}
+	line := paths.ShortenText(withPercent(cleaned))
 	if line == "" {
 		return
 	}
+	if strings.HasPrefix(line, packagePreparedMsg) {
+		w.completePackageProgress(now)
+	}
+	if w.progressLive {
+		w.endLiveProgress()
+	}
+	if line == w.lastLine {
+		return
+	}
 	force := false
-	for _, marker := range []string{"Downloaded", "Installed", "Resolved", "Building", "Built", "Using Python"} {
+	for _, marker := range []string{"Downloaded", "Installed", "Resolved", "Prepared", "Building", "Built", "Using Python"} {
 		if strings.Contains(line, marker) {
 			force = true
 			break
 		}
 	}
-	now := time.Now()
-	if !force && byteFracRe.MatchString(line) {
-		pkg := strings.TrimSpace(line[:byteFracRe.FindStringIndex(line)[0]])
-		pct := linePercent(line)
-		if w.hasProgress && pkg == w.lastPkg && pct >= 0 && w.lastPct >= 0 &&
-			pct < w.lastPct+10 && now.Sub(w.lastPctAt) < 15*time.Second {
-			w.pending = line
-			return
-		}
-		w.hasProgress = true
-		w.lastPkg = pkg
-		w.lastPct = pct
-		w.lastPctAt = now
-	} else if !force {
-		if now.Sub(w.lastEmit) < 250*time.Millisecond {
-			w.pending = line
-			return
-		}
-		if !byteFracRe.MatchString(line) {
-			w.hasProgress = false
-			w.lastPkg = ""
-			w.lastPct = -1
-		}
-	} else {
-		w.hasProgress = false
-		w.lastPkg = ""
-		w.lastPct = -1
+	if !force && now.Sub(w.lastEmit) < 250*time.Millisecond {
+		w.pending = line
+		return
 	}
 	w.lastEmit = now
 	w.pending = ""
+	w.lastLine = line
 	if w.out != nil {
 		fmt.Fprintln(w.out, line)
 	}
 	progress.EmitCtx(w.ctx, "%s", line)
+}
+
+// parsePackageProgress recognizes uv's redrawn multi-package progress table.
+// A frame may be wider than a terminal line and contains many byte fractions;
+// those fractions are samples of packages that all belong to one aggregate
+// stage, not separate log messages.
+func parsePackageProgress(line string) (packageProgress, bool) {
+	frame := packageProgress{transfers: map[string]packageTransfer{}}
+	heading := strings.HasPrefix(line, "Preparing packages...")
+	if match := packageCountRe.FindStringSubmatch(line); match != nil {
+		frame.doneCount, _ = strconv.Atoi(match[1])
+		frame.totalCount, _ = strconv.Atoi(match[2])
+		frame.hasCount = true
+	}
+	for _, match := range packageProgressRe.FindAllStringSubmatch(line, -1) {
+		total := int64(byteValue(match[4], match[5]) + 0.5)
+		if total <= 0 {
+			continue
+		}
+		done := int64(byteValue(match[2], match[3]) + 0.5)
+		if done < 0 {
+			done = 0
+		}
+		if done > total {
+			done = total
+		}
+		name := strings.ToLower(match[1])
+		frame.transfers[name] = packageTransfer{done: done, total: total}
+	}
+	if len(frame.transfers) == 0 && !heading {
+		return packageProgress{}, false
+	}
+	return frame, true
+}
+
+func (w *lineWriter) handlePackageProgress(frame packageProgress, now time.Time) {
+	if w.packages == nil {
+		w.packages = map[string]packageTransfer{}
+	}
+	if frame.hasCount {
+		w.hasCount = true
+		w.doneCount = frame.doneCount
+		w.totalCount = frame.totalCount
+	}
+	// uv first paints the heading before it has byte samples for any package.
+	// Do not print a meaningless 0% line; wait for the first real transfer frame.
+	if len(frame.transfers) == 0 && len(w.packages) == 0 {
+		return
+	}
+	if w.packageStartedAt.IsZero() {
+		w.packageStartedAt = now
+	}
+	present := make(map[string]bool, len(frame.transfers))
+	for name, sample := range frame.transfers {
+		w.packages[name] = sample
+		present[name] = true
+	}
+	// uv's table lists active transfers. A previously seen package that left
+	// the table has completed; keep its full bytes in the aggregate instead of
+	// letting the denominator shrink and making progress jump backwards.
+	for name, sample := range w.packages {
+		if !present[name] && sample.done < sample.total {
+			sample.done = sample.total
+			w.packages[name] = sample
+		}
+	}
+	summary, pct := w.packageProgressSummary(false)
+	if w.live {
+		if w.progressAt.IsZero() || now.Sub(w.progressAt) >= 100*time.Millisecond || pct >= 100 {
+			w.writeLiveProgress(summary, now)
+		}
+		return
+	}
+	if w.progressAt.IsZero() || pct >= w.lastReportedPct+10 || pct < w.lastReportedPct ||
+		now.Sub(w.progressAt) >= 15*time.Second || pct >= 100 {
+		w.emitProgress(summary)
+		w.lastReportedPct = pct
+		w.progressAt = now
+	}
+}
+
+func (w *lineWriter) packageProgressSummary(complete bool) (string, int) {
+	var doneBytes, totalBytes int64
+	for name, sample := range w.packages {
+		if complete {
+			sample.done = sample.total
+			w.packages[name] = sample
+		}
+		doneBytes += sample.done
+		totalBytes += sample.total
+	}
+	pct := 0
+	if complete {
+		w.doneCount = w.totalCount
+		pct = 100
+	} else if w.hasCount && w.totalCount > 1 {
+		// With several parallel packages uv's byte aggregate only covers the
+		// currently discovered/active subset; it can hit 100% before other
+		// packages start. The completed-package count is monotonic, so it is
+		// the progress percentage for multi-package stages.
+		pct = (w.doneCount*100 + w.totalCount/2) / w.totalCount
+		if pct > 99 {
+			pct = 99
+		}
+	} else if totalBytes > 0 {
+		pct = int((doneBytes*100 + totalBytes/2) / totalBytes)
+		if pct > 100 {
+			pct = 100
+		}
+	}
+	parts := []string{"Preparing packages..."}
+	if w.hasCount {
+		parts[0] = fmt.Sprintf("Preparing packages... %d/%d", w.doneCount, w.totalCount)
+	}
+	if w.hasCount && w.totalCount > 1 {
+		parts = append(parts, fmt.Sprintf("%d%%", pct))
+		if totalBytes > 0 {
+			parts = append(parts, fmt.Sprintf("%s/%s", progress.FormatBytes(doneBytes), progress.FormatBytes(totalBytes)))
+		}
+	} else if totalBytes > 0 {
+		parts = append(parts, fmt.Sprintf("%s/%s", progress.FormatBytes(doneBytes), progress.FormatBytes(totalBytes)))
+		parts = append(parts, fmt.Sprintf("%d%%", pct))
+	} else {
+		parts = append(parts, fmt.Sprintf("%d%%", pct))
+	}
+	return strings.Join(parts, " · "), pct
+}
+
+func (w *lineWriter) writeLiveProgress(summary string, now time.Time) {
+	if w.out == nil {
+		return
+	}
+	w.lastLiveSummary = summary
+	fmt.Fprintf(w.out, "\r\x1b[K%s", w.liveSummary(summary, now))
+	w.progressLive = true
+	w.progressAt = now
+	w.startHeartbeat()
+}
+
+// progressHeartbeatInterval is a variable so the regression test can observe
+// heartbeat writes without waiting a full second.
+var progressHeartbeatInterval = time.Second
+
+func (w *lineWriter) liveSummary(summary string, now time.Time) string {
+	elapsed := now.Sub(w.packageStartedAt)
+	if elapsed < time.Second {
+		return summary
+	}
+	return fmt.Sprintf("%s · %ds", summary, int64(elapsed/time.Second))
+}
+
+// startHeartbeat is called with w.mu held. uv can go a long time between
+// progress frames while it unpacks a large wheel. Repainting the last summary
+// with host-measured elapsed time keeps a foreground terminal visibly alive
+// without inventing download bytes or a higher completion percentage.
+func (w *lineWriter) startHeartbeat() {
+	w.heartbeatMu.Lock()
+	defer w.heartbeatMu.Unlock()
+	if w.heartbeatStop != nil || w.finished {
+		return
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	w.heartbeatStop = stop
+	w.heartbeatDone = done
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(progressHeartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case now := <-ticker.C:
+				w.mu.Lock()
+				if w.finished {
+					w.mu.Unlock()
+					return
+				}
+				if w.progressLive && w.live && w.out != nil && w.lastLiveSummary != "" {
+					fmt.Fprintf(w.out, "\r\x1b[K%s", w.liveSummary(w.lastLiveSummary, now))
+				}
+				w.mu.Unlock()
+			}
+		}
+	}()
+}
+
+func (w *lineWriter) stopHeartbeat() {
+	w.heartbeatMu.Lock()
+	stop, done := w.heartbeatStop, w.heartbeatDone
+	w.heartbeatStop, w.heartbeatDone = nil, nil
+	w.heartbeatMu.Unlock()
+	if stop == nil {
+		return
+	}
+	close(stop)
+	<-done
+}
+
+func (w *lineWriter) endLiveProgress() {
+	if !w.progressLive {
+		return
+	}
+	if w.out != nil {
+		fmt.Fprintln(w.out)
+	}
+	w.progressLive = false
+}
+
+func (w *lineWriter) emitProgress(summary string) {
+	if w.out != nil {
+		fmt.Fprintln(w.out, summary)
+	}
+	progress.EmitCtx(w.ctx, "%s", summary)
+}
+
+func (w *lineWriter) completePackageProgress(now time.Time) {
+	if len(w.packages) == 0 && !w.hasCount {
+		return
+	}
+	summary, _ := w.packageProgressSummary(true)
+	if w.live {
+		w.writeLiveProgress(summary, now)
+		w.endLiveProgress()
+		w.lastReportedPct = 100
+		return
+	}
+	if w.lastReportedPct != 100 {
+		w.emitProgress(summary)
+		w.lastReportedPct = 100
+		w.progressAt = now
+	}
 }
 
 var linePctRe = regexp.MustCompile(`(\d+)%`)
@@ -360,20 +711,28 @@ func linePercent(line string) int {
 
 func (w *lineWriter) Flush() {
 	w.mu.Lock()
+	w.finished = true
+	w.mu.Unlock()
+	w.stopHeartbeat()
+	w.mu.Lock()
 	defer w.mu.Unlock()
 	rest := string(w.buf)
 	line := paths.ShortenText(withPercent(cleanLine(rest)))
 	w.buf = nil
 	if w.tail != nil && strings.TrimSpace(rest) != "" {
-		w.tail.Add(ansiRe.ReplaceAllString(rest, ""))
+		w.tail.Add(cleanLine(rest))
+	}
+	if w.progressLive {
+		w.endLiveProgress()
 	}
 	if line == "" {
 		line = w.pending
 	}
 	w.pending = ""
-	if line == "" {
+	if line == "" || line == w.lastLine {
 		return
 	}
+	w.lastLine = line
 	if w.out != nil {
 		fmt.Fprintln(w.out, line)
 	}

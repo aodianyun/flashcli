@@ -44,6 +44,13 @@ release gating is in
    services (FlashHub, PyPI) that would make the test non-deterministic. Release
    tests must compile and package the real artifacts; a mocked build, a
    pre-baked binary, or a checksum-free install never counts as release evidence.
+   Every bug fix reproduces the reported symptom through the same entry point and
+   environment where it occurred. Lower-layer tests (a parser, a graphical
+   primitive, or a platform adapter called directly) do not cover a wrong
+   decision or wiring above them. When behavior depends on a host fact such as a
+   TTY, inject that fact into the shared decision test and exercise the real OS
+   boundary separately (for example a nested pseudo-terminal for a foreground
+   terminal flow).
 7. **One behavior per test.** Prefer a focused test with an explicit failure
    message over a large flow that hides which assertion failed.
 8. **Isolated state; disposable environments by default.** Every test gets its
@@ -901,6 +908,8 @@ changes should inspect uncovered branches in `internal/server` before merging.
 | Asserting on log text when a structured field exists | Brittle and hard to diagnose |
 | One giant E2E test covering ten behaviors | A failure does not identify the regression |
 | Copying helpers into a test file | Diverges from the shared host behavior |
+| Testing only a parser, rendering helper, or adapter and citing it as coverage for the reported flow | Misses the decision/wiring that selects the helper; reproduce through the reported entry point and environment |
+| Treating a non-TTY `go test`/CI process as coverage for an interactive-terminal branch | The branch is never exercised; inject the host fact and run a real terminal-boundary acceptance |
 
 ## 11. Scheduler-critical acceptance
 

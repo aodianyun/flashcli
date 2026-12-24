@@ -331,6 +331,7 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 
 - 供给优先使用配置的 **PyPI 索引**（最新稳定 wheel，校验 sha256）；索引不可达时先查 **GitHub latest release**，再退回内置默认版本，并下载 **GitHub Release** 的 tarball（Linux）或 zip（Windows），校验 sha256。
 - `uv venv --python <base> --seed` 建 venv；`uv pip install --python …` 安装 `flashcli-bundle[infer]`、torch 与 manifest 依赖。协议升级与 CUDA userland 安装也走同一安装器。
+- 由 host 渲染输出的安装器命令（非 quiet 的前台 `run`/`serve`、CLI `pull` renderer、flashserver/desktop job）通过伪终端运行，让 uv 在被 `lineWriter` 捕获时仍输出字节/百分比进度。Linux 使用 `script(1)`，Windows 使用 ConPTY。host 将 uv 的宽多包进度表聚合成一行简短摘要（包计数、字节数和百分比）：前台终端在同一行原地刷新，绝不回显原始 uv 表格，并且即使 uv 在帧间静默（例如解包大型 wheel），也由 host 每秒用实测已用秒数重绘一次；sink、重定向输出和非交互日志只接收稀疏里程碑。没有 job 的 quiet 命令和 ConPTY 不可用的主机仍走普通管道路径并显示摘要。
 - `UV_CACHE_DIR` 默认 `~/.flashcli/cache/uv`（与 `runtimes/` 同文件系统，uv 用**硬链接**共享 wheel，torch/CUDA 重层只存一份）；Unix 设置 `UV_LINK_MODE=hardlink`，Windows 不强制该变量。
 - `FLASHCLI_VENV_BACKEND=pip` 是显式逃生口（已弃用）；默认 `uv` 在不可用时明确报错。native bundle 不需要 uv。
 - 系统崩溃可能在 uv 缓存里留下写了一半的 wheel。若 uv 报 `WHEEL` 无效/为空，host 会对该安装步骤自动改用 `--no-cache` 重试并重新解包真实 wheel；打包的 bundle wheel 在安装前也会校验完整性。无需手动清缓存即可恢复。
