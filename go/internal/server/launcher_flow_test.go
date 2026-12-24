@@ -49,7 +49,11 @@ func fakeServeMain() int {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"id":"fake","choices":[]}`)
 	})
-	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	// Tests exercise launcher arguments (including --host 0.0.0.0), but this
+	// fake serve test double always listens on loopback and never opens a
+	// wildcard interface (which triggers a Windows Firewall prompt).
+	listenHost := fakeServeListenHost(host)
+	ln, err := net.Listen("tcp", net.JoinHostPort(listenHost, strconv.Itoa(port)))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "listen:", err)
 		return 1
@@ -62,6 +66,16 @@ func fakeServeMain() int {
 	<-sig
 	_ = srv.Close()
 	return 0
+}
+
+func fakeServeListenHost(string) string { return "127.0.0.1" }
+
+func TestFakeServeListenHostAlwaysLoopback(t *testing.T) {
+	for _, host := range []string{"", "0.0.0.0", "::", "[::]", "192.0.2.10"} {
+		if got := fakeServeListenHost(host); got != "127.0.0.1" {
+			t.Fatalf("fakeServeListenHost(%q) = %q, want 127.0.0.1", host, got)
+		}
+	}
 }
 
 func waitHealthy(t *testing.T, p ServeProcess) {

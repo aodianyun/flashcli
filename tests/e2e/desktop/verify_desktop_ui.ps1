@@ -761,7 +761,9 @@ $oldExport = $env:FLASHCLI_DESKTOP_TEST_EXPORT_DIR
 $env:FLASHCLI_DESKTOP_TEST_LINKS = $linkLog
 $env:FLASHCLI_DESKTOP_TEST_EXPORT_DIR = $exportDir
 $oldLocal = $env:LOCALAPPDATA
+$oldFlavorProbe = $env:FLASHCLI_WINDOWS_FLAVOR_PROBE
 $env:LOCALAPPDATA = $tempLocal
+$env:FLASHCLI_WINDOWS_FLAVOR_PROBE = "0"
 
 try {
     $script:proc = Start-Process -FilePath $Exe -PassThru
@@ -1527,6 +1529,7 @@ finally {
     }
     if (-not $KeepOpen) {
         $env:LOCALAPPDATA = $oldLocal
+        if ($null -eq $oldFlavorProbe) { Remove-Item Env:FLASHCLI_WINDOWS_FLAVOR_PROBE -ErrorAction SilentlyContinue } else { $env:FLASHCLI_WINDOWS_FLAVOR_PROBE = $oldFlavorProbe }
         $env:FLASHCLI_DESKTOP_TEST_LINKS = $oldLinks
         $env:FLASHCLI_DESKTOP_TEST_EXPORT_DIR = $oldExport
         Remove-Item -Recurse -Force $tempLocal -ErrorAction SilentlyContinue

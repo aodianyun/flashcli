@@ -167,7 +167,10 @@ def _reusable_uv(acceptance_cache: Path) -> Path | None:
 
 @pytest.fixture
 def cli_env(home: Path, acceptance_cache: Path) -> dict[str, str]:
+    from support.windows_isolation import WINDOWS_ISOLATION_DEFAULTS
+
     env = dict(os.environ)
+    env.update(WINDOWS_ISOLATION_DEFAULTS)
     env.update(
         {
             "FLASHCLI_HOME": str(home / "home"),

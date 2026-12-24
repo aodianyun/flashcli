@@ -54,7 +54,7 @@ func TestPortHelpers(t *testing.T) {
 	if !PortAvailable(port) {
 		t.Fatalf("fresh port %d reported busy", port)
 	}
-	ln, err := net.Listen("tcp", "0.0.0.0:"+itoa(port))
+	ln, err := net.Listen("tcp", "127.0.0.1:"+itoa(port))
 	if err != nil {
 		t.Fatal(err)
 	}
