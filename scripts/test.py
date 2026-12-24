@@ -18,6 +18,12 @@ Steps are resumable by default for every profile variant: each successful phase
 is recorded in `dist/test-state/<base-label>-<platform>.json` with the
 commit/tree, profile/platform, command, environment, and outputs it produced.
 `--fresh` executes every phase again and clears the variant's saved state.
+
+Windows profiles whose selected variant declares `requires: ["admin"]` run
+directly when already elevated; otherwise the runner submits the same invocation
+to one persistent elevated test worker for this checkout (UAC once, reused
+across failures/fixes/reruns; stop with `--stop-elevated`). Profiles without an
+admin requirement and read-only commands never elevate.
 """
 
 from __future__ import annotations
@@ -104,6 +110,7 @@ WSL_PATH_ENV = {
 sys.path.insert(0, str(TESTS))
 from support.capabilities import (  # noqa: E402
     SLOW_PROBE_S,
+    _has_admin,
     evaluate_requirements,
     missing_requirements,
     stale_dev_bins,
@@ -2038,6 +2045,65 @@ def _print_preflight(checks: list[dict], check_env: bool) -> list[str]:
     return missing
 
 
+def _elevated_runner():
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import elevated_runner  # noqa: PLC0415 - optional Windows elevation helper
+
+    return elevated_runner
+
+
+def _profile_requires_windows_admin(
+    name: str, data: dict, requested_platform: str = "all", seen: set[str] | None = None
+) -> bool:
+    """Whether a profile's Windows variant (or a composed component) needs admin."""
+    profile = data.get("profiles", {}).get(name)
+    if not isinstance(profile, dict):
+        return False
+    if "compose" in profile:
+        if name == "release" and requested_platform == "linux":
+            return False
+        visited = set(seen or set())
+        if name in visited:
+            return False
+        visited.add(name)
+        return any(
+            _profile_requires_windows_admin(component, data, requested_platform, visited)
+            for component in profile.get("compose", [])
+        )
+    variant = profile.get("platforms", {}).get("windows")
+    return bool(isinstance(variant, dict) and "admin" in variant.get("requires", []))
+
+
+def should_delegate_to_elevated_worker(args, data: dict, current: str | None = None) -> bool:
+    """True when this actual run needs Windows admin and may use the worker."""
+    if current is None:
+        current = host_os()
+    if current != "windows":
+        return False
+    if any(
+        getattr(args, flag, False)
+        for flag in ("list", "list_steps", "check_env", "timings", "stop_elevated")
+    ):
+        return False
+    names = list(getattr(args, "profiles", []) or [])
+    if not names:
+        return False
+    if "release" in names and len(names) > 1:
+        return False
+    # Leave cheap argument validation to the normal non-elevated path so an
+    # invalid command cannot trigger an unnecessary UAC prompt.
+    if getattr(args, "platform", None) and "release" not in names:
+        return False
+    if getattr(args, "with_wsl", False) and "release" in names:
+        return False
+    if getattr(args, "module", None) and ("release" in names or "gate" in names):
+        return False
+    requested = getattr(args, "platform", None) or "all"
+    return any(_profile_requires_windows_admin(name, data, requested) for name in names)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profiles", nargs="*", help="profile name(s), e.g. pr, gateway scheduler")
@@ -2069,6 +2135,11 @@ def main() -> int:
         help="execute every step even when a successful result exists for this tree",
     )
     parser.add_argument("--timings", action="store_true", help="print recent profile timings and exit")
+    parser.add_argument(
+        "--stop-elevated",
+        action="store_true",
+        help="Windows: stop the persistent elevated test worker for this checkout and exit",
+    )
     args = parser.parse_args()
     if args.allow_skips and set(args.profiles) & {"pr", "release", "heavy", "gate"}:
         parser.error(
@@ -2076,10 +2147,14 @@ def main() -> int:
         )
     if args.timings:
         return show_timing_history()
+    if args.stop_elevated:
+        return _elevated_runner().stop_worker()
     if not args.profiles:
         parser.error("at least one profile is required (or use --timings)")
 
     data = load_data()
+    if should_delegate_to_elevated_worker(args, data) and not _has_admin():
+        return _elevated_runner().submit_test_args([str(item) for item in sys.argv[1:]])
     if args.profiles == ["release"]:
         if args.module:
             parser.error(
@@ -2115,6 +2190,7 @@ def main() -> int:
     go = False
     go_coverage = False
     gofmt = False
+    early_compile = False
     build_bins = False
     gpu_block_info: list[dict] = []
     for profile in profiles:
@@ -2128,6 +2204,7 @@ def main() -> int:
         go = go or bool(profile.get("go"))
         go_coverage = go_coverage or bool(profile.get("go_coverage"))
         gofmt = gofmt or bool(profile.get("gofmt"))
+        early_compile = early_compile or bool(profile.get("early_compile"))
         build_bins = build_bins or bool(profile.get("build_dev_bins"))
         if profile.get("_gpu_block", {}).get("present"):
             gpu_block_info.append(profile["_gpu_block"])
@@ -2279,6 +2356,8 @@ def main() -> int:
             )
         if gofmt:
             plan.append(("gofmt", 120, 30, []))
+        if early_compile and go:
+            plan.append(("go-compile", 600, 120, []))
         if selected:
             plan.append(("pytest", default_timeout, float(budget_s or 0) or None, []))
         if go:
@@ -2467,6 +2546,26 @@ def main() -> int:
                 print("[test-profile] FAIL: gofmt reported files", file=sys.stderr)
             return finish(1, "gofmt")
 
+    if early_compile and go:
+        compile_cmd = ["go", "test", "-run", "^$", "-count=1"]
+        if go_tags:
+            compile_cmd.append("-tags=" + ",".join(go_tags))
+        compile_cmd.extend(go_packages)
+        step = Step(
+            name="go-compile",
+            argv=compile_cmd,
+            timeout_s=600,
+            expected_s=120,
+            stream=False,
+            cwd=str(ROOT / "go"),
+            extra={"packages": go_packages, "tags": go_tags},
+        )
+        result = execute(step)
+        if result.returncode != 0:
+            print(result.stdout[-8000:], file=sys.stderr)
+            print(result.stderr[-4000:], file=sys.stderr)
+            return finish(result.returncode, "go-compile")
+
     if selected:
         junit = REPORTS / f"{label}.xml"
         REPORTS.mkdir(parents=True, exist_ok=True)
@@ -2524,7 +2623,7 @@ def main() -> int:
         if go_tags:
             cmd.append("-tags=" + ",".join(go_tags))
         cmd.extend(go_packages)
-        go_log = str((REPORTS / "go-test.jsonl").relative_to(ROOT))
+        go_log = str((REPORTS / f"go-test-{current}.jsonl").relative_to(ROOT))
         go_outputs = [go_log]
         if cover_out:
             go_outputs.append(str(Path(cover_out).relative_to(ROOT)))
@@ -2561,6 +2660,21 @@ def main() -> int:
                 )
             )
         if result.returncode != 0:
+            failure_output = result.stdout[-8000:]
+            if result.stderr:
+                failure_output += "\n[stderr]\n" + result.stderr[-4000:]
+            go_result["failure_output"] = failure_output
+            REPORTS.mkdir(parents=True, exist_ok=True)
+            if raw:
+                try:
+                    log_path = ROOT / go_log
+                    log_path.parent.mkdir(parents=True, exist_ok=True)
+                    log_path.write_text(raw, encoding="utf-8")
+                except OSError:
+                    pass
+            failure_path = REPORTS / f"{label}-go-failure.log"
+            failure_path.write_text(failure_output, encoding="utf-8")
+            go_result["failure_log"] = str(failure_path.relative_to(ROOT))
             print(result.stdout[-8000:], file=sys.stderr)
             return finish(result.returncode, "go")
         if go_result["skipped"] and not args.allow_skips:
