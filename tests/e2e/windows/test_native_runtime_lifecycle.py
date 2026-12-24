@@ -18,6 +18,7 @@ import winreg
 from pathlib import Path
 
 from support.paths import ROOT
+from support.windows_isolation import isolated_windows_env
 
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _BINARIES = {
@@ -151,13 +152,7 @@ def test_windows_native_setup_agent_daemon_lifecycle(tmp_path: Path) -> None:
     port = _free_port()
     addr = f"127.0.0.1:{port}"
     entry = f"flashserver-agent-e2e-{os.getpid()}-{port}"
-    env = dict(
-        os.environ,
-        LOCALAPPDATA=str(local),
-        FLASHCLI_HOME=str(home),
-        FLASHCLI_WINDOWS_FLAVOR_PROBE="0",
-        NO_PROXY="127.0.0.1,localhost",
-    )
+    env = isolated_windows_env(localappdata=local, home=home)
     state = local / "flashcli-desktop"
     control = state / "agent" / "control.json"
     config = state / "config.json"
@@ -304,13 +299,7 @@ def test_windows_native_agent_managed_ensure(tmp_path: Path) -> None:
 
     daemon_addr = f"127.0.0.1:{_free_port()}"
     agent_addr = f"127.0.0.1:{_free_port()}"
-    env = dict(
-        os.environ,
-        LOCALAPPDATA=str(local),
-        FLASHCLI_HOME=str(home),
-        FLASHCLI_WINDOWS_FLAVOR_PROBE="0",
-        NO_PROXY="127.0.0.1,localhost",
-    )
+    env = isolated_windows_env(localappdata=local, home=home)
     state = local / "flashcli-desktop"
     control = state / "agent" / "control.json"
     config = state / "config.json"

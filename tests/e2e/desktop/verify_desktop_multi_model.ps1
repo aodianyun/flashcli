@@ -178,7 +178,9 @@ $tempLocal = Join-Path $tempBase ("flashcli-desktop-multi-" + [guid]::NewGuid().
 New-Item -ItemType Directory -Force -Path (Join-Path $tempLocal "flashcli-desktop") | Out-Null
 Set-Content -Path (Join-Path $tempLocal "flashcli-desktop\api-url.txt") -Value $ApiUrl.TrimEnd("/") -Encoding ASCII
 $oldLocal = $env:LOCALAPPDATA
+$oldFlavorProbe = $env:FLASHCLI_WINDOWS_FLAVOR_PROBE
 $env:LOCALAPPDATA = $tempLocal
+$env:FLASHCLI_WINDOWS_FLAVOR_PROBE = "0"
 
 try {
     $script:proc = Start-Process -FilePath $Exe -PassThru
@@ -268,6 +270,7 @@ finally {
         Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue
     }
     $env:LOCALAPPDATA = $oldLocal
+    if ($null -eq $oldFlavorProbe) { Remove-Item Env:FLASHCLI_WINDOWS_FLAVOR_PROBE -ErrorAction SilentlyContinue } else { $env:FLASHCLI_WINDOWS_FLAVOR_PROBE = $oldFlavorProbe }
     Remove-Item -Recurse -Force $tempLocal -ErrorAction SilentlyContinue
 }
 

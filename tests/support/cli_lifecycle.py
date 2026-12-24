@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Iterator
 
 from support.paths import ROOT
+from support.windows_isolation import WINDOWS_ISOLATION_DEFAULTS
 
 VERSION_PKG = "github.com/aodianyun/flashcli/go/internal/version.Version"
 MARKER_NAME = ".flashcli-standalone.json"
@@ -244,6 +245,7 @@ class Lifecycle:
                 "FLASHCLI_TEST_STRICT": "0",
             }
         )
+        env.update(WINDOWS_ISOLATION_DEFAULTS)
         if extra:
             env.update(extra)
         return env

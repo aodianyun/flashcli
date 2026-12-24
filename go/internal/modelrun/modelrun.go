@@ -574,9 +574,13 @@ func HealthyEndpoint(ctx context.Context, endpoint string) error {
 	return lastErr
 }
 
-// PortAvailable reports whether a TCP port can be bound on all interfaces.
+// PortAvailable reports whether a TCP port can be bound on loopback.
+// Model children bind loopback, so this is the availability contract callers
+// (and the Windows firewall-safe tests) need.
 func PortAvailable(port int) bool {
-	ln, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(port))
+	// Child model servers bind loopback, and loopback-only probing also avoids
+	// Windows firewall prompts when tests exercise this helper.
+	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
 		return false
 	}
@@ -584,9 +588,9 @@ func PortAvailable(port int) bool {
 	return true
 }
 
-// FreePort asks the OS for any free TCP port.
+// FreePort asks the OS for a free loopback TCP port.
 func FreePort() (int, error) {
-	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
 	}
