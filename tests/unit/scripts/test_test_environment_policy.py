@@ -74,13 +74,14 @@ def test_release_upload_requires_the_complete_published_asset_set() -> None:
         assert asset in release
 
 
-def test_install_smoke_wrapper_uses_disposable_22_04_and_cleanup() -> None:
-    text = _read("scripts/test_install_smoke.ps1")
-    assert '{ "flashserver_test_ubuntu22" }' in text
-    assert 'Ubuntu-22.04" -or' in text
-    assert "finally {" in text
-    assert "linuxSmokeStarted" in text
-    assert "FLASHCLI_WINDOWS_INSTALL_SMOKE_VM" in text
+def test_release_and_install_smoke_have_one_runner_entry() -> None:
+    assert not (ROOT / "scripts" / "run_release_checks.ps1").exists()
+    assert not (ROOT / "scripts" / "test_install_smoke.ps1").exists()
+    runner = _read("scripts/test.py")
+    assert "should_delegate_to_elevated_worker" in runner
+    assert "submit_test_args" in runner
+    profiles = _read("tests/profiles.json")
+    assert '"admin"' in profiles and '"root"' in profiles
 
 
 def test_windows_package_builds_both_installer_flavors() -> None:
