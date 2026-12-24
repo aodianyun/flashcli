@@ -7,7 +7,10 @@
 安装一次、记住 bundle ref 即可：flashcli 按 GPU 解析原生 runtime、从 FlashHub 拉取版本化 **Model Bundle**、安装其 Python 依赖、缓存权重，并执行 **`run`**（推理）或 **`serve`**（OpenAI/Anthropic 兼容 HTTP），无需手工拼接 FlashRT、CUDA 线与 pip 矩阵。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install.sh | sh
+# Linux：默认源
+curl -fsSL https://cli.flashhub.top/flashcli/install | sh
+# Linux：中国大陆镜像
+curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
 flashcli doctor
 flashcli run flashcli-bundle/<name>:<version>
 ```
@@ -42,6 +45,8 @@ Ref 语法：`flashcli-bundle/<name>:<version>`（FlashHub）或 `bundles/<name>
 
 独立 CLI 使用统一 URL，由公司 Nginx 按平台返回原生脚本（`install.ps1` / `install.sh`）：
 
+默认（全球源）：
+
 ```powershell
 # Windows PowerShell
 irm https://cli.flashhub.top/flashcli/install | iex
@@ -51,6 +56,23 @@ irm https://cli.flashhub.top/flashcli/install | iex
 # Linux
 curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 ```
+
+中国大陆镜像（使用官方 Gitee 脚本与 release 源）：
+
+```powershell
+# Windows PowerShell（中国大陆镜像）
+& ([scriptblock]::Create((irm https://gitee.com/aodiansoft/flashcli/raw/main/install.ps1))) -Mirror
+```
+
+```bash
+# Linux（中国大陆镜像）
+curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
+```
+
+镜像命令从 Gitee 获取官方安装脚本，并优先从 Gitee 下载 release 资产；同时会在
+安装根目录写入 `mirror.env`，让后续下载（pip、Hugging Face、GitHub 工具与
+release）使用国内镜像。使用默认命令时不要传 `-Mirror`/`--mirror`，默认源不需要
+这两个参数。
 
 脚本下载 `flashcli-<os>-<arch>`、带版本的 `flashcli_bundle-*.whl` 和
 `sha256sums.txt`，校验 sha256 后安装到单一根目录：`<root>/bin` 放二进制、wheel
