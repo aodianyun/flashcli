@@ -156,6 +156,11 @@ var deviceReportWait = func(ctx context.Context, delay time.Duration) error {
 // to deviceReportMaxRetries times with exponential backoff and the outcome is
 // always logged. Reporting never blocks the gateway.
 func (s *Server) reportDevice(ctx context.Context) {
+	// Settings PATCH and startup both launch reports asynchronously. Serialize
+	// the complete report cycle so an older in-flight request or retry cannot
+	// arrive after a newer license report and restore stale binding state.
+	s.deviceReportMu.Lock()
+	defer s.deviceReportMu.Unlock()
 	if s.Catalog == nil {
 		log.Printf("device report skipped: FlashHub catalog is not configured")
 		return

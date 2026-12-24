@@ -114,6 +114,37 @@ type scriptedReportCatalog struct {
 	put      func(attempt int, report flashhub.DeviceReport) error
 }
 
+// orderedReportCatalog records completed PUTs. The first request is held open
+// while a newer license report is launched so the regression test observes
+// which request can become the final server-side binding.
+type orderedReportCatalog struct {
+	reportCaptureCatalog
+	mu             sync.Mutex
+	completed      []flashhub.DeviceReport
+	firstEntered   chan struct{}
+	releaseFirst   chan struct{}
+	secondFinished chan struct{}
+}
+
+func (c *orderedReportCatalog) PutDevice(_ context.Context, _ string, report flashhub.DeviceReport) error {
+	if report.LicenseCode == "FH-OLD-0001" {
+		close(c.firstEntered)
+		<-c.releaseFirst
+	} else if report.LicenseCode == "FH-NEW-0001" {
+		defer close(c.secondFinished)
+	}
+	c.mu.Lock()
+	c.completed = append(c.completed, report)
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *orderedReportCatalog) completedReports() []flashhub.DeviceReport {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]flashhub.DeviceReport(nil), c.completed...)
+}
+
 func (c *scriptedReportCatalog) PutDevice(_ context.Context, deviceID string, report flashhub.DeviceReport) error {
 	c.attempts++
 	c.deviceIDs = append(c.deviceIDs, deviceID)
@@ -277,6 +308,61 @@ func TestReportDeviceAbandonsRetryWhenLicenseChanged(t *testing.T) {
 	}
 	if out := logs.String(); !strings.Contains(out, "device report abandoned after attempt 1/4: license setting changed") {
 		t.Fatalf("missing superseded log: %q", out)
+	}
+}
+
+func TestReportDeviceSerializesLicenseChanges(t *testing.T) {
+	t.Setenv("FLASHCLI_LICENSE_CODE", "")
+	catalog := &orderedReportCatalog{
+		firstEntered:   make(chan struct{}),
+		releaseFirst:   make(chan struct{}),
+		secondFinished: make(chan struct{}),
+	}
+	s := &Server{Catalog: catalog, DeviceID: "flc_test"}
+	s.setRuntimeLicenseCode("FH-OLD-0001")
+
+	var reports sync.WaitGroup
+	reports.Add(2)
+	go func() {
+		defer reports.Done()
+		s.reportDevice(context.Background())
+	}()
+	select {
+	case <-catalog.firstEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first device report did not start")
+	}
+
+	s.setRuntimeLicenseCode("FH-NEW-0001")
+	go func() {
+		defer reports.Done()
+		s.reportDevice(context.Background())
+	}()
+	// With the report lock, the new license waits for the in-flight old PUT.
+	// Without it the new PUT finishes first and the delayed old PUT overwrites
+	// it at FlashHub.
+	select {
+	case <-catalog.secondFinished:
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(catalog.releaseFirst)
+
+	done := make(chan struct{})
+	go func() {
+		reports.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("device reports did not finish")
+	}
+	completed := catalog.completedReports()
+	if len(completed) != 2 {
+		t.Fatalf("completed reports = %d, want 2", len(completed))
+	}
+	if got := completed[len(completed)-1].LicenseCode; got != "FH-NEW-0001" {
+		t.Fatalf("final completion used license %q, want the newer setting", got)
 	}
 }
 
