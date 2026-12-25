@@ -178,6 +178,7 @@ def cli_env(home: Path, acceptance_cache: Path) -> dict[str, str]:
             # mutable FLASHCLI_HOME above stays test-owned.
             "UV_CACHE_DIR": str(acceptance_cache / "uv"),
             "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
+            "FLASHCLI_SETUP_PYTHON": sys.executable,
             "FLASHCLI_SKIP_CUDA_USERLAND": "1",
             "FLASHCLI_SKIP_WEIGHTS": "1",
             "FLASHCLI_RUNTIME_ENV_KEY": ACCEPTANCE_CELL,
