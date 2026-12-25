@@ -29,8 +29,37 @@ def _runner():
     return module
 
 
+def _identity(*, clean: bool = True, dirty: str = "clean-test"):
+    tree = "a" * 40
+    digest = "" if clean else dirty
+    fingerprint = f"tree:{tree}" if clean else f"tree:{tree}:dirty:{digest}"
+    return SimpleNamespace(
+        commit="test-commit",
+        git_tree=tree,
+        clean=clean,
+        dirty_digest=digest,
+        fingerprint=fingerprint,
+    )
+
+
 def _step(runner, name: str, argv: list[str], outputs: list[str] | None = None):
     return runner.Step(name=name, argv=argv, outputs=outputs or [])
+
+
+def test_resume_invalidates_when_declared_output_content_changes(tmp_path: Path) -> None:
+    runner = _runner()
+    output = tmp_path / "artifact.bin"
+    output.write_bytes(b"tested")
+    step = _step(runner, "artifact", ["tool"], [str(output)])
+    record = {
+        "ok": True,
+        "fingerprint": "same-source",
+        "outputs": step.outputs,
+        "output_hashes": runner._output_hashes(step),
+    }
+    assert runner.can_resume(record, "same-source", step)
+    output.write_bytes(b"overwritten-after-test")
+    assert not runner.can_resume(record, "same-source", step)
 
 
 def _both_variants(block: dict) -> dict:
@@ -62,6 +91,7 @@ def test_can_resume_requires_matching_fingerprint_and_outputs(tmp_path: Path) ->
     assert not runner.can_resume(record, "abc", step, tmp_path)
     (tmp_path / "dist").mkdir()
     (tmp_path / "dist" / "pkg.json").write_text("x", encoding="utf-8")
+    record["output_hashes"] = runner._output_hashes(step, tmp_path)
     assert runner.can_resume(record, "abc", step, tmp_path)
     assert not runner.can_resume(record, "other", step, tmp_path)
     assert not runner.can_resume({**record, "ok": False}, "abc", step, tmp_path)
@@ -201,6 +231,26 @@ def test_check_env_does_not_execute_steps(
     assert not marker.exists(), "--check-env must not execute a step"
 
 
+def test_formal_check_env_includes_release_toolchain_validation() -> None:
+    runner = _runner()
+
+    def args(*profiles: str, **extra):
+        values = SimpleNamespace(
+            profiles=list(profiles),
+            check_env=True,
+            with_wsl=False,
+            platform=None,
+        )
+        for key, value in extra.items():
+            setattr(values, key, value)
+        return values
+
+    assert runner.should_check_formal_environment(args("gate")) is True
+    assert runner.should_check_formal_environment(args("install_smoke", with_wsl=True)) is True
+    assert runner.should_check_formal_environment(args("release", platform="all")) is True
+    assert runner.should_check_formal_environment(args("pr")) is False
+
+
 def test_missing_environment_writes_a_preflight_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -246,6 +296,7 @@ def test_release_steps_resume_after_a_late_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runner = _runner()
+    monkeypatch.setattr(runner, "source_identity", lambda root: _identity())
     dist = tmp_path / "dist"
     reports = dist / "test-reports"
     state_dir = dist / "test-state"
@@ -514,10 +565,10 @@ def test_release_windows_all_platforms_orders_components_and_distros(monkeypatch
     )
     assert runner._run_release(args, data) == 0
     assert calls == [
-        "native:gate",
-        "native:install_smoke",
         "wsl:flashserver_test_ubuntu24:gate",
         "wsl:flashserver_test_ubuntu22:install_smoke",
+        "native:gate",
+        "native:install_smoke",
     ]
 
 
@@ -624,20 +675,22 @@ def test_gate_marker_merges_platforms_and_records_resume(
     monkeypatch.setattr(sys, "argv", ["test.py", "gate"])
     monkeypatch.setattr(runner, "host_os", lambda: "windows")
     git_status = {"text": ""}
-    real_git = runner._git
-
-    def fake_git(root, *args):
-        if args[:2] == ("status", "--porcelain=v1"):
-            return git_status["text"]
-        return real_git(root, *args)
-
-    monkeypatch.setattr(runner, "_git", fake_git)
+    monkeypatch.setattr(
+        runner,
+        "source_identity",
+        lambda root: _identity(
+            clean=not bool(git_status["text"]),
+            dirty="dirty-tree",
+        ),
+    )
     assert runner.main() == 0
     marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
     assert set(marker["platforms"]) == {"windows"}
     assert marker["platforms"]["windows"]["steps_resumed"] == 0
     assert marker["platforms"]["windows"]["clean"] is True
     assert marker["platforms"]["windows"]["tree"] == marker["tree"]
+    assert marker["git_tree"] == "a" * 40
+    assert marker["platforms"]["windows"]["git_tree"] == marker["git_tree"]
     assert runner.main() == 0
     marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
     assert marker["platforms"]["windows"]["steps_resumed"] == 1
@@ -760,6 +813,7 @@ def test_resumable_state_is_per_platform_and_fresh_clears_variant(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runner = _runner()
+    monkeypatch.setattr(runner, "source_identity", lambda root: _identity())
     dist = tmp_path / "dist"
     reports = dist / "test-reports"
     state_dir = dist / "test-state"

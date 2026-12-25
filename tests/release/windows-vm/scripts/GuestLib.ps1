@@ -4,7 +4,7 @@
 $global:GuestLibRoot = $PSScriptRoot
 
 # Entry scripts dot-source this file first, then call Assert-Elevated once so
-# the whole flow runs in a single elevated process.
+# the whole flow runs through the workspace's reusable elevation broker.
 function Assert-Elevated {
     param(
         [Parameter(Mandatory)][string]$ScriptPath,
@@ -18,18 +18,32 @@ function Assert-Elevated {
         return
     }
 
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ScriptPath`"")
+    $sourceRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
+    $client = Join-Path $sourceRoot 'scripts\elevated_runner.py'
+    if (-not (Test-Path -LiteralPath $client)) {
+        throw "elevation broker client not found: $client"
+    }
+    $python = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $python) { throw 'python is required to call the elevation broker' }
+    $parameterMap = @{}
     foreach ($key in $Parameters.Keys) {
         $value = $Parameters[$key]
         if ($value -is [System.Management.Automation.SwitchParameter]) {
-            if ($value) { $argList += "-$key" }
+            $parameterMap[$key] = [bool]$value
             continue
         }
-        $argList += @("-$key", "`"$value`"")
+        $parameterMap[$key] = [string]$value
     }
-    $process = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru `
-        -ArgumentList $argList
-    exit $process.ExitCode
+    $leaf = Split-Path -Leaf $ScriptPath
+    $workflow = if ($leaf -in @('New-VMCheckpoint.ps1', 'Restore-VMCheckpoint.ps1')) {
+        'hyperv-checkpoint-manage'
+    } else {
+        'hyperv-vm-acceptance'
+    }
+    $payload = @{ script = $leaf; parameters = $parameterMap } |
+        ConvertTo-Json -Depth 6 -Compress
+    & $python.Source $client --workflow $workflow --source $sourceRoot --payload-json $payload
+    exit $LASTEXITCODE
 }
 
 function Get-GuestCredential {

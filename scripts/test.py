@@ -19,11 +19,11 @@ is recorded in `dist/test-state/<base-label>-<platform>.json` with the
 commit/tree, profile/platform, command, environment, and outputs it produced.
 `--fresh` executes every phase again and clears the variant's saved state.
 
-Windows profiles whose selected variant declares `requires: ["admin"]` run
-directly when already elevated; otherwise the runner submits the same invocation
-to one persistent elevated test worker for this checkout (UAC once, reused
-across failures/fixes/reruns; stop with `--stop-elevated`). Profiles without an
-admin requirement and read-only commands never elevate.
+Windows steps that explicitly declare `requires: ["admin"]` run directly when
+already elevated; otherwise only that step is submitted to one persistent
+elevation broker for this checkout (UAC once, reused across failures, fixes and
+later administrator steps; stop with `--stop-broker`). Ordinary builds, tests,
+package steps and uploads stay in the normal-privilege parent process.
 """
 
 from __future__ import annotations
@@ -78,6 +78,8 @@ UBUNTU22_ROOTFS_BASES = (
 # Values forwarded from the Windows runner into the WSL child. Path-valued
 # variables must already be WSL paths; Windows paths are not forwarded.
 WSL_FORWARD_ENV = (
+    "FLASHCLI_RELEASE_INNER",
+    "FLASHCLI_RELEASE_ENVIRONMENT_DIGEST",
     "PIP_INDEX_URL",
     "PIP_TRUSTED_HOST",
     "UV_INDEX_URL",
@@ -108,6 +110,8 @@ WSL_PATH_ENV = {
 }
 
 sys.path.insert(0, str(TESTS))
+sys.path.insert(0, str(ROOT / "scripts"))
+from release_identity import source_identity  # noqa: E402
 from support.capabilities import (  # noqa: E402
     SLOW_PROBE_S,
     _has_admin,
@@ -299,12 +303,20 @@ def step_entries_to_steps(
             timeout = entry.get("timeout_s", default_timeout)
             expected = entry.get("expected_s")
             outputs = [str(item) for item in entry.get("outputs", [])]
+            extra = {}
+            if entry.get("requires"):
+                extra["requires"] = [str(item) for item in entry.get("requires", [])]
+            if entry.get("workflow"):
+                extra["workflow"] = str(entry["workflow"])
+            if entry.get("workflow_flavor"):
+                extra["workflow_flavor"] = str(entry["workflow_flavor"])
         elif isinstance(entry, (list, tuple)):
             run = list(entry)
             name = command_phase(run)
             timeout = default_timeout
             expected = None
             outputs = []
+            extra = {}
         else:  # pragma: no cover - guarded by the profiles meta-test
             raise ProfileError(f"step #{index} must be a list or object, got {type(entry).__name__}")
         steps.append(
@@ -314,6 +326,7 @@ def step_entries_to_steps(
                 timeout_s=float(timeout) if timeout else None,
                 expected_s=float(expected) if expected else None,
                 outputs=outputs,
+                extra=extra,
             )
         )
     return dedupe_steps(steps)
@@ -484,6 +497,20 @@ def release_commit_on_origin_dev(root: Path = ROOT) -> tuple[bool, str]:
     and cannot be the released tip. The caller turns a False result into a hard
     profile error; tests call this directly with a temporary repository.
     """
+
+    # The outer formal-profile runner validates origin/dev before creating a
+    # materialized Git-archive tree. Inside that tree there is intentionally no
+    # .git metadata, so trust only the verified materialization identity.
+    try:
+        from release_materialization import MANIFEST_NAME, materialized_identity
+
+        if (root / MANIFEST_NAME).is_file():
+            identity = materialized_identity(root)
+            if identity is not None:
+                return True, identity.commit
+            return False, "materialized source identity is invalid or was modified"
+    except ImportError:
+        pass
 
     def run_git(*args: str, timeout: float = 120) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -1292,12 +1319,6 @@ def _run_release(args, data: dict) -> int:
         require_release_commit_on_dev()
 
     platform_names: list[str] = []
-    if requested in {"windows", "all"}:
-        for name in components:
-            code = _invoke_profile(name, args)
-            if code != 0:
-                return code
-        platform_names.append("windows")
     if requested in {"linux", "all"}:
         if args.list or args.list_steps:
             print(
@@ -1315,6 +1336,17 @@ def _run_release(args, data: dict) -> int:
             if code != 0:
                 return code
         platform_names.append("linux")
+    if requested in {"windows", "all"}:
+        for name in components:
+            extra = (
+                {"FLASHCLI_RELEASE_PLATFORM_COMPONENT": "windows"}
+                if requested == "all"
+                else None
+            )
+            code = _invoke_profile(name, args, extra_env=extra)
+            if code != 0:
+                return code
+        platform_names.append("windows")
     if not args.list and not args.list_steps:
         _combine_variant_reports("release", platform_names, components)
     return 0
@@ -1564,17 +1596,9 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def tree_fingerprint(root: Path = ROOT) -> str | None:
-    """Commit + working-tree state.
-
-    A release step is reusable only for the exact code state that produced it;
-    a dirty edit invalidates the fingerprint even when the commit is unchanged.
-    """
-    head = _git(root, "rev-parse", "HEAD")
-    status = _git(root, "status", "--porcelain=v1", "--untracked-files=all")
-    if head is None or status is None:
-        return None
-    dirty = hashlib.sha256(status.encode("utf-8")).hexdigest()[:16]
-    return f"{head.strip()}:{dirty}"
+    """Stable source fingerprint: Git tree for clean trees, content digest when dirty."""
+    identity = source_identity(root)
+    return identity.fingerprint if identity else None
 
 
 def step_key(step: Step) -> str:
@@ -1670,6 +1694,51 @@ def _outputs_present(step: Step, root: Path = ROOT) -> list[str]:
     return [name for name in step.outputs if not (root / name).exists()]
 
 
+def _output_digest(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    digest = hashlib.sha256()
+    if path.is_file():
+        digest.update(b"file\0")
+        try:
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
+        except OSError:
+            return None
+        return digest.hexdigest()
+    if path.is_dir():
+        digest.update(b"dir\0")
+        try:
+            for item in sorted(path.rglob("*")):
+                rel = item.relative_to(path).as_posix().encode("utf-8", "surrogateescape")
+                digest.update(rel + b"\0")
+                if item.is_symlink():
+                    digest.update(b"link\0" + os.readlink(item).encode("utf-8", "surrogateescape"))
+                elif item.is_file():
+                    digest.update(b"file\0")
+                    with item.open("rb") as handle:
+                        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                elif item.is_dir():
+                    digest.update(b"dir\0")
+                digest.update(b"\0")
+        except OSError:
+            return None
+        return digest.hexdigest()
+    return None
+
+
+def _output_hashes(step: Step, root: Path = ROOT) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for name in step.outputs:
+        digest = _output_digest(root / name)
+        if digest is None:
+            return {}
+        result[name] = digest
+    return result
+
+
 def can_resume(
     record: dict | None, fingerprint: str, step: Step, root: Path = ROOT
 ) -> bool:
@@ -1677,7 +1746,12 @@ def can_resume(
         return False
     if record.get("fingerprint") != fingerprint:
         return False
-    return not _outputs_present(step, root)
+    if _outputs_present(step, root):
+        return False
+    saved_hashes = record.get("output_hashes")
+    if not isinstance(saved_hashes, dict):
+        return False
+    return saved_hashes == _output_hashes(step, root)
 
 
 def run_step(
@@ -1717,13 +1791,54 @@ def run_step(
         limits.append(f"expected <={step.expected_s:.0f}s")
     suffix = f" ({', '.join(limits)})" if limits else ""
     print(f"[step] {step.name}{suffix}", flush=True)
-    result = run_process(
-        step.argv,
-        env,
-        cwd=Path(step.cwd) if step.cwd else None,
-        timeout=step.timeout_s,
-        stream=step.stream,
-    )
+    admin_required = "admin" in step.extra.get("requires", [])
+    if admin_required and os.environ.get("FLASHCLI_ADMIN_SESSION") and not _has_admin():
+        result = StepResult(
+            returncode=1,
+            stdout="",
+            stderr="administrator session was lost; nested elevation is forbidden",
+            duration_s=0.0,
+        )
+    elif admin_required and host_os() == "windows" and not _has_admin():
+        workflow = str(step.extra.get("workflow") or step.name)
+        try:
+            broker = _elevated_runner().submit_workflow(
+                workflow,
+                source=ROOT,
+                env=env,
+                timeout_s=float(step.timeout_s or 1800),
+                follow=step.stream,
+                extra=(
+                    {"flavor": step.extra["workflow_flavor"]}
+                    if step.extra.get("workflow_flavor")
+                    else None
+                ),
+            )
+            result = StepResult(
+                returncode=int(broker.get("returncode", 1)),
+                stdout=str(broker.get("stdout") or ""),
+                stderr=str(broker.get("stderr") or ""),
+                duration_s=float(broker.get("duration_s") or 0),
+                timed_out=bool(broker.get("timed_out")),
+            )
+            report.setdefault("broker_workflows", []).append(
+                {
+                    "workflow": workflow,
+                    "request_id": broker.get("request_id"),
+                    "session_id": broker.get("session_id"),
+                    "uac_count": 1,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - make broker failure a normal step failure
+            result = StepResult(1, "", str(exc), 0.0)
+    else:
+        result = run_process(
+            step.argv,
+            env,
+            cwd=Path(step.cwd) if step.cwd else None,
+            timeout=step.timeout_s,
+            stream=step.stream,
+        )
     entry = {
         "name": step.name,
         "status": "executed",
@@ -1780,6 +1895,7 @@ def run_step(
             "fingerprint": fingerprint,
             "duration_s": result.duration_s,
             "outputs": step.outputs,
+            "output_hashes": _output_hashes(step),
             "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         },
     )
@@ -2054,54 +2170,80 @@ def _elevated_runner():
     return elevated_runner
 
 
-def _profile_requires_windows_admin(
-    name: str, data: dict, requested_platform: str = "all", seen: set[str] | None = None
-) -> bool:
-    """Whether a profile's Windows variant (or a composed component) needs admin."""
-    profile = data.get("profiles", {}).get(name)
-    if not isinstance(profile, dict):
+def should_materialize_formal_run(args) -> bool:
+    if os.environ.get("FLASHCLI_RELEASE_INNER") == "1":
         return False
-    if "compose" in profile:
-        if name == "release" and requested_platform == "linux":
-            return False
-        visited = set(seen or set())
-        if name in visited:
-            return False
-        visited.add(name)
-        return any(
-            _profile_requires_windows_admin(component, data, requested_platform, visited)
-            for component in profile.get("compose", [])
-        )
-    variant = profile.get("platforms", {}).get("windows")
-    return bool(isinstance(variant, dict) and "admin" in variant.get("requires", []))
-
-
-def should_delegate_to_elevated_worker(args, data: dict, current: str | None = None) -> bool:
-    """True when this actual run needs Windows admin and may use the worker."""
-    if current is None:
-        current = host_os()
-    if current != "windows":
+    # Unit tests replace these module globals with an isolated profile fixture;
+    # only the real checked-in release profiles use the formal materializer.
+    if PROFILES_PATH.resolve() != (TESTS / "profiles.json").resolve():
         return False
     if any(
         getattr(args, flag, False)
-        for flag in ("list", "list_steps", "check_env", "timings", "stop_elevated")
+        for flag in ("list", "list_steps", "check_env", "timings", "stop_broker")
     ):
         return False
-    names = list(getattr(args, "profiles", []) or [])
-    if not names:
+    names = set(getattr(args, "profiles", []) or [])
+    # Keep every cheap argument error on the normal non-materialized path so a
+    # malformed command cannot fetch/build a tree or trigger an administrator
+    # workflow before it is rejected.
+    if "release" in names and (
+        getattr(args, "module", None)
+        or getattr(args, "with_wsl", False)
+        or len(names) != 1
+    ):
         return False
-    if "release" in names and len(names) > 1:
+    if "gate" in names and getattr(args, "module", None):
         return False
-    # Leave cheap argument validation to the normal non-elevated path so an
-    # invalid command cannot trigger an unnecessary UAC prompt.
     if getattr(args, "platform", None) and "release" not in names:
         return False
-    if getattr(args, "with_wsl", False) and "release" in names:
+    return bool(names & {"gate", "install_smoke", "release"})
+
+
+def _run_materialized_formal(args) -> int:
+    from release_session import ReleaseMaterializedRun, ReleaseSessionError
+
+    names = list(args.profiles)
+    if names == ["release"] and host_os() == "windows":
+        # release is only valid for a reviewed commit on origin/dev. This check
+        # runs against the outer checkout before any source materialization.
+        require_release_commit_on_dev(ROOT)
+    include_wsl = host_os() == "windows" and (
+        bool(getattr(args, "with_wsl", False))
+        or (names == ["release"] and getattr(args, "platform", None) in {None, "all"})
+        or (names == ["install_smoke"] and getattr(args, "with_wsl", False))
+    )
+    try:
+        session = ReleaseMaterializedRun(ROOT, include_wsl=include_wsl)
+        return session.run([str(item) for item in sys.argv[1:]])
+    except ReleaseSessionError as exc:
+        raise ProfileError(str(exc)) from exc
+
+
+def should_check_formal_environment(args) -> bool:
+    if not getattr(args, "check_env", False):
         return False
-    if getattr(args, "module", None) and ("release" in names or "gate" in names):
+    if PROFILES_PATH.resolve() != (TESTS / "profiles.json").resolve():
         return False
-    requested = getattr(args, "platform", None) or "all"
-    return any(_profile_requires_windows_admin(name, data, requested) for name in names)
+    return bool(set(getattr(args, "profiles", []) or []) & {"gate", "install_smoke", "release"})
+
+
+def _check_formal_environment(args) -> None:
+    from release_environment import EnvironmentError as ToolchainError
+    from release_session import ReleaseSessionError, composite_environment
+
+    names = list(args.profiles)
+    include_wsl = host_os() == "windows" and (
+        bool(getattr(args, "with_wsl", False))
+        or (names == ["release"] and getattr(args, "platform", None) in {None, "all"})
+    )
+    try:
+        environment = composite_environment(include_wsl=include_wsl)
+    except (ReleaseSessionError, ToolchainError, OSError, ValueError) as exc:
+        raise ProfileError(str(exc)) from exc
+    print(
+        "[release-environment] toolchain=" + str(environment["digest"]),
+        flush=True,
+    )
 
 
 def main() -> int:
@@ -2124,7 +2266,11 @@ def main() -> int:
         default=None,
         help="release platform selection (default: all); Linux hosts require explicit --platform linux",
     )
-    parser.add_argument("--no-build", action="store_true", help="reuse existing dist/go binaries")
+    parser.add_argument(
+        "--no-build",
+        action="store_true",
+        help="reuse existing snapshot outputs (normal dev profiles reuse dist/go)",
+    )
     parser.add_argument("--allow-skips", action="store_true", help="do not fail on skipped tests")
     parser.add_argument("--list", action="store_true", help="print selected files and exit")
     parser.add_argument("--list-steps", action="store_true", help="print the executable step plan and exit")
@@ -2136,9 +2282,9 @@ def main() -> int:
     )
     parser.add_argument("--timings", action="store_true", help="print recent profile timings and exit")
     parser.add_argument(
-        "--stop-elevated",
+        "--stop-broker",
         action="store_true",
-        help="Windows: stop the persistent elevated test worker for this checkout and exit",
+        help="Windows: stop the persistent elevation broker for this checkout and exit",
     )
     args = parser.parse_args()
     if args.allow_skips and set(args.profiles) & {"pr", "release", "heavy", "gate"}:
@@ -2147,14 +2293,16 @@ def main() -> int:
         )
     if args.timings:
         return show_timing_history()
-    if args.stop_elevated:
+    if args.stop_broker:
         return _elevated_runner().stop_worker()
     if not args.profiles:
         parser.error("at least one profile is required (or use --timings)")
 
     data = load_data()
-    if should_delegate_to_elevated_worker(args, data) and not _has_admin():
-        return _elevated_runner().submit_test_args([str(item) for item in sys.argv[1:]])
+    if should_materialize_formal_run(args):
+        return _run_materialized_formal(args)
+    if should_check_formal_environment(args):
+        _check_formal_environment(args)
     if args.profiles == ["release"]:
         if args.module:
             parser.error(
@@ -2401,6 +2549,29 @@ def main() -> int:
 
     gate_profile = any(item.get("profile") == "gate" for item in profiles)
     wsl_run = os.environ.get("FLASHCLI_TEST_WSL") == "1"
+    if os.environ.get("FLASHCLI_ADMIN_SESSION"):
+        elevation = {
+            "mode": "broker_session",
+            "uac_count": int(os.environ.get("FLASHCLI_ELEVATION_UAC_COUNT", "1")),
+            "session_id": os.environ["FLASHCLI_ADMIN_SESSION"],
+        }
+    elif _has_admin():
+        elevation = {"mode": "already_admin", "uac_count": 0}
+    else:
+        elevation = {"mode": "no_admin", "uac_count": 0}
+    initial_source = source_identity(ROOT)
+    environment_evidence = None
+    if os.environ.get("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST"):
+        from release_environment import environment_identity
+
+        observed = environment_identity()
+        environment_evidence = {
+            "digest": os.environ["FLASHCLI_RELEASE_ENVIRONMENT_DIGEST"],
+            "role": observed["role"],
+            "components": observed["components"],
+            "toolchain_lock_sha256": observed["toolchain_lock_sha256"],
+            "vm_versions_lock_sha256": observed["vm_versions_lock_sha256"],
+        }
     report: dict = {
         "profile": args.profiles,
         "label": label,
@@ -2416,13 +2587,11 @@ def main() -> int:
             if wsl_run
             else {"status": "not-required"}
         ),
+        "elevation": elevation,
+        "environment": environment_evidence,
         "release_gate": gate_profile,
         "modules": args.module,
-        "commit": subprocess.run(
-            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-        ).stdout.strip(),
+        "commit": initial_source.commit if initial_source else "",
         "requires": requires,
         "preflight": checks,
         "pytest": None,
@@ -2438,6 +2607,14 @@ def main() -> int:
         phases.append({"phase": name, "duration_s": round(duration, 2)})
 
     def finish(code: int, failed_phase: str | None = None) -> int:
+        workflows = report.get("broker_workflows") or []
+        if workflows and not os.environ.get("FLASHCLI_ADMIN_SESSION") and not _has_admin():
+            report["elevation"] = {
+                "mode": "broker_session",
+                "uac_count": 1,
+                "session_id": workflows[0].get("session_id", ""),
+                "workflows": workflows,
+            }
         report["ok"] = code == 0
         report["duration_s"] = round(time.time() - started, 2)
         report["phases"] = phases
@@ -2489,7 +2666,13 @@ def main() -> int:
     use_resume = not args.fresh
     state_name = f"{base_label}-{current}.json"
     state = StepState(STATE_DIR / state_name, state_enabled)
-    tree = tree_fingerprint(ROOT)
+    source = source_identity(ROOT)
+    if source is not None:
+        report["commit"] = source.commit
+    tree = source.fingerprint if source else None
+    git_tree_value = source.git_tree if source else ""
+    report["git_tree"] = git_tree_value
+    report["clean"] = bool(source and source.clean)
     if tree is None:
         print(
             "[i] cannot read git HEAD/status; step resume is disabled for this run",
@@ -2717,17 +2900,18 @@ def main() -> int:
     if gate_profile and not args.allow_skips:
         marker = DIST / "e2e-pass.json"
         marker.parent.mkdir(parents=True, exist_ok=True)
-        worktree_status = _git(ROOT, "status", "--porcelain=v1", "--untracked-files=all")
-        clean_worktree = worktree_status is not None and worktree_status.strip() == ""
+        clean_worktree = bool(source and source.clean)
         existing: dict = {}
         if marker.is_file():
             try:
                 loaded = json.loads(marker.read_text(encoding="utf-8"))
                 if (
                     isinstance(loaded, dict)
-                    and loaded.get("commit") == report["commit"]
+                    and loaded.get("git_tree") == git_tree_value
                     and loaded.get("tree") == (tree or "")
                     and loaded.get("clean") is clean_worktree
+                    and (loaded.get("environment") or {}).get("digest")
+                    == (report.get("environment") or {}).get("digest")
                 ):
                     existing = loaded
             except (OSError, json.JSONDecodeError):
@@ -2743,10 +2927,13 @@ def main() -> int:
             "gpu_waived": waived_gpu,
             "waivers": waivers,
             "cleanup": report.get("cleanup", {"status": "not-required"}),
+            "elevation": report["elevation"],
+            "environment": report.get("environment"),
             "profile": ",".join(args.profiles),
             "modules": sorted(set(args.module)),
             "wsl": wsl_run,
             "tree": tree or "",
+            "git_tree": git_tree_value,
             "clean": clean_worktree,
             "steps_executed": sum(
                 1 for item in report["steps"] if item.get("status") == "passed"
@@ -2764,6 +2951,7 @@ def main() -> int:
                 {
                     "commit": report["commit"],
                     "tree": tree or "",
+                    "git_tree": git_tree_value,
                     "clean": clean_worktree,
                     "modules": sorted(set(args.module)),
                     "heavy": True,
@@ -2771,6 +2959,7 @@ def main() -> int:
                     "strict": True,
                     "skipped": total_skipped,
                     "profile": "release",
+                    "environment": report.get("environment"),
                     "platforms": platforms,
                     "gpu_required": any(
                         bool(item.get("gpu_required")) for item in platforms.values()

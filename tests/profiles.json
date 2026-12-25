@@ -903,7 +903,6 @@
           "requires": [
             "windows",
             "git_bash",
-            "admin",
             "cargo",
             "inno_setup",
             "go",
@@ -966,14 +965,13 @@
           "expected_s": 180
         },
         {
-          "name": "windows-installer-ui",
+          "name": "windows-package-build",
           "run": [
             "powershell",
             "-ExecutionPolicy",
             "Bypass",
             "-File",
-            "{root}\\tests\\release\\windows_package.ps1",
-            "-InstallSmoke"
+            "{root}\\tests\\release\\windows_package.ps1"
           ],
           "outputs": [
             "dist/windows-package.json",
@@ -986,7 +984,59 @@
           "expected_s": 900
         },
         {
+          "name": "windows-installer-native-smoke",
+          "requires": [
+            "admin"
+          ],
+          "workflow": "windows-installer-smoke",
+          "workflow_flavor": "native",
+          "run": [
+            "powershell",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "{root}\\tests\\release\\windows_package.ps1",
+            "-InstallSmoke",
+            "-SmokeOnly",
+            "-Flavor",
+            "native"
+          ],
+          "outputs": [
+            "dist/windows-package.json"
+          ],
+          "timeout_s": 1500,
+          "expected_s": 600
+        },
+        {
+          "name": "windows-installer-wsl-smoke",
+          "requires": [
+            "admin"
+          ],
+          "workflow": "windows-installer-smoke",
+          "workflow_flavor": "wsl",
+          "run": [
+            "powershell",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "{root}\\tests\\release\\windows_package.ps1",
+            "-InstallSmoke",
+            "-SmokeOnly",
+            "-Flavor",
+            "wsl"
+          ],
+          "outputs": [
+            "dist/windows-wsl-package.json"
+          ],
+          "timeout_s": 1500,
+          "expected_s": 900
+        },
+        {
           "name": "cli-standalone-windows-smoke",
+          "requires": [
+            "admin"
+          ],
+          "workflow": "cli-install-smoke-windows",
           "run": [
             "powershell",
             "-ExecutionPolicy",
