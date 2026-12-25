@@ -285,12 +285,18 @@ def test_install_smoke_variants_build_and_smoke_real_packages() -> None:
     assert any("-InstallSmoke" in step["run"] for step in windows_steps)
     windows_names = [step["name"] for step in windows_steps]
     assert windows_names.index("windows-native-setup-go-tests") < windows_names.index(
-        "windows-installer-ui"
+        "windows-package-build"
     )
-    assert "windows-installer-ui" in windows_by_name
-    installer_step = windows_by_name["windows-installer-ui"]
-    assert installer_step["timeout_s"] <= variants["windows"]["budget_s"]
-    assert installer_step["expected_s"] <= installer_step["timeout_s"]
+    assert windows_names.index("windows-package-build") < windows_names.index(
+        "windows-installer-native-smoke"
+    ) < windows_names.index("windows-installer-wsl-smoke")
+    assert "requires" not in windows_by_name["windows-package-build"]
+    for name in ("windows-installer-native-smoke", "windows-installer-wsl-smoke"):
+        installer_step = windows_by_name[name]
+        assert installer_step["requires"] == ["admin"]
+        assert "-SmokeOnly" in installer_step["run"]
+        assert installer_step["timeout_s"] <= variants["windows"]["budget_s"]
+        assert installer_step["expected_s"] <= installer_step["timeout_s"]
     assert "cli-standalone-linux-smoke" in linux_by_name
     assert "cli_install_smoke_linux.py" in " ".join(
         linux_by_name["cli-standalone-linux-smoke"]["run"]
@@ -931,7 +937,10 @@ def test_wsl_cleanup_terminates_distro_and_records_report(tmp_path, monkeypatch)
 
     reports = tmp_path / "reports"
     reports.mkdir()
+    dist = tmp_path / "dist"
+    dist.mkdir()
     monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "DIST", dist)
     (reports / "gate-linux.json").write_text(
         json.dumps({"profile": ["gate"], "ok": True}), encoding="utf-8"
     )
