@@ -15,8 +15,26 @@ def test_release_build_does_not_embed_install_smoke() -> None:
     text = _read("scripts/build_release.sh")
     assert "--install-smoke" not in text
     assert "-InstallSmoke" not in text
-    assert "linux_package.sh" in text
-    assert "windows_package.ps1" in text
+    assert "build_go.sh" not in text
+    assert "install_smoke" in text
+    assert "--collect-only" in text
+
+
+def test_release_upload_and_verification_never_rebuild_the_validated_snapshot() -> None:
+    text = _read("scripts/release_go.sh")
+    assert "--upload requires --no-build" in text
+    assert "--verify-artifacts requires --no-build" in text
+
+
+def test_unix_install_helpers_normalize_git_bash_to_windows_assets() -> None:
+    install = _read("install.sh")
+    verify = _read("scripts/verify_release.sh")
+    assert "mingw*|msys*|cygwin*" in install
+    assert "bin_name=flashcli.exe" in install
+    assert 'asset="${asset}.exe"' in install
+    assert "mingw*|msys*|cygwin*" in verify
+    assert "flashcli.exe" in verify
+    assert "PYTHONUTF8=1" in verify and "chcp.com 65001" in verify
 
 
 def test_linux_package_smoke_is_disposable_and_cleans_up() -> None:
@@ -44,6 +62,16 @@ def test_windows_install_smoke_has_failure_cleanup_and_audit_fields() -> None:
     assert "cannot clear client state before install" in text
     # Host smoke is never clean release evidence, even without the env override.
     assert "$HostInstallOverride = $true" in text
+    assert "[switch]$SmokeOnly" in text
+    assert "Read-SmokeOnlyRecord" in text
+    guest = _read("tests/release/windows-vm/scripts/GuestLib.ps1")
+    assert "Verb RunAs" not in guest
+    assert "elevated_runner.py" in guest
+    assert "hyperv-vm-acceptance" in guest
+    acceptance = _read("tests/release/windows-vm/scripts/run-acceptance.ps1")
+    assert "finally {" in acceptance
+    assert "Restore-VMCheckpoint.ps1" in acceptance
+    assert "Stop-VM" in acceptance
 
 
 def test_linux_package_records_and_rejects_host_override_evidence() -> None:
@@ -78,8 +106,8 @@ def test_release_and_install_smoke_have_one_runner_entry() -> None:
     assert not (ROOT / "scripts" / "run_release_checks.ps1").exists()
     assert not (ROOT / "scripts" / "test_install_smoke.ps1").exists()
     runner = _read("scripts/test.py")
-    assert "should_delegate_to_elevated_worker" in runner
-    assert "submit_test_args" in runner
+    assert "should_delegate_to_elevated_worker" not in runner
+    assert "submit_workflow(" in runner
     profiles = _read("tests/profiles.json")
     assert '"admin"' in profiles and '"root"' in profiles
 

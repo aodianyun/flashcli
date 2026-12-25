@@ -62,11 +62,23 @@ $smokeError = $null
 $guestExit = 1
 $guestLog = ''
 $cleanupErrors = @()
+$recoveredRunningVM = $false
 $wheelName = ''
 $wheelSha = ''
 $staging = Join-Path $env:TEMP ('flashcli-cli-smoke-' + [guid]::NewGuid().ToString('N'))
 try {
     Trace "start vm=$VMName checkpoint=$Checkpoint version=$version"
+    $leftoverVm = Get-VM -Name $VMName -ErrorAction SilentlyContinue
+    if ($leftoverVm -and $leftoverVm.State -eq 'Running') {
+        Trace 'recover-leftover-running-vm'
+        Stop-VM -Name $VMName -TurnOff -Force -ErrorAction Stop
+        $recoverDeadline = (Get-Date).AddMinutes(2)
+        while ((Get-VM -Name $VMName).State -ne 'Off') {
+            if ((Get-Date) -gt $recoverDeadline) { throw "leftover VM $VMName did not stop" }
+            Start-Sleep -Seconds 1
+        }
+        $recoveredRunningVM = $true
+    }
     $releaseStage = Join-Path (Join-Path $staging 'release') "v$version"
     New-Item -ItemType Directory -Force -Path $releaseStage | Out-Null
     $wheelDest = $releaseStage
@@ -185,6 +197,7 @@ $record = [ordered]@{
     guest_log = (Join-Path $runEvidence 'guest.log')
     driver_log = $tracePath
     error = if ($null -ne $smokeError) { [string]$smokeError } else { '' }
+    recovered_running_vm = $recoveredRunningVM
 }
 $OutputJsonParent = Split-Path $OutputJson -Parent
 if ($OutputJsonParent) { New-Item -ItemType Directory -Force -Path $OutputJsonParent | Out-Null }

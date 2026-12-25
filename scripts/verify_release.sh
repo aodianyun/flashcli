@@ -42,6 +42,9 @@ export FLASHCLI_HOME="$work/home"
 export FLASHCLI_INSTALL_HOME="$work/home"
 export FLASHCLI_GO_INSTALL_DIR="$work/root"
 export FLASHCLI_CLONE_DIR="$work/src"   # only used by --source-dir clone fallback
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
+if command -v chcp.com >/dev/null 2>&1; then chcp.com 65001 >/dev/null 2>&1 || true; fi
 mkdir -p "$HOME" "$FLASHCLI_GO_INSTALL_DIR"
 
 args=()
@@ -53,7 +56,9 @@ echo "[verify] prefix=$FLASHCLI_GO_INSTALL_DIR  FLASHCLI_HOME=$FLASHCLI_HOME"
 echo "[verify] installing (source=${SOURCE_DIR:-release}) ..."
 bash "$ROOT/install.sh" "${args[@]}"
 
-bin="$FLASHCLI_GO_INSTALL_DIR/bin/flashcli"
+bin_name=flashcli
+case "$(uname -s | tr '[:upper:]' '[:lower:]')" in mingw*|msys*|cygwin*) bin_name=flashcli.exe ;; esac
+bin="$FLASHCLI_GO_INSTALL_DIR/bin/$bin_name"
 [ -x "$bin" ] || { echo "FAIL: $bin not installed" >&2; exit 1; }
 
 got="$("$bin" version | tr -d '[:space:]')"

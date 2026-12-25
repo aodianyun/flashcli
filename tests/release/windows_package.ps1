@@ -10,6 +10,7 @@
 
 param(
     [switch]$InstallSmoke,
+    [switch]$SmokeOnly,
     [ValidateSet("both", "native", "wsl")]
     [string]$Flavor = "both",
     [switch]$ServerOnly,
@@ -20,6 +21,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+if ($SmokeOnly -and -not $InstallSmoke) { throw "-SmokeOnly requires -InstallSmoke" }
 
 function Invoke-SchtasksQuiet {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
@@ -98,7 +100,17 @@ if ($goVersion -ne $Version) {
     throw "dist/go was built for $goVersion, expected $Version; rerun bash scripts/build_go.sh"
 }
 
+if ($ServerOnly -and $ServerOutDir) {
+    $OutDir = $ServerOutDir
+} elseif (-not $ServerOnly -and $OutDir) {
+    # keep the caller-provided UI directory
+} else {
+    $OutDir = if ($ServerOnly) { "dist\windows-server" } else { "dist\windows" }
+}
+$Out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
+
 if (-not $ServerOnly -and -not $SkipClient) {
+if (-not $SmokeOnly) {
     $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
     if (Test-Path $cargoBin) { $env:PATH = "$cargoBin;$env:PATH" }
     if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
@@ -136,6 +148,7 @@ if (-not $ServerOnly -and -not $SkipClient) {
     }
 }
 $ClientExe = Join-Path $Root "desktop\target\release\flashcli-desktop.exe"
+}
 if (-not $ServerOnly) {
     if (-not (Test-Path $ClientExe)) { throw "missing $ClientExe" }
     $bytes = [System.IO.File]::ReadAllBytes($ClientExe)
@@ -147,17 +160,13 @@ if (-not $ServerOnly) {
 }
 
 Write-Host "[2/3] Inno Setup installer ..."
-if ($ServerOnly -and $ServerOutDir) {
-    $OutDir = $ServerOutDir
-} elseif (-not $ServerOnly -and $OutDir) {
-    # keep the caller-provided UI directory
-} else {
-    $OutDir = if ($ServerOnly) { "dist\windows-server" } else { "dist\windows" }
+if (-not $SmokeOnly) {
+    if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
+    & (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -SkipClient:$SkipClient -OutDir $OutDir
+    if ($LASTEXITCODE -ne 0) { throw "build_windows_package.ps1 failed (exit $LASTEXITCODE)" }
+} elseif (-not (Test-Path -LiteralPath $Out)) {
+    throw "-SmokeOnly requires previously built installers in $Out"
 }
-$Out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
-if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
-& (Join-Path $Root "scripts\build_windows_package.ps1") -SkipGo -ServerOnly:$ServerOnly -SkipClient:$SkipClient -OutDir $OutDir
-if ($LASTEXITCODE -ne 0) { throw "build_windows_package.ps1 failed (exit $LASTEXITCODE)" }
 
 function Test-InstallerArtifact([string]$Name) {
     $artifact = Get-ChildItem $Out -Filter $Name -File |
@@ -479,13 +488,34 @@ elseif ($InstallSmoke) {
             throw "runtime service flashserver is not active in WSL: $state"
         }
         $control = Join-Path $env:LOCALAPPDATA "flashcli-desktop\agent\control.json"
-        for ($i = 0; $i -lt 30 -and -not (Test-Path $control); $i++) { Start-Sleep -Seconds 1 }
-        if (-not (Test-Path $control)) { throw "missing control endpoint: $control" }
-        $ctl = Get-Content $control -Raw | ConvertFrom-Json
-        $runtimeStatus = Invoke-RestMethod -Uri "$($ctl.control_url)/v1/runtime/status" `
-            -Headers @{ "X-Flashcli-Token" = $ctl.token } -TimeoutSec 10
-        if ($runtimeStatus.state -ne "ready") {
-            throw "Agent reports state '$($runtimeStatus.state)' instead of ready"
+        $runtimeStatus = $null
+        $lastReadinessError = ""
+        for ($i = 0; $i -lt 90; $i++) {
+            try {
+                if (Test-Path -LiteralPath $control) {
+                    $ctl = Get-Content -LiteralPath $control -Raw | ConvertFrom-Json
+                    $runtimeStatus = Invoke-RestMethod -Uri "$($ctl.control_url)/v1/runtime/status" `
+                        -Headers @{ "X-Flashcli-Token" = $ctl.token } -TimeoutSec 10
+                    if ($runtimeStatus.state -eq "ready") { break }
+                    $lastReadinessError = "state=$($runtimeStatus.state)"
+                } else {
+                    $lastReadinessError = "missing $control"
+                }
+            } catch {
+                $lastReadinessError = $_.Exception.Message
+            }
+            Start-Sleep -Seconds 1
+        }
+        if ($null -eq $runtimeStatus -or $runtimeStatus.state -ne "ready") {
+            $agentLogs = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA "flashcli-desktop\agent") `
+                -Filter "*.log" -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 3 |
+                ForEach-Object {
+                    $tail = @(Get-Content -LiteralPath $_.FullName -Tail 20 -ErrorAction SilentlyContinue)
+                    "{0}: {1}" -f $_.Name, ($tail -join " | ")
+                })
+            $diagnostic = if ($agentLogs.Count -gt 0) { "; logs: " + ($agentLogs -join "; ") } else { "" }
+            throw "Agent readiness timed out ($lastReadinessError)$diagnostic"
         }
         Write-Host "[ok] runtime ready through the Agent"
 
@@ -652,12 +682,38 @@ function New-PackageRecord($flavor, $artifact, [bool]$smokePassed) {
 
 $NativeEvidence = Join-Path $Root $(if ($ServerOnly) { "dist\windows-server-package.json" } else { "dist\windows-package.json" })
 $WslEvidence = Join-Path $Root $(if ($ServerOnly) { "dist\windows-server-wsl-package.json" } else { "dist\windows-wsl-package.json" })
-$nativeRecord = New-PackageRecord "native" $nativeSetup $NativeSmokePassed
-$wslRecord = New-PackageRecord "wsl" $wslSetup $WslSmokePassed
-if ($EmbedHash) {
-    $nativeRecord.embed = [ordered]@{
-        name = $EmbedName
-        sha256 = $EmbedHash
+function Read-SmokeOnlyRecord([string]$Path, $Artifact) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $record = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    if ($record.version -ne $Version -or $record.name -ne $Artifact.name -or $record.sha256 -ne $Artifact.sha256) {
+        throw "existing smoke evidence does not match the packaged artifact: $Path; rebuild the package before rerunning smoke"
+    }
+    return $record
+}
+
+if ($SmokeOnly) {
+    if ($Flavor -eq "both") {
+        $nativeRecord = New-PackageRecord "native" $nativeSetup $NativeSmokePassed
+        $wslRecord = New-PackageRecord "wsl" $wslSetup $WslSmokePassed
+    } elseif ($Flavor -eq "native") {
+        $nativeRecord = New-PackageRecord "native" $nativeSetup $NativeSmokePassed
+        $wslRecord = Read-SmokeOnlyRecord $WslEvidence $wslSetup
+        if ($null -eq $wslRecord) { throw "-SmokeOnly -Flavor native requires an existing WSL package record; run the package build step first" }
+    } else {
+        $nativeRecord = Read-SmokeOnlyRecord $NativeEvidence $nativeSetup
+        if ($null -eq $nativeRecord) { throw "-SmokeOnly -Flavor wsl requires an existing native package record; run the package build step first" }
+        $wslRecord = New-PackageRecord "wsl" $wslSetup $WslSmokePassed
+    }
+} else {
+    $nativeRecord = New-PackageRecord "native" $nativeSetup $NativeSmokePassed
+    $wslRecord = New-PackageRecord "wsl" $wslSetup $WslSmokePassed
+}
+if ($EmbedHash -and $nativeRecord -is [System.Collections.IDictionary]) {
+    if (-not $nativeRecord.Contains("embed")) {
+        $nativeRecord["embed"] = [ordered]@{
+            name = $EmbedName
+            sha256 = $EmbedHash
+        }
     }
 }
 [System.IO.File]::WriteAllText($NativeEvidence, ($nativeRecord | ConvertTo-Json) + "`n")
