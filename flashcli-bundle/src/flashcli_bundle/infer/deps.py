@@ -4,7 +4,8 @@ Flow (host ``pull`` / ``activate_bundle``):
   1. ``resolve_runtime_requirements(bundle_root)`` — manifest ``python_dependencies``
   2. ``ensure_flashcli_bundle_in_venv`` — ``flashcli-bundle[infer]`` only (never host ``flashcli``)
   3. ``_install_runtime_batches`` — torch CUDA index → pin constraints → PyPI / isolated / VCS
-  4. ``requirement_import_satisfied`` (protocol) — venv metadata + ``find_spec``, ``python -I``
+  4. ``requirement_installed`` (protocol) — venv metadata + complete installed
+     wheel payload, ``python -I``
 
 See ``docs/architecture.zh-CN.md`` (bundle venv pip layers) and ``module_layers.zh-CN.md``.
 """
@@ -34,8 +35,8 @@ from flashcli_bundle.infer.runtime.mirror import (
 from flashcli_bundle.runtime.requirements_spec import (
     RuntimeRequirementsSpec,
     import_name_for_requirement,
-    requirement_import_failure_reason,
-    requirement_import_satisfied,
+    requirement_failure_reason,
+    requirement_installed,
     requirement_needs_pip_install,
     requirement_package_name,
     resolve_runtime_requirements,
@@ -156,13 +157,13 @@ def _module_available(name: str, *, python: Path | None = None) -> bool:
     return proc.returncode == 0
 
 
-def _imports_ok(
+def _requirements_installed(
     spec: str,
     *,
     python: Path | None = None,
     bundle_root: Path | None = None,
 ) -> bool:
-    return requirement_import_satisfied(
+    return requirement_installed(
         spec, python=_pip_python(python), bundle_root=bundle_root
     )
 
@@ -197,7 +198,7 @@ def _torch_wheel_cuda_ok(spec: str, *, python: Path | None = None) -> bool:
     return proc.returncode == 0
 
 
-def _missing_runtime_imports(
+def _missing_runtime_requirements(
     spec: RuntimeRequirementsSpec,
     *,
     python: Path | None = None,
@@ -205,7 +206,9 @@ def _missing_runtime_imports(
 ) -> list[str]:
     missing: list[str] = []
     for pkg in spec.all_packages():
-        if not _imports_ok(pkg, python=python, bundle_root=bundle_root):
+        if not _requirements_installed(
+            pkg, python=python, bundle_root=bundle_root
+        ):
             missing.append(pkg)
             continue
         if uses_torch_cuda_wheel_index(pkg) and not _torch_wheel_cuda_ok(
@@ -222,7 +225,9 @@ def bundle_python_stack_satisfied(
         spec = resolve_runtime_requirements(bundle_root=bundle_root)
     except RuntimeError:
         return False
-    return len(_missing_runtime_imports(spec, python=python, bundle_root=bundle_root)) == 0
+    return not _missing_runtime_requirements(
+        spec, python=python, bundle_root=bundle_root
+    )
 
 
 def _run_pip(
@@ -674,7 +679,7 @@ def _needs_torch_cuda_wheel_reinstall(
         return False
     if force:
         return True
-    if not _imports_ok(spec, python=python, bundle_root=bundle_root):
+    if not _requirements_installed(spec, python=python, bundle_root=bundle_root):
         return True
     return not _torch_wheel_cuda_ok(spec, python=python)
 
@@ -952,7 +957,7 @@ def ensure_runtime_python_stack(
         ensure_flashcli_bundle_in_venv(python=python, quiet=quiet, force=force)
     spec = resolve_runtime_requirements(bundle_root=bundle_root)
 
-    if not force and not _missing_runtime_imports(
+    if not force and not _missing_runtime_requirements(
         spec, python=python, bundle_root=bundle_root
     ):
         return
@@ -980,20 +985,20 @@ def ensure_runtime_python_stack(
         force=force,
     )
 
-    missing = _missing_runtime_imports(
+    missing = _missing_runtime_requirements(
         spec, python=python, bundle_root=bundle_root
     )
     if missing:
         _install_missing_packages(missing, python=python, quiet=quiet)
-        missing = _missing_runtime_imports(
+        missing = _missing_runtime_requirements(
             spec, python=python, bundle_root=bundle_root
         )
     if missing:
         py = _pip_python(python)
         detail_lines: list[str] = []
         for pkg in missing:
-            line = f"{pkg} (import {import_name_for_requirement(pkg)})"
-            reason = requirement_import_failure_reason(
+            line = pkg
+            reason = requirement_failure_reason(
                 pkg, python=py, bundle_root=bundle_root
             )
             if reason:

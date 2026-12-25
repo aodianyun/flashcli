@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from flashcli_bundle.runtime.requirements_spec import (
-    requirement_import_satisfied,
+    requirement_installed,
 )
 from support.venvs import venv_python
 
@@ -28,7 +28,7 @@ def test_requirement_satisfied_dm_tree_when_installed(tmp_path: Path) -> None:
         check=True,
         timeout=300,
     )
-    assert requirement_import_satisfied("dm-tree", python=py)
+    assert requirement_installed("dm-tree", python=py)
 
 
 @pytest.mark.network
@@ -41,7 +41,7 @@ def test_requirement_satisfied_opencv_headless_when_installed(tmp_path: Path) ->
         check=True,
         timeout=300,
     )
-    assert requirement_import_satisfied("opencv-python-headless>=4.5,<4.13", python=py)
+    assert requirement_installed("opencv-python-headless>=4.5,<4.13", python=py)
 
 
 @pytest.mark.network
@@ -54,7 +54,7 @@ def test_requirement_satisfied_by_distribution_metadata(tmp_path: Path) -> None:
         check=True,
         timeout=300,
     )
-    assert requirement_import_satisfied("packaging>=23.0", python=py)
+    assert requirement_installed("packaging>=23.0", python=py)
 
 
 @pytest.mark.network
@@ -67,7 +67,7 @@ def test_requirement_unsatisfied_when_version_below_specifier(tmp_path: Path) ->
         check=True,
         timeout=300,
     )
-    assert not requirement_import_satisfied("packaging>=24.0", python=py)
+    assert not requirement_installed("packaging>=24.0", python=py)
 
 
 @pytest.mark.network
@@ -87,10 +87,10 @@ def test_requirement_satisfied_when_bundle_root_shadows_pypi_name(
     )
     (bundle / "packaging.py").write_text("raise ImportError('shadow')\n", encoding="utf-8")
     (bundle / "tree.py").write_text("raise ImportError('shadow')\n", encoding="utf-8")
-    assert requirement_import_satisfied(
+    assert requirement_installed(
         "packaging>=23.0", python=py, bundle_root=bundle
     )
-    assert requirement_import_satisfied("dm-tree", python=py, bundle_root=bundle)
+    assert requirement_installed("dm-tree", python=py, bundle_root=bundle)
 
 
 @pytest.mark.network
@@ -110,8 +110,8 @@ def test_requirement_satisfied_ignores_host_pythonpath_shadow(tmp_path: Path) ->
     prev = os.environ.get("PYTHONPATH")
     os.environ["PYTHONPATH"] = str(shadow)
     try:
-        assert requirement_import_satisfied("packaging>=23.0", python=py)
-        assert requirement_import_satisfied("dm-tree", python=py)
+        assert requirement_installed("packaging>=23.0", python=py)
+        assert requirement_installed("dm-tree", python=py)
     finally:
         if prev is None:
             os.environ.pop("PYTHONPATH", None)

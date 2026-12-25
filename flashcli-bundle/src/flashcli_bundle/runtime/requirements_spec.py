@@ -1,4 +1,4 @@
-"""Load FlashRT runtime Python dependencies from manifest or FlashRT pyproject."""
+"""Load and verify FlashRT runtime Python dependencies from manifest or FlashRT pyproject."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import os
 import re
 import warnings
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -32,10 +33,84 @@ _IMPORT_NAMES: dict[str, str] = {
     "paddlepaddle-gpu": "paddle",
 }
 
-# Run before probing import (native extensions that expect torch loaded).
-_IMPORT_PREP: dict[str, str] = {
-    "torchcodec": "import torch",
-}
+_PROBE_RESULT_PREFIX = "FLASHCLI_REQUIREMENT_PROBE:"
+
+
+class RequirementProbeStatus(str, Enum):
+    """Stable result of probing an installed pip requirement in a bundle venv."""
+
+    SATISFIED = "satisfied"
+    DISTRIBUTION_MISSING = "distribution_missing"
+    VERSION_MISMATCH = "version_mismatch"
+    PAYLOAD_INCOMPLETE = "payload_incomplete"
+    PROBE_FAILED = "probe_failed"
+
+
+@dataclass(frozen=True)
+class RequirementProbeResult:
+    """Typed result crossing the host-process to bundle-venv boundary."""
+
+    status: RequirementProbeStatus
+    version: str | None = None
+    detail: str = ""
+
+    @property
+    def satisfied(self) -> bool:
+        return self.status is RequirementProbeStatus.SATISFIED
+
+
+# Imported by the generated venv probe. Wheels own their installed file list,
+# including native libraries and data outside site-packages. Validate that
+# layout for every distribution instead of inferring import roots from a PyPI
+# name; actual runtime imports belong to inference code that uses the module.
+_INSTALLED_PAYLOAD_PROBE = r'''
+def _installed_payload_probe(dist):
+    """Return ``(complete, detail)`` for the installed wheel RECORD."""
+    import csv
+    import io
+    import sys
+    from pathlib import Path
+
+    record = dist.read_text("RECORD")
+    if record is None:
+        return False, "installed distribution has no RECORD"
+
+    venv_root = Path(sys.prefix).resolve()
+    for row in csv.reader(io.StringIO(record)):
+        if not row or not row[0].strip():
+            continue
+        recorded_path = row[0].strip()
+        parts = recorded_path.replace("\\", "/").split("/")
+        if any(part.endswith(".dist-info") for part in parts):
+            continue
+
+        installed = Path(dist.locate_file(recorded_path)).resolve()
+        try:
+            installed.relative_to(venv_root)
+        except ValueError:
+            return (
+                False,
+                f"installed payload escapes the bundle venv: {recorded_path}",
+            )
+
+        expected_size = None
+        if len(row) > 2 and row[2].strip():
+            try:
+                expected_size = int(row[2].strip())
+            except ValueError:
+                return (
+                    False,
+                    f"invalid RECORD size for installed payload: {recorded_path}",
+                )
+        if not installed.is_file():
+            return False, f"installed payload file is missing: {recorded_path}"
+        if expected_size is not None and installed.stat().st_size != expected_size:
+            return (
+                False,
+                f"installed payload size does not match RECORD: {recorded_path}",
+            )
+    return True, ""
+'''
 
 
 @dataclass
@@ -439,100 +514,58 @@ def venv_purelib(python: Path | str) -> Path | None:
     return site
 
 
-def _module_candidates_for_spec(spec: str) -> list[str]:
-    """Import roots to probe for a pip requirement (mapping, heuristic, top_level)."""
-    req = Requirement(spec)
-    candidates = import_names_for_requirement(spec)
-    try:
-        from importlib.metadata import distribution
-
-        top = distribution(req.name).read_text("top_level.txt")
-        if top:
-            for line in top.splitlines():
-                name = line.strip()
-                # Private modules are legitimate import roots (for example
-                # ROCm's `_rocm_sdk_libraries`); only skip the cache dir.
-                if name and name != "__pycache__" and name not in candidates:
-                    candidates.append(name)
-    except (ImportError, OSError, TypeError, AttributeError):
-        pass
-    return candidates
-
-
 def _requirement_probe_script(spec: str) -> str:
-    """Subprocess script: distribution in venv purelib + import-root ``find_spec``.
+    """Subprocess script: venv distribution metadata + installed wheel payload.
 
-    On success prints ``dist.version`` to stdout and exits 0.
-    Exit codes: 1 module missing, 2 distribution missing/outside venv.
+    The installed ``RECORD`` is the wheel's file ownership contract for Python
+    modules, native libraries, and data alike. Normal probe outcomes are emitted
+    as one prefixed JSON record on stdout; process failures are left for the
+    parent to classify.
     Version specifier checks run in the parent (needs ``packaging`` on host only).
     """
     req = Requirement(spec)
-    static_candidates = import_names_for_requirement(spec)
-    static_candidates_repr = repr(static_candidates)
-    import_names_json = json.dumps(_IMPORT_NAMES)
-    import_prep_json = json.dumps(_IMPORT_PREP)
 
     return f"""
 import importlib.metadata as md
-import importlib.util
 import json
+import sys
 import sysconfig
 from pathlib import Path
 
+{_INSTALLED_PAYLOAD_PROBE}
+
 dist_name = {req.name!r}
+
+
+def emit(status, **fields):
+    payload = {{"status": status}}
+    payload.update(fields)
+    print({_PROBE_RESULT_PREFIX!r} + json.dumps(payload, sort_keys=True))
+
+
 purelib = Path(sysconfig.get_path("purelib")).resolve()
 
 try:
     dist = md.distribution(dist_name)
     anchor = Path(dist.locate_file("")).resolve()
     anchor.relative_to(purelib)
-except (md.PackageNotFoundError, ValueError, TypeError):
-    raise SystemExit(2)
+except (md.PackageNotFoundError, ValueError, TypeError) as exc:
+    emit("distribution_missing", detail=str(exc))
+    raise SystemExit(0)
 
-import_names = json.loads({import_names_json!r})
-import_prep = json.loads({import_prep_json!r})
-candidates: list[str] = []
-mapped = import_names.get(dist_name.lower())
-if mapped:
-    candidates.append(mapped)
-try:
-    top = dist.read_text("top_level.txt")
-    if top:
-        for line in top.splitlines():
-            name = line.strip()
-            # Private modules are legitimate import roots (for example ROCm's
-            # `_rocm_sdk_libraries`); only skip the cache dir.
-            if name and name != "__pycache__" and name not in candidates:
-                candidates.append(name)
-except (OSError, TypeError, AttributeError):
-    pass
-for extra in {static_candidates_repr}:
-    if extra not in candidates:
-        candidates.append(extra)
-
-prep = import_prep.get(dist_name.lower(), "")
-if prep:
-    exec(prep, {{}})
-
-for mod in candidates:
-    if importlib.util.find_spec(mod) is not None:
-        print(dist.version)
-        raise SystemExit(0)
-
-raise SystemExit(1)
+payload_complete, payload_detail = _installed_payload_probe(dist)
+if payload_complete:
+    emit("satisfied", version=dist.version)
+else:
+    emit("payload_incomplete", version=dist.version, detail=payload_detail)
 """
-
-
-_PROBE_EXIT_MODULE_MISSING = 1
-_PROBE_EXIT_DIST_MISSING = 2
-_PROBE_EXIT_VERSION_MISMATCH = 3
 
 
 def _run_requirement_probe(
     spec: str,
     *,
     python: Path | str,
-) -> tuple[int, str]:
+) -> RequirementProbeResult:
     import subprocess
 
     req = Requirement(spec)
@@ -543,17 +576,90 @@ def _run_requirement_probe(
         text=True,
         check=False,
     )
-    detail = (proc.stderr or proc.stdout or "").strip()
-    if proc.returncode == _PROBE_EXIT_DIST_MISSING:
-        return proc.returncode, detail
-    if proc.returncode == _PROBE_EXIT_MODULE_MISSING:
-        return proc.returncode, detail
+    payload: dict[str, Any] | None = None
+    for line in reversed(proc.stdout.splitlines()):
+        if not line.startswith(_PROBE_RESULT_PREFIX):
+            continue
+        try:
+            decoded = json.loads(line.removeprefix(_PROBE_RESULT_PREFIX))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(decoded, dict):
+            payload = decoded
+            break
+    output = "\n".join(
+        part.strip() for part in (proc.stdout, proc.stderr) if part.strip()
+    )
     if proc.returncode != 0:
-        return proc.returncode, detail
-    installed_ver = proc.stdout.strip().splitlines()[-1].strip()
-    if req.specifier and installed_ver not in req.specifier:
-        return _PROBE_EXIT_VERSION_MISMATCH, installed_ver
-    return 0, installed_ver
+        return RequirementProbeResult(
+            RequirementProbeStatus.PROBE_FAILED,
+            detail=f"probe exited {proc.returncode}: {output[-2000:]}",
+        )
+    if payload is None:
+        return RequirementProbeResult(
+            RequirementProbeStatus.PROBE_FAILED,
+            detail=f"probe returned no structured result: {output[-2000:]}",
+        )
+    try:
+        status = RequirementProbeStatus(str(payload["status"]))
+    except (KeyError, ValueError):
+        return RequirementProbeResult(
+            RequirementProbeStatus.PROBE_FAILED,
+            detail=f"probe returned an invalid status: {payload!r}",
+        )
+    raw_version = payload.get("version")
+    version = str(raw_version) if raw_version is not None else None
+    detail = str(payload.get("detail", ""))
+    if status is RequirementProbeStatus.SATISFIED:
+        if not version:
+            return RequirementProbeResult(
+                RequirementProbeStatus.PROBE_FAILED,
+                detail="probe reported success without an installed version",
+            )
+        if req.specifier and version not in req.specifier:
+            return RequirementProbeResult(
+                RequirementProbeStatus.VERSION_MISMATCH,
+                version=version,
+            )
+    return RequirementProbeResult(
+        status,
+        version=version,
+        detail=detail,
+    )
+
+
+def probe_requirement(
+    spec: str,
+    *,
+    python: Path | str,
+    bundle_root: Path | None = None,
+) -> RequirementProbeResult:
+    """Probe one pip requirement in the target bundle venv.
+
+    The typed result is the single contract used by install decisions and
+    diagnostics. ``bundle_root`` remains accepted for API compatibility and
+    never modifies the isolated interpreter environment.
+    """
+    del bundle_root
+    return _run_requirement_probe(spec, python=python)
+
+
+def requirement_installed(
+    spec: str,
+    *,
+    python: Path | str,
+    bundle_root: Path | None = None,
+) -> bool:
+    """True when ``spec`` is completely installed in the target bundle venv.
+
+    This verifies the installed distribution rather than requiring every pip
+    distribution to be a Python import package. Every file outside the
+    distribution metadata that is listed in the installed ``RECORD`` must
+    exist inside the venv and match its recorded size. Probes run with
+    ``python -I`` and never inherit host ``PYTHONPATH``. Runtime imports are
+    intentionally outside this contract.
+    """
+    return probe_requirement(spec, python=python, bundle_root=bundle_root).satisfied
 
 
 def requirement_import_satisfied(
@@ -562,17 +668,30 @@ def requirement_import_satisfied(
     python: Path | str,
     bundle_root: Path | None = None,
 ) -> bool:
-    """True when a pip spec is installed in the bundle venv with matching metadata.
+    """Compatibility name for :func:`requirement_installed`."""
+    return requirement_installed(spec, python=python, bundle_root=bundle_root)
 
-    Probes run in the bundle venv with ``python -I`` (no host ``PYTHONPATH``).
-    Satisfaction means: distribution metadata lives under the venv ``purelib``,
-    version matches the specifier, and at least one declared import root is
-    discoverable via ``importlib.util.find_spec`` (pip install verification —
-    not a runtime inference smoke test).
-    """
-    del bundle_root  # kept for API compat; probes must not prepend bundle paths
-    code, _ = _run_requirement_probe(spec, python=python)
-    return code == 0
+
+def requirement_failure_reason(
+    spec: str,
+    *,
+    python: Path | str,
+    bundle_root: Path | None = None,
+) -> str | None:
+    """Explain why :func:`requirement_installed` is false."""
+    req = Requirement(spec)
+    result = probe_requirement(spec, python=python, bundle_root=bundle_root)
+    if result.satisfied:
+        return None
+    if result.status is RequirementProbeStatus.DISTRIBUTION_MISSING:
+        return f"distribution {req.name!r} not installed in bundle venv"
+    if result.status is RequirementProbeStatus.VERSION_MISMATCH:
+        return f"installed version does not satisfy {req.specifier!r}"
+    if result.status is RequirementProbeStatus.PAYLOAD_INCOMPLETE:
+        return f"installed distribution payload is incomplete: {result.detail}"
+    if result.detail:
+        return f"requirement probe failed: {result.detail}"
+    return "requirement probe failed"
 
 
 def requirement_import_failure_reason(
@@ -581,25 +700,8 @@ def requirement_import_failure_reason(
     python: Path | str,
     bundle_root: Path | None = None,
 ) -> str | None:
-    """Explain why ``requirement_import_satisfied`` is False."""
-    del bundle_root
-    req = Requirement(spec)
-    code, detail = _run_requirement_probe(spec, python=python)
-    if code == 0:
-        return None
-    if code == _PROBE_EXIT_DIST_MISSING:
-        return f"distribution {req.name!r} not installed in bundle venv"
-    if code == _PROBE_EXIT_VERSION_MISMATCH:
-        return f"installed version does not satisfy {req.specifier!r}"
-    if code == _PROBE_EXIT_MODULE_MISSING:
-        roots = ", ".join(_module_candidates_for_spec(spec))
-        msg = f"no import root found in venv ({roots or req.name})"
-        if detail:
-            msg = f"{msg}; {detail.splitlines()[-1]}"
-        return msg
-    if detail:
-        return detail.splitlines()[-1]
-    return "requirement probe failed"
+    """Compatibility name for :func:`requirement_failure_reason`."""
+    return requirement_failure_reason(spec, python=python, bundle_root=bundle_root)
 
 
 def requirement_needs_pip_install(
@@ -611,6 +713,4 @@ def requirement_needs_pip_install(
 ) -> bool:
     if force:
         return True
-    return not requirement_import_satisfied(
-        spec, python=python, bundle_root=bundle_root
-    )
+    return not requirement_installed(spec, python=python, bundle_root=bundle_root)

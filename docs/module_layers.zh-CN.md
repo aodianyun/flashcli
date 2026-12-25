@@ -72,7 +72,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `flashhub.py`、`flashhub_errors.py` | FlashHub index/manifest 下载 |
 | `openai_compat.py` | OpenAI 兼容 helper（不含 starlette） |
 | `native*.py`、`layout.py`、`checkpoint.py`、`weights_spec.py` | bundle 布局 + checkpoint 规则 |
-| `runtime/detect.py`、`runtime/requirements_spec.py`、`runtime/mirror.py` | torch wheel index/URL 辅助、pip spec、镜像（不做 GPU 探测） |
+| `runtime/detect.py`、`runtime/requirements_spec.py`、`runtime/mirror.py` | torch wheel index/URL 辅助、pip spec、已安装 wheel 的 `RECORD` 探测、镜像（不做 GPU 探测） |
 | `util/download_progress.py` | HTTP 下载（延迟加载 tqdm） |
 | `cache.py`、`post_pull.py`、`resolve.py`、`weights.py`（解析）、`activate_core.py`、`runtime_cache_spec.py` | 两层共用；下载/HF 逻辑留在 host；`cache.py` 同时提供可选运行时缓存 helper |
 

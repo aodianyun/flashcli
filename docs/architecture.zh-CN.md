@@ -277,6 +277,7 @@ bundle venv 默认用 **uv** 创建与安装（仍保持每模型隔离）。uv 
 
 - 供给优先使用配置的 **PyPI 索引**（最新稳定 wheel，校验 sha256）；索引不可达时先查 **GitHub latest release**，再退回内置默认版本，并下载 **GitHub Release** 的 tarball（Linux）或 zip（Windows），校验 sha256。
 - `uv venv --python <base> --seed` 建 venv；`uv pip install --python …` 安装 `flashcli-bundle[infer]`、torch 与 manifest 依赖。协议升级与 CUDA userland 安装也走同一安装器。
+- manifest 的 pip 依赖描述的是已安装 distribution，并不都提供 Python 模块。目标 venv 中的 `python -I` 探测返回结构化结果：distribution 元数据与版本必须匹配，`RECORD` 列出的全部已安装载荷文件（Python 模块、原生运行库、许可证和数据）必须位于 venv 内且大小与记录一致。该检查验证安装布局；真正加载模块的运行期 import 仍由对应的推理入口负责。
 - 由 host 渲染输出的安装器命令（非 quiet 的前台 `run`/`serve`、CLI `pull` renderer、flashserver/desktop job）通过伪终端运行，让 uv 在被 `lineWriter` 捕获时仍输出字节/百分比进度。Linux 使用 `script(1)`，Windows 使用 ConPTY。host 将 uv 的宽多包进度表聚合成一行简短摘要（包计数、字节数和百分比）：前台终端在同一行原地刷新，绝不回显原始 uv 表格，并且即使 uv 在帧间静默（例如解包大型 wheel），也由 host 每秒用实测已用秒数重绘一次；sink、重定向输出和非交互日志只接收稀疏里程碑。没有 job 的 quiet 命令和 ConPTY 不可用的主机仍走普通管道路径并显示摘要。
 - `UV_CACHE_DIR` 默认 `~/.flashcli/cache/uv`（与 `runtimes/` 同文件系统，uv 用**硬链接**共享 wheel，torch/CUDA 重层只存一份）；Unix 设置 `UV_LINK_MODE=hardlink`，Windows 不强制该变量。
 - `FLASHCLI_VENV_BACKEND=pip` 是显式逃生口（已弃用）；默认 `uv` 在不可用时明确报错。native bundle 不需要 uv。
