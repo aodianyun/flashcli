@@ -1,6 +1,6 @@
 # higgs_audio — 构建与冒烟测试
 
-<p align="right"><a href="BUILD.md">English</a> · <strong>简体中文</strong></p>
+[English](BUILD.md) · **简体中文**
 
 维护者流程：staging FlashRT py310 native + 最小 `flash_rt/`、打包、校验并冒烟 `run`。
 

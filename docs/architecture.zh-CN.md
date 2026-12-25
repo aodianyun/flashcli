@@ -1,6 +1,6 @@
 # 架构说明
 
-<p align="right"><a href="architecture.md">English</a> · <strong>简体中文</strong></p>
+[English](architecture.md) · **简体中文**
 
 flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 FlashHub 拉取 Model Bundle、按 GPU 环境 preflight、创建 bundle venv、缓存权重，并调用 bundle 内 **`entry`** 的 `RunEngine` / `ServeEngine`。
 
@@ -51,8 +51,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 
 ## 主机 CLI 与 bundle infer（必读）
 
-`flashcli pull` / `bundle sync` / 权重下载在 **Go 主机**中执行。  
-`flashcli run` / `serve` 先准备 bundle，随后：`entry.kind: python` 时 **re-exec** 到 **bundle venv**（`python -m flashcli_bundle.infer`）；`native-exec` / `native-abi` 时驱动原生 backend。
+`flashcli pull` / `bundle sync` / 权重下载在 **Go 主机**中执行。`flashcli run` / `serve` 先准备 bundle，随后：`entry.kind: python` 时 **re-exec** 到 **bundle venv**（`python -m flashcli_bundle.infer`）；`native-exec` / `native-abi` 时驱动原生 backend。
 
 | 内容 | 位置 | 安装方式 |
 |------|------|----------|
@@ -150,33 +149,12 @@ flowchart LR
 
 `flashserver` 在同一端口分离推理流量与管理流量：
 
-- **数据面 `/v1/*`** — OpenAI 兼容网关，以及已文档化的 host 自有扩展 job API。
-  应用和桌面在 `model` 中传 FlashHub
-  `namespace/model` id；bundle ref 只在内部使用，外部请求会被拒绝。flashserver 内部
-  解析为具体 ref。调度器自动准备缺失资产、内部启停 resident、每个 active 请求持有
-  lease，并把 JSON/SSE/multipart/WebSocket 代理到 loopback child。child endpoint 和
-  bundle ref 绝不返回给客户端。
-- 标准路由由 host 拥有并按 capability 门控。其他 `/v1/*` 路径都是 **bundle 拥有的
-  custom path**（`register_routes`）：网关从 body 或 `?model=` 选择模型、剥离选择器，
-  原样转发 method、path、body、SSE 和二进制响应。custom path 不做 capability 门控，
-  由 bundle 决定路由是否存在。使用 GPU 的 custom 路由必须由 `register_routes` 声明为门控
-  （请求级 `(method, path)`，job 级 `(method, path, "job")`）；serve host 随后用与标准推理
-  路由相同的 FIFO 队列和槽位调度它。被 `register_routes` 覆盖的标准路径自动保留其门控分类。
-- **host 自有扩展 job API** 是已文档化、与模型无关的 job 路由（例如音频/音乐生成）。
-  其准入规则见
-  [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)
-  §4.1，所有分类/模型语义仍由 bundle 规范负责。它们与标准路由一样按 capability 门控
-  并使用保留命名空间，`register_routes` 不得覆盖。
-- **控制面 `/api/v1/*`** — 管理面：缓存/模型列表、磁盘 preload/unload、任务、应用、
-  设备/调度遥测、日志和管理 WebSocket。
+- **数据面 `/v1/*`** — OpenAI 兼容网关，以及已文档化的 host 自有扩展 job API。应用和桌面在 `model` 中传 FlashHub `namespace/model` id；bundle ref 只在内部使用，外部请求会被拒绝。flashserver 内部解析为具体 ref。调度器自动准备缺失资产、内部启停 resident、每个 active 请求持有 lease，并把 JSON/SSE/multipart/WebSocket 代理到 loopback child。child endpoint 和 bundle ref 绝不返回给客户端。
+- 标准路由由 host 拥有并按 capability 门控。其他 `/v1/*` 路径都是 **bundle 拥有的 custom path**（`register_routes`）：网关从 body 或 `?model=` 选择模型、剥离选择器，原样转发 method、path、body、SSE 和二进制响应。custom path 不做 capability 门控，由 bundle 决定路由是否存在。使用 GPU 的 custom 路由必须由 `register_routes` 声明为门控（请求级 `(method, path)`，job 级 `(method, path, "job")`）；serve host 随后用与标准推理路由相同的 FIFO 队列和槽位调度它。被 `register_routes` 覆盖的标准路径自动保留其门控分类。
+- **host 自有扩展 job API** 是已文档化、与模型无关的 job 路由（例如音频/音乐生成）。其准入规则见 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md) §4.1，所有分类/模型语义仍由 bundle 规范负责。它们与标准路由一样按 capability 门控并使用保留命名空间，`register_routes` 不得覆盖。
+- **控制面 `/api/v1/*`** — 管理面：缓存/模型列表、磁盘 preload/unload、任务、应用、设备/调度遥测、日志和管理 WebSocket。
 
-磁盘状态（`absent → preloading → preloaded → unloading`）与 resident 状态
-（`stopped → starting → ready ⇄ busy → draining → stopping`）相互独立。preload/unload 是磁盘操作；
-resident 启停由调度器负责。自动淘汰只停止 resident，绝不删除资产。每个
-`flashserver modelserve` 子进程按平台持有（Unix 独立进程组；原生 Windows 为 kill-on-close Job Object），单次启动受 `resident_start_timeout_seconds`
-约束，守护进程退出前按 HTTP、进行中的 start、resident 的顺序有界地停止并记录日志。
-权威契约见
-[flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
+磁盘状态（`absent → preloading → preloaded → unloading`）与 resident 状态（`stopped → starting → ready ⇄ busy → draining → stopping`）相互独立。preload/unload 是磁盘操作；resident 启停由调度器负责。自动淘汰只停止 resident，绝不删除资产。每个 `flashserver modelserve` 子进程按平台持有（Unix 独立进程组；原生 Windows 为 kill-on-close Job Object），单次启动受 `resident_start_timeout_seconds` 约束，守护进程退出前按 HTTP、进行中的 start、resident 的顺序有界地停止并记录日志。权威契约见 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
 
 ```mermaid
 flowchart LR
@@ -200,10 +178,7 @@ bundle_venv\Scripts\python.exe -m flashcli_bundle.infer run|serve …
 
 bundle venv **不** prepend 主机 `PYTHONPATH`。实现：Go `internal/{inferexec,nativeexec,nativeabi}` + `flashcli-bundle` 的 `flashcli_bundle.infer`。
 
-Windows 上 bundle venv 解释器位于 `bundle_venv\Scripts\python.exe`；选中的 runtime cell 中
-Windows Python 原生扩展使用 `.pyd`，`flashcli_bundle` 在加载前通过 `os.add_dll_directory` 注册
-runtime/torch/CUDA DLL 目录。`native-abi`/`native-exec` 在本版本仍仅支持 Linux，在 Windows 上
-会明确 fail closed。
+Windows 上 bundle venv 解释器位于 `bundle_venv\Scripts\python.exe`；选中的 runtime cell 中 Windows Python 原生扩展使用 `.pyd`，`flashcli_bundle` 在加载前通过 `os.add_dll_directory` 注册 runtime/torch/CUDA DLL 目录。`native-abi`/`native-exec` 在本版本仍仅支持 Linux，在 Windows 上会明确 fail closed。
 
 运行时选择由宿主负责：`flashcli run`/`serve`（以及复用同一路径的 flashserver `modelserve` 子进程）在 Go 中解析 v4/旧版环境——包括 CUDA、AMD ROCm 与 `match` 回退——然后把 `FLASHCLI_RUNTIME_ENV_KEY` 注入 infer 子进程；若选中的是 CUDA cell（包括名字里没有 tag 的 v4 符号回退 key），同时注入 `FLASHCLI_RUNTIME_CUDA_TAG`。tag 取自选中的规范 key 或其 manifest `match` 声明；只有两者都不带加速器元数据时才回退到宿主授权 GPU 探测。`flashcli_bundle.infer` 将这些值视为权威，仅对照 manifest 校验 env key，不做任何 NVIDIA GPU 探测。CUDA userland（为 native `.so` 准备/预加载 `libcublas`、`libcudart`）与 torch wheel index 选择只消费注入的 tag。直接执行 `python -m flashcli_bundle.infer` 必须设置 `FLASHCLI_RUNTIME_ENV_KEY`；key 本身不带 tag 语法的 CUDA cell 还需设置 `FLASHCLI_RUNTIME_CUDA_TAG`。
 
@@ -272,58 +247,29 @@ sequenceDiagram
 
 两项独立检查，刻意分开：
 
-1. **主机 —— 下载完整性。** 列出远端文件集（并应用 bundle 的 `allow_patterns`）后，
-   主机在**传输前**把预期集写入 `<weights_dir>/.flashcli_download.json`
-   （`path`、`size`）。只有清单内每个文件都存在且 size 匹配时才算完整。
-   下载失败时保留预期集，下一次只补缺失/大小不符的文件；下载进行中或中断时，
-   `<weights_dir>/.flashcli_download.incomplete` 存在。该检查与模型无关，绝不含
-   bundle 专属文件名。主权重与每个 `extra_weights` 目标各自有清单。
-2. **Bundle —— 就绪。** `flashcli-bundle.json` 声明 entry 需要什么
-   （`allow_patterns`、`require_any_patterns`、`require_norm_stats`）；主机仅用这些
-   规则判断“该 bundle 是否可用”。
+1. **主机 —— 下载完整性。** 列出远端文件集（并应用 bundle 的 `allow_patterns`）后，主机在**传输前**把预期集写入 `<weights_dir>/.flashcli_download.json`（`path`、`size`）。只有清单内每个文件都存在且 size 匹配时才算完整。下载失败时保留预期集，下一次只补缺失/大小不符的文件；下载进行中或中断时，`<weights_dir>/.flashcli_download.incomplete` 存在。该检查与模型无关，绝不含 bundle 专属文件名。主权重与每个 `extra_weights` 目标各自有清单。
+2. **Bundle —— 就绪。** `flashcli-bundle.json` 声明 entry 需要什么（`allow_patterns`、`require_any_patterns`、`require_norm_stats`）；主机仅用这些规则判断“该 bundle 是否可用”。
 
 **网络策略 —— `run`/`serve` 本地优先：**
 
 - 有**完整的下载清单** → 本地校验 + bundle 就绪（不联网）；
 - 清单文件存在但无法解析时**绝不**当作完整清单，主机会重新列远端；
-- 清单缺失或不完整时，`run`/`serve` 自动准备（需要联网）并按预期集续传；
-  显式 `flashcli pull` 总是重新列远端并重写预期集，即使本地清单已完整。
+- 清单缺失或不完整时，`run`/`serve` 自动准备（需要联网）并按预期集续传；显式 `flashcli pull` 总是重新列远端并重写预期集，即使本地清单已完整。
 
-因此**一旦准备成功**（bundle 树 + 权重 + venv/依赖），此后每次 `run`/`serve` 都**离线可用**。
-只有产物缺失、显式 `flashcli pull` 或协议 `CACHE_SCHEMA_VERSION` 变化需要升级 venv 内
-`flashcli-bundle` 时才需要联网。
+因此**一旦准备成功**（bundle 树 + 权重 + venv/依赖），此后每次 `run`/`serve` 都**离线可用**。只有产物缺失、显式 `flashcli pull` 或协议 `CACHE_SCHEMA_VERSION` 变化需要升级 venv 内 `flashcli-bundle` 时才需要联网。
 
-清单存在但**不完整时绝不接受**，即使宽松的 bundle 就绪判定会通过；中断的下载可凭已记录的
-预期集续传。
+清单存在但**不完整时绝不接受**，即使宽松的 bundle 就绪判定会通过；中断的下载可凭已记录的预期集续传。
 
 ## 权重下载传输（内置 + m314dl 加速器）
 
 `go/internal/weights` 负责传输层；Hub 协议（列表、解析 URL、token、allow_patterns、manifest）保持不变。
 
-- **内置下载器（始终可用）。** 大文件按 4 MiB 分片，通过 HTTP/1.1、最多 64 个连接、浏览器
-  User-Agent、单次重定向解析、每个分片的 part 文件支持续传，并带 stall watchdog。小文件或
-  不支持 Range 的服务器使用单流。
-- **m314dl 加速器（可选）。** `host` 按 `FLASHCLI_M314DL_BIN` → `PATH` →
-  `~/.flashcli/tools/m314dl/<version>/` → 按需下载（国内镜像开启时 Gitee 镜像 →
-  上游 GitHub；未开启时 GitHub → Gitee 镜像）解析。压缩包用
-  `go/internal/m314dl/m314dl.go` 中固定的 SHA-256 表校验。它以
-  `m314dl -rpc` 在 loopback 上运行，带随机 token；每个文件是一个 RPC job（`POST /add`、
-  `GET /jobs`、`GET /jobs/{id}` 获取完整日志、`POST /jobs/{id}/stop`）。
-- **进度。** `go/internal/progress` 把传输聚合成一行：文件数、字节、百分比和
-  当前速率（1 秒窗口速率，不是全程平均）。CLI 输出和 `flashserver` job 事件
-  （`/api/v1/jobs`、SSE/WebSocket）都带这些信息，因此下载权重时桌面端状态卡片和
-  任务日志显示相同的速度。
-- **失败提示。** 权重下载开始前，`weights` 会按缺失字节数检查剩余空间；传输、解压、
-  安装错误统一经 `errs.Wrap`/`errs.HTTPHint` 追加简短处置建议（释放空间、权限、
-  DNS/超时、HTTP 401/403/404/429/5xx），同时保留 errno 或状态码原文。`flashserver`
-  每个失败只写一行日志，桌面端横幅显示首行、完整内容看日志。
-- **回退契约。** 任何失败（不可用、校验和、job 错误、stall）都对该文件回退到内置下载器。
-  文件仍走正常 `.incomplete` 路径，因此取消的加速器任务可用 m314dl 续传，失败的任务可用
-  内置下载器续传。每个进程只尝试解析一次；多分片模型不会逐文件重试镜像。
-- **镜像。** `scripts/mirror_m314dl.sh` 把固定 release 镜像到独立的 Gitee
-  `aodiansoft/flashcli-tools` 仓库的 `tools-m314dl-v<version>` 下（assets +
-  `checksums.txt` + MIT `LICENSE` + `index.json`）。国内镜像开启时先试 Gitee，
-  再试上游 GitHub；未开启时先 GitHub 再 Gitee。镜像缺失不致命。
+- **内置下载器（始终可用）。** 大文件按 4 MiB 分片，通过 HTTP/1.1、最多 64 个连接、浏览器 User-Agent、单次重定向解析、每个分片的 part 文件支持续传，并带 stall watchdog。小文件或不支持 Range 的服务器使用单流。
+- **m314dl 加速器（可选）。** `host` 按 `FLASHCLI_M314DL_BIN` → `PATH` → `~/.flashcli/tools/m314dl/<version>/` → 按需下载（国内镜像开启时 Gitee 镜像 → 上游 GitHub；未开启时 GitHub → Gitee 镜像）解析。压缩包用 `go/internal/m314dl/m314dl.go` 中固定的 SHA-256 表校验。它以 `m314dl -rpc` 在 loopback 上运行，带随机 token；每个文件是一个 RPC job（`POST /add`、`GET /jobs`、`GET /jobs/{id}` 获取完整日志、`POST /jobs/{id}/stop`）。
+- **进度。** `go/internal/progress` 把传输聚合成一行：文件数、字节、百分比和当前速率（1 秒窗口速率，不是全程平均）。CLI 输出和 `flashserver` job 事件（`/api/v1/jobs`、SSE/WebSocket）都带这些信息，因此下载权重时桌面端状态卡片和任务日志显示相同的速度。
+- **失败提示。** 权重下载开始前，`weights` 会按缺失字节数检查剩余空间；传输、解压、安装错误统一经 `errs.Wrap`/`errs.HTTPHint` 追加简短处置建议（释放空间、权限、DNS/超时、HTTP 401/403/404/429/5xx），同时保留 errno 或状态码原文。`flashserver` 每个失败只写一行日志，桌面端横幅显示首行、完整内容看日志。
+- **回退契约。** 任何失败（不可用、校验和、job 错误、stall）都对该文件回退到内置下载器。文件仍走正常 `.incomplete` 路径，因此取消的加速器任务可用 m314dl 续传，失败的任务可用内置下载器续传。每个进程只尝试解析一次；多分片模型不会逐文件重试镜像。
+- **镜像。** `scripts/mirror_m314dl.sh` 把固定 release 镜像到独立的 Gitee `aodiansoft/flashcli-tools` 仓库的 `tools-m314dl-v<version>` 下（assets + `checksums.txt` + MIT `LICENSE` + `index.json`）。国内镜像开启时先试 Gitee，再试上游 GitHub；未开启时先 GitHub 再 Gitee。镜像缺失不致命。
 
 ## Bundle venv 安装器（uv）
 

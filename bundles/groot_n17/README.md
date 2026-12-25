@@ -1,6 +1,6 @@
 # GROOT N1.7
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 **NVIDIA GR00T N1.7** is a vision–language–action (VLA) foundation model for generalist robot policies. This preset runs the **3B** checkpoint [`nvidia/GR00T-N1.7-3B`](https://huggingface.co/nvidia/GR00T-N1.7-3B) on **FlashRT** using the N1.7 contract: preprocess images and prompt with vendored **Isaac-GR00T** `Gr00tPolicy` (bundled under `gr00t/`, no pip install) to build `aux`, then `set_prompt` + `infer` on FlashRT.
 
@@ -12,8 +12,7 @@
 | **Python** | **3.10** (bundle venv; Isaac-GR00T official) |
 | **Capabilities** | `run` |
 
-**Inputs:** task prompt + one or more RGB images (optional zero-state; optional `--state` npz).
-**Output:** denormalized action dict per embodiment modality (e.g. `eef_9d`, `joint_position`).
+**Inputs:** task prompt + one or more RGB images (optional zero-state; optional `--state` npz). **Output:** denormalized action dict per embodiment modality (e.g. `eef_9d`, `joint_position`).
 
 **Common embodiment tags** (see `flash_rt/models/groot_n17/embodiments.py` for the full list):
 

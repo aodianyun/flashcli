@@ -1,10 +1,8 @@
 # flashserver
 
-<p align="right"><strong>English</strong> · <a href="flashserver.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](flashserver.zh-CN.md)
 
-`flashserver` is a resident scheduler for running models on one PC: it prepares,
-loads, starts, and stops models, admits them against GPU memory, and exposes a
-local console and HTTP API. Inference runs in `flashcli serve` child processes.
+`flashserver` is a resident scheduler for running models on one PC: it prepares, loads, starts, and stops models, admits them against GPU memory, and exposes a local console and HTTP API. Inference runs in `flashcli serve` child processes.
 
 ```mermaid
 flowchart LR
@@ -21,30 +19,16 @@ flowchart LR
 
 ## Overview
 
-- **One service, many models** — loads and unloads cached bundles on demand;
-  admission is bounded by free accelerator memory (dedicated VRAM or the shared
-  host pool on unified-memory SoCs) and an optional slot limit.
-- **OpenAI/Anthropic gateway** — standard routes are capability-gated; bundles
-  can also expose custom `/v1/*` routes through `register_routes`.
-- **Local console + HTTP API** — embedded UI at `http://localhost:8790/`
-  (overview, models, scheduler, chat test, logs, about), a Swagger UI API
-  reference at `/docs` rendered from `/openapi.yaml`, live state over
-  `/api/v1/ws`.
-- **Desktop client** — Windows and Linux packages with overview, model
-  management, logs, and settings.
-- **Linux and Windows** — a systemd unit and shared control agent on Linux;
-  native Windows processes (current-user Agent + HKCU logon wrapper) or the
-  optional Windows + WSL flavor with a `flashserver_ubuntu` distro, Agent, and
-  `flashserver-wsl` logon task.
-- **Local-first** — no remote mode; authentication is off by default and can be
-  enabled with `--token`.
+- **One service, many models** — loads and unloads cached bundles on demand; admission is bounded by free accelerator memory (dedicated VRAM or the shared host pool on unified-memory SoCs) and an optional slot limit.
+- **OpenAI/Anthropic gateway** — standard routes are capability-gated; bundles can also expose custom `/v1/*` routes through `register_routes`.
+- **Local console + HTTP API** — embedded UI at `http://localhost:8790/`(overview, models, scheduler, chat test, logs, about), a Swagger UI API reference at `/docs` rendered from `/openapi.yaml`, live state over `/api/v1/ws`.
+- **Desktop client** — Windows and Linux packages with overview, model management, logs, and settings.
+- **Linux and Windows** — a systemd unit and shared control agent on Linux; native Windows processes (current-user Agent + HKCU logon wrapper) or the optional Windows + WSL flavor with a `flashserver_ubuntu` distro, Agent, and `flashserver-wsl` logon task.
+- **Local-first** — no remote mode; authentication is off by default and can be enabled with `--token`.
 
 ## Quick start
 
-Windows: run `flashcli-desktop-setup-windows-amd64.exe` (default, native, no
-admin for the default current-user location) and use the client it opens.
-Machines that need the integrated Linux/WSL runtime install
-`flashcli-desktop-setup-windows-wsl-amd64.exe` (admin) instead.
+Windows: run `flashcli-desktop-setup-windows-amd64.exe` (default, native, no admin for the default current-user location) and use the client it opens. Machines that need the integrated Linux/WSL runtime install `flashcli-desktop-setup-windows-wsl-amd64.exe` (admin) instead.
 
 Linux desktop:
 
@@ -52,8 +36,7 @@ Linux desktop:
 sudo apt install ./flashcli-desktop-linux-amd64.deb
 ```
 
-Third-party applications can embed the shared runtime with the
-`flashserver-embed-*` packages; there is no separate headless installer.
+Third-party applications can embed the shared runtime with the `flashserver-embed-*` packages; there is no separate headless installer.
 
 Check the service:
 

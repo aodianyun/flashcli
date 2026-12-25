@@ -1,6 +1,6 @@
 # groot_n17 — 构建与冒烟测试
 
-<p align="right"><a href="BUILD.md">English</a> · <strong>简体中文</strong></p>
+[English](BUILD.md) · **简体中文**
 
 ```bash
 cd /path/to/flashcli

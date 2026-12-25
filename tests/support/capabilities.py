@@ -1,7 +1,7 @@
 """Test-profile capability checks.
 
-The runner calls :func:`evaluate_requirements` before collecting tests. A missing
-capability is a hard error for the selected profile, never a skipped test. Every
+``scripts/test_env_check.py`` calls :func:`evaluate_requirements` before a test run. A
+missing capability is reported as a hard prerequisite failure, never a skipped test. Every
 probe is bounded so an unreachable mirror or a broken toolchain fails with a
 remediation message instead of hanging the run.
 """
@@ -555,7 +555,7 @@ def _check_requirement(req: str) -> tuple[bool, str]:
 def evaluate_requirements(requirements: list[str]) -> list[dict]:
     """Probe every requirement and record its outcome and duration.
 
-    Each probe is independently timed so `--check-env` can name a slow mirror
+    Each probe is independently timed so `test_env_check.py` can name a slow mirror
     before the main run spends minutes waiting on it.
     """
     results: list[dict] = []

@@ -1,6 +1,6 @@
 # Model Bundle — bundle ref 与运行时流程
 
-<p align="right"><a href="model_bundle_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](model_bundle_standard.md) · **简体中文**
 
 面向 **集成方** 对接 bundle ref 与 FlashHub。manifest、entry、`.so`/`.pyd` 完整规范 → **[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)**。
 
@@ -28,9 +28,7 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
 | `namespace/bundle:version` | FlashHub repo 名 + 固定版本 |
 | 完整 URL | `https://flashhub-api.aodianyun.com/api/v1/repos/flashcli-bundle/pi05_libero:1.0.5` 也可 |
 
-**API 基址**（环境变量）：`FLASHCLI_FLASHHUB_API`（默认 `https://flashhub-api.aodianyun.com/api/v1/repos`）。  
-在 **[flashhub.top](https://flashhub.top)** 浏览已发布 bundle（对外站点）；API 尚未迁移至该域名。  
-拼出 repo URL：`{FLASHCLI_FLASHHUB_API}/{namespace}/{bundle}:{version}`。
+**API 基址**（环境变量）：`FLASHCLI_FLASHHUB_API`（默认 `https://flashhub-api.aodianyun.com/api/v1/repos`）。在 **[flashhub.top](https://flashhub.top)** 浏览已发布 bundle（对外站点）；API 尚未迁移至该域名。拼出 repo URL：`{FLASHCLI_FLASHHUB_API}/{namespace}/{bundle}:{version}`。
 
 **本地开发**（positional，路径下须有 `flashcli-bundle.json`）：
 

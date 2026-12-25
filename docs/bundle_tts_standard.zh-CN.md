@@ -1,12 +1,8 @@
 # TTS Bundle 标准（OpenAI 兼容语音合成，format_version 4，engine 模式）
 
-<p align="right"><a href="bundle_tts_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_tts_standard.md) · **简体中文**
 
-> **分类补充规范。** 通用 manifest、目录、entry、运行时、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）。本文只补充 TTS 特有要求。
->
-> **宿主负责的服务行为。** engine 模式下，host 基础路由（health、models）、鉴权、并发门控、请求解析、错误封装以及 HTTP/SSE 传输均由宿主负责，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（英文：[bundle_serve_protocols.md](bundle_serve_protocols.md)）。bundle 不得重新实现宿主路由；本文只规定 TTS 引擎文件与 `ServeEngine.speech()` 必须完成的工作。
->
-> **你需要生成代码。** 已拿到的 script 模式 bundle 或自带 HTTP 层只能作为模型数学的参考；请丢弃它们，只生成本文描述的 engine 模式文件。
+> **分类补充规范。** 通用 manifest、目录、entry、运行时、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）。本文只补充 TTS 特有要求。> > **宿主负责的服务行为。** engine 模式下，host 基础路由（health、models）、鉴权、并发门控、请求解析、错误封装以及 HTTP/SSE 传输均由宿主负责，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（英文：[bundle_serve_protocols.md](bundle_serve_protocols.md)）。bundle 不得重新实现宿主路由；本文只规定 TTS 引擎文件与 `ServeEngine.speech()` 必须完成的工作。> > **你需要生成代码。** 已拿到的 script 模式 bundle 或自带 HTTP 层只能作为模型数学的参考；请丢弃它们，只生成本文描述的 engine 模式文件。
 
 本规范是面向任意 TTS 模型从零构建可发布 FlashCLI TTS bundle 的验收契约。`model` 为单值：一个 bundle 通过一套执行实现服务一个 TTS 模型。§12（附录 A）给出完整参考实现；§10 是权威清单，也是验收标准的唯一定义处。若其他文字与 §10 冲突，以 §10 为准。
 
@@ -155,7 +151,7 @@ from flashcli_bundle.protocol import SpeechRequest, SpeechResult
    | 400 | `unsupported_value` | `response_format` · `stream_format` | 取值合法但本机不可编码；`sse` |
    | 400 | `unsupported_parameter` | `instructions` | 非空 |
 
-   其余 —— `401`、`404 model_not_found`、`429`、`500 server_error`，以及请求体无法解析时的 `400`（`code: null`）—— 都由宿主产生，bundle 不产生。两份文档在上表六个 `code` 上重叠，必须保持一致（`TTS_API_REFERENCE.md` §3.4）。
+其余 —— `401`、`404 model_not_found`、`429`、`500 server_error`，以及请求体无法解析时的 `400`（`code: null`）—— 都由宿主产生，bundle 不产生。两份文档在上表六个 `code` 上重叠，必须保持一致（`TTS_API_REFERENCE.md` §3.4）。
 5. `/v1/*` 永不返回 `422`；宿主把请求体解析失败映射为 `400`，且 `code: null`、`param: null`（OpenAI 对无法解析 body 的原始形状）。
 
 ---
@@ -329,10 +325,8 @@ file /tmp/t.wav                    # RIFF, 24000 Hz, mono
 - [ ] 上传后的版本返回完整 `files[]`，包含子目录下的 `.so`/`.pyd` URL
 - [ ] `ServeEngine` 实现 `model_id`、`load`、`warmup`、`speech`
 - [ ] `speech()` 从 `request.extras` 读取 `reference_audio` / `reference_text` / `language`
-- [ ] `speech()` 校验：绝对路径、普通文件、≤10 MiB、可解码（探测）、时长上限、
-      `reference_text` ≤2000、`language` 在声明集合内（不仅是非空）
-- [ ] `speech()` 拒绝越界 `speed`（`400`）并把 `speed` 原样传出；
-      时间伸缩在 `audio_encode.encode()` 中应用，绝不在 `engine.py` 中
+- [ ] `speech()` 校验：绝对路径、普通文件、≤10 MiB、可解码（探测）、时长上限、`reference_text` ≤2000、`language` 在声明集合内（不仅是非空）
+- [ ] `speech()` 拒绝越界 `speed`（`400`）并把 `speed` 原样传出；时间伸缩在 `audio_encode.encode()` 中应用，绝不在 `engine.py` 中
 - [ ] bundle 中无 `uvicorn`/`FastAPI(`/`@app.`/`@router.`/`ctypes`
 - [ ] `flashcli bundle validate <tree>` 通过
 - [ ] 冒烟：`/v1/models` 返回 200 → speech 返回 200 → `wav` 为 24 kHz 单声道
@@ -342,20 +336,13 @@ file /tmp/t.wav                    # RIFF, 24000 Hz, mono
 
 只通过正向清单的 bundle **不可接受**：上一轮 45/45 正向用例全过，却仍带出四个缺陷。每行一个 `curl`。
 
-- [ ] `speed: 0.1`、`speed: 10`、`speed: NaN` → **`400 invalid_value`**，无音频，且响应明显快于
-      一次生成（证明没有发生 GPU 计算）
-- [ ] `instructions: "cheerful"` → `400 unsupported_parameter`；`stream_format: "sse"` →
-      `400 unsupported_value`（两者均带 `param`）；`stream_format: "audio"` → `200`
-- [ ] 三个扩展字段全部缺失 → **一条** `400 missing_required_parameter`，`param: reference_audio`
-      （首个缺失项），`message` 列出全部三个
+- [ ] `speed: 0.1`、`speed: 10`、`speed: NaN` → **`400 invalid_value`**，无音频，且响应明显快于一次生成（证明没有发生 GPU 计算）
+- [ ] `instructions: "cheerful"` → `400 unsupported_parameter`；`stream_format: "sse"` → `400 unsupported_value`（两者均带 `param`）；`stream_format: "audio"` → `200`
+- [ ] 三个扩展字段全部缺失 → **一条** `400 missing_required_parameter`，`param: reference_audio`（首个缺失项），`message` 列出全部三个
 - [ ] 多余未知顶层键（`"foo": 1`）→ `200`（未知键正是扩展字段的传输通道）
-- [ ] `response_format: "ogg"` → `400 invalid_value` + `is not supported. Valid values: …`；无
-      `ffmpeg` 时 `"mp3"` → `400 unsupported_value` + `is not available on this server. Available: …`，
-      且**绝不**在 `200` 下返回 wav 内容
-- [ ] `response_format: "opus"` → `Content-Type: audio/opus`（不是 `audio/ogg`）；`wav`/`pcm`
-      为 24 kHz 单声道
-- [ ] 错误的 `reference_audio`（相对路径 / `~` / URL / 目录 / FIFO / 不可解码 / >60 秒）→ 在任何
-      GPU 计算之前返回 `400`；`language: "xx"` → `400`
+- [ ] `response_format: "ogg"` → `400 invalid_value` + `is not supported. Valid values: …`；无 `ffmpeg` 时 `"mp3"` → `400 unsupported_value` + `is not available on this server. Available: …`，且**绝不**在 `200` 下返回 wav 内容
+- [ ] `response_format: "opus"` → `Content-Type: audio/opus`（不是 `audio/ogg`）；`wav`/`pcm` 为 24 kHz 单声道
+- [ ] 错误的 `reference_audio`（相对路径 / `~` / URL / 目录 / FIFO / 不可解码 / >60 秒）→ 在任何 GPU 计算之前返回 `400`；`language: "xx"` → `400`
 
 ### 10.2 机械自检（上传前执行）
 
@@ -384,14 +371,11 @@ grep -q 'class ServeEngine' serve.py && grep -q 'def speech' serve.py \
   && echo "OK: symbols" || echo "FAIL: missing ServeEngine.speech"
 ```
 
-四条无法用 grep 表达的正向断言（事件顺序、包络形状、MIME、500 固定文案）由 §10.1 各用一条
-`curl` 覆盖 —— 不要用增加说明文字代替。
+四条无法用 grep 表达的正向断言（事件顺序、包络形状、MIME、500 固定文案）由 §10.1 各用一条 `curl` 覆盖 —— 不要用增加说明文字代替。
 
 ### 10.3 宿主侧行为不在本文范围内
 
-错误包络、`422`→`400` 映射、并发状态码（`429`）、`X-Request-ID`，以及 `media_type` 兜底规则
-都属于**宿主**行为，见 `bundle_serve_protocols.md`。其中任一项不正确，缺陷都在 `flashcli`（或网关），
-**重新打多少次 bundle 都不会修好** —— 请不要把它记为模型或 bundle 的缺陷。
+错误包络、`422`→`400` 映射、并发状态码（`429`）、`X-Request-ID`，以及 `media_type` 兜底规则都属于**宿主**行为，见 `bundle_serve_protocols.md`。其中任一项不正确，缺陷都在 `flashcli`（或网关），**重新打多少次 bundle 都不会修好** —— 请不要把它记为模型或 bundle 的缺陷。
 
 ## 11. 模型适配表
 
@@ -409,8 +393,7 @@ grep -q 'class ServeEngine' serve.py && grep -q 'def speech' serve.py \
 
 ## 12. 附录 A —— 参考实现（复制后填入 TODO）
 
-> 本附录让单份文档即可作为产包的完整输入。它是**参考代码，不是额外要求**：若与 §3、§4 或
-> §10 冲突，以正文为准，并应修正附录。
+> 本附录让单份文档即可作为产包的完整输入。它是**参考代码，不是额外要求**：若与 §3、§4 或 > §10 冲突，以正文为准，并应修正附录。
 
 ### 12.1 `serve.py`
 

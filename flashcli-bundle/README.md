@@ -6,11 +6,9 @@ Minimal Python package for **Model Bundle** authors and runtime entry modules (`
 
 ## Install
 
-The **host** is a static Go binary (`flashcli`); this package is only for bundle
-venvs and bundle authors.
+The **host** is a static Go binary (`flashcli`); this package is only for bundle venvs and bundle authors.
 
-**End users** — install the host with `install.sh`; bundle venvs receive
-`flashcli-bundle[infer]` on demand:
+**End users** — install the host with `install.sh`; bundle venvs receive `flashcli-bundle[infer]` on demand:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install.sh | sh
@@ -32,8 +30,7 @@ pip install -e "./flashcli-bundle[infer]"
 pip install "flashcli-bundle[infer] @ git+https://github.com/aodianyun/flashcli.git@main#subdirectory=flashcli-bundle"
 ```
 
-Bundle venvs resolve `flashcli-bundle[infer]` from `FLASHCLI_BUNDLE_PIP_SPEC`, a local
-`flashcli-bundle/` checkout, or `~/.flashcli/install.env` (`FLASHCLI_INSTALL_REPO` + `FLASHCLI_INSTALL_REF`).
+Bundle venvs resolve `flashcli-bundle[infer]` from `FLASHCLI_BUNDLE_PIP_SPEC`, a local `flashcli-bundle/` checkout, or `~/.flashcli/install.env` (`FLASHCLI_INSTALL_REPO` + `FLASHCLI_INSTALL_REF`).
 
 ## Usage in bundle entry code
 
@@ -43,8 +40,7 @@ from flashcli_bundle.options import option_value, run_option_defaults
 from flashcli_bundle.protocol import ChatRequest, RunEngine
 ```
 
-Optional derived runtime cache helper (when the bundle manifest declares
-`runtime_cache.capacity_bytes`):
+Optional derived runtime cache helper (when the bundle manifest declares `runtime_cache.capacity_bytes`):
 
 ```python
 from flashcli_bundle.cache import (

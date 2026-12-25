@@ -1,6 +1,6 @@
 # qwen36_27b_nvfp4 — build & smoke test
 
-<p align="right"><strong>English</strong> · <a href="BUILD.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](BUILD.zh-CN.md)
 
 Maintainer workflow: build the FlashRT py312 natives, pack the v4 bundle, validate, and smoke `run` / `serve`.
 

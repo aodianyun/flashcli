@@ -1,10 +1,8 @@
 # Model startup speed plan
 
-<p align="right"><strong>English</strong> · <a href="model_startup_speed_plan.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](model_startup_speed_plan.zh-CN.md)
 
-Status: proposal. This document describes the scheme, ownership boundaries, and
-delivery order for reducing model startup time. It intentionally avoids
-model-specific implementation details.
+Status: proposal. This document describes the scheme, ownership boundaries, and delivery order for reducing model startup time. It intentionally avoids model-specific implementation details.
 
 ## 1. Problem
 
@@ -17,17 +15,10 @@ read weights + quantize/calibrate + convert/layout + H2D copy
 
 Two different cases dominate today:
 
-1. **Calibration-heavy bundles** repeat quantization/calibration on every start.
-   Example: `rsi-flashrt/qwen35_4b_nvfp4:1.0.3` documents about **13 minutes of
-   in-memory calibration per start**.
-2. **Already pre-quantized bundles** still spend tens of seconds loading and
-   preparing weights. Example: `thinkingmachines/Inkling-2-Mini` is NVFP4/MXFP8
-   with no startup calibration, but `flashcli run` measured **49.9 s warm /
-   54.8 s cold** on an RTX 4060 8 GB (19 GB weights; only ~1.3 s is inference).
+1. **Calibration-heavy bundles** repeat quantization/calibration on every start. Example: `rsi-flashrt/qwen35_4b_nvfp4:1.0.3` documents about **13 minutes of in-memory calibration per start**.
+2. **Already pre-quantized bundles** still spend tens of seconds loading and preparing weights. Example: `thinkingmachines/Inkling-2-Mini` is NVFP4/MXFP8 with no startup calibration, but `flashcli run` measured **49.9 s warm /54.8 s cold** on an RTX 4060 8 GB (19 GB weights; only ~1.3 s is inference).
 
-`flashserver` keep-warm/prewarm can hide or move this cost, but it does not
-reduce a single first load. The plan therefore separates **artifact**,
-**loader**, and **orchestration** layers.
+`flashserver` keep-warm/prewarm can hide or move this cost, but it does not reduce a single first load. The plan therefore separates **artifact**, **loader**, and **orchestration** layers.
 
 ## 2. Evidence
 
@@ -50,53 +41,39 @@ reduce a single first load. The plan therefore separates **artifact**,
 ### 4.1 Publish a FlashRT-native prepared checkpoint
 
 - Publish to HF/ModelScope under a repository we maintain.
-- Contents: pre-quantized weights, precomputed calibration scales, fused
-  qkv/gate_up, kernel-native layout, expert placement, optional draft tokens.
+- Contents: pre-quantized weights, precomputed calibration scales, fused qkv/gate_up, kernel-native layout, expert placement, optional draft tokens.
 - Produce per **SM / precision / FlashRT layout version**.
-- The bundle manifest references the repository and revision; `load` consumes
-  the prepared form directly.
-- Do not put GB-scale weights in FlashHub by default; FlashHub keeps the small
-  runtime and metadata.
-- Validate accuracy and include a `prepare_manifest.json` with source revision,
-  converter version, FlashRT commit, ABI/SM, precision, file sizes and hashes.
+- The bundle manifest references the repository and revision; `load` consumes the prepared form directly.
+- Do not put GB-scale weights in FlashHub by default; FlashHub keeps the small runtime and metadata.
+- Validate accuracy and include a `prepare_manifest.json` with source revision, converter version, FlashRT commit, ABI/SM, precision, file sizes and hashes.
 
 ### 4.2 Generic bundle prepare cache in flashcli
 
-- The bundle declares a `prepare` block: entry, outputs, key material,
-  calibration data, optional `required`, size limit.
+- The bundle declares a `prepare` block: entry, outputs, key material, calibration data, optional `required`, size limit.
 - flashcli provides a shared `host.EnsurePrepared`:
-  - deterministic cache directory (for example under the weights store
-    `derived/<prepare-key>/`);
+  - deterministic cache directory (for example under the weights store `derived/<prepare-key>/`);
   - key calculation from manifest fields + host facts (SM/ABI) + option hash;
   - lock, atomic tmp+rename, completeness marker;
   - progress through CLI output and flashserver jobs;
   - failure recovery, cleanup, disk accounting, reference counting.
 - The bundle decides what to cache; flashcli never understands the model format.
 - Trigger points: `pull`, `preload`, and first `load`.
-- Default `required=false`: `load` falls back to on-the-fly preparation when the
-  cache is missing. A bundle may set `required=true` when the prepared artifact
-  is mandatory for correctness.
+- Default `required=false`: `load` falls back to on-the-fly preparation when the cache is missing. A bundle may set `required=true` when the prepared artifact is mandatory for correctness.
 
 ### 4.3 Relationship
 
-Publish first, local fallback: use a published prepared repository when
-available; otherwise build and cache locally with the same key/format.
+Publish first, local fallback: use a published prepared repository when available; otherwise build and cache locally with the same key/format.
 
 ## 5. Direction 2 — optimize first load after artifacts are ready (loader layer)
 
 FlashRT/bundle work, analogous to inference optimization but for startup:
 
-- **Read less**: do not read BF16 source for already calibrated projections; load
-  only needed layers, hot experts, MTP/vision, and lazily allocate KV.
-- **Convert less**: pre-fuse tensors, precompute prefill formats, precompute
-  scales/layout; `load` should copy, not transform.
-- **Copy less**: preallocated arena, pinned host buffers, asynchronous H2D,
-  multiple streams.
+- **Read less**: do not read BF16 source for already calibrated projections; load only needed layers, hot experts, MTP/vision, and lazily allocate KV.
+- **Convert less**: pre-fuse tensors, precompute prefill formats, precompute scales/layout; `load` should copy, not transform.
+- **Copy less**: preallocated arena, pinned host buffers, asynchronous H2D, multiple streams.
 - **Overlap**: parallel shard reads, read/copy/init/graph-capture overlap.
-- **Cache compiler/graph work**: persist autotune, Triton/Inductor/CUDA caches;
-  reduce or defer CUDA graph capture.
-- **Initialization**: optional persistent worker to reuse Python/CUDA context;
-  lower priority because of complexity and fragmentation risk.
+- **Cache compiler/graph work**: persist autotune, Triton/Inductor/CUDA caches; reduce or defer CUDA graph capture.
+- **Initialization**: optional persistent worker to reuse Python/CUDA context; lower priority because of complexity and fragmentation risk.
 
 ## 6. Direction 3 — runtime orchestration (complement, not fundamental)
 
@@ -110,10 +87,8 @@ This avoids or hides cold starts; it does not replace Directions 1 and 2.
 
 ## 7. Boundaries and compliance
 
-- flashcli stays a generic, model-agnostic host: cache path/key/lock/marker/
-  cleanup/progress only.
-- Quantization, calibration, fusion, layout, and model-specific shapes remain in
-  the bundle / FlashRT.
+- flashcli stays a generic, model-agnostic host: cache path/key/lock/marker/cleanup/progress only.
+- Quantization, calibration, fusion, layout, and model-specific shapes remain in the bundle / FlashRT.
 - No model-specific constants or filenames in `go/`.
 - Prepared artifacts are local-first after creation; `run`/`serve` stay offline.
 - Incomplete artifacts are never trusted; atomic markers are required.
@@ -123,26 +98,18 @@ This avoids or hides cold starts; it does not replace Directions 1 and 2.
 
 ## 8. Benchmark plan
 
-- **Primary A/B**: `rsi-flashrt/qwen35_4b_nvfp4:1.0.1` (pre-quantized) vs
-  `:1.0.3` (runtime calibration) on an SM120 16 GB host.
+- **Primary A/B**: `rsi-flashrt/qwen35_4b_nvfp4:1.0.1` (pre-quantized) vs `:1.0.3` (runtime calibration) on an SM120 16 GB host.
   - variants: `--calib-images 192/1`, `--spec-k 0/3`, `--max-seq` changes;
-  - record calibration time, frontend build time, `loaded in`, total startup,
-    peak VRAM.
-- **Local residual**: Inkling on RTX 4060 8 GB with `--expert-counts`,
-  `--expert-cache-mb`, `--max-seq` variants; add phase timing for read, copy,
-  layout, graph capture.
-- **Metrics**: total startup, load/calibration/build phases, cache hit/miss,
-  peak VRAM, first-request TTFT, decode throughput.
-- **Acceptance**: prepared cache hit removes the repeated calibration; no
-  accuracy regression; no host-stage regression beyond the agreed budget.
+  - record calibration time, frontend build time, `loaded in`, total startup, peak VRAM.
+- **Local residual**: Inkling on RTX 4060 8 GB with `--expert-counts`, `--expert-cache-mb`, `--max-seq` variants; add phase timing for read, copy, layout, graph capture.
+- **Metrics**: total startup, load/calibration/build phases, cache hit/miss, peak VRAM, first-request TTFT, decode throughput.
+- **Acceptance**: prepared cache hit removes the repeated calibration; no accuracy regression; no host-stage regression beyond the agreed budget.
 
 ## 9. Delivery order
 
 1. Measure the baseline (qwen35 A/B; Inkling phase breakdown).
-2. Implement the generic prepare cache contract (`prepare` manifest block,
-   `host.EnsurePrepared`, `pull/preload --prepare`) with one model.
-3. Apply high-ROI loader fixes (redundant BF16 reads, per-layer
-   `empty_cache`, duplicate format copies).
+2. Implement the generic prepare cache contract (`prepare` manifest block, `host.EnsurePrepared`, `pull/preload --prepare`) with one model.
+3. Apply high-ROI loader fixes (redundant BF16 reads, per-layer `empty_cache`, duplicate format copies).
 4. Batch-publish prepared checkpoints to HF/ModelScope with a CI matrix.
 5. Add orchestration safeguards (keep-warm, prewarm, early health, fast swap).
 

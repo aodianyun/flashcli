@@ -1,13 +1,8 @@
 # Legacy manifest format (format_version 3)
 
-<p align="right"><strong>English</strong> · <a href="bundle_manifest_v3.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_manifest_v3.zh-CN.md)
 
-> **Archived reference. Not part of the current documentation index.**
->
-> `format_version: 3` remains readable by the host for old FlashHub refs, but it is
-> **not the format for new bundles**. New bundles must use the v4 format documented in
-> [bundle_publish_standard.md](../bundle_publish_standard.md). This file records the
-> legacy contract only.
+> **Archived reference. Not part of the current documentation index.** > > `format_version: 3` remains readable by the host for old FlashHub refs, but it is > **not the format for new bundles**. New bundles must use the v4 format documented in > [bundle_publish_standard.md](../bundle_publish_standard.md). This file records the > legacy contract only.
 
 ## 1. Scope
 
@@ -18,8 +13,7 @@ A v3 bundle is a directory containing:
 - an optional `flash_rt/` Python tree
 - `runtime/<env-key>/` native `.so` files
 
-Native-only v3 bundles omit the Python entry and `flash_rt/`, and keep C libraries under
-`runtime/<env-key>/substrate/`.
+Native-only v3 bundles omit the Python entry and `flash_rt/`, and keep C libraries under `runtime/<env-key>/substrate/`.
 
 ## 2. Top-level manifest
 
@@ -75,9 +69,7 @@ Required or contextual fields:
 }
 ```
 
-Environment keys are matched against the host environment. v3 uses its legacy
-version-scoped bundle/weight cache and does **not** support v4 environment fallback,
-shared runtime directories, or optional runtime environments.
+Environment keys are matched against the host environment. v3 uses its legacy version-scoped bundle/weight cache and does **not** support v4 environment fallback, shared runtime directories, or optional runtime environments.
 
 ### Variants
 
@@ -114,8 +106,7 @@ v4 forbids `variants`; publish separate bundles instead.
 }
 ```
 
-v3 accepted branches/tags and stored weights in the version-scoped cache. v4 requires
-an immutable full commit and uses the shared store keyed by source/repo/revision.
+v3 accepted branches/tags and stored weights in the version-scoped cache. v4 requires an immutable full commit and uses the shared store keyed by source/repo/revision.
 
 ### Python dependencies
 
@@ -126,8 +117,7 @@ an immutable full commit and uses the shared store keyed by source/repo/revision
 }
 ```
 
-v3 created a bundle venv from `python_abi` and these dependencies. Native-only bundles
-omit both fields.
+v3 created a bundle venv from `python_abi` and these dependencies. Native-only bundles omit both fields.
 
 ## 3. Publishing / compatibility notes
 

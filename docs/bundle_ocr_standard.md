@@ -1,24 +1,10 @@
 # OCR bundle packaging standard (OpenAI-compatible service + multi-image/batch)
 
-<p align="right"><strong>English</strong> · <a href="bundle_ocr_standard.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_ocr_standard.zh-CN.md)
 
-> **Category supplement.** The generic manifest, layout, weights, runtime and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only OCR-specific requirements.
->
-> **Gateway passthrough.** OCR bundles use `format_version: 4`, engine mode, a `ServeEngine`, and `register_routes(app)` for the native `/v1/ocr`, `/v1/ocr/batch` and `/v1/ocr/info` routes. To add the `ocr` extension and OCR-specific streaming semantics, the bundle also registers `/v1/chat/completions` and `/v1/responses`; these overrides take priority over the host defaults and own their parsing/SSE/error shape. Host base routes remain host-owned. The flashserver `/v1` gateway forwards these paths to the model's serve endpoint, so the same base URL exposes both the standard OpenAI routes and the native OCR routes. Custom paths that do not carry `model` in the body use `?model=<namespace/model>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
->
-> **Generic rules are not repeated.** Manifest/layout/entry/runtime/weights/publishing are defined in [bundle_publish_standard.md](bundle_publish_standard.md); engine-mode host behavior (standard routes, auth, concurrency, request logging, SSE transport, error translation) is defined in [bundle_serve_protocols.md](bundle_serve_protocols.md). This page adds only OCR-specific routes, schemas, limits, and acceptance.
+> **Category supplement.** The generic manifest, layout, weights, runtime and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only OCR-specific requirements. > > **Gateway passthrough.** OCR bundles use `format_version: 4`, engine mode, a `ServeEngine`, and `register_routes(app)` for the native `/v1/ocr`, `/v1/ocr/batch` and `/v1/ocr/info` routes. To add the `ocr` extension and OCR-specific streaming semantics, the bundle also registers `/v1/chat/completions` and `/v1/responses`; these overrides take priority over the host defaults and own their parsing/SSE/error shape. Host base routes remain host-owned. The flashserver `/v1` gateway forwards these paths to the model's serve endpoint, so the same base URL exposes both the standard OpenAI routes and the native OCR routes. Custom paths that do not carry `model` in the body use `?model=<namespace/model>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2. > > **Generic rules are not repeated.** Manifest/layout/entry/runtime/weights/publishing are defined in [bundle_publish_standard.md](bundle_publish_standard.md); engine-mode host behavior (standard routes, auth, concurrency, request logging, SSE transport, error translation) is defined in [bundle_serve_protocols.md](bundle_serve_protocols.md). This page adds only OCR-specific routes, schemas, limits, and acceptance.
 
-> Applies to: OCR (text detection + text recognition) models adapted by FlashRT,
-> published to FlashHub as a flashcli bundle (`format_version: 4`) and served over
-> HTTP by `flashcli serve`.
->
-> This page is the **OCR service** supplement to the
-> [flashcli Model Bundle publishing standard](bundle_publish_standard.md): the
-> generic directory layout, manifest, `.so` naming, weights and provenance
-> requirements remain governed by that standard; this page only specifies what an
-> OCR bundle must additionally satisfy. It is not the LLM spec; for LLMs use
-> [bundle_llm_standard.md](bundle_llm_standard.md) and the
-> [serve protocol](bundle_serve_protocols.md).
+> Applies to: OCR (text detection + text recognition) models adapted by FlashRT, > published to FlashHub as a flashcli bundle (`format_version: 4`) and served over > HTTP by `flashcli serve`. > > This page is the **OCR service** supplement to the > [flashcli Model Bundle publishing standard](bundle_publish_standard.md): the > generic directory layout, manifest, `.so` naming, weights and provenance > requirements remain governed by that standard; this page only specifies what an > OCR bundle must additionally satisfy. It is not the LLM spec; for LLMs use > [bundle_llm_standard.md](bundle_llm_standard.md) and the > [serve protocol](bundle_serve_protocols.md).
 
 Reference implementation (already published under this standard and verified in practice):
 
@@ -26,9 +12,7 @@ Reference implementation (already published under this standard and verified in 
 |---|---|---|
 | PP-OCRv6 medium det + rec | `aodianyun/paddleocr_v6:1.0.3` | Reference implementation; RTX 3060 / 4060 Ti / 5060 Ti (SM86 / SM89 / SM120) |
 
-The full project-level contract of the reference implementation lives in the FlashRT repository at
-`docs/paddleocr_v6_serve.zh-CN.md`; this page extracts the **generic requirements** from it so
-that other OCR models can reuse them.
+The full project-level contract of the reference implementation lives in the FlashRT repository at `docs/paddleocr_v6_serve.zh-CN.md`; this page extracts the **generic requirements** from it so that other OCR models can reuse them.
 
 ---
 
@@ -50,9 +34,7 @@ that other OCR models can reuse them.
 14. Endpoint list and call examples
 15. Testing and acceptance
 16. Packaging, publishing and versioning
-17. FAQ
-Appendix A. `ocr` object schema
-Appendix B. Error codes
+17. FAQ Appendix A. `ocr` object schema Appendix B. Error codes
 
 ---
 
@@ -60,24 +42,15 @@ Appendix B. Error codes
 
 `flashcli serve` for an OCR bundle **must**:
 
-1. Use an **engine-mode** `ServeEngine`; the listen address/port are provided by the host's
-   `--host` (default `0.0.0.0`) / `--port` (default `8000`);
-2. Provide both the **OpenAI-compatible** (`/v1/chat/completions`, `/v1/responses`)
-   and the **native OCR** (`/v1/ocr`) endpoints; the OCR bundle overrides chat/responses for the `ocr` extension and native routes, while host base routes remain host-owned;
-3. Support **multi-image input**: one request may carry several images, and per-image
-   results are returned in input order;
-4. Support **batch JSON multi-output** `/v1/ocr/batch`: one call names several inputs
-   (each item may hold several images) plus a per-item output format, and returns
-   `results[]` in order;
-5. Support all five image input forms — **local path / `file://` / data URL / bare base64 /
-   http(s) URL** (local paths may be sandboxed or disabled);
-6. Provide a top-level `ocr` extension object beyond the standard response (per image,
-   per line text/confidence/polygon);
+1. Use an **engine-mode** `ServeEngine`; the listen address/port are provided by the host's `--host` (default `0.0.0.0`) / `--port` (default `8000`);
+2. Provide both the **OpenAI-compatible** (`/v1/chat/completions`, `/v1/responses`) and the **native OCR** (`/v1/ocr`) endpoints; the OCR bundle overrides chat/responses for the `ocr` extension and native routes, while host base routes remain host-owned;
+3. Support **multi-image input**: one request may carry several images, and per-image results are returned in input order;
+4. Support **batch JSON multi-output** `/v1/ocr/batch`: one call names several inputs (each item may hold several images) plus a per-item output format, and returns `results[]` in order;
+5. Support all five image input forms — **local path / `file://` / data URL / bare base64 /http(s) URL** (local paths may be sandboxed or disabled);
+6. Provide a top-level `ocr` extension object beyond the standard response (per image, per line text/confidence/polygon);
 7. Support SSE streaming (Chat Completions and Responses);
-8. Perform **no calibration at startup**: do not load a calibration dataset, do not run a
-   calibration forward pass; bundles contain no calibration data;
-9. Reuse the shared `ocr_serve/` protocol layer (never modified per model); model
-   differences live only in the "glue/backend";
+8. Perform **no calibration at startup**: do not load a calibration dataset, do not run a calibration forward pass; bundles contain no calibration data;
+9. Reuse the shared `ocr_serve/` protocol layer (never modified per model); model differences live only in the "glue/backend";
 10. Publish only after passing the acceptance in §15.
 
 Usage is identical for every OCR bundle:
@@ -115,23 +88,12 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080 --api-key <key>
 
 Rules:
 
-- The `ocr_serve/` protocol files (`server.py` / `openai_api.py` / `media.py` /
-  `datatypes.py` / `__init__.py`) depend only on `fastapi` / `uvicorn` /
-  `pydantic` and the standard library — not on torch. They own OCR-specific request
-  parsing, result shaping, SSE, batch handling, image validation, and the OCR FIFO
-  queue. The bundle overrides chat/responses for the `ocr` extension; the host owns base
-  routes, authentication, the concurrency gate, request logging and the error envelope.
-- `ocr_serve/backend.py` is the model glue and may depend on runtime libraries such as
-  torch/OpenCV; porting to another OCR model means replacing its implementation while
-  keeping the interface unchanged.
-- The glue does not handle HTTP/JSON/SSE/queueing; the protocol layer knows nothing
-  about any specific OCR model.
-- When the protocol layer must change, sync the change to every OCR bundle so behavior
-  stays identical.
+- The `ocr_serve/` protocol files (`server.py` / `openai_api.py` / `media.py` / `datatypes.py` / `__init__.py`) depend only on `fastapi` / `uvicorn` / `pydantic` and the standard library — not on torch. They own OCR-specific request parsing, result shaping, SSE, batch handling, image validation, and the OCR FIFO queue. The bundle overrides chat/responses for the `ocr` extension; the host owns base routes, authentication, the concurrency gate, request logging and the error envelope.
+- `ocr_serve/backend.py` is the model glue and may depend on runtime libraries such as torch/OpenCV; porting to another OCR model means replacing its implementation while keeping the interface unchanged.
+- The glue does not handle HTTP/JSON/SSE/queueing; the protocol layer knows nothing about any specific OCR model.
+- When the protocol layer must change, sync the change to every OCR bundle so behavior stays identical.
 
-The host-side `ServeEngine` protocol and engine-mode routing are specified in
-[bundle_serve_protocols.md](bundle_serve_protocols.md); the entry backend ABI is in
-[bundle_execution_abi.md](bundle_execution_abi.md).
+The host-side `ServeEngine` protocol and engine-mode routing are specified in [bundle_serve_protocols.md](bundle_serve_protocols.md); the entry backend ABI is in [bundle_execution_abi.md](bundle_execution_abi.md).
 
 ---
 
@@ -151,11 +113,9 @@ The host-side `ServeEngine` protocol and engine-mode routing are specified in
 └── README.md                     # usage notes and endpoint summary
 ```
 
-- The published tree must be minimal: this standard document, test scripts, `.gitignore`,
-  caches, calibration/test images and weights must not enter `dist/`.
+- The published tree must be minimal: this standard document, test scripts, `.gitignore`, caches, calibration/test images and weights must not enter `dist/`.
 - OCR results are returned inline as response payloads; no request output or job store is persisted.
-- Do not name modules `types.py` or similar names that collide with the standard library
-  (it would shadow stdlib).
+- Do not name modules `types.py` or similar names that collide with the standard library (it would shadow stdlib).
 
 ---
 
@@ -196,22 +156,16 @@ The generic manifest schema, entry rules, dependencies and weights are defined i
 ]
 ```
 
-- Model-specific parameters (thresholds, input size limits, graph-capture limits, etc.)
-  follow after these and are read by `load(**options)`.
-- Host admission owns queueing (`bundle_serve_protocols.md` §4): there is no bundle
-  `max_queue` or `max_wait_sec`. Older manifests may still declare them; the host
-  ignores those options.
+- Model-specific parameters (thresholds, input size limits, graph-capture limits, etc.) follow after these and are read by `load(**options)`.
+- Host admission owns queueing (`bundle_serve_protocols.md` §4): there is no bundle `max_queue` or `max_wait_sec`. Older manifests may still declare them; the host ignores those options.
 - `warmup` has phase=`warmup`; the host calls `ServeEngine.warmup(spec)` after loading.
-- `run_options` are declared per the publishing standard (`image`, `output`, `json_output`,
-  `device`, etc.).
+- `run_options` are declared per the publishing standard (`image`, `output`, `json_output`, `device`, etc.).
 
 ## 5. Glue interface: `ServeEngine` + backend contract
 
 ### 5.1 `ServeEngine`
 
-`serve.py` subclasses the protocol-layer base class; `OcrServeEngine.__init__` creates
-`ocr_serve.backend.OcrBackend`, so porting another model only requires replacing the
-implementation of `ocr_serve/backend.py` — `serve.py` stays at three lines:
+`serve.py` subclasses the protocol-layer base class; `OcrServeEngine.__init__` creates `ocr_serve.backend.OcrBackend`, so porting another model only requires replacing the implementation of `ocr_serve/backend.py` — `serve.py` stays at three lines:
 
 ```python
 """flashcli serve entry (engine mode) for <model>."""
@@ -226,8 +180,7 @@ class ServeEngine(OcrServeEngine):
 
 `OcrServeEngine` already implements:
 
-- `model_id` / `load` / `warmup` / `chat` / `chat_stream` (the flashcli
-  `ServeEngine` protocol);
+- `model_id` / `load` / `warmup` / `chat` / `chat_stream` (the flashcli `ServeEngine` protocol);
 - `register_routes(app)`: all OCR HTTP routes and their request/response wiring; the host owns auth/logging and the shared gated-request admission;
 - request parsing, result shaping, SSE, batching and error handling.
 
@@ -247,13 +200,10 @@ class Backend:
 ```
 
 - `load`: load once and keep resident in VRAM; read the checkpoint passed by the manifest.
-- `warmup`: pre-capture/warm up using the comma-separated image paths; an empty value does
-  nothing.
-- `run_image`: decode one image and run the full OCR pipeline, returning
-  `ImageResult(width, height, rec_texts, rec_scores, rec_polys, det_scores, e2e_ms, image_bytes)`.
+- `warmup`: pre-capture/warm up using the comma-separated image paths; an empty value does nothing.
+- `run_image`: decode one image and run the full OCR pipeline, returning `ImageResult(width, height, rec_texts, rec_scores, rec_polys, det_scores, e2e_ms, image_bytes)`.
 - `info`: runtime status for `/v1/ocr/info` (device, GPU, capture state, etc.).
-- The backend must serialize GPU calls itself (the protocol layer already guarantees a
-  single slot, but the synchronous `chat()` path may also be called by the host).
+- The backend must serialize GPU calls itself (the protocol layer already guarantees a single slot, but the synchronous `chat()` path may also be called by the host).
 - **Do not** load calibration data or run a calibration forward pass in `load`/`warmup`.
 
 Reference implementation: `ocr_serve/backend.py` of `paddleocr_v6`.
@@ -299,10 +249,7 @@ Every OpenAI response adds a top-level `ocr` on top of the standard fields:
 }
 ```
 
-Fields, semantics and request-level options (`format` / `line_separator` /
-`include_polygons` / `include_scores` / `include_det_scores`) are defined in Appendix A.
-With `format=json` the assistant content is the JSON string of that object; with
-`format=text` the content is the line-by-line text.
+Fields, semantics and request-level options (`format` / `line_separator` / `include_polygons` / `include_scores` / `include_det_scores`) are defined in Appendix A. With `format=json` the assistant content is the JSON string of that object; with `format=text` the content is the line-by-line text.
 
 ---
 
@@ -310,18 +257,13 @@ With `format=json` the assistant content is the JSON string of that object; with
 
 `POST /v1/chat/completions`
 
-- Image content parts: `image_url` and `input_image`; `image_url` may be
-  `{"url": "..."}` or a bare string.
-- One message may contain several images; images from several messages are merged in
-  order of appearance.
+- Image content parts: `image_url` and `input_image`; `image_url` may be `{"url": "..."}` or a bare string.
+- One message may contain several images; images from several messages are merged in order of appearance.
 - At least one image is required; otherwise 400 `image_required`.
-- `stream: true` is supported; text format streams line by line, JSON format is sent in
-  one piece.
-- The final streaming chunk carries `finish_reason: "stop"`, `usage` and the complete
-  `ocr`.
+- `stream: true` is supported; text format streams line by line, JSON format is sent in one piece.
+- The final streaming chunk carries `finish_reason: "stop"`, `usage` and the complete `ocr`.
 - `response_format: {"type": "json_object"}` is equivalent to `ocr.format=json`.
-- `max_tokens` / `temperature` / `top_p` / `stop` etc. have no effect (OCR generates no
-  tokens); `n>1`, `tools` / `functions`, and unknown part types return 400.
+- `max_tokens` / `temperature` / `top_p` / `stop` etc. have no effect (OCR generates no tokens); `n>1`, `tools` / `functions`, and unknown part types return 400.
 
 Response examples are in §14.
 
@@ -331,22 +273,13 @@ Response examples are in §14.
 
 `POST /v1/responses`
 
-- `input` is a string or an item list; items support `message` / `input_text` /
-  `input_image`; content parts accept the `text` / `image_url` aliases.
+- `input` is a string or an item list; items support `message` / `input_text` / `input_image`; content parts accept the `text` / `image_url` aliases.
 - At least one `input_image` is required; otherwise 400.
-- `previous_response_id`, `tools`, `function_call` / `function_call_output` /
-  `reasoning` items are not supported.
-- Non-streaming returns `object: "response"`, `output[]`, `output_text`, `usage`,
-  `ocr`.
-- Streaming events: `response.created`, `response.in_progress`,
-  `response.output_item.added`, `response.content_part.added`,
-  `response.output_text.delta`, `response.output_text.done`,
-  `response.content_part.done`, `response.output_item.done`,
-  `response.completed` (carrying `usage` and `ocr`).
+- `previous_response_id`, `tools`, `function_call` / `function_call_output` / `reasoning` items are not supported.
+- Non-streaming returns `object: "response"`, `output[]`, `output_text`, `usage`, `ocr`.
+- Streaming events: `response.created`, `response.in_progress`, `response.output_item.added`, `response.content_part.added`, `response.output_text.delta`, `response.output_text.done`, `response.content_part.done`, `response.output_item.done`, `response.completed` (carrying `usage` and `ocr`).
 
-`usage` must include `input_tokens_details.cached_tokens` /
-`cache_write_tokens` and `output_tokens_details.reasoning_tokens`, otherwise the official
-OpenAI SDK fails to parse it.
+`usage` must include `input_tokens_details.cached_tokens` / `cache_write_tokens` and `output_tokens_details.reasoning_tokens`, otherwise the official OpenAI SDK fails to parse it.
 
 ---
 
@@ -372,8 +305,7 @@ OpenAI SDK fails to parse it.
 ```
 
 - `image` and `images` may appear together; `images` comes first, `image` after it.
-- `images[]` elements may be strings or objects (`url` / `path` / `file` /
-  `file_url` / `data_url` / `base64` / `image_url` / `data`).
+- `images[]` elements may be strings or objects (`url` / `path` / `file` / `file_url` / `data_url` / `base64` / `image_url` / `data`).
 - The response is `ocr.result`, with an additional `created`.
 - No streaming.
 
@@ -395,10 +327,8 @@ One JSON call names several inputs, each with its own `id`, images and output fo
 ```
 
 - `requests` may also be written as `inputs` / `items`.
-- Each item supports `image` / `images`, `format` (text/json), and an `ocr` options
-  object; top-level `format` / `line_separator` / `include_*` provide defaults.
-- The response is HTTP 200 with `object: "ocr.batch"`; `results[]` corresponds
-  one-to-one with the input order:
+- Each item supports `image` / `images`, `format` (text/json), and an `ocr` options object; top-level `format` / `line_separator` / `include_*` provide defaults.
+- The response is HTTP 200 with `object: "ocr.batch"`; `results[]` corresponds one-to-one with the input order:
 
 ```json
 {
@@ -415,10 +345,8 @@ One JSON call names several inputs, each with its own `id`, images and output fo
 }
 ```
 
-- `continue_on_error=true` (default): a failed item does not affect later items; the
-  failed item gets `status: "error"` + `error`;
-- `continue_on_error=false`: after the first failure the remaining items get
-  `status: "skipped"`;
+- `continue_on_error=true` (default): a failed item does not affect later items; the failed item gets `status: "error"` + `error`;
+- `continue_on_error=false`: after the first failure the remaining items get `status: "skipped"`;
 - a duplicate `id` counts as an error for that item;
 - the whole batch occupies a single GPU slot; items run serially.
 
@@ -431,22 +359,16 @@ Supported:
 1. Data URL: `data:image/png;base64,....`;
 2. Bare base64 (standard or URL-safe);
 3. `http://` / `https://` URLs;
-4. Local paths: `/abs/path.png`, prefixes `./` / `../` / `~/`, and relative paths
-   carrying an image extension (`images/page.jpg`);
+4. Local paths: `/abs/path.png`, prefixes `./` / `../` / `~/`, and relative paths carrying an image extension (`images/page.jpg`);
 5. `file://` URLs (empty host or `localhost`).
 
 Rules:
 
 - `max_image_bytes` applies to the decoded byte size;
-- URL: ports 80/443 by default, private/loopback rejected, every redirect hop validated,
-  at most 4 hops, timeout `image_url_timeout_sec`;
-- local paths: `allow_local_image_paths` (default true); when `local_image_root` is
-  non-empty, the `resolve()`d path must lie inside that directory; relative paths are
-  relative to the root when one is set, otherwise relative to the process cwd;
-- local file missing / not a regular file -> 400 `image_not_found`; non-image content ->
-  400 `unsupported_image_type`;
-- by default local paths let the process read any readable file; public/multi-tenant
-  deployments must set `local_image_root` or disable local paths;
+- URL: ports 80/443 by default, private/loopback rejected, every redirect hop validated, at most 4 hops, timeout `image_url_timeout_sec`;
+- local paths: `allow_local_image_paths` (default true); when `local_image_root` is non-empty, the `resolve()`d path must lie inside that directory; relative paths are relative to the root when one is set, otherwise relative to the process cwd;
+- local file missing / not a regular file -> 400 `image_not_found`; non-image content -> 400 `unsupported_image_type`;
+- by default local paths let the process read any readable file; public/multi-tenant deployments must set `local_image_root` or disable local paths;
 - JPEG / PNG / WebP / BMP / TIFF / GIF are supported; a decode failure returns 400.
 
 ---
@@ -530,9 +452,7 @@ All of the following must be completed before publishing:
 | 12 | Package contents | No weights, no calibration data, no test images/caches; `.so` is the required minimal set |
 | 13 | Cleanup | Runtime caches, logs and `__pycache__` do not enter the package |
 
-Tests must run the `dist/` publish tree through `flashcli serve`, not the development
-directory. Remote debugging processes must hold the shared debug lock (for example
-`/debuglock/rsi.lock`) so they do not occupy the GPU at the same time as other jobs.
+Tests must run the `dist/` publish tree through `flashcli serve`, not the development directory. Remote debugging processes must hold the shared debug lock (for example `/debuglock/rsi.lock`) so they do not occupy the GPU at the same time as other jobs.
 
 ---
 

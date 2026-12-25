@@ -1,9 +1,8 @@
 # flashcli 文档
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
-本目录包含用户、集成方和维护者文档。先读根目录 [README](../README.zh-CN.md) 完成安装与
-`run`/`serve`；下表列出每个文档的受众与内容。
+本目录包含用户、集成方和维护者文档。先读根目录 [README](../README.zh-CN.md) 完成安装与 `run`/`serve`；下表列出每个文档的受众与内容。
 
 ## 文档清单
 
@@ -55,37 +54,12 @@
 | [runtime_matrix.zh-CN.md](runtime_matrix.zh-CN.md) | 维护者 | SM × CUDA × Python 发布矩阵 |
 | [archive/bundle_manifest_v3.zh-CN.md](archive/bundle_manifest_v3.zh-CN.md) | 历史 | 已归档的 v3 manifest 参考（非当前规范） |
 
-各 bundle 的命令、参数与构建文档：[`bundles/`](../bundles/README.zh-CN.md)。
-交付计划在 [`plans/`](plans/)；英文文档使用同名文件（去掉 `.zh-CN` 后缀）。
-详见 [documentation_standard.zh-CN.md](documentation_standard.zh-CN.md)。
+各 bundle 的命令、参数与构建文档：[`bundles/`](../bundles/README.zh-CN.md)。交付计划在 [`plans/`](plans/)；英文文档使用同名文件（去掉 `.zh-CN` 后缀）。详见 [documentation_standard.zh-CN.md](documentation_standard.zh-CN.md)。
 
 ## 阅读路径
 
-- **终端用户** —— 根 README（安装、`run`/`serve`）→
-  [cli_guide.zh-CN.md](cli_guide.zh-CN.md) → [FlashHub](https://flashhub.top)
-  上对应的 bundle 页面（ref、模型参数）→ [environment.zh-CN.md](environment.zh-CN.md)
-  （镜像与缓存位置）。
-- **本地服务用户** —— 根 README → [flashserver.zh-CN.md](flashserver.zh-CN.md)
-  （安装包、桌面客户端、API、启动参数）→ 集成时读 [openapi.yaml](../go/internal/server/openapi.yaml)。
-- **集成方** —— [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md)（ref）→
-  [openapi.yaml](../go/internal/server/openapi.yaml)（HTTP）→ [environment.zh-CN.md](environment.zh-CN.md)。
-- **bundle 作者** —— [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) →
-  [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) →
-  [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（LLM/音频/图像/视频 serve）→
-  适用时阅读对应分类规范（[LLM](bundle_llm_standard.zh-CN.md)、
-  [ASR](bundle_asr_standard.zh-CN.md)、
-  [TTS](bundle_tts_standard.zh-CN.md)、[OCR](bundle_ocr_standard.zh-CN.md)、
-  [音频分离](bundle_audio_separation_standard.zh-CN.md)、
-  [音频生成](bundle_audio_standard.zh-CN.md)、
-  [音乐生成](bundle_music_standard.zh-CN.md)、
-  [图像生成](bundle_image_standard.zh-CN.md)、
-  [视频生成](bundle_video_standard.zh-CN.md)、
-  [视频擦除](bundle_video_erase_standard.zh-CN.md)）→
-  [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md)。
-- **维护者 / 贡献者** —— [architecture.zh-CN.md](architecture.zh-CN.md) →
-  [module_layers.zh-CN.md](module_layers.zh-CN.md) →
-  [FlashHub 下载可靠性](plans/flashhub_download_reliability_plan.zh-CN.md) →
-  [testing_standard.zh-CN.md](testing_standard.zh-CN.md) →
-  [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md) →
-  [logging_standard.zh-CN.md](logging_standard.zh-CN.md) →
-  [../CONTRIBUTING.md](../CONTRIBUTING.md)。
+- **终端用户** —— 根 README（安装、`run`/`serve`）→ [cli_guide.zh-CN.md](cli_guide.zh-CN.md) → [FlashHub](https://flashhub.top) 上对应的 bundle 页面（ref、模型参数）→ [environment.zh-CN.md](environment.zh-CN.md)（镜像与缓存位置）。
+- **本地服务用户** —— 根 README → [flashserver.zh-CN.md](flashserver.zh-CN.md)（安装包、桌面客户端、API、启动参数）→ 集成时读 [openapi.yaml](../go/internal/server/openapi.yaml)。
+- **集成方** —— [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md)（ref）→ [openapi.yaml](../go/internal/server/openapi.yaml)（HTTP）→ [environment.zh-CN.md](environment.zh-CN.md)。
+- **bundle 作者** —— [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) → [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) → [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（LLM/音频/图像/视频 serve）→ 适用时阅读对应分类规范（[LLM](bundle_llm_standard.zh-CN.md)、[ASR](bundle_asr_standard.zh-CN.md)、[TTS](bundle_tts_standard.zh-CN.md)、[OCR](bundle_ocr_standard.zh-CN.md)、[音频分离](bundle_audio_separation_standard.zh-CN.md)、[音频生成](bundle_audio_standard.zh-CN.md)、[音乐生成](bundle_music_standard.zh-CN.md)、[图像生成](bundle_image_standard.zh-CN.md)、[视频生成](bundle_video_standard.zh-CN.md)、[视频擦除](bundle_video_erase_standard.zh-CN.md)）→ [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md)。
+- **维护者 / 贡献者** —— [architecture.zh-CN.md](architecture.zh-CN.md) → [module_layers.zh-CN.md](module_layers.zh-CN.md) → [FlashHub 下载可靠性](plans/flashhub_download_reliability_plan.zh-CN.md) → [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md) → [logging_standard.zh-CN.md](logging_standard.zh-CN.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md)。

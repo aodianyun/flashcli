@@ -1,6 +1,6 @@
 # pi05_libero_nexus — build & smoke test
 
-<p align="right"><strong>English</strong> · <a href="BUILD.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](BUILD.zh-CN.md)
 
 Maintainer workflow: build the FlashRT-Nexus native substrates, pack the v4 native-abi bundle, validate, and smoke `run` / `serve`.
 

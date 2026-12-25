@@ -1,14 +1,8 @@
 # Music generation bundle standard (`openai.music` jobs, format_version 4, engine mode)
 
-<p align="right"><strong>English</strong> · <a href="bundle_music_standard.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_music_standard.zh-CN.md)
 
-> **Category supplement.** The generic manifest, layout, entry, runtime, weights, and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only music-generation requirements.
->
-> **Host-owned serving behavior.** In engine mode the host owns the base routes (health, models), the five `/v1/music` routes, request parsing, authentication, the concurrency gate, and the error envelope. These are defined in [bundle_serve_protocols.md](bundle_serve_protocols.md) §3–§5.8.1. A bundle must not register any `/v1/music*` route; it implements only the five `ServeEngine` music job methods.
->
-> **You will generate code.** Any script-mode bundle, Gradio demo, or self-hosted HTTP layer you were given is a reference for model maths only. Discard it and generate only the engine-mode files described here.
->
-> **Scope.** Text-to-music models that produce songs or instrumentals from a style description and optional lyrics (for example MiniMax Music). Not in scope: sound effects and general audio (`openai.audios`, [bundle_audio_standard.md](bundle_audio_standard.md)) and text-to-speech (`openai.audio.speech`, [bundle_tts_standard.md](bundle_tts_standard.md)).
+> **Category supplement.** The generic manifest, layout, entry, runtime, weights, and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only music-generation requirements. > > **Host-owned serving behavior.** In engine mode the host owns the base routes (health, models), the five `/v1/music` routes, request parsing, authentication, the concurrency gate, and the error envelope. These are defined in [bundle_serve_protocols.md](bundle_serve_protocols.md) §3–§5.8.1. A bundle must not register any `/v1/music*` route; it implements only the five `ServeEngine` music job methods. > > **You will generate code.** Any script-mode bundle, Gradio demo, or self-hosted HTTP layer you were given is a reference for model maths only. Discard it and generate only the engine-mode files described here. > > **Scope.** Text-to-music models that produce songs or instrumentals from a style description and optional lyrics (for example MiniMax Music). Not in scope: sound effects and general audio (`openai.audios`, [bundle_audio_standard.md](bundle_audio_standard.md)) and text-to-speech (`openai.audio.speech`, [bundle_tts_standard.md](bundle_tts_standard.md)).
 
 This standard has the same job model, job store, and output encoding as [bundle_audio_standard.md](bundle_audio_standard.md); this page states only what differs. Read §1, §3, §4, and §7 of the audio standard first: every rule there applies with `audio` replaced by `music`. §8 is the authoritative checklist.
 

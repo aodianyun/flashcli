@@ -1,14 +1,8 @@
 # Video generation bundle standard (OpenAI-compatible `/v1/videos`, format_version 4, engine mode)
 
-<p align="right"><strong>English</strong> · <a href="bundle_video_standard.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_video_standard.zh-CN.md)
 
-> **Category supplement.** The generic manifest, layout, entry, runtime, weights, and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only video-generation requirements.
->
-> **Host-owned serving behavior.** In engine mode the host owns the base routes (health, models), the five `/v1/videos` routes, request parsing, authentication, the concurrency gate, and the error envelope. These are defined in [bundle_serve_protocols.md](bundle_serve_protocols.md) §3–§5.8. A bundle must not register any `/v1/videos*` route; it implements only the five `ServeEngine` video methods.
->
-> **You will generate code.** Any script-mode bundle, Gradio demo, or self-hosted HTTP layer you were given is a reference for model maths only. Discard it and generate only the engine-mode files described here.
->
-> **Scope.** Text-to-video and image-to-video models served through the standard OpenAI video job API. Mask-guided video editing (object/subtitle removal) is a different contract with custom routes: see [bundle_video_erase_standard.md](bundle_video_erase_standard.md).
+> **Category supplement.** The generic manifest, layout, entry, runtime, weights, and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only video-generation requirements. > > **Host-owned serving behavior.** In engine mode the host owns the base routes (health, models), the five `/v1/videos` routes, request parsing, authentication, the concurrency gate, and the error envelope. These are defined in [bundle_serve_protocols.md](bundle_serve_protocols.md) §3–§5.8. A bundle must not register any `/v1/videos*` route; it implements only the five `ServeEngine` video methods. > > **You will generate code.** Any script-mode bundle, Gradio demo, or self-hosted HTTP layer you were given is a reference for model maths only. Discard it and generate only the engine-mode files described here. > > **Scope.** Text-to-video and image-to-video models served through the standard OpenAI video job API. Mask-guided video editing (object/subtitle removal) is a different contract with custom routes: see [bundle_video_erase_standard.md](bundle_video_erase_standard.md).
 
 One bundle serves one video model through one execution implementation. §10 contains reference implementations; §11 is the authoritative checklist. If any text conflicts with §11, §11 wins.
 

@@ -17,7 +17,7 @@ import pytest
 from support.paths import ROOT
 
 
-def _runner():
+def _runner(*, require_environment: bool = False):
     spec = importlib.util.spec_from_file_location(
         "flashcli_test_runner_release_guard", ROOT / "scripts" / "test.py"
     )
@@ -25,6 +25,8 @@ def _runner():
     # dataclasses resolves string annotations through sys.modules.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    if not require_environment:
+        module._require_environment_evidence = lambda args, data: None
     return module
 
 

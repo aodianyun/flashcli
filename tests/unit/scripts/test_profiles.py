@@ -366,13 +366,27 @@ def test_gate_has_early_platform_compile_check() -> None:
     assert "early_compile" not in heavy
 
 
-def _test_runner():
+def _wsl_support():
+    if str(ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(ROOT / "scripts"))
+    spec = importlib.util.spec_from_file_location(
+        "flashcli_wsl_support", ROOT / "scripts" / "test_wsl_support.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _test_runner(*, require_environment: bool = False):
     spec = importlib.util.spec_from_file_location(
         "flashcli_test_runner", ROOT / "scripts" / "test.py"
     )
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    if not require_environment:
+        module._require_environment_evidence = lambda args, data: None
     return module
 
 
@@ -625,7 +639,7 @@ def test_step_entries_filter_host_arch() -> None:
 
 
 def test_release_refuses_host_runtime_and_daily_wsl_distros(monkeypatch) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     monkeypatch.delenv("FLASHCLI_ALLOW_HOST_WSL", raising=False)
     monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
     monkeypatch.setattr(
@@ -651,8 +665,8 @@ def test_release_refuses_host_runtime_and_daily_wsl_distros(monkeypatch) -> None
     assert runner.require_disposable_wsl() == runner.HOST_RUNTIME_WSL_DISTRO
 
 
-def test_test_wsl_root_defaults_to_the_data_drive(monkeypatch) -> None:
-    runner = _test_runner()
+def test_wsl_root_defaults_to_the_data_drive(monkeypatch) -> None:
+    runner = _wsl_support()
     monkeypatch.delenv("FLASHCLI_TEST_WSL_ROOT", raising=False)
     assert runner._test_wsl_root() == Path("D:/WSL")
     monkeypatch.setenv("FLASHCLI_TEST_WSL_ROOT", "D:/wsl-tests")
@@ -660,7 +674,7 @@ def test_test_wsl_root_defaults_to_the_data_drive(monkeypatch) -> None:
 
 
 def test_ensure_test_wsl_reuses_a_dedicated_distro(monkeypatch) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     monkeypatch.delenv("FLASHCLI_WSL_DISTRO", raising=False)
     monkeypatch.delenv("FLASHCLI_TEST_WSL_DISTRO", raising=False)
     monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
@@ -672,7 +686,7 @@ def test_ensure_test_wsl_reuses_a_dedicated_distro(monkeypatch) -> None:
 
 
 def test_ensure_test_wsl_rejects_missing_explicit_or_disabled_creation(monkeypatch) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
     monkeypatch.setattr(runner, "_wsl_distro_names", lambda exe: [])
     monkeypatch.setenv("FLASHCLI_WSL_DISTRO", "Ubuntu-99")
@@ -690,7 +704,7 @@ def test_ensure_test_wsl_rejects_missing_explicit_or_disabled_creation(monkeypat
 def test_ensure_test_wsl_clones_the_prepared_template_by_default(
     tmp_path, monkeypatch
 ) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     monkeypatch.delenv("FLASHCLI_WSL_DISTRO", raising=False)
     monkeypatch.delenv("FLASHCLI_TEST_WSL_DISTRO", raising=False)
     monkeypatch.delenv("FLASHCLI_TEST_WSL_DIR", raising=False)
@@ -719,7 +733,7 @@ def test_ensure_test_wsl_clones_the_prepared_template_by_default(
 
 
 def test_ensure_test_wsl_rolls_back_failed_post_import_setup(tmp_path, monkeypatch) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     monkeypatch.delenv("FLASHCLI_WSL_DISTRO", raising=False)
     monkeypatch.delenv("FLASHCLI_TEST_WSL_DISTRO", raising=False)
     monkeypatch.delenv("FLASHCLI_TEST_WSL_DIR", raising=False)
@@ -749,7 +763,7 @@ def test_ensure_test_wsl_rolls_back_failed_post_import_setup(tmp_path, monkeypat
 
 
 def test_package_wsl_uses_only_dedicated_disposable_22_04(monkeypatch) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     for key in (
         "FLASHCLI_LINUX_PACKAGE_WSL_DISTRO",
         "FLASHCLI_WSL_DISTRO",
@@ -786,7 +800,7 @@ def test_package_wsl_uses_only_dedicated_disposable_22_04(monkeypatch) -> None:
 
 
 def test_wsl_base_never_implicitly_selects_a_daily_distro(monkeypatch) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     names = "\ufeffCentOS8\r\nUbuntu-22.04\r\nUbuntu-24.04"
 
     class Result:
@@ -905,7 +919,7 @@ def test_desktop_scripts_do_not_hardcode_host_runtime_distro() -> None:
 
 
 def test_sanitize_cloned_distro_fails_closed(monkeypatch) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     calls: list[list[str]] = []
 
     def fake_run(argv, env, **kwargs):
@@ -922,36 +936,10 @@ def test_sanitize_cloned_distro_fails_closed(monkeypatch) -> None:
     assert "-e" in calls[0]
 
 
-def test_wsl_cleanup_terminates_distro_and_records_report(tmp_path, monkeypatch) -> None:
-    runner = _test_runner()
-    calls: list[list[str]] = []
-
-    def fake_run(argv, env, **kwargs):
-        calls.append([str(item) for item in argv])
-        return runner.StepResult(0, "", "", 0.1)
-
-    monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
-    monkeypatch.setattr(runner, "run_process", fake_run)
-    assert runner._cleanup_wsl_run("flashserver_test_ubuntu24") is True
-    assert calls == [["wsl.exe", "--terminate", "flashserver_test_ubuntu24"]]
-
-    reports = tmp_path / "reports"
-    reports.mkdir()
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    monkeypatch.setattr(runner, "REPORTS", reports)
-    monkeypatch.setattr(runner, "DIST", dist)
-    (reports / "gate-linux.json").write_text(
-        json.dumps({"profile": ["gate"], "ok": True}), encoding="utf-8"
-    )
-    runner._record_wsl_cleanup(["gate"], "flashserver_test_ubuntu24", True)
-    data = json.loads((reports / "gate-linux.json").read_text(encoding="utf-8"))
-    assert data["cleanup"]["status"] == "ok"
-    assert data["cleanup"]["distro"] == "flashserver_test_ubuntu24"
 
 
 def test_wsl_artifact_cache_checksum_validation(tmp_path, monkeypatch) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     artifact = tmp_path / "rootfs.tar.xz"
     artifact.write_bytes(b"content")
     sidecar = tmp_path / "rootfs.tar.xz.sha256"
@@ -964,7 +952,7 @@ def test_wsl_artifact_cache_checksum_validation(tmp_path, monkeypatch) -> None:
 
 
 def test_wsl_distro_version_uses_exec_and_strips_stdout(monkeypatch) -> None:
-    runner = _test_runner()
+    runner = _wsl_support()
     captured: list[list[str]] = []
 
     class Proc:

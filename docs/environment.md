@@ -1,10 +1,8 @@
 # Environment variables
 
-<p align="right"><strong>English</strong> · <a href="environment.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](environment.zh-CN.md)
 
-flashcli (the Go host) reads these variables for cache locations, FlashHub, GPU/native
-preflight, weight downloads, the bundle venv, and serve. Anything not listed here has
-**no effect**. Boolean flags: `1`, `true`, `yes`, `on` (case-insensitive).
+flashcli (the Go host) reads these variables for cache locations, FlashHub, GPU/native preflight, weight downloads, the bundle venv, and serve. Anything not listed here has **no effect**. Boolean flags: `1`, `true`, `yes`, `on` (case-insensitive).
 
 ## Paths and FlashHub
 
@@ -24,51 +22,17 @@ preflight, weight downloads, the bundle venv, and serve. Anything not listed her
 | `FLASHCLI_HARDWARE_VENDOR` / `_MODEL` / `_SERIAL` | unset | Optional raw DMI overrides for the device report. Windows-managed WSL setup injects the Windows host values; direct WSL/Linux reads `/sys/class/dmi/id`. Never exposed by the public API. |
 | `FLASHCLI_LICENSE_CODE` | unset | Optional fallback FlashHub License code included in the device report. A runtime `PATCH /api/v1/settings` override (desktop Settings) or a configured flashserver `license_code` (from `--license-code` or setup `--license-code`) takes precedence. Never sent in inference requests; only the loopback-only device diagnostics endpoint exposes the full report payload (the settings API returns only a masked tail). |
 | `FLASHCLI_GO_RELEASE_BASE` | unset | Overrides the release asset root for `install.sh` and `flashcli upgrade` (for example a local mirror or an acceptance HTTP server). It must contain `v<version>/<asset>` and `v<version>/sha256sums.txt`. |
-| `FLASHCLI_WSL_DISTRO` | unset → dedicated `flashserver_test_ubuntu24` (created/reused under `D:\WSL`) | Explicit disposable WSL distro for Windows gate/development `--with-wsl` runs. Unset lets the runner clone/reuse the prepared `Ubuntu-24.04` template into the disposable test distro; the test distro and template are reusable caches, never the host runtime distro `flashserver_ubuntu`. |
-| `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` | unset → dedicated disposable Ubuntu 22.04 test distro (never a daily-use `Ubuntu-22.04`) | Disposable Ubuntu 22.04 test distro for Linux package builds and install smoke in `install_smoke`; the runner verifies `VERSION_ID=22.04`, rejects user daily-use distros, and cleans up installed packages/services or unregisters the test distro after the run. |
+| `FLASHCLI_WSL_DISTRO` | unset → shared dedicated `flashserver_test_ubuntu24` under `D:\WSL` | Dedicated WSL test environment used by all `--with-wsl` profiles. `test_env_prepare.py --with-wsl` creates or reuses it; `test.py` only uses it and leaves it intact. Only explicit `test_env_prepare.py --with-wsl --clean` removes it. Never selects the host runtime distro. |
+| `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` | unset → shared dedicated Ubuntu 22.04 test environment | Ubuntu 22.04 environment for Linux package builds and install smoke. `test_env_check.py` verifies `VERSION_ID=22.04`; profiles reuse it until explicit `test_env_prepare.py --with-wsl --clean`. Never a daily-use distro. |
 | `FLASHCLI_WSL_USER` | `root` | WSL user for the delegated Linux run. Root is required for the mandatory native package install smoke; a custom user must be able to install packages and manage `flashserver`. |
 
-The `FLASHCLI_WSL_*` variables are read by the Windows test runner
-(`scripts/test.py`), not by the Go host.
+The `FLASHCLI_WSL_*` variables are read by the Windows test runner (`scripts/test.py`), not by the Go host.
 
-Test-harness variables are documented in
-[testing_standard.md](testing_standard.md) §5/§9 and
-[release_verification_standard.md](release_verification_standard.md) §3. In
-short: `FLASHCLI_TEST_WSL_ROOT` (reusable cache root, default `D:/WSL`),
-`FLASHCLI_TEST_WSL_SOURCE` (`auto|clone|rootfs`), `FLASHCLI_TEST_WSL_CREATE`,
-`FLASHCLI_TEST_WSL_RESET`, `FLASHCLI_TEST_WSL_ROOTFS`,
-`FLASHCLI_TEST_WSL_ROOTFS_SHA256`, `FLASHCLI_TEST_WSL_PACKAGE_DISTRO`,
-`FLASHCLI_TEST_WSL_INSTALLER_DISTRO`, `FLASHCLI_ACCEPTANCE_HOME` (reusable
-cache root, default `dist/cache/acceptance`), `FLASHCLI_SCHEDULER_HOME`
-(real-GPU scheduler acceptance home, default
-`<FLASHCLI_ACCEPTANCE_HOME>/scheduler`; checkouts under WSL `/mnt` default to
-`~/.flashcli/scheduler-acceptance` inside the distro's ext4 filesystem;
-forwarded into WSL gate runs),
-`FLASHCLI_ALLOW_HOST_WSL`, `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`,
-`FLASHCLI_ALLOW_HOST_DESKTOP`, `FLASHCLI_DISPOSABLE_HOST`, and
-`FLASHCLI_TEST_HEARTBEAT_S`. Reusable large
-resources (weights, prepared bundles/models, toolchains, rootfs/golden images)
-may be prepared in cache roots and copied/linked into a disposable environment;
-mutable state is reset per test/run and cleanup is mandatory on success,
-failure, and timeout. `FLASHCLI_ALLOW_HOST_*` overrides are explicit and
-audited as non-clean-evidence waivers, never valid release evidence.
-`FLASHCLI_DISPOSABLE_HOST=1` explicitly marks a dedicated Linux host/VM/container
-for Linux install smoke. Linux **package builds and install smoke** require the
-Ubuntu 22.04 baseline in a dedicated disposable 22.04 distro/VM; set
-`FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` (or
-`FLASHCLI_TEST_WSL_PACKAGE_DISTRO`) for `install_smoke` (verified as Ubuntu
-22.04) or run on a disposable Linux 22.04 host/snapshot.
+Test-harness variables are documented in [testing_standard.md](testing_standard.md) §5/§9 and [release_verification_standard.md](release_verification_standard.md) §3. In short: `FLASHCLI_TEST_WSL_ROOT` (reusable cache root, default `D:/WSL`), `FLASHCLI_TEST_WSL_SOURCE` (`auto|clone|rootfs`), `FLASHCLI_TEST_WSL_CREATE`, `FLASHCLI_TEST_WSL_RESET`, `FLASHCLI_TEST_WSL_ROOTFS`, `FLASHCLI_TEST_WSL_ROOTFS_SHA256`, `FLASHCLI_TEST_WSL_PACKAGE_DISTRO`, `FLASHCLI_TEST_WSL_INSTALLER_DISTRO`, `FLASHCLI_ACCEPTANCE_HOME` (reusable cache root, default `dist/cache/acceptance`), `FLASHCLI_SCHEDULER_HOME` (real-GPU scheduler acceptance home, default `<FLASHCLI_ACCEPTANCE_HOME>/scheduler`; checkouts under WSL `/mnt` default to `~/.flashcli/scheduler-acceptance` inside the distro's ext4 filesystem; forwarded into WSL gate runs), `FLASHCLI_ALLOW_HOST_WSL`, `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE`, `FLASHCLI_ALLOW_HOST_DESKTOP`, `FLASHCLI_DISPOSABLE_HOST`, and `FLASHCLI_TEST_HEARTBEAT_S`. Reusable large resources (weights, prepared bundles/models, toolchains, rootfs/golden images) may be prepared in cache roots. Test-owned mutable state is isolated and cleaned as required; the shared venv/WSL environment persists after success or failure and is removed only by explicit `test_env_prepare.py --clean`. `FLASHCLI_ALLOW_HOST_*` overrides are explicit and audited as non-clean-evidence waivers, never valid release evidence. `FLASHCLI_DISPOSABLE_HOST=1` explicitly marks a dedicated Linux host/VM/container for Linux install smoke. Linux **package builds and install smoke** require the Ubuntu 22.04 baseline in a dedicated disposable 22.04 distro/VM; set `FLASHCLI_LINUX_PACKAGE_WSL_DISTRO` (or `FLASHCLI_TEST_WSL_PACKAGE_DISTRO`) for `install_smoke` (verified as Ubuntu 22.04) or run on a disposable Linux 22.04 host/snapshot.
 
-Desktop test target variables: `FLASHCLI_DESKTOP_WSL_DISTRO` (dedicated
-disposable daemon distro) and `FLASHCLI_DESKTOP_WSL_HOME` (disposable daemon
-home/cache copy) are required by the `desktop` profile and manual UI scripts;
-`FLASHCLI_ALLOW_HOST_DESKTOP=1` is the explicit non-clean-evidence override.
+Desktop test target variables: `FLASHCLI_DESKTOP_WSL_DISTRO` (dedicated disposable daemon distro) and `FLASHCLI_DESKTOP_WSL_HOME` (disposable daemon home/cache copy) are required by the `desktop` profile and manual UI scripts; `FLASHCLI_ALLOW_HOST_DESKTOP=1` is the explicit non-clean-evidence override.
 
-`~/.flashcli` is the default standalone root: the binary lives in
-`<install-root>/bin/flashcli` (a managed PATH symlink points to it), while the
-data home defaults to the same root and can be set separately with `--home`.
-The install marker records both paths. A `--from-source` checkout lives under
-`~/.flashcli/src` unless overridden.
+`~/.flashcli` is the default standalone root: the binary lives in `<install-root>/bin/flashcli` (a managed PATH symlink points to it), while the data home defaults to the same root and can be set separately with `--home`. The install marker records both paths. A `--from-source` checkout lives under `~/.flashcli/src` unless overridden.
 
 ## GPU / native preflight
 
@@ -86,21 +50,9 @@ The install marker records both paths. A `--from-source` checkout lives under
 | `FLASHCLI_WEB_DIR` | unset | Serve `flashserver` console assets from this directory instead of the embedded copy (development/customization). |
 | `FLASHCLI_AUTO_INSTALL_SYSTEM` | `auto` | Install declared bundle system capabilities (`c-compiler`, `cxx-compiler`, `python-headers`) only as root; `never` disables. |
 
-`run`/`serve`/`pull`/`bundle sync` match the host accelerator against manifest `runtime` keys,
-verify the selected cell has native extension files (`.so` on Unix, `.pyd` on Windows), check
-host glibc/libstdc++ on Unix, and ensure CUDA userland (`libcublas`/`libcudart` on Unix; matching
-`cudart64_*`/`cublas64_*` DLLs discovered from the runtime cell, `torch/lib`, `nvidia/*/bin`
-(including architecture subdirectories such as `nvidia/cu13/bin/x86_64`), or `CUDA_PATH\bin` on
-Windows). AMD is detected on native Linux through `amd-smi`/`rocminfo`; AMD WSL
-and Windows AMD are not supported yet. `doctor --json` prints the detected
-`vendor`/`accel`/`runtime_tag` and the resulting `env_key`; on Windows it also resolves `py -3.x`
-when available. Windows `native-abi`/`native-exec` entries are deferred and fail closed.
+`run`/`serve`/`pull`/`bundle sync` match the host accelerator against manifest `runtime` keys, verify the selected cell has native extension files (`.so` on Unix, `.pyd` on Windows), check host glibc/libstdc++ on Unix, and ensure CUDA userland (`libcublas`/`libcudart` on Unix; matching `cudart64_*`/`cublas64_*` DLLs discovered from the runtime cell, `torch/lib`, `nvidia/*/bin` (including architecture subdirectories such as `nvidia/cu13/bin/x86_64`), or `CUDA_PATH\bin` on Windows). AMD is detected on native Linux through `amd-smi`/`rocminfo`; AMD WSL and Windows AMD are not supported yet. `doctor --json` prints the detected `vendor`/`accel`/`runtime_tag` and the resulting `env_key`; on Windows it also resolves `py -3.x` when available. Windows `native-abi`/`native-exec` entries are deferred and fail closed.
 
-For native bundles, host ABI checks parse the ELF `.gnu.version_r` section
-in-process. `readelf`/`objdump`/`binutils` are not required, and the ABI check
-itself never runs `apt-get` (so clock drift or a restricted package index cannot
-block preload). `FLASHCLI_AUTO_INSTALL_SYSTEM` still governs installation of
-bundle-declared build capabilities such as a C/C++ compiler.
+For native bundles, host ABI checks parse the ELF `.gnu.version_r` section in-process. `readelf`/`objdump`/`binutils` are not required, and the ABI check itself never runs `apt-get` (so clock drift or a restricted package index cannot block preload). `FLASHCLI_AUTO_INSTALL_SYSTEM` still governs installation of bundle-declared build capabilities such as a C/C++ compiler.
 
 ## Weight downloads
 
@@ -141,9 +93,7 @@ All sources:
 
 ### Download accelerator (m314dl)
 
-Large files can be fetched through [m314dl](https://github.com/m314dev/m314dl)
-(MIT), whose adaptive 4 MiB ranges and 4–64 range connections are faster on
-some CDNs than a fixed worker pool. It is optional and never required:
+Large files can be fetched through [m314dl](https://github.com/m314dev/m314dl) (MIT), whose adaptive 4 MiB ranges and 4–64 range connections are faster on some CDNs than a fixed worker pool. It is optional and never required:
 
 ```text
 FLASHCLI_M314DL_BIN
@@ -154,18 +104,9 @@ FLASHCLI_M314DL_BIN
 → built-in downloader
 ```
 
-The host starts `m314dl -rpc` on a loopback port with a random token, submits
-one job per file (`POST /add`), polls `GET /jobs` for progress, reads the full
-log from `GET /jobs/{id}` on failure, and stops the job on cancellation. The
-output stays in the usual `.incomplete` file, so a cancelled run resumes with
-m314dl and a failed run resumes with the built-in downloader. Every failure
-falls back to the built-in downloader for that file.
+The host starts `m314dl -rpc` on a loopback port with a random token, submits one job per file (`POST /add`), polls `GET /jobs` for progress, reads the full log from `GET /jobs/{id}` on failure, and stops the job on cancellation. The output stays in the usual `.incomplete` file, so a cancelled run resumes with m314dl and a failed run resumes with the built-in downloader. Every failure falls back to the built-in downloader for that file.
 
-m314dl is **not shipped** with flashcli. Provisioning is pinned to a version,
-verified against the SHA-256 table in `go/internal/m314dl/m314dl.go` (or the
-release `checksums.txt` for an unknown version), and cached offline. Maintainers
-mirror a release with `bash scripts/mirror_m314dl.sh --upload` (Gitee tag
-`tools-m314dl-v<version>` in the dedicated `aodiansoft/flashcli-tools` repo).
+m314dl is **not shipped** with flashcli. Provisioning is pinned to a version, verified against the SHA-256 table in `go/internal/m314dl/m314dl.go` (or the release `checksums.txt` for an unknown version), and cached offline. Maintainers mirror a release with `bash scripts/mirror_m314dl.sh --upload` (Gitee tag `tools-m314dl-v<version>` in the dedicated `aodiansoft/flashcli-tools` repo).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -201,12 +142,7 @@ uv installer (Python bundle venvs; uv is **not** shipped, provisioned on demand)
 | `UV_LINK_MODE` | `hardlink` (Unix) | uv link mode; keep hardlinks to avoid duplicating torch/CUDA. The host does not force `hardlink` on Windows (cross-volume/ACL fallback). |
 | `UV_INDEX_URL` | `PIP_INDEX_URL` | PyPI index for uv (derived from `PIP_INDEX_URL` when unset). |
 
-Provisioning prefers the configured PyPI index (wheel: `manylinux` on Linux, `win_amd64`/`win_arm64`
-on Windows) and falls back to the GitHub release tarball (Linux) or zip (Windows).
-Provisioned uv lives in `$FLASHCLI_HOME/tools/uv/<version>/uv` (or `uv.exe` on Windows);
-`flashcli cache clean` removes the whole
-shared-cache group (downloads, base Python, and provisioned uv);
-`flashcli cache prune` prunes unused cache entries.
+Provisioning prefers the configured PyPI index (wheel: `manylinux` on Linux, `win_amd64`/`win_arm64` on Windows) and falls back to the GitHub release tarball (Linux) or zip (Windows). Provisioned uv lives in `$FLASHCLI_HOME/tools/uv/<version>/uv` (or `uv.exe` on Windows); `flashcli cache clean` removes the whole shared-cache group (downloads, base Python, and provisioned uv); `flashcli cache prune` prunes unused cache entries.
 
 Standalone Python provisioning (when the bundle `python_abi` is missing):
 
@@ -220,14 +156,7 @@ Standalone Python provisioning (when the bundle `python_abi` is missing):
 | `FLASHCLI_PYTHON_STANDALONE_GITHUB_API` | `https://api.github.com` | Upstream release API. |
 | `FLASHCLI_PYTHON_STANDALONE_GITHUB_REPO` | `astral-sh/python-build-standalone` | Upstream release repository. |
 
-Resolution order for a bundle's `python_abi`:
-`FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin` (Windows:
-`$FLASHCLI_HOME/python/<3.x>/python.exe`) → matching `python3.12` on `PATH` (Windows also
-resolves the `py -3.x` launcher and `python.exe`) → `FLASHCLI_BASE_PYTHON` → auto-install from the **Gitee
-tools mirror then GitHub** (mirrors on) or **GitHub then the Gitee tools
-mirror** (mirrors off), verified with SHA256SUMS. A system interpreter of the
-exact minor version avoids the download entirely; Ubuntu 24.04 normally
-satisfies `python_abi=312`.
+Resolution order for a bundle's `python_abi`: `FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME/python/<3.x>/bin` (Windows: `$FLASHCLI_HOME/python/<3.x>/python.exe`) → matching `python3.12` on `PATH` (Windows also resolves the `py -3.x` launcher and `python.exe`) → `FLASHCLI_BASE_PYTHON` → auto-install from the **Gitee tools mirror then GitHub** (mirrors on) or **GitHub then the Gitee tools mirror** (mirrors off), verified with SHA256SUMS. A system interpreter of the exact minor version avoids the download entirely; Ubuntu 24.04 normally satisfies `python_abi=312`.
 
 ## Behavior and upgrade
 
@@ -246,12 +175,7 @@ satisfies `python_abi=312`.
 
 ## Mirrors (China-friendly)
 
-`install.sh --mirror` and the Windows/Linux FlashServer setup write
-`~/.flashcli/mirror.env` by default; the Go host loads it at startup
-(`mirror.Apply`), so it applies to bundle venv pip, HF weight downloads,
-multi-source weight selection when `FLASHCLI_WEIGHTS_SOURCE=auto` (on prefers
-ModelScope, off prefers Hugging Face), and GitHub downloads. The desktop toggle
-rewrites/removes the same file.
+`install.sh --mirror` and the Windows/Linux FlashServer setup write `~/.flashcli/mirror.env` by default; the Go host loads it at startup (`mirror.Apply`), so it applies to bundle venv pip, HF weight downloads, multi-source weight selection when `FLASHCLI_WEIGHTS_SOURCE=auto` (on prefers ModelScope, off prefers Hugging Face), and GitHub downloads. The desktop toggle rewrites/removes the same file.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -263,22 +187,13 @@ rewrites/removes the same file.
 | `FLASHCLI_GIT_PROXY` | (unset) | GitHub proxy prefix; `--mirror` defaults to `https://gh-proxy.com/`; `0` disables. |
 | `FLASHCLI_PREFER_HF_MIRROR` | `0` | Prefer hf-mirror before official Hub. |
 
-`~/.flashcli/mirror.env` (written by `--mirror`): `FLASHCLI_USE_MIRROR=1`,
-`PIP_INDEX_URL`, `PIP_TRUSTED_HOST`, `HF_ENDPOINT`, `FLASHCLI_PREFER_HF_MIRROR=1`,
-`FLASHCLI_GIT_PROXY`. PyTorch wheels resolve to
-`https://mirror.sjtu.edu.cn/pytorch-wheels/<cu>/` in mirror mode (else
-`download.pytorch.org/whl`). The mirror must expose a PEP 503 index (project
-pages like `/cu128/torch/`); Aliyun's flat `pytorch-wheels` listing is not
-usable as `pip --index-url`.
+`~/.flashcli/mirror.env` (written by `--mirror`): `FLASHCLI_USE_MIRROR=1`, `PIP_INDEX_URL`, `PIP_TRUSTED_HOST`, `HF_ENDPOINT`, `FLASHCLI_PREFER_HF_MIRROR=1`, `FLASHCLI_GIT_PROXY`. PyTorch wheels resolve to `https://mirror.sjtu.edu.cn/pytorch-wheels/<cu>/` in mirror mode (else `download.pytorch.org/whl`). The mirror must expose a PEP 503 index (project pages like `/cu128/torch/`); Aliyun's flat `pytorch-wheels` listing is not usable as `pip --index-url`.
 
-Installer flags: `--mirror` / `--gitee` (also Gitee source), `--pip-mirror NAME`
-(`tuna|aliyun|tencent|ustc|huawei|pypi`), `--pip-probe` (benchmark PyPI mirrors),
-`--no-mirror` / `--global` (disable), `--github` (GitHub source).
+Installer flags: `--mirror` / `--gitee` (also Gitee source), `--pip-mirror NAME` (`tuna|aliyun|tencent|ustc|huawei|pypi`), `--pip-probe` (benchmark PyPI mirrors), `--no-mirror` / `--global` (disable), `--github` (GitHub source).
 
 ## Bundle entry environment variables (engine / script)
 
-Injected in the **bundle venv infer process** before the entry runs. Third-party entries should
-rely only on the names below; other `FLASHCLI_*` values are internal.
+Injected in the **bundle venv infer process** before the entry runs. Third-party entries should rely only on the names below; other `FLASHCLI_*` values are internal.
 
 ### Script mode (`entry.*.mode: "script"`)
 
@@ -304,20 +219,7 @@ Engine mode does **not** set `FLASHCLI_CHECKPOINT` (weights are passed to `RunEn
 
 ### Runtime cache (conditional manifest block)
 
-When `defaults.runtime_cache` (v4 only) declares `capacity_bytes`, the host
-creates `$FLASHCLI_MODELS_DIR/derived/<bundle-cache-key>/` per bundle
-ref/version and injects it as `FLASHCLI_CACHE_DIR`. Only rebuildable
-model-derived preprocessing artifacts belong there (never generated outputs or
-persistent job stores); the bundle owns all internal files and cleanup, MUST
-skip regeneration on a valid cache hit, and MUST persist reusable startup
-artifacts when it declares the block ([bundle_publish_standard.md](bundle_publish_standard.md) §4.7). The host
-only measures its size, checks free space for
-`max(0, capacity_bytes - current_bytes)` at admission, and reports
-`over_capacity` as a warning when actual usage exceeds the budget (never as a
-rejection or automatic eviction). `native-exec` gets the same env vars and
-`{cache_dir}`/`{cache_capacity_bytes}` placeholders in command args and
-`native.env`; `native-abi` gets `{cache_dir}`/`{cache_capacity_bytes}` in config.
-See [bundle_publish_standard.md](bundle_publish_standard.md) §3.4.3.
+When `defaults.runtime_cache` (v4 only) declares `capacity_bytes`, the host creates `$FLASHCLI_MODELS_DIR/derived/<bundle-cache-key>/` per bundle ref/version and injects it as `FLASHCLI_CACHE_DIR`. Only rebuildable model-derived preprocessing artifacts belong there (never generated outputs or persistent job stores); the bundle owns all internal files and cleanup, MUST skip regeneration on a valid cache hit, and MUST persist reusable startup artifacts when it declares the block ([bundle_publish_standard.md](bundle_publish_standard.md) §4.7). The host only measures its size, checks free space for `max(0, capacity_bytes - current_bytes)` at admission, and reports `over_capacity` as a warning when actual usage exceeds the budget (never as a rejection or automatic eviction). `native-exec` gets the same env vars and `{cache_dir}`/`{cache_capacity_bytes}` placeholders in command args and `native.env`; `native-abi` gets `{cache_dir}`/`{cache_capacity_bytes}` in config. See [bundle_publish_standard.md](bundle_publish_standard.md) §3.4.3.
 
 ## Infer / serve (bundle venv)
 

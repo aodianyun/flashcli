@@ -1,12 +1,12 @@
 # Bundle 构建与发布指南
 
-<p align="right"><a href="bundle_builder_guide.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_builder_guide.md) · **简体中文**
 
 > **维护者文档。** 入口：[CONTRIBUTING.md](../CONTRIBUTING.md)；文档索引：[docs/README.zh-CN.md](README.zh-CN.md)。
 
 面向 **Model Bundle 维护者（内部）**：环境安装、本地开发、矩阵编译、打包校验、FlashHub 上传与 ref 文档更新。
 
-**对外 Bundle 发布标准**（manifest / entry / `.so` / FlashHub 目录，不含脚本）→ **[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)**  
+**对外 Bundle 发布标准**（manifest / entry / `.so` / FlashHub 目录，不含脚本）→ **[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)**
 
 格式摘要见 [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md)；终端用户命令见各 bundle 的 `README.zh-CN.md`；构建流程见 `BUILD.zh-CN.md`。
 
@@ -46,11 +46,7 @@ from flashcli_bundle.preset import Preset
 - **OS**：Linux x86_64
 - **Docker + NVIDIA Container Toolkit**（矩阵发布默认走容器）
 - **Go ≥ 1.24**（主机 CLI）；bundle venv 按 manifest 的 `python_abi` 固定
-- **Windows CLI / Windows Python bundle**：release 发布 `flashcli-windows-amd64.exe`；Windows
-  Python bundle 使用 `...-windows-x86_64-py{PY}` cell、`.pyd` 扩展和
-  `venv\Scripts\python.exe`。现有 `bundles/` 仍保持 Linux-only 和原有 POSIX shell 构建脚本；
-  本交付不计划仓库内专用 Windows bundle 示例/MSVC 构建流程，但共享 pack/manifest 工具接受
-  Windows cell。
+- **Windows CLI / Windows Python bundle**：release 发布 `flashcli-windows-amd64.exe`；Windows Python bundle 使用 `...-windows-x86_64-py{PY}` cell、`.pyd` 扩展和 `venv\Scripts\python.exe`。现有 `bundles/` 仍保持 Linux-only 和原有 POSIX shell 构建脚本；本交付不计划仓库内专用 Windows bundle 示例/MSVC 构建流程，但共享 pack/manifest 工具接受 Windows cell。
 
 ### 国内 / 受限网络（推荐）
 
@@ -185,10 +181,7 @@ export FLASHRT_REPO=/path/to/FlashRT   # 或省略，由脚本 clone
 bash bundles/pi05_libero/build.sh --repo-root "$FLASHRT_REPO" -j "$(nproc)"
 ```
 
-**做什么**：`_bundle_build.sh` 调 FlashRT cmake，把 native `.so` 和 `flash_rt/` staging 到声明的 environment runtime 目录。
-现有 bundle 构建脚本仅支持 Linux/POSIX shell；本交付不计划仓库内专用 Windows bundle 示例，但共享
-辅助脚本接受 `windows` OS 段和 `.pyd` 制品，需在 Windows 上用 MSVC/clang-cl 构建
-（不能用 WSL/Linux 交叉生成）。
+**做什么**：`_bundle_build.sh` 调 FlashRT cmake，把 native `.so` 和 `flash_rt/` staging 到声明的 environment runtime 目录。现有 bundle 构建脚本仅支持 Linux/POSIX shell；本交付不计划仓库内专用 Windows bundle 示例，但共享辅助脚本接受 `windows` OS 段和 `.pyd` 制品，需在 Windows 上用 MSVC/clang-cl 构建（不能用 WSL/Linux 交叉生成）。
 
 **仅原生** bundle：构建 Python-free 的 C 库（如 FA2 raw → `flashrt_exec`/producer → Nexus），stage 到 `runtime/<runtime-dir>/substrate/`。
 
@@ -215,8 +208,7 @@ flashcli run "$BUNDLE" \
 flashcli run "$BUNDLE" --help    # 查看 manifest run_options
 ```
 
-**做什么**：主机 CLI sync → 建 bundle venv（按 manifest 的 `python_abi`）→ 装 torch + **flashcli-bundle** → re-exec → 执行你的 `run.py`。
-Windows 上解释器为 `venv\Scripts\python.exe`；`native-exec`/`native-abi` 在 Windows 上 fail closed。
+**做什么**：主机 CLI sync → 建 bundle venv（按 manifest 的 `python_abi`）→ 装 torch + **flashcli-bundle** → re-exec → 执行你的 `run.py`。Windows 上解释器为 `venv\Scripts\python.exe`；`native-exec`/`native-abi` 在 Windows 上 fail closed。
 
 v4 serve 本地测：
 
@@ -257,8 +249,7 @@ bash scripts/release_bundle.sh --bundle higgs_audio --clean
 bash scripts/release_bundle.sh --bundle pi05_libero --matrix --clean
 ```
 
-`--clean`：删除 `lib/`、`dist/`、`.build-matrix/` 等，避免脏缓存。`pack.sh` 也支持 `--all-envs` / `--verify-matrix` 做完整矩阵打包，
-并可用 `--os-name windows --arch x86_64` 校验 Windows `.pyd` cell。矩阵校验按 manifest 声明的 runtime 路径进行，传统根 `runtime/<env-key>/` 和 per-environment 根目录都支持。
+`--clean`：删除 `lib/`、`dist/`、`.build-matrix/` 等，避免脏缓存。`pack.sh` 也支持 `--all-envs` / `--verify-matrix` 做完整矩阵打包，并可用 `--os-name windows --arch x86_64` 校验 Windows `.pyd` cell。矩阵校验按 manifest 声明的 runtime 路径进行，传统根 `runtime/<env-key>/` 和 per-environment 根目录都支持。
 
 ### 后台跑 + 看日志
 

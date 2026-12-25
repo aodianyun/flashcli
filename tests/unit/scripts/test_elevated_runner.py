@@ -135,7 +135,7 @@ def test_admin_requirement_is_declared_on_only_the_two_windows_steps() -> None:
     ]
     runner = (ROOT / "scripts" / "test.py").read_text(encoding="utf-8")
     assert "should_delegate_to_elevated_worker" not in runner
-    assert "--stop-broker" in runner
+    assert "--stop-broker" not in runner
     assert "submit_workflow(" in runner
 
 

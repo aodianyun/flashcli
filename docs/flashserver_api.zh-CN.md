@@ -1,10 +1,8 @@
 # flashserver 对外 HTTP API（OpenAI 兼容）
 
-<p align="right"><a href="flashserver_api.md">English</a> · <strong>简体中文</strong></p>
+[English](flashserver_api.md) · **简体中文**
 
-> 适用版本：`1.2.5.20261224`
-> 适用对象：通过 HTTP 调用 flashserver 的应用、SDK、桌面端与运维脚本。  
-> 权威契约：[`go/internal/server/openapi.yaml`](../go/internal/server/openapi.yaml)。服务运行时在 `/openapi.yaml` 提供该文件，在 `/docs` 提供内嵌 Swagger UI；`info.version` 始终等于正在运行的 flashserver 版本。
+> 适用版本：`1.2.5.20261224` > 适用对象：通过 HTTP 调用 flashserver 的应用、SDK、桌面端与运维脚本。> 权威契约：[`go/internal/server/openapi.yaml`](../go/internal/server/openapi.yaml)。服务运行时在 `/openapi.yaml` 提供该文件，在 `/docs` 提供内嵌 Swagger UI；`info.version` 始终等于正在运行的 flashserver 版本。
 
 本文档把 flashserver 的**全部对外 HTTP 接口**汇总到一处：
 
@@ -46,8 +44,7 @@ flashserver 是本地单用户模型调度守护进程。**默认接口地址**�
 http://127.0.0.1:8790/v1
 ```
 
-管理 API 使用相同主机和端口下的 `http://127.0.0.1:8790/api/v1`。
-Windows 安装器可能选择其他端口；端口记录在 `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`。
+管理 API 使用相同主机和端口下的 `http://127.0.0.1:8790/api/v1`。Windows 安装器可能选择其他端口；端口记录在 `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`。
 
 同一个端口提供两个命名空间：
 
@@ -607,8 +604,7 @@ Capability：`openai.audio.speech`。JSON body。
 
 ### 4.8 图像
 
-三个路由都由 host 拥有并按 capability 门控；bundle 实现
-`ServeEngine.generate_images()`，不得注册任何 `/v1/images*` 路由。
+三个路由都由 host 拥有并按 capability 门控；bundle 实现 `ServeEngine.generate_images()`，不得注册任何 `/v1/images*` 路由。
 
 | 方法 | 路径 | Body | Capability |
 |---|---|---|---|
@@ -630,10 +626,7 @@ Capability：`openai.audio.speech`。JSON body。
 | `image` / `image[]` | `edits`/`variations` 必填 | — | multipart 文件部分，按顺序 |
 | `mask` | 否 | — | multipart 文件；带 alpha 的 PNG，透明像素为需重绘区域；仅 `edits` |
 
-`extras` 标准扩展键：`negative_prompt`、`seed`、`num_inference_steps`、
-`guidance_scale`、`strength`（仅 `edits`）、`output_format`（`png`/`jpeg`/`webp`）、
-`output_compression`、`user`。未知键返回 `400 unsupported parameter: <key>`；
-`null` 视为未提供。
+`extras` 标准扩展键：`negative_prompt`、`seed`、`num_inference_steps`、`guidance_scale`、`strength`（仅 `edits`）、`output_format`（`png`/`jpeg`/`webp`）、`output_compression`、`user`。未知键返回 `400 unsupported parameter: <key>`；`null` 视为未提供。
 
 响应：
 
@@ -645,19 +638,15 @@ Capability：`openai.audio.speech`。JSON body。
 }
 ```
 
-`url` 是 `data:image/...;base64,...` URI；`b64_json` 携带同样的字节但不含
-data URI 前缀。`data` 恰好 `n` 项，按请求顺序排列；`usage` 为 `{}`。
+`url` 是 `data:image/...;base64,...` URI；`b64_json` 携带同样的字节但不含 data URI 前缀。`data` 恰好 `n` 项，按请求顺序排列；`usage` 为 `{}`。
 
-错误：字段/扩展无效或不受支持 → `400`（`invalid_request_error`）；输入图像或
-mask 超过 20 MiB → `413 request_too_large`；推理槽位忙 → `429`
-（`rate_limit_error`，`Retry-After: 5`）；其他 bundle 失败 → `500`。
+错误：字段/扩展无效或不受支持 → `400`（`invalid_request_error`）；输入图像或 mask 超过 20 MiB → `413 request_too_large`；推理槽位忙 → `429`（`rate_limit_error`，`Retry-After: 5`）；其他 bundle 失败 → `500`。
 
 ---
 
 ### 4.9 视频
 
-Capability：`openai.videos`。路由由 host 拥有；bundle 实现
-`create_video` / `list_videos` / `get_video` / `delete_video` / `download_video`。
+Capability：`openai.videos`。路由由 host 拥有；bundle 实现 `create_video` / `list_videos` / `get_video` / `delete_video` / `download_video`。
 
 | 方法 | 路径 | 模型选择 | 说明 |
 |---|---|---|---|
@@ -677,8 +666,7 @@ Capability：`openai.videos`。路由由 host 拥有；bundle 实现
 | `size` | `<width>x<height>`；必须在 bundle 支持集合中 |
 | `input_reference` | multipart 文件 → bytes。JSON `extras.input_reference` 接受 `data:` URL、裸 base64 或 `{"image_url": "<data URL>"}`；远程 URL 和本地路径被拒绝（`400`） |
 
-标准扩展键：`negative_prompt`、`seed`、`num_inference_steps`、`guidance_scale`、
-`fps`。未知键 → `400`。
+标准扩展键：`negative_prompt`、`seed`、`num_inference_steps`、`guidance_scale`、`fps`。未知键 → `400`。
 
 任务对象（也是 `GET /v1/videos` 的每个元素）：
 
@@ -707,9 +695,7 @@ Capability：`openai.videos`。路由由 host 拥有；bundle 实现
 - `GET /v1/videos/{id}/content` 忽略 `?variant=`，始终返回 `video/mp4`。
 - 对 `in_progress` 任务执行 `DELETE` 返回 `deleted:false`，不删除任务。
 
-错误：字段无效 → `400`；参考图过大 → `413 request_too_large`；任务未知/过期 →
-`404`；推理槽位忙 → `429`（`rate_limit_error`，`Retry-After: 5`）；其他 bundle
-失败 → `500`。
+错误：字段无效 → `400`；参考图过大 → `413 request_too_large`；任务未知/过期 → `404`；推理槽位忙 → `429`（`rate_limit_error`，`Retry-After: 5`）；其他 bundle 失败 → `500`。
 
 ---
 
@@ -1198,8 +1184,7 @@ TTS bundle 声明 `openai.audio.speech`，由 host 提供标准路由 `/v1/audio
 
 #### 错误
 
-宿主统一渲染 OpenAI 错误信封 `{"error": {message, type, param, code}}`；bundle 只抛出
-`400`/`413`。
+宿主统一渲染 OpenAI 错误信封 `{"error": {message, type, param, code}}`；bundle 只抛出 `400`/`413`。
 
 | 情况 | HTTP | `code` / `param` |
 |---|---|---|
@@ -1214,8 +1199,7 @@ TTS bundle 声明 `openai.audio.speech`，由 host 提供标准路由 `/v1/audio
 | 请求体无法解析 | 400 | `code: null`、`param: null`（宿主产生；TTS 引擎永不返回 `422`） |
 | bundle 之前的模型解析失败 | 422 | `model_not_resolvable`（宿主产生；见 §8.1） |
 
-`429 rate_limit_error` 是宿主的推理槽位门控；`401`、`404 model_not_found` 和 `500`
-信封同样由宿主产生。
+`429 rate_limit_error` 是宿主的推理槽位门控；`401`、`404 model_not_found` 和 `500` 信封同样由宿主产生。
 
 #### 示例
 
@@ -1958,8 +1942,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 - `preload`：`absent` / `preloading` / `preloaded` / `unloading`（磁盘状态）。
 - `resident`：`stopped` / `starting` / `ready` / `busy` / `draining` / `stopping`（调度器状态）。
 - `capabilities`：当前主机所选 runtime cell 生效的 host 推理路由。`null` 表示 script/native 或未知；`[]` 表示显式关闭 host 推理路由。
-- `loaded[]` 列出 resident 实例（`model`、`state`、`endpoint`、`pid`、
-  `loaded_at`、`capabilities`）；`GET /api/v1/ws` 使用同一份增强视图。
+- `loaded[]` 列出 resident 实例（`model`、`state`、`endpoint`、`pid`、`loaded_at`、`capabilities`）；`GET /api/v1/ws` 使用同一份增强视图。
 
 ### 7.3 preload
 
@@ -1983,11 +1966,7 @@ Content-Type: application/json
 | `refresh` | 跳过别名缓存重新解析 `namespace/model`；对本地开发 bundle 路径无效 |
 | `repo` | 可选的高级解析提示，用于模型有多个发布时；从不属于身份或缓存键。也接受 `X-Flashcli-Repo` 头 |
 
-本地优先：带版本 id 使用精确缓存版本，不带版本使用最新缓存版本（不完整时修复），
-只有未命中才询问 FlashHub。准入先读取 bundle manifest，因此 VRAM/RAM/GPU 数量
-要求会在大下载前被拒绝。
-解析后的别名会跨重启保留，只有 `refresh=true`、设备变化、删除别名文件，或 unload/clean
-相关缓存 ref 时才重新解析。
+本地优先：带版本 id 使用精确缓存版本，不带版本使用最新缓存版本（不完整时修复），只有未命中才询问 FlashHub。准入先读取 bundle manifest，因此 VRAM/RAM/GPU 数量要求会在大下载前被拒绝。解析后的别名会跨重启保留，只有 `refresh=true`、设备变化、删除别名文件，或 unload/clean 相关缓存 ref 时才重新解析。
 
 响应：
 
@@ -2021,8 +2000,7 @@ POST /api/v1/models/unload
 - `wait_seconds > 0`：等待租约和 serve host 后台工作排空；超时仍 `409`。
 - `force: true`：停止进程、取消 active 请求（preload 中则取消任务）后删除。
 - 共享 bundle/权重/运行时在仍有其他缓存 bundle ref 引用时保留；该 ref 的派生运行时缓存按 ref/版本隔离，随该 ref 一起删除。
-- 本地优先：ref 来自缓存标记/别名（以及待处理的 preload 意图），不询问 FlashHub；无版本 id 跟随当前路由的 ref。
-  指向已删除 ref 的别名会被丢弃。
+- 本地优先：ref 来自缓存标记/别名（以及待处理的 preload 意图），不询问 FlashHub；无版本 id 跟随当前路由的 ref。指向已删除 ref 的别名会被丢弃。
 - 同步返回：
 
 ```json
@@ -2049,21 +2027,14 @@ POST /api/v1/models/clean
 {"models": ["thinkingmachines/Inkling-2-Mini", "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B:1.0.0"]}
 ```
 
-- 可选 `parts` 选择清理子集（默认 `all`，或 `runtime_cache`）；
-  `{"models":["..."],"parts":["runtime_cache"]}` 只删除派生运行时缓存，保留 bundle/权重/runtime。非法 parts 返回 `400`。
+- 可选 `parts` 选择清理子集（默认 `all`，或 `runtime_cache`）；`{"models":["..."],"parts":["runtime_cache"]}` 只删除派生运行时缓存，保留 bundle/权重/runtime。非法 parts 返回 `400`。
 - 带版本的 id 删除该身份；不带版本的 id 删除该模型名的所有缓存版本。每个请求最多 100 个 id。
 - resident、busy、preloading 的 ref 跳过（包括 `parts: ["runtime_cache"]`）；该身份的其他 ref/标记仍会被修复。
 - 默认删除 bundle、权重、runtime 和派生运行时缓存。共享权重/运行时在仍有其他缓存 bundle ref 引用时保留；该 ref 的派生运行时缓存按 ref/版本隔离，随该 ref 一起删除。
-- 指向已删除 ref 的别名会被丢弃；查找本地优先，不调用 FlashHub。每个结果携带请求的 model id；
-  不返回解析后的 ref 或 `requested_model` 字段。
+- 指向已删除 ref 的别名会被丢弃；查找本地优先，不调用 FlashHub。每个结果携带请求的 model id；不返回解析后的 ref 或 `requested_model` 字段。
 - 返回 `freed_bytes` 与 `results[]`（每项含 `model`、`removed`、`freed_bytes`、`skipped`、`shared_bundle`、`shared_weights`）。
 
-模型启动参数使用同一个 `model` 键：
-`GET /api/v1/models/options?model=...` 返回
-`{model, host, default_host, public_host, port, restart_required, options[]}`；
-`PUT /api/v1/models/options` 接受 `{model, host?, port?, options{}}` 并返回保存后的文档；
-`DELETE /api/v1/models/options?model=...` 重置为 bundle/server 默认。resident 时保存
-不会改变正在运行的进程，需 unload 后重新启动。
+模型启动参数使用同一个 `model` 键：`GET /api/v1/models/options?model=...` 返回 `{model, host, default_host, public_host, port, restart_required, options[]}`；`PUT /api/v1/models/options` 接受 `{model, host?, port?, options{}}` 并返回保存后的文档；`DELETE /api/v1/models/options?model=...` 重置为 bundle/server 默认。resident 时保存不会改变正在运行的进程，需 unload 后重新启动。
 
 ### 7.6 任务
 
@@ -2078,8 +2049,7 @@ POST /api/v1/models/clean
 - `type`：`preload` / `app-install` / `app-prepare` / `app-setup`。
 - 模型任务带 `model`（对外模型 id）；应用任务带 `app`。
 - `state`：`running` / `done` / `failed` / `canceled`。
-- `events[]` 每项为 `{time, phase, message}`；进度文本使用模型 id（绝不使用内部
-  bundle ref），同时通过 `/api/v1/ws` 推送。
+- `events[]` 每项为 `{time, phase, message}`；进度文本使用模型 id（绝不使用内部 bundle ref），同时通过 `/api/v1/ws` 推送。
 
 ### 7.7 设置
 
@@ -2131,12 +2101,9 @@ POST /api/v1/models/clean
 ### 7.8 系统、设备、调度与存储
 
 - `GET /api/v1/version`：守护进程 `{version}`。
-- `GET /api/v1/system`：`version`、协议/runtime ABI 版本、OS/arch、WSL 标记、
-  auth/autostart、host/kernel/driver、NVIDIA CUDA/SM/torch index 或 AMD ROCm/gfx/runtime tag、启动时间、uptime、
-  已加载数量、`gpu[]` 盘点，以及 CPU/RAM 计数。
+- `GET /api/v1/system`：`version`、协议/runtime ABI 版本、OS/arch、WSL 标记、auth/autostart、host/kernel/driver、NVIDIA CUDA/SM/torch index 或 AMD ROCm/gfx/runtime tag、启动时间、uptime、已加载数量、`gpu[]` 盘点，以及 CPU/RAM 计数。
 - `GET /api/v1/gpu`：GPU 设备与 CUDA 进程。
-- `GET /api/v1/gpu/history?seconds=300` 与 `GET /api/v1/system/history?seconds=300`：
-  近期遥测采样（`seconds` 10–900；`system/history` 是 GPU+CPU 别名）。
+- `GET /api/v1/gpu/history?seconds=300` 与 `GET /api/v1/system/history?seconds=300`：近期遥测采样（`seconds` 10–900；`system/history` 是 GPU+CPU 别名）。
 - `GET /api/v1/resources`：调度准入视图（`gpu[]`、`loaded[]`、计数）。
 - `GET /api/v1/devices`：可见设备：NVIDIA GPU（`nvidia-smi`/NVML，含统一内存 SoC）、AMD GPU（native Linux 上的 `amd-smi`/`rocminfo`）、CPU、RAM、cgroup 限制与 `vram_headroom_mib`。设备 payload 带 `kind`（`cuda`/`rocm`/`cpu`）、`vendor`、`accel`、`unified_memory`。`unified_memory` 为 `true` 时（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU），设备的内存字段是共享宿主内存池（cgroup 裁剪后的 `MemTotal`/`MemAvailable`）的视图，不能与 CPU/RAM 行相加。AMD WSL 与原生 Windows 上的 AMD 设备不在范围。
 - `GET /api/v1/device-info`：loopback-only；返回设备身份（`device_id`、`gpu_model`、来源/类型）以及 flashserver 发给 FlashHub 的完整 device-report payload（含可选的 `license_code` 与 DMI 硬件 vendor/model/serial），供桌面 Settings → About 对话框使用。远程调用返回 `403`；推理请求和响应不会携带这些值。
@@ -2160,28 +2127,13 @@ POST /api/v1/models/clean
 }
 ```
 
-- `requirements` 按每个已缓存 serve bundle 报告：是否有匹配的 GPU runtime cell、
-  哪些设备满足 `gpu_count` 与显存需求（`min_vram_mib + vram_headroom_mib`，或旧 bundle 的 6144 MiB 下限）、是否存在 CPU
-  runtime，以及无 placement 原因（`no_compatible_runtime` / `resource_exhausted`）。
-  统一内存设备按共享宿主内存池（cgroup 裁剪后的 `MemTotal`/`MemAvailable`）判断，
-  同一 SoC 上多个统一内存 GPU 累计消耗该池。
-  placement 只由 host 决定，bundle 不选择设备。
-- `GET /api/v1/storage`：`areas[]`，每项 `{name, path, bytes, rollup}`；区域为
-  `bundles`、`models`、`runtimes`、`cache`。`stale_models` 与 `runtime_cache`
-  是信息性汇总（`rollup: true`），其字节已包含在其他区域中（`runtime_cache` 属于 `models`），不要重复累加。
-- `POST /api/v1/storage/clean`：`{"targets":["cache"]}`（或 `{"targets":["stale_models"]}`）；
-  返回 `{freed_bytes, targets}`。`cache` 删除下载缓存、base Python、uv 工具，以及其他设备或
-  无法识别 legacy 标记的缓存模型数据；`stale_models` 只删除这部分模型数据。当前设备仍引用的
-  资产会保留；共享缓存 clean 绝不删除派生运行时缓存。`runtimes`/`all` 返回 `400`：当前模型的
-  bundle/权重/runtime/运行时缓存通过 `/api/v1/models/clean` 按模型 id 清理（CLI：
-  `flashcli bundle clean`）。CLI `flashcli cache clean` 只删除 `cache`/`python`/`tools`，
-  刻意把 `stale_models` 留给 daemon/API。
+- `requirements` 按每个已缓存 serve bundle 报告：是否有匹配的 GPU runtime cell、哪些设备满足 `gpu_count` 与显存需求（`min_vram_mib + vram_headroom_mib`，或旧 bundle 的 6144 MiB 下限）、是否存在 CPU runtime，以及无 placement 原因（`no_compatible_runtime` / `resource_exhausted`）。统一内存设备按共享宿主内存池（cgroup 裁剪后的 `MemTotal`/`MemAvailable`）判断，同一 SoC 上多个统一内存 GPU 累计消耗该池。placement 只由 host 决定，bundle 不选择设备。
+- `GET /api/v1/storage`：`areas[]`，每项 `{name, path, bytes, rollup}`；区域为 `bundles`、`models`、`runtimes`、`cache`。`stale_models` 与 `runtime_cache` 是信息性汇总（`rollup: true`），其字节已包含在其他区域中（`runtime_cache` 属于 `models`），不要重复累加。
+- `POST /api/v1/storage/clean`：`{"targets":["cache"]}`（或 `{"targets":["stale_models"]}`）；返回 `{freed_bytes, targets}`。`cache` 删除下载缓存、base Python、uv 工具，以及其他设备或无法识别 legacy 标记的缓存模型数据；`stale_models` 只删除这部分模型数据。当前设备仍引用的资产会保留；共享缓存 clean 绝不删除派生运行时缓存。`runtimes`/`all` 返回 `400`：当前模型的 bundle/权重/runtime/运行时缓存通过 `/api/v1/models/clean` 按模型 id 清理（CLI：`flashcli bundle clean`）。CLI `flashcli cache clean` 只删除 `cache`/`python`/`tools`，刻意把 `stale_models` 留给 daemon/API。
 
 ### 7.9 日志与 WebSocket
 
-- `GET /api/v1/logs?kind=server|model&model=<model>&lines=200&since=<unix>`：
-  返回 `{kind, model?, lines[]}`，oldest first；`kind` 默认 `server`，
-  `kind=model` 时 `model` 必填，`lines` 为 1–2000。
+- `GET /api/v1/logs?kind=server|model&model=<model>&lines=200&since=<unix>`：返回 `{kind, model?, lines[]}`，oldest first；`kind` 默认 `server`，`kind=model` 时 `model` 必填，`lines` 为 1–2000。
 - `GET /api/v1/logs/download?kind=server|model&model=<model>`：纯文本附件。
 - `GET /api/v1/ws`：WebSocket，先发 `hello`，随后约每 2 秒发 `system` 快照、约每 2 秒发模型快照（缓存）、约每 60 秒发存储快照，并推送 `job` 进度、mirror 状态和日志行。`models` 快照使用与 `GET /api/v1/models` 相同的增强视图。配置 token 时用 `?token=`。
 
@@ -2190,24 +2142,13 @@ POST /api/v1/models/clean
 - `GET /api/v1/catalog?q=&tag=&sort=updated|downloads&page=1&page_size=20`：返回 `{repos[], total, page, page_size, organization_id}`。flashserver 应用内部设备过滤；未绑定设备得到空列表（不回退公共目录）。
 - `GET /api/v1/catalog/tags`：`{tags:[{id,name,name_cn}]}`。
 - `GET /api/v1/catalog/{namespace}/{model}?version=&repo=`：返回 `{repo, versions[], total}`。
-- `GET /api/v1/apps?search=&domain=&page=&page_size=` → `{apps[], total}`；
-  `GET /api/v1/apps/installed` → `{apps: {<name>:<version>: AppState}}`（按 name/version 为键的注册表）。
-- `GET /api/v1/apps/{name}[?version=]` → `{manifest, name, version, local?}`；
-  `GET .../status` → 带实时健康状态的 `AppState`。
-  应用按 FlashHub 名称（`name[:version]`）为键；`version` 固定精确版本。
-- `POST .../install` 必须提供 `{"install_command":"run|skip|client"}`，可带
-  `version`、`bundles`、`client_os`、`client_arch`、`force`；返回 `202` job。
-  它只准备所有 `default: true` bundle，绝不启动模型。
-- `POST .../prepare`（以及 `install` 的模型阶段）接受 `version`、`bundles`，返回 `202` job。
-  它通过与 `POST /api/v1/models/preload` 相同的 preload job/state 准备模型：模型在
-  `/api/v1/models` 中显示为 `preload: preloading`，其 job 是共享 preload job，unload/clean 会将其视为进行中。
-- `POST .../setup[?async=1]` 接受 `setup_scripts`、`client_home`；运行已确认脚本并记录网关连接。
-  不带 `async` 时返回结果 `AppState`；`async=1` 返回 `202` job。
-- `DELETE /api/v1/apps/{name}[?purge_models=1]` 卸载应用状态；除非
-  `purge_models=1`，模型缓存保留。
-- 应用 detail/status 的 `local` payload 只暴露 `models[].model`；注册表保存的 bundle ref 保持内部。
-  catalog 列表的 `model_bundles` 是 FlashHub hint（bundle ref），不是可执行 model id。推理始终走 `/v1`；
-  没有应用级模型启停。
+- `GET /api/v1/apps?search=&domain=&page=&page_size=` → `{apps[], total}`；`GET /api/v1/apps/installed` → `{apps: {<name>:<version>: AppState}}`（按 name/version 为键的注册表）。
+- `GET /api/v1/apps/{name}[?version=]` → `{manifest, name, version, local?}`；`GET .../status` → 带实时健康状态的 `AppState`。应用按 FlashHub 名称（`name[:version]`）为键；`version` 固定精确版本。
+- `POST .../install` 必须提供 `{"install_command":"run|skip|client"}`，可带 `version`、`bundles`、`client_os`、`client_arch`、`force`；返回 `202` job。它只准备所有 `default: true` bundle，绝不启动模型。
+- `POST .../prepare`（以及 `install` 的模型阶段）接受 `version`、`bundles`，返回 `202` job。它通过与 `POST /api/v1/models/preload` 相同的 preload job/state 准备模型：模型在 `/api/v1/models` 中显示为 `preload: preloading`，其 job 是共享 preload job，unload/clean 会将其视为进行中。
+- `POST .../setup[?async=1]` 接受 `setup_scripts`、`client_home`；运行已确认脚本并记录网关连接。不带 `async` 时返回结果 `AppState`；`async=1` 返回 `202` job。
+- `DELETE /api/v1/apps/{name}[?purge_models=1]` 卸载应用状态；除非 `purge_models=1`，模型缓存保留。
+- 应用 detail/status 的 `local` payload 只暴露 `models[].model`；注册表保存的 bundle ref 保持内部。catalog 列表的 `model_bundles` 是 FlashHub hint（bundle ref），不是可执行 model id。推理始终走 `/v1`；没有应用级模型启停。
 
 ### 7.11 管理 API 示例
 
@@ -2263,9 +2204,7 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 503 | `no_placement` | 无可用 placement |
 | 503 | `catalog_unavailable` | FlashHub 目录不可用 |
 
-bundle 拥有的标准路由（chat、images、videos、audio 等）还可能返回 child serve
-的错误，典型的是推理槽位忙时的 `429 rate_limit_exceeded`
-（`type: rate_limit_error`，`Retry-After: 5`）。
+bundle 拥有的标准路由（chat、images、videos、audio 等）还可能返回 child serve 的错误，典型的是推理槽位忙时的 `429 rate_limit_exceeded`（`type: rate_limit_error`，`Retry-After: 5`）。
 
 ### 8.2 各分类接口
 

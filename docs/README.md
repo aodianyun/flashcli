@@ -1,10 +1,8 @@
 # flashcli documentation
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
-This directory holds the user, integrator, and maintainer docs. Start with the
-root [README](../README.md) for install + `run`/`serve`; the table below maps
-every file to its audience and content.
+This directory holds the user, integrator, and maintainer docs. Start with the root [README](../README.md) for install + `run`/`serve`; the table below maps every file to its audience and content.
 
 ## Doc map
 
@@ -56,38 +54,12 @@ every file to its audience and content.
 | [runtime_matrix.md](runtime_matrix.md) | maintainers | SM × CUDA × Python release matrix |
 | [archive/bundle_manifest_v3.md](archive/bundle_manifest_v3.md) | historical | Archived v3 manifest reference (not current) |
 
-Per-bundle commands, options, and build docs: [`bundles/`](../bundles/README.md).
-Delivery plans live in [`plans/`](plans/); Chinese mirrors use the same name plus
-`.zh-CN.md`. See [documentation_standard.md](documentation_standard.md).
+Per-bundle commands, options, and build docs: [`bundles/`](../bundles/README.md). Delivery plans live in [`plans/`](plans/); Chinese mirrors use the same name plus `.zh-CN.md`. See [documentation_standard.md](documentation_standard.md).
 
 ## Reading paths
 
-- **End user** — root README (install, `run`/`serve`) → [cli_guide.md](cli_guide.md)
-  → the bundle page on [FlashHub](https://flashhub.top) (ref, model options) →
-  [environment.md](environment.md) for mirrors and cache locations.
-- **Local-service user** — root README → [flashserver.md](flashserver.md) →
-  [flashserver_install.md](flashserver_install.md) (deployment) /
-  [flashserver_desktop.md](flashserver_desktop.md) (client) →
-  [flashserver_api.md](flashserver_api.md) + [openapi.yaml](../go/internal/server/openapi.yaml) when integrating.
-- **Integrator** — [model_bundle_standard.md](model_bundle_standard.md) (refs) →
-  [openapi.yaml](../go/internal/server/openapi.yaml) (HTTP) → [environment.md](environment.md).
-- **Bundle author** — [bundle_publish_standard.md](bundle_publish_standard.md) →
-  [bundle_execution_abi.md](bundle_execution_abi.md) →
-  [bundle_serve_protocols.md](bundle_serve_protocols.md) (LLM/audio/image/video serve) →
-  the matching category standard ([LLM](bundle_llm_standard.md),
-  [ASR](bundle_asr_standard.md),
-  [TTS](bundle_tts_standard.md), [OCR](bundle_ocr_standard.md),
-  [audio separation](bundle_audio_separation_standard.md),
-  [audio generation](bundle_audio_standard.md),
-  [music generation](bundle_music_standard.md),
-  [image generation](bundle_image_standard.md),
-  [video generation](bundle_video_standard.md),
-  [video erase](bundle_video_erase_standard.md)) when applicable →
-  [bundle_builder_guide.md](bundle_builder_guide.md).
-- **Maintainer / contributor** — [architecture.md](architecture.md) →
-  [module_layers.md](module_layers.md) →
-  [FlashHub download reliability](plans/flashhub_download_reliability_plan.md) →
-  [testing_standard.md](testing_standard.md) →
-  [development_verification_standard.md](development_verification_standard.md) →
-  [logging_standard.md](logging_standard.md) →
-  [../CONTRIBUTING.md](../CONTRIBUTING.md).
+- **End user** — root README (install, `run`/`serve`) → [cli_guide.md](cli_guide.md) → the bundle page on [FlashHub](https://flashhub.top) (ref, model options) → [environment.md](environment.md) for mirrors and cache locations.
+- **Local-service user** — root README → [flashserver.md](flashserver.md) → [flashserver_install.md](flashserver_install.md) (deployment) /[flashserver_desktop.md](flashserver_desktop.md) (client) → [flashserver_api.md](flashserver_api.md) + [openapi.yaml](../go/internal/server/openapi.yaml) when integrating.
+- **Integrator** — [model_bundle_standard.md](model_bundle_standard.md) (refs) → [openapi.yaml](../go/internal/server/openapi.yaml) (HTTP) → [environment.md](environment.md).
+- **Bundle author** — [bundle_publish_standard.md](bundle_publish_standard.md) → [bundle_execution_abi.md](bundle_execution_abi.md) → [bundle_serve_protocols.md](bundle_serve_protocols.md) (LLM/audio/image/video serve) → the matching category standard ([LLM](bundle_llm_standard.md), [ASR](bundle_asr_standard.md), [TTS](bundle_tts_standard.md), [OCR](bundle_ocr_standard.md), [audio separation](bundle_audio_separation_standard.md), [audio generation](bundle_audio_standard.md), [music generation](bundle_music_standard.md), [image generation](bundle_image_standard.md), [video generation](bundle_video_standard.md), [video erase](bundle_video_erase_standard.md)) when applicable → [bundle_builder_guide.md](bundle_builder_guide.md).
+- **Maintainer / contributor** — [architecture.md](architecture.md) → [module_layers.md](module_layers.md) → [FlashHub download reliability](plans/flashhub_download_reliability_plan.md) → [testing_standard.md](testing_standard.md) → [development_verification_standard.md](development_verification_standard.md) → [logging_standard.md](logging_standard.md) → [../CONTRIBUTING.md](../CONTRIBUTING.md).

@@ -1,14 +1,8 @@
 # 音乐生成 bundle 规范（`openai.music` job，format_version 4，engine 模式）
 
-<p align="right"><a href="bundle_music_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_music_standard.md) · **简体中文**
 
-> **分类补充。** 通用 manifest、目录、entry、runtime、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准。本页只补充音乐生成的要求。
->
-> **host 负责的服务行为。** 在 engine 模式下，host 负责基础路由（health、models）、五个 `/v1/music` 路由、请求解析、鉴权、并发门限与错误信封，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §3–§5.8.1。bundle 不得注册任何 `/v1/music*` 路由，只实现五个 `ServeEngine` 音乐 job 方法。
->
-> **你将生成代码。** 收到的 script 模式 bundle、Gradio demo 或自带 HTTP 层只作为模型计算的参考。丢弃它们，只生成本文描述的 engine 模式文件。
->
-> **范围。** 根据风格描述与可选歌词生成歌曲或纯音乐的文生音乐模型（例如 MiniMax Music）。不在范围内：音效与通用音频（`openai.audios`，[bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md)）、文本转语音（`openai.audio.speech`，[bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md)）。
+> **分类补充。** 通用 manifest、目录、entry、runtime、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准。本页只补充音乐生成的要求。> > **host 负责的服务行为。** 在 engine 模式下，host 负责基础路由（health、models）、五个 `/v1/music` 路由、请求解析、鉴权、并发门限与错误信封，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §3–§5.8.1。bundle 不得注册任何 `/v1/music*` 路由，只实现五个 `ServeEngine` 音乐 job 方法。> > **你将生成代码。** 收到的 script 模式 bundle、Gradio demo 或自带 HTTP 层只作为模型计算的参考。丢弃它们，只生成本文描述的 engine 模式文件。> > **范围。** 根据风格描述与可选歌词生成歌曲或纯音乐的文生音乐模型（例如 MiniMax Music）。不在范围内：音效与通用音频（`openai.audios`，[bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md)）、文本转语音（`openai.audio.speech`，[bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md)）。
 
 本规范与 [bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md) 使用相同的 job 模型、job 存储与输出编码；本页只说明差异。请先阅读音频规范的 §1、§3、§4、§7：把其中的 `audio` 换成 `music` 后全部适用。§8 为权威检查清单。
 

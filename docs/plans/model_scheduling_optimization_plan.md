@@ -1,51 +1,34 @@
 # Model scheduling optimization plan
 
-<p align="right"><strong>English</strong> · <a href="model_scheduling_optimization_plan.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](model_scheduling_optimization_plan.zh-CN.md)
 
-Status: **baseline implemented; adaptive/fair-share work remains**. The current
-baseline is described by
-[../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md)
-§§7–9; §§1–6 remain the original
-discussion, §§7–9 record what is implemented, the verification matrix, the
-actual flow and the backlog. The authoritative contract is still
-[../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md).
+Status: **baseline implemented; adaptive/fair-share work remains**. The current baseline is described by [../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md) §§7–9; §§1–6 remain the original discussion, §§7–9 record what is implemented, the verification matrix, the actual flow and the backlog. The authoritative contract is still [../flashserver_gateway_scheduler_spec.md](../flashserver_gateway_scheduler_spec.md).
 
 ## 1. Scope
 
 The current scheduler already provides:
 
-- demand-driven resident start/stop, leases, idle stop, LRU eviction and VRAM
-  admission;
+- demand-driven resident start/stop, leases, idle stop, LRU eviction and VRAM admission;
 - a bounded placement queue (`queue_max`, `queue_timeout_seconds`);
-- inference admission in the serve host: a bounded FIFO task queue and
-  `serve.concurrency` slots, shared by standard, overridden, and declared gated
-  routes.
+- inference admission in the serve host: a bounded FIFO task queue and `serve.concurrency` slots, shared by standard, overridden, and declared gated routes.
 
-This plan adds a model-aware scheduling policy for the placement queue. It
-targets two failure modes:
+This plan adds a model-aware scheduling policy for the placement queue. It targets two failure modes:
 
-1. **Model thrash**: a resident model is evicted for another model while it still
-   has queued requests, then must be started again.
-2. **Starvation**: a model with a small or cold request queue is never scheduled
-   because a hot resident model always has more work.
+1. **Model thrash**: a resident model is evicted for another model while it still has queued requests, then must be started again.
+2. **Starvation**: a model with a small or cold request queue is never scheduled because a hot resident model always has more work.
 
-The in-flight request itself is **not preemptible**. Fairness decisions happen at
-request boundaries only.
+The in-flight request itself is **not preemptible**. Fairness decisions happen at request boundaries only.
 
 ## 2. Current gap
 
-The placement queue is not a single ordered request queue. The scheduler keeps a
-per-model waiter count and wakes all waiters through `broadcastLocked`; each
-waiter retries placement. As a result:
+The placement queue is not a single ordered request queue. The scheduler keeps a per-model waiter count and wakes all waiters through `broadcastLocked`; each waiter retries placement. As a result:
 
 - there is no global request position or per-request priority;
-- a request for another model can evict an idle resident before that resident's
-  own queued inference request re-acquires a lease;
+- a request for another model can evict an idle resident before that resident's own queued inference request re-acquires a lease;
 - queued requests have no preserved age across evictions;
 - fixed wall-clock thresholds cannot reflect model start or inference duration.
 
-This is why "serve the resident model's queued request first" is not currently
-expressible.
+This is why "serve the resident model's queued request first" is not currently expressible.
 
 ## 3. Proposed policy: resident-first + adaptive aging
 
@@ -63,8 +46,7 @@ last_switch_at
 switch_count
 ```
 
-Requests keep their original enqueue time when a model is evicted, so a model
-cannot be pushed to the back repeatedly.
+Requests keep their original enqueue time when a model is evicted, so a model cannot be pushed to the back repeatedly.
 
 ### 3.2 Event-driven decisions
 
@@ -79,28 +61,20 @@ An active request is never interrupted.
 
 ### 3.3 Selection rules
 
-1. If a resident model has a free inference slot, serve its queue first
-   (per-model FIFO).
-2. If a resident model is busy and has queued requests, do not switch to another
-   model until the current request finishes.
+1. If a resident model has a free inference slot, serve its queue first (per-model FIFO).
+2. If a resident model is busy and has queued requests, do not switch to another model until the current request finishes.
 3. A non-resident model may be started only when:
    - it has waiting requests;
    - its oldest wait exceeds the adaptive starvation threshold;
-   - the victim resident has no active lease and has been idle for the grace
-     period;
+   - the victim resident has no active lease and has been idle for the grace period;
    - the switch cooldown has elapsed.
-4. When switching, keep the waiting requests' ages. The newly started model gets
-   a service quantum before another fairness decision.
-5. If no resident work and no switch is allowed, wait within
-   `queue_timeout_seconds`.
-6. If the remaining wait budget is smaller than the candidate's expected startup
-   time, return `503`/`429` with `Retry-After` instead of starting a model that
-   cannot serve the request in time.
+4. When switching, keep the waiting requests' ages. The newly started model gets a service quantum before another fairness decision.
+5. If no resident work and no switch is allowed, wait within `queue_timeout_seconds`.
+6. If the remaining wait budget is smaller than the candidate's expected startup time, return `503`/`429` with `Retry-After` instead of starting a model that cannot serve the request in time.
 
 ### 3.4 Adaptive thresholds
 
-Fixed seconds alone are insufficient because startup and inference durations are
-uncontrolled. Use measured values with safety floors:
+Fixed seconds alone are insufficient because startup and inference durations are uncontrolled. Use measured values with safety floors:
 
 ```text
 switch_cost  = p95_startup_ms(candidate)
@@ -122,23 +96,18 @@ Suggested initial configuration (to be tuned with measurements):
 | `evict_idle_grace_seconds` | `5`–`10` | avoid evicting a model that just went idle |
 | `service_quantum_requests` | `0` = adaptive | amortize startup; cap by fairness |
 
-The first switch has no history; use conservative defaults and replace them with
-EWMA/p95 values after a few observations.
+The first switch has no history; use conservative defaults and replace them with EWMA/p95 values after a few observations.
 
 ## 4. Mature references
 
-- **NVIDIA Triton Inference Server**: model loading cache, priority queues, queue
-  policies and dynamic batching.
+- **NVIDIA Triton Inference Server**: model loading cache, priority queues, queue policies and dynamic batching.
 - **KServe ModelMesh**: multi-model LRU residency and eviction.
-- **Weighted Fair Queuing / Deficit Round Robin + aging**: per-model fairness
-  without starvation.
+- **Weighted Fair Queuing / Deficit Round Robin + aging**: per-model fairness without starvation.
 - **Linux CFS / `wake_affine`**: affinity scheduling to avoid repeated migration.
-- **LRU-K / ARC / TinyLFU**: cache policies that retain frequently used models
-  better than plain LRU.
+- **LRU-K / ARC / TinyLFU**: cache policies that retain frequently used models better than plain LRU.
 - **HPC backfill / aging** and deadline-aware admission for long startup jobs.
 
-Full WFQ/DRR or a switching-cost bandit is possible later, but the first version
-should stay with resident affinity + adaptive aging.
+Full WFQ/DRR or a switching-cost bandit is possible later, but the first version should stay with resident affinity + adaptive aging.
 
 ## 5. Implementation stages
 
@@ -159,9 +128,7 @@ should stay with resident affinity + adaptive aging.
 
 ## 7. Implemented baseline (this branch)
 
-The baseline is intentionally smaller than §§3–5. It keeps request boundaries,
-never interrupts an in-flight request, and uses fixed floors instead of adaptive
-metrics.
+The baseline is intentionally smaller than §§3–5. It keeps request boundaries, never interrupts an in-flight request, and uses fixed floors instead of adaptive metrics.
 
 Defaults:
 
@@ -199,7 +166,7 @@ Defaults:
 | 14 | Normal unload waits for leases and serve-host background work; force is immediate | `go/internal/server/preload.go` (`waitDrained`) | `flashserver_api.md` unload | `health_test.go` (`TestWaitDrainedWaitsForBackgroundWork`) |
 | 15 | Realtime holds a scheduler lease and counts as in-flight, but only `response.create` takes a slot; custom WS unsupported | `serveRealtime`, `openai_realtime.py`, `gating.py` | `bundle_serve_protocols.md` §4, spec §7.1 | `test_serve_realtime.py`, `test_serve_gate_queue.py` |
 | 16 | Effective scheduler config and decisions are logged once per decision, without per-poll or per-lease noise | `go/internal/server/server.go` (`logSchedulerConfig`), `scheduler.go` | spec §11 | `server_log_test.go`, `dev` |
-| 17 | Profiles: `dev` and the targeted integration suites cover the baseline | — | `AGENTS.md`, `docs/testing_standard.md` | `bash scripts/test.sh dev`, `tests/integration/server`, `tests/integration/serve` |
+| 17 | Profiles: `dev` and the targeted integration suites cover the baseline | — | `AGENTS.md`, `docs/testing_standard.md` | `python scripts/test.py dev`, `tests/integration/server`, `tests/integration/serve` |
 
 ### 7.2 Actual admission flow
 
@@ -248,75 +215,36 @@ flowchart LR
 
 ### 7.3 Notes on the baseline
 
-- `min_residency_seconds` applies to busy preemption only. An idle resident is
-  evicted immediately by LRU; idle stop uses `idle_stop_seconds`.
-- `min_residency` starts at `readyAt`, not process start, so a slow startup does
-  not consume the service window.
-- `switch_cooldown_seconds` is a global preemption-switch cooldown, not an idle
-  eviction delay. It is set when a preemption starts; an aborted preemption
-  leaves the cooldown in place to avoid retry storms.
-- The victim is never interrupted; preemption waits for a request boundary
-  (30 s for a preempt drain) and resumes if it cannot reach one.
-- flashserver holds a new request for a draining resident in `Acquire` and
-  cancels the drain, so the client waits/retries instead of receiving `503`.
-  The child's drain endpoint is the last-resort boundary: a request that reaches
-  the child while it is draining gets `503`, and a new WebSocket is closed with
-  `1013`.
-- A realtime connection holds a lease and counts as in-flight; only each
-  `response.create` takes a slot.
-- In-flight counts every HTTP request except `/health` and the `/v1/models*`
-  metadata reads, plus open realtime WebSocket connections. `/v1/models*` stays
-  available during drain and does not delay idle stop.
-- Background work (`responses` background, declared `job` routes) holds the
-  serve-host slot until terminal; request-scoped status/cancel never takes one.
+- `min_residency_seconds` applies to busy preemption only. An idle resident is evicted immediately by LRU; idle stop uses `idle_stop_seconds`.
+- `min_residency` starts at `readyAt`, not process start, so a slow startup does not consume the service window.
+- `switch_cooldown_seconds` is a global preemption-switch cooldown, not an idle eviction delay. It is set when a preemption starts; an aborted preemption leaves the cooldown in place to avoid retry storms.
+- The victim is never interrupted; preemption waits for a request boundary (30 s for a preempt drain) and resumes if it cannot reach one.
+- flashserver holds a new request for a draining resident in `Acquire` and cancels the drain, so the client waits/retries instead of receiving `503`. The child's drain endpoint is the last-resort boundary: a request that reaches the child while it is draining gets `503`, and a new WebSocket is closed with `1013`.
+- A realtime connection holds a lease and counts as in-flight; only each `response.create` takes a slot.
+- In-flight counts every HTTP request except `/health` and the `/v1/models*` metadata reads, plus open realtime WebSocket connections. `/v1/models*` stays available during drain and does not delay idle stop.
+- Background work (`responses` background, declared `job` routes) holds the serve-host slot until terminal; request-scoped status/cancel never takes one.
 
 ## 8. Backlog (future optimizations)
 
-Do not implement these in the baseline. Revisit only when a real workload needs
-them; each item must update the spec, code and tests together.
+Do not implement these in the baseline. Revisit only when a real workload needs them; each item must update the spec, code and tests together.
 
-1. **Adaptive thresholds.** Replace fixed 60 s floors with
-   `starvation = max(60, factor × p95_startup(victim/waiter))`,
-   `cooldown = max(60, p95_startup)`, and an EWMA/p95 history per model.
-2. **Service quantum by work, not just time.** Require the newly started model
-   to serve a minimum number of requests or a measured time slice before it can
-   be preempted again; amortize startup more predictably than a fixed 60 s.
-3. **Deadline-aware admission.** If the waiting request's remaining budget is
-   smaller than `victim drain + candidate startup`, return `503`/`429` early
-   instead of starting a preemption that cannot finish in time.
-4. **Preserve request age across eviction.** Keep the original enqueue time for a
-   model's waiting requests so a repeatedly evicted model cannot be pushed to the
-   back indefinitely.
-5. **Idle eviction grace.** Add `evict_idle_grace_seconds` (5–10 s) so a model
-   that just became idle is not immediately evicted by another placement,
-   especially after a cold start.
-6. **Per-model/per-tenant fair queuing.** If multi-tenant fairness becomes a
-   requirement, consider WFQ/DRR or per-application quotas. This is different
-   from cross-model preemption and needs an explicit caller identity.
-7. **Queue bounds per model.** Decide whether `inference_queue_max` stays global
-   per serve host or becomes per-model, and whether overflows return
-   `queue_full` or a retry hint.
-8. **Multi-GPU and co-residency.** Extend placement/preemption to models that
-   need multiple GPUs or can share a device; the current victim selection is
-   single-resident oriented.
-9. **Preemption metrics.** Expose queue age, startup p95, switch count,
-   preemption aborts and drain durations in `/api/v1/scheduler` and structured
-   logs; today only the decision lines and current state are available.
-10. **Cooldown on aborted preemption.** Decide whether an aborted preemption
-    should reset `lastSwitch` (faster retry) or keep it (retry-storm
-    protection). Current behavior keeps it.
-11. **Async job lifetime.** If long background jobs need host-visible budgets,
-    add a task-lease/heartbeat rather than only `/health` polling; this also lets
-    idle eviction distinguish “running” from “queued”.
-12. **Streaming media.** Image/TTS/ASR incremental results are a separate plan
-    (`incremental_generation_protocols_plan.md`); do not fold that work into the
-    scheduler.
+1. **Adaptive thresholds.** Replace fixed 60 s floors with `starvation = max(60, factor × p95_startup(victim/waiter))`, `cooldown = max(60, p95_startup)`, and an EWMA/p95 history per model.
+2. **Service quantum by work, not just time.** Require the newly started model to serve a minimum number of requests or a measured time slice before it can be preempted again; amortize startup more predictably than a fixed 60 s.
+3. **Deadline-aware admission.** If the waiting request's remaining budget is smaller than `victim drain + candidate startup`, return `503`/`429` early instead of starting a preemption that cannot finish in time.
+4. **Preserve request age across eviction.** Keep the original enqueue time for a model's waiting requests so a repeatedly evicted model cannot be pushed to the back indefinitely.
+5. **Idle eviction grace.** Add `evict_idle_grace_seconds` (5–10 s) so a model that just became idle is not immediately evicted by another placement, especially after a cold start.
+6. **Per-model/per-tenant fair queuing.** If multi-tenant fairness becomes a requirement, consider WFQ/DRR or per-application quotas. This is different from cross-model preemption and needs an explicit caller identity.
+7. **Queue bounds per model.** Decide whether `inference_queue_max` stays global per serve host or becomes per-model, and whether overflows return `queue_full` or a retry hint.
+8. **Multi-GPU and co-residency.** Extend placement/preemption to models that need multiple GPUs or can share a device; the current victim selection is single-resident oriented.
+9. **Preemption metrics.** Expose queue age, startup p95, switch count, preemption aborts and drain durations in `/api/v1/scheduler` and structured logs; today only the decision lines and current state are available.
+10. **Cooldown on aborted preemption.** Decide whether an aborted preemption should reset `lastSwitch` (faster retry) or keep it (retry-storm protection). Current behavior keeps it.
+11. **Async job lifetime.** If long background jobs need host-visible budgets, add a task-lease/heartbeat rather than only `/health` polling; this also lets idle eviction distinguish “running” from “queued”.
+12. **Streaming media.** Image/TTS/ASR incremental results are a separate plan (`incremental_generation_protocols_plan.md`); do not fold that work into the scheduler.
 
 ## 9. Acceptance for this baseline
 
-- `bash scripts/test.sh dev` passes.
+- `python scripts/test.py dev` passes.
 - `go test ./...` passes.
-- `tests/integration/server` and `tests/integration/serve` pass with the dev
-  binaries.
+- `tests/integration/server` and `tests/integration/serve` pass with the dev binaries.
 - A real flashserver startup prints all `sched config` lines.
 - The verification matrix in §7.1 has no “docs/test missing” row before merge.

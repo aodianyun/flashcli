@@ -71,7 +71,7 @@ def validate_marker(data: dict, head: str, head_tree: str | None = None) -> list
         cleanup = record.get("cleanup")
         if not isinstance(cleanup, dict):
             errors.append(f"{name} gate is missing cleanup evidence")
-        elif cleanup.get("status") not in {"ok", "not-required"}:
+        elif cleanup.get("status") not in {"ok", "not-required", "persistent-shared"}:
             errors.append(f"{name} gate cleanup is not verified ({cleanup.get('status')!r})")
         elevation = record.get("elevation")
         if not isinstance(elevation, dict):

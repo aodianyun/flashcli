@@ -1,6 +1,6 @@
 # Pi0.5 LIBERO
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 **Pi0.5** vision–language–action (VLA) policy fine-tuned on LIBERO manipulation tasks. Given a natural-language instruction and camera images, the model outputs robot actions for tabletop pick-and-place style tasks.
 
@@ -13,8 +13,7 @@
 | **Python** | **3.12** (bundle venv) |
 | **Capabilities** | `run` |
 
-**Inputs:** task prompt + RGB images (LIBERO uses **2** camera views by default).
-**Output:** action sequence for the robot policy.
+**Inputs:** task prompt + RGB images (LIBERO uses **2** camera views by default). **Output:** action sequence for the robot policy.
 
 Weights and a PaliGemma tokenizer file are pulled on first run (not in the bundle zip).
 

@@ -1,20 +1,10 @@
 # LLM bundle serving standard (OpenAI + Anthropic compatible)
 
-<p align="right"><strong>English</strong> · <a href="bundle_llm_standard.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_llm_standard.zh-CN.md)
 
-> **Category supplement.** Generic manifest, layout, weights, runtime, and publishing
-> rules live in [bundle_publish_standard.md](bundle_publish_standard.md). Host behavior
-> in engine mode (standard routes, auth, concurrency, request logging, SSE transport,
-> error translation) is defined in [bundle_serve_protocols.md](bundle_serve_protocols.md).
-> This document adds only the LLM-specific serving contract, packaging rules, and
-> acceptance criteria.
->
-> **Audience:** bundle authors and agents packaging an LLM bundle; use §10 as the
-> release gate.
+> **Category supplement.** Generic manifest, layout, weights, runtime, and publishing > rules live in [bundle_publish_standard.md](bundle_publish_standard.md). Host behavior > in engine mode (standard routes, auth, concurrency, request logging, SSE transport, > error translation) is defined in [bundle_serve_protocols.md](bundle_serve_protocols.md). > This document adds only the LLM-specific serving contract, packaging rules, and > acceptance criteria. > > **Audience:** bundle authors and agents packaging an LLM bundle; use §10 as the > release gate.
 
-Applies to large language models (LLMs) adapted to FlashRT, published to FlashHub as a
-flashcli bundle (`format_version: 4`) and served by `flashcli serve` with **OpenAI
-compatible** and **Anthropic compatible** APIs.
+Applies to large language models (LLMs) adapted to FlashRT, published to FlashHub as a flashcli bundle (`format_version: 4`) and served by `flashcli serve` with **OpenAI compatible** and **Anthropic compatible** APIs.
 
 Reference implementations (published and validated under this standard):
 
@@ -23,8 +13,7 @@ Reference implementations (published and validated under this standard):
 | Spark-X2.6-4B | `xym/spark_x26_4b:1.0.7` | Reference implementation; RTX 3060 / 4060 Ti / 5060 Ti + Iluvatar MR-V100 |
 | Spark-X2.6-1.7B | `xym/spark_x26_1p7b:1.0.1` | Second model ported under this standard |
 
-These are model-behavior references. Their old `llm_serve/` protocol layer is retired;
-use their model glue and serving behavior as examples, not their protocol code.
+These are model-behavior references. Their old `llm_serve/` protocol layer is retired; use their model glue and serving behavior as examples, not their protocol code.
 
 ---
 
@@ -32,18 +21,10 @@ use their model glue and serving behavior as examples, not their protocol code.
 
 An LLM bundle served by `flashcli serve` or the flashserver gateway **MUST**:
 
-1. Provide both **OpenAI compatible** (`/v1/chat/completions`, `/v1/responses`,
-   `/v1/completions`, `/v1/models`) and **Anthropic compatible** (`/v1/messages`,
-   `/v1/messages/count_tokens`) endpoints by declaring the capabilities in §4.3; the
-   host owns the routes.
-2. Support streaming (SSE), tool calls (including parallel calls and `tool_choice`), a
-   reasoning channel (thinking), and image input. It must be directly configurable for
-   Claude Code, opencode, the OpenAI Agents SDK, and similar agents. Auth and queueing
-   are host-owned: use the flashserver token and `serve.concurrency`/busy timeout.
-3. Use a **Python `serve` entry in `engine` mode** with a `ServeEngine`; the listen
-   address and port are provided by the host's `--host` / `--port`.
-4. Separate protocol from model: the host owns the OpenAI/Anthropic HTTP surface, and
-   model differences live only in `ServeEngine` and its internal glue.
+1. Provide both **OpenAI compatible** (`/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/models`) and **Anthropic compatible** (`/v1/messages`, `/v1/messages/count_tokens`) endpoints by declaring the capabilities in §4.3; the host owns the routes.
+2. Support streaming (SSE), tool calls (including parallel calls and `tool_choice`), a reasoning channel (thinking), and image input. It must be directly configurable for Claude Code, opencode, the OpenAI Agents SDK, and similar agents. Auth and queueing are host-owned: use the flashserver token and `serve.concurrency`/busy timeout.
+3. Use a **Python `serve` entry in `engine` mode** with a `ServeEngine`; the listen address and port are provided by the host's `--host` / `--port`.
+4. Separate protocol from model: the host owns the OpenAI/Anthropic HTTP surface, and model differences live only in `ServeEngine` and its internal glue.
 5. Pass the acceptance tests in §10 before publishing.
 
 End users therefore address every LLM bundle the same way:
@@ -54,8 +35,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 # Anthropic compatible: base_url = http://<host>:8080
 ```
 
-Direct `flashcli serve` is a local single-user surface with no built-in auth; use the
-flashserver gateway token when auth is required.
+Direct `flashcli serve` is a local single-user surface with no built-in auth; use the flashserver gateway token when auth is required.
 
 ## 2. Integration and ownership
 
@@ -87,17 +67,10 @@ flashcli serve <ref> --host H --port P
 
 Rules:
 
-- **MUST** use engine mode. **MUST NOT** run its own `uvicorn`/`FastAPI` server in script
-  mode, and **MUST NOT** declare `ip`/`host`/`port` in `serve_options`.
-- The host owns the standard routes. Do not copy `llm_serve/` or re-mount same-named
-  standard routes through `register_routes`; use `register_routes` only for custom
-  endpoints the host does not provide.
-- Declare `serve.capabilities` and implement the matching `ServeEngine` methods as
-  defined in [bundle_serve_protocols.md](bundle_serve_protocols.md). The external
-  behavior MUST match this document.
-- The bundle needs its model runtime, tokenizer/chat-template libraries, and inference
-  dependencies. `fastapi` / `uvicorn` / `pydantic` are host-owned; do not duplicate the
-  HTTP stack or the old protocol layer.
+- **MUST** use engine mode. **MUST NOT** run its own `uvicorn`/`FastAPI` server in script mode, and **MUST NOT** declare `ip`/`host`/`port` in `serve_options`.
+- The host owns the standard routes. Do not copy `llm_serve/` or re-mount same-named standard routes through `register_routes`; use `register_routes` only for custom endpoints the host does not provide.
+- Declare `serve.capabilities` and implement the matching `ServeEngine` methods as defined in [bundle_serve_protocols.md](bundle_serve_protocols.md). The external behavior MUST match this document.
+- The bundle needs its model runtime, tokenizer/chat-template libraries, and inference dependencies. `fastapi` / `uvicorn` / `pydantic` are host-owned; do not duplicate the HTTP stack or the old protocol layer.
 
 ## 3. Publish layout
 
@@ -112,13 +85,10 @@ Rules:
 └── README.md  LICENSE  NOTICE
 ```
 
-- The publish tree MUST be minimal: this standard, test scripts, `.gitignore`, caches,
-  and `__pycache__` never enter `dist/`.
-- Do not name modules `types.py` or similar stdlib names (they shadow the standard
-  library and break imports).
+- The publish tree MUST be minimal: this standard, test scripts, `.gitignore`, caches, and `__pycache__` never enter `dist/`.
+- Do not name modules `types.py` or similar stdlib names (they shadow the standard library and break imports).
 - One bundle per model; different models never share a bundle ref.
-- `serve.py` exposes `ServeEngine` and the host mounts the standard routes; there is no
-  `llm_serve/` directory and no protocol layer to copy.
+- `serve.py` exposes `ServeEngine` and the host mounts the standard routes; there is no `llm_serve/` directory and no protocol layer to copy.
 
 ## 4. Manifest (`flashcli-bundle.json`) rules
 
@@ -131,12 +101,9 @@ Rules:
 }
 ```
 
-- `--host` (default `0.0.0.0`) / `--port` (default `8000`) are provided by the host;
-  declaring `ip` / `host` / `port` in `serve_options` is forbidden.
-- The host mounts the standard routes and calls `ServeEngine.register_routes(app)` only
-  for optional custom routes; standard routes are host-owned.
-- Script mode with its own server is forbidden: flags, help, logs, and venv behavior
-  would diverge from other bundles.
+- `--host` (default `0.0.0.0`) / `--port` (default `8000`) are provided by the host; declaring `ip` / `host` / `port` in `serve_options` is forbidden.
+- The host mounts the standard routes and calls `ServeEngine.register_routes(app)` only for optional custom routes; standard routes are host-owned.
+- Script mode with its own server is forbidden: flags, help, logs, and venv behavior would diverge from other bundles.
 
 ### 4.2 Dependencies
 
@@ -147,23 +114,14 @@ Rules:
 }
 ```
 
-`transformers` provides the tokenizer and chat template; the host provides
-`fastapi` / `uvicorn` / `pydantic`. Do not install a second HTTP stack. Pin exact
-versions (no floating `>=`).
+`transformers` provides the tokenizer and chat template; the host provides `fastapi` / `uvicorn` / `pydantic`. Do not install a second HTTP stack. Pin exact versions (no floating `>=`).
 
 ### 4.3 Capability declaration
 
-- Declare the host-owned routes you need in `entry.serve.capabilities`. An LLM bundle
-  must declare at least `openai.chat`, `openai.responses`, `openai.completions`,
-  `anthropic.messages`, and `anthropic.count_tokens`.
-- `capabilities` may be absent only for a legacy chat-only bundle (legacy default
-  `["openai.chat"]`, which requires `chat`/`chat_stream`). New LLM bundles should declare
-  the full set.
-- Do not declare capabilities whose methods the bundle does not implement (for example
-  `anthropic.count_tokens` requires `count_tokens`). The host enforces declared methods
-  and serve startup fails when one is missing.
-- `/health`, `/v1/models`, and `/v1/models/{id}` always exist. `register_routes` is for
-  custom paths only and does not replace the host standard routes.
+- Declare the host-owned routes you need in `entry.serve.capabilities`. An LLM bundle must declare at least `openai.chat`, `openai.responses`, `openai.completions`, `anthropic.messages`, and `anthropic.count_tokens`.
+- `capabilities` may be absent only for a legacy chat-only bundle (legacy default `["openai.chat"]`, which requires `chat`/`chat_stream`). New LLM bundles should declare the full set.
+- Do not declare capabilities whose methods the bundle does not implement (for example `anthropic.count_tokens` requires `count_tokens`). The host enforces declared methods and serve startup fails when one is missing.
+- `/health`, `/v1/models`, and `/v1/models/{id}` always exist. `register_routes` is for custom paths only and does not replace the host standard routes.
 
 ### 4.4 Unified `serve_options`
 
@@ -192,23 +150,15 @@ Every LLM bundle **MUST** provide the same options with the same names and seman
 ]
 ```
 
-Host-owned auth and queueing are not bundle options: use the flashserver token and
-`serve.concurrency` / the host busy timeout. The bundle options are:
+Host-owned auth and queueing are not bundle options: use the flashserver token and `serve.concurrency` / the host busy timeout. The bundle options are:
 
-- Model-specific options (such as `spec_rows`, `kv_dtype`, `weight_route`,
-  `stream_chunk`, `first_token_from_decode`) are appended after these and read by the
-  glue's `load(**options)`.
-- `max_seq` / `prefill_cap` allocate KV at load time and can only be set at startup. The
-  reference defaults are 32k (an agent's system prompt plus tool definitions is roughly
-  11k tokens). Increase both together for longer contexts (for example 131072).
-- `run_options` follow the publish standard (`prompt`, `max_tokens`, `temperature`,
-  `top_p`, `seed`, `enable_thinking`, plus model load options).
+- Model-specific options (such as `spec_rows`, `kv_dtype`, `weight_route`, `stream_chunk`, `first_token_from_decode`) are appended after these and read by the glue's `load(**options)`.
+- `max_seq` / `prefill_cap` allocate KV at load time and can only be set at startup. The reference defaults are 32k (an agent's system prompt plus tool definitions is roughly 11k tokens). Increase both together for longer contexts (for example 131072).
+- `run_options` follow the publish standard (`prompt`, `max_tokens`, `temperature`, `top_p`, `seed`, `enable_thinking`, plus model load options).
 
 ## 5. Model glue contract
 
-The host calls `ServeEngine`; the bundle may keep a `ModelAdapter`-style helper
-internally, but the host does not call `ModelAdapter` directly. The glue implements only
-model differences. Required members:
+The host calls `ServeEngine`; the bundle may keep a `ModelAdapter`-style helper internally, but the host does not call `ModelAdapter` directly. The glue implements only model differences. Required members:
 
 | Member | Description |
 |--------|-------------|
@@ -227,22 +177,12 @@ model differences. Required members:
 
 `render` requirements:
 
-1. `request.messages` is already normalized to four roles — `system / user / assistant /
-   tool` — with OpenAI `developer`, Anthropic system turns / `tool_result` / `tool_use` /
-   `thinking`, and Responses `function_call` / `function_call_output` / `reasoning`
-   already mapped. Convert them to the dicts the template expects: assistant
-   `reasoning_content` and `tool_calls` (`arguments` as a dict or JSON string, whichever
-   the template requires), and tool-message `content`.
-2. `tokenizer.apply_chat_template(chat, tools=[t.as_openai() ...],
-   add_generation_prompt=True, enable_thinking=..., **request.extras.get("chat_template_kwargs", {}))`.
-3. **MUST** append `request.extras["assistant_prefix"]` verbatim after the rendered text
-   (forced tool calls and assistant prefill), then tokenize with
-   `add_special_tokens=False`.
-4. `Prompt.reasoning_open`: `True` when the generation prompt already opened `<think>`;
-   `False` when `assistant_prefix` is present.
+1. `request.messages` is already normalized to four roles — `system / user / assistant /tool` — with OpenAI `developer`, Anthropic system turns / `tool_result` / `tool_use` / `thinking`, and Responses `function_call` / `function_call_output` / `reasoning` already mapped. Convert them to the dicts the template expects: assistant `reasoning_content` and `tool_calls` (`arguments` as a dict or JSON string, whichever the template requires), and tool-message `content`.
+2. `tokenizer.apply_chat_template(chat, tools=[t.as_openai() ...], add_generation_prompt=True, enable_thinking=..., **request.extras.get("chat_template_kwargs", {}))`.
+3. **MUST** append `request.extras["assistant_prefix"]` verbatim after the rendered text (forced tool calls and assistant prefill), then tokenize with `add_special_tokens=False`.
+4. `Prompt.reasoning_open`: `True` when the generation prompt already opened `<think>`; `False` when `assistant_prefix` is present.
 
-`serve.py` exposes `ServeEngine`; a common pattern is a thin delegate to the internal
-model glue:
+`serve.py` exposes `ServeEngine`; a common pattern is a thin delegate to the internal model glue:
 
 ```python
 from _model_engine import ModelAdapter_
@@ -263,16 +203,13 @@ class ServeEngine:
         return self.adapter.count_tokens(request)
 ```
 
-The host calls `load`/`chat`/`chat_stream`/`count_tokens`; the adapter method names are
-an internal convention, not a host API.
+The host calls `load`/`chat`/`chat_stream`/`count_tokens`; the adapter method names are an internal convention, not a host API.
 
-`run.py` reuses the same glue and implements `RunEngine.load` / `predict` (one prompt in,
-one answer out), extending it with model-specific benchmark options as needed.
+`run.py` reuses the same glue and implements `RunEngine.load` / `predict` (one prompt in, one answer out), extending it with model-specific benchmark options as needed.
 
 ## 6. Tool-call and reasoning formats
 
-Open the checkpoint's `chat_template.jinja` (or the `chat_template` in
-`tokenizer_config.json`) and inspect how assistant `tool_calls` are rendered:
+Open the checkpoint's `chat_template.jinja` (or the `chat_template` in `tokenizer_config.json`) and inspect how assistant `tool_calls` are rendered:
 
 | Tool-call form in the template | `tool_parser` | Typical models |
 | --- | --- | --- |
@@ -281,41 +218,26 @@ Open the checkpoint's `chat_template.jinja` (or the `chat_template` in
 | `<tool_call><function=NAME><parameter=K>V</parameter></function></tool_call>` | `qwen3_coder` | Qwen3-Coder, Qwen3.5+/3.6 |
 
 - A template with `<think>…</think>` → `reasoning_parser = "think"`.
-- Verify with the tokenizer that these tags are **non-special** tokens (they survive
-  `skip_special_tokens=True`); otherwise `decode` must use `skip_special_tokens=False`
-  and strip EOS itself.
+- Verify with the tokenizer that these tags are **non-special** tokens (they survive `skip_special_tokens=True`); otherwise `decode` must use `skip_special_tokens=False` and strip EOS itself.
 - End tokens must include the template's end-of-turn token in addition to EOS.
-- New formats: add a parser to your bundle (start/end tags, parser function, forced-call
-  prefix) and cover streaming parsing at arbitrary token split points in your offline
-  tests. There is no shared `llm_serve/parsers.py` to sync.
+- New formats: add a parser to your bundle (start/end tags, parser function, forced-call prefix) and cover streaming parsing at arbitrary token split points in your offline tests. There is no shared `llm_serve/parsers.py` to sync.
 
 ## 7. Streaming
 
-Each id chunk yielded by `chat_stream` is decoded and pushed to the client by the host;
-stop as soon as an end token appears or `cancel` (client disconnect) is set.
-Implementation options, in priority order:
+Each id chunk yielded by `chat_stream` is decoded and pushed to the client by the host; stop as soon as an end token appears or `cancel` (client disconnect) is set. Implementation options, in priority order:
 
 1. **The frontend supports incremental/chunked decode**: yield every 8–16 tokens.
-2. **Whole-request CUDA Graph (common in FlashRT)**: keep the decode loop's end position
-   in device memory, raise it by N per chunk, and replay the same graph to read that
-   chunk. **Do not change kernels and reuse the original graph**; the output matches
-   whole-request generation token for token, and generation stops at an end token.
-   **Do not pipeline** (queue the next chunk ahead): the last chunk keeps occupying the
-   GPU after the turn ends and delays the next request.
+2. **Whole-request CUDA Graph (common in FlashRT)**: keep the decode loop's end position in device memory, raise it by N per chunk, and replay the same graph to read that chunk. **Do not change kernels and reuse the original graph**; the output matches whole-request generation token for token, and generation stops at an end token. **Do not pipeline** (queue the next chunk ahead): the last chunk keeps occupying the GPU after the turn ends and delays the next request.
 3. **Generate only in one piece**: yield all ids once — usable but not recommended.
 
 Recommended in addition:
 
-- Capture request graphs for all key buckets at load time so the first request does not
-  pay capture cost.
-- Optional: draw the first answer token from the decode path (prefill all but the last
-  prompt token, then feed that token back into the decode loop) to reduce the effect of
-  quantized multi-row prefill on the first token; TTFT grows by roughly one decode step.
+- Capture request graphs for all key buckets at load time so the first request does not pay capture cost.
+- Optional: draw the first answer token from the decode path (prefill all but the last prompt token, then feed that token back into the decode loop) to reduce the effect of quantized multi-row prefill on the first token; TTFT grows by roughly one decode step.
 
 ## 8. Server behavior rules
 
-The host owns the HTTP surface. Your bundle owns model behavior; the following table
-assigns each rule to the layer that must implement it.
+The host owns the HTTP surface. Your bundle owns model behavior; the following table assigns each rule to the layer that must implement it.
 
 | Rule | Owner | Requirement / reason |
 | --- | --- | --- |
@@ -345,9 +267,7 @@ assigns each rule to the layer that must implement it.
 | `GET` | `/v1/models`, `/v1/models/{id}` | both | Returns the Anthropic shape when the `anthropic-version` header is present |
 | `GET` | `/health` | — | Busy state, queue depth, GPU, load parameters |
 
-Reasoning-channel switches: OpenAI `"reasoning_effort": "none"` or
-`"chat_template_kwargs": {"enable_thinking": false}`; Anthropic
-`"thinking": {"type": "disabled"}`; Responses `"reasoning": {"effort": ...}`.
+Reasoning-channel switches: OpenAI `"reasoning_effort": "none"` or `"chat_template_kwargs": {"enable_thinking": false}`; Anthropic `"thinking": {"type": "disabled"}`; Responses `"reasoning": {"effort": ...}`.
 
 Agent configuration:
 
@@ -362,9 +282,7 @@ ANTHROPIC_BASE_URL=http://<host>:8080 ANTHROPIC_API_KEY=<token-if-configured> cl
 
 ## 10. Acceptance
 
-Run every **MUST** item against the published `dist/` tree through `flashcli serve`,
-not the development directory. Record the command, the response (or SSE tail), and the
-server log line for each row. A failed MUST row blocks publishing.
+Run every **MUST** item against the published `dist/` tree through `flashcli serve`, not the development directory. Record the command, the response (or SSE tail), and the server log line for each row. A failed MUST row blocks publishing.
 
 ```bash
 flashcli serve ./dist --host 127.0.0.1 --port 8080
@@ -384,27 +302,16 @@ export MODEL=<model-id>
 
 Notes:
 
-- Tests MUST run the `dist/` publish tree through `flashcli serve`, not the development
-  directory.
-- Debug with the host request log and your own model/parser logs; the host does not
-  provide a bundle-level `LLM_SERVE_DEBUG_DIR`.
-- Precision check: compare the first answer token on a simple question with the HF bf16
-  original model (the transformers version must match the checkpoint's own code; first
-  confirm both sides use identical token ids).
-- Running opencode requires `--dir`, the `PWD` environment variable, and
-  `OPENCODE_CONFIG`, with stdin closed; otherwise it may never call the service under
-  test. Confirm requests in the server log.
+- Tests MUST run the `dist/` publish tree through `flashcli serve`, not the development directory.
+- Debug with the host request log and your own model/parser logs; the host does not provide a bundle-level `LLM_SERVE_DEBUG_DIR`.
+- Precision check: compare the first answer token on a simple question with the HF bf16 original model (the transformers version must match the checkpoint's own code; first confirm both sides use identical token ids).
+- Running opencode requires `--dir`, the `PWD` environment variable, and `OPENCODE_CONFIG`, with stdin closed; otherwise it may never call the service under test. Confirm requests in the server log.
 
 ## 11. Publishing
 
-1. `pack` copies only publish files into `dist/` (excluding this standard and test
-   scripts) and drops `__pycache__`; there is no `llm_serve/` directory.
-2. Run `flashcli bundle validate dist`; then complete §10 with
-   `flashcli serve dist --checkpoint ...`.
-3. Upload to FlashHub and verify files and md5 following
-   [bundle_builder_guide.md](bundle_builder_guide.md). Every version is an independent
-   file set: a new version must still include the same `.so` files when native libraries
-   are unchanged.
+1. `pack` copies only publish files into `dist/` (excluding this standard and test scripts) and drops `__pycache__`; there is no `llm_serve/` directory.
+2. Run `flashcli bundle validate dist`; then complete §10 with `flashcli serve dist --checkpoint ...`.
+3. Upload to FlashHub and verify files and md5 following [bundle_builder_guide.md](bundle_builder_guide.md). Every version is an independent file set: a new version must still include the same `.so` files when native libraries are unchanged.
 4. Verify once from the FlashHub ref: `flashcli serve <org>/<name>:<ver>`.
 
 ## 12. Troubleshooting
@@ -422,10 +329,7 @@ Notes:
 
 ## History
 
-This page is the pre-1.0.13 LLM contract with host-owned HTTP routes replacing the old
-`llm_serve/` + `ModelAdapter` protocol layer. The original full text is kept in the
-[b02651a commit](https://github.com/aodianyun/flashcli/blob/b02651a8cac54db65932edc44e22fc407974439b/docs/llm_bundle_standard.md)
-for comparison.
+This page is the pre-1.0.13 LLM contract with host-owned HTTP routes replacing the old `llm_serve/` + `ModelAdapter` protocol layer. The original full text is kept in the [b02651a commit](https://github.com/aodianyun/flashcli/blob/b02651a8cac54db65932edc44e22fc407974439b/docs/llm_bundle_standard.md) for comparison.
 
 ## Related docs
 

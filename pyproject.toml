@@ -16,7 +16,7 @@ dependencies = []
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
-# Profiles (scripts/test.sh) pass explicit paths. A bare `pytest` runs the fast
+# Profiles (scripts/test.py) pass explicit paths. A bare `pytest` runs the fast
 # unit suite only; it never silently deselects or skips a gate.
 # Never let one stalled test (network, subprocess, pipe) block a profile or the
 # release gate indefinitely. This is a backstop: tests should still set their own

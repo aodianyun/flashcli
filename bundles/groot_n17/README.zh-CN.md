@@ -1,6 +1,6 @@
 # GROOT N1.7
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 **NVIDIA GR00T N1.7** 是面向通用机器人策略的**视觉–语言–动作（VLA）**基础模型。本 preset 在 **FlashRT** 上运行 **3B** 权重 [`nvidia/GR00T-N1.7-3B`](https://huggingface.co/nvidia/GR00T-N1.7-3B)，采用 N1.7 契约：先用 bundle 内 vendoring 的 **Isaac-GR00T** `Gr00tPolicy`（`gr00t/`，无需 pip 安装）从图像与 prompt 合成 `aux`，再经 FlashRT 的 `set_prompt` + `infer` 输出动作。
 
@@ -12,8 +12,7 @@
 | **Python** | **3.10**（bundle venv；Isaac-GR00T 官方要求） |
 | **能力** | `run` |
 
-**输入：** 任务 prompt + 一路或多路 RGB 图像（默认零状态；可选 `--state` npz）。
-**输出：** 按 embodiment 模态反归一化后的动作字典（如 `eef_9d`、`joint_position`）。
+**输入：** 任务 prompt + 一路或多路 RGB 图像（默认零状态；可选 `--state` npz）。**输出：** 按 embodiment 模态反归一化后的动作字典（如 `eef_9d`、`joint_position`）。
 
 **常用 embodiment tag**（完整列表见 `flash_rt/models/groot_n17/embodiments.py`）：
 

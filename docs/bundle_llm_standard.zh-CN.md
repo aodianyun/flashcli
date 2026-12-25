@@ -1,17 +1,10 @@
 # LLM 类模型 Bundle 服务规范（OpenAI + Anthropic 兼容）
 
-<p align="right"><a href="bundle_llm_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_llm_standard.md) · **简体中文**
 
-> **类别补充。** 通用 manifest、目录结构、权重、运行时与发布规则仍以
-> [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准；engine
-> 模式的 host 行为（标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见
-> [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)；本文只补充 LLM
-> 专有的服务契约、打包要求和验收。
->
-> **适用对象：** 打包 LLM bundle 的作者和 agent；把第 10 节当作发布门禁。
+> **类别补充。** 通用 manifest、目录结构、权重、运行时与发布规则仍以 > [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准；engine > 模式的 host 行为（标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见 > [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)；本文只补充 LLM > 专有的服务契约、打包要求和验收。> > **适用对象：** 打包 LLM bundle 的作者和 agent；把第 10 节当作发布门禁。
 
-适用：FlashRT 适配的大语言模型（LLM）以 flashcli bundle（`format_version: 4`）发布到
-FlashHub，并通过 `flashcli serve` 对外提供 **OpenAI 兼容**与 **Anthropic 兼容**接口。
+适用：FlashRT 适配的大语言模型（LLM）以 flashcli bundle（`format_version: 4`）发布到 FlashHub，并通过 `flashcli serve` 对外提供 **OpenAI 兼容**与 **Anthropic 兼容**接口。
 
 参考实现（均已按本规范发布并实测）：
 
@@ -20,8 +13,7 @@ FlashHub，并通过 `flashcli serve` 对外提供 **OpenAI 兼容**与 **Anthro
 | Spark-X2.6-4B | `xym/spark_x26_4b:1.0.7` | 参考实现；RTX 3060 / 4060 Ti / 5060 Ti + 天数 MR-V100 |
 | Spark-X2.6-1.7B | `xym/spark_x26_1p7b:1.0.1` | 按本规范移植的第二个模型 |
 
-这些是模型行为参考。旧的 `llm_serve/` 协议层已退役；参考它们的模型胶水和
-服务行为，不要复制旧的协议代码。
+这些是模型行为参考。旧的 `llm_serve/` 协议层已退役；参考它们的模型胶水和服务行为，不要复制旧的协议代码。
 
 ---
 
@@ -29,16 +21,10 @@ FlashHub，并通过 `flashcli serve` 对外提供 **OpenAI 兼容**与 **Anthro
 
 一个 LLM bundle 在 `flashcli serve` 或 flashserver 网关上**必须**：
 
-1. 通过 §4.3 声明 capability，提供 **OpenAI 兼容**（`/v1/chat/completions`、
-   `/v1/responses`、`/v1/completions`、`/v1/models`）与 **Anthropic 兼容**
-   （`/v1/messages`、`/v1/messages/count_tokens`）接口；路由由 host 拥有。
-2. 支持流式（SSE）、工具调用（含并行与 `tool_choice`）、推理通道（thinking）、
-   图片输入；可直接配置给 Claude Code、opencode、OpenAI Agents SDK 等智能体。
-   鉴权和排队由 host 拥有：使用 flashserver token 与 `serve.concurrency`/busy timeout。
-3. 使用 **engine 模式**的 `ServeEngine`；监听地址与端口由 host 的 `--host` /
-   `--port` 提供。
-4. 协议与模型分离：host 拥有 OpenAI/Anthropic HTTP 面，模型差异只写在
-   `ServeEngine` 和内部胶水里。
+1. 通过 §4.3 声明 capability，提供 **OpenAI 兼容**（`/v1/chat/completions`、`/v1/responses`、`/v1/completions`、`/v1/models`）与 **Anthropic 兼容**（`/v1/messages`、`/v1/messages/count_tokens`）接口；路由由 host 拥有。
+2. 支持流式（SSE）、工具调用（含并行与 `tool_choice`）、推理通道（thinking）、图片输入；可直接配置给 Claude Code、opencode、OpenAI Agents SDK 等智能体。鉴权和排队由 host 拥有：使用 flashserver token 与 `serve.concurrency`/busy timeout。
+3. 使用 **engine 模式**的 `ServeEngine`；监听地址与端口由 host 的 `--host` / `--port` 提供。
+4. 协议与模型分离：host 拥有 OpenAI/Anthropic HTTP 面，模型差异只写在 `ServeEngine` 和内部胶水里。
 5. 通过第 10 节的验收后再发布。
 
 用户侧的使用方式因此对所有 LLM bundle 一致：
@@ -49,8 +35,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080
 # Anthropic 兼容： base_url = http://<host>:8080
 ```
 
-直接 `flashcli serve` 是本地单用户面，没有内置鉴权；需要鉴权时使用 flashserver
-网关 token。
+直接 `flashcli serve` 是本地单用户面，没有内置鉴权；需要鉴权时使用 flashserver 网关 token。
 
 ## 2. 集成方式与职责
 
@@ -82,15 +67,10 @@ flashcli serve <ref> --host H --port P
 
 规则：
 
-- **必须**使用 engine 模式；**禁止** script 模式自起 `uvicorn`/`FastAPI`，也**禁止**在
-  `serve_options` 中声明 `ip`/`host`/`port`。
-- 标准路由由 host 拥有。不要复制 `llm_serve/`，也不要通过 `register_routes` 重挂同名
-  标准路由；`register_routes` 只用于 host 未提供的自定义端点。
-- 声明 `serve.capabilities` 并实现对应的 `ServeEngine` 方法，见
-  [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。对外行为必须与本文
-  一致。
-- bundle 需要自己的模型运行时、tokenizer/chat-template 库和推理依赖。
-  `fastapi` / `uvicorn` / `pydantic` 由 host 提供；不要重复 HTTP 栈或旧协议层。
+- **必须**使用 engine 模式；**禁止** script 模式自起 `uvicorn`/`FastAPI`，也**禁止**在 `serve_options` 中声明 `ip`/`host`/`port`。
+- 标准路由由 host 拥有。不要复制 `llm_serve/`，也不要通过 `register_routes` 重挂同名标准路由；`register_routes` 只用于 host 未提供的自定义端点。
+- 声明 `serve.capabilities` 并实现对应的 `ServeEngine` 方法，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。对外行为必须与本文一致。
+- bundle 需要自己的模型运行时、tokenizer/chat-template 库和推理依赖。`fastapi` / `uvicorn` / `pydantic` 由 host 提供；不要重复 HTTP 栈或旧协议层。
 
 ## 3. 发布目录结构
 
@@ -108,8 +88,7 @@ flashcli serve <ref> --host H --port P
 - 发布树必须最小：本规范、测试脚本、`.gitignore`、缓存、`__pycache__` 不进 `dist/`。
 - 不要把模块命名为 `types.py` 等与标准库重名的名字（会遮蔽 stdlib，导致导入失败）。
 - 每个模型一个 bundle；不同模型不共享 bundle ref。
-- `serve.py` 暴露 `ServeEngine`，标准路由由 host 挂载；不存在 `llm_serve/` 目录，也没有
-  需要复制的协议层。
+- `serve.py` 暴露 `ServeEngine`，标准路由由 host 挂载；不存在 `llm_serve/` 目录，也没有需要复制的协议层。
 
 ## 4. Manifest（`flashcli-bundle.json`）规则
 
@@ -122,10 +101,8 @@ flashcli serve <ref> --host H --port P
 }
 ```
 
-- `--host`（默认 `0.0.0.0`）/ `--port`（默认 `8000`）由 host 提供；禁止在
-  `serve_options` 中声明 `ip` / `host` / `port`。
-- host 挂载标准路由，只在需要自定义路由时调用 `ServeEngine.register_routes(app)`；
-  标准路由由 host 拥有。
+- `--host`（默认 `0.0.0.0`）/ `--port`（默认 `8000`）由 host 提供；禁止在 `serve_options` 中声明 `ip` / `host` / `port`。
+- host 挂载标准路由，只在需要自定义路由时调用 `ServeEngine.register_routes(app)`；标准路由由 host 拥有。
 - **禁止** script 模式自起服务：参数、帮助、日志与 venv 行为会与其它 bundle 不一致。
 
 ### 4.2 依赖
@@ -137,20 +114,14 @@ flashcli serve <ref> --host H --port P
 }
 ```
 
-`transformers` 用于 tokenizer 与 chat template；`fastapi` / `uvicorn` / `pydantic` 由
-host 提供，不要安装第二套 HTTP 栈。版本必须固定（完整提交/版本号，不用浮动的 `>=`）。
+`transformers` 用于 tokenizer 与 chat template；`fastapi` / `uvicorn` / `pydantic` 由 host 提供，不要安装第二套 HTTP 栈。版本必须固定（完整提交/版本号，不用浮动的 `>=`）。
 
 ### 4.3 能力声明
 
-- 在 `entry.serve.capabilities` 中声明需要的 host 路由。LLM bundle 至少声明
-  `openai.chat`、`openai.responses`、`openai.completions`、`anthropic.messages`、
-  `anthropic.count_tokens`。
-- 只有旧版 chat-only bundle 可以缺省（旧默认 `["openai.chat"]`，要求
-  `chat`/`chat_stream`）；新 LLM bundle 应声明完整集合。
-- 不要声明 bundle 未实现方法的 capability（例如 `anthropic.count_tokens` 要求
-  `count_tokens`）；host 会检查声明的方法，启动时缺失即失败。
-- `/health`、`/v1/models`、`/v1/models/{id}` 始终存在；`register_routes` 仅用于自定义
-  路径，不替代 host 标准路由。
+- 在 `entry.serve.capabilities` 中声明需要的 host 路由。LLM bundle 至少声明 `openai.chat`、`openai.responses`、`openai.completions`、`anthropic.messages`、`anthropic.count_tokens`。
+- 只有旧版 chat-only bundle 可以缺省（旧默认 `["openai.chat"]`，要求 `chat`/`chat_stream`）；新 LLM bundle 应声明完整集合。
+- 不要声明 bundle 未实现方法的 capability（例如 `anthropic.count_tokens` 要求 `count_tokens`）；host 会检查声明的方法，启动时缺失即失败。
+- `/health`、`/v1/models`、`/v1/models/{id}` 始终存在；`register_routes` 仅用于自定义路径，不替代 host 标准路由。
 
 ### 4.4 统一 `serve_options`
 
@@ -179,20 +150,15 @@ host 提供，不要安装第二套 HTTP 栈。版本必须固定（完整提交
 ]
 ```
 
-host 拥有的鉴权和排队不是 bundle 选项：使用 flashserver token 与
-`serve.concurrency`/host busy timeout。bundle 选项为：
+host 拥有的鉴权和排队不是 bundle 选项：使用 flashserver token 与 `serve.concurrency`/host busy timeout。bundle 选项为：
 
-- 模型专有参数（如 `spec_rows`、`kv_dtype`、`weight_route`、`stream_chunk`、
-  `first_token_from_decode`）接在后面，由胶水 `load(**options)` 读取。
-- `max_seq` / `prefill_cap` 在加载时分配 KV，只能启动时设置；参考实现默认 32k
-  （智能体的系统提示 + 工具定义约 11k token）。需要更长时两者一起调大（如 131072）。
-- `run_options` 按发布标准声明（`prompt`、`max_tokens`、`temperature`、`top_p`、
-  `seed`、`enable_thinking` + 模型加载参数）。
+- 模型专有参数（如 `spec_rows`、`kv_dtype`、`weight_route`、`stream_chunk`、`first_token_from_decode`）接在后面，由胶水 `load(**options)` 读取。
+- `max_seq` / `prefill_cap` 在加载时分配 KV，只能启动时设置；参考实现默认 32k（智能体的系统提示 + 工具定义约 11k token）。需要更长时两者一起调大（如 131072）。
+- `run_options` 按发布标准声明（`prompt`、`max_tokens`、`temperature`、`top_p`、`seed`、`enable_thinking` + 模型加载参数）。
 
 ## 5. 模型胶水契约
 
-host 调用 `ServeEngine`；bundle 可以在内部保留 `ModelAdapter` 风格的 helper，但 host
-不直接调用 `ModelAdapter`。胶水只实现模型差异。必需成员：
+host 调用 `ServeEngine`；bundle 可以在内部保留 `ModelAdapter` 风格的 helper，但 host 不直接调用 `ModelAdapter`。胶水只实现模型差异。必需成员：
 
 | 成员 | 说明 |
 |------|------|
@@ -211,17 +177,10 @@ host 调用 `ServeEngine`；bundle 可以在内部保留 `ModelAdapter` 风格�
 
 `render` 的要求：
 
-1. `request.messages` 已统一为 `system / user / assistant / tool` 四种角色（OpenAI
-   `developer`、Anthropic `system` 轮 / `tool_result` / `tool_use` / `thinking`、
-   Responses `function_call` / `function_call_output` / `reasoning` 均已映射）；转成
-   模板需要的 dict：assistant 的 `reasoning_content`、`tool_calls`（`arguments` 按模板
-   要求给 dict 或 JSON 字符串），tool 消息的 `content`。
-2. `tokenizer.apply_chat_template(chat, tools=[t.as_openai() ...],
-   add_generation_prompt=True, enable_thinking=..., **request.extras.get("chat_template_kwargs", {}))`。
-3. **必须**在结果后原样拼接 `request.extras["assistant_prefix"]`（强制工具调用、助手
-   预填用），再以 `add_special_tokens=False` 分词。
-4. `Prompt.reasoning_open`：生成提示已打开 `<think>` 时为 `True`；有
-   `assistant_prefix` 时为 `False`。
+1. `request.messages` 已统一为 `system / user / assistant / tool` 四种角色（OpenAI `developer`、Anthropic `system` 轮 / `tool_result` / `tool_use` / `thinking`、Responses `function_call` / `function_call_output` / `reasoning` 均已映射）；转成模板需要的 dict：assistant 的 `reasoning_content`、`tool_calls`（`arguments` 按模板要求给 dict 或 JSON 字符串），tool 消息的 `content`。
+2. `tokenizer.apply_chat_template(chat, tools=[t.as_openai() ...], add_generation_prompt=True, enable_thinking=..., **request.extras.get("chat_template_kwargs", {}))`。
+3. **必须**在结果后原样拼接 `request.extras["assistant_prefix"]`（强制工具调用、助手预填用），再以 `add_special_tokens=False` 分词。
+4. `Prompt.reasoning_open`：生成提示已打开 `<think>` 时为 `True`；有 `assistant_prefix` 时为 `False`。
 
 入口 `serve.py` 暴露 `ServeEngine`；常见写法是薄薄地委托给内部模型胶水：
 
@@ -244,16 +203,13 @@ class ServeEngine:
         return self.adapter.count_tokens(request)
 ```
 
-host 调用 `load`/`chat`/`chat_stream`/`count_tokens`；adapter 方法名是内部约定，不是
-host API。
+host 调用 `load`/`chat`/`chat_stream`/`count_tokens`；adapter 方法名是内部约定，不是 host API。
 
-`run.py` 复用同一胶水，实现 `RunEngine.load` / `predict`（单 prompt 进、单答案出），
-按需扩展模型专有测速参数。
+`run.py` 复用同一胶水，实现 `RunEngine.load` / `predict`（单 prompt 进、单答案出），按需扩展模型专有测速参数。
 
 ## 6. 工具调用与推理格式
 
-打开 checkpoint 的 `chat_template.jinja`（或 `tokenizer_config.json` 的
-`chat_template`），看 assistant 的 `tool_calls` 如何渲染：
+打开 checkpoint 的 `chat_template.jinja`（或 `tokenizer_config.json` 的 `chat_template`），看 assistant 的 `tool_calls` 如何渲染：
 
 | 模板里的工具调用 | `tool_parser` | 典型模型 |
 | --- | --- | --- |
@@ -262,31 +218,22 @@ host API。
 | `<tool_call><function=NAME><parameter=K>V</parameter></function></tool_call>` | `qwen3_coder` | Qwen3-Coder、Qwen3.5+/3.6 |
 
 - 模板有 `<think>…</think>` → `reasoning_parser = "think"`。
-- 用 tokenizer 确认这些标签为 **非 special token**（`skip_special_tokens=True` 解码后
-  仍在）；否则 `decode` 需改用 `skip_special_tokens=False` 并自行去掉 EOS。
+- 用 tokenizer 确认这些标签为 **非 special token**（`skip_special_tokens=True` 解码后仍在）；否则 `decode` 需改用 `skip_special_tokens=False` 并自行去掉 EOS。
 - 结束符除 EOS 外还要包含模板的轮次结束 token。
-- 新格式：在你的 bundle 中增加 parser（起止标签、解析函数、强制调用前缀），并在
-  离线测试中覆盖“任意切分点”的流式解析；不存在需要同步的共享
-  `llm_serve/parsers.py`。
+- 新格式：在你的 bundle 中增加 parser（起止标签、解析函数、强制调用前缀），并在离线测试中覆盖“任意切分点”的流式解析；不存在需要同步的共享 `llm_serve/parsers.py`。
 
 ## 7. 流式
 
-`chat_stream` 每 yield 一块 id，host 就解码并推给客户端；遇结束符或 `cancel`（客户端
-断开）应尽快停止。实现方式按优先级：
+`chat_stream` 每 yield 一块 id，host 就解码并推给客户端；遇结束符或 `cancel`（客户端断开）应尽快停止。实现方式按优先级：
 
 1. **frontend 支持逐步/分块 decode**：每 8~16 个 token yield 一次。
-2. **整请求 CUDA Graph（FlashRT 常见）**：把 decode 循环的终止位置放在设备内存，每块
-   只把它抬高 N 再重放同一张图，读出这一块 token。**不改 kernel、复用原图**，与整段
-   生成逐 token 一致；遇到结束符即停。**不要流水线化**（提前排下一块）：最后一块会在
-   轮次结束后继续占 GPU，推迟下一个请求。
+2. **整请求 CUDA Graph（FlashRT 常见）**：把 decode 循环的终止位置放在设备内存，每块只把它抬高 N 再重放同一张图，读出这一块 token。**不改 kernel、复用原图**，与整段生成逐 token 一致；遇到结束符即停。**不要流水线化**（提前排下一块）：最后一块会在轮次结束后继续占 GPU，推迟下一个请求。
 3. **只能一次生成**：一次 yield 全部 id——可用但不推荐。
 
 建议同时做：
 
 - 加载时预捕获所有 key 桶的请求图，避免首个请求付捕获开销。
-- 可选：首个答案 token 走 decode 路径（prefill 除最后一个 prompt token 外的全部，再把
-  最后一个 token 放回 decode 循环），减少多行 prefill 量化对首 token 的影响；TTFT 多
-  约一次 decode 步。
+- 可选：首个答案 token 走 decode 路径（prefill 除最后一个 prompt token 外的全部，再把最后一个 token 放回 decode 循环），减少多行 prefill 量化对首 token 的影响；TTFT 多约一次 decode 步。
 
 ## 8. 服务端行为规则
 
@@ -320,9 +267,7 @@ host 拥有 HTTP 面；bundle 拥有模型行为。下表把每条规则分配�
 | `GET` | `/v1/models`、`/v1/models/{id}` | 两者 | 带 `anthropic-version` 头返回 Anthropic 格式 |
 | `GET` | `/health` | — | 忙闲、排队数、GPU、加载参数 |
 
-推理通道开关：OpenAI `"reasoning_effort": "none"` 或
-`"chat_template_kwargs": {"enable_thinking": false}`；Anthropic
-`"thinking": {"type": "disabled"}`；Responses `"reasoning": {"effort": ...}`。
+推理通道开关：OpenAI `"reasoning_effort": "none"` 或 `"chat_template_kwargs": {"enable_thinking": false}`；Anthropic `"thinking": {"type": "disabled"}`；Responses `"reasoning": {"effort": ...}`。
 
 智能体配置：
 
@@ -337,8 +282,7 @@ ANTHROPIC_BASE_URL=http://<host>:8080 ANTHROPIC_API_KEY=<token-if-configured> cl
 
 ## 10. 验收
 
-所有 **MUST** 项都必须在 `dist/` 发布树上通过 `flashcli serve` 执行，不能在开发目录
-执行。每项记录命令、响应（或 SSE 末尾）和对应服务日志行；MUST 失败不能发布。
+所有 **MUST** 项都必须在 `dist/` 发布树上通过 `flashcli serve` 执行，不能在开发目录执行。每项记录命令、响应（或 SSE 末尾）和对应服务日志行；MUST 失败不能发布。
 
 ```bash
 flashcli serve ./dist --host 127.0.0.1 --port 8080
@@ -359,21 +303,15 @@ export MODEL=<model-id>
 注意：
 
 - 测试必须用 `dist/` 发布树经 `flashcli serve` 运行，而不是开发目录。
-- 排查用 host 请求日志和你自己的模型/parser 日志；host 不提供 bundle 级
-  `LLM_SERVE_DEBUG_DIR`。
-- 精度参考：用简单一问一答对比首个答案 token 与 HF bf16 原模型（transformers 版本需
-  与 checkpoint 自带代码匹配；先确认两边 token id 完全一致）。
-- 跑 opencode 必须同时设置 `--dir`、环境变量 `PWD` 与 `OPENCODE_CONFIG`，并关闭 stdin，
-  否则它可能根本没有请求被测服务；以服务端日志中确有请求为准。
+- 排查用 host 请求日志和你自己的模型/parser 日志；host 不提供 bundle 级 `LLM_SERVE_DEBUG_DIR`。
+- 精度参考：用简单一问一答对比首个答案 token 与 HF bf16 原模型（transformers 版本需与 checkpoint 自带代码匹配；先确认两边 token id 完全一致）。
+- 跑 opencode 必须同时设置 `--dir`、环境变量 `PWD` 与 `OPENCODE_CONFIG`，并关闭 stdin，否则它可能根本没有请求被测服务；以服务端日志中确有请求为准。
 
 ## 11. 发布
 
-1. `pack` 只复制发布所需文件到 `dist/`（不含本规范与测试脚本），去掉
-   `__pycache__`；没有 `llm_serve/` 目录。
-2. `flashcli bundle validate dist`；用 `flashcli serve dist --checkpoint ...` 完成
-   第 10 节。
-3. 按 [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md) 上传 FlashHub 并
-   核对文件与 md5；每个版本是独立文件集合，原生库未变时新版本仍要包含同样的 `.so`。
+1. `pack` 只复制发布所需文件到 `dist/`（不含本规范与测试脚本），去掉 `__pycache__`；没有 `llm_serve/` 目录。
+2. `flashcli bundle validate dist`；用 `flashcli serve dist --checkpoint ...` 完成第 10 节。
+3. 按 [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md) 上传 FlashHub 并核对文件与 md5；每个版本是独立文件集合，原生库未变时新版本仍要包含同样的 `.so`。
 4. 从 FlashHub 引用实际执行 `flashcli serve <org>/<name>:<ver>` 验证一次。
 
 ## 12. 常见问题
@@ -391,10 +329,7 @@ export MODEL=<model-id>
 
 ## 历史
 
-本页是 1.0.13 之前的 LLM 契约，仅把旧的 `llm_serve/` + `ModelAdapter` 协议层替换为
-host-owned HTTP 路由。原始全文保留在
-[b02651a 提交](https://github.com/aodianyun/flashcli/blob/b02651a8cac54db65932edc44e22fc407974439b/docs/llm_bundle_standard.zh-CN.md)
-供对比。
+本页是 1.0.13 之前的 LLM 契约，仅把旧的 `llm_serve/` + `ModelAdapter` 协议层替换为 host-owned HTTP 路由。原始全文保留在 [b02651a 提交](https://github.com/aodianyun/flashcli/blob/b02651a8cac54db65932edc44e22fc407974439b/docs/llm_bundle_standard.zh-CN.md) 供对比。
 
 ## 相关文档
 

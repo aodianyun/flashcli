@@ -1,21 +1,14 @@
 # Bundle serve protocol integration (OpenAI + Anthropic)
 
-<p align="right"><strong>English</strong> · <a href="bundle_serve_protocols.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_serve_protocols.zh-CN.md)
 
-**Scope: Python `serve` entry in `engine` mode (`ServeEngine`).** In this mode
-the host owns the HTTP/WebSocket surface and mounts OpenAI/Anthropic routes
-and documented extension job routes according to `serve.capabilities`. Other
-serve entry forms own the server themselves; see [§1](#1-integration-modes-read-first).
+**Scope: Python `serve` entry in `engine` mode (`ServeEngine`).** In this mode the host owns the HTTP/WebSocket surface and mounts OpenAI/Anthropic routes and documented extension job routes according to `serve.capabilities`. Other serve entry forms own the server themselves; see [§1](#1-integration-modes-read-first).
 
-Manifest, layout, and publishing rules live in
-[bundle_publish_standard.md](bundle_publish_standard.md); entry backends live in
-[bundle_execution_abi.md](bundle_execution_abi.md).
+Manifest, layout, and publishing rules live in [bundle_publish_standard.md](bundle_publish_standard.md); entry backends live in [bundle_execution_abi.md](bundle_execution_abi.md).
 
 ## 1. Integration modes (read first)
 
-`entry.serve` can be Python or native, and Python has `engine`/`script` modes.
-Only **Python + engine** gets the host-owned protocol surface described in this
-document.
+`entry.serve` can be Python or native, and Python has `engine`/`script` modes. Only **Python + engine** gets the host-owned protocol surface described in this document.
 
 | `entry.serve` | Host HTTP/WS server | Who implements OpenAI/Anthropic + extension jobs | `serve.capabilities` |
 |---------------|---------------------|--------------------------------|----------------------|
@@ -25,24 +18,11 @@ document.
 | `kind:"native-exec"`, `transport:"stdio"` | — | Serve not implemented | Not applicable |
 | `kind:"native-abi"` | — | Serve not implemented | Not applicable |
 
-**Engine mode (this document).** The host loads `ServeEngine`, calls
-`load`/`warmup`, builds the FastAPI app, and mounts routes by capability.
-`/health` and the model endpoints are host-owned.
+**Engine mode (this document).** The host loads `ServeEngine`, calls `load`/`warmup`, builds the FastAPI app, and mounts routes by capability. `/health` and the model endpoints are host-owned.
 
-**Script mode is bundle-owned.** The host only prepares the bundle/weights,
-injects `FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET` (plus
-`FLASHCLI_CACHE_DIR` / `FLASHCLI_CACHE_CAPACITY_BYTES` when the manifest declares
-`runtime_cache`), and forwards the remaining argv (including `--host`/`--port`) to
-`main(argv)`. The script must start and own its HTTP server, routes, SSE/WS,
-auth, errors, `/health`, and model endpoints. The host does not mount
-`/health`, `/v1/models`, OpenAI/Anthropic routes, or extension job routes.
-`serve.capabilities` is invalid for script mode (`bundle validate` rejects it),
-and `serve_options` are documentation-only.
+**Script mode is bundle-owned.** The host only prepares the bundle/weights, injects `FLASHCLI_CHECKPOINT` / `FLASHCLI_BUNDLE_ROOT` / `FLASHCLI_PRESET` (plus `FLASHCLI_CACHE_DIR` / `FLASHCLI_CACHE_CAPACITY_BYTES` when the manifest declares `runtime_cache`), and forwards the remaining argv (including `--host`/`--port`) to `main(argv)`. The script must start and own its HTTP server, routes, SSE/WS, auth, errors, `/health`, and model endpoints. The host does not mount `/health`, `/v1/models`, OpenAI/Anthropic routes, or extension job routes. `serve.capabilities` is invalid for script mode (`bundle validate` rejects it), and `serve_options` are documentation-only.
 
-**Native serve.** `native-exec` with `transport:"http"` is spawned, awaited for
-readiness, then supervised; the host prints the bundle endpoint and does not
-proxy, so the bundle owns the entire protocol. `native-exec` over stdio and
-`native-abi` serve are not implemented yet.
+**Native serve.** `native-exec` with `transport:"http"` is spawned, awaited for readiness, then supervised; the host prints the bundle endpoint and does not proxy, so the bundle owns the entire protocol. `native-exec` over stdio and `native-abi` serve are not implemented yet.
 
 The remainder of this document describes **only Python engine mode**.
 
@@ -169,34 +149,9 @@ In engine mode bundles must not start their own `uvicorn`/`FastAPI` server.
 | `anthropic.count_tokens` | `POST /v1/messages/count_tokens` | `count_tokens` |
 | `anthropic.models` | `GET /v1/models` (with `anthropic-version`); `GET /v1/models/{id}` | `model_id` |
 
-`/health`, `GET /v1/models`, and `GET /v1/models/{id}` are always available in
-engine mode. `/health` also reports the admission snapshot used by flashserver:
-`state` (`idle`/`busy`/`draining`), `idle`, `in_flight_requests` (all HTTP
-requests except `/health`, `/v1/models*`, `/__flashcli/drain`, and
-`/__flashcli/resume`, plus open realtime WebSocket connections, including
-non-gated work), `active_tasks`
-(running gated tasks), `queue_depth` (waiting tasks, including admitted
-background jobs), `queue_max`, the current `inference_busy`/holder, and
-`gated_routes` (the request-scoped `{method, path}` set). `POST
-/__flashcli/drain` stops accepting new requests while in-flight work finishes
-(`503` for HTTP, WebSocket close `1013` after the handshake); `POST
-/__flashcli/resume` clears it. `POST /__flashcli/drain?wait=1&timeout_ms=<N>`
-(default `5000`, bounded to 60 s) waits until the host is idle or the timeout
-expires and returns the current admission snapshot plus `"drained": true|false`;
-without `wait=1` the legacy `{"status":"draining"}` response is returned
-immediately so older clients and hosts remain compatible.
-The same counters are returned in the `X-Flashcli-*` response headers so a
-gateway can fast-fail a full queue without polling. The header value describes
-the state after the current response finishes; exempt metadata/control paths
-report the current counters unchanged.
+`/health`, `GET /v1/models`, and `GET /v1/models/{id}` are always available in engine mode. `/health` also reports the admission snapshot used by flashserver: `state` (`idle`/`busy`/`draining`), `idle`, `in_flight_requests` (all HTTP requests except `/health`, `/v1/models*`, `/__flashcli/drain`, and `/__flashcli/resume`, plus open realtime WebSocket connections, including non-gated work), `active_tasks` (running gated tasks), `queue_depth` (waiting tasks, including admitted background jobs), `queue_max`, the current `inference_busy`/holder, and `gated_routes` (the request-scoped `{method, path}` set). `POST /__flashcli/drain` stops accepting new requests while in-flight work finishes (`503` for HTTP, WebSocket close `1013` after the handshake); `POST /__flashcli/resume` clears it. `POST /__flashcli/drain?wait=1&timeout_ms=<N>` (default `5000`, bounded to 60 s) waits until the host is idle or the timeout expires and returns the current admission snapshot plus `"drained": true|false`; without `wait=1` the legacy `{"status":"draining"}` response is returned immediately so older clients and hosts remain compatible. The same counters are returned in the `X-Flashcli-*` response headers so a gateway can fast-fail a full queue without polling. The header value describes the state after the current response finishes; exempt metadata/control paths report the current counters unchanged.
 
-Declaring a capability requires every engine method listed for it. In
-particular, `openai.videos` requires `create_video`, `list_videos`,
-`get_video`, `download_video`, and `delete_video`; `openai.audios` and
-`openai.music` require their five job methods in the same way; the three image capabilities
-all require `generate_images`; audio requires `transcribe` / `speech`; and
-`anthropic.count_tokens` requires `count_tokens`. These are checked when the
-engine loads.
+Declaring a capability requires every engine method listed for it. In particular, `openai.videos` requires `create_video`, `list_videos`, `get_video`, `download_video`, and `delete_video`; `openai.audios` and `openai.music` require their five job methods in the same way; the three image capabilities all require `generate_images`; audio requires `transcribe` / `speech`; and `anthropic.count_tokens` requires `count_tokens`. These are checked when the engine loads.
 
 ## 4. `ServeEngine` contract (engine mode)
 
@@ -209,44 +164,24 @@ class ServeEngine:
     def warmup(self, spec: str | None) -> None: ...
 ```
 
-Every gated route shares one bounded FIFO task queue and one gate sized by
-`serve.concurrency`: host-owned routes, standard routes overridden through
-`register_routes`, and custom routes the bundle declares as gated. A task that
-can start takes a slot immediately; otherwise it waits in FIFO order (it holds a
-queue position, not a slot). `FLASHCLI_SERVE_QUEUE_MAX` (default `16`; `0` =
-unlimited) bounds waiters and
-`FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` (default `30`; `0` = reject immediately)
-bounds a synchronous wait; a full queue returns
-`429 queue_full`, and a timed-out waiter returns `429 rate_limit_exceeded`, both
-with `Retry-After: 5`. A full queue is reported as `queue_full` on every gated
-route, including an overridden `/v1/chat/completions`. With `N > 1`, async
-engine methods can overlap.
+Every gated route shares one bounded FIFO task queue and one gate sized by `serve.concurrency`: host-owned routes, standard routes overridden through `register_routes`, and custom routes the bundle declares as gated. A task that can start takes a slot immediately; otherwise it waits in FIFO order (it holds a queue position, not a slot). `FLASHCLI_SERVE_QUEUE_MAX` (default `16`; `0` = unlimited) bounds waiters and `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` (default `30`; `0` = reject immediately) bounds a synchronous wait; a full queue returns `429 queue_full`, and a timed-out waiter returns `429 rate_limit_exceeded`, both with `Retry-After: 5`. A full queue is reported as `queue_full` on every gated route, including an overridden `/v1/chat/completions`. With `N > 1`, async engine methods can overlap.
 
 ### Concurrency requirements (`serve.concurrency > 1`)
 
 Only async engine methods overlap. A bundle opting into `N > 1` must:
 
-- implement `chat_async` / `chat_stream_async` for chat capabilities, and
-  `async def` for `embed`, `moderate`, `transcribe`, `speech`,
-  `generate_images`, and the video/audio/music job methods it declares;
-- support overlapping requests and streams: no single-in-flight assumption,
-  independent per-request state, and enough GPU memory / KV cache for `N`
-  calls;
+- implement `chat_async` / `chat_stream_async` for chat capabilities, and `async def` for `embed`, `moderate`, `transcribe`, `speech`, `generate_images`, and the video/audio/music job methods it declares;
+- support overlapping requests and streams: no single-in-flight assumption, independent per-request state, and enough GPU memory / KV cache for `N` calls;
 - keep `load` / `warmup` outside the gate (the host calls them once);
-- treat `create_video` / `create_audio` / `create_music` as the gated call;
-  engine-owned background rendering runs outside the gate.
+- treat `create_video` / `create_audio` / `create_music` as the gated call; engine-owned background rendering runs outside the gate.
 
-Synchronous gated methods are rejected when `N > 1`; use `N = 1` for a
-synchronous engine. When all `N` slots are occupied, requests wait or return
-`429` with `Retry-After` according to `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` (`code: rate_limit_exceeded`).
+Synchronous gated methods are rejected when `N > 1`; use `N = 1` for a synchronous engine. When all `N` slots are occupied, requests wait or return `429` with `Retry-After` according to `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` (`code: rate_limit_exceeded`).
 
 ### Per-API concurrency behavior
 
 The `N > 1` async-method requirement is about the engine methods declared capabilities require, not the `register_routes` handler. A standard route overridden through `register_routes`, or a custom route the bundle declares as gated, is still gated by the host; an undeclared custom route is bundle-owned. In every case the handler must follow the event-loop rule in §2 and must not add a second unbounded gate.
 
-The gate is **per serve process**. `n` choices, prompt arrays, and other work
-inside one request are sequential; `concurrency` allows different requests to
-overlap.
+The gate is **per serve process**. `n` choices, prompt arrays, and other work inside one request are sequential; `concurrency` allows different requests to overlap.
 
 | API | Uses an inference slot | Async method(s) | Notes |
 |-----|------------------------|-----------------|-------|
@@ -271,28 +206,16 @@ overlap.
 | Custom path declared `job` | yes | bundle worker | Submit returns `202`/`queued`; the worker holds the slot until the job reaches a terminal state |
 | Custom path not declared | no | Bundle-owned | The bundle manages its own GPU admission |
 | `load` / `warmup` | no | — | Called once by the host before serving |
-`/health`, `/v1/models`, `count_tokens`, and video/audio/music
-list/get/download/delete are metadata operations and do not take an inference
-slot; job creation does. A realtime WebSocket connection also does not take a
-slot by itself: each `response.create` acquires one and releases it when that
-response finishes, so an idle session keeps the connection but not the GPU.
-flashserver holds a scheduler lease for the connection, so idle stop or LRU
-eviction does not close an open session. Custom WebSocket routes are not
-supported; use `/v1/realtime`.
+`/health`, `/v1/models`, `count_tokens`, and video/audio/music list/get/download/delete are metadata operations and do not take an inference slot; job creation does. A realtime WebSocket connection also does not take a slot by itself: each `response.create` acquires one and releases it when that response finishes, so an idle session keeps the connection but not the GPU. flashserver holds a scheduler lease for the connection, so idle stop or LRU eviction does not close an open session. Custom WebSocket routes are not supported; use `/v1/realtime`.
 
-`chat` / `chat_stream` are required only when declaring a chat-based capability
-(`openai.chat`, `openai.completions`, `openai.responses`, `anthropic.messages`)
-or `openai.realtime` without a bundle `realtime_session` handler. Modality-only
-bundles (ASR/TTS/image/video/embedding-only) do **not** need chat stubs.
+`chat` / `chat_stream` are required only when declaring a chat-based capability (`openai.chat`, `openai.completions`, `openai.responses`, `anthropic.messages`) or `openai.realtime` without a bundle `realtime_session` handler. Modality-only bundles (ASR/TTS/image/video/embedding-only) do **not** need chat stubs.
 
 ```python
     def chat(self, request: ChatRequest) -> ChatResult: ...
     def chat_stream(self, request: ChatRequest) -> Iterator[ChatChunk]: ...
 ```
 
-Chat capabilities require `chat` + `chat_stream`, or the async variants
-`chat_async` + `chat_stream_async`. Optional async variants take precedence:
-`chat_async(request) -> ChatResult`, `chat_stream_async(request) -> AsyncIterator[ChatChunk]`.
+Chat capabilities require `chat` + `chat_stream`, or the async variants `chat_async` + `chat_stream_async`. Optional async variants take precedence: `chat_async(request) -> ChatResult`, `chat_stream_async(request) -> AsyncIterator[ChatChunk]`.
 
 Optional capability methods (duck-typed; sync return or awaitable):
 
@@ -316,23 +239,14 @@ Optional capability methods (duck-typed; sync return or awaitable):
 | `count_tokens(ChatRequest)` | `int` |
 | `realtime_session(websocket, model)` | async handler for the Realtime event protocol |
 
-Declared capabilities require their methods when the engine loads; missing
-members fail serve startup. The host still returns `501` defensively if a
-declared method is unavailable at request time. `realtime_session` is optional:
-when absent the host runs its own text state machine (session, items, audio
-buffer with optional `transcribe`, response create/cancel); a present handler
-takes over the full event protocol. Other exceptions surface as the endpoint's
-protocol error.
+Declared capabilities require their methods when the engine loads; missing members fail serve startup. The host still returns `501` defensively if a declared method is unavailable at request time. `realtime_session` is optional: when absent the host runs its own text state machine (session, items, audio buffer with optional `transcribe`, response create/cancel); a present handler takes over the full event protocol. Other exceptions surface as the endpoint's protocol error.
 
 ## 5. OpenAI integration (engine mode)
 
 ### 5.0 Shared conventions
 
 - `model` may be any value; chat/completions/responses use `engine.model_id` in responses.
-- Errors: `400` invalid request (unparsable body → `code: null`), `404` unknown resource,
-  `429` + `Retry-After: 5` when the inference slot is busy, `500` inference error,
-  `501` host-unimplemented or defensively missing engine method. The status code never
-  changes the envelope: it is always the top-level `{"error": …}` object.
+- Errors: `400` invalid request (unparsable body → `code: null`), `404` unknown resource, `429` + `Retry-After: 5` when the inference slot is busy, `500` inference error, `501` host-unimplemented or defensively missing engine method. The status code never changes the envelope: it is always the top-level `{"error": …}` object.
 - SSE streams end with `data: [DONE]`.
 - Unknown request fields are collected in `ChatRequest.extras` for the bundle.
 
@@ -348,13 +262,9 @@ protocol error.
 | `n` | ≥ 1; multiple choices for streaming and non-streaming |
 | `tool_choice`, `response_format`, `logprobs`, penalties, `user` | Passed through `extras` |
 
-Output (non-stream): `chat.completion` with `choices[{index, message, finish_reason}]`
-and `usage`. `message` carries `content`, optional `reasoning_content`, `tool_calls`.
+Output (non-stream): `chat.completion` with `choices[{index, message, finish_reason}]` and `usage`. `message` carries `content`, optional `reasoning_content`, `tool_calls`.
 
-Output (stream): `chat.completion.chunk` events; first chunk carries `role`
-(`reasoning_content`/`reasoning` when thinking is enabled, else `content`), then
-delta events, a finish chunk (`usage` when provided), and `[DONE]`. `choices[].index`
-distinguishes `n>1` choices.
+Output (stream): `chat.completion.chunk` events; first chunk carries `role` (`reasoning_content`/`reasoning` when thinking is enabled, else `content`), then delta events, a finish chunk (`usage` when provided), and `[DONE]`. `choices[].index` distinguishes `n>1` choices.
 
 ### 5.2 `POST /v1/completions`
 
@@ -382,11 +292,7 @@ Output: `text_completion` / SSE text deltas. Choice count = prompts × `n`.
 | `reasoning`, `truncation`, `parallel_tool_calls` | Passed through extras |
 | `background` | Async execution; with `stream` → `400` |
 
-Output: `response` object with `status` (`completed`/`incomplete`), `output`
-(`reasoning`/`message`/`function_call`), `output_text`, `usage`. Streaming emits
-`response.created`, `in_progress`, output item/content part add/done,
-`output_text.delta/done`, reasoning deltas, `function_call_arguments.done`,
-`response.completed`/`failed`.
+Output: `response` object with `status` (`completed`/`incomplete`), `output` (`reasoning`/`message`/`function_call`), `output_text`, `usage`. Streaming emits `response.created`, `in_progress`, output item/content part add/done, `output_text.delta/done`, reasoning deltas, `function_call_arguments.done`, `response.completed`/`failed`.
 
 | Extra endpoint | Output |
 |----------------|--------|
@@ -398,11 +304,7 @@ Output: `response` object with `status` (`completed`/`incomplete`), `output`
 
 ### 5.4 `POST /v1/embeddings`
 
-Input: `input` string / string[] / token array / token-array array; `dimensions`;
-`encoding_format` `float` or `base64` (little-endian float32). Output: `list` with
-`data[{object:"embedding", embedding, index}]`, `model`, `usage`. Mismatched
-engine output count → `500`; a declared embeddings capability without `embed`
-fails startup, with a defensive `501` if the method disappears at runtime.
+Input: `input` string / string[] / token array / token-array array; `dimensions`; `encoding_format` `float` or `base64` (little-endian float32). Output: `list` with `data[{object:"embedding", embedding, index}]`, `model`, `usage`. Mismatched engine output count → `500`; a declared embeddings capability without `embed` fails startup, with a defensive `501` if the method disappears at runtime.
 
 ### 5.5 `POST /v1/moderations`
 
@@ -438,19 +340,9 @@ Input: `input` string/string[]. Output: `id`, `model`, `results[]`, `usage`.
 
 ### 5.8.1 Audio and music generation jobs
 
-OpenAI has no text-to-audio or text-to-music API. `openai.audios` and
-`openai.music` are **flashcli extensions** that reuse the OpenAI video job
-shape (§5.8): create returns a job, the job is polled, the result is
-downloaded from `/content`.
+OpenAI has no text-to-audio or text-to-music API. `openai.audios` and `openai.music` are **flashcli extensions** that reuse the OpenAI video job shape (§5.8): create returns a job, the job is polled, the result is downloaded from `/content`.
 
-They are **host-owned extension job routes**: the host may own them only because
-they have a uniform, model-agnostic request/job shape, declare no model-specific
-fields or defaults, are capability-gated, use a reserved namespace, and are
-marked as extensions in the OpenAPI contract. The qualification rule is in
-[flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)
-§4.1. Category rules (rendering, job store, validation, output encoding) are in
-[bundle_audio_standard.md](bundle_audio_standard.md) and
-[bundle_music_standard.md](bundle_music_standard.md).
+They are **host-owned extension job routes**: the host may own them only because they have a uniform, model-agnostic request/job shape, declare no model-specific fields or defaults, are capability-gated, use a reserved namespace, and are marked as extensions in the OpenAPI contract. The qualification rule is in [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) §4.1. Category rules (rendering, job store, validation, output encoding) are in [bundle_audio_standard.md](bundle_audio_standard.md) and [bundle_music_standard.md](bundle_music_standard.md).
 
 | Capability | Use for | Example models | Not for |
 |---|---|---|---|
@@ -458,8 +350,7 @@ marked as extensions in the OpenAPI contract. The qualification rule is in
 | `openai.audios` | Text-to-audio: sound effects, ambience, foley, loops, general audio described by `prompt` | Stable Audio | Speech, songs with lyrics |
 | `openai.music` | Text-to-music: songs and instrumentals from a style `prompt` and optional `lyrics` | MiniMax Music | Speech, short sound effects |
 
-`/v1/audios` and `/v1/music` are distinct from the `/v1/audio/*` family
-(transcriptions, translations, speech, and custom `/v1/audio/*` routes).
+`/v1/audios` and `/v1/music` are distinct from the `/v1/audio/*` family (transcriptions, translations, speech, and custom `/v1/audio/*` routes).
 
 | Endpoint | Input | Output |
 |----------|-------|--------|
@@ -470,8 +361,7 @@ marked as extensions in the OpenAPI contract. The qualification rule is in
 | `GET /v1/{audios,music}/{id}/content` | — | audio bytes with the bundle's media type |
 | `DELETE /v1/{audios,music}/{id}` | — | `{id, object:"audio.deleted" or "music.deleted", deleted:bool}` |
 
-How the host fills `AudioRequest` / `MusicRequest`
-(`from flashcli_bundle.protocol import AudioRequest, MusicRequest, AudioContent`):
+How the host fills `AudioRequest` / `MusicRequest` (`from flashcli_bundle.protocol import AudioRequest, MusicRequest, AudioContent`):
 
 | Field | JSON body | multipart | Host validation |
 |---|---|---|---|
@@ -484,29 +374,19 @@ How the host fills `AudioRequest` / `MusicRequest`
 | `input_reference` | **always `None`**; a JSON value arrives in `extras` | uploaded file part → `bytes` | none |
 | `extras` | every other non-null key, original JSON types | every other non-file part, as `str` | none |
 
-Everything else — required `prompt` (or `prompt`/`lyrics` for music),
-supported durations and formats, unknown `extras` — is validated by the bundle
-with `HTTPException(400|413)` before a job exists.
+Everything else — required `prompt` (or `prompt`/`lyrics` for music), supported durations and formats, unknown `extras` — is validated by the bundle with `HTTPException(400|413)` before a job exists.
 
 Job and content rules (shared with videos unless stated):
 
 - create runs behind the inference gate; list/get/download/delete do not.
-- The host defaults `object` (`"audio"` / `"music"`), `status` (`"queued"`),
-  and `created_at` on create and list items, and `object` on get. A create
-  result without `id` is a `500`.
-- `KeyError` from get/download/delete → `404`; other exceptions → `500` with
-  the fixed message.
-- `download_*` returns `AudioContent(data, media_type)`; the host sends
-  `data` with that media type. An empty `media_type` is a `500`; returning
-  plain `bytes` is tolerated and sent as `application/octet-stream`. Unlike
-  videos there is no fixed container.
+- The host defaults `object` (`"audio"` / `"music"`), `status` (`"queued"`), and `created_at` on create and list items, and `object` on get. A create result without `id` is a `500`.
+- `KeyError` from get/download/delete → `404`; other exceptions → `500` with the fixed message.
+- `download_*` returns `AudioContent(data, media_type)`; the host sends `data` with that media type. An empty `media_type` is a `500`; returning plain `bytes` is tolerated and sent as `application/octet-stream`. Unlike videos there is no fixed container.
 - Unlike videos, `seconds` in `AudioRequest`/`MusicRequest` is a float.
 
 ### 5.9 `WS /v1/realtime`
 
-If the bundle implements `realtime_session(websocket, model)`, it owns the full
-event protocol; the host only accepts, selects the model, gates the capability,
-and forwards errors.
+If the bundle implements `realtime_session(websocket, model)`, it owns the full event protocol; the host only accepts, selects the model, gates the capability, and forwards errors.
 
 Without a handler the host serves a text state machine:
 
@@ -515,17 +395,11 @@ Without a handler the host serves a text state machine:
 | Client → server | `session.update`, `conversation.item.create/delete/truncate`, `input_audio_buffer.append/commit/clear`, `response.create`, `response.cancel` |
 | Server → client | `session.created/updated`, `conversation.item.created/deleted/truncated`, `input_audio_buffer.committed/cleared`, `response.created`, `response.output_item.added/done`, `response.content_part.added/done`, `response.output_text.delta/done`, `response.function_call_arguments.done`, `response.done`, `error` |
 
-`session.update` accepts known fields only (`id`/`object`/`model` immutable).
-`response.create` accepts `response` overrides (`instructions`, `tools`,
-`tool_choice`, `temperature`, `max_output_tokens`). Audio appends are buffered;
-`commit` creates an input item and transcribes via `transcribe` when available.
+`session.update` accepts known fields only (`id`/`object`/`model` immutable). `response.create` accepts `response` overrides (`instructions`, `tools`, `tool_choice`, `temperature`, `max_output_tokens`). Audio appends are buffered; `commit` creates an input item and transcribes via `transcribe` when available.
 
 ### 5.10 Models
 
-`GET /v1/models` and `GET /v1/models/{id}` are always available in engine mode.
-They return the OpenAI shape by default and the Anthropic shape when
-`anthropic-version` is present and `anthropic.models` is declared. Unknown id →
-`404` (`model_not_found` / `not_found_error`).
+`GET /v1/models` and `GET /v1/models/{id}` are always available in engine mode. They return the OpenAI shape by default and the Anthropic shape when `anthropic-version` is present and `anthropic.models` is declared. Unknown id → `404` (`model_not_found` / `not_found_error`).
 
 ## 6. Anthropic integration (engine mode)
 
@@ -543,29 +417,19 @@ They return the OpenAI shape by default and the Anthropic shape when
 | `thinking` | `anthropic_thinking` in extras; `enable_thinking` derived from `type != "disabled"` |
 | `metadata` etc. | Extras |
 
-Output (non-stream): `message` with `content` blocks `thinking`/`text`/`tool_use`,
-`stop_reason` (`end_turn`, `max_tokens`, `tool_use`, `stop_sequence`, `refusal`),
-`usage{input_tokens, output_tokens}`.
+Output (non-stream): `message` with `content` blocks `thinking`/`text`/`tool_use`, `stop_reason` (`end_turn`, `max_tokens`, `tool_use`, `stop_sequence`, `refusal`), `usage{input_tokens, output_tokens}`.
 
-Output (stream): SSE `message_start`, `content_block_start`, `content_block_delta`
-(`thinking_delta`/`text_delta`/`input_json_delta`), `content_block_stop`,
-`message_delta`, `message_stop`, `error`.
+Output (stream): SSE `message_start`, `content_block_start`, `content_block_delta` (`thinking_delta`/`text_delta`/`input_json_delta`), `content_block_stop`, `message_delta`, `message_stop`, `error`.
 
-`tool_result` images are kept as image parts; `cache_control` is preserved on
-system, text, image, and tool-result parts.
+`tool_result` images are kept as image parts; `cache_control` is preserved on system, text, image, and tool-result parts.
 
 ### 6.2 `POST /v1/messages/count_tokens`
 
-Same validation as messages. Output `{input_tokens:int}`. A declared
-`anthropic.count_tokens` capability without `count_tokens` fails startup;
-counter error → `500`, with a defensive `501` if the method disappears at
-runtime.
+Same validation as messages. Output `{input_tokens:int}`. A declared `anthropic.count_tokens` capability without `count_tokens` fails startup; counter error → `500`, with a defensive `501` if the method disappears at runtime.
 
 ### 6.3 Models
 
-`GET /v1/models` supports `limit` (1–1000) and `before_id`/`after_id`; a
-single-model host returns an empty page for any cursor. `GET /v1/models/{id}`
-returns the Anthropic shape with `anthropic-version`.
+`GET /v1/models` supports `limit` (1–1000) and `before_id`/`after_id`; a single-model host returns an empty page for any cursor. `GET /v1/models/{id}` returns the Anthropic shape with `anthropic-version`.
 
 ## 7. Shared translation rules (engine mode)
 
@@ -586,8 +450,7 @@ returns the Anthropic shape with `anthropic-version`.
 - A standard path overridden by `register_routes` keeps its standard gating class.
 - A custom path is gated only when `register_routes` declares it (see §1.3); undeclared custom paths are bundle-owned.
 - Unknown capability IDs fail validation.
-- Script and native serve entries do not use this gating model; they own their
-  own endpoints.
+- Script and native serve entries do not use this gating model; they own their own endpoints.
 
 ## 9. Validation and acceptance (engine mode)
 
@@ -597,29 +460,16 @@ pytest tests/unit/serve/test_serve_protocol_matrix.py tests/unit/serve/test_serv
 
 # Real bundle acceptance: builds llm/code/anthropic/asr/tts/audio/image/video/audiogen/legacy fixtures,
 # starts each through flashcli-bundle.infer serve, and exercises real sockets.
-bash scripts/test.sh pr
+python scripts/test.py pr
 ```
 
-`flashcli bundle validate` is a static manifest/file check: capability IDs,
-duplicates, concurrency value, and entry module existence. When a Python
-interpreter is available (no venv required), it also performs a best-effort AST
-check of directly defined `ServeEngine` classes against the declared capability
-methods, including async gated methods when `concurrency > 1`. Imported,
-inherited, or dynamic classes and missing Python interpreters are skipped;
-`flashcli serve` and `flashserver` remain authoritative. A bundle that declares
-a capability without implementing its methods fails `bundle validate` when the
-class is directly visible, and always fails serve startup. Use
-`--skip-static-serve` to skip the AST check; set `FLASHCLI_PYTHON` to choose the
-interpreter.
+`flashcli bundle validate` is a static manifest/file check: capability IDs, duplicates, concurrency value, and entry module existence. When a Python interpreter is available (no venv required), it also performs a best-effort AST check of directly defined `ServeEngine` classes against the declared capability methods, including async gated methods when `concurrency > 1`. Imported, inherited, or dynamic classes and missing Python interpreters are skipped; `flashcli serve` and `flashserver` remain authoritative. A bundle that declares a capability without implementing its methods fails `bundle validate` when the class is directly visible, and always fails serve startup. Use `--skip-static-serve` to skip the AST check; set `FLASHCLI_PYTHON` to choose the interpreter.
 
-Before publishing, run the published tree through `flashcli serve` and verify
-non-streaming + streaming chat, tools and `tool_choice`, Anthropic messages and
-streaming events, `count_tokens`, and every declared non-chat capability.
+Before publishing, run the published tree through `flashcli serve` and verify non-streaming + streaming chat, tools and `tool_choice`, Anthropic messages and streaming events, `count_tokens`, and every declared non-chat capability.
 
 ## 10. Known limitations
 
-These apply to the **engine-mode host surface**; script/native serve can
-implement anything in the bundle.
+These apply to the **engine-mode host surface**; script/native serve can implement anything in the bundle.
 
 | Area | Limitation |
 |------|------------|

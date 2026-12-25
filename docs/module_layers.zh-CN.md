@@ -1,6 +1,6 @@
 # flashcli 模块分层
 
-<p align="right"><a href="module_layers.md">English</a> · <strong>简体中文</strong></p>
+[English](module_layers.md) · **简体中文**
 
 三层：**Go 主机** + 协议包（`flashcli-bundle`）+ infer。本文是**模块放哪**的判定清单与 import 规则。
 
@@ -106,11 +106,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `cpustat`、`hostinfo`、`autostart` | 共享平台适配器：宿主 CPU 事实（型号、物理/逻辑核心数、MHz、整机/每核心计数器、负载均值、cgroup 配额）、内核版本/WSL 事实，以及 installer、runtime Agent 与 server 共用的 autostart/start-once 标记路径与读写契约 |
 | `paths`、`runtime`、`selfupdate`、`postpull`、`version`、`errs` | 支撑 |
 
-`go/cmd/` 下的二进制只做参数解析与组装：`flashcli`（CLI）、`flashserver`
-（守护进程 + 控制台）、`flashserver-agent`（本地控制面）、`flashserver-setup`
-（安装包使用的安装后端）。桌面客户端（`desktop/`，Rust/egui）在 Go 模块之外，
-只通过 HTTP API 通信（见
-[architecture.zh-CN.md](architecture.zh-CN.md#本地服务栈desktopflashserverflashserver-agentflashserver-setup)）。
+`go/cmd/` 下的二进制只做参数解析与组装：`flashcli`（CLI）、`flashserver`（守护进程 + 控制台）、`flashserver-agent`（本地控制面）、`flashserver-setup`（安装包使用的安装后端）。桌面客户端（`desktop/`，Rust/egui）在 Go 模块之外，只通过 HTTP API 通信（见 [architecture.zh-CN.md](architecture.zh-CN.md#本地服务栈desktopflashserverflashserver-agentflashserver-setup)）。
 
 ## Infer 模块（`flashcli_bundle/infer/`）
 

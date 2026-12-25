@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ import pytest
 from support.paths import ROOT
 
 
-def _runner():
+def _runner(*, require_environment: bool = False):
     spec = importlib.util.spec_from_file_location(
         "flashcli_test_runner_steps", ROOT / "scripts" / "test.py"
     )
@@ -26,6 +27,8 @@ def _runner():
     # dataclasses resolves string annotations through sys.modules.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    if not require_environment:
+        module._require_environment_evidence = lambda args, data: None
     return module
 
 
@@ -130,7 +133,7 @@ def test_resolve_windows_bash_prefers_git_install_over_wsl_stub(
     (git / "cmd" / "git.exe").write_text("", encoding="utf-8")
     (git / "bin" / "bash.exe").write_text("", encoding="utf-8")
     monkeypatch.setattr(
-        runner.shutil,
+        shutil,
         "which",
         lambda name, path=None: str(git / "cmd" / "git.exe") if name == "git" else None,
     )
@@ -144,7 +147,7 @@ def test_resolve_windows_bash_prefers_git_install_over_wsl_stub(
     pf = tmp_path / "pf"
     (pf / "Git" / "bin").mkdir(parents=True)
     (pf / "Git" / "bin" / "bash.exe").write_text("", encoding="utf-8")
-    monkeypatch.setattr(runner.shutil, "which", lambda name, path=None: None)
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: None)
     assert Path(runner._resolve_windows_bash({"ProgramFiles": str(pf)})) == (
         pf / "Git" / "bin" / "bash.exe"
     )
@@ -184,112 +187,10 @@ def test_run_process_kills_a_stalled_step_without_output(
     assert result.duration_s < 15
 
 
-def test_check_env_does_not_execute_steps(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runner = _runner()
-    profiles_path = tmp_path / "profiles.json"
-    marker = tmp_path / "ran.txt"
-    profiles_path.write_text(
-        json.dumps(
-            {
-                "modules": {},
-                "profiles": {
-                    "env_probe": _both_variants(
-                        {
-                            "requires": ["python"],
-                            "commands": [
-                                {
-                                    "name": "would-run",
-                                    "run": [
-                                        "{python}",
-                                        "-c",
-                                        f"from pathlib import Path; Path({str(marker)!r}).write_text('x')",
-                                    ],
-                                    "timeout_s": 60,
-                                    "expected_s": 10,
-                                }
-                            ],
-                        }
-                    )
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
-    monkeypatch.setattr(
-        runner,
-        "evaluate_requirements",
-        lambda reqs: [
-            {"requirement": req, "ok": True, "detail": "ok", "seconds": 0.01}
-            for req in reqs
-        ],
-    )
-    monkeypatch.setattr(sys, "argv", ["test.py", "env_probe", "--check-env"])
-    assert runner.main() == 0
-    assert not marker.exists(), "--check-env must not execute a step"
 
 
-def test_formal_check_env_includes_release_toolchain_validation() -> None:
-    runner = _runner()
-
-    def args(*profiles: str, **extra):
-        values = SimpleNamespace(
-            profiles=list(profiles),
-            check_env=True,
-            with_wsl=False,
-            platform=None,
-        )
-        for key, value in extra.items():
-            setattr(values, key, value)
-        return values
-
-    assert runner.should_check_formal_environment(args("gate")) is True
-    assert runner.should_check_formal_environment(args("install_smoke", with_wsl=True)) is True
-    assert runner.should_check_formal_environment(args("release", platform="all")) is True
-    assert runner.should_check_formal_environment(args("pr")) is False
 
 
-def test_missing_environment_writes_a_preflight_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runner = _runner()
-    profiles_path = tmp_path / "profiles.json"
-    reports = tmp_path / "reports"
-    profiles_path.write_text(
-        json.dumps(
-            {
-                "modules": {},
-                "profiles": {
-                    "env_probe": _both_variants(
-                        {
-                            "requires": ["python"],
-                            "commands": [["{python}", "-c", "pass"]],
-                        }
-                    )
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
-    monkeypatch.setattr(runner, "REPORTS", reports)
-    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
-    monkeypatch.setattr(
-        runner,
-        "evaluate_requirements",
-        lambda reqs: [
-            {"requirement": req, "ok": False, "detail": "broken", "seconds": 0.01}
-            for req in reqs
-        ],
-    )
-    monkeypatch.setattr(sys, "argv", ["test.py", "env_probe"])
-    with pytest.raises(runner.ProfileError):
-        runner.main()
-    report = json.loads((reports / "env_probe.json").read_text(encoding="utf-8"))
-    assert report["failed_phase"] == "preflight" and report["ok"] is False
-    assert report["preflight"][0]["detail"] == "broken"
 
 
 def test_release_steps_resume_after_a_late_failure(
@@ -395,56 +296,6 @@ def _gpu_probe_profiles(tmp_path: Path, marker: Path, gpu_marker: Path) -> dict:
     }
 
 
-def test_gpu_block_fails_closed_without_gpu_until_explicitly_waived(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runner = _runner()
-    profiles_path = tmp_path / "profiles.json"
-    reports = tmp_path / "reports"
-    base_marker = tmp_path / "base.txt"
-    gpu_marker = tmp_path / "gpu.txt"
-    # Remove gpu from base requires so the fail-closed gpu_block itself is what
-    # the test exercises.
-    raw = _gpu_probe_profiles(tmp_path, base_marker, gpu_marker)
-    for variant in raw["profiles"]["gpu_probe"]["platforms"].values():
-        variant["requires"] = ["python"]
-    profiles_path.write_text(json.dumps(raw), encoding="utf-8")
-    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
-    monkeypatch.setattr(runner, "REPORTS", reports)
-    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
-    monkeypatch.setattr(
-        runner,
-        "evaluate_requirements",
-        lambda reqs: [
-            {
-                "requirement": req,
-                "ok": req != "gpu",
-                "detail": "no GPU" if req == "gpu" else "ok",
-                "seconds": 0.01,
-            }
-            for req in reqs
-        ],
-    )
-
-    monkeypatch.setattr(sys, "argv", ["test.py", "gpu_probe"])
-    with pytest.raises(runner.ProfileError) as exc:
-        runner.main()
-    assert "gpu" in str(exc.value) and "--skip-gpu" in str(exc.value)
-    assert not base_marker.exists() and not gpu_marker.exists()
-
-    monkeypatch.setattr(sys, "argv", ["test.py", "gpu_probe", "--skip-gpu"])
-    assert runner.main() == 0
-    assert base_marker.exists(), "non-GPU checks must still run under an explicit waiver"
-    assert not gpu_marker.exists(), "the waived gpu_block must not execute"
-    report = json.loads((reports / "gpu_probe.json").read_text(encoding="utf-8"))
-    assert report["gpu_waived"] is True
-    assert report["waivers"]["gpu"]["flag"] == "--skip-gpu"
-    assert report["waivers"]["gpu"]["blocks_skipped"] == ["gpu_block"]
-    variant = json.loads(
-        (reports / f"gpu_probe-{runner.host_os()}.json").read_text(encoding="utf-8")
-    )
-    assert variant["platform"] == runner.host_os()
-    assert variant["gpu_waived"] is True
 
 
 def test_with_wsl_runs_native_then_explicit_wsl_linux(monkeypatch) -> None:
@@ -466,7 +317,9 @@ def test_with_wsl_runs_native_then_explicit_wsl_linux(monkeypatch) -> None:
     monkeypatch.setattr(
         runner, "_invoke_profile", lambda name, a, extra_env=None: calls.append("native:" + name) or 0
     )
-    monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
+    monkeypatch.setattr(
+        runner, "require_prepared_wsl", lambda kind: f"flashserver_test_run_{kind}"
+    )
     monkeypatch.setattr(
         runner,
         "run_profiles_in_wsl",
@@ -492,7 +345,9 @@ def test_with_wsl_failure_propagation_and_missing_native_variant(monkeypatch) ->
         fresh=False,
     )
     monkeypatch.setattr(runner, "host_os", lambda: "windows")
-    monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
+    monkeypatch.setattr(
+        runner, "require_prepared_wsl", lambda kind: f"flashserver_test_run_{kind}"
+    )
     calls: list[str] = []
     monkeypatch.setattr(runner, "_invoke_profile", lambda name, a, extra_env=None: calls.append("native") or 7)
     monkeypatch.setattr(
@@ -540,8 +395,9 @@ def test_release_windows_all_platforms_orders_components_and_distros(monkeypatch
         "_invoke_profile",
         lambda name, a, extra_env=None: calls.append(f"native:{name}") or 0,
     )
-    monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
-    monkeypatch.setattr(runner, "ensure_package_wsl", lambda: "flashserver_test_ubuntu22")
+    monkeypatch.setattr(
+        runner, "require_prepared_wsl", lambda kind: f"flashserver_test_run_{kind}"
+    )
     monkeypatch.setattr(
         runner,
         "run_profiles_in_wsl",
@@ -565,8 +421,8 @@ def test_release_windows_all_platforms_orders_components_and_distros(monkeypatch
     )
     assert runner._run_release(args, data) == 0
     assert calls == [
-        "wsl:flashserver_test_ubuntu24:gate",
-        "wsl:flashserver_test_ubuntu22:install_smoke",
+        "wsl:flashserver_test_run_gate:gate",
+        "wsl:flashserver_test_run_package:install_smoke",
         "native:gate",
         "native:install_smoke",
     ]
@@ -606,8 +462,9 @@ def test_release_windows_explicit_platform_selection(monkeypatch) -> None:
 
     calls.clear()
     args.platform = "linux"
-    monkeypatch.setattr(runner, "ensure_test_wsl", lambda: "flashserver_test_ubuntu24")
-    monkeypatch.setattr(runner, "ensure_package_wsl", lambda: "flashserver_test_ubuntu22")
+    monkeypatch.setattr(
+        runner, "require_prepared_wsl", lambda kind: f"flashserver_test_run_{kind}"
+    )
     assert runner._run_release(args, data) == 0
     assert calls == ["wsl:gate", "wsl:install_smoke"]
 
@@ -664,14 +521,6 @@ def test_gate_marker_merges_platforms_and_records_resume(
     monkeypatch.setattr(runner, "REPORTS", reports)
     monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
     monkeypatch.setattr(runner, "STATE_DIR", state_dir)
-    monkeypatch.setattr(
-        runner,
-        "evaluate_requirements",
-        lambda reqs: [
-            {"requirement": req, "ok": True, "detail": "ok", "seconds": 0.01}
-            for req in reqs
-        ],
-    )
     monkeypatch.setattr(sys, "argv", ["test.py", "gate"])
     monkeypatch.setattr(runner, "host_os", lambda: "windows")
     git_status = {"text": ""}
@@ -710,26 +559,6 @@ def test_gate_marker_merges_platforms_and_records_resume(
     assert marker["platforms"]["windows"]["clean"] is False
 
 
-def test_wsl_cleanup_updates_gate_marker_platform_status(monkeypatch, tmp_path) -> None:
-    runner = _runner()
-    reports = tmp_path / "reports"
-    reports.mkdir()
-    monkeypatch.setattr(runner, "REPORTS", reports)
-    monkeypatch.setattr(runner, "DIST", tmp_path)
-    (reports / "gate-linux.json").write_text("{}", encoding="utf-8")
-    marker = tmp_path / "e2e-pass.json"
-    marker.write_text(
-        json.dumps(
-            {
-                "commit": "abc",
-                "platforms": {"linux": {"cleanup": {"status": "deferred-to-parent"}}},
-            }
-        ),
-        encoding="utf-8",
-    )
-    runner._record_wsl_cleanup(["gate"], "flashserver_test_ubuntu24", False)
-    data = json.loads(marker.read_text(encoding="utf-8"))
-    assert data["platforms"]["linux"]["cleanup"]["status"] == "failed"
 
 
 def test_release_list_steps_does_not_create_wsl(monkeypatch) -> None:
@@ -929,6 +758,49 @@ def test_removed_resume_flag_is_rejected(monkeypatch, capsys) -> None:
     assert "unrecognized arguments: --resume" in capsys.readouterr().err
 
 
+def test_go_tests_use_native_cache_unless_fresh_is_requested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _runner()
+    profiles_path = tmp_path / "profiles.json"
+    reports = tmp_path / "reports"
+    profiles_path.write_text(
+        json.dumps(
+            {
+                "modules": {},
+                "profiles": {
+                    "go_probe": _both_variants(
+                        {"budget_s": 60, "requires": ["go"], "go": True}
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runner, "PROFILES_PATH", profiles_path)
+    monkeypatch.setattr(runner, "DIST", tmp_path)
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
+    monkeypatch.setattr(runner, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(runner, "source_identity", lambda root: _identity())
+    commands: list[list[str]] = []
+
+    def fake_run(argv, env, **kwargs):
+        commands.append(list(argv))
+        output = '{"Action":"pass","Package":"example","Elapsed":0.1}\n'
+        return runner.StepResult(0, output, "", 0.1)
+
+    monkeypatch.setattr(runner, "run_process", fake_run)
+    monkeypatch.setattr(sys, "argv", ["test.py", "go_probe"])
+    assert runner.main() == 0
+    assert commands == [["go", "test", "-json", "./..."]]
+
+    commands.clear()
+    monkeypatch.setattr(sys, "argv", ["test.py", "go_probe", "--fresh"])
+    assert runner.main() == 0
+    assert commands == [["go", "test", "-json", "-count=1", "./..."]]
+
+
 def test_missing_output_forces_a_rerun(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1003,14 +875,6 @@ def test_host_override_is_recorded_as_non_clean_waiver(tmp_path, monkeypatch) ->
     monkeypatch.setattr(runner, "REPORTS", reports)
     monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
     monkeypatch.setattr(runner, "STATE_DIR", tmp_path / "state")
-    monkeypatch.setattr(
-        runner,
-        "evaluate_requirements",
-        lambda reqs: [
-            {"requirement": req, "ok": True, "detail": "ok", "seconds": 0.01}
-            for req in reqs
-        ],
-    )
     monkeypatch.delenv("FLASHCLI_TEST_WSL", raising=False)
     monkeypatch.setenv("FLASHCLI_ALLOW_HOST_INSTALL_SMOKE", "1")
     monkeypatch.setattr(sys, "argv", ["test.py", "probe"])
@@ -1035,8 +899,6 @@ def test_run_profiles_in_wsl_forwards_scheduler_home_and_skips_windows_paths(mon
     monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
     monkeypatch.setattr(runner, "_wsl_base", lambda: ["wsl.exe", "-d", "flashserver_test_ubuntu24", "-u", "root"])
     monkeypatch.setattr(runner, "_wsl_path", lambda: "/mnt/d/flashcli")
-    monkeypatch.setattr(runner, "_cleanup_wsl_run", lambda distro: True)
-    monkeypatch.setattr(runner, "_record_wsl_cleanup", lambda *a: None)
     monkeypatch.setenv("FLASHCLI_SCHEDULER_HOME", "/root/.flashcli/scheduler-acceptance")
     monkeypatch.setenv("FLASHCLI_ACCEPTANCE_HOME", "C:\\not-a-wsl-path")
 
@@ -1061,17 +923,13 @@ def test_run_profiles_in_wsl_forwards_scheduler_home_and_skips_windows_paths(mon
     assert "C:\\not-a-wsl-path" not in command
 
 
-def test_run_profiles_in_wsl_cleans_up_when_child_raises(monkeypatch) -> None:
+def test_run_profiles_in_wsl_keeps_shared_environment_when_child_raises(monkeypatch) -> None:
     runner = _runner()
-    cleaned: list[str] = []
-    recorded: list[tuple] = []
     monkeypatch.setattr(runner, "require_disposable_wsl", lambda: "flashserver_test_ubuntu24")
     monkeypatch.setattr(runner, "_release_wsl_distro", lambda exe=None: "flashserver_test_ubuntu24")
     monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
     monkeypatch.setattr(runner, "_wsl_base", lambda: ["wsl.exe", "-d", "flashserver_test_ubuntu24", "-u", "root"])
     monkeypatch.setattr(runner, "_wsl_path", lambda: "/mnt/d/flashcli")
-    monkeypatch.setattr(runner, "_cleanup_wsl_run", lambda distro: cleaned.append(distro) or True)
-    monkeypatch.setattr(runner, "_record_wsl_cleanup", lambda *a: recorded.append(a))
 
     def interrupted(argv, env, **kwargs):
         raise KeyboardInterrupt
@@ -1089,5 +947,3 @@ def test_run_profiles_in_wsl_cleans_up_when_child_raises(monkeypatch) -> None:
     )
     with pytest.raises(KeyboardInterrupt):
         runner.run_profiles_in_wsl(args, ["gate"])
-    assert cleaned == ["flashserver_test_ubuntu24"]
-    assert recorded == [(["gate"], "flashserver_test_ubuntu24", True)]

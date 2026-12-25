@@ -1,41 +1,21 @@
 # MiniMax-Remover video erase serving specification (flashcli serve)
 
-<p align="right"><strong>English</strong> · <a href="bundle_video_erase_standard.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_video_erase_standard.zh-CN.md)
 
-> **Category supplement.** The generic manifest, layout, weights, runtime and publishing rules remain authoritative
-> in [bundle_publish_standard.md](bundle_publish_standard.md) (zh:
-> [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only the video-erase API
-> requirements.
->
-> **Gateway passthrough.** Video-erase bundles use `format_version: 4`, engine mode, a `ServeEngine`, and
-> `register_routes(app)` for the native `/v1/video/erase` family. They also register `/v1/chat/completions` and
-> `/v1/responses` to add the `erase` extension and progress SSE; these overrides take priority over the host defaults
-> and own their parsing/SSE/error shape. Host base routes remain host-owned. The flashserver `/v1` gateway forwards
-> these paths, including job and file URLs, to the model's serve endpoint. Custom paths that do not carry
-> `model` in the body use `?model=<namespace/model>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
->
-> **Generic rules are not repeated.** Manifest/layout/entry/runtime/weights/publishing are defined in
-> [bundle_publish_standard.md](bundle_publish_standard.md); engine-mode host behavior (standard routes, auth,
-> concurrency, request logging, SSE transport, error translation) is defined in
-> [bundle_serve_protocols.md](bundle_serve_protocols.md). This page adds only video-erase routes, schemas, limits, and
-> acceptance.
+> **Category supplement.** The generic manifest, layout, weights, runtime and publishing rules remain authoritative > in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: > [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only the video-erase API > requirements. > > **Gateway passthrough.** Video-erase bundles use `format_version: 4`, engine mode, a `ServeEngine`, and > `register_routes(app)` for the native `/v1/video/erase` family. They also register `/v1/chat/completions` and > `/v1/responses` to add the `erase` extension and progress SSE; these overrides take priority over the host defaults > and own their parsing/SSE/error shape. Host base routes remain host-owned. The flashserver `/v1` gateway forwards > these paths, including job and file URLs, to the model's serve endpoint. Custom paths that do not carry > `model` in the body use `?model=<namespace/model>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2. > > **Generic rules are not repeated.** Manifest/layout/entry/runtime/weights/publishing are defined in > [bundle_publish_standard.md](bundle_publish_standard.md); engine-mode host behavior (standard routes, auth, > concurrency, request logging, SSE transport, error translation) is defined in > [bundle_serve_protocols.md](bundle_serve_protocols.md). This page adds only video-erase routes, schemas, limits, and > acceptance.
 
 This document is the **server-side specification for the MiniMax-Remover FlashRT bundle**, and defines both:
 
 1. the **native HTTP API** for video erase (mask-guided video inpainting / object, subtitle, and watermark removal);
 2. the **`erase` extension specification** on **OpenAI Chat Completions / Responses**.
 
-Applicable implementation: `aodianyun/MiniMax-Remover:1.0.4` (FlashRT `4ad99bd3`), `flashcli serve` engine mode. API
-version: `video.erase` v1.
+Applicable implementation: `aodianyun/MiniMax-Remover:1.0.4` (FlashRT `4ad99bd3`), `flashcli serve` engine mode. API version: `video.erase` v1.
 
 ---
 
 ## 1. Positioning
 
-MiniMax-Remover is a **mask-guided** video inpainting model: the input is a video (or frame sequence) plus a
-per-frame/static binary mask, and the output is a video of the same length as the input whose masked regions are
-completed. The model does not accept text instructions; the removed region is determined entirely by the mask. The
-`prompt` field is accepted only for protocol compatibility and does not take part in computation.
+MiniMax-Remover is a **mask-guided** video inpainting model: the input is a video (or frame sequence) plus a per-frame/static binary mask, and the output is a video of the same length as the input whose masked regions are completed. The model does not accept text instructions; the removed region is determined entirely by the mask. The `prompt` field is accepted only for protocol compatibility and does not take part in computation.
 
 How the serving mode differs from OCR / LLM bundles:
 
@@ -84,11 +64,8 @@ An object form may also be used to specify the source explicitly:
 
 ### 5.1 Video sources
 
-- `video`: one video container (MP4/MOV/WebM/MKV/AVI/MPEG/TS). Decoded into RGB frames with the ffmpeg in the image;
-  `fps` is read from the container.
-- `frames`: a list of frames (in array order), or a single ZIP/video/image. List elements may be images, ZIPs, or short
-  videos; images inside a ZIP are sorted by numeric filename (`00000.png`, `1.jpg`, etc.), non-numeric names are sorted
-  lexicographically.
+- `video`: one video container (MP4/MOV/WebM/MKV/AVI/MPEG/TS). Decoded into RGB frames with the ffmpeg in the image; `fps` is read from the container.
+- `frames`: a list of frames (in array order), or a single ZIP/video/image. List elements may be images, ZIPs, or short videos; images inside a ZIP are sorted by numeric filename (`00000.png`, `1.jpg`, etc.), non-numeric names are sorted lexicographically.
 - `frames_archive` / `archive`: explicit ZIP frame archive. The ZIP may contain a `frames/` subdirectory.
 - `video` and `frames`/`frames_archive` are mutually exclusive.
 
@@ -102,20 +79,15 @@ An object form may also be used to specify the source explicitly:
 
 - Masks are 8-bit grayscale; `> mask_threshold` (default 127) is the removal region.
 - When the mask size differs from the frames, it is resized to the frame size with nearest-neighbor.
-- When the mask has fewer frames than the input, the remaining frames are treated as having no removal region; frames
-  beyond the input frame count are ignored.
-- When all masks are empty, no inference is performed and the source frames are output directly
-  (`mask.has_region=false`).
+- When the mask has fewer frames than the input, the remaining frames are treated as having no removal region; frames beyond the input frame count are ignored.
+- When all masks are empty, no inference is performed and the source frames are output directly (`mask.has_region=false`).
 
 ### 5.3 Frame rate and dimensions
 
-- Video input: `input.fps` comes from the container; frame-sequence input defaults to 24 fps (can be overridden with
-  `output.fps`).
+- Video input: `input.fps` comes from the container; frame-sequence input defaults to 24 fps (can be overridden with `output.fps`).
 - All frames are unified to the first frame's dimensions (bilinear resize when inconsistent).
-- `options.width` / `options.height` (both MUST be given together) resize before inference; internally the frames are
-  padded to a multiple of 16, and the output is cropped back to the working size.
-- Tail frames: the Wan VAE decodes 4k+1 frames; decoded frames beyond the input frame count are discarded, and missing
-  tail frames use the source frames directly, guaranteeing output frame count = input frame count.
+- `options.width` / `options.height` (both MUST be given together) resize before inference; internally the frames are padded to a multiple of 16, and the output is cropped back to the working size.
+- Tail frames: the Wan VAE decodes 4k+1 frames; decoded frames beyond the input frame count are discarded, and missing tail frames use the source frames directly, guaranteeing output frame count = input frame count.
 
 ---
 
@@ -163,9 +135,7 @@ curl -s http://127.0.0.1:8080/v1/video/erase \
   -F 'output={"format":"frames"}'
 ```
 
-Fields: `video`, `mask`, `mask_video`, `frames` (repeatable), `masks` (repeatable), `frames_archive`, `options` (JSON
-string), `output` (JSON string), `async`, `model`, `prompt`. Uploaded files are saved under `output_root/_uploads/` and
-deleted when the job ends.
+Fields: `video`, `mask`, `mask_video`, `frames` (repeatable), `masks` (repeatable), `frames_archive`, `options` (JSON string), `output` (JSON string), `async`, `model`, `prompt`. Uploaded files are saved under `output_root/_uploads/` and deleted when the job ends.
 
 ### 6.3 Synchronous response (200)
 
@@ -233,12 +203,9 @@ Afterwards poll `GET /v1/video/erase/jobs/{job_id}`; on completion the same obje
 
 Job states: `queued` → `running` → `completed` | `failed` | `cancelled`.
 
-- Cancellation: a queued job is cancelled immediately; **a running CUDA Graph cannot be interrupted mid-way**, so the
-  job runs to completion and keeps its result, and the response is marked `cancel_requested=true`.
-- A synchronous request that exceeds `request_timeout_sec` (default 900 s) returns 504; the job keeps running in the
-  background and can be polled or deleted with the job id.
-- Output of completed jobs is retained for `output_retention_sec` (default 3600 s), and at most `max_jobs` (default 64)
-  records are kept; when exceeded, the oldest completed jobs and their directories are deleted.
+- Cancellation: a queued job is cancelled immediately; **a running CUDA Graph cannot be interrupted mid-way**, so the job runs to completion and keeps its result, and the response is marked `cancel_requested=true`.
+- A synchronous request that exceeds `request_timeout_sec` (default 900 s) returns 504; the job keeps running in the background and can be polled or deleted with the job id.
+- Output of completed jobs is retained for `output_retention_sec` (default 3600 s), and at most `max_jobs` (default 64) records are kept; when exceeded, the oldest completed jobs and their directories are deleted.
 
 ---
 
@@ -257,8 +224,7 @@ Job states: `queued` → `running` → `completed` | `failed` | `cancelled`.
 - `output.fps`: MP4 frame rate; 0 = input video fps, frame sequences default to 24.
 - `output.crf`: x264 CRF (0–51, default 18); `output.quality` 1–10 may be used as an alternative.
 - Odd MP4 width/height is padded to even with edge replication (required by yuv420p).
-- The total PNG byte size of `base64` output is limited by `max_inline_bytes` (default 32 MiB); exceeding it returns 413,
-  so `zip`/`frames` are recommended instead.
+- The total PNG byte size of `base64` output is limited by `max_inline_bytes` (default 32 MiB); exceeding it returns 413, so `zip`/`frames` are recommended instead.
 - All download paths are confined to the job directory (path traversal returns 400).
 
 ---
@@ -269,8 +235,7 @@ Job states: `queued` → `running` → `completed` | `failed` | `cancelled`.
 
 - **video part**: `{"type": "video_url", "video_url": {"url": "<media source>"}}` (aliases: `video`, `input_video`).
 - **mask part**: `{"type": "mask_image" | "mask_url" | "video_mask", ...}`.
-- **`image_url` part**: when the same request already has a video source, it is used as a mask: 1 image = static mask;
-  multiple images = per-frame masks in order. This lets standard OpenAI vision clients pass a mask without private parts.
+- **`image_url` part**: when the same request already has a video source, it is used as a mask: 1 image = static mask; multiple images = per-frame masks in order. This lets standard OpenAI vision clients pass a mask without private parts.
 - Text parts are accepted as `prompt` but do not take part in computation.
 - `tools` / `functions` / `n>1` return 400 (this model does not generate tokens).
 
@@ -311,11 +276,9 @@ Job states: `queued` → `running` → `completed` | `failed` | `cancelled`.
 }
 ```
 
-- `content` is summary text by default; with `erase.content_format=json` or
-  `response_format={"type":"json_object"}` it is the JSON string of the `erase` object.
+- `content` is summary text by default; with `erase.content_format=json` or `response_format={"type":"json_object"}` it is the JSON string of the `erase` object.
 - The structured result is always in top-level `erase`; clients should read that object instead of parsing the text.
-- With `async=true` a normal `chat.completion` is returned and `erase` is the job snapshot
-  (`object: video.erase.job`).
+- With `async=true` a normal `chat.completion` is returned and `erase` is the job snapshot (`object: video.erase.job`).
 
 ### 9.3 Python SDK
 
@@ -346,8 +309,7 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 - the `erase` extension object is the same as §9.1;
 - `previous_response_id`, `tools` return 400 (stateless, no tools).
 
-The response is a standard `response` object with an additional top-level `erase`; `output_text` is the same as
-`content` in §9.2.
+The response is a standard `response` object with an additional top-level `erase`; `output_text` is the same as `content` in §9.2.
 
 ---
 
@@ -355,11 +317,8 @@ The response is a standard `response` object with an additional top-level `erase
 
 When `stream: true`:
 
-- Chat Completions: a sequence of `chat.completion.chunk`; each progress chunk carries
-  `erase: {object: "video.erase.progress", phase, ...}`, the final chunk carries `finish_reason: "stop"`, `usage` (if
-  `stream_options.include_usage`) and the full `erase` result, followed by `data: [DONE]`.
-- Responses: `response.created` / `response.in_progress` / `response.erase.progress` / `response.output_text.*` /
-  `response.completed` events.
+- Chat Completions: a sequence of `chat.completion.chunk`; each progress chunk carries `erase: {object: "video.erase.progress", phase, ...}`, the final chunk carries `finish_reason: "stop"`, `usage` (if `stream_options.include_usage`) and the full `erase` result, followed by `data: [DONE]`.
+- Responses: `response.created` / `response.in_progress` / `response.erase.progress` / `response.output_text.*` / `response.completed` events.
 
 Phases:
 
@@ -373,8 +332,7 @@ Phases:
 | `encode` | packaging the output |
 | `completed` / `failed` / `cancelled` | terminal state |
 
-Client disconnect: queued jobs are cancelled; running jobs continue to completion (the GPU is not interruptible) and
-their results are retained and remain pollable.
+Client disconnect: queued jobs are cancelled; running jobs continue to completion (the GPU is not interruptible) and their results are retained and remain pollable.
 
 ---
 
@@ -433,16 +391,13 @@ their results are retained and remain pollable.
 | `--allow-local-media-paths` | true | allow local paths / `file://` |
 | `--local-media-root` | empty | sandbox root for local paths |
 
-Request-level `options` may override `num_inference_steps`, `iterations`, `seed`, `max_frames` (truncation),
-`width`/`height`, and `mask_threshold`; `step_cache` and `attention` can only be set at startup.
+Request-level `options` may override `num_inference_steps`, `iterations`, `seed`, `max_frames` (truncation), `width`/`height`, and `mask_threshold`; `step_cache` and `attention` can only be set at startup.
 
 ---
 
 ## 14. Precision, performance, and memory
 
-Test protocol (same data for every round): DAVIS `tennis` 70 frames / `bmx-trees` 80 frames, 432x240, 12 steps,
-`iterations=6`, seed 42; E2E is the median of 5 replays after calibration/capture; peak memory comes from the PyTorch
-allocator. The baseline is an fp16 diffusers implementation on the same machine with the same data.
+Test protocol (same data for every round): DAVIS `tennis` 70 frames / `bmx-trees` 80 frames, 432x240, 12 steps, `iterations=6`, seed 42; E2E is the median of 5 replays after calibration/capture; peak memory comes from the PyTorch allocator. The baseline is an fp16 diffusers implementation on the same machine with the same data.
 
 | GPU | Route | Baseline E2E | FlashRT E2E | Speedup | Peak memory | cosine mean/min | PSNR |
 |---|---|---:|---:|---:|---|---:|---:|
@@ -450,8 +405,7 @@ allocator. The baseline is an fp16 diffusers implementation on the same machine 
 | RTX 4060 Ti 16 GB | `fp8-graph` | 20.94 s | **4.03 s** | **5.20×** | 4.03 GiB | 0.9995 / 0.9984 | 33.91 dB |
 | RTX 3060 12 GB | `int8-graph` | 27.27 s | **6.27 s** | **4.35×** | 3.89 GiB | 0.9996 / 0.9994 | 38.07 dB |
 
-832x480 production shape (RTX 5060 Ti): baseline 99.26 s → **21.88 s** (4.54×), peak alloc 7.24 GiB / NVML 11.03 GiB;
-RTX 4060 Ti: 118.54 s → 24.64 s (4.81×), peak alloc 8.99 GiB / NVML 12.48 GiB.
+832x480 production shape (RTX 5060 Ti): baseline 99.26 s → **21.88 s** (4.54×), peak alloc 7.24 GiB / NVML 11.03 GiB; RTX 4060 Ti: 118.54 s → 24.64 s (4.81×), peak alloc 8.99 GiB / NVML 12.48 GiB.
 
 ### 14.1 `flashcli serve` measurements (same tennis 70-frame data)
 
@@ -461,28 +415,19 @@ RTX 4060 Ti: 118.54 s → 24.64 s (4.81×), peak alloc 8.99 GiB / NVML 12.48 GiB
 | RTX 4060 Ti 16 GB | `fp8-graph` | 19.07 s | 4.04–4.07 s | 4.24–4.26 s | 4.72 s | 3.41 GiB | 4832 MiB | pixel-identical |
 | RTX 3060 12 GB | `int8-graph` | 47.28 s | 6.34 s | 6.54 s | 7.03 s | 2.08 GiB | 3619 MiB | pixel-identical |
 
-- The first request includes online quantization calibration + CUDA Graph capture; `none` output excludes PNG
-  packaging.
-- Steady-state `inference_ms` matches the median of `flashcli run` (difference < 1%); serve's extra E2E is HTTP/JSON,
-  ZIP decoding, and output packaging (~0.2 s + encoding).
-- Comparison with the run path uses the same lossless frame ZIP / mask ZIP and seed; decoded pixels match exactly frame
-  by frame (cos=1.0, PSNR=99); PNG file md5 differs because of different compression levels.
+- The first request includes online quantization calibration + CUDA Graph capture; `none` output excludes PNG packaging.
+- Steady-state `inference_ms` matches the median of `flashcli run` (difference < 1%); serve's extra E2E is HTTP/JSON, ZIP decoding, and output packaging (~0.2 s + encoding).
+- Comparison with the run path uses the same lossless frame ZIP / mask ZIP and seed; decoded pixels match exactly frame by frame (cos=1.0, PSNR=99); PNG file md5 differs because of different compression levels.
 
-The full per-round optimization record is in the `docs/round_table.md` of optimization campaign `rsi-task-170`
-(`/data/inference-campaigns/rsi-task-170`) and in the report on FlashHub. Serving-mode overhead is HTTP
-encoding/decoding, video decode/encode, and PNG/ZIP packaging; the `timing` fields separate this from `inference_ms`
-so the overhead can be pinpointed.
+The full per-round optimization record is in the `docs/round_table.md` of optimization campaign `rsi-task-170` (`/data/inference-campaigns/rsi-task-170`) and in the report on FlashHub. Serving-mode overhead is HTTP encoding/decoding, video decode/encode, and PNG/ZIP packaging; the `timing` fields separate this from `inference_ms` so the overhead can be pinpointed.
 
 ---
 
 ## 15. Security
 
-- By default only public `http`/`https` addresses are allowed; URLs that resolve to loopback/private/link-local
-  addresses return 400 immediately (can be relaxed explicitly with `--allow-private-media-urls true`).
+- By default only public `http`/`https` addresses are allowed; URLs that resolve to loopback/private/link-local addresses return 400 immediately (can be relaxed explicitly with `--allow-private-media-urls true`).
 - URL ports are restricted to 80/443 by default; at most 4 redirects, with every hop re-validated.
-- Local paths are allowed by default (resident-service scenario); for production deployments it is recommended to set
-  `--local-media-root /data/media` to restrict readable directories, or `--allow-local-media-paths false` to disable
-  them entirely.
+- Local paths are allowed by default (resident-service scenario); for production deployments it is recommended to set `--local-media-root /data/media` to restrict readable directories, or `--allow-local-media-paths false` to disable them entirely.
 - Upload/download size, frame count, pixel count, and total ZIP extraction size all have hard caps.
 - Output download paths are checked for escape from the job directory.
 
@@ -490,8 +435,7 @@ so the overhead can be pinpointed.
 
 ## 16. Compatibility notes
 
-- This service is a **video erase model**, not an LLM: it provides no token generation, tool calling, reasoning
-  channel, or Anthropic Messages API. `/v1/completions` returns 400 and points to the supported endpoints.
+- This service is a **video erase model**, not an LLM: it provides no token generation, tool calling, reasoning channel, or Anthropic Messages API. `/v1/completions` returns 400 and points to the supported endpoints.
 - The `usage` field keeps the OpenAI shape but is 0; real timings are in `erase.timing`.
 - One bundle covers SM86 / SM89 / SM120; A100/H100/Hopper are not supported.
 - Serve is provided from version `1.0.4`; `flashcli run`'s CLI is unchanged from 1.0.3.

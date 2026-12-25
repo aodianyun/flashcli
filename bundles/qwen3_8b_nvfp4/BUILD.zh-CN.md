@@ -1,6 +1,6 @@
 # qwen3_8b_nvfp4 — build & smoke test
 
-<p align="right"><a href="BUILD.md">English</a> · <strong>简体中文</strong></p>
+[English](BUILD.md) · **简体中文**
 
 维护者流程：编译 py312 FlashRT native、打包 v4 bundle、校验并冒烟 `run` / `serve`。
 

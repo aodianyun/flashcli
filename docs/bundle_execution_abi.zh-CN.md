@@ -1,14 +1,10 @@
 # Bundle 执行 ABI（语言无关）
 
-<p align="right"><a href="bundle_execution_abi.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_execution_abi.md) · **简体中文**
 
 flashcli **如何调用某个 bundle 的推理入口**的权威契约，且与实现语言无关。bundle 可以使用 Python `entry`（`python -m flashcli_bundle.infer`）或原生 `entry.kind`；本层让 bundle 可以交付原生进程或原生库 —— 且**不改变用户输入的命令**。
 
-**Windows 状态。** `entry.kind = python` bundle 在 Windows 上使用选中的
-`...-windows-x86_64-py{PY}` runtime cell 与 `.pyd` 原生扩展模块运行（见
-[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.2/§5）。宿主的
-`native-exec` 与 `native-abi` lane 当前仅支持 Linux，在 Windows 上会以不支持的平台错误 fail closed
-（见 [plans/windows_native_bundle_plan.zh-CN.md](plans/windows_native_bundle_plan.zh-CN.md)）。
+**Windows 状态。** `entry.kind = python` bundle 在 Windows 上使用选中的 `...-windows-x86_64-py{PY}` runtime cell 与 `.pyd` 原生扩展模块运行（见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §4.2/§5）。宿主的 `native-exec` 与 `native-abi` lane 当前仅支持 Linux，在 Windows 上会以不支持的平台错误 fail closed（见 [plans/windows_native_bundle_plan.zh-CN.md](plans/windows_native_bundle_plan.zh-CN.md)）。
 
 相关文档：[bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（manifest 字段）、[bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（engine 模式 serve 协议）、[architecture.zh-CN.md](architecture.zh-CN.md)（运行时流程）、[module_layers.zh-CN.md](module_layers.zh-CN.md)（模块分层）。
 
@@ -145,9 +141,7 @@ host 启动外部进程，经带帧的通道通信。这是**进程**通道：�
 
 stdin/stdout 上的 NDJSON，UTF-8，每行一个 JSON 对象，行内不含换行。stderr 是日志（绝不承载协议）。
 
-请求：`{"v":1,"id":<int>,"op":"run"|"health"|"shutdown","payload":{...}}`
-应答：`{"v":1,"id":<int>,"ok":true,"payload":{...}}` 或 `{"v":1,"id":<int>,"ok":false,"error":{"code":<int>,"message":<str>}}`
-就绪：进程在开始服务前输出 `{"v":1,"op":"ready","payload":{...}}`。`health` 必须在 `ready_timeout_sec` 内应答。
+请求：`{"v":1,"id":<int>,"op":"run"|"health"|"shutdown","payload":{...}}` 应答：`{"v":1,"id":<int>,"ok":true,"payload":{...}}` 或 `{"v":1,"id":<int>,"ok":false,"error":{"code":<int>,"message":<str>}}` 就绪：进程在开始服务前输出 `{"v":1,"op":"ready","payload":{...}}`。`health` 必须在 `ready_timeout_sec` 内应答。
 
 ### 6.3 http 传输
 
@@ -259,10 +253,7 @@ host 通过 **capsule** face（`FlashRT-Nexus/host/include/capsule/model_runtime
 
 端口按名寻址：`native.inputs`（`prompt` / `state` / `images`）与 `native.output_port`（默认 `actions`）。IMAGE 载荷为 `frt_image_view[]`（RGB8）；TEXT 为 UTF-8 字节；STATE/ACTION 为 f32。`config` 支持 §6.1 的占位符，外加 `{option:<name>}` 与 `{tokenizer}`。
 
-`flashcli serve` 将 session 映射到 HTTP：
-`GET /healthz`、`GET /v1/substrate`、`GET /v1/session/state`、
-`POST /v1/session/snapshot`、`POST /v1/session/reset/{capsule}`，以及
-`POST /v1/act`（兼容 `POST /v1/chat/completions`）。
+`flashcli serve` 将 session 映射到 HTTP：`GET /healthz`、`GET /v1/substrate`、`GET /v1/session/state`、`POST /v1/session/snapshot`、`POST /v1/session/reset/{capsule}`，以及 `POST /v1/act`（兼容 `POST /v1/chat/completions`）。
 
 校验：`session_library` 可选；存在时，若给了 `loader_symbol` 必须是 C 标识符。未声明 `session_library` 的 bundle 行为与 §7.4 完全一致。
 
