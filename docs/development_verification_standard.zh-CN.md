@@ -50,9 +50,9 @@ python scripts/test_env_check.py pr
 python scripts/test.py pr
 ```
 
-`test_env_check.py` 只检查已经准备好的机器。`test_env_prepare.py` 使用 uv 或标准库 venv 创建专用的 `dist/test-env` 虚拟环境，并把仓库依赖安装到其中；系统工具、GPU 驱动、WSL、VM 和虚拟化能力继续由对应标准安装器负责。`test.py` 假定环境已经检查，不探测、不安装，也不管理提权 worker。管理员工作流使用独立的 `scripts/elevated_runner.py` 客户端和 worker。专用 venv 存在时，`test_env_check.py` 和 `test.py` 都会先切换到该环境；`test_env_prepare.py --recreate` 从头重建。
+`test_env_check.py` 只检查已经准备好的机器，但它的 Python extras 检查会从当前磁盘源码编译并导入必需模块、运行 `python -m pytest --version`，并要求 `flashcli_bundle` 来自当前 checkout。`test_env_prepare.py` 使用 uv 或标准库 venv 创建专用的 `dist/test-env` 虚拟环境并把仓库依赖安装到其中；uv 使用复制模式，使一次性 venv 与缓存 inode 隔离；若真实健康探测仍失败，恢复流程会强制无缓存重装并重建一次。系统工具、GPU 驱动、WSL、VM 和虚拟化能力继续由对应标准安装器负责。`test.py` 假定环境已经检查，不探测、不安装，也不管理提权 worker。管理员工作流使用独立的 `scripts/elevated_runner.py` 客户端和 worker。专用 venv 存在时，`test_env_check.py` 和 `test.py` 都会先切换到该环境；`test_env_prepare.py --recreate` 从头重建。
 
-Windows 上需要 Linux 覆盖时，在 `test_env_prepare.py` 和 `test_env_check.py` 后加 `--with-wsl`。准备阶段创建一套由所有 profile 共享的专用 WSL 环境。`test.py` 只使用该环境，成功或失败后都保留。只有 `test_env_prepare.py --with-wsl --clean` 才删除，`--recreate` 才显式重建。
+Windows 上需要 Linux 覆盖时，在 `test_env_prepare.py` 和 `test_env_check.py` 后加 `--with-wsl`。准备阶段创建或复用一套由所有 profile 共享的专用 WSL 环境，无需克隆发行版即可把其 editable `flashcli-bundle` 重新绑定到当前 checkout，并配置可移植的 Git 访问。检查会验证源码绑定和 Git 可读性。`test.py` 只使用该环境，成功或失败后都保留。只有 `test_env_prepare.py --with-wsl --clean` 才删除，`--recreate` 才显式重建。
 
 `test.py` 会在构建或测试前，对本次选中 profile 的并集自动执行一次快速本地环境检查。检查失败会打印准备命令并且不执行任何测试。独立运行的 `test_env_check.py` 使用同一实现；`--network` 启用更深入的实时服务探测。
 

@@ -197,6 +197,57 @@ def test_wsl_execution_requires_and_reuses_the_prepared_shared_distro(monkeypatc
         raise AssertionError("missing shared WSL environment must fail")
 
 
+def test_linked_worktree_git_pointer_is_portable_to_wsl(tmp_path: Path, monkeypatch) -> None:
+    wsl = _load("flashcli_wsl_portable_git", "test_wsl_support.py")
+    main = tmp_path / "main"
+    linked = tmp_path / "linked"
+    git_dir = main / ".git" / "worktrees" / "linked"
+    git_dir.mkdir(parents=True)
+    linked.mkdir()
+    (linked / ".git").write_text(f"gitdir: {git_dir.as_posix()}\n", encoding="utf-8")
+    monkeypatch.setattr(wsl, "ROOT", linked)
+
+    wsl._portable_worktree_gitdir()
+
+    pointer = (linked / ".git").read_text(encoding="utf-8").strip()
+    assert pointer.startswith("gitdir: ../")
+    resolved = (linked / pointer.removeprefix("gitdir: ")).resolve()
+    assert resolved == git_dir.resolve()
+
+
+def test_wsl_workspace_binding_repairs_stale_editable_source_without_reclone(
+    monkeypatch,
+) -> None:
+    wsl = _load("flashcli_wsl_bind_source", "test_wsl_support.py")
+    root = "/mnt/d/current-checkout"
+    monkeypatch.setattr(wsl, "_wsl_base_for_distro", lambda distro: ["wsl.exe"])
+    monkeypatch.setattr(wsl, "_wsl_path_for_distro", lambda distro: root)
+    monkeypatch.setattr(wsl, "_portable_worktree_gitdir", lambda: None)
+    monkeypatch.setattr(wsl, "_ensure_wsl_git_access", lambda distro, resolved: None)
+    monkeypatch.setattr(
+        wsl.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=0,
+            stdout="/usr/local/lib/python3/dist-packages/flashcli_bundle/__init__.py\n",
+        ),
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        wsl,
+        "run_process",
+        lambda argv, env, **kwargs: calls.append(argv)
+        or wsl.StepResult(0, "", "", 0.1),
+    )
+
+    wsl.prepare_wsl_workspace(wsl.TEST_WSL_DISTRO)
+
+    pip = next(argv for argv in calls if "pip" in argv)
+    assert "--break-system-packages" in pip
+    editable = pip[pip.index("--editable") + 1]
+    assert editable == f"{root}/flashcli-bundle"
+
+
 def test_cleanup_wsl_environment_is_explicit(monkeypatch, tmp_path) -> None:
     wsl = _load("flashcli_wsl_clean", "test_wsl_support.py")
     monkeypatch.delenv("FLASHCLI_WSL_DISTRO", raising=False)

@@ -107,6 +107,7 @@ def _exercise_wsl_states(work: Path) -> None:
         "run_process",
     )
     saved = {name: getattr(wsl, name) for name in names}
+    saved_workspace_prepare = wsl.prepare_wsl_workspace
     saved_check = test_env_check._check_wsl_kind
     image = work / "template.tar"
 
@@ -142,6 +143,7 @@ def _exercise_wsl_states(work: Path) -> None:
         wsl._clone_template_image = lambda exe, template: image
         wsl._test_wsl_root = lambda: work / "wsl"
         wsl.run_process = fake_run
+        wsl.prepare_wsl_workspace = lambda distro: None
         test_env_check._check_wsl_kind = fake_check
 
         print("\n[env-selftest] WSL case 1: no environment")
@@ -200,6 +202,7 @@ def _exercise_wsl_states(work: Path) -> None:
     finally:
         for name, value in saved.items():
             setattr(wsl, name, value)
+        wsl.prepare_wsl_workspace = saved_workspace_prepare
         test_env_check._check_wsl_kind = saved_check
         for key, value in saved_env.items():
             if value is None:
@@ -255,7 +258,34 @@ def main(argv: list[str] | None = None) -> int:
         _expect("complete environment preparation is skipped", target.is_file() and action == "skipped")
         _expect("complete existing environment passes check", check["ok"], str(check))
 
-        print("\n[env-selftest] case 3: existing but incomplete environment")
+        print("\n[env-selftest] case 3: installed files are corrupted")
+        site = Path(
+            subprocess.check_output(
+                [
+                    str(target),
+                    "-I",
+                    "-c",
+                    "import sysconfig; print(sysconfig.get_path('purelib'))",
+                ],
+                text=True,
+            ).strip()
+        )
+        installed_module = site / "selftest_probe" / "__init__.py"
+        installed_module.write_bytes(b"\0" * installed_module.stat().st_size)
+        check = test_env_check.check_python_modules(env_root, modules)
+        _expect(
+            "NUL-corrupted installed module is detected",
+            not check["ok"] and "SyntaxError" in check["detail"],
+            str(check),
+        )
+        target, action = test_env_prepare.prepare_python_test_environment(
+            recreate=False, spec=str(wheel), modules=modules
+        )
+        _expect("corrupted environment is rebuilt", action == "prepared")
+        check = test_env_check.check_python_modules(env_root, modules)
+        _expect("rebuilt environment passes real import check", check["ok"], str(check))
+
+        print("\n[env-selftest] case 4: existing but incomplete environment")
         removed = _run([str(target), "-m", "pip", "uninstall", "-y", "selftest-probe"], dict(os.environ))
         _expect("test fixture removes one required module", removed.returncode == 0)
         check = test_env_check.check_python_modules(env_root, modules)
@@ -267,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         check = test_env_check.check_python_modules(env_root, modules)
         _expect("repaired environment passes check", check["ok"], str(check))
 
-        print("\n[env-selftest] case 4: corrupted environment interpreter")
+        print("\n[env-selftest] case 5: corrupted environment interpreter")
         target.unlink()
         check = test_env_check.check_python_modules(env_root, modules)
         _expect("broken interpreter is detected", not check["ok"] and "python-interpreter" in check["missing"])
@@ -278,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
         check = test_env_check.check_python_modules(env_root, modules)
         _expect("rebuilt environment passes check", check["ok"], str(check))
 
-        print("\n[env-selftest] case 5: explicit cleanup")
+        print("\n[env-selftest] case 6: explicit cleanup")
         clean_env = dict(os.environ)
         clean_env["FLASHCLI_TEST_ENV"] = str(env_root)
         cleaned = _run(
@@ -288,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
         check = test_env_check.check_python_modules(env_root, modules)
         _expect("cleaned environment is detected as missing", not check["ok"])
 
-        print("\n[env-selftest] case 6: WSL preparation plan")
+        print("\n[env-selftest] case 7: WSL preparation plan")
         plan = _run(
             [sys.executable, str(SCRIPTS / "test_env_prepare.py"), "dev", "--with-wsl", "--dry-run"],
             clean_env,
@@ -303,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
         real_root = work / "real-environment"
         real_env["FLASHCLI_TEST_ENV"] = str(real_root)
         if args.real_python or args.with_wsl:
-            print("\n[env-selftest] case 7: real Python test dependencies (isolated venv)")
+            print("\n[env-selftest] case 8: real Python test dependencies (isolated venv)")
             real_prepare = _run(
                 [sys.executable, str(SCRIPTS / "test_env_prepare.py"), "dev"],
                 real_env,

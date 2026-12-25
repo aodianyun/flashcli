@@ -1,0 +1,111 @@
+"""Prepared Python environments must load real code from the current checkout; unit profile."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+from support.paths import ROOT
+from support.wheels import build_py3_none_any_wheel
+
+
+def _load(name: str, script: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / script)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _site_packages(python: Path) -> Path:
+    return Path(
+        subprocess.check_output(
+            [
+                str(python),
+                "-I",
+                "-c",
+                "import sysconfig; print(sysconfig.get_path('purelib'))",
+            ],
+            text=True,
+        ).strip()
+    )
+
+
+def test_probe_accepts_editable_package_from_current_checkout() -> None:
+    environment = _load("flashcli_probe_current_checkout", "test_environment.py")
+    result = environment.probe_python_environment(
+        Path(sys.executable), ("flashcli_bundle",), repository_root=ROOT
+    )
+    assert result.ok, result.detail
+    assert result.source_ok is True
+
+
+def test_probe_detects_nul_corrupted_installed_module_and_stale_source(
+    tmp_path: Path,
+) -> None:
+    environment = _load("flashcli_probe_environment", "test_environment.py")
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    python = environment.environment_python(venv)
+    wheel = build_py3_none_any_wheel(
+        tmp_path,
+        name="flashcli-bundle",
+        version="0.0.1",
+        site_files={"flashcli_bundle/__init__.py": b"VALUE = 'healthy'\n"},
+    )
+    subprocess.run(
+        [str(python), "-m", "pip", "install", "--no-deps", "--no-index", str(wheel)],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    stale = environment.probe_python_environment(
+        python, ("flashcli_bundle",), repository_root=tmp_path / "expected-checkout"
+    )
+    assert not stale.ok
+    assert stale.source_ok is False
+    assert "expected editable source" in stale.detail
+
+    module = _site_packages(python) / "flashcli_bundle" / "__init__.py"
+    module.write_bytes(b"\0" * module.stat().st_size)
+    corrupted = environment.probe_python_environment(python, ("flashcli_bundle",))
+    assert corrupted.interpreter_ok
+    assert not corrupted.ok
+    assert any(name == "flashcli_bundle" for name, _reason in corrupted.import_errors)
+    assert "SyntaxError" in corrupted.detail or "null bytes" in corrupted.detail
+
+
+def test_prepare_rebuilds_environment_when_installed_files_are_corrupted(
+    tmp_path: Path, monkeypatch
+) -> None:
+    prepare = _load("flashcli_probe_prepare", "test_env_prepare.py")
+    environment = _load("flashcli_probe_environment_rebuild", "test_environment.py")
+    monkeypatch.setenv("FLASHCLI_TEST_ENV", str(tmp_path / "test-env"))
+    wheel = build_py3_none_any_wheel(
+        tmp_path,
+        name="probe-fixture",
+        version="1.0.0",
+        site_files={"probe_fixture/__init__.py": b"VALUE = 'healthy'\n"},
+    )
+    modules = ("probe_fixture",)
+    target, action = prepare.prepare_python_test_environment(
+        recreate=False, spec=str(wheel), modules=modules
+    )
+    assert action == "prepared"
+    assert environment.probe_python_environment(target, modules).ok
+
+    module = _site_packages(target) / "probe_fixture" / "__init__.py"
+    module.write_bytes(b"\0" * module.stat().st_size)
+    assert not environment.probe_python_environment(target, modules).ok
+
+    rebuilt, action = prepare.prepare_python_test_environment(
+        recreate=False, spec=str(wheel), modules=modules
+    )
+    assert action == "prepared"
+    assert rebuilt.is_file()
+    assert environment.probe_python_environment(rebuilt, modules).ok

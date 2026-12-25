@@ -37,15 +37,15 @@ python scripts/test_env_selftest.py --real-python # 在临时 venv 验证真实�
 python scripts/test_env_selftest.py --with-wsl   # 同时准备并检查共享 WSL
 ```
 
-自检创建临时专用 venv，并使用现场生成的无依赖本地 wheel，因此可离线运行且绝不执行测试 profile。它验证这些状态转换：无环境 → 检查发现缺失 → 准备 → 检查通过；完整环境 → 准备跳过 → 检查通过；不完整环境 → 检查报告被移除模块 → 准备补足 → 检查通过；解释器损坏 → 检出 → 重建 → 通过；显式 `--clean` → 删除 → 检查失败。WSL 默认只验证计划；任何真实 WSL 操作之前，自检会先运行离线适配器矩阵，覆盖缺失、完整、不完整、版本不符和显式清理状态。`--with-wsl` 随后才准备并检查真实共享 WSL，`--network` 为该检查增加可选实时探测。`--real-python` 是真实 `flashcli-bundle[infer,test]` 依赖集在隔离 venv 中的验收步骤，可能访问配置的包索引；`--with-wsl` 会同时执行该步骤。默认运行覆盖快速离线状态矩阵和 WSL 计划/模拟。
+自检创建临时专用 venv，并使用现场生成的无依赖本地 wheel，因此可离线运行且绝不执行测试 profile。它验证这些状态转换：无环境 → 检查发现缺失 → 准备 → 检查通过；完整环境 → 准备跳过 → 检查通过；模块被移除 → 检查报告 → 准备补足 → 检查通过；已安装源码被 NUL 损坏 → 即使存在字节码缓存也由检查拒绝 → 准备重建 → 检查通过；解释器损坏 → 检出 → 重建 → 通过；显式 `--clean` → 删除 → 检查失败。WSL 默认只验证计划；任何真实 WSL 操作之前，自检会先运行离线适配器矩阵，覆盖缺失、完整、不完整、版本不符和显式清理状态。`--with-wsl` 随后才准备并检查真实共享 WSL，`--network` 为该检查增加可选实时探测。`--real-python` 是真实 `flashcli-bundle[infer,test]` 依赖集在隔离 venv 中的验收步骤，可能访问配置的包索引；`--with-wsl` 会同时执行该步骤。默认运行覆盖快速离线状态矩阵和 WSL 计划/模拟。
 
 `test.py` 保持为唯一测试入口，多余的 `test.sh` 包装已经删除。profile 解析和命令构造位于 `test_plan.py`，有界子进程执行位于 `test_process.py`，WSL 适配位于 `test_wsl_support.py`，管理员执行仍由独立的 `elevated_runner.py` 负责。
 
-专用环境存在时，`test_env_check.py` 和 `test.py` 会先切换到该环境的 Python 解释器，再检查或执行 Python 测试。准备仍必须显式运行：这两个命令都不会创建或修复环境。`--recreate` 从头重建 venv，不会修改调用者的 Python 解释器。
+专用环境存在时，`test_env_check.py` 和 `test.py` 会先切换到该环境的 Python 解释器，再检查或执行 Python 测试。准备仍必须显式运行：这两个命令都不会创建或修复环境。`--recreate` 从头重建 venv，不会修改调用者的 Python 解释器。`test_extras` 探测会在全新的临时字节码前缀下编译并导入每个必需模块、运行 `python -m pytest --version`，并确认 `flashcli_bundle` 来自当前 checkout 的 `flashcli-bundle/src`；`find_spec` 之类的路径存在检查不算健康证据。
 
-WSL 遵循同样的共享环境规则。`test_env_prepare.py --with-wsl` 创建或复用一套专用测试发行版；所有 profile 通过 `test.py` 使用同一环境，后者不创建、配置、停止或注销它。正常结束或失败都保留环境供下一个 profile 使用。只有 `test_env_prepare.py ... --with-wsl --clean` 才删除环境，`--recreate` 才显式重建。环境缺陷在准备与检查命令中修复，不再进入测试执行器。
+WSL 遵循同样的共享环境规则。`test_env_prepare.py --with-wsl` 创建或复用一套专用测试发行版；所有 profile 通过 `test.py` 使用同一环境，后者不创建、配置、停止或注销它。正常结束或失败都保留环境供下一个 profile 使用。只有 `test_env_prepare.py ... --with-wsl --clean` 才删除环境，`--recreate` 才显式重建。准备会无需克隆发行版地把 WSL 中 editable `flashcli-bundle` 重新绑定到当前 checkout，并把 linked worktree 的 `.git` 指针规范为 Windows 与 Linux Git 都能解析的形式。只读 WSL 检查会确认导入源码路径以及 Git 可以读取当前 checkout。环境缺陷在准备与检查命令中修复，不再进入测试执行器。
 
-准备过程会判断当前状态：完整的专用 venv 直接跳过，缺少模块时补装到现有 venv，解释器缺失或损坏时重建该 venv。WSL 准备会在发行版内检查共享环境；不完整或版本不符时从已准备源删除并重建，然后再次检查。若已准备源本身不完整，准备直接失败而不掩盖问题。
+准备过程会判断当前状态：完整的专用 venv 直接跳过，缺少模块时补装到现有 venv，解释器缺失或损坏时重建该 venv。uv 以复制模式安装仓库测试包，避免损坏一次性 venv 时连带修改共享缓存 inode。安装后必须通过真实导入与 pytest 运行探测；若现有 venv 仍不健康，准备会强制无缓存重装并重建一次，然后再次探测。WSL 派生环境会先修复轻量的仓库绑定与 Git 访问，再检查共享环境；只有不完整或版本不符时才从已准备源删除并重建，然后再次检查。若已准备源本身不完整，准备直接失败而不掩盖问题。
 
 执行 profile 前，`test.py` 自动调用同一套 `test_env_check.check_environment()`，检查本次调用全部 profile 的需求并集。检查只执行一次，位于构建、测试和正式源码物化之前；失败立即退出并打印准备命令，不执行任何测试。嵌套的 release profile 与 WSL 子进程继承本次调用的检查结果，不重复检查。不写凭据文件。`--list` 和 `--list-steps` 只查看计划，不执行环境检查。
 

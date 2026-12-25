@@ -30,7 +30,7 @@ from test_environment import (  # noqa: E402
     TEST_EXTRAS_MODULES,
     environment_python,
     environment_root,
-    missing_modules,
+    probe_python_environment,
 )
 
 
@@ -50,53 +50,75 @@ def prepare_python_test_environment(
     root = environment_root()
     target_python = environment_python(root)
     uv = shutil.which("uv")
-    missing = missing_modules(root, modules)
-    if target_python.is_file() and not recreate and not missing:
+    probe = probe_python_environment(target_python, modules)
+    if target_python.is_file() and not recreate and probe.ok:
         print(f"[env-prepare] dedicated test environment already complete; skip: {root}")
         return target_python, "skipped"
-    if not target_python.is_file() or recreate:
+
+    def create(clear: bool) -> None:
         if uv:
-            create = [uv, "venv", "--python", sys.executable]
-            if recreate or root.exists():
-                create.append("--clear")
-            create.append(str(root))
+            argv = [uv, "venv", "--python", sys.executable]
+            if clear or root.exists():
+                argv.append("--clear")
+            argv.append(str(root))
         else:
-            create = [sys.executable, "-m", "venv"]
-            if recreate or root.exists():
-                create.append("--clear")
-            create.append(str(root))
+            argv = [sys.executable, "-m", "venv"]
+            if clear or root.exists():
+                argv.append("--clear")
+            argv.append(str(root))
         if dry_run:
-            print("[env-prepare] would run:", " ".join(create))
+            print("[env-prepare] would run:", " ".join(argv))
         else:
-            _run(create)
+            _run(argv)
 
     package_spec = spec or f"{ROOT / 'flashcli-bundle'}[infer,test]"
-    if uv:
-        argv = [
-            uv,
-            "pip",
-            "install",
-            "--python",
-            str(target_python),
-            *(["--editable", package_spec] if spec is None else [package_spec]),
-        ]
-    else:
-        argv = [
-            str(target_python),
-            "-m",
-            "pip",
-            "install",
-            *(["--editable", package_spec] if spec is None else [package_spec]),
-        ]
+
+    def install(*, fresh: bool = False) -> None:
+        extra_args = ["--editable", package_spec] if spec is None else [package_spec]
+        if uv:
+            argv = [
+                uv,
+                "pip",
+                "install",
+                "--python",
+                str(target_python),
+                "--link-mode",
+                "copy",
+                *(["--reinstall", "--no-cache"] if fresh else []),
+                *extra_args,
+            ]
+        else:
+            argv = [str(target_python), "-m", "pip", "install", *extra_args]
+        if dry_run:
+            print("[env-prepare] would run:", " ".join(argv))
+        else:
+            _run(argv)
+
+    interpreter_missing = not target_python.is_file()
+    rebuilt = recreate or interpreter_missing or (
+        target_python.is_file() and not probe.interpreter_ok
+    )
+    if rebuilt:
+        create(True)
     if dry_run:
-        print("[env-prepare] would run:", " ".join(argv))
+        install()
         return target_python, "planned"
-    _run(argv)
-    remaining = missing_modules(root, modules)
-    if remaining:
+
+    install(fresh=rebuilt)
+    post_install = probe_python_environment(target_python, modules)
+    if not post_install.ok and not recreate:
+        print(
+            "[env-prepare] existing environment is still unhealthy after installation; "
+            f"rebuilding: {post_install.detail}",
+            flush=True,
+        )
+        create(True)
+        install(fresh=True)
+        post_install = probe_python_environment(target_python, modules)
+    if not post_install.ok:
         raise RuntimeError(
             "dedicated test environment is still incomplete after preparation: "
-            + ", ".join(remaining)
+            + post_install.detail
         )
     return target_python, "prepared"
 
@@ -113,6 +135,7 @@ def prepare_shared_wsl(
         cleanup_prepared_wsl,
         ensure_package_wsl,
         ensure_test_wsl,
+        prepare_wsl_workspace,
     )
 
     previous_reset = os.environ.get("FLASHCLI_TEST_WSL_RESET")
@@ -128,6 +151,7 @@ def prepare_shared_wsl(
         if recreate:
             cleanup_prepared_wsl(kind)
         distro = ensure_with_reset(recreate)
+        prepare_wsl_workspace(distro)
         checked = _check_wsl_kind(kind, profiles, False, False)
         if checked["ok"]:
             return distro
@@ -138,6 +162,7 @@ def prepare_shared_wsl(
         )
         cleanup_prepared_wsl(kind)
         distro = ensure_with_reset(True)
+        prepare_wsl_workspace(distro)
         checked = _check_wsl_kind(kind, profiles, False, False)
         if not checked["ok"]:
             raise RuntimeError(

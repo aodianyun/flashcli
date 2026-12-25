@@ -238,21 +238,22 @@ def test_windows_probes_find_system_nvidia_smi_and_py312(
     assert capabilities._python312_binary() == str(py312)
 
 
-def test_test_extras_requires_pytest_and_timeout_plugin(monkeypatch: pytest.MonkeyPatch) -> None:
-    present = set(capabilities._REQUIRED_MODULES["test_extras"]) - {"pytest_timeout"}
+def test_test_extras_uses_the_real_interpreter_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        capabilities.importlib.util,
-        "find_spec",
-        lambda name: object() if name in present else None,
+        capabilities,
+        "probe_python_environment",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=False,
+            detail="pytest_timeout: ModuleNotFoundError: missing plugin",
+        ),
     )
     ok, detail = capabilities._check_requirement("test_extras")
     assert not ok and "pytest_timeout" in detail
 
-    present.add("pytest_timeout")
     monkeypatch.setattr(
-        capabilities.importlib.util,
-        "find_spec",
-        lambda name: object() if name in present else None,
+        capabilities,
+        "probe_python_environment",
+        lambda *args, **kwargs: SimpleNamespace(ok=True, detail=""),
     )
     ok, _detail = capabilities._check_requirement("test_extras")
     assert ok
