@@ -70,7 +70,7 @@ Canonical home for shared types, manifest/options, paths, FlashHub client, prese
 | `flashhub.py`, `flashhub_errors.py` | FlashHub index/manifest download |
 | `openai_compat.py` | OpenAI-compat helpers (no starlette) |
 | `native*.py`, `layout.py`, `checkpoint.py`, `weights_spec.py` | Bundle layout + checkpoint rules |
-| `runtime/detect.py`, `runtime/requirements_spec.py`, `runtime/mirror.py` | Torch wheel-index/URL helpers, pip specs, mirrors (no GPU probing) |
+| `runtime/detect.py`, `runtime/requirements_spec.py`, `runtime/mirror.py` | Torch wheel-index/URL helpers, pip specs, installed-wheel `RECORD` probes, mirrors (no GPU probing) |
 | `util/download_progress.py` | HTTP download (lazy tqdm) |
 | `cache.py`, `post_pull.py`, `resolve.py`, `weights.py` (resolve), `activate_core.py`, `runtime_cache_spec.py` | Shared when both layers import; download/HF stays host; `cache.py` also exposes the optional runtime-cache helper |
 
