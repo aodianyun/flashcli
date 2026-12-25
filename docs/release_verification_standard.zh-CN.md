@@ -9,7 +9,11 @@
 
 - 发布只从 **`main`** 出，绝不以 `dev` 发布中间版本。
 - `main` 必须干净且等于 `origin/main`；发布脚本会强制检查。
-- host 发布是**增量**的：保留所有已发布版本和 tag；只删除未发布的测试/草稿版本。
+- host 发布是**增量**的：绝不改写或删除已发布的 tag、Release 记录或正文。GitHub
+  保留全部附件。Gitee 社区仓库的全部 Release 附件共享 1 GB 配额，因此发布脚本为
+  当前版本及至少两个最新的历史 host 版本保留完整附件（合计三个），只清理更早的
+  `vX.Y.Z.YYYYMMDD` 版本附件。其他 Release 系列（例如 `tools-m314dl-*`）绝不清理。
+  `GITEE_KEEP_RELEASES` 可以提高保留数量；低于三的值会强制提升为三。
 - 发布门禁必须针对**即将发布的同一个 commit** 通过。
 - `dev` **只接受 PR**：绝不直接推送 `dev`。被发布的 `dev` 提交必须来自已 review 的
   PR（rebase-and-merge）。版本号变更、release notes 和所谓“本地”维护同样必须走
@@ -438,6 +442,9 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
     --stage dist/release/v<version> --notes-file dist/release-notes.md
   ```
 - **通过条件：**脚本退出码 0；annotated tag `v<version>` 指向批准 commit；GitHub 与 Gitee 的 notes 正文相同且资产齐全；校验和验证通过。
+- **Gitee 保留策略：**上传前 `release_go.sh` 会删除早于最新三个版本的 host Release
+  附件，保留对应 tag 与 Release 元数据；重试时，若当前版本附件名称和字节数一致则
+  跳过，大小不一致则停止，绝不覆盖已发布历史。
 - **不通过时：**`--no-build` 让上传直接使用已批准构建产生的现有 `dist/go` 输出和安装包，而不是再次调用 `build_go.sh`。脚本校验全平台 gate/install 证据和干净 `main == origin/main`；校验失败则停止；单主机上传失败则修凭据后重试。开始前配置 GitHub（`gh` 或 `GITHUB_TOKEN`/`GH_TOKEN`）和 `GITEE_TOKEN`：缺少凭据只报告为跳过该 host，脚本仍可能以 0 退出，所以退出码 0 本身不能证明两个 host 都已发布。不要手改已发布资产/证据，不要重建已上传安装包；已批准状态变化需重新确认。`FLASHCLI_RELEASE_TARGET` 只用于不同发布分支；`--allow-non-target` 仅用于测试。
 - **人工确认：**沿用步骤 13 的批准；发布状态变化需重新确认。
 
@@ -536,7 +543,7 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 | 提示 `profile has no <os> variant` | 在对应 OS 运行；或在 Windows 上传 `--with-wsl` 显式运行 Linux 变体；这不算原生 Windows 证据。 |
 | `dist/e2e-pass.json` 缺失/过期或缺少平台 | 在当前 HEAD 为缺失平台重跑所需门禁。 |
 | `main` 不干净或与 `origin/main` 不一致 | 先解决；HEAD 变化后必须重跑门禁。 |
-| GitHub 或 Gitee 上传失败，或因缺少凭据跳过某个 host | 配置两个 host 的凭据。缺少 token 是跳过，不代表已发布；修复凭据后重跑并核对两个 host。不要手工修改已发布资产。 |
+| GitHub 或 Gitee 上传失败，或因缺少凭据跳过某个 host | 配置两个 host 的凭据。缺少 token 是跳过，不代表已发布；修复凭据后重跑并核对两个 host。不要手工修改已发布资产。Gitee 配额报错时，确认 `GITEE_KEEP_RELEASES >= 3`，且只清理了旧 host 附件，工具镜像与所有 tag/Release 元数据仍在。若保留三个版本仍超套餐配额，应升级配额或正式修改分发策略。 |
 | Windows 安装包或 Linux 包已上传 | 不要重建；只能在上传前重建。 |
 | 发布了坏版本 | 用新版本/新 tag 向前修复；绝不重写或删除已发布历史。 |
 | 清理后仍遗留宿主状态、服务、任务或测试发行版 | 修复清理并移除过期环境，在干净一次性环境中用 `--fresh` 重跑；之前的结果不能作为有效证据。 |
@@ -561,9 +568,9 @@ glibc 2.39，无法在 22.04 启动。模型 runtime bundle 是独立产物，�
 - [ ] 需要管理员时从单一持续持有提权入口运行（已是管理员直接使用，否则仅入口一次自我提权），没有重复 UAC/阻塞确认；测试监听 loopback、不依赖防火墙 Allow、隔离 Windows 主机全局状态；live 网络测试有 committed timeout。
 - [ ] release 脚本 upload/tag 测试使用临时隔离 git 仓库，真实仓库 refs/tags 未变化。
 - [ ] tag `v<version>` 存在于发布 commit 并已推送。
-- [ ] GitHub 和 Gitee 都有完整 CLI（`flashcli-linux-{amd64,arm64}` 和
-      `flashcli-windows-amd64.exe`）、`flashcli_bundle-*.whl` wheel、Linux 桌面 `.deb`/embed 包、Windows 原生与 WSL
-      安装包和 Windows embed zip。
+- [ ] 当前版本在 GitHub 与 Gitee 都有完整资产；Gitee 还保留前两个 FlashCLI host
+      版本的完整附件。更早的 Gitee host Release 即使附件已清理，也保留 tag 与
+      Release 元数据；工具镜像 Release 保留。
 - [ ] 两个 host 都没有被静默跳过：已配置 GitHub（`gh` 或 token）和 `GITEE_TOKEN`，
       并已核对两个 release 页面。
 - [ ] Linux 包由发布 commit 上的 `install_smoke` Linux 变体在 Ubuntu 22.04 构建；

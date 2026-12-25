@@ -12,8 +12,14 @@ release**. Development checks before merge are separate: see
   from `dev`.
 - `main` must be clean and equal to `origin/main`; the release script enforces
   this.
-- Host releases are **incremental**: keep every published release and tag;
-  remove only unpublished test/draft releases.
+- Host releases are **incremental**: never rewrite or delete a published tag,
+  release record, or release body. GitHub keeps every attachment. Gitee's
+  community repositories share a 1 GB attachment quota, so the release script
+  keeps complete attachments for the current host release and at least the two
+  newest prior host releases (three total), pruning only attachments from older
+  `vX.Y.Z.YYYYMMDD` releases. Other release families such as `tools-m314dl-*`
+  are never pruned. `GITEE_KEEP_RELEASES` may raise the retained count; values
+  below three are clamped to three.
 - The release gate must pass for the exact commit being published.
 - `dev` is **PR-only**: never push `dev` directly. The released `dev` tip must be
   the result of a reviewed PR merged with rebase-and-merge. Version bumps,
@@ -526,6 +532,7 @@ This flow avoids a `dev` PR and a new `dev` commit for every review or test iter
     --stage dist/release/v<version> --notes-file dist/release-notes.md
   ```
 - **Exit criteria:** script exits 0; annotated tag `v<version>` points at the approved commit; GitHub and Gitee both have the same notes body and the complete asset set; checksums verified.
+- **Gitee retention:** before uploading, `release_go.sh` removes attachments from host releases older than the newest three, preserves their tags and release metadata, and skips an existing current-release attachment when its name and byte size already match. A size mismatch stops the retry rather than overwriting published history.
 - **If not met:** `--no-build` makes the upload use the existing approved `dist/go` outputs and packages instead of calling `build_go.sh` again. The script validates the all-platform gate/install evidence and clean `main == origin/main`; on validation failure stop; if one host upload fails, fix credentials and retry. Configure GitHub (`gh` or `GITHUB_TOKEN`/`GH_TOKEN`) and `GITEE_TOKEN` before starting: unset credentials are reported as a skipped host while the script can still exit 0, so exit code 0 alone does not prove both hosts published. Do not hand-edit published assets/evidence or rebuild uploaded installers; changes to approved state require re-confirmation. `FLASHCLI_RELEASE_TARGET` is only for a different release branch; `--allow-non-target` is for tests only.
 - **Human confirmation:** uses Step 13 approval; re-confirm if released state changes.
 
@@ -635,7 +642,7 @@ Rules:
 | `dist/e2e-pass.json` is missing/stale or lacks a platform | Rerun the required gate on the exact HEAD for every missing platform. |
 | `main` is dirty or ahead/behind `origin/main` | Resolve, re-verify, and rerun the gate if HEAD changed. |
 | Cleanup leaves host state, services, tasks, or a test distro behind | Fix cleanup/remove the stale environment, rerun `--fresh` in a clean disposable environment; the previous result is not valid evidence. |
-| GitHub or Gitee upload fails, or one host is skipped for missing credentials | Configure both hosts' credentials. A missing token is a skip, not proof of publication; rerun after fixing credentials and verify both hosts. Do not hand-edit published assets. |
+| GitHub or Gitee upload fails, or one host is skipped for missing credentials | Configure both hosts' credentials. A missing token is a skip, not proof of publication; rerun after fixing credentials and verify both hosts. Do not hand-edit published assets. On a Gitee quota error, verify `GITEE_KEEP_RELEASES >= 3` and that older host attachments were pruned while tool mirrors and all tags/Release metadata remain. If three retained versions still exceed the plan quota, upgrade the quota or formally change the distribution policy. |
 | Windows installer or Linux package was already uploaded | Do not rebuild it; rebuild only before upload. |
 | A bad release was published | Fix forward with a new version/tag; never rewrite or delete published history. |
 
@@ -666,10 +673,11 @@ Rules:
 - [ ] Candidate/release checks ran from one persistent elevated entry when needed (already-admin reused, otherwise one self-elevation), with no repeated UAC/blocking prompts; tests bound loopback, did not require firewall Allow, and isolated host-global Windows state; live network tests had committed timeouts.
 - [ ] Release-script upload/tag tests used an isolated temporary git repository and left the real repository refs/tags unchanged.
 - [ ] Tag `v<version>` exists at the release commit and is pushed.
-- [ ] GitHub and Gitee both have all CLI binaries (`flashcli-linux-{amd64,arm64}`
-      and `flashcli-windows-amd64.exe`), the `flashcli_bundle-*.whl` wheel, Linux desktop
-      `.deb`/embed packages, both Windows desktop installers (native and WSL), and the
-      Windows embed zip.
+- [ ] The current release has the complete asset set on GitHub and Gitee, and
+      Gitee retains complete attachments for the two newest prior FlashCLI host
+      releases as well. Older Gitee host releases retain their tags and release
+      metadata even when their attachments were pruned; tool-mirror releases are
+      preserved.
 - [ ] Neither host was silently skipped: GitHub (`gh` or token) and
       `GITEE_TOKEN` were configured, and both release pages were checked.
 - [ ] Linux packages were built by the `install_smoke` Linux variant on the

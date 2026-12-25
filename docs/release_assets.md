@@ -122,6 +122,15 @@ bash scripts/release_go.sh --upload --no-build --auto-assets \
   --stage dist/release/v<version> --notes-file dist/release-notes.md
 ```
 
+Before Gitee upload, the script applies attachment retention: full attachments
+remain for the current FlashCLI host release and at least the two newest prior
+host releases. Attachments on older `vX.Y.Z.YYYYMMDD` releases are removed while
+their tags and Release metadata remain. Tool-mirror releases such as
+`tools-m314dl-*` are excluded from pruning. `GITEE_KEEP_RELEASES` may raise the
+retained count; the script enforces a minimum of three. Retrying an upload skips
+an existing attachment with the same name and byte size and rejects a size
+mismatch instead of overwriting published history.
+
 Explicit `--linux-package` / `--windows-installer` / `--windows-wsl-installer` /
 `--windows-embed` arguments remain supported for debugging or a one-off upload.
 

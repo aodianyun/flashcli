@@ -46,6 +46,8 @@
 #   FLASHCLI_LINUX_EVIDENCE      Same as --linux-evidence.
 #   FLASHCLI_ALLOW_NON_TARGET=1  Same as --allow-non-target.
 #   FLASHCLI_SKIP_E2E_GATE=1     Skip the acceptance gate (tests only).
+#   GITEE_KEEP_RELEASES=3        Keep at least this many newest flashcli host
+#                                 releases with attachments on Gitee.
 #   PYTHON_BIN                   Python for JSON helpers (default python3/python).
 #
 # Published assets (dist/release/v<version>/):
@@ -776,6 +778,11 @@ publish_gitee() {
   local sha
   sha="$(git -C "$ROOT" rev-parse "refs/tags/$TAG")"
 
+  echo "Gitee: applying attachment retention before ${TAG} ..."
+  "$PY_BIN" "$ROOT/scripts/gitee_release_policy.py" prune \
+    --repo "$GITEE_REPO" --current-tag "$TAG" --keep "${GITEE_KEEP_RELEASES:-3}" \
+    || { echo "error: Gitee attachment retention failed" >&2; return 1; }
+
   echo "Gitee: ensuring tag ${TAG} ..."
   local resp code body
   resp="$(curl -sS -w $'\n%{http_code}' -X POST "${api}/tags" \
@@ -809,15 +816,32 @@ publish_gitee() {
     fi
   fi
 
-  local f
+  local existing
+  existing="$("$PY_BIN" "$ROOT/scripts/gitee_release_policy.py" list-attachments \
+    --repo "$GITEE_REPO" --release-id "$rid")" \
+    || { echo "error: cannot list existing Gitee attachments" >&2; return 1; }
+
+  local f name size existing_size
   for f in "${ASSETS[@]}"; do
+    name="$(basename "$f")"
+    size="$(wc -c < "$f" | tr -d '[:space:]')"
+    existing_size="$(printf '%s\n' "$existing" | awk -F '\t' -v name="$name" '$1 == name { print $2; exit }')"
+    if [ -n "$existing_size" ]; then
+      if [ "$existing_size" = "$size" ]; then
+        echo "  [ok] gitee <= ${name} (already present)"
+        continue
+      fi
+      echo "error: Gitee attachment ${name} has size ${existing_size}, expected ${size}; refusing to overwrite published history" >&2
+      return 1
+    fi
     resp="$(curl -sS -w $'\n%{http_code}' -X POST "${api}/releases/${rid}/attach_files" \
       -F "access_token=${GITEE_TOKEN}" -F "file=@${f}")"
     code="$(printf '%s' "$resp" | tail -n1)"
     if [ "$code" = "201" ] || [ "$code" = "200" ]; then
-      echo "  [ok] gitee <= $(basename "$f")"
+      echo "  [ok] gitee <= ${name}"
+      existing="${existing}"$'\n'"${name}"$'\t'"${size}"
     else
-      echo "error: Gitee upload failed for $(basename "$f") (HTTP ${code}): $(printf '%s' "$resp" | sed '$d')" >&2
+      echo "error: Gitee upload failed for ${name} (HTTP ${code}): $(printf '%s' "$resp" | sed '$d')" >&2
       return 1
     fi
   done

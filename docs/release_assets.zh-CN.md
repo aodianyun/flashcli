@@ -105,6 +105,12 @@ bash scripts/release_go.sh --upload --no-build --auto-assets \
   --stage dist/release/v<version> --notes-file dist/release-notes.md
 ```
 
+上传 Gitee 前，脚本会执行附件保留策略：当前 FlashCLI host 版本及至少两个最新的
+历史 host 版本保留完整附件；更早的 `vX.Y.Z.YYYYMMDD` 版本只删除附件，保留 tag
+与 Release 元数据。`tools-m314dl-*` 等工具镜像 Release 不在清理范围内。
+`GITEE_KEEP_RELEASES` 可以提高保留数量，脚本会强制最低保留三个版本。重试上传时，
+名称和字节数一致的已有附件会跳过；大小不一致则报错，不覆盖已发布历史。
+
 调试或一次性上传仍支持显式的 `--linux-package` / `--windows-installer` /
 `--windows-wsl-installer` / `--windows-embed` 参数。
 
