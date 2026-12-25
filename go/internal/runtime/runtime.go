@@ -67,7 +67,39 @@ func canonicalPath(p string) string {
 		}
 		real = target
 	}
+	if runtime.GOOS == "windows" {
+		real = normalizeWindowsNamespace(real)
+	}
 	return real
+}
+
+// normalizeWindowsNamespace removes Win32 object-manager prefixes which can
+// leak from os.Readlink/EvalSymlinks even though the path still names an
+// ordinary drive or UNC path. Python Path.resolve returns the ordinary form,
+// so keeping `\\?\Global\D:\...` here would produce a different bundle id.
+func normalizeWindowsNamespace(p string) string {
+	const globalPrefix = `\\?\Global\`
+	if len(p) > len(globalPrefix) && strings.EqualFold(p[:len(globalPrefix)], globalPrefix) {
+		rest := p[len(globalPrefix):]
+		if len(rest) >= 2 && rest[1] == ':' {
+			return rest
+		}
+		if len(rest) >= 4 && strings.EqualFold(rest[:4], `UNC\`) {
+			return `\\` + rest[4:]
+		}
+	}
+	const uncPrefix = `\\?\UNC\`
+	if len(p) >= len(uncPrefix) && strings.EqualFold(p[:len(uncPrefix)], uncPrefix) {
+		return `\\` + p[len(uncPrefix):]
+	}
+	const extendedPrefix = `\\?\`
+	if len(p) > len(extendedPrefix) && strings.EqualFold(p[:len(extendedPrefix)], extendedPrefix) {
+		rest := p[len(extendedPrefix):]
+		if len(rest) >= 2 && rest[1] == ':' {
+			return rest
+		}
+	}
+	return p
 }
 
 // normalizeLocalPathFor lexically normalizes a local path for explicit host OS

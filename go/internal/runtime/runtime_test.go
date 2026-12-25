@@ -19,10 +19,27 @@ func TestIDFromPathResolvesSymlinks(t *testing.T) {
 	link := filepath.Join(dir, "link")
 	testutil.MakeDirLink(t, real, link)
 	if IDFromPath(link, "b") != IDFromPath(real, "b") {
-		t.Fatalf("symlink id %q != real id %q", IDFromPath(link, "b"), IDFromPath(real, "b"))
+		t.Fatalf(
+			"symlink id %q != real id %q (canonical link %q, real %q)",
+			IDFromPath(link, "b"), IDFromPath(real, "b"),
+			canonicalPath(link), canonicalPath(real),
+		)
 	}
 	if got, want := IDFromPath(real, "b"), "b-local-"+digest(canonicalPath(real)); got != want {
 		t.Fatalf("IDFromPath=%q want %q", got, want)
+	}
+}
+
+func TestNormalizeWindowsNamespace(t *testing.T) {
+	for input, want := range map[string]string{
+		`\\?\Global\D:\bundles\demo`:                            `D:\bundles\demo`,
+		`\\?\D:\bundles\demo`:                                   `D:\bundles\demo`,
+		`\\?\UNC\server\share\demo`:                             `\\server\share\demo`,
+		`\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\demo`: `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\demo`,
+	} {
+		if got := normalizeWindowsNamespace(input); got != want {
+			t.Fatalf("normalizeWindowsNamespace(%q) = %q, want %q", input, got, want)
+		}
 	}
 }
 
