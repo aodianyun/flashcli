@@ -87,6 +87,14 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _standalone_binary(bin_dir: Path) -> Path:
+    shell = subprocess.run(
+        ["sh", "-c", "uname -s"], capture_output=True, text=True, timeout=30
+    ).stdout.strip().lower()
+    name = "flashcli.exe" if shell.startswith(("mingw", "msys", "cygwin")) else "flashcli"
+    return bin_dir / name
+
+
 def _release_env(**overrides: str) -> dict[str, str]:
     env = dict(
         os.environ,
@@ -114,7 +122,7 @@ def _temp_release_repo(tmp_path: Path, *, with_origin: bool = False) -> Path:
     repo = tmp_path / "temp-release-repo"
     scripts = repo / "scripts"
     scripts.mkdir(parents=True)
-    for name in ("release_go.sh", "release_gate_evidence.py"):
+    for name in ("release_go.sh", "release_gate_evidence.py", "gitee_release_policy.py"):
         shutil.copy2(ROOT / "scripts" / name, scripts / name)
     shutil.copy2(ROOT / "pyproject.toml", repo / "pyproject.toml")
     for args in (
@@ -668,7 +676,11 @@ def test_install_sh_builds_from_source(tmp_path: Path) -> None:
         FLASHCLI_HOME=str(home),
         HOME=str(tmp_path / "userhome"),
         SHELL="/bin/sh",
-        FLASHCLI_GO_TARGETS="linux/amd64",
+        FLASHCLI_GO_TARGETS=(
+            "windows/amd64"
+            if _standalone_binary(tmp_path / "probe").name == "flashcli.exe"
+            else "linux/amd64"
+        ),
         PATH=_go_path() + os.pathsep + os.environ.get("PATH", ""),
     )
     proc = subprocess.run(
@@ -680,7 +692,7 @@ def test_install_sh_builds_from_source(tmp_path: Path) -> None:
         timeout=300,
     )
     assert proc.returncode == 0, proc.stderr
-    binary = bindir / "bin" / "flashcli"
+    binary = _standalone_binary(bindir / "bin")
     assert binary.is_file()
     version = subprocess.run([str(binary), "version"], capture_output=True, text=True)
     assert version.stdout.strip() == _pyproject_version()
@@ -749,7 +761,7 @@ def test_install_sh_downloads_and_verifies_release_assets(
         )
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
-    binary = tmp_path / "bin" / "bin" / "flashcli"
+    binary = _standalone_binary(tmp_path / "bin" / "bin")
     assert binary.is_file()
     assert (tmp_path / "bin" / "bin" / BUNDLE_WHEEL).is_file()
     marker = json.loads((tmp_path / "bin" / "bin" / ".flashcli-standalone.json").read_text(encoding="utf-8"))
@@ -791,7 +803,7 @@ def test_install_sh_old_release_without_wheel_falls_back(
             timeout=300,
         )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert (tmp_path / "bin" / "bin" / "flashcli").is_file()
+    assert _standalone_binary(tmp_path / "bin" / "bin").is_file()
     assert not (tmp_path / "bin" / "bin" / BUNDLE_WHEEL).exists()
     install_env = (tmp_path / "home" / "install.env").read_text(encoding="utf-8")
     assert f"FLASHCLI_INSTALL_REF=v{release_assets.version}" in install_env
@@ -829,7 +841,7 @@ def test_install_sh_accepts_binary_checksum_manifest(
         )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     version = subprocess.run(
-        [str(tmp_path / "bin" / "bin" / "flashcli"), "version"], capture_output=True, text=True
+        [str(_standalone_binary(tmp_path / "bin" / "bin")), "version"], capture_output=True, text=True
     )
     assert version.stdout.strip() == release_assets.version
 
@@ -865,7 +877,7 @@ def test_install_sh_rejects_a_bad_release_checksum(
         )
     assert proc.returncode != 0, proc.stdout
     assert "checksum mismatch" in (proc.stdout + proc.stderr).lower()
-    assert not (tmp_path / "bin" / "bin" / "flashcli").exists()
+    assert not _standalone_binary(tmp_path / "bin" / "bin").exists()
 
 
 def test_release_go_requires_windows_package_evidence(
@@ -1002,7 +1014,7 @@ def test_install_sh_missing_manifest_entry_fails(
         )
     assert proc.returncode != 0, proc.stdout
     assert "not listed in sha256sums.txt" in proc.stdout + proc.stderr
-    assert not (tmp_path / "bin" / "bin" / "flashcli").exists()
+    assert not _standalone_binary(tmp_path / "bin" / "bin").exists()
 
 def test_release_go_linux_only_ignores_windows_assets(tmp_path: Path) -> None:
     assets = tmp_path / "assets"
@@ -1131,6 +1143,7 @@ def test_release_upload_creates_tag_and_publishes_only_in_sandbox_repo(tmp_path:
                 "--no-build",
                 "--auto-assets",
                 "--upload",
+                "--allow-single-host",
                 "--stage",
                 str(tmp_path / "stage-upload"),
             ],

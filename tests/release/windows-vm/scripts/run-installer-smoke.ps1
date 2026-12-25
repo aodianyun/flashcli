@@ -27,11 +27,7 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
 $harness = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'GuestLib.ps1')
 
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = New-Object Security.Principal.WindowsPrincipal($identity)
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'run-installer-smoke.ps1 requires an elevated shell (Hyper-V and installer admin)'
-}
+Assert-Elevated -ScriptPath $PSCommandPath -Parameters $PSBoundParameters
 if (-not (Test-Path -LiteralPath $InstallerPath)) { throw "installer not found: $InstallerPath" }
 if ($SwitchInstallerPath -and -not (Test-Path -LiteralPath $SwitchInstallerPath)) { throw "switch installer not found: $SwitchInstallerPath" }
 if (-not (Get-VM -Name $VMName -ErrorAction SilentlyContinue)) { throw "VM not found: $VMName" }
@@ -106,6 +102,7 @@ $smokeError = $null
 $guestExit = 1
 $guestLog = ''
 $cleanupErrors = @()
+$recoveredRunningVM = $false
 $guestConfigPath = 'C:\flashcli-test\installer-smoke-config.json'
 $installerLeaf = Split-Path $InstallerPath -Leaf
 $guestInstallerPath = "C:\flashcli-test\installer\$installerLeaf"
@@ -119,6 +116,17 @@ $guestInstallDir = "C:\flashcli-test\installer-smoke-$installId"
 $guestInstallerLog = "C:\flashcli-test\installer-smoke-$installId.log"
 
 try {
+    $leftoverVm = Get-VM -Name $VMName -ErrorAction SilentlyContinue
+    if ($leftoverVm -and $leftoverVm.State -eq 'Running') {
+        Trace 'recover-leftover-running-vm'
+        Stop-VM -Name $VMName -TurnOff -Force -ErrorAction Stop
+        $recoverDeadline = (Get-Date).AddMinutes(2)
+        while ((Get-VM -Name $VMName).State -ne 'Off') {
+            if ((Get-Date) -gt $recoverDeadline) { throw "leftover VM $VMName did not stop" }
+            Start-Sleep -Seconds 1
+        }
+        $recoveredRunningVM = $true
+    }
     Trace 'restore-checkpoint'
     & (Join-Path $harness 'scripts\Restore-VMCheckpoint.ps1') -VMName $VMName -Name $Checkpoint -NoStart | Out-Null
     Trace 'start-vm'
@@ -228,6 +236,7 @@ $record = [ordered]@{
     guest_log = (Join-Path $runEvidence 'guest.log')
     driver_log = $tracePath
     error = if ($null -ne $smokeError) { [string]$smokeError } else { '' }
+    recovered_running_vm = $recoveredRunningVM
 }
 [IO.File]::WriteAllText($OutputJson, ($record | ConvertTo-Json -Depth 5) + "`n", (New-Object Text.UTF8Encoding($false)))
 if ($cleanupErrors.Count -gt 0) {

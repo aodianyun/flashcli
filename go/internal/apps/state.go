@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -121,6 +122,16 @@ type Registry struct {
 	Path string
 }
 
+// Serialize updates from goroutines in this process before taking the
+// cross-process lock file. This removes scheduler/AV latency from concurrent
+// daemon and CLI calls while preserving protection against another process.
+var registryProcessLocks sync.Map
+
+func (r *Registry) processLock() *sync.Mutex {
+	value, _ := registryProcessLocks.LoadOrStore(filepath.Clean(r.Path), &sync.Mutex{})
+	return value.(*sync.Mutex)
+}
+
 // NewRegistry returns the shared app registry under home.
 func NewRegistry(home string) *Registry {
 	return &Registry{Path: filepath.Join(home, "flashserver", "apps.json")}
@@ -209,7 +220,10 @@ func (r *Registry) Update(fn func(map[string]AppState) error) error {
 }
 
 func (r *Registry) lock() (func(), error) {
+	process := r.processLock()
+	process.Lock()
 	if err := os.MkdirAll(filepath.Dir(r.Path), 0o755); err != nil {
+		process.Unlock()
 		return nil, err
 	}
 	lockPath := r.Path + ".lock"
@@ -218,9 +232,13 @@ func (r *Registry) lock() (func(), error) {
 		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
 			_ = f.Close()
-			return func() { _ = os.Remove(lockPath) }, nil
+			return func() {
+				_ = os.Remove(lockPath)
+				process.Unlock()
+			}, nil
 		}
 		if time.Now().After(deadline) {
+			process.Unlock()
 			if !errors.Is(err, os.ErrExist) {
 				return nil, fmt.Errorf("application registry lock failed (%s): %w", lockPath, err)
 			}

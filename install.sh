@@ -303,10 +303,19 @@ ensure_go() {
   go_version_ok || die "Go >= 1.24 is required; install Go 1.24 and re-run (or set FLASHCLI_GO_ROOT)"
 }
 
-os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+raw_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+case "$raw_os" in
+  mingw*|msys*|cygwin*) os=windows ;;
+  *) os="$raw_os" ;;
+esac
 arch="$(uname -m)"
 case "$arch" in x86_64|amd64) goarch=amd64 ;; aarch64|arm64) goarch=arm64 ;; *) die "unsupported arch: $arch" ;; esac
+bin_name=flashcli
 asset="flashcli-${os}-${goarch}"
+if [ "$os" = "windows" ]; then
+  bin_name=flashcli.exe
+  asset="${asset}.exe"
+fi
 
 SOURCE_USED=""
 
@@ -347,9 +356,9 @@ install_source() {
   info "building flashcli from $SOURCE_DIR"
   ( cd "$SOURCE_DIR" && bash scripts/build_go.sh >/dev/null )
   [ -f "$SOURCE_DIR/dist/go/$asset" ] || die "build did not produce $SOURCE_DIR/dist/go/$asset"
-  install -m 0755 "$SOURCE_DIR/dist/go/$asset" "$BIN_DIR/flashcli"
+  install -m 0755 "$SOURCE_DIR/dist/go/$asset" "$BIN_DIR/$bin_name"
   SOURCE_USED="$SOURCE_DIR"
-  info "installed $BIN_DIR/flashcli (built from $SOURCE_USED)"
+  info "installed $BIN_DIR/$bin_name (built from $SOURCE_USED)"
 }
 
 install_release() {
@@ -405,7 +414,7 @@ install_release() {
     [ "$wheel_have" = "$wheel_want" ] || die "checksum mismatch for $wheel_name (have $wheel_have, want $wheel_want)"
   fi
   tmpbin="$BIN_DIR/.flashcli.new.$$"
-  install -m 0755 "$tmp/$release_asset" "$tmpbin" && mv -f "$tmpbin" "$BIN_DIR/flashcli"
+  install -m 0755 "$tmp/$release_asset" "$tmpbin" && mv -f "$tmpbin" "$BIN_DIR/$bin_name"
   if [ -n "$wheel_name" ]; then
     install -m 0644 "$tmp/$wheel_name" "$BIN_DIR/$wheel_name"
     WHEEL_USED="$wheel_name"
@@ -417,7 +426,7 @@ install_release() {
     [ -n "$WHEEL_USED" ] && [ "$old_wheel" = "$BIN_DIR/$WHEEL_USED" ] && continue
     rm -f "$old_wheel"
   done
-  info "installed $BIN_DIR/flashcli ($VERSION)"
+  info "installed $BIN_DIR/$bin_name ($VERSION)"
   if [ -n "$WHEEL_USED" ]; then
     info "installed $BIN_DIR/$WHEEL_USED"
   else
@@ -502,8 +511,8 @@ add_path_block() {
 }
 
 ensure_standalone_path() {
-  _target="$BIN_DIR/flashcli"
-  _resolved="$(command -v flashcli 2>/dev/null || true)"
+  _target="$BIN_DIR/$bin_name"
+  _resolved="$(command -v "$bin_name" 2>/dev/null || true)"
   if [ -n "$_resolved" ]; then
     _real="$(readlink -f "$_resolved" 2>/dev/null || printf '%s' "$_resolved")"
     [ "$_real" = "$(readlink -f "$_target" 2>/dev/null || printf '%s' "$_target")" ] && return 0
@@ -514,7 +523,7 @@ ensure_standalone_path() {
     _link_dir="$HOME/.local/bin"
   fi
   mkdir -p "$_link_dir"
-  _link="$_link_dir/flashcli"
+  _link="$_link_dir/$bin_name"
   if [ "$_link" != "$_target" ]; then
     if [ -e "$_link" ] && [ ! -L "$_link" ]; then
       # Old standalone installs put the real binary directly in ~/.local/bin
@@ -526,7 +535,7 @@ ensure_standalone_path() {
     fi
     ln -sfn "$_target" "$_link"
   fi
-  _resolved="$(command -v flashcli 2>/dev/null || true)"
+  _resolved="$(command -v "$bin_name" 2>/dev/null || true)"
   if [ -n "$_resolved" ]; then
     _real="$(readlink -f "$_resolved" 2>/dev/null || printf '%s' "$_resolved")"
     [ "$_real" = "$(readlink -f "$_target" 2>/dev/null || printf '%s' "$_target")" ] && return 0
@@ -539,6 +548,6 @@ ensure_standalone_path() {
 
 write_standalone_marker
 ensure_standalone_path
-echo "[ok] flashcli -> $BIN_DIR/flashcli"
+echo "[ok] flashcli -> $BIN_DIR/$bin_name"
 echo "[i] data home: $HOME_DIR"
 if [ -n "$WHEEL_USED" ]; then echo "[i] bundle wheel: $WHEEL_USED"; fi

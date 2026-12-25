@@ -72,6 +72,15 @@ function Add-LedgerEntry {
 function Start-ScenarioVM {
     param([string]$Checkpoint)
     "restoring checkpoint $Checkpoint on $VMName"
+    $existing = Get-VM -Name $VMName -ErrorAction SilentlyContinue
+    if ($existing -and $existing.State -ne 'Off') {
+        Stop-VM -Name $VMName -TurnOff -Force -ErrorAction Stop
+        $deadline = (Get-Date).AddMinutes(5)
+        while ((Get-VM -Name $VMName).State -ne 'Off') {
+            if ((Get-Date) -gt $deadline) { throw "VM $VMName did not stop before checkpoint restore" }
+            Start-Sleep -Seconds 2
+        }
+    }
     & (Join-Path $PSScriptRoot 'Restore-VMCheckpoint.ps1') -VMName $VMName -Name $Checkpoint -NoStart |
         Out-Null
     Start-VM -Name $VMName | Out-Null
@@ -211,6 +220,7 @@ if ($ValidateOnly) {
 }
 $results = @()
 
+try {
 foreach ($name in $selected) {
     if ($ledger.ContainsKey($name)) {
         $previous = $ledger[$name]
@@ -256,9 +266,27 @@ foreach ($name in $selected) {
         -Seconds $elapsed -Evidence $script:LastEvidence
     "=== $name done in $($elapsed)s ==="
 }
-
-if (-not $KeepRunning) {
-    Stop-VM -Name $VMName -TurnOff -Force -ErrorAction SilentlyContinue
+}
+finally {
+    if (-not $KeepRunning) {
+        try {
+            $vm = Get-VM -Name $VMName -ErrorAction SilentlyContinue
+            if ($vm -and $vm.State -ne 'Off') {
+                Stop-VM -Name $VMName -TurnOff -Force -ErrorAction SilentlyContinue
+                $deadline = (Get-Date).AddMinutes(5)
+                while ((Get-VM -Name $VMName).State -ne 'Off') {
+                    if ((Get-Date) -gt $deadline) { throw "VM $VMName did not stop after acceptance" }
+                    Start-Sleep -Seconds 2
+                }
+            }
+            if (Get-VMCheckpoint -VMName $VMName -Name $CleanCheckpoint -ErrorAction SilentlyContinue) {
+                & (Join-Path $PSScriptRoot 'Restore-VMCheckpoint.ps1') `
+                    -VMName $VMName -Name $CleanCheckpoint -NoStart | Out-Null
+            }
+        } catch {
+            Write-Warning "acceptance VM cleanup failed: $_"
+        }
+    }
 }
 
 $results | Format-Table -AutoSize | Out-String
