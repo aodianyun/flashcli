@@ -47,7 +47,19 @@ def _remove_readonly(function, path, _exc):
     function(path)
 
 
+def _windows_long_path(path: Path) -> Path:
+    if os.name != "nt":
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith("\\\\?\\"):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def remove_tree(path: Path) -> None:
+    path = _windows_long_path(path)
     if path.is_symlink() or path.is_file():
         path.unlink(missing_ok=True)
         return

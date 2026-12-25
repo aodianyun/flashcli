@@ -111,6 +111,18 @@ def test_session_cleanup_preserves_live_and_unexpired_debug_work_only(tmp_path: 
     assert not debug.exists()
 
 
+def test_remove_tree_handles_cached_artifact_paths_longer_than_legacy_windows_limit(
+    tmp_path: Path,
+) -> None:
+    release_artifacts = _module()
+    target = tmp_path.joinpath(*(["segment-0123456789abcdef" * 3] * 8))
+    target.mkdir(parents=True)
+    (target / "payload.bin").write_bytes(b"x")
+    assert len(str(target)) > 260
+    release_artifacts.remove_tree(tmp_path)
+    assert not tmp_path.exists()
+
+
 def test_metadata_latest_snapshot_and_compact_failure_log(tmp_path: Path) -> None:
     release_artifacts = _module()
     store = release_artifacts.ArtifactStore(tmp_path / "cache")
