@@ -21,7 +21,10 @@ if str(SCRIPTS) not in sys.path:
 
 from support.capabilities import evaluate_requirements  # noqa: E402
 from test_env_requirements import host_os, requirements_for  # noqa: E402
-from test_environment import activate_if_prepared, missing_modules  # noqa: E402
+from test_environment import (  # noqa: E402
+    activate_if_prepared,
+    probe_python_environment,
+)
 
 
 NETWORK_REQUIREMENTS = {"network", "network_github", "python_index"}
@@ -30,9 +33,11 @@ NETWORK_REQUIREMENTS = {"network", "network_github", "python_index"}
 def check_python_modules(
     root: Path, modules: tuple[str, ...]
 ) -> dict:
-    """Reusable module-presence check for dedicated venv selftests."""
-    missing = missing_modules(root, modules)
-    return {"ok": not missing, "missing": missing}
+    """Reusable executable import check for dedicated venv selftests."""
+    from test_environment import environment_python  # noqa: PLC0415
+
+    probe = probe_python_environment(environment_python(root), modules)
+    return {"ok": probe.ok, "missing": probe.missing, "detail": probe.detail}
 
 
 def _wsl_kinds(profiles: list[str]) -> list[str]:
@@ -61,6 +66,25 @@ def _check_wsl_kind(
         distro = require_prepared_wsl(kind)
         os.environ["FLASHCLI_WSL_DISTRO"] = distro
         root = _wsl_path()
+        git_check = subprocess.run(
+            [*_wsl_base(), "-e", "git", "-C", root, "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+        git_root = git_check.stdout.strip().rstrip("/")
+        if git_check.returncode != 0 or git_root != root.rstrip("/"):
+            return {
+                "kind": kind,
+                "ok": False,
+                "output": "WSL Git checkout check failed: "
+                + (
+                    git_check.stderr.strip()
+                    or f"resolved {git_root or 'no checkout'}, expected {root}"
+                ),
+            }
         child_profiles = " ".join(_wsl_profiles(kind, profiles))
         flags = " --platform linux"
         if skip_gpu:

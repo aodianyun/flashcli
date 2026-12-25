@@ -657,6 +657,155 @@ def _wsl_path() -> str:
             + (proc.stderr.strip() or "wslpath failed")
         )
     return proc.stdout.strip().splitlines()[-1]
+
+
+def _wsl_base_for_distro(distro: str) -> list[str]:
+    cmd = [_wsl_exe(), "-d", distro]
+    user = os.environ.get("FLASHCLI_WSL_USER", "root").strip()
+    if user:
+        cmd.extend(["-u", user])
+    return cmd
+
+
+def _wsl_path_for_distro(distro: str) -> str:
+    proc = subprocess.run(
+        [*_wsl_base_for_distro(distro), "-e", "wslpath", "-a", str(ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise ProfileError(
+            "cannot translate the repository path for WSL: "
+            + (proc.stderr.strip() or "wslpath failed")
+        )
+    return proc.stdout.strip().splitlines()[-1]
+
+
+def _portable_worktree_gitdir() -> None:
+    """Make a linked worktree's .git pointer readable by Windows and Linux Git."""
+    git_file = ROOT / ".git"
+    if not git_file.is_file():
+        return
+    text = git_file.read_text(encoding="utf-8").strip()
+    prefix = "gitdir:"
+    if not text.lower().startswith(prefix):
+        return
+    raw = text[len(prefix) :].strip()
+    target = Path(raw)
+    if not target.is_absolute():
+        return
+    try:
+        relative = os.path.relpath(target, ROOT)
+    except ValueError as exc:
+        raise ProfileError(
+            f"linked worktree gitdir {target} is on a different Windows drive from {ROOT}"
+        ) from exc
+    git_file.write_text(
+        f"gitdir: {Path(relative).as_posix()}\n", encoding="utf-8", newline="\n"
+    )
+
+
+def _ensure_wsl_git_access(distro: str, root: str) -> None:
+    base = _wsl_base_for_distro(distro)
+    configured = subprocess.run(
+        [*base, "-e", "git", "config", "--global", "--get-all", "safe.directory"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    trusted = set(configured.stdout.splitlines()) if configured.returncode == 0 else set()
+    if root not in trusted:
+        result = run_process(
+            [
+                *base,
+                "-e",
+                "git",
+                "config",
+                "--global",
+                "--add",
+                "safe.directory",
+                root,
+            ],
+            dict(os.environ),
+            timeout=60,
+            stream=True,
+        )
+        if result.returncode != 0:
+            raise ProfileError(
+                f"cannot trust the dedicated WSL checkout {root}: {result.stderr.strip()}"
+            )
+    checked = subprocess.run(
+        [*base, "-e", "git", "-C", root, "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if checked.returncode != 0:
+        raise ProfileError(
+            "Git cannot read the WSL checkout: "
+            + (checked.stderr.strip() or "git rev-parse failed")
+        )
+    if checked.stdout.strip().rstrip("/") != root.rstrip("/"):
+        raise ProfileError(
+            f"WSL Git resolved {checked.stdout.strip()!r}, expected {root!r}"
+        )
+
+
+def _bind_wsl_repository_package(distro: str, root: str) -> None:
+    expected = f"{root.rstrip('/')}/flashcli-bundle/src"
+    probe = subprocess.run(
+        [
+            *_wsl_base_for_distro(distro),
+            "-e",
+            "python3",
+            "-c",
+            "import flashcli_bundle; print(flashcli_bundle.__file__)",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    actual = probe.stdout.strip().splitlines()[-1] if probe.stdout.strip() else ""
+    if probe.returncode == 0 and actual.startswith(expected + "/"):
+        return
+    print(
+        "[wsl] rebinding flashcli-bundle editable source to the current checkout",
+        flush=True,
+    )
+    result = run_process(
+        [
+            *_wsl_base_for_distro(distro),
+            "-e",
+            "python3",
+            "-m",
+            "pip",
+            "install",
+            "--no-deps",
+            "--no-build-isolation",
+            "--break-system-packages",
+            "--editable",
+            f"{root.rstrip('/')}/flashcli-bundle",
+        ],
+        dict(os.environ),
+        timeout=300,
+        stream=True,
+    )
+    if result.returncode != 0:
+        raise ProfileError(
+            "cannot bind flashcli-bundle to the current WSL checkout: "
+            + (result.stderr.strip() or f"pip exited {result.returncode}")
+        )
+
+
+def prepare_wsl_workspace(distro: str) -> None:
+    """Bind reusable WSL tool state to the current Git checkout without cloning it."""
+    _portable_worktree_gitdir()
+    root = _wsl_path_for_distro(distro)
+    _bind_wsl_repository_package(distro, root)
+    _ensure_wsl_git_access(distro, root)
+
+
 def _cleanup_wsl_run(distro: str) -> bool:
     """Terminate the disposable test distro after a delegated run.
 

@@ -8,7 +8,6 @@ remediation message instead of hanging the run.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import platform
@@ -24,18 +23,13 @@ from pathlib import Path
 from support.paths import ROOT
 from support.shell import resolve_bash
 
-_REQUIRED_MODULES = {
-    "test_extras": (
-        "pytest",
-        "pytest_timeout",
-        "fastapi",
-        "uvicorn",
-        "httpx",
-        "httpx2",
-        "websockets",
-        "multipart",
-    ),
-}
+_SCRIPTS = ROOT / "scripts"
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+
+from test_environment import TEST_EXTRAS_MODULES, probe_python_environment  # noqa: E402
+
+_REQUIRED_MODULES = {"test_extras": TEST_EXTRAS_MODULES}
 
 def _env_float(name: str, default: float) -> float:
     try:
@@ -503,8 +497,14 @@ def _check_requirement(req: str) -> tuple[bool, str]:
     if req == "flashrt":
         return _check_flashrt()
     if req == "test_extras":
-        absent = [name for name in _REQUIRED_MODULES[req] if importlib.util.find_spec(name) is None]
-        return not absent, ("Python test extras" if not absent else "Python test extras: " + ", ".join(absent))
+        probe = probe_python_environment(
+            Path(sys.executable), TEST_EXTRAS_MODULES, repository_root=ROOT
+        )
+        return probe.ok, (
+            "Python test extras"
+            if probe.ok
+            else "Python test extras: " + probe.detail
+        )
     if req == "dev_bins":
         missing = [
             f"dist/go/{name}"
