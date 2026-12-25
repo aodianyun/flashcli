@@ -57,11 +57,11 @@ irm https://cli.flashhub.top/flashcli/install | iex
 curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 ```
 
-中国大陆镜像（使用官方 Gitee 脚本与 release 源）：
+中国大陆镜像（仍使用统一安装 URL，release 资产和后续软件源走国内镜像）：
 
 ```powershell
 # Windows PowerShell（中国大陆镜像）
-& ([scriptblock]::Create((irm https://gitee.com/aodiansoft/flashcli/raw/main/install.ps1))) -Mirror
+$env:FLASHCLI_USE_MIRROR='1'; irm https://cli.flashhub.top/flashcli/install | iex
 ```
 
 ```bash
@@ -69,8 +69,8 @@ curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
 ```
 
-镜像命令从 Gitee 获取官方安装脚本，并优先从 Gitee 下载 release 资产；同时会在
-安装根目录写入 `mirror.env`，让后续下载（pip、Hugging Face、GitHub 工具与
+Windows 命令先在当前 PowerShell 会话开启镜像模式，再执行同一个统一安装 URL；
+安装器优先从 Gitee 下载 release 资产，并在安装根目录写入 `mirror.env`，让后续下载（pip、Hugging Face、GitHub 工具与
 release）使用国内镜像。使用默认命令时不要传 `-Mirror`/`--mirror`，默认源不需要
 这两个参数。
 

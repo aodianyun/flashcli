@@ -5,6 +5,12 @@
 This is the authoritative process for verifying and publishing a **host
 release**. Development checks before merge are separate: see
 [development_verification_standard.md](development_verification_standard.md).
+It applies only when maintainers decide to cut a release. An ordinary PR is
+not required to run `release`, install smoke, or prepare a release report; many
+ordinary PRs may merge to `dev` between two releases. Start this standard at
+the release decision, freeze the selected final `origin/dev` candidate, and run
+release-time review and evidence against that candidate. A version-bump or
+release-fix PR is needed only when that change has not already been merged.
 
 ## 1. Scope and preconditions
 
@@ -12,9 +18,19 @@ release**. Development checks before merge are separate: see
   from `dev`.
 - `main` must be clean and equal to `origin/main`; the release script enforces
   this.
-- Host releases are **incremental**: keep every published release and tag;
-  remove only unpublished test/draft releases.
-- The release gate must pass for the exact commit being published.
+- GitHub is the complete incremental archive: never rewrite or delete its
+  published tags, release records, or attachments. Gitee is a backup/domestic
+  mirror: before upload, retain the current FlashCLI host release plus the two
+  newest complete historical host versions. When quota permits, keep additional
+  complete versions; when it does not, remove incomplete old versions first,
+  then delete the oldest complete versions outside that protected window—whole
+  Gitee Release and tag included—until the current version fits. Account for
+  non-host mirrors such as `tools-*` in quota usage and never delete them. If
+  the protected versions plus current assets cannot fit, fail before deleting
+  any protected version or uploading.
+- The release gate must pass for the exact Git source tree being published,
+  and the final commit must carry the same Git tree through reviewed branch
+  provenance.
 - `dev` is **PR-only**: never push `dev` directly. The released `dev` tip must be
   the result of a reviewed PR merged with rebase-and-merge. Version bumps,
   release notes, and "local-only" maintenance follow the same rule; a commit
@@ -23,23 +39,26 @@ release**. Development checks before merge are separate: see
 - The composed `release` profile refuses to start unless HEAD is reachable from
   `origin/dev`; the runner fetches `origin/dev` before any step (see §3).
   Standalone `gate` and `install_smoke` do not impose this guard and can
-  produce commit-bound evidence for a review branch (§4).
-- A host release uses **one release review branch/PR**: candidate checks run
-  before merge, and release-commit verification runs after merge on the final
-  `origin/dev` commit; `dev` stays frozen from that PR's merge through
-  publication (or explicit abandonment). The process is Steps 1–16 in §4; the
-  evidence rules are commit-bound, not stage-bound. The release review report
-  is untracked and never committed.
+  produce tree-bound evidence for a review branch (§4).
+- A host release selects **one final `origin/dev` candidate** after the
+  release decision. Zero or more ordinary PRs may already have merged into it
+  since `vPREV`; they use the development verification standard and normally
+  need no release run. If a version bump or release-blocking fix is still
+  needed, merge it through normal PR review, then re-select the final tip.
+  From candidate selection through publication (or explicit abandonment),
+  `dev` stays frozen. The process is Steps 1–16 in §4; evidence is tree-bound,
+  and the release review report is untracked and never committed.
 - Release notes are **not committed**: they are release-metadata passed to
   `release_go.sh --notes-file` and used verbatim for the annotated tag, GitHub,
   and Gitee.
 
 ## 2. Versioning
 
-- Bump `[project].version` in `pyproject.toml` (the single source), `version`
+- When the release decision requires a version bump, bump
+  `[project].version` in `pyproject.toml` (the single source), `version`
   in `desktop/Cargo.toml` (three-part prefix, for example `1.0.9`), and
-  `info.version` in `go/internal/server/openapi.yaml` on a release branch, then
-  merge that branch into `dev` through a PR. Packaging
+  `info.version` in `go/internal/server/openapi.yaml` in the normal PR that
+  prepares that release, then merge it into `dev`. Packaging
   fails if the desktop prefix diverges; `tests/unit/server/test_version_sync.py`
   fails if the OpenAPI version does. The daemon injects its running version
   into the served `/openapi.yaml`, so `/docs` cannot show a stale release.
@@ -80,14 +99,15 @@ requires HEAD to be an ancestor of it; an unmerged local tip must go through a
 PR first before running `release`. `--list` and `--list-steps` skip this check
 because they do not execute anything. Standalone `gate` and `install_smoke`
 have no such guard: they may run on a release review branch, and the resulting
-evidence names that commit. Whether it can be used for publication is decided
-by the commit-bound rules in §4, not by which profile produced it.
+evidence names that commit and its Git tree. Whether it can be used for
+publication is decided by the tree-bound rules in §4, not by which profile
+produced it.
 
 ### Default platform behavior
 
 | Host | Plain `release` behavior | Notes |
 |---|---|---|
-| Windows amd64 (with WSL) | All platforms: native Windows `gate` + `install_smoke`, then Linux `gate` + `install_smoke` in the disposable WSL distro | Standard full-release host; administrator capability (runner starts/reuses its elevated worker when needed), Hyper-V, and Git for Windows Bash required |
+| Windows amd64 (with WSL) | All platforms: Linux `gate` + `install_smoke` in the disposable WSL distros first, then native Windows `gate` + `install_smoke` | Standard full-release host; the Linux producer runs first so Windows packaging consumes the already-verified Linux snapshot. Hyper-V, Git for Windows Bash, and one human-approved broker elevation when an administrator step runs are required |
 | Linux amd64/arm64 | **Fail-closed** with an explicit message and the Linux-only command | `python scripts/test.py release --platform linux` runs Linux `gate` + `install_smoke` only; it cannot provide native Windows evidence |
 
 Plain `release` never silently downgrades to the current platform. `--platform
@@ -121,18 +141,27 @@ Linux `gate` coverage includes release-only build/install checks (`tests/release
 build the full Go binary set, verify that only CLI binaries and packaged assets
 are staged and listed in `sha256sums.txt`, install from those assets through a
 local HTTP server, and prove a corrupt checksum or missing manifest entry is
-rejected. Both Linux package steps consume prebuilt `dist/go` binaries; identical
-commands across selected variants are deduplicated. The Windows `install_smoke` variant builds the full Go set first because its
-WSL installer payload embeds Linux runtime binaries; the Linux `install_smoke`
-variant runs `scripts/build_go_assets.sh --platform linux`, must leave existing
-`*-windows-*` outputs byte-identical, and must keep the smoke-tested wheel
-rather than rebuilding it. Rerunning the Windows variant after Linux smoke can
-rebuild shared Linux/wheel outputs; final validation then reports a hash
-mismatch, in which case rerun the owning Linux smoke on the final artifacts and
-regenerate staging. Never rely on stale evidence. The final `dist/go` CLI and
-wheel hashes must match both platform CLI smoke records and package evidence
-for the exact commit; full non-partial `scripts/build_release.sh --collect-only`
-and upload validation check this (`release_go.sh --verify-artifacts`).
+rejected. Formal `gate`, `install_smoke`, and `release` runs materialize the
+committed Git tree with `git archive` into a unique work session; ignored and
+untracked files never enter it. Every build, package, smoke, and staging step
+reads that session's outputs. A successful session is frozen into the immutable
+artifact store keyed by the real Git tree OID and the exact toolchain/environment
+digest (Go, Rust, Python, Inno Setup, WSL/dpkg, and the VM lock identity).
+
+The full release runs the isolated WSL Linux producer before Windows. Linux
+`install_smoke` builds and packages the Linux Go binaries and wheel; the Windows
+release producer runs with `FLASHCLI_RELEASE_PLATFORM_COMPONENT=windows`, so it
+builds Windows targets and preserves the already-tested Linux binaries for the
+WSL installer payload. No producer writes into another producer's worktree or
+the immutable store. Publication materializes a private copy of the newest
+complete snapshot for the same tree and environment; a missing, stale, or
+hash-mismatched snapshot is rejected, never repaired by rebuilding. Successful
+sessions delete their worktree immediately; failed or cancelled sessions retain
+only a compact compressed log, and abandoned sessions are removed on the next
+start. Artifact GC keeps the active tree and the newest three published host
+tags' trees; compact manifests stay in the catalog. Full non-partial
+`build_release.sh --collect-only` and upload validation consume this snapshot
+through `release_go.sh --verify-artifacts`.
 
 The `install_smoke` Linux amd64 native package must perform the mandatory real
 install smoke (`install_smoke=true`); the arm64 cross package cannot install on
@@ -165,12 +194,15 @@ Every profile variant has explicit ordered phases. Each phase declares a
 hard `timeout_s`, an `expected_s` review budget, and the `outputs` (evidence,
 packages, binaries) that prove it ran. The runner records successful phases in
 `dist/test-state/<base_label>-<platform>.json`, isolated per profile/platform
-with a fingerprint of the commit, exact working-tree state, profile/platform
+with a fingerprint of the real Git tree OID (dirty work uses a content digest),
+profile/platform
 variant, resolved command, relevant `FLASHCLI_*` environment, timeouts,
 selection metadata, and declared outputs.
 
 - Rerunning the same tree skips a successful phase only when its fingerprint
-  matches and its outputs exist. A failed, interrupted, or output-less phase is
+  matches, outputs exist, and every declared output still matches the content
+  digest recorded when the phase succeeded. A failed, interrupted, output-less,
+  missing, or rewritten-output phase is
   never reused.
 - A late failure (for example the Windows installer) therefore resumes at the
   failed phase instead of re-running earlier gate/package phases that already
@@ -179,7 +211,7 @@ selection metadata, and declared outputs.
   step. Any code change changes the tree fingerprint, so recorded phases rerun
   (conservative).
 - Do not use `--fresh` by default: the fingerprint already invalidates changed
-  commits/trees, commands, environments, or missing outputs. Pass `--fresh`
+  Git trees, commands, environments, or missing outputs. Pass `--fresh`
   only after changing a global toolchain or cache, when a phase's behavior
   changed, when saved state is known bad, or when an explicit clean full rerun
   is required. It clears the selected variant state and executes every phase
@@ -210,10 +242,12 @@ selection metadata, and declared outputs.
 ### No injected gate inputs
 
 The gate must run the checked-in commands and profiles unchanged from a clean
-checkout. A result used for publication is valid only for the exact commit
-being released (which must be on `origin/dev`) and an unmodified invocation.
+checkout. A result used for publication is valid only for the exact Git tree
+being released with an unmodified invocation. The final released commit must
+be on `origin/dev`, and its `HEAD^{tree}` must equal the evidence Git tree.
 Evidence from standalone checks on a review branch names that branch commit
-and is accepted for publication only when it is the same released SHA (§4).
+and remains valid when rebase-and-merge changes commit metadata without
+changing the tree (§4).
 
 - Do **not** inject environment variables, alternate git remotes, test
   selectors, pre-seeded gate outputs/result state, or host-specific overrides to
@@ -241,19 +275,22 @@ user actually runs. Prefer an isolated/disposable environment for every
 mutating flow (see [testing_standard.md](testing_standard.md) → Disposable
 environments and large-resource caches):
 
-- **Elevation is declared by profiles and acquired once by the runner.**
-  `scripts/test.py` resolves the selected Windows variants and checks their
-  `requires`: profiles declaring `admin` (for example `install_smoke.windows`;
-  composed `release` inherits it) either run directly when already elevated or
-  reuse a persistent elevated test worker for this checkout, starting it with
-  UAC only once. Child steps and subsequent retry/fix runs inherit the same
-  token and never invoke RunAs; stop the worker with
-  `python scripts/test.py --stop-elevated` or let it expire (default 480 min).
-  Non-admin profiles (`gate`, `pr`, `dev`, ...) never prompt. `root` on Linux
-  is detected by preflight; disposable WSL install-smoke runs as its distro root.
-  Child scripts such as `tests/release/windows_package.ps1 -InstallSmoke` fail
-  fast when called non-elevated; only this runner-owned worker may remain for a
-  release/debug session.
+- **Only explicitly declared Windows steps use the reusable broker.** The
+  normal-privilege parent runs materialization, builds, tests, packaging,
+  staging, and uploads. Only steps carrying `requires: [admin]` (the two
+  clean-VM installer/CLI smoke steps) are submitted to the per-workspace
+  elevation broker. Already-administrator processes run directly with zero UAC
+  and never start or contact the broker; a normal human-started session starts
+  it with one UAC and reuses that token for failures, retries, and later
+  administrator workflows. Stop it with `python scripts/test.py --stop-broker`
+  or the default 480-minute idle expiry. The broker uses an ACL-protected state
+  directory and authenticated loopback JSON protocol, accepts only registered
+  workflows/scripts and bounded parameters, serializes shared VM resources,
+  and kills the complete child job on timeout or cancel. Children inherit
+  `FLASHCLI_ADMIN_SESSION`; any nested elevation request fails. `gate`, `dev`,
+  `pr`, `heavy`, and WSL/Linux root flows never contact the broker. A disposable
+  WSL root shell and a clean-VM guest administrator are separate privilege
+  layers from the host broker.
 
 - **Reuse prepared environments and cache expensive setup.** Model weights,
   prepared bundles/model caches, torch/CUDA/Python wheels, uv/pip and
@@ -360,10 +397,10 @@ environments and large-resource caches):
 not run the correctness gate unless you run `gate` or `release`. If the gate
 already passed on the same tree, packaging steps reuse their own recorded
 success, so a failed package can be retried without rebuilding the others.
-They may also be run on an unmerged release review branch as candidate checks
-(§4.2). Such a run writes evidence for the branch commit; it can be used for
-publication only if that exact commit is the final released commit and the
-publication checks pass (§4).
+An author may optionally run them on an ordinary unmerged PR branch when that
+risk warrants it; ordinary PRs do not have to run or pass them. Such a run
+writes evidence for the branch commit and can be reused only when the final
+selected `origin/dev` commit has the same Git tree and publication checks pass.
 
 The GPU block loads public bundles, so the host must provide the
 glibc/libstdc++ versions they require (for example Ubuntu 24.04 or an NVIDIA
@@ -393,91 +430,113 @@ tests; never use it for a real release.
 
 ## 4. Release review and release sequence
 
-This is one ordered process. **Steps 1–8** run on the single release review branch before merge. **Steps 9–16** run after that PR is merged, first on the final `dev` commit and then on `main`. Complete a step's exit criteria before advancing; on failure use that step's failure rule.
+This is one ordered release-time process. **Steps 1–8** review and verify the
+selected candidate on `origin/dev`; they do not impose release work on
+unrelated PRs. If a release-specific version bump or fix PR is still required,
+merge it normally and select the new final tip before continuing. **Steps
+9–16** then run on that frozen `dev` commit and on `main`. Complete a step's
+exit criteria before advancing; on failure use that step's failure rule.
 
-### Evidence is bound to a commit, not to a stage label
+### Evidence is bound to the verified Git tree
 
-`dist/e2e-pass.json` has no separate "candidate" or "official" identity. It records the exact commit it tested, together with the tree state, platform records, strict/skip/waiver results and cleanup status. The acceptance rules use that recorded content:
+`dist/e2e-pass.json` records both the tested commit and `HEAD^{tree}`. Commit
+SHA preserves provenance; Git tree OID is the source identity used to reuse
+tests and artifacts. The acceptance rules use that content:
 
-- `scripts/release_go.sh --upload` validates the marker against the HEAD being published (`release_gate_evidence.py`): the marker's `commit` must equal `main` HEAD, and its tree/platform/strict/skip/waiver/cleanup conditions must pass. It also validates the supplied package artifacts against their evidence hashes and smoke records.
-- `python scripts/test.py release` refuses to start unless HEAD is reachable from `origin/dev` (fetched first). That is a restriction on invoking the composed profile, not a different kind of evidence. The standalone `gate` and `install_smoke` profiles can run on an unmerged review branch: `gate` writes `dist/e2e-pass.json` naming that branch HEAD, and `install_smoke` writes package/install records that are checked by artifact hash and smoke status.
-- Therefore evidence produced during review is valid for the commit it names. If the commit eventually released is that exact same SHA and the publication validation passes, it is usable; no rule rejects it merely because it was produced before merge. If rebase-and-merge creates a new SHA (the normal PR merge), the marker still names the old branch commit and no longer matches the released `dev`/`main` HEAD, so verification must run on the final commit and produce evidence naming it. The deciding factor is the commit SHA, not when or on which branch the run happened.
-- Phase reuse follows the same identity: the runner's fingerprint includes `HEAD`. A rerun on the same commit may resume matching phases; a different commit—even with identical tree content—does not reuse them, so the new commit's selected phases run. Do not use `--fresh` to force that invalidation.
+- `scripts/release_go.sh --upload` validates that the marker has a complete
+  Git tree identity and that the publish HEAD's `HEAD^{tree}` equals it. The
+  marker's platform, strict/skip/waiver and cleanup conditions must also pass.
+  Supplied package artifacts must match their evidence hashes and smoke
+  records.
+- `python scripts/test.py release` refuses to start unless HEAD is reachable
+  from `origin/dev`. Final-commit verification rewrites the marker with the
+  final commit while retaining valid platform results for the same tree.
+- rebase-and-merge normally changes commit SHA while preserving `HEAD^{tree}`.
+  Evidence from the normalized review commit remains usable for the final dev
+  commit when the tree is identical and publication validation passes.
+- Phase reuse uses the clean Git tree. Dirty worktrees use a content-based
+  development fingerprint and cannot produce formal release evidence. Any
+  tracked content, path, mode, symlink or submodule change changes the Git tree
+  and forces full verification.
+- Evidence without `git_tree`, or with a different tree from the release HEAD,
+  is invalid and must be regenerated.
 
-This flow avoids a `dev` PR and a new `dev` commit for every review or test iteration: all such fixes stay on one branch/PR. It does not remove the need to verify a new merged commit, and a release-blocking tracked change found after merge still needs a reviewed fix PR.
+This flow avoids repeating the same full verification solely because a rebase
+changed commit metadata. It does not skip PR provenance checks, and a
+release-blocking tracked change after merge still requires a reviewed fix PR.
 
 ### 4.1 Preconditions
 
-- Baseline is the previous published tag `vPREV`; the candidate is the HEAD of **one** release review branch created from current `origin/dev`.
-- The branch contains the version bump (§2) and all review fixes. Only one release PR is merged to `dev`.
+- Baseline is the previous published tag `vPREV`; the candidate is the final selected `origin/dev` tip after the release decision.
+- Ordinary PRs already merged since `vPREV` used the development standard and do not need retroactive release runs. Any version bump (§2), review fix, or test/doc correction still needed for this release merges through normal PR review before the candidate is selected.
 - Required host/tool prerequisites are in §3 (Windows host with WSL, administrator capability with Hyper-V clean-VM access, disposable Ubuntu 22.04 package environment, GPU plus compatible native ABI, network/GitHub/Gitee access). Never inject gate inputs (§3).
 - Review report `dist/release-review-<version>.md` and release notes `dist/release-notes.md` are untracked and never committed.
-- Starting with the release PR merge, `dev` is frozen until publication completes or the release is explicitly abandoned.
+- Once the candidate is selected, `dev` is frozen until publication completes or the release is explicitly abandoned.
 
-### 4.2 Pre-merge review (release review branch)
+### 4.2 Release-time candidate review
 
-#### Step 1 — Create the release review branch and define scope
-- **Action:** `git fetch origin`; create one branch from current `origin/dev`. Apply the version bump (§2) and all review fixes on this branch. Record the release scope with `git log --oneline vPREV..HEAD` and `git diff --stat vPREV...HEAD`.
-- **Exit criteria:** branch based on latest `origin/dev`; clean working tree; scope covers every change since `vPREV` and separates already-merged `dev` work from this branch's bump/fixes; one branch and one PR to `dev`.
-- **If not met:** rebase/restart the branch on current `origin/dev`; do not work on or push `dev` directly.
+#### Step 1 — Select the release candidate and define scope
+- **Action:** `git fetch origin`, inspect the final `origin/dev` tip, and select it as the release candidate. If this release still needs a version bump (§2), release-blocking fix, or missing tests/docs, merge those changes through normal reviewed PR(s), then fetch and select the new tip. Record the scope with `git log --oneline vPREV..CANDIDATE` and `git diff --stat vPREV...CANDIDATE`.
+- **Exit criteria:** candidate is the latest selected `origin/dev` tip; clean tree; scope covers every change since `vPREV`; no unmerged release-required change remains. Ordinary PRs in that range are not required to have run the release profile.
+- **If not met:** merge the missing change through normal PR review and re-select the final candidate; never push `dev` directly.
 - **Human confirmation:** none yet.
 
 #### Step 2 — Review code changes
 - **Action:** inspect the full diff for correctness, failure paths, security/privacy, compatibility, architecture and contracts. Record each finding with severity and disposition.
-- **Exit criteria:** every changed production behavior is reviewed; every finding is `fixed`, `not a defect`, or `deferred` with explicit reason and risk; no unresolved release blocker; all fixes are on this branch.
-- **If not met:** fix on this branch, then re-review; never defer a known release blocker or edit `dev` directly.
+- **Exit criteria:** every changed production behavior since `vPREV` has review evidence (normally from its ordinary merged PR); every finding is `fixed`, `not a defect`, or `deferred` with explicit reason and risk; no unresolved release blocker.
+- **If not met:** merge each required fix through normal reviewed PR(s), then re-select the final `origin/dev` candidate; never defer a known release blocker or push `dev` directly.
 - **Human confirmation:** reviewer completes this step; no separate approval gate yet.
 
 #### Step 3 — Review test coverage
 - **Action:** map each changed behavior to unit/contract/integration/E2E tests and the relevant platform variants. Add missing positive/negative regression tests; run focused tests while iterating. Before starting the full `gate --with-wsl`, run the affected-package fast matrix on both platforms: Windows and WSL `go test ./...` for changed packages (shared helpers: all callers), corresponding Windows/WSL pytest files, `bash -n`/PowerShell parser checks for changed scripts, and focused release-script tests for `scripts/**`/profiles changes.
 - **Exit criteria:** each changed behavior has direct coverage or an explicitly accepted risk recorded in the review report; changed tests pass; required suites do not skip or waive missing environments; the affected-package Windows+WSL fast matrix passes and is recorded in the review report before the full gate starts. Tests must not rely on interactive UAC or firewall Allow dialogs, must use loopback listeners, must isolate host-global Windows state, and live network tests must have committed timeouts.
-- **If not met:** fix the test or fixture on this branch (and the implementation if it is wrong); return to Step 2 if behavior changes.
+- **If not met:** fix the test, fixture, or implementation through a normal PR, then re-select the candidate; return to Step 2 if behavior changes.
 - **Human confirmation:** none.
 
 #### Step 4 — Review documentation and release notes
 - **Action:** check affected authoritative specs, user docs/API/OpenAPI and matching `*.zh-CN.md` mirrors. Draft untracked `dist/release-notes.md` per §5 and verify every claim against the diff or a run.
 - **Exit criteria:** docs match behavior; mirrors are in sync; version references and links are valid; release notes are English-only and follow §5; no stale contradictions.
-- **If not met:** fix docs/notes on this branch; do not commit notes or the review report.
+- **If not met:** merge documentation fixes through a normal PR; keep notes and the release review report untracked.
 - **Human confirmation:** none.
 
 #### Step 5 — Write the release review report
 - **Action:** create untracked `dist/release-review-<version>.md` containing the `vPREV` and candidate commit, scope, findings and dispositions, test/coverage evidence, docs/notes status, candidate-check results, and go/no-go.
 - **Exit criteria:** report is complete; every claim is traceable to the diff or a run; go/no-go is `go`; no local artifact paths or hashes are pasted as if they were published metadata.
-- **If not met:** `no-go` blocks merge; fix or explicitly resolve each open finding and update the report.
+- **If not met:** `no-go` blocks this release (not ordinary PR merges); merge required fixes through normal PR review or explicitly resolve each open finding, then update the report.
 - **Human confirmation:** none.
 
-#### Step 6 — Normalize the commit series (required before the final candidate run)
-- **Action:** inspect `git log --oneline origin/dev..HEAD`. Make every final commit correspond to one logical reason or root cause. Implementation, tests and docs for one reason belong in that commit. Fold every later commit that repairs an earlier commit in this PR, or fixes the same problem class again, into the commit it corrects, for example with `git rebase -i --autosquash origin/dev` (mark later commits `fixup`/`squash`). Keep the version bump as its own logical commit. This is the only permitted history rewrite: it is limited to this dedicated, unmerged release review branch, uses `git push --force-with-lease`, and never touches `dev` or `main`.
-- **Exit criteria:** the final series has one commit per independent reason; no `WIP`, `fixup`, "address review", "fix test", "fix review", repeated same-problem or same-class self-correction commits remain; `git diff origin/dev...HEAD` contains exactly the intended change. Multiple commits are correct only when they have independent root causes.
-- **If not met:** fold the redundant commits into their original logical commit and update the review report's branch SHA. Rewriting changes `HEAD`: re-request review on the new head and repeat Step 7.
-- **Human confirmation:** re-review is required if the head changed after approval.
+#### Step 6 — Verify commit history before freezing the candidate
+- **Action:** inspect commits since `vPREV` and their PRs. Each ordinary PR normalizes its own unmerged branch before merge (one logical reason per commit; fold self-corrections and repeated same-class fixes into the original commit). At release time, do not rewrite already-merged `origin/dev` or `main`; if a release-specific PR is still unmerged, normalize that PR before merging it. Keep any version bump as its own logical commit.
+- **Exit criteria:** merged PR review history is retained; the final candidate has no release-specific unmerged `WIP`/`fixup`/review-fix chain; any remaining rewrite was done only on that PR's own unmerged branch with `--force-with-lease` and never on `dev` or `main`.
+- **If not met:** merge a normal cleanup PR if policy requires it, then re-select the final candidate. Never rewrite published `dev` history during a release.
+- **Human confirmation:** use the completed PR reviews; only a changed unmerged release-prep PR needs re-review.
 
 #### Step 7 — Run candidate checks on the normalized branch head
-- **Action:** with a clean tree, record `git rev-parse HEAD`, then run the standalone profiles on this branch:
+- **Action:** with a clean tree, record `git rev-parse HEAD` on the frozen `origin/dev` candidate, then run the standalone profiles:
 
   ```bash
   python scripts/test.py gate --with-wsl
   python scripts/test.py install_smoke --with-wsl
   ```
 
-  Run them on the Windows host with WSL per §3 (Linux package smoke uses disposable Ubuntu 22.04). On Windows, `scripts/test.py` handles elevation from the selected profile declarations: an already-elevated shell runs directly without any prompt; otherwise a profile declaring `admin` reuses a persistent elevated test worker, starting it with UAC only once for the checkout and holding that token across profiles, failure diagnosis/fixes and subsequent reruns (`python scripts/test.py --stop-elevated`, or `FLASHCLI_ELEVATED_IDLE_MINUTES` expiry, default 480 minutes, ends it). `gate` alone declares no admin requirement and never prompts; `install_smoke`/`release` do. Never re-prompt per step, retry or rerun and never use a blocking user confirmation in the automated flow. These standalone profiles are legal on an unmerged branch; `gate` writes the marker naming this branch commit, and `install_smoke` writes the package/install records for these artifacts.
-- **Exit criteria:** both profiles pass with strict, zero-skip checks and no non-clean waiver; `dist/e2e-pass.json` names the same commit as branch HEAD; final `dist/go` hashes match the CLI smoke/package evidence (`build_release.sh --collect-only` passes `--verify-artifacts`) and the review report records that SHA and the results. The evidence is valid for that SHA under the rule above; it is usable for publication only if the final released commit is that same SHA and publication validation passes.
-- **If not met:** a transient failure on an unchanged commit is retried with the same command without `--fresh`. For a tracked defect, fix the root cause on this branch with its tests/docs, do not open a PR to `dev`, return to Step 6 to fold the fix into the correct logical commit, then repeat this step. Run focused tests while editing; run the complete pair on each coherent head proposed for merge. Any new or rewritten commit changes `HEAD` and invalidates this branch's saved phases, so expect the selected phases to run again. Do not run the composed `release` profile here: it fails closed until the commit is on `origin/dev`. Use `--fresh` only under §3.
+  Run them on the Windows host with WSL per §3 (Linux package smoke uses disposable Ubuntu 22.04). Only the Windows installer and standalone CLI smoke steps declare `admin`; all other phases stay in the normal user token. If the caller is already elevated those steps run directly and make zero UAC calls. Otherwise the first administrator step starts the per-workspace broker with one human-approved UAC; failures, retries, fixes, and later administrator steps reuse that broker until `python scripts/test.py --stop-broker` or the default 480-minute idle expiry. `gate` and ordinary profiles never contact the broker. These standalone profiles are legal on an unmerged branch; they materialize the same Git tree, freeze a complete artifact snapshot, and write tree-bound evidence for that branch commit.
+- **Exit criteria:** both profiles pass with strict, zero-skip checks and no non-clean waiver; the restored immutable snapshot contains `dist/e2e-pass.json` naming the same commit and Git tree as branch HEAD; `build_release.sh --collect-only` resolves that snapshot and `--verify-artifacts` confirms every tested CLI/package hash; the review report records that SHA, tree, artifact set ID and environment digest. Evidence is reusable after rebase only when the final commit's Git tree and the exact toolchain/environment are unchanged, and publication validation passes.
+- **If not met:** retry a transient failure on an unchanged tree with the same command and without `--fresh`. For a tracked defect, stop the release, fix it through a normal reviewed PR with tests/docs, let `dev` advance to that reviewed tip, re-select the candidate, and rerun the affected verification. A tracked-content change changes `HEAD^{tree}` and invalidates affected phases; a metadata-only rewrite that preserves the tree may resume complete phases. Use `--fresh` only under §3.
 - **Human confirmation:** none.
 
-#### Step 8 — Finalize the one release PR and merge to dev
-- **Action:** update the review report for the final branch SHA. Confirm the PR targets `dev`, contains only the version bump plus reviewed fixes, the working tree is clean, and the commit series passes Step 6. Request review approval on this final head. After approval, merge with rebase-and-merge.
-- **Exit criteria:** approving review recorded for the final head; candidate checks green on that head; commit series clean; merge completed without direct push to `dev`.
-- **If not met:** if review requests changes or conflict resolution rewrites the branch, fix on the branch, repeat Steps 6–7 on the new head, and request approval again. Never bypass `dev` protection.
-- **Human confirmation:** **required PR review/approval; wait for approval before merging.** After merge, `dev` is frozen (Step 9).
+#### Step 8 — Freeze the verified candidate
+- **Action:** update the review report with the exact candidate SHA, tree, artifact snapshot/environment identity, and results. If the candidate is already the reviewed `origin/dev` tip, freeze it directly; do not create an extra release PR. If a release-prep PR still remains unmerged, merge it through its normal reviewed rebase-and-merge first, then fetch and verify the resulting tip.
+- **Exit criteria:** candidate is `origin/dev`; its PR review provenance is complete; candidate checks are green for that tip; working tree is clean; no extra release-only PR was required when no release-specific code change remained.
+- **If not met:** fix through normal PR review and re-select; never bypass `dev` protection or push `dev` directly.
+- **Human confirmation:** existing PR reviews cover code changes; publication approval remains a separate Step 13.
 
-### 4.3 Release after merge (final dev commit and main)
+### 4.3 Release from the frozen dev candidate to main
 
 #### Step 9 — Start from the final dev tip and freeze dev
-- **Action:** fetch and verify `HEAD` is the merged release result on `origin/dev`; record its exact SHA. Keep `dev` frozen until publication or explicit abandonment.
-- **Exit criteria:** clean tree, `HEAD == origin/dev`, review PR merged, final SHA recorded in the review report.
+- **Action:** fetch and verify `HEAD` is the selected release candidate on `origin/dev`; record its exact SHA. Keep `dev` frozen until publication or explicit abandonment.
+- **Exit criteria:** clean tree, `HEAD == origin/dev`, all included changes have merged PR provenance, final SHA recorded in the review report.
 - **If not met:** a transient or late check failure on an unchanged tree is retried with the same command (Step 11), not "fixed". Only a release-blocking tracked defect is an exception: stop, batch the fix into one reviewed PR to `dev` (with clean logical commits as in Step 6), update the review report, and restart at Step 11 on the new `dev` tip. Record why candidate checks missed it. Do not open a PR per red run.
-- **Human confirmation:** none; the PR approval was completed before merge.
+- **Human confirmation:** none; code-change PR reviews are already complete.
 
 #### Step 10 — Check live FlashHub/PyPI contracts
 - **Action:** on the final `dev` commit run `python scripts/test.py flashhub` (`bash scripts/test.sh flashhub` is equivalent).
@@ -486,15 +545,15 @@ This flow avoids a `dev` PR and a new `dev` commit for every review or test iter
 - **Human confirmation:** none.
 
 #### Step 11 — Run release verification on the exact dev commit
-- **Action:** on the exact `dev` commit run `python scripts/test.py release` (Windows host with WSL, all platforms). This profile declares Windows `admin` through its composed `install_smoke`; an elevated shell runs directly, otherwise one persistent elevated test worker holds the token for the whole flow and all diagnosis/reruns until `--stop-elevated` or idle expiry. Execute the checked-in command unchanged: no injected environment variables, alternate remotes, test selectors, pre-seeded outputs/state or host overrides. Default to no `--fresh`: on the same commit, matching phases resume by fingerprint; `--fresh` is only for the §3 conditions (toolchain/cache or phase behavior change, known-bad saved state, explicit clean rerun).
-- **Exit criteria:** `dist/e2e-pass.json` names this exact `origin/dev` commit and records `heavy=true`, `network=true`, `strict=true`, `skipped=0`, strict zero-skip `linux` + `windows` gate entries, no non-clean waiver and `gpu_waived=false`; required GPU blocks pass; both platforms' install-smoke evidence is clean and **final artifact hashes match the tested artifacts** (CLI smoke records match final `dist/go` CLI/server binaries; package evidence matches staged packages; `build_release.sh --collect-only`/`release_go.sh --verify-artifacts` succeeds). A rebase-and-merge SHA differs from the branch candidate SHA even when the tree is identical; its marker is intentionally invalid and every phase reruns on the final dev SHA without `--fresh` (budget roughly 30–45 minutes for `release` plus ~3 minutes for `flashhub`).
-- **If not met:** if the merged SHA differs from the branch head checked in Step 7, the earlier marker names the old SHA, so this run executes the selected phases for the new SHA; this is expected commit binding, not a reason for `--fresh`. A transient/late failure on the unchanged commit is retried with the same command. A needed tracked change uses the Step 9 exception. Never tag or publish while red; never hand-edit evidence.
+- **Action:** on the exact `dev` commit run `python scripts/test.py release` (Windows host with WSL, all platforms). The runner materializes the committed tree, runs the WSL Linux producer first, then the Windows producer from the same immutable inputs. Only the explicitly declared Windows smoke steps use the one-UAC broker; orchestration, builds, tests, packaging, staging, and uploads stay non-elevated. Execute the checked-in command unchanged: no injected environment variables, alternate remotes, test selectors, pre-seeded outputs/state or host overrides. Default to no `--fresh`: phases resume by Git tree, exact toolchain/environment identity, and output content hashes; `--fresh` is only for the §3 conditions.
+- **Exit criteria:** the restored immutable snapshot's `dist/e2e-pass.json` names this `origin/dev` commit and records its `git_tree`, `heavy=true`, `network=true`, `strict=true`, `skipped=0`, strict zero-skip `linux` + `windows` gate entries, no non-clean waiver and `gpu_waived=false`; required GPU blocks pass; both platforms' install-smoke evidence is clean and **every final artifact hash matches the tested artifact**. `build_release.sh --collect-only` resolves the same artifact set ID and `release_go.sh --verify-artifacts` succeeds. When rebase-and-merge preserves the Git tree and environment, matching full phases resume from that snapshot and evidence is finalized for the new commit; any tree or toolchain change reruns invalidated work.
+- **If not met:** if the merged commit has a different Git tree from the verified candidate, all invalidated phases rerun; if only commit metadata changed, the same tree-keyed results remain valid. A transient/late failure on the unchanged tree is retried with the same command. A needed tracked change uses the Step 9 exception. Never tag or publish while red; never hand-edit evidence.
 - **Human confirmation:** none.
 
 #### Step 12 — Prepare release notes and local staging
-- **Action:** write untracked `dist/release-notes.md` per §5. On the machine holding all final artifacts run `bash scripts/build_release.sh --collect-only`, producing `dist/release/v<version>/`; this now runs `release_go.sh --verify-artifacts` and fails if final `dist/go` hashes disagree with CLI smoke/package evidence.
+- **Action:** write untracked `dist/release-notes.md` per §5. On the machine holding the verified artifact cache run `bash scripts/build_release.sh --collect-only`, producing `dist/release/v<version>/` from a private materialization of the immutable snapshot. The command runs `release_go.sh --verify-artifacts` and fails if any final binary/package hash differs from its tested evidence.
 - **Exit criteria:** notes follow §5 against `vPREV`; staging contains `release.json` naming the exact final commit, `sha256sums.txt`, `evidence/`, CLI binaries, the `flashcli_bundle-*.whl` wheel, Linux `.deb`/embed packages, both Windows installers and the Windows embed zip; checksums match; final-artifact hash validation passes; no hand-edited metadata. If a final artifact was overwritten after its smoke, rerun the owning clean-VM/package check against the final artifact and regenerate staging; never hand-edit evidence.
-- **If not met:** if Step 11 ran `release`, packages and evidence already exist for this exact commit—do not rebuild or rerun identical passed steps. Evidence or artifacts that name only a different branch commit are not a substitute for the final commit; if the final commit differs, run the missing official profile on the final commit. If a final artifact is missing or was built on another host, run `python scripts/test.py install_smoke` on that host at the same final `dev` commit per §3; rebuilding any artifact requires rerunning its matching profile variant so hashes match. Staging before the `main` fast-forward is valid because the commit does not change. To embed exact published binaries, build them first with `bash scripts/build_go.sh` and pass `-SkipGo` to Windows packaging; if the pinned m314dl version/assets changed, mirror first with `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`).
+- **If not met:** if Step 11 ran `release`, the immutable snapshot already contains packages and evidence for this tree—do not rebuild or rerun identical passed steps. Evidence for another Git tree or toolchain digest is not a substitute. If an artifact is missing or was built with another environment, run the owning profile for the new identity; rebuilding requires rerunning its matching smoke variant. Staging before the `main` fast-forward is valid because the tree does not change. If the pinned m314dl version/assets changed, mirror first with `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` (tag `tools-m314dl-v<version>`).
 - **Human confirmation:** none.
 
 #### Step 13 — Obtain explicit maintainer confirmation
@@ -526,7 +585,8 @@ This flow avoids a `dev` PR and a new `dev` commit for every review or test iter
     --stage dist/release/v<version> --notes-file dist/release-notes.md
   ```
 - **Exit criteria:** script exits 0; annotated tag `v<version>` points at the approved commit; GitHub and Gitee both have the same notes body and the complete asset set; checksums verified.
-- **If not met:** `--no-build` makes the upload use the existing approved `dist/go` outputs and packages instead of calling `build_go.sh` again. The script validates the all-platform gate/install evidence and clean `main == origin/main`; on validation failure stop; if one host upload fails, fix credentials and retry. Configure GitHub (`gh` or `GITHUB_TOKEN`/`GH_TOKEN`) and `GITEE_TOKEN` before starting: unset credentials are reported as a skipped host while the script can still exit 0, so exit code 0 alone does not prove both hosts published. Do not hand-edit published assets/evidence or rebuild uploaded installers; changes to approved state require re-confirmation. `FLASHCLI_RELEASE_TARGET` is only for a different release branch; `--allow-non-target` is for tests only.
+- **Gitee retention:** before creating or extending the current Gitee release, `release_go.sh` reads the GitHub release asset manifest and verifies every Gitee host version's names, sizes, checksum manifest, and actual attachment hashes (cached by immutable attachment identity). The current version and newest two complete historical versions are protected. `tools-*` mirrors count toward quota and are never deleted. With sufficient capacity, additional complete versions remain; otherwise incomplete versions are removed first, then oldest complete versions outside the protected window, deleting their Gitee Release and tag together, until the current version fits. If the protected set plus current assets and tools exceed the configured quota (default 1 GiB, 32 MiB reserve), the command fails before any protected deletion or upload. Retry skips same-name/same-size attachments only after hash verification and rejects any conflict without overwriting.
+- **If not met:** `--no-build` resolves and materializes the approved immutable snapshot instead of rebuilding `dist/go` or packages. The script validates complete tree-bound evidence and clean `main == origin/main`; on validation failure stop; if one host fails, fix the cause and retry idempotently. Both GitHub (`gh` or `GITHUB_TOKEN`/`GH_TOKEN`) and Gitee (`GITEE_TOKEN`) credentials are mandatory for a formal upload; missing credentials or any host failure return non-zero. `--allow-single-host` exists only as an explicit debugging override. Do not hand-edit published assets/evidence or rebuild uploaded installers; changes to approved state require re-confirmation. `FLASHCLI_RELEASE_TARGET` is only for a different release branch; `--allow-non-target` is for tests only.
 - **Human confirmation:** uses Step 13 approval; re-confirm if released state changes.
 
 #### Step 16 — Verify the published release
@@ -620,14 +680,14 @@ Rules:
 
 | Situation | Action |
 |---|---|
-| A pre-merge `gate`/`install_smoke` check is red or a review fix is needed | Fix the root cause on the same release review branch/PR; do not open a per-fix PR to `dev` and do not merge yet. Follow Steps 6–7: fold self-corrections into the original logical commit, then run the standalone profiles on the normalized head. |
-| A pre-merge failure is transient on an unchanged commit | Rerun the same standalone command without `--fresh`; matching passed phases resume by fingerprint. |
-| The branch series merely repairs an earlier commit in the same PR, or repeats a fix for the same problem class | Do not merge. Fold those commits into the original logical commit per Step 6 (only this unmerged review branch may be rewritten with `--force-with-lease`), update the report SHA, re-request review if needed, and rerun Step 7 on the new head. |
+| An ordinary PR's development check is red or review requests a fix | Fix the root cause on that PR with focused tests/docs; release verification is not required for ordinary PR merge. If a release candidate was already frozen, stop that release and re-select after the fix merges. |
+| A release-time `gate`/`install_smoke` check fails on the frozen candidate | Fix the tracked defect through a normal reviewed PR, re-select the new `origin/dev` tip, and rerun affected checks; do not rewrite merged `dev`. |
+| An unmerged PR contains repeated self-corrections for one root cause | Fold them into the original logical commit on that PR's branch with `--force-with-lease`; never rewrite `dev` or `main`. |
 | Release-commit verification is red | Stop. Retry an unchanged-commit transient failure with the same command; a tracked fix needs the Step 9 release-blocking exception. Do not tag or publish. |
-| Release PR was merged by rebase-and-merge and the merged SHA differs from the checked branch head | The marker still names the old branch commit and does not match the new `dev` HEAD. Run `release` on the new `dev` commit and expect the selected phases to run for that SHA; do not edit or copy the old marker. |
+| A selected candidate changed after a normal PR merged by rebase-and-merge | Re-select the new `origin/dev` tip. If `HEAD^{tree}` and toolchain/environment identities match, complete phases resume and evidence is finalized for the new commit; any tree change reruns invalidated work. Never hand-edit the marker. |
 | The final released SHA is the same SHA whose evidence already exists | That evidence names the released commit and may be used when publication validation passes; there is no separate candidate-identity rejection. Phase reuse still follows the fingerprint for that SHA. |
 | A late release-commit failure occurs on an unchanged commit | Rerun the same command without `--fresh`; matching passed phases resume by fingerprint. |
-| A test/tooling issue is found only after the release PR merge | Stop; treat it as a release-blocking exception: fix through one reviewed PR with a clean commit series (Step 6), update the review report, and rerun release verification on the new `dev` tip. Do not create a chain of routine fix PRs. |
+| A test/tooling issue is found after the release candidate is selected | Stop the release; fix through a normal reviewed PR, update the report, re-select the new `dev` tip, and rerun affected verification. |
 | HEAD is not on `origin/dev` | Merge the change through a PR first; never bypass `dev` protection to release an unpublished commit. |
 | `release` on Linux reports all platforms are required | Use `python scripts/test.py release --platform linux` for an explicit partial Linux run, or run the full all-platform release on Windows with WSL; do not fake Windows evidence. |
 | GPU capability is missing | Use a GPU host with a compatible native ABI, or pass `--skip-gpu` as an explicit recorded waiver for the declared `gpu_block`; a waiver is not a passed GPU matrix. |
@@ -635,7 +695,7 @@ Rules:
 | `dist/e2e-pass.json` is missing/stale or lacks a platform | Rerun the required gate on the exact HEAD for every missing platform. |
 | `main` is dirty or ahead/behind `origin/main` | Resolve, re-verify, and rerun the gate if HEAD changed. |
 | Cleanup leaves host state, services, tasks, or a test distro behind | Fix cleanup/remove the stale environment, rerun `--fresh` in a clean disposable environment; the previous result is not valid evidence. |
-| GitHub or Gitee upload fails, or one host is skipped for missing credentials | Configure both hosts' credentials. A missing token is a skip, not proof of publication; rerun after fixing credentials and verify both hosts. Do not hand-edit published assets. |
+| GitHub or Gitee upload fails, or one host lacks credentials | A formal upload requires both credentials and returns non-zero when either is absent. `--allow-single-host` is debug-only and cannot be used as release evidence. Rerun after fixing the cause and verify both hosts; do not hand-edit published assets. |
 | Windows installer or Linux package was already uploaded | Do not rebuild it; rebuild only before upload. |
 | A bad release was published | Fix forward with a new version/tag; never rewrite or delete published history. |
 
@@ -643,35 +703,36 @@ Rules:
 
 - [ ] The release review report is complete per §4.2, all findings are fixed or
       explicitly deferred with risk, and candidate `gate`/`install_smoke` passed
-      before the release PR was merged.
-- [ ] The release reached `dev` through one release review PR; `dev` was not
-      modified between that merge and publication (any documented exception
-      followed §4.3).
-- [ ] The evidence used for publication names the exact final released commit
-      and passes `release_go.sh` validation (metadata, platforms, strict,
-      zero-skip, no non-clean waiver, matching artifact hashes). Evidence for a
-      different commit was not accepted by treating identical tree content as
-      equivalent.
-- [ ] Verification was run on the final `origin/dev` commit without injected
-      inputs or routine `--fresh` reruns. If rebase-and-merge created a new SHA,
-      the new commit was verified; if the released SHA was the one already
-      verified, its evidence was valid on its merits and reused normally.
+      on the selected final `origin/dev` tip.
+- [ ] Ordinary PRs did not have to run release verification; the final
+      `origin/dev` candidate was selected after the release decision and `dev`
+      was not modified between that selection and publication (any documented
+      exception followed §4.3).
+- [ ] The evidence used for publication names the final released commit and
+      its exact `HEAD^{tree}`, and passes `release_go.sh` validation. Rebase
+      metadata changes reused results only when the Git tree was identical;
+      any tree change invalidated them.
+- [ ] Final-`dev` verification ran without injected inputs or routine
+      `--fresh`; it reused tree-keyed phases only where toolchain/environment
+      identity also matched and finalized evidence for the released commit.
 - [ ] The final released commit series satisfies Step 6: one commit per
       independent reason/root cause, with no WIP/fixup/review-fix or repeated
       same-problem/same-class self-correction commits.
 - [ ] All-platform `gate` passed for the released commit on both Linux and
       Windows with `strict=true` and `skipped=0`; any `--skip-gpu` waiver is
       explicit and recorded, not reported as GPU evidence.
-- [ ] Final artifact hashes match CLI smoke/package evidence for the released commit (`build_release.sh --collect-only`/`--verify-artifacts` passed); multi-platform `go-assets` did not overwrite another platform's tested binaries.
-- [ ] Candidate/release checks ran from one persistent elevated entry when needed (already-admin reused, otherwise one self-elevation), with no repeated UAC/blocking prompts; tests bound loopback, did not require firewall Allow, and isolated host-global Windows state; live network tests had committed timeouts.
+- [ ] Final artifact hashes match CLI smoke/package evidence for the released tree (`build_release.sh --collect-only`/`--verify-artifacts` resolved the immutable snapshot and passed); the Linux WSL producer ran before the Windows producer and no build overwrote another producer's tested binaries.
+- [ ] Each formal run used a clean Git-archive materialization in a unique workspace. Success left no worktree, failure/cancel retained only a compressed log, abandoned sessions were cleaned, and GC kept the active tree plus the newest three published host trees.
+- [ ] Only declared Windows admin steps used the one-UAC broker. Already-admin runs made zero UAC calls and never started/contacted it; ordinary builds, tests, packaging, staging and uploads stayed non-elevated; nested elevation failed; VM checkpoint cleanup and kill-on-close job cleanup passed.
 - [ ] Release-script upload/tag tests used an isolated temporary git repository and left the real repository refs/tags unchanged.
 - [ ] Tag `v<version>` exists at the release commit and is pushed.
-- [ ] GitHub and Gitee both have all CLI binaries (`flashcli-linux-{amd64,arm64}`
-      and `flashcli-windows-amd64.exe`), the `flashcli_bundle-*.whl` wheel, Linux desktop
-      `.deb`/embed packages, both Windows desktop installers (native and WSL), and the
-      Windows embed zip.
-- [ ] Neither host was silently skipped: GitHub (`gh` or token) and
-      `GITEE_TOKEN` were configured, and both release pages were checked.
+- [ ] GitHub retains all published history and the current release has the
+      complete asset set. Gitee has the complete current release plus the two
+      newest complete historical FlashCLI host releases; any additional Gitee
+      versions that remain are also complete. Tool-mirror releases remain intact.
+- [ ] Both mandatory hosts were published: GitHub (`gh` or token) and
+      `GITEE_TOKEN` were configured, the upload exited non-zero on any missing
+      credential/host failure, and both release pages were checked.
 - [ ] Linux packages were built by the `install_smoke` Linux variant on the
       released commit on Ubuntu 22.04; `dist/linux-package.json` and
       `dist/linux-package-arm64.json` match their SHA256 and record
