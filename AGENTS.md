@@ -12,13 +12,14 @@ flashcli is the host CLI that distributes and runs FlashRT **Model Bundles**. It
 
 ## Dev setup
 ```bash
-pip install -e "./flashcli-bundle"           # protocol (for pytest)
-pip install -e "./flashcli-bundle[infer]"    # optional, to run infer subprocess tests
-pip install -e "./flashcli-bundle[test]"     # optional, pytest/httpx/httpx2/numpy for the full suite
+python scripts/test_env_check.py pr       # read-only prerequisite report
+python scripts/test_env_prepare.py pr     # create dist/test-env and install repository test dependencies
+python scripts/test_env_selftest.py       # offline env prepare/check state matrix
 ```
-Go host needs Go >= 1.24. In CN networks set `GOPROXY=https://goproxy.cn,direct` (and `GOSUMDB=sum.golang.google.cn`). Module path: `go/`.
 
-**Local test binaries:** `bash scripts/build_dev_bins.sh` builds only `flashcli-linux-amd64` and `flashserver-linux-amd64`. `scripts/build_go.sh` is release-only (Linux amd64/arm64 + Windows assets for `flashcli`, `flashserver`, `flashserver-agent`, and `flashserver-setup`) — never use it just to run tests. Profiles that use dev binaries refuse `dist/go` binaries older than `go/` sources; `scripts/test.sh` rebuilds them by default.
+`test_env_prepare.py --recreate` rebuilds the venv from scratch; `test_env_check.py` and `test.py` re-exec into it when present. Environment preparation, environment checking, administrator workflows, and test execution remain separate modules. The existing `scripts/elevated_runner.py` owns the persistent one-UAC worker; `scripts/test.py` never prepares, installs, repairs, or cleans the host. Go uses its native test-result cache unless `--fresh` is passed. The venv and dedicated WSL environment are shared across profiles and persist after tests. Only `test_env_prepare.py ... --clean` removes them. `test.py` automatically runs the fast local environment check once for the selected profile union and refuses to execute tests when it fails; no receipt is saved. Go host needs Go >= 1.24. In CN networks set `GOPROXY=https://goproxy.cn,direct` (and `GOSUMDB=sum.golang.google.cn`). Module path: `go/`.
+
+**Local test binaries:** `bash scripts/build_dev_bins.sh` builds only `flashcli-linux-amd64` and `flashserver-linux-amd64`. `scripts/build_go.sh` is release-only (Linux amd64/arm64 + Windows assets for `flashcli`, `flashserver`, `flashserver-agent`, and `flashserver-setup`) — never use it just to run tests. Profiles that use dev binaries refuse `dist/go` binaries older than `go/` sources; `scripts/test.py` rebuilds them by default.
 
 Distribution:
 ```bash
@@ -34,96 +35,41 @@ bash scripts/verify_release.sh [--version X]  # isolated install + smoke (never 
 
 **Releases come from `main` only, and `main` only fast-forwards.** `main` advances solely to a `dev` commit that passed the full host gate when a release is actually being cut (`python scripts/test.py release` on a Windows host with WSL; on Linux `release` fails closed and `release --platform linux` is only an explicit partial run; `scripts/verify_e2e.sh --heavy --network` is only the Linux partial wrapper and cannot substitute for Windows evidence); never squash or merge-commit into `main`. **`dev` is PR-only:** never push `dev` directly, including version bumps and release-specific changes; ordinary PRs follow their affected development checks and do not have to run `release`, install smoke, or prepare release evidence. Many ordinary PRs may merge between releases. When maintainers decide to cut a release, freeze one final selected `origin/dev` candidate; if a version bump or release-blocking fix is still needed, merge it through a normal reviewed PR and re-select the tip. Normalize each ordinary PR's own unmerged branch before merge (one logical commit per root cause; fold self-corrections and repeated same-class fixes with `--force-with-lease`); never rewrite already-merged `dev` or `main` during a release. Follow [docs/release_verification_standard.md](docs/release_verification_standard.md) §4 (Steps 1–16) from that release decision onward: an existing merged PR needs no extra release-only PR, the untracked release review report records scope/results, and the selected candidate runs the required standalone/full verification. Run `python scripts/test.py flashhub` and `release` on the frozen final `dev` tip without routine `--fresh`. Evidence is bound to the real Git tree OID (`HEAD^{tree}`) and exact toolchain/environment digest: `dist/e2e-pass.json` records commit provenance and tree identity, and publication accepts it only when the released tree/environment matches and validation passes. Rebase-and-merge may change commit SHA while preserving the tree, so unchanged full phases and immutable snapshots reuse; any tracked tree or toolchain change invalidates them. Never inject environment variables, alternate git remotes, test selectors, caches, or host overrides to make a step pass; fix the host or the test. Formal profiles run from a clean `git archive` materialization in a unique work session. Success freezes an immutable snapshot in the release cache; failed/cancelled work is deleted with only a compressed log retained; stale dead sessions are cleaned on the next run and GC keeps the active tree plus the newest three published host trees. Release notes are **not committed**: keep them in an untracked file (for example `dist/release-notes.md`), pass that file to `release_go.sh --notes-file`, and use the same text for the annotated tag, GitHub, and Gitee. `release_go.sh --upload --no-build` enforces a clean `main` equal to `origin/main`, creates/pushes the tag, and publishes the verified snapshot without rebuilding; `FLASHCLI_RELEASE_TARGET` overrides the target branch. Formal upload requires both GitHub and Gitee credentials and fails non-zero when either is missing; `--allow-single-host` is debug-only. Gitee retention validates actual attachment hashes, protects the current plus newest two complete historical host versions, counts but never deletes `tools-*`, and grows/shrinks dynamically within quota. Never push `main` without explicit maintainer approval. Full checklist: [docs/release_verification_standard.md](docs/release_verification_standard.md) (short summary: [CONTRIBUTING.md](CONTRIBUTING.md) → Releases).
 
-**Windows elevation:** only steps explicitly declaring `requires: [admin]` use the per-workspace elevation broker; ordinary orchestration, builds, tests, packaging, staging and uploads remain in the normal-privilege parent. Already-Administrator processes run directly with zero UAC calls and never start/contact the broker. A normal human session starts it with one UAC and reuses it across failures, retries and registered administrator workflows until `python scripts/test.py --stop-broker` or idle expiry. The broker accepts only registered workflows/fixed scripts/bounded parameters over authenticated loopback IPC, serializes shared VM resources, kills complete child jobs on timeout/cancel, and forbids nested elevation. No unattended elevation service/task/agent exists; WSL root and clean-VM guest administrators are separate layers.
+**Windows elevation:** only steps explicitly declaring `requires: [admin]` use the per-workspace elevation broker; ordinary orchestration, builds, tests, packaging, staging and uploads remain in the normal-privilege parent. Already-Administrator processes run directly with zero UAC calls and never start/contact the broker. A normal human session starts it with one UAC and reuses it across failures, retries and registered administrator workflows until `python scripts/elevated_runner.py --stop` or idle expiry. The broker accepts only registered workflows/fixed scripts/bounded parameters over authenticated loopback IPC, serializes shared VM resources, kills complete child jobs on timeout/cancel, and forbids nested elevation. No unattended elevation service/task/agent exists; WSL root and clean-VM guest administrators are separate layers.
 
 ## Tests
 ```bash
 pytest                       # bare pytest = tests/unit only, no external services
-bash scripts/test.sh dev     # unit + contract (Go + Python + gofmt)
-bash scripts/test.sh pr      # + offline integration with real dev binaries
-bash scripts/test.sh gateway # gateway module only
-bash scripts/test.sh scheduler  # scheduler coverage gate + real GPU matrix
-bash scripts/test.sh heavy   # + real gateway/bundle E2E
-bash scripts/test.sh flashhub   # live FlashHub/PyPI contracts
-bash scripts/test.sh github     # uv GitHub release fallback
+python scripts/test.py dev     # unit + contract (Go + Python + gofmt)
+python scripts/test.py pr      # + offline integration with real dev binaries
+python scripts/test.py gateway # gateway module only
+python scripts/test.py scheduler  # scheduler coverage gate + real GPU matrix
+python scripts/test.py heavy   # + real gateway/bundle E2E
+python scripts/test.py flashhub   # live FlashHub/PyPI contracts
+python scripts/test.py github     # uv GitHub release fallback
 python scripts/test.py gate      # current OS correctness gate (GPU required by default)
 python scripts/test.py gate --skip-gpu  # explicit, recorded GPU block waiver
 python scripts/test.py gate --with-wsl  # Windows: native Windows + WSL Linux gate
 python scripts/test.py install_smoke    # package + real install/startup smoke
 python scripts/test.py release   # all platforms by default (Windows + WSL; Linux fails closed)
-python scripts/test.py release --check-env   # probe the selected release environment
+python scripts/test_env_check.py release   # probe the selected release environment
 python scripts/test.py release --list-steps  # print the step plan, timeouts, and outputs
-python scripts/test.py release --fresh       # rerun every step, ignoring saved results
+python scripts/test.py release --fresh       # bypass command outputs and Go's test-result cache
 python scripts/test.py release --platform linux  # Linux host explicit partial run
 python scripts/test.py release --platform windows
-bash scripts/test.sh coverage   # Go coverage report (review, not a gate)
-bash scripts/test.sh desktop    # Linux cargo test; Windows cargo test + real UI Automation
+python scripts/test.py coverage   # Go coverage report (review, not a gate)
+python scripts/test.py desktop    # Linux cargo test; Windows cargo test + real UI Automation
 bash scripts/build_dev_bins.sh  # only the two Linux test binaries
 bash scripts/verify_cache.sh    # cache-key/cache-hit diagnostic (may report SKIP)
 ```
 
-Profiles are scenarios with explicit `platforms.linux` / `platforms.windows`
-variants; the runner selects the current host's variant by default. Shared
-platform-independent tests run natively on both platforms; Linux evidence never
-substitutes for Windows evidence, and there is no implicit WSL fallback. On
-Windows, `--with-wsl` explicitly adds the Linux variant; profiles without a
-Windows variant fail preflight with a hint. `windows-python` is retired and
-`--gpu` was removed; use `--skip-gpu` for an explicit audited waiver. All
-profile/module/JSON identifiers use `snake_case` (`install_smoke`, `gpu_block`).
+Profiles are scenarios with explicit `platforms.linux` / `platforms.windows` variants; the runner selects the current host's variant by default. Shared platform-independent tests run natively on both platforms; Linux evidence never substitutes for Windows evidence, and there is no implicit WSL fallback. On Windows, `--with-wsl` explicitly adds the Linux variant; profiles without a Windows variant fail preflight with a hint. `windows-python` is retired and `--gpu` was removed; use `--skip-gpu` for an explicit audited waiver. All profile/module/JSON identifiers use `snake_case` (`install_smoke`, `gpu_block`).
 
-`pr`/`heavy`/`release` also need a Python 3.12 interpreter for the ServeEngine
-integration fixtures where those tests are supported (`FLASHCLI_TEST_PY312`
-overrides the lookup). Explicit WSL coverage and the Linux half of `release` use
-a **disposable** WSL distro: on Windows the runner creates/reuses
-`flashserver_test_ubuntu24` by cloning the prepared Ubuntu-24.04 template (or a
-clean rootfs with `FLASHCLI_TEST_WSL_SOURCE=rootfs`) under `D:\WSL` unless
-`FLASHCLI_WSL_DISTRO` is set (`FLASHCLI_TEST_WSL_ROOT` overrides the disk root;
-`FLASHCLI_TEST_WSL_CREATE=0` disables creation). It refuses the host runtime
-distro `flashserver_ubuntu` (override only with `FLASHCLI_ALLOW_HOST_WSL=1`).
-Windows `-InstallSmoke` evidence is clean-VM only: set
-`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM` and use the `clean-no-wsl-v3` (native) and
-`wsl-ready-logon` (WSL) checkpoints. The legacy `-Flavor wsl` host smoke uses
-`flashserver_test_win_ubuntu24`, refuses a host that already has
-flashcli-desktop/server installed or a listener on 8790, writes
-`%LOCALAPPDATA%\flashcli-desktop`, and is a non-clean development fallback even
-with `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`. `--list`/`--list-steps` never create
-a distro.
+`pr`/`heavy`/`release` also need a Python 3.12 interpreter for the ServeEngine integration fixtures where those tests are supported (`FLASHCLI_TEST_PY312` overrides the lookup). Explicit WSL coverage and the Linux half of `release` use one **shared dedicated** WSL environment: `test_env_prepare.py --with-wsl` creates or reuses `flashserver_test_ubuntu24` under `D:\WSL` from the prepared Ubuntu template or clean rootfs. Every profile reuses it; normal completion does not clean it. Only explicit `test_env_prepare.py --with-wsl --clean` removes it and `--recreate` rebuilds it. The host runtime distro `flashserver_ubuntu` is never selected. Windows `-InstallSmoke` evidence is clean-VM only: set `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM` and use the `clean-no-wsl-v3` (native) and `wsl-ready-logon` (WSL) checkpoints. The legacy `-Flavor wsl` host smoke uses `flashserver_test_win_ubuntu24`, refuses a host that already has flashcli-desktop/server installed or a listener on 8790, writes `%LOCALAPPDATA%\flashcli-desktop`, and is a non-clean development fallback even with `FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1`. `--list`/`--list-steps` never create a distro.
 
 **OS-neutral module contract and tests.** Shared functional modules expose the same caller-visible API and behavior on every supported OS; OS mechanics (paths/suffixes, permissions, signals/process control, services, package provisioning, GPU/ABI probes) stay behind build-tagged adapters. Ambient host reads (`runtime.GOOS`, `platform.system()`, `os.name`) are limited to thin host-default entry points/constructors that construct explicit platform facts/capabilities or select adapters; caller-visible policy and shared logic must not branch on the ambient host OS. Shared/business/feature tests are identical caller code on Linux and Windows and must not read the host OS or branch on host paths, suffixes, permissions, signals, or OS error text. Real-OS adapter integration tests are allowed only as narrow syscall-boundary acceptance (Job Objects, WSL, systemd, POSIX signals, ELF/NVML), not as business-test copies or profile allowlists. Follow [docs/architecture.md → Cross-platform module boundary](docs/architecture.md#cross-platform-module-boundary-required-reading), [docs/testing_standard.md → Platform-independent contract tests](docs/testing_standard.md#platform-independent-contract-tests), and [CONTRIBUTING.md → Cross-platform contracts and tests](CONTRIBUTING.md#cross-platform-contracts-and-tests). Host-OS checks in shared tests are guarded as defects; do not add exceptions or platform-only exclusions.
 
-Run the smallest profile that owns the change; `release` is the publishing gate,
-not an edit loop. `gate` and `install_smoke` are standalone profiles with Linux
-and Windows variants; `release` only composes them. Plain `release` means all
-platforms: on Windows it runs native Windows `gate` + `install_smoke` and Linux
-`gate` + `install_smoke` in WSL; on Linux it fails closed with the explicit
-`release --platform linux` hint. Full upload requires strict, zero-skip gate
-evidence for both Linux and Windows on the same commit plus both platform
-install-smoke records. Linux **package** builds still require the Ubuntu 22.04
-baseline. `gate` and other GPU-dependent profiles declare a required `gpu_block`:
-missing GPU/native ABI fails preflight unless `--skip-gpu` records an explicit
-waiver; the Linux `gate` variant still runs the scheduler coverage gate while
-the Windows variant runs its real GPU doctor/env-key acceptance block. Every profile variant
-writes `dist/test-reports/<profile>-<platform>.json` plus an aggregate
-`dist/test-reports/<profile>.json`, persists successful phases in
-`dist/test-state/<base_label>-<platform>.json` (same profile/platform/commit/tree/command/outputs
-are reused by default; `--fresh` clears and reruns), and appends to
-`dist/test-reports/timings.jsonl`; `python scripts/test.py --timings` prints
-recent runs, and `WARN` means the run exceeded `budget_s`.
-`tests/profiles.json` is the single source of truth for profile variants and
-module selection. A selected test that cannot run fails the profile; required
-profiles report `skipped == 0`. Never use `pytest.skip`, `pytest.mark.skipif`,
-or `pytest.importorskip` to hide a missing environment in a required suite — add
-the capability to the profile variant or move the test to the module that owns
-it. New/changed tests follow [docs/testing_standard.md](docs/testing_standard.md).
-Tests must prefer isolated/disposable environments (temp home/ports/processes,
-dedicated daemon, disposable WSL distro/VM) for every mutating flow, while
-reusing prepared environments and caching expensive setup (toolchains, venvs,
-torch/CUDA wheels, weights, prepared bundles/models, clean rootfs/golden VM
-images) in cache directories such as `dist/` or configured cache roots; reset
-only the cheap per-run layer and link/copy from read-only caches without mutating
-them. Cleanup is mandatory on success, failure, timeout, and cancellation and
-must be link-safe, preserve reusable bases/caches, and fail the flow/evidence if
-host-visible state remains.
+Run the smallest profile that owns the change; `release` is the publishing gate, not an edit loop. `gate` and `install_smoke` are standalone profiles with Linux and Windows variants; `release` only composes them. Plain `release` means all platforms: on Windows it runs native Windows `gate` + `install_smoke` and Linux `gate` + `install_smoke` in WSL; on Linux it fails closed with the explicit `release --platform linux` hint. Full upload requires strict, zero-skip gate evidence for both Linux and Windows on the same commit plus both platform install-smoke records. Linux **package** builds still require the Ubuntu 22.04 baseline. `gate` and other GPU-dependent profiles declare a required `gpu_block`: missing GPU/native ABI is reported by `test_env_check.py` unless `--skip-gpu` records an explicit waiver; the Linux `gate` variant still runs the scheduler coverage gate while the Windows variant runs its real GPU doctor/env-key acceptance block. Every profile variant writes `dist/test-reports/<profile>-<platform>.json` plus an aggregate `dist/test-reports/<profile>.json`, reuses only explicitly declared command outputs on the same tree, lets Go and pytest use their native result state, and appends to `dist/test-reports/timings.jsonl`; `python scripts/test.py --timings` prints recent runs, and `WARN` means the run exceeded `budget_s`. `tests/profiles.json` is the single source of truth for profile variants and module selection. A selected test that cannot run fails the profile; required profiles report `skipped == 0`. Never use `pytest.skip`, `pytest.mark.skipif`, or `pytest.importorskip` to hide a missing environment in a required suite — add the capability to the profile variant or move the test to the module that owns it. New/changed tests follow [docs/testing_standard.md](docs/testing_standard.md). Tests own temporary homes, ports, processes, and short-lived daemons. The prepared venv and dedicated WSL environment are shared by all profiles and persist after normal success or failure; only explicit `--clean` removes them. Reuse prepared toolchains and immutable resource caches, and reset only cheap test-owned state. Teardown is mandatory for test-owned processes and temporary state; it must not terminate, unregister, or delete the shared test environment.
 
 Cache-key derivation is covered by `go/internal/weights/bundle_test.go` (remote repo-name / local id / source+revision) and `go/internal/runtime/runtime_test.go` (symlink canonicalization) — keep these in sync with the `flashcli-bundle` protocol. `verify_cache.sh` is the diagnostic counterpart (needs pulled bundles; missing prereqs SKIP).
 

@@ -1,6 +1,6 @@
 # GROOT N1.6
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 **NVIDIA GR00T N1.6** is a vision–language–action (VLA) foundation model for generalist robot policies. This preset runs the **3B** checkpoint [`nvidia/GR00T-N1.6-3B`](https://huggingface.co/nvidia/GR00T-N1.6-3B) on **FlashRT**, turning a natural-language task and camera images into multi-step robot actions.
 
@@ -12,8 +12,7 @@
 | **Python** | **3.12** (bundle venv) |
 | **Capabilities** | `run` |
 
-**Inputs:** task prompt + one or more RGB images.
-**Output:** action sequence (joint / end-effector commands per embodiment).
+**Inputs:** task prompt + one or more RGB images. **Output:** action sequence (joint / end-effector commands per embodiment).
 
 **Embodiment tags** trained in the base checkpoint:
 

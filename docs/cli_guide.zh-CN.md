@@ -1,13 +1,10 @@
 # flashcli 命令指南
 
-<p align="right"><a href="cli_guide.md">English</a> · <strong>简体中文</strong></p>
+[English](cli_guide.md) · **简体中文**
 
-`flashcli` 是 FlashRT Model Bundle 的主机 CLI。Bundle ref 有两种形式：
-FlashHub ref（`flashcli-bundle/<name>:<version>[@variant]`）或包含
-`flashcli-bundle.json` 的本地目录。
+`flashcli` 是 FlashRT Model Bundle 的主机 CLI。Bundle ref 有两种形式：FlashHub ref（`flashcli-bundle/<name>:<version>[@variant]`）或包含 `flashcli-bundle.json` 的本地目录。
 
-查看某条命令的完整参数：`flashcli <command> --help`。`run`/`serve` 的
-bundle 专属参数用 `flashcli <command> <ref> --help`。
+查看某条命令的完整参数：`flashcli <command> --help`。`run`/`serve` 的 bundle 专属参数用 `flashcli <command> <ref> --help`。
 
 ## 命令表
 
@@ -43,25 +40,9 @@ CLI 的人类可读状态、路径结果和 desktop 日志视图会把操作系�
 
 ## 平台说明
 
-release 发布 `flashcli-windows-amd64.exe`、Linux 二进制和带版本的
-`flashcli_bundle-*.whl`。独立 CLI 使用单一安装根目录（Windows 默认
-`%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`），程序与 wheel 在 `bin/` 下，
-数据在同一根目录。`install.ps1`/`install.sh` 支持 `-InstallDir`/`-HomeDir` 与
-`--dir`/`--home`，只有独立 CLI 进入 PATH。`flashcli upgrade` 校验
-`sha256sums.txt` 并同时替换二进制与 wheel（Windows 以 `.old` 备份），也可以使用
-`go build -o flashcli.exe ./cmd/flashcli` 的源码构建。Python bundle 使用选中的
-`...-windows-x86_64-py{PY}` runtime cell 与 `.pyd` 原生扩展，bundle venv 解释器位于
-`venv\Scripts\python.exe`；bundle 校验拒绝 Windows cell 中的 `.so`（运行时加载器仍保留对已发布
-PE `.so` 映像的兼容回退）。`run`/`serve` 通过子进程执行 `python -m flashcli_bundle.infer` 并透传
-退出码。独立 Windows CLI 按 `FLASHCLI_BUNDLE_PIP_SPEC`、
-本地 checkout、exe 同目录或 `%FLASHCLI_HOME%\lib` 下的 `flashcli_bundle-*.whl`、git fallback
-的顺序解析 `flashcli-bundle[infer]`。已有 bundle venv 只在 `CACHE_SCHEMA_VERSION`
-低于 host 的 `RequiredCacheSchema` 时自动重装 `flashcli-bundle[infer]`。Windows 的
-`native-exec`/`native-abi` bundle 会明确 fail closed（本版本暂不支持）。
+release 发布 `flashcli-windows-amd64.exe`、Linux 二进制和带版本的 `flashcli_bundle-*.whl`。独立 CLI 使用单一安装根目录（Windows 默认 `%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`），程序与 wheel 在 `bin/` 下，数据在同一根目录。`install.ps1`/`install.sh` 支持 `-InstallDir`/`-HomeDir` 与 `--dir`/`--home`，只有独立 CLI 进入 PATH。`flashcli upgrade` 校验 `sha256sums.txt` 并同时替换二进制与 wheel（Windows 以 `.old` 备份），也可以使用 `go build -o flashcli.exe ./cmd/flashcli` 的源码构建。Python bundle 使用选中的 `...-windows-x86_64-py{PY}` runtime cell 与 `.pyd` 原生扩展，bundle venv 解释器位于 `venv\Scripts\python.exe`；bundle 校验拒绝 Windows cell 中的 `.so`（运行时加载器仍保留对已发布 PE `.so` 映像的兼容回退）。`run`/`serve` 通过子进程执行 `python -m flashcli_bundle.infer` 并透传退出码。独立 Windows CLI 按 `FLASHCLI_BUNDLE_PIP_SPEC`、本地 checkout、exe 同目录或 `%FLASHCLI_HOME%\lib` 下的 `flashcli_bundle-*.whl`、git fallback 的顺序解析 `flashcli-bundle[infer]`。已有 bundle venv 只在 `CACHE_SCHEMA_VERSION` 低于 host 的 `RequiredCacheSchema` 时自动重装 `flashcli-bundle[infer]`。Windows 的 `native-exec`/`native-abi` bundle 会明确 fail closed（本版本暂不支持）。
 
-flashserver/desktop 安装包不再附带 `flashcli`；flashserver 通过内部
-`flashserver modelserve <bundle-ref> ...` 启动模型子进程。WSL 也使用同一方案，
-程序位于 `/usr/bin/flashserver`，支持文件位于 `/usr/lib/flashserver`。
+flashserver/desktop 安装包不再附带 `flashcli`；flashserver 通过内部 `flashserver modelserve <bundle-ref> ...` 启动模型子进程。WSL 也使用同一方案，程序位于 `/usr/bin/flashserver`，支持文件位于 `/usr/lib/flashserver`。
 
 ## Shell 补全
 
@@ -83,12 +64,9 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0 --prompt "hi"
 flashcli serve flashcli-bundle/qwen3_8b_nvfp4:1.0.0 --port 8000
 ```
 
-主机参数（`--checkpoint`、`--mtp-checkpoint`、`--quiet`、`--no-auto-install`）
-会在 bundle 收到 argv 前被剥离。`--checkpoint` 使用本地权重而不是缓存。
-`--help` 只解析 bundle manifest，不下载 bundle 树、权重或运行时。
+主机参数（`--checkpoint`、`--mtp-checkpoint`、`--quiet`、`--no-auto-install`）会在 bundle 收到 argv 前被剥离。`--checkpoint` 使用本地权重而不是缓存。`--help` 只解析 bundle manifest，不下载 bundle 树、权重或运行时。
 
-`bundle install` 会先应用所选 v4 环境覆盖再创建 venv。`bundle sync` 会准备
-运行时但不会下载权重；需要权重时使用 `pull` 或 `run`/`serve`。
+`bundle install` 会先应用所选 v4 环境覆盖再创建 venv。`bundle sync` 会准备运行时但不会下载权重；需要权重时使用 `pull` 或 `run`/`serve`。
 
 ## 退出码
 
@@ -102,6 +80,4 @@ flashcli serve flashcli-bundle/qwen3_8b_nvfp4:1.0.0 --port 8000
 
 ## 环境变量
 
-`FLASHCLI_HOME`、镜像选择、`FLASHCLI_RUNTIME_ENV_KEY`、`FLASHCLI_SKIP_PREFLIGHT`
-等主机开关见 [environment.zh-CN.md](environment.zh-CN.md)。
-`flashcli doctor --json` 输出与打包脚本一致的宿主摘要。
+`FLASHCLI_HOME`、镜像选择、`FLASHCLI_RUNTIME_ENV_KEY`、`FLASHCLI_SKIP_PREFLIGHT` 等主机开关见 [environment.zh-CN.md](environment.zh-CN.md)。`flashcli doctor --json` 输出与打包脚本一致的宿主摘要。

@@ -1,14 +1,8 @@
 # Audio generation bundle standard (`openai.audios` jobs, format_version 4, engine mode)
 
-<p align="right"><strong>English</strong> · <a href="bundle_audio_standard.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_audio_standard.zh-CN.md)
 
-> **Category supplement.** The generic manifest, layout, entry, runtime, weights, and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only audio-generation requirements.
->
-> **Host-owned serving behavior.** In engine mode the host owns the base routes (health, models), the five `/v1/audios` routes, request parsing, authentication, the concurrency gate, and the error envelope. These are defined in [bundle_serve_protocols.md](bundle_serve_protocols.md) §3–§5.8.1. A bundle must not register any `/v1/audios*` route; it implements only the five `ServeEngine` audio job methods.
->
-> **You will generate code.** Any script-mode bundle, Gradio demo, or self-hosted HTTP layer you were given is a reference for model maths only. Discard it and generate only the engine-mode files described here.
->
-> **Scope.** Text-to-audio models that turn a description into general audio: sound effects, ambience, foley, instrument loops, and similar (for example Stable Audio). Not in scope: text-to-speech (`openai.audio.speech`, [bundle_tts_standard.md](bundle_tts_standard.md)), songs with lyrics or structured music (`openai.music`, [bundle_music_standard.md](bundle_music_standard.md)), and stem separation ([bundle_audio_separation_standard.md](bundle_audio_separation_standard.md)).
+> **Category supplement.** The generic manifest, layout, entry, runtime, weights, and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only audio-generation requirements. > > **Host-owned serving behavior.** In engine mode the host owns the base routes (health, models), the five `/v1/audios` routes, request parsing, authentication, the concurrency gate, and the error envelope. These are defined in [bundle_serve_protocols.md](bundle_serve_protocols.md) §3–§5.8.1. A bundle must not register any `/v1/audios*` route; it implements only the five `ServeEngine` audio job methods. > > **You will generate code.** Any script-mode bundle, Gradio demo, or self-hosted HTTP layer you were given is a reference for model maths only. Discard it and generate only the engine-mode files described here. > > **Scope.** Text-to-audio models that turn a description into general audio: sound effects, ambience, foley, instrument loops, and similar (for example Stable Audio). Not in scope: text-to-speech (`openai.audio.speech`, [bundle_tts_standard.md](bundle_tts_standard.md)), songs with lyrics or structured music (`openai.music`, [bundle_music_standard.md](bundle_music_standard.md)), and stem separation ([bundle_audio_separation_standard.md](bundle_audio_separation_standard.md)).
 
 One bundle serves one audio model through one execution implementation. §10 contains reference implementations; §11 is the authoritative checklist. If any text conflicts with §11, §11 wins.
 

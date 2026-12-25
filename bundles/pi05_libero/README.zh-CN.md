@@ -1,6 +1,6 @@
 # Pi0.5 LIBERO
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 **Pi0.5** 视觉–语言–动作（VLA）策略，在 LIBERO 操作任务上微调。根据自然语言指令与相机图像输出机器人动作，适用于桌面抓取、放置等操作。
 
@@ -13,8 +13,7 @@
 | **Python** | **3.12**（bundle venv） |
 | **能力** | `run` |
 
-**输入：** 任务 prompt + RGB 图像（LIBERO 默认 **2** 路相机）。
-**输出：** 机器人策略动作序列。
+**输入：** 任务 prompt + RGB 图像（LIBERO 默认 **2** 路相机）。**输出：** 机器人策略动作序列。
 
 权重与 PaliGemma tokenizer 在首次运行时自动拉取（不在 bundle zip 内）。
 

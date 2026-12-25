@@ -1,6 +1,6 @@
 # wan22 — build & smoke test
 
-<p align="right"><strong>English</strong> · <a href="BUILD.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](BUILD.zh-CN.md)
 
 Maintainer workflow: stage FlashRT Python + Wan package + tagged `.so`, pack, validate, smoke `run`, publish.
 

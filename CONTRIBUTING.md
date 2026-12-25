@@ -33,8 +33,8 @@ flashcli **distributes and loads** Model Bundles; inference lives in bundle `ent
 
 | Phase | Steps |
 |---|---|
-| **Develop** | Branch off `dev` → code → `bash scripts/test.sh dev` (unit + contract) → apply the contract and cross-platform checklists → PR into `dev`. |
-| **Integrate** | Review (including the cross-platform contract boundary) → `bash scripts/test.sh pr` (offline integration) → rebase/squash into `dev`; run `bash scripts/test.sh heavy` before `main` or a release candidate. |
+| **Develop** | Branch off `dev` → `test_env_check.py` / `test_env_prepare.py` as needed → code → `python scripts/test.py dev` (unit + contract) → apply the contract and cross-platform checklists → PR into `dev`. |
+| **Integrate** | Review (including the cross-platform contract boundary) → `python scripts/test.py pr` (offline integration) → rebase/squash into `dev`; run `python scripts/test.py heavy` before `main` or a release candidate. |
 | **Release** | Ordinary PRs do not run release verification. When maintainers decide to cut a release, freeze the selected final `origin/dev` candidate, complete the [release verification standard](docs/release_verification_standard.md) review/report and required checks → run `flashhub` + official `release` → maintainer approval → fast-forward `main` → stage packages/notes → upload → verify. Merge a version-bump or release-fix PR only when that change is still needed. |
 
 **`dev` is PR-only.** Never commit or push directly to `dev`, including maintenance work, version bumps, and release notes; do the work on a local branch and merge it through a reviewed PR. A commit that is not on `origin/dev` cannot be the release tip, and the release runner refuses to start the gate for it.
@@ -49,15 +49,13 @@ Details: [development_verification_standard.md](docs/development_verification_st
 cd flashcli
 ./install.sh --from-source          # build+install the Go host
 bash scripts/build_dev_bins.sh      # local test binaries (see "Test binaries")
-pip install -e "./flashcli-bundle"   # protocol (for pytest)
-# To run infer module and HTTP protocol tests locally (pytest/httpx/httpx2/numpy):
-pip install -e "./flashcli-bundle[infer,test]"
+python scripts/test_env_check.py pr      # report missing prerequisites without changing the host
+python scripts/test_env_prepare.py pr    # create dist/test-env and install repository test dependencies
+python scripts/test_env_selftest.py      # offline prepare/check state matrix; WSL plan only
 flashcli doctor
 ```
 
-On Windows, install Git for Windows (Bash) or set `FLASHCLI_BASH`; Windows
-profiles that run `bash` build/test steps check the `git_bash` preflight and
-reject the WindowsApps WSL alias.
+On Windows, install Git for Windows (Bash) or set `FLASHCLI_BASH`; `test_env_check.py` checks the `git_bash` capability and reject the WindowsApps WSL alias.
 
 Verification has two authoritative process documents:
 
@@ -68,13 +66,13 @@ Verification has two authoritative process documents:
 Quick commands:
 
 ```bash
-bash scripts/test.sh dev                # fast unit + contract
-bash scripts/test.sh pr                 # offline unit + contract + integration
-bash scripts/test.sh gateway            # gateway module only
-bash scripts/test.sh scheduler          # scheduler coverage gate + real GPU matrix
-bash scripts/test.sh heavy              # + real gateway/bundle E2E
-bash scripts/test.sh flashhub           # live FlashHub/PyPI contracts
-bash scripts/test.sh github             # uv GitHub release fallback
+python scripts/test.py dev                # fast unit + contract
+python scripts/test.py pr                 # offline unit + contract + integration
+python scripts/test.py gateway            # gateway module only
+python scripts/test.py scheduler          # scheduler coverage gate + real GPU matrix
+python scripts/test.py heavy              # + real gateway/bundle E2E
+python scripts/test.py flashhub           # live FlashHub/PyPI contracts
+python scripts/test.py github             # uv GitHub release fallback
 python scripts/test.py gate             # current-OS correctness gate (GPU required by default)
 python scripts/test.py gate --skip-gpu  # explicit, recorded GPU waiver
 python scripts/test.py gate --with-wsl  # Windows: native Windows + WSL Linux gate
@@ -82,47 +80,30 @@ python scripts/test.py install_smoke    # package + real install/startup smoke
 python scripts/test.py release          # all platforms (Windows + WSL; Linux host fails closed)
 python scripts/test.py release --platform linux   # Linux host explicit partial release
 python scripts/test.py release --platform windows
-bash scripts/test.sh coverage           # Go coverage report for review
-bash scripts/test.sh desktop            # Linux cargo test; Windows cargo test + real UI Automation
+python scripts/test.py coverage           # Go coverage report for review
+python scripts/test.py desktop            # Linux cargo test; Windows cargo test + real UI Automation
 ```
 
-`tests/profiles.json` is the single source of truth for profile scenarios and
-their `platforms.linux` / `platforms.windows` variants. A selected test that
-cannot run fails the profile; it is never silently skipped. Linux evidence never
-substitutes for Windows evidence, and on Windows `--with-wsl` explicitly adds
-the Linux variant. `scripts/verify_e2e.sh` remains a compatibility wrapper
-(`pr`, `--heavy` → `heavy`, `--heavy --network` → `release --platform linux`).
-The old `--target`, `--gpu`, and `windows-python` forms were removed; use
-`gate`/`install_smoke`/`release --platform`, `--skip-gpu`, and the profile
-Windows variants respectively. Tests must isolate or run mutating flows in a
-disposable environment, reuse prepared environments and large fixed resources
-from cache directories such as `dist/` instead of rebuilding/redownloading per
-test, and clean up (link-safely, on success/failure/timeout) without deleting
-reusable caches; see [docs/testing_standard.md](docs/testing_standard.md).
+Run environment inspection, environment preparation, administrator workflows, and test execution as separate commands. `test_env_prepare.py --recreate` rebuilds that venv from scratch, and both `test_env_check.py` and `test.py` re-exec into it when it exists. `test.py` uses Go's native test cache unless `--fresh` is passed, leaves builds to their standard tools, and lets pytest use its native failed-test state. System compilers, drivers, WSL, VMs, and virtualisation features remain with their standard platform installers; the repository preparation command only manages the declared Python test dependencies.
 
-`scripts/build_go.sh` is **release-only** (Linux amd64/arm64 + Windows assets for `flashcli`, `flashserver`, `flashserver-agent`, and `flashserver-setup`);
-do not use it just to run tests. Profiles that use dev binaries refuse `dist/go`
-binaries older than `go/` sources.
+The dedicated venv and WSL environment are shared by all profiles and remain after normal test completion or failure. Only explicit `test_env_prepare.py ... --clean` removes them. `test.py` automatically runs the fast local environment check once for the selected profile union and stops before testing when it fails; no checking receipt is saved.
+
+`tests/profiles.json` is the single source of truth for profile scenarios and their `platforms.linux` / `platforms.windows` variants. A selected test that cannot run fails the profile; it is never silently skipped. Linux evidence never substitutes for Windows evidence, and on Windows `--with-wsl` explicitly adds the Linux variant. `scripts/verify_e2e.sh` remains a compatibility wrapper (`pr`, `--heavy` → `heavy`, `--heavy --network` → `release --platform linux`). The old `--target`, `--gpu`, and `windows-python` forms were removed; use `gate`/`install_smoke`/`release --platform`, `--skip-gpu`, and the profile Windows variants respectively. Tests must isolate or run mutating flows in a disposable environment, reuse prepared environments and large fixed resources from cache directories such as `dist/` instead of rebuilding/redownloading per test, and clean up (link-safely, on success/failure/timeout) without deleting reusable caches; see [docs/testing_standard.md](docs/testing_standard.md).
+
+`scripts/build_go.sh` is **release-only** (Linux amd64/arm64 + Windows assets for `flashcli`, `flashserver`, `flashserver-agent`, and `flashserver-setup`); do not use it just to run tests. Profiles that use dev binaries refuse `dist/go` binaries older than `go/` sources.
 
 ### Binaries and the desktop client
 
-Release artifacts, naming, and the publish sequence are defined in
-[release_verification_standard.md](docs/release_verification_standard.md) §6.
-Local tests use `scripts/build_dev_bins.sh`; release assets use
-`scripts/build_go.sh`.
+Release artifacts, naming, and the publish sequence are defined in [release_verification_standard.md](docs/release_verification_standard.md) §6. Local tests use `scripts/build_dev_bins.sh`; release assets use `scripts/build_go.sh`.
 
-The desktop client lives in `desktop/` (Rust, egui/eframe) and only uses the
-daemon's HTTP API; see [desktop/README.md](desktop/README.md). Build the Windows
-package (client + Go assets + Inno Setup, requires Rust MSVC and Inno Setup 6.6+):
+The desktop client lives in `desktop/` (Rust, egui/eframe) and only uses the daemon's HTTP API; see [desktop/README.md](desktop/README.md). Build the Windows package (client + Go assets + Inno Setup, requires Rust MSVC and Inno Setup 6.6+):
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_package.ps1
 # reuse already-built Go assets: add -SkipGo
 ```
 
-Layout: `go/cmd/{flashcli,flashserver,flashserver-setup,flashserver-agent}` (entrypoints),
-`go/internal/server` (daemon API + embedded console), `go/internal/runtimecontrol`
-(Agent control API), `go/internal/setup` (installers), `installer/windows/` (Inno Setup script).
+Layout: `go/cmd/{flashcli,flashserver,flashserver-setup,flashserver-agent}` (entrypoints), `go/internal/server` (daemon API + embedded console), `go/internal/runtimecontrol` (Agent control API), `go/internal/setup` (installers), `installer/windows/` (Inno Setup script).
 
 ### Shared host code (CLI + flashserver)
 
@@ -155,21 +136,16 @@ Rules:
 
   ```bash
   # on the final dev tip, with the release bump already merged by PR and the gate green
-  bash scripts/test.sh release   # writes dist/e2e-pass.json for dev HEAD
+  python scripts/test.py release   # writes dist/e2e-pass.json for dev HEAD
   git switch main && git pull --ff-only origin main
   git merge --ff-only dev
   git push origin main
   # release_go.sh --upload --no-build creates and pushes the annotated tag from --notes-file
   ```
 
-  Never squash into `main`, never create a merge commit on `main`, and never push
-  `main` without explicit maintainer approval. If a hotfix lands on `main`, bring
-  it back into `dev` (merge `main` into `dev` or cherry-pick) before the next
-  fast-forward so the two branches never diverge.
+Never squash into `main`, never create a merge commit on `main`, and never push `main` without explicit maintainer approval. If a hotfix lands on `main`, bring it back into `dev` (merge `main` into `dev` or cherry-pick) before the next fast-forward so the two branches never diverge.
 
-- Because `main` fast-forwards, the history on `dev` is the published history:
-  keep it attributable. Rebase merges preserve the original author; squash
-  merges must add `Co-authored-by: Name <email>`.
+- Because `main` fast-forwards, the history on `dev` is the published history: keep it attributable. Rebase merges preserve the original author; squash merges must add `Co-authored-by: Name <email>`.
 
 ### Commit messages (Conventional Commits)
 
@@ -213,7 +189,7 @@ A PR should read as a short series where every commit has one reason to exist �
 
 ### Merging
 
-- PRs target `dev` and must pass `bash scripts/test.sh pr` (or at least `dev` for docs-only changes), with `skipped == 0`, and be `gofmt` clean.
+- PRs target `dev` and must pass `python scripts/test.py pr` (or at least `dev` for docs-only changes), with `skipped == 0`, and be `gofmt` clean.
 - Feature branch → `dev`: choose by commit quality.
   - **Rebase and merge (default)** when the branch is already a series of logical Conventional Commits: GitHub "Rebase and merge", or `git rebase dev` + fast-forward. Authorship and messages are preserved and history stays linear, so the original author stays visible after `main` fast-forwards.
   - **Squash** only for exploratory branches (WIP/fixup commits, repeated rewrites). Keep the author visible with `Co-authored-by: Name <email>` in the squash message.
@@ -225,25 +201,14 @@ A PR should read as a short series where every commit has one reason to exist �
 
 The repository rulesets enforce the rules above; do not rely on convention alone:
 
-- `dev` accepts changes only through a pull request. Force pushes, deletion, and
-  merge commits are rejected; squash and rebase merges are allowed. The two
-  maintainers can merge without a second approval through the ruleset bypass,
-  including their own pull requests.
-- `main` accepts only fast-forward updates; force pushes and deletion are
-  rejected, and pull requests targeting `main` are closed. `release_go.sh
-  --upload` also refuses to publish unless `origin/main` equals `origin/dev`,
-  so a divergent `main` cannot become a release.
+- `dev` accepts changes only through a pull request. Force pushes, deletion, and merge commits are rejected; squash and rebase merges are allowed. The two maintainers can merge without a second approval through the ruleset bypass, including their own pull requests.
+- `main` accepts only fast-forward updates; force pushes and deletion are rejected, and pull requests targeting `main` are closed. `release_go.sh --upload` also refuses to publish unless `origin/main` equals `origin/dev`, so a divergent `main` cannot become a release.
 - Tags matching `v*` cannot be deleted or moved.
-- `.github/CODEOWNERS` lists `@linivivi0` and `@aodianyun`; an approval from
-  either one satisfies the code-owner requirement. GitHub does not allow a pull
-  request author to approve their own pull request.
+- `.github/CODEOWNERS` lists `@linivivi0` and `@aodianyun`; an approval from either one satisfies the code-owner requirement. GitHub does not allow a pull request author to approve their own pull request.
 
 ### Contract changes
 
-Before committing, follow the change-impact table in
-[development_verification_standard.md](docs/development_verification_standard.md#6-contract-checks-by-change-type).
-Every HTTP/API change updates the single OpenAPI contract, the API index, the
-console reference, the desktop caller, and the zh-CN mirror in the same change.
+Before committing, follow the change-impact table in [development_verification_standard.md](docs/development_verification_standard.md#6-contract-checks-by-change-type). Every HTTP/API change updates the single OpenAPI contract, the API index, the console reference, the desktop caller, and the zh-CN mirror in the same change.
 
 ### Releases
 
@@ -276,7 +241,7 @@ Keep each ordinary PR's branch history clean before merge, but do not impose rel
    | ``flashcli-bundle[infer]`` | ``flashcli`` (Go binary — never pip) |
    | ``python_dependencies`` from manifest (torch, transformers, …) | weight download / Hub clients (Go) |
 
-   Bundle re-exec runs ``python -m flashcli_bundle.infer`` inside the bundle venv. Tests: ``tests/contract/conformance/`` and ``tests/unit/runtime/``. **Do not** prepend host ``site-packages`` or pip-install ``flashcli`` into bundle venvs.
+Bundle re-exec runs ``python -m flashcli_bundle.infer`` inside the bundle venv. Tests: ``tests/contract/conformance/`` and ``tests/unit/runtime/``. **Do not** prepend host ``site-packages`` or pip-install ``flashcli`` into bundle venvs.
 
 4. **Bundle refs** — Upload to [FlashHub](https://flashhub.top); document the ref in the bundle README (and BUILD for maintainers). No bundled catalog file.
 5. **Docs** — Update English docs when behavior or release workflow changes. Mirror important changes in `*.zh-CN.md` when applicable. Verification is defined by [development_verification_standard.md](docs/development_verification_standard.md) and [release_verification_standard.md](docs/release_verification_standard.md); do not duplicate their tiers or checklists elsewhere.

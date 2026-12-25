@@ -1,6 +1,6 @@
 # Architecture
 
-<p align="right"><strong>English</strong> · <a href="architecture.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](architecture.zh-CN.md)
 
 flashcli is the **distribution and runtime host** for FlashRT: it resolves bundle refs, fetches Model Bundles from FlashHub, preflights the host GPU environment, creates a bundle venv, caches weights, and calls `RunEngine` / `ServeEngine` from each bundle’s **`entry`**.
 
@@ -51,8 +51,7 @@ A functional module has one contract, with platform mechanics behind an adapter 
 
 ## Host CLI vs bundle infer (important)
 
-`flashcli pull` / `bundle sync` / weight download run in the **Go host**.  
-`flashcli run` / `serve` prepare the bundle, then either **re-exec** into the **bundle venv** (`python -m flashcli_bundle.infer`) for `entry.kind: python`, or drive a **native** backend for `native-exec` / `native-abi`.
+`flashcli pull` / `bundle sync` / weight download run in the **Go host**. `flashcli run` / `serve` prepare the bundle, then either **re-exec** into the **bundle venv** (`python -m flashcli_bundle.infer`) for `entry.kind: python`, or drive a **native** backend for `native-exec` / `native-abi`.
 
 | What | Where it lives | Installed how |
 |------|----------------|---------------|
@@ -113,8 +112,7 @@ Rules:
 
 ## Local service stack (desktop, `flashserver`, `flashserver-agent`, `flashserver-setup`)
 
-Four components ship together. None of them duplicates cache logic: they call
-`flashcli` or the shared `host` functions described above.
+Four components ship together. None of them duplicates cache logic: they call `flashcli` or the shared `host` functions described above.
 
 | Component | Source | Role |
 |-----------|--------|------|
@@ -145,54 +143,18 @@ flowchart LR
   SRV --> HOST
 ```
 
-`flashserver` never imports Python infer code: it prepares and serves models by
-running `flashcli`, so both frontends share one cache implementation. Its state
-lives under `$FLASHCLI_HOME/flashserver/` (`serve-options.json`, `preload.json`,
-`models.json`, `apps.json`); per-model serve logs live under
-`$FLASHCLI_HOME/logs/serve`. The HTTP contract is [openapi.yaml](../go/internal/server/openapi.yaml); user-facing behavior is
-[flashserver.md](flashserver.md).
+`flashserver` never imports Python infer code: it prepares and serves models by running `flashcli`, so both frontends share one cache implementation. Its state lives under `$FLASHCLI_HOME/flashserver/` (`serve-options.json`, `preload.json`, `models.json`, `apps.json`); per-model serve logs live under `$FLASHCLI_HOME/logs/serve`. The HTTP contract is [openapi.yaml](../go/internal/server/openapi.yaml); user-facing behavior is [flashserver.md](flashserver.md).
 
 ### Data plane vs control plane
 
 `flashserver` separates inference traffic from management traffic on one port:
 
-- **Data plane `/v1/*`** — OpenAI-compatible gateway plus documented
-  host-owned extension job APIs. Applications and the
-  desktop send a FlashHub `namespace/model` id in `model`; bundle refs are
-  internal and rejected. flashserver resolves the id to a concrete bundle ref
-  internally. The scheduler preloads missing assets, starts/stops residents
-  internally, holds a lease per active request, and proxies
-  JSON/SSE/multipart/WebSocket traffic to a loopback child. Child endpoints and
-  bundle refs are never returned to clients.
-- Standard routes are host-owned and capability-gated. Any other `/v1/*` path is
-  a **bundle-owned custom route** (`register_routes`): the gateway selects the
-  model from the body or `?model=`, strips that selector, and forwards the
-  method, path, body, SSE, and binary response unchanged. Custom paths are not
-  capability-gated; the bundle decides whether the route exists. A custom route
-  that uses the GPU is declared gated by `register_routes` (`(method, path)` for
-  a request, `(method, path, "job")` for a job); the serve host then schedules it
-  through the same FIFO queue and slots as standard inference routes. Standard
-  paths overridden by `register_routes` keep their gating class automatically.
-- **Host-owned extension job APIs** are documented, model-agnostic job routes
-  such as audio/music generation. They follow the qualification rules in
-  [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)
-  §4.1 and keep all category/model semantics in the bundle standards. They are
-  capability-gated and reserved like standard routes; `register_routes` must not
-  override them.
-- **Control plane `/api/v1/*`** — management. Cache/model listings, disk
-  preload/unload, jobs, applications, devices/scheduler telemetry, logs, and the
-  management WebSocket.
+- **Data plane `/v1/*`** — OpenAI-compatible gateway plus documented host-owned extension job APIs. Applications and the desktop send a FlashHub `namespace/model` id in `model`; bundle refs are internal and rejected. flashserver resolves the id to a concrete bundle ref internally. The scheduler preloads missing assets, starts/stops residents internally, holds a lease per active request, and proxies JSON/SSE/multipart/WebSocket traffic to a loopback child. Child endpoints and bundle refs are never returned to clients.
+- Standard routes are host-owned and capability-gated. Any other `/v1/*` path is a **bundle-owned custom route** (`register_routes`): the gateway selects the model from the body or `?model=`, strips that selector, and forwards the method, path, body, SSE, and binary response unchanged. Custom paths are not capability-gated; the bundle decides whether the route exists. A custom route that uses the GPU is declared gated by `register_routes` (`(method, path)` for a request, `(method, path, "job")` for a job); the serve host then schedules it through the same FIFO queue and slots as standard inference routes. Standard paths overridden by `register_routes` keep their gating class automatically.
+- **Host-owned extension job APIs** are documented, model-agnostic job routes such as audio/music generation. They follow the qualification rules in [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) §4.1 and keep all category/model semantics in the bundle standards. They are capability-gated and reserved like standard routes; `register_routes` must not override them.
+- **Control plane `/api/v1/*`** — management. Cache/model listings, disk preload/unload, jobs, applications, devices/scheduler telemetry, logs, and the management WebSocket.
 
-Disk state (`absent → preloading → preloaded → unloading`) and resident state
-(`stopped → starting → ready ⇄ busy → draining → stopping`) are independent. Preload/unload
-are disk operations; resident start/stop is scheduler-owned. Automatic eviction
-only stops residents and never deletes assets. Each `flashserver modelserve` child is owned per platform (its own process group on
-Unix, a kill-on-close Windows Job Object on native Windows), a start is bounded by
-`resident_start_timeout_seconds`, and daemon shutdown stops HTTP, in-flight
-starts, and residents in that order (bounded, logged) before the process exits.
-The authoritative contract is
-[flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md)
-(zh-CN mirror alongside).
+Disk state (`absent → preloading → preloaded → unloading`) and resident state (`stopped → starting → ready ⇄ busy → draining → stopping`) are independent. Preload/unload are disk operations; resident start/stop is scheduler-owned. Automatic eviction only stops residents and never deletes assets. Each `flashserver modelserve` child is owned per platform (its own process group on Unix, a kill-on-close Windows Job Object on native Windows), a start is bounded by `resident_start_timeout_seconds`, and daemon shutdown stops HTTP, in-flight starts, and residents in that order (bounded, logged) before the process exits. The authoritative contract is [flashserver_gateway_scheduler_spec.md](flashserver_gateway_scheduler_spec.md) (zh-CN mirror alongside).
 
 ```mermaid
 flowchart LR
@@ -274,161 +236,53 @@ sequenceDiagram
 
 **Runtime cell selection** (shared by `flashcli` and `flashserver`):
 
-1. exact `environments` key for this host (`sm<sm>-cu<cuda>-<os>-<arch>-py<abi>` for
-   NVIDIA, `gfx<arch>-rocm<tag>-<os>-<arch>-py<abi>` for AMD);
+1. exact `environments` key for this host (`sm<sm>-cu<cuda>-<os>-<arch>-py<abi>` for NVIDIA, `gfx<arch>-rocm<tag>-<os>-<arch>-py<abi>` for AMD);
 2. explicit `match` blocks on an environment (they may ignore the runtime tag);
-3. scored fallback (`preflight.ScoreEnvKeyMatch`) over cells that agree on
-   vendor/accelerator/OS/arch/Python, preferring the same runtime family. A
-   cell never crosses vendors or gfx/SM architectures.
+3. scored fallback (`preflight.ScoreEnvKeyMatch`) over cells that agree on vendor/accelerator/OS/arch/Python, preferring the same runtime family. A cell never crosses vendors or gfx/SM architectures.
 
-The host key uses the **driver's** CUDA capability from the shared GPU probe
-(`gpu.ProbeHost`: NVML with an `nvidia-smi` process fallback) before the
-installed `nvcc`. On AMD native Linux the ROCm tag comes from the same GPU
-module (`amd-smi`/`rocminfo`). A cell that requires a newer CUDA/ROCm than the
-host reports is rejected instead of failing later at `dlopen`, and a cell for a
-different SM/gfx architecture is never selected. AMD WSL is not detected (it
-uses `/dev/dxg`, not `/dev/kfd`).
+The host key uses the **driver's** CUDA capability from the shared GPU probe (`gpu.ProbeHost`: NVML with an `nvidia-smi` process fallback) before the installed `nvcc`. On AMD native Linux the ROCm tag comes from the same GPU module (`amd-smi`/`rocminfo`). A cell that requires a newer CUDA/ROCm than the host reports is rejected instead of failing later at `dlopen`, and a cell for a different SM/gfx architecture is never selected. AMD WSL is not detected (it uses `/dev/dxg`, not `/dev/kfd`).
 
 ## Weights cache: completeness vs readiness (offline guarantee)
 
 Two independent checks, deliberately separated:
 
-1. **Host — download completeness.** After listing the remote file set (and
-   applying the bundle's `allow_patterns`), the host writes the **expected set**
-   to `<weights_dir>/.flashcli_download.json` (`path`, `size`) **before**
-   transferring files. A cache is complete only when every recorded file exists
-   with its recorded size. The expected set is kept on failure, so the next
-   attempt resumes missing/incomplete files. While a download is in progress or
-   interrupted, `<weights_dir>/.flashcli_download.incomplete` is present.
-   This is model-agnostic: it never encodes bundle-specific filenames. The main
-   weights and every `extra_weights` destination have their own manifest.
-2. **Bundle — readiness.** `flashcli-bundle.json` declares what the entry needs
-   (`allow_patterns`, `require_any_patterns`, `require_norm_stats`); the host
-   evaluates those rules only to decide whether the bundle is usable.
+1. **Host — download completeness.** After listing the remote file set (and applying the bundle's `allow_patterns`), the host writes the **expected set** to `<weights_dir>/.flashcli_download.json` (`path`, `size`) **before** transferring files. A cache is complete only when every recorded file exists with its recorded size. The expected set is kept on failure, so the next attempt resumes missing/incomplete files. While a download is in progress or interrupted, `<weights_dir>/.flashcli_download.incomplete` is present. This is model-agnostic: it never encodes bundle-specific filenames. The main weights and every `extra_weights` destination have their own manifest.
+2. **Bundle — readiness.** `flashcli-bundle.json` declares what the entry needs (`allow_patterns`, `require_any_patterns`, `require_norm_stats`); the host evaluates those rules only to decide whether the bundle is usable.
 
 **Network policy — `run`/`serve` are local-first:**
 
-- a **complete download manifest** → local verification + bundle readiness
-  (no network);
-- a manifest file that exists but cannot be parsed is **never** treated as
-  complete; the host re-lists;
-- when the manifest is missing or incomplete, `run`/`serve` auto-prepare
-  (network) and resume the expected set; an explicit `flashcli pull` always
-  re-lists the remote and rewrites the expected set, even when the local
-  manifest is complete.
+- a **complete download manifest** → local verification + bundle readiness (no network);
+- a manifest file that exists but cannot be parsed is **never** treated as complete; the host re-lists;
+- when the manifest is missing or incomplete, `run`/`serve` auto-prepare (network) and resume the expected set; an explicit `flashcli pull` always re-lists the remote and rewrites the expected set, even when the local manifest is complete.
 
-Therefore **once preparation succeeds** (bundle tree + weights + venv/deps),
-every later `run`/`serve` runs **offline**. Network is only needed when artifacts
-are missing, on an explicit `flashcli pull`, or when a protocol
-`CACHE_SCHEMA_VERSION` change requires upgrading the venv's `flashcli-bundle`.
+Therefore **once preparation succeeds** (bundle tree + weights + venv/deps), every later `run`/`serve` runs **offline**. Network is only needed when artifacts are missing, on an explicit `flashcli pull`, or when a protocol `CACHE_SCHEMA_VERSION` change requires upgrading the venv's `flashcli-bundle`.
 
-A manifest that exists but is **incomplete is never accepted**, even if the
-lenient bundle readiness would otherwise pass; an interrupted download is
-resumed from the recorded expected set.
+A manifest that exists but is **incomplete is never accepted**, even if the lenient bundle readiness would otherwise pass; an interrupted download is resumed from the recorded expected set.
 
 ## Weight download transport (built-in + m314dl accelerator)
 
-`go/internal/weights` owns the transfer layer; the Hub protocol (listing,
-resolve URLs, tokens, allow_patterns, manifests) stays unchanged.
+`go/internal/weights` owns the transfer layer; the Hub protocol (listing, resolve URLs, tokens, allow_patterns, manifests) stays unchanged.
 
-- **Built-in downloader (always available).** Large files are split into 4 MiB
-  ranges over HTTP/1.1 with up to 64 connections, a browser User-Agent, one
-  redirect resolution, per-range part files for resume, and a stall watchdog.
-  Small files and servers without Range support use one stream.
-- **m314dl accelerator (optional).** `host` resolves
-  `FLASHCLI_M314DL_BIN` → `PATH` → `~/.flashcli/tools/m314dl/<version>/` →
-  on-demand provisioning (Gitee mirror then GitHub when domestic mirrors are
-  on, GitHub then the Gitee mirror otherwise). The archive is verified against
-  the pinned SHA-256 table in
-  `go/internal/m314dl/m314dl.go`. It runs as `m314dl -rpc` on loopback with a
-  random token; each file is one RPC job (`POST /add`, `GET /jobs`,
-  `GET /jobs/{id}` for the full log, `POST /jobs/{id}/stop`).
-- **Progress.** `go/internal/progress` aggregates the transfer into one line:
-  files done/total, bytes, percent and the current rate (a 1-second windowed
-  rate, not the run average). Both the CLI output and `flashserver` job events
-  (`/api/v1/jobs`, SSE/WebSocket) carry it, so the desktop status card and job
-  log show the same speed while weights download.
-- **Failure messages.** Before a weight download starts, `weights` checks free
-  space against the missing bytes. Transfer, extraction, and install errors go
-  through `errs.Wrap`/`errs.HTTPHint`, which append a short remedy (free space,
-  permissions, DNS/timeout, HTTP 401/403/404/429/5xx) while keeping the errno
-  or status text. `flashserver` logs one line per failure and the desktop banner
-  shows the first line, with the full detail in the log.
-- **Fallback contract.** Any failure (unavailable, checksum, job error, stall)
-  falls back to the built-in downloader for that file. The file stays in the
-  normal `.incomplete` path, so a cancelled accelerator run resumes with
-  m314dl and a failed one resumes with the built-in downloader. Resolution is
-  attempted once per process; a model with many shards does not retry mirrors
-  per file.
-- **Mirror.** `scripts/mirror_m314dl.sh` mirrors the pinned release to the
-  dedicated Gitee `aodiansoft/flashcli-tools` repository under
-  `tools-m314dl-v<version>` (assets + `checksums.txt` + MIT `LICENSE` +
-  `index.json`). Domestic mirrors on: Gitee first, then upstream GitHub;
-  mirrors off: GitHub first, then Gitee. A missing mirror is not fatal.
+- **Built-in downloader (always available).** Large files are split into 4 MiB ranges over HTTP/1.1 with up to 64 connections, a browser User-Agent, one redirect resolution, per-range part files for resume, and a stall watchdog. Small files and servers without Range support use one stream.
+- **m314dl accelerator (optional).** `host` resolves `FLASHCLI_M314DL_BIN` → `PATH` → `~/.flashcli/tools/m314dl/<version>/` → on-demand provisioning (Gitee mirror then GitHub when domestic mirrors are on, GitHub then the Gitee mirror otherwise). The archive is verified against the pinned SHA-256 table in `go/internal/m314dl/m314dl.go`. It runs as `m314dl -rpc` on loopback with a random token; each file is one RPC job (`POST /add`, `GET /jobs`, `GET /jobs/{id}` for the full log, `POST /jobs/{id}/stop`).
+- **Progress.** `go/internal/progress` aggregates the transfer into one line: files done/total, bytes, percent and the current rate (a 1-second windowed rate, not the run average). Both the CLI output and `flashserver` job events (`/api/v1/jobs`, SSE/WebSocket) carry it, so the desktop status card and job log show the same speed while weights download.
+- **Failure messages.** Before a weight download starts, `weights` checks free space against the missing bytes. Transfer, extraction, and install errors go through `errs.Wrap`/`errs.HTTPHint`, which append a short remedy (free space, permissions, DNS/timeout, HTTP 401/403/404/429/5xx) while keeping the errno or status text. `flashserver` logs one line per failure and the desktop banner shows the first line, with the full detail in the log.
+- **Fallback contract.** Any failure (unavailable, checksum, job error, stall) falls back to the built-in downloader for that file. The file stays in the normal `.incomplete` path, so a cancelled accelerator run resumes with m314dl and a failed one resumes with the built-in downloader. Resolution is attempted once per process; a model with many shards does not retry mirrors per file.
+- **Mirror.** `scripts/mirror_m314dl.sh` mirrors the pinned release to the dedicated Gitee `aodiansoft/flashcli-tools` repository under `tools-m314dl-v<version>` (assets + `checksums.txt` + MIT `LICENSE` + `index.json`). Domestic mirrors on: Gitee first, then upstream GitHub; mirrors off: GitHub first, then Gitee. A missing mirror is not fatal.
 
 ## Bundle venv installer (uv)
 
-Bundle venvs are created and installed with **uv** by default (per-model
-isolation is kept). uv is **not shipped** with flashcli: `uv.Ensure` resolves
-`FLASHCLI_UV_BIN` → `uv` on `PATH` → a previously provisioned copy, and otherwise
-provisions a pinned/current uv from the configured PyPI index (CN mirror) with
-sha256 verification into `~/.flashcli/tools/uv/<version>/`.
+Bundle venvs are created and installed with **uv** by default (per-model isolation is kept). uv is **not shipped** with flashcli: `uv.Ensure` resolves `FLASHCLI_UV_BIN` → `uv` on `PATH` → a previously provisioned copy, and otherwise provisions a pinned/current uv from the configured PyPI index (CN mirror) with sha256 verification into `~/.flashcli/tools/uv/<version>/`.
 
-- Provisioning prefers the configured **PyPI index** (latest stable wheel,
-  sha256-verified). If the index is unreachable it asks the **GitHub latest
-  release**, then a pinned default, and downloads the **GitHub release** tarball
-  (Linux) or zip (Windows), sha256-verified.
-- `uv venv --python <base> --seed` creates the venv; `uv pip install --python …`
-  installs `flashcli-bundle[infer]`, torch, and manifest deps. Protocol upgrades
-  and CUDA userland installs go through the same installer.
-- Installer commands with host-rendered output (non-quiet foreground
-  `run`/`serve`, the CLI `pull` renderer, and flashserver/desktop jobs) run
-  through a pseudo-terminal so uv emits byte/percentage progress even though
-  its output is captured by `lineWriter`. Linux uses `script(1)` and Windows
-  uses ConPTY. uv's wide multi-package progress table is aggregated into one
-  short summary line with package count, bytes and percent. A foreground
-  terminal updates that line in place (it never echoes the raw uv table) and
-  repaints it once per second with host-measured elapsed seconds even while uv
-  is quiet between frames (for example while unpacking a large wheel);
-  sinks, redirected output and non-interactive logs receive sparse milestones.
-  Quiet commands without a job and hosts where ConPTY is unavailable keep the
-  normal pipe path with summary lines.
-- `UV_CACHE_DIR` defaults to `~/.flashcli/cache/uv` (same filesystem as
-  `runtimes/`, so uv **hardlinks** shared wheels and the heavy torch/CUDA layer
-  is stored once); `UV_LINK_MODE=hardlink` is set on Unix and omitted on Windows.
-- `FLASHCLI_VENV_BACKEND=pip` is an explicit escape hatch (deprecated) for
-  environments where uv cannot run; the default `uv` fails clearly if uv is
-  unavailable. Native bundles do not need uv.
-- A crash can leave a partially written wheel in the uv cache. If uv reports an
-  invalid/empty `WHEEL`, the host retries that install step with `--no-cache`
-  and re-extracts the real wheel; the packaged bundle wheel is also validated
-  before installation. No manual cache cleanup is needed to recover.
-- After a venv is created it is offline-usable (uv is only needed when
-  installing). `flashcli cache clean` removes only the shared cache
-  (`~/.flashcli/cache`, base Python, uv/m314dl tools); it does not touch
-  existing venvs, bundles, weights, derived runtime caches, or device-scoped
-  `stale_models` data. `flashcli cache prune` prunes unreachable uv cache
-  objects (conservative; `cache clean` fully clears the cache group).
-- `flashcli bundle clean <ref>` removes only that ref's runtime;
-  `--runtime-cache` removes only the ref's derived runtime cache (or all derived
-  caches without a ref); `--all` also removes its bundle tree, weights, and
-  derived cache. Shared weights/runtime stay while another cached ref references
-  them (the remaining bundle markers are the reference count).
-  `flashcli bundle clean` removes all runtimes; `flashcli bundle clean --all`
-  resets all runtimes, bundles, models, and derived caches. Interactive cleanup
-  prints the affected paths with sizes and asks `Continue? [y/N]`; `--yes`
-  skips the prompt and its pre-delete size walk, printing paths only. CLI
-  deletion also skips the before/after whole-storage accounting walk because it
-  discards `freed_bytes`; API cleanup uses `host.RemovePaths` and keeps that
-  accounting for its caller-visible result. CLI removal remains synchronous and
-  reports `Removing... done/total (percent)` by filesystem entry (files and
-  directories): an interactive terminal updates one line in place, while
-  redirected output receives sparse 10% milestones. It returns only after all
-  entries are physically removed.
-- `flashcli bundle clean --orphans` removes stale bundle/model cache entries
-  whose bundle marker `bundle_root` no longer exists, runtime dirs with no valid
-  bundle root, and derived caches with no usable marker. Valid caches are
-  untouched; use it after deleting a local bundle or a test cache.
+- Provisioning prefers the configured **PyPI index** (latest stable wheel, sha256-verified). If the index is unreachable it asks the **GitHub latest release**, then a pinned default, and downloads the **GitHub release** tarball (Linux) or zip (Windows), sha256-verified.
+- `uv venv --python <base> --seed` creates the venv; `uv pip install --python …` installs `flashcli-bundle[infer]`, torch, and manifest deps. Protocol upgrades and CUDA userland installs go through the same installer.
+- Installer commands with host-rendered output (non-quiet foreground `run`/`serve`, the CLI `pull` renderer, and flashserver/desktop jobs) run through a pseudo-terminal so uv emits byte/percentage progress even though its output is captured by `lineWriter`. Linux uses `script(1)` and Windows uses ConPTY. uv's wide multi-package progress table is aggregated into one short summary line with package count, bytes and percent. A foreground terminal updates that line in place (it never echoes the raw uv table) and repaints it once per second with host-measured elapsed seconds even while uv is quiet between frames (for example while unpacking a large wheel); sinks, redirected output and non-interactive logs receive sparse milestones. Quiet commands without a job and hosts where ConPTY is unavailable keep the normal pipe path with summary lines.
+- `UV_CACHE_DIR` defaults to `~/.flashcli/cache/uv` (same filesystem as `runtimes/`, so uv **hardlinks** shared wheels and the heavy torch/CUDA layer is stored once); `UV_LINK_MODE=hardlink` is set on Unix and omitted on Windows.
+- `FLASHCLI_VENV_BACKEND=pip` is an explicit escape hatch (deprecated) for environments where uv cannot run; the default `uv` fails clearly if uv is unavailable. Native bundles do not need uv.
+- A crash can leave a partially written wheel in the uv cache. If uv reports an invalid/empty `WHEEL`, the host retries that install step with `--no-cache` and re-extracts the real wheel; the packaged bundle wheel is also validated before installation. No manual cache cleanup is needed to recover.
+- After a venv is created it is offline-usable (uv is only needed when installing). `flashcli cache clean` removes only the shared cache (`~/.flashcli/cache`, base Python, uv/m314dl tools); it does not touch existing venvs, bundles, weights, derived runtime caches, or device-scoped `stale_models` data. `flashcli cache prune` prunes unreachable uv cache objects (conservative; `cache clean` fully clears the cache group).
+- `flashcli bundle clean <ref>` removes only that ref's runtime; `--runtime-cache` removes only the ref's derived runtime cache (or all derived caches without a ref); `--all` also removes its bundle tree, weights, and derived cache. Shared weights/runtime stay while another cached ref references them (the remaining bundle markers are the reference count). `flashcli bundle clean` removes all runtimes; `flashcli bundle clean --all` resets all runtimes, bundles, models, and derived caches. Interactive cleanup prints the affected paths with sizes and asks `Continue? [y/N]`; `--yes` skips the prompt and its pre-delete size walk, printing paths only. CLI deletion also skips the before/after whole-storage accounting walk because it discards `freed_bytes`; API cleanup uses `host.RemovePaths` and keeps that accounting for its caller-visible result. CLI removal remains synchronous and reports `Removing... done/total (percent)` by filesystem entry (files and directories): an interactive terminal updates one line in place, while redirected output receives sparse 10% milestones. It returns only after all entries are physically removed.
+- `flashcli bundle clean --orphans` removes stale bundle/model cache entries whose bundle marker `bundle_root` no longer exists, runtime dirs with no valid bundle root, and derived caches with no usable marker. Valid caches are untouched; use it after deleting a local bundle or a test cache.
 
 ## Local directories
 

@@ -1,14 +1,10 @@
 # flashcli command guide
 
-<p align="right"><strong>English</strong> · <a href="cli_guide.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](cli_guide.zh-CN.md)
 
-`flashcli` is the host CLI for FlashRT Model Bundles. Bundle refs are either a
-FlashHub ref (`flashcli-bundle/<name>:<version>[@variant]`) or a local bundle
-directory containing `flashcli-bundle.json`.
+`flashcli` is the host CLI for FlashRT Model Bundles. Bundle refs are either a FlashHub ref (`flashcli-bundle/<name>:<version>[@variant]`) or a local bundle directory containing `flashcli-bundle.json`.
 
-Run `flashcli <command> --help` for the exact flags of a command. For
-`run`/`serve`, use `flashcli <command> <ref> --help` for the bundle-declared
-options.
+Run `flashcli <command> --help` for the exact flags of a command. For `run`/`serve`, use `flashcli <command> <ref> --help` for the bundle-declared options.
 
 ## Command map
 
@@ -34,8 +30,7 @@ options.
 | `flashcli completion <shell>` | Generate a shell completion script. Kept out of `flashcli -h`. |
 | `flashcli help [command]` | Cobra's built-in help. |
 
-`weights pull` was removed: use `flashcli pull <ref>` (local paths are accepted)
-for the single shared pull pipeline.
+`weights pull` was removed: use `flashcli pull <ref>` (local paths are accepted) for the single shared pull pipeline.
 
 ## Human-readable paths and confirmation
 
@@ -45,33 +40,13 @@ Human CLI status, path results, and desktop log views abbreviate absolute paths 
 
 ## Platform notes
 
-Releases publish `flashcli-windows-amd64.exe`, the Linux binaries, and a versioned
-`flashcli_bundle-*.whl`. The standalone CLI uses one install root (default
-`%LOCALAPPDATA%\flashcli` on Windows, `~/.flashcli` on Linux) with the program and wheel in
-`bin/` and data below the same root. `install.ps1` / `install.sh` accept
-`-InstallDir`/`-HomeDir` and `--dir`/`--home`; only the standalone CLI enters PATH.
-`flashcli upgrade` verifies `sha256sums.txt` and replaces binary + wheel together (Windows
-uses a `.old` backup). A source build with `go build -o flashcli.exe ./cmd/flashcli` also works.
-Python bundles use
-the selected `...-windows-x86_64-py{PY}` runtime cell with `.pyd` native extensions and a
-bundle venv interpreter at `venv\Scripts\python.exe`; bundle validation rejects `.so` in
-Windows cells (the runtime loader keeps a compatibility fallback for already-published PE
-images that kept `.so` filenames). `run`/`serve` execute `python -m flashcli_bundle.infer`
-through a child process and propagate its exit code. A standalone Windows CLI resolves
-`flashcli-bundle[infer]` from `FLASHCLI_BUNDLE_PIP_SPEC`, a local checkout, a
-`flashcli_bundle-*.whl` beside the exe or under `%FLASHCLI_HOME%\lib`, then the git fallback.
-Existing bundle venvs only reinstall `flashcli-bundle[infer]` when `CACHE_SCHEMA_VERSION`
-is below the host's `RequiredCacheSchema`. Windows `native-exec`/`native-abi` bundles fail
-closed (not supported in this version).
+Releases publish `flashcli-windows-amd64.exe`, the Linux binaries, and a versioned `flashcli_bundle-*.whl`. The standalone CLI uses one install root (default `%LOCALAPPDATA%\flashcli` on Windows, `~/.flashcli` on Linux) with the program and wheel in `bin/` and data below the same root. `install.ps1` / `install.sh` accept `-InstallDir`/`-HomeDir` and `--dir`/`--home`; only the standalone CLI enters PATH. `flashcli upgrade` verifies `sha256sums.txt` and replaces binary + wheel together (Windows uses a `.old` backup). A source build with `go build -o flashcli.exe ./cmd/flashcli` also works. Python bundles use the selected `...-windows-x86_64-py{PY}` runtime cell with `.pyd` native extensions and a bundle venv interpreter at `venv\Scripts\python.exe`; bundle validation rejects `.so` in Windows cells (the runtime loader keeps a compatibility fallback for already-published PE images that kept `.so` filenames). `run`/`serve` execute `python -m flashcli_bundle.infer` through a child process and propagate its exit code. A standalone Windows CLI resolves `flashcli-bundle[infer]` from `FLASHCLI_BUNDLE_PIP_SPEC`, a local checkout, a `flashcli_bundle-*.whl` beside the exe or under `%FLASHCLI_HOME%\lib`, then the git fallback. Existing bundle venvs only reinstall `flashcli-bundle[infer]` when `CACHE_SCHEMA_VERSION` is below the host's `RequiredCacheSchema`. Windows `native-exec`/`native-abi` bundles fail closed (not supported in this version).
 
-flashserver/desktop packages no longer bundle `flashcli`; flashserver starts model children
-with the internal `flashserver modelserve <bundle-ref> ...` entry. WSL follows the same
-approach: `/usr/bin/flashserver` with support files in `/usr/lib/flashserver`.
+flashserver/desktop packages no longer bundle `flashcli`; flashserver starts model children with the internal `flashserver modelserve <bundle-ref> ...` entry. WSL follows the same approach: `/usr/bin/flashserver` with support files in `/usr/lib/flashserver`.
 
 ## Shell completion
 
-`completion` is generated by Cobra and intentionally hidden from top-level help.
-It is still available:
+`completion` is generated by Cobra and intentionally hidden from top-level help. It is still available:
 
 ```bash
 source <(flashcli completion bash)          # bash, current shell
@@ -89,14 +64,9 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0 --prompt "hi"
 flashcli serve flashcli-bundle/qwen3_8b_nvfp4:1.0.0 --port 8000
 ```
 
-Host options (`--checkpoint`, `--mtp-checkpoint`, `--quiet`, `--no-auto-install`)
-are peeled before the bundle sees argv. `--checkpoint` reads weights from a local
-path instead of the cache. `--help` resolves only the bundle manifest, so it does
-not download the bundle tree, weights, or runtime.
+Host options (`--checkpoint`, `--mtp-checkpoint`, `--quiet`, `--no-auto-install`) are peeled before the bundle sees argv. `--checkpoint` reads weights from a local path instead of the cache. `--help` resolves only the bundle manifest, so it does not download the bundle tree, weights, or runtime.
 
-`bundle install` applies the selected v4 environment overlay before creating the
-venv. `bundle sync` prepares the runtime but never downloads weights; use
-`pull` or `run`/`serve` when weights are needed.
+`bundle install` applies the selected v4 environment overlay before creating the venv. `bundle sync` prepares the runtime but never downloads weights; use `pull` or `run`/`serve` when weights are needed.
 
 ## Exit codes
 
@@ -106,12 +76,8 @@ venv. `bundle sync` prepares the runtime but never downloads weights; use
 | `1` | Command failed (validation, IO, user abort, missing asset, ...) |
 | `2` | Host environment problem (missing GPU/runtime/tooling) |
 
-Errors are written to stderr. Use `--quiet`/`-q` where supported to suppress
-progress output.
+Errors are written to stderr. Use `--quiet`/`-q` where supported to suppress progress output.
 
 ## Environment
 
-See [environment.md](environment.md) for `FLASHCLI_HOME`, mirror selection,
-`FLASHCLI_RUNTIME_ENV_KEY`, `FLASHCLI_SKIP_PREFLIGHT`, and the other host
-switches. `flashcli doctor --json` emits the same host summary used by packaging
-scripts.
+See [environment.md](environment.md) for `FLASHCLI_HOME`, mirror selection, `FLASHCLI_RUNTIME_ENV_KEY`, `FLASHCLI_SKIP_PREFLIGHT`, and the other host switches. `flashcli doctor --json` emits the same host summary used by packaging scripts.

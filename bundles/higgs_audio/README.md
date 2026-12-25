@@ -1,6 +1,6 @@
 # Higgs Audio v3 TTS-4B
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 **Higgs Audio v3 TTS-4B** zero-shot text-to-speech on FlashRT’s RunEngine (engine mode). Qwen3-4B backbone (FP8 W8A8 / BF16) + fused 8-codebook head + DAC-style codec; outputs 24 kHz mono WAV.
 
@@ -12,8 +12,7 @@
 | **Python** | **3.10** (bundle venv) |
 | **Capabilities** | `run` |
 
-**Input:** text to synthesise (`--text`).
-**Output:** 24 kHz mono PCM WAV (`--out`).
+**Input:** text to synthesise (`--text`). **Output:** 24 kHz mono PCM WAV (`--out`).
 
 Weights are pulled on first `pull` / `run` (not in the bundle zip). Peak VRAM ≈ **6.6 GB** (FP8) / **9.6 GB** (BF16).
 

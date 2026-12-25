@@ -1,6 +1,6 @@
 # GROOT N1.6
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 **NVIDIA GR00T N1.6** 是面向通用机器人策略的**视觉–语言–动作（VLA）**基础模型。本 preset 在 **FlashRT** 上运行 **3B** 权重 [`nvidia/GR00T-N1.6-3B`](https://huggingface.co/nvidia/GR00T-N1.6-3B)，根据自然语言任务与相机图像输出多步机器人动作。
 
@@ -12,8 +12,7 @@
 | **Python** | **3.12**（bundle venv） |
 | **能力** | `run` |
 
-**输入：** 任务 prompt + 一路或多路 RGB 图像。
-**输出：** 动作序列（随 embodiment 为关节或末端位姿等）。
+**输入：** 任务 prompt + 一路或多路 RGB 图像。**输出：** 动作序列（随 embodiment 为关节或末端位姿等）。
 
 **已训练的 embodiment tag：**
 

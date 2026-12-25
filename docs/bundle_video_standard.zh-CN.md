@@ -1,14 +1,8 @@
 # 视频生成 Bundle 标准（OpenAI 兼容 `/v1/videos`，format_version 4，engine 模式）
 
-<p align="right"><a href="bundle_video_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_video_standard.md) · **简体中文**
 
-> **分类补充规范。** 通用 manifest、目录、entry、运行时、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）。本文只补充视频生成特有要求。
->
-> **宿主负责的服务行为。** engine 模式下，host 基础路由（health、models）、五个 `/v1/videos` 路由、请求解析、鉴权、并发门控与错误封装均由宿主负责，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §3–§5.8。bundle 不得注册任何 `/v1/videos*` 路由，只实现 `ServeEngine` 的五个视频方法。
->
-> **你需要生成代码。** 已拿到的 script 模式 bundle、Gradio demo 或自带 HTTP 层只能作为模型数学的参考；请丢弃它们，只生成本文描述的 engine 模式文件。
->
-> **适用范围。** 通过标准 OpenAI 视频任务 API 提供服务的文生视频、图生视频模型。掩码引导的视频编辑（物体/字幕去除）是另一套使用自定义路由的契约，见 [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md)。
+> **分类补充规范。** 通用 manifest、目录、entry、运行时、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）。本文只补充视频生成特有要求。> > **宿主负责的服务行为。** engine 模式下，host 基础路由（health、models）、五个 `/v1/videos` 路由、请求解析、鉴权、并发门控与错误封装均由宿主负责，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §3–§5.8。bundle 不得注册任何 `/v1/videos*` 路由，只实现 `ServeEngine` 的五个视频方法。> > **你需要生成代码。** 已拿到的 script 模式 bundle、Gradio demo 或自带 HTTP 层只能作为模型数学的参考；请丢弃它们，只生成本文描述的 engine 模式文件。> > **适用范围。** 通过标准 OpenAI 视频任务 API 提供服务的文生视频、图生视频模型。掩码引导的视频编辑（物体/字幕去除）是另一套使用自定义路由的契约，见 [bundle_video_erase_standard.zh-CN.md](bundle_video_erase_standard.zh-CN.md)。
 
 一个 bundle 通过一套执行实现服务一个视频模型。§10 提供参考实现；§11 是权威清单。若其他文字与 §11 冲突，以 §11 为准。
 

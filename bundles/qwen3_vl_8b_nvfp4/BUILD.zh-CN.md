@@ -1,6 +1,6 @@
 # qwen3_vl_8b_nvfp4 — 构建与冒烟测试
 
-<p align="right"><a href="BUILD.md">English</a> · <strong>简体中文</strong></p>
+[English](BUILD.md) · **简体中文**
 
 维护者流程：构建 FlashRT py312 native、打包 v4 bundle、校验并冒烟 `run` / `serve`。
 

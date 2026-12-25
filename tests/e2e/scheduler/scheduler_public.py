@@ -17,7 +17,7 @@ It needs:
 Run it from the repository root:
 
   bash scripts/build_dev_bins.sh
-  bash scripts/test.sh scheduler
+  python scripts/test.py scheduler
 
 Model ids, the home directory, and the runtime cell are environment-overridable:
 

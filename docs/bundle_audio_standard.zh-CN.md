@@ -1,14 +1,8 @@
 # 音频生成 bundle 规范（`openai.audios` job，format_version 4，engine 模式）
 
-<p align="right"><a href="bundle_audio_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_audio_standard.md) · **简体中文**
 
-> **分类补充。** 通用 manifest、目录、entry、runtime、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准。本页只补充音频生成的要求。
->
-> **host 负责的服务行为。** 在 engine 模式下，host 负责基础路由（health、models）、五个 `/v1/audios` 路由、请求解析、鉴权、并发门限与错误信封，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §3–§5.8.1。bundle 不得注册任何 `/v1/audios*` 路由，只实现五个 `ServeEngine` 音频 job 方法。
->
-> **你将生成代码。** 收到的 script 模式 bundle、Gradio demo 或自带 HTTP 层只作为模型计算的参考。丢弃它们，只生成本文描述的 engine 模式文件。
->
-> **范围。** 把描述文本转成通用音频的文生音频模型：音效、环境声、拟音、乐器循环等（例如 Stable Audio）。不在范围内：文本转语音（`openai.audio.speech`，[bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md)）、带歌词或结构化的音乐（`openai.music`，[bundle_music_standard.zh-CN.md](bundle_music_standard.zh-CN.md)）、音轨分离（[bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md)）。
+> **分类补充。** 通用 manifest、目录、entry、runtime、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准。本页只补充音频生成的要求。> > **host 负责的服务行为。** 在 engine 模式下，host 负责基础路由（health、models）、五个 `/v1/audios` 路由、请求解析、鉴权、并发门限与错误信封，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §3–§5.8.1。bundle 不得注册任何 `/v1/audios*` 路由，只实现五个 `ServeEngine` 音频 job 方法。> > **你将生成代码。** 收到的 script 模式 bundle、Gradio demo 或自带 HTTP 层只作为模型计算的参考。丢弃它们，只生成本文描述的 engine 模式文件。> > **范围。** 把描述文本转成通用音频的文生音频模型：音效、环境声、拟音、乐器循环等（例如 Stable Audio）。不在范围内：文本转语音（`openai.audio.speech`，[bundle_tts_standard.zh-CN.md](bundle_tts_standard.zh-CN.md)）、带歌词或结构化的音乐（`openai.music`，[bundle_music_standard.zh-CN.md](bundle_music_standard.zh-CN.md)）、音轨分离（[bundle_audio_separation_standard.zh-CN.md](bundle_audio_separation_standard.zh-CN.md)）。
 
 一个 bundle 通过一种执行实现服务一个音频模型。§10 为参考实现；§11 为权威检查清单。若正文与 §11 冲突，以 §11 为准。
 

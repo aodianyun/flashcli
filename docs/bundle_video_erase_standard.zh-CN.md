@@ -1,40 +1,21 @@
 # MiniMax-Remover 视频擦除服务规范（flashcli serve）
 
-<p align="right"><a href="bundle_video_erase_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_video_erase_standard.md) · **简体中文**
 
-> **类别补充。** 通用的 manifest、目录布局、权重、运行时与发布规则仍以
-> [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（英文版：
-> [bundle_publish_standard.md](bundle_publish_standard.md)）为准。本页只补充视频擦除 API 的要求。
->
-> **网关透传。** 视频擦除 bundle 使用 `format_version: 4`、engine 模式、`ServeEngine`，并通过
-> `register_routes(app)` 提供原生 `/v1/video/erase` 系列路由。它还会覆盖注册 `/v1/chat/completions` 和
-> `/v1/responses`，以加入 `erase` 扩展和进度 SSE；这些覆盖路由优先于 host 默认路由，并自行负责解析/SSE/错误
-> 形状。host 基础路由仍由 host 持有。flashserver `/v1` 网关会把这些路径（包括任务/文件 URL）透传到模型
-> serve 端点。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见
-> [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
->
-> **通用规则不重复。** manifest/目录/entry/运行时/权重/发布规则见
-> [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)；engine 模式的 host 行为
-> （标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见
-> [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。本文只补充视频擦除路由、schema、限制和验收。
+> **类别补充。** 通用的 manifest、目录布局、权重、运行时与发布规则仍以 > [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（英文版：> [bundle_publish_standard.md](bundle_publish_standard.md)）为准。本页只补充视频擦除 API 的要求。> > **网关透传。** 视频擦除 bundle 使用 `format_version: 4`、engine 模式、`ServeEngine`，并通过 > `register_routes(app)` 提供原生 `/v1/video/erase` 系列路由。它还会覆盖注册 `/v1/chat/completions` 和 > `/v1/responses`，以加入 `erase` 扩展和进度 SSE；这些覆盖路由优先于 host 默认路由，并自行负责解析/SSE/错误 > 形状。host 基础路由仍由 host 持有。flashserver `/v1` 网关会把这些路径（包括任务/文件 URL）透传到模型 > serve 端点。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见 > [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。> > **通用规则不重复。** manifest/目录/entry/运行时/权重/发布规则见 > [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)；engine 模式的 host 行为 > （标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见 > [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。本文只补充视频擦除路由、schema、限制和验收。
 
 本文是 **MiniMax-Remover FlashRT bundle 的服务端规范**，同时定义：
 
-1. 面向视频擦除（mask-guided video inpainting / object、字幕、水印移除）的
-   **原生 HTTP API**；
+1. 面向视频擦除（mask-guided video inpainting / object、字幕、水印移除）的**原生 HTTP API**；
 2. 在 **OpenAI Chat Completions / Responses** 上的 **`erase` 扩展规范**。
 
-适用实现：`aodianyun/MiniMax-Remover:1.0.4`（FlashRT `4ad99bd3`），
-`flashcli serve` engine 模式。API 版本：`video.erase` v1。
+适用实现：`aodianyun/MiniMax-Remover:1.0.4`（FlashRT `4ad99bd3`），`flashcli serve` engine 模式。API 版本：`video.erase` v1。
 
 ---
 
 ## 1. 定位
 
-MiniMax-Remover 是 **mask 引导**的视频修复模型：输入一段视频（或帧序列）与
-逐帧/静态二值 mask，输出与输入等长的、mask 区域被补全的视频帧。模型不接受
-文本指令，移除区域完全由 mask 决定；`prompt` 字段仅为协议兼容而接受，不参与
-计算。
+MiniMax-Remover 是 **mask 引导**的视频修复模型：输入一段视频（或帧序列）与逐帧/静态二值 mask，输出与输入等长的、mask 区域被补全的视频帧。模型不接受文本指令，移除区域完全由 mask 决定；`prompt` 字段仅为协议兼容而接受，不参与计算。
 
 服务模式与 OCR / LLM bundle 的差异：
 
@@ -62,8 +43,7 @@ host 负责鉴权、并发门、请求日志和 JSON 错误信封，见 [bundle_
 
 ## 5. 媒体输入规范
 
-所有媒体字段（`video`、`frames`、`mask`、`masks`、`frames_archive`）接受同一组
-来源写法：
+所有媒体字段（`video`、`frames`、`mask`、`masks`、`frames_archive`）接受同一组来源写法：
 
 | 写法 | 示例 |
 |---|---|
@@ -84,11 +64,8 @@ host 负责鉴权、并发门、请求日志和 JSON 错误信封，见 [bundle_
 
 ### 5.1 视频源
 
-- `video`：一个视频容器（MP4/MOV/WebM/MKV/AVI/MPEG/TS）。用镜像内的 ffmpeg
-  解码为 RGB 帧；`fps` 从容器读取。
-- `frames`：帧列表（按数组顺序）或单个 ZIP/视频/图片。列表元素可以是图片、
-  ZIP 或短视频；ZIP 内图片按数字文件名排序（`00000.png`、`1.jpg` 等），
-  非数字名按字典序。
+- `video`：一个视频容器（MP4/MOV/WebM/MKV/AVI/MPEG/TS）。用镜像内的 ffmpeg 解码为 RGB 帧；`fps` 从容器读取。
+- `frames`：帧列表（按数组顺序）或单个 ZIP/视频/图片。列表元素可以是图片、ZIP 或短视频；ZIP 内图片按数字文件名排序（`00000.png`、`1.jpg` 等），非数字名按字典序。
 - `frames_archive` / `archive`：显式 ZIP 帧包。ZIP 内可含 `frames/` 子目录。
 - `video` 与 `frames`/`frames_archive` 互斥。
 
@@ -107,13 +84,10 @@ host 负责鉴权、并发门、请求日志和 JSON 错误信封，见 [bundle_
 
 ### 5.3 帧率与尺寸
 
-- 视频输入：`input.fps` 来自容器；帧序列输入默认 24 fps（可用
-  `output.fps` 覆盖）。
+- 视频输入：`input.fps` 来自容器；帧序列输入默认 24 fps（可用 `output.fps` 覆盖）。
 - 所有帧统一到第一帧尺寸（不一致时双线性缩放）。
-- `options.width` / `options.height`（必须同时给出）在推理前缩放；内部 pad 到
-  16 的倍数，输出裁回工作尺寸。
-- 尾帧：Wan VAE 解码 4k+1 帧，超出输入帧数的解码帧被丢弃，不足的尾帧直接使用
-  源帧，保证输出帧数 = 输入帧数。
+- `options.width` / `options.height`（必须同时给出）在推理前缩放；内部 pad 到 16 的倍数，输出裁回工作尺寸。
+- 尾帧：Wan VAE 解码 4k+1 帧，超出输入帧数的解码帧被丢弃，不足的尾帧直接使用源帧，保证输出帧数 = 输入帧数。
 
 ---
 
@@ -161,9 +135,7 @@ curl -s http://127.0.0.1:8080/v1/video/erase \
   -F 'output={"format":"frames"}'
 ```
 
-字段：`video`、`mask`、`mask_video`、`frames`（可重复）、`masks`（可重复）、
-`frames_archive`、`options`（JSON 字符串）、`output`（JSON 字符串）、`async`、
-`model`、`prompt`。上传文件保存在 `output_root/_uploads/`，任务结束后删除。
+字段：`video`、`mask`、`mask_video`、`frames`（可重复）、`masks`（可重复）、`frames_archive`、`options`（JSON 字符串）、`output`（JSON 字符串）、`async`、`model`、`prompt`。上传文件保存在 `output_root/_uploads/`，任务结束后删除。
 
 ### 6.3 同步响应（200）
 
@@ -231,12 +203,9 @@ curl -s http://127.0.0.1:8080/v1/video/erase \
 
 任务状态：`queued` → `running` → `completed` | `failed` | `cancelled`。
 
-- 取消：排队中的任务立即取消；**运行中的 CUDA Graph 不能中途打断**，任务会
-  跑完并保留结果，响应中标记 `cancel_requested=true`。
-- 同步请求超过 `request_timeout_sec`（默认 900 s）返回 504，任务继续在后台运行，
-  可用 job id 轮询或删除。
-- 已完成任务的输出保留 `output_retention_sec`（默认 3600 s），且最多保留
-  `max_jobs`（默认 64）条记录；超出时删除最旧的已完成任务及其目录。
+- 取消：排队中的任务立即取消；**运行中的 CUDA Graph 不能中途打断**，任务会跑完并保留结果，响应中标记 `cancel_requested=true`。
+- 同步请求超过 `request_timeout_sec`（默认 900 s）返回 504，任务继续在后台运行，可用 job id 轮询或删除。
+- 已完成任务的输出保留 `output_retention_sec`（默认 3600 s），且最多保留 `max_jobs`（默认 64）条记录；超出时删除最旧的已完成任务及其目录。
 
 ---
 
@@ -255,8 +224,7 @@ curl -s http://127.0.0.1:8080/v1/video/erase \
 - `output.fps`：MP4 帧率；0 = 输入视频 fps，帧序列默认 24。
 - `output.crf`：x264 CRF（0–51，默认 18）；`output.quality` 1–10 可作为替代。
 - MP4 宽高为奇数时用边缘复制 pad 到偶数（yuv420p 要求）。
-- `base64` 总 PNG 字节数受 `max_inline_bytes`（默认 32 MiB）限制；超出返回 413，
-  建议改用 `zip`/`frames`。
+- `base64` 总 PNG 字节数受 `max_inline_bytes`（默认 32 MiB）限制；超出返回 413，建议改用 `zip`/`frames`。
 - 所有下载路径都限制在任务目录内（路径穿越返回 400）。
 
 ---
@@ -265,12 +233,9 @@ curl -s http://127.0.0.1:8080/v1/video/erase \
 
 `POST /v1/chat/completions` 在标准 OpenAI 视觉消息格式上扩展：
 
-- **视频 part**：`{"type": "video_url", "video_url": {"url": "<媒体源>"}}`
-  （别名：`video`、`input_video`）。
+- **视频 part**：`{"type": "video_url", "video_url": {"url": "<媒体源>"}}`（别名：`video`、`input_video`）。
 - **mask part**：`{"type": "mask_image" | "mask_url" | "video_mask", ...}`。
-- **`image_url` part**：当同一条请求已有视频源时，作为 mask 使用：1 张 = 静态
-  mask；多张 = 按顺序的逐帧 mask。这样标准 OpenAI 视觉客户端无需私有 part 即可
-  传入 mask。
+- **`image_url` part**：当同一条请求已有视频源时，作为 mask 使用：1 张 = 静态 mask；多张 = 按顺序的逐帧 mask。这样标准 OpenAI 视觉客户端无需私有 part 即可传入 mask。
 - 文本 part 作为 `prompt` 接受但不参与计算。
 - `tools` / `functions` / `n>1` 返回 400（本模型不生成 token）。
 
@@ -311,11 +276,9 @@ curl -s http://127.0.0.1:8080/v1/video/erase \
 }
 ```
 
-- `content` 默认是摘要文本；`erase.content_format=json` 或
-  `response_format={"type":"json_object"}` 时是 `erase` 对象的 JSON 字符串。
+- `content` 默认是摘要文本；`erase.content_format=json` 或 `response_format={"type":"json_object"}` 时是 `erase` 对象的 JSON 字符串。
 - 结构化结果始终在顶层 `erase`；客户端应读该对象而不是解析文本。
-- `async=true` 时返回普通 `chat.completion`，`erase` 为 job 快照
-  （`object: video.erase.job`）。
+- `async=true` 时返回普通 `chat.completion`，`erase` 为 job 快照（`object: video.erase.job`）。
 
 ### 9.3 Python SDK
 
@@ -346,8 +309,7 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 - `erase` 扩展对象同 §9.1；
 - `previous_response_id`、`tools` 返回 400（无状态、无工具）。
 
-响应为标准 `response` 对象，额外顶层 `erase`；`output_text` 同 §9.2 的
-`content`。
+响应为标准 `response` 对象，额外顶层 `erase`；`output_text` 同 §9.2 的 `content`。
 
 ---
 
@@ -355,13 +317,8 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 
 `stream: true` 时：
 
-- Chat Completions：`chat.completion.chunk` 序列；每个进度块带
-  `erase: {object: "video.erase.progress", phase, ...}`，最终块带
-  `finish_reason: "stop"`、`usage`（若 `stream_options.include_usage`）和完整
-  `erase` 结果，随后 `data: [DONE]`。
-- Responses：`response.created` / `response.in_progress` /
-  `response.erase.progress` / `response.output_text.*` /
-  `response.completed` 事件。
+- Chat Completions：`chat.completion.chunk` 序列；每个进度块带 `erase: {object: "video.erase.progress", phase, ...}`，最终块带 `finish_reason: "stop"`、`usage`（若 `stream_options.include_usage`）和完整 `erase` 结果，随后 `data: [DONE]`。
+- Responses：`response.created` / `response.in_progress` / `response.erase.progress` / `response.output_text.*` / `response.completed` 事件。
 
 阶段：
 
@@ -375,8 +332,7 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 | `encode` | 打包输出 |
 | `completed` / `failed` / `cancelled` | 终态 |
 
-客户端断开：排队中的任务被取消；运行中的任务继续跑完（GPU 不可中断），结果保留
-可轮询。
+客户端断开：排队中的任务被取消；运行中的任务继续跑完（GPU 不可中断），结果保留可轮询。
 
 ---
 
@@ -435,17 +391,13 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 | `--allow-local-media-paths` | true | 允许本地路径 / `file://` |
 | `--local-media-root` | 空 | 本地路径沙箱根目录 |
 
-请求级 `options` 可覆盖 `num_inference_steps`、`iterations`、`seed`、
-`max_frames`（截断）、`width`/`height`、`mask_threshold`；`step_cache` 与
-`attention` 只能启动时设置。
+请求级 `options` 可覆盖 `num_inference_steps`、`iterations`、`seed`、`max_frames`（截断）、`width`/`height`、`mask_threshold`；`step_cache` 与 `attention` 只能启动时设置。
 
 ---
 
 ## 14. 精度、性能与显存
 
-测试协议（每轮相同数据）：DAVIS `tennis` 70 帧 / `bmx-trees` 80 帧，
-432x240，12 步，`iterations=6`，seed 42；E2E 为校准/捕获后 5 次回放的中位数；
-显存峰值来自 PyTorch allocator。基线为同机同数据的 fp16 diffusers 实现。
+测试协议（每轮相同数据）：DAVIS `tennis` 70 帧 / `bmx-trees` 80 帧，432x240，12 步，`iterations=6`，seed 42；E2E 为校准/捕获后 5 次回放的中位数；显存峰值来自 PyTorch allocator。基线为同机同数据的 fp16 diffusers 实现。
 
 | GPU | 路线 | 基线 E2E | FlashRT E2E | 加速比 | 峰值显存 | cosine 均值/最小 | PSNR |
 |---|---|---:|---:|---:|---:|---|---:|
@@ -453,9 +405,7 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 | RTX 4060 Ti 16 GB | `fp8-graph` | 20.94 s | **4.03 s** | **5.20×** | 4.03 GiB | 0.9995 / 0.9984 | 33.91 dB |
 | RTX 3060 12 GB | `int8-graph` | 27.27 s | **6.27 s** | **4.35×** | 3.89 GiB | 0.9996 / 0.9994 | 38.07 dB |
 
-832x480 生产形状（RTX 5060 Ti）：基线 99.26 s → **21.88 s**（4.54×），
-峰值 alloc 7.24 GiB / NVML 11.03 GiB；RTX 4060 Ti：118.54 s → 24.64 s
-（4.81×），峰值 alloc 8.99 GiB / NVML 12.48 GiB。
+832x480 生产形状（RTX 5060 Ti）：基线 99.26 s → **21.88 s**（4.54×），峰值 alloc 7.24 GiB / NVML 11.03 GiB；RTX 4060 Ti：118.54 s → 24.64 s（4.81×），峰值 alloc 8.99 GiB / NVML 12.48 GiB。
 
 ### 14.1 `flashcli serve` 实测（同一 tennis 70 帧数据）
 
@@ -466,25 +416,18 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 | RTX 3060 12 GB | `int8-graph` | 47.28 s | 6.34 s | 6.54 s | 7.03 s | 2.08 GiB | 3619 MiB | 逐像素一致 |
 
 - 首请求包含在线量化校准 + CUDA Graph 捕获；`none` 输出不含 PNG 打包。
-- 稳态 `inference_ms` 与 `flashcli run` 的中位数一致（差 < 1%）；serve 的额外 E2E
-  是 HTTP/JSON、ZIP 解码与输出打包（~0.2 s + 编码）。
-- 与 run 路径对比使用同一份 lossless 帧 ZIP / mask ZIP 和 seed；解码后的像素
-  逐帧完全一致（cos=1.0, PSNR=99）；PNG 文件 md5 因压缩级别不同而不同。
+- 稳态 `inference_ms` 与 `flashcli run` 的中位数一致（差 < 1%）；serve 的额外 E2E 是 HTTP/JSON、ZIP 解码与输出打包（~0.2 s + 编码）。
+- 与 run 路径对比使用同一份 lossless 帧 ZIP / mask ZIP 和 seed；解码后的像素逐帧完全一致（cos=1.0, PSNR=99）；PNG 文件 md5 因压缩级别不同而不同。
 
-完整逐轮优化记录见优化 campaign `rsi-task-170` 的 `docs/round_table.md`
-（`/data/inference-campaigns/rsi-task-170`）与 FlashHub 上的报告。服务模式的额外开销是 HTTP 编解码、视频解码/编码与 PNG/ZIP
-打包；`timing` 字段把它与 `inference_ms` 分开，便于定位。
+完整逐轮优化记录见优化 campaign `rsi-task-170` 的 `docs/round_table.md`（`/data/inference-campaigns/rsi-task-170`）与 FlashHub 上的报告。服务模式的额外开销是 HTTP 编解码、视频解码/编码与 PNG/ZIP 打包；`timing` 字段把它与 `inference_ms` 分开，便于定位。
 
 ---
 
 ## 15. 安全
 
-- 默认只允许 `http`/`https` 的公网地址；解析到 loopback/私网/链路本地地址的
-  URL 直接 400（可显式 `--allow-private-media-urls true` 放开）。
+- 默认只允许 `http`/`https` 的公网地址；解析到 loopback/私网/链路本地地址的 URL 直接 400（可显式 `--allow-private-media-urls true` 放开）。
 - URL 端口默认限制 80/443；最多 4 次重定向，每一跳重新校验。
-- 本地路径默认允许（驻留服务场景）；生产部署建议设置
-  `--local-media-root /data/media` 限制可读目录，或
-  `--allow-local-media-paths false` 完全关闭。
+- 本地路径默认允许（驻留服务场景）；生产部署建议设置 `--local-media-root /data/media` 限制可读目录，或 `--allow-local-media-paths false` 完全关闭。
 - 上传/下载大小、帧数、像素数、ZIP 解压总量都有硬上限。
 - 输出下载路径做任务目录逃逸校验。
 
@@ -492,8 +435,7 @@ print(resp.model_extra["erase"]["output"]["zip_url"])
 
 ## 16. 兼容性说明
 
-- 本服务是**视频擦除模型**，不是 LLM：不提供 token 生成、工具调用、推理通道、
-  Anthropic Messages API。`/v1/completions` 返回 400 并指向支持的端点。
+- 本服务是**视频擦除模型**，不是 LLM：不提供 token 生成、工具调用、推理通道、Anthropic Messages API。`/v1/completions` 返回 400 并指向支持的端点。
 - `usage` 字段保留 OpenAI 形状但为 0；真实计时在 `erase.timing`。
 - 一个 bundle 覆盖 SM86 / SM89 / SM120；不支持 A100/H100/Hopper。
 - 版本 `1.0.4` 起提供 serve；`flashcli run` 的 CLI 与 1.0.3 一致。

@@ -1,6 +1,6 @@
 # Wan2.2 TI2V-5B
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 **Wan2.2-TI2V-5B** text/image-to-video on FlashRT’s official pipeline (`config="wan22_ti2v_5b"`). Generate an MP4 from a text prompt (`t2v`) or from a start image plus prompt (`i2v`).
 
@@ -12,8 +12,7 @@
 | **Python** | **3.10** (bundle venv) |
 | **Capabilities** | `run` |
 
-**Inputs:** text prompt (`t2v`); or prompt + start image (`i2v`).
-**Output:** MP4 video (`--out`).
+**Inputs:** text prompt (`t2v`); or prompt + start image (`i2v`). **Output:** MP4 video (`--out`).
 
 Defaults target **16 GB** (5060 Ti: 832×480, 81 frames, `--offload-model true`). Scale resolution/frames on larger VRAM. Weights are pulled on first `pull` / `run` (not in the bundle zip). No `flash_attn` wheel is required.
 
@@ -33,8 +32,7 @@ PYTHONUNBUFFERED=1 flashcli run flashcli-bundle/wan22:1.0.1 \
   --frames 5 --steps 2 --out smoke.mp4
 ```
 
-RTX 5090 (32 GB) — FlashRT official 720p baseline (`1280×704`, 121 frames, `steps=20`).
-Keep `--offload-model true` (FlashRT API default; published peak ~**24.4 GiB**). Setting `false` can OOM in VAE decode when DiT stays resident.
+RTX 5090 (32 GB) — FlashRT official 720p baseline (`1280×704`, 121 frames, `steps=20`). Keep `--offload-model true` (FlashRT API default; published peak ~**24.4 GiB**). Setting `false` can OOM in VAE decode when DiT stays resident.
 
 ```bash
 # Quality baseline (~179 s, TeaCache off)

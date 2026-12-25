@@ -2,7 +2,7 @@
 
 Three runtime layers share one protocol package (`flashcli-bundle`). This document is the checklist for where code belongs and what each layer may import.
 
-<p align="right"><strong>English</strong> · <a href="module_layers.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](module_layers.zh-CN.md)
 
 ## Module placement rule (read this first)
 
@@ -104,12 +104,7 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | `cpustat`, `hostinfo`, `autostart` | Shared platform adapters for host CPU facts (model, physical/logical cores, MHz, aggregate/per-core counters, load averages, cgroup quota), kernel-release/WSL facts, and the autostart/start-once marker path and read/write contract used by installer, runtime Agent, and server |
 | `paths`, `runtime`, `selfupdate`, `postpull`, `version`, `errs` | Support |
 
-Binaries under `go/cmd/` only parse flags and wire these packages:
-`flashcli` (CLI), `flashserver` (daemon + console), `flashserver-agent` (local
-control plane), `flashserver-setup` (installer backend used by the packages).
-The desktop client (`desktop/`, Rust/egui) is outside the Go module and speaks
-only the HTTP API
-([architecture.md](architecture.md#local-service-stack-desktop-flashserver-flashserver-agent-flashserver-setup)).
+Binaries under `go/cmd/` only parse flags and wire these packages: `flashcli` (CLI), `flashserver` (daemon + console), `flashserver-agent` (local control plane), `flashserver-setup` (installer backend used by the packages). The desktop client (`desktop/`, Rust/egui) is outside the Go module and speaks only the HTTP API ([architecture.md](architecture.md#local-service-stack-desktop-flashserver-flashserver-agent-flashserver-setup)).
 
 ## Infer modules (`flashcli_bundle/infer/`)
 

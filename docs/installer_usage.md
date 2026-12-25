@@ -1,9 +1,8 @@
 # Installer usage
 
-<p align="right"><strong>English</strong> · <a href="installer_usage.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](installer_usage.zh-CN.md)
 
-This page describes the user-facing installation scenarios for the shared
-runtime, the desktop UI, and host-embedded packages.
+This page describes the user-facing installation scenarios for the shared runtime, the desktop UI, and host-embedded packages.
 
 ## 1. Windows desktop
 
@@ -14,29 +13,9 @@ Two independent Windows installers are published:
 | `flashcli-desktop-setup-windows-amd64.exe` (default) | Native Windows runtime; no WSL dependency | Current user; no administrator required for the default `%LOCALAPPDATA%\Programs\flashcli-server` location |
 | `flashcli-desktop-setup-windows-wsl-amd64.exe` | Windows + WSL2 (`flashserver_ubuntu` distro, systemd) | Administrator (enables/prepares WSL2) |
 
-Both install the desktop client, shared runtime, and control Agent. They do not
-ship a `flashcli` command-line program: `flashserver` starts model children
-through its internal `flashserver modelserve` entry. The native installer runs
-`flashserver` directly as a Windows process, loads Windows Python bundles (`.pyd`),
-and registers a hidden `wscript.exe` wrapper in
-the current user's `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` logon
-entry. A scheduled `ONLOGON` task would require admin rights; the per-user Run
-entry starts after the user logs on without elevation. `flashserver` autostart
-is an independent setting, and the Agent starts it after logon only when that
-setting is enabled. The native installer never probes, invokes, or requires
-WSL. The desktop hides WSL-specific settings in native mode.
+Both install the desktop client, shared runtime, and control Agent. They do not ship a `flashcli` command-line program: `flashserver` starts model children through its internal `flashserver modelserve` entry. The native installer runs `flashserver` directly as a Windows process, loads Windows Python bundles (`.pyd`), and registers a hidden `wscript.exe` wrapper in the current user's `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` logon entry. A scheduled `ONLOGON` task would require admin rights; the per-user Run entry starts after the user logs on without elevation. `flashserver` autostart is an independent setting, and the Agent starts it after logon only when that setting is enabled. The native installer never probes, invokes, or requires WSL. The desktop hides WSL-specific settings in native mode.
 
-The two flavors use separate installer identities and cannot coexist. When one
-flavor is already installed, the other installer offers to uninstall it first
-and optionally delete its old data. The `flashserver-setup` CLI applies the same
-install/repair guard when invoked directly. The other flavor's uninstaller is run at
-its own privilege level: the native uninstaller stays unelevated when started
-from the elevated WSL installer, and the WSL uninstaller is elevated when
-started from the native installer. Uninstall always removes the runtime
-binaries/config, Agent state and logon entry; model caches, remaining client
-settings, WSL ownership/recovery state, and logs are kept unless the
-corresponding cleanup option is selected. A silent uninstall keeps those user
-data items. The native installer honors a user-chosen installation directory.
+The two flavors use separate installer identities and cannot coexist. When one flavor is already installed, the other installer offers to uninstall it first and optionally delete its old data. The `flashserver-setup` CLI applies the same install/repair guard when invoked directly. The other flavor's uninstaller is run at its own privilege level: the native uninstaller stays unelevated when started from the elevated WSL installer, and the WSL uninstaller is elevated when started from the native installer. Uninstall always removes the runtime binaries/config, Agent state and logon entry; model caches, remaining client settings, WSL ownership/recovery state, and logs are kept unless the corresponding cleanup option is selected. A silent uninstall keeps those user data items. The native installer honors a user-chosen installation directory.
 
 Silent:
 
@@ -45,12 +24,7 @@ flashcli-desktop-setup-windows-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTAR
 flashcli-desktop-setup-windows-wsl-amd64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
-There is no UI-less Windows installer. The fresh native runtime keeps its data
-in the program directory (`%LOCALAPPDATA%\Programs\flashcli-server`); upgrades
-from older native builds inherit the previous home (usually `%USERPROFILE%\.flashcli`)
-without migrating or deleting it. Host applications that need only the
-runtime use the `flashserver-embed-windows-amd64.zip` package (§3); its payload
-contains both native Windows and Linux (WSL) binaries.
+There is no UI-less Windows installer. The fresh native runtime keeps its data in the program directory (`%LOCALAPPDATA%\Programs\flashcli-server`); upgrades from older native builds inherit the previous home (usually `%USERPROFILE%\.flashcli`) without migrating or deleting it. Host applications that need only the runtime use the `flashserver-embed-windows-amd64.zip` package (§3); its payload contains both native Windows and Linux (WSL) binaries.
 
 ## 2. Linux desktop
 
@@ -61,14 +35,9 @@ curl -fsSL https://raw.githubusercontent.com/aodianyun/flashcli/main/install_lin
   | sudo sh -s -- --desktop
 ```
 
-The package installs the desktop client and ensures the shared runtime under
-`/usr/bin`, `/usr/lib/flashserver`, and `/var/lib/flashserver/.flashcli`
-(service account `flashserver`). It does not install or expose a `flashcli`
-command; model children use `flashserver modelserve`. Open **flashcli Desktop**
-from the application menu after installation.
+The package installs the desktop client and ensures the shared runtime under `/usr/bin`, `/usr/lib/flashserver`, and `/var/lib/flashserver/.flashcli` (service account `flashserver`). It does not install or expose a `flashcli` command; model children use `flashserver modelserve`. Open **flashcli Desktop** from the application menu after installation.
 
-There is no UI-less `.deb`. Host applications use the
-`flashserver-embed-linux-<arch>.tar.gz` package (§3).
+There is no UI-less `.deb`. Host applications use the `flashserver-embed-linux-<arch>.tar.gz` package (§3).
 
 ## 3. Host application embedding
 
@@ -86,19 +55,16 @@ sudo ./flashserver-setup --backend native --bin-dir ./payload --prefix /usr --ag
 .\flashserver-setup.exe --backend wsl --bin-dir .\payload --agent
 ```
 
-The payload contains no `flashcli` binary. Read the control endpoint, then use
-the Agent API:
+The payload contains no `flashcli` binary. Read the control endpoint, then use the Agent API:
 
 ```text
 /run/flashcli/control.json                    Linux (0640, group flashcli)
 %LOCALAPPDATA%\flashcli-desktop\agent\control.json   Windows
 ```
 
-The endpoint file contains a bearer token; keep it group-readable rather than
-world-readable. Group membership applies to new sessions.
+The endpoint file contains a bearer token; keep it group-readable rather than world-readable. Group membership applies to new sessions.
 
-The optional `ui/` directory is a client component. It does not install a
-second runtime.
+The optional `ui/` directory is a client component. It does not install a second runtime.
 
 ## 4. Control API
 
@@ -114,34 +80,15 @@ GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-Use the token from the control endpoint file. The endpoint binds loopback only.
-On Windows+WSL `POST /v1/runtime/stop` also accepts `{"close_wsl":true}` to
-terminate the WSL distribution after the service is confirmed stopped; the
-native Windows backend ignores it and never calls WSL.
+Use the token from the control endpoint file. The endpoint binds loopback only. On Windows+WSL `POST /v1/runtime/stop` also accepts `{"close_wsl":true}` to terminate the WSL distribution after the service is confirmed stopped; the native Windows backend ignores it and never calls WSL.
 
 ## 5. Upgrade and uninstall
 
-- Update the runtime by installing the new release package/installer; fresh
-  Windows installs keep data in `%LOCALAPPDATA%\Programs\flashcli-server`, and
-  upgrades from older native builds inherit the previous home (usually
-  `%USERPROFILE%\.flashcli`) without moving it. Linux data stays under
-  `/var/lib/flashserver/.flashcli`.
-- Repair in place: `flashserver-setup repair` from the packaged payload
-  (`--bin-dir`).
-- The standalone CLI self-updates with `flashcli upgrade`, which also replaces
-  the bundled `flashcli_bundle` wheel in its own installation directory.
-  `flashserver-setup` has no `upgrade`/`upgrade-agent` commands and the Agent
-  has no upgrade endpoint.
-- Linux: `apt remove` keeps models; `apt purge` deletes the configuration and
-  `/var/lib/flashserver` (models and weights). Use `remove` to keep the shared
-  cache; manual installs use `flashserver-setup --uninstall --purge-models` to
-  delete data explicitly.
-- Windows: the uninstaller offers model cache and settings cleanup; the WSL
-  flavor additionally offers distro cleanup. The installer-managed runtime no
-  longer contains a CLI. The native flavor removes its
-  `HKCU\...\Run` logon entry, Agent state, config, and local autostart marker
-  while preserving setup/Agent logs and WSL ownership/recovery state. Keep the
-  shared models when other applications may still use them.
+- Update the runtime by installing the new release package/installer; fresh Windows installs keep data in `%LOCALAPPDATA%\Programs\flashcli-server`, and upgrades from older native builds inherit the previous home (usually `%USERPROFILE%\.flashcli`) without moving it. Linux data stays under `/var/lib/flashserver/.flashcli`.
+- Repair in place: `flashserver-setup repair` from the packaged payload (`--bin-dir`).
+- The standalone CLI self-updates with `flashcli upgrade`, which also replaces the bundled `flashcli_bundle` wheel in its own installation directory. `flashserver-setup` has no `upgrade`/`upgrade-agent` commands and the Agent has no upgrade endpoint.
+- Linux: `apt remove` keeps models; `apt purge` deletes the configuration and `/var/lib/flashserver` (models and weights). Use `remove` to keep the shared cache; manual installs use `flashserver-setup --uninstall --purge-models` to delete data explicitly.
+- Windows: the uninstaller offers model cache and settings cleanup; the WSL flavor additionally offers distro cleanup. The installer-managed runtime no longer contains a CLI. The native flavor removes its `HKCU\...\Run` logon entry, Agent state, config, and local autostart marker while preserving setup/Agent logs and WSL ownership/recovery state. Keep the shared models when other applications may still use them.
 
 ## 6. Standalone CLI (Windows and Linux)
 
@@ -155,11 +102,7 @@ irm https://cli.flashhub.top/flashcli/install | iex
 curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 ```
 
-For networks where GitHub is slow, use mirror mode. Linux accepts `--mirror`
-(or `FLASHCLI_USE_MIRROR=1`), and Windows `install.ps1` accepts `-Mirror` /
-`-Gitee` or `FLASHCLI_USE_MIRROR=1`/`true`/`yes`/`on`; `-Github` overrides the
-environment. Mirror mode downloads from Gitee, writes `mirror.env`, and enables
-the domestic pip/HF/Git mirrors for later bundle preparation.
+For networks where GitHub is slow, use mirror mode. Linux accepts `--mirror` (or `FLASHCLI_USE_MIRROR=1`), and Windows `install.ps1` accepts `-Mirror` / `-Gitee` or `FLASHCLI_USE_MIRROR=1`/`true`/`yes`/`on`; `-Github` overrides the environment. Mirror mode downloads from Gitee, writes `mirror.env`, and enables the domestic pip/HF/Git mirrors for later bundle preparation.
 
 ```powershell
 $env:FLASHCLI_USE_MIRROR='1'; irm https://cli.flashhub.top/flashcli/install | iex
@@ -169,26 +112,10 @@ $env:FLASHCLI_USE_MIRROR='1'; irm https://cli.flashhub.top/flashcli/install | ie
 curl -fsSL https://cli.flashhub.top/flashcli/install | sh -s -- --mirror
 ```
 
-It is independent of flashserver/desktop: one root directory contains `bin/`
-(binary, bundle wheel, install marker) and its data, with optional
-`-InstallDir`/`-HomeDir` (Windows) or `--dir`/`--home` (Linux). The default
-Windows root is `%LOCALAPPDATA%\flashcli`; Linux is `~/.flashcli`. Only the
-standalone CLI is added to PATH. `flashcli uninstall` removes the program and
-keeps model data; `flashcli purge` removes both program and data. Both ask for
-an explicit `y` confirmation by default; non-interactive scripts must pass
-`-y`/`--yes`. The Linux
-standalone installer/compat code never deletes a legacy `/usr/bin/flashcli`
-left by an old desktop package. Releases without a `flashcli_bundle` wheel fall
-back to the previous `install.env` git source; a corrupted or missing listed
-wheel fails closed.
+It is independent of flashserver/desktop: one root directory contains `bin/`(binary, bundle wheel, install marker) and its data, with optional `-InstallDir`/`-HomeDir` (Windows) or `--dir`/`--home` (Linux). The default Windows root is `%LOCALAPPDATA%\flashcli`; Linux is `~/.flashcli`. Only the standalone CLI is added to PATH. `flashcli uninstall` removes the program and keeps model data; `flashcli purge` removes both program and data. Both ask for an explicit `y` confirmation by default; non-interactive scripts must pass `-y`/`--yes`. The Linux standalone installer/compat code never deletes a legacy `/usr/bin/flashcli` left by an old desktop package. Releases without a `flashcli_bundle` wheel fall back to the previous `install.env` git source; a corrupted or missing listed wheel fails closed.
 
-The Windows native and Linux desktop packages follow the Linux flashserver
-layout for WSL too (programs in `/usr/bin`, support files in
-`/usr/lib/flashserver`, fresh data in `/var/lib/flashserver/.flashcli`, running
-as root; older WSL installs inherit their old home).
+The Windows native and Linux desktop packages follow the Linux flashserver layout for WSL too (programs in `/usr/bin`, support files in `/usr/lib/flashserver`, fresh data in `/var/lib/flashserver/.flashcli`, running as root; older WSL installs inherit their old home).
 
 ## 7. Ready semantics
 
-An installer reports ready only when the runtime is installed, the service is
-running, and `/health` succeeds. Model bundles and weights are downloaded on
-first use, so they are not part of installer readiness.
+An installer reports ready only when the runtime is installed, the service is running, and `/health` succeeds. Model bundles and weights are downloaded on first use, so they are not part of installer readiness.

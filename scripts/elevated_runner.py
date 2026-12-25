@@ -292,7 +292,7 @@ def validate_test_args(args: list[str]) -> list[str]:
         raise ValueError("test request args must be a list of strings")
     if not args or args[0] not in ADMIN_PROFILES:
         raise ValueError("only administrator test profiles are registered")
-    allowed_flags = {"--with-wsl", "--skip-gpu", "--fresh", "--no-build", "--check-env", "--list-steps"}
+    allowed_flags = {"--with-wsl", "--skip-gpu", "--fresh", "--no-build", "--list-steps"}
     for item in args[1:]:
         if item == "--module" or item.startswith("--module="):
             raise ValueError("test request attempts to override the selected admin profile")

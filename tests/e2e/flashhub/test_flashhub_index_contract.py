@@ -17,7 +17,7 @@ before a release ships:
 
 Run before publishing (or nightly) with the ``flashhub`` profile:
 
-    bash scripts/test.sh flashhub
+    python scripts/test.py flashhub
 
 It only downloads the index JSON (a few KiB per ref).
 """

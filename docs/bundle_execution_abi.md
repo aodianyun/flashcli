@@ -1,14 +1,10 @@
 # Bundle execution ABI (language-agnostic)
 
-<p align="right"><strong>English</strong> · <a href="bundle_execution_abi.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_execution_abi.zh-CN.md)
 
 Authoritative contract for **how flashcli invokes a bundle's inference entry**, independent of the implementation language. Bundles may use the Python `entry` (`python -m flashcli_bundle.infer`) or a native `entry.kind`; this layer lets a bundle ship a native process or native library — **without changing what end users type**.
 
-**Windows status.** `entry.kind = python` bundles run on Windows using the selected
-`...-windows-x86_64-py{PY}` runtime cell and `.pyd` native extension modules (see
-[bundle_publish_standard.md](bundle_publish_standard.md) §4.2/§5). The host `native-exec` and
-`native-abi` lanes are currently Linux-only and fail closed with an unsupported-platform error on
-Windows (see [plans/windows_native_bundle_plan.md](plans/windows_native_bundle_plan.md)).
+**Windows status.** `entry.kind = python` bundles run on Windows using the selected `...-windows-x86_64-py{PY}` runtime cell and `.pyd` native extension modules (see [bundle_publish_standard.md](bundle_publish_standard.md) §4.2/§5). The host `native-exec` and `native-abi` lanes are currently Linux-only and fail closed with an unsupported-platform error on Windows (see [plans/windows_native_bundle_plan.md](plans/windows_native_bundle_plan.md)).
 
 Related: [bundle_publish_standard.md](bundle_publish_standard.md) (manifest fields), [bundle_serve_protocols.md](bundle_serve_protocols.md) (engine-mode serve protocols), [architecture.md](architecture.md) (runtime flow), [module_layers.md](module_layers.md) (module placement).
 
@@ -145,9 +141,7 @@ The host starts an external process and communicates over a framed channel. This
 
 NDJSON over stdin/stdout, UTF-8, one JSON object per line, no embedded newlines. stderr is logs (never protocol).
 
-Request: `{"v":1,"id":<int>,"op":"run"|"health"|"shutdown","payload":{...}}`
-Response: `{"v":1,"id":<int>,"ok":true,"payload":{...}}` or `{"v":1,"id":<int>,"ok":false,"error":{"code":<int>,"message":<str>}}`
-Readiness: the process emits `{"v":1,"op":"ready","payload":{...}}` before serving. `health` must be answered within `ready_timeout_sec`.
+Request: `{"v":1,"id":<int>,"op":"run"|"health"|"shutdown","payload":{...}}` Response: `{"v":1,"id":<int>,"ok":true,"payload":{...}}` or `{"v":1,"id":<int>,"ok":false,"error":{"code":<int>,"message":<str>}}` Readiness: the process emits `{"v":1,"op":"ready","payload":{...}}` before serving. `health` must be answered within `ready_timeout_sec`.
 
 ### 6.3 http transport
 
@@ -238,9 +232,7 @@ This is why `native-abi` serves **one** bundle per process. Multi-bundle schedul
 
 ### 7.6 Nexus embedded session lane (`session_library`)
 
-An optional, additive field lets the host drive the adopted runtime through the
-FlashRT-Nexus embedded C session instead of the raw producer verbs — still
-in-process, still Python-free:
+An optional, additive field lets the host drive the adopted runtime through the FlashRT-Nexus embedded C session instead of the raw producer verbs — still in-process, still Python-free:
 
 ```jsonc
 "native": {
@@ -255,25 +247,14 @@ in-process, still Python-free:
 When `session_library` is present the host:
 
 1. loads `preload` entries `RTLD_GLOBAL`, then `session_library`;
-2. calls `loader_symbol(provider_dso=library, config_json, &loader, &model)` to
-   open the producer DSO and adopt its `frt_model_runtime_v1`;
-3. opens a resident `nexus_embedded_session` over the adopted model and drives
-   `nexus_embedded_set_input` / `_tick` / `_get_output`, plus `_snapshot` /
-   `_restore` for serve sessions.
+2. calls `loader_symbol(provider_dso=library, config_json, &loader, &model)` to open the producer DSO and adopt its `frt_model_runtime_v1`;
+3. opens a resident `nexus_embedded_session` over the adopted model and drives `nexus_embedded_set_input` / `_tick` / `_get_output`, plus `_snapshot` / `_restore` for serve sessions.
 
-Ports are addressed by name: `native.inputs` (`prompt` / `state` / `images`) and
-`native.output_port` (default `actions`). IMAGE payloads are `frt_image_view[]`
-(RGB8); TEXT is UTF-8 bytes; STATE/ACTION are f32. Config values may use the
-placeholders of §6.1 plus `{option:<name>}` and `{tokenizer}`.
+Ports are addressed by name: `native.inputs` (`prompt` / `state` / `images`) and `native.output_port` (default `actions`). IMAGE payloads are `frt_image_view[]` (RGB8); TEXT is UTF-8 bytes; STATE/ACTION are f32. Config values may use the placeholders of §6.1 plus `{option:<name>}` and `{tokenizer}`.
 
-`flashcli serve` exposes the session over HTTP:
-`GET /healthz`, `GET /v1/substrate`, `GET /v1/session/state`,
-`POST /v1/session/snapshot`, `POST /v1/session/reset/{capsule}`, and
-`POST /v1/act` (also `POST /v1/chat/completions`).
+`flashcli serve` exposes the session over HTTP: `GET /healthz`, `GET /v1/substrate`, `GET /v1/session/state`, `POST /v1/session/snapshot`, `POST /v1/session/reset/{capsule}`, and `POST /v1/act` (also `POST /v1/chat/completions`).
 
-Validation: `session_library` is optional; when present, `loader_symbol` (if
-given) must be a C identifier. A bundle without `session_library` behaves
-exactly as §7.4.
+Validation: `session_library` is optional; when present, `loader_symbol` (if given) must be a C identifier. A bundle without `session_library` behaves exactly as §7.4.
 
 ---
 

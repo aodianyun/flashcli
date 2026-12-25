@@ -1,6 +1,6 @@
 # ASR bundle serving standard (OpenAI-compatible API)
 
-<p align="right"><strong>English</strong> · <a href="bundle_asr_standard.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_asr_standard.zh-CN.md)
 
 Defines a calling contract for locally deployed open-source ASR models that is **shaped like OpenAI `/v1/audio/transcriptions`** while honestly expressing model differences.
 
@@ -9,16 +9,7 @@ This specification applies to any local ASR model. `qwen3-asr-1.7b` and `moss-tr
 ---
 
 
-> **Category supplement.** The generic manifest, layout, weights, runtime and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). Engine-mode host behavior (standard routes, auth, concurrency, request logging, SSE transport, error translation) is defined in [bundle_serve_protocols.md](bundle_serve_protocols.md); this page adds only ASR-specific routes, schemas, limits, and acceptance.
->
-> **FlashCLI integration.** A new ASR bundle uses `format_version: 4`. It may use either form:
->
-> - **engine mode (full contract)**: use `register_routes(app)` for `/v1/audio/transcriptions` and `/v1/audio/spec`; translations are outside this specification (see §12.2). The override takes priority over the host default and keeps the standard route's inference-slot class, so concurrent transcription requests are admitted by the host gate (`429` when the queue is full or the wait times out). The host's default `ServeEngine.transcribe` route only exposes the standard OpenAI transcription subset, not the richer contract below;
-> - **script mode**: the bundle owns the HTTP server and implements the complete contract below.
->
-> Declare `openai.audio.transcriptions` in `entry.serve.capabilities`; `/v1/audio/translations` is outside this specification (§12.2).
->
-> **Gateway passthrough.** The flashserver `/v1` gateway proxies `/v1/audio/transcriptions` (and `/v1/audio/translations` when the host exposes it) and forwards custom paths such as `/v1/audio/spec` to the model's serve endpoint. Extra multipart fields are forwarded, but the model must tolerate them. The richer model declaration lives at `/v1/audio/spec.models[]`. Custom paths that do not carry `model` in the body use `?model=<namespace/model>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
+> **Category supplement.** The generic manifest, layout, weights, runtime and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). Engine-mode host behavior (standard routes, auth, concurrency, request logging, SSE transport, error translation) is defined in [bundle_serve_protocols.md](bundle_serve_protocols.md); this page adds only ASR-specific routes, schemas, limits, and acceptance. > > **FlashCLI integration.** A new ASR bundle uses `format_version: 4`. It may use either form: > > - **engine mode (full contract)**: use `register_routes(app)` for `/v1/audio/transcriptions` and `/v1/audio/spec`; translations are outside this specification (see §12.2). The override takes priority over the host default and keeps the standard route's inference-slot class, so concurrent transcription requests are admitted by the host gate (`429` when the queue is full or the wait times out). The host's default `ServeEngine.transcribe` route only exposes the standard OpenAI transcription subset, not the richer contract below; > - **script mode**: the bundle owns the HTTP server and implements the complete contract below. > > Declare `openai.audio.transcriptions` in `entry.serve.capabilities`; `/v1/audio/translations` is outside this specification (§12.2). > > **Gateway passthrough.** The flashserver `/v1` gateway proxies `/v1/audio/transcriptions` (and `/v1/audio/translations` when the host exposes it) and forwards custom paths such as `/v1/audio/spec` to the model's serve endpoint. Extra multipart fields are forwarded, but the model must tolerate them. The richer model declaration lives at `/v1/audio/spec.models[]`. Custom paths that do not carry `model` in the body use `?model=<namespace/model>`; see [bundle_serve_protocols.md](bundle_serve_protocols.md) §1.2.
 
 ## 0. Specification Positioning
 
@@ -500,7 +491,7 @@ Rules:
    - `support: "unsupported"`;
    - `values` is an enum array and the request value is not in it.
 
-   The result is `reject` → 422 `unsupported_parameter`; `degrade` → continue processing and record in `x_gateway.degraded`.
+The result is `reject` → 422 `unsupported_parameter`; `degrade` → continue processing and record in `x_gateway.degraded`.
 4. **`strict=true`**: upgrades items that would otherwise `degrade` to 422 `unsupported_parameter`; `reject` and hard limits are unaffected.
 
 Additional notes:

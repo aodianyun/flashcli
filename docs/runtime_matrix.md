@@ -1,6 +1,6 @@
 # Runtime release matrix
 
-<p align="right"><strong>English</strong> · <a href="runtime_matrix.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](runtime_matrix.zh-CN.md)
 
 > **Internal maintainer doc** — indexed from [CONTRIBUTING.md](../CONTRIBUTING.md) and [docs/README.md](README.md).
 
@@ -21,30 +21,13 @@ How maintainers build **multi CUDA / SM native artifacts** and publish via **Fla
 
 | `groot_n17` | **120** | **cu130 only** | **3.10** *(Isaac-GR00T)* | `flash_rt_kernels`, `flash_rt_fa2` |
 
-OS / arch: **linux-x86_64**. Config: `bundles/<name>/release-matrix.env`. Existing
-bundles remain Linux-only. Shared packaging accepts Windows Python cells with OS
-segment `windows` and `.pyd` artifacts (for example `sm120-cu130-windows-x86_64-py312`),
-built on Windows with MSVC/clang-cl; a dedicated in-repo Windows bundle example/MSVC build
-flow is not planned in this delivery, while the shared helpers accept Windows cells.
+OS / arch: **linux-x86_64**. Config: `bundles/<name>/release-matrix.env`. Existing bundles remain Linux-only. Shared packaging accepts Windows Python cells with OS segment `windows` and `.pyd` artifacts (for example `sm120-cu130-windows-x86_64-py312`), built on Windows with MSVC/clang-cl; a dedicated in-repo Windows bundle example/MSVC build flow is not planned in this delivery, while the shared helpers accept Windows cells.
 
 ### AMD (ROCm) cells
 
-AMD cells use `gfx{arch}-rocm{major}{minor}-{os}-{arch}-py{PY}` (for example
-`gfx1151-rocm102-linux-x86_64-py312`; no decimal point in the ROCm tag). Native
-Linux AMD detection uses `amd-smi`/`rocminfo`; AMD WSL is not supported yet.
-New bundles declare the exact cell, or a fallback `match` with `vendor: amd`,
-`gfx`, and `rocm`. The old `match.vendor: cpu` workaround is legacy-only and
-must not be used for new bundles. The ROCm tag uses a **single-digit minor**
-(`102` means ROCm 10.2). A minor >= 10 cannot be encoded unambiguously in the
-key; pin a dotted `python_dependencies.torch.index` (for example `rocm6.11`)
-and declare the cell explicitly when that happens.
+AMD cells use `gfx{arch}-rocm{major}{minor}-{os}-{arch}-py{PY}` (for example `gfx1151-rocm102-linux-x86_64-py312`; no decimal point in the ROCm tag). Native Linux AMD detection uses `amd-smi`/`rocminfo`; AMD WSL is not supported yet. New bundles declare the exact cell, or a fallback `match` with `vendor: amd`, `gfx`, and `rocm`. The old `match.vendor: cpu` workaround is legacy-only and must not be used for new bundles. The ROCm tag uses a **single-digit minor** (`102` means ROCm 10.2). A minor >= 10 cannot be encoded unambiguously in the key; pin a dotted `python_dependencies.torch.index` (for example `rocm6.11`) and declare the cell explicitly when that happens.
 
-Packaging helper: `flashcli doctor --json --python-abi <abi>` prints the
-detected `vendor`/`accel`/`runtime_tag` and the exact `env_key` (for example
-`gfx1151-rocm102-linux-x86_64-py312`). Use that string as the runtime cell key
-so the build and runtime agree. `pack_bundle.sh --env-key-from-host` (and
-`release_bundle.sh --env-key-from-host`) call the same command with the
-bundle's `python_abi`; set `FLASHCLI_BIN` when `flashcli` is not on `PATH`.
+Packaging helper: `flashcli doctor --json --python-abi <abi>` prints the detected `vendor`/`accel`/`runtime_tag` and the exact `env_key` (for example `gfx1151-rocm102-linux-x86_64-py312`). Use that string as the runtime cell key so the build and runtime agree. `pack_bundle.sh --env-key-from-host` (and `release_bundle.sh --env-key-from-host`) call the same command with the bundle's `python_abi`; set `FLASHCLI_BIN` when `flashcli` is not on `PATH`.
 
 ## Publish layout (`dist/`)
 
@@ -72,13 +55,7 @@ Each published bundle is pinned by a **FlashHub ref** (`flashcli-bundle/<name>:<
 {module}-{FlashRT_ABI}-{build_tag}.pyd     # windows
 ```
 
-The pattern above is the recommended build-tag convention, not a runtime
-filename whitelist. The selected runtime directory is discovered by extension
-(`*.so` on Unix, `*.pyd` on Windows); the Python import name is the leading
-identifier before the first `.` or `-`, so CPython ABI-tagged names such as
-`flash_rt_kernels.cp312-win_amd64.pyd` are valid too; the logical name must
-still start with `flash_rt` (native-only helper libraries belong under `substrate/`). See
-[bundle_publish_standard.md](bundle_publish_standard.md) §5.3.
+The pattern above is the recommended build-tag convention, not a runtime filename whitelist. The selected runtime directory is discovered by extension (`*.so` on Unix, `*.pyd` on Windows); the Python import name is the leading identifier before the first `.` or `-`, so CPython ABI-tagged names such as `flash_rt_kernels.cp312-win_amd64.pyd` are valid too; the logical name must still start with `flash_rt` (native-only helper libraries belong under `substrate/`). See [bundle_publish_standard.md](bundle_publish_standard.md) §5.3.
 
 ### FlashHub publish
 

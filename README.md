@@ -1,6 +1,6 @@
 # flashcli
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 **Production CLI for shipping [FlashRT](https://github.com/flashrt-project/FlashRT) inference.**
 
@@ -43,8 +43,7 @@ Full history: `git log`.
 
 ### Install the host (`flashcli`)
 
-The standalone CLI installer uses one URL and selects the native script by
-platform (the company Nginx endpoint serves `install.ps1` / `install.sh`):
+The standalone CLI installer uses one URL and selects the native script by platform (the company Nginx endpoint serves `install.ps1` / `install.sh`):
 
 Default (global sources):
 
@@ -70,29 +69,11 @@ $env:FLASHCLI_USE_MIRROR='1'; irm https://cli.flashhub.top/flashcli/install | ie
 curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
 ```
 
-The Windows command enables mirror mode in the current PowerShell session before
-running the same unified installer URL. The installer prefers Gitee for release
-assets, then persists `mirror.env` in the install root so
-later downloads (pip, Hugging Face, GitHub tools, releases) use domestic
-mirrors. Do not pass `-Mirror`/`--mirror` with the default commands; the flags
-are not needed for the default global sources.
+The Windows command enables mirror mode in the current PowerShell session before running the same unified installer URL. The installer prefers Gitee for release assets, then persists `mirror.env` in the install root so later downloads (pip, Hugging Face, GitHub tools, releases) use domestic mirrors. Do not pass `-Mirror`/`--mirror` with the default commands; the flags are not needed for the default global sources.
 
-It downloads `flashcli-<os>-<arch>`, the versioned `flashcli_bundle-*.whl`, and
-`sha256sums.txt`, verifies sha256, and installs one root directory: `<root>/bin`
-holds the binary, wheel, and standalone marker while model data lives under the
-same root. Defaults are `%LOCALAPPDATA%\flashcli` on Windows and `~/.flashcli`
-on Linux. `-InstallDir`/`-HomeDir` (Windows) and `--dir`/`--home` (Linux) are
-optional. Only the standalone CLI is added to PATH. Use `flashcli uninstall` to
-remove the program (keeping data) or `flashcli purge` to remove program and
-data; both ask for interactive confirmation by default, and `-y`/`--yes` skips
-the prompt for non-interactive use. `-Mirror`/`--mirror` selects the Gitee
-mirror; Linux also keeps `--from-source`.
-Legacy releases without a wheel fall back to the previous `install.env` git
-source.
+It downloads `flashcli-<os>-<arch>`, the versioned `flashcli_bundle-*.whl`, and `sha256sums.txt`, verifies sha256, and installs one root directory: `<root>/bin` holds the binary, wheel, and standalone marker while model data lives under the same root. Defaults are `%LOCALAPPDATA%\flashcli` on Windows and `~/.flashcli` on Linux. `-InstallDir`/`-HomeDir` (Windows) and `--dir`/`--home` (Linux) are optional. Only the standalone CLI is added to PATH. Use `flashcli uninstall` to remove the program (keeping data) or `flashcli purge` to remove program and data; both ask for interactive confirmation by default, and `-y`/`--yes` skips the prompt for non-interactive use. `-Mirror`/`--mirror` selects the Gitee mirror; Linux also keeps `--from-source`. Legacy releases without a wheel fall back to the previous `install.env` git source.
 
-The standalone CLI is independent of flashserver/desktop packages, which no
-longer ship a `flashcli` command. For the older Linux reachability wrapper see
-`auto_install.sh`; new installs should use the unified URL above.
+The standalone CLI is independent of flashserver/desktop packages, which no longer ship a `flashcli` command. For the older Linux reachability wrapper see `auto_install.sh`; new installs should use the unified URL above.
 
 **From source (developers)**
 
@@ -101,9 +82,7 @@ git clone https://github.com/aodianyun/flashcli.git && cd flashcli
 bash scripts/build_go.sh
 ```
 
-Build targets, tests, and packaging: [CONTRIBUTING.md](CONTRIBUTING.md#binaries-and-the-desktop-client).
-The host is a static Go binary (no Python host); bundle venvs still get
-`flashcli-bundle[infer]` on demand (source: [flashcli-bundle/](flashcli-bundle/)).
+Build targets, tests, and packaging: [CONTRIBUTING.md](CONTRIBUTING.md#binaries-and-the-desktop-client). The host is a static Go binary (no Python host); bundle venvs still get `flashcli-bundle[infer]` on demand (source: [flashcli-bundle/](flashcli-bundle/)).
 
 ### Preflight
 
@@ -126,8 +105,7 @@ curl -N http://127.0.0.1:8000/v1/chat/completions \
 
 First run syncs the FlashHub runtime, creates the bundle venv, installs the torch stack, and pulls weights. The host records the expected weight file set before downloading, resumes interrupted downloads, and verifies it offline on later runs. Model-specific flags, defaults, and examples are in each bundle [README](bundles/README.md).
 
-**Local dev bundle** (rebuilt from FlashRT, not FlashHub) — build steps are in
-[bundles/README.md](bundles/README.md) and each bundle's `BUILD.md`:
+**Local dev bundle** (rebuilt from FlashRT, not FlashHub) — build steps are in [bundles/README.md](bundles/README.md) and each bundle's `BUILD.md`:
 
 ```bash
 flashcli run bundles/pi05_libero --prompt "pick up the red block"
@@ -135,21 +113,16 @@ flashcli run bundles/pi05_libero --prompt "pick up the red block"
 
 ### Local server (`flashserver`)
 
-Run models as a resident local service with a browser console, HTTP API, and a
-Windows/Linux desktop client:
+Run models as a resident local service with a browser console, HTTP API, and a Windows/Linux desktop client:
 
 ```text
 flashcli-desktop-setup-windows-amd64.exe    Windows desktop + shared runtime
 flashcli-desktop-linux-amd64.deb            Linux desktop + shared runtime
 ```
 
-Third-party applications can embed the shared runtime with the
-`flashserver-embed-*` packages. See [docs/release_assets.md](docs/release_assets.md).
+Third-party applications can embed the shared runtime with the `flashserver-embed-*` packages. See [docs/release_assets.md](docs/release_assets.md).
 
-Then open `http://localhost:8790/`. Overview: [docs/flashserver.md](docs/flashserver.md) ·
-install/ops: [docs/flashserver_install.md](docs/flashserver_install.md) ·
-desktop client: [docs/flashserver_desktop.md](docs/flashserver_desktop.md) ·
-API: [docs/flashserver_api.md](docs/flashserver_api.md).
+Then open `http://localhost:8790/`. Overview: [docs/flashserver.md](docs/flashserver.md) · install/ops: [docs/flashserver_install.md](docs/flashserver_install.md) · desktop client: [docs/flashserver_desktop.md](docs/flashserver_desktop.md) · API: [docs/flashserver_api.md](docs/flashserver_api.md).
 
 ---
 

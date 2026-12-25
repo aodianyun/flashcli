@@ -1,6 +1,6 @@
 # flashcli Model Bundle 发布标准（format_version 4）
 
-<p align="right"><a href="bundle_publish_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_publish_standard.md) · **简体中文**
 
 面向 **第三方 Bundle 构建方** 的对外规范：发布到 FlashHub 时 **必须** 满足的目录结构、`flashcli-bundle.json` 字段、entry 约定、构建溯源与 native 制品命名。
 
@@ -60,19 +60,12 @@
 
 ### 1.2 共享运行时中的本地路径
 
-部分 bundle 允许以**服务端本地路径**作为本地执行的便利形式（例如
-`audio_path`、`output_directory`，或本地图片路径选项）。在 flashserver 共享
-运行时中，daemon 以独立服务账户运行，因此这些路径只能访问登录用户通过桌面
-「设置 → 数据访问」授权的目录；其他机器上的客户端没有共享文件系统。
+部分 bundle 允许以**服务端本地路径**作为本地执行的便利形式（例如 `audio_path`、`output_directory`，或本地图片路径选项）。在 flashserver 共享运行时中，daemon 以独立服务账户运行，因此这些路径只能访问登录用户通过桌面「设置 → 数据访问」授权的目录；其他机器上的客户端没有共享文件系统。
 
-- 接受本地路径的 bundle 必须同时支持上传（multipart、base64 或 data URL）
-  或 `http(s)` URL；共享部署下应默认关闭本地路径，或要求显式配置根目录。
-- 写入服务端本地目录的产物必须通过下载路由暴露，或内联返回；只返回主机路径
-  的响应对远程客户端不可用。
-- bundle 不负责管理 ACL：桌面端把所选目录的读（或读写）权限授予服务账户，
-  bundle 只读写 host 暴露的路径。
-- 分类规范保留各自的选项名、默认值与错误码；本节是适用于所有分类的共享部署
-  规则。
+- 接受本地路径的 bundle 必须同时支持上传（multipart、base64 或 data URL）或 `http(s)` URL；共享部署下应默认关闭本地路径，或要求显式配置根目录。
+- 写入服务端本地目录的产物必须通过下载路由暴露，或内联返回；只返回主机路径的响应对远程客户端不可用。
+- bundle 不负责管理 ACL：桌面端把所选目录的读（或读写）权限授予服务账户，bundle 只读写 host 暴露的路径。
+- 分类规范保留各自的选项名、默认值与错误码；本节是适用于所有分类的共享部署规则。
 
 ---
 
@@ -342,8 +335,7 @@ AMD bundle 如果 import torch，必须显式设置 ROCm `index`（或完整 whe
 
 ### 3.4.1 `defaults.system`（可选）
 
-声明 bundle entry 启动前需要的宿主能力。仅 v4 bundle 可以使用；host 会根据当前
-操作系统把固定 capability token 映射到系统包。
+声明 bundle entry 启动前需要的宿主能力。仅 v4 bundle 可以使用；host 会根据当前操作系统把固定 capability token 映射到系统包。
 
 ```json
 "system": {
@@ -365,13 +357,11 @@ AMD bundle 如果 import torch，必须显式设置 ROCm `index`（或完整 whe
 - 不支持 `system.optional`。
 - bundle 不得提供任意包名或安装命令。
 - `flashcli models show <ref>` 只显示状态，不安装。
-- `run` / `serve` 在 bundle 上下文检查；缺失时给出系统包映射，或在 root 且
-  `FLASHCLI_AUTO_INSTALL_SYSTEM` 允许时自动安装。
+- `run` / `serve` 在 bundle 上下文检查；缺失时给出系统包映射，或在 root 且 `FLASHCLI_AUTO_INSTALL_SYSTEM` 允许时自动安装。
 
 ### 3.4.2 `defaults.resources`（flashserver 准入）
 
-声明与模型无关的资源需求，供 `flashserver` placement 使用。bundle 不选择设备、
-GPU id、`CUDA_VISIBLE_DEVICES` 或 placement 策略，这些由 host 决定。
+声明与模型无关的资源需求，供 `flashserver` placement 使用。bundle 不选择设备、GPU id、`CUDA_VISIBLE_DEVICES` 或 placement 策略，这些由 host 决定。
 
 ```json
 "resources": {
@@ -381,18 +371,12 @@ GPU id、`CUDA_VISIBLE_DEVICES` 或 placement 策略，这些由 host 决定。
 }
 ```
 
-- `min_vram_mib` — **每张 GPU** 需要的空闲显存（MiB）。按实测峰值填写；host 会额外
-  预留较小的 `vram_headroom_mib` 余量（默认 512 MiB）。声明了 `resources` 块即进入严格
-  校验：GPU runtime 必须包含 `min_vram_mib`，否则 `bundle validate` 失败。没有
-  `resources` 块的 legacy bundle 只产生警告，并按保守的 6144 MiB placement 下限继续运行。
+- `min_vram_mib` — **每张 GPU** 需要的空闲显存（MiB）。按实测峰值填写；host 会额外预留较小的 `vram_headroom_mib` 余量（默认 512 MiB）。声明了 `resources` 块即进入严格校验：GPU runtime 必须包含 `min_vram_mib`，否则 `bundle validate` 失败。没有 `resources` 块的 legacy bundle 只产生警告，并按保守的 6144 MiB placement 下限继续运行。
 - `gpu_count` — 可选，默认 `1`。一个模型跨多少张 GPU；调度器按全有或全无预留。
-- `min_ram_mib` — 可选，仅 CPU runtime。CPU placement 需要的空闲内存。只有不存在
-  兼容 GPU runtime 时才使用 CPU。
-- 只允许这三个字段。设备 id、placement 提示、策略或任何其他字段都会使
-  `bundle validate` 失败。
+- `min_ram_mib` — 可选，仅 CPU runtime。CPU placement 需要的空闲内存。只有不存在兼容 GPU runtime 时才使用 CPU。
+- 只允许这三个字段。设备 id、placement 提示、策略或任何其他字段都会使 `bundle validate` 失败。
 - v4 environment overlay 可以覆盖该块。
-- `resource_exhausted` 与 `no_compatible_runtime` 返回 `503`/`409` 准入语义；见
-  [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
+- `resource_exhausted` 与 `no_compatible_runtime` 返回 `503`/`409` 准入语义；见 [flashserver_gateway_scheduler_spec.zh-CN.md](flashserver_gateway_scheduler_spec.zh-CN.md)。
 
 ### 3.4.3 `defaults.runtime_cache`（条件）
 
@@ -416,7 +400,7 @@ GPU id、`CUDA_VISIBLE_DEVICES` 或 placement 策略，这些由 host 决定。
   - 持久化 job 存储或 job 元数据（例如 `job.json`、`output.mp4`、`audio.wav`）——它们属于各分类规范配置的输出/job-store 目录（音频/音乐见 [bundle_audio_standard.zh-CN.md](bundle_audio_standard.zh-CN.md) §10.2 与 [bundle_music_standard.zh-CN.md](bundle_music_standard.zh-CN.md) §6；视频见 [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md) §10.2）；图像和 OCR 输出内联返回，绝不缓存；
   - 用户上传、日志、密钥、下载的模型权重或 bundle 源文件。
 
-  删除 `FLASHCLI_CACHE_DIR` 绝不能丢失用户数据、生成结果或持久化的 API 状态。
+删除 `FLASHCLI_CACHE_DIR` 绝不能丢失用户数据、生成结果或持久化的 API 状态。
 - bundle 拥有**全部**缓存内部逻辑：目录布局、entry key、schema/版本、锁、原子暂存/提交、marker、校验、旧条目清理，以及所有预处理（量化/校准/转换等）。host 不读取或修改内部文件。
 - host 在 pull/preload/run/serve 准入时计算当前派生大小与 `needed = max(0, capacity_bytes - current_bytes)`，要求缓存父目录至少有 `needed` 的空闲空间。实际大小超过 `capacity_bytes` 只产生警告/状态（`over_capacity`）：host 绝不因超预算拒绝下一次运行/预加载，也绝不自动删除或做 LRU 淘汰。
 - bundle 只应在 `FLASHCLI_CACHE_DIR` 内写入/删除；缺少 `FLASHCLI_CACHE_DIR` 表示旧 host 不支持持久缓存，除明确要求新版 host 外应继续无缓存运行。

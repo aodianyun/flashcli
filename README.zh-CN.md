@@ -1,6 +1,6 @@
 # flashcli
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 **用于分发与运行 [FlashRT](https://github.com/flashrt-project/FlashRT) 推理的生产级 CLI。**
 
@@ -69,23 +69,11 @@ $env:FLASHCLI_USE_MIRROR='1'; irm https://cli.flashhub.top/flashcli/install | ie
 curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
 ```
 
-Windows 命令先在当前 PowerShell 会话开启镜像模式，再执行同一个统一安装 URL；
-安装器优先从 Gitee 下载 release 资产，并在安装根目录写入 `mirror.env`，让后续下载（pip、Hugging Face、GitHub 工具与
-release）使用国内镜像。使用默认命令时不要传 `-Mirror`/`--mirror`，默认源不需要
-这两个参数。
+Windows 命令先在当前 PowerShell 会话开启镜像模式，再执行同一个统一安装 URL；安装器优先从 Gitee 下载 release 资产，并在安装根目录写入 `mirror.env`，让后续下载（pip、Hugging Face、GitHub 工具与 release）使用国内镜像。使用默认命令时不要传 `-Mirror`/`--mirror`，默认源不需要这两个参数。
 
-脚本下载 `flashcli-<os>-<arch>`、带版本的 `flashcli_bundle-*.whl` 和
-`sha256sums.txt`，校验 sha256 后安装到单一根目录：`<root>/bin` 放二进制、wheel
-和独立安装标记，模型数据也在同一根目录下。Windows 默认根目录
-`%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`；可用
-`-InstallDir`/`-HomeDir`（Windows）或 `--dir`/`--home`（Linux）覆盖。只有独立 CLI
-会加入 PATH。`flashcli uninstall` 删除程序、保留数据；`flashcli purge` 同时删除
-程序与数据。两者默认都会交互式确认；非交互场景用 `-y`/`--yes` 跳过确认。
-`-Mirror`/`--mirror` 选择 Gitee 镜像；Linux 仍保留 `--from-source`。没有 wheel
-的旧 release 回退旧的 `install.env` git 源。
+脚本下载 `flashcli-<os>-<arch>`、带版本的 `flashcli_bundle-*.whl` 和 `sha256sums.txt`，校验 sha256 后安装到单一根目录：`<root>/bin` 放二进制、wheel 和独立安装标记，模型数据也在同一根目录下。Windows 默认根目录 `%LOCALAPPDATA%\flashcli`，Linux 默认 `~/.flashcli`；可用 `-InstallDir`/`-HomeDir`（Windows）或 `--dir`/`--home`（Linux）覆盖。只有独立 CLI 会加入 PATH。`flashcli uninstall` 删除程序、保留数据；`flashcli purge` 同时删除程序与数据。两者默认都会交互式确认；非交互场景用 `-y`/`--yes` 跳过确认。`-Mirror`/`--mirror` 选择 Gitee 镜像；Linux 仍保留 `--from-source`。没有 wheel 的旧 release 回退旧的 `install.env` git 源。
 
-独立 CLI 与 flashserver/desktop 安装包完全独立；后者不再附带 `flashcli` 命令。
-旧的 Linux 可达性包装 `auto_install.sh` 仅作兼容保留，新安装请使用上面的统一 URL。
+独立 CLI 与 flashserver/desktop 安装包完全独立；后者不再附带 `flashcli` 命令。旧的 Linux 可达性包装 `auto_install.sh` 仅作兼容保留，新安装请使用上面的统一 URL。
 
 **源码构建（开发）**
 
@@ -94,9 +82,7 @@ git clone https://github.com/aodianyun/flashcli.git && cd flashcli
 bash scripts/build_go.sh
 ```
 
-构建目标、测试与打包见 [CONTRIBUTING.md](CONTRIBUTING.md#binaries-and-the-desktop-client)。
-host 是静态 Go 二进制（无 Python host）；bundle venv 仍按需安装
-`flashcli-bundle[infer]`（源码：[flashcli-bundle/](flashcli-bundle/)）。
+构建目标、测试与打包见 [CONTRIBUTING.md](CONTRIBUTING.md#binaries-and-the-desktop-client)。host 是静态 Go 二进制（无 Python host）；bundle venv 仍按需安装 `flashcli-bundle[infer]`（源码：[flashcli-bundle/](flashcli-bundle/)）。
 
 ### 预检
 
@@ -119,8 +105,7 @@ curl -N http://127.0.0.1:8000/v1/chat/completions \
 
 首次运行会同步 FlashHub runtime、创建 bundle venv、安装 torch 栈并拉取权重。各模型的专属参数、默认值与示例见各 bundle [README](bundles/README.zh-CN.md)。
 
-**本地开发 bundle**（从 FlashRT 重建，非 FlashHub）——构建步骤见
-[bundles/README.zh-CN.md](bundles/README.zh-CN.md) 及各 bundle 的 `BUILD.md`：
+**本地开发 bundle**（从 FlashRT 重建，非 FlashHub）——构建步骤见 [bundles/README.zh-CN.md](bundles/README.zh-CN.md) 及各 bundle 的 `BUILD.md`：
 
 ```bash
 flashcli run bundles/pi05_libero --prompt "pick up the red block"
@@ -135,13 +120,9 @@ flashcli-desktop-setup-windows-amd64.exe    Windows 桌面端 + 共享运行时
 flashcli-desktop-linux-amd64.deb            Linux 桌面端 + 共享运行时
 ```
 
-第三方应用可用 `flashserver-embed-*` 包内嵌共享运行时。详见
-[docs/release_assets.zh-CN.md](docs/release_assets.zh-CN.md)。
+第三方应用可用 `flashserver-embed-*` 包内嵌共享运行时。详见 [docs/release_assets.zh-CN.md](docs/release_assets.zh-CN.md)。
 
-然后打开 `http://localhost:8790/`。概述：[docs/flashserver.zh-CN.md](docs/flashserver.zh-CN.md) ·
-安装运维：[docs/flashserver_install.zh-CN.md](docs/flashserver_install.zh-CN.md) ·
-桌面客户端：[docs/flashserver_desktop.zh-CN.md](docs/flashserver_desktop.zh-CN.md) ·
-API：[docs/flashserver_api.zh-CN.md](docs/flashserver_api.zh-CN.md)。
+然后打开 `http://localhost:8790/`。概述：[docs/flashserver.zh-CN.md](docs/flashserver.zh-CN.md) · 安装运维：[docs/flashserver_install.zh-CN.md](docs/flashserver_install.zh-CN.md) · 桌面客户端：[docs/flashserver_desktop.zh-CN.md](docs/flashserver_desktop.zh-CN.md) · API：[docs/flashserver_api.zh-CN.md](docs/flashserver_api.zh-CN.md)。
 
 ---
 

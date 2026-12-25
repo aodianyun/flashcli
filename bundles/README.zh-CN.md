@@ -1,6 +1,6 @@
 # Model Bundles
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 本仓库内的 bundle **源码**。已发布制品见 **[FlashHub](https://flashhub.top)**。
 

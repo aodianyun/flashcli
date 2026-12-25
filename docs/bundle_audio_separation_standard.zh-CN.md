@@ -1,14 +1,8 @@
 # 音频分离 Bundle 分类规范（`POST /v1/audio/separations`）
 
-<p align="right"><a href="bundle_audio_separation_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_audio_separation_standard.md) · **简体中文**
 
-> **分类补充规范。** 通用 manifest、目录布局、entry、运行时、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（英文版：[bundle_publish_standard.md](bundle_publish_standard.md)）为准。本页只补充音频分离服务特有的要求，不重复这些规则。
->
-> **由宿主负责的服务行为。** engine 模式下标准路由、鉴权、推理槽位并发、请求日志、SSE 传输与协议错误转换均由宿主负责，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（英文版：[bundle_serve_protocols.md](bundle_serve_protocols.md)）。本页不重新定义这些行为。
->
-> **网关模型选择。** 直连 `flashcli serve` 时一个部署就是一个模型，因此请求不带 `model` 字段。多模型 flashserver `/v1` 网关对自定义路径使用查询选择器：`POST /v1/audio/separations?model=<namespace/name:version>`。网关解析常驻模型后**在转发前移除该查询参数**，路径与请求体原样转发。请求体契约不会新增 `model` 字段，响应中也不包含该字段。
->
-> **分类边界（强制）。** 任何从输入音频中分离出一部分声音的模型都属于音频分离分类——无论音频内容是音乐还是其他：对话人声/环境声、音乐人声/伴奏、语音/背景音乐等。这类 bundle 必须提供 `POST /v1/audio/separations`，并统一使用默认的 `voice` / `ambience` 两条分轨。人声分轨包含歌声（如音乐人声分离模型）是正常场景，**不是**省略该路由或声称不满足 `voice`/`ambience` 语义的理由。
+> **分类补充规范。** 通用 manifest、目录布局、entry、运行时、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（英文版：[bundle_publish_standard.md](bundle_publish_standard.md)）为准。本页只补充音频分离服务特有的要求，不重复这些规则。> > **由宿主负责的服务行为。** engine 模式下标准路由、鉴权、推理槽位并发、请求日志、SSE 传输与协议错误转换均由宿主负责，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)（英文版：[bundle_serve_protocols.md](bundle_serve_protocols.md)）。本页不重新定义这些行为。> > **网关模型选择。** 直连 `flashcli serve` 时一个部署就是一个模型，因此请求不带 `model` 字段。多模型 flashserver `/v1` 网关对自定义路径使用查询选择器：`POST /v1/audio/separations?model=<namespace/name:version>`。网关解析常驻模型后**在转发前移除该查询参数**，路径与请求体原样转发。请求体契约不会新增 `model` 字段，响应中也不包含该字段。> > **分类边界（强制）。** 任何从输入音频中分离出一部分声音的模型都属于音频分离分类——无论音频内容是音乐还是其他：对话人声/环境声、音乐人声/伴奏、语音/背景音乐等。这类 bundle 必须提供 `POST /v1/audio/separations`，并统一使用默认的 `voice` / `ambience` 两条分轨。人声分轨包含歌声（如音乐人声分离模型）是正常场景，**不是**省略该路由或声称不满足 `voice`/`ambience` 语义的理由。
 
 本规范定义音频分离 bundle 的调用契约：将输入录音分离为**人声**（`voice`）与**其余所有声音**（`ambience`）的模型。音频分离覆盖所有从音频中分离出一部分声音的场景（包括对话人声与环境声、音乐人声与伴奏等）。内容覆盖 `POST /v1/audio/separations` 的线格式、音轨语义、响应/错误结构、执行要求与安全限制。
 

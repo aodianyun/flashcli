@@ -1,6 +1,6 @@
 # 设备身份与模型映射
 
-<p align="right"><a href="device_identity_spec.md">English</a> · <strong>简体中文</strong></p>
+[English](device_identity_spec.md) · **简体中文**
 
 本文定义 flashserver 内部使用的 FlashHub 设备身份，以及对外模型 ID 的映射规则。设备身份不会发送给 FlashHub 客户端；本机 desktop 可通过仅 loopback 可访问的 `GET /api/v1/device-info` 诊断接口读取。
 
@@ -73,9 +73,7 @@ device_id = "flc_" + hex(SHA-256(
 
 ID 为 36 字符（`flc_` + 32 hex），满足 FlashHub 的 `^[A-Za-z0-9_-]{8,64}$`。
 
-flashserver 在进程启动时解析一次 ID 并在该进程内缓存；硬件事实变化后需重启
-daemon。Windows 管理的 WSL 使用注入 service 环境的 ID，更换 GPU 或主机硬件后
-需重新运行 setup 刷新该值。
+flashserver 在进程启动时解析一次 ID 并在该进程内缓存；硬件事实变化后需重启 daemon。Windows 管理的 WSL 使用注入 service 环境的 ID，更换 GPU 或主机硬件后需重新运行 setup 刷新该值。
 
 ## 3. 输入优先级
 
@@ -119,15 +117,11 @@ Windows installer/launcher
      FLASHCLI_HARDWARE_{VENDOR,MODEL,SERIAL}
 ```
 
-在独立 GPU 路径上，GPU 分量与 WSL 上报的规范化 runtime cell key 一致
-（`sm<cap>-cu<tag>-linux-<arch>`）；当两边能读到同一 host UUID 与 GPU UUID 集合时，哈希输入与直连 WSL 相同。Windows setup 与原生 flashserver 使用同一套共享主机事实装配（目标指向 Linux runtime cell）：传入 host UUID、CPU 型号、Linux runtime GPU key、物理 GPU UUID 和集成 GPU 标志。仅 CPU 的 WSL 主机中，Windows 使用 `PROCESSOR_IDENTIFIER` / Win32 处理器名称，Linux 使用 `/proc/cpuinfo`，因此 Windows 注入 ID 可能与 WSL 本地派生 ID 不同；有注入值时以注入值为准。
+在独立 GPU 路径上，GPU 分量与 WSL 上报的规范化 runtime cell key 一致（`sm<cap>-cu<tag>-linux-<arch>`）；当两边能读到同一 host UUID 与 GPU UUID 集合时，哈希输入与直连 WSL 相同。Windows setup 与原生 flashserver 使用同一套共享主机事实装配（目标指向 Linux runtime cell）：传入 host UUID、CPU 型号、Linux runtime GPU key、物理 GPU UUID 和集成 GPU 标志。仅 CPU 的 WSL 主机中，Windows 使用 `PROCESSOR_IDENTIFIER` / Win32 处理器名称，Linux 使用 `/proc/cpuinfo`，因此 Windows 注入 ID 可能与 WSL 本地派生 ID 不同；有注入值时以注入值为准。
 
-WSL 自身的 `/sys/class/dmi/id/*` 是虚拟机 DMI，不是 Windows 主机。Linux 侧优先使用注入的
-`FLASHCLI_HARDWARE_*`；直连 WSL/原生 Linux 才读取本机 DMI。
+WSL 自身的 `/sys/class/dmi/id/*` 是虚拟机 DMI，不是 Windows 主机。Linux 侧优先使用注入的 `FLASHCLI_HARDWARE_*`；直连 WSL/原生 Linux 才读取本机 DMI。
 
-flashserver 直接使用注入值，不再重算。删除并重装 WSL 发行版后 ID 不变。该 ID 是
-service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需重新运行 setup，让注入
-值跟随新事实；无法推导时 unit 不写该变量，由 WSL 本地推导。
+flashserver 直接使用注入值，不再重算。删除并重装 WSL 发行版后 ID 不变。该 ID 是 service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需重新运行 setup，让注入值跟随新事实；无法推导时 unit 不写该变量，由 WSL 本地推导。
 
 ## 7. 直连 WSL（无 desktop）
 
@@ -139,8 +133,7 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 - 每次跳过的上报都会带原因写日志（catalog 未配置，或无法解析设备身份），不会被静默丢弃。失败的 PUT 在首次尝试后最多重试 3 次（共 4 次尝试），采用 1s、2s、4s 指数退避；每次尝试仍受 `PutDevice` 自身的 8s 超时约束。若生效的 `license_code` 已变化（新设置已经触发自己的上报）或上下文被取消，等待中的重试会放弃。最终失败会记录尝试次数；上报不阻塞网关，也不会让设置 PATCH 失败。
 - `license_code` 的生效优先级：运行时设置覆盖（通过 `PATCH /api/v1/settings` 的 `flashhub.license_code`，桌面设置也使用它）> flashserver 配置的 `license_code`（由 `flashserver --license-code` 或 `flashserver-setup --license-code` 写入）> `FLASHCLI_LICENSE_CODE`。运行时覆盖保存在 `$FLASHCLI_HOME/flashserver/settings.json`（权限 0600），保存后触发一次异步重新上报；PATCH 在上传结束前就返回，因此上传失败只能在 flashserver 日志中看到。空字符串会显式清除并遮蔽配置/环境变量值。只发送 `license_code` 字段（不发送旧的 `license` 字段）；空值会去除空白后省略。未提供新码时，repair/升级会保留配置中已有的值。`GET /api/v1/settings` 只返回 `flashhub.license_code_set` 和 `license_code_masked`；完整 License 仍只出现在仅 loopback 可访问的设备信息载荷中。
 - GPU 探测拿不到真实型号时，不把内部占位值 `unknown` 作为 `gpu_model` 上报；仍可通过 `license_code` 或 `hardware` 绑定。
-- 目录：`GET /api/v1/models/{namespace}/{model}?device_id=<id>`（可再加 `version`/`repo`）；无 ID 时不带该参数。
-  FlashHub 返回设备未绑定（`organization_id: 0`）时模型列表为空，不回退到公共目录。
+- 目录：`GET /api/v1/models/{namespace}/{model}?device_id=<id>`（可再加 `version`/`repo`）；无 ID 时不带该参数。FlashHub 返回设备未绑定（`organization_id: 0`）时模型列表为空，不回退到公共目录。
 - 上报是异步的；成功、跳过、重试、放弃和最终失败都会写日志，上报失败不阻塞网关。
 - 错误/日志里的 FlashHub URL 会脱敏内部 `device_id`（`device_id=redacted`、`/devices/redacted`）；推理响应永不返回。只有仅 loopback 可访问的 `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回 `device_id` 以及完整的 device-report 载荷（含可选的 License 码和 DMI 硬件字段）。
 - device_id 变化时清空模型 alias 缓存。
@@ -158,35 +151,21 @@ service 环境值，不是 device_id 文件。更换 GPU 或主机硬件后需�
 | 上游不可用 | `503 catalog_unavailable` |
 | 完整 bundle ref | 拒绝；bundle ref 只在内部使用 |
 
-响应 `model` 回显请求的 model id。解析后的 bundle ref 用于 cache、scheduler、resident、
-lease 和 preload；它不能作为输入，也不会出现在响应头中。模型列表 payload
-（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）只以展示字段 `bundle_ref` 暴露。
+响应 `model` 回显请求的 model id。解析后的 bundle ref 用于 cache、scheduler、resident、lease 和 preload；它不能作为输入，也不会出现在响应头中。模型列表 payload（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）只以展示字段 `bundle_ref` 暴露。
 
-本地映射为 `(model_name, model_version, device_tag) -> bundle_ref`。不带版本的请求取
-latest，带版本为精确匹配；`/api/v1/models` 每个身份返回一行规范化的
-`namespace/model:version`。`repo`/`X-Flashcli-Repo` 是显式高级操作的解析 hint，绝不
-产生同一身份的第二个映射；桌面正常预加载/重新同步不发送。
+本地映射为 `(model_name, model_version, device_tag) -> bundle_ref`。不带版本的请求取 latest，带版本为精确匹配；`/api/v1/models` 每个身份返回一行规范化的 `namespace/model:version`。`repo`/`X-Flashcli-Repo` 是显式高级操作的解析 hint，绝不产生同一身份的第二个映射；桌面正常预加载/重新同步不发送。
 
 ## 10. 缓存
 
-网关与应用安装共用同一个解析器和 alias 缓存：`$FLASHCLI_HOME/flashserver/model-aliases.json`。只有 flashserver 解析 model id，因此只有 daemon 推导 `device_id`（或使用 `FLASHCLI_DEVICE_ID`）并限定缓存作用域；拿不到 device id 时禁用缓存，而不是复用没有设备作用域的条目。CLI 基于 bundle ref、不解析 model id，也不读写该缓存。alias 缓存不是设备身份，可安全删除；它只存不可逆的 device tag，不存 device_id。缓存 key 为规范化 model name + version + device tag；repo hint 只用于诊断，不参与 key；device_id 变化时失效。没有 device tag 的旧 alias 文件会被接受一次，并在下次保存时写入当前 tag；不同且非空的 tag 仍会使其失效。别名会跨重启保留；`namespace/model` 会一直解析到已存储的
-bundle ref，直到显式 `refresh=true`（桌面重新同步选项）、device_id 变化、删除别名文件，或卸载/清理对应缓存 ref（两者都会清掉指向被删 ref 的别名）。一个 model version 只有一个 active bundle ref；`GET /api/v1/models` 每个 `(model_name, version)` 返回一行规范化结果；clean 带版本只删该版本，不带版本删该 model 的所有版本；resync 可以替换同一身份的 ref。列表按当前 device tag 过滤；没有 tag 的旧 marker 视为当前设备，其他 device 的缓存会保留在磁盘上，直到按 model id 清理。
+网关与应用安装共用同一个解析器和 alias 缓存：`$FLASHCLI_HOME/flashserver/model-aliases.json`。只有 flashserver 解析 model id，因此只有 daemon 推导 `device_id`（或使用 `FLASHCLI_DEVICE_ID`）并限定缓存作用域；拿不到 device id 时禁用缓存，而不是复用没有设备作用域的条目。CLI 基于 bundle ref、不解析 model id，也不读写该缓存。alias 缓存不是设备身份，可安全删除；它只存不可逆的 device tag，不存 device_id。缓存 key 为规范化 model name + version + device tag；repo hint 只用于诊断，不参与 key；device_id 变化时失效。没有 device tag 的旧 alias 文件会被接受一次，并在下次保存时写入当前 tag；不同且非空的 tag 仍会使其失效。别名会跨重启保留；`namespace/model` 会一直解析到已存储的 bundle ref，直到显式 `refresh=true`（桌面重新同步选项）、device_id 变化、删除别名文件，或卸载/清理对应缓存 ref（两者都会清掉指向被删 ref 的别名）。一个 model version 只有一个 active bundle ref；`GET /api/v1/models` 每个 `(model_name, version)` 返回一行规范化结果；clean 带版本只删该版本，不带版本删该 model 的所有版本；resync 可以替换同一身份的 ref。列表按当前 device tag 过滤；没有 tag 的旧 marker 视为当前设备，其他 device 的缓存会保留在磁盘上，直到按 model id 清理。
 
 ## 11. 从旧版本升级
 
-flashcli/flashserver 升级不会重新下载或让现有缓存整体过期。`bundles/`、`models/`、
-`runtimes/` 原地保留，按需惰性规范化：
+flashcli/flashserver 升级不会重新下载或让现有缓存整体过期。`bundles/`、`models/`、`runtimes/` 原地保留，按需惰性规范化：
 
 - 当前版本写入的 marker（`model_name`、`model_version`、`device_tag`）直接使用，离线也可用。
-- 缺少这些字段的旧 marker 会从记录的 `model_id`/`model_ids` 或 alias 缓存规范化，随后
-  列出并复用，不触发网络下载；下一次成功 pull 会重写 marker。
-- 无法识别的旧 marker 不会伪装成模型行；它进入 `stale_models` 存储 rollup，并由
-  `cache clean`/`stale_models`、`flashcli bundle clean --all` 或 orphan 清理删除。
-- 其他 device tag 的缓存对当前设备隐藏，计入 `stale_models`，并由同一缓存清理目标删除；
-  仍被当前设备引用的共享资产保留。派生运行时缓存（`models/derived/`）不会被共享缓存
-  clean 删除；它们可由模型 clean、定向 `bundle clean --runtime-cache` / API
-  `parts: ["runtime_cache"]` 或 `bundle clean --all` 清理；`flashcli bundle clean
-  --orphans` 也会在 marker 消失后清理它们。
+- 缺少这些字段的旧 marker 会从记录的 `model_id`/`model_ids` 或 alias 缓存规范化，随后列出并复用，不触发网络下载；下一次成功 pull 会重写 marker。
+- 无法识别的旧 marker 不会伪装成模型行；它进入 `stale_models` 存储 rollup，并由 `cache clean`/`stale_models`、`flashcli bundle clean --all` 或 orphan 清理删除。
+- 其他 device tag 的缓存对当前设备隐藏，计入 `stale_models`，并由同一缓存清理目标删除；仍被当前设备引用的共享资产保留。派生运行时缓存（`models/derived/`）不会被共享缓存 clean 删除；它们可由模型 clean、定向 `bundle clean --runtime-cache` / API `parts: ["runtime_cache"]` 或 `bundle clean --all` 清理；`flashcli bundle clean --orphans` 也会在 marker 消失后清理它们。
 
-只有显式 preload/run 未命中或 resync（`refresh=true`）才会向 FlashHub 请求新解析。满足
-bundle readiness 的完整缓存在升级后仍可离线工作。
+只有显式 preload/run 未命中或 resync（`refresh=true`）才会向 FlashHub 请求新解析。满足 bundle readiness 的完整缓存在升级后仍可离线工作。

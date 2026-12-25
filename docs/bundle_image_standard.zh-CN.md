@@ -1,14 +1,8 @@
 # 图像生成 Bundle 标准（OpenAI 兼容 `/v1/images/*`，format_version 4，engine 模式）
 
-<p align="right"><a href="bundle_image_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_image_standard.md) · **简体中文**
 
-> **分类补充规范。** 通用 manifest、目录、entry、运行时、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）。本文只补充图像生成特有要求。
->
-> **宿主负责的服务行为。** engine 模式下，host 基础路由（health、models）、三个 `/v1/images/*` 路由、请求解析、鉴权、并发门控、响应组装与错误封装均由宿主负责，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §3–§5.7。bundle 不得注册任何 `/v1/images*` 路由，只实现 `ServeEngine.generate_images`。
->
-> **你需要生成代码。** 已拿到的 script 模式 bundle、Gradio/ComfyUI 工作流或自带 HTTP 层只能作为模型数学的参考；请丢弃它们，只生成本文描述的 engine 模式文件。
->
-> **适用范围。** 通过标准 OpenAI Images API（`generations`、`edits`、`variations`）提供服务的文生图、图生图/局部重绘、图像变体模型。视频生成是另一套契约，见 [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md)。
+> **分类补充规范。** 通用 manifest、目录、entry、运行时、权重与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）。本文只补充图像生成特有要求。> > **宿主负责的服务行为。** engine 模式下，host 基础路由（health、models）、三个 `/v1/images/*` 路由、请求解析、鉴权、并发门控、响应组装与错误封装均由宿主负责，定义见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §3–§5.7。bundle 不得注册任何 `/v1/images*` 路由，只实现 `ServeEngine.generate_images`。> > **你需要生成代码。** 已拿到的 script 模式 bundle、Gradio/ComfyUI 工作流或自带 HTTP 层只能作为模型数学的参考；请丢弃它们，只生成本文描述的 engine 模式文件。> > **适用范围。** 通过标准 OpenAI Images API（`generations`、`edits`、`variations`）提供服务的文生图、图生图/局部重绘、图像变体模型。视频生成是另一套契约，见 [bundle_video_standard.zh-CN.md](bundle_video_standard.zh-CN.md)。
 
 一个 bundle 通过一套执行实现服务一个图像模型。§9 提供参考实现；§10 是权威清单。若其他文字与 §10 冲突，以 §10 为准。
 

@@ -1,6 +1,6 @@
 # Runtime 发布矩阵
 
-<p align="right"><a href="runtime_matrix.md">English</a> · <strong>简体中文</strong></p>
+[English](runtime_matrix.md) · **简体中文**
 
 > **内部维护者文档** — 从 [CONTRIBUTING.md](../CONTRIBUTING.md) 和 [docs/README.zh-CN.md](README.zh-CN.md) 索引。
 
@@ -21,26 +21,13 @@
 
 | `groot_n17` | **120** | **仅 cu130** | **3.10**（Isaac-GR00T） | `flash_rt_kernels`, `flash_rt_fa2` |
 
-OS / arch：**linux-x86_64**。配置见 `bundles/<name>/release-matrix.env`。现有 bundle 仍保持
-Linux-only。共享打包工具支持 Windows Python cell（OS 段 `windows`、`.pyd` 制品，例如
-`sm120-cu130-windows-x86_64-py312`），需在 Windows 上用 MSVC/clang-cl 构建；本交付不计划
-仓库内专用 Windows bundle 示例/MSVC 构建流程，共享辅助脚本接受 Windows cell。
+OS / arch：**linux-x86_64**。配置见 `bundles/<name>/release-matrix.env`。现有 bundle 仍保持 Linux-only。共享打包工具支持 Windows Python cell（OS 段 `windows`、`.pyd` 制品，例如 `sm120-cu130-windows-x86_64-py312`），需在 Windows 上用 MSVC/clang-cl 构建；本交付不计划仓库内专用 Windows bundle 示例/MSVC 构建流程，共享辅助脚本接受 Windows cell。
 
 ### AMD（ROCm）单元
 
-AMD cell 使用 `gfx{arch}-rocm{major}{minor}-{os}-{arch}-py{PY}` 格式（例如
-`gfx1151-rocm102-linux-x86_64-py312`；ROCm tag 不带小数点）。Linux AMD 原生检测
-使用 `amd-smi`/`rocminfo`；暂不支持 AMD WSL。新 bundle 应声明精确的 cell，或使用带
-`vendor: amd`、`gfx`、`rocm` 的 fallback `match`。旧的 `match.vendor: cpu` 变通仅用于
-遗留场景，不得用于新 bundle。ROCm tag 使用**个位数 minor**（`102` 表示 ROCm 10.2）。
-minor >= 10 时无法在 key 中无歧义编码；此时请固定带小数点的
-`python_dependencies.torch.index`（例如 `rocm6.11`）并显式声明 cell。
+AMD cell 使用 `gfx{arch}-rocm{major}{minor}-{os}-{arch}-py{PY}` 格式（例如 `gfx1151-rocm102-linux-x86_64-py312`；ROCm tag 不带小数点）。Linux AMD 原生检测使用 `amd-smi`/`rocminfo`；暂不支持 AMD WSL。新 bundle 应声明精确的 cell，或使用带 `vendor: amd`、`gfx`、`rocm` 的 fallback `match`。旧的 `match.vendor: cpu` 变通仅用于遗留场景，不得用于新 bundle。ROCm tag 使用**个位数 minor**（`102` 表示 ROCm 10.2）。minor >= 10 时无法在 key 中无歧义编码；此时请固定带小数点的 `python_dependencies.torch.index`（例如 `rocm6.11`）并显式声明 cell。
 
-打包辅助：`flashcli doctor --json --python-abi <abi>` 会输出检测到的
-`vendor`/`accel`/`runtime_tag` 和精确的 `env_key`（例如
-`gfx1151-rocm102-linux-x86_64-py312`）。构建和运行时统一使用该字符串作为 runtime cell key。
-`pack_bundle.sh --env-key-from-host`（以及 `release_bundle.sh --env-key-from-host`）会用
-bundle 的 `python_abi` 调用同一个命令；`flashcli` 不在 `PATH` 时设置 `FLASHCLI_BIN`。
+打包辅助：`flashcli doctor --json --python-abi <abi>` 会输出检测到的 `vendor`/`accel`/`runtime_tag` 和精确的 `env_key`（例如 `gfx1151-rocm102-linux-x86_64-py312`）。构建和运行时统一使用该字符串作为 runtime cell key。`pack_bundle.sh --env-key-from-host`（以及 `release_bundle.sh --env-key-from-host`）会用 bundle 的 `python_abi` 调用同一个命令；`flashcli` 不在 `PATH` 时设置 `FLASHCLI_BIN`。
 
 ## 发布目录布局（`dist/`）
 

@@ -1,6 +1,6 @@
 # Model Bundles
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 Reference bundle **sources** in this repo. Published artifacts live on **[FlashHub](https://flashhub.top)**.
 

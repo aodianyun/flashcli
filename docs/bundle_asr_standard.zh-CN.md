@@ -1,6 +1,6 @@
 # ASR Bundle 服务规范（OpenAI 兼容 API）
 
-<p align="right"><a href="bundle_asr_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_asr_standard.md) · **简体中文**
 
 面向本地部署的开源 ASR 模型，定义一套**以 OpenAI `/v1/audio/transcriptions` 为形状**、但能诚实表达模型差异的调用契约。
 
@@ -9,16 +9,7 @@
 ---
 
 
-> **分类补充规范。** 通用 manifest、目录、权重、运行时和发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准；engine 模式的 host 行为（标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)；本文只补充 ASR 专有路由、schema、限制和验收。
->
-> **FlashCLI 集成方式。** 新 ASR bundle 使用 `format_version: 4`，可采用以下任一形式：
->
-> - **engine 模式（完整契约）**：用 `register_routes(app)` 注册 `/v1/audio/transcriptions` 和 `/v1/audio/spec`；翻译不在本规范范围内（见 §12.2）。覆盖路由优先于 host 默认路由，并保留标准路由的推理槽位分类，因此并发转写由 host gate 准入（队满或等待超时返回 `429`）。host 默认的 `ServeEngine.transcribe` 路由只提供标准 OpenAI 转写子集，不提供下面的完整契约；
-> - **script 模式**：由 bundle 自己启动 HTTP 服务，完整实现下面的契约。
->
-> 在 `entry.serve.capabilities` 中声明 `openai.audio.transcriptions`；`/v1/audio/translations` 不在本规范范围内（§12.2）。
->
-> **网关透传。** flashserver `/v1` 网关会代理 `/v1/audio/transcriptions`（以及 host 暴露时的 `/v1/audio/translations`），并把 `/v1/audio/spec` 等自定义路径透传到模型 serve 端点。额外的 multipart 字段会被转发，但模型必须能容忍。按模型声明的 `parameters` / `limits` 位于 `/v1/audio/spec.models[]`。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
+> **分类补充规范。** 通用 manifest、目录、权重、运行时和发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) 为准；engine 模式的 host 行为（标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)；本文只补充 ASR 专有路由、schema、限制和验收。> > **FlashCLI 集成方式。** 新 ASR bundle 使用 `format_version: 4`，可采用以下任一形式：> > - **engine 模式（完整契约）**：用 `register_routes(app)` 注册 `/v1/audio/transcriptions` 和 `/v1/audio/spec`；翻译不在本规范范围内（见 §12.2）。覆盖路由优先于 host 默认路由，并保留标准路由的推理槽位分类，因此并发转写由 host gate 准入（队满或等待超时返回 `429`）。host 默认的 `ServeEngine.transcribe` 路由只提供标准 OpenAI 转写子集，不提供下面的完整契约；> - **script 模式**：由 bundle 自己启动 HTTP 服务，完整实现下面的契约。> > 在 `entry.serve.capabilities` 中声明 `openai.audio.transcriptions`；`/v1/audio/translations` 不在本规范范围内（§12.2）。> > **网关透传。** flashserver `/v1` 网关会代理 `/v1/audio/transcriptions`（以及 host 暴露时的 `/v1/audio/translations`），并把 `/v1/audio/spec` 等自定义路径透传到模型 serve 端点。额外的 multipart 字段会被转发，但模型必须能容忍。按模型声明的 `parameters` / `limits` 位于 `/v1/audio/spec.models[]`。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
 
 ## 0. 规范定位
 
@@ -500,7 +491,7 @@
    - `support: "unsupported"`；
    - `values` 为枚举数组，而请求值不在其中。
 
-   结果为 `reject` → 422 `unsupported_parameter`；`degrade` → 继续处理并记入 `x_gateway.degraded`。
+结果为 `reject` → 422 `unsupported_parameter`；`degrade` → 继续处理并记入 `x_gateway.degraded`。
 4. **`strict=true`**：把本应 `degrade` 的项升级为 422 `unsupported_parameter`；`reject` 与硬限制不受影响。
 
 补充：

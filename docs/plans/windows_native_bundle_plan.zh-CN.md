@@ -1,67 +1,29 @@
 # Windows 原生 bundle 支持评估
 
-<p align="right"><strong>简体中文</strong> · <a href="windows_native_bundle_plan.md">English</a></p>
+[English](windows_native_bundle_plan.md) · **简体中文**
 
-状态：**原生 Windows 全栈已在分支 `docs/windows-native-bundle-assessment` 实现
-（2026-12-18，见第 12 节）；clean-VM 安装 smoke 与原生 Windows gateway/scheduler
-测试现已通过；第 12 节列出的审查后续项已在本分支修复。** 通过原生 `flashserver` daemon 的真实模型请求 E2E 与原生桌面
-UI Automation 仍待完成（第 12 节）。Python infer（`entry.kind = python`）是受支持的
-Windows 推理路径（第 10 节）；native-abi/native-exec 的 Windows 支持仍暂缓并
-fail closed（第 8 节）。Windows 原生 `flashserver` 守护进程、Agent、Setup、桌面模式
-以及原生/WSL 双安装器均已实现；Windows + WSL 形态保留为显式可选的形态。第 1–7 节
-保留作为 native lane 参考。
+状态：**原生 Windows 全栈已在分支 `docs/windows-native-bundle-assessment` 实现（2026-12-18，见第 12 节）；clean-VM 安装 smoke 与原生 Windows gateway/scheduler 测试现已通过；第 12 节列出的审查后续项已在本分支修复。** 通过原生 `flashserver` daemon 的真实模型请求 E2E 与原生桌面 UI Automation 仍待完成（第 12 节）。Python infer（`entry.kind = python`）是受支持的 Windows 推理路径（第 10 节）；native-abi/native-exec 的 Windows 支持仍暂缓并 fail closed（第 8 节）。Windows 原生 `flashserver` 守护进程、Agent、Setup、桌面模式以及原生/WSL 双安装器均已实现；Windows + WSL 形态保留为显式可选的形态。第 1–7 节保留作为 native lane 参考。
 
-> 历史说明：下方检查表中提到 Python `detect_gpu`、`detect_gpu_or_raise`、
-> `runtime/detect.py` 探测或 Python runtime key 评分的条目记录的是原始交付背景。
-> 这些辅助已移除；GPU 探测和 runtime cell 选择由 Go 宿主负责。当前契约见
-> [architecture.zh-CN.md](../architecture.zh-CN.md) 与
-> [module_layers.zh-CN.md](../module_layers.zh-CN.md)。
+> 历史说明：下方检查表中提到 Python `detect_gpu`、`detect_gpu_or_raise`、> `runtime/detect.py` 探测或 Python runtime key 评分的条目记录的是原始交付背景。> 这些辅助已移除；GPU 探测和 runtime cell 选择由 Go 宿主负责。当前契约见 > [architecture.zh-CN.md](../architecture.zh-CN.md) 与 > [module_layers.zh-CN.md](../module_layers.zh-CN.md)。
 
-范围（修正）：**原生 Windows 是默认 Windows 交付形态**，不得探测或调用 WSL。
-Python bundle（`entry.kind = python`）仍为受支持执行路径；第 1–7 节保留作为
-**暂缓的**实验性 native lane（`native-abi` / `native-exec`）参考。Windows + WSL
-安装器/运行时为显式选择的既有形态。
+范围（修正）：**原生 Windows 是默认 Windows 交付形态**，不得探测或调用 WSL。Python bundle（`entry.kind = python`）仍为受支持执行路径；第 1–7 节保留作为**暂缓的**实验性 native lane（`native-abi` / `native-exec`）参考。Windows + WSL 安装器/运行时为显式选择的既有形态。
 
 ## 1. 结论
 
 目前连推理都还没启动就会被以下问题阻塞：
 
-1. **Go CLI 目前无法为 Windows 编译。** `GOOS=windows GOARCH=amd64 go build
-   ./cmd/flashcli` 会在 `go/internal/nativeabi` 和 `go/internal/cuda` 失败，因为
-   `purego v0.9.0` 在 Windows 上没有 `Dlopen`/`Dlclose`/`RTLD_*`。同时发布产物中也没有
-   Windows 版 `flashcli` CLI（`scripts/build_go.sh` 默认只构建 Linux；`scripts/release_go.sh`
-   刻意只复制 Linux CLI 二进制）。
-2. **native-abi 加载器是 Unix 专用的。** `nativeabi.Open` / `OpenSession` 直接调用
-   `purego.Dlopen`。Windows 需要 `LoadLibraryExW`、`GetProcAddress`、`FreeLibrary`，需要把
-   `runtime/<cell>/substrate/` 加入 DLL 搜索目录，并且需要规范 DLL 文件名，因为 Windows 导入表
-   按 DLL 基础名解析依赖。
-3. **native-exec 主机在 Windows 上有三处缺陷。** `argv[0]` 只要包含 `/` 就被当作绝对路径
-   （对 Windows 盘符/UNC 路径和反斜杠路径是错的）；HTTP serve 关闭时调用
-   `Process.Signal(os.Interrupt)`，Windows 不支持；manifest 的 `cwd` 校验只接受 `/` 开头的
-   绝对路径。
-4. **原生构件校验只认 `.so`。** Go `internal/native`、`host.PreflightBundle`，以及 Python
-   `flashcli_bundle/native_naming.py` + `native_validate.py` 都不识别 `.dll` 或
-   `substrate/*.dll`；`flashcli bundle validate` 会拒绝 native-abi 的 Windows cell，preflight
-   也不会校验它。
-5. **bundle/构建/打包脚本是 Linux 专用的**（只 stage `.so`、`uname` 把 `MINGW*` 映射成
-   `win` 而不是 `windows`、`ldd`、bundle 自带的 native-exec 服务端按 Linux 构建、
-   `pack_bundle.sh` 只删除 `.so`）。
+1. **Go CLI 目前无法为 Windows 编译。** `GOOS=windows GOARCH=amd64 go build ./cmd/flashcli` 会在 `go/internal/nativeabi` 和 `go/internal/cuda` 失败，因为 `purego v0.9.0` 在 Windows 上没有 `Dlopen`/`Dlclose`/`RTLD_*`。同时发布产物中也没有 Windows 版 `flashcli` CLI（`scripts/build_go.sh` 默认只构建 Linux；`scripts/release_go.sh` 刻意只复制 Linux CLI 二进制）。
+2. **native-abi 加载器是 Unix 专用的。** `nativeabi.Open` / `OpenSession` 直接调用 `purego.Dlopen`。Windows 需要 `LoadLibraryExW`、`GetProcAddress`、`FreeLibrary`，需要把 `runtime/<cell>/substrate/` 加入 DLL 搜索目录，并且需要规范 DLL 文件名，因为 Windows 导入表按 DLL 基础名解析依赖。
+3. **native-exec 主机在 Windows 上有三处缺陷。** `argv[0]` 只要包含 `/` 就被当作绝对路径（对 Windows 盘符/UNC 路径和反斜杠路径是错的）；HTTP serve 关闭时调用 `Process.Signal(os.Interrupt)`，Windows 不支持；manifest 的 `cwd` 校验只接受 `/` 开头的绝对路径。
+4. **原生构件校验只认 `.so`。** Go `internal/native`、`host.PreflightBundle`，以及 Python `flashcli_bundle/native_naming.py` + `native_validate.py` 都不识别 `.dll` 或 `substrate/*.dll`；`flashcli bundle validate` 会拒绝 native-abi 的 Windows cell，preflight 也不会校验它。
+5. **bundle/构建/打包脚本是 Linux 专用的**（只 stage `.so`、`uname` 把 `MINGW*` 映射成 `win` 而不是 `windows`、`ldd`、bundle 自带的 native-exec 服务端按 Linux 构建、`pack_bundle.sh` 只删除 `.so`）。
 
 已经可用或基本可移植的部分：
 
-- 权重存储/下载（`weights`，`m314dl` 有 Windows 版本）、FlashHub bundle 同步
-  （`flashhub.SyncBundle`）、缓存路径以及 post-pull tokenizer 下载已经使用路径分隔符抽象；
-  bundle/权重路径不依赖符号链接。
-- GPU 环境键探测在 Windows 上通过 `nvidia-smi` 回退可用：`gpu/nvml_windows.go` 有意返回
-  不可用，`gpu.Probe` 调用 `nvidia-smi`，`gpu.ParseCUDAVersion` 能解析 `CUDA UMD Version:`，
-  `preflight.HostEnvKey` 生成 `sm<SM>-cu<CUDA>-windows-x86_64`（native-only 键没有 `-pyNNN`
-  后缀）。CLI 不需要 NVML 进程内遥测快路径。
-- native-only bundle 不需要 Python venv：`Manifest.NeedsPythonVenv()` 返回 false，
-  `runNativeExec` / `runNativeSession` 跳过 venv 创建，`host.Pull` 也跳过 venv 步骤。
-- 如果 FlashRT 按相同 ABI 导出 C 符号（`extern "C"` / `__declspec(dllexport)`；x64/arm64
-  默认调用约定一致），`frt_model_runtime_v1` 结构布局（64 位下 `V1BaseSize == 128`）与
-  Windows amd64/arm64 兼容。`purego.RegisterLibFunc` 支持 Windows amd64/arm64，只需要为
-  loader 调用补 Windows 实现。
+- 权重存储/下载（`weights`，`m314dl` 有 Windows 版本）、FlashHub bundle 同步（`flashhub.SyncBundle`）、缓存路径以及 post-pull tokenizer 下载已经使用路径分隔符抽象；bundle/权重路径不依赖符号链接。
+- GPU 环境键探测在 Windows 上通过 `nvidia-smi` 回退可用：`gpu/nvml_windows.go` 有意返回不可用，`gpu.Probe` 调用 `nvidia-smi`，`gpu.ParseCUDAVersion` 能解析 `CUDA UMD Version:`，`preflight.HostEnvKey` 生成 `sm<SM>-cu<CUDA>-windows-x86_64`（native-only 键没有 `-pyNNN` 后缀）。CLI 不需要 NVML 进程内遥测快路径。
+- native-only bundle 不需要 Python venv：`Manifest.NeedsPythonVenv()` 返回 false，`runNativeExec` / `runNativeSession` 跳过 venv 创建，`host.Pull` 也跳过 venv 步骤。
+- 如果 FlashRT 按相同 ABI 导出 C 符号（`extern "C"` / `__declspec(dllexport)`；x64/arm64 默认调用约定一致），`frt_model_runtime_v1` 结构布局（64 位下 `V1BaseSize == 128`）与 Windows amd64/arm64 兼容。`purego.RegisterLibFunc` 支持 Windows amd64/arm64，只需要为 loader 调用补 Windows 实现。
 
 ## 2. 主机改动
 
@@ -74,128 +36,44 @@ Python bundle（`entry.kind = python`）仍为受支持执行路径；第 1–7 
 | Windows CLI 产物 | `scripts/build_go.sh` 默认目标是 `linux/amd64 linux/arm64`；`scripts/release_go.sh` 跳过非 Linux CLI 产物；`selfupdate.AssetName` 没有 `.exe`；`selfupdate.Replace` 会覆盖正在运行的 `.exe` | 要么明确开发者通过本地 `go build -o flashcli.exe ./cmd/flashcli` 使用，要么发布 `flashcli-windows-amd64.exe`（增加 Windows target、release 暂存、校验和和安装说明）。`flashcli upgrade` 在 Windows 上需要处理 `.exe` 文件名以及 Windows 无法直接替换运行中可执行文件的限制（辅助进程/改名重启，或明确报错拒绝）。 |
 | 安装路径 | `install.sh` 只有 POSIX shell | 明确 Windows CLI 走源码构建或单独的 Windows 二进制分发；不要假设可以用 `install.sh`。 |
 
-必须通过的检查是 `GOOS=windows GOARCH=amd64 go build ./cmd/flashcli`（如果声称支持
-arm64 也要测）；目前会在 `internal/cuda` 和 `internal/nativeabi` 报
-`undefined: purego.Dlopen`。
+必须通过的检查是 `GOOS=windows GOARCH=amd64 go build ./cmd/flashcli`（如果声称支持 arm64 也要测）；目前会在 `internal/cuda` 和 `internal/nativeabi` 报 `undefined: purego.Dlopen`。
 
 ### 2.2 Windows 上的 native-abi 加载
 
-1. **加载器/搜索路径。** 按顺序加载 `preload`，再加载 session/producer DLL。由于
-   `substrate/` 不在默认 Windows 搜索路径中，用
-   `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` +
-   `AddDllDirectory(runtimeDir)`（或 `SetDllDirectory`）加入运行时目录，并用
-   `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` 加载。对于 `native-exec` 子进程，把运行时目录加入
-   子进程 `PATH`，或把 DLL 放在 `.exe` 同目录；Windows 会搜索可执行文件所在目录，但不会
-   自动搜索 `substrate/`。
-2. **DLL 基础名解析。** Linux 上 `RTLD_GLOBAL` 允许后续加载的库解析预加载库的符号，
-   只要已加载；Windows 导入表按 DLL 基础名引用（例如 `flashrt_exec.dll`）。仅预加载一个
-   带 tag 的 `libflashrt_exec-<abi>-<env>.dll` 无法满足对 `flashrt_exec.dll` 的导入。
-   因此 Windows 打包应让 `substrate/` 中的 DLL 使用规范的导入基础名（例如
-   `flashrt_exec.dll`、`flashrt_runtime.dll`、`flashrt_fa2_raw.dll`、
-   `flashrt_cpp_<model>.dll`、`capsule_nexus_flashrt.dll`），或附带完全同名的别名副本。
-   如果 Windows 仍保留带 tag 文件名，构建侧必须显式匹配导入名或提供别名。
-3. **Glob 和占位符。** `resolveGlob` 替换 `{runtime_dir}`（Windows 路径含反斜杠）后调用
-   `filepath.Glob`；需要先用 `filepath.FromSlash` 规范化解析后的 pattern（并清理混合分隔符），
-   并确保 pattern 能匹配 Windows DLL 名。manifest 的环境 overlay 负责提供 `.dll` glob；
-   主机不要做超出平台加载器范围的硬编码扩名转换。
-4. **单 exec/session 保护。** `loadedExec` 按路径 key，并检查 basename 是否包含
-   `libflashrt_exec`；还需要覆盖 `flashrt_exec.dll`，并把 Windows 路径按大小写不敏感方式
-   规范化。保持每进程一个 session 的规则。
-5. **ABI/探测。** `OpenSession` 和 `Open` 调用 `purego.RegisterLibFunc`；Windows 上它通过
-   `GetProcAddress` 解析符号，支持 amd64/arm64。保留结构镜像和 `V1BaseSize` 探测；增加
-   Windows 编译/运行测试断言 `V1BaseSize == 128`。FlashRT 必须用 C 符号导出 factory/session
-   函数（不能有 C++ 名字修饰）。
-6. **硬编码 provider 错误清理。** `session.go` 的 `providerErr` 硬编码了
-   `frt_pi05_native_open_last_error`，这是模型相关的 host 代码（既有的架构违规），并且
-   仍用 `purego.Dlopen` 重新加载 producer。借此次改 loader 一并改成通用错误路径（或去掉该
-   模型符号）。
-7. **Host ABI 和 CUDA 门禁。** `host.PreflightBundle` 对识别到的原生构件调用
-   `hostabi.Ensure`；`hostabi` 只解析 ELF 的 `GLIBC_*`/`GLIBCXX_*`，在 Windows 上必须跳过
-   （如需要可换成显式 PE import 检查）。不要把 `.dll` 送进 ELF 解析器。native-only 运行时
-   `venvPython == ""`，因此 `cuda.Ensure` 已被跳过；需要决定 Windows bundle 是在 `substrate/`
-   内自带 CUDA runtime DLL（推荐，自包含），还是要求安装 CUDA Toolkit，并写入规范。
+1. **加载器/搜索路径。** 按顺序加载 `preload`，再加载 session/producer DLL。由于 `substrate/` 不在默认 Windows 搜索路径中，用 `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` + `AddDllDirectory(runtimeDir)`（或 `SetDllDirectory`）加入运行时目录，并用 `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` 加载。对于 `native-exec` 子进程，把运行时目录加入子进程 `PATH`，或把 DLL 放在 `.exe` 同目录；Windows 会搜索可执行文件所在目录，但不会自动搜索 `substrate/`。
+2. **DLL 基础名解析。** Linux 上 `RTLD_GLOBAL` 允许后续加载的库解析预加载库的符号，只要已加载；Windows 导入表按 DLL 基础名引用（例如 `flashrt_exec.dll`）。仅预加载一个带 tag 的 `libflashrt_exec-<abi>-<env>.dll` 无法满足对 `flashrt_exec.dll` 的导入。因此 Windows 打包应让 `substrate/` 中的 DLL 使用规范的导入基础名（例如 `flashrt_exec.dll`、`flashrt_runtime.dll`、`flashrt_fa2_raw.dll`、`flashrt_cpp_<model>.dll`、`capsule_nexus_flashrt.dll`），或附带完全同名的别名副本。如果 Windows 仍保留带 tag 文件名，构建侧必须显式匹配导入名或提供别名。
+3. **Glob 和占位符。** `resolveGlob` 替换 `{runtime_dir}`（Windows 路径含反斜杠）后调用 `filepath.Glob`；需要先用 `filepath.FromSlash` 规范化解析后的 pattern（并清理混合分隔符），并确保 pattern 能匹配 Windows DLL 名。manifest 的环境 overlay 负责提供 `.dll` glob；主机不要做超出平台加载器范围的硬编码扩名转换。
+4. **单 exec/session 保护。** `loadedExec` 按路径 key，并检查 basename 是否包含 `libflashrt_exec`；还需要覆盖 `flashrt_exec.dll`，并把 Windows 路径按大小写不敏感方式规范化。保持每进程一个 session 的规则。
+5. **ABI/探测。** `OpenSession` 和 `Open` 调用 `purego.RegisterLibFunc`；Windows 上它通过 `GetProcAddress` 解析符号，支持 amd64/arm64。保留结构镜像和 `V1BaseSize` 探测；增加 Windows 编译/运行测试断言 `V1BaseSize == 128`。FlashRT 必须用 C 符号导出 factory/session 函数（不能有 C++ 名字修饰）。
+6. **硬编码 provider 错误清理。** `session.go` 的 `providerErr` 硬编码了 `frt_pi05_native_open_last_error`，这是模型相关的 host 代码（既有的架构违规），并且仍用 `purego.Dlopen` 重新加载 producer。借此次改 loader 一并改成通用错误路径（或去掉该模型符号）。
+7. **Host ABI 和 CUDA 门禁。** `host.PreflightBundle` 对识别到的原生构件调用 `hostabi.Ensure`；`hostabi` 只解析 ELF 的 `GLIBC_*`/`GLIBCXX_*`，在 Windows 上必须跳过（如需要可换成显式 PE import 检查）。不要把 `.dll` 送进 ELF 解析器。native-only 运行时 `venvPython == ""`，因此 `cuda.Ensure` 已被跳过；需要决定 Windows bundle 是在 `substrate/`内自带 CUDA runtime DLL（推荐，自包含），还是要求安装 CUDA Toolkit，并写入规范。
 
 ### 2.3 Windows 上的 native-exec 进程处理
 
-1. **`argv[0]` 解析。** 在 `go/internal/nativeexec/nativeexec.go` 的 `Start` 中，把
-   `!strings.ContainsRune(argv[0], '/')` 改成基于 `filepath.IsAbs` 判断，并把相对路径
-   与 bundle root 拼接；Windows 上把 `/` 规范化为 `\`。Windows manifest 必须用 `.exe`
-   命名可执行文件（例如 `{runtime_dir}/bin/pi05_exec_server.exe`）；需要校验或显式解析
-   `.exe` 查找。不要在 Windows 上执行 Unix `chmod` 式的 `ensureExecutable`（build tag
-   no-op 即可）。
-2. **Manifest `cwd` 校验。** Go `manifest.validateNativeExec` 和 Python
-   `_validate_native_exec_native` 只接受 `/` 开头的绝对路径。应接受平台无关的绝对路径
-   （Windows 盘符 `C:\...`、UNC `\\server\share`、根路径 `/...`），或只校验 "bundle"
-   和绝对路径形式；两个校验器保持行为一致。
-3. **关闭与信号。** `nativeexec.Close` 对 HTTP transport 调用
-   `cmd.Process.Signal(os.Interrupt)`，在 Windows 上失败；随后它会等满关闭超时并且只杀直接
-   子进程。需要定义 Windows 停止路径：在新进程/控制台组启动后发送 `CTRL_BREAK_EVENT`（或
-   新增 bundle 声明的 HTTP 优雅关闭），等待 `shutdown_timeout_sec` 后 `TerminateProcess`；
-   使用带 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的 Job Object（或等价进程树终止方式）避免
-   孤儿子进程。stdio 路径（发送 `shutdown`、关闭 stdin）是可移植的，但超时后同样要终止整个
-   进程树。
-4. **Serve 信号。** `waitForSignal` / `waitForSignalOrError` 注册了
-   `syscall.SIGINT, SIGTERM`；Windows 只会投递 `os.Interrupt`（Ctrl+C）。保持 Ctrl+C 可用，
-   并在契约中明确 `SIGTERM` 仅适用于 Unix（或在可行时映射控制台关闭事件）。
-5. **基本可移植部分。** NDJSON stdio 帧、HTTP transport、`FLASHCLI_*` 中的 Windows 路径
-   环境变量、`cmd.Dir` 设为 bundle root、JSON payload 都不需要改变格式。需要验证 Windows
-   的 `\r\n` 行尾能被现有 `strings.TrimSpace` / JSON 解码处理，并增加 Windows fixture 测试。
+1. **`argv[0]` 解析。** 在 `go/internal/nativeexec/nativeexec.go` 的 `Start` 中，把 `!strings.ContainsRune(argv[0], '/')` 改成基于 `filepath.IsAbs` 判断，并把相对路径与 bundle root 拼接；Windows 上把 `/` 规范化为 `\`。Windows manifest 必须用 `.exe` 命名可执行文件（例如 `{runtime_dir}/bin/pi05_exec_server.exe`）；需要校验或显式解析 `.exe` 查找。不要在 Windows 上执行 Unix `chmod` 式的 `ensureExecutable`（build tag no-op 即可）。
+2. **Manifest `cwd` 校验。** Go `manifest.validateNativeExec` 和 Python `_validate_native_exec_native` 只接受 `/` 开头的绝对路径。应接受平台无关的绝对路径（Windows 盘符 `C:\...`、UNC `\\server\share`、根路径 `/...`），或只校验 "bundle" 和绝对路径形式；两个校验器保持行为一致。
+3. **关闭与信号。** `nativeexec.Close` 对 HTTP transport 调用 `cmd.Process.Signal(os.Interrupt)`，在 Windows 上失败；随后它会等满关闭超时并且只杀直接子进程。需要定义 Windows 停止路径：在新进程/控制台组启动后发送 `CTRL_BREAK_EVENT`（或新增 bundle 声明的 HTTP 优雅关闭），等待 `shutdown_timeout_sec` 后 `TerminateProcess`；使用带 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的 Job Object（或等价进程树终止方式）避免孤儿子进程。stdio 路径（发送 `shutdown`、关闭 stdin）是可移植的，但超时后同样要终止整个进程树。
+4. **Serve 信号。** `waitForSignal` / `waitForSignalOrError` 注册了 `syscall.SIGINT, SIGTERM`；Windows 只会投递 `os.Interrupt`（Ctrl+C）。保持 Ctrl+C 可用，并在契约中明确 `SIGTERM` 仅适用于 Unix（或在可行时映射控制台关闭事件）。
+5. **基本可移植部分。** NDJSON stdio 帧、HTTP transport、`FLASHCLI_*` 中的 Windows 路径环境变量、`cmd.Dir` 设为 bundle root、JSON payload 都不需要改变格式。需要验证 Windows 的 `\r\n` 行尾能被现有 `strings.TrimSpace` / JSON 解码处理，并增加 Windows fixture 测试。
 
 ### 2.4 环境键选择与校验
 
-1. **环境键的 OS 段使用 `windows`。** `preflight.HostEnvKey` 使用 `runtime.GOOS`，
-   因此主机键是 `sm<SM>-cu<CUDA>-windows-x86_64`（native-only 没有 `-pyNNN`）。精确键比较
-   是字面比较；`win32` 只在 `match.os`（`preflight.matchHost`）里作为别名，精确键和
-   `ScoreEnvKeyMatch` 都不接受 `win32`。bundle manifest、构建脚本和文档应统一使用 `windows`；
-   如果希望 bundle 可以使用两种写法，则应在 `ParseEnvKey`/scoring 中一致地规范化
-   `win32`/`windows`。
-2. **Native-only 回退 match。** `manifest/env_fallback.go`
-   （`validateEnvironmentFallbacks`）和 `preflight.matchHost` 要求每个 `match` 块包含非空
-   `python_abi` 维度，因此 native-only bundle 不能使用 fallback match（精确环境键可用）。
-   如果 native-only 需要支持 fallback 声明，应允许其省略 `python_abi`（与主机空 Python
-   minor 匹配）。
+1. **环境键的 OS 段使用 `windows`。** `preflight.HostEnvKey` 使用 `runtime.GOOS`，因此主机键是 `sm<SM>-cu<CUDA>-windows-x86_64`（native-only 没有 `-pyNNN`）。精确键比较是字面比较；`win32` 只在 `match.os`（`preflight.matchHost`）里作为别名，精确键和 `ScoreEnvKeyMatch` 都不接受 `win32`。bundle manifest、构建脚本和文档应统一使用 `windows`；如果希望 bundle 可以使用两种写法，则应在 `ParseEnvKey`/scoring 中一致地规范化 `win32`/`windows`。
+2. **Native-only 回退 match。** `manifest/env_fallback.go`（`validateEnvironmentFallbacks`）和 `preflight.matchHost` 要求每个 `match` 块包含非空 `python_abi` 维度，因此 native-only bundle 不能使用 fallback match（精确环境键可用）。如果 native-only 需要支持 fallback 声明，应允许其省略 `python_abi`（与主机空 Python minor 匹配）。
 3. **识别 Windows 构件。** 两个主机实现都要更新：
-   - Go `go/internal/native/native.go`：扩展名扫描从 `.so` 扩展到 `.dll`（native-only
-     库；如果 Python Windows 扩展在范围内，再加 `.pyd`），包括 `substrate/*.dll`；更新
-     `ParseFilename`、`ValidateRuntimeCell`、`HasNativeArtifacts`、`DiscoverModuleBases`、
-     `NativeSOPaths` 和 `ProbeRuntimeABI`（只在匹配平台上探测带 Python tag 的 `.pyd`；
-     不要把普通 native-only `.dll` 当作 Python 扩展探测）。
-   - `go/internal/host/bundle.go`：`PreflightBundle` 的提示信息和 `hasSubstrateSO` 要识别
-     `.dll`；Windows 上跳过 ELF `hostabi`。
-   - `go/internal/cli/root.go`（`bundle validate`）随后才能接受 Windows native-abi cell，
-     而不是报 `has no recognized native .so artifacts`。需要决定 cell 的扩展名是否必须与其
-     OS 环境键段一致（`windows` -> `.dll`，Linux/macOS -> `.so`），还是允许任一扩展名；
-     拒绝不匹配的构件能给出更好的诊断。
-   - Python 镜像 `flashcli-bundle/src/flashcli_bundle/native_naming.py` 和
-     `native_validate.py` 必须与 Go 校验/命名一致（`native_host_abi.py` 仅支持 ELF，在
-     Windows 上跳过；`runtime/detect.py` 目前在 `detect_gpu_or_raise` 里对非 Linux 抛
-     "Unsupported OS"，如果有 Windows 工具链调用它需要更新）。
-4. **Doctor/打包环境键。** `doctor.ReportHostWithPython` 总是拼接主机 Python ABI
-   （`python3`/`python`），且可选检查即使没找到也显示 `[ok]`；在 Windows 上会打印
-   `...-py312`，与 native-only cell 不匹配（`run`/`serve` 的 `host.ResolveEnvKey` 使用
-   `Manifest.PythonABIOrEmpty()`，所以运行时选择是正确的键）。应增加 native/无 Python 模式，
-   或让 `doctor` 明确标注 Python ABI 后缀；`pack_bundle.sh --env-key-from-host` 默认
-   `PYTHON_ABI=312`，对 native-only Windows cell 不能加上 `-py312`。
-5. **本地 Windows 路径（加固）。** `ref.Parse` 会把 `C:\bundles\x` 这样的 Windows 路径
-   标记为本地，但它的 `Name` 拆分使用 `/`；`models show` / 缓存辅助函数推导出的 local id
-   可能与 `run` 不一致。需要测试并修复盘符/UNC 路径和反斜杠的本地路径解析；如果本地 `run`
-   直接传入路径，这不是推理阻塞项。
+   - Go `go/internal/native/native.go`：扩展名扫描从 `.so` 扩展到 `.dll`（native-only 库；如果 Python Windows 扩展在范围内，再加 `.pyd`），包括 `substrate/*.dll`；更新 `ParseFilename`、`ValidateRuntimeCell`、`HasNativeArtifacts`、`DiscoverModuleBases`、`NativeSOPaths` 和 `ProbeRuntimeABI`（只在匹配平台上探测带 Python tag 的 `.pyd`；不要把普通 native-only `.dll` 当作 Python 扩展探测）。
+   - `go/internal/host/bundle.go`：`PreflightBundle` 的提示信息和 `hasSubstrateSO` 要识别 `.dll`；Windows 上跳过 ELF `hostabi`。
+   - `go/internal/cli/root.go`（`bundle validate`）随后才能接受 Windows native-abi cell，而不是报 `has no recognized native .so artifacts`。需要决定 cell 的扩展名是否必须与其 OS 环境键段一致（`windows` -> `.dll`，Linux/macOS -> `.so`），还是允许任一扩展名；拒绝不匹配的构件能给出更好的诊断。
+   - Python 镜像 `flashcli-bundle/src/flashcli_bundle/native_naming.py` 和 `native_validate.py` 必须与 Go 校验/命名一致（`native_host_abi.py` 仅支持 ELF，在 Windows 上跳过；`runtime/detect.py` 目前在 `detect_gpu_or_raise` 里对非 Linux 抛 "Unsupported OS"，如果有 Windows 工具链调用它需要更新）。
+4. **Doctor/打包环境键。** `doctor.ReportHostWithPython` 总是拼接主机 Python ABI（`python3`/`python`），且可选检查即使没找到也显示 `[ok]`；在 Windows 上会打印 `...-py312`，与 native-only cell 不匹配（`run`/`serve` 的 `host.ResolveEnvKey` 使用 `Manifest.PythonABIOrEmpty()`，所以运行时选择是正确的键）。应增加 native/无 Python 模式，或让 `doctor` 明确标注 Python ABI 后缀；`pack_bundle.sh --env-key-from-host` 默认 `PYTHON_ABI=312`，对 native-only Windows cell 不能加上 `-py312`。
+5. **本地 Windows 路径（加固）。** `ref.Parse` 会把 `C:\bundles\x` 这样的 Windows 路径标记为本地，但它的 `Name` 拆分使用 `/`；`models show` / 缓存辅助函数推导出的 local id 可能与 `run` 不一致。需要测试并修复盘符/UNC 路径和反斜杠的本地路径解析；如果本地 `run` 直接传入路径，这不是推理阻塞项。
 
 ### 2.5 Windows 原生运行相关的 GPU/运行时说明
 
-- `gpu/nvml_windows.go` 返回 "NVML probe unavailable"；`gpu.ProbeHost` 回退到
-  `nvidia-smi`。`SMIPath` 查找 `PATH` 以及 `C:\Windows\System32\nvidia-smi.exe`
-  （硬编码系统盘符，可考虑 `%SystemRoot%`）。如果找到 `nvidia-smi`，`preflight` 会给出正确
-  的 Windows GPU cell；否则 run 会以现有的 "No supported GPU" 错误失败，除非设置
-  `FLASHCLI_SKIP_PREFLIGHT=1` / 显式 `FLASHCLI_RUNTIME_ENV_KEY`。
-- AMD 探测在非 Linux 上返回 nil（`gpu/amd.go`）；本次评估不覆盖 Windows AMD（只考虑
-  NVIDIA/CUDA）。
-- native-only 运行不会调用 `cuda.Ensure`；Windows 也没有与 `LD_LIBRARY_PATH`/兼容符号链接
-  对应的机制。Windows FlashRT 运行时必须在 runtime cell 内自带 CUDA runtime DLL
-  （`cudart`、`cublas` 等），否则部署环境必须安装匹配的 CUDA Toolkit 并把 DLL 目录暴露到
-  搜索路径。需要在 bundle 规范中明确采用的规则。
-- `postpull.DefaultPaligemmaPath` 在 Windows 上同样使用 `~/.cache/flash_rt/...`；普通路径
-  可以工作，但需要确认这是预期缓存位置（或统一改成 Windows 合适的默认路径）。
+- `gpu/nvml_windows.go` 返回 "NVML probe unavailable"；`gpu.ProbeHost` 回退到 `nvidia-smi`。`SMIPath` 查找 `PATH` 以及 `C:\Windows\System32\nvidia-smi.exe`（硬编码系统盘符，可考虑 `%SystemRoot%`）。如果找到 `nvidia-smi`，`preflight` 会给出正确的 Windows GPU cell；否则 run 会以现有的 "No supported GPU" 错误失败，除非设置 `FLASHCLI_SKIP_PREFLIGHT=1` / 显式 `FLASHCLI_RUNTIME_ENV_KEY`。
+- AMD 探测在非 Linux 上返回 nil（`gpu/amd.go`）；本次评估不覆盖 Windows AMD（只考虑 NVIDIA/CUDA）。
+- native-only 运行不会调用 `cuda.Ensure`；Windows 也没有与 `LD_LIBRARY_PATH`/兼容符号链接对应的机制。Windows FlashRT 运行时必须在 runtime cell 内自带 CUDA runtime DLL（`cudart`、`cublas` 等），否则部署环境必须安装匹配的 CUDA Toolkit 并把 DLL 目录暴露到搜索路径。需要在 bundle 规范中明确采用的规则。
+- `postpull.DefaultPaligemmaPath` 在 Windows 上同样使用 `~/.cache/flash_rt/...`；普通路径可以工作，但需要确认这是预期缓存位置（或统一改成 Windows 合适的默认路径）。
 
 ## 3. Bundle、构建与打包改动
 
@@ -203,44 +81,21 @@ arm64 也要测）；目前会在 `internal/cuda` 和 `internal/nativeabi` 报
 
 在 v4 manifest 中为 Linux cell 增加 Windows 环境：
 
-- `environments.<key>` 的 `<key>` 使用规范的 `windows` OS 段，例如
-  `sm120-cu130-windows-x86_64`，并声明
-  `runtime: "runtime/sm120-cu130-windows-x86_64"`。
-- 环境级 `entry` 覆盖（v4 会把 `defaults.entry` 与环境 overlay 递归合并）提供 Windows
-  native 配置：
-  - `native.library` / `native.session_library` / `native.preload` glob 指向使用规范 Windows
-    导入名的 `.dll` 文件（不是 `.so`）。
-  - 对 `native-exec`，`native.command` 指向 `.exe` 服务端（例如
-    `{runtime_dir}/bin/pi05_exec_server.exe`）；bundle 需要携带 Windows 构建的服务端。
-- 保持 Linux `.so` 环境不变；不向主机添加模型特定逻辑。主机只需要通用的 Windows
-  loader/扩展名支持。
+- `environments.<key>` 的 `<key>` 使用规范的 `windows` OS 段，例如 `sm120-cu130-windows-x86_64`，并声明 `runtime: "runtime/sm120-cu130-windows-x86_64"`。
+- 环境级 `entry` 覆盖（v4 会把 `defaults.entry` 与环境 overlay 递归合并）提供 Windows native 配置：
+  - `native.library` / `native.session_library` / `native.preload` glob 指向使用规范 Windows 导入名的 `.dll` 文件（不是 `.so`）。
+  - 对 `native-exec`，`native.command` 指向 `.exe` 服务端（例如 `{runtime_dir}/bin/pi05_exec_server.exe`）；bundle 需要携带 Windows 构建的服务端。
+- 保持 Linux `.so` 环境不变；不向主机添加模型特定逻辑。主机只需要通用的 Windows loader/扩展名支持。
 
 ### 3.2 构建与打包流水线
 
-当前脚本和 bundle 构建代码是 Linux 专用的，需要 Windows 适配（与主机改动分开，但产出可运行
-的 Windows bundle 必须做）：
+当前脚本和 bundle 构建代码是 Linux 专用的，需要 Windows 适配（与主机改动分开，但产出可运行的 Windows bundle 必须做）：
 
-- `bundles/pi05_libero_nexus/_bundle_build.sh`：`detect_platform` 把
-  `MINGW*|MSYS*|CYGWIN*` 映射为 `win`；必须改为 `windows`（或要求显式 `--os windows`），
-  否则生成的键永远无法匹配主机。staging 硬编码了 `libflashrt_exec.so`、
-  `libflashrt_cpp_pi05_c.so`、`libcapsule_nexus_flashrt.so`、`libflashrt_runtime.so`、
-  `libflashrt_fa2_raw.so`、`ldd`，并按构建主机编译 native-exec 服务端。需要新增 Windows
-  构建/stage 路径生成 `.dll` + `.exe`（以及对应的 manifest overlay）。
-- `bundles/pi05_libero_nexus/native_exec/abi.go` 也使用 `purego.Dlopen`，因此
-  `GOOS=windows` 无法编译；需要把该 bundle 自带的驱动改成同样的 Windows loader 方式（或
-  bundle 本地 Windows loader），并构建 `pi05_exec_server.exe`。
-- Windows DLL 导出/导入：FlashRT/FlashRT-Nexus 的 CMake target 必须导出所需 C 符号，
-  生成与 manifest glob 和导入表一致的 DLL 名；链接 Windows CUDA runtime DLL 或随 bundle
-  打包。
-- `scripts/lib/native_naming.sh`（`native_so_filename`、tag）和 `scripts/pack_bundle.sh`
-  （硬编码 `OS_NAME=linux`、`find ... -name '*.so' -delete`、`.so` ABI 校验/列表）、
-  `scripts/generate_runtime_manifest.py`（`*.so`）、
-  `scripts/lib/verify_native_matrix.sh`/`verify_native_abi.sh` 假设 `.so`/ELF/Linux。
-  需要增加扩展名感知的 Windows 处理，在发布树中保留 `.dll`/`.exe`，并校验 Windows
-  cell/key。
-- `scripts/lib/probe_native_abi.sh`、`verify_native_abi.sh` 和 `native_validate` 使用
-  `importlib` 探测 Python 扩展 ABI；Windows 上的 Python 包/扩展属于另一个范围。native-only
-  Windows cell 没有 `-pyNNN` tag，也不需要 Python importlib 探测。
+- `bundles/pi05_libero_nexus/_bundle_build.sh`：`detect_platform` 把 `MINGW*|MSYS*|CYGWIN*` 映射为 `win`；必须改为 `windows`（或要求显式 `--os windows`），否则生成的键永远无法匹配主机。staging 硬编码了 `libflashrt_exec.so`、`libflashrt_cpp_pi05_c.so`、`libcapsule_nexus_flashrt.so`、`libflashrt_runtime.so`、`libflashrt_fa2_raw.so`、`ldd`，并按构建主机编译 native-exec 服务端。需要新增 Windows 构建/stage 路径生成 `.dll` + `.exe`（以及对应的 manifest overlay）。
+- `bundles/pi05_libero_nexus/native_exec/abi.go` 也使用 `purego.Dlopen`，因此 `GOOS=windows` 无法编译；需要把该 bundle 自带的驱动改成同样的 Windows loader 方式（或 bundle 本地 Windows loader），并构建 `pi05_exec_server.exe`。
+- Windows DLL 导出/导入：FlashRT/FlashRT-Nexus 的 CMake target 必须导出所需 C 符号，生成与 manifest glob 和导入表一致的 DLL 名；链接 Windows CUDA runtime DLL 或随 bundle 打包。
+- `scripts/lib/native_naming.sh`（`native_so_filename`、tag）和 `scripts/pack_bundle.sh`（硬编码 `OS_NAME=linux`、`find ... -name '*.so' -delete`、`.so` ABI 校验/列表）、`scripts/generate_runtime_manifest.py`（`*.so`）、`scripts/lib/verify_native_matrix.sh`/`verify_native_abi.sh` 假设 `.so`/ELF/Linux。需要增加扩展名感知的 Windows 处理，在发布树中保留 `.dll`/`.exe`，并校验 Windows cell/key。
+- `scripts/lib/probe_native_abi.sh`、`verify_native_abi.sh` 和 `native_validate` 使用 `importlib` 探测 Python 扩展 ABI；Windows 上的 Python 包/扩展属于另一个范围。native-only Windows cell 没有 `-pyNNN` tag，也不需要 Python importlib 探测。
 
 ## 4. 契约、文档与测试
 
@@ -248,17 +103,10 @@ arm64 也要测）；目前会在 `internal/cuda` 和 `internal/nativeabi` 报
 
 实现改动时同步更新英文与 `.zh-CN.md` 镜像：
 
-- `docs/bundle_execution_abi.md`：Windows 构件名称/扩展名（native-abi substrate 用
-  `.dll`；只有新增 Windows Python 扩展时才讨论 `.pyd`）、DLL 搜索/依赖/导入名规则、
-  `LoadLibrary` ABI/导出规则、Windows native-exec 可执行文件与停止/信号契约、`cwd`
-  绝对路径。
-- `docs/bundle_publish_standard.md`：Windows 环境键 OS 段（`windows`）、Windows runtime
-  cell 布局/命名、各 OS 允许的扩展名；构建 provenance 不变。
-- `docs/runtime_matrix.md` / `docs/model_bundle_standard.md`：当前列出 `.so`/
-  `linux-x86_64` 的矩阵；记录 Windows cell 或明确新的支持矩阵。
-- 如果发布 Windows CLI 二进制/安装/升级路径，更新 `docs/cli_guide.md`、
-  `docs/environment.md`、`docs/release_assets.md` 和 `docs/installer_usage.md`；在相关位置
-  说明 `FLASHCLI_RUNTIME_ENV_KEY` 行为和 Windows 缓存路径。
+- `docs/bundle_execution_abi.md`：Windows 构件名称/扩展名（native-abi substrate 用 `.dll`；只有新增 Windows Python 扩展时才讨论 `.pyd`）、DLL 搜索/依赖/导入名规则、`LoadLibrary` ABI/导出规则、Windows native-exec 可执行文件与停止/信号契约、`cwd` 绝对路径。
+- `docs/bundle_publish_standard.md`：Windows 环境键 OS 段（`windows`）、Windows runtime cell 布局/命名、各 OS 允许的扩展名；构建 provenance 不变。
+- `docs/runtime_matrix.md` / `docs/model_bundle_standard.md`：当前列出 `.so`/`linux-x86_64` 的矩阵；记录 Windows cell 或明确新的支持矩阵。
+- 如果发布 Windows CLI 二进制/安装/升级路径，更新 `docs/cli_guide.md`、`docs/environment.md`、`docs/release_assets.md` 和 `docs/installer_usage.md`；在相关位置说明 `FLASHCLI_RUNTIME_ENV_KEY` 行为和 Windows 缓存路径。
 - 把本文加入 `docs/README.md` 和 `docs/README.zh-CN.md`。
 
 ### 4.2 必须的测试与验收门禁
@@ -273,42 +121,32 @@ arm64 也要测）；目前会在 `internal/cuda` 和 `internal/nativeabi` 报
 | Windows target 或 fixture 树上的 bundle 构建/打包测试 | `pack` 保留 `.dll`/`.exe`，生成 `windows` 环境键，manifest 环境 overlay 与 staged 文件一致。 |
 | 现有 Linux 单元/契约/e2e 套件 | 两平台行为一致；扩展名改动不破坏 Linux `.so` 处理。 |
 
-如果 Windows CLI 构建/测试在原生 `windows` target 下运行而不是像 Linux 测试那样委托给 WSL，
-需要更新 `tests/profiles.json` / `docs/development_verification_standard.md`（以及测试 runner）。
+如果 Windows CLI 构建/测试在原生 `windows` target 下运行而不是像 Linux 测试那样委托给 WSL，需要更新 `tests/profiles.json` / `docs/development_verification_standard.md`（以及测试 runner）。
 
 ## 5. 建议交付顺序
 
 **M0 — 可编译、可启动（尝试运行 Windows bundle 的最小集合）：**
 
-1. 增加按平台 build tag 的 Windows 动态加载器，修复 `internal/nativeabi` +
-   `internal/cuda` 的 Windows 编译。
+1. 增加按平台 build tag 的 Windows 动态加载器，修复 `internal/nativeabi` + `internal/cuda` 的 Windows 编译。
 2. 产出本地/CI `flashcli.exe`（并决定发布产物/升级路径）。
-3. 给测试用 native bundle 增加 Windows 环境（manifest `.dll`/`.exe` 环境覆盖），修复
-   native-exec 路径/cwd 处理与关闭流程。
+3. 给测试用 native bundle 增加 Windows 环境（manifest `.dll`/`.exe` 环境覆盖），修复 native-exec 路径/cwd 处理与关闭流程。
 
 **M1 — 两种 native lane 的主机正确性：**
 
-4. Go/Python 原生校验、preflight 和 `bundle validate` 识别 `.dll`；Windows 跳过 ELF host
-   ABI；规范 `windows` 环境键和 native-only fallback 行为；doctor/env-key 清理。
-5. Windows loader 的 DLL 目录/导入名处理和单 exec 保护；bundle 自带 native-exec 驱动的
-   Windows 构建。
+4. Go/Python 原生校验、preflight 和 `bundle validate` 识别 `.dll`；Windows 跳过 ELF host ABI；规范 `windows` 环境键和 native-only fallback 行为；doctor/env-key 清理。
+5. Windows loader 的 DLL 目录/导入名处理和单 exec 保护；bundle 自带 native-exec 驱动的 Windows 构建。
 
 **M2 — 生产支持：**
 
 6. Windows bundle 构建/stage/pack 流水线和 manifest 矩阵发布。
-7. Windows CLI 发布/安装/升级路径（如果分发）、文档与 zh-CN 镜像、Windows CI/一致性
-   覆盖、可选的 NVML/PATH 加固。
+7. Windows CLI 发布/安装/升级路径（如果分发）、文档与 zh-CN 镜像、Windows CI/一致性覆盖、可选的 NVML/PATH 加固。
 
 ## 6. 合规规则
 
-- 主机保持模型无关：`go/` 中只放通用 loader、扩展名、路径、生命周期和校验逻辑；模型名/
-  符号/DLL 列表留在 bundle manifest/构建脚本中（同时借 `nativeabi` 改动移除现有的硬编码
-  provider 错误符号）。
-- 绝不能把 Windows `.dll`/`.exe` cell 静默当作 Python 运行，也不能静默接受错误 OS/错误
-  扩展名的构件；失败时要给出清晰错误并 fail closed。
+- 主机保持模型无关：`go/` 中只放通用 loader、扩展名、路径、生命周期和校验逻辑；模型名/符号/DLL 列表留在 bundle manifest/构建脚本中（同时借 `nativeabi` 改动移除现有的硬编码 provider 错误符号）。
+- 绝不能把 Windows `.dll`/`.exe` cell 静默当作 Python 运行，也不能静默接受错误 OS/错误扩展名的构件；失败时要给出清晰错误并 fail closed。
 - Go 与 Python 协议校验/命名保持一致；英文文档与 `.zh-CN.md` 镜像在同一次改动中更新。
-- 任何行为改动都必须让现有 Linux release gate 保持不变地通过；Windows 支持声明需要
-  Windows 原生构建和 Windows 原生验收测试，不能用 WSL 代理。
+- 任何行为改动都必须让现有 Linux release gate 保持不变地通过；Windows 支持声明需要 Windows 原生构建和 Windows 原生验收测试，不能用 WSL 代理。
 
 ## 7. 详细实施清单
 
@@ -333,11 +171,7 @@ arm64 也要测）；目前会在 `internal/cuda` 和 `internal/nativeabi` 报
 
 ## 8. 修正：Python infer 是 Windows 的首要目标
 
-上面的 native-abi/native-exec 章节保留作为实验性 native lane 的参考。实际生产推理路径是
-`entry.kind = python`（bundle venv 重新执行 `python -m flashcli_bundle.infer`），因此只有当
-这条路径在 Windows 上端到端可用时 Windows 版 flashcli 才有意义。**优先级因此调整为：
-native-abi / native-exec 的 Windows 支持暂缓（明确 fail closed 报错）；Windows 上的
-Python infer 是首要交付目标。**
+上面的 native-abi/native-exec 章节保留作为实验性 native lane 的参考。实际生产推理路径是 `entry.kind = python`（bundle venv 重新执行 `python -m flashcli_bundle.infer`），因此只有当这条路径在 Windows 上端到端可用时 Windows 版 flashcli 才有意义。**优先级因此调整为：native-abi / native-exec 的 Windows 支持暂缓（明确 fail closed 报错）；Windows 上的 Python infer 是首要交付目标。**
 
 ### 8.1 Python infer 在 Windows 上的具体阻塞点
 
@@ -359,16 +193,10 @@ Python infer 是首要交付目标。**
 
 Python 路径中已基本兼容 Windows 的部分：
 
-- `flashcli_bundle.infer.deps._venv_root_from_python` 已识别 `Scripts`；`venv_purelib`
-  使用 `sysconfig`（Windows 可用）。
-- `flashcli_bundle` infer 依赖（`typer`、`fastapi`、`uvicorn[standard]`、`pyyaml`、
-  `packaging`、`python-multipart`、`tqdm`）有 Windows wheel；Windows 上 `uvicorn`
-  使用 Proactor/asyncio loop（无 `uvloop`）。
-- FlashHub 同步、权重/`m314dl` 下载、post-pull tokenizer、缓存路径、`paths.py` 和新的
-  `host/runtime_cache` 使用 `pathlib`/`filepath`；bundle 不依赖符号链接。
-- Go `preflight.HostEnvKey` 在声明 `python_abi` 时已经生成
-  `sm<SM>-cu<CUDA>-windows-x86_64-py<P>`；`gpu` 通过 `nvidia-smi` 回退并解析
-  `CUDA UMD Version`。
+- `flashcli_bundle.infer.deps._venv_root_from_python` 已识别 `Scripts`；`venv_purelib` 使用 `sysconfig`（Windows 可用）。
+- `flashcli_bundle` infer 依赖（`typer`、`fastapi`、`uvicorn[standard]`、`pyyaml`、`packaging`、`python-multipart`、`tqdm`）有 Windows wheel；Windows 上 `uvicorn` 使用 Proactor/asyncio loop（无 `uvloop`）。
+- FlashHub 同步、权重/`m314dl` 下载、post-pull tokenizer、缓存路径、`paths.py` 和新的 `host/runtime_cache` 使用 `pathlib`/`filepath`；bundle 不依赖符号链接。
+- Go `preflight.HostEnvKey` 在声明 `python_abi` 时已经生成 `sm<SM>-cu<CUDA>-windows-x86_64-py<P>`；`gpu` 通过 `nvidia-smi` 回退并解析 `CUDA UMD Version`。
 
 ### 8.2 修正后的实施清单（Python 优先）
 
@@ -394,11 +222,7 @@ Python 路径中已基本兼容 Windows 的部分：
 
 ## 9. 全项目审计与计划修正（2026-12-17）
 
-审计基线：`dev` 位于 `057807af22969ba63ac87aa81bbc927d977fd852`
-（`origin/dev`、`gitee/dev` 与本地 `dev` 一致；分支已从该提交重建）。本次审计覆盖
-Go CLI/host/venv/ provisioning 包、Python `flashcli_bundle` 协议/infer 代码、bundle
-构建/打包/校验脚本、测试 profile/能力探测以及权威文档。下表记录已确认的事实、对前一版
-计划的修正，以及重新补回计划的遗漏项。
+审计基线：`dev` 位于 `057807af22969ba63ac87aa81bbc927d977fd852`（`origin/dev`、`gitee/dev` 与本地 `dev` 一致；分支已从该提交重建）。本次审计覆盖 Go CLI/host/venv/ provisioning 包、Python `flashcli_bundle` 协议/infer 代码、bundle 构建/打包/校验脚本、测试 profile/能力探测以及权威文档。下表记录已确认的事实、对前一版计划的修正，以及重新补回计划的遗漏项。
 
 ### 9.1 已确认事实与修正
 
@@ -444,22 +268,12 @@ Go CLI/host/venv/ provisioning 包、Python `flashcli_bundle` 协议/infer 代�
 
 ### 9.4 审计结论
 
-Python 优先的方向正确，但实施前应按 **PY-0…PY-14 + 上述修正** 执行，而不只是
-PY-0…PY-10。最高风险的遗漏包括：Windows `inferexec` 运行时语义（不是编译问题）、
-`uv`/standalone Python 的 Windows 准备细节、CUDA tag 与 PyTorch index/DLL 对齐、
-两个实现中的 `.pyd` 探测/DLL 目录处理、新的 `runtime_cache` 路径规则、Windows 上
-`flashcli-bundle[infer]` 的分发来源，以及缺少原生 Windows 测试 profile。以上都已纳入
-修订后的清单和映射表。
+Python 优先的方向正确，但实施前应按 **PY-0…PY-14 + 上述修正** 执行，而不只是 PY-0…PY-10。最高风险的遗漏包括：Windows `inferexec` 运行时语义（不是编译问题）、`uv`/standalone Python 的 Windows 准备细节、CUDA tag 与 PyTorch index/DLL 对齐、两个实现中的 `.pyd` 探测/DLL 目录处理、新的 `runtime_cache` 路径规则、Windows 上 `flashcli-bundle[infer]` 的分发来源，以及缺少原生 Windows 测试 profile。以上都已纳入修订后的清单和映射表。
 
 
 ## 10. 实现状态（2026-12-18）
 
-Python 优先的 Windows 路径已实现，并在原生 Windows 主机（RTX 4060 / Python 3.11 /
-CUDA 130 与 RTX 3060 / Python 3.12 / CUDA 130）上验证：`dev`、`heavy`、`gate` 的
-Windows 变体均原生通过（共享 unit/contract 测试、Windows Go 包、原生 Python infer
-E2E 与 cargo 测试）；Linux 变体保留 GPU 门禁。Windows `native-abi`/`native-exec`
-仍暂缓并 fail closed。旧的 `windows-python` profile 已取消，改用显式平台变体；
-`--gpu` 已删除（GPU block 默认必需，`--skip-gpu` 为显式、记录的豁免）。
+Python 优先的 Windows 路径已实现，并在原生 Windows 主机（RTX 4060 / Python 3.11 /CUDA 130 与 RTX 3060 / Python 3.12 / CUDA 130）上验证：`dev`、`heavy`、`gate` 的 Windows 变体均原生通过（共享 unit/contract 测试、Windows Go 包、原生 Python infer E2E 与 cargo 测试）；Linux 变体保留 GPU 门禁。Windows `native-abi`/`native-exec` 仍暂缓并 fail closed。旧的 `windows-python` profile 已取消，改用显式平台变体；`--gpu` 已删除（GPU block 默认必需，`--skip-gpu` 为显式、记录的豁免）。
 
 | ID | 状态 | 已落地 / 剩余 |
 |---|---|---|
@@ -487,42 +301,11 @@ python scripts/test.py heavy
 python scripts/test.py gate
 ```
 
-当前验证状态：Windows `gate` 变体运行共享 unit/contract/parity 测试、CLI 集成与离线
-sync、原生 `run`/`serve`/`upgrade` E2E、真实 GPU doctor 验收、Windows 可运行 Go 包及
-cargo 测试。Linux `dev` 变体通过显式 WSL 执行验证。默认阶段复用已通过重跑 `gate` 验证；
-`--with-wsl` 聚合和 Linux release fail-closed 行为由 runner 测试与 WSL 验证覆盖。已完成
-Ubuntu 22.04 包构建（amd64 + arm64）及 Linux amd64 安装 smoke 验证；新测试规范要求
-构建/安装 smoke 在专用一次性 22.04 测试发行版/VM 中运行并完整清理。3060 OmniVoice
-打包审计与修正后复测见上方 `PY-6`（`dist/acceptance/omnivoice-3060-compliant-20261218/compliance.json`
-与 `summary.json`）；FlashHub pull 缓存只下载当前选中的环境，因此对缓存目录执行
-`bundle validate` 会把其他声明环境报为缺少 entry 文件，应校验完整 bundle 源目录。
-干净 Windows VM 矩阵（FLASHTEST-VHD 的 `clean-no-wsl-v2`/`clean-no-wsl-v3`/
-`installed-logon`/`wsl-ready-logon` checkpoint）已于 2026-12-18 通过 01-08 场景。
-Windows `install_smoke` 构建两种安装器并写入 `dist/windows-package.json` 与
-`dist/windows-wsl-package.json`；clean-VM 验证使用两个 checkpoint（native 为
-`clean-no-wsl-v3`，WSL 为 `wsl-ready-logon`），要求带 Hyper-V 访问的管理员 shell 和
-`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD`。2026-12-21 两种形态均已在
-`FLASHTEST-VHD` 的最终审查树上通过：native 使用 `clean-no-wsl-v3`，WSL 使用
-`wsl-ready-logon`；两份 evidence 均记录 `install_smoke=true`、`cleanup_ok=true`、
-`host_install_override=false` 与 `clean_vm.cleanup_ok=true`。宿主 smoke 仍是开发回退
-且不是 release 证据。`desktop` profile 通过 `tests/e2e/desktop/run_desktop_acceptance.py` 自动准备
-一次性 `windows-wsl` daemon（当前 Linux 二进制、在 `flashserver_test_ubuntu24` 的只读
-基础 home 上用 overlay 创建本次 home、仅 WSL 无法直连 FlashHub 时自动起宿主回环代理、
-开始前清理残留状态、退出时完整卸载并终止发行版；原生 Windows/Linux 自动目标预留）。
-单模型 UI 流程（preload/models/request/app/ui）可重跑通过，无需手工启动 daemon。
-原生 Windows 实现在第 12 节。Windows `gate` 已原生运行平台感知的 `internal/server`
-gateway/scheduler/API 测试；通过原生 `flashserver` daemon 的真实模型请求 E2E 仍未闭合。
-桌面 UI Automation 仍默认 `windows-wsl`。新 HEAD 的最终全平台 fresh
-`release`（`scripts/test.py` 要求 commit 已在 `origin/dev` 上）以及向 `dev` 的 PR
-仍是后续项。
+当前验证状态：Windows `gate` 变体运行共享 unit/contract/parity 测试、CLI 集成与离线 sync、原生 `run`/`serve`/`upgrade` E2E、真实 GPU doctor 验收、Windows 可运行 Go 包及 cargo 测试。Linux `dev` 变体通过显式 WSL 执行验证。默认阶段复用已通过重跑 `gate` 验证；`--with-wsl` 聚合和 Linux release fail-closed 行为由 runner 测试与 WSL 验证覆盖。已完成 Ubuntu 22.04 包构建（amd64 + arm64）及 Linux amd64 安装 smoke 验证；新测试规范要求构建/安装 smoke 在专用一次性 22.04 测试发行版/VM 中运行并完整清理。3060 OmniVoice 打包审计与修正后复测见上方 `PY-6`（`dist/acceptance/omnivoice-3060-compliant-20261218/compliance.json` 与 `summary.json`）；FlashHub pull 缓存只下载当前选中的环境，因此对缓存目录执行 `bundle validate` 会把其他声明环境报为缺少 entry 文件，应校验完整 bundle 源目录。干净 Windows VM 矩阵（FLASHTEST-VHD 的 `clean-no-wsl-v2`/`clean-no-wsl-v3`/`installed-logon`/`wsl-ready-logon` checkpoint）已于 2026-12-18 通过 01-08 场景。Windows `install_smoke` 构建两种安装器并写入 `dist/windows-package.json` 与 `dist/windows-wsl-package.json`；clean-VM 验证使用两个 checkpoint（native 为 `clean-no-wsl-v3`，WSL 为 `wsl-ready-logon`），要求带 Hyper-V 访问的管理员 shell 和 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD`。2026-12-21 两种形态均已在 `FLASHTEST-VHD` 的最终审查树上通过：native 使用 `clean-no-wsl-v3`，WSL 使用 `wsl-ready-logon`；两份 evidence 均记录 `install_smoke=true`、`cleanup_ok=true`、`host_install_override=false` 与 `clean_vm.cleanup_ok=true`。宿主 smoke 仍是开发回退且不是 release 证据。`desktop` profile 通过 `tests/e2e/desktop/run_desktop_acceptance.py` 自动准备一次性 `windows-wsl` daemon（当前 Linux 二进制、在 `flashserver_test_ubuntu24` 的只读基础 home 上用 overlay 创建本次 home、仅 WSL 无法直连 FlashHub 时自动起宿主回环代理、开始前清理残留状态、退出时完整卸载并终止发行版；原生 Windows/Linux 自动目标预留）。单模型 UI 流程（preload/models/request/app/ui）可重跑通过，无需手工启动 daemon。原生 Windows 实现在第 12 节。Windows `gate` 已原生运行平台感知的 `internal/server` gateway/scheduler/API 测试；通过原生 `flashserver` daemon 的真实模型请求 E2E 仍未闭合。桌面 UI Automation 仍默认 `windows-wsl`。新 HEAD 的最终全平台 fresh `release`（`scripts/test.py` 要求 commit 已在 `origin/dev` 上）以及向 `dev` 的 PR 仍是后续项。
 
 ## 11. 仓库内 bundle 的 Windows 支持矩阵（2026-12-18）
 
-决策：本版本中签入 `bundles/` 的 bundle 保持 **Linux-only**。它们只声明 Linux
-环境键，使用 POSIX shell/CMake 脚本构建 FlashRT `.so` cell，且对应的 Windows 依赖与
-运行时 cell 尚未构建或验证。共享 pack/manifest 辅助脚本已经支持 Windows（`.pyd` 或
-PE `.so` cell、`--os-name/--arch`），因此后续可在不向 Go host 添加模型专属逻辑的前提下
-逐 bundle 推进。
+决策：本版本中签入 `bundles/` 的 bundle 保持 **Linux-only**。它们只声明 Linux 环境键，使用 POSIX shell/CMake 脚本构建 FlashRT `.so` cell，且对应的 Windows 依赖与运行时 cell 尚未构建或验证。共享 pack/manifest 辅助脚本已经支持 Windows（`.pyd` 或 PE `.so` cell、`--os-name/--arch`），因此后续可在不向 Go host 添加模型专属逻辑的前提下逐 bundle 推进。
 
 | Bundle | 入口 / 声明环境 | Windows 状态 | 支持 Windows 前的主要缺口 |
 |---|---|---|---|
@@ -537,91 +320,19 @@ PE `.so` cell、`--os-name/--arch`），因此后续可在不向 Go host 添加�
 | `wan22` | Python engine，`sm120-cu130-linux-x86_64-py310` | Linux-only（未宣称支持） | 缺少 Windows FlashRT cell、Python 3.10/3.12 wheel 审计与 POSIX 构建脚本改造 |
 | `xym/OmniVoice:1.0.3`（外部，不在 `bundles/`） | Python engine，`sm86-cu130-windows-x86_64-py312`（另有 Linux 环境） | **修正打包后已在 RTX 3060 Windows 验证**（2026-12-18） | Windows SM86 cell 现已使用 `.pyd` 名称且无 pycache；FlashHub `1.0.3` 仍需维护者重新上传修正后的目录树 |
 
-外部 OmniVoice Windows cell 的验证结果见第 10 节；修正后的目录树通过通用/TTS
-打包清单以及共享 `bundle validate` 的 OS 扩展名规则。
+外部 OmniVoice Windows cell 的验证结果见第 10 节；修正后的目录树通过通用/TTS 打包清单以及共享 `bundle validate` 的 OS 扩展名规则。
 
 ## 12. 原生 Windows 全栈实现状态（2026-12-18）
 
-原生 Windows 运行时/Agent/Setup/桌面/安装器路径已在分支
-`docs/windows-native-bundle-assessment` 实现，同时保留既有 WSL 形态：
+原生 Windows 运行时/Agent/Setup/桌面/安装器路径已在分支 `docs/windows-native-bundle-assessment` 实现，同时保留既有 WSL 形态：
 
-- **原生守护进程**：`flashserver-windows-amd64.exe` 成为 Go 发布构建目标
-  （`build_go.sh`、`build_windows_package.ps1`），在
-  `FLASHCLI_HOME/flashserver/instance.lock` 获取每用户单实例锁，直接在 Windows
-  提供 `/health`、`/api/v1/*`、`/v1/*`，并把模型子进程放入 kill-on-close Job Object
-  （`go/internal/winjob`、`go/internal/modelrun/process_windows.go`）；不探测、不调用
-  WSL。
-- **原生 Agent**：`flashserver-agent --backend native` 在 kill-on-close Job Object
-  中持有每用户唯一 `flashserver.exe`，读取一次性
-  `FLASHCLI_HOME/flashserver/start-once` 标记用于安装/修复启动，读取独立自启动标记
-  （`FLASHCLI_HOME/flashserver/autostart`），提供原生状态/启动/停止/重启/自启动/日志。
-  Agent 存活期间不会持续监控并自动重启崩溃的 daemon。
-  `--backend wsl` 保留 WSL/systemd 适配器。
-- **原生 setup**：`flashserver-setup --backend native` 是 Windows 默认后端：当前用户
-  安装到 `%LOCALAPPDATA%\Programs\flashcli-server`，配置/客户端状态在
-  `%LOCALAPPDATA%\flashcli-desktop`，`FLASHCLI_HOME` 在 `%USERPROFILE%\.flashcli`，
-  协议 wheel 复制到 `FLASHCLI_HOME/lib`，隐藏的 `wscript.exe` 包装脚本注册到当前用户
-  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 登录项（`ONLOGON` 计划任务需要
-  管理员权限，会破坏免管理员约定），服务控制不触发 UAC，支持 `--no-service`、
-  `--start-service`、`--stop-service`、`--enable-autostart`/`--disable-autostart`、
-  `--uninstall --purge-*`。`Detect` 不再探测 WSL。
-- **桌面端**：Windows 原生模式由 `%LOCALAPPDATA%\flashcli-desktop\config.json` 存在或
-  Agent 报告 `backend: native` 判定；隐藏 WSL 资源面板/复选框，不再调用 `wsl.exe`，
-  启停/自启动走 Agent/setup 原生路径。WSL 模式保留。
-- **安装器**：构建两个互斥的 Inno 安装器：
-  `flashcli-desktop-setup-windows-amd64.exe`（默认原生、最低权限、
-  `%LOCALAPPDATA%\Programs\flashcli-server`）和
-  `flashcli-desktop-setup-windows-wsl-amd64.exe`（管理员、WSL）。两者都会检测另一种
-  形态并提示先卸载，且可选择清理旧数据。clean-VM 冒烟
-  （`tests/release/windows-vm/scenarios/11-installer-smoke.ps1`）按形态分支：原生在无
-  WSL checkpoint 验证不调用 `wsl.exe`、无计划任务、HKCU 登录项、Agent/daemon 健康与
-  清理；WSL 保留一次性发行版流程。证据拆分为 `dist/windows-package.json`（原生，含
-  embed 哈希）与 `dist/windows-wsl-package.json`（WSL）；`release_go.sh` 同时校验两者，
-  host-embed zip 同时包含原生 Windows 与 Linux（WSL）payload。
-- **新增测试**：Windows 原生适配器测试（`runtimecontrol`）、原生 setup 的
-  no-service/资产/清理测试（`setup`）、Windows Job Object 测试（`winjob`）、扩展的
-  Windows setup 包测试脚本、安装器/发布静态策略测试，以及真实非管理员原生生命周期
-  E2E（`tests/e2e/windows/test_native_runtime_lifecycle.py`），覆盖安装、HKCU 登录项、
-  自启动切换、经 Agent API 启停、Agent 崩溃后 Job Object 清理和卸载 purge。该 E2E 已在
-  Windows 主机通过且未影响宿主已有 Agent；两个安装器均已用 Inno Setup 6.7.3 编译并包含
-  预期 payload 资产。
-- **最新本地验证（2026-12-21）**：
-  `tests/e2e/windows/test_native_runtime_lifecycle.py` 及 unit/script 策略与 profile
-  测试通过；`desktop` cargo 测试通过（84 passed）。生命周期 E2E 还覆盖自启动禁用时的
-  修复启动、VBS 监督循环清理与 Agent 单实例行为。`internal/server` 的
-  gateway/scheduler/API 测试已改为平台感知夹具并纳入 Windows `dev`/`pr`/`heavy`/`gate`；
-  `flow_linux_test.go` 仍为 Linux-only 进程启动覆盖。最终 Windows gate 已通过
-  （480 个 pytest、含 `internal/server` 的全部 Windows Go 包、84 个 cargo 测试）；
-  改动 Go 包的 `go vet` 也通过。clean-VM `install_smoke` 在最终审查树通过两种形态：
-  native 使用 `clean-no-wsl-v3`，WSL 使用 `wsl-ready-logon`，`cleanup_ok=true`、
-  `host_install_override=false`。native clean-VM 运行暴露并修复了两个缺陷：
-  `Start-Process -Wait` 会等待 Agent/daemon 子孙进程；native Inno 进度解析把 PHASE
-  消息文本也计入了百分比字段。完整 `dev` profile 未重跑。
-- **审查后续修复（2026-12-21，仅 feature 分支）**：将 `venv`/`pythonprovision`
-  中可移植测试移出 `!windows` 标签；Windows 现在复用或终止 PID 记录前校验预期可执行
-  文件（`go/internal/winproc`，并覆盖 stale/复用 PID 测试）；`flashserver-setup` CLI
-  通过已安装产品登记、已安装形态标记和磁盘安装状态，拒绝会混装 native 与 WSL 形态的
-  Windows 安装/修复；原生生命周期 E2E 新增
-  Agent-managed `/v1/runtime/ensure` 覆盖（setup 以 `--agent-managed` 运行、不替换
-  正在运行的 Agent、由 Agent 启动 daemon，第二次 ensure 幂等）。定向测试通过：
-  `go test ./internal/venv ./internal/pythonprovision ./internal/winproc
-  ./internal/runtimecontrol ./internal/setup ./cmd/flashserver-setup`，以及
-  `tests/e2e/windows/test_native_runtime_lifecycle.py` 中两个聚焦 E2E 测试。这些代码
-  改动之后没有重新运行完整 `gate` 或 clean-VM；上文的完整 Windows gate/clean-VM
-  证据是在本次审查后续之前（合并历史之前）采集的，记录在 `dist/test-reports/` 与
-  `dist/windows*-package.json` 证据文件中。
-- **Linux/WSL 补验（2026-12-21）**：在 WSL（`flashserver_test_ubuntu24`，Linux amd64，
-  Go 1.24.5）运行受影响包时，发现可移植测试拆分造成的纯测试编译问题：
-  `protocol_test.go` 与 `installer_test.go` 重复声明 `captureRunner`，且 Unix
-  `venv_test.go` 缺少 `failRunner`。已在合并历史前修复；现在 WSL 中
-  `go test -count=1 ./internal/venv ./internal/pythonprovision
-  ./internal/runtimecontrol ./internal/setup ./internal/winproc` 通过。Linux
-  生产代码未改，Linux stub 构建仍通过。
-- **剩余验证**：通过原生 Windows `flashserver` daemon 发起真实模型请求的 E2E 以及
-  原生桌面 UI Automation 目标仍未完成。当前主机为 RTX 4060（SM89），本地 OmniVoice
-  bundle 的 Windows cell 只有 SM86 且没有缓存权重；RTX 3060（SM86）测试主机已有缓存
-  的 Windows OmniVoice bundle/运行时/权重，但该主机正被同事使用，真实模型请求验证
-  已暂停。仍需通过原生 daemon 成功发起真实请求。桌面 UI Automation 仍默认
-  `windows-wsl`；native 自动目标尚未实现，需要原生 provisioning 和缓存 serve 模型。
-  完整全平台 `release`（含 Linux/WSL 半边）仍需通过批准的 PR 合入 `origin/dev`；
-  未发布，未修改 `main`/`dev`；合并后的审查后续历史仅推送到远程 feature 分支。
+- **原生守护进程**：`flashserver-windows-amd64.exe` 成为 Go 发布构建目标（`build_go.sh`、`build_windows_package.ps1`），在 `FLASHCLI_HOME/flashserver/instance.lock` 获取每用户单实例锁，直接在 Windows 提供 `/health`、`/api/v1/*`、`/v1/*`，并把模型子进程放入 kill-on-close Job Object（`go/internal/winjob`、`go/internal/modelrun/process_windows.go`）；不探测、不调用 WSL。
+- **原生 Agent**：`flashserver-agent --backend native` 在 kill-on-close Job Object 中持有每用户唯一 `flashserver.exe`，读取一次性 `FLASHCLI_HOME/flashserver/start-once` 标记用于安装/修复启动，读取独立自启动标记（`FLASHCLI_HOME/flashserver/autostart`），提供原生状态/启动/停止/重启/自启动/日志。Agent 存活期间不会持续监控并自动重启崩溃的 daemon。`--backend wsl` 保留 WSL/systemd 适配器。
+- **原生 setup**：`flashserver-setup --backend native` 是 Windows 默认后端：当前用户安装到 `%LOCALAPPDATA%\Programs\flashcli-server`，配置/客户端状态在 `%LOCALAPPDATA%\flashcli-desktop`，`FLASHCLI_HOME` 在 `%USERPROFILE%\.flashcli`，协议 wheel 复制到 `FLASHCLI_HOME/lib`，隐藏的 `wscript.exe` 包装脚本注册到当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 登录项（`ONLOGON` 计划任务需要管理员权限，会破坏免管理员约定），服务控制不触发 UAC，支持 `--no-service`、`--start-service`、`--stop-service`、`--enable-autostart`/`--disable-autostart`、`--uninstall --purge-*`。`Detect` 不再探测 WSL。
+- **桌面端**：Windows 原生模式由 `%LOCALAPPDATA%\flashcli-desktop\config.json` 存在或 Agent 报告 `backend: native` 判定；隐藏 WSL 资源面板/复选框，不再调用 `wsl.exe`，启停/自启动走 Agent/setup 原生路径。WSL 模式保留。
+- **安装器**：构建两个互斥的 Inno 安装器：`flashcli-desktop-setup-windows-amd64.exe`（默认原生、最低权限、`%LOCALAPPDATA%\Programs\flashcli-server`）和 `flashcli-desktop-setup-windows-wsl-amd64.exe`（管理员、WSL）。两者都会检测另一种形态并提示先卸载，且可选择清理旧数据。clean-VM 冒烟（`tests/release/windows-vm/scenarios/11-installer-smoke.ps1`）按形态分支：原生在无 WSL checkpoint 验证不调用 `wsl.exe`、无计划任务、HKCU 登录项、Agent/daemon 健康与清理；WSL 保留一次性发行版流程。证据拆分为 `dist/windows-package.json`（原生，含 embed 哈希）与 `dist/windows-wsl-package.json`（WSL）；`release_go.sh` 同时校验两者，host-embed zip 同时包含原生 Windows 与 Linux（WSL）payload。
+- **新增测试**：Windows 原生适配器测试（`runtimecontrol`）、原生 setup 的 no-service/资产/清理测试（`setup`）、Windows Job Object 测试（`winjob`）、扩展的 Windows setup 包测试脚本、安装器/发布静态策略测试，以及真实非管理员原生生命周期 E2E（`tests/e2e/windows/test_native_runtime_lifecycle.py`），覆盖安装、HKCU 登录项、自启动切换、经 Agent API 启停、Agent 崩溃后 Job Object 清理和卸载 purge。该 E2E 已在 Windows 主机通过且未影响宿主已有 Agent；两个安装器均已用 Inno Setup 6.7.3 编译并包含预期 payload 资产。
+- **最新本地验证（2026-12-21）**：`tests/e2e/windows/test_native_runtime_lifecycle.py` 及 unit/script 策略与 profile 测试通过；`desktop` cargo 测试通过（84 passed）。生命周期 E2E 还覆盖自启动禁用时的修复启动、VBS 监督循环清理与 Agent 单实例行为。`internal/server` 的 gateway/scheduler/API 测试已改为平台感知夹具并纳入 Windows `dev`/`pr`/`heavy`/`gate`；`flow_linux_test.go` 仍为 Linux-only 进程启动覆盖。最终 Windows gate 已通过（480 个 pytest、含 `internal/server` 的全部 Windows Go 包、84 个 cargo 测试）；改动 Go 包的 `go vet` 也通过。clean-VM `install_smoke` 在最终审查树通过两种形态：native 使用 `clean-no-wsl-v3`，WSL 使用 `wsl-ready-logon`，`cleanup_ok=true`、`host_install_override=false`。native clean-VM 运行暴露并修复了两个缺陷：`Start-Process -Wait` 会等待 Agent/daemon 子孙进程；native Inno 进度解析把 PHASE 消息文本也计入了百分比字段。完整 `dev` profile 未重跑。
+- **审查后续修复（2026-12-21，仅 feature 分支）**：将 `venv`/`pythonprovision` 中可移植测试移出 `!windows` 标签；Windows 现在复用或终止 PID 记录前校验预期可执行文件（`go/internal/winproc`，并覆盖 stale/复用 PID 测试）；`flashserver-setup` CLI 通过已安装产品登记、已安装形态标记和磁盘安装状态，拒绝会混装 native 与 WSL 形态的 Windows 安装/修复；原生生命周期 E2E 新增 Agent-managed `/v1/runtime/ensure` 覆盖（setup 以 `--agent-managed` 运行、不替换正在运行的 Agent、由 Agent 启动 daemon，第二次 ensure 幂等）。定向测试通过：`go test ./internal/venv ./internal/pythonprovision ./internal/winproc ./internal/runtimecontrol ./internal/setup ./cmd/flashserver-setup`，以及 `tests/e2e/windows/test_native_runtime_lifecycle.py` 中两个聚焦 E2E 测试。这些代码改动之后没有重新运行完整 `gate` 或 clean-VM；上文的完整 Windows gate/clean-VM 证据是在本次审查后续之前（合并历史之前）采集的，记录在 `dist/test-reports/` 与 `dist/windows*-package.json` 证据文件中。
+- **Linux/WSL 补验（2026-12-21）**：在 WSL（`flashserver_test_ubuntu24`，Linux amd64，Go 1.24.5）运行受影响包时，发现可移植测试拆分造成的纯测试编译问题：`protocol_test.go` 与 `installer_test.go` 重复声明 `captureRunner`，且 Unix `venv_test.go` 缺少 `failRunner`。已在合并历史前修复；现在 WSL 中 `go test -count=1 ./internal/venv ./internal/pythonprovision ./internal/runtimecontrol ./internal/setup ./internal/winproc` 通过。Linux 生产代码未改，Linux stub 构建仍通过。
+- **剩余验证**：通过原生 Windows `flashserver` daemon 发起真实模型请求的 E2E 以及原生桌面 UI Automation 目标仍未完成。当前主机为 RTX 4060（SM89），本地 OmniVoice bundle 的 Windows cell 只有 SM86 且没有缓存权重；RTX 3060（SM86）测试主机已有缓存的 Windows OmniVoice bundle/运行时/权重，但该主机正被同事使用，真实模型请求验证已暂停。仍需通过原生 daemon 成功发起真实请求。桌面 UI Automation 仍默认 `windows-wsl`；native 自动目标尚未实现，需要原生 provisioning 和缓存 serve 模型。完整全平台 `release`（含 Linux/WSL 半边）仍需通过批准的 PR 合入 `origin/dev`；未发布，未修改 `main`/`dev`；合并后的审查后续历史仅推送到远程 feature 分支。

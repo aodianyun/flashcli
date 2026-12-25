@@ -1,6 +1,6 @@
 # Qwen3-VL NVFP4
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 **Qwen3-VL-8B** multimodal model in FlashRT NVFP4 layout. Image + text chat via `run` or OpenAI-compatible `serve` with SSE streaming and tool calls.
 
@@ -13,8 +13,7 @@
 | **Python** | **3.12** (bundle venv) |
 | **Capabilities** | `run`, `serve` |
 
-**Supports:** `image` / `image_url`, streaming SSE, sampling, tools / `tool_calls`
-**Not supported (v1):** thinking / `reasoning_content`, video
+**Supports:** `image` / `image_url`, streaming SSE, sampling, tools / `tool_calls` **Not supported (v1):** thinking / `reasoning_content`, video
 
 ## Run
 

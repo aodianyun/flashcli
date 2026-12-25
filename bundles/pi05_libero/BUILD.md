@@ -1,6 +1,6 @@
 # pi05_libero — build & smoke test
 
-<p align="right"><strong>English</strong> · <a href="BUILD.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](BUILD.zh-CN.md)
 
 Maintainer workflow: compile FlashRT natives, stage into the environment root (`<env-key>/` with `run.py`, `flash_rt/`, `*.so`), validate, smoke `run`.
 

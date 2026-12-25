@@ -1,4 +1,4 @@
-"""Shared paths for bench script tests (opt-in: ``scripts/test.sh bench``)."""
+"""Shared paths for bench script tests (opt-in: ``scripts/test.py bench``)."""
 
 from __future__ import annotations
 

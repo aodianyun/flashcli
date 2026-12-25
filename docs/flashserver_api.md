@@ -1,10 +1,8 @@
 # flashserver External HTTP API (OpenAI Compatible)
 
-<p align="right"><strong>English</strong> · <a href="flashserver_api.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](flashserver_api.zh-CN.md)
 
-> Applies to version `1.2.5.20261224`
-> Audience: applications, SDKs, desktop clients, and operators that call flashserver over HTTP.  
-> Authoritative contract: [`go/internal/server/openapi.yaml`](../go/internal/server/openapi.yaml). The running service serves that file at `/openapi.yaml` and renders it with the embedded Swagger UI at `/docs`; `info.version` always matches the running flashserver version.
+> Applies to version `1.2.5.20261224` > Audience: applications, SDKs, desktop clients, and operators that call flashserver over HTTP. > Authoritative contract: [`go/internal/server/openapi.yaml`](../go/internal/server/openapi.yaml). The running service serves that file at `/openapi.yaml` and renders it with the embedded Swagger UI at `/docs`; `info.version` always matches the running flashserver version.
 
 This document consolidates **every public HTTP surface** of flashserver:
 
@@ -46,8 +44,7 @@ flashserver is a local, single-user model scheduler daemon. The **default API ba
 http://127.0.0.1:8790/v1
 ```
 
-The management API shares the same host and port under `http://127.0.0.1:8790/api/v1`.
-The Windows installer may choose a different port; it is recorded in `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`.
+The management API shares the same host and port under `http://127.0.0.1:8790/api/v1`. The Windows installer may choose a different port; it is recorded in `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`.
 
 Two namespaces share the port:
 
@@ -89,8 +86,7 @@ Exempt paths:
 
 For the management WebSocket `/api/v1/ws`, browsers that cannot set handshake headers may pass `?token=<token>`.
 
-When `addr` is bound to `0.0.0.0`, other devices on the LAN can reach the API
-without a token unless one is configured.
+When `addr` is bound to `0.0.0.0`, other devices on the LAN can reach the API without a token unless one is configured.
 
 ---
 
@@ -604,8 +600,7 @@ Output: audio bytes with the corresponding media type. TTS extensions are in [6.
 
 ### 4.8 Images
 
-All three routes are host-owned and capability-gated. Bundles implement
-`ServeEngine.generate_images()` and must not register `/v1/images*` routes.
+All three routes are host-owned and capability-gated. Bundles implement `ServeEngine.generate_images()` and must not register `/v1/images*` routes.
 
 | Method | Path | Body | Capability |
 |---|---|---|---|
@@ -627,10 +622,7 @@ All three routes are host-owned and capability-gated. Bundles implement
 | `image` / `image[]` | `edits`/`variations` yes | — | Multipart file parts, in order |
 | `mask` | no | — | Multipart file; PNG with alpha, transparent pixels are repainted; `edits` only |
 
-Standard extension keys in `extras`: `negative_prompt`, `seed`, `num_inference_steps`,
-`guidance_scale`, `strength` (`edits` only), `output_format` (`png`/`jpeg`/`webp`),
-`output_compression`, `user`. Unknown keys return `400 unsupported parameter: <key>`.
-`null` values count as omitted.
+Standard extension keys in `extras`: `negative_prompt`, `seed`, `num_inference_steps`, `guidance_scale`, `strength` (`edits` only), `output_format` (`png`/`jpeg`/`webp`), `output_compression`, `user`. Unknown keys return `400 unsupported parameter: <key>`. `null` values count as omitted.
 
 Response:
 
@@ -642,19 +634,15 @@ Response:
 }
 ```
 
-`url` is a `data:image/...;base64,...` URI; `b64_json` carries the same bytes without
-the data-URI prefix. `data` has exactly `n` entries in request order. `usage` is `{}`.
+`url` is a `data:image/...;base64,...` URI; `b64_json` carries the same bytes without the data-URI prefix. `data` has exactly `n` entries in request order. `usage` is `{}`.
 
-Errors: invalid/unsupported field or extension → `400` (`invalid_request_error`);
-input image or mask above 20 MiB → `413 request_too_large`; inference slot busy →
-`429` (`rate_limit_error`, `Retry-After: 5`); other bundle failures → `500`.
+Errors: invalid/unsupported field or extension → `400` (`invalid_request_error`); input image or mask above 20 MiB → `413 request_too_large`; inference slot busy → `429` (`rate_limit_error`, `Retry-After: 5`); other bundle failures → `500`.
 
 ---
 
 ### 4.9 Videos
 
-Capability: `openai.videos`. Routes are host-owned; bundles implement
-`create_video` / `list_videos` / `get_video` / `delete_video` / `download_video`.
+Capability: `openai.videos`. Routes are host-owned; bundles implement `create_video` / `list_videos` / `get_video` / `delete_video` / `download_video`.
 
 | Method | Path | Model selector | Notes |
 |---|---|---|---|
@@ -674,8 +662,7 @@ Capability: `openai.videos`. Routes are host-owned; bundles implement
 | `size` | `<width>x<height>`; must be in the bundle's supported set |
 | `input_reference` | Multipart file → bytes. JSON `extras.input_reference` accepts a `data:` URL, bare base64, or `{"image_url": "<data URL>"}`; remote URLs and local paths are rejected (`400`) |
 
-Standard extension keys: `negative_prompt`, `seed`, `num_inference_steps`,
-`guidance_scale`, `fps`. Unknown keys → `400`.
+Standard extension keys: `negative_prompt`, `seed`, `num_inference_steps`, `guidance_scale`, `fps`. Unknown keys → `400`.
 
 Task object (also each item in `GET /v1/videos`):
 
@@ -704,9 +691,7 @@ Task object (also each item in `GET /v1/videos`):
 - `GET /v1/videos/{id}/content` ignores `?variant=` and always returns `video/mp4`.
 - `DELETE` on an `in_progress` job returns `deleted:false` without removing it.
 
-Errors: invalid field → `400`; oversized reference → `413 request_too_large`;
-unknown/expired job → `404`; inference slot busy → `429` (`rate_limit_error`,
-`Retry-After: 5`); other bundle failures → `500`.
+Errors: invalid field → `400`; oversized reference → `413 request_too_large`; unknown/expired job → `404`; inference slot busy → `429` (`rate_limit_error`, `Retry-After: 5`); other bundle failures → `500`.
 
 ---
 
@@ -1195,8 +1180,7 @@ The bundle validates them; missing/invalid → `400`, a reference clip over 10 M
 
 #### Errors
 
-The host renders the single OpenAI envelope `{"error": {message, type, param, code}}`;
-the bundle only raises `400`/`413`.
+The host renders the single OpenAI envelope `{"error": {message, type, param, code}}`; the bundle only raises `400`/`413`.
 
 | Situation | HTTP | `code` / `param` |
 |---|---|---|
@@ -1211,8 +1195,7 @@ the bundle only raises `400`/`413`.
 | Unparseable request body | 400 | `code: null`, `param: null` (host-produced; the TTS engine never returns `422`) |
 | Model resolution failure before the bundle | 422 | `model_not_resolvable` (host-produced; see §8.1) |
 
-`429 rate_limit_error` is the host's inference-slot gate; `401`, `404 model_not_found`,
-and the `500` envelope are also host-produced.
+`429 rate_limit_error` is the host's inference-slot gate; `401`, `404 model_not_found`, and the `500` envelope are also host-produced.
 
 #### Example
 
@@ -1953,8 +1936,7 @@ A `models[]` element from `GET /api/v1/models`:
 - `preload`: `absent` / `preloading` / `preloaded` / `unloading` (disk state).
 - `resident`: `stopped` / `starting` / `ready` / `busy` / `draining` / `stopping` (scheduler state).
 - `capabilities`: effective host-owned routes for the runtime cell currently selected for the host. `null` means script/native or unknown; `[]` explicitly disables host inference routes.
-- `loaded[]` lists resident instances (`model`, `state`, `endpoint`, `pid`,
-  `loaded_at`, `capabilities`); `GET /api/v1/ws` uses the same enriched view.
+- `loaded[]` lists resident instances (`model`, `state`, `endpoint`, `pid`, `loaded_at`, `capabilities`); `GET /api/v1/ws` uses the same enriched view.
 
 ### 7.3 preload
 
@@ -1978,12 +1960,7 @@ Content-Type: application/json
 | `refresh` | Re-resolve a `namespace/model` through FlashHub without the alias cache; ignored for a local dev bundle path |
 | `repo` | Optional advanced resolution hint when the model has multiple publishes; never part of the identity or cache key. Also read from `X-Flashcli-Repo`. |
 
-Local-first: a versioned id uses the exact cached version, a versionless id uses the
-latest cached version (repairing it when incomplete), and only a miss asks FlashHub.
-Admission reads the bundle manifest first, so VRAM/RAM/GPU-count requirements are
-rejected before a large download. Resolved aliases persist across restarts and are
-re-resolved only by `refresh=true`, a device change, removing the alias file, or
-unloading/cleaning the cached ref.
+Local-first: a versioned id uses the exact cached version, a versionless id uses the latest cached version (repairing it when incomplete), and only a miss asks FlashHub. Admission reads the bundle manifest first, so VRAM/RAM/GPU-count requirements are rejected before a large download. Resolved aliases persist across restarts and are re-resolved only by `refresh=true`, a device change, removing the alias file, or unloading/cleaning the cached ref.
 
 Response:
 
@@ -2017,9 +1994,7 @@ POST /api/v1/models/unload
 - `wait_seconds > 0`: wait for leases and serve-host background work to drain; timeout still `409`.
 - `force: true`: stop the process, cancel active requests (and an in-flight preload), then delete.
 - Shared bundle/weights/runtime stay while another cached bundle ref references them; the ref's derived runtime cache is per ref/version and is removed with it.
-- Local-first: refs come from the cached markers/alias (and a pending preload intent);
-  FlashHub is not consulted, and a versionless id follows the ref it currently routes
-  to. Aliases that point at the deleted ref are dropped.
+- Local-first: refs come from the cached markers/alias (and a pending preload intent); FlashHub is not consulted, and a versionless id follows the ref it currently routes to. Aliases that point at the deleted ref are dropped.
 - Synchronous response:
 
 ```json
@@ -2046,28 +2021,14 @@ POST /api/v1/models/clean
 {"models": ["thinkingmachines/Inkling-2-Mini", "Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B:1.0.0"]}
 ```
 
-- Optional `parts` selects cleanup subsets (`all` default, or `runtime_cache`);
-  `{"models":["..."],"parts":["runtime_cache"]}` removes only the derived
-  runtime cache while keeping the bundle/weights/runtime. Invalid parts return `400`.
-- A versioned id removes that identity; a versionless id removes every cached
-  version of the model name. At most 100 ids per request.
-- Resident, busy, and preloading refs are skipped (including `parts:
-  ["runtime_cache"]`); the identity's other refs/markers are still repaired.
-- By default bundle, weights, runtime, and derived runtime cache are removed.
-  Shared weights/runtime are retained while another cached bundle ref references them.
-- Aliases that point at the removed refs are dropped; the lookup is local-first and
-  never calls FlashHub. Each result carries the requested model id; no resolved ref
-  or `requested_model` field is returned.
-- Returns `freed_bytes` and `results[]` (each with `model`, `removed`,
-  `freed_bytes`, `skipped`, `shared_bundle`, `shared_weights`).
+- Optional `parts` selects cleanup subsets (`all` default, or `runtime_cache`); `{"models":["..."],"parts":["runtime_cache"]}` removes only the derived runtime cache while keeping the bundle/weights/runtime. Invalid parts return `400`.
+- A versioned id removes that identity; a versionless id removes every cached version of the model name. At most 100 ids per request.
+- Resident, busy, and preloading refs are skipped (including `parts: ["runtime_cache"]`); the identity's other refs/markers are still repaired.
+- By default bundle, weights, runtime, and derived runtime cache are removed. Shared weights/runtime are retained while another cached bundle ref references them.
+- Aliases that point at the removed refs are dropped; the lookup is local-first and never calls FlashHub. Each result carries the requested model id; no resolved ref or `requested_model` field is returned.
+- Returns `freed_bytes` and `results[]` (each with `model`, `removed`, `freed_bytes`, `skipped`, `shared_bundle`, `shared_weights`).
 
-Model startup parameters use the same `model` key:
-`GET /api/v1/models/options?model=...` returns
-`{model, host, default_host, public_host, port, restart_required, options[]}`;
-`PUT /api/v1/models/options` takes `{model, host?, port?, options{}}` and returns
-the saved document; `DELETE /api/v1/models/options?model=...` resets to the
-bundle/server defaults. Saving while the model is resident does not change the
-running process; unload and start it again.
+Model startup parameters use the same `model` key: `GET /api/v1/models/options?model=...` returns `{model, host, default_host, public_host, port, restart_required, options[]}`; `PUT /api/v1/models/options` takes `{model, host?, port?, options{}}` and returns the saved document; `DELETE /api/v1/models/options?model=...` resets to the bundle/server defaults. Saving while the model is resident does not change the running process; unload and start it again.
 
 ### 7.6 Jobs
 
@@ -2082,8 +2043,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 - `type`: `preload` / `app-install` / `app-prepare` / `app-setup`.
 - `model` is present on model jobs (the external model id); `app` is present on app jobs.
 - `state`: `running` / `done` / `failed` / `canceled`.
-- Each `events[]` item is `{time, phase, message}`; progress text names the model id
-  (never an internal bundle ref) and also streams over `/api/v1/ws`.
+- Each `events[]` item is `{time, phase, message}`; progress text names the model id (never an internal bundle ref) and also streams over `/api/v1/ws`.
 
 ### 7.7 Settings
 
@@ -2135,13 +2095,9 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 ### 7.8 System, devices, scheduling, and storage
 
 - `GET /api/v1/version`: `{version}` of the running daemon.
-- `GET /api/v1/system`: `version`, protocol/runtime ABI versions, OS/arch, WSL
-  flag, auth/autostart, host/kernel/driver, NVIDIA CUDA/SM/torch index or AMD
-  ROCm/gfx/runtime tag, start time, uptime, loaded count, `gpu[]` inventory, and
-  CPU/RAM counters.
+- `GET /api/v1/system`: `version`, protocol/runtime ABI versions, OS/arch, WSL flag, auth/autostart, host/kernel/driver, NVIDIA CUDA/SM/torch index or AMD ROCm/gfx/runtime tag, start time, uptime, loaded count, `gpu[]` inventory, and CPU/RAM counters.
 - `GET /api/v1/gpu`: GPU devices plus CUDA processes.
-- `GET /api/v1/gpu/history?seconds=300` and `GET /api/v1/system/history?seconds=300`:
-  recent telemetry samples (`seconds` 10–900; `system/history` is the GPU+CPU alias).
+- `GET /api/v1/gpu/history?seconds=300` and `GET /api/v1/system/history?seconds=300`: recent telemetry samples (`seconds` 10–900; `system/history` is the GPU+CPU alias).
 - `GET /api/v1/resources`: scheduler admission view (`gpu[]`, `loaded[]`, counts).
 - `GET /api/v1/devices`: visible inventory: NVIDIA GPUs (`nvidia-smi`/NVML, including unified-memory SoCs), AMD GPUs (`amd-smi`/`rocminfo` on native Linux), the CPU, RAM, cgroup limits, and `vram_headroom_mib`. Device payloads carry `kind` (`cuda`/`rocm`/`cpu`), `vendor`, `accel`, and `unified_memory`. When `unified_memory` is `true` (integrated SoCs/APUs such as NVIDIA GB10/Grace-class or AMD APUs), the device's memory fields are a view of the shared host memory pool (`MemTotal`/`MemAvailable`, cgroup-limited) and are not additive with the CPU/RAM row. AMD WSL and native-Windows AMD devices are out of scope.
 - `GET /api/v1/device-info`: loopback-only; returns the device identity (`device_id`, `gpu_model`, source/kind) plus the exact FlashHub device-report payload (including the optional `license_code` and DMI hardware vendor/model/serial) for the desktop Settings → About dialog. Remote callers get `403`; inference requests and responses never carry these values.
@@ -2165,67 +2121,28 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 }
 ```
 
-- `requirements` reports, per cached serve bundle, whether a GPU runtime cell
-  matches, which devices satisfy `gpu_count` and the VRAM need
-  (`min_vram_mib + vram_headroom_mib`, or the legacy 6144 MiB floor),
-  whether a CPU runtime exists, and the no-placement reason
-  (`no_compatible_runtime` / `resource_exhausted`). On unified-memory devices
-  the need is checked against the shared host pool (`MemTotal`/`MemAvailable`,
-  cgroup-limited), and multiple unified GPUs consume that pool cumulatively.
-  Placement is host-only; bundles never select devices.
-- `GET /api/v1/storage`: `areas[]`, each `{name, path, bytes, rollup}`; areas are
-  `bundles`, `models`, `runtimes`, `cache`. `stale_models` and `runtime_cache`
-  are informational rollups (`rollup: true`) whose bytes are already inside the
-  other areas (`runtime_cache` is part of `models`), so do not add them to the
-  total.
-- `POST /api/v1/storage/clean`: `{"targets":["cache"]}` (or `{"targets":["stale_models"]}`);
-  returns `{freed_bytes, targets}`. `cache` removes the download cache, base
-  Python, uv tools, and cached model data from another device or unidentifiable
-  legacy markers; `stale_models` removes only that model data. Assets still
-  referenced by the current device are kept; derived runtime caches are never
-  removed by shared cache clean. `runtimes`/`all` are rejected with
-  `400`: remove current model bundles/weights/runtimes/runtime caches per model
-  id via `/api/v1/models/clean` (CLI: `flashcli bundle clean`). The CLI
-  `flashcli cache clean` removes only `cache`/`python`/`tools` and deliberately
-  leaves `stale_models` to the daemon/API.
+- `requirements` reports, per cached serve bundle, whether a GPU runtime cell matches, which devices satisfy `gpu_count` and the VRAM need (`min_vram_mib + vram_headroom_mib`, or the legacy 6144 MiB floor), whether a CPU runtime exists, and the no-placement reason (`no_compatible_runtime` / `resource_exhausted`). On unified-memory devices the need is checked against the shared host pool (`MemTotal`/`MemAvailable`, cgroup-limited), and multiple unified GPUs consume that pool cumulatively. Placement is host-only; bundles never select devices.
+- `GET /api/v1/storage`: `areas[]`, each `{name, path, bytes, rollup}`; areas are `bundles`, `models`, `runtimes`, `cache`. `stale_models` and `runtime_cache` are informational rollups (`rollup: true`) whose bytes are already inside the other areas (`runtime_cache` is part of `models`), so do not add them to the total.
+- `POST /api/v1/storage/clean`: `{"targets":["cache"]}` (or `{"targets":["stale_models"]}`); returns `{freed_bytes, targets}`. `cache` removes the download cache, base Python, uv tools, and cached model data from another device or unidentifiable legacy markers; `stale_models` removes only that model data. Assets still referenced by the current device are kept; derived runtime caches are never removed by shared cache clean. `runtimes`/`all` are rejected with `400`: remove current model bundles/weights/runtimes/runtime caches per model id via `/api/v1/models/clean` (CLI: `flashcli bundle clean`). The CLI `flashcli cache clean` removes only `cache`/`python`/`tools` and deliberately leaves `stale_models` to the daemon/API.
 
 ### 7.9 Logs and WebSocket
 
-- `GET /api/v1/logs?kind=server|model&model=<model>&lines=200&since=<unix>`:
-  returns `{kind, model?, lines[]}`, oldest first; `kind` defaults to `server`,
-  `model` is required when `kind=model`, and `lines` is 1–2000.
+- `GET /api/v1/logs?kind=server|model&model=<model>&lines=200&since=<unix>`: returns `{kind, model?, lines[]}`, oldest first; `kind` defaults to `server`, `model` is required when `kind=model`, and `lines` is 1–2000.
 - `GET /api/v1/logs/download?kind=server|model&model=<model>`: plain-text attachment.
 - `GET /api/v1/ws`: WebSocket; sends `hello`, then a `system` snapshot about every 2 seconds, model snapshots about every 2 seconds (cached), storage snapshots about every 60 seconds, `job` progress messages, mirror state, and streamed log lines. The `models` snapshot uses the same enriched view as `GET /api/v1/models`. With a token, pass `?token=`.
 
 ### 7.10 Catalog and apps
 
-- `GET /api/v1/catalog?q=&tag=&sort=updated|downloads&page=1&page_size=20`:
-  `{repos[], total, page, page_size, organization_id}`. flashserver applies its
-  internal device filter; an unbound device gets an empty list (no public fallback).
+- `GET /api/v1/catalog?q=&tag=&sort=updated|downloads&page=1&page_size=20`: `{repos[], total, page, page_size, organization_id}`. flashserver applies its internal device filter; an unbound device gets an empty list (no public fallback).
 - `GET /api/v1/catalog/tags`: `{tags:[{id,name,name_cn}]}`.
 - `GET /api/v1/catalog/{namespace}/{model}?version=&repo=`: `{repo, versions[], total}`.
-- `GET /api/v1/apps?search=&domain=&page=&page_size=` → `{apps[], total}`;
-  `GET /api/v1/apps/installed` → `{apps: {<name>:<version>: AppState}}` (registry keyed by name/version).
-- `GET /api/v1/apps/{name}[?version=]` → `{manifest, name, version, local?}`;
-  `GET .../status` → `AppState` with live health. Applications are keyed by
-  FlashHub name (`name[:version]`); `version` pins an exact version.
-- `POST .../install` requires `{"install_command":"run|skip|client"}` and accepts
-  `version`, `bundles`, `client_os`, `client_arch`, `force`; it returns a `202` job.
-  It prepares every `default: true` bundle and never starts a model.
-- `POST .../prepare` (and the model stage of `install`) accepts `version` and
-  `bundles` and returns a `202` job. It prepares models through the same preload
-  job/state as `POST /api/v1/models/preload`: the model appears as
-  `preload: preloading` in `/api/v1/models`, its job is the shared preload job,
-  and unload/clean treat it as in progress.
-- `POST .../setup[?async=1]` accepts `setup_scripts` and `client_home`; it runs
-  the confirmed scripts and records the gateway connection. Without `async` it
-  returns the resulting `AppState`; `async=1` returns a `202` job.
-- `DELETE /api/v1/apps/{name}[?purge_models=1]` uninstalls the app state;
-  model caches are kept unless `purge_models=1`.
-- Application detail/status `local` payloads expose `models[].model` only; the
-  registry-stored bundle ref is internal. The catalog list's `model_bundles`
-  entries are FlashHub hints (bundle refs), not executable model ids. Inference
-  always goes through `/v1`; there is no app-level model start/stop.
+- `GET /api/v1/apps?search=&domain=&page=&page_size=` → `{apps[], total}`; `GET /api/v1/apps/installed` → `{apps: {<name>:<version>: AppState}}` (registry keyed by name/version).
+- `GET /api/v1/apps/{name}[?version=]` → `{manifest, name, version, local?}`; `GET .../status` → `AppState` with live health. Applications are keyed by FlashHub name (`name[:version]`); `version` pins an exact version.
+- `POST .../install` requires `{"install_command":"run|skip|client"}` and accepts `version`, `bundles`, `client_os`, `client_arch`, `force`; it returns a `202` job. It prepares every `default: true` bundle and never starts a model.
+- `POST .../prepare` (and the model stage of `install`) accepts `version` and `bundles` and returns a `202` job. It prepares models through the same preload job/state as `POST /api/v1/models/preload`: the model appears as `preload: preloading` in `/api/v1/models`, its job is the shared preload job, and unload/clean treat it as in progress.
+- `POST .../setup[?async=1]` accepts `setup_scripts` and `client_home`; it runs the confirmed scripts and records the gateway connection. Without `async` it returns the resulting `AppState`; `async=1` returns a `202` job.
+- `DELETE /api/v1/apps/{name}[?purge_models=1]` uninstalls the app state; model caches are kept unless `purge_models=1`.
+- Application detail/status `local` payloads expose `models[].model` only; the registry-stored bundle ref is internal. The catalog list's `model_bundles` entries are FlashHub hints (bundle refs), not executable model ids. Inference always goes through `/v1`; there is no app-level model start/stop.
 
 ### 7.11 Management examples
 
@@ -2281,9 +2198,7 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 503 | `no_placement` | No placement available |
 | 503 | `catalog_unavailable` | FlashHub catalog unavailable |
 
-Bundle-owned standard routes (chat, images, videos, audio, …) can additionally
-return the child serve's errors, notably `429 rate_limit_exceeded`
-(`type: rate_limit_error`, `Retry-After: 5`) when the inference slot is busy.
+Bundle-owned standard routes (chat, images, videos, audio, …) can additionally return the child serve's errors, notably `429 rate_limit_exceeded` (`type: rate_limit_error`, `Retry-After: 5`) when the inference slot is busy.
 
 ### 8.2 Category interfaces
 

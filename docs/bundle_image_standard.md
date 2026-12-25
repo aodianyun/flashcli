@@ -1,14 +1,8 @@
 # Image generation bundle standard (OpenAI-compatible `/v1/images/*`, format_version 4, engine mode)
 
-<p align="right"><strong>English</strong> · <a href="bundle_image_standard.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_image_standard.zh-CN.md)
 
-> **Category supplement.** The generic manifest, layout, entry, runtime, weights, and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only image-generation requirements.
->
-> **Host-owned serving behavior.** In engine mode the host owns the base routes (health, models), the three `/v1/images/*` routes, request parsing, authentication, the concurrency gate, response shaping, and the error envelope. These are defined in [bundle_serve_protocols.md](bundle_serve_protocols.md) §3–§5.7. A bundle must not register any `/v1/images*` route; it implements only `ServeEngine.generate_images`.
->
-> **You will generate code.** Any script-mode bundle, Gradio/ComfyUI workflow, or self-hosted HTTP layer you were given is a reference for model maths only. Discard it and generate only the engine-mode files described here.
->
-> **Scope.** Text-to-image, image-to-image / inpainting, and image-variation models served through the standard OpenAI Images API (`generations`, `edits`, `variations`). Video generation is a different contract: see [bundle_video_standard.md](bundle_video_standard.md).
+> **Category supplement.** The generic manifest, layout, entry, runtime, weights, and publishing rules remain authoritative in [bundle_publish_standard.md](bundle_publish_standard.md) (zh: [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)). This page adds only image-generation requirements. > > **Host-owned serving behavior.** In engine mode the host owns the base routes (health, models), the three `/v1/images/*` routes, request parsing, authentication, the concurrency gate, response shaping, and the error envelope. These are defined in [bundle_serve_protocols.md](bundle_serve_protocols.md) §3–§5.7. A bundle must not register any `/v1/images*` route; it implements only `ServeEngine.generate_images`. > > **You will generate code.** Any script-mode bundle, Gradio/ComfyUI workflow, or self-hosted HTTP layer you were given is a reference for model maths only. Discard it and generate only the engine-mode files described here. > > **Scope.** Text-to-image, image-to-image / inpainting, and image-variation models served through the standard OpenAI Images API (`generations`, `edits`, `variations`). Video generation is a different contract: see [bundle_video_standard.md](bundle_video_standard.md).
 
 One bundle serves one image model through one execution implementation. §9 contains reference implementations; §10 is the authoritative checklist. If any text conflicts with §10, §10 wins.
 

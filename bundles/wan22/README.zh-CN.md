@@ -1,6 +1,6 @@
 # Wan2.2 TI2V-5B
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 **Wan2.2-TI2V-5B** 文本/图像生成视频，基于 FlashRT 官方管线（`config="wan22_ti2v_5b"`）。支持纯文本生成（`t2v`），或起始图像 + 文本生成（`i2v`），输出 MP4。
 
@@ -12,8 +12,7 @@
 | **Python** | **3.10**（bundle venv） |
 | **能力** | `run` |
 
-**输入：** 文本 prompt（`t2v`）；或 prompt + 起始图像（`i2v`）。
-**输出：** MP4 视频（`--out`）。
+**输入：** 文本 prompt（`t2v`）；或 prompt + 起始图像（`i2v`）。**输出：** MP4 视频（`--out`）。
 
 默认面向 **16 GB** 显存（5060 Ti：832×480、81 帧、`--offload-model true`）。更大显存可上调分辨率/帧数。权重在首次 `pull` / `run` 时拉取（不在 bundle zip 内）。无需安装 `flash_attn` wheel。
 
@@ -33,8 +32,7 @@ PYTHONUNBUFFERED=1 flashcli run flashcli-bundle/wan22:1.0.1 \
   --frames 5 --steps 2 --out smoke.mp4
 ```
 
-RTX 5090（32 GB）—— FlashRT 官方 720p 基线（`1280×704`、121 帧、`steps=20`）。
-保持 `--offload-model true`（FlashRT API 默认；公布峰值约 **24.4 GiB**）。设为 `false` 时 DiT 常驻，VAE decode 阶段容易 OOM。
+RTX 5090（32 GB）—— FlashRT 官方 720p 基线（`1280×704`、121 帧、`steps=20`）。保持 `--offload-model true`（FlashRT API 默认；公布峰值约 **24.4 GiB**）。设为 `false` 时 DiT 常驻，VAE decode 阶段容易 OOM。
 
 ```bash
 # 画质基线（约 179 s，无 TeaCache）

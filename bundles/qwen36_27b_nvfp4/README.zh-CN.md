@@ -1,6 +1,6 @@
 # Qwen3.6-27B NVFP4
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 Qwen3.6-27B NVFP4 是面向 NVIDIA Blackwell（SM120）的 FlashRT NVFP4 对话模型。
 
@@ -12,8 +12,7 @@ Qwen3.6-27B NVFP4 是面向 NVIDIA Blackwell（SM120）的 FlashRT NVFP4 对话�
 | **Python** | **3.12** (bundle venv) |
 | **能力** | `run`, `serve` |
 
-**输入：** 对话 prompt（`--prompt`）。
-**输出：** 生成文本（OpenAI 兼容 chat completion；`serve` 支持 SSE 流式）。
+**输入：** 对话 prompt（`--prompt`）。**输出：** 生成文本（OpenAI 兼容 chat completion；`serve` 支持 SSE 流式）。
 
 权重在首次 `pull` / `run` / `serve` 时下载并缓存在 v4 weights store，不包含在 bundle 中。
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enforce scheduler-critical Go coverage thresholds.
 
-Run from the repository root (or via ``bash scripts/test.sh scheduler``).
+Run from the repository root (or via ``python scripts/test.py scheduler``).
 Scheduler-critical files must stay at 100% statement coverage: an untested
 branch here is exactly the failure this gate exists to catch. Any new branch
 needs a deterministic test or a documented test seam.

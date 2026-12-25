@@ -1,6 +1,6 @@
 # Pi0.5 LIBERO Nexus
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 Pi0.5 LIBERO VLA served through **FlashRT-Nexus native-abi**. No Python at inference: the host `dlopen`s the model-runtime `.so` and drives the Nexus embedded session.
 
@@ -12,8 +12,7 @@ Pi0.5 LIBERO VLA served through **FlashRT-Nexus native-abi**. No Python at infer
 | **Python** | **none** (native runtime) |
 | **Capabilities** | `run`, `serve` |
 
-**Inputs:** task prompt + RGB images (LIBERO default **2** views), optional proprio state.
-**Output:** action sequence (`run`); HTTP act + episode control (`serve`).
+**Inputs:** task prompt + RGB images (LIBERO default **2** views), optional proprio state. **Output:** action sequence (`run`); HTTP act + episode control (`serve`).
 
 Weights and the PaliGemma tokenizer are pulled on first `pull` / `run` / `serve`; they are not in the bundle.
 

@@ -1,6 +1,6 @@
 # pi05_libero — 构建与冒烟测试
 
-<p align="right"><a href="BUILD.md">English</a> · <strong>简体中文</strong></p>
+[English](BUILD.md) · **简体中文**
 
 维护者流程：编译 FlashRT native、放入 environment 根目录（`<env-key>/`：`run.py`、`flash_rt/`、`*.so`）、校验、冒烟 `run`。
 

@@ -1,6 +1,6 @@
 # Higgs Audio v3 TTS-4B
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 **Higgs Audio v3 TTS-4B** 零样本文本转语音，基于 FlashRT RunEngine（engine 模式）。Qwen3-4B 骨干（FP8 W8A8 / BF16）+ 8-codebook 融合声学头 + DAC 风格编解码器，输出 24 kHz 单声道 WAV。
 
@@ -12,8 +12,7 @@
 | **Python** | **3.10**（bundle venv） |
 | **能力** | `run` |
 
-**输入：** 待合成文本（`--text`）。
-**输出：** 24 kHz 单声道 PCM WAV（`--out`）。
+**输入：** 待合成文本（`--text`）。**输出：** 24 kHz 单声道 PCM WAV（`--out`）。
 
 权重在首次 `pull` / `run` 时拉取（不在 bundle zip 内）。FP8 峰值约 **6.6 GB**，BF16 约 **9.6 GB**。
 

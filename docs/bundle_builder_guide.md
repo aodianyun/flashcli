@@ -1,6 +1,6 @@
 # Bundle build and release guide
 
-<p align="right"><strong>English</strong> · <a href="bundle_builder_guide.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](bundle_builder_guide.zh-CN.md)
 
 > **Maintainer doc.** Entry point: [CONTRIBUTING.md](../CONTRIBUTING.md). External publish contract (manifest / entry / `.so` / FlashHub layout): [bundle_publish_standard.md](bundle_publish_standard.md).
 
@@ -42,12 +42,7 @@ Native-only bundles have no Python entry at all (see §5).
 - **OS**: Linux x86_64
 - **Docker + NVIDIA Container Toolkit** (matrix releases run in containers)
 - **Go ≥ 1.24** (host CLI); bundle venvs pin their own `python_abi`
-- **Windows CLI / Windows Python bundles**: releases publish `flashcli-windows-amd64.exe`.
-  Windows Python bundles use `...-windows-x86_64-py{PY}` cells with `.pyd` extensions and
-  `venv\Scripts\python.exe`. Existing bundles under `bundles/` stay Linux-only and keep
-  their POSIX shell build scripts; a dedicated in-repo Windows bundle example/MSVC build
-  flow is not planned in this delivery, although shared pack/manifest helpers accept
-  Windows cells.
+- **Windows CLI / Windows Python bundles**: releases publish `flashcli-windows-amd64.exe`. Windows Python bundles use `...-windows-x86_64-py{PY}` cells with `.pyd` extensions and `venv\Scripts\python.exe`. Existing bundles under `bundles/` stay Linux-only and keep their POSIX shell build scripts; a dedicated in-repo Windows bundle example/MSVC build flow is not planned in this delivery, although shared pack/manifest helpers accept Windows cells.
 
 ### Restricted network (mirrors)
 
@@ -176,11 +171,7 @@ export FLASHRT_REPO=/path/to/FlashRT   # optional; the script can clone it
 bash bundles/pi05_libero/build.sh --repo-root "$FLASHRT_REPO" -j "$(nproc)"
 ```
 
-Python bundles stage FlashRT pybind extensions and `flash_rt/` into the declared environment runtime directory.
-Existing bundle build scripts are Linux/POSIX-shell only. A dedicated in-repo Windows bundle example is not planned in this
-delivery; the shared helpers accept `windows` cells with `.pyd` artifacts built on Windows with
-MSVC/clang-cl (not WSL/Linux).
-Native bundles build the Python-free C libraries (e.g. FA2 raw → `flashrt_exec`/producer → Nexus) and stage them under `runtime/<runtime-dir>/substrate/`.
+Python bundles stage FlashRT pybind extensions and `flash_rt/` into the declared environment runtime directory. Existing bundle build scripts are Linux/POSIX-shell only. A dedicated in-repo Windows bundle example is not planned in this delivery; the shared helpers accept `windows` cells with `.pyd` artifacts built on Windows with MSVC/clang-cl (not WSL/Linux). Native bundles build the Python-free C libraries (e.g. FA2 raw → `flashrt_exec`/producer → Nexus) and stage them under `runtime/<runtime-dir>/substrate/`.
 
 ### Step B — validate manifest + layout
 
@@ -198,9 +189,7 @@ flashcli run "$BUNDLE" --prompt "pick up the red block" --image /path/to/base.jp
 flashcli run "$BUNDLE" --help
 ```
 
-`kind=python` syncs → creates the bundle venv → installs torch + `flashcli-bundle[infer]` → re-execs the entry
-(Windows: `venv\Scripts\python.exe`). `native-exec`/`native-abi` skip the venv and drive the native backend directly
-on Linux; on Windows those native lanes fail closed.
+`kind=python` syncs → creates the bundle venv → installs torch + `flashcli-bundle[infer]` → re-execs the entry (Windows: `venv\Scripts\python.exe`). `native-exec`/`native-abi` skip the venv and drive the native backend directly on Linux; on Windows those native lanes fail closed.
 
 V4 serve locally:
 
@@ -238,8 +227,7 @@ Full matrix (opt-in):
 bash scripts/release_bundle.sh --bundle pi05_libero --matrix --clean
 ```
 
-`--clean` removes `lib/`, `dist/`, `.build*` to avoid stale caches. `pack.sh` also accepts `--all-envs` / `--verify-matrix` for a full matrix pack,
-and `--os-name windows --arch x86_64` for Windows `.pyd` cell verification. Matrix verification follows the runtime paths declared in the manifest, so both the conventional root `runtime/<env-key>/` layout and per-environment roots are verified.
+`--clean` removes `lib/`, `dist/`, `.build*` to avoid stale caches. `pack.sh` also accepts `--all-envs` / `--verify-matrix` for a full matrix pack, and `--os-name windows --arch x86_64` for Windows `.pyd` cell verification. Matrix verification follows the runtime paths declared in the manifest, so both the conventional root `runtime/<env-key>/` layout and per-environment roots are verified.
 
 ### Background run + logs
 

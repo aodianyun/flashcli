@@ -1,6 +1,6 @@
 # higgs_audio — build & smoke test
 
-<p align="right"><strong>English</strong> · <a href="BUILD.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](BUILD.zh-CN.md)
 
 Maintainer workflow: stage FlashRT py310 natives + minimal `flash_rt/`, pack, validate, and smoke `run`.
 

@@ -1,6 +1,6 @@
 # Pi0.5 LIBERO Nexus
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 Pi0.5 LIBERO VLA，通过 **FlashRT-Nexus native-abi** 运行。推理无 Python：host `dlopen` model-runtime `.so` 并驱动 Nexus 内嵌 session。
 
@@ -12,8 +12,7 @@ Pi0.5 LIBERO VLA，通过 **FlashRT-Nexus native-abi** 运行。推理无 Python
 | **Python** | **none** (native runtime) |
 | **能力** | `run`, `serve` |
 
-**输入：** 任务 prompt + RGB 图像（LIBERO 默认 **2** 路），可选 proprio state。
-**输出：** 动作序列（`run`）；HTTP act + episode control（`serve`）。
+**输入：** 任务 prompt + RGB 图像（LIBERO 默认 **2** 路），可选 proprio state。**输出：** 动作序列（`run`）；HTTP act + episode control（`serve`）。
 
 权重与 PaliGemma tokenizer 在首次 `pull` / `run` / `serve` 时下载；不包含在 bundle 中。
 

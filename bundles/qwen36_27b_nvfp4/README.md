@@ -1,6 +1,6 @@
 # Qwen3.6-27B NVFP4
 
-<p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](README.zh-CN.md)
 
 Qwen3.6-27B chat model with MTP speculative decoding in FlashRT NVFP4 on NVIDIA Blackwell (SM120).
 
@@ -12,8 +12,7 @@ Qwen3.6-27B chat model with MTP speculative decoding in FlashRT NVFP4 on NVIDIA 
 | **Python** | **3.12** (bundle venv) |
 | **Capabilities** | `run`, `serve` |
 
-**Input:** chat prompt (`--prompt`).
-**Output:** generated text (OpenAI-compatible chat completion; `serve` supports SSE streaming).
+**Input:** chat prompt (`--prompt`). **Output:** generated text (OpenAI-compatible chat completion; `serve` supports SSE streaming).
 
 Weights are pulled on first `pull` / `run` / `serve` and cached in the v4 weights store; they are not in the bundle.
 

@@ -1,17 +1,13 @@
 # Third-party notices
 
-flashcli's host and bundles are Apache-2.0 unless a bundle says otherwise. This
-file lists binaries and libraries that flashcli **downloads or redistributes**
-and whose licences require attribution.
+flashcli's host and bundles are Apache-2.0 unless a bundle says otherwise. This file lists binaries and libraries that flashcli **downloads or redistributes** and whose licences require attribution.
 
 ## conpty (Windows pseudo console)
 
 - Upstream: https://github.com/UserExistsError/conpty
 - Version: `v0.1.4` (declared in `go/go.mod`)
 - Licence: MIT
-- How flashcli uses it: linked into Windows host builds so captured `uv`
-  installer commands can run on a ConPTY pseudo console and report package
-  download progress.
+- How flashcli uses it: linked into Windows host builds so captured `uv` installer commands can run on a ConPTY pseudo console and report package download progress.
 
 ```text
 MIT License
@@ -42,11 +38,7 @@ SOFTWARE.
 - Upstream: https://github.com/m314dev/m314dl
 - Version: `0.3.19` (pinned in `go/internal/m314dl/m314dl.go`)
 - Licence: MIT
-- How flashcli uses it: the host resolves or downloads the release binary at
-  runtime and drives it over its local RPC API. It is **not** linked into the
-  Go binary, and flashcli does not copy its source. The release assets that
-  `scripts/mirror_m314dl.sh` mirrors to Gitee are redistributed unmodified,
-  together with this notice and the upstream `LICENSE` file.
+- How flashcli uses it: the host resolves or downloads the release binary at runtime and drives it over its local RPC API. It is **not** linked into the Go binary, and flashcli does not copy its source. The release assets that `scripts/mirror_m314dl.sh` mirrors to Gitee are redistributed unmodified, together with this notice and the upstream `LICENSE` file.
 
 ```text
 MIT License
@@ -77,8 +69,4 @@ SOFTWARE.
 - Upstream: https://github.com/swagger-api/swagger-ui
 - Version: `5.36.0` (built files from the `swagger-ui-dist` package)
 - Licence: Apache-2.0
-- How flashcli uses it: `swagger-ui.css` and `swagger-ui-bundle.js` are vendored
-  unmodified under `go/internal/server/web/swagger/`, embedded in the
-  flashserver binary, and served at `/ui/swagger/*`; `/docs` loads them to
-  render `/openapi.yaml`. The upstream `LICENSE` and
-  `swagger-ui-bundle.js.LICENSE.txt` are kept next to the files.
+- How flashcli uses it: `swagger-ui.css` and `swagger-ui-bundle.js` are vendored unmodified under `go/internal/server/web/swagger/`, embedded in the flashserver binary, and served at `/ui/swagger/*`; `/docs` loads them to render `/openapi.yaml`. The upstream `LICENSE` and `swagger-ui-bundle.js.LICENSE.txt` are kept next to the files.

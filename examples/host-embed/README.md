@@ -1,7 +1,6 @@
 # Host application embedding
 
-An application installer can reuse an existing shared runtime instead of
-shipping its own `flashserver`.
+An application installer can reuse an existing shared runtime instead of shipping its own `flashserver`.
 
 ## Linux
 
@@ -12,8 +11,7 @@ sudo ./flashserver-embed-linux-amd64/flashserver-setup \
   --prefix /usr --agent
 ```
 
-Read `/run/flashcli/control.json`, then call the Agent API. To add the optional
-desktop client:
+Read `/run/flashcli/control.json`, then call the Agent API. To add the optional desktop client:
 
 ```bash
 sudo ./flashserver-embed-linux-amd64/install-ui.sh          # /usr
@@ -28,8 +26,7 @@ Expand-Archive flashserver-embed-windows-amd64.zip -DestinationPath .
   --backend wsl --bin-dir .\flashserver-embed-windows-amd64\payload --agent
 ```
 
-Read `%LOCALAPPDATA%\flashcli-desktop\agent\control.json`, then call the Agent
-API. To add the optional desktop client:
+Read `%LOCALAPPDATA%\flashcli-desktop\agent\control.json`, then call the Agent API. To add the optional desktop client:
 
 ```powershell
 .\flashserver-embed-windows-amd64\install-ui.ps1
@@ -38,8 +35,6 @@ API. To add the optional desktop client:
 ## Rules
 
 - Run setup once; later calls should use the Agent API.
-- The shared runtime is installed once per machine (Linux) or per user
-  (Windows WSL).
-- Do not uninstall the shared runtime from a host application's uninstaller
-  unless the user explicitly asks and no other application uses it.
+- The shared runtime is installed once per machine (Linux) or per user (Windows WSL).
+- Do not uninstall the shared runtime from a host application's uninstaller unless the user explicitly asks and no other application uses it.
 - Use the token and endpoint from the control file; never hardcode a port.

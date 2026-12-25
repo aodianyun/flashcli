@@ -1,6 +1,6 @@
 # Qwen3-VL NVFP4
 
-<p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
 **Qwen3-VL-8B** 多模态模型，FlashRT NVFP4 格式。支持图文 `run` 与 OpenAI 兼容 `serve`（SSE 流式、工具调用）。
 
@@ -13,8 +13,7 @@
 | **Python** | **3.12**（bundle venv） |
 | **能力** | `run`、`serve` |
 
-**支持：** `image` / `image_url`、SSE 流式、采样、tools / `tool_calls`
-**不支持（v1）：** thinking / `reasoning_content`、视频
+**支持：** `image` / `image_url`、SSE 流式、采样、tools / `tool_calls` **不支持（v1）：** thinking / `reasoning_content`、视频
 
 ## 运行
 

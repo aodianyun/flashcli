@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Compatibility wrapper for the profile runner.
 #
-#   bash scripts/verify_e2e.sh                     -> scripts/test.sh pr
-#   bash scripts/verify_e2e.sh --heavy             -> scripts/test.sh heavy
-#   bash scripts/verify_e2e.sh --heavy --network   -> scripts/test.sh release --platform linux
+#   bash scripts/verify_e2e.sh                     -> scripts/test.py pr
+#   bash scripts/verify_e2e.sh --heavy             -> scripts/test.py heavy
+#   bash scripts/verify_e2e.sh --heavy --network   -> scripts/test.py release --platform linux
 #   bash scripts/verify_e2e.sh --no-build          -> reuse dist/go binaries
 #
 # GPU blocks are required by default on GPU profiles; use --skip-gpu explicitly

@@ -1,9 +1,8 @@
 # flashserver OpenAI 网关与模型调度
 
-<p align="right"><a href="flashserver_gateway_scheduler_spec.md">English</a> · <strong>简体中文</strong></p>
+[English](flashserver_gateway_scheduler_spec.md) · **简体中文**
 
-**flashserver 数据面与调度的权威契约。** 任何路由、状态、准入、preload/unload、
-placement、桌面/应用对接的改动，都必须在同一次变更中更新本文档及英文原文。
+**flashserver 数据面与调度的权威契约。** 任何路由、状态、准入、preload/unload、placement、桌面/应用对接的改动，都必须在同一次变更中更新本文档及英文原文。
 
 ## 1. 范围与不变量
 
@@ -11,11 +10,7 @@ placement、桌面/应用对接的改动，都必须在同一次变更中更新�
   - `/v1/*`：OpenAI 兼容网关。
   - `/api/v1/*`：管理 API。
 - 应用和桌面只通过 `/v1/*` 做推理，**不能**启动/停止/加载/卸载模型，也不能选择设备。
-- `model` 必须是 FlashHub `namespace/model`。完整 bundle ref 只是内部缓存/路由 key，
-  外部请求不接受。flashserver 在内部解析为具体 bundle ref；调用方不发送
-  `device_id` 或 bundle ref。客户端唯一能看到的 bundle ref 是模型列表 payload
-  （`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）中的展示字段
-  `bundle_ref`。解析后的 ref 只在内部作为缓存/调度/租约身份。
+- `model` 必须是 FlashHub `namespace/model`。完整 bundle ref 只是内部缓存/路由 key，外部请求不接受。flashserver 在内部解析为具体 bundle ref；调用方不发送 `device_id` 或 bundle ref。客户端唯一能看到的 bundle ref 是模型列表 payload（`GET /api/v1/models` 与 `/api/v1/ws` 的 `models` 快照）中的展示字段 `bundle_ref`。解析后的 ref 只在内部作为缓存/调度/租约身份。
 - preload/remove 是磁盘操作；resident start/stop 是内部调度，不对外暴露。
 - bundle 只声明支持的 runtime cell 和资源需求，不选择设备/GPU ID/placement。
 - host 与模型无关：`go/` 中不得出现具体模型的请求/响应或调度逻辑。
@@ -103,14 +98,9 @@ stateDiagram-v2
 
 磁盘状态和 resident 状态相互独立。
 
-`preloaded` 是缓存声明，不是永久事实。当 source 仍然列出该 ref 时，
-`POST /api/v1/models/preload` 会重新检查共享缓存；bundle、权重或运行时任一缺失
-就启动新的 preload 任务。只有在 source 视图里暂时找不到该 ref（例如瞬时库存
-缺口）时，才信任已存的 `preloaded` 状态。
+`preloaded` 是缓存声明，不是永久事实。当 source 仍然列出该 ref 时，`POST /api/v1/models/preload` 会重新检查共享缓存；bundle、权重或运行时任一缺失就启动新的 preload 任务。只有在 source 视图里暂时找不到该 ref（例如瞬时库存缺口）时，才信任已存的 `preloaded` 状态。
 
-desktop 通过轮询 `/api/v1/jobs/{id}` 跟随模型任务：任务完成后清空进度卡片；
-300 秒没有新事件则以可见超时失败（总上限 2 小时）。因此 WebSocket 丢失终态
-不会再让客户端永远停在“下载中”。
+desktop 通过轮询 `/api/v1/jobs/{id}` 跟随模型任务：任务完成后清空进度卡片；300 秒没有新事件则以可见超时失败（总上限 2 小时）。因此 WebSocket 丢失终态不会再让客户端永远停在“下载中”。
 
 ```text
 磁盘:
@@ -134,8 +124,7 @@ Resident:
 }
 ```
 
-放置设备由 `GET /api/v1/scheduler`（`reservations[].devices`）和
-`GET /api/v1/devices` 暴露，不在单个模型对象上重复。
+放置设备由 `GET /api/v1/scheduler`（`reservations[].devices`）和 `GET /api/v1/devices` 暴露，不在单个模型对象上重复。
 
 规则：
 
@@ -145,21 +134,10 @@ Resident:
 - `force` 可以停止 busy 模型并取消请求后再 unload。
 - 自动空闲淘汰只做 resident stop，绝不删除磁盘资产。
 - 守护进程退出会取消进行中的 resident start 并停止 resident，不留下 serve 子进程。
-- resident start 受 `resident_start_timeout_seconds`（默认 `120`）约束。超时后宿主会
-  停掉 serve 进程、上报 `resident_start_failed`，并保留磁盘资产。调度器另有一个更晚的
-  兜底期限（预算 + 30 秒）：始终不返回的 start 会被摘除，模型不会一直停在 `starting`
-  直到下次重启。
-- 每个 serve 子进程都在独立进程组中运行。停止一个模型只向该进程组发信号，永远不会
-  波及调度它的守护进程。
-- 退出顺序为 HTTP 监听、进行中的 start、resident，总预算 45 秒；每个阶段都写入日志
-  （`shutdown: ...`）。若子进程在 SIGKILL 后仍无法回收（驱动处于不可中断调用），会记录
-  并释放该模型的 ref，而不是永远等待；后续请求可以重试。
-- 收到终止信号会记录日志，进程以 128+N 状态退出（SIGINT 为 130、SIGTERM 为 143），
-  而不是 0，便于 `systemctl show` 记录结束方式。unit 声明
-  `SuccessExitStatus=130 143`，因此显式的 `systemctl stop` 仍是成功结束；无人请求的
-  停止由 `Restart=always` 恢复（受 `StartLimitBurst=10`/`StartLimitIntervalSec=300`
-  限制，显式启动/重启会先执行 `systemctl reset-failed` 清除限制）。服务日志里的信号行
-  用来指明原因。
+- resident start 受 `resident_start_timeout_seconds`（默认 `120`）约束。超时后宿主会停掉 serve 进程、上报 `resident_start_failed`，并保留磁盘资产。调度器另有一个更晚的兜底期限（预算 + 30 秒）：始终不返回的 start 会被摘除，模型不会一直停在 `starting` 直到下次重启。
+- 每个 serve 子进程都在独立进程组中运行。停止一个模型只向该进程组发信号，永远不会波及调度它的守护进程。
+- 退出顺序为 HTTP 监听、进行中的 start、resident，总预算 45 秒；每个阶段都写入日志（`shutdown: ...`）。若子进程在 SIGKILL 后仍无法回收（驱动处于不可中断调用），会记录并释放该模型的 ref，而不是永远等待；后续请求可以重试。
+- 收到终止信号会记录日志，进程以 128+N 状态退出（SIGINT 为 130、SIGTERM 为 143），而不是 0，便于 `systemctl show` 记录结束方式。unit 声明 `SuccessExitStatus=130 143`，因此显式的 `systemctl stop` 仍是成功结束；无人请求的停止由 `Restart=always` 恢复（受 `StartLimitBurst=10`/`StartLimitIntervalSec=300` 限制，显式启动/重启会先执行 `systemctl reset-failed` 清除限制）。服务日志里的信号行用来指明原因。
 
 ## 4. 路由
 
@@ -203,30 +181,12 @@ WS     /v1/realtime
 *      /v1/<custom-path>
 ```
 
-- `/v1/models` 和 `/v1/models/{id}` 由 host 拥有。列表来自 FlashHub `/models`
-  （由 flashserver 内部 device_id 过滤）加上本地已 preload/resident 的 model id；
-  设备未绑定（`organization_id: 0`）时 catalog 不贡献条目，但本地 preload/resident 的
-  model id 仍会列出，不回退到公共目录。`device_id` 不对外暴露。带 `anthropic-version`
-  时返回 Anthropic 结构。
-- 标准路由只有在模型声明了对应 capability 时才可用；未声明时返回 capability
-  错误，不会静默转发。
-- **host 自有扩展 job API** 是并非 OpenAI/Anthropic 端点的标准路由。只有满足
-  以下条件才能归入此类：具有统一、与模型无关的 job/请求形状；host 不声明任何
-  模型特有字段或默认值；按 capability 门控；使用保留命名空间；在 `openapi.yaml`
-  中标记为扩展；所有分类/模型语义都交给 bundle 规范。扩展路由列在本节中，且不得被
-  `register_routes` 覆盖；bundle 规范禁止注册这些路径。`openai.audios` 与
-  `openai.music` 是此类第一批路由，其分类规则见 bundle 音频/音乐规范。
-- 其他 `/v1/*` 路径都是 **custom path**，由 bundle 的 `register_routes` 拥有。
-  网关原样转发 method、path、剩余 query、body、SSE 和二进制响应。custom path
-  **不**做 capability 门控，由 bundle 决定路由是否存在。
-- custom 请求用 body `model`（JSON/multipart）或 `?model=<model>`
-  （GET/DELETE/HEAD 以及 body 不带 `model` 的请求）选择模型。值必须是
-  FlashHub `namespace/model` id，bundle ref 只在内部使用并会被拒绝；网关先解析，
-  再剥离 `model` query 并转发；两个选择器不一致时返回 `400 model_conflict`。
-- `/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*`
-  保留给 host 路由，永远不会作为
-  custom path 转发。已知标准路径的 method 不匹配返回 `405` + `Allow`；保留命名空间
-  下的非法路径返回 `404`。
+- `/v1/models` 和 `/v1/models/{id}` 由 host 拥有。列表来自 FlashHub `/models`（由 flashserver 内部 device_id 过滤）加上本地已 preload/resident 的 model id；设备未绑定（`organization_id: 0`）时 catalog 不贡献条目，但本地 preload/resident 的 model id 仍会列出，不回退到公共目录。`device_id` 不对外暴露。带 `anthropic-version` 时返回 Anthropic 结构。
+- 标准路由只有在模型声明了对应 capability 时才可用；未声明时返回 capability 错误，不会静默转发。
+- **host 自有扩展 job API** 是并非 OpenAI/Anthropic 端点的标准路由。只有满足以下条件才能归入此类：具有统一、与模型无关的 job/请求形状；host 不声明任何模型特有字段或默认值；按 capability 门控；使用保留命名空间；在 `openapi.yaml` 中标记为扩展；所有分类/模型语义都交给 bundle 规范。扩展路由列在本节中，且不得被 `register_routes` 覆盖；bundle 规范禁止注册这些路径。`openai.audios` 与 `openai.music` 是此类第一批路由，其分类规则见 bundle 音频/音乐规范。
+- 其他 `/v1/*` 路径都是 **custom path**，由 bundle 的 `register_routes` 拥有。网关原样转发 method、path、剩余 query、body、SSE 和二进制响应。custom path **不**做 capability 门控，由 bundle 决定路由是否存在。
+- custom 请求用 body `model`（JSON/multipart）或 `?model=<model>`（GET/DELETE/HEAD 以及 body 不带 `model` 的请求）选择模型。值必须是 FlashHub `namespace/model` id，bundle ref 只在内部使用并会被拒绝；网关先解析，再剥离 `model` query 并转发；两个选择器不一致时返回 `400 model_conflict`。
+- `/v1/models*`、`/v1/responses/*`、`/v1/videos/*`、`/v1/audios/*`、`/v1/music/*`保留给 host 路由，永远不会作为 custom path 转发。已知标准路径的 method 不匹配返回 `405` + `Allow`；保留命名空间下的非法路径返回 `404`。
 - 不支持 custom WebSocket 路由；实时场景使用 `/v1/realtime`。
 - child serve endpoint 只在内部使用，绝不返回给应用。
 
@@ -248,17 +208,8 @@ GET/POST/DELETE /api/v1/apps/*      应用 install/prepare/setup/status
 GET  /api/v1/logs
 ```
 
-- 应用接口**不提供**模型 start/stop；`app install/prepare` 可以 preload 默认模型，
-  推理一律走 `/v1`。应用触发的准备与 `POST /api/v1/models/preload` 使用同一套 preload
-  job/状态：模型在 `/api/v1/models` 中显示 `preload: preloading`，进度就是同一个模型 job，
-  unload/clean 也按“进行中”处理。
-- `GET /api/v1/models` 每个 `(model, version)` 返回一行规范化结果。不带版本表示
-  latest，带版本精确匹配；同一身份只有一个 active ref。`bundle_ref` 是别名/当前 ref，
-  `repo` 不属于身份或缓存 key。每行还提供仅用于展示的 `requested`（最初请求的 model id
-  形式）与 `version_pinned`，重新同步时固定版本保持原版本、只有不带版本的 id 会重新解析。
-  clean 带版本只删该版本，不带版本删该 model 的所有版本；同时清理指向被删 ref 的模型别名。
-  默认 clean 删除 bundle、权重、runtime 和派生运行时缓存；可选 `parts: ["runtime_cache"]`
-  只删除派生缓存，并保留 loaded/busy/preloading 保护。
+- 应用接口**不提供**模型 start/stop；`app install/prepare` 可以 preload 默认模型，推理一律走 `/v1`。应用触发的准备与 `POST /api/v1/models/preload` 使用同一套 preload job/状态：模型在 `/api/v1/models` 中显示 `preload: preloading`，进度就是同一个模型 job，unload/clean 也按“进行中”处理。
+- `GET /api/v1/models` 每个 `(model, version)` 返回一行规范化结果。不带版本表示 latest，带版本精确匹配；同一身份只有一个 active ref。`bundle_ref` 是别名/当前 ref，`repo` 不属于身份或缓存 key。每行还提供仅用于展示的 `requested`（最初请求的 model id 形式）与 `version_pinned`，重新同步时固定版本保持原版本、只有不带版本的 id 会重新解析。clean 带版本只删该版本，不带版本删该 model 的所有版本；同时清理指向被删 ref 的模型别名。默认 clean 删除 bundle、权重、runtime 和派生运行时缓存；可选 `parts: ["runtime_cache"]` 只删除派生缓存，并保留 loaded/busy/preloading 保护。
 - 配置 token 后管理 API 需要鉴权。
 
 ## 5. preload 与 unload
@@ -271,21 +222,12 @@ POST /api/v1/models/preload
 ```
 
 - 启动异步 job，内部调用 `host.Pull`。Pull 同时确保按 ref/版本隔离的派生运行时缓存目录，并执行空闲空间准入检查（`runtime_cache`，见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) §3.4.3）。
-- 先做准入检查：本地已有 `flashcli-bundle.json` 时直接读取，否则只拉取该文件（不同步
-  bundle 树），在下载大文件前拒绝不满足 VRAM/RAM/GPU 数量的模型。`min_vram_mib` 只对
-  GPU runtime 生效：本机没有匹配的 GPU runtime cell、但 bundle 声明了 CPU cell 时，按
-  CPU 路径放行（检查 `min_ram_mib`，不要求显存）。
-- 本地优先：带版本使用该版本的本地缓存，不带版本使用本地最新缓存版本（不完整则修复），只有未
-  命中才请求 FlashHub。
+- 先做准入检查：本地已有 `flashcli-bundle.json` 时直接读取，否则只拉取该文件（不同步 bundle 树），在下载大文件前拒绝不满足 VRAM/RAM/GPU 数量的模型。`min_vram_mib` 只对 GPU runtime 生效：本机没有匹配的 GPU runtime cell、但 bundle 声明了 CPU cell 时，按 CPU 路径放行（检查 `min_ram_mib`，不要求显存）。
+- 本地优先：带版本使用该版本的本地缓存，不带版本使用本地最新缓存版本（不完整则修复），只有未命中才请求 FlashHub。
 - 幂等：preloading/preloaded 返回已有状态/job。
 - 同一 model 的并发 preload 共享一个 job。
-- `force=true` 重新列取/下载已缓存的 bundle 树和权重（缓存修复）；模型 resident 时
-  返回 `409`。
-- `refresh=true` 配合 FlashHub `namespace/model` 时跳过缓存别名、通过目录重新解析
-  bundle ref（桌面重新同步选项，别名默认一直保留）。`repo` 是可选高级解析 hint，不
-  属于身份或缓存 key；桌面正常预加载/重新同步不发送。resync 若为同一身份解析出不同
-  ref，只在旧 ref 未 loaded/busy/preloading 时替换。响应和 job 都使用规范化的 model id；
-  解析后的 bundle ref 只在内部使用（仅模型列表 payload 以展示字段 `bundle_ref` 返回）。
+- `force=true` 重新列取/下载已缓存的 bundle 树和权重（缓存修复）；模型 resident 时返回 `409`。
+- `refresh=true` 配合 FlashHub `namespace/model` 时跳过缓存别名、通过目录重新解析 bundle ref（桌面重新同步选项，别名默认一直保留）。`repo` 是可选高级解析 hint，不属于身份或缓存 key；桌面正常预加载/重新同步不发送。resync 若为同一身份解析出不同 ref，只在旧 ref 未 loaded/busy/preloading 时替换。响应和 job 都使用规范化的 model id；解析后的 bundle ref 只在内部使用（仅模型列表 payload 以展示字段 `bundle_ref` 返回）。
 - 失败保留 job 错误和可续传的下载状态。
 - 不启动 serve，不预留显存。
 
@@ -303,12 +245,8 @@ POST /api/v1/models/unload
   - `force: true`：停止进程、取消请求，再删除。
 - 非 resident 且无 lease：必要时先 stop，再 `host.RemoveCachedRef` 并删除 preload 状态。
 - preload 任务仍在写缓存时，unload 默认返回 `409 model_busy`；`force` 会取消任务并等待其停止后再删除。多 ref 清理会跳过 preload 进行中的 ref。
-- 共享 bundle/权重/runtime 仍被其他 ref 使用时保留；响应返回
-  `shared_bundle` / `shared_weights` / `shared_runtime`。该 ref 的派生运行时缓存按
-  ref/版本隔离，随该 ref 一起删除。
-- unload 是 local-first：ref 来自本地 marker/别名（以及进行中的 preload intent），不会请求
-  FlashHub；不带版本的 id 跟随当前别名指向（没有别名则取最新缓存版本）。同时清理指向被删
-  ref 的模型别名，下次准备会重新向 FlashHub 解析，而不是用悬空别名把已删的 ref 又拉回来。
+- 共享 bundle/权重/runtime 仍被其他 ref 使用时保留；响应返回 `shared_bundle` / `shared_weights` / `shared_runtime`。该 ref 的派生运行时缓存按 ref/版本隔离，随该 ref 一起删除。
+- unload 是 local-first：ref 来自本地 marker/别名（以及进行中的 preload intent），不会请求 FlashHub；不带版本的 id 跟随当前别名指向（没有别名则取最新缓存版本）。同时清理指向被删 ref 的模型别名，下次准备会重新向 FlashHub 解析，而不是用悬空别名把已删的 ref 又拉回来。
 - unload 是同步操作：删除完成后返回 `removed` 与 `freed_bytes`；缓存较大时请求会耗时更久。
 
 ## 6. 推理请求流程
@@ -332,20 +270,13 @@ client -> /v1/<route> {model: namespace/model}
 
 - 单请求内部的 `n`、prompt 数组等仍是串行；并发发生在请求之间。
 - 客户端断开时取消上游并释放 lease。
-- 标准路由校验路由 capability；custom path 跳过该检查，但仍然获取 lease，
-  避免请求进行中模型被驱逐。
-- 请求体不是合法 JSON 时返回 `400`，**`code: null`、`param: null`**（OpenAI 对无法解析
-  body 的原始形状）；网关无法从中选择模型，因此在模型解析前终止。网关写出的 OpenAI
-  信封错误统一带齐四个键（`message`/`type`/`param`/`code`，已知时附加 `model`、`job_id`），
-  且从不填 `param`。
-- JSON 和 SSE 响应中的 `model` 为字符串时回显请求的 model id。解析后的 bundle ref
-  仅在内部使用，网关不通过任何响应头返回；`GET /api/v1/models` 只以展示字段
-  `bundle_ref` 暴露。超过网关 body 上限的 JSON 响应会直接流式透传，不再缓冲或截断。
+- 标准路由校验路由 capability；custom path 跳过该检查，但仍然获取 lease，避免请求进行中模型被驱逐。
+- 请求体不是合法 JSON 时返回 `400`，**`code: null`、`param: null`**（OpenAI 对无法解析 body 的原始形状）；网关无法从中选择模型，因此在模型解析前终止。网关写出的 OpenAI 信封错误统一带齐四个键（`message`/`type`/`param`/`code`，已知时附加 `model`、`job_id`），且从不填 `param`。
+- JSON 和 SSE 响应中的 `model` 为字符串时回显请求的 model id。解析后的 bundle ref 仅在内部使用，网关不通过任何响应头返回；`GET /api/v1/models` 只以展示字段 `bundle_ref` 暴露。超过网关 body 上限的 JSON 响应会直接流式透传，不再缓冲或截断。
 
 ### 6.1 按请求形态选择模型
 
-网关不会根据路由或“唯一 resident”猜测模型，始终需要显式的 `model`。解析后的
-bundle ref 才是缓存 key 和调度 key，不是展示名。
+网关不会根据路由或“唯一 resident”猜测模型，始终需要显式的 `model`。解析后的 bundle ref 才是缓存 key 和调度 key，不是展示名。
 
 | 请求 | 网关读取 `model` 的位置 |
 |---|---|
@@ -360,15 +291,11 @@ bundle ref 才是缓存 key 和调度 key，不是展示名。
 
 规则：
 
-- 必须是 FlashHub `namespace/model`。所有请求都通过模型目录（含设备级别名缓存）解析，
-  没有 bundle ref 直通；bundle ref 只在内部使用。对外标识和响应只使用 model id，
-  不出现 `xym/...` 形式的 bundle 仓库。
+- 必须是 FlashHub `namespace/model`。所有请求都通过模型目录（含设备级别名缓存）解析，没有 bundle ref 直通；bundle ref 只在内部使用。对外标识和响应只使用 model id，不出现 `xym/...` 形式的 bundle 仓库。
 - body/form 和 query 同时出现时必须一致；不一致返回 `400 model_conflict`。
-- 转发前剥离 `model` query；path 和 body（包括 body/form 中原始的 `model`
-  值）原样转发。解析后的 ref 只用于缓存、调度、租约和诊断。
+- 转发前剥离 `model` query；path 和 body（包括 body/form 中原始的 `model` 值）原样转发。解析后的 ref 只用于缓存、调度、租约和诊断。
 - custom JSON body 可以是数组或标量；只有对象中的字符串 `model` 才作为选择器。
-- `device_id` 只存在于 flashserver 内部，不出现在这些请求或推理响应中。仅 loopback 可访问的
-  `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回它。
+- `device_id` 只存在于 flashserver 内部，不出现在这些请求或推理响应中。仅 loopback 可访问的 `GET /api/v1/device-info` 会为本机 desktop 的设备信息弹窗返回它。
 - child 自己的 `model_id` 不参与路由；网关会把字符串响应 `model` 回显为请求值。
 
 ## 7. auto-pull 与 Retry-After
@@ -403,72 +330,29 @@ auto-pull 不应无限阻塞首个推理请求：
 resident start 同样处理：
 
 - 最多等待 `resident_start_wait_seconds`（默认 `10`）完成 health。
-- 未 ready 返回 `503 model_starting`；scheduler 继续启动。若本 daemon 之前启动过该模型，
-  `Retry-After` 取预计就绪剩余时间（按上一次成功启动的耗时；启动已超过该耗时则为 `2`
-  秒），否则取剩余启动预算。它不超过剩余预算，并限制在 `1..300` 秒，使调用方在接近
-  就绪时重试，而不是等到预算耗尽。
+- 未 ready 返回 `503 model_starting`；scheduler 继续启动。若本 daemon 之前启动过该模型，`Retry-After` 取预计就绪剩余时间（按上一次成功启动的耗时；启动已超过该耗时则为 `2` 秒），否则取剩余启动预算。它不超过剩余预算，并限制在 `1..300` 秒，使调用方在接近就绪时重试，而不是等到预算耗尽。
 - 永久失败返回 `502`/`503`，不带重试提示。
 
-队列耗尽返回 `429 queue_full`，`Retry-After` 按队列策略。OpenAI SDK 本身会重试
-`429`/`5xx` 并遵守 `Retry-After`。
+队列耗尽返回 `429 queue_full`，`Retry-After` 按队列策略。OpenAI SDK 本身会重试 `429`/`5xx` 并遵守 `Retry-After`。
 
 ### 7.1 推理准入与队列
 
-准入在 serve host（子进程）内完成，不在 flashserver。flashserver 只获取 lease、转发请求，
-由子进程的有界 FIFO 任务队列按 `serve.concurrency` 槽位调度。这样直连 `flashcli serve` 与
-flashserver 行为一致，后台任务（`responses` background 或声明为 `job` 的路由）也能从 job
-开始一直持有槽位到终态。
+准入在 serve host（子进程）内完成，不在 flashserver。flashserver 只获取 lease、转发请求，由子进程的有界 FIFO 任务队列按 `serve.concurrency` 槽位调度。这样直连 `flashcli serve` 与 flashserver 行为一致，后台任务（`responses` background 或声明为 `job` 的路由）也能从 job 开始一直持有槽位到终态。
 
-- 子进程队列由 `inference_queue_max`（默认 `16`）限制，同步等待由
-  `inference_wait_seconds`（默认 `30`）限制；flashserver 启动子进程时通过
-  `FLASHCLI_SERVE_QUEUE_MAX` / `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` 注入。
-- 子进程队满返回 `429 queue_full`；等待超时返回 `429 rate_limit_exceeded`；都带
-  `Retry-After: 5`。
-- flashserver 在最新健康快照显示 `queue_depth >= queue_max` 时，只对**门控**请求做
-  fast-fail；否则正常转发，由子进程决定。快照来自启动时的 `/health`，并通过
-  `X-Flashcli-Active-Tasks` / `X-Flashcli-Queue-Depth` / `X-Flashcli-Queue-Max`
-  响应头刷新；过期快照不会触发 fast-fail。
-- flashserver 为每个转发的请求持有一个 lease。门控路由下，子进程最多接纳
-  `serve.concurrency + inference_queue_max` 个任务（运行中 + 等待中）；溢出立即返回
-  `429 queue_full`，因此 flashserver 不会累积无界的推理等待。placement 等待者数量由
-  `queue_max` 限制，每次 placement 等待由 `placement_wait_seconds` 限制。
-- 只有门控路由参与。元数据路由（job status/list/download、`count_tokens`、`/health`、
-  `/v1/models`）不占槽，也不会被推理队列 fast-fail。`WS /v1/realtime` 为连接持有
-  scheduler lease（因此 idle stop 不会关闭它），但不占推理槽；每次 `response.create`
-  由 serve host 门控。
-- 不占槽请求不排队。flashserver 用 `non_gated_timeout_seconds`（默认 `30`）限制其总耗时，
-  超时返回 `504 request_timeout`；门控路由不受影响。不占槽工作应保持短小（元数据或快速
-  custom 路由）。
-- `placement_wait_seconds` 限制 placement 等待，`inference_wait_seconds` 限制同步推理等待；
-  `queue_timeout_seconds` 作为 placement 的兼容别名保留。
-- 等待 placement 的模型在超过 `starvation_seconds`（默认 `60`）且没有 idle victim、
-  并且 victim 已驻留至少 `min_residency_seconds`（默认 `60`）时，可以抢占一个 busy
-  resident。scheduler 选择 LRU 的 ready/busy resident 标记为 draining：它的新请求改为
-  等待（不会收到 503），在途请求完成后停止它，让等待的模型启动。
-  `switch_cooldown_seconds`（默认 `60`）避免两个模型来回抢占。在途请求永不打断；若 victim
-  在有界窗口内无法 drain，则放弃抢占并 resume。
-- `min_residency_seconds` **只约束 busy resident 的抢占**。无 lease 的 ready resident 仍会
-  在别的模型需要资源时被 LRU 立即驱逐；idle stop 使用 `idle_stop_seconds`。驻留计时从
-  resident 变为 ready 时开始，而不是进程启动时，慢启动不会吃掉服务窗口。
-- `switch_cooldown_seconds` 是**抢占切换之间的全局冷却**，不是 idle 驱逐延迟。它让上一次
-  切换启动的模型获得一个窗口，之后才允许新的抢占开始。
+- 子进程队列由 `inference_queue_max`（默认 `16`）限制，同步等待由 `inference_wait_seconds`（默认 `30`）限制；flashserver 启动子进程时通过 `FLASHCLI_SERVE_QUEUE_MAX` / `FLASHCLI_SERVE_BUSY_TIMEOUT_SEC` 注入。
+- 子进程队满返回 `429 queue_full`；等待超时返回 `429 rate_limit_exceeded`；都带 `Retry-After: 5`。
+- flashserver 在最新健康快照显示 `queue_depth >= queue_max` 时，只对**门控**请求做 fast-fail；否则正常转发，由子进程决定。快照来自启动时的 `/health`，并通过 `X-Flashcli-Active-Tasks` / `X-Flashcli-Queue-Depth` / `X-Flashcli-Queue-Max` 响应头刷新；过期快照不会触发 fast-fail。
+- flashserver 为每个转发的请求持有一个 lease。门控路由下，子进程最多接纳 `serve.concurrency + inference_queue_max` 个任务（运行中 + 等待中）；溢出立即返回 `429 queue_full`，因此 flashserver 不会累积无界的推理等待。placement 等待者数量由 `queue_max` 限制，每次 placement 等待由 `placement_wait_seconds` 限制。
+- 只有门控路由参与。元数据路由（job status/list/download、`count_tokens`、`/health`、`/v1/models`）不占槽，也不会被推理队列 fast-fail。`WS /v1/realtime` 为连接持有 scheduler lease（因此 idle stop 不会关闭它），但不占推理槽；每次 `response.create` 由 serve host 门控。
+- 不占槽请求不排队。flashserver 用 `non_gated_timeout_seconds`（默认 `30`）限制其总耗时，超时返回 `504 request_timeout`；门控路由不受影响。不占槽工作应保持短小（元数据或快速 custom 路由）。
+- `placement_wait_seconds` 限制 placement 等待，`inference_wait_seconds` 限制同步推理等待；`queue_timeout_seconds` 作为 placement 的兼容别名保留。
+- 等待 placement 的模型在超过 `starvation_seconds`（默认 `60`）且没有 idle victim、并且 victim 已驻留至少 `min_residency_seconds`（默认 `60`）时，可以抢占一个 busy resident。scheduler 选择 LRU 的 ready/busy resident 标记为 draining：它的新请求改为等待（不会收到 503），在途请求完成后停止它，让等待的模型启动。`switch_cooldown_seconds`（默认 `60`）避免两个模型来回抢占。在途请求永不打断；若 victim 在有界窗口内无法 drain，则放弃抢占并 resume。
+- `min_residency_seconds` **只约束 busy resident 的抢占**。无 lease 的 ready resident 仍会在别的模型需要资源时被 LRU 立即驱逐；idle stop 使用 `idle_stop_seconds`。驻留计时从 resident 变为 ready 时开始，而不是进程启动时，慢启动不会吃掉服务窗口。
+- `switch_cooldown_seconds` 是**抢占切换之间的全局冷却**，不是 idle 驱逐延迟。它让上一次切换启动的模型获得一个窗口，之后才允许新的抢占开始。
 
-- flashserver 只启动并服务 Python **engine** entry。script / native serve entry 返回
-  `400 model_not_servable`；这些部署形态请使用 CLI。
-- idle stop 与 LRU 驱逐在停止模型前先 drain 子进程。只有子进程 idle（`state: "idle"`：
-  无门控任务、无排队任务、且无在途请求，包括不占槽请求）才允许停止。scheduler 先把
-  resident 标记为 draining，通过事件唤醒等待 scheduler lease 清零（新请求会等待并取消
-  drain），然后调用 `POST /__flashcli/drain?wait=1&timeout_ms=<drainIdleWait>`，仅在返回
-  快照为 idle 时停止进程；若期间出现 lease 或 host 不再空闲，则调用
-  `POST /__flashcli/resume` 并保留模型。lease 释放、drain 取消或 resident 状态变化会立即
-  唤醒等待者，不再使用固定 50/100ms 轮询。drain 期间新到的 HTTP 请求会等待 stop 调用完成，
-  然后重新启动模型，而不是返回 `503`；WebSocket 会话若到达仍在 drain 的 child，则以
-  `1013` 关闭。force 卸载跳过 drain 和探测。忽略 wait 参数（或返回旧 drain 响应）的 child
-  回退到带指数退避的有界 `/health` 探测；没有 drain 端点的旧 child 回退到原有的 lease
-  保护停止流程。
-- ready resident 走快路径：对 `ready`/`busy` resident 的请求直接增加 lease 并返回，不做
-  manifest 解析、GPU inventory 探测或磁盘/preload 检查。准入元数据按 bundle ref 缓存，并用
-  本地 manifest 文件身份（size/mtime）和当前 GPU 环境校验；pull/resync/clean 显式失效缓存。
+- flashserver 只启动并服务 Python **engine** entry。script / native serve entry 返回 `400 model_not_servable`；这些部署形态请使用 CLI。
+- idle stop 与 LRU 驱逐在停止模型前先 drain 子进程。只有子进程 idle（`state: "idle"`：无门控任务、无排队任务、且无在途请求，包括不占槽请求）才允许停止。scheduler 先把 resident 标记为 draining，通过事件唤醒等待 scheduler lease 清零（新请求会等待并取消 drain），然后调用 `POST /__flashcli/drain?wait=1&timeout_ms=<drainIdleWait>`，仅在返回快照为 idle 时停止进程；若期间出现 lease 或 host 不再空闲，则调用 `POST /__flashcli/resume` 并保留模型。lease 释放、drain 取消或 resident 状态变化会立即唤醒等待者，不再使用固定 50/100ms 轮询。drain 期间新到的 HTTP 请求会等待 stop 调用完成，然后重新启动模型，而不是返回 `503`；WebSocket 会话若到达仍在 drain 的 child，则以 `1013` 关闭。force 卸载跳过 drain 和探测。忽略 wait 参数（或返回旧 drain 响应）的 child 回退到带指数退避的有界 `/health` 探测；没有 drain 端点的旧 child 回退到原有的 lease 保护停止流程。
+- ready resident 走快路径：对 `ready`/`busy` resident 的请求直接增加 lease 并返回，不做 manifest 解析、GPU inventory 探测或磁盘/preload 检查。准入元数据按 bundle ref 缓存，并用本地 manifest 文件身份（size/mtime）和当前 GPU 环境校验；pull/resync/clean 显式失效缓存。
 
 ## 8. 资源契约
 
@@ -494,53 +378,21 @@ GPU runtime 必填：
 - `min_ram_mib`：CPU runtime 可选的内存准入要求。
 - 不要求 `cpu_cores`；CPU 少核只影响速度，不能仅因此失败。
 - 不允许设备 ID、placement 列表、CUDA_VISIBLE_DEVICES 或调度策略。
-- runtime matrix 声明设备/OS/arch/runtime 兼容性；没有 CPU runtime cell 就不能
-  CPU 回退。
-- 过渡期：声明 `resources` 块即进入严格校验，GPU runtime 必须包含 `min_vram_mib`，
-  否则 `bundle validate` 拒绝。没有 `resources` 块的 legacy bundle 只产生警告，并按
-  未声明显存要求准入，保证已发布 bundle 仍可运行。
+- runtime matrix 声明设备/OS/arch/runtime 兼容性；没有 CPU runtime cell 就不能 CPU 回退。
+- 过渡期：声明 `resources` 块即进入严格校验，GPU runtime 必须包含 `min_vram_mib`，否则 `bundle validate` 拒绝。没有 `resources` 块的 legacy bundle 只产生警告，并按未声明显存要求准入，保证已发布 bundle 仍可运行。
 
 ### 8.2 placement（host 内部）
 
-1. 枚举可见设备：NVIDIA dGPU 使用进程内 NVML（失败时回退 `nvidia-smi` 子进程）；原生
-   Linux 上通过 sysfs 加 `amd-smi`/`rocminfo` 检测 AMD GPU；host/cgroup 的 CPU/RAM。
-   `gpu` 模块是唯一的算力资源探测入口：它同时拥有宿主内存快照（`gpu.HostMemory`，
-   cgroup 裁剪后的 `MemTotal` / `MemAvailable`），统一内存设备视图与 CPU/RAM 视图共用这份
-   数据。厂商内存查询返回不可用/不支持内存的设备（例如 NVIDIA GB10/Grace 级或其他统一内存
-   SoC 上 NVML 返回 `NOT_SUPPORTED`、`nvidia-smi` 返回 `[N/A]`/`Not Supported`）标记为
-   `unified_memory` 并保留，而不是丢弃设备或降级 CPU。
-   动态显存每次 placement 都重新读取；静态 GPU 元数据（身份、总显存、compute capability、
-   driver/runtime tag）按有界 TTL 缓存，并在动态探测发现设备变化或失败时失效。
-   scheduler、设备 API、GPU 状态、遥测采样和 preflight 的 host 身份探测共用同一个 GPU probe 模块。
-   静态 GPU 元数据的缓存/失效由该模块内部负责，调用方不得再添加 GPU 缓存或另一套宿主内存探测。
-   AMD WSL 和原生 Windows 上的 AMD GPU 不在范围内；原生 Windows 支持 NVIDIA/CUDA
-   Python-infer 运行时，由本 host 调度。
-2. 为每个设备和 CPU 构造 runtime 兼容候选；只有 vendor + 加速器架构一致的 cell 才能匹配
-   （例如 `gfx1151` 不会运行 `gfx942` 的 cell）。
+1. 枚举可见设备：NVIDIA dGPU 使用进程内 NVML（失败时回退 `nvidia-smi` 子进程）；原生 Linux 上通过 sysfs 加 `amd-smi`/`rocminfo` 检测 AMD GPU；host/cgroup 的 CPU/RAM。`gpu` 模块是唯一的算力资源探测入口：它同时拥有宿主内存快照（`gpu.HostMemory`，cgroup 裁剪后的 `MemTotal` / `MemAvailable`），统一内存设备视图与 CPU/RAM 视图共用这份数据。厂商内存查询返回不可用/不支持内存的设备（例如 NVIDIA GB10/Grace 级或其他统一内存 SoC 上 NVML 返回 `NOT_SUPPORTED`、`nvidia-smi` 返回 `[N/A]`/`Not Supported`）标记为 `unified_memory` 并保留，而不是丢弃设备或降级 CPU。动态显存每次 placement 都重新读取；静态 GPU 元数据（身份、总显存、compute capability、driver/runtime tag）按有界 TTL 缓存，并在动态探测发现设备变化或失败时失效。scheduler、设备 API、GPU 状态、遥测采样和 preflight 的 host 身份探测共用同一个 GPU probe 模块。静态 GPU 元数据的缓存/失效由该模块内部负责，调用方不得再添加 GPU 缓存或另一套宿主内存探测。AMD WSL 和原生 Windows 上的 AMD GPU 不在范围内；原生 Windows 支持 NVIDIA/CUDA Python-infer 运行时，由本 host 调度。
+2. 为每个设备和 CPU 构造 runtime 兼容候选；只有 vendor + 加速器架构一致的 cell 才能匹配（例如 `gfx1151` 不会运行 `gfx942` 的 cell）。
 3. 有兼容 GPU runtime 时优先 GPU。
-4. `gpu_count > 1` 时预留同样数量的 GPU，每张都要满足 VRAM 需求：已声明的 bundle 为
-   `min_vram_mib + vram_headroom_mib`，未声明 `min_vram_mib` 的 legacy bundle 使用保守的
-   6144 MiB 下限（`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留）；全部成功或全部失败。
-   - 统一内存设备（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU）没有独立 VRAM；设备预算
-     来自 `gpu.HostMemory` 的共享宿主内存池：总内存为 cgroup 裁剪后的 `MemTotal`，空闲为
-     `MemAvailable`，并标记 `unified_memory: true`。同一 SoC 上多个统一内存 GPU 共用该池，
-     需求累计计算；`min_vram_mib` 表示模型可用的共享池内存。统一内存 GPU 设备行和 CPU/RAM
-     行是同一物理内存池的两个视图，不能相加；启动中的 resident 预扣只从共享池扣一次
-     （两个视图同步减少），独立显存 GPU 仍按设备独立预留。`min_ram_mib` 只用于 CPU
-     placement 准入。
-   - 设备隔离：NVIDIA 用 `CUDA_VISIBLE_DEVICES`，AMD 用
-     `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES`。
-5. 没有兼容 GPU runtime 且 bundle 有 CPU runtime cell 时，CPU 才是候选。
-   CPU 准入在声明 `min_ram_mib` 时按其检查；未声明时为 best-effort（不预留 RAM）。
-   host 没有对应探测的加速器不会出现在设备列表里；只有 CPU cell 能匹配的 bundle 因此
-   走 CPU 路径，**不做显存预留**。同一张卡上多个这类 bundle 时用 `max_loaded` 限制并发。
+4. `gpu_count > 1` 时预留同样数量的 GPU，每张都要满足 VRAM 需求：已声明的 bundle 为 `min_vram_mib + vram_headroom_mib`，未声明 `min_vram_mib` 的 legacy bundle 使用保守的 6144 MiB 下限（`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留）；全部成功或全部失败。
+   - 统一内存设备（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU）没有独立 VRAM；设备预算来自 `gpu.HostMemory` 的共享宿主内存池：总内存为 cgroup 裁剪后的 `MemTotal`，空闲为 `MemAvailable`，并标记 `unified_memory: true`。同一 SoC 上多个统一内存 GPU 共用该池，需求累计计算；`min_vram_mib` 表示模型可用的共享池内存。统一内存 GPU 设备行和 CPU/RAM 行是同一物理内存池的两个视图，不能相加；启动中的 resident 预扣只从共享池扣一次（两个视图同步减少），独立显存 GPU 仍按设备独立预留。`min_ram_mib` 只用于 CPU placement 准入。
+   - 设备隔离：NVIDIA 用 `CUDA_VISIBLE_DEVICES`，AMD 用 `HIP_VISIBLE_DEVICES`/`ROCR_VISIBLE_DEVICES`。
+5. 没有兼容 GPU runtime 且 bundle 有 CPU runtime cell 时，CPU 才是候选。CPU 准入在声明 `min_ram_mib` 时按其检查；未声明时为 best-effort（不预留 RAM）。host 没有对应探测的加速器不会出现在设备列表里；只有 CPU cell 能匹配的 bundle 因此走 CPU 路径，**不做显存预留**。同一张卡上多个这类 bundle 时用 `max_loaded` 限制并发。
 6. **有 GPU runtime 但显存暂时不足时，不降级 CPU**；先淘汰空闲 resident、排队或 503。
 7. 无候选：`503 no_placement`（`no_compatible_runtime` 或 `resource_exhausted`）。
-8. 空闲 LRU 只停止无 lease 的 resident；不删资产，不驱逐 busy 模型。驱逐后等待请求立即
-   重新探测动态 inventory，一旦可见显存满足准入就立刻放行，使用短时间有界退避而不是固定
-   宽限睡眠；若仍无可用容量则进入正常 placement 队列。
-   生产环境的 resident 统一归**调度器**所有：应用只准备磁盘资产，模型页不启动进程，
-   因此空闲停止适用于所有无 lease 的 resident，不存在应用/模型页持有而长期不退出的情况。
+8. 空闲 LRU 只停止无 lease 的 resident；不删资产，不驱逐 busy 模型。驱逐后等待请求立即重新探测动态 inventory，一旦可见显存满足准入就立刻放行，使用短时间有界退避而不是固定宽限睡眠；若仍无可用容量则进入正常 placement 队列。生产环境的 resident 统一归**调度器**所有：应用只准备磁盘资产，模型页不启动进程，因此空闲停止适用于所有无 lease 的 resident，不存在应用/模型页持有而长期不退出的情况。
 
 设备与调度状态通过 `/api/v1/devices`、`/api/v1/scheduler` 暴露。
 
@@ -567,36 +419,19 @@ GPU runtime 必填：
 }
 ```
 
-- `max_loaded` 默认 `0`（不限制槽位）；placement 由兼容 GPU/CPU 和可用内存决定，而不是
-  任意模型数量。也可通过 `PATCH /api/v1/settings`（`scheduler.max_loaded`）在运行时修改；
-  调小不会停止已运行的 resident，只影响下一次启动。
-- `vram_headroom_mib` 默认 512 MiB，可用 `FLASHCLI_VRAM_HEADROOM_MIB`（或配置文件）覆盖。
-  未声明 `resources.min_vram_mib` 的 bundle 改为至少预留 6144 MiB；
-  `FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留。
+- `max_loaded` 默认 `0`（不限制槽位）；placement 由兼容 GPU/CPU 和可用内存决定，而不是任意模型数量。也可通过 `PATCH /api/v1/settings`（`scheduler.max_loaded`）在运行时修改；调小不会停止已运行的 resident，只影响下一次启动。
+- `vram_headroom_mib` 默认 512 MiB，可用 `FLASHCLI_VRAM_HEADROOM_MIB`（或配置文件）覆盖。未声明 `resources.min_vram_mib` 的 bundle 改为至少预留 6144 MiB；`FLASHCLI_VRAM_HEADROOM_MIB=0` 可关闭预留。
 - `cpu_fallback` 默认 `no-gpu-runtime`，或 `disabled`；容量不足永不触发 CPU 回退。
 - auto-pull 立即返回标准 503 + `Retry-After`；网关不会阻塞等待 preload。
-- `idle_stop_seconds` 默认 600，也可通过 `PATCH /api/v1/settings`
-  （`scheduler.idle_stop_seconds`，0 关闭）在运行时修改；覆盖值保存在
-  `$FLASHCLI_HOME/flashserver/settings.json`，优先于配置文件，无需重启或 root。
-- `resident_start_timeout_seconds` 默认 `120` 秒，约束一次 resident start（拉起进程 +
-  就绪），同时限制网关等待，请求等待不会超过 start 本身。
-  `GET /api/v1/settings` 只读暴露（`scheduler.resident_start_timeout_seconds`）；
-  `resident_start_wait_seconds` 仍是单个请求自己等待多久后收到 `503 model_starting`。
-- `queue_max` 默认 64，限制 flashserver 的 placement 等待者。
-  `inference_queue_max` 默认 16，会作为 `FLASHCLI_SERVE_QUEUE_MAX` 注入每个 resident，
-  限制该 serve host 的 FIFO 推理队列（`0` = 不限制）。`non_gated_timeout_seconds` 默认 30，限制不占槽
-  请求（元数据、未声明 custom path）的总耗时；门控路由不受影响。`min_residency_seconds`、
-  `starvation_seconds`、`switch_cooldown_seconds` 默认 60，控制 busy resident 抢占。
-  `placement_wait_seconds` 默认 120，`inference_wait_seconds` 默认 30；
-  `queue_timeout_seconds` 作为 placement 的兼容别名保留。
+- `idle_stop_seconds` 默认 600，也可通过 `PATCH /api/v1/settings`（`scheduler.idle_stop_seconds`，0 关闭）在运行时修改；覆盖值保存在 `$FLASHCLI_HOME/flashserver/settings.json`，优先于配置文件，无需重启或 root。
+- `resident_start_timeout_seconds` 默认 `120` 秒，约束一次 resident start（拉起进程 + 就绪），同时限制网关等待，请求等待不会超过 start 本身。`GET /api/v1/settings` 只读暴露（`scheduler.resident_start_timeout_seconds`）；`resident_start_wait_seconds` 仍是单个请求自己等待多久后收到 `503 model_starting`。
+- `queue_max` 默认 64，限制 flashserver 的 placement 等待者。`inference_queue_max` 默认 16，会作为 `FLASHCLI_SERVE_QUEUE_MAX` 注入每个 resident，限制该 serve host 的 FIFO 推理队列（`0` = 不限制）。`non_gated_timeout_seconds` 默认 30，限制不占槽请求（元数据、未声明 custom path）的总耗时；门控路由不受影响。`min_residency_seconds`、`starvation_seconds`、`switch_cooldown_seconds` 默认 60，控制 busy resident 抢占。`placement_wait_seconds` 默认 120，`inference_wait_seconds` 默认 30；`queue_timeout_seconds` 作为 placement 的兼容别名保留。
 - 启动时校验配置，非法值直接失败。
 
 ## 10. 应用与桌面契约
 
-- 应用生命周期是安装安装包 -> 准备模型 -> 执行配置；不 start/stop/load/unload
-  模型，不接收 child endpoint。
-- setup 脚本通过命令行参数获得 `{base_url}`、`{model}`（第一个应用层模型 id，绝不是
-  内部 bundle ref）和 `{api_key}`；`HOME`/`USERPROFILE` 指向配置的客户端 home。
+- 应用生命周期是安装安装包 -> 准备模型 -> 执行配置；不 start/stop/load/unload 模型，不接收 child endpoint。
+- setup 脚本通过命令行参数获得 `{base_url}`、`{model}`（第一个应用层模型 id，绝不是内部 bundle ref）和 `{api_key}`；`HOME`/`USERPROFILE` 指向配置的客户端 home。
 - AppState 不再把 `pid`/child `endpoint` 作为推理入口。
 - 桌面管理调用 `/api/v1/*`，推理示例使用 `/v1/*`。
 - 桌面可显示 preload/unload（磁盘）和 resident 状态，但不提供应用级模型启停。
@@ -607,22 +442,10 @@ GPU runtime 必填：
 - 网关与管理 API 共用 flashserver token；OpenAI 客户端使用 `Authorization: Bearer`。
 - child serve 只绑定 loopback，绝不对外暴露。
 - 网关转发前移除客户端 token。
-- 每个请求记录：model、capability、preload/resident 决策、placement、排队时间、
-  上游状态、lease 释放。
-- 启动时用 `sched config ...` 逐项打印生效的调度策略（每项带简短说明），避免排障时
-  还要结合 config 文件和 `settings.json` 覆盖去推断。
-- 调度决策使用 `sched ...` 行，带外部 model id 和
-  [logging_standard.zh-CN.md](logging_standard.zh-CN.md) 定义的字段：`id`
-  （转发或生成的 request id）、`model`、`outcome`、`code`/`reason`、`state`、
-  `leases`、`waiting`、`waiters`、`queue_depth`、`queue_max`、耗时、`victim` 和
-  `devices`。事件包括 `acquire`、`wait begin/end`、`queue`、`evict`、`preempt`、
-  `drain`、`resume`、`stop`、`stopped`、`start`、`idle`、`fastfail`、`nongated`、
-  `admit`、`unload`、`shutdown`、`config`。每次 `Acquire` 恰好一行 `sched acquire` outcome；每次
-  drain/抢占/stop/start 转换一行。不能按 50ms 重试循环重复打印，不要记录每个 lease，
-  也不要重复 gateway 请求行。禁止写入请求体、bundle ref、device id/UUID 或密钥。
-- 记录收到的终止信号、每个退出阶段、失败的 resident start（耗时 + 子进程最后一行
-  日志）以及一次性的加速器探测失败。未捕获的 panic 也会写入服务日志文件
-  （`debug.SetCrashOutput`）。
+- 每个请求记录：model、capability、preload/resident 决策、placement、排队时间、上游状态、lease 释放。
+- 启动时用 `sched config ...` 逐项打印生效的调度策略（每项带简短说明），避免排障时还要结合 config 文件和 `settings.json` 覆盖去推断。
+- 调度决策使用 `sched ...` 行，带外部 model id 和 [logging_standard.zh-CN.md](logging_standard.zh-CN.md) 定义的字段：`id`（转发或生成的 request id）、`model`、`outcome`、`code`/`reason`、`state`、`leases`、`waiting`、`waiters`、`queue_depth`、`queue_max`、耗时、`victim` 和 `devices`。事件包括 `acquire`、`wait begin/end`、`queue`、`evict`、`preempt`、`drain`、`resume`、`stop`、`stopped`、`start`、`idle`、`fastfail`、`nongated`、`admit`、`unload`、`shutdown`、`config`。每次 `Acquire` 恰好一行 `sched acquire` outcome；每次 drain/抢占/stop/start 转换一行。不能按 50ms 重试循环重复打印，不要记录每个 lease，也不要重复 gateway 请求行。禁止写入请求体、bundle ref、device id/UUID 或密钥。
+- 记录收到的终止信号、每个退出阶段、失败的 resident start（耗时 + 子进程最后一行日志）以及一次性的加速器探测失败。未捕获的 panic 也会写入服务日志文件（`debug.SetCrashOutput`）。
 - 通过 `/api/v1/ws` 推送 preload/unload/start/stop/evict 事件。
 
 ## 12. 校验与验收
@@ -630,16 +453,13 @@ GPU runtime 必填：
 单元测试：
 
 - 模型解析（仅 FlashHub model id）、capability 路由、错误映射。
-- custom `/v1/*` 透传：body/query 选模型、`model_conflict`、剥离选择器、
-  method/path/query/body 保持、跳过 capability 门控、lease 释放、拒绝 custom
-  WebSocket。
+- custom `/v1/*` 透传：body/query 选模型、`model_conflict`、剥离选择器、method/path/query/body 保持、跳过 capability 门控、lease 释放、拒绝 custom WebSocket。
 - 保留的 host 路径保持 `405`/`Allow` 语义；`/v1/models/{id}` 由 host 拥有，不转发。
 - 客户端取消或上游流中断都会释放 lease，并保留已输出的部分内容。
 - preload/unload 幂等、active lease 等待/409/force、共享资产保留。
 - auto-pull job 去重、Retry-After 策略、完成后重试成功。
 - 调度准入、LRU 空闲 stop、max_loaded、VRAM headroom、队列。
-- 退出前停完 resident 并记录每个阶段；卡死的 start 在期限到达时被摘除；
-  `model_starting` 携带预计就绪剩余时间（不超过剩余启动预算）；serve 子进程运行在独立进程组。
+- 退出前停完 resident 并记录每个阶段；卡死的 start 在期限到达时被摘除；`model_starting` 携带预计就绪剩余时间（不超过剩余启动预算）；serve 子进程运行在独立进程组。
 - 多卡 `gpu_count` 预留和 CPU runtime 回退。
 - WSL 设备盘点和 no-placement 路径。
 
@@ -652,23 +472,18 @@ GPU runtime 必填：
 - busy 时 unload：409/等待/force。
 - 只有无兼容 GPU runtime 时才 CPU 回退。
 - 应用 install/preload + 只通过 `/v1` 推理，不使用 endpoint。
-- 纯 HTTP 模型磁盘流程：preload → 模型列表（`model` + 展示用 `bundle_ref`）→
-  options → clean；job、调度、日志都使用 `model`，不出现 `ref`。
-- 纯 HTTP 应用流程：安装 → 状态 → 配置（脚本收到 model id）→ 卸载（保留缓存）→
-  重装 → 再配置。
+- 纯 HTTP 模型磁盘流程：preload → 模型列表（`model` + 展示用 `bundle_ref`）→ options → clean；job、调度、日志都使用 `model`，不出现 `ref`。
+- 纯 HTTP 应用流程：安装 → 状态 → 配置（脚本收到 model id）→ 卸载（保留缓存）→ 重装 → 再配置。
 
 真实 GPU + 公开模型验收（可复现）：
 
 ```bash
-bash scripts/test.sh scheduler
+python scripts/test.py scheduler
 ```
 
-默认 `8795` 被占用（例如 Windows Hyper-V 排除端口段）时设置
-`FLASHCLI_SCHEDULER_PORT`。
+默认 `8795` 被占用（例如 Windows Hyper-V 排除端口段）时设置 `FLASHCLI_SCHEDULER_PORT`。
 
-脚本默认使用 `xym/hunyuan_05b_instruct_rtx:1.0.0` 和
-`xym/ernie45_0p3b_rtx:1.0.0`（可用 `FLASHCLI_SCHEDULER_MODEL_A/B` 覆盖），在单张
-8 GiB GPU 上覆盖：
+脚本默认使用 `xym/hunyuan_05b_instruct_rtx:1.0.0` 和 `xym/ernie45_0p3b_rtx:1.0.0`（可用 `FLASHCLI_SCHEDULER_MODEL_A/B` 覆盖），在单张 8 GiB GPU 上覆盖：
 
 - 默认 `max_loaded=0`，两个真实模型同时驻留同一张卡；
 - 空闲 stop 保留磁盘 preload，下一次请求重新启动；
@@ -676,20 +491,15 @@ bash scripts/test.sh scheduler
 - VRAM hog 占用显存时，真实空闲显存准入拒绝启动；
 - `max_loaded=1`：第二个模型排队并在超时后返回 `no_placement`；
 - 第一个模型空闲后，LRU 淘汰并启动第二个模型；
-- 活跃流进行中重启 daemon：客户端流被中断，磁盘 preload 保留，下一次请求用新的
-  resident 服务；
+- 活跃流进行中重启 daemon：客户端流被中断，磁盘 preload 保留，下一次请求用新的 resident 服务；
 - busy unload 返回 409，`wait_seconds` 返回 409，`force` 中断流并释放 lease。
 
-首次运行需要网络；脚本保留 home/cache，后续运行更快
-（`FLASHCLI_SCHEDULER_HOME`，`FLASHCLI_SCHEDULER_FRESH=1` 可重置）。
+首次运行需要网络；脚本保留 home/cache，后续运行更快（`FLASHCLI_SCHEDULER_HOME`，`FLASHCLI_SCHEDULER_FRESH=1` 可重置）。
 
 ## 13. 不在范围内
 
-- 不带 namespace 的短模型名、没有显式映射的用户 alias、无边界漂移的 `latest`。
-  FlashHub `namespace/model` 解析属于支持范围，并会固定选中版本；bundle ref 只在内部
-  使用，外部请求会被拒绝。
-- AMD WSL、原生 Windows 上的 AMD GPU 支持，以及移除 WSL。AMD 原生 Linux 已支持
-  （NVIDIA + AMD GPU，CPU fallback）；原生 Windows 支持 NVIDIA/CUDA Python-infer 运行时。
+- 不带 namespace 的短模型名、没有显式映射的用户 alias、无边界漂移的 `latest`。FlashHub `namespace/model` 解析属于支持范围，并会固定选中版本；bundle ref 只在内部使用，外部请求会被拒绝。
+- AMD WSL、原生 Windows 上的 AMD GPU 支持，以及移除 WSL。AMD 原生 Linux 已支持（NVIDIA + AMD GPU，CPU fallback）；原生 Windows 支持 NVIDIA/CUDA Python-infer 运行时。
 - 超出 `gpu_count` 的跨 GPU tensor-parallel 拓扑要求。
 - 模型专属参数 schema；未来由 bundle 规范声明，网关做通用 schema 校验。
 - 应用级模型启停或 endpoint 访问。

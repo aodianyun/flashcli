@@ -1,6 +1,6 @@
 # wan22 — 构建与冒烟测试
 
-<p align="right"><a href="BUILD.md">English</a> · <strong>简体中文</strong></p>
+[English](BUILD.md) · **简体中文**
 
 维护者流程：暂存 FlashRT Python + Wan 包 + 带标签 `.so`，打包、校验、冒烟 `run`、发布。
 

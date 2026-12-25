@@ -1,23 +1,10 @@
 # OCR 类模型 Bundle 打包规范（OpenAI 兼容服务 + 多图/批量）
 
-<p align="right"><a href="bundle_ocr_standard.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_ocr_standard.md) · **简体中文**
 
-> **类别补充。** 通用 manifest、目录结构、权重、运行时与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）为准；本页只补充 OCR 专有要求。
->
-> **网关透传。** OCR bundle 使用 `format_version: 4`、engine 模式、`ServeEngine`，并通过 `register_routes(app)` 提供原生 `/v1/ocr`、`/v1/ocr/batch`、`/v1/ocr/info` 路由。为加入 `ocr` 扩展和 OCR 专有流式语义，bundle 还会覆盖注册 `/v1/chat/completions` 和 `/v1/responses`；这些覆盖路由优先于 host 默认路由，保留标准路径的槽位分类，并自行负责解析/SSE/错误形状。host 基础路由仍由 host 持有。flashserver `/v1` 网关会把这些路径透传到模型 serve 端点，因此同一个 base URL 同时暴露标准 OpenAI 路由和原生 OCR 路由。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。
->
-> **通用规则不重复。** manifest/目录/entry/运行时/权重/发布规则见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)；engine 模式的 host 行为（标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。本文只补充 OCR 专有路由、schema、限制和验收。
+> **类别补充。** 通用 manifest、目录结构、权重、运行时与发布规则仍以 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)（英文：[bundle_publish_standard.md](bundle_publish_standard.md)）为准；本页只补充 OCR 专有要求。> > **网关透传。** OCR bundle 使用 `format_version: 4`、engine 模式、`ServeEngine`，并通过 `register_routes(app)` 提供原生 `/v1/ocr`、`/v1/ocr/batch`、`/v1/ocr/info` 路由。为加入 `ocr` 扩展和 OCR 专有流式语义，bundle 还会覆盖注册 `/v1/chat/completions` 和 `/v1/responses`；这些覆盖路由优先于 host 默认路由，保留标准路径的槽位分类，并自行负责解析/SSE/错误形状。host 基础路由仍由 host 持有。flashserver `/v1` 网关会把这些路径透传到模型 serve 端点，因此同一个 base URL 同时暴露标准 OpenAI 路由和原生 OCR 路由。body 不带 `model` 的自定义路径用 `?model=<namespace/model>` 选择模型，见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) §1.2。> > **通用规则不重复。** manifest/目录/entry/运行时/权重/发布规则见 [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md)；engine 模式的 host 行为（标准路由、鉴权、并发、请求日志、SSE 传输、错误转换）见 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md)。本文只补充 OCR 专有路由、schema、限制和验收。
 
-> 适用：FlashRT 适配的 OCR（文本检测 + 文本识别）模型，以 flashcli bundle
-> （`format_version: 4`）发布到 FlashHub，并通过 `flashcli serve` 提供
-> HTTP 服务。
->
-> 本文是 [flashcli Model Bundle 发布标准](bundle_publish_standard.zh-CN.md)
-> 在 **OCR 服务**方面的补充规则：通用目录、manifest、`.so` 命名、权重与
-> 溯源要求仍以发布标准为准；本文只规定 OCR bundle 额外必须满足的内容。
-> 它不是 LLM 规范；LLM 请使用
-> [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md) 和
-> [服务协议](bundle_serve_protocols.zh-CN.md)。
+> 适用：FlashRT 适配的 OCR（文本检测 + 文本识别）模型，以 flashcli bundle > （`format_version: 4`）发布到 FlashHub，并通过 `flashcli serve` 提供 > HTTP 服务。> > 本文是 [flashcli Model Bundle 发布标准](bundle_publish_standard.zh-CN.md) > 在 **OCR 服务**方面的补充规则：通用目录、manifest、`.so` 命名、权重与 > 溯源要求仍以发布标准为准；本文只规定 OCR bundle 额外必须满足的内容。> 它不是 LLM 规范；LLM 请使用 > [bundle_llm_standard.zh-CN.md](bundle_llm_standard.zh-CN.md) 和 > [服务协议](bundle_serve_protocols.zh-CN.md)。
 
 参考实现（已按本规范发布并实测）：
 
@@ -25,9 +12,7 @@
 |---|---|---|
 | PP-OCRv6 medium det + rec | `aodianyun/paddleocr_v6:1.0.3` | 参考实现；RTX 3060 / 4060 Ti / 5060 Ti（SM86 / SM89 / SM120） |
 
-参考实现的完整项目级契约见 FlashRT 仓库
-`docs/paddleocr_v6_serve.zh-CN.md`；本文抽取其中的 **通用要求**，供其他 OCR
-模型复用。
+参考实现的完整项目级契约见 FlashRT 仓库 `docs/paddleocr_v6_serve.zh-CN.md`；本文抽取其中的 **通用要求**，供其他 OCR 模型复用。
 
 ---
 
@@ -49,9 +34,7 @@
 14. 接口清单与调用示例
 15. 测试与验收
 16. 打包、发布与版本
-17. 常见问题
-附录 A. `ocr` 对象 schema
-附录 B. 错误码
+17. 常见问题附录 A. `ocr` 对象 schema 附录 B. 错误码
 
 ---
 
@@ -59,21 +42,15 @@
 
 一个 OCR bundle 的 `flashcli serve` **必须**：
 
-1. 使用 **engine 模式** 的 `ServeEngine`，监听地址/端口由 host 的
-   `--host`（默认 `0.0.0.0`）/ `--port`（默认 `8000`）提供；
-2. 同时提供 **OpenAI 兼容**（`/v1/chat/completions`、`/v1/responses`）与
-   **原生 OCR**（`/v1/ocr`）接口；OCR bundle 覆盖 chat/responses 以提供 `ocr` 扩展和原生路由，host 基础路由仍由 host 持有；
+1. 使用 **engine 模式** 的 `ServeEngine`，监听地址/端口由 host 的 `--host`（默认 `0.0.0.0`）/ `--port`（默认 `8000`）提供；
+2. 同时提供 **OpenAI 兼容**（`/v1/chat/completions`、`/v1/responses`）与**原生 OCR**（`/v1/ocr`）接口；OCR bundle 覆盖 chat/responses 以提供 `ocr` 扩展和原生路由，host 基础路由仍由 host 持有；
 3. 支持 **多图输入**：一次请求可带多张图片，按输入顺序返回逐图结果；
-4. 支持 **批量 JSON 多输出** `/v1/ocr/batch`：一次调用指定多个输入
-   （每项可多图）与每项输出格式，按顺序返回 `results[]`；
-5. 支持 **本地路径 / `file://` / data URL / 裸 base64 / http(s) URL**
-   五类图片输入（本地路径可配置沙箱或关闭）；
+4. 支持 **批量 JSON 多输出** `/v1/ocr/batch`：一次调用指定多个输入（每项可多图）与每项输出格式，按顺序返回 `results[]`；
+5. 支持 **本地路径 / `file://` / data URL / 裸 base64 / http(s) URL** 五类图片输入（本地路径可配置沙箱或关闭）；
 6. 在标准响应之外提供顶层 `ocr` 扩展对象（逐图、逐行文本/置信度/多边形）；
 7. 支持 SSE 流式（Chat Completions 与 Responses）；
-8. 启动 **不执行校准**：不加载校准数据集、不执行校准前向；bundle 内
-   不含校准数据；
-9. 复用统一的协议层 `ocr_serve/`（不按模型修改），模型差异只写在
-   “胶水/后端”里；
+8. 启动 **不执行校准**：不加载校准数据集、不执行校准前向；bundle 内不含校准数据；
+9. 复用统一的协议层 `ocr_serve/`（不按模型修改），模型差异只写在 “胶水/后端”里；
 10. 通过第 15 节验收后再发布。
 
 用户侧的使用方式对所有 OCR bundle 一致：
@@ -110,13 +87,8 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080 --api-key <key>
 
 规则：
 
-- `ocr_serve/` 的协议文件（`server.py` / `openai_api.py` / `media.py` /
-  `datatypes.py` / `__init__.py`）只依赖 `fastapi` / `uvicorn` /
-  `pydantic` 与标准库，不依赖 torch；它们负责 OCR 专有的请求解析、结果塑形、
-  SSE、批量处理、图片校验和 OCR FIFO 队列。OCR 覆盖 chat/responses 以提供 `ocr`
-  扩展；host 持有基础路由、鉴权、并发门、请求日志和错误信封。
-- `ocr_serve/backend.py` 是模型胶水，可以依赖 torch/OpenCV 等运行时库；
-  移植到其他 OCR 模型时替换它的实现，保持接口不变。
+- `ocr_serve/` 的协议文件（`server.py` / `openai_api.py` / `media.py` / `datatypes.py` / `__init__.py`）只依赖 `fastapi` / `uvicorn` / `pydantic` 与标准库，不依赖 torch；它们负责 OCR 专有的请求解析、结果塑形、SSE、批量处理、图片校验和 OCR FIFO 队列。OCR 覆盖 chat/responses 以提供 `ocr` 扩展；host 持有基础路由、鉴权、并发门、请求日志和错误信封。
+- `ocr_serve/backend.py` 是模型胶水，可以依赖 torch/OpenCV 等运行时库；移植到其他 OCR 模型时替换它的实现，保持接口不变。
 - 胶水不处理 HTTP/JSON/SSE/排队；协议层不认识任何具体 OCR 模型。
 - 需要修改协议层时，同步到所有 OCR bundle，保持行为一致。
 
@@ -138,8 +110,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080 --api-key <key>
 └── README.md                     # 使用说明与接口摘要
 ```
 
-- 发布树必须最小：本规范文档、测试脚本、`.gitignore`、缓存、校准/测试
-  图片、权重不进 `dist/`。
+- 发布树必须最小：本规范文档、测试脚本、`.gitignore`、缓存、校准/测试图片、权重不进 `dist/`。
 - OCR 结果作为响应内容内联返回；不持久化请求输出或 job 存储。
 - 不要把模块命名为 `types.py` 等与标准库重名的名字（会遮蔽 stdlib）。
 
@@ -182,10 +153,8 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080 --api-key <key>
 ]
 ```
 
-- 模型专有参数（阈值、输入尺寸上限、图捕获上限等）接在后面，由
-  `load(**options)` 读取。
-- 排队由 host 准入负责（`bundle_serve_protocols.zh-CN.md` §4）：bundle 不再有
-  `max_queue` 或 `max_wait_sec`。旧 manifest 可以保留这两个选项，但 host 会忽略。
+- 模型专有参数（阈值、输入尺寸上限、图捕获上限等）接在后面，由 `load(**options)` 读取。
+- 排队由 host 准入负责（`bundle_serve_protocols.zh-CN.md` §4）：bundle 不再有 `max_queue` 或 `max_wait_sec`。旧 manifest 可以保留这两个选项，但 host 会忽略。
 - `warmup` 是 phase=`warmup`；host 会在加载后调用 `ServeEngine.warmup(spec)`。
 - `run_options` 按发布标准声明（`image`、`output`、`json_output`、`device` 等）。
 
@@ -193,9 +162,7 @@ flashcli serve <org>/<name>:<version> --host 0.0.0.0 --port 8080 --api-key <key>
 
 ### 5.1 `ServeEngine`
 
-`serve.py` 继承协议层基类；`OcrServeEngine.__init__` 创建
-`ocr_serve.backend.OcrBackend`，因此移植其他模型时只需替换
-`ocr_serve/backend.py` 的实现，`serve.py` 保持三行：
+`serve.py` 继承协议层基类；`OcrServeEngine.__init__` 创建 `ocr_serve.backend.OcrBackend`，因此移植其他模型时只需替换 `ocr_serve/backend.py` 的实现，`serve.py` 保持三行：
 
 ```python
 """flashcli serve entry (engine mode) for <model>."""
@@ -210,8 +177,7 @@ class ServeEngine(OcrServeEngine):
 
 `OcrServeEngine` 已实现：
 
-- `model_id` / `load` / `warmup` / `chat` / `chat_stream`（flashcli
-  `ServeEngine` 协议）；
+- `model_id` / `load` / `warmup` / `chat` / `chat_stream`（flashcli `ServeEngine` 协议）；
 - `register_routes(app)`：全部 OCR HTTP 路由及其请求/响应接线；鉴权、日志和共享门控准入由 host 负责；
 - 请求解析、结果塑形、SSE、批量与错误处理。
 
@@ -232,11 +198,9 @@ class Backend:
 
 - `load`：只加载一次、常驻显存；读取 manifest 传入的 checkpoint。
 - `warmup`：按逗号分隔的图片路径预捕获/预热；空值不做事。
-- `run_image`：解码一张图片并执行完整 OCR，返回
-  `ImageResult(width, height, rec_texts, rec_scores, rec_polys, det_scores, e2e_ms, image_bytes)`。
+- `run_image`：解码一张图片并执行完整 OCR，返回 `ImageResult(width, height, rec_texts, rec_scores, rec_polys, det_scores, e2e_ms, image_bytes)`。
 - `info`：`/v1/ocr/info` 的运行状态（device、GPU、捕获状态等）。
-- 后端必须自行串行化 GPU 调用（协议层已保证单槽位，但 `chat()` 同步
-  路径也可能被 host 调用）。
+- 后端必须自行串行化 GPU 调用（协议层已保证单槽位，但 `chat()` 同步路径也可能被 host 调用）。
 - **不得**在 `load`/`warmup` 中加载校准数据或执行校准前向。
 
 参考实现：`paddleocr_v6` 的 `ocr_serve/backend.py`。
@@ -282,10 +246,7 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
 }
 ```
 
-字段与语义、请求级选项（`format` / `line_separator` /
-`include_polygons` / `include_scores` / `include_det_scores`）见附录 A。
-`format=json` 时 assistant content 是该对象的 JSON 字符串；`format=text`
-时 content 为逐行文本。
+字段与语义、请求级选项（`format` / `line_separator` / `include_polygons` / `include_scores` / `include_det_scores`）见附录 A。`format=json` 时 assistant content 是该对象的 JSON 字符串；`format=text` 时 content 为逐行文本。
 
 ---
 
@@ -293,15 +254,13 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
 
 `POST /v1/chat/completions`
 
-- 图片 content part：`image_url` 与 `input_image`；`image_url` 可以是
-  `{"url": "..."}` 或直接字符串。
+- 图片 content part：`image_url` 与 `input_image`；`image_url` 可以是 `{"url": "..."}` 或直接字符串。
 - 一条消息可含多张图片；多条消息的图片按出现顺序合并。
 - 至少一张图片；否则 400 `image_required`。
 - 支持 `stream: true`；文本格式按行增量，JSON 格式一次发送。
 - 最终流式 chunk 带 `finish_reason: "stop"`、`usage` 与完整 `ocr`。
 - `response_format: {"type": "json_object"}` 等价于 `ocr.format=json`。
-- `max_tokens` / `temperature` / `top_p` / `stop` 等不生效（OCR 不生成
-  token）；`n>1`、`tools` / `functions`、未知 part 类型返回 400。
+- `max_tokens` / `temperature` / `top_p` / `stop` 等不生效（OCR 不生成 token）；`n>1`、`tools` / `functions`、未知 part 类型返回 400。
 
 响应示例见第 14 节。
 
@@ -311,22 +270,13 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
 
 `POST /v1/responses`
 
-- `input` 为字符串或 item 列表；item 支持 `message` / `input_text` /
-  `input_image`；内容 part 接受 `text` / `image_url` 别名。
+- `input` 为字符串或 item 列表；item 支持 `message` / `input_text` / `input_image`；内容 part 接受 `text` / `image_url` 别名。
 - 至少一个 `input_image`；否则 400。
-- 不支持 `previous_response_id`、`tools`、`function_call` /
-  `function_call_output` / `reasoning` item。
-- 非流式返回 `object: "response"`、`output[]`、`output_text`、`usage`、
-  `ocr`。
-- 流式事件：`response.created`、`response.in_progress`、
-  `response.output_item.added`、`response.content_part.added`、
-  `response.output_text.delta`、`response.output_text.done`、
-  `response.content_part.done`、`response.output_item.done`、
-  `response.completed`（含 `usage` 与 `ocr`）。
+- 不支持 `previous_response_id`、`tools`、`function_call` / `function_call_output` / `reasoning` item。
+- 非流式返回 `object: "response"`、`output[]`、`output_text`、`usage`、`ocr`。
+- 流式事件：`response.created`、`response.in_progress`、`response.output_item.added`、`response.content_part.added`、`response.output_text.delta`、`response.output_text.done`、`response.content_part.done`、`response.output_item.done`、`response.completed`（含 `usage` 与 `ocr`）。
 
-`usage` 必须包含 `input_tokens_details.cached_tokens` /
-`cache_write_tokens` 与 `output_tokens_details.reasoning_tokens`，否则
-官方 OpenAI SDK 解析失败。
+`usage` 必须包含 `input_tokens_details.cached_tokens` / `cache_write_tokens` 与 `output_tokens_details.reasoning_tokens`，否则官方 OpenAI SDK 解析失败。
 
 ---
 
@@ -352,8 +302,7 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
 ```
 
 - `image` 与 `images` 可同时出现；`images` 在前、`image` 在后。
-- `images[]` 元素可以是字符串或对象（`url` / `path` / `file` /
-  `file_url` / `data_url` / `base64` / `image_url` / `data`）。
+- `images[]` 元素可以是字符串或对象（`url` / `path` / `file` / `file_url` / `data_url` / `base64` / `image_url` / `data`）。
 - 响应为 `ocr.result`，额外带 `created`。
 - 不提供流式。
 
@@ -375,8 +324,7 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
 ```
 
 - `requests` 也可写作 `inputs` / `items`。
-- 每项支持 `image` / `images`、`format`（text/json）、`ocr` 选项对象；
-  顶层 `format` / `line_separator` / `include_*` 提供默认值。
+- 每项支持 `image` / `images`、`format`（text/json）、`ocr` 选项对象；顶层 `format` / `line_separator` / `include_*` 提供默认值。
 - 响应 HTTP 200，`object: "ocr.batch"`，`results[]` 与输入顺序一一对应：
 
 ```json
@@ -394,8 +342,7 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
 }
 ```
 
-- `continue_on_error=true`（默认）：单项失败不影响后续，失败项
-  `status: "error"` + `error`；
+- `continue_on_error=true`（默认）：单项失败不影响后续，失败项 `status: "error"` + `error`；
 - `continue_on_error=false`：首个失败后剩余项 `status: "skipped"`；
 - 重复 `id` 判为该单项错误；
 - 整个批量只占一次 GPU 槽位，项间串行。
@@ -409,22 +356,16 @@ host 按 [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) 加�
 1. Data URL：`data:image/png;base64,....`；
 2. 裸 base64（标准或 URL-safe）；
 3. `http://` / `https://` URL；
-4. 本地路径：`/abs/path.png`、`./` / `../` / `~/` 开头、带图片扩展名的
-   相对路径（`images/page.jpg`）；
+4. 本地路径：`/abs/path.png`、`./` / `../` / `~/` 开头、带图片扩展名的相对路径（`images/page.jpg`）；
 5. `file://` URL（空 host 或 `localhost`）。
 
 规则：
 
 - `max_image_bytes` 对解码后字节数生效；
-- URL：默认 80/443、拒绝私网/loopback、每跳重定向校验、最多 4 跳、
-  超时 `image_url_timeout_sec`；
-- 本地路径：`allow_local_image_paths`（默认 true）；
-  `local_image_root` 非空时路径 `resolve()` 后必须位于该目录内；
-  相对路径设置 root 时相对 root，否则相对进程 cwd；
-- 本地文件不存在/不是普通文件 -> 400 `image_not_found`；非图片内容 ->
-  400 `unsupported_image_type`；
-- 本地路径默认允许进程可读任意文件；公网/多租户部署必须设置
-  `local_image_root` 或关闭本地路径；
+- URL：默认 80/443、拒绝私网/loopback、每跳重定向校验、最多 4 跳、超时 `image_url_timeout_sec`；
+- 本地路径：`allow_local_image_paths`（默认 true）；`local_image_root` 非空时路径 `resolve()` 后必须位于该目录内；相对路径设置 root 时相对 root，否则相对进程 cwd；
+- 本地文件不存在/不是普通文件 -> 400 `image_not_found`；非图片内容 -> 400 `unsupported_image_type`；
+- 本地路径默认允许进程可读任意文件；公网/多租户部署必须设置 `local_image_root` 或关闭本地路径；
 - 支持 JPEG / PNG / WebP / BMP / TIFF / GIF；解码失败返回 400。
 
 ---
@@ -508,9 +449,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 12 | 包内容 | 无权重、无校准数据、无测试图片/缓存；`.so` 为必需最小集 |
 | 13 | 清理 | 运行缓存、日志、`__pycache__` 不进包 |
 
-测试必须用 `dist/` 发布树经 `flashcli serve` 运行，而不是开发目录。
-远端调试进程必须持有共享调试锁（如 `/debuglock/rsi.lock`），避免与其他
-任务同时占用 GPU。
+测试必须用 `dist/` 发布树经 `flashcli serve` 运行，而不是开发目录。远端调试进程必须持有共享调试锁（如 `/debuglock/rsi.lock`），避免与其他任务同时占用 GPU。
 
 ---
 

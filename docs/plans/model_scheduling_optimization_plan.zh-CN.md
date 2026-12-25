@@ -1,13 +1,8 @@
 # 模型调度优化计划
 
-<p align="right"><a href="model_scheduling_optimization_plan.md">English</a> · <strong>简体中文</strong></p>
+[English](model_scheduling_optimization_plan.md) · **简体中文**
 
-状态：**基线已实现，自适应/公平调度仍待后续**。当前基线见
-[../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)
-§§7–9；§§1–6 保留原始讨论，§§7–9 记录已实现内容、
-验证矩阵、真实流程和待办。权威契约仍以
-[../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)
-为准。
+状态：**基线已实现，自适应/公平调度仍待后续**。当前基线见 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md) §§7–9；§§1–6 保留原始讨论，§§7–9 记录已实现内容、验证矩阵、真实流程和待办。权威契约仍以 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md) 为准。
 
 ## 1. 范围
 
@@ -26,12 +21,10 @@
 
 ## 2. 当前差距
 
-placement 队列并不是一个全局有序请求队列。调度器只维护每个模型的等待计数，并通过
-`broadcastLocked` 唤醒所有等待者重新抢资源。因此：
+placement 队列并不是一个全局有序请求队列。调度器只维护每个模型的等待计数，并通过 `broadcastLocked` 唤醒所有等待者重新抢资源。因此：
 
 - 没有全局请求位置或单请求优先级；
-- 其他模型的请求可能在该 resident 自己的排队推理请求重新拿到 lease 之前就把闲置
-  resident 驱逐；
+- 其他模型的请求可能在该 resident 自己的排队推理请求重新拿到 lease 之前就把闲置 resident 驱逐；
 - 请求被驱逐后没有保留等待年龄；
 - 固定墙钟阈值无法反映模型启动和推理耗时。
 
@@ -77,8 +70,7 @@ switch_count
    - 切换冷却时间已过。
 4. 切换时保留等待请求的年龄；新启动的模型至少服务一个 quantum 后再做公平评估。
 5. 没有 resident 工作且不允许切换时，在 `queue_timeout_seconds` 内等待。
-6. 如果剩余等待预算小于候选模型的预期启动时间，提前返回 `503`/`429` +
-   `Retry-After`，不要启动一个已经来不及服务的模型。
+6. 如果剩余等待预算小于候选模型的预期启动时间，提前返回 `503`/`429` + `Retry-After`，不要启动一个已经来不及服务的模型。
 
 ### 3.4 自适应阈值
 
@@ -115,8 +107,7 @@ quantum      = max(1, ceil(switch_cost / p95_inference_ms(候选模型)))
 - **LRU-K / ARC / TinyLFU**：比纯 LRU 更适合保留高频模型。
 - **HPC backfill / aging** 和 deadline-aware admission：适合启动时间长的任务。
 
-完整 WFQ/DRR 或带切换代价的老虎机模型可以后续再做，第一版建议停留在 resident
-affinity + 自适应老化。
+完整 WFQ/DRR 或带切换代价的老虎机模型可以后续再做，第一版建议停留在 resident affinity + 自适应老化。
 
 ## 5. 实施阶段
 
@@ -137,8 +128,7 @@ affinity + 自适应老化。
 
 ## 7. 已实现基线（本分支）
 
-基线刻意小于 §§3–5：只在请求边界决策，绝不打断 in-flight 请求，并使用固定下限而不是
-自适应指标。
+基线刻意小于 §§3–5：只在请求边界决策，绝不打断 in-flight 请求，并使用固定下限而不是自适应指标。
 
 默认值：
 
@@ -225,51 +215,35 @@ flowchart LR
 
 ### 7.3 基线说明
 
-- `min_residency_seconds` 只约束 busy 抢占；idle resident 仍由 LRU 立即驱逐，idle stop 用
-  `idle_stop_seconds`。
+- `min_residency_seconds` 只约束 busy 抢占；idle resident 仍由 LRU 立即驱逐，idle stop 用 `idle_stop_seconds`。
 - `min_residency` 从 `readyAt` 开始，不是进程启动，所以慢启动不会吃掉服务窗口。
-- `switch_cooldown_seconds` 是抢占切换的全局冷却，不是 idle 驱逐延迟；抢占被放弃时冷却
-  仍保留，避免 retry storm。
+- `switch_cooldown_seconds` 是抢占切换的全局冷却，不是 idle 驱逐延迟；抢占被放弃时冷却仍保留，避免 retry storm。
 - victim 永不打断；preempt drain 最多等 30s 请求边界，等不到就 resume。
-- flashserver 对 draining resident 的新请求在 `Acquire` 中等待并撤销 drain，所以客户端是等待/
-  重试而不是收到 `503`。child 的 drain 端点是最后一道边界：直达 child 的请求会得到 `503`，
-  新的 WebSocket 以 `1013` 关闭。
+- flashserver 对 draining resident 的新请求在 `Acquire` 中等待并撤销 drain，所以客户端是等待/重试而不是收到 `503`。child 的 drain 端点是最后一道边界：直达 child 的请求会得到 `503`，新的 WebSocket 以 `1013` 关闭。
 - realtime 连接持有 lease 且计入 in-flight；只有每次 `response.create` 占槽。
-- in-flight 统计除 `/health` 和 `/v1/models*` 元数据读取外的所有 HTTP 请求，加上打开的
-  realtime WebSocket；`/v1/models*` 在 drain 期间仍可用，也不会延迟 idle stop。
-- 后台工作（`responses` background、声明为 `job` 的路由）持有 serve host 槽位到终态；
-  请求级状态/取消不占槽。
+- in-flight 统计除 `/health` 和 `/v1/models*` 元数据读取外的所有 HTTP 请求，加上打开的 realtime WebSocket；`/v1/models*` 在 drain 期间仍可用，也不会延迟 idle stop。
+- 后台工作（`responses` background、声明为 `job` 的路由）持有 serve host 槽位到终态；请求级状态/取消不占槽。
 
 ## 8. 待办（后续优化）
 
 以下不在基线实现，只有真实需求出现时再做；每项都要同时更新 spec、代码和测试。
 
-1. **自适应阈值**：用 `starvation = max(60, factor × p95_startup)`、
-   `cooldown = max(60, p95_startup)` 和每模型 EWMA/p95 替代固定 60s。
-2. **按工作量的 service quantum**：新启动模型先服务至少 N 个请求或一个实测时间片，
-   再允许被抢，比固定 60s 更可预测。
-3. **deadline-aware admission**：等待方剩余预算不足 `victim drain + candidate startup`
-   时提前返回 `503`/`429`，不要先抢占再失败。
+1. **自适应阈值**：用 `starvation = max(60, factor × p95_startup)`、`cooldown = max(60, p95_startup)` 和每模型 EWMA/p95 替代固定 60s。
+2. **按工作量的 service quantum**：新启动模型先服务至少 N 个请求或一个实测时间片，再允许被抢，比固定 60s 更可预测。
+3. **deadline-aware admission**：等待方剩余预算不足 `victim drain + candidate startup` 时提前返回 `503`/`429`，不要先抢占再失败。
 4. **保留请求年龄**：模型被驱逐后，其等待请求保留原始入队时间，避免反复被推到队尾。
-5. **idle 驱逐 grace**：增加 `evict_idle_grace_seconds`（5–10s），避免刚空闲/刚启动就
-   被其他 placement 驱逐。
-6. **按模型/租户公平队列**：如果真有多租户公平需求，考虑 WFQ/DRR 或按应用配额；
-   这与跨模型抢占是两件事，需要明确的调用方身份。
-7. **队列上限粒度**：决定 `inference_queue_max` 是每 serve host 全局还是每模型，以及
-   溢出返回 `queue_full` 还是 retry hint。
+5. **idle 驱逐 grace**：增加 `evict_idle_grace_seconds`（5–10s），避免刚空闲/刚启动就被其他 placement 驱逐。
+6. **按模型/租户公平队列**：如果真有多租户公平需求，考虑 WFQ/DRR 或按应用配额；这与跨模型抢占是两件事，需要明确的调用方身份。
+7. **队列上限粒度**：决定 `inference_queue_max` 是每 serve host 全局还是每模型，以及溢出返回 `queue_full` 还是 retry hint。
 8. **多 GPU / co-residency**：当前 victim 选择偏单 resident；需要支持多卡模型或共享设备。
-9. **抢占指标**：在 `/api/v1/scheduler` 和结构化日志暴露队列年龄、启动 p95、切换次数、
-   抢占放弃次数、drain 时长；目前只有决策日志和当前状态。
-10. **放弃抢占后的 cooldown**：决定 abort 时重置 `lastSwitch`（更快重试）还是保留
-    （防 retry storm）；当前保留。
-11. **异步 job 生命周期**：如果长后台 job 需要 host 可见的预算，增加 task lease/heartbeat，
-    而不是只靠 `/health` 轮询；这也能区分 running/queued。
-12. **流式媒体**：图片/TTS/ASR 增量结果属于独立计划
-    `incremental_generation_protocols_plan.zh-CN.md`，不要混入调度器。
+9. **抢占指标**：在 `/api/v1/scheduler` 和结构化日志暴露队列年龄、启动 p95、切换次数、抢占放弃次数、drain 时长；目前只有决策日志和当前状态。
+10. **放弃抢占后的 cooldown**：决定 abort 时重置 `lastSwitch`（更快重试）还是保留（防 retry storm）；当前保留。
+11. **异步 job 生命周期**：如果长后台 job 需要 host 可见的预算，增加 task lease/heartbeat，而不是只靠 `/health` 轮询；这也能区分 running/queued。
+12. **流式媒体**：图片/TTS/ASR 增量结果属于独立计划 `incremental_generation_protocols_plan.zh-CN.md`，不要混入调度器。
 
 ## 9. 基线验收
 
-- `bash scripts/test.sh dev` 通过。
+- `python scripts/test.py dev` 通过。
 - `go test ./...` 通过。
 - `tests/integration/server` 和 `tests/integration/serve` 用 dev 二进制通过。
 - 真实 flashserver 启动会打印全部 `sched config` 行。

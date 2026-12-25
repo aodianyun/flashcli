@@ -1,6 +1,6 @@
 # Model Bundle — bundle ref and runtime flow
 
-<p align="right"><strong>English</strong> · <a href="model_bundle_standard.zh-CN.md">简体中文</a></p>
+**English** · [简体中文](model_bundle_standard.zh-CN.md)
 
 For **integrators** wiring bundle refs to FlashHub. Full manifest / entry / `.so`/`.pyd` spec → **[bundle_publish_standard.md](bundle_publish_standard.md)**.
 
@@ -28,9 +28,7 @@ flashcli run flashcli-bundle/qwen3_8b_nvfp4:1.0.0
 | `namespace/bundle:version` | FlashHub repo slug + pinned version |
 | Full URL | `https://flashhub-api.aodianyun.com/api/v1/repos/flashcli-bundle/pi05_libero:1.0.5` also accepted |
 
-**API base** (env): `FLASHCLI_FLASHHUB_API` (default `https://flashhub-api.aodianyun.com/api/v1/repos`).  
-Browse published bundles on **[flashhub.top](https://flashhub.top)** — the public site; the API is not yet served on that domain.  
-Resolved repo URL: `{FLASHCLI_FLASHHUB_API}/{namespace}/{bundle}:{version}`.
+**API base** (env): `FLASHCLI_FLASHHUB_API` (default `https://flashhub-api.aodianyun.com/api/v1/repos`). Browse published bundles on **[flashhub.top](https://flashhub.top)** — the public site; the API is not yet served on that domain. Resolved repo URL: `{FLASHCLI_FLASHHUB_API}/{namespace}/{bundle}:{version}`.
 
 **Local dev** (positional; directory must contain `flashcli-bundle.json`):
 

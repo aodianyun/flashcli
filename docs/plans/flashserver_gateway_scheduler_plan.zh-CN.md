@@ -1,9 +1,8 @@
 # flashserver 网关与调度开发计划
 
-<p align="right"><a href="flashserver_gateway_scheduler_plan.md">English</a> · <strong>简体中文</strong></p>
+[English](flashserver_gateway_scheduler_plan.md) · **简体中文**
 
-契约见 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)。本文是执行计划；
-出现行为分歧时以规范为准。
+契约见 [../flashserver_gateway_scheduler_spec.zh-CN.md](../flashserver_gateway_scheduler_spec.zh-CN.md)。本文是执行计划；出现行为分歧时以规范为准。
 
 ## 0. 状态（2026-12-02）
 
@@ -77,8 +76,7 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 - VRAM/RAM/CPU 预留和 `vram_headroom_mib`。
 - `/api/v1/devices`、`/api/v1/scheduler`。
 - manifest 资源字段：`min_vram_mib`（GPU）、可选 `gpu_count`、可选 `min_ram_mib`（CPU）。
-- 校验：GPU runtime 必须有 `min_vram_mib`；`gpu_count >= 1`；bundle 不允许
-  placement/device 字段。
+- 校验：GPU runtime 必须有 `min_vram_mib`；`gpu_count >= 1`；bundle 不允许 placement/device 字段。
 
 测试：
 
@@ -127,13 +125,11 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 - `/v1/models` 返回 preloaded/resident model id 的 OpenAI list。
 - JSON 路由：chat、completions、responses、embeddings、moderations。
 - FlashHub model id 校验；拒绝 bundle ref；capability gate。
-- auto-pull：后台 job + `503 model_preparing` + `Retry-After` +
-  `X-Flashcli-Preload-Job`。
+- auto-pull：后台 job + `503 model_preparing` + `Retry-After` + `X-Flashcli-Preload-Job`。
 - auto-resident：有界等待 + `503 model_starting` + `Retry-After: 2`。
 - 反向代理：状态、头、body、客户端取消；不暴露 child endpoint。
 - 响应 `model` 回显请求的 model id（JSON 和 SSE）。
-- OpenAI 风格错误：`model_not_found`、`model_preparing`、`model_starting`、
-  `no_placement`、`resource_exhausted`、`queue_full`、`model_busy`。
+- OpenAI 风格错误：`model_not_found`、`model_preparing`、`model_starting`、`no_placement`、`resource_exhausted`、`queue_full`、`model_busy`。
 - Retry-After 严格按规范。
 
 测试：
@@ -180,8 +176,7 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 - 删除 app start/stop 接口和桌面控件。
 - setup 脚本通过命令行参数接收 `{base_url}`（flashserver 网关）、`{model}`（第一个 model id）和 `{api_key}`；守护进程不导出 `FLASHCLI_API_BASE`。
 - AppState 不再把 child `pid`/`endpoint` 作为推理入口。
-- 桌面管理 `/api/v1`，推理 `/v1`；显示 preload/resident/device 状态，只保留磁盘
-  preload/unload 操作。
+- 桌面管理 `/api/v1`，推理 `/v1`；显示 preload/resident/device 状态，只保留磁盘 preload/unload 操作。
 - 模型“使用”示例改为网关。
 
 测试：
@@ -240,8 +235,7 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 - 首个推理请求自动 pull/preload，未完成时返回标准 `503` + `Retry-After`，后台继续。
 - placement 只由 host 决定；bundle 只声明 runtime 和资源需求。
 - CPU 只在没有兼容 GPU runtime 时回退。
-- WSL 支持 NVIDIA dGPU 和 CPU runtime；iGPU 不在范围。原生 Windows 的 NVIDIA/CUDA
-  Python-infer 执行由独立的 [Windows 原生计划](windows_native_bundle_plan.zh-CN.md) 交付。
+- WSL 支持 NVIDIA dGPU 和 CPU runtime；iGPU 不在范围。原生 Windows 的 NVIDIA/CUDA Python-infer 执行由独立的 [Windows 原生计划](windows_native_bundle_plan.zh-CN.md) 交付。
 - 测试和英文/中文文档在同一次变更中更新。
 
 ## 5. 强制遵守

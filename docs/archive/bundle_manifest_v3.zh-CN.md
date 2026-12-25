@@ -1,12 +1,8 @@
 # 旧版 manifest 格式（format_version 3）
 
-<p align="right"><a href="bundle_manifest_v3.md">English</a> · <strong>简体中文</strong></p>
+[English](bundle_manifest_v3.md) · **简体中文**
 
-> **归档参考，不进入当前文档索引。**
->
-> Host 仍可读取旧 FlashHub ref 的 `format_version: 3`，但**新 bundle 不得使用 v3**。
-> 新 bundle 必须使用 [bundle_publish_standard.zh-CN.md](../bundle_publish_standard.zh-CN.md)
-> 中的 v4 格式。本文件只保留历史约定。
+> **归档参考，不进入当前文档索引。**> > Host 仍可读取旧 FlashHub ref 的 `format_version: 3`，但**新 bundle 不得使用 v3**。> 新 bundle 必须使用 [bundle_publish_standard.zh-CN.md](../bundle_publish_standard.zh-CN.md) > 中的 v4 格式。本文件只保留历史约定。
 
 ## 1. 范围
 
@@ -17,8 +13,7 @@ v3 bundle 是一个目录，包含：
 - 可选的 `flash_rt/` Python 树
 - `runtime/<env-key>/` 下的原生 `.so`
 
-纯原生 v3 bundle 省略 Python entry 和 `flash_rt/`，C 库放在
-`runtime/<env-key>/substrate/`。
+纯原生 v3 bundle 省略 Python entry 和 `flash_rt/`，C 库放在 `runtime/<env-key>/substrate/`。
 
 ## 2. 顶层 manifest
 
@@ -72,8 +67,7 @@ v3 bundle 是一个目录，包含：
 }
 ```
 
-env key 与本机环境匹配。v3 使用版本作用域的 bundle/权重缓存，**不支持** v4 的
-environment fallback、共享 runtime 目录或 runtime 可选环境。
+env key 与本机环境匹配。v3 使用版本作用域的 bundle/权重缓存，**不支持** v4 的 environment fallback、共享 runtime 目录或 runtime 可选环境。
 
 ### Variants
 
@@ -110,8 +104,7 @@ v4 禁止 `variants`；不同模型发布为独立 bundle。
 }
 ```
 
-v3 允许 branch/tag，并将权重放在版本作用域缓存。v4 要求不可变完整 commit，
-并写入按 source/repo/revision 共享的 store。
+v3 允许 branch/tag，并将权重放在版本作用域缓存。v4 要求不可变完整 commit，并写入按 source/repo/revision 共享的 store。
 
 ### Python 依赖
 
