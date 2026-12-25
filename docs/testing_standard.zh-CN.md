@@ -163,7 +163,7 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
    - `cli-standalone-linux-smoke` 在一次性 Linux 测试发行版中运行
      `install.sh --mirror`；`cli-standalone-windows-smoke` 在干净 Windows VM
      检查点 `clean-no-wsl-v3` 中运行 `install.ps1 -Mirror`。两者使用当前
-     checkout 构建的真实 `dist/go` 二进制和真实 `flashcli_bundle-*.whl`，覆盖
+     当前不可变物化快照中的真实 `dist/go` 二进制和 `flashcli_bundle-*.whl`，覆盖
      默认安装根目录、PATH 生效、版本检查、`uninstall` 保留数据与 `purge` 清理
      数据，并完成清理。
 
@@ -368,26 +368,29 @@ HKCU Run/登录项、计划任务、服务、防火墙规则、WSL 发行版或 
 
 流程需要提升权限（Windows 管理员或 Linux root）时：
 
-- 只在流程入口（外层 runner/wrapper）**获取一次**权限；整个流程持续持有同一个
-  提升后的进程/令牌，直到流程结束；子步骤继承该权限，不得再次调用 `RunAs`、
-  `sudo` 或触发 UAC。
-- 如果已经处于提升状态，直接继续且不重复提示；如果未提升，要么快速失败并给出唯一
-  明确提示，要么只在入口自提升一次。禁止在每个测试、步骤、打包、安装或清理步骤
-  再次请求权限，也禁止流程中途降权后再重新提权。
-- 在提升流程内被调用的子脚本必须检查并假定已提升；被直接以普通权限调用时快速失败
-  并给出清晰提示，不能再次弹窗提权（例如 `install_smoke` 内的
-  `tests/release/windows_package.ps1 -InstallSmoke`）。
-- 旧的独立 Hyper-V 验收入口（`tests/release/windows-vm/scripts/New-Environment.ps1`、
-  `run-acceptance.ps1`）是各自独立的外层流程：`GuestLib.ps1` 可以在入口为它们
-  自提升一次；它们不是 `test.py` 的子步骤。`install_smoke` 内调用的安装器冒烟
-  子脚本（`run-installer-smoke.ps1`、`windows_package.ps1 -InstallSmoke`）只断言
-  已提升，绝不自行弹窗。
-- 一次性流程退出（成功、失败或超时）后，其提升进程和临时特权状态必须结束。Windows
-  `scripts/test.py` runner 可以保留一个显式归其所有的提升 **worker** 到该发布/调试
-  会话结束（有界 idle 超时或 `python scripts/test.py --stop-elevated`），这样失败
-  排查修复后的重跑复用同一令牌，不再弹 UAC；这是唯一允许的常驻提升进程，会话结束
-  必须停止，其他提升后台服务不得残留。
-- **按 profile 声明的提权。** `scripts/test.py` 解析所选 Windows profile 变体并检查其 `requires`；只有声明 `admin` 的 profile（当前为 `install_smoke.windows`，组合 `release` 继承）才可使用常驻提升测试 worker。已是管理员时直接运行、绝不启动 worker 或提权；否则复用该 checkout 存活 worker，仅当不存在时调用一次 UAC 启动（`dist/elevated-runner/worker.json`；idle 过期由 `FLASHCLI_ELEVATED_IDLE_MINUTES` 控制，默认 480 分钟），并在失败步骤、修复、重试、后续 profile 和新脚本调用中持续持有同一令牌。用 `python scripts/test.py --stop-elevated` 或 idle 过期停止。worker 写 `dist/elevated-runner/status.json` 和 `dist/elevated-runner/logs/` 下的 UTF-8 请求日志，子步骤绝不 RunAs。只读命令（`--list`、`--list-steps`、`--check-env`、`--timings`）及未声明 `admin`/`root` 的 profile 永不弹窗。严禁按步骤/重试/重跑重复请求权限，自动化流程禁止阻塞式人工确认等待。
+- 提权属于显式声明的步骤，不属于整个 profile。普通构建、测试、打包、staging、上传、
+  诊断和清理都留在普通权限父进程；只有带 `requires: [admin]` 的 Windows 步骤或注册的
+  Windows-only workflow 才可调用 elevation broker。
+- 已是 Administrator 时直接运行该步骤，不启动、不连接、也不探测 broker，UAC 次数
+  记为 0。已有管理员权限的进程绝不再次请求提权。
+- 普通权限人工会话最多启动一个每工作区 broker，并只弹一次 UAC；之后所有管理员步骤、
+  失败排查、修复、重试和新调用持续复用。由人用 `python scripts/test.py --stop-broker`
+  或默认 480 分钟有界 idle 过期停止。不得增加无人值守任务、服务或 CI 管理员 agent。
+- broker 通过 ACL 限制的状态目录（`%LOCALAPPDATA%\flashcli\elevation\<workspace-hash>`
+  或显式 `FLASHCLI_ELEVATION_STATE`）提供带令牌认证的 loopback JSON IPC。只接受注册
+  workflow ID、固定脚本、有界类型参数、安全配置环境键和存活的同工作区调用者；拒绝
+  任意可执行文件、shell、路径、令牌、profile 覆盖和已死亡 requester PID。共享 VM
+  资源串行化；超时、取消和 broker 关闭通过 Windows Job Object（失败时 `taskkill` 回退）
+  终止完整子进程树。
+- 子进程继承 `FLASHCLI_ADMIN_SESSION` 和记录的 UAC 次数。带会话标记但没有管理员权限
+  的子进程直接失败；已提升子进程再次 bootstrap 或 `RunAs` 也失败。证据记录
+  `already_admin/uac_count=0`、`broker_session/uac_count=1` 或 `no_admin/uac_count=0`。
+- `gate`、`dev`、`pr`、`heavy`、只读命令和普通打包不会弹窗或连接 broker。Linux root
+  与一次性 WSL distro 的 root 是独立权限层；clean-VM guest 管理员属于 guest，宿主机
+  的 Hyper-V checkpoint/验收步骤仍使用宿主机 broker。
+- 直接以普通权限调用管理员专用脚本时快速失败并给出明确提示。正式 `test.py` 步骤和
+  Hyper-V 入口 helper（`GuestLib.ps1`）调用 broker client，不再保留第二条
+  `Start-Process -Verb RunAs` 路径。
 
 ## 5. Profile、平台变体与能力
 

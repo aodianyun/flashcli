@@ -58,11 +58,11 @@ irm https://cli.flashhub.top/flashcli/install | iex
 curl -fsSL https://cli.flashhub.top/flashcli/install | sh
 ```
 
-Mainland China mirror (official Gitee script and release source):
+Mainland China mirror (same installer URL, Gitee release and domestic package mirrors):
 
 ```powershell
 # Windows PowerShell (Mainland China mirror)
-& ([scriptblock]::Create((irm https://gitee.com/aodiansoft/flashcli/raw/main/install.ps1))) -Mirror
+$env:FLASHCLI_USE_MIRROR='1'; irm https://cli.flashhub.top/flashcli/install | iex
 ```
 
 ```bash
@@ -70,8 +70,9 @@ Mainland China mirror (official Gitee script and release source):
 curl -fsSL https://gitee.com/aodiansoft/flashcli/raw/main/install.sh | sh -s -- --mirror
 ```
 
-The mirror commands fetch the official installer script from Gitee and prefer
-Gitee for release assets, then persist `mirror.env` in the install root so
+The Windows command enables mirror mode in the current PowerShell session before
+running the same unified installer URL. The installer prefers Gitee for release
+assets, then persists `mirror.env` in the install root so
 later downloads (pip, Hugging Face, GitHub tools, releases) use domestic
 mirrors. Do not pass `-Mirror`/`--mirror` with the default commands; the flags
 are not needed for the default global sources.

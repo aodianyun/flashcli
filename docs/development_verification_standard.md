@@ -6,6 +6,9 @@ This is the authoritative process for verifying a change **before it is merged
 to `dev`**. Release gating is separate: see
 [release_verification_standard.md](release_verification_standard.md). How to add
 or change tests is defined in [testing_standard.md](testing_standard.md).
+An ordinary PR is not a release step: it does not have to run `release`, install
+smoke, or prepare release evidence. Several ordinary PRs may merge between
+releases; the release standard starts only when maintainers decide to cut one.
 
 The test suite has four dimensions:
 
@@ -49,17 +52,23 @@ fallback. Profile names and JSON keys are `snake_case`.
 | Native platform toolchain | Linux variants need Linux tools; Windows variants run natively on Windows with PowerShell and Windows binaries. |
 | Git for Windows Bash | Windows profiles with `bash`-driven build/test steps resolve Git Bash (or `FLASHCLI_BASH`); the `git_bash` preflight rejects the WindowsApps WSL alias. |
 | WSL (optional Linux coverage on Windows; full `release`) | Full `release` on Windows needs the disposable `flashserver_test_ubuntu24` distro for Linux gate/test runs and a dedicated disposable Ubuntu 22.04 test distro for Linux package install smoke; ordinary profiles use WSL only with `--with-wsl`. |
-| root / elevated shell | `install_smoke` and release/install steps on Linux need root; Windows install smoke needs an elevated shell with Hyper-V access and `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM` for the clean-VM checkpoints. WSL runs as root by default (`FLASHCLI_WSL_USER` overrides). |
+| root / elevated steps | Linux `install_smoke` and release/install steps need root; disposable WSL runs as root by default (`FLASHCLI_WSL_USER` overrides). Windows clean-VM installer/CLI steps need Hyper-V and `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`; an already-admin process runs directly with zero UAC, otherwise only those declared steps use the one-UAC per-workspace broker. |
 | NVIDIA GPU | Required by default for `gate`, `scheduler`, `desktop`, and other variants declaring a `gpu_block`; missing fails preflight unless `--skip-gpu` is explicitly passed. |
 | Network | Required for `flashhub`, `gate`, `install_smoke`, and release runs that access FlashHub/PyPI. |
 | Test caches / disposable environments | Reuse prepared environments/toolchains/venvs/distros/VM bases and cache expensive artifacts; large fixed resources (weights, prepared bundles/models, wheels/uv caches, clean rootfs/golden VM images) may be pre-populated in `dist/` or configured roots (`FLASHCLI_TEST_WSL_ROOT`, `FLASHCLI_ACCEPTANCE_HOME`) and seeded into disposable environments via link/copy/overlay. Mutating flows copy first; cleanup removes only per-run state/overlays and is mandatory on success, failure, and timeout (see [testing_standard.md](testing_standard.md) → Disposable environments). |
 
-Elevation is acquired **once** at the flow entry (outer runner/wrapper) and held
-until that flow exits; child steps inherit the elevated token and must not
-re-prompt (`RunAs`/`sudo`/UAC), re-elevate mid-flow, or leave privileged
-background processes behind. When already elevated, proceed directly; when not,
-either fail fast with one instruction or self-elevate once at entry (see
+Elevation belongs only to explicitly declared Windows admin steps. Already-admin
+processes run directly and never start/contact the broker. A normal human
+session starts one per-workspace broker with a single UAC and reuses it for
+failures, retries, and later admin workflows; ordinary builds/tests/packaging
+stay non-elevated, nested elevation fails, and no unattended runner exists (see
 [testing_standard.md](testing_standard.md) → Elevated flows).
+
+Formal `gate`, `install_smoke`, and `release` materialize the committed Git tree
+with `git archive` into an isolated cache session and run from that clean copy;
+ignored/untracked developer files never enter evidence. The `dist/go` paths
+below inside a formal run are private outputs of that materialization. Ordinary
+`dev`/`pr` iteration keeps the developer-tree shortcuts described here.
 
 Build only the binaries the tests use:
 
@@ -242,14 +251,18 @@ with observable progress assertions: clean native install
 (`clean-no-wsl-v3`, no WSL invocation); clean WSL install
 (`wsl-ready-logon`); WSL-over-WSL reinstall; WSL→native switch; and
 native→WSL switch. Each phase checks the installed flavor, runtime/Agent
-readiness and health, payload hashes, uninstall, and cleanup. The
-`windows-installer-ui` step has a 1800s hard timeout (900s expected budget),
-and each clean-VM scenario defaults to a 1200s timeout. On
+readiness and health, payload hashes, uninstall, and cleanup. Package building
+is a normal-privilege `windows-package-build` step; native and WSL clean-VM
+smoke are separate `requires: [admin]` steps (`windows-installer-native-smoke`
+with a 1500s hard timeout/600s expected budget and
+`windows-installer-wsl-smoke` with 1500s/900s). A failed flavor retries only
+its smoke step against the already-built package evidence, and each clean-VM
+scenario defaults to a 1200s timeout. On
 Linux amd64 it builds and install-smokes the native package and cross-builds the
 arm64 package for inspection only; an arm64 host runs the native Linux package
 variant. `pr`, `heavy`, and `gate` Windows variants also build the host
 `flashcli-windows-amd64.exe` dev binary for Windows CLI/contract tests. The Ubuntu 22.04 baseline still applies to Linux package builds.
-`install_smoke` requires root on Linux; on Windows it requires an elevated shell with Hyper-V access (`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`) for the clean-VM native, WSL, reinstall, and flavor-switch smoke. Host smoke without a VM is not clean evidence.
+`install_smoke` requires root on Linux. On Windows the native installer, WSL installer, and standalone CLI clean-VM smoke steps use Hyper-V (`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`): already-admin runs with zero UAC, otherwise one human-approved broker UAC is reused; ordinary package phases stay non-elevated. Host smoke without a VM is not clean evidence.
 
 `--list`/`--list-steps` inspect the selected variants and plan without creating
 a WSL distro or requiring capabilities. `--check-env` probes the selected

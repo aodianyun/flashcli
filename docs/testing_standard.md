@@ -197,7 +197,8 @@ The standalone `flashcli` verification is split strictly by responsibility:
    - `cli-standalone-linux-smoke` runs `install.sh --mirror` in the disposable
      Linux test distro, and `cli-standalone-windows-smoke` runs `install.ps1
      -Mirror` in the clean Windows VM checkpoint (`clean-no-wsl-v3`). Both
-     consume the real `dist/go` binaries and a real `flashcli_bundle-*.whl`
+     consume the real `dist/go` binaries and `flashcli_bundle-*.whl` from the
+     current immutable materialized snapshot
      built from the current checkout, exercise the default install root, PATH
      activation, version, uninstall-keeps-data and purge-removes-data, and clean
      up after themselves.
@@ -479,47 +480,42 @@ Cleanup is part of the test contract, not best effort:
 
 When a flow requires elevated privileges (Windows Administrator or Linux root):
 
-- Acquire elevation **once** at the flow entry point (the outer runner/wrapper).
-  Keep that elevated process/token for the entire flow until it exits; child
-  steps inherit it and must not invoke `RunAs`, `sudo`, or UAC again.
-- If already elevated, proceed without prompting. If not, either fail fast with
-  one clear instruction or self-elevate once at entry. Never prompt per test,
-  step, package, install, or cleanup step, and never drop/re-acquire elevation
-  mid-flow.
-- Child scripts invoked inside an elevated flow must assert elevation and fail
-  fast with a clear message when run directly non-elevated instead of prompting
-  again (for example `tests/release/windows_package.ps1 -InstallSmoke` inside
-  `install_smoke`).
-- The legacy standalone Hyper-V harness entry points
-  (`tests/release/windows-vm/scripts/New-Environment.ps1`, `run-acceptance.ps1`)
-  are their own outer flows: `GuestLib.ps1` may self-elevate those entry
-  scripts once at entry. They are not children of `test.py`. Installer-smoke
-  children invoked inside `install_smoke` (`run-installer-smoke.ps1`,
-  `windows_package.ps1 -InstallSmoke`) only assert elevation and never prompt.
-- When a one-shot flow exits (success, failure, or timeout), its elevated
-  process and temporary privileged state end. The Windows `scripts/test.py`
-  runner may keep one explicitly-owned elevated **worker** alive for its
-  release/debug session (bounded idle expiry or `python scripts/test.py
-  --stop-elevated`) so reruns after diagnosing/fixing a failure reuse the same
-  token without another UAC prompt; this is the only allowed long-lived elevated
-  process and must be stopped when the session is finished. No other background
-  elevated service may remain.
-- **Profile-declared elevation.** `scripts/test.py` resolves the selected
-  Windows profile variants and checks their `requires`; a profile declaring
-  `admin` (currently `install_smoke.windows`; composed `release` inherits it)
-  is the only kind that may use the persistent elevated test worker. If the
-  caller is already elevated, `test.py` runs directly and never starts a worker
-  or prompts. Otherwise it reuses a live worker for this checkout or starts one
-  with UAC exactly once (`dist/elevated-runner/worker.json`; idle expiry is
-  `FLASHCLI_ELEVATED_IDLE_MINUTES`, default 480) and holds that token across
-  failed steps, fixes, retries, later profiles and new script invocations. Stop
-  it with `python scripts/test.py --stop-elevated` or idle expiry. The worker
-  writes `dist/elevated-runner/status.json` and UTF-8 request logs under
-  `dist/elevated-runner/logs/`; child steps never invoke RunAs. Read-only
-  commands (`--list`, `--list-steps`, `--check-env`, `--timings`) and profiles
-  without `admin`/`root` requirements never prompt. Never re-request elevation
-  per step/retry/rerun or use a blocking human-confirmation wait in the
-  automated flow.
+- Elevation belongs to a declared step, not a whole profile. Ordinary builds,
+  tests, packaging, staging, uploads, diagnostics, and cleanup stay in the
+  normal-privilege parent. Only a Windows step carrying `requires: [admin]` (or
+  a registered Windows-only workflow) may call the elevation broker.
+- If the caller is already Administrator, run that step directly. Do not start,
+  connect to, or probe the broker, and record zero UAC calls. An already-admin
+  process must never request elevation again.
+- If the caller is a normal user, one human-started session may start one
+  per-workspace broker with a single UAC prompt. Reuse that session for every
+  later admin step, failure diagnosis, fix, retry, and new invocation until the
+  human stops it with `python scripts/test.py --stop-broker` or the bounded
+  default 480-minute idle expiry. Do not add unattended tasks, services, or CI
+  administrator agents.
+- The broker exposes an authenticated loopback JSON protocol from an
+  ACL-restricted state directory under
+  `%LOCALAPPDATA%\flashcli\elevation\<workspace-hash>` (or explicit
+  `FLASHCLI_ELEVATION_STATE`). It accepts only registered workflow IDs, fixed
+  scripts, bounded typed parameters, safe configuration environment keys, and
+  live same-workspace callers. It rejects arbitrary executables, shells,
+  paths, tokens, profile overrides, and dead requester PIDs. Shared VM resources
+  are serialized; timeout, cancellation, and broker shutdown terminate the
+  complete child tree through a Windows Job Object with `taskkill` fallback.
+- Children inherit `FLASHCLI_ADMIN_SESSION` and the recorded UAC count. A child
+  that has a session marker but lacks Administrator rights fails; any second
+  broker bootstrap or `RunAs` from an elevated child fails. Evidence records
+  `already_admin/uac_count=0`, `broker_session/uac_count=1`, or
+  `no_admin/uac_count=0`.
+- `gate`, `dev`, `pr`, `heavy`, read-only commands (`--list`, `--list-steps`,
+  `--check-env`, `--timings`), and normal packages never prompt or connect to
+  the broker. Linux root and a disposable WSL distro's root are separate
+  privilege layers. A clean-VM guest administrator belongs to the VM guest;
+  the host's Hyper-V checkpoint/acceptance steps still use the host broker.
+- Direct non-admin invocation of an administrator-only script fails fast with
+  an actionable message. Official `test.py` steps and the Hyper-V entry
+  helpers (`GuestLib.ps1`) call the broker client; they do not open a second
+  `Start-Process -Verb RunAs` path.
 
 ## 5. Profiles, platform variants, and capabilities
 

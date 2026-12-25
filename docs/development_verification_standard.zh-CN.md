@@ -5,6 +5,8 @@
 本文是**合并到 `dev` 之前**验证变更的权威流程。发布门禁是另一套流程，见
 [release_verification_standard.zh-CN.md](release_verification_standard.zh-CN.md)。
 新增或修改测试的规范见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md)。
+普通 PR 不是发布步骤，不要求运行 `release`、install smoke 或准备发布证据。两次
+发布之间可以合入多个普通 PR；只有维护者决定发布时才启动发布规范。
 
 测试体系有四个维度：
 
@@ -43,15 +45,19 @@ skip；不在选中变体中的测试**不收集**。Linux 通过不能替代 Wi
 | 原生平台工具链 | Linux 变体需要 Linux 工具；Windows 变体在 Windows 上原生运行，使用 PowerShell 和 Windows 二进制。 |
 | Git for Windows Bash | 含 `bash` 构建/测试步骤的 Windows profile 会解析 Git Bash（或 `FLASHCLI_BASH`）；`git_bash` preflight 拒绝 WindowsApps 的 WSL 别名。 |
 | WSL（Windows 上可选 Linux 覆盖；完整 `release` 必需） | Windows 上完整 `release` 需要一次性 `flashserver_test_ubuntu24` 发行版（Linux gate/测试），以及专用一次性 Ubuntu 22.04 测试发行版（Linux 包安装 smoke）；普通 profile 只在传 `--with-wsl` 时使用 WSL。 |
-| root / 管理员 shell | `install_smoke` 和 release/install 步骤在 Linux 需要 root；Windows 安装 smoke 需要带 Hyper-V 访问的管理员 shell 和 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`（clean-VM 检查点）。WSL 默认以 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。 |
+| root / 管理员步骤 | Linux `install_smoke` 和 release/install 步骤需要 root；一次性 WSL 默认 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。Windows clean-VM 安装器/CLI 步骤需要 Hyper-V 和 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`；已是管理员时 UAC 为 0 并直接运行，否则只有这些声明步骤共享一次人工 UAC 启动的每工作区 broker。 |
 | NVIDIA GPU | 默认是 `gate`、`scheduler`、`desktop` 及其他声明 `gpu_block` 变体的必需能力；缺失时 preflight 失败，除非显式传 `--skip-gpu`。 |
 | 网络 | `flashhub`、`gate`、`install_smoke` 及访问 FlashHub/PyPI 的 release 运行需要。 |
 | 测试缓存 / 一次性环境 | 复用已准备环境/工具链/venv/发行版/VM 基础并缓存耗时大项；大体积固定资源（权重、准备好的 bundle/模型、wheel/uv 缓存、干净 rootfs/黄金 VM 镜像）可预置在 `dist/` 或配置的缓存根（`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`）中，并通过链接/复制/overlay 注入一次性环境。会修改资源的流程先复制；清理只删除本次运行状态/overlay，且在成功、失败和超时都必须执行（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 一次性环境与大体积资源缓存）。 |
 
-提升权限只在流程入口（外层 runner/wrapper）**获取一次**，并持续持有到流程结束；
-子步骤继承提升令牌，不得再次提示（`RunAs`/`sudo`/UAC）、中途重新提权或留下特权
-后台进程。已经提升时直接继续；未提升时要么快速失败并给出唯一提示，要么只在入口
-自提升一次（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 提升权限流程）。
+提权只属于显式声明的 Windows 管理员步骤。已是管理员时直接运行，绝不启动或连接
+broker；普通人工会话仅用一次 UAC 启动每工作区 broker，并在失败、重试和后续管理员
+workflow 中持续复用。普通构建/测试/打包不提升，嵌套提权失败，不保留无人值守 runner
+（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 提升权限流程）。
+
+正式 `gate`、`install_smoke`、`release` 会用 `git archive` 把已提交 tree 物化到隔离
+缓存会话，并从干净副本运行；ignored/untracked 开发文件绝不进入证据。下文正式运行里的
+`dist/go` 是该物化目录的私有输出；普通 `dev`/`pr` 迭代仍使用这里描述的开发工作树。
 
 只构建测试用二进制：
 
@@ -219,12 +225,17 @@ WSL（`wsl-ready-logon`）；WSL 覆盖安装 WSL；WSL→native 切换；native
 `windows-installer-ui` 步骤硬超时 1800s（预期预算 900s），每个 clean-VM 场景默认超时
 1200s。
 （`clean-no-wsl-v3` + `wsl-ready-logon`）并写入两份证据
-（`dist/windows-package.json`、`dist/windows-wsl-package.json`）。Linux amd64 构建并
+（`dist/windows-package.json`、`dist/windows-wsl-package.json`）。打包是普通权限的
+`windows-package-build` 步骤；native 与 WSL clean-VM smoke 是独立的
+`requires: [admin]` 步骤（`windows-installer-native-smoke` 1500s/600s，
+`windows-installer-wsl-smoke` 1500s/900s）。某个 flavor 失败时只重试该 smoke，复用已
+构建的安装包证据。Linux amd64 构建并
 安装 smoke 原生包，同时交叉构建 arm64 包仅做检查；arm64 主机运行原生 Linux 包变体。
 `pr`、`heavy`、`gate` 的 Windows 变体还会构建宿主 `flashcli-windows-amd64.exe`
 测试二进制，用于 Windows CLI/契约测试。Linux 包构建仍要求 Ubuntu 22.04 基线。
-`install_smoke` 在 Linux 需要 root，在 Windows 需要带 Hyper-V 访问的管理员 shell 和
-`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`；宿主 smoke 不是 release 证据。
+`install_smoke` 在 Linux 需要 root。Windows 的 native 安装器、WSL 安装器和独立 CLI clean-VM smoke 步骤使用 Hyper-V
+（`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`）：已是管理员时 UAC 为 0，否则由人工批准一次
+broker UAC 并持续复用；普通打包阶段保持普通权限。宿主 smoke 不是 release 证据。
 
 `--list`/`--list-steps` 只查看选中的变体和计划，不创建 WSL 发行版也不要求能力就绪。
 `--check-env` 探测选中变体并打印具体的 WSL/GPU 计划。

@@ -42,29 +42,28 @@ Windows `native-abi`/`native-exec` bundle lane 会 fail closed。
 **不再包含 `flashcli` 二进制**：`flashserver` 通过内部 `modelserve` 子命令启动模型进程。
 更新运行时即安装新版本安装包；只有独立 CLI 支持自更新（`flashcli upgrade`）。
 
-## 2. 构建
+## 2. 构建与隔离
 
 ```bash
-# 一次生成完整 release 目录：Go + Linux amd64/arm64 + Windows
-bash scripts/build_release.sh --all
-
-# 只打部分包（仅在明确只发布子集时使用）
-bash scripts/build_release.sh --linux
-bash scripts/build_release.sh --windows
-bash scripts/build_release.sh --go
-
-# 合并各主机已构建的产物
+# 从已验证快照组装完整 dist/release/v<version>/
 bash scripts/build_release.sh --collect-only
 ```
 
-默认输出为 `dist/release/v<version>/`，包含上述发布资产、`evidence/`、
-`release.json`，以及 `sha256sums.txt`。`--all` 在缺少任一平台资产时会失败；只有明确
-只发布子集时才使用部分选择器或 `--allow-partial`。`build_go.sh` 仍会构建完整运行时
-二进制供打包使用，外加独立 Windows CLI（`FLASHCLI_WINDOWS_CLI_TARGETS`，默认
-`windows/amd64`），但 `release_go.sh` 只发布上表列出的文件。
+`build_release.sh` 只负责 staging：它按精确 Git tree 与工具链/环境找到最新的完整
+不可变 artifact 快照，物化私有副本并校验每个文件，然后生成包含上述发布资产、
+`evidence/`、`release.json` 与 `sha256sums.txt` 的 `dist/release/v<version>/`。它绝不
+调用编译器、安装器构建脚本或 install smoke。只有明确收集子集时，才与
+`--collect-only` 一起使用 `--linux`、`--windows` 或 `--go`。
 
-发布完整 release 前先跑统一安装冒烟（先 Windows、后 Linux）：它会构建测试包、安装，
-全部成功后才组装 `dist/release/v<version>/`；任一步失败都会在生成最终目录前停止：
+正式 producer 由 `gate`、`install_smoke` 或 `release` 运行。每次正式 profile 都从
+唯一的 `git archive` 物化目录开始；成功后冻结到
+`artifacts/<git-tree>/<environment-digest>/<manifest-digest>/`。失败/取消会删除工作树，
+只保留压缩日志。完整 release 先运行 WSL Linux producer，再运行 Windows producer，
+后者保留已经测过的 Linux 二进制。底层构建脚本仍可按显式输出目录用于开发调试，
+但不是正式发布路径。
+
+发布完整 release 前先跑统一安装冒烟。组合 release 中先运行 Linux producer、再运行
+Windows；单独运行任一 profile 都会建立自己的物化会话和快照：
 
 ```powershell
 python scripts/test.py install_smoke --with-wsl
@@ -72,10 +71,11 @@ python scripts/test.py install_smoke --with-wsl
 
 `--with-wsl` 变体会在 WSL 中追加 Linux 包/安装冒烟（专用的 Ubuntu-22.04 一次性
 发行版同时提供安装包基线和隔离的 Linux 冒烟，默认 `flashserver_test_ubuntu22`）；
-单独运行 `install_smoke` 只执行当前宿主变体。`--platform` 只适用于 `release`。
-该 profile 在 Windows 声明
-`admin`（一次性 WSL distro 内为 `root`）；已是管理员时 `test.py` 直接运行，否则仅
-一次启动并复用常驻提升 worker。Windows 安装器冒烟仅允许 clean VM：运行 `install_smoke`/`release` 前设置
+单独运行 `install_smoke` 只执行当前宿主变体。`--platform` 只适用于 `release`。WSL
+内的 `root` 与宿主机权限层相互独立。Windows 只有安装器和独立 CLI clean-VM 两个
+步骤声明 `admin`；已是管理员时直接运行且 UAC 为 0，否则这些步骤共享由人工一次 UAC
+启动的每工作区 broker。普通构建、打包步骤、测试、staging 和上传保持普通权限。
+Windows 安装器冒烟仅允许 clean VM：运行 `install_smoke`/`release` 前设置
 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM=FLASHTEST-VHD`。默认验证两种形态：原生安装器使用
 无 WSL 的 checkpoint（`FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT`，默认
 `clean-no-wsl-v3`），WSL 安装器使用 WSL-ready checkpoint
@@ -83,9 +83,9 @@ python scripts/test.py install_smoke --with-wsl
 
 Linux 桌面包必须在 Ubuntu 22.04 基线上构建；Windows 安装包必须在 Windows
 （或通过 WSL 调用 `powershell.exe`）构建。Windows 安装包内置原生 Windows
-payload（默认）、WSL payload 和 Windows Agent。底层的 `build_go.sh`、
-`build_linux_package.sh`、`build_windows_package.ps1` 仍可用于调试。
-`build_release.sh` 只构建/暂存安装包，不运行安装冒烟；请用
+payload（默认）、WSL payload 和 Windows Agent。底层 `build_go.sh`、
+`build_linux_package.sh`、`build_windows_package.ps1` 仍可按显式输出目录用于调试。
+`build_release.sh --collect-only` 只暂存已验证快照；请用
 `python scripts/test.py install_smoke`（或 `release`）生成 §3 所需的干净安装/启动证据。
 
 ## 3. 证据与上传
@@ -107,6 +107,27 @@ bash scripts/release_go.sh --upload --no-build --auto-assets \
 
 调试或一次性上传仍支持显式的 `--linux-package` / `--windows-installer` /
 `--windows-wsl-installer` / `--windows-embed` 参数。
+
+发布自动化把可写 attempt 放在发布缓存的 `work/` 目录。Windows 默认使用
+`%LOCALAPPDATA%\flashcli\release-cache`，其他平台默认
+`$XDG_CACHE_HOME/flashcli/release-cache`（或 `~/.cache/flashcli/release-cache`）；
+`FLASHCLI_RELEASE_CACHE` 可指定其他用户自有目录。成功输出会复制到
+`artifacts/<git-tree>/<environment>/<manifest-digest>/` 的不可变快照，并记录
+大小与 SHA-256；消费方只能物化自己的副本，不能写快照。成功会话立即删除，
+失败会话只保留显式申请且有时间上限的调试状态，死亡进程的遗留目录在下一次
+运行时清理。Artifact GC 只保留当前发布及最新已发布版本引用的 tree/set，
+紧凑 manifest 长期保存在 `catalog/`。
+
+Gitee 上传在创建当前 Release 前执行动态保留。它读取 GitHub release 清单、解析每版
+checksum manifest，并验证名称、大小与实际远端附件哈希（按附件身份缓存）。当前版本和最新两个完整历史 FlashCLI host 版本
+受保护；配置配额（默认 1 GiB，预留 32 MiB）足够时保留额外完整版本，不足时先删除
+不完整版本，再从受保护窗口之外最旧的完整版本开始删除对应 Gitee Release 与 tag。
+`tools-m314dl-*` 等工具镜像计入配额但绝不删除。容量不足以容纳受保护集合、当前
+资产和工具镜像时，在删除受保护版本或上传当前版本前失败。
+`GITEE_QUOTA_BYTES` 与 `GITEE_QUOTA_SAFETY_BYTES` 可配置容量；重试只在名称、大小和
+哈希一致时续传，冲突则停止且绝不覆盖。正式上传必须同时具备 GitHub 与 Gitee 凭据，
+缺任一方均返回非零；`--allow-single-host` 仅用于调试。两个 host 都幂等重试，Gitee
+上传结束后还会核对当前版本的完整附件集合与 checksum 文件。
 
 ## 4. 验证
 
