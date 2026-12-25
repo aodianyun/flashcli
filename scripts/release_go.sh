@@ -3,8 +3,8 @@
 #
 # Usage:
 #   bash scripts/release_go.sh
-#   bash scripts/release_go.sh --upload
-#   bash scripts/release_go.sh --upload --notes-file dist/release-notes.md \
+#   bash scripts/release_go.sh --upload --no-build
+#   bash scripts/release_go.sh --upload --no-build --notes-file dist/release-notes.md \
 #     --windows-installer dist/windows/flashcli-desktop-setup-windows-amd64.exe
 #   FLASHCLI_GO_TARGETS="linux/amd64" bash scripts/release_go.sh
 #
@@ -31,9 +31,10 @@
 #   --windows-only               Collect Go + Windows only (implies --auto-assets).
 #   --go-only                    Collect the CLI binaries only (implies --auto-assets).
 #   --allow-partial              Do not require every platform asset.
-#   --no-build                   Use the existing dist/go binaries (do not rebuild).
+#   --no-build                   Use the verified snapshot (or sandbox FLASHCLI_* outputs); never rebuild.
 #   --allow-non-target           Allow publishing from a branch other than the target.
 #   --verify-artifacts           Validate final artifact/evidence hashes before staging.
+#   --allow-single-host          Debug only: permit upload when one host credential is absent.
 #
 # Environment:
 #   FLASHCLI_RELEASE_TARGET      Target branch (default main).
@@ -84,6 +85,10 @@ ALLOW_PARTIAL=0
 NO_BUILD=0
 ONLY=""
 STAGE_OVERRIDE=""
+ALLOW_SINGLE_HOST="${FLASHCLI_ALLOW_SINGLE_HOST:-0}"
+ARTIFACT_SESSION=""
+ARTIFACT_CACHE=""
+ARTIFACT_SET=""
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -111,11 +116,12 @@ require_e2e_gate() {
     echo "[i] acceptance gate skipped (FLASHCLI_SKIP_E2E_GATE=1; tests only)"
     return 0
   fi
-  local marker="$ROOT/dist/e2e-pass.json"
-  local head
+  local marker="$ASSET_ROOT/e2e-pass.json"
+  local head head_tree
   head="$(git -C "$ROOT" rev-parse HEAD)"
+  head_tree="$(git -C "$ROOT" rev-parse "${head}^{tree}")"
   [ -f "$marker" ] || die "no acceptance evidence: run 'python scripts/test.py release' on a Windows host with WSL (or explicitly run gate + install_smoke for both platforms on this commit)"
-  "$PY_BIN" "$ROOT/scripts/release_gate_evidence.py" "$marker" "$head" \
+  "$PY_BIN" "$ROOT/scripts/release_gate_evidence.py" "$marker" "$head" "$head_tree" \
     || die "acceptance evidence in $marker is stale or incomplete (need a strict, zero-skip gate result for both Linux and Windows on $head)"
   echo "[ok] full all-platform acceptance gate ($head)"
 }
@@ -142,6 +148,7 @@ while [ $# -gt 0 ]; do
     --windows-only) AUTO_ASSETS=1; ONLY="windows"; shift ;;
     --go-only) AUTO_ASSETS=1; ONLY="go"; shift ;;
     --allow-non-target) ALLOW_NON_TARGET=1; shift ;;
+    --allow-single-host) ALLOW_SINGLE_HOST=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -151,6 +158,13 @@ if [ "$UPLOAD" = "1" ] || [ "$VERIFY_ARTIFACTS" = "1" ]; then
   VALIDATE=1
 else
   VALIDATE=0
+fi
+
+if [ "$UPLOAD" = "1" ] && [ "$NO_BUILD" != "1" ]; then
+  die "--upload requires --no-build so publication consumes a previously verified snapshot"
+fi
+if [ "$VERIFY_ARTIFACTS" = "1" ] && [ "$NO_BUILD" != "1" ]; then
+  die "--verify-artifacts requires --no-build so verification cannot rebuild what it validates"
 fi
 
 if [ -n "${FLASHCLI_LINUX_PACKAGES:-}" ]; then
@@ -171,6 +185,35 @@ VERSION="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/
   "$ROOT/pyproject.toml" | head -1)"
 [ -n "$VERSION" ] || die "cannot read version from pyproject.toml"
 TAG="v${VERSION}"
+
+# Formal no-build/verify/publish operations consume the immutable snapshot
+# produced by `python scripts/test.py release`. Explicit FLASHCLI_GO_DIST or
+# FLASHCLI_ASSET_ROOT remain test-only sandbox inputs for release script tests.
+if [ -z "${FLASHCLI_GO_DIST:-}" ] && [ -z "${FLASHCLI_ASSET_ROOT:-}" ] && \
+   { [ "$NO_BUILD" = "1" ] || [ "$VERIFY_ARTIFACTS" = "1" ] || [ "$UPLOAD" = "1" ]; }; then
+  [ -n "$PY_BIN" ] || die "python is required to resolve the immutable release snapshot"
+  resolved="$("$PY_BIN" "$ROOT/scripts/release_session.py" resolve-snapshot --root "$ROOT")" \
+    || die "cannot resolve an immutable artifact snapshot; run python scripts/test.py release first"
+  mapfile -t artifact_fields < <("$PY_BIN" -c \
+    'import json,sys; d=json.loads(sys.argv[1]); print(d["session_id"]); print(d["cache_root"]); print(d["destination"]); print(d["set_id"])' \
+    "$resolved")
+  [ "${#artifact_fields[@]}" -eq 4 ] || die "invalid artifact resolver response"
+  ARTIFACT_SESSION="${artifact_fields[0]}"
+  ARTIFACT_CACHE="${artifact_fields[1]}"
+  artifact_root="${artifact_fields[2]}"
+  ARTIFACT_SET="${artifact_fields[3]}"
+  ASSET_ROOT="$artifact_root/dist"
+  OUT="$ASSET_ROOT/go"
+  LINUX_EVIDENCE="$ASSET_ROOT/linux-package.json:$ASSET_ROOT/linux-package-arm64.json"
+  cleanup_artifact_session() {
+    if [ -n "$ARTIFACT_SESSION" ] && [ -n "$ARTIFACT_CACHE" ]; then
+      "$PY_BIN" "$ROOT/scripts/release_artifacts.py" --cache "$ARTIFACT_CACHE" \
+        finish-session --session-id "$ARTIFACT_SESSION" >/dev/null 2>&1 || true
+    fi
+  }
+  trap cleanup_artifact_session EXIT
+  echo "[ok] immutable artifact snapshot ${ARTIFACT_SET}"
+fi
 
 if [ "$UPLOAD" = "1" ]; then
   echo "release version: ${VERSION}"
@@ -320,7 +363,7 @@ if [ "$AUTO_ASSETS" = "1" ]; then
   fi
 fi
 
-STAGE="${STAGE_OVERRIDE:-${FLASHCLI_RELEASE_STAGE:-$ASSET_ROOT/release/v${VERSION}}}"
+STAGE="${STAGE_OVERRIDE:-${FLASHCLI_RELEASE_STAGE:-$ROOT/dist/release/v${VERSION}}}"
 [ -n "$STAGE" ] || die "stage directory is empty"
 case "$STAGE" in
   "/"|"${HOME:-}"|"$ROOT") die "refusing unsafe stage path: $STAGE" ;;
@@ -702,6 +745,7 @@ ensure_tag() {
 
 publish_github() {
   local notes_args=()
+  local remote_assets f name size digest row remote_size remote_digest local_size local_digest
   if [ -n "$NOTES_FILE" ]; then
     notes_args=(--notes-file "$NOTES_FILE")
   else
@@ -710,8 +754,27 @@ publish_github() {
   if command -v gh >/dev/null 2>&1; then
     echo "GitHub: gh release ${TAG} ..."
     if gh release view "$TAG" >/dev/null 2>&1; then
-      gh release upload "$TAG" "${ASSETS[@]}" --clobber \
-        || { echo "error: gh release upload failed for $TAG" >&2; return 1; }
+      remote_assets="$(gh release view "$TAG" --json assets \
+        --jq '.assets[] | [.name, (.size | tostring), (.digest // "")] | @tsv')" \
+        || { echo "error: cannot list existing GitHub release assets" >&2; return 1; }
+      for f in "${ASSETS[@]}"; do
+        name="$(basename "$f")"
+        local_size="$(wc -c < "$f" | tr -d '[:space:]')"
+        local_digest="$(sha256_file "$f")"
+        row="$(printf '%s\n' "$remote_assets" | awk -F '\t' -v name="$name" '$1 == name { print; exit }')"
+        if [ -n "$row" ]; then
+          remote_size="$(printf '%s' "$row" | cut -f2)"
+          remote_digest="$(printf '%s' "$row" | cut -f3)"
+          if [ "$remote_size" != "$local_size" ] || { [ -n "$remote_digest" ] && [ "$remote_digest" != "$local_digest" ]; }; then
+            echo "error: GitHub asset ${name} differs from the staged artifact; refusing to overwrite published history" >&2
+            return 1
+          fi
+          echo "  [ok] github <= ${name} (already present)"
+          continue
+        fi
+        gh release upload "$TAG" "$f" \
+          || { echo "error: gh release upload failed for $TAG asset $name" >&2; return 1; }
+      done
       gh release edit "$TAG" --title "flashcli ${VERSION}" "${notes_args[@]}" \
         || { echo "error: gh release edit failed for $TAG" >&2; return 1; }
     else
@@ -724,8 +787,12 @@ publish_github() {
   fi
   local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
   if [ -z "$tok" ]; then
-    echo "[i] gh not found and GITHUB_TOKEN/GH_TOKEN unset �?skipping GitHub upload"
-    return 0
+    if [ "$ALLOW_SINGLE_HOST" = "1" ]; then
+      echo "[i] GitHub credential unavailable; skipped by explicit --allow-single-host"
+      return 0
+    fi
+    echo "error: GitHub credential unavailable (install/authenticate gh or set GITHUB_TOKEN)" >&2
+    return 1
   fi
   local api="https://api.github.com/repos/${GH_REPO}"
   local rid resp code body
@@ -764,8 +831,12 @@ publish_github() {
 
 publish_gitee() {
   if [ -z "${GITEE_TOKEN:-}" ]; then
-    echo "[i] GITEE_TOKEN unset �?skipping Gitee upload (release attachments are not auto-mirrored)"
-    return 0
+    if [ "$ALLOW_SINGLE_HOST" = "1" ]; then
+      echo "[i] GITEE_TOKEN unset; skipped by explicit --allow-single-host"
+      return 0
+    fi
+    echo "error: GITEE_TOKEN unset; full release requires both GitHub and Gitee credentials" >&2
+    return 1
   fi
   case "${GITEE_TOKEN}" in
     ghp_*|github_pat_*)
@@ -775,6 +846,22 @@ publish_gitee() {
   local api="https://gitee.com/api/v5/repos/${GITEE_REPO}"
   local sha
   sha="$(git -C "$ROOT" rev-parse "refs/tags/$TAG")"
+
+  echo "Gitee: planning dynamic retention for ${TAG} ..."
+  local github_token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [ -z "$github_token" ] && command -v gh >/dev/null 2>&1; then
+    github_token="$(gh auth token 2>/dev/null || true)"
+  fi
+  local gitee_cache="${FLASHCLI_RELEASE_CACHE:-}"
+  if [ -z "$gitee_cache" ]; then
+    gitee_cache="$("$PY_BIN" -c 'import pathlib,sys; sys.path.insert(0,sys.argv[2]); from release_session import default_cache_root; print(default_cache_root(pathlib.Path(sys.argv[1])))' "$ROOT" "$ROOT/scripts")" \
+      || { echo "error: cannot resolve the release cache" >&2; return 1; }
+  fi
+  FLASHCLI_RELEASE_CACHE="$gitee_cache" GITHUB_TOKEN="$github_token" \
+    "$PY_BIN" "$ROOT/scripts/gitee_release_policy.py" \
+    --repo "$GITEE_REPO" --github-repo "$GH_REPO" \
+    --current-tag "$TAG" --assets-dir "$STAGE" \
+    || { echo "error: Gitee retention preflight failed" >&2; return 1; }
 
   echo "Gitee: ensuring tag ${TAG} ..."
   local resp code body
@@ -809,18 +896,37 @@ publish_gitee() {
     fi
   fi
 
-  local f
+  local existing
+  existing="$("$PY_BIN" "$ROOT/scripts/gitee_release_policy.py" list-attachments \
+    --repo "$GITEE_REPO" --release-id "$rid")" \
+    || { echo "error: cannot list existing Gitee attachments" >&2; return 1; }
+  local f name size existing_size
   for f in "${ASSETS[@]}"; do
+    name="$(basename "$f")"
+    size="$(wc -c < "$f" | tr -d '[:space:]')"
+    existing_size="$(printf '%s\n' "$existing" | awk -F '\t' -v name="$name" '$1 == name { print $2; exit }')"
+    if [ -n "$existing_size" ]; then
+      if [ "$existing_size" = "$size" ]; then
+        echo "  [ok] gitee <= ${name} (already present)"
+        continue
+      fi
+      echo "error: Gitee attachment ${name} has size ${existing_size}, expected ${size}; refusing to overwrite published history" >&2
+      return 1
+    fi
     resp="$(curl -sS -w $'\n%{http_code}' -X POST "${api}/releases/${rid}/attach_files" \
       -F "access_token=${GITEE_TOKEN}" -F "file=@${f}")"
     code="$(printf '%s' "$resp" | tail -n1)"
     if [ "$code" = "201" ] || [ "$code" = "200" ]; then
-      echo "  [ok] gitee <= $(basename "$f")"
+      echo "  [ok] gitee <= ${name}"
+      existing="${existing}"$'\n'"${name}"$'\t'"${size}"
     else
-      echo "error: Gitee upload failed for $(basename "$f") (HTTP ${code}): $(printf '%s' "$resp" | sed '$d')" >&2
+      echo "error: Gitee upload failed for ${name} (HTTP ${code}): $(printf '%s' "$resp" | sed '$d')" >&2
       return 1
     fi
   done
+  "$PY_BIN" "$ROOT/scripts/gitee_release_policy.py" verify-attachments \
+    --repo "$GITEE_REPO" --release-id "$rid" --assets-dir "$STAGE" \
+    || { echo "error: Gitee current release verification failed" >&2; return 1; }
   echo "[ok] Gitee ${TAG} (${GITEE_REPO})"
 }
 
@@ -834,6 +940,6 @@ if [ "$UPLOAD" = "1" ]; then
   [ "$failed" = "0" ] || die "one or more release uploads failed"
 else
   echo "[ok] release assets in $STAGE"
-  echo "    publish: GITHUB_TOKEN=... GITEE_TOKEN=... bash scripts/release_go.sh --upload"
-  echo "    (or: gh auth login; GITEE_TOKEN=<gitee-token> bash scripts/release_go.sh --upload)"
+  echo "    publish: GITHUB_TOKEN=... GITEE_TOKEN=... bash scripts/release_go.sh --upload --no-build"
+  echo "    (or: gh auth login; GITEE_TOKEN=<gitee-token> bash scripts/release_go.sh --upload --no-build)"
 fi

@@ -22,6 +22,13 @@ while [ $# -gt 0 ]; do
 done
 OUT="${OUT:-$ROOT/dist/go}"
 
+# Full release composes the isolated Linux WSL producer before the Windows
+# producer. In that mode the Windows build must preserve the Linux binaries
+# already frozen for packaging instead of rebuilding them with another Go.
+if [ "$PLATFORM" = "all" ] && [ "${FLASHCLI_RELEASE_PLATFORM_COMPONENT:-}" = "windows" ]; then
+  PLATFORM="windows"
+fi
+
 bash "$ROOT/scripts/build_go.sh" --platform "$PLATFORM" "$OUT"
 if [ "$PLATFORM" = "linux" ] && compgen -G "$OUT/flashcli_bundle-*.whl" >/dev/null; then
   echo "[i] keeping existing bundle wheel in $OUT (Linux build must not replace the smoke-tested wheel)"

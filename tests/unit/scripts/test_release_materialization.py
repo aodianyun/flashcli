@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+import gzip
+from pathlib import Path
+
+import pytest
+
+from support.paths import ROOT
+
+
+def _module(name: str):
+    import importlib.util
+
+    scripts = str(ROOT / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    path = ROOT / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"flashcli_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+
+def test_git_archive_materialization_is_clean_verifiable_and_excludes_untracked(tmp_path: Path) -> None:
+    identity = _module("release_identity")
+    materialization = _module("release_materialization")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "Test")
+    (repo / "tracked.txt").write_text("committed\n", encoding="utf-8")
+    _git(repo, "add", "tracked.txt")
+    _git(repo, "commit", "-q", "-m", "initial")
+    (repo / "untracked.txt").write_text("must not enter archive\n", encoding="utf-8")
+
+    source = identity.source_identity(repo)
+    assert source is not None and not source.clean
+    with pytest.raises(materialization.MaterializationError):
+        materialization.materialize_tree(repo, tmp_path / "from-dirty", commit=source.commit)
+
+    (repo / "untracked.txt").unlink()
+    source = identity.source_identity(repo)
+    assert source is not None and source.clean
+    destination = tmp_path / "materialized"
+    manifest = materialization.materialize_tree(repo, destination, commit=source.commit)
+    assert manifest["git_tree"] == source.git_tree
+    assert manifest["files"][0]["executable"] is False
+    assert (destination / "tracked.txt").read_text(encoding="utf-8") == "committed\n"
+    assert not (destination / "untracked.txt").exists()
+    materialized = identity.source_identity(destination)
+    assert materialized is not None
+    assert materialized.fingerprint == source.fingerprint
+
+    (destination / "tracked.txt").write_text("changed after materialization\n", encoding="utf-8")
+    assert identity.source_identity(destination) is None
+
+
+def test_toolchain_lock_rejects_any_observed_version_mismatch(tmp_path: Path) -> None:
+    environment = _module("release_environment")
+    lock = {"schema": 1, "roles": {"windows-amd64": {"go": "go version expected", "python": "Python 9"}}}
+    errors = environment.validate_components(
+        "windows-amd64", {"go": "go version changed", "python": "Python 9"}, lock
+    )
+    assert errors == ["go: expected 'go version expected', observed 'go version changed'"]
+    assert environment.validate_components("unknown-role", {}, lock)[0].startswith(
+        "toolchain role 'unknown-role' is not pinned"
+    )
+    assert environment.validate_vm_lock("b" * 64, lock)[0].startswith(
+        "scripts/release_toolchain.lock.json has no vm_versions_lock_sha256"
+    )
+    vm_errors = environment.validate_vm_lock(
+        "b" * 64,
+        {"schema": 1, "vm_versions_lock_sha256": "a" * 64},
+    )
+    assert vm_errors == [f"VM versions lock: expected {'a' * 64!r}, observed {'b' * 64!r}"]
+
+
+def test_formal_session_freezes_restores_and_compacts_failure_log(tmp_path: Path, monkeypatch) -> None:
+    session_module = _module("release_session")
+    artifacts = _module("release_artifacts")
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    script = repo / "scripts" / "test.py"
+    script.write_text(
+        "from pathlib import Path\n"
+        "import os, sys\n"
+        "root = Path(__file__).resolve().parents[1]\n"
+        "out = root / 'dist/test-reports'\n"
+        "out.mkdir(parents=True, exist_ok=True)\n"
+        "(out / 'seen.txt').write_text('restored' if (out / 'result.json').exists() else 'fresh')\n"
+        "(out / 'result.json').write_text('ok')\n"
+        "sys.exit(7 if '--fail' in sys.argv else 0)\n",
+        encoding="utf-8",
+    )
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "add", "scripts/test.py")
+    _git(repo, "commit", "-q", "-m", "fixture")
+    cache = tmp_path / "cache"
+    environment = {
+        "digest": "d" * 64,
+        "host": {"role": "test"},
+        "roles": [{"role": "test"}],
+    }
+    monkeypatch.setattr(session_module, "default_cache_root", lambda root: cache)
+    monkeypatch.setattr(session_module, "composite_environment", lambda include_wsl=True: environment)
+    monkeypatch.setattr(session_module, "published_keep_trees", lambda root, limit=3: set())
+
+    first = session_module.ReleaseMaterializedRun(repo, include_wsl=False)
+    assert first.run(["--fake"]) == 0
+    assert not first.session.exists()
+    store = artifacts.ArtifactStore(cache)
+    frozen = store.find_latest(first.identity.git_tree, environment["digest"])
+    assert frozen is not None
+    restored = tmp_path / "verify"
+    store.materialize(frozen, restored)
+    assert (restored / "dist/test-reports/seen.txt").read_text(encoding="utf-8") == "fresh"
+
+    second = session_module.ReleaseMaterializedRun(repo, include_wsl=False)
+    assert second.run(["--fake"]) == 0
+    latest = store.find_latest(first.identity.git_tree, environment["digest"])
+    assert latest is not None
+    check = tmp_path / "verify-second"
+    store.materialize(latest, check)
+    assert (check / "dist/test-reports/seen.txt").read_text(encoding="utf-8") == "restored"
+
+    resolved = session_module.resolve_snapshot(repo, include_wsl=False)
+    resolved_dest = Path(resolved["destination"])
+    assert (resolved_dest / "dist/test-reports/result.json").read_text(encoding="utf-8") == "ok"
+    assert resolved["set_id"] == latest.set_id
+    store.finish_session(resolved["session_id"])
+
+    failed = session_module.ReleaseMaterializedRun(repo, include_wsl=False)
+    failed_id = failed.session_id
+    assert failed.run(["--fake", "--fail"]) == 7
+    assert not failed.session.exists()
+    history = store.history_root / f"{failed_id}.log.gz"
+    assert history.is_file()
+    assert b"elevated" not in gzip.decompress(history.read_bytes())

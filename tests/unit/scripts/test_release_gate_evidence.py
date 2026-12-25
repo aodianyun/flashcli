@@ -20,13 +20,21 @@ def _module():
 
 
 def _record(platform: str, **overrides):
+    environment = {
+        "digest": "e" * 64,
+        "role": f"{platform}-test",
+        "components": {"go": "go version test"},
+    }
     base = {
         "ok": True,
         "strict": True,
         "skipped": 0,
         "cleanup": {"status": "not-required"},
-        "tree": "abc:clean",
+        "elevation": {"mode": "already_admin", "uac_count": 0},
+        "tree": "tree:1111111111111111111111111111111111111111",
+        "git_tree": "1111111111111111111111111111111111111111",
         "clean": True,
+        "environment": environment,
     }
     base.update(overrides)
     return {platform: base}
@@ -36,19 +44,30 @@ def test_marker_requires_linux_and_windows_on_exact_commit() -> None:
     module = _module()
     marker = {
         "commit": "abc",
-        "tree": "abc:clean",
+        "tree": "tree:1111111111111111111111111111111111111111",
+        "git_tree": "1111111111111111111111111111111111111111",
         "clean": True,
         "modules": [],
         "heavy": True,
         "network": True,
         "strict": True,
         "skipped": 0,
+        "environment": {
+            "digest": "e" * 64,
+            "host": {"role": "windows-amd64"},
+            "roles": [],
+        },
         "platforms": {
             **_record("linux"),
             **_record("windows"),
         },
     }
     assert module.validate_marker(marker, "abc") == []
+    # Rebase may change the commit while preserving the fully verified tree.
+    assert module.validate_marker(
+        marker, "rebased", marker["git_tree"]
+    ) == []
+    assert any("Git tree mismatch" in error for error in module.validate_marker(marker, "rebased", "222"))
 
     missing_window = {**marker, "platforms": _record("linux")}
     assert any("windows" in error for error in module.validate_marker(missing_window, "abc"))
@@ -133,30 +152,67 @@ def test_marker_requires_linux_and_windows_on_exact_commit() -> None:
         },
     }
     assert any("--skip-gpu" in error for error in module.validate_marker(platform_gpu_waiver, "abc"))
+    repeated_elevation = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record(
+                "windows",
+                elevation={"mode": "broker_session", "uac_count": 2},
+            ),
+        },
+    }
+    assert any(
+        "exactly one UAC call" in error
+        for error in module.validate_marker(repeated_elevation, "abc")
+    )
+    missing_environment = {**marker, "environment": None}
+    assert any(
+        "missing toolchain/environment identity" in error
+        for error in module.validate_marker(missing_environment, "abc")
+    )
+    mismatched_environment = {
+        **marker,
+        "platforms": {
+            **_record("linux"),
+            **_record(
+                "windows",
+                environment={"digest": "f" * 64, "role": "windows", "components": {"go": "x"}},
+            ),
+        },
+    }
+    assert any(
+        "environment digest does not match" in error
+        for error in module.validate_marker(mismatched_environment, "abc")
+    )
 
 
 def test_marker_cli_rejects_invalid_and_accepts_valid(tmp_path: Path) -> None:
     module = _module()
     marker = tmp_path / "e2e-pass.json"
     marker.write_text("{}", encoding="utf-8")
-    assert module.main(["release_gate_evidence.py", str(marker), "abc"]) == 1
+    tree = "1111111111111111111111111111111111111111"
+    assert module.main(["release_gate_evidence.py", str(marker), "abc", tree]) == 1
     marker.write_text(
         """
 {
   "commit": "abc",
-  "tree": "abc:clean",
+  "tree": "tree:1111111111111111111111111111111111111111",
+  "git_tree": "1111111111111111111111111111111111111111",
   "clean": true,
   "modules": [],
   "heavy": true,
   "network": true,
   "strict": true,
   "skipped": 0,
+  "environment": {"digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "host": {"role": "windows-amd64"}, "roles": []},
   "platforms": {
-    "linux": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}, "tree": "abc:clean", "clean": true},
-    "windows": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}, "tree": "abc:clean", "clean": true}
+    "linux": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}, "elevation": {"mode": "already_admin", "uac_count": 0}, "environment": {"digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "role": "ubuntu-test", "components": {"go": "go test"}}, "tree": "tree:1111111111111111111111111111111111111111", "git_tree": "1111111111111111111111111111111111111111", "clean": true},
+    "windows": {"ok": true, "strict": true, "skipped": 0, "cleanup": {"status": "not-required"}, "elevation": {"mode": "broker_session", "uac_count": 1}, "environment": {"digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "role": "windows-test", "components": {"go": "go test"}}, "tree": "tree:1111111111111111111111111111111111111111", "git_tree": "1111111111111111111111111111111111111111", "clean": true}
   }
 }
 """,
         encoding="utf-8",
     )
-    assert module.main(["release_gate_evidence.py", str(marker), "abc"]) == 0
+    assert module.main(["release_gate_evidence.py", str(marker), "abc", tree]) == 0
+    assert module.main(["release_gate_evidence.py", str(marker), "rebased", tree]) == 0

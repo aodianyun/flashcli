@@ -12,11 +12,18 @@ import sys
 from pathlib import Path
 
 
-def validate_marker(data: dict, head: str) -> list[str]:
+def validate_marker(data: dict, head: str, head_tree: str | None = None) -> list[str]:
     errors: list[str] = []
     if not isinstance(data, dict):
         return ["evidence marker is not a JSON object"]
-    if data.get("commit") != head:
+    marker_tree = str(data.get("git_tree") or "").strip()
+    if not marker_tree:
+        errors.append("missing Git tree identity")
+    elif head_tree is not None and marker_tree != head_tree:
+        errors.append(
+            f"Git tree mismatch: marker={marker_tree!r} head={head_tree!r}"
+        )
+    elif data.get("commit") != head and head_tree is None:
         errors.append(f"commit mismatch: marker={data.get('commit')!r} head={head!r}")
     for key in ("heavy", "network", "strict"):
         if data.get(key) is not True:
@@ -29,6 +36,16 @@ def validate_marker(data: dict, head: str) -> list[str]:
         errors.append("gate evidence must not use a narrowed --module selection")
     if data.get("gpu_waived") is True:
         errors.append("GPU waiver recorded; full release requires a passed GPU block")
+    environment = data.get("environment")
+    environment_digest = ""
+    if not isinstance(environment, dict):
+        errors.append("missing toolchain/environment identity")
+    else:
+        environment_digest = str(environment.get("digest") or "")
+        if len(environment_digest) != 64 or any(
+            char not in "0123456789abcdef" for char in environment_digest
+        ):
+            errors.append("missing or invalid environment digest")
     if int(data.get("skipped", -1)) != 0:
         errors.append(f"skipped must be 0 (got {data.get('skipped')!r})")
     platforms = data.get("platforms") if isinstance(data.get("platforms"), dict) else {}
@@ -47,6 +64,8 @@ def validate_marker(data: dict, head: str) -> list[str]:
             errors.append(f"{name} gate used --skip-gpu; not full GPU evidence")
         if record.get("tree") != data.get("tree"):
             errors.append(f"{name} gate tree fingerprint does not match the marker")
+        if record.get("git_tree") != marker_tree:
+            errors.append(f"{name} Git tree does not match the marker")
         if record.get("clean") is not True:
             errors.append(f"{name} gate was produced from a dirty working tree")
         cleanup = record.get("cleanup")
@@ -54,6 +73,32 @@ def validate_marker(data: dict, head: str) -> list[str]:
             errors.append(f"{name} gate is missing cleanup evidence")
         elif cleanup.get("status") not in {"ok", "not-required"}:
             errors.append(f"{name} gate cleanup is not verified ({cleanup.get('status')!r})")
+        elevation = record.get("elevation")
+        if not isinstance(elevation, dict):
+            errors.append(f"{name} gate is missing elevation evidence")
+        else:
+            mode = elevation.get("mode")
+            try:
+                uac_count = int(elevation.get("uac_count", -1))
+            except (TypeError, ValueError):
+                uac_count = -1
+            if mode not in {"already_admin", "broker_session", "no_admin"}:
+                errors.append(f"{name} gate has unknown elevation mode {mode!r}")
+            if mode == "already_admin" and uac_count != 0:
+                errors.append(f"{name} already-admin evidence must record zero UAC calls")
+            if mode == "broker_session" and uac_count != 1:
+                errors.append(f"{name} broker session must record exactly one UAC call")
+            if uac_count not in {0, 1}:
+                errors.append(f"{name} gate recorded invalid UAC count {uac_count}")
+        toolchain = record.get("environment")
+        if not isinstance(toolchain, dict):
+            errors.append(f"{name} gate is missing toolchain/environment evidence")
+        else:
+            if toolchain.get("digest") != environment_digest:
+                errors.append(f"{name} environment digest does not match the marker")
+            components = toolchain.get("components")
+            if not isinstance(components, dict) or not components:
+                errors.append(f"{name} gate is missing observed toolchain components")
         waivers = record.get("waivers") if isinstance(record.get("waivers"), dict) else {}
         if "gpu" in waivers:
             errors.append(f"{name} gate used --skip-gpu; not full GPU evidence")
@@ -69,16 +114,16 @@ def validate_marker(data: dict, head: str) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print("usage: release_gate_evidence.py MARKER HEAD", file=sys.stderr)
+    if len(argv) != 4:
+        print("usage: release_gate_evidence.py MARKER HEAD HEAD_GIT_TREE", file=sys.stderr)
         return 2
-    marker, head = Path(argv[1]), argv[2]
+    marker, head, git_tree = Path(argv[1]), argv[2], argv[3]
     try:
         data = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         print(f"cannot read evidence marker {marker}: {exc}", file=sys.stderr)
         return 1
-    errors = validate_marker(data, head)
+    errors = validate_marker(data, head, git_tree)
     if errors:
         for error in errors:
             print(f"evidence: {error}", file=sys.stderr)
