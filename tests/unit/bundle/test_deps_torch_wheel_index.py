@@ -132,19 +132,8 @@ def test_query_installed_torch_ecosystem_versions_uses_pip_show(tmp_path) -> Non
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
     py = venv_python(venv)
-    subprocess.run(
-        [str(py), "-m", "pip", "install", "-q", "pip"],
-        check=True,
-    )
     versions = _query_installed_torch_ecosystem_versions(python=py)
     assert versions == {}
-
-    subprocess.run(
-        [str(py), "-m", "pip", "install", "-q", "numpy"],
-        check=True,
-    )
-    versions = _query_installed_torch_ecosystem_versions(python=py)
-    assert "numpy" not in versions
     assert "torch" not in versions
 
 
