@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -20,11 +21,13 @@ from support.wheels import build_py3_none_any_wheel, install_local_wheel
 
 
 def _scheme_path(python: Path, scheme: str) -> Path:
-    code = "import sys, sysconfig; print(sysconfig.get_path(sys.argv[1]))"
+    code = "import json, sys, sysconfig; print(json.dumps(sysconfig.get_path(sys.argv[1])))"
     return Path(
-        subprocess.check_output(
-            [str(python), "-I", "-c", code, scheme], text=True
-        ).strip()
+        json.loads(
+            subprocess.check_output(
+                [str(python), "-I", "-c", code, scheme], text=True
+            ).strip()
+        )
     )
 
 
@@ -38,20 +41,23 @@ def _new_venv(tmp_path: Path) -> tuple[Path, Path]:
 def _installed_record_file(python: Path, distribution: str, suffix: str) -> Path:
     code = """
 import importlib.metadata as md
+import json
 import sys
 
 dist = md.distribution(sys.argv[1])
 suffix = sys.argv[2].replace(chr(92), "/")
 for path in dist.files or ():
     if str(path).replace(chr(92), "/").endswith(suffix):
-        print(dist.locate_file(path).resolve())
+        print(json.dumps(str(dist.locate_file(path).resolve())))
         raise SystemExit(0)
 raise SystemExit(1)
 """
     return Path(
-        subprocess.check_output(
-            [str(python), "-I", "-c", code, distribution, suffix], text=True
-        ).strip()
+        json.loads(
+            subprocess.check_output(
+                [str(python), "-I", "-c", code, distribution, suffix], text=True
+            ).strip()
+        )
     )
 
 

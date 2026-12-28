@@ -9,6 +9,7 @@ what is installed on the developer/release host.
 from __future__ import annotations
 
 import os
+import ntpath
 from typing import Mapping
 
 WINDOWS_ISOLATION_DEFAULTS = {
@@ -16,6 +17,26 @@ WINDOWS_ISOLATION_DEFAULTS = {
     "NO_PROXY": "127.0.0.1,localhost",
     "no_proxy": "127.0.0.1,localhost",
 }
+
+
+def windows_powershell_module_path(env: Mapping[str, str], *, separator: str = os.pathsep) -> str:
+    """Return module roots compatible with the inbox Windows PowerShell 5.1."""
+    home = env.get("USERPROFILE") or ntpath.expanduser("~")
+    program_files = env.get("ProgramFiles") or r"C:\Program Files"
+    system_root = env.get("SystemRoot") or env.get("SYSTEMROOT") or r"C:\Windows"
+    return separator.join(
+        [
+            ntpath.join(home, "Documents", "WindowsPowerShell", "Modules"),
+            ntpath.join(program_files, "WindowsPowerShell", "Modules"),
+            ntpath.join(
+                system_root,
+                "System32",
+                "WindowsPowerShell",
+                "v1.0",
+                "Modules",
+            ),
+        ]
+    )
 
 
 def isolated_windows_env(
@@ -34,6 +55,8 @@ def isolated_windows_env(
 
     env = dict(os.environ if base is None else base)
     env.update(WINDOWS_ISOLATION_DEFAULTS)
+    if os.name == "nt":
+        env["PSModulePath"] = windows_powershell_module_path(env)
     env.update(
         {
             "LOCALAPPDATA": str(localappdata),

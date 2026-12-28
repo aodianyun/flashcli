@@ -115,7 +115,7 @@ def test_venv_purelib_uses_sysconfig(tmp_path: Path) -> None:
 
     from flashcli_bundle.runtime.requirements_spec import venv_purelib
 
-    venv = tmp_path / "venv"
+    venv = tmp_path / "环境 venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
     py = venv_python(venv)
     site = venv_purelib(py)
