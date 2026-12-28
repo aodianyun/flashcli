@@ -106,6 +106,14 @@ def probe_python_environment(
         if repository_root is not None and "flashcli_bundle" in modules
         else ""
     )
+    archived_source = (
+        expected_source
+        if repository_root is not None
+        and (repository_root / ".flashcli-materialized-source.json").is_file()
+        and os.path.normcase(os.path.abspath(executable))
+        == os.path.normcase(os.path.abspath(sys.executable))
+        else ""
+    )
     query = """
 import importlib
 import json
@@ -114,6 +122,8 @@ import sys
 
 errors = {}
 imported_source = ""
+if sys.argv[3]:
+    sys.path.insert(0, sys.argv[3])
 for name in json.loads(sys.argv[1]):
     try:
         module = importlib.import_module(name)
@@ -140,9 +150,12 @@ print(sys.argv[2] + json.dumps({
                     query,
                     json.dumps(list(modules)),
                     _MODULE_PROBE_MARKER,
+                    archived_source,
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
             )
     except (OSError, subprocess.SubprocessError):
@@ -206,6 +219,8 @@ print(sys.argv[2] + json.dumps({
                     ],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=timeout,
                 )
         except (OSError, subprocess.SubprocessError) as exc:

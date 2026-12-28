@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import gzip
+import os
 import subprocess
 import sys
-import gzip
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,70 @@ def test_toolchain_lock_rejects_any_observed_version_mismatch(tmp_path: Path) ->
         {"schema": 1, "vm_versions_lock_sha256": "a" * 64},
     )
     assert vm_errors == [f"VM versions lock: expected {'a' * 64!r}, observed {'b' * 64!r}"]
+
+
+def test_materialized_runner_binds_bundle_imports_to_archived_source(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runner = _module("test")
+    environment = _module("test_environment")
+    root = tmp_path / "materialized"
+    source = root / "flashcli-bundle" / "src"
+    (source / "flashcli_bundle").mkdir(parents=True)
+    (source / "flashcli_bundle" / "__init__.py").write_text(
+        "SOURCE = 'materialized'\n", encoding="utf-8"
+    )
+    (root / ".flashcli-materialized-source.json").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", "existing-entry")
+    before = list(sys.path)
+    try:
+        assert runner._bind_materialized_bundle_source(root) == source.resolve()
+        assert sys.path[0] == str(source.resolve())
+        parts = os.environ["PYTHONPATH"].split(os.pathsep)
+        bootstrap = Path(parts[0])
+        assert bootstrap.parent == root / "dist" / "test-harness"
+        assert (bootstrap / "sitecustomize.py").is_file()
+        assert parts[1:] == ["existing-entry"]
+        runner._bind_materialized_bundle_source(root)
+        assert os.environ["PYTHONPATH"].split(os.pathsep) == parts
+        assert sys.path.count(str(source.resolve())) == 1
+
+        host_candidate = environment.environment_python(Path(sys.prefix))
+        host_python = host_candidate if host_candidate.is_file() else Path(sys.executable)
+        host = subprocess.run(
+            [
+                str(host_python),
+                "-c",
+                "import flashcli_bundle; print(flashcli_bundle.__file__)",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONPATH": os.environ["PYTHONPATH"]},
+            timeout=30,
+        )
+        assert Path(host.stdout.strip()).resolve() == (
+            source / "flashcli_bundle" / "__init__.py"
+        ).resolve()
+
+        foreign = tmp_path / "bundle-venv"
+        subprocess.run(
+            [sys.executable, "-m", "venv", "--without-pip", str(foreign)],
+            check=True,
+            capture_output=True,
+            timeout=120,
+        )
+        foreign_python = environment.environment_python(foreign)
+        isolated = subprocess.run(
+            [str(foreign_python), "-c", "import flashcli_bundle"],
+            capture_output=True,
+            text=True,
+            env={**os.environ},
+            timeout=30,
+        )
+        assert isolated.returncode != 0, isolated.stdout
+    finally:
+        sys.path[:] = before
 
 
 def test_formal_session_freezes_restores_and_compacts_failure_log(tmp_path: Path, monkeypatch) -> None:

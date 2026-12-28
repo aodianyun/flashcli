@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -22,15 +23,17 @@ def _load(name: str, script: str):
 
 def _site_packages(python: Path) -> Path:
     return Path(
-        subprocess.check_output(
-            [
-                str(python),
-                "-I",
-                "-c",
-                "import sysconfig; print(sysconfig.get_path('purelib'))",
-            ],
-            text=True,
-        ).strip()
+        json.loads(
+            subprocess.check_output(
+                [
+                    str(python),
+                    "-I",
+                    "-c",
+                    "import json, sysconfig; print(json.dumps(sysconfig.get_path('purelib')))",
+                ],
+                text=True,
+            ).strip()
+        )
     )
 
 
@@ -41,6 +44,22 @@ def test_probe_accepts_editable_package_from_current_checkout() -> None:
     )
     assert result.ok, result.detail
     assert result.source_ok is True
+
+
+def test_probe_accepts_archived_source_in_materialized_checkout(tmp_path: Path) -> None:
+    environment = _load("flashcli_probe_materialized_checkout", "test_environment.py")
+    root = tmp_path / "materialized"
+    module = root / "flashcli-bundle" / "src" / "flashcli_bundle" / "__init__.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("VALUE = 'archived'\n", encoding="utf-8")
+    (root / ".flashcli-materialized-source.json").write_text("{}\n", encoding="utf-8")
+
+    result = environment.probe_python_environment(
+        Path(sys.executable), ("flashcli_bundle",), repository_root=root
+    )
+    assert result.ok, result.detail
+    assert result.source_ok is True
+    assert Path(result.imported_source).resolve() == module.resolve()
 
 
 def test_probe_detects_nul_corrupted_installed_module_and_stale_source(
@@ -73,7 +92,14 @@ def test_probe_detects_nul_corrupted_installed_module_and_stale_source(
 
     module = _site_packages(python) / "flashcli_bundle" / "__init__.py"
     module.write_bytes(b"\0" * module.stat().st_size)
-    corrupted = environment.probe_python_environment(python, ("flashcli_bundle",))
+    materialized = tmp_path / "materialized"
+    materialized.mkdir()
+    (materialized / ".flashcli-materialized-source.json").write_text(
+        "{}\n", encoding="utf-8"
+    )
+    corrupted = environment.probe_python_environment(
+        python, ("flashcli_bundle",), repository_root=materialized
+    )
     assert corrupted.interpreter_ok
     assert not corrupted.ok
     assert any(name == "flashcli_bundle" for name, _reason in corrupted.import_errors)
