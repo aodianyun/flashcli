@@ -188,21 +188,30 @@ func writeNativeAutostartMarker(opts Options, enabled bool) error {
 	return autostart.WriteEnabled(nativeAutostartPath(opts), enabled)
 }
 
-func killWindowsProcessesWithCommandLine(ctx context.Context, name, needle string) {
+func windowsProcessStopScript(name, needle string) string {
 	if strings.TrimSpace(needle) == "" {
-		return
+		return ""
 	}
 	psQuote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 	filter := "Name='powershell.exe' OR Name='wscript.exe'"
 	if name != "" {
 		filter = "Name='" + strings.ReplaceAll(name, "'", "''") + "'"
 	}
-	script := "$ErrorActionPreference='SilentlyContinue'; " +
+	return "$ErrorActionPreference='SilentlyContinue'; " +
 		"$needle=" + psQuote(needle) + "; " +
 		"Get-CimInstance Win32_Process -Filter \"" + filter + "\" | " +
 		"Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and " +
 		"$_.CommandLine.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | " +
-		"ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+		"ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; " +
+		"if ($p) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; " +
+		"[void]$p.WaitForExit(10000) } }"
+}
+
+func killWindowsProcessesWithCommandLine(ctx context.Context, name, needle string) {
+	script := windowsProcessStopScript(name, needle)
+	if script == "" {
+		return
+	}
 	cmd := exec.CommandContext(ctx, sysExe("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script)
 	hideConsole(cmd)
 	_ = cmd.Run()
@@ -225,6 +234,10 @@ func stopNativeAgentAt(ctx context.Context, opts Options, stateDir string) {
 		expected := filepath.Join(stateDir, "flashserver-agent.exe")
 		if owned, err := matchesNativeExecutable(pid, expected); err == nil && owned {
 			killNativePID(pid)
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) && nativeProcessAlive(pid) {
+				time.Sleep(100 * time.Millisecond)
+			}
 		}
 	}
 	stopNativeDaemonFromState(stateDir, opts)

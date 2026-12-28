@@ -1646,9 +1646,17 @@ func copyWindowsFile(src, dest string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
-	if err != nil {
-		return err
+	var out *os.File
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		out, err = os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
