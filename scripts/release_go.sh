@@ -192,16 +192,19 @@ TAG="v${VERSION}"
 if [ -z "${FLASHCLI_GO_DIST:-}" ] && [ -z "${FLASHCLI_ASSET_ROOT:-}" ] && \
    { [ "$NO_BUILD" = "1" ] || [ "$VERIFY_ARTIFACTS" = "1" ] || [ "$UPLOAD" = "1" ]; }; then
   [ -n "$PY_BIN" ] || die "python is required to resolve the immutable release snapshot"
-  resolved="$("$PY_BIN" "$ROOT/scripts/release_session.py" resolve-snapshot --root "$ROOT")" \
+  resolved="$("$PY_BIN" "$ROOT/scripts/release_session.py" resolve-snapshot --root "$ROOT" | tr -d '\r')" \
     || die "cannot resolve an immutable artifact snapshot; run python scripts/test.py release first"
   mapfile -t artifact_fields < <("$PY_BIN" -c \
     'import json,sys; d=json.loads(sys.argv[1]); print(d["session_id"]); print(d["cache_root"]); print(d["destination"]); print(d["set_id"])' \
-    "$resolved")
+    "$resolved" | tr -d '\r')
   [ "${#artifact_fields[@]}" -eq 4 ] || die "invalid artifact resolver response"
   ARTIFACT_SESSION="${artifact_fields[0]}"
   ARTIFACT_CACHE="${artifact_fields[1]}"
   artifact_root="${artifact_fields[2]}"
   ARTIFACT_SET="${artifact_fields[3]}"
+  if command -v cygpath >/dev/null 2>&1; then
+    artifact_root="$(cygpath -u "$artifact_root")"
+  fi
   ASSET_ROOT="$artifact_root/dist"
   OUT="$ASSET_ROOT/go"
   LINUX_EVIDENCE="$ASSET_ROOT/linux-package.json:$ASSET_ROOT/linux-package-arm64.json"

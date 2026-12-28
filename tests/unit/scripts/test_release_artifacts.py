@@ -123,6 +123,48 @@ def test_remove_tree_handles_cached_artifact_paths_longer_than_legacy_windows_li
     assert not tmp_path.exists()
 
 
+def test_remove_tree_retries_transient_file_handles(tmp_path: Path, monkeypatch) -> None:
+    release_artifacts = _module()
+    target = tmp_path / "session"
+    target.mkdir()
+    (target / "held").write_bytes(b"x")
+    original = release_artifacts.shutil.rmtree
+    attempts = 0
+
+    def flaky(path: Path, *, onexc) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise OSError("file is temporarily held")
+        original(path, onexc=onexc)
+
+    monkeypatch.setattr(release_artifacts.shutil, "rmtree", flaky)
+    monkeypatch.setattr(release_artifacts.time, "sleep", lambda _seconds: None)
+    release_artifacts.remove_tree(target)
+    assert attempts == 3
+    assert not target.exists()
+
+
+def test_stale_cleanup_skips_a_worktree_with_a_held_handle(
+    tmp_path: Path, monkeypatch
+) -> None:
+    release_artifacts = _module()
+    store = release_artifacts.ArtifactStore(tmp_path / "cache")
+    held = store.create_session(session_id="held")
+    removable = store.create_session(session_id="removable")
+    original = release_artifacts.remove_tree
+
+    def remove(path: Path) -> None:
+        if path == held:
+            raise OSError("virtual filesystem still holds the worktree")
+        original(path)
+
+    monkeypatch.setattr(release_artifacts, "remove_tree", remove)
+    monkeypatch.setattr(release_artifacts, "_pid_alive", lambda _pid: False)
+    assert store.cleanup_sessions() == ["removable"]
+    assert held.exists() and not removable.exists()
+
+
 def test_metadata_latest_snapshot_and_compact_failure_log(tmp_path: Path) -> None:
     release_artifacts = _module()
     store = release_artifacts.ArtifactStore(tmp_path / "cache")

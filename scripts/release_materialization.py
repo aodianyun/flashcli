@@ -90,6 +90,12 @@ def materialize_tree(root: Path, destination: Path, *, commit: str) -> dict:
                         f"unsupported archive member type for {member.name}"
                     )
     finally:
+        # tarfile stops at the end-of-archive marker without necessarily
+        # consuming every trailing block. Waiting without reading would
+        # deadlock, while closing the pipe immediately can turn a large,
+        # otherwise successful archive into an empty-stderr write error.
+        # Drain the remaining stream first, then wait for the producer.
+        proc.stdout.read()
         proc.stdout.close()
         stderr = proc.stderr.read() if proc.stderr is not None else b""
         if proc.stderr is not None:
@@ -110,6 +116,7 @@ def materialize_tree(root: Path, destination: Path, *, commit: str) -> dict:
         "git_tree": identity.git_tree,
         "clean": True,
         "materialization": "git-archive",
+        "mode_verification": "none" if os.name == "nt" else "posix",
         "files": records,
         "content_sha256": _sha256_bytes(canonical),
     }
@@ -135,8 +142,14 @@ def materialized_identity(root: Path) -> SourceIdentity | None:
         return None
     commit = str(manifest.get("commit") or "")
     tree = str(manifest.get("git_tree") or "")
+    mode_verification = manifest.get("mode_verification", "posix")
     records = manifest.get("files")
-    if not commit or len(tree) not in {40, 64} or not isinstance(records, list):
+    if (
+        not commit
+        or len(tree) not in {40, 64}
+        or mode_verification not in {"none", "posix"}
+        or not isinstance(records, list)
+    ):
         return None
     for record in records:
         if not isinstance(record, dict):
@@ -156,7 +169,11 @@ def materialized_identity(root: Path) -> SourceIdentity | None:
                     return None
                 if not isinstance(record.get("executable"), bool):
                     return None
-                if os.name != "nt" and bool(target.stat().st_mode & stat.S_IXUSR) != record["executable"]:
+                if (
+                    mode_verification == "posix"
+                    and os.name != "nt"
+                    and bool(target.stat().st_mode & stat.S_IXUSR) != record["executable"]
+                ):
                     return None
                 data = target.read_bytes()
                 if len(data) != int(record.get("size", -1)) or _sha256_bytes(data) != record.get("sha256"):
