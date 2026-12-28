@@ -202,6 +202,10 @@ def test_formal_session_freezes_restores_and_compacts_failure_log(tmp_path: Path
     monkeypatch.setattr(session_module, "published_keep_trees", lambda root, limit=3: set())
 
     first = session_module.ReleaseMaterializedRun(repo, include_wsl=False)
+    assert first.environment_vars()["FLASHCLI_ELEVATION_STATE"] == str(
+        session_module.elevation_state_path(repo)
+    )
+    assert first.environment_vars()["FLASHCLI_ELEVATION_WORKSPACE_ROOT"] == str(repo.resolve())
     assert first.run(["--fake"]) == 0
     assert not first.session.exists()
     store = artifacts.ArtifactStore(cache)

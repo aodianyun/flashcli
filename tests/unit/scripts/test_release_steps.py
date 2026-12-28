@@ -19,6 +19,12 @@ import pytest
 from support.paths import ROOT
 
 
+@pytest.fixture(autouse=True)
+def _isolate_release_child_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "FLASHCLI_RELEASE_INNER"):
+        monkeypatch.delenv(key, raising=False)
+
+
 def _runner(*, require_environment: bool = False):
     spec = importlib.util.spec_from_file_location(
         "flashcli_test_runner_steps", ROOT / "scripts" / "test.py"
