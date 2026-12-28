@@ -9,6 +9,7 @@
       "inno_setup": "6.7.3",
       "python": "Python 3.12.16",
       "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "uv": "0.14.0",
       "wsl_runtime": "3.0.5.0"
     },
     "ubuntu-24.04-amd64": {
@@ -17,15 +18,17 @@
       "git": "git version 2.43.0",
       "go": "go version go1.24.5 linux/amd64",
       "python": "Python 3.12.3",
-      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "uv": "0.14.0"
     },
     "ubuntu-22.04-amd64": {
-      "cargo": "missing",
+      "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
       "dpkg": "Debian 'dpkg' package management program version 1.21.1 (amd64).",
       "git": "git version 2.34.1",
-      "go": "missing",
+      "go": "go version go1.24.5 linux/amd64",
       "python": "Python 3.10.12",
-      "rustc": "missing"
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "uv": "0.13.13"
     }
   }
 }
