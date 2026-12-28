@@ -12,7 +12,13 @@ import sys
 from pathlib import Path
 
 
-def validate_marker(data: dict, head: str, head_tree: str | None = None) -> list[str]:
+def validate_marker(
+    data: dict,
+    head: str,
+    head_tree: str | None = None,
+    *,
+    platforms: tuple[str, ...] = ("linux", "windows"),
+) -> list[str]:
     errors: list[str] = []
     if not isinstance(data, dict):
         return ["evidence marker is not a JSON object"]
@@ -48,9 +54,9 @@ def validate_marker(data: dict, head: str, head_tree: str | None = None) -> list
             errors.append("missing or invalid environment digest")
     if int(data.get("skipped", -1)) != 0:
         errors.append(f"skipped must be 0 (got {data.get('skipped')!r})")
-    platforms = data.get("platforms") if isinstance(data.get("platforms"), dict) else {}
-    for name in ("linux", "windows"):
-        record = platforms.get(name)
+    platform_records = data.get("platforms") if isinstance(data.get("platforms"), dict) else {}
+    for name in platforms:
+        record = platform_records.get(name)
         if not isinstance(record, dict):
             errors.append(f"missing {name} platform evidence")
             continue
