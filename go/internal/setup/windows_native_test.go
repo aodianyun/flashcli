@@ -294,3 +294,16 @@ func TestStopNativeDaemonFromStateIgnoresStalePID(t *testing.T) {
 		t.Fatalf("stale PID file was not cleared: %v", err)
 	}
 }
+
+func TestWindowsProcessStopScriptWaitsForTerminatedImage(t *testing.T) {
+	script := windowsProcessStopScript("flashserver-agent.exe", `C:\state\agent`)
+	for _, want := range []string{
+		"Name='flashserver-agent.exe'",
+		"Stop-Process -Id $p.Id -Force",
+		"$p.WaitForExit(10000)",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("stop script does not contain %q: %s", want, script)
+		}
+	}
+}
