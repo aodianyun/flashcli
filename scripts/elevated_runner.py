@@ -34,6 +34,11 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+WORKSPACE_ROOT = (
+    Path(os.environ["FLASHCLI_ELEVATION_WORKSPACE_ROOT"]).resolve()
+    if os.environ.get("FLASHCLI_ELEVATION_WORKSPACE_ROOT", "").strip()
+    else ROOT
+)
 
 
 def _default_state_dir() -> Path:
@@ -787,9 +792,49 @@ def get_live_worker() -> dict | None:
         port = int(info.get("port", 0))
     except (TypeError, ValueError):
         return None
-    if info.get("root") != str(ROOT) or not (0 < port < 65536) or not _pid_alive(pid):
+    if info.get("root") != str(WORKSPACE_ROOT) or not (0 < port < 65536) or not _pid_alive(pid):
         return None
     return info
+
+
+def _worker_arguments(idle_minutes: int) -> list[str]:
+    """Build an elevated worker command with an explicit broker identity.
+
+    Windows elevation can start the worker without the parent's overridden
+    environment.  In particular, a formal release parent may deliberately pin
+    the original checkout's broker state while its script lives in a temporary
+    materialized tree.  The elevated process must therefore receive both paths
+    on its command line instead of recomputing them from its own script path.
+    """
+    return [
+        str(Path(__file__).resolve()),
+        "--worker",
+        "--self-elevated",
+        "--idle-minutes",
+        str(idle_minutes),
+        "--state-dir",
+        str(STATE_DIR),
+        "--workspace-root",
+        str(WORKSPACE_ROOT),
+    ]
+
+
+def _configure_worker_identity(state_dir: Path, workspace_root: Path) -> None:
+    """Bind a newly elevated worker to the parent broker before reading secrets."""
+    global STATE_DIR, LOG_DIR, BROKER_FILE, TOKEN_FILE, STOP_FILE
+    global ERROR_FILE, STATUS_FILE, LOCK_FILE, ENV_FILE, WORKSPACE_ROOT
+    STATE_DIR = state_dir.expanduser().resolve()
+    LOG_DIR = STATE_DIR / "logs"
+    BROKER_FILE = STATE_DIR / "broker.json"
+    TOKEN_FILE = STATE_DIR / "broker.token"
+    STOP_FILE = STATE_DIR / "stop.flag"
+    ERROR_FILE = STATE_DIR / "worker-error.log"
+    STATUS_FILE = STATE_DIR / "status.json"
+    LOCK_FILE = STATE_DIR / "worker.lock"
+    ENV_FILE = STATE_DIR / "worker-env.json"
+    WORKSPACE_ROOT = workspace_root.expanduser().resolve()
+    os.environ["FLASHCLI_ELEVATION_STATE"] = str(STATE_DIR)
+    os.environ["FLASHCLI_ELEVATION_WORKSPACE_ROOT"] = str(WORKSPACE_ROOT)
 
 
 def _launch_worker(idle_minutes: int) -> None:
@@ -800,10 +845,7 @@ def _launch_worker(idle_minutes: int) -> None:
     STOP_FILE.unlink(missing_ok=True)
     ERROR_FILE.unlink(missing_ok=True)
     _write_json_atomic(ENV_FILE, {key: os.environ[key] for key in WORKER_ENV_KEYS if key in os.environ})
-    script = str(Path(__file__).resolve())
-    params = subprocess.list2cmdline(
-        [script, "--worker", "--self-elevated", "--idle-minutes", str(idle_minutes)]
-    )
+    params = subprocess.list2cmdline(_worker_arguments(idle_minutes))
     shell32 = ctypes.windll.shell32
     result = shell32.ShellExecuteW(None, "runas", sys.executable, params, str(ROOT), 0)
     if not result or int(result) <= 32:
@@ -923,7 +965,7 @@ def _worker_loop(idle_minutes: int, self_elevated: bool) -> int:
                 "pid": os.getpid(),
                 "host": host,
                 "port": port,
-                "root": str(ROOT),
+                "root": str(WORKSPACE_ROOT),
                 "session_id": uuid.uuid4().hex,
                 "started": _now(),
                 "user": os.environ.get("USERNAME") or os.environ.get("USER", ""),
@@ -1012,6 +1054,7 @@ def submit_workflow(
         **(extra or {}),
     }
     sock = socket.create_connection((worker["host"], int(worker["port"])), timeout=15)
+    sock.settimeout(None)
     out_path = LOG_DIR / f"{request_id}.out.log"
     err_path = LOG_DIR / f"{request_id}.err.log"
     offsets = [0, 0]
@@ -1111,8 +1154,18 @@ def main() -> int:
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--payload-json", default="{}")
     parser.add_argument("--timeout", type=float, default=1800)
+    parser.add_argument("--state-dir", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--workspace-root", type=Path, default=None, help=argparse.SUPPRESS)
     parsed = parser.parse_args()
     if parsed.worker:
+        if parsed.self_elevated and (
+            parsed.state_dir is None or parsed.workspace_root is None
+        ):
+            parser.error("--self-elevated requires --state-dir and --workspace-root")
+        if (parsed.state_dir is None) != (parsed.workspace_root is None):
+            parser.error("--state-dir and --workspace-root must be provided together")
+        if parsed.state_dir is not None:
+            _configure_worker_identity(parsed.state_dir, parsed.workspace_root)
         return _worker_loop(max(1, parsed.idle_minutes), parsed.self_elevated)
     if parsed.stop:
         return stop_worker()

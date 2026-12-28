@@ -72,6 +72,18 @@ def published_keep_trees(root: Path, *, limit: int = 3) -> set[str]:
     return kept
 
 
+def elevation_state_path(root: Path) -> Path:
+    """Resolve the persistent broker identity for the original workspace."""
+    override = os.environ.get("FLASHCLI_ELEVATION_STATE", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    workspace = hashlib.sha256(
+        str(root.resolve()).casefold().encode("utf-8")
+    ).hexdigest()[:16]
+    base = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "flashcli" / "elevation"
+    return base / workspace
+
+
 def _wsl_identity(distro: str) -> dict:
     exe = shutil.which("wsl.exe")
     if not exe:
@@ -238,6 +250,8 @@ class ReleaseMaterializedRun:
         env["FLASHCLI_RELEASE_ENVIRONMENT_DIGEST"] = self.environment_digest
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env["FLASHCLI_ELEVATION_STATE"] = str(elevation_state_path(self.root))
+        env["FLASHCLI_ELEVATION_WORKSPACE_ROOT"] = str(self.root.resolve())
         return env
 
     def run(self, argv: list[str]) -> int:

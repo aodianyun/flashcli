@@ -147,6 +147,8 @@ def test_admin_requirement_is_declared_on_only_the_two_windows_steps() -> None:
 
 
 def test_broker_state_is_per_checkout_and_nested_elevation_is_rejected(monkeypatch) -> None:
+    monkeypatch.delenv("FLASHCLI_ELEVATION_STATE", raising=False)
+    monkeypatch.delenv("FLASHCLI_ELEVATION_WORKSPACE_ROOT", raising=False)
     helper = _broker("flashcli_elevated_runner_guard")
     assert ROOT not in helper.STATE_DIR.parents
     assert helper.STATE_DIR.name == hashlib.sha256(
@@ -316,3 +318,69 @@ def test_ipc_submit_cancel_status_and_single_session_status(
         assert cancel.cancel.is_set()
     finally:
         helper.RUNNING.clear()
+
+
+def test_new_elevated_worker_binds_parent_identity_without_inherited_env(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("FLASHCLI_ELEVATION_STATE", raising=False)
+    monkeypatch.delenv("FLASHCLI_ELEVATION_WORKSPACE_ROOT", raising=False)
+    parent = _broker("flashcli_elevated_runner_parent_identity")
+    state = tmp_path / "original-state"
+    workspace = tmp_path / "workspace"
+    state.mkdir()
+    workspace.mkdir()
+    token = b"z" * 32
+    (state / "broker.token").write_text(token.hex(), encoding="ascii")
+    parent.STATE_DIR = state
+    parent.WORKSPACE_ROOT = workspace
+
+    command = parent._worker_arguments(37)
+    assert command[:4] == [str(ROOT / "scripts" / "elevated_runner.py"), "--worker", "--self-elevated", "--idle-minutes"]
+    assert command[command.index("--state-dir") + 1] == str(state)
+    assert command[command.index("--workspace-root") + 1] == str(workspace)
+
+    # A runas child can start without the parent's overridden environment. It
+    # must use the command-line identity before it looks for the broker token.
+    child = _broker("flashcli_elevated_runner_child_identity")
+    assert child.STATE_DIR != state.resolve()
+    captured: dict[str, object] = {}
+
+    def capture_worker(idle_minutes: int, self_elevated: bool) -> int:
+        captured.update(
+            idle_minutes=idle_minutes,
+            self_elevated=self_elevated,
+            state_dir=child.STATE_DIR,
+            token_file=child.TOKEN_FILE,
+            token=child._token_bytes(),
+            workspace_root=child.WORKSPACE_ROOT,
+            env_state=os.environ.get("FLASHCLI_ELEVATION_STATE"),
+            env_workspace=os.environ.get("FLASHCLI_ELEVATION_WORKSPACE_ROOT"),
+        )
+        return 0
+
+    monkeypatch.setattr(child, "_worker_loop", capture_worker)
+    monkeypatch.setattr(child.sys, "argv", command)
+    assert child.main() == 0
+    assert captured == {
+        "idle_minutes": 37,
+        "self_elevated": True,
+        "state_dir": state.resolve(),
+        "token_file": state.resolve() / "broker.token",
+        "token": token,
+        "workspace_root": workspace.resolve(),
+        "env_state": str(state.resolve()),
+        "env_workspace": str(workspace.resolve()),
+    }
+
+
+def test_self_elevated_worker_requires_explicit_parent_identity(monkeypatch) -> None:
+    helper = _broker("flashcli_elevated_runner_identity_required")
+    monkeypatch.setattr(
+        helper.sys,
+        "argv",
+        [str(ROOT / "scripts" / "elevated_runner.py"), "--worker", "--self-elevated"],
+    )
+    with pytest.raises(SystemExit) as exc:
+        helper.main()
+    assert exc.value.code == 2
