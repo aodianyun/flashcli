@@ -66,8 +66,8 @@ def test_test_py_runs_the_environment_check_once_per_invocation(monkeypatch) -> 
     runner = _load("flashcli_test_evidence_gate", "test.py")
     check = _load("flashcli_test_evidence_gate_check", "test_env_check.py")
     monkeypatch.setitem(sys.modules, "test_env_check", check)
-    seen: list[list[str]] = []
-    check.check_environment = lambda profiles, **kwargs: seen.append(profiles) or {
+    seen: list[tuple[list[str], dict]] = []
+    check.check_environment = lambda profiles, **kwargs: seen.append((profiles, kwargs)) or {
         "profile": profiles,
         "platform": "windows",
         "network": False,
@@ -78,10 +78,13 @@ def test_test_py_runs_the_environment_check_once_per_invocation(monkeypatch) -> 
     monkeypatch.setattr(check, "render_result", lambda result: None)
     monkeypatch.delenv("FLASHCLI_TEST_ENV_CHECKED", raising=False)
     monkeypatch.setattr(runner, "activate_if_prepared", lambda **kwargs: None)
-    args = SimpleNamespace(profiles=["pr"], with_wsl=False, platform=None, skip_gpu=False)
+    args = SimpleNamespace(
+        profiles=["pr"], with_wsl=False, platform=None, skip_gpu=False, no_build=True
+    )
     runner._require_environment_evidence(args, {"profiles": {}})
     runner._require_environment_evidence(args, {"profiles": {}})
-    assert seen == [["pr"]]
+    assert seen == [(["pr"], {"platform": runner.host_os(), "skip_gpu": False, "with_wsl": False, "network": False, "no_build": True})]
+    assert seen[0][1]["no_build"] is True
 
 
 def test_test_py_stops_when_automatic_environment_check_fails(monkeypatch) -> None:
@@ -132,6 +135,7 @@ def test_activation_uses_only_an_existing_dedicated_environment(
     python.write_text("", encoding="utf-8")
     monkeypatch.setenv("FLASHCLI_TEST_ENV", str(root))
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "caller"))
+    monkeypatch.setattr(environment, "_interpreter_usable", lambda executable: True)
     calls: list[tuple[str, list[str], dict[str, str]]] = []
     if environment.os.name == "nt":
         monkeypatch.setattr(
@@ -157,10 +161,99 @@ def test_activation_uses_only_an_existing_dedicated_environment(
     assert calls[0][2]["FLASHCLI_PYTHON"] == str(python)
     assert calls[0][2]["FLASHCLI_SETUP_PYTHON"] == str(python)
 
+    monkeypatch.setattr(environment, "_interpreter_usable", lambda executable: False)
+    try:
+        environment.activate_if_prepared(required=True)
+    except RuntimeError as exc:
+        assert "unhealthy" in str(exc) and "--recreate" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("an unhealthy prepared interpreter must fail closed")
+    calls.clear()
+    environment.activate_if_prepared()
+    assert calls == [], "optional activation must not exec an unhealthy interpreter"
+
     python.unlink()
     calls.clear()
     environment.activate_if_prepared()
     assert calls == [], "activation must not create or repair a missing environment"
+
+
+def _prepare_module(name: str):
+    return _load(name, "test_env_prepare.py")
+
+
+def test_env_prepare_targeted_recreate_flags_preserve_unrelated_environment(monkeypatch, tmp_path: Path) -> None:
+    prepare = _prepare_module("flashcli_env_prepare_targeted")
+    calls: list[tuple[str, dict]] = []
+    monkeypatch.setattr(prepare, "host_os", lambda: "windows")
+    monkeypatch.setattr(
+        prepare,
+        "requirements_for",
+        lambda profiles, **kwargs: ("windows", ["test_extras"], []),
+    )
+    monkeypatch.setattr(
+        prepare,
+        "prepare_python_test_environment",
+        lambda **kwargs: calls.append(("venv", kwargs)) or (tmp_path / "python.exe", "planned"),
+    )
+    monkeypatch.setattr(
+        prepare,
+        "prepare_shared_wsl",
+        lambda kind, profiles, **kwargs: calls.append((kind, kwargs)) or kind,
+    )
+    assert prepare.main(["dev", "--with-wsl", "--recreate-wsl", "gate", "--dry-run"]) == 0
+    assert calls[0] == ("venv", {"recreate": False, "dry_run": True})
+    gate = next(kwargs for kind, kwargs in calls if kind == "gate")
+    assert gate["recreate"] is True and gate["dry_run"] is True
+
+    calls.clear()
+    assert prepare.main(["dev", "--with-wsl", "--recreate-wsl", "all", "--dry-run"]) == 0
+    gate = next(kwargs for kind, kwargs in calls if kind == "gate")
+    assert gate["recreate"] is True
+
+    calls.clear()
+    assert prepare.main(["dev", "--with-wsl", "--recreate", "--dry-run"]) == 0
+    assert calls[0] == ("venv", {"recreate": True, "dry_run": True})
+    gate = next(kwargs for kind, kwargs in calls if kind == "gate")
+    assert gate["recreate"] is True
+
+    calls.clear()
+    assert prepare.main(["dev", "--with-wsl", "--recreate-wsl", "package", "--dry-run"]) == 2
+    assert calls == []
+
+
+def test_env_prepare_reports_bounded_command_timeout(monkeypatch) -> None:
+    prepare = _prepare_module("flashcli_env_prepare_timeout")
+    def timeout(*args, **kwargs):
+        raise prepare.subprocess.TimeoutExpired(args[0], kwargs.get("timeout", 0))
+    monkeypatch.setattr(prepare.subprocess, "run", timeout)
+    try:
+        prepare._run(["fake-command"], timeout=3)
+    except RuntimeError as exc:
+        assert "timed out after 3s" in str(exc) and "fake-command" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("timed-out preparation command must fail explicitly")
+
+
+def test_wsl_check_parses_structured_failed_requirements() -> None:
+    check = _load("flashcli_env_check_wsl_json", "test_env_check.py")
+    payload = {
+        "ok": False,
+        "platform": "linux",
+        "checks": [
+            {"requirement": "go", "ok": True, "detail": "go 1.24.5", "seconds": 0.1},
+            {"requirement": "test_extras", "ok": False, "detail": "Python test extras: uv: installed 0.13.13 is older than required 0.14.0", "seconds": 0.2},
+        ],
+        "wsl": [],
+    }
+    import json
+    parsed = check._parse_wsl_check_result(
+        "gate", 1, json.dumps(payload), "prepare the environment first"
+    )
+    assert parsed["ok"] is False
+    assert parsed["failed_requirements"] == ["test_extras"]
+    assert "MISSING test_extras" in parsed["output"]
+    assert "uv: installed 0.13.13" in parsed["output"]
 
 
 def test_env_requirements_resolve_composed_release_for_one_host() -> None:
@@ -243,9 +336,15 @@ def test_wsl_workspace_binding_repairs_stale_editable_source_without_reclone(
     wsl.prepare_wsl_workspace(wsl.TEST_WSL_DISTRO)
 
     pip = next(argv for argv in calls if "pip" in argv)
-    assert "--break-system-packages" in pip
+    assert "PIP_BREAK_SYSTEM_PACKAGES=1" in pip
+    assert "--break-system-packages" not in pip
     editable = pip[pip.index("--editable") + 1]
     assert editable == f"{root}/flashcli-bundle"
+
+
+def test_bundle_wheel_build_prefers_the_prepared_interpreter() -> None:
+    script = (ROOT / "scripts" / "build_bundle_wheel.sh").read_text(encoding="utf-8")
+    assert 'PY_BIN="${PYTHON_BIN:-${FLASHCLI_PYTHON:-}}"' in script
 
 
 def test_cleanup_wsl_environment_is_explicit(monkeypatch, tmp_path) -> None:

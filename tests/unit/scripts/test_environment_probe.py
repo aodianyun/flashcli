@@ -106,7 +106,7 @@ def test_probe_detects_nul_corrupted_installed_module_and_stale_source(
     assert "SyntaxError" in corrupted.detail or "null bytes" in corrupted.detail
 
 
-def test_prepare_rebuilds_environment_when_installed_files_are_corrupted(
+def test_prepare_reports_corruption_without_rebuilding_until_explicit_recreate(
     tmp_path: Path, monkeypatch
 ) -> None:
     prepare = _load("flashcli_probe_prepare", "test_env_prepare.py")
@@ -129,9 +129,59 @@ def test_prepare_rebuilds_environment_when_installed_files_are_corrupted(
     module.write_bytes(b"\0" * module.stat().st_size)
     assert not environment.probe_python_environment(target, modules).ok
 
+    try:
+        prepare.prepare_python_test_environment(
+            recreate=False, spec=str(wheel), modules=modules
+        )
+    except RuntimeError as exc:
+        assert "never rebuilt automatically" in str(exc)
+    else:
+        raise AssertionError("corrupted environment must not be rebuilt automatically")
+    assert not environment.probe_python_environment(target, modules).ok
+
     rebuilt, action = prepare.prepare_python_test_environment(
-        recreate=False, spec=str(wheel), modules=modules
+        recreate=True, spec=str(wheel), modules=modules
     )
     assert action == "prepared"
     assert rebuilt.is_file()
     assert environment.probe_python_environment(rebuilt, modules).ok
+
+
+def test_probe_reports_version_below_requirement_and_prepare_does_not_rebuild(
+    tmp_path: Path, monkeypatch
+) -> None:
+    prepare = _load("flashcli_probe_prepare_version", "test_env_prepare.py")
+    environment = _load("flashcli_probe_environment_version", "test_environment.py")
+    monkeypatch.setenv("FLASHCLI_TEST_ENV", str(tmp_path / "test-env"))
+    wheel = build_py3_none_any_wheel(
+        tmp_path,
+        name="probe-fixture",
+        version="1.0.0",
+        site_files={"probe_fixture/__init__.py": b"VALUE = 'healthy'\n"},
+    )
+    modules = ("probe_fixture",)
+    required = {"probe-fixture": "2.0.0"}
+    target, action = prepare.prepare_python_test_environment(
+        recreate=False, spec=str(wheel), modules=modules
+    )
+    assert action == "prepared"
+    stale = environment.probe_python_environment(
+        target, modules, minimum_versions=required
+    )
+    assert not stale.ok
+    assert "older than required 2.0.0" in stale.detail
+    assert "probe-fixture" in stale.missing
+
+    try:
+        prepare.prepare_python_test_environment(
+            recreate=False,
+            spec=str(wheel),
+            modules=modules,
+            minimum_versions=required,
+        )
+    except RuntimeError as exc:
+        assert "never rebuilt automatically" in str(exc)
+    else:
+        raise AssertionError("version drift must not trigger an implicit rebuild")
+    assert target.is_file()
+    assert environment.probe_python_environment(target, modules).ok

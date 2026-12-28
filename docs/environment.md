@@ -144,6 +144,8 @@ uv installer (Python bundle venvs; uv is **not** shipped, provisioned on demand)
 
 Provisioning prefers the configured PyPI index (wheel: `manylinux` on Linux, `win_amd64`/`win_arm64` on Windows) and falls back to the GitHub release tarball (Linux) or zip (Windows). Provisioned uv lives in `$FLASHCLI_HOME/tools/uv/<version>/uv` (or `uv.exe` on Windows); `flashcli cache clean` removes the whole shared-cache group (downloads, base Python, and provisioned uv); `flashcli cache prune` prunes unused cache entries.
 
+The repository test extra includes uv in the dedicated test virtual environment. Acceptance fixtures pass that executable and their prepared Python interpreter to the CLI, so isolated release runs reuse the toolchain instead of downloading another copy. This remains test-only: uv is not a runtime dependency and is not shipped in release assets.
+
 Standalone Python provisioning (when the bundle `python_abi` is missing):
 
 | Variable | Default | Description |

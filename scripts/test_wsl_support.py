@@ -297,12 +297,20 @@ def test_wsl_rootfs() -> Path:
 def _sanitize_cloned_distro(exe: str, distro: str) -> None:
     """Drop user home/secrets copied from the prepared template, fail closed.
 
-    Toolchains in /usr/local, /root/.cargo, and /root/.rustup are kept; all
-    private user/runtime state (including ~/.flashcli) is removed. Failure here
+    Toolchains in /usr/local are kept, and a template user's Rust toolchain is
+    moved to /root before homes are removed. All private user/runtime state
+    (including ~/.flashcli and registry credentials) is removed. Failure here
     invalidates the disposable clone and must stop the run.
     """
     script = (
         "set -eu; "
+        "for home in /home/*; do "
+        "if [ -x \"$home/.cargo/bin/cargo\" ] && [ -d \"$home/.rustup\" ]; then "
+        "rm -rf /root/.cargo /root/.rustup; "
+        "mv \"$home/.cargo\" /root/.cargo; "
+        "mv \"$home/.rustup\" /root/.rustup; "
+        "break; fi; done; "
+        "rm -f /root/.cargo/credentials /root/.cargo/credentials.toml; "
         "if [ -d /home ]; then find /home -mindepth 1 -maxdepth 1 -exec rm -rf {} +; fi; "
         "dpkg -r flashserver flashcli-desktop >/dev/null 2>&1 || true; "
         "rm -rf /root/.flashcli /root/.ssh /root/.gnupg /root/.aws /root/.netrc "
@@ -330,11 +338,32 @@ def _sanitize_cloned_distro(exe: str, distro: str) -> None:
             "use FLASHCLI_TEST_WSL_SOURCE=rootfs for a clean image"
         )
 def _configure_test_distro(exe: str, distro: str) -> None:
-    """Enable systemd in the imported cloud image (idempotent)."""
-    script = (
-        "grep -q '^systemd=true' /etc/wsl.conf 2>/dev/null || "
-        "printf '[boot]\\nsystemd=true\\n' >> /etc/wsl.conf"
+    """Enable systemd in the imported cloud image without restarting a ready distro."""
+    probe = run_process(
+        [
+            exe,
+            "-d",
+            distro,
+            "-u",
+            "root",
+            "-e",
+            "sh",
+            "-c",
+            "grep -q '^systemd=true' /etc/wsl.conf 2>/dev/null "
+            "&& printf configured || printf missing",
+        ],
+        dict(os.environ),
+        timeout=60,
+        stream=False,
     )
+    if probe.returncode != 0:
+        raise ProfileError(
+            f"cannot inspect wsl.conf in test WSL distro {distro!r} "
+            f"(exit {probe.returncode})"
+        )
+    if probe.stdout.strip() == "configured":
+        return
+    script = "printf '[boot]\\nsystemd=true\\n' >> /etc/wsl.conf"
     result = run_process(
         [exe, "-d", distro, "-u", "root", "-e", "sh", "-c", script],
         dict(os.environ),
@@ -777,13 +806,14 @@ def _bind_wsl_repository_package(distro: str, root: str) -> None:
         [
             *_wsl_base_for_distro(distro),
             "-e",
+            "env",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
             "python3",
             "-m",
             "pip",
             "install",
             "--no-deps",
             "--no-build-isolation",
-            "--break-system-packages",
             "--editable",
             f"{root.rstrip('/')}/flashcli-bundle",
         ],
@@ -806,29 +836,32 @@ def prepare_wsl_workspace(distro: str) -> None:
     _ensure_wsl_git_access(distro, root)
 
 
-def _cleanup_wsl_run(distro: str) -> bool:
-    """Terminate the disposable test distro after a delegated run.
-
-    This stops any lingering Linux test/daemon processes after normal exit,
-    failure, or a Windows-side timeout. The reusable base disk/template stays;
-    only the run's live process state is discarded.
-    """
-    if not distro:
-        return True
-    exe = _wsl_exe()
-    print(f"[wsl] cleanup: terminate test distro {distro}", flush=True)
+def repair_wsl_test_extras(distro: str) -> None:
+    """Install repository Python test extras into an otherwise usable WSL base."""
+    root = _wsl_path_for_distro(distro)
+    print("[wsl] incrementally installing repository Python test extras", flush=True)
     result = run_process(
-        [exe, "--terminate", distro],
+        [
+            *_wsl_base_for_distro(distro),
+            "-e",
+            "env",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "python3",
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "--disable-pip-version-check",
+            "--no-build-isolation",
+            "--editable",
+            f"{root.rstrip('/')}/flashcli-bundle[infer,test]",
+        ],
         dict(os.environ),
-        timeout=120,
+        timeout=900,
         stream=True,
     )
     if result.returncode != 0:
-        print(
-            f"[test-profile] ERROR: cleanup failed: wsl --terminate {distro!r} "
-            f"exited {result.returncode}",
-            file=sys.stderr,
-            flush=True,
+        raise ProfileError(
+            "cannot install repository Python test extras in WSL: "
+            + (result.stderr.strip() or f"pip exited {result.returncode}")
         )
-        return False
-    return True

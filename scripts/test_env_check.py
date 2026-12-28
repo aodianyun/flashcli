@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -56,6 +57,48 @@ def _wsl_profiles(kind: str, profiles: list[str]) -> list[str]:
     return native or ["gate"]
 
 
+def _parse_wsl_check_result(
+    kind: str, returncode: int, stdout: str, stderr: str
+) -> dict:
+    for line in reversed(stdout.splitlines()):
+        try:
+            payload = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(payload, dict) or "ok" not in payload:
+            continue
+        checks = payload.get("checks")
+        failed = [
+            item
+            for item in (checks if isinstance(checks, list) else [])
+            if isinstance(item, dict) and not item.get("ok")
+        ]
+        failed_requirements = [
+            str(item.get("requirement")) for item in failed if item.get("requirement")
+        ]
+        if failed:
+            output = "\n".join(
+                f"MISSING {str(item.get('requirement', '')):<18} {item.get('detail', '')}"
+                for item in failed
+            )
+        else:
+            output = ""
+            if not payload.get("ok") or returncode != 0:
+                output = (stdout + stderr).strip()
+        return {
+            "kind": kind,
+            "ok": bool(payload.get("ok")) and returncode == 0,
+            "output": output,
+            "failed_requirements": failed_requirements,
+        }
+    return {
+        "kind": kind,
+        "ok": returncode == 0,
+        "output": (stdout + stderr).strip(),
+        "failed_requirements": [],
+    }
+
+
 def _check_wsl_kind(
     kind: str, profiles: list[str], skip_gpu: bool, network: bool
 ) -> dict:
@@ -84,15 +127,16 @@ def _check_wsl_kind(
                     git_check.stderr.strip()
                     or f"resolved {git_root or 'no checkout'}, expected {root}"
                 ),
+                "failed_requirements": [],
             }
-        child_profiles = " ".join(_wsl_profiles(kind, profiles))
-        flags = " --platform linux"
+        child_profiles = " ".join(shlex.quote(name) for name in _wsl_profiles(kind, profiles))
+        flags = " --platform linux --json"
         if skip_gpu:
             flags += " --skip-gpu"
         if network:
             flags += " --network"
         command = (
-            f"cd {root} && FLASHCLI_TEST_WSL=1 python3 scripts/test_env_check.py "
+            f"cd {shlex.quote(root)} && FLASHCLI_TEST_WSL=1 python3 scripts/test_env_check.py "
             f"{child_profiles}{flags}"
         )
         proc = subprocess.run(
@@ -103,13 +147,16 @@ def _check_wsl_kind(
             errors="replace",
             timeout=600,
         )
+        return _parse_wsl_check_result(
+            kind, proc.returncode, proc.stdout, proc.stderr
+        )
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
         return {
             "kind": kind,
-            "ok": proc.returncode == 0,
-            "output": (proc.stdout + proc.stderr).strip(),
+            "ok": False,
+            "output": str(exc),
+            "failed_requirements": [],
         }
-    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
-        return {"kind": kind, "ok": False, "output": str(exc)}
     finally:
         if previous is None:
             os.environ.pop("FLASHCLI_WSL_DISTRO", None)

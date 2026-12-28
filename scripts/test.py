@@ -216,6 +216,7 @@ def _require_environment_evidence(args, data: dict) -> None:
         skip_gpu=bool(getattr(args, "skip_gpu", False)),
         with_wsl=with_wsl,
         network=False,
+        no_build=bool(getattr(args, "no_build", False)),
     )
     render_result(result)
     if not result["ok"]:

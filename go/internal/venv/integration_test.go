@@ -19,7 +19,16 @@ import (
 // uv backend and checks reuse.
 func TestUVVenvIntegration(t *testing.T) {
 	base := ""
-	for _, name := range []string{"python3.12", "python3", "python"} {
+	for _, name := range []string{
+		os.Getenv("FLASHCLI_PYTHON"),
+		"python3.12",
+		"python3",
+		"python",
+	} {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
 		if p, err := exec.LookPath(name); err == nil {
 			base = p
 			break

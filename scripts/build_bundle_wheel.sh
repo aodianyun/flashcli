@@ -10,7 +10,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:-$ROOT/dist/go}"
-PY_BIN="${PYTHON_BIN:-}"
+PY_BIN="${PYTHON_BIN:-${FLASHCLI_PYTHON:-}}"
 if [ -z "$PY_BIN" ]; then
   for candidate in python3 python; do
     if command -v "$candidate" >/dev/null 2>&1; then PY_BIN="$candidate"; break; fi

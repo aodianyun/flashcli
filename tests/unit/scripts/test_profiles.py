@@ -685,6 +685,35 @@ def test_ensure_test_wsl_reuses_a_dedicated_distro(monkeypatch) -> None:
     assert runner.ensure_test_wsl() == runner.TEST_WSL_DISTRO
 
 
+def test_configure_test_distro_reuses_ready_distro_without_restart(monkeypatch) -> None:
+    runner = _wsl_support()
+    calls: list[list[str]] = []
+
+    def fake_run(argv, env, **kwargs):
+        calls.append([str(item) for item in argv])
+        if any("printf configured" in item for item in argv):
+            return runner.StepResult(0, "configured\n", "", 0.1)
+        return runner.StepResult(0, "", "", 0.1)
+
+    monkeypatch.setattr(runner, "run_process", fake_run)
+    runner._configure_test_distro("wsl.exe", runner.TEST_WSL_DISTRO)
+    assert len(calls) == 1
+    assert not any("--terminate" in call for call in calls)
+
+    calls.clear()
+
+    def fake_missing(argv, env, **kwargs):
+        calls.append([str(item) for item in argv])
+        if any("printf configured" in item for item in argv):
+            return runner.StepResult(0, "missing\n", "", 0.1)
+        return runner.StepResult(0, "", "", 0.1)
+
+    monkeypatch.setattr(runner, "run_process", fake_missing)
+    runner._configure_test_distro("wsl.exe", runner.TEST_WSL_DISTRO)
+    assert any("--terminate" in call for call in calls)
+    assert any("systemd=true" in "".join(call) for call in calls)
+
+
 def test_ensure_test_wsl_rejects_missing_explicit_or_disabled_creation(monkeypatch) -> None:
     runner = _wsl_support()
     monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")

@@ -15,6 +15,13 @@ import zipfile
 from pathlib import Path
 
 
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except AttributeError:
+        pass
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
@@ -83,6 +90,9 @@ def _exercise_wsl_states(work: Path) -> None:
     state = {
         "distros": {"Ubuntu-24.04": "24.04", "Ubuntu-22.04": "22.04"},
         "unhealthy": set(),
+        "missing_extras": set(),
+        "missing_external": set(),
+        "repairs": 0,
         "imports": 0,
     }
     saved_env = {
@@ -108,11 +118,14 @@ def _exercise_wsl_states(work: Path) -> None:
     )
     saved = {name: getattr(wsl, name) for name in names}
     saved_workspace_prepare = wsl.prepare_wsl_workspace
+    saved_extras_repair = wsl.repair_wsl_test_extras
     saved_check = test_env_check._check_wsl_kind
     image = work / "template.tar"
 
     def fake_run(argv, env, **kwargs):
         argv = [str(item) for item in argv]
+        if any("printf configured" in item for item in argv):
+            return StepResult(0, "configured", "", 0.1)
         if argv[1:2] == ["--import"]:
             distro, target = argv[2], Path(argv[3])
             state["distros"][distro] = "24.04" if distro.endswith("24") else "22.04"
@@ -133,8 +146,28 @@ def _exercise_wsl_states(work: Path) -> None:
             name in state["distros"]
             and state["distros"][name] == expected
             and name not in state["unhealthy"]
+            and name not in state["missing_extras"]
+            and name not in state["missing_external"]
         )
-        return {"kind": kind, "ok": ok, "output": "" if ok else "missing or incomplete"}
+        failed_requirements: list[str] = []
+        if name in state["missing_extras"]:
+            output = "MISSING test_extras        Python test extras: uv: installed 0.13.13 is older than required 0.14.0"
+            failed_requirements = ["test_extras"]
+        elif name in state["missing_external"]:
+            output = "MISSING go                 go>=1.24 (not on PATH)"
+            failed_requirements = ["go"]
+        else:
+            output = "" if ok else "missing or incomplete"
+        return {
+            "kind": kind,
+            "ok": ok,
+            "output": output,
+            "failed_requirements": failed_requirements,
+        }
+
+    def fake_repair_extras(distro):
+        state["repairs"] += 1
+        state["missing_extras"].discard(distro)
 
     try:
         wsl._wsl_exe = lambda: "fake-wsl.exe"
@@ -144,6 +177,7 @@ def _exercise_wsl_states(work: Path) -> None:
         wsl._test_wsl_root = lambda: work / "wsl"
         wsl.run_process = fake_run
         wsl.prepare_wsl_workspace = lambda distro: None
+        wsl.repair_wsl_test_extras = fake_repair_extras
         test_env_check._check_wsl_kind = fake_check
 
         print("\n[env-selftest] WSL case 1: no environment")
@@ -168,29 +202,83 @@ def _exercise_wsl_states(work: Path) -> None:
             reused == wsl.TEST_WSL_DISTRO and state["imports"] == 0,
         )
 
-        print("\n[env-selftest] WSL case 3: existing but incomplete environment")
-        state["unhealthy"].add(wsl.TEST_WSL_DISTRO)
-        _expect("incomplete shared WSL check fails", not fake_check("gate", ["dev"], False, False)["ok"])
+        print("\n[env-selftest] WSL case 3: existing environment missing/outdated Python test extras")
+        state["imports"] = 0
+        state["repairs"] = 0
+        state["missing_extras"].add(wsl.TEST_WSL_DISTRO)
+        _expect("missing WSL test extras are detected", not fake_check("gate", ["dev"], False, False)["ok"])
         repaired = test_env_prepare.prepare_shared_wsl("gate", ["dev"])
         _expect(
-            "incomplete shared WSL is recreated and passes check",
+            "missing or outdated WSL test extras are repaired incrementally without recreation",
+            repaired == wsl.TEST_WSL_DISTRO
+            and state["repairs"] == 1
+            and state["imports"] == 0
+            and fake_check("gate", ["dev"], False, False)["ok"],
+        )
+
+        print("\n[env-selftest] WSL case 3b: non-repository prerequisite missing")
+        state["repairs"] = 0
+        state["imports"] = 0
+        state["missing_external"].add(wsl.TEST_WSL_DISTRO)
+        try:
+            test_env_prepare.prepare_shared_wsl("gate", ["dev"])
+        except RuntimeError as exc:
+            external_guidance = (
+                "non-repository prerequisites failed (go)" in str(exc)
+                and "--recreate alone does not provide them" in str(exc)
+            )
+        else:
+            external_guidance = False
+        _expect(
+            "external WSL prerequisite failure does not request a rebuild",
+            external_guidance and state["repairs"] == 0 and state["imports"] == 0,
+        )
+        state["missing_external"].discard(wsl.TEST_WSL_DISTRO)
+
+        print("\n[env-selftest] WSL case 4: existing but otherwise incomplete environment")
+        state["unhealthy"].add(wsl.TEST_WSL_DISTRO)
+        _expect("incomplete shared WSL check fails", not fake_check("gate", ["dev"], False, False)["ok"])
+        try:
+            test_env_prepare.prepare_shared_wsl("gate", ["dev"])
+        except RuntimeError as exc:
+            automatic_rebuild_refused = "never rebuilt automatically" in str(exc)
+        else:
+            automatic_rebuild_refused = False
+        _expect(
+            "incomplete shared WSL is not rebuilt without --recreate",
+            automatic_rebuild_refused and state["imports"] == 0,
+        )
+        repaired = test_env_prepare.prepare_shared_wsl("gate", ["dev"], recreate=True)
+        _expect(
+            "incomplete shared WSL is recreated only when explicitly requested",
             repaired == wsl.TEST_WSL_DISTRO
             and state["imports"] == 1
             and fake_check("gate", ["dev"], False, False)["ok"],
         )
 
-        print("\n[env-selftest] WSL case 4: incompatible existing environment")
+        print("\n[env-selftest] WSL case 5: incompatible existing environment")
         state["distros"][wsl.TEST_WSL_DISTRO] = "22.04"
         _expect("wrong-version shared WSL check fails", not fake_check("gate", ["dev"], False, False)["ok"])
-        repaired = test_env_prepare.prepare_shared_wsl("gate", ["dev"])
+        try:
+            test_env_prepare.prepare_shared_wsl("gate", ["dev"])
+        except RuntimeError:
+            wrong_version_refused = True
+        else:
+            wrong_version_refused = False
         _expect(
-            "wrong-version shared WSL is rebuilt and passes check",
+            "wrong-version shared WSL is not rebuilt without --recreate",
+            wrong_version_refused and state["imports"] == 1,
+        )
+        repaired = test_env_prepare.prepare_shared_wsl("gate", ["dev"], recreate=True)
+        _expect(
+            "wrong-version shared WSL is rebuilt only when explicitly requested",
             repaired == wsl.TEST_WSL_DISTRO
+            and state["imports"] == 2
             and state["distros"].get(wsl.TEST_WSL_DISTRO) == "24.04"
             and fake_check("gate", ["dev"], False, False)["ok"],
         )
 
-        print("\n[env-selftest] WSL case 5: explicit cleanup")
+        print("\n[env-selftest] WSL case 6: explicit cleanup")
         _expect("explicit WSL cleanup succeeds", wsl.cleanup_prepared_wsl("gate"))
         try:
             wsl.require_prepared_wsl("gate")
@@ -203,6 +291,7 @@ def _exercise_wsl_states(work: Path) -> None:
         for name, value in saved.items():
             setattr(wsl, name, value)
         wsl.prepare_wsl_workspace = saved_workspace_prepare
+        wsl.repair_wsl_test_extras = saved_extras_repair
         test_env_check._check_wsl_kind = saved_check
         for key, value in saved_env.items():
             if value is None:
@@ -278,15 +367,32 @@ def main(argv: list[str] | None = None) -> int:
             not check["ok"] and "SyntaxError" in check["detail"],
             str(check),
         )
+        try:
+            test_env_prepare.prepare_python_test_environment(
+                recreate=False, spec=str(wheel), modules=modules
+            )
+        except RuntimeError as exc:
+            automatic_rebuild_refused = "never rebuilt automatically" in str(exc)
+        else:
+            automatic_rebuild_refused = False
+        _expect("corrupted environment is not rebuilt automatically", automatic_rebuild_refused)
+        check = test_env_check.check_python_modules(env_root, modules)
+        _expect("corrupted environment remains unchanged without --recreate", not check["ok"], str(check))
         target, action = test_env_prepare.prepare_python_test_environment(
-            recreate=False, spec=str(wheel), modules=modules
+            recreate=True, spec=str(wheel), modules=modules
         )
-        _expect("corrupted environment is rebuilt", action == "prepared")
+        _expect("corrupted environment is rebuilt on explicit --recreate", action == "prepared")
         check = test_env_check.check_python_modules(env_root, modules)
         _expect("rebuilt environment passes real import check", check["ok"], str(check))
 
         print("\n[env-selftest] case 4: existing but incomplete environment")
-        removed = _run([str(target), "-m", "pip", "uninstall", "-y", "selftest-probe"], dict(os.environ))
+        uv = shutil.which("uv")
+        uninstall = (
+            [uv, "pip", "uninstall", "--python", str(target), "selftest-probe"]
+            if uv
+            else [str(target), "-m", "pip", "uninstall", "-y", "selftest-probe"]
+        )
+        removed = _run(uninstall, dict(os.environ))
         _expect("test fixture removes one required module", removed.returncode == 0)
         check = test_env_check.check_python_modules(env_root, modules)
         _expect("incomplete environment is detected", not check["ok"] and "selftest_probe" in check["missing"])
@@ -301,10 +407,19 @@ def main(argv: list[str] | None = None) -> int:
         target.unlink()
         check = test_env_check.check_python_modules(env_root, modules)
         _expect("broken interpreter is detected", not check["ok"] and "python-interpreter" in check["missing"])
+        try:
+            test_env_prepare.prepare_python_test_environment(
+                recreate=False, spec=str(wheel), modules=modules
+            )
+        except RuntimeError as exc:
+            automatic_rebuild_refused = "--recreate" in str(exc)
+        else:
+            automatic_rebuild_refused = False
+        _expect("broken interpreter is not rebuilt automatically", automatic_rebuild_refused)
         target, action = test_env_prepare.prepare_python_test_environment(
-            recreate=False, spec=str(wheel), modules=modules
+            recreate=True, spec=str(wheel), modules=modules
         )
-        _expect("broken environment is rebuilt", target.is_file() and action == "prepared")
+        _expect("broken environment is rebuilt on explicit --recreate", target.is_file() and action == "prepared")
         check = test_env_check.check_python_modules(env_root, modules)
         _expect("rebuilt environment passes check", check["ok"], str(check))
 

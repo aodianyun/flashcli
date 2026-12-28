@@ -80,6 +80,8 @@ def _cli_env(home: Path) -> dict[str, str]:
             "FLASHCLI_HOME": str(home / "home"),
             "UV_CACHE_DIR": str(_acceptance_cache() / "uv"),
             "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
+            "FLASHCLI_SETUP_PYTHON": sys.executable,
+            "FLASHCLI_PY312_BIN": sys.executable,
             "FLASHCLI_SKIP_CUDA_USERLAND": "1",
             "FLASHCLI_SKIP_WEIGHTS": "1",
             "FLASHCLI_NO_MIRROR": "1",
@@ -89,6 +91,9 @@ def _cli_env(home: Path) -> dict[str, str]:
             "PYTHONUNBUFFERED": "1",
         }
     )
+    prepared_uv = Path(sys.executable).with_name("uv.exe" if os.name == "nt" else "uv")
+    if prepared_uv.is_file():
+        env["FLASHCLI_UV_BIN"] = str(prepared_uv)
     env.pop("FLASHCLI_RUNTIME_ENV_KEY", None)
     return env
 
