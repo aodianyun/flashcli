@@ -905,6 +905,7 @@
             "git_bash",
             "cargo",
             "inno_setup",
+            "windows_install_smoke_vm",
             "go",
             "python",
             "python_index"

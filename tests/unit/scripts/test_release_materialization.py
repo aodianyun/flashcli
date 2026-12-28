@@ -190,6 +190,22 @@ def test_materialized_runner_binds_bundle_imports_to_archived_source(
         sys.path[:] = before
 
 
+def test_release_cache_defaults_to_checkout_dist_and_honors_override(
+    tmp_path: Path, monkeypatch
+) -> None:
+    session_module = _module("release_session")
+    monkeypatch.delenv("FLASHCLI_RELEASE_CACHE", raising=False)
+    repo = tmp_path / "repo"
+    assert session_module.default_cache_root(repo) == (
+        repo / "dist" / "release-cache"
+    ).resolve()
+    monkeypatch.setenv("FLASHCLI_RELEASE_CACHE", "custom-cache")
+    assert session_module.default_cache_root(repo) == (repo / "custom-cache").resolve()
+    absolute = tmp_path / "other-drive" / "cache"
+    monkeypatch.setenv("FLASHCLI_RELEASE_CACHE", str(absolute))
+    assert session_module.default_cache_root(repo) == absolute
+
+
 def test_formal_session_freezes_restores_and_compacts_failure_log(tmp_path: Path, monkeypatch) -> None:
     session_module = _module("release_session")
     artifacts = _module("release_artifacts")
@@ -227,6 +243,7 @@ def test_formal_session_freezes_restores_and_compacts_failure_log(tmp_path: Path
         session_module.elevation_state_path(repo)
     )
     assert first.environment_vars()["FLASHCLI_ELEVATION_WORKSPACE_ROOT"] == str(repo.resolve())
+    assert first.environment_vars()["FLASHCLI_WORKSPACE_ROOT"] == str(repo.resolve())
     assert first.run(["--fake"]) == 0
     assert not first.session.exists()
     store = artifacts.ArtifactStore(cache)

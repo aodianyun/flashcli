@@ -103,6 +103,181 @@ def test_network_preflight_probes_live_endpoints(monkeypatch: pytest.MonkeyPatch
     assert not ok and "hf-mirror" in detail and "503" in detail
 
 
+def test_windows_proxy_probe_merges_registry_and_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(
+        capabilities.urllib.request,
+        "getproxies_registry",
+        lambda: {
+            "http": "http://127.0.0.1:7890",
+            "https": "http://127.0.0.1:7890",
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(
+        capabilities.urllib.request,
+        "getproxies_environment",
+        lambda: {"no": "127.0.0.1,localhost,::1"},
+    )
+    proxies = capabilities._system_proxies()
+    assert proxies["http"] == "http://127.0.0.1:7890"
+    assert proxies["https"] == "http://127.0.0.1:7890"
+    assert proxies["no"] == "127.0.0.1,localhost,::1"
+
+    monkeypatch.setattr(
+        capabilities.urllib.request,
+        "getproxies_environment",
+        lambda: {"https": "http://env-proxy:8080", "no": "localhost"},
+    )
+    proxies = capabilities._system_proxies()
+    assert proxies["http"] == "http://127.0.0.1:7890"
+    assert proxies["https"] == "http://env-proxy:8080"
+
+    captured: dict[str, str] = {}
+
+    class FakeOpener:
+        def open(self, request, timeout=0):
+            captured["url"] = request.full_url
+            return self
+
+        def __enter__(self):
+            return SimpleNamespace(status=200)
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_build_opener(handler):
+        captured.update(handler.proxies)
+        return FakeOpener()
+
+    monkeypatch.setattr(capabilities.urllib.request, "build_opener", fake_build_opener)
+    ok, detail = capabilities._probe_url("https://github.com")
+    assert ok and detail == "HTTP 200"
+    assert captured["url"] == "https://github.com"
+    assert captured["http"] == "http://127.0.0.1:7890"
+    assert captured["https"] == "http://env-proxy:8080"
+
+
+def test_windows_install_smoke_vm_requires_env_and_local_checkpoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Windows")
+    monkeypatch.delenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM", raising=False)
+    monkeypatch.delenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT", raising=False)
+    monkeypatch.delenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT", raising=False)
+    ok, detail = capabilities._check_requirement("windows_install_smoke_vm")
+    assert not ok and "FLASHCLI_WINDOWS_INSTALL_SMOKE_VM" in detail
+
+    monkeypatch.setenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM", "FLASHTEST-VHD")
+    good = {
+        "ok": True,
+        "vm": "FLASHTEST-VHD",
+        "vm_found": True,
+        "state": "Off",
+        "checkpoints": ["clean-no-wsl-v3", "wsl-ready-logon"],
+        "required": ["clean-no-wsl-v3", "wsl-ready-logon"],
+        "missing": [],
+        "error": "",
+        "access_denied": False,
+    }
+    monkeypatch.setattr(
+        capabilities, "_run_vm_status_script", lambda vm, native, wsl: (good, "")
+    )
+    ok, detail = capabilities._check_requirement("windows_install_smoke_vm")
+    assert ok and "FLASHTEST-VHD" in detail and "wsl-ready-logon" in detail
+
+    missing = {
+        **good,
+        "ok": False,
+        "checkpoints": ["clean-no-wsl-v3"],
+        "missing": ["wsl-ready-logon"],
+        "error": "missing checkpoint(s): wsl-ready-logon",
+    }
+    monkeypatch.setattr(
+        capabilities, "_run_vm_status_script", lambda vm, native, wsl: (missing, "")
+    )
+    ok, detail = capabilities._check_requirement("windows_install_smoke_vm")
+    assert not ok and "wsl-ready-logon" in detail
+
+    denied = {
+        **good,
+        "ok": False,
+        "vm_found": False,
+        "error": "access denied",
+        "access_denied": True,
+    }
+    monkeypatch.setattr(
+        capabilities, "_run_vm_status_script", lambda vm, native, wsl: (denied, "")
+    )
+    monkeypatch.setattr(
+        capabilities, "_probe_vm_via_broker", lambda vm, native, wsl: (good, "")
+    )
+    ok, detail = capabilities._check_windows_install_smoke_vm()
+    assert ok and "read-only broker probe" in detail
+
+    monkeypatch.setattr(
+        capabilities,
+        "_probe_vm_via_broker",
+        lambda vm, native, wsl: (None, "approve the broker UAC"),
+    )
+    ok, detail = capabilities._check_windows_install_smoke_vm()
+    assert not ok and "approve the broker UAC" in detail
+
+    monkeypatch.setenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM", "bad; name")
+    ok, detail = capabilities._check_windows_install_smoke_vm()
+    assert not ok and "invalid VM/checkpoint name" in detail
+
+
+def test_windows_install_smoke_vm_discovery_uses_broker_after_access_denial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Windows")
+    monkeypatch.delenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT", raising=False)
+    monkeypatch.delenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT", raising=False)
+    denied = {
+        "ok": False,
+        "candidates": [],
+        "vms": [],
+        "required": [],
+        "error": "access denied",
+        "access_denied": True,
+    }
+    monkeypatch.setattr(
+        capabilities, "_run_vm_discovery_script", lambda native, wsl: (denied, "")
+    )
+    discovered = {
+        "ok": True,
+        "candidates": [
+            {
+                "name": "FLASHTEST-VHD",
+                "state": "Off",
+                "checkpoints": ["clean-no-wsl-v3", "wsl-ready-logon"],
+                "missing": [],
+            }
+        ],
+        "vms": [],
+        "required": ["clean-no-wsl-v3", "wsl-ready-logon"],
+        "error": "",
+        "access_denied": False,
+    }
+    seen: list[tuple[str, dict]] = []
+
+    def fake_submit(workflow, extra):
+        seen.append((workflow, extra))
+        return {"stdout": capabilities.json.dumps(discovered) + "\n"}, ""
+
+    monkeypatch.setattr(capabilities, "_submit_readonly_broker_workflow", fake_submit)
+    payload, error = capabilities.discover_clean_vms()
+    assert error == "" and payload == discovered
+    assert seen[0][0] == "hyperv-vm-discover"
+    assert seen[0][1]["parameters"] == {
+        "NativeCheckpoint": "clean-no-wsl-v3",
+        "WslCheckpoint": "wsl-ready-logon",
+    }
+
+
 def test_desktop_env_auto_mode_checks_disposable_base(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in (
         "FLASHCLI_DESKTOP_API_URL",

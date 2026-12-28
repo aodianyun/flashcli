@@ -26,6 +26,7 @@ from test_environment import (  # noqa: E402
     activate_if_prepared,
     probe_python_environment,
 )
+from workspace_paths import apply_saved_env  # noqa: E402
 
 
 NETWORK_REQUIREMENTS = {"network", "network_github", "python_index"}
@@ -239,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.with_wsl and host_os() != "windows":
         print("[env-check] --with-wsl is only valid on Windows", file=sys.stderr)
         return 2
+    apply_saved_env(os.environ)
     try:
         result = check_environment(
             args.profiles,

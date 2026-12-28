@@ -256,6 +256,190 @@ def test_wsl_check_parses_structured_failed_requirements() -> None:
     assert "uv: installed 0.13.13" in parsed["output"]
 
 
+def test_workspace_work_env_keeps_temp_and_caches_under_checkout(
+    tmp_path: Path, monkeypatch
+) -> None:
+    paths = _load("flashcli_workspace_paths", "workspace_paths.py")
+    for key in (
+        "FLASHCLI_TEST_TMP",
+        "GOCACHE",
+        "GOTMPDIR",
+        "UV_CACHE_DIR",
+        "FLASHCLI_WORKSPACE_ROOT",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv("FLASHCLI_RELEASE_CACHE", raising=False)
+    assert paths.release_cache_root(tmp_path / "repo") == (
+        tmp_path / "repo" / "dist" / "release-cache"
+    ).resolve()
+    monkeypatch.setenv("FLASHCLI_RELEASE_CACHE", "custom-cache")
+    assert paths.release_cache_root(tmp_path / "repo") == (
+        tmp_path / "repo" / "custom-cache"
+    ).resolve()
+    monkeypatch.delenv("FLASHCLI_RELEASE_CACHE", raising=False)
+
+    env = {"TEMP": "system-temp", "TMP": "system-temp", "GOCACHE": "explicit-go"}
+    paths.apply_work_env(env, tmp_path / "repo")
+    tmp = (tmp_path / "repo-test-tmp").resolve()
+    assert paths.temp_root(tmp_path / "repo") == tmp
+    monkeypatch.setenv("FLASHCLI_WORKSPACE_ROOT", str(tmp_path / "outer-repo"))
+    assert paths.temp_root() == (tmp_path / "outer-repo-test-tmp").resolve()
+    assert paths.temp_root(tmp_path / "inner" / "source") == (
+        tmp_path / "outer-repo-test-tmp"
+    ).resolve()
+    monkeypatch.delenv("FLASHCLI_WORKSPACE_ROOT")
+    assert env["TEMP"] == str(tmp) and env["TMP"] == str(tmp)
+    assert tmp.is_dir() and (tmp / "go").is_dir()
+    assert env["GOTMPDIR"] == str(tmp / "go")
+    assert env["GOCACHE"] == "explicit-go"
+    assert env["UV_CACHE_DIR"] == str(
+        (tmp_path / "repo" / "dist" / "cache" / "uv").resolve()
+    )
+
+    override = tmp_path / "other-drive" / "tmp"
+    monkeypatch.setenv("FLASHCLI_TEST_TMP", str(override))
+    assert paths.temp_root(tmp_path / "repo") == override
+    env = {}
+    paths.apply_work_env(env, tmp_path / "repo")
+    assert env["TEMP"] == str(override) and override.is_dir()
+
+
+def test_env_prepare_persists_and_validates_clean_vm_selection(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    prepare = _prepare_module("flashcli_env_prepare_vm")
+    paths = _load("flashcli_workspace_paths_saved", "workspace_paths.py")
+    monkeypatch.setenv("FLASHCLI_WORKSPACE_ROOT", str(tmp_path / "repo"))
+    monkeypatch.setenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM", "FLASHTEST-VHD")
+    monkeypatch.delenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT", raising=False)
+    monkeypatch.delenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT", raising=False)
+    monkeypatch.setattr(prepare, "host_os", lambda: "windows")
+    monkeypatch.setattr(
+        prepare,
+        "requirements_for",
+        lambda profiles, **kwargs: ("windows", ["windows_install_smoke_vm"], []),
+    )
+    import support.capabilities as capabilities
+
+    monkeypatch.setattr(
+        capabilities,
+        "evaluate_requirements",
+        lambda requirements: [
+            {
+                "requirement": "windows_install_smoke_vm",
+                "ok": False,
+                "detail": "FLASHCLI_WINDOWS_INSTALL_SMOKE_VM (not set)",
+                "seconds": 0.01,
+            }
+        ],
+    )
+    assert prepare.main(["install_smoke"]) == 1
+    output = capsys.readouterr()
+    assert "clean-VM resource is not ready" in output.err
+    assert "FLASHCLI_WINDOWS_INSTALL_SMOKE_VM" in output.err
+    monkeypatch.setattr(
+        capabilities,
+        "evaluate_requirements",
+        lambda requirements: [
+            {
+                "requirement": "windows_install_smoke_vm",
+                "ok": True,
+                "detail": "VM FLASHTEST-VHD (Off); checkpoints clean-no-wsl-v3, wsl-ready-logon",
+                "seconds": 0.01,
+            }
+        ],
+    )
+    assert prepare.main(["install_smoke"]) == 0
+    output = capsys.readouterr()
+    assert "clean-VM resource: VM FLASHTEST-VHD" in output.out
+    assert "saved harness environment" in output.out
+    saved = paths.load_saved_env()
+    assert saved == {"FLASHCLI_WINDOWS_INSTALL_SMOKE_VM": "FLASHTEST-VHD"}
+    assert paths.harness_config_path() == (
+        tmp_path / "repo" / "dist" / "cache" / "test-harness.json"
+    ).resolve()
+
+    # A later shell with no exported variable picks up the saved selection.
+    monkeypatch.delenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM")
+    env: dict[str, str] = {}
+    paths.apply_saved_env(env)
+    assert env["FLASHCLI_WINDOWS_INSTALL_SMOKE_VM"] == "FLASHTEST-VHD"
+    explicit = {"FLASHCLI_WINDOWS_INSTALL_SMOKE_VM": "OTHER-VM"}
+    paths.apply_saved_env(explicit)
+    assert explicit["FLASHCLI_WINDOWS_INSTALL_SMOKE_VM"] == "OTHER-VM"
+
+
+def test_env_prepare_auto_selects_unique_clean_vm_or_requires_choice(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    prepare = _prepare_module("flashcli_env_prepare_vm_discover")
+    paths = _load("flashcli_workspace_paths_saved_discover", "workspace_paths.py")
+    monkeypatch.setenv("FLASHCLI_WORKSPACE_ROOT", str(tmp_path / "repo"))
+    monkeypatch.setenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM", "")
+    monkeypatch.setattr(prepare, "host_os", lambda: "windows")
+    monkeypatch.setattr(
+        prepare,
+        "requirements_for",
+        lambda profiles, **kwargs: ("windows", ["windows_install_smoke_vm"], []),
+    )
+    import support.capabilities as capabilities
+
+    monkeypatch.setattr(
+        capabilities,
+        "evaluate_requirements",
+        lambda requirements: [
+            {
+                "requirement": "windows_install_smoke_vm",
+                "ok": True,
+                "detail": "VM FLASHTEST-VHD (Off); checkpoints clean-no-wsl-v3, wsl-ready-logon",
+                "seconds": 0.01,
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        capabilities,
+        "discover_clean_vms",
+        lambda native=None, wsl=None: (
+            {
+                "ok": True,
+                "candidates": [{"name": "FLASHTEST-VHD"}],
+                "vms": [{"name": "FLASHTEST-VHD"}],
+            },
+            "",
+        ),
+    )
+    assert prepare.main(["install_smoke"]) == 0
+    output = capsys.readouterr()
+    assert "auto-selected clean Hyper-V VM: FLASHTEST-VHD" in output.out
+    assert prepare.os.environ["FLASHCLI_WINDOWS_INSTALL_SMOKE_VM"] == "FLASHTEST-VHD"
+    assert paths.load_saved_env()["FLASHCLI_WINDOWS_INSTALL_SMOKE_VM"] == "FLASHTEST-VHD"
+
+    # An ambiguous discovery requires an explicit choice; the flag is persisted.
+    paths.harness_config_path().unlink(missing_ok=True)
+    monkeypatch.setenv("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM", "")
+    monkeypatch.setattr(
+        capabilities,
+        "discover_clean_vms",
+        lambda native=None, wsl=None: (
+            {
+                "ok": True,
+                "candidates": [{"name": "VM-A"}, {"name": "VM-B"}],
+                "vms": [{"name": "VM-A"}, {"name": "VM-B"}],
+            },
+            "",
+        ),
+    )
+    assert prepare.main(["install_smoke"]) == 1
+    output = capsys.readouterr()
+    assert "multiple clean Hyper-V VMs" in output.err
+    assert "--windows-install-smoke-vm" in output.err
+    assert prepare.main(["install_smoke", "--windows-install-smoke-vm", "VM-B"]) == 0
+    output = capsys.readouterr()
+    assert "clean-VM resource: VM FLASHTEST-VHD" in output.out
+    assert prepare.os.environ["FLASHCLI_WINDOWS_INSTALL_SMOKE_VM"] == "VM-B"
+    assert paths.load_saved_env()["FLASHCLI_WINDOWS_INSTALL_SMOKE_VM"] == "VM-B"
+
+
 def test_env_requirements_resolve_composed_release_for_one_host() -> None:
     requirements = _load("flashcli_env_requirements", "test_env_requirements.py")
     platform, values, variants = requirements.requirements_for(

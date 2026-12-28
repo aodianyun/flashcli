@@ -291,6 +291,7 @@ def test_install_smoke_variants_build_and_smoke_real_packages() -> None:
         "windows-installer-native-smoke"
     ) < windows_names.index("windows-installer-wsl-smoke")
     assert "requires" not in windows_by_name["windows-package-build"]
+    assert "windows_install_smoke_vm" in variants["windows"]["requires"]
     for name in ("windows-installer-native-smoke", "windows-installer-wsl-smoke"):
         installer_step = windows_by_name[name]
         assert installer_step["requires"] == ["admin"]

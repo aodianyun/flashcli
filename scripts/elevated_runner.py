@@ -101,6 +101,14 @@ WORKER_ENV_KEYS = {
     "FLASHCLI_TEST_STRICT",
     "FLASHCLI_RELEASE_INNER",
     "FLASHCLI_RELEASE_ENVIRONMENT_DIGEST",
+    "FLASHCLI_TEST_TMP",
+    "FLASHCLI_WORKSPACE_ROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "GOCACHE",
+    "GOTMPDIR",
+    "UV_CACHE_DIR",
     "FLASHCLI_USE_MIRROR",
     "FLASHCLI_DESKTOP_API_URL",
     "FLASHCLI_DESKTOP_WSL_DISTRO",
@@ -452,6 +460,46 @@ def _validate_workflow_request(payload: dict) -> dict:
             params,
         )
         resources = ("vm:FLASHTEST-VHD",)
+    elif workflow in {"hyperv-vm-status", "hyperv-vm-discover"}:
+        params = payload.get("parameters") or {}
+        if not isinstance(params, dict):
+            raise ValueError("Hyper-V status parameters must be an object")
+        allowed = {"VMName", "NativeCheckpoint", "WslCheckpoint"}
+        if workflow == "hyperv-vm-discover":
+            allowed.discard("VMName")
+        unknown = set(params) - allowed
+        if unknown:
+            raise ValueError(f"unsupported Hyper-V status parameters: {sorted(unknown)}")
+        normalized: dict[str, str] = {}
+        defaults = (
+            (("VMName", ""),)
+            if workflow == "hyperv-vm-status"
+            else ()
+        )
+        for key, default in (
+            *defaults,
+            ("NativeCheckpoint", "clean-no-wsl-v3"),
+            ("WslCheckpoint", "wsl-ready-logon"),
+        ):
+            value = params.get(key, default)
+            if not isinstance(value, str) or not VM_CHECKPOINT.fullmatch(value):
+                raise ValueError(f"invalid VM/checkpoint name for {key}")
+            normalized[key] = value
+        script = (
+            "Get-VMStatus.ps1"
+            if workflow == "hyperv-vm-status"
+            else "Find-CleanVMs.ps1"
+        )
+        argv = _powershell_script(
+            source,
+            f"tests/release/windows-vm/scripts/{script}",
+            normalized,
+        )
+        resources = (
+            (f"vm:{normalized['VMName']}",)
+            if workflow == "hyperv-vm-status"
+            else ("vm:hyperv-discovery",)
+        )
     elif workflow == "hyperv-vm-acceptance":
         script = str(payload.get("script") or "")
         params = payload.get("parameters") or {}
@@ -1041,6 +1089,7 @@ def submit_workflow(
     timeout_s: float = 1800,
     follow: bool = True,
     extra: dict | None = None,
+    quiet: bool = False,
 ) -> dict:
     if is_admin() or os.environ.get(ADMIN_SESSION_ENV):
         raise BrokerError("nested elevation is forbidden")
@@ -1111,11 +1160,12 @@ def submit_workflow(
             sys.stderr.buffer.write(stderr[offsets[1] :])
             sys.stderr.buffer.flush()
     mode = "reused" if reused else "started"
-    print(
-        f"[elevated] workflow {workflow} via broker {result.get('worker_pid')} ({mode}); "
-        f"request {request_id}; exit {result.get('exit_code')}",
-        flush=True,
-    )
+    if not quiet:
+        print(
+            f"[elevated] workflow {workflow} via broker {result.get('worker_pid')} ({mode}); "
+            f"request {request_id}; exit {result.get('exit_code')}",
+            flush=True,
+        )
     return {
         **result,
         "stdout": stdout.decode("utf-8", "replace"),
@@ -1149,7 +1199,8 @@ def main() -> int:
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--workflow", choices=(
         "windows-installer-smoke", "windows-installer-package", "cli-install-smoke-windows",
-        "hyperv-vm-acceptance", "hyperv-checkpoint-manage",
+        "hyperv-vm-acceptance", "hyperv-checkpoint-manage", "hyperv-vm-status",
+        "hyperv-vm-discover",
     ))
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--payload-json", default="{}")

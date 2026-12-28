@@ -17,6 +17,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from release_session import default_cache_root  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+
 API_ROOT = "https://gitee.com/api/v5/repos"
 HOST_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)\.(\d{8})$")
 DEFAULT_QUOTA = 1024 * 1024 * 1024
@@ -475,22 +482,7 @@ def apply_retention(
         if expected_assets[current_tag] != staged:
             raise PolicyError("GitHub release asset sizes/hashes differ from the staged release")
     if verify_cache_path is None:
-        cache_override = os.environ.get("FLASHCLI_RELEASE_CACHE", "").strip()
-        if cache_override:
-            cache_root = Path(cache_override).expanduser()
-        elif os.name == "nt":
-            cache_root = (
-                Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-                / "flashcli"
-                / "release-cache"
-            )
-        else:
-            cache_root = (
-                Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-                / "flashcli"
-                / "release-cache"
-            )
-        verify_cache_path = cache_root / "gitee-verification.json"
+        verify_cache_path = default_cache_root(ROOT) / "gitee-verification.json"
     cache = _load_verification_cache(verify_cache_path)
 
     # Retrying a partially uploaded current version must prove every existing
