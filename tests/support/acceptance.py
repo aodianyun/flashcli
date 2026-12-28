@@ -6,7 +6,6 @@ import json
 import os
 import platform
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -16,6 +15,7 @@ import urllib.request
 from pathlib import Path
 
 from support.paths import CONFORMANCE_FIXTURES
+from support.processes import run_managed_command
 
 FIXTURES = CONFORMANCE_FIXTURES
 
@@ -53,50 +53,19 @@ def prepare_bundle(name: str, home: Path) -> Path:
     return dest
 
 
-def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
-    if proc.poll() is not None:
-        return
-    try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-            )
-        else:
-            os.killpg(proc.pid, signal.SIGKILL)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    try:
-        proc.wait(timeout=15)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=15)
-
-
 def run_cli(binary: Path, env: dict[str, str], *args: str, timeout: int = 600, input: str | None = None):
     command = [str(binary), *args]
-    proc = subprocess.Popen(
+    return run_managed_command(
         command,
+        timeout=timeout,
+        input_text=input,
         env=env,
-        stdin=subprocess.PIPE if input is not None else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
-        start_new_session=os.name != "nt",
     )
-    try:
-        stdout, stderr = proc.communicate(input=input, timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        _kill_process_tree(proc)
-        stdout, stderr = proc.communicate()
-        raise subprocess.TimeoutExpired(
-            command, timeout, output=stdout, stderr=stderr
-        ) from exc
-    return subprocess.CompletedProcess(command, int(proc.returncode), stdout, stderr)
 
 
 def free_port() -> int:

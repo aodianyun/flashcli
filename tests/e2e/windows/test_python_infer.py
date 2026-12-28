@@ -16,6 +16,7 @@ import pytest
 from support.acceptance import free_port, run_cli, wait_json
 from support.capabilities import python_index_url
 from support.paths import ROOT
+from support.processes import start_managed_process, stop_process_tree
 
 
 def _arch_segment() -> str:
@@ -184,23 +185,6 @@ def _write_bundle(root: Path, marker: Path) -> Path:
     return root
 
 
-def _kill_tree(proc: subprocess.Popen[str]) -> None:
-    if proc.poll() is not None:
-        return
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-            capture_output=True,
-            timeout=30,
-        )
-    else:
-        proc.terminate()
-    try:
-        proc.wait(timeout=15)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-
-
 @pytest.fixture(scope="session")
 def windows_bundle(windows_acceptance_home: Path) -> tuple[Path, Path]:
     # Stable bundle path so its runtime venv key is reusable across runs; the
@@ -268,7 +252,7 @@ def test_windows_python_bundle_serve(
     port = free_port()
     log_path = tmp_path / "serve.log"
     with log_path.open("w", encoding="utf-8") as log:
-        serve = subprocess.Popen(
+        serve = start_managed_process(
             [
                 str(windows_flashcli),
                 "serve",
@@ -294,7 +278,7 @@ def test_windows_python_bundle_serve(
                 )
             assert health.get("status") == "ok", health
         finally:
-            _kill_tree(serve)
+            stop_process_tree(serve, timeout=15)
 
 
 def test_windows_native_exec_lane_fails_closed(

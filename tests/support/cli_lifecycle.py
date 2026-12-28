@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Iterator
 
 from support.paths import ROOT
+from support.processes import run_managed_command
 from support.windows_isolation import (
     WINDOWS_ISOLATION_DEFAULTS,
     windows_powershell_module_path,
@@ -265,16 +266,17 @@ class Lifecycle:
         input: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         cmd = [*self._drop_prefix, *argv]
-        return subprocess.run(
+        return run_managed_command(
             cmd,
+            timeout=timeout,
+            input_text=input,
             cwd=str(cwd or self.work),
             env=self.env(extra_env),
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
-            input=input,
         )
 
     def install(
