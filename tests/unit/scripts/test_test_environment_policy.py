@@ -182,6 +182,16 @@ def test_windows_e2e_reuses_cache_and_cleans_derived_state() -> None:
     assert "shutil.rmtree(stale" in text
 
 
+def test_wsl_template_sanitizer_preserves_rust_before_removing_homes() -> None:
+    text = _read("scripts/test_wsl_support.py")
+    move_cargo = text.index('mv \\"$home/.cargo\\" /root/.cargo')
+    move_rustup = text.index('mv \\"$home/.rustup\\" /root/.rustup')
+    erase_homes = text.index("find /home -mindepth 1 -maxdepth 1 -exec rm -rf")
+    assert move_cargo < erase_homes
+    assert move_rustup < erase_homes
+    assert "rm -f /root/.cargo/credentials /root/.cargo/credentials.toml" in text
+
+
 def test_scheduler_acceptance_defaults_to_cache_root() -> None:
     text = _read("tests/e2e/scheduler/scheduler_public.py")
     # WSL /mnt is 9p; large runtime venv walks must stay on the distro ext4.

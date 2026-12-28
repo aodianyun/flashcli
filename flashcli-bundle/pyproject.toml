@@ -29,6 +29,9 @@ test = [
     # a StarletteDeprecationWarning on import. Direct protocol tests still use httpx.
     "httpx2>=2.18",
     "numpy>=1.24",
+    # The prepared test environment supplies uv to acceptance tests. It stays a
+    # test-only tool and is never a runtime dependency of the protocol package.
+    "uv>=0.14",
 ]
 
 [tool.setuptools.packages.find]

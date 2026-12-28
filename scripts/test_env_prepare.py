@@ -34,9 +34,18 @@ from test_environment import (  # noqa: E402
 )
 
 
-def _run(argv: list[str], *, cwd: Path = ROOT) -> None:
+COMMAND_TIMEOUT_S = 900
+
+
+def _run(argv: list[str], *, cwd: Path = ROOT, timeout: float = COMMAND_TIMEOUT_S) -> None:
     print("[env-prepare] $", " ".join(argv), flush=True)
-    subprocess.run(argv, cwd=cwd, check=True)
+    try:
+        subprocess.run(argv, cwd=cwd, check=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"environment preparation command timed out after {timeout:.0f}s: "
+            + " ".join(argv)
+        ) from exc
 
 
 def prepare_python_test_environment(
@@ -45,12 +54,15 @@ def prepare_python_test_environment(
     dry_run: bool = False,
     spec: str | None = None,
     modules: tuple[str, ...] = TEST_EXTRAS_MODULES,
+    minimum_versions: dict[str, str] | None = None,
 ) -> tuple[Path, str]:
     """Create a dedicated venv and install declared repository test extras."""
     root = environment_root()
     target_python = environment_python(root)
     uv = shutil.which("uv")
-    probe = probe_python_environment(target_python, modules)
+    probe = probe_python_environment(
+        target_python, modules, minimum_versions=minimum_versions
+    )
     if target_python.is_file() and not recreate and probe.ok:
         print(f"[env-prepare] dedicated test environment already complete; skip: {root}")
         return target_python, "skipped"
@@ -94,41 +106,52 @@ def prepare_python_test_environment(
         else:
             _run(argv)
 
-    interpreter_missing = not target_python.is_file()
-    rebuilt = recreate or interpreter_missing or (
-        target_python.is_file() and not probe.interpreter_ok
-    )
-    if rebuilt:
+    if recreate:
         create(True)
+    elif not root.exists():
+        create(False)
+    elif not target_python.is_file() or not probe.interpreter_ok:
+        raise RuntimeError(
+            f"existing test environment interpreter is unhealthy: {root}; "
+            "rerun with --recreate to rebuild it explicitly"
+        )
     if dry_run:
         install()
         return target_python, "planned"
 
-    install(fresh=rebuilt)
-    post_install = probe_python_environment(target_python, modules)
-    if not post_install.ok and not recreate:
-        print(
-            "[env-prepare] existing environment is still unhealthy after installation; "
-            f"rebuilding: {post_install.detail}",
-            flush=True,
-        )
-        create(True)
-        install(fresh=True)
-        post_install = probe_python_environment(target_python, modules)
+    install(fresh=recreate)
+    post_install = probe_python_environment(
+        target_python, modules, minimum_versions=minimum_versions
+    )
     if not post_install.ok:
         raise RuntimeError(
             "dedicated test environment is still incomplete after preparation: "
             + post_install.detail
+            + ("; existing environments are never rebuilt automatically"
+               if not recreate
+               else "")
         )
     return target_python, "prepared"
+
+
+def _failed_requirements(checked: dict) -> set[str]:
+    raw = checked.get("failed_requirements")
+    if isinstance(raw, (list, tuple, set)):
+        return {str(item) for item in raw}
+    output = str(checked.get("output", ""))
+    found: set[str] = set()
+    if "test_extras" in output:
+        found.add("test_extras")
+    return found
 
 
 def prepare_shared_wsl(
     kind: str, profiles: list[str], *, recreate: bool = False, dry_run: bool = False
 ) -> str:
-    """Reuse a healthy shared WSL environment or recreate an incomplete one."""
+    """Reuse, incrementally repair, or only then recreate a shared WSL environment."""
     if dry_run:
-        print(f"[env-prepare] would prepare shared WSL environment: {kind}")
+        verb = "recreate" if recreate else "prepare"
+        print(f"[env-prepare] would {verb} shared WSL environment: {kind}")
         return kind
     from test_env_check import _check_wsl_kind  # noqa: PLC0415
     from test_wsl_support import (  # noqa: PLC0415
@@ -136,6 +159,7 @@ def prepare_shared_wsl(
         ensure_package_wsl,
         ensure_test_wsl,
         prepare_wsl_workspace,
+        repair_wsl_test_extras,
     )
 
     previous_reset = os.environ.get("FLASHCLI_TEST_WSL_RESET")
@@ -147,29 +171,55 @@ def prepare_shared_wsl(
             os.environ.pop("FLASHCLI_TEST_WSL_RESET", None)
         return ensure_package_wsl() if kind == "package" else ensure_test_wsl()
 
+    def prepare_and_check(distro: str) -> dict:
+        prepare_wsl_workspace(distro)
+        checked = _check_wsl_kind(kind, profiles, False, False)
+        if not checked["ok"] and "test_extras" in _failed_requirements(checked):
+            print(
+                f"[env-prepare] shared WSL environment {kind!r} is missing or has "
+                "outdated repository Python test extras; repairing incrementally",
+                flush=True,
+            )
+            repair_wsl_test_extras(distro)
+            checked = _check_wsl_kind(kind, profiles, False, False)
+        return checked
+
+    def failure(phase: str, checked: dict) -> RuntimeError:
+        output = checked.get("output", "") or "unknown failure"
+        message = (
+            f"shared WSL environment {kind!r} is still incomplete after {phase}: "
+            + output
+        )
+        if recreate:
+            return RuntimeError(message)
+        failed = _failed_requirements(checked)
+        non_repository = sorted(failed - {"test_extras"})
+        message += "; existing environments are never rebuilt automatically"
+        if non_repository:
+            message += (
+                "; non-repository prerequisites failed ("
+                + ", ".join(non_repository)
+                + "): fix them with their standard installers; "
+                "--recreate alone does not provide them"
+            )
+        else:
+            message += "; rerun with --recreate only for an explicit rebuild"
+        return RuntimeError(message)
+
     try:
         if recreate:
             cleanup_prepared_wsl(kind)
-        distro = ensure_with_reset(recreate)
-        prepare_wsl_workspace(distro)
-        checked = _check_wsl_kind(kind, profiles, False, False)
-        if checked["ok"]:
+            distro = ensure_with_reset(True)
+            checked = prepare_and_check(distro)
+            if not checked["ok"]:
+                raise failure("explicit recreation", checked)
             return distro
 
-        print(
-            f"[env-prepare] shared WSL environment {kind!r} is incomplete; recreating from prepared source",
-            flush=True,
-        )
-        cleanup_prepared_wsl(kind)
-        distro = ensure_with_reset(True)
-        prepare_wsl_workspace(distro)
-        checked = _check_wsl_kind(kind, profiles, False, False)
-        if not checked["ok"]:
-            raise RuntimeError(
-                f"shared WSL environment {kind!r} is still incomplete after recreation: "
-                + checked.get("output", "")
-            )
-        return distro
+        distro = ensure_with_reset(False)
+        checked = prepare_and_check(distro)
+        if checked["ok"]:
+            return distro
+        raise failure("incremental repair", checked)
     finally:
         if previous_reset is None:
             os.environ.pop("FLASHCLI_TEST_WSL_RESET", None)
@@ -190,7 +240,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--recreate",
         action="store_true",
-        help="replace the dedicated test virtual environment before installing dependencies",
+        help=(
+            "explicitly replace the dedicated test venv and every selected shared "
+            "WSL environment before installing dependencies"
+        ),
+    )
+    parser.add_argument(
+        "--recreate-venv",
+        action="store_true",
+        help="explicitly replace only the dedicated test virtual environment",
+    )
+    parser.add_argument(
+        "--recreate-wsl",
+        action="append",
+        choices=("gate", "package", "all"),
+        default=[],
+        metavar="KIND",
+        help=(
+            "explicitly rebuild one selected shared WSL environment "
+            "(gate, package, or all); repeatable"
+        ),
     )
     parser.add_argument(
         "--with-wsl",
@@ -203,6 +272,10 @@ def main(argv: list[str] | None = None) -> int:
         help="explicitly remove the dedicated test venv and selected shared WSL environment(s)",
     )
     args = parser.parse_args(argv)
+    if args.recreate and (args.recreate_venv or args.recreate_wsl):
+        parser.error("--recreate cannot be combined with --recreate-venv/--recreate-wsl")
+    if args.clean and (args.recreate or args.recreate_venv or args.recreate_wsl):
+        parser.error("--clean cannot be combined with recreate options")
     include_wsl = args.with_wsl or (
         bool(args.profiles) and host_os() == "windows" and "release" in args.profiles
     )
@@ -218,6 +291,30 @@ def main(argv: list[str] | None = None) -> int:
                 kinds.append("package")
             if any(name != "install_smoke" for name in args.profiles):
                 kinds.append("gate")
+    if args.recreate_wsl and not include_wsl:
+        print(
+            "[env-prepare] --recreate-wsl requires --with-wsl "
+            "(or a release profile on Windows)",
+            file=sys.stderr,
+        )
+        return 2
+    recreate_venv = args.recreate or args.recreate_venv
+    recreate_kinds: set[str] = set()
+    if include_wsl:
+        if args.recreate:
+            recreate_kinds = set(kinds)
+        elif "all" in args.recreate_wsl:
+            recreate_kinds = set(kinds)
+        else:
+            recreate_kinds = set(args.recreate_wsl)
+        unavailable = recreate_kinds - set(kinds)
+        if unavailable:
+            print(
+                "[env-prepare] --recreate-wsl requested environment(s) not selected "
+                "by these profiles: " + ", ".join(sorted(unavailable)),
+                file=sys.stderr,
+            )
+            return 2
 
     if args.clean:
         root = environment_root()
@@ -256,9 +353,9 @@ def main(argv: list[str] | None = None) -> int:
     if "test_extras" in requirements:
         try:
             target_python, _action = prepare_python_test_environment(
-                recreate=args.recreate, dry_run=args.dry_run
+                recreate=recreate_venv, dry_run=args.dry_run
             )
-        except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"[env-prepare] Python test dependency installation failed: {exc}", file=sys.stderr)
             return 1
         print(f"[env-prepare] dedicated test interpreter: {target_python}")
@@ -266,12 +363,19 @@ def main(argv: list[str] | None = None) -> int:
     if include_wsl:
         if args.dry_run:
             for kind in kinds:
-                prepare_shared_wsl(kind, args.profiles, dry_run=True)
+                prepare_shared_wsl(
+                    kind,
+                    args.profiles,
+                    recreate=kind in recreate_kinds,
+                    dry_run=True,
+                )
         else:
             for kind in kinds:
                 try:
                     distro = prepare_shared_wsl(
-                        kind, args.profiles, recreate=args.recreate
+                        kind,
+                        args.profiles,
+                        recreate=kind in recreate_kinds,
                     )
                 except Exception as exc:  # noqa: BLE001 - report the preparation failure
                     print(f"[env-prepare] WSL environment {kind!r} failed: {exc}", file=sys.stderr)

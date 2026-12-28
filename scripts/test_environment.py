@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,9 +23,23 @@ TEST_EXTRAS_MODULES = (
     "httpx2",
     "websockets",
     "multipart",
+    "uv",
 )
+TEST_EXTRAS_MINIMUM_VERSIONS = {"uv": "0.14.0"}
 
 _MODULE_PROBE_MARKER = "FLASHCLI_TEST_ENV_PROBE:"
+
+
+def _version_at_least(installed: str, minimum: str) -> bool:
+    def parts(raw: str) -> tuple[int, int, int] | None:
+        match = re.match(r"\s*(\d+)\.(\d+)(?:\.(\d+))?", raw)
+        if not match:
+            return None
+        return tuple(int(part or 0) for part in match.groups())  # type: ignore[return-value]
+
+    installed_parts = parts(installed)
+    minimum_parts = parts(minimum)
+    return bool(installed_parts and minimum_parts and installed_parts >= minimum_parts)
 
 
 @dataclass(frozen=True)
@@ -36,6 +51,7 @@ class TestEnvironmentProbe:
     pytest_runtime_error: str = ""
     source_ok: bool | None = None
     imported_source: str = ""
+    version_errors: tuple[tuple[str, str], ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -43,6 +59,7 @@ class TestEnvironmentProbe:
             self.interpreter_ok
             and not self.import_errors
             and not self.pytest_runtime_error
+            and not self.version_errors
             and self.source_ok is not False
         )
 
@@ -53,6 +70,7 @@ class TestEnvironmentProbe:
             return ["python-interpreter", *modules]
         if self.pytest_runtime_error and "pytest" not in modules:
             modules.append("pytest-runtime")
+        modules.extend(name for name, _reason in self.version_errors if name not in modules)
         return modules
 
     @property
@@ -63,6 +81,7 @@ class TestEnvironmentProbe:
         parts = [f"{name}: {reason}" for name, reason in self.import_errors]
         if self.pytest_runtime_error:
             parts.append(f"pytest runtime: {self.pytest_runtime_error}")
+        parts.extend(f"{name}: {reason}" for name, reason in self.version_errors)
         if self.source_ok is False:
             parts.append(
                 "flashcli_bundle imported from "
@@ -90,17 +109,28 @@ def probe_python_environment(
     *,
     repository_root: Path | None = ROOT,
     timeout: float = 60,
+    minimum_versions: dict[str, str] | None = None,
 ) -> TestEnvironmentProbe:
     """Import required modules and execute the test runner in one interpreter.
 
     Importing compiles source modules, so truncated or NUL-filled installed
     files fail closed. Repository checks also require ``flashcli_bundle`` to
-    resolve from this checkout rather than a stale editable path.
+    resolve from this checkout rather than a stale editable path. Installed
+    distribution versions required by the repository test extra are checked
+    through package metadata, so version drift is a real environment failure.
     """
     if not executable.is_file():
         return TestEnvironmentProbe(
             False, (("python-interpreter", f"missing executable {executable}"),)
         )
+    if minimum_versions is None:
+        required_versions = {
+            name: version
+            for name, version in TEST_EXTRAS_MINIMUM_VERSIONS.items()
+            if name in modules
+        }
+    else:
+        required_versions = dict(minimum_versions)
     expected_source = (
         str((repository_root / "flashcli-bundle" / "src").resolve())
         if repository_root is not None and "flashcli_bundle" in modules
@@ -117,11 +147,13 @@ def probe_python_environment(
     query = """
 import importlib
 import json
+from importlib import metadata
 from pathlib import Path
 import sys
 
 errors = {}
 imported_source = ""
+versions = {}
 if sys.argv[3]:
     sys.path.insert(0, sys.argv[3])
 for name in json.loads(sys.argv[1]):
@@ -132,9 +164,15 @@ for name in json.loads(sys.argv[1]):
     else:
         if name == "flashcli_bundle" and getattr(module, "__file__", None):
             imported_source = str(Path(module.__file__).resolve())
+for distribution in json.loads(sys.argv[4]):
+    try:
+        versions[distribution] = metadata.version(distribution)
+    except BaseException:
+        versions[distribution] = ""
 print(sys.argv[2] + json.dumps({
     "errors": errors,
     "imported_source": imported_source,
+    "versions": versions,
 }, sort_keys=True))
 """
     try:
@@ -151,6 +189,7 @@ print(sys.argv[2] + json.dumps({
                     json.dumps(list(modules)),
                     _MODULE_PROBE_MARKER,
                     archived_source,
+                    json.dumps(sorted(required_versions)),
                 ],
                 capture_output=True,
                 text=True,
@@ -201,6 +240,25 @@ print(sys.argv[2] + json.dumps({
             source_ok = True
     elif expected_source and "flashcli_bundle" not in dict(errors):
         source_ok = False
+    raw_versions = payload.get("versions")
+    versions = raw_versions if isinstance(raw_versions, dict) else {}
+    version_errors: list[tuple[str, str]] = []
+    for distribution, minimum in sorted(required_versions.items()):
+        installed = str(versions.get(distribution, "") or "")
+        if not installed:
+            version_errors.append(
+                (
+                    distribution,
+                    f"installed version unavailable; required >={minimum}",
+                )
+            )
+        elif not _version_at_least(installed, minimum):
+            version_errors.append(
+                (
+                    distribution,
+                    f"installed {installed} is older than required {minimum}",
+                )
+            )
 
     pytest_runtime_error = ""
     if "pytest" in modules and "pytest" not in dict(errors):
@@ -235,6 +293,7 @@ print(sys.argv[2] + json.dumps({
         pytest_runtime_error,
         source_ok,
         imported_source,
+        tuple(version_errors),
     )
 
 
@@ -246,12 +305,24 @@ def missing_modules(
     return probe_python_environment(executable, modules).missing
 
 
+def _interpreter_usable(executable: Path, timeout: float = 15) -> bool:
+    try:
+        proc = subprocess.run(
+            [str(executable), "-I", "-B", "-c", "pass"],
+            capture_output=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
+
+
 def activate_if_prepared(*, required: bool = False) -> None:
     """Re-exec into the prepared test environment when one is available.
 
     Execution never creates or repairs this environment. Required entry points
-    fail with preparation guidance when it is missing; optional callers keep
-    their current interpreter.
+    fail with preparation guidance when it is missing or its interpreter is
+    unusable; optional callers keep their current interpreter.
     """
     root = environment_root()
     executable = environment_python(root)
@@ -274,6 +345,15 @@ def activate_if_prepared(*, required: bool = False) -> None:
         os.environ["VIRTUAL_ENV"] = activated["VIRTUAL_ENV"]
         os.environ["FLASHCLI_PYTHON"] = activated["FLASHCLI_PYTHON"]
         os.environ["FLASHCLI_SETUP_PYTHON"] = activated["FLASHCLI_SETUP_PYTHON"]
+        return
+    if not _interpreter_usable(executable):
+        message = (
+            f"dedicated test environment interpreter is unhealthy: {root}; "
+            "run `python scripts/test_env_prepare.py PROFILE --recreate` "
+            "to rebuild it explicitly"
+        )
+        if required:
+            raise RuntimeError(message)
         return
     if os.name == "nt":
         # Windows execv overlays by spawning without inheriting Python's
