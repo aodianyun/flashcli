@@ -2,11 +2,11 @@
 """Profile-based test runner.
 
 Profiles are scenarios with explicit `platforms.linux` / `platforms.windows`
-variants. The runner selects the current host's variant, assumes its
-environment has been prepared and checked separately, runs
-pytest/go/cargo/commands, and fails when a
-selected test is skipped. Shared tests run natively on each platform; Linux
-passing is never substituted for Windows evidence.
+variants. The runner selects the current host's variant, automatically runs the
+shared fast environment check once (it never prepares or repairs the
+environment), runs pytest/go/cargo/commands, and fails when a selected test is
+skipped. Shared tests run natively on each platform; Linux passing is never
+substituted for Windows evidence.
 
 On Windows, `--with-wsl` explicitly adds the Linux variant in the shared
 dedicated `flashserver_test_ubuntu24` WSL environment; ordinary profiles never fall back to WSL.
@@ -193,6 +193,21 @@ def load_data() -> dict:
     return json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
 
 
+def _requested_platforms(args) -> list[str]:
+    """Platform variants requested by this invocation, for report provenance."""
+    explicit = getattr(args, "requested_platforms", None)
+    if explicit:
+        return [item.strip() for item in str(explicit).split(",") if item.strip()]
+    profiles = list(getattr(args, "profiles", []) or [])
+    if profiles == ["release"]:
+        requested = getattr(args, "platform", None) or "all"
+        return ["linux", "windows"] if requested == "all" else [requested]
+    current = host_os()
+    if getattr(args, "with_wsl", False) and current == "windows":
+        return ["windows", "linux"]
+    return [current]
+
+
 def _require_environment_evidence(args, data: dict) -> None:
     """Run the fast environment gate once before this top-level execution."""
     if os.environ.get("FLASHCLI_TEST_ENV_CHECKED") == "1":
@@ -344,6 +359,7 @@ def run_profiles_in_wsl(
     distro = _release_wsl_distro()
     root = _wsl_path()
     profile_args = " ".join(shlex.quote(name) for name in profiles)
+    requested = shlex.quote(",".join(_requested_platforms(args)))
     child = (
         f"cd {shlex.quote(root)} && "
         "export PATH=/usr/local/go/bin:$HOME/.cargo/bin:/usr/lib/wsl/lib:$PATH && "
@@ -356,7 +372,7 @@ def run_profiles_in_wsl(
         if key in WSL_PATH_ENV and not value.startswith("/"):
             continue
         child += f" && export {key}={shlex.quote(value)}"
-    child += f" && python3 scripts/test.py {profile_args}"
+    child += f" && python3 scripts/test.py {profile_args} --requested-platforms {requested}"
     if getattr(args, "skip_gpu", False):
         child += " --skip-gpu"
     if getattr(args, "no_build", False):
@@ -410,6 +426,8 @@ def _invoke_profile(name: str, args, extra_env: dict[str, str] | None = None) ->
         sys.executable,
         str(Path(__file__).resolve()),
         name,
+        "--requested-platforms",
+        ",".join(_requested_platforms(args)),
         *_forward_child_flags(args),
     ]
     env = dict(os.environ)
@@ -444,6 +462,7 @@ def _combine_variant_reports(base_label: str, platform_names: list[str], profile
                 "ok": ok,
                 "duration_s": data.get("duration_s"),
                 "failed_phase": data.get("failed_phase"),
+                "requested_platforms": data.get("requested_platforms", []),
                 "waivers": data.get("waivers", {}),
                 "cleanup": data.get("cleanup", {"status": "not-required"}),
                 "wsl": data.get("wsl", False),
@@ -451,11 +470,17 @@ def _combine_variant_reports(base_label: str, platform_names: list[str], profile
             }
     if not summaries:
         return
+    all_requested_platforms: list[str] = []
+    for summary in summaries.values():
+        for item in summary.get("requested_platforms", []):
+            if item not in all_requested_platforms:
+                all_requested_platforms.append(item)
     aggregate = {
         "profile": profile_names,
         "label": base_label,
         "ok": all_ok,
         "duration_s": round(total_duration, 2),
+        "requested_platforms": all_requested_platforms,
         "variants": summaries,
         "failed_phase": failed_phase,
     }
@@ -493,6 +518,7 @@ def _combine_variant_reports(base_label: str, platform_names: list[str], profile
                         "profile": profile_names,
                         "label": f"{base_label}-{platform_name}",
                         "platform": platform_name,
+                        "requested_platforms": all_requested_platforms,
                         "ok": platform_ok,
                         "duration_s": round(
                             sum(float(value.get("duration_s") or 0) for value in platform_summary.values()),
@@ -1288,6 +1314,7 @@ def main() -> int:
         help="bypass reusable command outputs and Go's native test-result cache",
     )
     parser.add_argument("--timings", action="store_true", help="print recent profile timings and exit")
+    parser.add_argument("--requested-platforms", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.allow_skips and set(args.profiles) & {"pr", "release", "heavy", "gate"}:
         parser.error(
@@ -1385,8 +1412,8 @@ def main() -> int:
         )
     waivers.update(_env_waivers())
 
-    # Environment inspection is a separate, read-only command.  Running a
-    # profile assumes `python scripts/test_env_check.py` has already been run.
+    # Environment inspection is a separate, read-only command; the top-level
+    # invocation already ran the shared fast check and no check receipt is stored.
     checks: list[dict] = []
 
     if not (args.list or args.list_steps) and "dev_bins" in requires and (
@@ -1542,11 +1569,13 @@ def main() -> int:
             "toolchain_lock_sha256": observed["toolchain_lock_sha256"],
             "vm_versions_lock_sha256": observed["vm_versions_lock_sha256"],
         }
+    requested_platforms = _requested_platforms(args)
     report: dict = {
         "profile": args.profiles,
         "label": label,
         "base_label": base_label,
         "platform": current,
+        "requested_platforms": requested_platforms,
         "platform_detail": platform.platform(),
         "wsl": wsl_run,
         "gpu_required": gpu_required,

@@ -55,6 +55,56 @@ def _step(runner, name: str, argv: list[str], outputs: list[str] | None = None):
     return runner.Step(name=name, argv=argv, outputs=outputs or [])
 
 
+def test_requested_platforms_record_invocation_scope(monkeypatch) -> None:
+    runner = _runner()
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    assert runner._requested_platforms(SimpleNamespace(profiles=["dev"])) == ["windows"]
+    assert runner._requested_platforms(
+        SimpleNamespace(profiles=["dev"], with_wsl=True)
+    ) == ["windows", "linux"]
+    assert runner._requested_platforms(
+        SimpleNamespace(profiles=["release"], platform="all")
+    ) == ["linux", "windows"]
+    assert runner._requested_platforms(
+        SimpleNamespace(profiles=["release"], platform="linux")
+    ) == ["linux"]
+    assert runner._requested_platforms(
+        SimpleNamespace(profiles=["release"], platform="windows")
+    ) == ["windows"]
+    assert runner._requested_platforms(
+        SimpleNamespace(profiles=["dev"], requested_platforms="linux,windows")
+    ) == ["linux", "windows"]
+
+
+def test_invoke_profile_forwards_requested_platforms(monkeypatch) -> None:
+    runner = _runner()
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    monkeypatch.delenv("FLASHCLI_TEST_REQUESTED_PLATFORMS", raising=False)
+    captured: dict = {}
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda cmd, cwd, env: captured.update(cmd=cmd, env=env)
+        or SimpleNamespace(returncode=0),
+    )
+    args = SimpleNamespace(
+        profiles=["release"],
+        platform="all",
+        module=[],
+        skip_gpu=False,
+        no_build=False,
+        allow_skips=False,
+        list=False,
+        list_steps=False,
+        fresh=False,
+        last_failed=False,
+    )
+    assert runner._invoke_profile("gate", args) == 0
+    cmd = captured["cmd"]
+    assert cmd[cmd.index("--requested-platforms") + 1] == "linux,windows"
+    assert "FLASHCLI_TEST_REQUESTED_PLATFORMS" not in captured["env"]
+
+
 def test_resume_invalidates_when_declared_output_content_changes(tmp_path: Path) -> None:
     runner = _runner()
     output = tmp_path / "artifact.bin"
@@ -253,6 +303,7 @@ def test_release_steps_resume_after_a_late_failure(
     records = json.loads(state_path.read_text(encoding="utf-8"))
     assert len(records["steps"]) == 1, "a failed step must not be recorded as reusable"
 
+    monkeypatch.setenv("FLASHCLI_TEST_REQUESTED_PLATFORMS", "windows,linux")
     profiles(fail=False)
     assert runner.main() == 0
     assert marker.read_text(encoding="utf-8").count("step") == 1, (
@@ -260,6 +311,7 @@ def test_release_steps_resume_after_a_late_failure(
     )
     report = json.loads((reports / "resume_probe.json").read_text(encoding="utf-8"))
     assert report["steps_resumed"] == 1
+    assert report["requested_platforms"] == [runner.host_os()]
     assert [item["status"] for item in report["steps"]] == ["resumed", "passed"]
 
     monkeypatch.setattr(sys, "argv", ["test.py", "resume_probe", "--fresh"])
@@ -900,6 +952,7 @@ def test_run_profiles_in_wsl_forwards_scheduler_home_and_skips_windows_paths(mon
         stderr = ""
         duration_s = 0.1
 
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
     monkeypatch.setattr(runner, "require_disposable_wsl", lambda: "flashserver_test_ubuntu24")
     monkeypatch.setattr(runner, "_release_wsl_distro", lambda exe=None: "flashserver_test_ubuntu24")
     monkeypatch.setattr(runner, "_wsl_exe", lambda: "wsl.exe")
@@ -927,6 +980,8 @@ def test_run_profiles_in_wsl_forwards_scheduler_home_and_skips_windows_paths(mon
     command = " ".join(captured["argv"])
     assert "FLASHCLI_SCHEDULER_HOME=/root/.flashcli/scheduler-acceptance" in command
     assert "C:\\not-a-wsl-path" not in command
+    assert "--requested-platforms windows" in command
+    assert "FLASHCLI_TEST_REQUESTED_PLATFORMS" not in command
 
 
 def test_run_profiles_in_wsl_keeps_shared_environment_when_child_raises(monkeypatch) -> None:
