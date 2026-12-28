@@ -152,10 +152,39 @@ def _check_native_host_abi() -> tuple[bool, str]:
     return True, "glibc>=2.38 + GLIBCXX>=3.4.32"
 
 
+def _system_proxies() -> dict[str, str]:
+    """Resolve the proxy a browser/user session actually uses.
+
+    On Windows ``urllib.request.getproxies()`` returns ``getproxies_environment()
+    or getproxies_registry()``; a session that only exports ``NO_PROXY`` makes
+    the environment mapping non-empty and hides the system registry proxy (for
+    example Clash/v2ray) that browsers use. Merge the registry first and let
+    explicit environment proxies override it, preserving ``no`` bypass entries.
+    """
+    if platform.system() != "Windows":
+        try:
+            return {str(k): str(v) for k, v in urllib.request.getproxies().items() if v}
+        except Exception:  # noqa: BLE001
+            return {}
+    proxies: dict[str, str] = {}
+    registry = getattr(urllib.request, "getproxies_registry", None)
+    if registry is not None:
+        try:
+            proxies.update({str(k): str(v) for k, v in registry().items() if v})
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        proxies.update({str(k): str(v) for k, v in urllib.request.getproxies_environment().items() if v})
+    except Exception:  # noqa: BLE001
+        pass
+    return proxies
+
+
 def _probe_url(url: str, timeout: float = PROBE_TIMEOUT_S) -> tuple[bool, str]:
     request = urllib.request.Request(url, method="GET", headers={"User-Agent": "flashcli-preflight"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(_system_proxies()))
+        with opener.open(request, timeout=timeout) as response:
             return True, f"HTTP {response.status}"
     except urllib.error.HTTPError as exc:
         # A mirror that answers 401/403/404 is reachable; the test failure will
@@ -166,6 +195,304 @@ def _probe_url(url: str, timeout: float = PROBE_TIMEOUT_S) -> tuple[bool, str]:
         return True, f"HTTP {exc.code}"
     except Exception as exc:  # noqa: BLE001 - report the probe failure verbatim
         return False, str(exc)[:160] or exc.__class__.__name__
+
+
+_VM_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+def _windows_install_smoke_vm_names() -> tuple[str, str, str]:
+    vm = os.environ.get("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM", "").strip()
+    native = (
+        os.environ.get("FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT", "").strip()
+        or "clean-no-wsl-v3"
+    )
+    wsl = (
+        os.environ.get("FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT", "").strip()
+        or "wsl-ready-logon"
+    )
+    return vm, native, wsl
+
+
+def _parse_vm_status(stdout: str) -> dict | None:
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict) and "vm" in value and "ok" in value:
+            return value
+    return None
+
+
+def _powershell() -> str | None:
+    return shutil.which("powershell.exe") or shutil.which("powershell")
+
+
+def _run_vm_status_script(
+    vm: str, native: str, wsl: str
+) -> tuple[dict | None, str]:
+    powershell = _powershell()
+    if not powershell:
+        return None, "PowerShell is unavailable"
+    script = ROOT / "tests" / "release" / "windows-vm" / "scripts" / "Get-VMStatus.ps1"
+    if not script.is_file():
+        return None, f"missing Hyper-V status script: {script}"
+    proc = _run(
+        [
+            powershell,
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-VMName",
+            vm,
+            "-NativeCheckpoint",
+            native,
+            "-WslCheckpoint",
+            wsl,
+        ],
+        timeout=30,
+    )
+    if proc is None:
+        return None, "Hyper-V status probe failed or timed out"
+    payload = _parse_vm_status(proc.stdout or "")
+    if payload is None:
+        detail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
+        first = next((line.strip() for line in detail.splitlines() if line.strip()), "")
+        return None, f"invalid Hyper-V status probe output: {first[:160]}"
+    return payload, ""
+
+
+def _source_ready_for_broker() -> bool:
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    try:
+        from release_identity import source_identity  # noqa: PLC0415
+        from release_materialization import (  # noqa: PLC0415
+            MANIFEST_NAME,
+            materialized_identity,
+        )
+
+        if (ROOT / MANIFEST_NAME).is_file():
+            identity = materialized_identity(ROOT)
+        else:
+            identity = source_identity(ROOT)
+        return identity is not None and identity.clean
+    except ImportError:
+        return True
+
+
+def _submit_readonly_broker_workflow(
+    workflow: str, extra: dict
+) -> tuple[dict | None, str]:
+    if not _source_ready_for_broker():
+        return (
+            None,
+            "Hyper-V access requires elevation; the source tree must be clean and "
+            "committed for the read-only elevated probe (commit or stash changes, "
+            "or run from an elevated shell)",
+        )
+    try:
+        import elevated_runner  # noqa: PLC0415
+
+        result = elevated_runner.submit_workflow(
+            workflow,
+            source=ROOT,
+            timeout_s=120,
+            follow=False,
+            quiet=True,
+            extra=extra,
+        )
+    except Exception as exc:  # noqa: BLE001 - UAC/broker failures are preflight failures
+        detail = str(exc)[:240]
+        if "verified Git-archive materialization" in detail:
+            detail = "the source tree must be clean and committed for the read-only elevated probe"
+        return (
+            None,
+            "Hyper-V access requires elevation; approve the broker UAC or run from an elevated "
+            f"shell ({detail})",
+        )
+    return result, ""
+
+
+def _probe_vm_via_broker(
+    vm: str, native: str, wsl: str
+) -> tuple[dict | None, str]:
+    result, error = _submit_readonly_broker_workflow(
+        "hyperv-vm-status",
+        {
+            "parameters": {
+                "VMName": vm,
+                "NativeCheckpoint": native,
+                "WslCheckpoint": wsl,
+            }
+        },
+    )
+    if result is None:
+        return None, error
+    stdout = str(result.get("stdout") or "")
+    payload = _parse_vm_status(stdout)
+    if payload is None:
+        detail = str(result.get("stderr") or stdout or "").strip()
+        return None, f"elevated Hyper-V probe returned no status: {detail[:200]}"
+    return payload, ""
+
+
+def _parse_vm_discovery(stdout: str) -> dict | None:
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(value, dict)
+            and "ok" in value
+            and isinstance(value.get("candidates"), list)
+            and isinstance(value.get("vms"), list)
+        ):
+            return value
+    return None
+
+
+def _run_vm_discovery_script(
+    native: str, wsl: str
+) -> tuple[dict | None, str]:
+    powershell = _powershell()
+    if not powershell:
+        return None, "PowerShell is unavailable"
+    script = ROOT / "tests" / "release" / "windows-vm" / "scripts" / "Find-CleanVMs.ps1"
+    if not script.is_file():
+        return None, f"missing Hyper-V discovery script: {script}"
+    proc = _run(
+        [
+            powershell,
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-NativeCheckpoint",
+            native,
+            "-WslCheckpoint",
+            wsl,
+        ],
+        timeout=30,
+    )
+    if proc is None:
+        return None, "Hyper-V discovery probe failed or timed out"
+    payload = _parse_vm_discovery(proc.stdout or "")
+    if payload is None:
+        detail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
+        first = next((line.strip() for line in detail.splitlines() if line.strip()), "")
+        return None, f"invalid Hyper-V discovery probe output: {first[:160]}"
+    return payload, ""
+
+
+def _discover_vms_via_broker(
+    native: str, wsl: str
+) -> tuple[dict | None, str]:
+    result, error = _submit_readonly_broker_workflow(
+        "hyperv-vm-discover",
+        {
+            "parameters": {
+                "NativeCheckpoint": native,
+                "WslCheckpoint": wsl,
+            }
+        },
+    )
+    if result is None:
+        return None, error
+    stdout = str(result.get("stdout") or "")
+    payload = _parse_vm_discovery(stdout)
+    if payload is None:
+        detail = str(result.get("stderr") or stdout or "").strip()
+        return None, f"elevated Hyper-V discovery returned no status: {detail[:200]}"
+    return payload, ""
+
+
+def discover_clean_vms(
+    native: str | None = None, wsl: str | None = None
+) -> tuple[dict | None, str]:
+    """Find local Hyper-V VMs that own both required clean checkpoints."""
+    if platform.system() != "Windows":
+        return None, "clean Hyper-V VM discovery requires a Windows host"
+    _, default_native, default_wsl = _windows_install_smoke_vm_names()
+    native = native or default_native
+    wsl = wsl or default_wsl
+    for key, value in (
+        ("FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT", native),
+        ("FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT", wsl),
+    ):
+        if not _VM_NAME_RE.fullmatch(value):
+            return None, f"{key} has an invalid VM/checkpoint name: {value!r}"
+    payload, error = _run_vm_discovery_script(native, wsl)
+    if payload is not None and payload.get("access_denied"):
+        payload, error = _discover_vms_via_broker(native, wsl)
+    if payload is None:
+        return None, error
+    if not payload.get("ok"):
+        return None, str(payload.get("error") or "Hyper-V VM discovery failed")
+    return payload, ""
+
+
+def _format_vm_status(payload: dict) -> tuple[bool, str]:
+    vm = str(payload.get("vm") or "")
+    checkpoints = [str(item) for item in payload.get("checkpoints") or []]
+    required = [str(item) for item in payload.get("required") or []] or checkpoints
+    if payload.get("access_denied"):
+        return False, f"Hyper-V access denied for VM {vm!r}"
+    if not payload.get("vm_found"):
+        error = str(payload.get("error") or "not registered")
+        return False, f"Hyper-V VM {vm!r} not found ({error})"
+    if not payload.get("ok"):
+        missing = [str(item) for item in payload.get("missing") or []]
+        detail = ", ".join(missing) or str(payload.get("error") or "unknown error")
+        return (
+            False,
+            f"VM {vm} ({payload.get('state', '?')}) missing checkpoint(s): {detail}; "
+            "create them with tests/release/windows-vm/scripts/New-Environment.ps1",
+        )
+    return True, (
+        f"VM {vm} ({payload.get('state', '?')}); checkpoints {', '.join(required)}"
+    )
+
+
+def _check_windows_install_smoke_vm() -> tuple[bool, str]:
+    if platform.system() != "Windows":
+        return False, "clean Hyper-V VM smoke requires a Windows host"
+    vm, native, wsl = _windows_install_smoke_vm_names()
+    if not vm:
+        return (
+            False,
+            "FLASHCLI_WINDOWS_INSTALL_SMOKE_VM (not set; point it at a clean local "
+            "Hyper-V VM name such as FLASHTEST-VHD)",
+        )
+    for key, value in (
+        ("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM", vm),
+        ("FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT", native),
+        ("FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT", wsl),
+    ):
+        if not _VM_NAME_RE.fullmatch(value):
+            return False, f"{key} has an invalid VM/checkpoint name: {value!r}"
+    payload, error = _run_vm_status_script(vm, native, wsl)
+    via_broker = False
+    if payload is not None and payload.get("access_denied"):
+        via_broker = True
+        payload, error = _probe_vm_via_broker(vm, native, wsl)
+    if payload is None:
+        return False, f"Hyper-V VM {vm!r} status unavailable: {error}"
+    ok, detail = _format_vm_status(payload)
+    if ok and via_broker:
+        detail += " (read-only broker probe)"
+    return ok, detail
 
 
 def _check_network() -> tuple[bool, str]:
@@ -485,6 +812,8 @@ def _check_requirement(req: str) -> tuple[bool, str]:
         return _check_network()
     if req == "network_github":
         return _check_network_github()
+    if req == "windows_install_smoke_vm":
+        return _check_windows_install_smoke_vm()
     if req == "desktop_env":
         return _check_desktop_env()
     if req == "python_index":

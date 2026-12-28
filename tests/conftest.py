@@ -7,6 +7,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -14,10 +15,14 @@ import pytest
 TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
+SCRIPTS_DIR = TESTS_DIR.parent / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
 from support.acceptance import CELL as ACCEPTANCE_CELL  # noqa: E402
 from support.capabilities import _python312_binary, dev_bin_names  # noqa: E402
 from support.paths import ROOT  # noqa: E402
+from workspace_paths import apply_work_env, temp_root  # noqa: E402
 
 _MIRROR_ENV_KEYS = (
     "HF_ENDPOINT",
@@ -51,6 +56,11 @@ def pytest_configure(config: pytest.Config) -> None:
     for key in _MIRROR_ENV_KEYS:
         os.environ.pop(key, None)
     _reset_mirror_state()
+    if os.name == "nt":
+        apply_work_env(os.environ)
+        tmp = temp_root()
+        tmp.mkdir(parents=True, exist_ok=True)
+        tempfile.tempdir = str(tmp)
 
 
 @pytest.fixture(autouse=True)

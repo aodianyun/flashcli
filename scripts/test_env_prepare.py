@@ -24,6 +24,9 @@ if str(ROOT) not in sys.path:
 SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
+TESTS = ROOT / "tests"
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
 
 from test_env_requirements import host_os, requirements_for  # noqa: E402
 from test_environment import (  # noqa: E402
@@ -32,15 +35,33 @@ from test_environment import (  # noqa: E402
     environment_root,
     probe_python_environment,
 )
+from workspace_paths import (  # noqa: E402
+    apply_saved_env,
+    apply_work_env,
+    save_saved_env,
+)
 
 
 COMMAND_TIMEOUT_S = 900
 
 
-def _run(argv: list[str], *, cwd: Path = ROOT, timeout: float = COMMAND_TIMEOUT_S) -> None:
+def _work_env() -> dict[str, str]:
+    env = os.environ.copy()
+    if os.name == "nt":
+        apply_work_env(env)
+    return env
+
+
+def _run(
+    argv: list[str],
+    *,
+    cwd: Path = ROOT,
+    timeout: float = COMMAND_TIMEOUT_S,
+    env: dict[str, str] | None = None,
+) -> None:
     print("[env-prepare] $", " ".join(argv), flush=True)
     try:
-        subprocess.run(argv, cwd=cwd, check=True, timeout=timeout)
+        subprocess.run(argv, cwd=cwd, check=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
             f"environment preparation command timed out after {timeout:.0f}s: "
@@ -81,7 +102,7 @@ def prepare_python_test_environment(
         if dry_run:
             print("[env-prepare] would run:", " ".join(argv))
         else:
-            _run(argv)
+            _run(argv, env=_work_env())
 
     package_spec = spec or f"{ROOT / 'flashcli-bundle'}[infer,test]"
 
@@ -104,7 +125,7 @@ def prepare_python_test_environment(
         if dry_run:
             print("[env-prepare] would run:", " ".join(argv))
         else:
-            _run(argv)
+            _run(argv, env=_work_env())
 
     if recreate:
         create(True)
@@ -271,7 +292,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="explicitly remove the dedicated test venv and selected shared WSL environment(s)",
     )
+    parser.add_argument(
+        "--windows-install-smoke-vm",
+        default="",
+        metavar="NAME",
+        help=(
+            "explicitly select and save the clean Hyper-V VM for Windows "
+            "install_smoke/release instead of discovering the unique clean VM"
+        ),
+    )
     args = parser.parse_args(argv)
+    if args.windows_install_smoke_vm.strip():
+        os.environ["FLASHCLI_WINDOWS_INSTALL_SMOKE_VM"] = args.windows_install_smoke_vm.strip()
+    apply_saved_env(os.environ)
     if args.recreate and (args.recreate_venv or args.recreate_wsl):
         parser.error("--recreate cannot be combined with --recreate-venv/--recreate-wsl")
     if args.clean and (args.recreate or args.recreate_venv or args.recreate_wsl):
@@ -350,6 +383,95 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[env-prepare] {exc}", file=sys.stderr)
         return 2
 
+    if "windows_install_smoke_vm" in requirements:
+        if args.dry_run:
+            print(
+                "[env-prepare] would select/validate FLASHCLI_WINDOWS_INSTALL_SMOKE_VM and the "
+                "local Hyper-V VM/checkpoints"
+            )
+        else:
+            from support import capabilities  # noqa: PLC0415
+
+            if not os.environ.get("FLASHCLI_WINDOWS_INSTALL_SMOKE_VM", "").strip():
+                discovered, error = capabilities.discover_clean_vms()
+                if discovered is None:
+                    print(
+                        "[env-prepare] clean-VM discovery failed: " + error,
+                        file=sys.stderr,
+                    )
+                    print(
+                        "[env-prepare] approve the broker UAC and retry, pass "
+                        "--windows-install-smoke-vm NAME, or set FLASHCLI_WINDOWS_INSTALL_SMOKE_VM",
+                        file=sys.stderr,
+                    )
+                    return 1
+                candidates = [
+                    str(item.get("name") or "")
+                    for item in discovered.get("candidates", [])
+                    if isinstance(item, dict) and item.get("name")
+                ]
+                if len(candidates) == 1:
+                    os.environ["FLASHCLI_WINDOWS_INSTALL_SMOKE_VM"] = candidates[0]
+                    print(
+                        "[env-prepare] auto-selected clean Hyper-V VM: " + candidates[0]
+                    )
+                elif not candidates:
+                    vms = [
+                        str(item.get("name") or "")
+                        for item in discovered.get("vms", [])
+                        if isinstance(item, dict) and item.get("name")
+                    ]
+                    detail = (
+                        "no local Hyper-V VM has both required checkpoints"
+                        + (f" (available VMs: {', '.join(vms)})" if vms else "")
+                    )
+                    print("[env-prepare] " + detail, file=sys.stderr)
+                    print(
+                        "[env-prepare] create the clean-no-wsl-v3 and wsl-ready-logon checkpoints "
+                        "with tests/release/windows-vm/scripts/New-Environment.ps1, then rerun",
+                        file=sys.stderr,
+                    )
+                    return 1
+                else:
+                    print(
+                        "[env-prepare] multiple clean Hyper-V VMs match both checkpoints: "
+                        + ", ".join(sorted(candidates)),
+                        file=sys.stderr,
+                    )
+                    print(
+                        "[env-prepare] rerun with --windows-install-smoke-vm NAME to choose one",
+                        file=sys.stderr,
+                    )
+                    return 1
+
+            probe = capabilities.evaluate_requirements(["windows_install_smoke_vm"])[0]
+            if not probe["ok"]:
+                print(
+                    "[env-prepare] clean-VM resource is not ready: " + probe["detail"],
+                    file=sys.stderr,
+                )
+                print(
+                    "[env-prepare] set FLASHCLI_WINDOWS_INSTALL_SMOKE_VM or pass "
+                    "--windows-install-smoke-vm NAME for a local clean Hyper-V VM with the "
+                    "clean-no-wsl-v3 and wsl-ready-logon checkpoints",
+                    file=sys.stderr,
+                )
+                return 1
+            values = {
+                "FLASHCLI_WINDOWS_INSTALL_SMOKE_VM": os.environ[
+                    "FLASHCLI_WINDOWS_INSTALL_SMOKE_VM"
+                ].strip()
+            }
+            for key in (
+                "FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT",
+                "FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT",
+            ):
+                if os.environ.get(key, "").strip():
+                    values[key] = os.environ[key].strip()
+            saved_path = save_saved_env(values)
+            print("[env-prepare] clean-VM resource: " + probe["detail"])
+            print(f"[env-prepare] saved harness environment: {saved_path}")
+
     if "test_extras" in requirements:
         try:
             target_python, _action = prepare_python_test_environment(
@@ -392,6 +514,7 @@ def main(argv: list[str] | None = None) -> int:
             "windows",
             "python_index",
             "dev_bins",
+            "windows_install_smoke_vm",
         }
     ]
     if external:

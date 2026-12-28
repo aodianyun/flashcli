@@ -136,6 +136,7 @@ sys.path.insert(0, str(TESTS))
 sys.path.insert(0, str(ROOT / "scripts"))
 from release_identity import source_identity  # noqa: E402
 from test_environment import activate_if_prepared  # noqa: E402
+from workspace_paths import apply_saved_env, apply_work_env  # noqa: E402
 from test_errors import ProfileError  # noqa: E402
 from test_plan import (  # noqa: E402
     Step,
@@ -1326,6 +1327,7 @@ def main() -> int:
         parser.error("at least one profile is required (or use --timings)")
 
     data = load_data()
+    apply_saved_env(os.environ)
     if not (args.list or args.list_steps):
         _require_environment_evidence(args, data)
     if should_materialize_formal_run(args):
@@ -1531,6 +1533,8 @@ def main() -> int:
     env["FLASHCLI_TEST_PROFILE"] = ",".join(args.profiles)
     env["FLASHCLI_TEST_PLATFORM"] = current
     env["FLASHCLI_TEST_STRICT"] = "0" if args.allow_skips else "1"
+    if current == "windows" and os.name == "nt":
+        apply_work_env(env)
     env.setdefault("FLASHCLI_ACCEPTANCE_HOME", str(DIST / "cache" / "acceptance"))
     env.setdefault("PYTHONUNBUFFERED", "1")
     if "dev_bins" in requires:

@@ -40,6 +40,8 @@ def _materialized_fixture(tmp_path: Path) -> Path:
         "tests/release/windows-vm/scripts/Restore-VMCheckpoint.ps1": "param([string]$VMName,[string]$Name,[switch]$NoStart)\n",
         "tests/release/windows-vm/scripts/run-acceptance.ps1": "param([string]$Scenario)\n",
         "tests/release/windows-vm/scripts/run-installer-smoke.ps1": "param([string]$VMName)\n",
+        "tests/release/windows-vm/scripts/Get-VMStatus.ps1": "param([string]$VMName,[string]$NativeCheckpoint,[string]$WslCheckpoint)\n",
+        "tests/release/windows-vm/scripts/Find-CleanVMs.ps1": "param([string]$NativeCheckpoint,[string]$WslCheckpoint)\n",
     }
     records = []
     for rel, text in files.items():
@@ -217,6 +219,52 @@ def test_workflow_registry_uses_fixed_scripts_and_bounded_hyperv_parameters(tmp_
             "parameters": {"VMName": "FLASHTEST-VHD", "Name": "clean-no-wsl-v3", "NoStart": True},
         }
     )
+    status = helper._validate_workflow_request(
+        {
+            "workflow": "hyperv-vm-status",
+            "source": str(source),
+            "env": {},
+            "parameters": {
+                "VMName": "FLASHTEST-VHD",
+                "NativeCheckpoint": "clean-no-wsl-v3",
+                "WslCheckpoint": "wsl-ready-logon",
+            },
+        }
+    )
+    assert status["argv"][status["argv"].index("-File") + 1].endswith("Get-VMStatus.ps1")
+    assert status["argv"][status["argv"].index("-VMName") + 1] == "FLASHTEST-VHD"
+    assert status["resources"] == ("vm:FLASHTEST-VHD",)
+    with pytest.raises(ValueError, match="invalid VM/checkpoint name"):
+        helper._validate_workflow_request(
+            {
+                "workflow": "hyperv-vm-status",
+                "source": str(source),
+                "env": {},
+                "parameters": {"VMName": "x; calc"},
+            }
+        )
+    discover = helper._validate_workflow_request(
+        {
+            "workflow": "hyperv-vm-discover",
+            "source": str(source),
+            "env": {},
+            "parameters": {
+                "NativeCheckpoint": "clean-no-wsl-v3",
+                "WslCheckpoint": "wsl-ready-logon",
+            },
+        }
+    )
+    assert discover["argv"][discover["argv"].index("-File") + 1].endswith("Find-CleanVMs.ps1")
+    assert discover["resources"] == ("vm:hyperv-discovery",)
+    with pytest.raises(ValueError, match="unsupported Hyper-V status parameters"):
+        helper._validate_workflow_request(
+            {
+                "workflow": "hyperv-vm-discover",
+                "source": str(source),
+                "env": {},
+                "parameters": {"VMName": "FLASHTEST-VHD"},
+            }
+        )
     assert accepted["resources"] == ("vm:FLASHTEST-VHD",)
     assert "-NoStart" in accepted["argv"]
 

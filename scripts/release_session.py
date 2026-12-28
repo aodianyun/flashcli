@@ -18,6 +18,7 @@ from release_artifacts import ArtifactStore, remove_tree
 from release_environment import EnvironmentError, environment_identity
 from release_identity import source_identity
 from release_materialization import materialize_tree
+from workspace_paths import release_cache_root
 
 
 SNAPSHOT_EXCLUDES = {"cache", "release-cache", "release", ".tmp", "tmp"}
@@ -29,15 +30,8 @@ class ReleaseSessionError(RuntimeError):
 
 
 def default_cache_root(root: Path) -> Path:
-    raw = os.environ.get("FLASHCLI_RELEASE_CACHE", "").strip()
-    if raw:
-        path = Path(raw).expanduser()
-        return path if path.is_absolute() else root / path
-    if os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-        return base / "flashcli" / "release-cache"
-    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return base / "flashcli" / "release-cache"
+    """Release sessions stay on the checkout drive unless explicitly overridden."""
+    return release_cache_root(root)
 
 
 def published_keep_trees(root: Path, *, limit: int = 3) -> set[str]:
@@ -248,6 +242,7 @@ class ReleaseMaterializedRun:
         env = dict(os.environ)
         env["FLASHCLI_RELEASE_INNER"] = "1"
         env["FLASHCLI_RELEASE_ENVIRONMENT_DIGEST"] = self.environment_digest
+        env["FLASHCLI_WORKSPACE_ROOT"] = str(self.root.resolve())
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["FLASHCLI_ELEVATION_STATE"] = str(elevation_state_path(self.root))

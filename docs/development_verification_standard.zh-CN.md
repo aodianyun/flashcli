@@ -32,10 +32,10 @@ profile 默认运行当前宿主 OS 对应的变体。被选中但无法运行�
 | 原生平台工具链 | Linux 变体需要 Linux 工具；Windows 变体在 Windows 上原生运行，使用 PowerShell 和 Windows 二进制。 |
 | Git for Windows Bash | 含 `bash` 构建/测试步骤的 Windows profile 会解析 Git Bash（或 `FLASHCLI_BASH`）；`test_env_check.py` 拒绝 WindowsApps 的 WSL 别名。 |
 | WSL（Windows 上可选 Linux 覆盖；完整 `release` 必需） | Windows 上完整 `release` 需要一次性 `flashserver_test_ubuntu24` 发行版（Linux gate/测试），以及专用一次性 Ubuntu 22.04 测试发行版（Linux 包安装 smoke）；普通 profile 只在传 `--with-wsl` 时使用 WSL。 |
-| root / 管理员步骤 | Linux `install_smoke` 和 release/install 步骤需要 root；共享专用 WSL 默认 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。Windows clean-VM 安装器/CLI 步骤需要 Hyper-V 和 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`；已是管理员时 UAC 为 0 并直接运行，否则只有这些声明步骤共享一次人工 UAC 启动的每工作区 broker。 |
+| root / 管理员步骤 | Linux `install_smoke` 和 release/install 步骤需要 root；共享专用 WSL 默认 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。Windows clean-VM 安装器/CLI 步骤需要 Hyper-V、`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM` 以及 `clean-no-wsl-v3` / `wsl-ready-logon` checkpoint（分别可用 `FLASHCLI_WINDOWS_INSTALL_SMOKE_NATIVE_CHECKPOINT` / `FLASHCLI_WINDOWS_INSTALL_SMOKE_CHECKPOINT` 覆盖）；`test_env_check.py` 和 `test_env_prepare.py` 会在任何构建前校验该变量、本地 VM 与 checkpoint。已是管理员时 UAC 为 0 并直接运行；否则只读 VM 状态探测与声明的 smoke 步骤共享一次人工 UAC 启动的每工作区 broker。 |
 | NVIDIA GPU | 默认是 `gate`、`scheduler`、`desktop.platforms.windows` 及其他声明 `gpu_block` 变体的必需能力；`test_env_check.py` 报告缺失，除非显式传 `--skip-gpu`。 |
-| 网络 | `flashhub`、`gate`、`install_smoke` 及访问 FlashHub/PyPI 的 release 运行需要。 |
-| 测试缓存 / 一次性环境 | 复用已准备环境/工具链/venv/发行版/VM 基础并缓存耗时大项；大体积固定资源（权重、准备好的 bundle/模型、wheel/uv 缓存、干净 rootfs/黄金 VM 镜像）可预置在 `dist/` 或配置的缓存根（`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`）中，并通过链接/复制/overlay 注入一次性环境。会修改资源的流程先复制；清理只删除本次运行状态/overlay，且在成功、失败和超时都必须执行（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 一次性环境与大体积资源缓存）。 |
+| 网络 | `flashhub`、`gate`、`install_smoke` 及访问 FlashHub/PyPI 的 release 运行需要。显式环境代理覆盖 Windows 系统注册表代理，并保留 `NO_PROXY`/`no_proxy` 绕过项，与浏览器行为一致。 |
+| 测试缓存 / 一次性环境 | 复用已准备环境/工具链/venv/发行版/VM 基础并缓存耗时大项；大体积固定资源（权重、准备好的 bundle/模型、wheel/uv 缓存、干净 rootfs/黄金 VM 镜像）可预置在 `dist/` 或配置的缓存根（`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`）中，并通过链接/复制/overlay 注入一次性环境。测试临时文件默认位于同一磁盘上 checkout 旁的 `<checkout>-test-tmp`（例如 `D:\flashcli-test-tmp`），Go/uv 缓存与发布会话位于被忽略的 `dist/` 下（`dist/cache/go-build`、`dist/cache/uv`、`dist/release-cache`），仓库位于非系统盘时不会占用 Windows 系统盘；可用 `FLASHCLI_TEST_TMP` 与 `FLASHCLI_RELEASE_CACHE` 覆盖。会修改资源的流程先复制；清理只删除本次运行状态/overlay，且在成功、失败和超时都必须执行（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 一次性环境与大体积资源缓存）。 |
 
 提权只属于显式声明的 Windows 管理员步骤。已是管理员时直接运行，绝不启动或连接 broker；普通人工会话仅用一次 UAC 启动每工作区 broker，并在失败、重试和后续管理员 workflow 中持续复用。普通构建/测试/打包不提升，嵌套提权失败，不保留无人值守 runner（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 提升权限流程）。
 
@@ -50,11 +50,11 @@ python scripts/test_env_check.py pr
 python scripts/test.py pr
 ```
 
-`test_env_check.py` 是只读的：它的 Python extras 检查会从当前磁盘源码编译并导入必需模块、运行 `python -m pytest --version`、通过包元数据校验依赖最低版本（例如 `uv>=0.14`），并要求 `flashcli_bundle` 来自当前 checkout。`test_env_prepare.py` 使用 uv 或标准库 venv 创建专用的 `dist/test-env` 虚拟环境并把仓库依赖安装到其中；uv 使用复制模式，使一次性 venv 与缓存 inode 隔离。准备会根据状态处理：完整 venv 直接跳过，缺少模块或过期的仓库 extras 原地安装/升级，解释器不健康或增量安装后仍不完整时直接报错并提示 `--recreate`，绝不自动重建。系统工具、GPU 驱动、WSL、VM 和虚拟化能力继续由对应标准安装器负责。`test.py` 会在执行测试前自动运行一次共享快速环境检查，不准备、不安装，也不管理提权 worker。管理员工作流使用独立的 `scripts/elevated_runner.py` 客户端和 worker。专用 venv 存在时，`test_env_check.py` 和 `test.py` 会先确认解释器可启动并切换到该环境；`--recreate` 重建全部选中环境，`--recreate-venv` 与 `--recreate-wsl KIND` 只显式重建指定角色。
+`test_env_check.py` 是只读的：它的 Python extras 检查会从当前磁盘源码编译并导入必需模块、运行 `python -m pytest --version`、通过包元数据校验依赖最低版本（例如 `uv>=0.14`），并要求 `flashcli_bundle` 来自当前 checkout。针对 Windows `install_smoke`/`release`，它还会校验 clean-VM 能力（`FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`、本地 Hyper-V VM 及两个必需 checkpoint）；非管理员时使用只读 `hyperv-vm-status` broker workflow，并复用后续 smoke 步骤所需的一次 UAC broker。`test_env_prepare.py` 使用 uv 或标准库 venv 创建专用的 `dist/test-env` 虚拟环境并把仓库依赖安装到其中；uv 使用复制模式，使一次性 venv 与缓存 inode 隔离。准备会根据状态处理：完整 venv 直接跳过，缺少模块或过期的仓库 extras 原地安装/升级，解释器不健康或增量安装后仍不完整时直接报错并提示 `--recreate`，绝不自动重建。它还会校验 Windows `install_smoke`/`release` 的 clean-VM 资源，自动发现拥有两个 clean checkpoint 的唯一本地 VM 并把选择保存到 `dist/cache/test-harness.json`（也可用 `--windows-install-smoke-vm NAME` 显式指定），在无匹配 VM/checkpoint 时提前失败并给出修复提示；`test.py` 与 `test_env_check.py` 在 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM` 未设置时读取该保存选择。系统工具、GPU 驱动、WSL、VM 和虚拟化能力本身继续由对应标准安装器负责。`test.py` 会在执行测试前自动运行一次共享快速环境检查，不准备、不安装，也不管理提权 worker。管理员工作流使用独立的 `scripts/elevated_runner.py` 客户端和 worker。专用 venv 存在时，`test_env_check.py` 和 `test.py` 会先确认解释器可启动并切换到该环境；`--recreate` 重建全部选中环境，`--recreate-venv` 与 `--recreate-wsl KIND` 只显式重建指定角色。
 
 Windows 上需要 Linux 覆盖时，在 `test_env_prepare.py` 和 `test_env_check.py` 后加 `--with-wsl`。准备阶段创建或复用一套由所有 profile 共享的专用 WSL 环境，无需克隆发行版即可把其 editable `flashcli-bundle` 重新绑定到当前 checkout，并配置可移植的 Git 访问。缺少或过期的仓库 Python extras 会原地修复；已就绪的发行版不会仅因配置步骤被重启，非仓库前置条件会提示使用标准安装器而不会触发重建。检查会验证源码绑定、安装版本和 Git 可读性。`test.py` 只使用该环境，成功或失败后都保留。只有 `test_env_prepare.py --with-wsl --clean` 才删除，`--recreate` 或定向 `--recreate-wsl KIND` 才显式重建。
 
-`test.py` 会在构建或测试前，对本次选中 profile 的并集自动执行一次快速本地环境检查。检查失败会打印准备命令并且不执行任何测试。独立运行的 `test_env_check.py` 使用同一实现；`--network` 启用更深入的实时服务探测。
+`test.py` 会在构建或测试前，对本次选中 profile 的并集自动执行一次快速本地环境检查。检查失败会打印准备命令并且不执行任何测试。独立运行的 `test_env_check.py` 使用同一实现；`--network` 启用更深入的实时服务探测，并使用 Windows 系统代理（注册表加环境覆盖，保留 `NO_PROXY`），避免浏览器可访问的 endpoint 被误报为不可达。
 
 只构建测试用二进制：
 

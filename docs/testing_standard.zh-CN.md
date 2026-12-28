@@ -25,7 +25,7 @@
 | 命令 | 职责 |
 |---|---|
 | `python scripts/test_env_check.py PROFILE [--with-wsl]` | 只读检查能力，包括 Windows 上共享的专用 WSL 环境；不安装、修复或清理。 |
-| `python scripts/test_env_prepare.py PROFILE [--with-wsl] [--recreate] [--recreate-venv] [--recreate-wsl KIND]` | 在 `dist/test-env`（可用 `FLASHCLI_TEST_ENV` 覆盖）创建一套共享的专用测试 venv 并安装仓库依赖。Windows 上带 `--with-wsl` 时准备共享的专用 Ubuntu 测试环境。`--recreate` 重建全部选中环境；`--recreate-venv` 与 `--recreate-wsl gate、package 或 all` 只显式重建指定角色。编译器、驱动、VM 和虚拟化能力继续由标准平台工具管理。 |
+| `python scripts/test_env_prepare.py PROFILE [--with-wsl] [--recreate] [--recreate-venv] [--recreate-wsl KIND] [--windows-install-smoke-vm NAME]` | 在 `dist/test-env`（可用 `FLASHCLI_TEST_ENV` 覆盖）创建一套共享的专用测试 venv 并安装仓库依赖。Windows 上带 `--with-wsl` 时准备共享的专用 Ubuntu 测试环境。针对 `install_smoke`/`release`，它会校验 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`，或自动发现唯一拥有两个 clean checkpoint 的本地 Hyper-V VM 并把选择持久化到 `dist/cache/test-harness.json`；`--windows-install-smoke-vm NAME` 可显式指定。`--recreate` 重建全部选中环境；`--recreate-venv` 与 `--recreate-wsl gate、package 或 all` 只显式重建指定角色。编译器、驱动、VM 和虚拟化能力继续由标准平台工具管理。 |
 | `python scripts/elevated_runner.py` | 通过一个常驻提权 worker 运行登记的管理员工作流；`--stop` 和 `--status` 管理 worker。 |
 | `python scripts/test.py PROFILE` | 解析 profile 并运行已经准备好的 pytest、Go、Cargo 或仓库脚本；绝不准备、安装或修复环境，但会在执行前自动运行一次共享快速环境检查。 |
 
@@ -209,7 +209,7 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 - 普通权限人工会话最多启动一个每工作区 broker，并只弹一次 UAC；之后所有管理员步骤、失败排查、修复、重试和新调用持续复用。由人用 `python scripts/elevated_runner.py --stop` 或默认 480 分钟有界 idle 过期停止。不得增加无人值守任务、服务或 CI 管理员 agent。
 - broker 通过 ACL 限制的状态目录（`%LOCALAPPDATA%\flashcli\elevation\<workspace-hash>` 或显式 `FLASHCLI_ELEVATION_STATE`）提供带令牌认证的 loopback JSON IPC。只接受注册 workflow ID、固定脚本、有界类型参数、安全配置环境键和存活的同工作区调用者；拒绝任意可执行文件、shell、路径、令牌、profile 覆盖和已死亡 requester PID。共享 VM 资源串行化；超时、取消和 broker 关闭通过 Windows Job Object（失败时 `taskkill` 回退）终止完整子进程树。
 - 子进程继承 `FLASHCLI_ADMIN_SESSION` 和记录的 UAC 次数。带会话标记但没有管理员权限的子进程直接失败；已提升子进程再次 bootstrap 或 `RunAs` 也失败。证据记录 `already_admin/uac_count=0`、`broker_session/uac_count=1` 或 `no_admin/uac_count=0`。
-- `gate`、`dev`、`pr`、`heavy`、只读命令和普通打包不会弹窗或连接 broker。Linux root 与共享专用 WSL 环境 的 root 是独立权限层；clean-VM guest 管理员属于 guest，宿主机的 Hyper-V checkpoint/验收步骤仍使用宿主机 broker。
+- `gate`、`dev`、`pr`、`heavy`、普通只读命令（`--list`、`--list-steps`、`--timings`）和普通打包不会弹窗或连接 broker。唯一例外是 Windows `install_smoke`/`release` 的 clean-VM 能力检查（`windows_install_smoke_vm`）：非管理员时提交固定的只读 `hyperv-vm-status` workflow，并复用后续管理员步骤所需的 broker；已是管理员时直接探测。Linux root 与共享专用 WSL 环境的 root 是独立权限层；clean-VM guest 管理员属于 guest，宿主机的 Hyper-V checkpoint/验收步骤仍使用宿主机 broker。
 - 直接以普通权限调用管理员专用脚本时快速失败并给出明确提示。正式 `test.py` 步骤和 Hyper-V 入口 helper（`GuestLib.ps1`）调用 broker client，不再保留第二条 `Start-Process -Verb RunAs` 路径。
 
 ## 5. Profile、平台变体与能力
@@ -268,7 +268,7 @@ profile 还可以执行命令或步骤。每条命令/步骤是一个对象，�
 
 新增环境能力时，在 `tests/support/capabilities.py` 增加检查（例如新的 GPU 厂商或外部服务），然后加入所有运行该测试的 profile 变体。缺能力时由 `test_env_check.py` 直接报告并给出修复提示。`test_extras` 必须覆盖已提交的 pytest 配置所需插件（`pytest`、`pytest-timeout` 以及进程内测试依赖），并通过包元数据校验依赖最低版本（例如 `uv>=0.14`）。
 
-每个能力探测都独立计时并有上限（`FLASHCLI_TEST_PROBE_TIMEOUT_S`、`FLASHCLI_TEST_INDEX_TIMEOUT_S`）。`go` 表示 **Go >= 1.24**（解析版本，不只是 `which go`）；`python_index` 会探测实际使用的 `UV_DEFAULT_INDEX` / `UV_INDEX_URL` / `PIP_INDEX_URL`（也读取 `~/.flashcli/mirror.env`；默认 PyPI），索引配错或不可达会在显式 `--network` 检查或实际下载依赖时失败。`python scripts/test_env_check.py PROFILE` 打印快速本地检查结果；`test.py` 会自动执行同一套快速检查。`--list-steps` 打印可执行计划且不要求环境就绪。
+每个能力探测都独立计时并有上限（`FLASHCLI_TEST_PROBE_TIMEOUT_S`、`FLASHCLI_TEST_INDEX_TIMEOUT_S`）。`go` 表示 **Go >= 1.24**（解析版本，不只是 `which go`）；Windows `install_smoke`/`release` 变体要求 `windows_install_smoke_vm`，在构建前校验 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`、本地 Hyper-V VM 以及 `clean-no-wsl-v3` / `wsl-ready-logon` checkpoint（遵守 checkpoint 覆盖变量）；仅非管理员时使用只读 broker 状态探测。`test_env_prepare.py` 会自动发现并保存唯一匹配的 VM 到 `dist/cache/test-harness.json`（也可用 `--windows-install-smoke-vm NAME` 显式指定）；`test.py` 与 `test_env_check.py` 在环境变量未设置时读取该保存选择。`python_index` 和实时服务探测在显式 `--network` 模式下会合并 Windows 系统注册表代理并保留显式环境代理与 `NO_PROXY`/`no_proxy`，使浏览器可访问的 endpoint 在这里也可达；`python_index` 探测实际使用的 `UV_DEFAULT_INDEX` / `UV_INDEX_URL` / `PIP_INDEX_URL`（也读取 `~/.flashcli/mirror.env`；默认 PyPI），索引配错或不可达会在显式 `--network` 检查或实际下载依赖时失败。Windows `test.py`/pytest 子进程默认把 `TEMP`/`TMP` 放在同一磁盘 checkout 旁的 `<checkout>-test-tmp`，把 `GOCACHE`、`UV_CACHE_DIR` 和发布会话放在 checkout 的 `dist/` 下（可用 `FLASHCLI_TEST_TMP` / `FLASHCLI_RELEASE_CACHE` 覆盖），避免占满 `C:` 系统盘。`python scripts/test_env_check.py PROFILE` 打印快速本地检查结果；`test.py` 会自动执行同一套快速检查。`--list-steps` 打印可执行计划且不要求环境就绪。
 
 禁止：
 
