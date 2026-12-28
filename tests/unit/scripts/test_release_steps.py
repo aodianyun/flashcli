@@ -616,6 +616,8 @@ def test_release_reuses_complete_same_tree_evidence_across_rebase(
     monkeypatch.setattr(runner, "host_os", lambda: "windows")
     monkeypatch.setattr(runner, "require_release_commit_on_dev", lambda: None)
     monkeypatch.setenv("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "e" * 64)
+    monkeypatch.setenv("FLASHCLI_RELEASE_INNER", "1")
+    monkeypatch.delenv("FLASHCLI_TEST_PROFILE", raising=False)
     identity = _identity(clean=True)
     identity.commit = "final-commit"
     monkeypatch.setattr(runner, "source_identity", lambda root: identity)
@@ -660,6 +662,8 @@ def test_release_fresh_or_incomplete_evidence_runs_components(
     monkeypatch.setattr(runner, "host_os", lambda: "windows")
     monkeypatch.setattr(runner, "require_release_commit_on_dev", lambda: None)
     monkeypatch.setenv("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "e" * 64)
+    monkeypatch.setenv("FLASHCLI_RELEASE_INNER", "1")
+    monkeypatch.delenv("FLASHCLI_TEST_PROFILE", raising=False)
     identity = _identity(clean=True)
     identity.commit = "final-commit"
     monkeypatch.setattr(runner, "source_identity", lambda root: identity)
@@ -700,6 +704,19 @@ def test_release_fresh_or_incomplete_evidence_runs_components(
     monkeypatch.setenv("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "f" * 64)
     assert runner._run_release(_release_args(), data) == 0
     assert calls == expected, "a different toolchain/environment must not reuse evidence"
+
+    calls.clear()
+    _write_release_evidence(dist)
+    monkeypatch.setenv("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "e" * 64)
+    monkeypatch.setenv("FLASHCLI_TEST_PROFILE", "gate")
+    assert runner._run_release(_release_args(), data) == 0
+    assert calls == expected, "a component test-profile process must not reuse release evidence"
+
+    calls.clear()
+    monkeypatch.delenv("FLASHCLI_TEST_PROFILE", raising=False)
+    monkeypatch.delenv("FLASHCLI_RELEASE_INNER", raising=False)
+    assert runner._run_release(_release_args(), data) == 0
+    assert calls == expected, "reuse requires the formal release orchestrator context"
 
 
 def test_gate_marker_merges_platforms_and_records_resume(

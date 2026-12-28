@@ -644,6 +644,11 @@ def _reuse_release_component(args, component: str, platform: str) -> bool:
         args, "list_steps", False
     ):
         return False
+    if (
+        os.environ.get("FLASHCLI_RELEASE_INNER") != "1"
+        or os.environ.get("FLASHCLI_TEST_PROFILE")
+    ):
+        return False
     environment_digest = os.environ.get("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "").strip()
     identity = source_identity(ROOT)
     if identity is None or not identity.clean or not environment_digest:
