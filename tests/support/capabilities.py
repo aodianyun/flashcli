@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import time
 import urllib.error
 import urllib.request
@@ -180,17 +181,19 @@ def _system_proxies() -> dict[str, str]:
     return proxies
 
 
-def _probe_url(url: str, timeout: float = PROBE_TIMEOUT_S) -> tuple[bool, str]:
+def _probe_url(
+    url: str, timeout: float = PROBE_TIMEOUT_S, *, allow_http_error: bool = True
+) -> tuple[bool, str]:
     request = urllib.request.Request(url, method="GET", headers={"User-Agent": "flashcli-preflight"})
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler(_system_proxies()))
         with opener.open(request, timeout=timeout) as response:
             return True, f"HTTP {response.status}"
     except urllib.error.HTTPError as exc:
-        # A mirror that answers 401/403/404 is reachable; the test failure will
-        # name the actual missing package instead of a bogus network error. A
-        # 5xx means the index itself is broken.
-        if exc.code >= 500:
+        # Generic service probes treat 4xx as reachable connectivity; a package
+        # index needs a readable /simple/ response, and 401/403/404 means it
+        # cannot resolve packages. Any 5xx also means the endpoint is broken.
+        if exc.code >= 500 or not allow_http_error:
             return False, f"HTTP {exc.code}"
         return True, f"HTTP {exc.code}"
     except Exception as exc:  # noqa: BLE001 - report the probe failure verbatim
@@ -661,16 +664,38 @@ def _mirror_env_value(keys: tuple[str, ...]) -> str:
     return ""
 
 
-def python_index_url() -> str:
-    """The pip/uv index the host and bundles will actually use."""
+def prepared_uv_binary() -> Path | None:
+    """Resolve uv installed alongside the active prepared test interpreter.
+
+    ``sysconfig`` locates console scripts for both virtual environments
+    (Windows ``Scripts/uv.exe``, POSIX ``bin/uv``) and system interpreters
+    (for example the shared WSL test environment installs into
+    ``/usr/local/bin``).
+    """
+    name = "uv.exe" if os.name == "nt" else "uv"
+    candidate = Path(sysconfig.get_path("scripts")) / name
+    if candidate.is_file():
+        return candidate
+    found = shutil.which("uv")
+    return Path(found) if found else None
+
+
+def python_index_url(*, include_mirror_file: bool = True) -> str:
+    """The pip/uv index the host and bundles will actually use.
+
+    Environment probes include the install-time mirror file. Acceptance
+    fixtures pass ``include_mirror_file=False`` so host profile state cannot
+    leak into isolated tests.
+    """
     keys = ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "PIP_INDEX_URL")
     for key in keys:
         value = os.environ.get(key, "").strip()
         if value:
             return value
-    from_mirror = _mirror_env_value(keys)
-    if from_mirror:
-        return from_mirror
+    if include_mirror_file:
+        from_mirror = _mirror_env_value(keys)
+        if from_mirror:
+            return from_mirror
     return DEFAULT_PYPI_INDEX
 
 
@@ -679,7 +704,9 @@ def _check_python_index() -> tuple[bool, str]:
     parsed = url.split(":", 1)[0].lower()
     if parsed not in {"http", "https"}:
         return True, f"{url} (non-HTTP index; probe skipped)"
-    ok, detail = _probe_url(url, timeout=INDEX_TIMEOUT_S)
+    ok, detail = _probe_url(
+        url, timeout=INDEX_TIMEOUT_S, allow_http_error=False
+    )
     if not ok:
         return (
             False,

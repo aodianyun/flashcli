@@ -19,8 +19,8 @@ SCRIPTS_DIR = TESTS_DIR.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from support.acceptance import CELL as ACCEPTANCE_CELL  # noqa: E402
-from support.capabilities import _python312_binary, dev_bin_names  # noqa: E402
+from support.acceptance import build_cli_env  # noqa: E402
+from support.capabilities import dev_bin_names  # noqa: E402
 from support.paths import ROOT  # noqa: E402
 from workspace_paths import apply_work_env, temp_root  # noqa: E402
 
@@ -32,6 +32,8 @@ _MIRROR_ENV_KEYS = (
     "FLASHCLI_GIT_PROXY",
     "PIP_INDEX_URL",
     "PIP_TRUSTED_HOST",
+    "UV_INDEX_URL",
+    "UV_DEFAULT_INDEX",
 )
 
 
@@ -166,51 +168,6 @@ def home(tmp_path: Path) -> Path:
     return path
 
 
-def _reusable_uv(acceptance_cache: Path) -> Path | None:
-    """Prepared uv toolchain in the shared acceptance cache, if present."""
-    name = "uv.exe" if os.name == "nt" else "uv"
-    candidate = acceptance_cache / "tools" / "uv" / name
-    if candidate.is_file():
-        return candidate
-    return None
-
-
 @pytest.fixture
 def cli_env(home: Path, acceptance_cache: Path) -> dict[str, str]:
-    from support.windows_isolation import WINDOWS_ISOLATION_DEFAULTS
-
-    env = dict(os.environ)
-    env.update(WINDOWS_ISOLATION_DEFAULTS)
-    env.update(
-        {
-            "FLASHCLI_HOME": str(home / "home"),
-            # Expensive uv/Python downloads are shared in the cache root; the
-            # mutable FLASHCLI_HOME above stays test-owned.
-            "UV_CACHE_DIR": str(acceptance_cache / "uv"),
-            "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
-            "FLASHCLI_SETUP_PYTHON": sys.executable,
-            "FLASHCLI_SKIP_CUDA_USERLAND": "1",
-            "FLASHCLI_SKIP_WEIGHTS": "1",
-            "FLASHCLI_RUNTIME_ENV_KEY": ACCEPTANCE_CELL,
-        }
-    )
-    uv_bin = os.environ.get("FLASHCLI_UV_BIN", "").strip()
-    if not uv_bin:
-        cached = _reusable_uv(acceptance_cache)
-        if cached is not None:
-            env["FLASHCLI_UV_BIN"] = str(cached)
-    if not env.get("FLASHCLI_PY312_BIN"):
-        python312 = _python312_binary()
-        if python312:
-            env["FLASHCLI_PY312_BIN"] = python312
-    # Reuse the host's mirror settings when present so venv installs stay local-fast.
-    home_dir = os.environ.get("HOME") or os.environ.get("USERPROFILE") or "~"
-    mirror = Path(home_dir).expanduser() / ".flashcli" / "mirror.env"
-    if mirror.is_file():
-        for line in mirror.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            env.setdefault(key.strip(), value.strip())
-    return env
+    return build_cli_env(home, acceptance_cache)

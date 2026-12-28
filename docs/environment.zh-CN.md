@@ -149,7 +149,7 @@ uv 安装器（Python bundle venv；uv **不随包发布**，按需供给）：
 
 供给优先使用配置的 PyPI 索引（wheel：Linux 为 `manylinux`，Windows 为 `win_amd64`/`win_arm64`），失败回退 GitHub Release 的 tarball（Linux）或 zip（Windows）。已供给的 uv 位于 `$FLASHCLI_HOME/tools/uv/<version>/uv`（Windows 为 `uv.exe`）；`flashcli cache clean` 会删除整个共享缓存组（下载缓存、基础 Python 和已供给的 uv）；`flashcli cache prune` 清理未使用的缓存项。
 
-仓库测试 extra 会在专用测试虚拟环境中安装 uv。验收测试夹具把该可执行文件和已准备的 Python 解释器显式传给 CLI，使隔离发布运行复用工具链，不再重复下载副本。发布证据还会把规范化后的 uv 版本写入环境摘要，并由 `release_toolchain.lock.json` 为每个发布角色锁定版本。uv 仍仅用于测试，既不是运行时依赖，也不会随发布资产分发。
+仓库测试 extra 会在专用测试虚拟环境中安装 uv。验收测试夹具从已准备解释器的脚本目录解析该可执行文件（找不到时回退 PATH），并把它与已准备的 Python 解释器一起显式传给 CLI，使隔离发布运行复用工具链，不再重复下载副本。夹具还会忽略宿主的 `~/.flashcli/mirror.env` 与镜像环境变量，只使用显式进程环境变量（默认 PyPI），使宿主镜像状态无法改变测试结果。发布证据还会把规范化后的 uv 版本写入环境摘要，并由 `release_toolchain.lock.json` 为每个发布角色锁定版本。uv 仍仅用于测试，既不是运行时依赖，也不会随发布资产分发。
 
 Standalone Python 自动供给（当 bundle `python_abi` 缺失）：
 
