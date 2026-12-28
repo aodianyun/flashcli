@@ -58,15 +58,16 @@ def test_python_index_uses_the_configured_mirror(monkeypatch: pytest.MonkeyPatch
 
     seen: list[str] = []
 
-    def reachable(url: str, timeout: float = 0) -> tuple[bool, str]:
-        seen.append(url)
+    def reachable(url: str, timeout: float = 0, **kwargs) -> tuple[bool, str]:
+        seen.append((url, kwargs))
         return True, "HTTP 200"
 
     monkeypatch.setattr(capabilities, "_probe_url", reachable)
     ok, detail = capabilities._check_requirement("python_index")
-    assert ok and "mirror.example" in detail and seen == ["https://mirror.example/simple/"]
+    assert ok and "mirror.example" in detail
+    assert seen == [("https://mirror.example/simple/", {"allow_http_error": False})]
 
-    monkeypatch.setattr(capabilities, "_probe_url", lambda url, timeout=0: (False, "timed out"))
+    monkeypatch.setattr(capabilities, "_probe_url", lambda url, timeout=0, **kwargs: (False, "timed out"))
     ok, detail = capabilities._check_requirement("python_index")
     assert not ok and "UV_INDEX_URL/PIP_INDEX_URL" in detail
 
@@ -384,9 +385,31 @@ def test_python_index_reads_the_install_mirror_file(
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("USERPROFILE", raising=False)
     assert capabilities.python_index_url() == "https://mirror.example/simple/"
+    assert (
+        capabilities.python_index_url(include_mirror_file=False)
+        == capabilities.DEFAULT_PYPI_INDEX
+    )
 
     monkeypatch.setenv("UV_DEFAULT_INDEX", "https://uv.example/simple/")
     assert capabilities.python_index_url() == "https://uv.example/simple/"
+
+
+def test_python_index_probe_rejects_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    class ForbiddenOpener:
+        def open(self, request, timeout=0):
+            raise capabilities.urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden", {}, None
+            )
+
+    monkeypatch.setattr(
+        capabilities.urllib.request, "build_opener", lambda *a, **k: ForbiddenOpener()
+    )
+    ok, detail = capabilities._probe_url(
+        "https://index.example/simple/", allow_http_error=False
+    )
+    assert not ok and detail == "HTTP 403"
+    ok, detail = capabilities._probe_url("https://index.example/simple/")
+    assert ok and detail == "HTTP 403"
 
 
 def test_windows_probes_find_system_nvidia_smi_and_py312(

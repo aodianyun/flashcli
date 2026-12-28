@@ -23,20 +23,57 @@ def _windows_python_infer_module():
 
 
 def test_windows_python_infer_uses_prepared_python_and_uv(tmp_path: Path) -> None:
+    from support.capabilities import DEFAULT_PYPI_INDEX, prepared_uv_binary
+
     module = _windows_python_infer_module()
     env = module._cli_env(tmp_path)
     assert env["FLASHCLI_SETUP_PYTHON"] == sys.executable
     assert env["FLASHCLI_PY312_BIN"] == sys.executable
-    prepared_uv = next(
-        (
-            candidate
-            for name in ("uv.exe", "uv")
-            if (candidate := Path(sys.executable).with_name(name)).is_file()
-        ),
-        None,
-    )
+    prepared_uv = prepared_uv_binary()
     assert prepared_uv is not None
     assert env["FLASHCLI_UV_BIN"] == str(prepared_uv)
+    assert env["PIP_INDEX_URL"] == env["UV_INDEX_URL"] == env["UV_DEFAULT_INDEX"]
+    assert env["PIP_INDEX_URL"] == DEFAULT_PYPI_INDEX
+
+
+def test_acceptance_fixtures_ignore_host_mirror_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from support.acceptance import build_cli_env
+    from support.capabilities import prepared_uv_binary
+
+    mirror = tmp_path / ".flashcli"
+    mirror.mkdir()
+    (mirror / "mirror.env").write_text(
+        "FLASHCLI_USE_MIRROR=1\n"
+        "PIP_INDEX_URL=https://stale.invalid/simple/\n"
+        "UV_DEFAULT_INDEX=https://stale.invalid/simple/\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    home = tmp_path / "acceptance"
+    (home / "home").mkdir(parents=True)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+
+    env = build_cli_env(home, cache)
+    assert env["FLASHCLI_SETUP_PYTHON"] == sys.executable
+    prepared_uv = prepared_uv_binary()
+    assert prepared_uv is not None
+    assert env["FLASHCLI_UV_BIN"] == str(prepared_uv)
+    for key in (
+        "PIP_INDEX_URL",
+        "PIP_TRUSTED_HOST",
+        "UV_INDEX_URL",
+        "UV_DEFAULT_INDEX",
+        "FLASHCLI_USE_MIRROR",
+    ):
+        assert key not in env
+
+    module = _windows_python_infer_module()
+    env = module._cli_env(tmp_path / "windows")
+    assert env["PIP_INDEX_URL"] == "https://pypi.org/simple/"
 
 
 def test_prepared_test_environment_installs_uv_for_acceptance() -> None:

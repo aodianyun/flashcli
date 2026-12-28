@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from support.acceptance import free_port, run_cli, wait_json
-from support.capabilities import python_index_url
+from support.capabilities import prepared_uv_binary, python_index_url
 from support.paths import ROOT
 from support.processes import start_managed_process, stop_process_tree
 
@@ -75,7 +75,7 @@ def windows_acceptance_home() -> Path:
 
 def _cli_env(home: Path) -> dict[str, str]:
     env = dict(os.environ)
-    index = python_index_url()
+    index = python_index_url(include_mirror_file=False)
     env.update(
         {
             "FLASHCLI_HOME": str(home / "home"),
@@ -92,8 +92,8 @@ def _cli_env(home: Path) -> dict[str, str]:
             "PYTHONUNBUFFERED": "1",
         }
     )
-    prepared_uv = Path(sys.executable).with_name("uv.exe" if os.name == "nt" else "uv")
-    if prepared_uv.is_file():
+    prepared_uv = prepared_uv_binary()
+    if prepared_uv is not None:
         env["FLASHCLI_UV_BIN"] = str(prepared_uv)
     env.pop("FLASHCLI_RUNTIME_ENV_KEY", None)
     return env

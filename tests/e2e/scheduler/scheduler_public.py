@@ -101,21 +101,10 @@ def skip(reason: str) -> int:
     return 0
 
 
-def mirror_env() -> dict[str, str]:
-    env = dict(os.environ)
-    mirror = Path(os.environ.get("HOME", "~")).expanduser() / ".flashcli" / "mirror.env"
-    if mirror.is_file():
-        for line in mirror.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            env.setdefault(key.strip(), value.strip())
-    return env
-
-
 def daemon_env(extra_ld: str = "") -> dict[str, str]:
-    env = mirror_env()
+    # Acceptance subprocesses use only the explicit runner environment; host
+    # profile mirror files must not change isolated test behavior.
+    env = dict(os.environ)
     env["FLASHCLI_HOME"] = str(HOME)
     env.setdefault("FLASHCLI_RUNTIME_ENV_KEY", RUNTIME_CELL)
     env.setdefault("FLASHCLI_SKIP_CUDA_USERLAND", "1")

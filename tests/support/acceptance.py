@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from support.paths import CONFORMANCE_FIXTURES
+from support.paths import CONFORMANCE_FIXTURES, ROOT
 from support.processes import run_managed_command
 
 FIXTURES = CONFORMANCE_FIXTURES
@@ -51,6 +51,38 @@ def prepare_bundle(name: str, home: Path) -> Path:
     checkpoint.mkdir(exist_ok=True)
     (checkpoint / "model.bin").write_bytes(b"\0" * 16)
     return dest
+
+
+def build_cli_env(home: Path, acceptance_cache: Path) -> dict[str, str]:
+    """Build the isolated environment for one CLI acceptance subprocess."""
+    from support.capabilities import _python312_binary, prepared_uv_binary
+    from support.windows_isolation import WINDOWS_ISOLATION_DEFAULTS
+
+    env = dict(os.environ)
+    env.update(WINDOWS_ISOLATION_DEFAULTS)
+    env.update(
+        {
+            "FLASHCLI_HOME": str(home / "home"),
+            # Expensive uv/Python downloads are shared in the cache root; the
+            # mutable FLASHCLI_HOME above stays test-owned.
+            "UV_CACHE_DIR": str(acceptance_cache / "uv"),
+            "FLASHCLI_BUNDLE_PIP_SPEC": str(ROOT / "flashcli-bundle"),
+            "FLASHCLI_SETUP_PYTHON": sys.executable,
+            "FLASHCLI_SKIP_CUDA_USERLAND": "1",
+            "FLASHCLI_SKIP_WEIGHTS": "1",
+            "FLASHCLI_RUNTIME_ENV_KEY": CELL,
+        }
+    )
+    uv_bin = env.get("FLASHCLI_UV_BIN", "").strip()
+    if not uv_bin:
+        prepared = prepared_uv_binary()
+        if prepared is not None:
+            env["FLASHCLI_UV_BIN"] = str(prepared)
+    if not env.get("FLASHCLI_PY312_BIN"):
+        python312 = _python312_binary()
+        if python312:
+            env["FLASHCLI_PY312_BIN"] = python312
+    return env
 
 
 def run_cli(binary: Path, env: dict[str, str], *args: str, timeout: int = 600, input: str | None = None):

@@ -165,13 +165,14 @@ def test_windows_installers_offer_cross_flavor_uninstall() -> None:
 
 
 def test_test_fixtures_separate_cache_from_mutable_home() -> None:
-    text = _read("tests/conftest.py")
-    assert 'ROOT / "dist" / "cache" / "acceptance"' in text
-    assert "def home(tmp_path: Path)" in text
-    assert "def acceptance_cache()" in text
-    assert 'FLASHCLI_HOME": str(home / "home")' in text
-    assert 'UV_CACHE_DIR": str(acceptance_cache / "uv")' in text
-    assert "/tmp/flashcli-acceptance" not in text
+    conftest = _read("tests/conftest.py")
+    acceptance = _read("tests/support/acceptance.py")
+    assert 'ROOT / "dist" / "cache" / "acceptance"' in conftest
+    assert "def home(tmp_path: Path)" in conftest
+    assert "def acceptance_cache()" in conftest
+    assert 'FLASHCLI_HOME": str(home / "home")' in acceptance
+    assert 'UV_CACHE_DIR": str(acceptance_cache / "uv")' in acceptance
+    assert "/tmp/flashcli-acceptance" not in conftest + acceptance
 
 
 def test_windows_e2e_reuses_cache_and_cleans_derived_state() -> None:
