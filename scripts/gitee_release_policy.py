@@ -140,15 +140,16 @@ def plan_retention(
         key=lambda item: version_key(item.tag),
         reverse=True,
     )
-    complete = {
-        item.tag
-        for item in historical
-        if release_is_complete(
-            item,
-            checksums.get(item.id),
-            None if expected_assets is None else expected_assets.get(item.tag),
-        )
-    }
+    complete: set[str] = set()
+    for item in historical:
+        expected = None if expected_assets is None else expected_assets.get(item.tag)
+        if expected_assets is not None and expected is None:
+            # Production retention verifies every historical attachment against
+            # the canonical GitHub release. A Gitee-only release cannot enter
+            # the protected window on the strength of its self-reported shape.
+            continue
+        if release_is_complete(item, checksums.get(item.id), expected):
+            complete.add(item.tag)
     complete_ordered = [item for item in historical if item.tag in complete]
     protected_historical = complete_ordered[:2]
     protected = {current_tag, *(item.tag for item in protected_historical)}

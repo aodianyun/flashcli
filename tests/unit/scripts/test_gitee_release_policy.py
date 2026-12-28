@@ -202,6 +202,27 @@ def test_content_verification_failure_is_deleted_as_incomplete() -> None:
     assert plan.incomplete == ("v1.2.2.20261216",)
 
 
+def test_release_missing_from_github_manifest_is_incomplete() -> None:
+    policy = _policy()
+    releases, checksums = _fixture(policy)
+    plan = policy.plan_retention(
+        releases,
+        checksums,
+        current_tag="v1.2.5.20261224",
+        current_assets={"payload.bin": 100, "sha256sums.txt": 78},
+        quota_bytes=5000,
+        safety_bytes=0,
+        expected_assets={},
+    )
+    assert plan.protected == ("v1.2.5.20261224",)
+    assert plan.incomplete == (
+        "v1.2.3.20261217",
+        "v1.2.2.20261216",
+        "v1.2.1.20261215",
+    )
+    assert plan.delete == plan.incomplete
+
+
 def test_remote_hash_cache_rejects_tampered_attachment_without_redownload() -> None:
     policy = _policy()
     digest = "a" * 64
