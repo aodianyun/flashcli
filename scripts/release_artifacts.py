@@ -64,7 +64,16 @@ def remove_tree(path: Path) -> None:
         path.unlink(missing_ok=True)
         return
     if path.exists():
-        shutil.rmtree(path, onexc=_remove_readonly)
+        for attempt in range(5):
+            try:
+                shutil.rmtree(path, onexc=_remove_readonly)
+                return
+            except OSError:
+                if attempt == 4 or not path.exists():
+                    raise
+                # WSL/uv test children can release NTFS handles just after the
+                # parent exits. Retry the same deletion without weakening it.
+                time.sleep(0.2 * (2**attempt))
 
 
 def _pid_alive(pid: int) -> bool:
@@ -160,7 +169,14 @@ class ArtifactStore:
             expires = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=debug_hours)
             _write_json(path / "expires.json", {"expires_at": expires.isoformat()})
             return
-        remove_tree(path)
+        try:
+            remove_tree(path)
+        except OSError:
+            # The compact failure log is already durable. A virtualized
+            # filesystem can release a deleted worktree's handles after this
+            # process exits; leave that session for bounded cleanup later
+            # instead of masking the test result.
+            return
 
     def _session_path(self, session_id: str) -> Path:
         if not re.fullmatch(r"[A-Za-z0-9._-]+", session_id):
@@ -189,7 +205,12 @@ class ArtifactStore:
                     keep_for_debug = False
             if keep_for_debug or _pid_alive(pid):
                 continue
-            remove_tree(path)
+            try:
+                remove_tree(path)
+            except OSError:
+                # Best-effort housekeeping must not block a new release run on
+                # a transient handle held by a stopped VM/WSL filesystem.
+                continue
             removed.append(path.name)
         return removed
 

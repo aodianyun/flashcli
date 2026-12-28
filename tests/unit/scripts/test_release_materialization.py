@@ -64,6 +64,27 @@ def test_git_archive_materialization_is_clean_verifiable_and_excludes_untracked(
     assert identity.source_identity(destination) is None
 
 
+def test_git_archive_materialization_drains_a_large_stream(tmp_path: Path) -> None:
+    identity = _module("release_identity")
+    materialization = _module("release_materialization")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "Test")
+    payload = bytes(range(256)) * (16 * 1024)
+    (repo / "large.bin").write_bytes(payload)
+    _git(repo, "add", "large.bin")
+    _git(repo, "commit", "-q", "-m", "large fixture")
+
+    source = identity.source_identity(repo)
+    assert source is not None and source.clean
+    destination = tmp_path / "materialized"
+    manifest = materialization.materialize_tree(repo, destination, commit=source.commit)
+    assert manifest["git_tree"] == source.git_tree
+    assert (destination / "large.bin").read_bytes() == payload
+
+
 def test_toolchain_lock_rejects_any_observed_version_mismatch(tmp_path: Path) -> None:
     environment = _module("release_environment")
     lock = {"schema": 1, "roles": {"windows-amd64": {"go": "go version expected", "python": "Python 9"}}}
