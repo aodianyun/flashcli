@@ -28,7 +28,9 @@ import (
 // v6: dependency probes accept distributions whose only import root is private.
 // v7: serve OpenAI error contract (429 busy, fixed 500 text, 501 envelope).
 // v8: blocking /__flashcli/drain?wait=1 idle snapshot used by the scheduler drain path.
-const RequiredCacheSchema = 8
+// v9: dependency probes validate installed distribution payloads instead of
+// requiring a distribution-named Python import root.
+const RequiredCacheSchema = 9
 
 // EnsureProtocolCacheSchema probes flashcli_bundle.CACHE_SCHEMA_VERSION in the
 // venv and, when stale or unavailable, reinstalls only flashcli-bundle.

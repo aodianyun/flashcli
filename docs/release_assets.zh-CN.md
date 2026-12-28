@@ -25,7 +25,7 @@
 
 桌面安装包是最终用户入口，不再提供无 UI 安装包。第三方应用通过 `flashserver-embed-*` 内嵌共享运行时：解压后运行包内的 `flashserver-setup`，并用 `--bin-dir` 指向其 payload。
 
-每个 release 与独立 CLI 二进制一起发布带版本的 `flashcli_bundle-*.whl`。两个安装脚本把二进制、wheel 和独立安装标记放进 `<root>/bin`；`flashcli upgrade` 同时替换二进制和 wheel（Windows 通过 `.old` 备份）。wheel 版本来自 `flashcli-bundle/pyproject.toml`，不是 host 版本，脚本从 `sha256sums.txt` 的 `flashcli_bundle-*.whl` 条目查找。已有 bundle venv 只在 `CACHE_SCHEMA_VERSION` 低于 host 的 `RequiredCacheSchema`（当前 8）时重装 `flashcli-bundle[infer]`；单纯包版本升级不强制更新。没有 wheel 条目的旧 release 沿用之前的 `install.env` git 源回退；清单列了 wheel 但下载/校验失败会报错。Windows `native-abi`/`native-exec` bundle lane 会 fail closed。
+每个 release 与独立 CLI 二进制一起发布带版本的 `flashcli_bundle-*.whl`。两个安装脚本把二进制、wheel 和独立安装标记放进 `<root>/bin`；`flashcli upgrade` 同时替换二进制和 wheel（Windows 通过 `.old` 备份）。wheel 版本来自 `flashcli-bundle/pyproject.toml`，不是 host 版本，脚本从 `sha256sums.txt` 的 `flashcli_bundle-*.whl` 条目查找。已有 bundle venv 只在 `CACHE_SCHEMA_VERSION` 低于 host 的 `RequiredCacheSchema`（当前 9）时重装 `flashcli-bundle[infer]`；单纯包版本升级不强制更新。没有 wheel 条目的旧 release 沿用之前的 `install.env` git 源回退；清单列了 wheel 但下载/校验失败会报错。Windows `native-abi`/`native-exec` bundle lane 会 fail closed。
 
 `flashserver`、`flashserver-agent`、`flashserver-setup` **不再**作为独立二进制发布，它们位于桌面包和内嵌包内，宿主不会从 release 下载运行时二进制。桌面包和内嵌包**不再包含 `flashcli` 二进制**：`flashserver` 通过内部 `modelserve` 子命令启动模型进程。更新运行时即安装新版本安装包；只有独立 CLI 支持自更新（`flashcli upgrade`）。
 
