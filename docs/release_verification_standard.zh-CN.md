@@ -141,7 +141,7 @@ gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用�
 `dist/e2e-pass.json` 同时记录被测 commit 与 `HEAD^{tree}`。commit SHA 保存来源，Git tree OID 是测试与产物复用的源码身份。验收规则依据这些内容：
 
 - `scripts/release_go.sh --upload` 要求 marker 包含完整 Git tree 身份，且发布 HEAD 的 `HEAD^{tree}` 与它相同；平台、strict/skip/waiver、cleanup 与产物 evidence 条件仍须全部通过。
-- `python scripts/test.py release` 仍要求 HEAD 可从 `origin/dev` 到达。最终提交验证会把 marker 重写为最终 commit，并在 Git tree 相同时保留各平台结果。
+- `python scripts/test.py release` 仍要求 HEAD 可从 `origin/dev` 到达。最终提交验证会把 marker 重写为最终 commit，并在 Git tree 相同时保留各平台结果；它按平台独立校验 `gate` 与 `install_smoke` 证据，只跳过具备完整、干净且绑定相同 tree/environment 证据的组件，证据不完整/不匹配或使用 `--fresh` 时会重新执行。
 - rebase-and-merge 通常改变 commit SHA 但保留 `HEAD^{tree}`。规范化审查提交产生的证据在最终 `dev` tree 完全相同且发布校验通过时继续有效。
 - 阶段复用使用干净 Git tree；dirty worktree 使用基于实际内容变化的开发 fingerprint，不能产生正式发布证据。任何跟踪文件内容、路径、权限、符号链接或 submodule 变化都会改变 Git tree，并使旧验证失效。
 - 缺少 `git_tree` 或 tree 与发布 HEAD 不一致的证据无效，必须重新生成。

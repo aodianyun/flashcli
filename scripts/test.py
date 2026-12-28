@@ -17,8 +17,11 @@ waived only by the explicit, recorded `--skip-gpu` flag.
 
 Only explicit command steps that declare reusable outputs may be restored after
 an interrupted command run.  Go and pytest results are owned by those tools;
-the runner does not duplicate their build or test caches.  `--fresh` bypasses
-the command-step state and forces Go to execute tests without its result cache.
+the runner does not duplicate their build or test caches.  The composed
+`release` profile additionally reuses complete tree/environment-bound
+`gate`/`install_smoke` component evidence independently for each platform and
+finalizes the marker for the current commit.  `--fresh` bypasses command-step
+state, component-evidence reuse, and Go's result cache.
 
 Windows steps that explicitly declare `requires: ["admin"]` run directly when
 already elevated; otherwise only that step is submitted to one persistent
@@ -556,6 +559,128 @@ def _run_release_in_wsl(args, components: list[str], check_only: bool = False) -
     return 0
 
 
+def _read_report_json(path: Path) -> dict | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _report_evidence_valid(
+    report: dict | None,
+    component: str,
+    identity,
+    environment_digest: str,
+) -> bool:
+    if report is None or report.get("ok") is not True:
+        return False
+    if report.get("git_tree") != identity.git_tree or report.get("clean") is not True:
+        return False
+    report_environment = report.get("environment")
+    if (
+        not isinstance(report_environment, dict)
+        or report_environment.get("digest") != environment_digest
+    ):
+        return False
+    report_profiles = report.get("profile")
+    if isinstance(report_profiles, str):
+        report_profiles = [report_profiles]
+    if component not in (report_profiles or []):
+        return False
+    if report.get("waivers") not in ({}, None):
+        return False
+    cleanup = report.get("cleanup")
+    if cleanup is not None and (
+        not isinstance(cleanup, dict)
+        or cleanup.get("status") not in {"ok", "not-required", "persistent-shared"}
+    ):
+        return False
+    return True
+
+
+def _gate_evidence_reusable(identity, environment_digest: str, platform: str) -> bool:
+    marker = _read_report_json(DIST / "e2e-pass.json")
+    if marker is None:
+        return False
+    if marker.get("tree") != identity.fingerprint:
+        return False
+    if marker.get("git_tree") != identity.git_tree or marker.get("clean") is not True:
+        return False
+    marker_environment = marker.get("environment")
+    if (
+        not isinstance(marker_environment, dict)
+        or marker_environment.get("digest") != environment_digest
+    ):
+        return False
+    from release_gate_evidence import validate_marker  # noqa: PLC0415
+
+    if validate_marker(
+        marker,
+        identity.commit,
+        identity.git_tree,
+        platforms=(platform,),
+    ):
+        return False
+    report = _read_report_json(REPORTS / f"gate-{platform}.json")
+    return _report_evidence_valid(report, "gate", identity, environment_digest)
+
+
+def _install_smoke_evidence_reusable(
+    identity, environment_digest: str, platform: str
+) -> bool:
+    report = _read_report_json(REPORTS / f"install_smoke-{platform}.json")
+    return _report_evidence_valid(report, "install_smoke", identity, environment_digest)
+
+
+def _reuse_release_component(args, component: str, platform: str) -> bool:
+    """Reuse a verified component for the same clean tree and environment.
+
+    Rebase-and-merge preserves ``HEAD^{tree}``; each component is skipped
+    independently when its own tree/environment-bound evidence is complete.
+    ``--fresh`` explicitly forces execution again.
+    """
+    if getattr(args, "fresh", False) or getattr(args, "list", False) or getattr(
+        args, "list_steps", False
+    ):
+        return False
+    environment_digest = os.environ.get("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "").strip()
+    identity = source_identity(ROOT)
+    if identity is None or not identity.clean or not environment_digest:
+        return False
+    if component == "gate":
+        reusable = _gate_evidence_reusable(identity, environment_digest, platform)
+    elif component == "install_smoke":
+        reusable = _install_smoke_evidence_reusable(identity, environment_digest, platform)
+    else:
+        reusable = False
+    if not reusable:
+        return False
+    report_path = REPORTS / f"{component}-{platform}.json"
+    report = _read_report_json(report_path)
+    if report is not None and report.get("commit") != identity.commit:
+        report["commit"] = identity.commit
+        report_path.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    if component == "gate":
+        marker_path = DIST / "e2e-pass.json"
+        marker = _read_report_json(marker_path)
+        if marker is not None:
+            marker["commit"] = identity.commit
+            marker["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            marker_path.write_text(
+                json.dumps(marker, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+    print(
+        f"[reuse] {component}/{platform}: matching tree-bound evidence for "
+        f"tree {identity.git_tree[:12]}, environment {environment_digest[:12]}; skipping",
+        flush=True,
+    )
+    return True
+
+
 def _run_release(args, data: dict) -> int:
     components = release_components(data)
     requested = getattr(args, "platform", None) or "all"
@@ -583,6 +708,8 @@ def _run_release(args, data: dict) -> int:
         if not args.list and not args.list_steps:
             require_release_commit_on_dev()
         for name in components:
+            if _reuse_release_component(args, name, "linux"):
+                continue
             code = _invoke_profile(name, args)
             if code != 0:
                 return code
@@ -594,6 +721,8 @@ def _run_release(args, data: dict) -> int:
         if not args.list and not args.list_steps:
             require_release_commit_on_dev()
         for name in components:
+            if _reuse_release_component(args, name, "windows"):
+                continue
             code = _invoke_profile(name, args)
             if code != 0:
                 return code
@@ -613,12 +742,20 @@ def _run_release(args, data: dict) -> int:
                 flush=True,
             )
         else:
-            code = _run_release_in_wsl(args, components)
-            if code != 0:
-                return code
+            pending = [
+                name
+                for name in components
+                if not _reuse_release_component(args, name, "linux")
+            ]
+            if pending:
+                code = _run_release_in_wsl(args, pending)
+                if code != 0:
+                    return code
         platform_names.append("linux")
     if requested in {"windows", "all"}:
         for name in components:
+            if _reuse_release_component(args, name, "windows"):
+                continue
             extra = (
                 {"FLASHCLI_RELEASE_PLATFORM_COMPONENT": "windows"}
                 if requested == "all"

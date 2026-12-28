@@ -360,6 +360,8 @@ Go 使用原生缓存复用成功的包测试结果。runner 默认不传 `-coun
 
 只有声明 `outputs` 的有序命令步骤，才能在同一工作树且输出文件仍匹配记录哈希时复用。用途限于已经构建的安装包供后续 smoke 场景重复使用等明确产物。失败或中断的步骤绝不复用。`--fresh` 绕过全部此类输出并强制 Go 不复用测试结果，但不会删除 uv、Go 构建、Cargo、WSL、VM 或下载资源缓存。`--list` 和 `--list-steps` 不执行也不复用步骤。
 
+组合 `release` profile 会按平台和组件独立校验恢复的 tree/environment 绑定证据：完整的 `gate` marker/report 证据只跳过该平台的 `gate`，干净的 `install_smoke` 报告只跳过该组件的 `install_smoke`；复用证据会用当前 commit 重新定稿，并重新生成 release 汇总报告。证据缺失/过期、环境或 tree 不匹配，或使用 `--fresh` 时，仍会执行受影响组件。
+
 环境检查与准备是独立命令。`test.py` 不安装、修复或供给工具；它会在执行前自动运行一次共享快速环境检查，管理员工作流由独立的 `elevated_runner.py` 模块管理。
 
 **开发循环：** 只运行拥有该变更的最小 profile，再跑模块门禁；完整 `release` 只在发布前运行：

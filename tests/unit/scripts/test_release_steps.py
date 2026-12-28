@@ -527,6 +527,181 @@ def test_release_windows_explicit_platform_selection(monkeypatch) -> None:
     assert calls == ["wsl:gate", "wsl:install_smoke"]
 
 
+def _write_release_evidence(
+    dist: Path,
+    *,
+    commit: str = "old-commit",
+    environment_digest: str = "e" * 64,
+    tree: str = "a" * 40,
+) -> None:
+    reports = dist / "test-reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    environment = {
+        "digest": environment_digest,
+        "role": "windows-amd64",
+        "components": {"go": "go version test"},
+    }
+    platform_record = {
+        "ok": True,
+        "strict": True,
+        "skipped": 0,
+        "gpu_waived": False,
+        "tree": f"tree:{tree}",
+        "git_tree": tree,
+        "clean": True,
+        "cleanup": {"status": "not-required"},
+        "elevation": {"mode": "no_admin", "uac_count": 0},
+        "environment": environment,
+        "waivers": {},
+    }
+    marker = {
+        "commit": commit,
+        "tree": f"tree:{tree}",
+        "git_tree": tree,
+        "clean": True,
+        "modules": [],
+        "heavy": True,
+        "network": True,
+        "strict": True,
+        "skipped": 0,
+        "environment": environment,
+        "platforms": {"linux": platform_record, "windows": platform_record},
+    }
+    (dist / "e2e-pass.json").write_text(
+        json.dumps(marker, indent=2) + "\n", encoding="utf-8"
+    )
+    for platform in ("linux", "windows"):
+        for component in ("gate", "install_smoke"):
+            report = {
+                "ok": True,
+                "profile": [component],
+                "commit": commit,
+                "git_tree": tree,
+                "clean": True,
+                "environment": environment,
+                "waivers": {},
+                "cleanup": {"status": "not-required"},
+            }
+            (reports / f"{component}-{platform}.json").write_text(
+                json.dumps(report, indent=2) + "\n", encoding="utf-8"
+            )
+
+
+def _release_args(*, fresh: bool = False, platform: str = "all") -> SimpleNamespace:
+    return SimpleNamespace(
+        platform=platform,
+        with_wsl=False,
+        module=[],
+        list=False,
+        list_steps=False,
+        check_env=False,
+        skip_gpu=False,
+        no_build=False,
+        allow_skips=False,
+        fresh=fresh,
+    )
+
+
+def test_release_reuses_complete_same_tree_evidence_across_rebase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _runner()
+    data = json.loads((runner.TESTS / "profiles.json").read_text(encoding="utf-8"))
+    dist = tmp_path / "dist"
+    reports = dist / "test-reports"
+    _write_release_evidence(dist)
+    monkeypatch.setattr(runner, "DIST", dist)
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    monkeypatch.setattr(runner, "require_release_commit_on_dev", lambda: None)
+    monkeypatch.setenv("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "e" * 64)
+    identity = _identity(clean=True)
+    identity.commit = "final-commit"
+    monkeypatch.setattr(runner, "source_identity", lambda root: identity)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        runner,
+        "_invoke_profile",
+        lambda name, args, extra_env=None: calls.append(f"native:{name}") or 0,
+    )
+    monkeypatch.setattr(
+        runner,
+        "run_profiles_in_wsl",
+        lambda args, names, check_only=False: calls.append(f"wsl:{','.join(names)}") or 0,
+    )
+
+    assert runner._run_release(_release_args(), data) == 0
+    assert calls == [], "same tree/environment evidence must skip component execution"
+    marker = json.loads((dist / "e2e-pass.json").read_text(encoding="utf-8"))
+    assert marker["commit"] == "final-commit"
+    assert marker["git_tree"] == "a" * 40
+    assert marker["tree"] == f"tree:{'a' * 40}"
+    for platform in ("linux", "windows"):
+        for component in ("gate", "install_smoke"):
+            report = json.loads(
+                (reports / f"{component}-{platform}.json").read_text(encoding="utf-8")
+            )
+            assert report["commit"] == "final-commit"
+    assert json.loads((reports / "release.json").read_text(encoding="utf-8"))["ok"] is True
+
+
+def test_release_fresh_or_incomplete_evidence_runs_components(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _runner()
+    data = json.loads((runner.TESTS / "profiles.json").read_text(encoding="utf-8"))
+    dist = tmp_path / "dist"
+    reports = dist / "test-reports"
+    _write_release_evidence(dist)
+    monkeypatch.setattr(runner, "DIST", dist)
+    monkeypatch.setattr(runner, "REPORTS", reports)
+    monkeypatch.setattr(runner, "TIMINGS", reports / "timings.jsonl")
+    monkeypatch.setattr(runner, "host_os", lambda: "windows")
+    monkeypatch.setattr(runner, "require_release_commit_on_dev", lambda: None)
+    monkeypatch.setenv("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "e" * 64)
+    identity = _identity(clean=True)
+    identity.commit = "final-commit"
+    monkeypatch.setattr(runner, "source_identity", lambda root: identity)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        runner,
+        "_invoke_profile",
+        lambda name, args, extra_env=None: calls.append(f"native:{name}") or 0,
+    )
+    monkeypatch.setattr(
+        runner,
+        "run_profiles_in_wsl",
+        lambda args, names, check_only=False: calls.append(f"wsl:{','.join(names)}") or 0,
+    )
+    monkeypatch.setattr(runner, "_combine_variant_reports", lambda *a, **k: None)
+
+    expected = ["wsl:gate", "wsl:install_smoke", "native:gate", "native:install_smoke"]
+    assert runner._run_release(_release_args(fresh=True), data) == 0
+    assert calls == expected
+
+    calls.clear()
+    (reports / "install_smoke-linux.json").unlink()
+    assert runner._run_release(_release_args(), data) == 0
+    assert calls == ["wsl:install_smoke"], (
+        "complete gate evidence and Windows install-smoke evidence must still be skipped"
+    )
+
+    calls.clear()
+    _write_release_evidence(dist)
+    (reports / "gate-windows.json").unlink()
+    assert runner._run_release(_release_args(), data) == 0
+    assert calls == ["native:gate"], (
+        "complete Linux gate and both install-smoke records must still be skipped"
+    )
+
+    calls.clear()
+    _write_release_evidence(dist)
+    monkeypatch.setenv("FLASHCLI_RELEASE_ENVIRONMENT_DIGEST", "f" * 64)
+    assert runner._run_release(_release_args(), data) == 0
+    assert calls == expected, "a different toolchain/environment must not reuse evidence"
+
+
 def test_gate_marker_merges_platforms_and_records_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

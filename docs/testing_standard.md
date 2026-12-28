@@ -359,6 +359,8 @@ Go uses its native cache for successful package test results. The runner does no
 
 An ordered command step that declares `outputs` may reuse that result only for the same tree while the output files still match their recorded hashes. This is limited to artifacts such as a built installer reused by later smoke scenarios. A failed or interrupted step is never reused. `--fresh` bypasses all such outputs and forces Go tests without native result reuse; it does not delete uv, Go build, Cargo, WSL, VM, or downloaded-resource caches. `--list` and `--list-steps` never execute or reuse steps.
 
+The composed `release` profile validates restored tree/environment-bound evidence independently per platform and component: complete `gate` marker/report evidence skips only `gate` for that platform, and clean `install_smoke` reports skip only `install_smoke`; skipped evidence is refinalized with the current commit hash, and release aggregate reports are regenerated. Missing/stale evidence, a mismatched environment/tree, or `--fresh` executes the affected component.
+
 Environment checking and preparation are separate commands. `test.py` does not install, repair, or provision tools; it automatically runs the shared fast environment check once before execution, and administrator workflows are managed through the independent `elevated_runner.py` module.
 
 **Development loop:** run only the smallest profile that owns the change, then the module gate, and run the full `release` profile only before publishing:
