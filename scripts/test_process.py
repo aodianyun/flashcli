@@ -67,6 +67,32 @@ def _resolve_exec_argv(
     return out
 
 
+def _windows_powershell_env(argv: list[str], env: dict[str, str]) -> dict[str, str]:
+    """Keep PowerShell 7 module paths from leaking into Windows PowerShell 5.1."""
+    if os.name != "nt" or not argv:
+        return env
+    if Path(argv[0]).name.lower() not in {"powershell", "powershell.exe"}:
+        return env
+    out = dict(env)
+    home = out.get("USERPROFILE") or str(Path.home())
+    program_files = out.get("ProgramFiles") or r"C:\Program Files"
+    system_root = out.get("SystemRoot") or out.get("SYSTEMROOT") or r"C:\Windows"
+    out["PSModulePath"] = os.pathsep.join(
+        [
+            os.path.join(home, "Documents", "WindowsPowerShell", "Modules"),
+            os.path.join(program_files, "WindowsPowerShell", "Modules"),
+            os.path.join(
+                system_root,
+                "System32",
+                "WindowsPowerShell",
+                "v1.0",
+                "Modules",
+            ),
+        ]
+    )
+    return out
+
+
 def run_process(
     argv: list[str],
     env: dict[str, str],
@@ -89,6 +115,7 @@ def run_process(
         stall_s = 600.0
     stall_s = max(0.0, stall_s)
     exec_argv = _resolve_exec_argv(argv, env)
+    env = _windows_powershell_env(exec_argv, env)
     print("+ " + " ".join(str(x) for x in exec_argv), flush=True)
     started = time.monotonic()
     kwargs: dict = {

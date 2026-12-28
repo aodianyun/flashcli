@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,7 +88,7 @@ def test_venv_purelib_caches_found_directory(
 
     def fake_run(argv: list[str], **_: object) -> SimpleNamespace:
         runs.append(argv)
-        return SimpleNamespace(returncode=0, stdout=f"{site}\n")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(str(site)) + "\n")
 
     monkeypatch.setattr(rs, "_PURELIB_CACHE", {})
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -109,7 +110,7 @@ def test_venv_purelib_does_not_cache_a_miss(
 
     def fake_run(argv: list[str], **_: object) -> SimpleNamespace:
         runs.append(argv)
-        return SimpleNamespace(returncode=0, stdout=f"{site}\n")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(str(site)) + "\n")
 
     monkeypatch.setattr(rs, "_PURELIB_CACHE", {})
     monkeypatch.setattr(subprocess, "run", fake_run)

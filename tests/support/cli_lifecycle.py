@@ -24,7 +24,10 @@ from pathlib import Path
 from typing import Iterator
 
 from support.paths import ROOT
-from support.windows_isolation import WINDOWS_ISOLATION_DEFAULTS
+from support.windows_isolation import (
+    WINDOWS_ISOLATION_DEFAULTS,
+    windows_powershell_module_path,
+)
 
 VERSION_PKG = "github.com/aodianyun/flashcli/go/internal/version.Version"
 MARKER_NAME = ".flashcli-standalone.json"
@@ -246,6 +249,8 @@ class Lifecycle:
             }
         )
         env.update(WINDOWS_ISOLATION_DEFAULTS)
+        if os.name == "nt":
+            env["PSModulePath"] = windows_powershell_module_path(env)
         if extra:
             env.update(extra)
         return env

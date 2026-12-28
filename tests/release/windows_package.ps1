@@ -296,7 +296,7 @@ if ($InstallSmoke -and $SmokeVM) {
                 -SwitchInstallerPath $switchInstaller `
                 -GoDist $GoDist -ClientExe $ClientExe -ServerOnly:$ServerOnly -OutputJson $vmResultPath
             if (-not (Test-Path -LiteralPath $vmResultPath)) { throw "clean VM installer smoke produced no result: $vmResultPath" }
-            $result = Get-Content -LiteralPath $vmResultPath -Raw | ConvertFrom-Json
+            $result = Get-Content -LiteralPath $vmResultPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if (-not $result.ok -or -not $result.cleanup_ok) {
                 throw "clean VM installer smoke ($smokeFlavor) did not pass/clean up: $($result | ConvertTo-Json -Compress)"
             }
@@ -684,7 +684,7 @@ $NativeEvidence = Join-Path $Root $(if ($ServerOnly) { "dist\windows-server-pack
 $WslEvidence = Join-Path $Root $(if ($ServerOnly) { "dist\windows-server-wsl-package.json" } else { "dist\windows-wsl-package.json" })
 function Read-SmokeOnlyRecord([string]$Path, $Artifact) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    $record = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    $record = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($record.version -ne $Version -or $record.name -ne $Artifact.name -or $record.sha256 -ne $Artifact.sha256) {
         throw "existing smoke evidence does not match the packaged artifact: $Path; rebuild the package before rerunning smoke"
     }

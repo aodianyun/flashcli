@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from support.windows_isolation import WINDOWS_ISOLATION_DEFAULTS, isolated_windows_env
+from support.windows_isolation import (
+    WINDOWS_ISOLATION_DEFAULTS,
+    isolated_windows_env,
+    windows_powershell_module_path,
+)
 
 
 def test_isolated_windows_env_sets_all_disposable_state() -> None:
@@ -17,3 +21,19 @@ def test_isolated_windows_env_sets_all_disposable_state() -> None:
     assert env["no_proxy"] == WINDOWS_ISOLATION_DEFAULTS["no_proxy"]
     assert env["PATH"] == "x"
     assert env["EXTRA"] == "1"
+
+
+def test_windows_powershell_module_path_excludes_powershell_7_modules() -> None:
+    env = {
+        "USERPROFILE": r"C:\Users\test",
+        "ProgramFiles": r"C:\Program Files",
+        "SystemRoot": r"C:\Windows",
+        "PSModulePath": r"C:\Program Files\PowerShell\Modules",
+    }
+    assert windows_powershell_module_path(env, separator=";") == ";".join(
+        [
+            r"C:\Users\test\Documents\WindowsPowerShell\Modules",
+            r"C:\Program Files\WindowsPowerShell\Modules",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules",
+        ]
+    )

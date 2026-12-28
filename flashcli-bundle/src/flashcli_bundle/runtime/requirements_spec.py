@@ -500,14 +500,20 @@ def venv_purelib(python: Path | str) -> Path | None:
 
     proc = subprocess.run(
         _probe_python_argv(python)
-        + ["-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        + [
+            "-c",
+            "import json, sysconfig; print(json.dumps(sysconfig.get_path('purelib')))",
+        ],
         capture_output=True,
         text=True,
         check=False,
     )
     if proc.returncode != 0:
         return None
-    site = Path(proc.stdout.strip())
+    try:
+        site = Path(json.loads(proc.stdout))
+    except (TypeError, ValueError):
+        return None
     if not site.is_dir():
         return None
     _PURELIB_CACHE[key] = site
