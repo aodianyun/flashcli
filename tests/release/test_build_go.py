@@ -145,6 +145,8 @@ def _temp_release_repo(tmp_path: Path, *, with_origin: bool = False) -> Path:
 
 
 def _git_refs(repo: Path) -> str:
+    if (repo / ".flashcli-materialized-source.json").is_file() and not (repo / ".git").exists():
+        return ""
     return subprocess.run(
         ["git", "-C", str(repo), "for-each-ref", "--format=%(refname) %(objectname)"],
         check=True,

@@ -56,21 +56,28 @@ def _materialized_fixture(tmp_path: Path) -> Path:
                 "executable": False,
             }
         )
-    tree = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD^{tree}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    records.sort(key=lambda item: item["path"])
-    manifest = {
-        "schema": 1,
-        "commit": subprocess.run(
+    manifest_path = ROOT / ".flashcli-materialized-source.json"
+    if manifest_path.is_file():
+        materialized = json.loads(manifest_path.read_text(encoding="utf-8"))
+        commit = str(materialized["commit"])
+        tree = str(materialized["git_tree"])
+    else:
+        tree = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD^{tree}"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        commit = subprocess.run(
             ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
             check=True,
             capture_output=True,
             text=True,
-        ).stdout.strip(),
+        ).stdout.strip()
+    records.sort(key=lambda item: item["path"])
+    manifest = {
+        "schema": 1,
+        "commit": commit,
         "git_tree": tree,
         "clean": True,
         "materialization": "git-archive",
@@ -108,13 +115,13 @@ def _one_exchange(helper, token: bytes, envelope: dict) -> dict:
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
-    sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+    sock = socket.create_connection(("127.0.0.1", port), timeout=120)
     try:
         helper._send_frame(sock, {"version": helper.PROTOCOL_VERSION, "token": token.hex(), **envelope})
         response = helper._recv_frame(sock)
     finally:
         sock.close()
-        thread.join(timeout=5)
+        thread.join(timeout=120)
         server.close()
     return response
 

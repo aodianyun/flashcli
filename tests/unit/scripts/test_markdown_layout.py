@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+from pathlib import Path
 
 from support.paths import ROOT
 
@@ -34,3 +36,25 @@ def test_reflow_joins_prose_but_preserves_blocks() -> None:
         "```text\nkeep\nthis split\n```\n\n"
         "| a | b |\n|---|---|\n"
     )
+
+
+def test_materialized_tree_lists_archived_markdown_without_git(
+    tmp_path: Path, monkeypatch
+) -> None:
+    layout = _layout()
+    root = tmp_path / "materialized"
+    doc = root / "docs" / "guide.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("One complete paragraph.\n", encoding="utf-8")
+    (root / layout.MATERIALIZED_MANIFEST).write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "files": [{"path": "docs/guide.md", "kind": "file"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(layout, "ROOT", root)
+    assert layout.markdown_files() == [doc]
+    assert layout.changed_files() == []

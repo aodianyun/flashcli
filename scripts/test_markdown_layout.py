@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+MATERIALIZED_MANIFEST = ".flashcli-materialized-source.json"
 LIST_RE = re.compile(r"^(\s*)([-+*]|\d+[.)])\s+(.*)$")
 HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -196,6 +198,20 @@ def reflow_markdown(text: str) -> str:
 
 
 def markdown_files() -> list[Path]:
+    manifest_path = ROOT / MATERIALIZED_MANIFEST
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        records = manifest.get("files") if isinstance(manifest, dict) else None
+        if not isinstance(records, list):
+            raise ValueError("materialized source manifest has no file list")
+        return sorted(
+            path
+            for record in records
+            if isinstance(record, dict)
+            and record.get("kind") == "file"
+            and str(record.get("path", "")).endswith(".md")
+            and (path := ROOT / str(record["path"])).is_file()
+        )
     listed = subprocess.check_output(
         ["git", "ls-files", "-co", "--exclude-standard", "--", "*.md"],
         cwd=ROOT,

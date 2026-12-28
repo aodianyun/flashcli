@@ -45,6 +45,49 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+
+def _bind_materialized_bundle_source(root: Path = ROOT) -> Path | None:
+    """Resolve protocol imports from the archived source during formal runs.
+
+    The shared prepared environment keeps its editable install pointed at the
+    developer checkout. A formal run must instead exercise the materialized
+    Git tree. Child host interpreters receive a generated ``sitecustomize``
+    directory; its prefix check deliberately leaves bundle venvs and other
+    interpreters on their real installed packages.
+    """
+    if not (root / ".flashcli-materialized-source.json").is_file():
+        return None
+    source = (root / "flashcli-bundle" / "src").resolve()
+    if not source.is_dir():
+        raise RuntimeError("materialized flashcli-bundle source is missing")
+    entry = str(source)
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
+    prefix = str(Path(sys.prefix).resolve())
+    key = hashlib.sha256(os.path.normcase(prefix).encode("utf-8")).hexdigest()[:12]
+    bootstrap = root / "dist" / "test-harness" / f"materialized-source-{key}"
+    bootstrap.mkdir(parents=True, exist_ok=True)
+    script = (
+        "# Generated for one materialized formal test session.\n"
+        "import os\nimport sys\n"
+        f"if os.path.normcase(os.path.realpath(sys.prefix)) == os.path.normcase({prefix!r}):\n"
+        f"    source = {entry!r}\n"
+        "    if source in sys.path:\n"
+        "        sys.path.remove(source)\n"
+        "    sys.path.insert(0, source)\n"
+    )
+    target = bootstrap / "sitecustomize.py"
+    if not target.is_file() or target.read_text(encoding="utf-8") != script:
+        target.write_text(script, encoding="utf-8")
+    current = os.environ.get("PYTHONPATH", "")
+    parts = [part for part in current.split(os.pathsep) if part]
+    parts = [part for part in parts if os.path.normcase(part) != os.path.normcase(str(bootstrap))]
+    os.environ["PYTHONPATH"] = os.pathsep.join([str(bootstrap), *parts])
+    return source
+
+
+_bind_materialized_bundle_source()
 from tests.support.shell import resolve_bash  # noqa: E402
 TESTS = ROOT / "tests"
 PROFILES_PATH = TESTS / "profiles.json"

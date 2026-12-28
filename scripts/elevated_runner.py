@@ -317,14 +317,8 @@ def _materialized_source(value: object) -> Path:
             identity = None
     if identity is None:
         raise ValueError("workflow source is not a verified Git-archive materialization")
-    proc = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD^{tree}"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    current_tree = proc.stdout.strip()
-    if proc.returncode != 0 or current_tree != identity.git_tree:
+    current = source_identity(ROOT)
+    if current is None or current.git_tree != identity.git_tree:
         raise ValueError("workflow source does not match the checked-out Git tree")
     return source
 
