@@ -123,6 +123,12 @@ def _normalized_python_version() -> str:
     return f"Python {platform.python_version()}"
 
 
+def _uv_version() -> str:
+    raw = _run(["uv", "--version"])
+    match = re.search(r"\buv\s+(\d+\.\d+\.\d+)\b", raw)
+    return match.group(1) if match else raw
+
+
 def observe_components(role: str) -> dict[str, str]:
     if role.startswith("windows-"):
         return {
@@ -130,6 +136,7 @@ def observe_components(role: str) -> dict[str, str]:
             "rustc": _run(["rustc", "--version"]),
             "cargo": _run(["cargo", "--version"]),
             "python": _normalized_python_version(),
+            "uv": _uv_version(),
             "inno_setup": _inno_version(),
             "wsl_runtime": _wsl_version(),
             "git": _run(["git", "--version"]),
@@ -139,6 +146,7 @@ def observe_components(role: str) -> dict[str, str]:
         "rustc": _run(["rustc", "--version"]),
         "cargo": _run(["cargo", "--version"]),
         "python": _normalized_python_version(),
+        "uv": _uv_version(),
         "dpkg": _run(["dpkg", "--version"]),
         "git": _run(["git", "--version"]),
     }

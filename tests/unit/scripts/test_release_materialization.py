@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -103,6 +104,26 @@ def test_toolchain_lock_rejects_any_observed_version_mismatch(tmp_path: Path) ->
         {"schema": 1, "vm_versions_lock_sha256": "a" * 64},
     )
     assert vm_errors == [f"VM versions lock: expected {'a' * 64!r}, observed {'b' * 64!r}"]
+
+
+def test_toolchain_lock_pins_normalized_uv_version(monkeypatch) -> None:
+    environment = _module("release_environment")
+    monkeypatch.setattr(
+        environment,
+        "_run",
+        lambda argv: "uv 0.14.0 (x86_64-unknown-linux-gnu)" if argv[0] == "uv" else "x",
+    )
+    assert environment._uv_version() == "0.14.0"
+    lock = environment.load_lock()
+    for role in ("windows-amd64", "ubuntu-24.04-amd64", "ubuntu-22.04-amd64"):
+        assert re.fullmatch(r"\d+\.\d+\.\d+", lock["roles"][role]["uv"])
+    expected = dict(lock["roles"]["ubuntu-24.04-amd64"])
+    errors = environment.validate_components(
+        "ubuntu-24.04-amd64",
+        {**expected, "uv": "0.13.13"},
+        lock,
+    )
+    assert errors == ["uv: expected '0.14.0', observed '0.13.13'"]
 
 
 def test_materialized_runner_binds_bundle_imports_to_archived_source(
