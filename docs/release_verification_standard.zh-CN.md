@@ -30,7 +30,7 @@
 - `install_smoke`：**打包 + 真实安装/启动验收**，包含 `platforms.linux` 和 `platforms.windows`。
 - `release`：`gate` + `install_smoke` 的**组合**，默认运行**全平台**，不重复定义测试。
 
-profile 名和 JSON 键统一使用 `snake_case`（`install_smoke`、`gpu_block`、`platforms`）。不再有 `release --target` 场景，也不允许 `windows-python` 这类 OS+语言 profile。
+profile 名和 JSON 键统一使用 `snake_case`（`install_smoke`、`gpu_block`、`platforms`）。不再有 `--target`/`--gpu` 选项，也不允许 `windows-python` 这类 OS+语言 profile；请使用 `--platform`、`--with-wsl`、`--skip-gpu` 和显式能力块。
 
 ```bash
 python scripts/test.py gate                 # 当前 OS 的正确性门禁
@@ -105,21 +105,21 @@ gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用�
 
 - **禁止**注入环境变量、替换 git remote、挑选/排除测试、预置 gate 输出/结果状态、宿主专属覆盖来让失败步骤通过。`PIP_INDEX_URL`、`GIT_CONFIG_*`、`PYTEST_ADDOPTS`、`FLASHCLI_TEST_STALL_S`，以及替换 `origin` URL 都不属于 gate 调用。预置的**不可变资源缓存**（权重、工具链、rootfs/黄金 VM 镜像）属于合法的宿主前提，不是注入结果：它们必须经过校验，并通过一次性副本/链接使用。策略要求新鲜执行的测试不复用原生测试结论，所有最终产物仍会校验。
 - 超时、stall 检测和进度输出必须是 `pyproject.toml`、`tests/profiles.json` 或 runner 中的提交配置，不能用 shell 包装器注入。
-- 宿主前提（网络可达、DNS/IPv4、包索引、GPU、工具链、root/admin）在 gate 之外配置，并由 `python scripts/test_env_check.py release` / preflight 检查。前提损坏时 gate 失败并报告，不能用覆盖绕过。`--skip-gpu` 是唯一显式能力豁免，并且会被记录。
+- 宿主前提（网络可达、DNS/IPv4、包索引、GPU、工具链、root/admin）在 gate 之外配置，并由 `python scripts/test_env_check.py release`（本地前提）与显式 `python scripts/test_env_check.py release --network` 深度探测（实时 endpoint/索引）检查；每次运行前的自动检查保持快速且本地。前提损坏时 gate 失败并报告，不能用覆盖绕过。`--skip-gpu` 是唯一显式能力豁免，并且会被记录。
 - 步骤挂起时，只允许依赖已提交的单用例超时和 step 超时。修复测试或宿主后，用完全相同的命令重跑。
 
 ### 测试宿主隔离
 
 发布验证是破坏性操作，不能重新配置用户实际在用的机器：
 
-- **只有显式声明的 Windows 管理员步骤使用可复用 broker。** 普通权限父进程完成物化、构建、测试、打包、staging 和上传。只有带 `requires: [admin]` 的 clean-VM 安装器/独立 CLI smoke 步骤提交给每工作区一个 elevation broker。已是管理员的进程直接运行且 UAC 次数为 0，绝不启动或连接 broker；普通权限人工会话仅在首个管理员步骤触发一次 UAC，之后的失败、重试和后续管理员 workflow 持续复用该令牌。用 `python scripts/elevated_runner.py --stop` 或默认 480 分钟 idle 过期停止。broker 使用 ACL 保护的状态目录和带令牌认证的 loopback JSON 协议，只接受注册的 workflow/脚本与有界参数，对共享 VM 资源串行化，并在超时/取消时终止整个子 Job。子进程继承 `FLASHCLI_ADMIN_SESSION`；任何嵌套提权请求直接失败。`gate`、`dev`、`pr`、`heavy` 和 WSL/Linux root 流程不会连接 broker；共享专用 WSL root 与 clean-VM guest 管理员是独立于宿主机 broker 的权限层。
+- **只有显式声明的 Windows 管理员步骤使用可复用 broker。** 普通权限父进程完成物化、构建、测试、打包、staging 和上传。只有带 `requires: [admin]` 的 clean-VM native/WSL 安装器 smoke 步骤和 clean-VM 独立 CLI smoke 步骤提交给每工作区一个 elevation broker。已是管理员的进程直接运行且 UAC 次数为 0，绝不启动或连接 broker；普通权限人工会话仅在首个管理员步骤触发一次 UAC，之后的失败、重试和后续管理员 workflow 持续复用该令牌。用 `python scripts/elevated_runner.py --stop` 或默认 480 分钟 idle 过期停止。broker 使用 ACL 保护的状态目录和带令牌认证的 loopback JSON 协议，只接受注册的 workflow/脚本与有界参数，对共享 VM 资源串行化，并在超时/取消时终止整个子 Job。子进程继承 `FLASHCLI_ADMIN_SESSION`；任何嵌套提权请求直接失败。`gate`、`dev`、`pr`、`heavy` 和 WSL/Linux root 流程不会连接 broker；共享专用 WSL root 与 clean-VM guest 管理员是独立于宿主机 broker 的权限层。
 
 - **复用已准备环境并缓存昂贵初始化。** 模型权重、准备好的 bundle/模型缓存、torch/CUDA/Python wheel、uv/pip 与 Go/Rust 缓存、干净 rootfs 包、已准备 WSL 发行版模板、黄金 VHDX/VM 镜像和安装器工具链应准备一次并复用；不要每个测试、每个流程、每次重跑都重新下载/构建。放在 `dist/`（例如 `dist/cache/...`）或 `D:\WSL`（`FLASHCLI_TEST_WSL_ROOT`）等配置的缓存根中，按 revision/ABI/工具链/校验和寻址，只在输入变化时失效。一次性环境通过符号链接/junction、bind、硬链接/reflink、overlay 或黄金镜像克隆从缓存初始化，只重置廉价的本次运行层。缓存条目是不可变输入：会修改权重或缓存的测试（缺权重重拉、resync、unload、应用安装/修复）必须操作一次性环境内的副本。清理必须对链接安全，删除本次运行状态/overlay，不能删除规范缓存或可复用基础环境。Go 和 pytest 使用工具自身的标准复用机制；发布构建和必须观察实时状态的测试针对当前产物重新执行。`--fresh` 绕过命令产物复用和 Go 原生测试结果缓存，除非明确请求缓存刷新，否则不删除昂贵资源缓存。
 
 - Windows 上的 Linux 覆盖使用由 `python scripts/test_env_prepare.py ... --with-wsl` 显式准备的一套共享专用 WSL 环境。所有 profile 都通过 `scripts/test.py` 使用同一环境，正常成功或失败不会终止或注销它；`scripts/test_env_check.py ... --with-wsl` 检查同一环境。只有 `test_env_prepare.py --with-wsl --clean` 删除它；`--recreate` 或定向 `--recreate-wsl KIND` 才显式重建。环境缺陷通过迭代准备和检查修复，不依赖测试后清理；缺失的非仓库前置条件使用标准安装器修复，而不是重建发行版。
 - **Linux 安装包构建和安装 smoke 使用共享专用 Ubuntu 22.04 环境。**`test_env_prepare.py --with-wsl` 准备该环境，`test_env_check.py --with-wsl` 校验 `VERSION_ID=22.04`。所有包 profile 复用它直到显式清理。绝不能使用日常发行版、宿主运行时发行版或 24.04 环境构建 22.04 安装包。runner 运行后不清理由多个 profile 共享的环境（或恢复 VM 快照）。在 Linux 主机上直接运行安装 smoke 只允许在专用一次性测试主机/快照中进行（用 `FLASHCLI_DISPOSABLE_HOST=1` 显式标记）；任何 `FLASHCLI_ALLOW_HOST_WSL=1` 覆盖都必须显式、作为非干净证据 waiver 审计，且不能作为 release 证据。
 - Windows `-InstallSmoke` 运行真实安装器，发布证据必须使用一次性 Windows 主机/VM；仓库中的干净 Hyper-V 验收环境 `tests/release/windows-vm/` 是推荐路径。在开发主机上测试脚本设置 `FLASHCLI_SETUP_DISTRO=flashserver_test_win_ubuntu24`（可用 `FLASHCLI_TEST_WSL_INSTALLER_DISTRO` 覆盖），让 setup 在 `D:\WSL` 下导入/使用独立的一次性发行版，而不是宿主运行时；它还拒绝已安装 `flashcli-desktop`/`flashcli-server` 或 8790 端口被占用的主机。`FLASHCLI_ALLOW_HOST_INSTALL_SMOKE=1` 是显式覆盖。安装器仍会写 `%LOCALAPPDATA%\flashcli-desktop` 状态、创建/删除登录任务并注销测试发行版；清理必须在成功/失败/超时后删除本次安装目录、日志、临时状态和测试发行版，并确认没有遗留登录任务、服务、监听端口或 WSL 发行版。留下宿主可见状态的清理失败会使流程失败，且不能作为有效证据。
-- 普通 Windows profile 默认运行原生 Windows 变体；只有显式 `--with-wsl` 或 `release` 的 Linux 部分才创建 WSL。`desktop`（Windows UI Automation）、`gate`、`install_smoke`、`release`、`bench` 支持原生 Windows 变体；`--list`/`--list-steps` 不创建发行版。
+- 普通 Windows profile 默认运行原生 Windows 变体；只有显式 `--with-wsl` 或 `release` 的 Linux 部分才创建 WSL。除仅支持 Linux 的 `flashrt` 外，所有 profile 都有原生 Windows 变体（包括 `desktop` Windows UI Automation、`gate`、`install_smoke`、`release` 和 `bench`）；`--list`/`--list-steps` 不创建发行版。
 - `desktop` profile 通过 UI Automation 驱动一个真实 daemon，并在 preload/unload/app 流程中修改该 daemon 的缓存/应用状态，还可能删除/修复权重文件。默认由 `tests/e2e/desktop/run_desktop_acceptance.py` 自动准备一次性 `windows-wsl` daemon（一次性测试 WSL 发行版内只读基础 home 上的每次 overlay home、当前 Linux 二进制、新端口、仅 WSL 无法直连 FlashHub 时的宿主回环代理、所有退出路径清理并终止发行版；开始前清理残留状态），无需手工启动 daemon。显式 `FLASHCLI_DESKTOP_API_URL` 模式必须指向带一次性缓存副本的一次性 daemon（缓存可从准备好的缓存注入），绝不能指向宿主安装或宿主运行时发行版；preflight 必须校验目标是一次性的，脚本必须显式传入 daemon 发行版/home，不得硬编码 `flashserver_ubuntu`。客户端状态使用临时 `LOCALAPPDATA` 并在失败/超时也删除；一次性 daemon 的临时 home/日志同样清理。调试保留开关不能用于 release 证据。
 - **共享测试环境持续保留。** 发布或 profile 运行不会终止、注销或重置共享专用 WSL 环境及其 venv；只有显式 `test_env_prepare.py ... --clean` 才删除。测试自己启动的临时 daemon 和短生命周期进程树仍正常停止，避免命令挂起，但这不等于清理共享环境。
 - `test_env_check.py` 执行同样的已准备环境选择和拒绝检查。它只读，不创建也不清理共享环境。

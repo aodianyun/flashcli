@@ -27,7 +27,7 @@
 | `python scripts/test_env_check.py PROFILE [--with-wsl]` | 只读检查能力，包括 Windows 上共享的专用 WSL 环境；不安装、修复或清理。 |
 | `python scripts/test_env_prepare.py PROFILE [--with-wsl] [--recreate] [--recreate-venv] [--recreate-wsl KIND]` | 在 `dist/test-env`（可用 `FLASHCLI_TEST_ENV` 覆盖）创建一套共享的专用测试 venv 并安装仓库依赖。Windows 上带 `--with-wsl` 时准备共享的专用 Ubuntu 测试环境。`--recreate` 重建全部选中环境；`--recreate-venv` 与 `--recreate-wsl gate、package 或 all` 只显式重建指定角色。编译器、驱动、VM 和虚拟化能力继续由标准平台工具管理。 |
 | `python scripts/elevated_runner.py` | 通过一个常驻提权 worker 运行登记的管理员工作流；`--stop` 和 `--status` 管理 worker。 |
-| `python scripts/test.py PROFILE` | 解析 profile 并运行已经准备好的 pytest、Go、Cargo 或仓库脚本，不探测也不准备环境。 |
+| `python scripts/test.py PROFILE` | 解析 profile 并运行已经准备好的 pytest、Go、Cargo 或仓库脚本；绝不准备、安装或修复环境，但会在执行前自动运行一次共享快速环境检查。 |
 
 环境准备与检查的集中自检：
 
@@ -43,7 +43,7 @@ python scripts/test_env_selftest.py --with-wsl   # 同时准备并检查共享 W
 
 专用环境存在时，`test_env_check.py` 和 `test.py` 会先确认其解释器可启动，再切换到该环境的 Python 解释器检查或执行 Python 测试；解释器不可用时会给出明确的 `--recreate` 提示，而不是裸 re-exec 失败。准备仍必须显式运行：这两个命令都不会创建或修复环境。`--recreate` 从头重建选中的环境，不会修改调用者的 Python 解释器。`test_extras` 探测会在全新的临时字节码前缀下编译并导入每个必需模块、运行 `python -m pytest --version`、通过包元数据校验依赖最低版本（例如 `uv>=0.14`），并确认 `flashcli_bundle` 来自当前 checkout 的 `flashcli-bundle/src`；`find_spec` 之类的路径存在检查不算健康证据。
 
-WSL 遵循同样的共享环境规则。`test_env_prepare.py --with-wsl` 创建或复用一套专用测试发行版；所有 profile 通过 `test.py` 使用同一环境，后者不创建、配置、停止或注销它。正常结束或失败都保留环境供下一个 profile 使用。只有 `test_env_prepare.py ... --with-wsl --clean` 才删除环境，`--recreate` 才显式重建。准备会无需克隆发行版地把 WSL 中 editable `flashcli-bundle` 重新绑定到当前 checkout，并把 linked worktree 的 `.git` 指针规范为 Windows 与 Linux Git 都能解析的形式。只读 WSL 检查会确认导入源码路径以及 Git 可以读取当前 checkout。环境缺陷在准备与检查命令中修复，不再进入测试执行器。
+WSL 遵循同样的共享环境规则。`test_env_prepare.py --with-wsl` 创建或复用一套专用测试发行版；所有 profile 通过 `test.py` 使用同一环境，后者不创建、配置、停止或注销它。正常结束或失败都保留环境供下一个 profile 使用。只有 `test_env_prepare.py ... --with-wsl --clean` 才删除环境，`--recreate` 或定向 `--recreate-wsl KIND` 才显式重建。准备会无需克隆发行版地把 WSL 中 editable `flashcli-bundle` 重新绑定到当前 checkout，并把 linked worktree 的 `.git` 指针规范为 Windows 与 Linux Git 都能解析的形式。只读 WSL 检查会确认导入源码路径以及 Git 可以读取当前 checkout。环境缺陷在准备与检查命令中修复，不再进入测试执行器。
 
 准备过程会判断当前状态：完整的专用 venv 直接跳过，缺少模块或仓库测试依赖版本过期时增量安装/升级到现有 venv。uv 以复制模式安装仓库测试包，避免损坏一次性 venv 时连带修改共享缓存 inode。准备好的 venv 还会向验收夹具提供 uv；夹具把 uv 和已准备的 Python 解释器一并传给 CLI，使隔离物化运行不会再次从公网供给工具。安装后必须通过真实导入、版本与 pytest 运行探测。解释器不健康，或现有环境在增量安装后仍不完整时，准备直接报错并提示使用 `--recreate`，绝不自动重建。WSL 会先修复轻量的仓库绑定与 Git 访问，再检查共享环境；缺少或过期的仓库 Python extras 会原地增量安装/升级后重新检查，已就绪的发行版不会仅因配置步骤被重启。剩余失败会分类处理：非仓库前置条件缺失时提示使用标准安装器，而不是建议重建；环境缺陷保留现有发行版并提示显式 `--recreate` 或定向 `--recreate-wsl`。只有显式重建选项才会删除并重建环境。若重建源本身不完整，准备直接失败而不掩盖问题。
 
@@ -266,7 +266,7 @@ Go 共享契约覆盖放在普通 `*_test.go`，只有真实适配器集成检�
 
 profile 还可以执行命令或步骤。每条命令/步骤是一个对象，包含 `name`、`run`、`timeout_s`、`expected_s`；release/install 步骤还必须声明 `outputs`。跨选中变体的完全相同的 `run` 会去重；runner 用这些声明做心跳、慢步骤告警和硬超时。
 
-新增环境能力时，在 `tests/support/capabilities.py` 增加检查（例如新的 GPU 厂商或外部服务），然后加入所有运行该测试的 profile 变体。缺能力时由 `test_env_check.py` 直接报告并给出修复提示。`test_extras` 必须覆盖已提交的 pytest 配置所需插件（`pytest`、`pytest-timeout` 以及进程内测试依赖）。
+新增环境能力时，在 `tests/support/capabilities.py` 增加检查（例如新的 GPU 厂商或外部服务），然后加入所有运行该测试的 profile 变体。缺能力时由 `test_env_check.py` 直接报告并给出修复提示。`test_extras` 必须覆盖已提交的 pytest 配置所需插件（`pytest`、`pytest-timeout` 以及进程内测试依赖），并通过包元数据校验依赖最低版本（例如 `uv>=0.14`）。
 
 每个能力探测都独立计时并有上限（`FLASHCLI_TEST_PROBE_TIMEOUT_S`、`FLASHCLI_TEST_INDEX_TIMEOUT_S`）。`go` 表示 **Go >= 1.24**（解析版本，不只是 `which go`）；`python_index` 会探测实际使用的 `UV_DEFAULT_INDEX` / `UV_INDEX_URL` / `PIP_INDEX_URL`（也读取 `~/.flashcli/mirror.env`；默认 PyPI），索引配错或不可达会在显式 `--network` 检查或实际下载依赖时失败。`python scripts/test_env_check.py PROFILE` 打印快速本地检查结果；`test.py` 会自动执行同一套快速检查。`--list-steps` 打印可执行计划且不要求环境就绪。
 
@@ -326,7 +326,7 @@ pytest.importorskip("fastapi")
 
 - **Fake FlashHub**：使用本地 `http.server`/`httptest` fixture，必须提供与真实 index 相同的 JSON 形状，包括两种 CDN layout。
 - **平台适配器**：共享契约测试注入显式平台值或 fake 适配器（文件系统/路径规则、进程控制、权限、包管理器、GPU/ABI 探测），使调用代码在任一宿主上原样运行。只有窄范围适配器集成测试才使用真实平台适配器。
-- **live 服务**只放在 `e2e/flashhub`，并且要便宜：只取 index/manifest；只有明确的拉取测试才能下载多 GiB 权重。所有 live 网络测试的每次请求/尝试必须包在 committed timeout 内（禁止无界 `context.Background()`），限制重试次数，并由 runner 的 endpoint preflight 覆盖（跟随 HTTP 重定向）。只有明确外部瞬态失败才允许原命令不带 `--fresh` 重试；endpoint 缺失是快速宿主前提失败，不能拖成 gate 后段卡住。
+- **live 服务**只放在 `e2e/flashhub`，并且要便宜：只取 index/manifest；只有明确的拉取测试才能下载多 GiB 权重。所有 live 网络测试的每次请求/尝试必须包在 committed timeout 内（禁止无界 `context.Background()`），限制重试次数，并由显式 `test_env_check.py --network` 深度 preflight 覆盖（跟随 HTTP 重定向）；每次运行前的自动检查保持快速且本地。只有明确外部瞬态失败才允许原命令不带 `--fresh` 重试；endpoint 缺失是快速宿主前提失败，不能拖成 gate 后段卡住。
 - **GPU** 测试使用真实设备；当断言涉及放置、淘汰或 OOM 时，不要用 fake VRAM。单元测试可以用 fake allocator 覆盖策略分支。
 - **桌面**测试必须通过 Windows UI Automation 操作真实窗口；UI 行为不接受 mock。测试会修改目标 daemon（preload/unload、应用安装/配置/卸载），还可能删除/修复权重文件；默认自动 harness（`tests/e2e/desktop/run_desktop_acceptance.py`）在一次性测试 WSL 发行版的只读基础 home 上用 overlay 创建每次隔离的 home，显式 `FLASHCLI_DESKTOP_API_URL` 模式则必须指向带一次性缓存副本的一次性运行时，绝不能指向用户的宿主安装或宿主运行时发行版。客户端状态使用临时 `LOCALAPPDATA`；脚本不得为操作缓存而硬编码宿主 WSL 发行版，必须显式传入一次性 daemon 的发行版/home（见 §4）。`desktop/src/main.rs` 里的每个按钮都必须登记在 `tests/e2e/desktop/button_coverage.json`，并写明真实检查、单元/后端测试，或显式的 `not-reachable` 原因。验收机能够产生的状态**不能**作为 `not-reachable` 理由：删除死分支，或驱动真实流程。Windows 验收机仅对无法产生的状态保留显式 `not-reachable` 条目（Linux-only 数据访问 UI、设备信息错误态，以及无法向 egui 自定义 TextEdit 输入日志搜索词）。契约测试 `tests/e2e/desktop/test_button_coverage.py` 会在新按钮没有覆盖声明、或声明的检查不存在时失败。浏览器和原生对话框按钮仍然真实点击；`FLASHCLI_DESKTOP_TEST_LINKS` / `FLASHCLI_DESKTOP_TEST_EXPORT_DIR` 只替换外部副作用。
 
@@ -360,7 +360,7 @@ Go 使用原生缓存复用成功的包测试结果。runner 默认不传 `-coun
 
 只有声明 `outputs` 的有序命令步骤，才能在同一工作树且输出文件仍匹配记录哈希时复用。用途限于已经构建的安装包供后续 smoke 场景重复使用等明确产物。失败或中断的步骤绝不复用。`--fresh` 绕过全部此类输出并强制 Go 不复用测试结果，但不会删除 uv、Go 构建、Cargo、WSL、VM 或下载资源缓存。`--list` 和 `--list-steps` 不执行也不复用步骤。
 
-环境检查与准备是独立命令。`test.py` 既不预检也不安装工具；管理员工作流由独立的 `elevated_runner.py` 模块管理。
+环境检查与准备是独立命令。`test.py` 不安装、修复或供给工具；它会在执行前自动运行一次共享快速环境检查，管理员工作流由独立的 `elevated_runner.py` 模块管理。
 
 **开发循环：** 只运行拥有该变更的最小 profile，再跑模块门禁；完整 `release` 只在发布前运行：
 
@@ -384,7 +384,7 @@ python scripts/test.py release --fresh     # 绕过命令产物复用和 Go 原�
 
 不要每次改动都重跑 `release`。用 `--timings` 与之前的运行对比；如果简单改动让 profile 明显变慢，先定位回退的阶段再合并。
 
-Windows 上 profile 默认运行原生 Windows 变体。`--with-wsl` 才会额外运行 WSL Linux 变体；没有 Windows 变体的 profile 会 preflight 失败并给出提示，而不是静默跑 Linux。`desktop`、`gate`、`install_smoke`、`release` 和 `bench` 支持原生 Windows 执行（见 [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md) — Windows 开发执行）。
+Windows 上 profile 默认运行原生 Windows 变体。`--with-wsl` 才会额外运行 WSL Linux 变体；没有 Windows 变体的 profile 会 preflight 失败并给出提示，而不是静默跑 Linux。除仅支持 Linux 的 `flashrt` 外，所有 profile 均支持原生 Windows 执行（见 [development_verification_standard.zh-CN.md](development_verification_standard.zh-CN.md) — Windows 开发执行）。
 
 不带参数的 `pytest` 只运行 `tests/unit`。开发时可以用 `pytest tests/<path>` 跑单个文件，但它不能替代 profile 门禁。`tests/unit/scripts/test_profiles.py` 会强制检查目录布局、模块 glob、pytest 严格配置，以及 Python/Go 的零 skip 规则。
 

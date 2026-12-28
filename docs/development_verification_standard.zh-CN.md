@@ -33,13 +33,13 @@ profile 默认运行当前宿主 OS 对应的变体。被选中但无法运行�
 | Git for Windows Bash | 含 `bash` 构建/测试步骤的 Windows profile 会解析 Git Bash（或 `FLASHCLI_BASH`）；`test_env_check.py` 拒绝 WindowsApps 的 WSL 别名。 |
 | WSL（Windows 上可选 Linux 覆盖；完整 `release` 必需） | Windows 上完整 `release` 需要一次性 `flashserver_test_ubuntu24` 发行版（Linux gate/测试），以及专用一次性 Ubuntu 22.04 测试发行版（Linux 包安装 smoke）；普通 profile 只在传 `--with-wsl` 时使用 WSL。 |
 | root / 管理员步骤 | Linux `install_smoke` 和 release/install 步骤需要 root；共享专用 WSL 默认 root 运行（`FLASHCLI_WSL_USER` 可覆盖）。Windows clean-VM 安装器/CLI 步骤需要 Hyper-V 和 `FLASHCLI_WINDOWS_INSTALL_SMOKE_VM`；已是管理员时 UAC 为 0 并直接运行，否则只有这些声明步骤共享一次人工 UAC 启动的每工作区 broker。 |
-| NVIDIA GPU | 默认是 `gate`、`scheduler`、`desktop` 及其他声明 `gpu_block` 变体的必需能力；`test_env_check.py` 报告缺失，除非显式传 `--skip-gpu`。 |
+| NVIDIA GPU | 默认是 `gate`、`scheduler`、`desktop.platforms.windows` 及其他声明 `gpu_block` 变体的必需能力；`test_env_check.py` 报告缺失，除非显式传 `--skip-gpu`。 |
 | 网络 | `flashhub`、`gate`、`install_smoke` 及访问 FlashHub/PyPI 的 release 运行需要。 |
 | 测试缓存 / 一次性环境 | 复用已准备环境/工具链/venv/发行版/VM 基础并缓存耗时大项；大体积固定资源（权重、准备好的 bundle/模型、wheel/uv 缓存、干净 rootfs/黄金 VM 镜像）可预置在 `dist/` 或配置的缓存根（`FLASHCLI_TEST_WSL_ROOT`、`FLASHCLI_ACCEPTANCE_HOME`）中，并通过链接/复制/overlay 注入一次性环境。会修改资源的流程先复制；清理只删除本次运行状态/overlay，且在成功、失败和超时都必须执行（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 一次性环境与大体积资源缓存）。 |
 
 提权只属于显式声明的 Windows 管理员步骤。已是管理员时直接运行，绝不启动或连接 broker；普通人工会话仅用一次 UAC 启动每工作区 broker，并在失败、重试和后续管理员 workflow 中持续复用。普通构建/测试/打包不提升，嵌套提权失败，不保留无人值守 runner（见 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) → 提升权限流程）。
 
-正式 `gate`、`install_smoke`、`release` 会用 `git archive` 把已提交 tree 物化到隔离缓存会话，并从干净副本运行；ignored/untracked 开发文件绝不进入证据。下文正式运行里的 `dist/go` 是该物化目录的私有输出；普通 `dev`/`pr` 迭代仍使用这里描述的开发工作树。
+正式 `gate`、`install_smoke`、`release` 运行会用 `git archive` 把已提交 tree 物化到隔离缓存会话，并从干净副本运行；ignored/untracked 开发文件绝不进入证据。`gate` 和 `release` 不允许 `--module` 收窄；普通 `dev`/`pr` 迭代仍使用这里描述的开发工作树。下文正式运行里的 `dist/go` 是该物化目录的私有输出。
 
 四个流程入口分别运行：
 
@@ -50,9 +50,9 @@ python scripts/test_env_check.py pr
 python scripts/test.py pr
 ```
 
-`test_env_check.py` 只检查已经准备好的机器，但它的 Python extras 检查会从当前磁盘源码编译并导入必需模块、运行 `python -m pytest --version`，并要求 `flashcli_bundle` 来自当前 checkout。`test_env_prepare.py` 使用 uv 或标准库 venv 创建专用的 `dist/test-env` 虚拟环境并把仓库依赖安装到其中；uv 使用复制模式，使一次性 venv 与缓存 inode 隔离；若真实健康探测仍失败，恢复流程会强制无缓存重装并重建一次。系统工具、GPU 驱动、WSL、VM 和虚拟化能力继续由对应标准安装器负责。`test.py` 假定环境已经检查，不探测、不安装，也不管理提权 worker。管理员工作流使用独立的 `scripts/elevated_runner.py` 客户端和 worker。专用 venv 存在时，`test_env_check.py` 和 `test.py` 都会先切换到该环境；`test_env_prepare.py --recreate` 从头重建。
+`test_env_check.py` 是只读的：它的 Python extras 检查会从当前磁盘源码编译并导入必需模块、运行 `python -m pytest --version`、通过包元数据校验依赖最低版本（例如 `uv>=0.14`），并要求 `flashcli_bundle` 来自当前 checkout。`test_env_prepare.py` 使用 uv 或标准库 venv 创建专用的 `dist/test-env` 虚拟环境并把仓库依赖安装到其中；uv 使用复制模式，使一次性 venv 与缓存 inode 隔离。准备会根据状态处理：完整 venv 直接跳过，缺少模块或过期的仓库 extras 原地安装/升级，解释器不健康或增量安装后仍不完整时直接报错并提示 `--recreate`，绝不自动重建。系统工具、GPU 驱动、WSL、VM 和虚拟化能力继续由对应标准安装器负责。`test.py` 会在执行测试前自动运行一次共享快速环境检查，不准备、不安装，也不管理提权 worker。管理员工作流使用独立的 `scripts/elevated_runner.py` 客户端和 worker。专用 venv 存在时，`test_env_check.py` 和 `test.py` 会先确认解释器可启动并切换到该环境；`--recreate` 重建全部选中环境，`--recreate-venv` 与 `--recreate-wsl KIND` 只显式重建指定角色。
 
-Windows 上需要 Linux 覆盖时，在 `test_env_prepare.py` 和 `test_env_check.py` 后加 `--with-wsl`。准备阶段创建或复用一套由所有 profile 共享的专用 WSL 环境，无需克隆发行版即可把其 editable `flashcli-bundle` 重新绑定到当前 checkout，并配置可移植的 Git 访问。检查会验证源码绑定和 Git 可读性。`test.py` 只使用该环境，成功或失败后都保留。只有 `test_env_prepare.py --with-wsl --clean` 才删除，`--recreate` 才显式重建。
+Windows 上需要 Linux 覆盖时，在 `test_env_prepare.py` 和 `test_env_check.py` 后加 `--with-wsl`。准备阶段创建或复用一套由所有 profile 共享的专用 WSL 环境，无需克隆发行版即可把其 editable `flashcli-bundle` 重新绑定到当前 checkout，并配置可移植的 Git 访问。缺少或过期的仓库 Python extras 会原地修复；已就绪的发行版不会仅因配置步骤被重启，非仓库前置条件会提示使用标准安装器而不会触发重建。检查会验证源码绑定、安装版本和 Git 可读性。`test.py` 只使用该环境，成功或失败后都保留。只有 `test_env_prepare.py --with-wsl --clean` 才删除，`--recreate` 或定向 `--recreate-wsl KIND` 才显式重建。
 
 `test.py` 会在构建或测试前，对本次选中 profile 的并集自动执行一次快速本地环境检查。检查失败会打印准备命令并且不执行任何测试。独立运行的 `test_env_check.py` 使用同一实现；`--network` 启用更深入的实时服务探测。
 
@@ -185,11 +185,11 @@ python scripts/test.py pr --module gateway
 
 ### Windows 开发执行
 
-Windows 上 profile 默认运行原生 Windows 变体。只有传 `--with-wsl`，或 `release` 显式运行全平台发布中的 Linux 部分时，才使用 WSL。一次性测试发行版为 `flashserver_test_ubuntu24`（见 §7）；`--list`/`--list-steps` 从不创建发行版。没有原生 Windows 变体的 profile 会在 preflight 失败并给出提示，说明可用 `--with-wsl` 获取 Linux/WSL 覆盖；绝不会把 Linux 通过显示成 Windows 通过。`dev`、`pr`、`heavy`、`runtime`、`desktop`、`gate`、`install_smoke`、`release`、`bench` 均支持原生 Windows 执行。
+Windows 上 profile 默认运行原生 Windows 变体。只有传 `--with-wsl`，或 `release` 显式运行全平台发布中的 Linux 部分时，才使用 WSL。一次性测试发行版为 `flashserver_test_ubuntu24`（见 §7）；`--list`/`--list-steps` 从不创建发行版。没有原生 Windows 变体的 profile 会在 preflight 失败并给出提示，说明可用 `--with-wsl` 获取 Linux/WSL 覆盖；绝不会把 Linux 通过显示成 Windows 通过。除仅支持 Linux 的 `flashrt` 外，所有 profile 均支持原生 Windows 执行。
 
-当显式选择 Linux 变体或由 `release` 选中时，runner 会把 PyPI/代理/HuggingFace 和测试超时变量转发进 WSL；路径类变量（`FLASHCLI_ACCEPTANCE_HOME`、`FLASHCLI_TEST_PY312`、`FLASHRT_INCLUDE_DIRS`）必须已经是 WSL 路径。发行版内的 `~/.flashcli/mirror.env` 同样生效。
+当显式选择 Linux 变体或由 `release` 选中时，runner 会把 PyPI/代理/HuggingFace、调度端口/缓存和测试超时变量转发进 WSL；路径类变量（`FLASHCLI_ACCEPTANCE_HOME`、`FLASHCLI_SCHEDULER_HOME`、`FLASHCLI_TEST_PY312`、`FLASHRT_INCLUDE_DIRS`）必须已经是 WSL 路径。发行版内的 `~/.flashcli/mirror.env` 同样生效。
 
-`scripts/verify_e2e.sh` 是兼容包装：
+`scripts/verify_e2e.sh` 是仅限 Linux 的兼容包装：
 
 | 调用 | Profile |
 |---|---|
@@ -246,10 +246,10 @@ JSON 报告记录 `passed`、`failed`、`skipped`、选中的平台变体、模�
 - `PYTHON_BIN=/path/to/python` 指定 runner 的解释器。
 - `FLASHCLI_ACCEPTANCE_HOME` 复用 uv/Python/venv 缓存（默认仓库下 `dist/cache/acceptance`）。它是缓存根：每个测试可变的 `FLASHCLI_HOME` 仍必须是测试自有的临时目录，测试不得在共享缓存中留下可变状态。
 - 优先复用已准备测试环境和昂贵构建产物，而不是每个测试/每次运行重建：session/profile 一次性准备好工具链、venv、daemon 基础环境、WSL 发行版模板或 VM 基础，每个测试只重置廉价可变层（临时 home/日志/端口/overlay）。耗时大项（模型权重、准备好的 bundle/模型缓存、torch/CUDA/Python wheel、uv 缓存、Go/Rust 构建缓存、干净 rootfs/黄金 VM 镜像、安装器工具链）应一次性准备在缓存目录（`dist/...`、`FLASHCLI_TEST_WSL_ROOT` 或 acceptance home）中，避免每次重跑重新下载/构建。一次性环境可以通过符号链接/junction、bind、硬链接/reflink、overlay 或复制从缓存初始化；会修改资源的测试（缺权重重拉、resync、unload、应用安装、缓存修复）必须修改一次性环境内的副本。缓存条目按 revision/ABI/工具链/校验和寻址，仅在输入变化时失效；清理/重置必须对链接安全，只删除本次运行状态，不能删除规范缓存或可复用基础环境。缓存的产物/结果不能替代从当前工作树构建发布产物或执行测试。Go 和 pytest 使用 [testing_standard.zh-CN.md](testing_standard.zh-CN.md) 中规定的原生机制；打包和观察实时系统状态的测试仍针对当前产物执行。`--fresh` 绕过显式命令产物复用和 Go 原生测试结果缓存，不删除昂贵的资源缓存。
-- `FLASHCLI_TEST_PROBE_TIMEOUT_S`、`FLASHCLI_TEST_INDEX_TIMEOUT_S`、`FLASHCLI_TEST_SLOW_PROBE_S`、`FLASHCLI_TEST_HEARTBEAT_S` 调整独立环境检查与步骤可见性。`test_env_check.py` 探测实际使用的 PyPI 索引，镜像配错会在长跑前报告。
+- `FLASHCLI_TEST_PROBE_TIMEOUT_S`、`FLASHCLI_TEST_INDEX_TIMEOUT_S`、`FLASHCLI_TEST_SLOW_PROBE_S`、`FLASHCLI_TEST_HEARTBEAT_S` 调整独立环境检查与步骤可见性。自动检查快速且本地；显式运行 `python scripts/test_env_check.py PROFILE --network` 会探测实际使用的 PyPI 索引和外部服务，使镜像配错在长跑前报告。
 - `python scripts/test_env_check.py release` 可交互执行同一套快速本地检查。`test.py` 自动对选中 profile 并集调用一次；`--network` 增加可选的实时服务探测。`test.py release --list-steps` 打印步骤计划与预算，不要求环境就绪。
 - 只有声明产物的有序命令步骤，才能在同一工作树复用成功产物。Go 和 pytest 不使用 runner 保存的测试结论。`--fresh` 绕过显式命令产物和 Go 结果缓存，不清除无关工具缓存。
-- Windows 上由 `test_env_prepare.py --with-wsl` 在 `D:\WSL`（可用 `FLASHCLI_TEST_WSL_ROOT` 覆盖）准备一套共享专用 Ubuntu 测试环境。所有 profile 通过 `test.py` 复用它，`test_env_check.py --with-wsl` 检查同一环境。正常运行不清理它；只有显式 `--clean` 才删除，`--recreate` 才重建。原生 Windows 测试不需要 WSL。
+- Windows 上由 `test_env_prepare.py --with-wsl` 在 `D:\WSL`（可用 `FLASHCLI_TEST_WSL_ROOT` 覆盖）准备一套共享专用 Ubuntu 测试环境。所有 profile 通过 `test.py` 复用它，`test_env_check.py --with-wsl` 检查同一环境。正常运行不清理它；只有显式 `--clean` 才删除，显式 `--recreate`/`--recreate-wsl KIND` 才重建。原生 Windows 测试不需要 WSL。
 - Linux **包安装 smoke** 使用通过 `test_env_prepare.py` / `test_env_check.py --with-wsl` 准备并校验的共享专用 Ubuntu 22.04 环境，绝不能用用户的日常发行版；环境持续复用到显式 `--clean`；宿主覆盖必须显式、可审计，且不能作为 release 证据。
 - Windows 安装器 smoke 只在 clean VM 中运行。native 使用无 WSL 的 `clean-no-wsl-v3` 检查点（不得调用 `wsl.exe` 或创建计划任务）；WSL 使用 `wsl-ready-logon` 检查点与 `flashserver_test_win_ubuntu24`，并在同一 guest 中继续验证 WSL 覆盖安装 WSL、WSL→native 切换、native→WSL 切换，最后卸载清理。每个阶段都检查 flavor、Agent-ready 健康状态、payload 哈希、卸载和清理。使用 `tests/release/windows-vm/` 的 Hyper-V clean-VM 验收；每次运行都恢复检查点，并清理安装器状态、登录项/任务、测试发行版、进程、端口和临时目录。`-InstallSmoke -Flavor wsl` 的宿主路径是开发回退，不能作为 release 证据。
 - Desktop 运行使用临时 `LOCALAPPDATA` 作为客户端状态，并且必须指向带一次性缓存副本的一次性 daemon。preflight 必须校验目标（不能只看 `/health`），默认拒绝宿主运行时/已安装 daemon（除非显式覆盖），并显式传入 daemon 的发行版/home，不得硬编码 `flashserver_ubuntu`。
