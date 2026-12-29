@@ -198,7 +198,7 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 - 清理必须对链接安全：只删除符号链接/junction/reparse point 本身，绝不沿它们递归进入共享缓存；递归删除前校验解析后的真实路径位于一次性根目录内；平台不支持链接时提供复制回退。
 - 在缓存根下使用唯一、属于本次测试的命名/路径，只删除自己的内容。中断运行遗留的过期一次性环境只有在归属明确时才允许在 preflight 清理。清理必须幂等且有超时上限。
 - 遗留宿主可见状态的清理失败必须报告并使流程失败（不能掩盖主要失败）；release/install/desktop 证据如果其一次性环境或特权副作用没有完整收尾则无效。显式的调试“保留”开关可以供人工排查，但不能默认开启，也绝不用于证据运行。
-- **release/upload 脚本测试使用 git sandbox。** 覆盖 `release_go.sh --upload`、tag、GitHub/Gitee 发布的测试必须在临时 git 仓库/clone/worktree（或拥有独立 refs 的等价副本）中运行，并 stub 外部 `gh`/`curl` 命令。测试不得在开发者真实仓库创建、移动或推送 tag；每个测试后断言真实仓库的 `git tag -l` 和 refs 未变化并清理 sandbox。负向 upload/校验测试必须在任何 tag 创建或上传调用之前失败。
+- **release/upload 脚本测试使用 git sandbox。** 覆盖 `release_go.sh --upload`、tag、GitHub/Gitee 发布的测试必须在临时 git 仓库/clone/worktree（或拥有独立 refs 的等价副本）中运行，使用 fake `gh`/HTTP 客户端或本地 bare Git remote，且不能触碰开发者的真实仓库或在线发布服务。测试不得在真实仓库创建、移动或推送 tag；每个测试后断言真实仓库的 `git tag -l` 和 refs 未变化并清理 sandbox。负向 upload/校验测试必须在任何 tag 创建或上传调用之前失败。
 
 ### 提升权限流程
 
