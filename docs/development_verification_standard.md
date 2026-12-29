@@ -21,6 +21,7 @@ A profile runs the variant for the current host OS by default. A selected test t
 - **Never commit or push directly to `dev`.** `dev` is PR-only, including "local-only" maintenance, version bumps, and release notes. Do the work on a local branch and merge it through a reviewed PR. A commit that is not on `origin/dev` cannot be the release tip: `scripts/test.py release` refuses to start unless HEAD is reachable from `origin/dev`.
 - Never commit directly to `main`. `dev` → `main` is maintainer-approved **fast-forward only** — no squash and no merge commit; see [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow).
 - One logical change per commit. Do not mix unrelated code, refactors, and docs.
+- **Fix root causes, not symptoms.** Do not submit workaround patches that hide an invariant violation by swallowing exceptions, ignoring errors, skipping checks, special-casing an environment, or adding retry-only fallbacks. When the implementation and the authoritative specification disagree, resolve the shared model or the specification deliberately (including the zh-CN mirror) and add regression tests for the failing path. A temporary workaround requires explicit maintainer approval, must be tracked in the review report, and must state its removal condition.
 
 ## 2. Prerequisites
 

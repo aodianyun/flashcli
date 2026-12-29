@@ -21,6 +21,7 @@ profile 默认运行当前宿主 OS 对应的变体。被选中但无法运行�
 - **绝不直接提交或推送 `dev`。** `dev` 只接受 PR，包括所谓“本地”维护、版本号变更和 release notes。请在本地分支完成改动，经评审后由 PR 合入。不在 `origin/dev` 上的提交不能作为发布 tip：`scripts/test.py release` 会拒绝启动门禁，除非 HEAD 可从 `origin/dev` 到达。
 - 绝不直接提交 `main`。`dev` → `main` 由维护者批准并**只做 fast-forward**，不 squash、不生成 merge commit；见 [CONTRIBUTING.md](../CONTRIBUTING.md#git-workflow)。
 - 一个提交只做一个逻辑变更，不要把无关代码、重构和文档混在一起。
+- **修复根因，而不是修复症状。** 不得用吞掉异常、忽略错误、跳过校验、特判环境或仅增加重试回退等方式打补丁掩盖不变量破坏。实现与权威规范不一致时，必须明确修正共享模型或规范本身（含中文镜像），并为失败路径补充回归测试。临时 workaround 必须经维护者明确批准，在评审报告中记录，并写明移除条件。
 
 ## 2. 前置条件
 

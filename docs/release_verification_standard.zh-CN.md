@@ -8,12 +8,12 @@
 
 - 发布只从 **`main`** 出，绝不以 `dev` 发布中间版本。
 - `main` 必须干净且等于 `origin/main`；发布脚本会强制检查。
-- GitHub 是完整的增量归档：绝不改写或删除已发布 tag、Release 记录和附件。Gitee 是备份/国内镜像：上传前保留当前 FlashCLI host Release 及最新两个完整历史 host 版本；配额允许时可保留更多完整版本，不允许时先删除不完整的旧版本，再从受保护窗口之外最旧的完整版本开始删除整个 Gitee Release 与 tag，直到能容纳当前版本。`tools-*` 等非 host 镜像计入配额但绝不删除。若受保护版本、当前资产和工具镜像仍无法容纳，在删除任何受保护版本或上传前失败。
+- GitHub 是完整的增量归档：绝不改写或删除已发布 tag、Release 记录和附件。Gitee 是备份/国内镜像：上传前保留当前 FlashCLI host Release 及最新两个完整历史 host 版本。受保护窗口之外的不完整历史 host Release 始终删除，即使配额允许也不保留，并且永不进入受保护窗口；GitHub 资产清单中缺失或与清单不一致的 Gitee host Release 视为不完整。配额允许时保留更多完整历史版本；不允许时从受保护窗口之外最旧的完整版本开始，连同 Gitee Release 与 tag 一起删除，直到能容纳当前版本。`tools-*` 等非 host 镜像计入配额但绝不删除。若受保护版本、当前资产和工具镜像仍无法容纳，在删除任何受保护版本或上传前失败。主机 API 不支持删除 tag 时通过 Git ref 删除；retention 清理必须幂等，容忍 release/tag 已不存在，并清理受保护窗口之外的孤立 host tag，不触碰 `tools-*`。
 - 发布门禁必须针对**即将发布的同一个 Git 代码树** 通过，最终 commit 还必须通过已审查分支来源检查并携带相同 Git tree。
 - `dev` **只接受 PR**：绝不直接推送 `dev`。被发布的 `dev` 提交必须来自已 review 的 PR（rebase-and-merge）。版本号变更、release notes 和所谓“本地”维护同样必须走 PR；不在 `origin/dev` 上的提交不能作为发布 tip，直接推送不会因为发布而变成已 review。
 - 组合 `release` profile 启动前会 fetch `origin/dev`，只有 HEAD 可从 `origin/dev` 到达才会继续（见 §3）。独立的 `gate` 和 `install_smoke` 不受此限制，可以为发布审查分支产生按 Git tree 绑定的证据（§4）。
 - 每次 host 发布在决定发布后选择**一个最终 `origin/dev` 候选**。自 `vPREV` 以来可以已有任意多个普通 PR 合入，它们使用开发验证规范，通常不需要运行 release。若还需要版本 bump 或发布阻断修复，先通过普通 PR review 合入，再重新选定最终 tip。从选定候选到发布完成（或明确放弃）期间冻结 `dev`。完整流程是 §4 的步骤 1–16；证据按 Git tree 绑定，发布报告不跟踪、绝不提交。
-- release notes **不提交**：它是发布元数据文件，通过 `release_go.sh --notes-file` 传入，并原样用于 annotated tag、GitHub 和 Gitee。
+- release notes **不提交**：它是发布元数据文件，通过 `release_go.sh --notes-file` 传入，并原样用于 annotated tag、GitHub 和 Gitee。本地 annotated tag 是唯一真相源；同一个 annotated tag 对象会同步或校验到 GitHub 与 Gitee，创建或续传 Release 前会校验 tag 目标、tag 对象、release notes 与发布元数据。
 
 ## 2. 版本号
 
@@ -234,7 +234,7 @@ gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用�
 - **人工确认：**不需要。
 
 #### 步骤 12 — 准备 release notes 与本地 staging
-- **做什么：**按 §5 写未跟踪的 `dist/release-notes.md`。在持有已验证产物缓存的机器上运行 `bash scripts/build_release.sh --collect-only`，从不可变快照的私有物化生成 `dist/release/v<version>/`；该命令运行 `release_go.sh --verify-artifacts`，任何最终二进制/安装包哈希与已测证据不一致即失败。
+- **做什么：**按 §5 写未跟踪的 `dist/release-notes.md`。在持有已验证产物缓存的机器上运行 `bash scripts/build_release.sh --collect-only`，从不可变快照的私有物化生成 `dist/release/v<version>/`；该命令运行 `release_go.sh --verify-artifacts`，任何最终二进制/安装包哈希与已测证据不一致即失败。Windows 上必须在 Git for Windows Bash 中运行发布脚本，并让准备好的 Python 环境位于 `PATH` 或设置 `PYTHON_BIN`；`release_go.sh` 会拒绝不可用的 Python 别名，而不是静默选中它。
 - **通过条件：**notes 相对 `vPREV` 符合 §5；staging 含指向确切最终 commit 的 `release.json`、`sha256sums.txt`、`evidence/`、CLI 二进制、`flashcli_bundle-*.whl` wheel、Linux `.deb`/embed 包、两个 Windows 安装器和 Windows embed zip；校验和一致；最终产物哈希校验通过；没有手改元数据。若某个最终产物在 smoke 之后被覆盖，必须对最终产物重跑所属 clean-VM/包检查并重新生成 staging，绝不能手改证据。
 - **不通过时：**若步骤 11 已运行 `release`，不可变快照已经包含该 tree 的安装包和证据，不要重建或重跑相同已通过步骤。其他 Git tree 或工具链 digest 的证据不能替代。若产物缺失或用其他环境构建，为新身份运行所属 profile；重建任何产物都必须重跑对应 smoke。在 `main` fast-forward 前组装 staging 有效，因为 tree 未变。若固定版本的 m314dl 或资产变化，先用 `GITEE_TOKEN=... bash scripts/mirror_m314dl.sh --upload` 镜像（tag `tools-m314dl-v<version>`）。
 - **人工确认：**不需要。
@@ -267,9 +267,9 @@ gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用�
   bash scripts/release_go.sh --upload --no-build --auto-assets \
     --stage dist/release/v<version> --notes-file dist/release-notes.md
   ```
-- **通过条件：**脚本退出码 0；annotated tag `v<version>` 指向批准 commit；GitHub 与 Gitee 的 notes 正文相同且资产齐全；校验和验证通过。
-- **Gitee 保留：**创建或续传当前 Gitee Release 前，`release_go.sh` 读取 GitHub release 资产清单，并逐版验证 Gitee host 版本的名称、大小、checksum manifest 和实际附件哈希（按不可变附件身份缓存）。当前版本与最新两个完整历史版本受保护；`tools-*` 镜像计入配额且永不删除。容量足够时保留额外完整版本；不足时先删不完整版本，再从受保护窗口外最旧完整版本开始，连同 Gitee Release 和 tag 一起删除，直到当前版本可容纳。若受保护集合加当前资产与工具镜像超过配置的配额（默认 1 GiB，预留 32 MiB），在删除任何受保护版本或上传前失败。重试只在同名同大小附件哈希验证一致后跳过；任何冲突都停止，绝不覆盖。
-- **不通过时：**`--no-build` 解析并物化已批准的不可变快照，不重建 `dist/go` 或安装包。脚本校验完整 tree 绑定证据和干净 `main == origin/main`；校验失败停止；单主机失败时修复原因后幂等重试。正式上传必须同时配置 GitHub（`gh` 或 `GITHUB_TOKEN`/`GH_TOKEN`）与 Gitee（`GITEE_TOKEN`）；缺任一方或任一 host 失败都返回非零。`--allow-single-host` 只作为显式调试覆盖。不要手改已发布资产/证据或重建已上传安装包；批准状态变化需重新确认。`FLASHCLI_RELEASE_TARGET` 只用于不同发布分支；`--allow-non-target` 仅用于测试。
+- **通过条件：**脚本退出码 0；annotated tag `v<version>`（同一 tag 对象）在 GitHub 与 Gitee 都指向批准 commit；两端 notes 正文/标题相同且资产齐全；每个远端资产按名称、大小和实际 SHA-256 核验；release 为非 draft、非 prerelease。发布必须幂等：已有 release 在校验资产/notes/tag 状态后只补传缺失资产，冲突拒绝覆盖，瞬时 API/下载失败按有限退避重试。
+- **Gitee 保留：**创建或续传当前 Gitee Release 前，`release_go.sh` 读取 GitHub release 资产清单，并逐版验证 Gitee host 版本的名称、大小、checksum manifest 和实际附件哈希（按不可变附件身份缓存）。当前版本与最新两个完整历史版本受保护；不完整历史版本始终清理，不进入保护窗口；`tools-*` 镜像计入配额且永不删除。容量足够时保留额外完整版本；不足时从受保护窗口外最旧完整版本开始，连同 Gitee Release 和 tag 一起删除，直到当前版本可容纳。若受保护集合加当前资产与工具镜像超过配置的配额（默认 1 GiB，预留 32 MiB），在删除任何受保护版本或上传前失败。重试只在同名同大小附件哈希验证一致后跳过；任何冲突都停止，绝不覆盖。tag 删除使用 Git ref（Gitee API 不提供 tag 删除），清理可重入并移除受保护窗口之外的孤立 host tag。
+- **不通过时：**`--no-build` 解析并物化已批准的不可变快照，不重建 `dist/go` 或安装包。脚本校验完整 tree 绑定证据和干净 `main == origin/main`；校验失败停止；单主机失败时修复原因后幂等重试。重试会校验已有远端资产和 notes（规范化 provider 的 `sha256:` 等摘要前缀），仅在哈希验证后补传缺失资产，拒绝冲突覆盖，并基于实时状态完成 retention 与孤立 tag 清理。正式上传必须同时配置 GitHub（`gh` 或 `GITHUB_TOKEN`/`GH_TOKEN`）与 Gitee（`GITEE_TOKEN`）；缺任一方或任一 host 失败都返回非零。`--allow-single-host` 只作为显式调试覆盖。不要手改已发布资产/证据或重建已上传安装包；批准状态变化需重新确认。`FLASHCLI_RELEASE_TARGET` 只用于不同发布分支；`--allow-non-target` 仅用于测试。
 - **人工确认：**沿用步骤 13 的批准；发布状态变化需重新确认。
 
 #### 步骤 16 — 验证已发布 release
