@@ -11,9 +11,11 @@
 # Publishing (--upload):
 #   1. Require a clean worktree and HEAD == origin/<target> (default main).
 #   2. Ensure tag v<version> exists at HEAD and is pushed (creates it if needed).
-#   3. GitHub release: `gh` if available, else GitHub API with GITHUB_TOKEN/GH_TOKEN.
-#   4. Gitee release: Gitee OpenAPI with GITEE_TOKEN; the tag is created on Gitee
-#      if missing (mirror syncs git but not release attachments).
+#   3. GitHub release: `gh` if available, else GitHub API with GITHUB_TOKEN/GH_TOKEN;
+#      reconcile existing releases idempotently and verify remote asset hashes/metadata.
+#   4. Gitee release: Gitee OpenAPI with GITEE_TOKEN; the annotated tag is verified or
+#      synchronized as a Git ref on Gitee (mirror syncs git but not release attachments),
+#      then current assets are uploaded and verified by actual SHA-256.
 # Repo overrides: GITEE_REPO (default aodiansoft/flashcli), GH_REPO (default aodianyun/flashcli).
 #
 # Options:
@@ -174,11 +176,23 @@ if [ -n "${FLASHCLI_LINUX_PACKAGES:-}" ]; then
   done
 fi
 
+python_runs() {
+  "$1" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' \
+    >/dev/null 2>&1
+}
+
 PY_BIN="${PYTHON_BIN:-}"
-if [ -z "$PY_BIN" ]; then
+if [ -n "$PY_BIN" ]; then
+  python_runs "$PY_BIN" \
+    || die "PYTHON_BIN='$PY_BIN' is not a usable Python >= 3.9 interpreter"
+else
   for candidate in python3 python; do
-    if command -v "$candidate" >/dev/null 2>&1; then PY_BIN="$candidate"; break; fi
+    if command -v "$candidate" >/dev/null 2>&1 && python_runs "$candidate"; then
+      PY_BIN="$candidate"
+      break
+    fi
   done
+  [ -n "$PY_BIN" ] || die "Python >= 3.9 is required; set PYTHON_BIN or activate the prepared test environment"
 fi
 
 VERSION="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
@@ -697,139 +711,41 @@ if [ -n "$NOTES_FILE" ]; then
   NOTES_BODY="$(cat "$NOTES_FILE")"
 fi
 
-_json_id() {
-  "$PY_BIN" -c "import sys,json;print(json.load(sys.stdin).get('id',''))" 2>/dev/null || true
-}
-
-_json_release_body() {
-  "$PY_BIN" - "$TAG" "$VERSION" "$TARGET" "$NOTES_BODY" <<'PY'
-import json, sys
-tag, version, target, body = sys.argv[1:5]
-print(json.dumps({
-    "tag_name": tag,
-    "target_commitish": target,
-    "name": f"flashcli {version}",
-    "body": body,
-}))
-PY
-}
-
 ensure_tag() {
-  local head remote_head
+  local head args
   head="$(git -C "$ROOT" rev-parse HEAD)"
-  if git -C "$ROOT" rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-    local local_head
-    local_head="$(git -C "$ROOT" rev-parse "refs/tags/$TAG^{}")"
-    [ "$local_head" = "$head" ] || die "tag $TAG points to $local_head, not HEAD $head"
+  args=(ensure-local-origin --root "$ROOT" --tag "$TAG" --commit "$head")
+  if [ -n "$NOTES_FILE" ]; then
+    [ -f "$NOTES_FILE" ] || die "notes file not found: $NOTES_FILE"
+    args+=(--notes-file "$NOTES_FILE")
   else
-    if [ -n "$NOTES_FILE" ]; then
-      [ -f "$NOTES_FILE" ] || die "notes file not found: $NOTES_FILE"
-      git -C "$ROOT" tag -a "$TAG" "$head" -F "$NOTES_FILE" --cleanup=verbatim
-    else
-      git -C "$ROOT" tag -a "$TAG" "$head" -m "flashcli $VERSION"
-    fi
-    echo "[i] created local annotated tag $TAG"
+    args+=(--message "$NOTES_BODY")
   fi
-
-  if git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG" 2>/dev/null | grep -q "refs/tags/$TAG$"; then
-    remote_head="$(git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG^{}" 2>/dev/null | awk '{print $1}')"
-    if [ -z "$remote_head" ]; then
-      remote_head="$(git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG" 2>/dev/null | awk '{print $1}')"
-    fi
-    [ "$remote_head" = "$head" ] || die "remote tag $TAG points to $remote_head, not HEAD $head"
-    echo "[i] tag $TAG already on origin"
-    return 0
-  fi
-
-  git -C "$ROOT" push origin "$TAG" \
-    || die "failed to push tag $TAG; publish requires the tag on origin"
-  echo "[ok] pushed tag $TAG to origin"
+  "$PY_BIN" "$ROOT/scripts/release_tags.py" "${args[@]}" \
+    || die "failed to create or verify annotated tag $TAG"
 }
 
 publish_github() {
-  local notes_args=()
-  local remote_assets f name size digest row remote_size remote_digest local_size local_digest
+  local head args
+  head="$(git -C "$ROOT" rev-parse HEAD)"
+  args=(
+    github
+    --repo "$GH_REPO"
+    --tag "$TAG"
+    --version "$VERSION"
+    --target "$TARGET"
+    --commit "$head"
+    --stage "$STAGE"
+  )
   if [ -n "$NOTES_FILE" ]; then
-    notes_args=(--notes-file "$NOTES_FILE")
+    args+=(--notes-file "$NOTES_FILE")
   else
-    notes_args=(--notes "$NOTES_BODY")
+    args+=(--notes-body "$NOTES_BODY")
   fi
-  if command -v gh >/dev/null 2>&1; then
-    echo "GitHub: gh release ${TAG} ..."
-    if gh release view "$TAG" >/dev/null 2>&1; then
-      remote_assets="$(gh release view "$TAG" --json assets \
-        --jq '.assets[] | [.name, (.size | tostring), (.digest // "")] | @tsv')" \
-        || { echo "error: cannot list existing GitHub release assets" >&2; return 1; }
-      for f in "${ASSETS[@]}"; do
-        name="$(basename "$f")"
-        local_size="$(wc -c < "$f" | tr -d '[:space:]')"
-        local_digest="$(sha256_file "$f")"
-        row="$(printf '%s\n' "$remote_assets" | awk -F '\t' -v name="$name" '$1 == name { print; exit }')"
-        if [ -n "$row" ]; then
-          remote_size="$(printf '%s' "$row" | cut -f2)"
-          remote_digest="$(printf '%s' "$row" | cut -f3)"
-          if [ "$remote_size" != "$local_size" ] || { [ -n "$remote_digest" ] && [ "$remote_digest" != "$local_digest" ]; }; then
-            echo "error: GitHub asset ${name} differs from the staged artifact; refusing to overwrite published history" >&2
-            return 1
-          fi
-          echo "  [ok] github <= ${name} (already present)"
-          continue
-        fi
-        gh release upload "$TAG" "$f" \
-          || { echo "error: gh release upload failed for $TAG asset $name" >&2; return 1; }
-      done
-      gh release edit "$TAG" --title "flashcli ${VERSION}" "${notes_args[@]}" \
-        || { echo "error: gh release edit failed for $TAG" >&2; return 1; }
-    else
-      gh release create "$TAG" "${ASSETS[@]}" \
-        --title "flashcli ${VERSION}" "${notes_args[@]}" \
-        || { echo "error: gh release create failed for $TAG" >&2; return 1; }
-    fi
-    echo "[ok] GitHub ${TAG}"
-    return 0
+  if [ "$ALLOW_SINGLE_HOST" = "1" ]; then
+    args+=(--allow-single-host)
   fi
-  local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
-  if [ -z "$tok" ]; then
-    if [ "$ALLOW_SINGLE_HOST" = "1" ]; then
-      echo "[i] GitHub credential unavailable; skipped by explicit --allow-single-host"
-      return 0
-    fi
-    echo "error: GitHub credential unavailable (install/authenticate gh or set GITHUB_TOKEN)" >&2
-    return 1
-  fi
-  local api="https://api.github.com/repos/${GH_REPO}"
-  local rid resp code body
-  rid="$(curl -sS -H "Authorization: token ${tok}" "${api}/releases/tags/${TAG}" | _json_id)"
-  if [ -z "$rid" ]; then
-    local payload
-    payload="$(_json_release_body)"
-    resp="$(curl -sS -w $'\n%{http_code}' -X POST -H "Authorization: token ${tok}" \
-      -H "Accept: application/vnd.github+json" "${api}/releases" \
-      --data-binary "$payload")"
-    code="$(printf '%s' "$resp" | tail -n1)"; body="$(printf '%s' "$resp" | sed '$d')"
-    rid="$(printf '%s' "$body" | _json_id)"
-    if [ -z "$rid" ]; then
-      echo "error: GitHub create release failed (HTTP ${code}): ${body}" >&2
-      return 1
-    fi
-  fi
-  local f
-  for f in "${ASSETS[@]}"; do
-    # -f is not enough: GitHub signals a duplicate/malformed asset with a 422
-    # JSON body, and silently keeping the old binary would mislabel a release.
-    resp="$(curl -sS -w $'\n%{http_code}' -X POST -H "Authorization: token ${tok}" \
-      -H "Content-Type: application/octet-stream" --data-binary "@${f}" \
-      "https://uploads.github.com/repos/${GH_REPO}/releases/${rid}/assets?name=$(basename "$f")")"
-    code="$(printf '%s' "$resp" | tail -n1)"
-    case "$code" in
-      200|201) ;;
-      *)
-        echo "error: GitHub upload failed for $(basename "$f") (HTTP ${code}): $(printf '%s' "$resp" | sed '$d')" >&2
-        return 1 ;;
-    esac
-    echo "  [ok] github <= $(basename "$f")"
-  done
-  echo "[ok] GitHub ${TAG}"
+  "$PY_BIN" "$ROOT/scripts/release_publish.py" "${args[@]}"
 }
 
 publish_gitee() {
@@ -846,11 +762,6 @@ publish_gitee() {
       echo "error: GITEE_TOKEN looks like a GitHub token; use a Gitee personal access token" >&2
       return 1 ;;
   esac
-  local api="https://gitee.com/api/v5/repos/${GITEE_REPO}"
-  local sha
-  sha="$(git -C "$ROOT" rev-parse "refs/tags/$TAG")"
-
-  echo "Gitee: planning dynamic retention for ${TAG} ..."
   local github_token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
   if [ -z "$github_token" ] && command -v gh >/dev/null 2>&1; then
     github_token="$(gh auth token 2>/dev/null || true)"
@@ -860,77 +771,28 @@ publish_gitee() {
     gitee_cache="$("$PY_BIN" -c 'import pathlib,sys; sys.path.insert(0,sys.argv[2]); from release_session import default_cache_root; print(default_cache_root(pathlib.Path(sys.argv[1])))' "$ROOT" "$ROOT/scripts")" \
       || { echo "error: cannot resolve the release cache" >&2; return 1; }
   fi
-  FLASHCLI_RELEASE_CACHE="$gitee_cache" GITHUB_TOKEN="$github_token" \
-    "$PY_BIN" "$ROOT/scripts/gitee_release_policy.py" \
-    --repo "$GITEE_REPO" --github-repo "$GH_REPO" \
-    --current-tag "$TAG" --assets-dir "$STAGE" \
-    || { echo "error: Gitee retention preflight failed" >&2; return 1; }
-
-  echo "Gitee: ensuring tag ${TAG} ..."
-  local resp code body
-  resp="$(curl -sS -w $'\n%{http_code}' -X POST "${api}/tags" \
-    -d "access_token=${GITEE_TOKEN}" -d "tag_name=${TAG}" -d "refs=${sha}" -d "message=flashcli ${VERSION}")"
-  code="$(printf '%s' "$resp" | tail -n1)"; body="$(printf '%s' "$resp" | sed '$d')"
-  if [ "$code" = "201" ] || [ "$code" = "200" ]; then
-    echo "[ok] Gitee tag ${TAG} created"
-  elif printf '%s' "$body" | grep -qiE '已存在|already exists|exist'; then
-    echo "[i] Gitee tag ${TAG} already exists"
+  local head gitee_remote args
+  head="$(git -C "$ROOT" rev-parse HEAD)"
+  gitee_remote="${GITEE_REMOTE:-https://gitee.com/${GITEE_REPO}.git}"
+  args=(
+    publish
+    --repo "$GITEE_REPO"
+    --github-repo "$GH_REPO"
+    --current-tag "$TAG"
+    --version "$VERSION"
+    --target "$TARGET"
+    --commit "$head"
+    --assets-dir "$STAGE"
+    --git-root "$ROOT"
+    --gitee-remote "$gitee_remote"
+  )
+  if [ -n "$NOTES_FILE" ]; then
+    args+=(--notes-file "$NOTES_FILE")
   else
-    echo "error: Gitee create tag failed (HTTP ${code}): ${body}" >&2
-    return 1
+    args+=(--notes-body "$NOTES_BODY")
   fi
-
-  local rid
-  rid="$(curl -sS "${api}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}" | _json_id)"
-  if [ -z "$rid" ]; then
-    echo "Gitee: creating release ${TAG} ..."
-    local body_args=(-d "access_token=${GITEE_TOKEN}" -d "tag_name=${TAG}" -d "name=flashcli ${VERSION}" -d "target_commitish=${TARGET}")
-    if [ -n "$NOTES_FILE" ]; then
-      body_args+=(--data-urlencode "body@${NOTES_FILE}")
-    else
-      body_args+=(--data-urlencode "body=${NOTES_BODY}")
-    fi
-    resp="$(curl -sS -w $'\n%{http_code}' -X POST "${api}/releases" "${body_args[@]}")"
-    code="$(printf '%s' "$resp" | tail -n1)"; body="$(printf '%s' "$resp" | sed '$d')"
-    rid="$(printf '%s' "$body" | _json_id)"
-    if [ -z "$rid" ]; then
-      echo "error: Gitee create release failed (HTTP ${code}): ${body}" >&2
-      return 1
-    fi
-  fi
-
-  local existing
-  existing="$("$PY_BIN" "$ROOT/scripts/gitee_release_policy.py" list-attachments \
-    --repo "$GITEE_REPO" --release-id "$rid")" \
-    || { echo "error: cannot list existing Gitee attachments" >&2; return 1; }
-  local f name size existing_size
-  for f in "${ASSETS[@]}"; do
-    name="$(basename "$f")"
-    size="$(wc -c < "$f" | tr -d '[:space:]')"
-    existing_size="$(printf '%s\n' "$existing" | awk -F '\t' -v name="$name" '$1 == name { print $2; exit }')"
-    if [ -n "$existing_size" ]; then
-      if [ "$existing_size" = "$size" ]; then
-        echo "  [ok] gitee <= ${name} (already present)"
-        continue
-      fi
-      echo "error: Gitee attachment ${name} has size ${existing_size}, expected ${size}; refusing to overwrite published history" >&2
-      return 1
-    fi
-    resp="$(curl -sS -w $'\n%{http_code}' -X POST "${api}/releases/${rid}/attach_files" \
-      -F "access_token=${GITEE_TOKEN}" -F "file=@${f}")"
-    code="$(printf '%s' "$resp" | tail -n1)"
-    if [ "$code" = "201" ] || [ "$code" = "200" ]; then
-      echo "  [ok] gitee <= ${name}"
-      existing="${existing}"$'\n'"${name}"$'\t'"${size}"
-    else
-      echo "error: Gitee upload failed for ${name} (HTTP ${code}): $(printf '%s' "$resp" | sed '$d')" >&2
-      return 1
-    fi
-  done
-  "$PY_BIN" "$ROOT/scripts/gitee_release_policy.py" verify-attachments \
-    --repo "$GITEE_REPO" --release-id "$rid" --assets-dir "$STAGE" \
-    || { echo "error: Gitee current release verification failed" >&2; return 1; }
-  echo "[ok] Gitee ${TAG} (${GITEE_REPO})"
+  FLASHCLI_RELEASE_CACHE="$gitee_cache" GITEE_TOKEN="$GITEE_TOKEN" GITHUB_TOKEN="$github_token" \
+    "$PY_BIN" "$ROOT/scripts/gitee_release_policy.py" "${args[@]}"
 }
 
 if [ "$UPLOAD" = "1" ]; then

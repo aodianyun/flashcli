@@ -9,10 +9,7 @@ import json
 import os
 import re
 import sys
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +17,24 @@ from pathlib import Path
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+
+from release_http import (  # noqa: E402
+    ReleaseHTTPError,
+    download_digest,
+    request_bytes,
+    request_json,
+)
+from release_publish import (  # noqa: E402
+    PublishError,
+    normalize_notes,
+    normalize_sha256,
+    staged_assets,
+)
+from release_tags import (  # noqa: E402
+    GiteeTagStore,
+    TagError,
+    gitee_remote_url,
+)
 from release_session import default_cache_root  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -200,50 +215,61 @@ def plan_retention(
 
 
 class GiteeClient:
-    def __init__(self, repo: str, token: str, *, timeout: float = 30.0):
+    def __init__(
+        self,
+        repo: str,
+        token: str,
+        *,
+        timeout: float = 30.0,
+        attempts: int = 4,
+        backoff: float = 0.5,
+    ):
         self.base = f"{API_ROOT}/{repo}"
         self.token = token
         self.timeout = timeout
+        self.attempts = attempts
+        self.backoff = backoff
 
-    def _request(self, method: str, path: str, **params: object):
-        query = urllib.parse.urlencode({**params, "access_token": self.token})
-        request = urllib.request.Request(
-            f"{self.base}{path}?{query}",
-            method=method,
-            headers={"Accept": "application/json", "User-Agent": "flashcli-release"},
-        )
-        for attempt in range(4):
-            try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    raw = response.read()
-                return json.loads(raw.decode("utf-8")) if raw else None
-            except urllib.error.HTTPError as exc:
-                raw = exc.read()
-                message = ""
-                try:
-                    body = json.loads(raw.decode("utf-8", "replace"))
-                    message = str(body.get("message", "")) if isinstance(body, dict) else ""
-                except ValueError:
-                    pass
-                retryable = exc.code == 429 or exc.code >= 500 or (
-                    exc.code == 403 and ("rate" in message.lower() or "limit" in message.lower())
-                )
-                if retryable and attempt < 3:
-                    time.sleep(2**attempt)
-                    continue
-                detail = f": {message}" if message else ""
-                raise PolicyError(f"Gitee {method} {path}: HTTP {exc.code}{detail}") from None
-            except (urllib.error.URLError, TimeoutError) as exc:
-                if attempt < 3:
-                    time.sleep(2**attempt)
-                    continue
-                raise PolicyError(f"Gitee {method} {path}: {exc}") from None
-        raise AssertionError("unreachable")
+    def _query(self, params: dict[str, object] | None = None) -> str:
+        return urllib.parse.urlencode({**(params or {}), "access_token": self.token})
+
+    def _json_request(self, method: str, path: str, **params: object):
+        url = f"{self.base}{path}?{self._query(params)}"
+        try:
+            return request_json(
+                url,
+                method=method,
+                headers={"Accept": "application/json", "User-Agent": "flashcli-release"},
+                timeout=self.timeout,
+                attempts=self.attempts,
+                backoff=self.backoff,
+            )
+        except ReleaseHTTPError as exc:
+            raise PolicyError(str(exc)) from None
+
+    def _post_form(self, path: str, fields: dict[str, object]):
+        data = urllib.parse.urlencode({**fields, "access_token": self.token}).encode("utf-8")
+        try:
+            return request_json(
+                f"{self.base}{path}",
+                method="POST",
+                headers={
+                    "Accept": "application/json",
+                    "User-Agent": "flashcli-release",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                data=data,
+                timeout=self.timeout,
+                attempts=self.attempts,
+                backoff=self.backoff,
+            )
+        except ReleaseHTTPError as exc:
+            raise PolicyError(str(exc)) from None
 
     def list_releases(self) -> list[Release]:
         rows: list[dict] = []
         for page in range(1, 100):
-            batch = self._request("GET", "/releases", page=page, per_page=100)
+            batch = self._json_request("GET", "/releases", page=page, per_page=100)
             if not batch:
                 break
             rows.extend(item for item in batch if isinstance(item, dict))
@@ -253,21 +279,82 @@ class GiteeClient:
         for row in rows:
             if "id" not in row or not isinstance(row.get("tag_name"), str):
                 continue
-            result.append(Release(int(row["id"]), row["tag_name"], self.list_attachments(int(row["id"]))))
+            result.append(
+                Release(
+                    int(row["id"]),
+                    row["tag_name"],
+                    self.list_attachments(int(row["id"])),
+                )
+            )
         return result
 
+    def list_tags(self) -> list[str]:
+        names: list[str] = []
+        for page in range(1, 100):
+            batch = self._json_request("GET", "/tags", page=page, per_page=100)
+            if not batch:
+                break
+            names.extend(
+                str(row["name"])
+                for row in batch
+                if isinstance(row, dict) and row.get("name")
+            )
+            if len(batch) < 100:
+                break
+        return names
+
     def list_attachments(self, release_id: int) -> tuple[Attachment, ...]:
-        rows = self._request("GET", f"/releases/{release_id}/attach_files") or []
+        rows = self._json_request("GET", f"/releases/{release_id}/attach_files") or []
         return tuple(
             Attachment(int(row["id"]), str(row["name"]), int(row["size"]))
             for row in rows
             if isinstance(row, dict) and all(key in row for key in ("id", "name", "size"))
         )
 
+    def get_release_by_tag(self, tag: str) -> dict | None:
+        try:
+            row = self._json_request(
+                "GET",
+                f"/releases/tags/{urllib.parse.quote(tag, safe='')}",
+            )
+        except PolicyError as exc:
+            if "HTTP 404" in str(exc) or "HTTP 404" in str(exc.__cause__ or ""):
+                return None
+            raise
+        return row if isinstance(row, dict) else None
+
+    def create_release(
+        self,
+        *,
+        tag: str,
+        name: str,
+        body: str,
+        target_commitish: str,
+    ) -> dict:
+        row = self._post_form(
+            "/releases",
+            {
+                "tag_name": tag,
+                "name": name,
+                "body": body,
+                "target_commitish": target_commitish,
+            },
+        )
+        if not isinstance(row, dict) or not row.get("id"):
+            raise PolicyError("Gitee create release response did not include an id")
+        return row
+
     def download(self, url: str) -> bytes:
-        request = urllib.request.Request(url, headers={"User-Agent": "flashcli-release"})
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            return response.read()
+        try:
+            return request_bytes(
+                url,
+                headers={"User-Agent": "flashcli-release"},
+                timeout=self.timeout,
+                attempts=self.attempts,
+                backoff=self.backoff,
+            )
+        except ReleaseHTTPError as exc:
+            raise PolicyError(str(exc)) from None
 
     def download_digest(self, release: Release, attachment: Attachment) -> str:
         repo_path = self.base.removeprefix(API_ROOT).strip("/")
@@ -275,59 +362,114 @@ class GiteeClient:
             f"https://gitee.com/{repo_path}/releases/download/"
             f"{release.tag}/{urllib.parse.quote(attachment.name)}"
         )
-        digest = hashlib.sha256()
-        request = urllib.request.Request(url, headers={"User-Agent": "flashcli-release"})
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            while True:
-                chunk = response.read(1024 * 1024)
-                if not chunk:
-                    break
-                digest.update(chunk)
-        return digest.hexdigest()
+        try:
+            return download_digest(
+                url,
+                headers={"User-Agent": "flashcli-release"},
+                timeout=self.timeout,
+                attempts=self.attempts,
+                backoff=self.backoff,
+            )
+        except ReleaseHTTPError as exc:
+            raise PolicyError(str(exc)) from None
 
-    def delete_release(self, release_id: int) -> None:
-        self._request("DELETE", f"/releases/{release_id}")
+    def delete_release(self, release_id: int) -> bool:
+        try:
+            self._json_request("DELETE", f"/releases/{release_id}")
+        except PolicyError as exc:
+            if "HTTP 404" in str(exc):
+                return False
+            raise
+        return True
 
-    def delete_tag(self, tag: str) -> None:
-        self._request("DELETE", f"/tags/{urllib.parse.quote(tag, safe='')}")
+    def upload_attachment(self, release_id: int, path: Path) -> dict:
+        boundary = f"----flashcli{os.urandom(12).hex()}"
+        parts = [
+            (
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="access_token"\r\n\r\n'
+                f"{self.token}\r\n"
+            ).encode("utf-8"),
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="file"; filename="{path.name}"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n"
+            ).encode("utf-8"),
+            path.read_bytes(),
+            f"\r\n--{boundary}--\r\n".encode("utf-8"),
+        ]
+        body = b"".join(parts)
+        try:
+            row = request_json(
+                f"{self.base}/releases/{release_id}/attach_files",
+                method="POST",
+                headers={
+                    "Accept": "application/json",
+                    "User-Agent": "flashcli-release",
+                    "Content-Type": f"multipart/form-data; boundary={boundary}",
+                },
+                data=body,
+                timeout=max(self.timeout, 120.0),
+                attempts=self.attempts,
+                backoff=self.backoff,
+            )
+        except ReleaseHTTPError as exc:
+            raise PolicyError(f"Gitee upload failed for {path.name}: {exc}") from None
+        if not isinstance(row, dict):
+            raise PolicyError(f"Gitee upload for {path.name} returned an invalid response")
+        return row
 
 
 class GitHubClient:
-    def __init__(self, repo: str, token: str = "", *, timeout: float = 30.0):
+    def __init__(
+        self,
+        repo: str,
+        token: str = "",
+        *,
+        timeout: float = 30.0,
+        attempts: int = 4,
+        backoff: float = 0.5,
+    ):
         self.repo = repo
         self.token = token
         self.timeout = timeout
+        self.attempts = attempts
+        self.backoff = backoff
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "flashcli-release",
+            **({"Authorization": f"Bearer {self.token}"} if self.token else {}),
+        }
 
     def list_assets(self) -> dict[str, dict[str, tuple[int, str]]]:
         def download(url: str) -> bytes:
-            request = urllib.request.Request(
-                url,
-                headers={
-                    "User-Agent": "flashcli-release",
-                    **({"Authorization": f"Bearer {self.token}"} if self.token else {}),
-                },
-            )
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    return response.read()
-            except (urllib.error.URLError, TimeoutError) as exc:
-                raise PolicyError(f"cannot download GitHub checksum asset: {exc}") from exc
+                return request_bytes(
+                    url,
+                    headers=self._headers(),
+                    timeout=self.timeout,
+                    attempts=self.attempts,
+                    backoff=self.backoff,
+                )
+            except ReleaseHTTPError as exc:
+                raise PolicyError(f"cannot download GitHub checksum asset: {exc}") from None
 
         result: dict[str, dict[str, tuple[int, str]]] = {}
         for page in range(1, 100):
-            request = urllib.request.Request(
-                f"https://api.github.com/repos/{self.repo}/releases?per_page=100&page={page}",
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "User-Agent": "flashcli-release",
-                    **({"Authorization": f"Bearer {self.token}"} if self.token else {}),
-                },
-            )
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    rows = json.loads(response.read().decode("utf-8"))
-            except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-                raise PolicyError(f"cannot read GitHub release manifest: {exc}") from exc
+                rows = request_json(
+                    f"https://api.github.com/repos/{self.repo}/releases?per_page=100&page={page}",
+                    headers=self._headers(),
+                    timeout=self.timeout,
+                    attempts=self.attempts,
+                    backoff=self.backoff,
+                )
+            except ReleaseHTTPError as exc:
+                raise PolicyError(f"cannot read GitHub release manifest: {exc}") from None
+            if rows is None:
+                rows = []
             if not isinstance(rows, list):
                 raise PolicyError("GitHub release manifest is not a list")
             for row in rows:
@@ -338,12 +480,10 @@ class GitHubClient:
                     if not isinstance(asset, dict):
                         continue
                     name = str(asset.get("name") or "")
-                    digest = str(asset.get("digest") or "")
-                    if digest.startswith("sha256:"):
-                        digest = digest.split(":", 1)[1]
+                    digest = normalize_sha256(str(asset.get("digest") or ""))
                     raw_assets[name] = (
                         int(asset.get("size") or 0),
-                        digest.lower(),
+                        digest,
                         str(asset.get("browser_download_url") or ""),
                     )
                 checksum_digest = raw_assets.get("sha256sums.txt", (0, "", ""))[1]
@@ -364,20 +504,16 @@ class GitHubClient:
                 assets: dict[str, tuple[int, str]] = {}
                 for name, (size, digest, _url) in raw_assets.items():
                     if not digest:
-                        digest = checksum_digest if name == "sha256sums.txt" else checksum_hashes.get(name, "")
+                        digest = (
+                            checksum_digest
+                            if name == "sha256sums.txt"
+                            else checksum_hashes.get(name, "")
+                        )
                     assets[name] = (size, digest)
                 result[str(row["tag_name"])] = assets
             if len(rows) < 100:
                 break
         return result
-
-
-def _asset_sizes(directory: Path) -> dict[str, int]:
-    return {
-        path.name: path.stat().st_size
-        for path in sorted(directory.iterdir())
-        if path.is_file() and path.name != "release.json"
-    }
 
 
 def _staged_expectations(directory: Path) -> dict[str, tuple[int, str]]:
@@ -455,8 +591,15 @@ def _checksum_bytes(client: GiteeClient, release: Release) -> bytes | None:
     url = f"https://gitee.com/{repo_path}/releases/download/{release.tag}/sha256sums.txt"
     try:
         return client.download(url)
-    except (urllib.error.URLError, TimeoutError):
+    except PolicyError:
         return None
+
+
+def _save_cache_best_effort(path: Path, cache: dict[str, str]) -> None:
+    try:
+        _save_verification_cache(path, cache)
+    except OSError:
+        pass
 
 
 def apply_retention(
@@ -470,6 +613,7 @@ def apply_retention(
     github_repo: str = "",
     github_token: str = "",
     verify_cache_path: Path | None = None,
+    gitee_tags: GiteeTagStore | None = None,
 ) -> dict:
     releases = client.list_releases()
     checksums = {item.id: _checksum_bytes(client, item) for item in releases}
@@ -508,6 +652,7 @@ def apply_retention(
                 raise PolicyError(
                     f"current Gitee attachment {attachment.name!r} differs from the staged hash"
                 )
+        _save_cache_best_effort(verify_cache_path, cache)
 
     if expected_assets is not None:
         verified: list[Release] = []
@@ -543,8 +688,9 @@ def apply_retention(
                         ),
                     )
                 )
+            _save_cache_best_effort(verify_cache_path, cache)
         releases = verified
-        _save_verification_cache(verify_cache_path, cache)
+
     plan = plan_retention(
         releases,
         checksums,
@@ -555,19 +701,230 @@ def apply_retention(
         expected_assets=expected_assets,
     )
     by_tag = {item.tag: item for item in releases}
-    for tag in plan.delete:
-        release = by_tag[tag]
-        print(f"[gitee-retention] {'would delete' if dry_run else 'deleting'} {tag} ({release.total_bytes} bytes)")
-        if not dry_run:
+    remaining_release_tags = {
+        item.tag for item in releases if item.tag not in set(plan.delete)
+    }
+    all_tags = client.list_tags() if hasattr(client, "list_tags") else []
+    orphan_tags = sorted(
+        tag
+        for tag in all_tags
+        if is_host_release(tag)
+        and tag != current_tag
+        and tag not in remaining_release_tags
+        and tag not in set(plan.protected)
+        and tag not in set(plan.delete)
+    )
+    if dry_run:
+        for tag in plan.delete:
+            release = by_tag[tag]
+            print(
+                f"[gitee-retention] would delete {tag} ({release.total_bytes} bytes)"
+            )
+        for tag in orphan_tags:
+            print(f"[gitee-retention] would delete orphan tag {tag}")
+    else:
+        if plan.delete or orphan_tags:
+            if gitee_tags is None:
+                raise PolicyError(
+                    "Gitee tag deletion requires a GiteeTagStore backed by Git refs"
+                )
+        for tag in plan.delete:
+            release = by_tag[tag]
+            print(f"[gitee-retention] deleting {tag} ({release.total_bytes} bytes)")
             client.delete_release(release.id)
-            client.delete_tag(tag)
+            gitee_tags.delete_tag(tag)  # type: ignore[union-attr]
+        for tag in orphan_tags:
+            print(f"[gitee-retention] deleting orphan tag {tag}")
+            gitee_tags.delete_tag(tag)  # type: ignore[union-attr]
     return {
         "protected": list(plan.protected),
         "incomplete": list(plan.incomplete),
         "delete": list(plan.delete),
+        "orphan_tags": orphan_tags,
         "projected_bytes": plan.projected_bytes,
         "quota_bytes": plan.quota_bytes,
         "dry_run": dry_run,
+    }
+
+
+def _validate_gitee_release_row(
+    row: dict,
+    *,
+    tag: str,
+    version: str,
+    target: str,
+    commit: str,
+    notes: str,
+) -> None:
+    problems: list[str] = []
+    tag_name = str(row.get("tag_name") or "")
+    name = str(row.get("name") or "")
+    body = str(row.get("body") or "")
+    expected_title = f"flashcli {version}"
+    if tag_name != tag:
+        problems.append(f"tag_name={tag_name!r} != {tag!r}")
+    if name != expected_title:
+        problems.append(f"name={name!r} != {expected_title!r}")
+    if normalize_notes(body) != normalize_notes(notes):
+        problems.append("release notes differ from the approved notes")
+    if row.get("draft") is True or row.get("prerelease") is True:
+        problems.append("release is draft/prerelease")
+    target_commitish = str(row.get("target_commitish") or "")
+    if target_commitish:
+        allowed = {target, commit, f"refs/heads/{target}"}
+        if target_commitish not in allowed:
+            problems.append(
+                f"target_commitish={target_commitish!r} not in {sorted(allowed)}"
+            )
+    if problems:
+        raise PolicyError(
+            "existing Gitee release metadata conflicts with the approved release: "
+            + "; ".join(problems)
+        )
+
+
+def _verify_staged_attachments(
+    client: GiteeClient,
+    release: Release,
+    assets_dir: Path,
+    cache: dict[str, str],
+    cache_path: Path,
+) -> None:
+    expected = {
+        name: (asset.size, asset.sha256)
+        for name, asset in staged_assets(assets_dir).items()
+    }
+    actual = {
+        item.name: (item.size, _remote_sha256(client, release, item, cache))
+        for item in release.attachments
+    }
+    missing = sorted(set(expected) - set(actual))
+    extra = sorted(set(actual) - set(expected))
+    wrong = sorted(
+        name
+        for name in set(expected) & set(actual)
+        if expected[name] != actual[name]
+    )
+    _save_cache_best_effort(cache_path, cache)
+    if missing or extra or wrong:
+        raise PolicyError(
+            "Gitee attachment verification failed: "
+            f"missing={missing} extra={extra} mismatch={wrong}"
+        )
+
+
+def publish_release(
+    client: GiteeClient,
+    *,
+    repo: str,
+    github_repo: str,
+    github_token: str,
+    current_tag: str,
+    version: str,
+    target: str,
+    commit: str,
+    assets_dir: Path,
+    notes: str,
+    git_root: Path,
+    gitee_remote: str,
+    token: str,
+    verify_cache_path: Path,
+    quota: int,
+    safety: int,
+) -> dict:
+    if not token:
+        raise PolicyError("GITEE_TOKEN is required to publish the Gitee release")
+    if not github_repo:
+        raise PolicyError("GitHub repository is required for Gitee retention preflight")
+    expected = staged_assets(assets_dir)
+    tag_store = GiteeTagStore(git_root, gitee_remote, token)
+
+    # Validate an existing current release before any retention deletion so a
+    # metadata conflict fails closed without changing remote history.
+    current_row = client.get_release_by_tag(current_tag)
+    if current_row is not None:
+        _validate_gitee_release_row(
+            current_row,
+            tag=current_tag,
+            version=version,
+            target=target,
+            commit=commit,
+            notes=notes,
+        )
+    print(f"Gitee: planning dynamic retention for {current_tag} ...")
+    retention = apply_retention(
+        client,
+        current_tag=current_tag,
+        assets_dir=assets_dir,
+        quota=quota,
+        safety=safety,
+        dry_run=False,
+        github_repo=github_repo,
+        github_token=github_token,
+        verify_cache_path=verify_cache_path,
+        gitee_tags=tag_store,
+    )
+    tag_store.ensure_tag(current_tag, commit, notes)
+    print(f"[ok] Gitee tag {current_tag} verified")
+
+    row = client.get_release_by_tag(current_tag)
+    if row is None:
+        print(f"Gitee: creating release {current_tag} ...")
+        client.create_release(
+            tag=current_tag,
+            name=f"flashcli {version}",
+            body=notes,
+            target_commitish=target,
+        )
+        row = client.get_release_by_tag(current_tag)
+        if row is None:
+            raise PolicyError(f"Gitee release {current_tag} missing after creation")
+    _validate_gitee_release_row(
+        row,
+        tag=current_tag,
+        version=version,
+        target=target,
+        commit=commit,
+        notes=notes,
+    )
+    release_id = int(row["id"])
+    existing = {
+        attachment.name: attachment
+        for attachment in client.list_attachments(release_id)
+    }
+    for name in sorted(expected):
+        attachment = existing.get(name)
+        path = assets_dir / name
+        if attachment is not None:
+            if attachment.size != expected[name].size:
+                raise PolicyError(
+                    f"Gitee attachment {name!r} has size {attachment.size}, "
+                    f"expected {expected[name].size}; refusing to overwrite published history"
+                )
+            print(f"  [ok] gitee <= {name} (already present)")
+            continue
+        client.upload_attachment(release_id, path)
+        print(f"  [ok] gitee <= {name}")
+
+    final_row = client.get_release_by_tag(current_tag)
+    if final_row is None:
+        raise PolicyError(f"Gitee release {current_tag} disappeared during verification")
+    _validate_gitee_release_row(
+        final_row,
+        tag=current_tag,
+        version=version,
+        target=target,
+        commit=commit,
+        notes=notes,
+    )
+    final_release = Release(release_id, current_tag, client.list_attachments(release_id))
+    cache = _load_verification_cache(verify_cache_path)
+    _verify_staged_attachments(client, final_release, assets_dir, cache, verify_cache_path)
+    print(f"[ok] Gitee {current_tag} ({repo})")
+    return {
+        "retention": retention,
+        "release_id": release_id,
+        "tag": current_tag,
     }
 
 
@@ -579,6 +936,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument("--repo", required=True)
         parser.add_argument("--release-id", required=True, type=int)
         parser.add_argument("--assets-dir", required=True, type=Path)
+        parser.add_argument("--verify-cache", type=Path)
         args = parser.parse_args(argv)
         token = os.environ.get("GITEE_TOKEN", "").strip()
         if not token:
@@ -586,24 +944,20 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         try:
             client = GiteeClient(args.repo, token)
-            remote = {item.name: item.size for item in client.list_attachments(args.release_id)}
-            local = _asset_sizes(args.assets_dir)
-            if remote != local:
-                missing = sorted(set(local) - set(remote))
-                extra = sorted(set(remote) - set(local))
-                wrong = sorted(name for name in set(local) & set(remote) if local[name] != remote[name])
-                raise PolicyError(
-                    f"Gitee attachment set is incomplete: missing={missing} extra={extra} size_mismatch={wrong}"
-                )
-            release = next((item for item in client.list_releases() if item.id == args.release_id), None)
+            release = next(
+                (item for item in client.list_releases() if item.id == args.release_id),
+                None,
+            )
             if release is None:
                 raise PolicyError("Gitee release disappeared during verification")
-            checksum_attachment = next(item for item in release.attachments if item.name == "sha256sums.txt")
-            actual_sum = client.download_digest(release, checksum_attachment)
-            expected_sum = hashlib.sha256((args.assets_dir / "sha256sums.txt").read_bytes()).hexdigest()
-            if actual_sum != expected_sum:
-                raise PolicyError("Gitee sha256sums.txt differs from the staged checksum manifest")
-        except (PolicyError, OSError, ValueError) as exc:
+            cache_path = args.verify_cache or (
+                default_cache_root(ROOT) / "gitee-verification.json"
+            )
+            cache = _load_verification_cache(cache_path)
+            _verify_staged_attachments(
+                client, release, args.assets_dir, cache, cache_path
+            )
+        except (PolicyError, PublishError, TagError, ReleaseHTTPError, OSError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print("Gitee release attachments: complete")
@@ -620,11 +974,75 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         try:
             rows = GiteeClient(args.repo, token).list_attachments(args.release_id)
-        except (PolicyError, OSError, ValueError) as exc:
+        except (PolicyError, PublishError, TagError, ReleaseHTTPError, OSError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         for item in sorted(rows, key=lambda row: row.name):
             print(f"{item.name}\t{item.size}")
+        return 0
+    if argv and argv[0] == "publish":
+        parser = argparse.ArgumentParser()
+        parser.add_argument("command")
+        parser.add_argument("--repo", required=True)
+        parser.add_argument("--github-repo", required=True)
+        parser.add_argument("--current-tag", required=True)
+        parser.add_argument("--version", required=True)
+        parser.add_argument("--target", required=True)
+        parser.add_argument("--commit", required=True)
+        parser.add_argument("--assets-dir", required=True, type=Path)
+        parser.add_argument("--git-root", required=True, type=Path)
+        parser.add_argument("--gitee-remote", default="")
+        parser.add_argument("--notes-file", default="")
+        parser.add_argument("--notes-body", default="")
+        parser.add_argument(
+            "--quota-bytes",
+            type=int,
+            default=int(os.environ.get("GITEE_QUOTA_BYTES", DEFAULT_QUOTA)),
+        )
+        parser.add_argument(
+            "--safety-bytes",
+            type=int,
+            default=int(os.environ.get("GITEE_QUOTA_SAFETY_BYTES", DEFAULT_SAFETY)),
+        )
+        parser.add_argument("--verify-cache", type=Path)
+        args = parser.parse_args(argv)
+        token = os.environ.get("GITEE_TOKEN", "").strip()
+        if not token:
+            print("error: GITEE_TOKEN is required", file=sys.stderr)
+            return 1
+        notes = args.notes_body
+        if args.notes_file:
+            notes = Path(args.notes_file).read_text(encoding="utf-8")
+        try:
+            remote = args.gitee_remote or gitee_remote_url(args.repo)
+            cache_path = args.verify_cache or (
+                default_cache_root(ROOT) / "gitee-verification.json"
+            )
+            client = GiteeClient(args.repo, token)
+            result = publish_release(
+                client,
+                repo=args.repo,
+                github_repo=args.github_repo,
+                github_token=os.environ.get("GITHUB_TOKEN")
+                or os.environ.get("GH_TOKEN")
+                or "",
+                current_tag=args.current_tag,
+                version=args.version,
+                target=args.target,
+                commit=args.commit,
+                assets_dir=args.assets_dir,
+                notes=notes,
+                git_root=args.git_root,
+                gitee_remote=remote,
+                token=token,
+                verify_cache_path=cache_path,
+                quota=args.quota_bytes,
+                safety=args.safety_bytes,
+            )
+        except (PolicyError, PublishError, TagError, ReleaseHTTPError, OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(result, sort_keys=True))
         return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
@@ -635,12 +1053,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--github-repo", default=os.environ.get("GH_REPO", ""))
     parser.add_argument("--verify-cache", type=Path)
+    parser.add_argument("--git-root", type=Path, default=ROOT)
+    parser.add_argument("--gitee-remote", default="")
     args = parser.parse_args(argv)
     token = os.environ.get("GITEE_TOKEN", "").strip()
     if not token:
         print("error: GITEE_TOKEN is required", file=sys.stderr)
         return 1
     try:
+        remote = args.gitee_remote or gitee_remote_url(args.repo)
+        gitee_tags = None if args.dry_run else GiteeTagStore(args.git_root, remote, token)
         result = apply_retention(
             GiteeClient(args.repo, token),
             current_tag=args.current_tag,
@@ -651,8 +1073,9 @@ def main(argv: list[str] | None = None) -> int:
             github_repo=args.github_repo,
             github_token=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "",
             verify_cache_path=args.verify_cache,
+            gitee_tags=gitee_tags,
         )
-    except (PolicyError, OSError, ValueError) as exc:
+    except (PolicyError, PublishError, TagError, ReleaseHTTPError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(result, sort_keys=True))
