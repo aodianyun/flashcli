@@ -282,3 +282,342 @@ def test_existing_current_attachment_hash_conflict_is_detected(tmp_path: Path) -
     remote = policy.Release(1, "v1.2.1.20261215", (policy.Attachment(11, "payload.bin", 100),))
     actual = policy._remote_sha256(Client(), remote, remote.attachments[0], cache)
     assert actual != staged["payload.bin"][1]
+
+class _FakeTagStore:
+    def __init__(self, *, fail_once: bool = False):
+        self.deleted: list[str] = []
+        self.ensured: list[tuple[str, str, str]] = []
+        self.fail_once = fail_once
+
+    def ensure_tag(self, tag: str, commit: str, message: str):
+        self.ensured.append((tag, commit, message))
+        return None
+
+    def delete_tag(self, tag: str) -> bool:
+        if self.fail_once:
+            self.fail_once = False
+            raise RuntimeError("simulated tag delete failure")
+        self.deleted.append(tag)
+        return True
+
+
+class _RetentionClient:
+    def __init__(self, policy, files, releases, tags):
+        self.policy = policy
+        self.base = "https://gitee.com/api/v5/repos/aodiansoft/flashcli"
+        self.files = files
+        self.releases = list(releases)
+        self.tags = list(tags)
+        self.deleted_releases: list[int] = []
+
+    def list_releases(self):
+        return list(self.releases)
+
+    def list_tags(self):
+        return list(self.tags)
+
+    def download(self, url: str) -> bytes:
+        tag = url.split("/releases/download/", 1)[1].split("/", 1)[0]
+        release = next(r for r in self.releases if r.tag == tag)
+        if any(item.name == "sha256sums.txt" for item in release.attachments):
+            return self.files["sha256sums.txt"]
+        raise self.policy.PolicyError("missing checksum manifest")
+
+    def download_digest(self, release, attachment):
+        data = self.files[attachment.name]
+        return hashlib.sha256(data).hexdigest()
+
+    def delete_release(self, release_id: int) -> bool:
+        self.deleted_releases.append(release_id)
+        self.releases = [r for r in self.releases if r.id != release_id]
+        return True
+
+    def list_attachments(self, release_id: int):
+        return next(r.attachments for r in self.releases if r.id == release_id)
+
+
+def _retention_fixture(policy, tmp_path: Path):
+    payload = b"a" * 100
+    checksum = (hashlib.sha256(payload).hexdigest() + "  payload.bin\n").encode()
+    files = {"payload.bin": payload, "sha256sums.txt": checksum}
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    for name, data in files.items():
+        (assets / name).write_bytes(data)
+    complete = lambda ident, tag: policy.Release(
+        ident,
+        tag,
+        (
+            policy.Attachment(ident * 10, "payload.bin", len(payload)),
+            policy.Attachment(ident * 10 + 1, "sha256sums.txt", len(checksum)),
+        ),
+    )
+    incomplete = policy.Release(
+        4,
+        "v1.2.4.20261223",
+        (policy.Attachment(40, "payload.bin", len(payload)),),
+    )
+    tools = policy.Release(
+        99,
+        "tools-m314dl-v0.3.19",
+        (policy.Attachment(991, "m314dl.zip", 10),),
+    )
+    releases = [
+        complete(3, "v1.2.5.20261224"),
+        complete(2, "v1.2.6.20261225"),
+        incomplete,
+        tools,
+    ]
+    tags = [
+        "v1.2.7.20261226",
+        "v1.2.6.20261225",
+        "v1.2.5.20261224",
+        "v1.2.4.20261223",
+        "v1.2.3.20261217",
+        "tools-m314dl-v0.3.19",
+    ]
+    return assets, files, releases, tags
+
+
+def test_apply_retention_deletes_releases_tags_and_orphans_through_tag_store(
+    tmp_path: Path, monkeypatch
+) -> None:
+    policy = _policy()
+    assets, files, releases, tags = _retention_fixture(policy, tmp_path)
+    client = _RetentionClient(policy, files, releases, tags)
+    tag_store = _FakeTagStore()
+    result = policy.apply_retention(
+        client,
+        current_tag="v1.2.7.20261226",
+        assets_dir=assets,
+        quota=10_000_000,
+        safety=0,
+        dry_run=False,
+        github_repo="",
+        verify_cache_path=tmp_path / "cache.json",
+        gitee_tags=tag_store,
+    )
+    assert result["delete"] == ["v1.2.4.20261223"]
+    assert result["orphan_tags"] == ["v1.2.3.20261217"]
+    assert client.deleted_releases == [4]
+    assert tag_store.deleted == ["v1.2.4.20261223", "v1.2.3.20261217"]
+    assert result["protected"] == [
+        "v1.2.7.20261226",
+        "v1.2.6.20261225",
+        "v1.2.5.20261224",
+    ]
+
+
+def test_apply_retention_retry_removes_orphan_tag_after_partial_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    policy = _policy()
+    assets, files, releases, tags = _retention_fixture(policy, tmp_path)
+    client = _RetentionClient(policy, files, releases, tags)
+    first_store = _FakeTagStore(fail_once=True)
+    with pytest.raises(RuntimeError, match="simulated tag delete failure"):
+        policy.apply_retention(
+            client,
+            current_tag="v1.2.7.20261226",
+            assets_dir=assets,
+            quota=10_000_000,
+            safety=0,
+            dry_run=False,
+            github_repo="",
+            verify_cache_path=tmp_path / "cache.json",
+            gitee_tags=first_store,
+        )
+    assert client.deleted_releases == [4]
+    assert first_store.deleted == []
+
+    retry_store = _FakeTagStore()
+    result = policy.apply_retention(
+        client,
+        current_tag="v1.2.7.20261226",
+        assets_dir=assets,
+        quota=10_000_000,
+        safety=0,
+        dry_run=False,
+        github_repo="",
+        verify_cache_path=tmp_path / "cache.json",
+        gitee_tags=retry_store,
+    )
+    assert result["delete"] == []
+    assert result["orphan_tags"] == ["v1.2.3.20261217", "v1.2.4.20261223"]
+    assert retry_store.deleted == ["v1.2.3.20261217", "v1.2.4.20261223"]
+
+
+class _PublishClient:
+    def __init__(self, policy, files):
+        self.policy = policy
+        self.files = files
+        self.attachments = []
+        self.row = None
+        self.created = False
+        self.uploaded = []
+
+    def get_release_by_tag(self, tag: str):
+        return self.row
+
+    def create_release(self, *, tag: str, name: str, body: str, target_commitish: str):
+        self.created = True
+        self.row = {
+            "id": 77,
+            "tag_name": tag,
+            "name": name,
+            "body": body,
+            "target_commitish": target_commitish,
+        }
+        return self.row
+
+    def list_attachments(self, release_id: int):
+        return tuple(self.attachments)
+
+    def upload_attachment(self, release_id: int, path: Path):
+        self.uploaded.append(path.name)
+        data = path.read_bytes()
+        attachment = self.policy.Attachment(
+            len(self.attachments) + 1000, path.name, len(data)
+        )
+        self.attachments.append(attachment)
+        return {"id": attachment.id, "name": attachment.name, "size": attachment.size}
+
+    def download_digest(self, release, attachment):
+        return hashlib.sha256(self.files[attachment.name]).hexdigest()
+
+
+def test_publish_release_creates_release_uploads_and_verifies_assets(
+    tmp_path: Path, monkeypatch
+) -> None:
+    policy = _policy()
+    assets, files, _releases, _tags = _retention_fixture(policy, tmp_path)
+    client = _PublishClient(policy, files)
+    tag_store = _FakeTagStore()
+    monkeypatch.setattr(policy, "GiteeTagStore", lambda *_args: tag_store)
+    monkeypatch.setattr(
+        policy,
+        "apply_retention",
+        lambda *_args, **_kwargs: {"protected": ["v1.2.7.20261226"], "delete": []},
+    )
+    notes = "# flashcli 1.2.7.20261226\n\nnotes\n"
+    result = policy.publish_release(
+        client,
+        repo="aodiansoft/flashcli",
+        github_repo="aodianyun/flashcli",
+        github_token="github-token",
+        current_tag="v1.2.7.20261226",
+        version="1.2.7.20261226",
+        target="main",
+        commit="a" * 40,
+        assets_dir=assets,
+        notes=notes,
+        git_root=tmp_path,
+        gitee_remote="https://gitee.com/aodiansoft/flashcli.git",
+        token="gitee-token",
+        verify_cache_path=tmp_path / "cache.json",
+        quota=10_000_000,
+        safety=0,
+    )
+    assert result["release_id"] == 77
+    assert client.created is True
+    assert client.uploaded == ["payload.bin", "sha256sums.txt"]
+    assert tag_store.ensured == [("v1.2.7.20261226", "a" * 40, notes)]
+
+
+def test_gitee_client_treats_missing_release_as_none(monkeypatch) -> None:
+    policy = _policy()
+
+    def missing(*_args, **_kwargs):
+        raise policy.ReleaseHTTPError("GET https://gitee.com/api: HTTP 404", status_code=404)
+
+    monkeypatch.setattr(policy, "request_json", missing)
+    client = policy.GiteeClient("aodiansoft/flashcli", "token")
+    assert client.get_release_by_tag("v1.2.7.20261226") is None
+
+
+def test_publish_release_resumes_partial_release_uploading_only_missing_asset(
+    tmp_path: Path, monkeypatch
+) -> None:
+    policy = _policy()
+    assets, files, _releases, _tags = _retention_fixture(policy, tmp_path)
+    notes = "# flashcli 1.2.7.20261226\n\nnotes\n"
+    client = _PublishClient(policy, files)
+    client.row = {
+        "id": 88,
+        "tag_name": "v1.2.7.20261226",
+        "name": "flashcli 1.2.7.20261226",
+        "body": notes,
+        "target_commitish": "main",
+    }
+    client.attachments = [
+        policy.Attachment(1, "payload.bin", len(files["payload.bin"]))
+    ]
+    tag_store = _FakeTagStore()
+    monkeypatch.setattr(policy, "GiteeTagStore", lambda *_args: tag_store)
+    monkeypatch.setattr(
+        policy,
+        "apply_retention",
+        lambda *_args, **_kwargs: {"protected": ["v1.2.7.20261226"], "delete": []},
+    )
+    result = policy.publish_release(
+        client,
+        repo="aodiansoft/flashcli",
+        github_repo="aodianyun/flashcli",
+        github_token="github-token",
+        current_tag="v1.2.7.20261226",
+        version="1.2.7.20261226",
+        target="main",
+        commit="a" * 40,
+        assets_dir=assets,
+        notes=notes,
+        git_root=tmp_path,
+        gitee_remote="https://gitee.com/aodiansoft/flashcli.git",
+        token="gitee-token",
+        verify_cache_path=tmp_path / "cache.json",
+        quota=10_000_000,
+        safety=0,
+    )
+    assert result["release_id"] == 88
+    assert client.created is False
+    assert client.uploaded == ["sha256sums.txt"]
+
+
+def test_publish_release_rejects_conflicting_release_metadata(
+    tmp_path: Path, monkeypatch
+) -> None:
+    policy = _policy()
+    assets, files, _releases, _tags = _retention_fixture(policy, tmp_path)
+    client = _PublishClient(policy, files)
+    client.row = {
+        "id": 88,
+        "tag_name": "v1.2.7.20261226",
+        "name": "flashcli 1.2.7.20261226",
+        "body": "wrong notes",
+        "target_commitish": "main",
+    }
+    monkeypatch.setattr(policy, "GiteeTagStore", lambda *_args: _FakeTagStore())
+    monkeypatch.setattr(
+        policy,
+        "apply_retention",
+        lambda *_args, **_kwargs: {"protected": ["v1.2.7.20261226"], "delete": []},
+    )
+    with pytest.raises(policy.PolicyError, match="notes differ"):
+        policy.publish_release(
+            client,
+            repo="aodiansoft/flashcli",
+            github_repo="aodianyun/flashcli",
+            github_token="github-token",
+            current_tag="v1.2.7.20261226",
+            version="1.2.7.20261226",
+            target="main",
+            commit="a" * 40,
+            assets_dir=assets,
+            notes="# flashcli 1.2.7.20261226\n\nnotes\n",
+            git_root=tmp_path,
+            gitee_remote="https://gitee.com/aodiansoft/flashcli.git",
+            token="gitee-token",
+            verify_cache_path=tmp_path / "cache.json",
+            quota=10_000_000,
+            safety=0,
+        )
+    assert client.uploaded == []

@@ -122,7 +122,15 @@ def _temp_release_repo(tmp_path: Path, *, with_origin: bool = False) -> Path:
     repo = tmp_path / "temp-release-repo"
     scripts = repo / "scripts"
     scripts.mkdir(parents=True)
-    for name in ("release_go.sh", "release_gate_evidence.py", "gitee_release_policy.py"):
+    for name in (
+        "release_go.sh",
+        "release_gate_evidence.py",
+        "release_http.py",
+        "release_publish.py",
+        "release_tags.py",
+        "release_session.py",
+        "gitee_release_policy.py",
+    ):
         shutil.copy2(ROOT / "scripts" / name, scripts / name)
     shutil.copy2(ROOT / "pyproject.toml", repo / "pyproject.toml")
     for args in (
@@ -1124,8 +1132,74 @@ def test_release_upload_creates_tag_and_publishes_only_in_sandbox_repo(tmp_path:
     stub_dir = tmp_path / "stub-bin"
     stub_dir.mkdir()
     marker = tmp_path / "gh-called.log"
+    state = tmp_path / "gh-state.json"
     gh = stub_dir / "gh"
-    gh.write_text('#!/bin/sh\necho "$@" >> "$TEST_GH_MARKER"\nexit 0\n', encoding="utf-8")
+    gh.write_text(
+        f"""#!{sys.executable}
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+Path(os.environ["TEST_GH_MARKER"]).open("a", encoding="utf-8").write(" ".join(args) + "\\n")
+state_path = Path(os.environ["TEST_GH_STATE"])
+
+def load():
+    return json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else None
+
+def asset(path):
+    data = Path(path).read_bytes()
+    return {{"name": Path(path).name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}}
+
+if args[:2] == ["release", "view"]:
+    current = load()
+    if current is None:
+        print("release not found", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps(current))
+    raise SystemExit(0)
+if args[:2] == ["release", "create"]:
+    tag = args[2]
+    files = []
+    index = 3
+    while index < len(args) and not args[index].startswith("--"):
+        files.append(args[index])
+        index += 1
+    options = {{}}
+    while index < len(args):
+        if args[index] in ("--repo", "--title", "--notes", "--notes-file"):
+            key = args[index]
+            value = args[index + 1]
+            if key == "--notes-file":
+                options["notes"] = Path(value).read_text(encoding="utf-8")
+            else:
+                options[key] = value
+            index += 2
+        else:
+            index += 1
+    current = {{
+        "tagName": tag,
+        "targetCommitish": "main",
+        "isDraft": False,
+        "isPrerelease": False,
+        "name": options["--title"],
+        "body": options.get("notes", options.get("--notes", "")),
+        "assets": [asset(path) for path in files],
+    }}
+    state_path.write_text(json.dumps(current), encoding="utf-8")
+    raise SystemExit(0)
+if args[:2] == ["release", "upload"]:
+    current = load()
+    current["assets"].append(asset(args[3]))
+    state_path.write_text(json.dumps(current), encoding="utf-8")
+    raise SystemExit(0)
+print("unsupported gh invocation: " + " ".join(args), file=sys.stderr)
+raise SystemExit(2)
+""",
+        encoding="utf-8",
+    )
     gh.chmod(0o755)
     env = _release_env(
         FLASHCLI_ASSET_ROOT=str(assets),
@@ -1133,24 +1207,23 @@ def test_release_upload_creates_tag_and_publishes_only_in_sandbox_repo(tmp_path:
         FLASHCLI_ALLOW_NON_TARGET="1",
         FLASHCLI_SKIP_E2E_GATE="1",
         TEST_GH_MARKER=str(marker),
+        TEST_GH_STATE=str(state),
         GITEE_TOKEN="",
     )
     env["PATH"] = str(stub_dir) + os.pathsep + env["PATH"]
     tag = f"v{version}"
+    command = [
+        "bash",
+        str(repo / "scripts" / "release_go.sh"),
+        "--no-build",
+        "--auto-assets",
+        "--upload",
+        "--allow-single-host",
+        "--stage",
+        str(tmp_path / "stage-upload"),
+    ]
     try:
-        proc = _run(
-            [
-                "bash",
-                str(repo / "scripts" / "release_go.sh"),
-                "--no-build",
-                "--auto-assets",
-                "--upload",
-                "--allow-single-host",
-                "--stage",
-                str(tmp_path / "stage-upload"),
-            ],
-            env,
-        )
+        proc = _run(command, env)
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert marker.exists(), "stubbed GitHub publisher was not invoked"
         head = subprocess.run(
@@ -1173,5 +1246,15 @@ def test_release_upload_creates_tag_and_publishes_only_in_sandbox_repo(tmp_path:
             text=True,
         ).stdout.strip()
         assert remote_tagged == head
+
+        # Retrying with the same already-published release (gh reports prefixed
+        # sha256 digests) must pass without re-creating or uploading assets.
+        create_lines = marker.read_text(encoding="utf-8").count("release create")
+        assert create_lines == 1
+        retry = _run(command, env)
+        assert retry.returncode == 0, retry.stdout + retry.stderr
+        assert "already present" in retry.stdout
+        assert marker.read_text(encoding="utf-8").count("release create") == 1
+        assert "release upload" not in marker.read_text(encoding="utf-8")
     finally:
         assert _git_refs(ROOT) == real_refs_before, "real repository refs/tags changed"
