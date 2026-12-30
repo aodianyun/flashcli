@@ -20,8 +20,12 @@ info:
 
     `model` is a FlashHub `namespace/model` id. Bundle refs are internal
     cache/routing keys and are never accepted from clients. Model ids resolve
-    through the FlashHub catalog, pinned to the selected version; when a model
-    name has multiple publishes, send `X-Flashcli-Repo` and
+    local-first: the device-scoped alias cache and the current device's cached
+    bundle markers are tried first (a versioned id is exact; a versionless id
+    uses the highest cached version), and only a real cache miss or an explicit
+    resync queries the FlashHub catalog. A failed device report, an unbound
+    device, or a catalog outage never makes a locally cached model unavailable.
+    When a model name has multiple publishes, send `X-Flashcli-Repo` and
     `X-Flashcli-Version` to choose. Responses echo the requested model id. The
     only place a client can see a resolved bundle ref is the `bundle_ref` field
     in `/api/v1/models` (display/diagnostics). The internal FlashHub `device_id`
@@ -98,9 +102,9 @@ paths:
       description: |
         Returns one model. `id` is a FlashHub `namespace/model` id; clients may
         URL-encode the slashes. The id is resolved to a concrete bundle ref
-        internally. The OpenAI shape is
-        returned by default; an `anthropic-version` header returns the
-        Anthropic shape. Unknown ids return `404`.
+        internally, using the local cache before the FlashHub catalog. The
+        OpenAI shape is returned by default; an `anthropic-version` header
+        returns the Anthropic shape. Unknown ids return `404`.
       parameters:
         - name: id
           in: path

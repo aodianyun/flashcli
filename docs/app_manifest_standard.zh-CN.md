@@ -70,11 +70,11 @@ name[:version]
 
 ## model.bundles
 
-- `model.bundles[].model` 是**模型 id** `namespace/name[:version]`。namespace 必填，裸名直接拒绝（不搜索、不猜测）。版本可省略：`google/gemma-4-E2B-it` 解析到最新版本，`google/gemma-4-E2B-it:1.0.1` 则锁定该版本。host 会通过 FlashHub 模型接口解析为具体的 bundle 仓库（`organization/name:version`，例如 `xym/gemma4_e2b_it:1.0.1`），再准备 bundle
+- `model.bundles[].model` 是**模型 id** `namespace/name[:version]`。namespace 必填，裸名直接拒绝（不搜索、不猜测）。版本可省略：`google/gemma-4-E2B-it` 解析到本地最高缓存版本或最新发布版本，`google/gemma-4-E2B-it:1.0.1` 则锁定该精确版本。解析本地优先：当前设备（`device_tag`）已缓存的 app 模型 id 直接复用对应的具体 bundle 仓库（`organization/name:version`，例如 `xym/gemma4_e2b_it:1.0.1`）；只有真正未命中才请求 FlashHub 模型接口
 - `model.bundles[].bundle` 是 `model` 的**废弃别名**，两者内容相同，都是模型 id；新 manifest 必须写 `model`；两者同时存在时以 `model` 为准
-- 无论写在 `model` 还是旧 `bundle` 键下，每个模型 id **必须**经 FlashHub catalog 解析；版本可省略，默认解析到最新版本。不存在单独的 bundle ref 透传路径：解析失败就报错，不会猜测或当作原始 bundle ref 使用
+- 无论写在 `model` 还是旧 `bundle` 键下，每个模型 id 都必须解析为具体 bundle ref。不存在单独的 bundle ref 透传路径：解析失败就报错，不会猜测或当作原始 bundle ref 使用。设备上报失败或 catalog 不可用不会阻塞已缓存模型的解析
 - host 逐个**串行**准备**所有** `default: true` 的模型（bundle 树、venv、权重）；`--bundle` 可覆盖选择，若没有任何 default 则使用第一个。安装到此为止，**不会启动**模型
-- setup 脚本的 `{model}` 使用应用层可见的**模型 id**（例如 `google/gemma-4-E2B-it:1.0.1`），绝不能使用内部解析后的 bundle ref。网关会用设备别名缓存把模型 id 解析到已安装的 bundle；应用及其配置永远看不到 `xym/...` 这类 bundle 仓库
+- setup 脚本的 `{model}` 使用应用层可见的**模型 id**（例如 `google/gemma-4-E2B-it:1.0.1`），绝不能使用内部解析后的 bundle ref。网关按本地优先顺序（设备别名缓存、当前设备已缓存 bundle marker、只有未命中或显式 resync 才请求 FlashHub）把模型 id 解析到已安装的 bundle；应用及其配置永远看不到 `xym/...` 这类 bundle 仓库
 - 推理由 flashserver 网关按需启动，resident start/stop 由调度器负责。应用没有模型端口、child endpoint，也没有 `app start` 命令
 - `serve.options` 以 `--flag value` 形式转发；选项名与默认值仍由 bundle 的 `serve_options` 决定
 

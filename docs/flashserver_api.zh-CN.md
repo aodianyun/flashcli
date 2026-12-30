@@ -152,13 +152,14 @@ curl 'http://127.0.0.1:8790/v1/video/erase?model=zibojia/minimax-remover' \
 
 | 形式 | 示例 | 说明 |
 |---|---|---|
-| `namespace/model` | `thinkingmachines/Inkling-2-Mini` | 最新发布版本；通过 FlashHub 目录解析 |
+| `namespace/model` | `thinkingmachines/Inkling-2-Mini` | 最新版本；优先本地缓存，否则通过 FlashHub 目录解析 |
 | `namespace/model:version` | `Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B:1.0.0` | 精确版本 |
 
 规则：
 
 - **不支持**不带 namespace 的短名、用户自定义 alias、显式 `latest`，以及内部 bundle ref（`flashcli-bundle/<name>:<version>` 或仓库风格的 `owner/name:version`）。bundle ref 是缓存/调度键，网关会以 `400 invalid_model` 拒绝。
 - 不带版本表示最新版本，带版本表示精确版本。flashserver 在内部把它解析为一个具体 bundle ref；调用方不提供也不需要它。
+- 解析为本地优先：先查设备级别名缓存，再查当前设备已缓存的 bundle marker（带版本精确匹配，不带版本取最新缓存版本），之后才请求 FlashHub 目录；只有真正未命中或显式 resync 才请求 FlashHub。设备上报失败、设备未绑定或目录不可用都不会阻塞本地已缓存模型。
 - 解析后的 bundle ref 只通过 `GET /api/v1/models` 与 `/api/v1/ws` `models` 快照的 `bundle_ref` 展示/诊断字段暴露，网关不会返回它。
 - 同一次请求中，body/form 的 `model` 与 query 的 `?model=` 可以同时出现，但**必须完全一致**，否则返回 `400 model_conflict`。
 - 响应中的 `model` 字段会回显调用方请求的值。
@@ -1937,7 +1938,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 - `runtime_cache_bytes` / `runtime_cache_capacity_bytes` / `runtime_cache_over_capacity`：该 bundle ref 在 `models/derived` 下的实际字节数、当前主机所选 environment overlay 声明的运行时缓存预算（声明时），以及实际用量是否超过预算（仅警告/状态，绝不因此拒绝）。列表按当前主机选择解析，不使用 bundle 缓存时记录的 `env_key`。
 - `weights_key` / `weights_source` / `weights_repo` / `weights_revision`：当前实际使用的就绪权重缓存（v4 manifest 可声明 `alternates` 互补来源；拉取前会先检查所有声明来源的本地缓存，未命中才选择来源下载）。
 - `bundle_ref`：守护进程当前路由到的内部 ref（仅展示/诊断；请求永不接受它）。同一身份的多个发布缓存同时存在时只展示这一个 ref，其余保持内部。
-- `requested` / `version_pinned`：最初请求的对外 id，以及是否带显式版本。resync 用它们保留 pinned 版本，只对无版本 id 重新解析到当前默认版本。
+- `requested` / `version_pinned`：最初请求的对外 id，以及是否带显式版本。resync 用它们保留 pinned 版本，只对无版本 id 重新解析到当前默认版本。`model` 和底层本地 bundle marker 始终带版本；不带版本的 `requested` 只是原始请求记录的展示/解析形式。
 - `repo` 不属于身份或缓存键。列表按当前设备 tag 过滤；无 tag 的 legacy 标记视为当前设备，其他设备的缓存隐藏但保留在磁盘，直到按模型 id 清理。
 - `preload`：`absent` / `preloading` / `preloaded` / `unloading`（磁盘状态）。
 - `resident`：`stopped` / `starting` / `ready` / `busy` / `draining` / `stopping`（调度器状态）。

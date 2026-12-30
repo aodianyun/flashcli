@@ -134,7 +134,7 @@ Go 测试保留在对应 package。外部可选测试使用 `//go:build live`、
 任何新增或修改的 flashserver 端点、请求字段或响应字段，除了 Go handler 单测，还必须通过真实 daemon 的 HTTP 接口驱动验证。验收测试放在 `integration/server` 和 `integration/apps`，推理流程放在 `e2e/gateway`。按流程覆盖：
 
 - **模型磁盘流程**：preload → `GET /api/v1/models` → serve options → clean/unload。请求使用 `model`；列表行返回规范化的 `model`（`namespace/model:version`）和仅用于展示的 `bundle_ref`；job、调度行、日志、清理结果都使用 `model`；对外 payload 不再出现 `ref`/`refs`/`requested_model`。覆盖带版本/不带版本 preload（不带版本 = 本地最新缓存版本（不完整则修复），否则 catalog latest）、带版本 clean（单版本）与不带版本 clean（所有版本），以及 catalog 不可用时的本地优先行为。用同一个 model+version 预置两个缓存 ref，断言列表只返回一行；再用两个版本断言两行。`repo` 是高级解析 hint，不是缓存 key，不能为同一 model+version 创建第二行。声明了不可能满足的 VRAM/RAM/GPU 需求的 preload 必须\n  返回 409 且不在 bundle 缓存中留下任何文件（准入只拉取 manifest）。
-- **应用流程**：安装 → 状态 → 应用配置（`setup.scripts`）→ 卸载（保留缓存）→ 重装 → 再配置。所有状态从 `/api/v1/apps*` 读取；应用模型只返回 `model`，setup 脚本收到的是 model id（绝不是内部 bundle ref）。安装/准备 job 事件是用户可见的：事件 message 与应用日志行必须使用 model id，绝不包含内部 ref；用 model id 与 bundle ref 不同的假 catalog 断言任何事件 message（以及失败文本）都不含 ref。
+- **应用流程**：安装 → 状态 → 应用配置（`setup.scripts`）→ 卸载（保留缓存）→ 重装 → 再配置。所有状态从 `/api/v1/apps*` 读取；应用模型只返回 `model`，setup 脚本收到的是 model id（绝不是内部 bundle ref）。安装/准备 job 事件是用户可见的：事件 message 与应用日志行必须使用 model id，绝不包含内部 ref；用 model id 与 bundle ref 不同的假 catalog 断言任何事件 message（以及失败文本）都不含 ref。当前设备已缓存的 app 模型 id 在安装/准备时无需请求 catalog 即可解析，catalog 不可用时仍可工作（本地优先，并按设备 tag 隔离）。
 - **推理流程**：用 model id 请求能到达 child 并返回同一 model id；bundle ref 被拒绝；网关不返回 bundle-ref 响应头。
 
 ## 4. 编写测试

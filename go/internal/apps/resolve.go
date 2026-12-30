@@ -9,6 +9,7 @@ import (
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
 	"github.com/aodianyun/flashcli/go/internal/modelref"
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 )
 
 // ResolveBundleRef maps an application model ref (the manifest's `model`, or
@@ -39,6 +40,12 @@ func resolveBundleRef(ctx context.Context, refStr, deviceID string) (string, err
 	cache := modelref.OpenCache(modelref.DefaultCachePath(), deviceID)
 	if entry, ok := cache.Get(raw, ""); ok {
 		return entry.Ref, nil
+	}
+	// Local-first: an app manifest model id that already has a cached bundle
+	// marker for this device resolves without a catalog request, matching the
+	// gateway and management resolver.
+	if local, ok := modelview.LocalModel(raw, modelref.DeviceTag(deviceID)); ok {
+		return local.Ref, nil
 	}
 	resolved, err := modelref.Resolve(ctx, flashhub.NewClient(), raw, "", "", deviceID)
 	if err != nil {

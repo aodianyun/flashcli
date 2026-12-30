@@ -2,25 +2,34 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from support.acceptance import free_port, http_json, wait_json
+from support.acceptance import CELL, free_port, http_json, wait_json
 
 
 class _Hub(BaseHTTPRequestHandler):
     device_id = ""
     requests: list[str] = []
     report: dict = {}
+    fail_model = False
+    fail_report = False
 
     def do_PUT(self):  # noqa: N802
         type(self).device_id = self.path.rsplit("/", 1)[-1]
         type(self).requests.append(self.path)
         length = int(self.headers.get("Content-Length", "0"))
         type(self).report = json.loads(self.rfile.read(length) or b"{}")
+        if type(self).fail_report:
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"code":400,"message":"invalid license"}')
+            return
         body = json.dumps({"code": 0, "data": {"device_id": type(self).device_id, "organization_id": 7}})
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -30,6 +39,12 @@ class _Hub(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         type(self).requests.append(self.path)
         if self.path.startswith("/api/v1/models/Qwen/Qwen3-8B"):
+            if type(self).fail_model:
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"code":404,"message":"not found"}')
+                return
             payload = {
                 "code": 0,
                 "data": {
@@ -102,10 +117,74 @@ def _server(binary, cli_env, home, port, hub):
     return proc
 
 
+def _write_cached_model(home, key, ref, model_name, model_version, device_id):
+    root = home / "home" / "bundles" / key
+    root.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "format": "flashcli-model-bundle",
+        "format_version": 4,
+        "protocol_version": 1,
+        "name": "qwen3",
+        "defaults": {"python_abi": "312"},
+        "environments": {CELL: {"runtime": f"runtime/{CELL}"}},
+    }
+    (root / "flashcli-bundle.json").write_text(json.dumps(manifest), encoding="utf-8")
+    model_id = f"{model_name}:{model_version}"
+    marker = {
+        "ref": ref,
+        "cache_key": key,
+        "bundle_root": str(root),
+        "weights_key": f"store/test/{key}",
+        "model_id": model_id,
+        "model_ids": [model_id, model_name],
+        "model_name": model_name,
+        "model_version": model_version,
+        "device_tag": hashlib.sha256(device_id.encode()).hexdigest()[:16],
+    }
+    (root / ".flashcli_bundle.json").write_text(json.dumps(marker), encoding="utf-8")
+
+
+def test_cached_model_resolves_locally_when_report_and_catalog_fail(
+    flashserver_bin, cli_env, home
+):
+    _Hub.device_id = ""
+    _Hub.requests.clear()
+    _Hub.report = {}
+    _Hub.fail_model = True
+    _Hub.fail_report = True
+    _write_cached_model(
+        home, "qwen3/1.0.0", "xym/qwen3:1.0.0", "Qwen/Qwen3-8B", "1.0.0", "flc_test_device"
+    )
+    hub = ThreadingHTTPServer(("127.0.0.1", 0), _Hub)
+    thread = threading.Thread(target=hub.serve_forever, daemon=True)
+    thread.start()
+    port = free_port()
+    proc = _server(flashserver_bin, cli_env, home, port, hub)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        status, model = http_json(f"{base}/v1/models/Qwen/Qwen3-8B:1.0.0")
+        assert status == 200, model
+        assert model["id"] == "Qwen/Qwen3-8B:1.0.0", model
+        assert not any(
+            item.startswith("/api/v1/models/Qwen/") for item in _Hub.requests
+        ), _Hub.requests
+    finally:
+        _Hub.fail_model = False
+        _Hub.fail_report = False
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        hub.shutdown()
+
+
 def test_catalog_and_gateway_resolution(flashserver_bin, cli_env, home):
     _Hub.device_id = ""
     _Hub.requests.clear()
     _Hub.report = {}
+    _Hub.fail_model = False
+    _Hub.fail_report = False
     hub = ThreadingHTTPServer(("127.0.0.1", 0), _Hub)
     thread = threading.Thread(target=hub.serve_forever, daemon=True)
     thread.start()
