@@ -140,6 +140,28 @@ def test_non_retryable_http_error_preserves_status_and_redacts_query(monkeypatch
     assert calls["count"] == 1
 
 
+def test_mutating_request_is_not_retried_after_server_response(monkeypatch) -> None:
+    def http_error(code: int) -> urllib.error.HTTPError:
+        return urllib.error.HTTPError(
+            "https://example.invalid/api",
+            code,
+            "error",
+            hdrs={},
+            fp=io.BytesIO(b'{"message":"temporary"}'),
+        )
+
+    calls = _patch_urlopen(monkeypatch, [http_error(503)])
+    with pytest.raises(release_http.ReleaseHTTPError, match="HTTP 503"):
+        release_http.request_json(
+            "https://example.invalid/api",
+            method="POST",
+            data=b"{}",
+            attempts=4,
+            sleep=lambda _value: None,
+        )
+    assert calls["count"] == 1
+
+
 def test_display_url_strips_credentials_query_and_fragment() -> None:
     url = "https://oauth2:secret@gitee.com/api/v5/repos/x?access_token=token#fragment"
     assert release_http.display_url(url) == "https://gitee.com/api/v5/repos/x"

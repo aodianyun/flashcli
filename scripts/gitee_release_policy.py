@@ -128,7 +128,10 @@ def release_is_complete(
         expected_sha = sha256.lower()
         if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
             return False
-        if name != "sha256sums.txt" and checksum_hashes.get(name) != expected_sha:
+        if name == "sha256sums.txt":
+            if hashlib.sha256(checksum_content or b"").hexdigest() != expected_sha:
+                return False
+        elif checksum_hashes.get(name) != expected_sha:
             return False
         if attachment.sha256 and attachment.sha256.lower() != expected_sha:
             return False
@@ -448,7 +451,8 @@ class GitHubClient:
             try:
                 return request_bytes(
                     url,
-                    headers=self._headers(),
+                    # Public release asset download; never forward the API token.
+                    headers={"User-Agent": "flashcli-release"},
                     timeout=self.timeout,
                     attempts=self.attempts,
                     backoff=self.backoff,
@@ -480,6 +484,10 @@ class GitHubClient:
                     if not isinstance(asset, dict):
                         continue
                     name = str(asset.get("name") or "")
+                    if name in raw_assets:
+                        raise PolicyError(
+                            f"GitHub release {row['tag_name']} has duplicate asset {name!r}"
+                        )
                     digest = normalize_sha256(str(asset.get("digest") or ""))
                     raw_assets[name] = (
                         int(asset.get("size") or 0),
@@ -591,8 +599,12 @@ def _checksum_bytes(client: GiteeClient, release: Release) -> bytes | None:
     url = f"https://gitee.com/{repo_path}/releases/download/{release.tag}/sha256sums.txt"
     try:
         return client.download(url)
-    except PolicyError:
-        return None
+    except PolicyError as exc:
+        # A listed but missing checksum attachment is incomplete; a transient
+        # download/API failure must fail closed instead of deleting history.
+        if "HTTP 404" in str(exc):
+            return None
+        raise PolicyError(str(exc)) from None
 
 
 def _save_cache_best_effort(path: Path, cache: dict[str, str]) -> None:
@@ -633,6 +645,11 @@ def apply_retention(
     # attachment matches the staged file before any retention deletion/upload.
     current = next((item for item in releases if item.tag == current_tag), None)
     if current is not None:
+        current_names = [item.name for item in current.attachments]
+        if len(current_names) != len(set(current_names)):
+            raise PolicyError(
+                f"current Gitee release {current_tag} has duplicate attachment names"
+            )
         for attachment in current.attachments:
             expected = staged.get(attachment.name)
             if expected is None:
@@ -794,6 +811,9 @@ def _verify_staged_attachments(
         name: (asset.size, asset.sha256)
         for name, asset in staged_assets(assets_dir).items()
     }
+    names = [item.name for item in release.attachments]
+    if len(names) != len(set(names)):
+        raise PolicyError("Gitee release has duplicate attachment names")
     actual = {
         item.name: (item.size, _remote_sha256(client, release, item, cache))
         for item in release.attachments
@@ -851,6 +871,10 @@ def publish_release(
             commit=commit,
             notes=notes,
         )
+    # Verify/synchronize the annotated tag before any destructive retention so
+    # a tag conflict fails closed without deleting remote history.
+    tag_store.ensure_tag(current_tag, commit, notes)
+    print(f"[ok] Gitee tag {current_tag} verified")
     print(f"Gitee: planning dynamic retention for {current_tag} ...")
     retention = apply_retention(
         client,
@@ -864,8 +888,6 @@ def publish_release(
         verify_cache_path=verify_cache_path,
         gitee_tags=tag_store,
     )
-    tag_store.ensure_tag(current_tag, commit, notes)
-    print(f"[ok] Gitee tag {current_tag} verified")
 
     row = client.get_release_by_tag(current_tag)
     if row is None:
@@ -888,10 +910,13 @@ def publish_release(
         notes=notes,
     )
     release_id = int(row["id"])
-    existing = {
-        attachment.name: attachment
-        for attachment in client.list_attachments(release_id)
-    }
+    existing = {}
+    for attachment in client.list_attachments(release_id):
+        if attachment.name in existing:
+            raise PolicyError(
+                f"Gitee release {current_tag} has duplicate attachment {attachment.name!r}"
+            )
+        existing[attachment.name] = attachment
     for name in sorted(expected):
         attachment = existing.get(name)
         path = assets_dir / name
@@ -1059,6 +1084,13 @@ def main(argv: list[str] | None = None) -> int:
     token = os.environ.get("GITEE_TOKEN", "").strip()
     if not token:
         print("error: GITEE_TOKEN is required", file=sys.stderr)
+        return 1
+    if not args.github_repo:
+        print(
+            "error: --github-repo (or GH_REPO) is required to verify retention against "
+            "the GitHub release manifest",
+            file=sys.stderr,
+        )
         return 1
     try:
         remote = args.gitee_remote or gitee_remote_url(args.repo)
