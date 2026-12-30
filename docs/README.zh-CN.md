@@ -50,7 +50,7 @@
 | [architecture.zh-CN.md](architecture.zh-CN.md) | 贡献者 | 运行时流程、本地服务栈、host 与 bundle、缓存、目录布局 |
 | [module_layers.zh-CN.md](module_layers.zh-CN.md) | 贡献者 | host / infer / protocol 归属与 Go 包地图 |
 | [plans/flashhub_download_reliability_plan.zh-CN.md](plans/flashhub_download_reliability_plan.zh-CN.md) | 贡献者 | FlashHub Bundle 校验、重试、临时文件清理及其限制 |
-| [plans/intel_gpu_support_plan.zh-CN.md](plans/intel_gpu_support_plan.zh-CN.md) | 贡献者 / 维护者 | Windows 原生 Intel GPU 支持、统一 GPU 模块与 doctor 重构 |
+| [plans/intel_gpu_support_plan.zh-CN.md](plans/intel_gpu_support_plan.zh-CN.md) | 贡献者 / 维护者 | Windows 原生与 Windows+WSL Intel GPU 支持、统一 GPU 模块与 doctor 重构 |
 | [plans/windows_native_bundle_plan.zh-CN.md](plans/windows_native_bundle_plan.zh-CN.md) | 贡献者 / bundle 作者 | 使用 Go CLI 运行 Windows 原生 bundle 的评估与交付方案 |
 | [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md) | 维护者 | bundle 构建、多 CUDA 矩阵发布、FlashHub 上传 |
 | [runtime_matrix.zh-CN.md](runtime_matrix.zh-CN.md) | 维护者 | SM × CUDA × Python 发布矩阵 |

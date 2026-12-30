@@ -78,16 +78,23 @@ Rules:
 | Telemetry (`UtilizationGPU`, `TemperatureC`, `PowerDrawW`, clocks) | Optional; omitted when the platform does not provide the value |
 | `UUID` | Stable hardware UUID only; Intel integrated GPUs omit it and use `gpu-integrated` identity |
 
-Memory semantics: memory fields always mean memory the GPU can actually use. For an Intel integrated GPU on native Windows, the adapter reports the WDDM/DXGI shared-memory limit as total, WDDM adapter shared usage as used, and the remaining GPU-usable budget capped by currently available host memory as free. Providers that supply authoritative GPU memory must not be overwritten by the legacy unified-memory host-pool fill. Host memory remains the source for the CPU row, `min_ram_mib`, and an adapter-internal fallback when the GPU API cannot report memory.
+Memory semantics: memory fields always mean memory the GPU can actually use. For an Intel integrated GPU on native Windows, the adapter reports the WDDM/DXGI shared-memory limit as total, WDDM adapter shared usage as used, and the remaining GPU-usable budget capped by currently available host memory as free. On Windows+WSL, the Linux adapter uses the DXCore shared/dedicated adapter limits and the DXCore adapter memory-budget usage, with free memory capped by the WSL guest's currently available memory (`gpu.HostMemory`); the guest RAM limit still bounds allocatable memory. Providers that supply authoritative GPU memory must not be overwritten by the legacy unified-memory host-pool fill. Host memory remains the source for the CPU row, `min_ram_mib`, and an adapter-internal fallback when the GPU API cannot report memory.
 
-### 3.1 Native Windows Intel adapter (first version)
+### 3.1 Native Windows Intel adapter
 
 - Static enumeration: DXGI adapter enumeration in one pass; PCI vendor/device ID mapped through the central table.
 - Runtime discovery: Level Zero loader (`ze_loader.dll`) must initialize and enumerate at least one device before the `ze` capability is advertised.
 - Dynamic memory: WDDM PDH counters (`GPU Adapter Memory`) keyed by adapter LUID; device ordering follows the runtime enumeration order.
 - Driver version comes from the Windows display-class registry entry matching the adapter description.
 - No helper process or PowerShell probe is used by the host.
-- Native Linux and Windows+WSL Intel probing are follow-up work; Windows+WSL must read the host GPU directly from `/dev/dxg` with DXCore/D3DKMT inside the Linux environment, not through a Windows helper. Both keep the `linux` OS segment.
+
+### 3.2 Windows+WSL Intel adapter
+
+- The Linux process reads the host GPU directly through `/dev/dxg`, `/usr/lib/wsl/lib/libdxcore.so` (`DXCoreCreateAdapterFactory` / DXCore COM and D3DKMT), using an in-process adapter; it does not call a Windows helper, PowerShell, or `wsl.exe`. The OS segment remains `linux`.
+- Adapter enumeration maps PCI vendor/device IDs through the same central Intel table, reports `DXCoreAdapterProperty::IsIntegrated`/memory limits and `DXCoreAdapterState::AdapterMemoryBudget`, and reads the driver version directly from the DXCore property. No LUID is exposed as a hardware UUID.
+- Both runtime families are probed independently and only advertised when usable: `ze` requires the guest Linux `libze_loader.so.1` to initialize and enumerate at least one GPU; `sycl` requires the guest `sycl-ls` to enumerate at least one Level Zero GPU. The capability set contains both when both succeed. Device ordering follows Level Zero enumeration when `ze` is available, so `ZE_AFFINITY_MASK` and `ONEAPI_DEVICE_SELECTOR` ordinals match the host snapshot.
+- The FlashServer-owned WSL distribution is provisioned during Windows+WSL install/repair/upgrade: the installer detects an Intel GPU on Windows, verifies `/dev/dxg` + `libdxcore.so`, installs the guest Intel GPU compute runtime and oneAPI SYCL runtime/probe from Intel's Ubuntu repositories, and fails the install if the guest runtime cannot be verified. Provisioning is idempotent and never targets a user's own WSL distribution.
+- Native Linux Intel probing (DRM sysfs + Level Zero adapter) remains follow-up work and also keeps the `linux` OS segment.
 
 ## 4. Manifest compatibility constraints
 
@@ -131,7 +138,8 @@ The scheduler selects device ordinals; the runtime adapter owns the environment 
 ## 6. Doctor and probing
 
 - Default `flashcli doctor` output is grouped into host, accelerator, checks, warnings, tools, and mirror sections. Only checks applicable to the detected host are emitted; unrelated vendor tools are not listed as `not found`.
-- On native Windows the fallback starts with one DXGI adapter enumeration and probes only detected vendors (NVIDIA vendor `0x10DE` via the existing `nvidia-smi` fallback, Intel vendor `0x8086` via in-process DXGI + Level Zero + WDDM counters); software adapters and Microsoft Basic Render are ignored. Existing Linux NVIDIA/AMD paths retain their compatibility probes.
+- On native Windows the fallback starts with one DXGI adapter enumeration and probes only detected vendors (NVIDIA vendor `0x10DE` via the existing `nvidia-smi` fallback, Intel vendor `0x8086` via in-process DXGI + Level Zero + WDDM counters); software adapters and Microsoft Basic Render are ignored. Existing Linux NVIDIA/AMD paths retain their compatibility probes. On Windows+WSL, a detected `/dev/dxg` routes Linux Intel detection to the DXCore adapter; the `sycl-ls` runtime probe is used only as the guest SYCL capability check.
+- Intel WSL doctor checks report `wsl-gpu-bridge` (`/dev/dxg` + `libdxcore.so`), `level-zero`, and `sycl` status alongside the accelerator row; missing guest runtime checks are actionable warnings.
 - Static metadata caching and invalidation are owned by the shared GPU module (TTL cache for adapters that separate static metadata from dynamic values); dynamic memory/telemetry is refreshed on each probe. Native Windows Intel probing uses in-process DXGI/Level Zero enumeration plus WDDM counters without spawning external CLI tools.
 - `flashcli doctor --verbose` shows probe details; `--json` stays structured and preserves the host/accelerator/env-key fields.
 
@@ -139,4 +147,5 @@ The scheduler selects device ordinals; the runtime adapter owns the environment 
 
 - Shared contract tests use injected GPU snapshots and must not branch on the test host OS.
 - Native Windows Intel tests cover architecture mapping, memory calculation, PDH LUID parsing, Level Zero capability detection, manifest compatibility, placement, visibility env, and doctor output.
+- Windows+WSL Intel tests cover DXCore property/driver-version decoding, shared Intel memory semantics capped by WSL guest memory, Level Zero/SYCL capability gating, runtime ordering, manifest compatibility, coordinator/doctor checks, and setup provisioning idempotency/verification. Live validation uses a dedicated disposable WSL distribution and removes its temporary state afterward.
 - Live validation on an Intel Windows machine runs temporary read-only probes and removes temporary artifacts; it must not install persistent services or alter the machine configuration.

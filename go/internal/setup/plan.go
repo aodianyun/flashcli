@@ -70,6 +70,7 @@ func Plan(env Env, backend string) ([]Step, error) {
 			{Name: "check-wsl2", Description: "check WSL2 availability"},
 			{Name: "ensure-distro", Description: "ensure the Ubuntu WSL distribution", Command: []string{"wsl.exe", "--install", "-d", "Ubuntu", "--no-launch"}},
 			{Name: "install", Description: "install flashcli and flashserver inside WSL"},
+			{Name: "intel-runtime", Description: "provision and verify Intel GPU compute + SYCL runtime inside WSL when an Intel GPU is present"},
 			{Name: "configure", Description: "write flashserver config and systemd inside WSL"},
 			{Name: "start", Description: "enable and start flashserver inside WSL"},
 			{Name: "startup", Description: "create a Windows logon task for WSL"},

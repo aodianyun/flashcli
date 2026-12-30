@@ -31,7 +31,7 @@ AMD cell 使用 `gfx{arch}-rocm{major}{minor}-{os}-{arch}-py{PY}` 格式（例�
 
 ### Intel 单元
 
-Intel cell 遵循 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md)：`<arch>-<runtime>-{os}-{arch}-py{PY}`，例如 `xelp-ze-windows-x86_64-py312`、`xelpg-ze-windows-x86_64-py312`、`xe3-sycl-linux-x86_64-py312`。架构与运行时 token 来自集中注册表（`xelp`、`xelpg`、`xehpg`、`xehpc`、`xe2lpg`、`xe2hpg`、`xe3`；`ze`、`sycl`）。第一版 GPU 探测仅支持 Windows 原生（DXGI + Level Zero + WDDM 计数器）；Windows+WSL 与原生 Linux 为后续项，OS 段仍为 `linux`。跨架构兼容必须通过 `match.accel` 列表显式声明，主机 runtime 能力集合驱动 `match.runtime`/`runtime_min`。
+Intel cell 遵循 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md)：`<arch>-<runtime>-{os}-{arch}-py{PY}`，例如 `xelp-ze-windows-x86_64-py312`、`xelpg-ze-windows-x86_64-py312`、`xe3-sycl-linux-x86_64-py312`。架构与运行时 token 来自集中注册表（`xelp`、`xelpg`、`xehpg`、`xehpc`、`xe2lpg`、`xe2hpg`、`xe3`；`ze`、`sycl`）。GPU 探测支持 Windows 原生（DXGI + Level Zero + WDDM 计数器）与 Windows+WSL（Linux `/dev/dxg` + DXCore/D3DKMT，并独立探测 Level Zero 与 SYCL 能力）；两者保持规范 OS 段，Windows+WSL 使用 `linux`。原生 Linux Intel 仍为后续项，同样保持 `linux` OS 段。跨架构兼容必须通过 `match.accel` 列表显式声明，主机 runtime 能力集合驱动 `match.runtime`/`runtime_min`。
 
 ## 发布目录布局（`dist/`）
 

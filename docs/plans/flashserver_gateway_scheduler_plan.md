@@ -235,7 +235,7 @@ Exit criteria:
 - First inference auto-pulls/preloads and returns standard `503` + `Retry-After` while work continues.
 - Placement is host-only; bundles declare runtime cells and resource needs only.
 - CPU fallback happens only when no compatible GPU runtime exists.
-- WSL supports NVIDIA dGPU(s) and CPU runtime; iGPU remains out of scope. Native Windows NVIDIA/CUDA Python-infer execution is delivered by the separate [Windows-native plan](windows_native_bundle_plan.md).
+- WSL supports NVIDIA dGPU(s), setup-provisioned Intel iGPU (ZE/SYCL), and CPU runtime; native Linux Intel probing remains follow-up work. Native Windows NVIDIA/CUDA Python-infer execution is delivered by the separate [Windows-native plan](windows_native_bundle_plan.md).
 - Tests and docs (English + zh-CN) are updated in the same change.
 
 ## 5. Compliance rules

@@ -35,6 +35,34 @@ func TestDXGIPresentVendors(t *testing.T) {
 	}
 }
 
+func TestDXGIHasVendor(t *testing.T) {
+	adapters := []dxgiAdapterDesc1{
+		{VendorID: 0x1414},
+		{VendorID: 0x8086, Flags: 2},
+		{VendorID: 0x8086, DeviceID: 0x4682},
+	}
+	if !dxgiHasVendor(adapters, 0x8086) {
+		t.Fatal("hardware Intel adapter must be detected")
+	}
+	if dxgiHasVendor(adapters, 0x10DE) {
+		t.Fatal("absent NVIDIA adapter must not be detected")
+	}
+	if id, ok := vendorIDForName("Intel"); !ok || id != 0x8086 {
+		t.Fatalf("vendorIDForName = 0x%x,%v", id, ok)
+	}
+	if _, ok := vendorIDForName("unknown"); ok {
+		t.Fatal("unknown vendor must not resolve")
+	}
+}
+
+func TestHostHasVendorCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if HostHasVendor(ctx, "intel") {
+		t.Fatal("cancelled context must not report a vendor")
+	}
+}
+
 func TestProbeIntelFromAdaptersRejectsNonIntel(t *testing.T) {
 	devs, err := probeIntelFromAdapters(context.Background(), []dxgiAdapterDesc1{{VendorID: 0x10DE, DeviceID: 0x2882}})
 	if err == nil || len(devs) != 0 {

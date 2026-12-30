@@ -11,7 +11,7 @@
 | `device_id` | 仅内部；仅本机 desktop 可读 | 持久化的不透明安装身份 `flc_...`，用于 `/devices/{id}` 与模型 catalog 的 `device_id` 查询；只由仅 loopback 可访问的 `GET /api/v1/device-info` 返回 |
 | `device_uuid` | 仅内部 | 稳定主机身份原料，只用于首次旧版 v1 派生和主机事实，永不发送给 FlashHub |
 | `gpu_uuid` | 仅内部 | 物理 GPU UUID 集合，只用于首次旧版 v1 派生，永不发送给 FlashHub |
-| `gpu_model` | 会上报 | 当前规范化 GPU/运行时 key，如 `sm89-cu130-linux-x86_64`（NVIDIA）、`gfx1151-rocm102-linux-x86_64`（AMD）或 `xelp-ze-windows-x86_64`（Intel） |
+| `gpu_model` | 会上报 | 当前规范化 GPU/运行时 key，如 `sm89-cu130-linux-x86_64`（NVIDIA）、`gfx1151-rocm102-linux-x86_64`（AMD）、`xelp-ze-windows-x86_64`（Windows 原生 Intel）或 `xelp-ze-linux-x86_64`（Windows+WSL Intel） |
 | `hardware` | 会上报；仅本机 desktop 可读 | 原始 DMI vendor/model/serial，交给 FlashHub 归一；只由仅 loopback 可访问的 `GET /api/v1/device-info` 诊断接口返回（不会出现在推理请求/响应中） |
 | `license_code` | 会上报；仅本机 desktop 可读 | 可选的 FlashHub License 码，来自本机配置；只由仅 loopback 可访问的诊断接口返回，不会出现在推理请求/响应中 |
 

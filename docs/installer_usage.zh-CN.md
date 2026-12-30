@@ -15,7 +15,7 @@
 
 两者都安装桌面客户端、共享运行时和控制 Agent，**不再附带 `flashcli` 命令行程序**：`flashserver` 通过内部 `flashserver modelserve` 入口启动模型子进程。原生安装器直接以 Windows 进程运行 `flashserver`，加载 Windows Python bundle（`.pyd`），并在当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 登录项中注册隐藏的 `wscript.exe` 包装脚本。`ONLOGON` 计划任务需要管理员权限；当前用户的 Run 登录项无需提权，在用户登录后启动。`flashserver` 的开机启动是独立设置，Agent 登录后只在该设置开启时才启动它。原生安装器不会探测、调用或依赖 WSL。桌面客户端在原生模式下隐藏 WSL 专属设置。
 
-两种形态使用独立的安装器标识，不能共存。已安装其中一种时，另一种安装器会先提示卸载旧版本，并可选择一并清理旧数据。直接调用 `flashserver-setup` CLI 时也执行同样的安装/修复互斥检查。另一种形态的卸载器按其自身权限运行：从已提权的 WSL 安装器启动 native 卸载器时保持非提权；从 native 安装器启动 WSL 卸载器时请求提权。卸载始终移除运行时二进制/配置、Agent 状态和登录项；模型缓存、其余客户端设置、WSL 归属/恢复状态和日志默认保留，除非选择对应清理项。静默卸载保留这些用户数据。原生安装器尊重用户选择的安装目录。
+两种形态使用独立的安装器标识，不能共存。已安装其中一种时，另一种安装器会先提示卸载旧版本，并可选择一并清理旧数据。直接调用 `flashserver-setup` CLI 时也执行同样的安装/修复互斥检查。另一种形态的卸载器按其自身权限运行：从已提权的 WSL 安装器启动 native 卸载器时保持非提权；从 native 安装器启动 WSL 卸载器时请求提权。卸载始终移除运行时二进制/配置、Agent 状态和登录项；模型缓存、其余客户端设置、WSL 归属/恢复状态和日志默认保留，除非选择对应清理项。静默卸载保留这些用户数据。原生安装器尊重用户选择的安装目录。当 Windows+WSL 安装器检测到 Windows 主机存在 Intel GPU 时，会在 FlashServer 专用 WSL 发行版内预置并验证 Intel GPU compute 与 SYCL 运行环境（需要网络及较新的 Windows Intel 显卡驱动/WSL；不会修改用户自己的 WSL 发行版）。
 
 静默安装：
 
@@ -85,7 +85,7 @@ GET  /v1/runtime/logs
 
 ## 5. 升级与卸载
 
-- 更新运行时即安装新版本的安装包/安装器。Windows 全新安装的数据在 `%LOCALAPPDATA%\Programs\flashcli-server`，旧版升级继承原 home（通常是 `%USERPROFILE%\.flashcli`），不移动；Linux 数据保持在 `/var/lib/flashserver/.flashcli`。
+- 更新运行时即安装新版本的安装包/安装器。Windows 全新安装的数据在 `%LOCALAPPDATA%\Programs\flashcli-server`，旧版升级继承原 home（通常是 `%USERPROFILE%\.flashcli`），不移动；Linux 数据保持在 `/var/lib/flashserver/.flashcli`。Windows+WSL 在安装/修复/升级且检测到 Intel GPU 时会重新执行幂等的客户机 Intel GPU 运行环境检查/预置。
 - 就地修复：用包内 payload 执行 `flashserver-setup repair`（`--bin-dir`）。
 - 设备身份跨升级/修复持久化：Windows 为 `%LOCALAPPDATA%\flashcli-desktop\device-id`（与 Windows 管理的 WSL 注入共用），Linux 为 `$FLASHCLI_HOME/flashserver/device-id`。硬件/驱动/运行时变化不会更换它。需要显式执行 `flashserver-setup reset-device-id --yes` 重置（Windows+WSL 只更新 unit 环境变量并重启 `flashserver.service`，不重启 WSL 发行版）。重置会产生新的 FlashHub 设备身份，旧模型缓存会进入旧设备缓存，需重新 preload/resync；purge 模型/数据会删除身份文件，普通卸载保留。
 - 独立 CLI 通过 `flashcli upgrade` 自更新，同时替换自身安装目录中的 `flashcli_bundle` wheel。`flashserver-setup` 不再提供 `upgrade`/`upgrade-agent` 命令，Agent 也没有升级端点。

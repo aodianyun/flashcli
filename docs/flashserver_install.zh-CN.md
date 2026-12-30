@@ -18,10 +18,12 @@
 以下 WSL 专属细节仅适用于 `flashcli-desktop-setup-windows-wsl-amd64.exe`（或 `--backend wsl`）：它以实时进度页驱动 `flashserver-setup`，健康检查成功后打开桌面客户端：
 
 ```text
-[1/8] 检查/启用 WSL2 → [2/8] 注册发行版 → [3/8] 启用 systemd
-[4/8] 安装 Linux payload → [5/8] 写配置 + 服务 → [6/8] 启动服务
-[7/8] 登录任务 + 防火墙规则 → [8/8] 等待 /health
+[1/9] 检查/启用 WSL2 → [2/9] 注册发行版 → [3/9] 启用 systemd
+[4/9] 安装 Linux payload → [5/9] 配置 Intel GPU 运行环境 → [6/9] 写配置 + 服务
+[7/9] 启动服务 → [8/9] 登录任务 + 防火墙规则 → [9/9] 等待 /health
 ```
+
+当 Windows 主机存在 Intel GPU 时，第 5 步会让 FlashServer 专用 WSL 发行版具备 Intel 执行环境：验证 `/dev/dxg` 与 `/usr/lib/wsl/lib/libdxcore.so`，从 Intel Ubuntu 仓库安装 Intel GPU compute runtime（`intel-gpu-compute`）与 oneAPI SYCL runtime/探针（`intel-oneapi-compiler-dpcpp-cpp-runtime` 及匹配的 `intel-oneapi-compiler-shared-common-<version>`），并在继续前验证 `libze_loader.so.1` 以及 `sycl-ls` 能枚举 Level Zero GPU。该步骤在修复/升级时幂等，需要网络与较新的 Windows Intel 显卡驱动/WSL，且绝不会修改非 FlashServer 拥有的 WSL 发行版。若桥接缺失或验证失败，安装会失败并保留诊断，而不是留下不完整的环境。
 
 若 WSL Runtime 已可用，Setup 会直接复用，不会安装或升级它。若 WSL 不可用，Setup 会先确认当前进程与交互式目标用户一致，并检查 Microsoft App Installer 包、`winget.exe` 签名及所需 WinGet 参数，然后通过 Microsoft Store 安装官方 WSL 包。若无法安全启动 WinGet，Setup 会再次检查 WSL 状态，再走受支持的 WSL CLI 兼容流程。WinGet 启动后若超时、退出码非零或包/Runtime 状态无法确认，Setup 会保存未决状态；在检查 Store 操作和 WSL 状态前，不会启动第二个安装器。
 
@@ -30,6 +32,7 @@
 Setup 会分别查询 WSL2 所需的 Windows 功能，使用有时限的 PowerShell 命令、重试及只读 DISM 查询回退。只会启用已确认禁用的功能。待完成的更改需要重启 Windows 后再次运行安装器；若功能状态仍未知，Setup 会停止且不启动安装器。
 
 - 退出码 **3** 表示需要重启 Windows，重启后再运行一次。重复运行是幂等的，用于修复安装，不会重复创建服务。
+- 若 `[5/9] 配置 Intel GPU 运行环境` 失败，请检查 Windows Intel 显卡驱动与 WSL 是否为较新版本（专用发行版内必须存在 `/dev/dxg` 与 `/usr/lib/wsl/lib/libdxcore.so`），确认主机可访问 Intel Ubuntu/oneAPI 仓库，查看 `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log` 后重新运行 Setup/repair；该步骤幂等且只操作 FlashServer 专用发行版。预置由 Setup 执行，不受 `FLASHCLI_AUTO_INSTALL_SYSTEM` 控制。
 - 若 `8790` 被 Windows 保留（Hyper-V/WinNAT），setup 自动选下一个空闲端口并写入 `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`；客户端和安装器读取该文件。服务端 `/docs` 页面使用自身的静态地址。
 - 新安装把发行版导入为 `flashserver_ubuntu`。旧版 `Ubuntu` 只有被 FlashServer 发行版标记或旧版 keepalive 任务明确识别、且 WSL2 Guest 探针通过后才会复用；保留注册表中的真实 BasePath。实际名称记录在 `%LOCALAPPDATA%\flashcli-desktop\distro.txt`。
 - 新安装默认启用国内镜像，并添加 `FlashServer models` 防火墙规则（Private/Domain，默认放行所有 TCP 端口）。
@@ -105,7 +108,7 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 | `--allow-global-wsl-shutdown` | 仅当产品发行版的定向迁移失败时，允许执行一次全局 WSL 关闭 |
 | `--reset-wsl-recovery --confirm-store-idle` | 人工确认 Store 已空闲后，核查目标 SID、事务记录、安装进程、AppX 注册、WSL Runtime 和发行版注册状态，允许再次尝试 |
 | `--distro-rootfs FILE` | 导入本地 rootfs 压缩包（离线安装） |
-| `--progress-file FILE` | 机器可读的 `[n/8]` 行 + `DONE <code>`（0 就绪、3 需重启、2 出错） |
+| `--progress-file FILE` | 机器可读的 `[n/9]` 进度行 + `DONE <code>`（0 就绪、3 需重启、2 出错）；`--dry-run` 打印安装计划而不执行步骤 |
 | `--no-service` | 只装二进制和配置（容器或无 systemd 环境） |
 | `--dry-run` | 只打印计划，不修改主机 |
 | `--uninstall` / `--purge-*` | 见 [卸载](#卸载) |

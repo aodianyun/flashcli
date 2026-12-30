@@ -235,7 +235,7 @@ M0–M7 已在 **v1.0.13.20261202** 发布，并有单元、集成和真实 GPU 
 - 首个推理请求自动 pull/preload，未完成时返回标准 `503` + `Retry-After`，后台继续。
 - placement 只由 host 决定；bundle 只声明 runtime 和资源需求。
 - CPU 只在没有兼容 GPU runtime 时回退。
-- WSL 支持 NVIDIA dGPU 和 CPU runtime；iGPU 不在范围。原生 Windows 的 NVIDIA/CUDA Python-infer 执行由独立的 [Windows 原生计划](windows_native_bundle_plan.zh-CN.md) 交付。
+- WSL 支持 NVIDIA dGPU、安装流程预置的 Intel iGPU（ZE/SYCL）和 CPU runtime；原生 Linux Intel 探测仍为后续项。原生 Windows 的 NVIDIA/CUDA Python-infer 执行由独立的 [Windows 原生计划](windows_native_bundle_plan.zh-CN.md) 交付。
 - 测试和英文/中文文档在同一次变更中更新。
 
 ## 5. 强制遵守

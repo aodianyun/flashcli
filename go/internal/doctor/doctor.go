@@ -57,10 +57,11 @@ type Report struct {
 // Test seams keep doctor contract tests deterministic and platform-neutral;
 // production uses the real GPU snapshot, Python probe, and tool checks.
 var (
-	probeSnapshot  = gpu.ProbeSnapshot
-	pythonDetailFn = pythonDetail
-	pythonABIFn    = pythonABI
-	runToolCheck   = check
+	probeSnapshot   = gpu.ProbeSnapshot
+	pythonDetailFn  = pythonDetail
+	pythonABIFn     = pythonABI
+	runToolCheck    = check
+	intelHostChecks = gpu.IntelHostChecks
 )
 
 // Run probes the host for the tools flashcli needs.
@@ -112,6 +113,11 @@ func ReportHostWithPython(goVersion, pythonOverride string) Report {
 			Name: "accelerator", OK: true,
 			Detail: acceleratorDetail(info),
 		})
+		if strings.EqualFold(strings.TrimSpace(info.Vendor), "intel") {
+			for _, hc := range intelHostChecks(ctx, devices) {
+				checks = append(checks, Check{Name: hc.Name, OK: hc.OK, Optional: hc.Optional, Detail: hc.Detail})
+			}
+		}
 	} else {
 		checks = append(checks, Check{
 			Name: "accelerator", OK: false, Optional: true,
@@ -213,16 +219,42 @@ func acceleratorDetail(info *preflight.GpuInfo) string {
 		if name == "" {
 			name = info.Accel
 		}
-		runtimeLabel := tag
-		if strings.EqualFold(runtimeLabel, "ze") {
-			runtimeLabel = "Level Zero"
-		}
+		runtimeLabel := intelRuntimeLabel(info.Runtimes, tag)
 		if runtimeLabel == "" {
 			return fmt.Sprintf("intel %s (%s%s)", name, info.Accel, suffix)
 		}
 		return fmt.Sprintf("intel %s (%s, %s%s)", name, info.Accel, runtimeLabel, suffix)
 	}
 	return fmt.Sprintf("%s %s (%s%s)", info.Vendor, info.Accel, tag, suffix)
+}
+
+func intelRuntimeLabel(caps []gpu.RuntimeCapability, fallback string) string {
+	label := func(raw string) string {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "ze":
+			return "Level Zero"
+		case "sycl":
+			return "SYCL"
+		default:
+			return strings.TrimSpace(raw)
+		}
+	}
+	if len(caps) > 0 {
+		seen := map[string]bool{}
+		var labels []string
+		for _, cap := range caps {
+			name := strings.ToLower(strings.TrimSpace(cap.Name))
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			labels = append(labels, label(name))
+		}
+		if len(labels) > 0 {
+			return strings.Join(labels, ", ")
+		}
+	}
+	return label(fallback)
 }
 
 func optional(name string, args ...string) Check {
