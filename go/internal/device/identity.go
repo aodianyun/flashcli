@@ -1,8 +1,9 @@
-// Package device derives the opaque FlashHub device id from stable host facts.
+// Package device manages the persistent FlashHub installation identity and the
+// frozen legacy v1 derivation used only for first-time initialization.
 //
-// device_uuid is an internal host identity input and is never sent to FlashHub.
-// device_id is the public, hashed identifier sent in /devices/{id} and
-// /models?device_id=.
+// device_uuid is internal host identity material and is never sent to FlashHub.
+// device_id is the opaque persistent identifier sent in /devices/{id} and
+// /models?device_id=; once stored it is never recomputed from host facts.
 package device
 
 import (
@@ -42,8 +43,11 @@ type Facts struct {
 // Result describes the derived id and where it came from.
 type Result struct {
 	DeviceID string
-	Source   string // env | derived
-	Kind     string // gpu | cpu
+	Source   string // env | persisted | derived
+	// Origin records how a persisted identity was initialized (legacy-v1,
+	// random-fallback, migrated-old-daemon, migrated-unit-env, manual-reset).
+	Origin   string
+	Kind     string // gpu | gpu-integrated | cpu | override | persisted
 	Host     HostUUID
 	GPUModel string
 	GPUUUIDs []string
@@ -98,14 +102,15 @@ func ValidID(value string) bool {
 	return true
 }
 
-// Resolve returns an explicit FLASHCLI_DEVICE_ID override or derives one.
+// Resolve returns an explicit FLASHCLI_DEVICE_ID override or the legacy v1
+// derived result. Normal identity resolution goes through EnsureIdentity.
 func Resolve(envID string, facts Facts) (Result, error) {
 	if value := strings.TrimSpace(envID); value != "" {
 		if !ValidID(value) {
 			return Result{}, errors.New("FLASHCLI_DEVICE_ID is not a valid FlashHub device id")
 		}
 		return Result{
-			DeviceID: value, Source: "env", Kind: "override", Host: facts.Host,
+			DeviceID: value, Source: "env", Origin: "env", Kind: "override", Host: facts.Host,
 			GPUModel: NormalizeGPUModel(facts.GPUModel), GPUUUIDs: normalizeUUIDs(facts.GPUUUIDs),
 			CPUModel: NormalizeCPUModel(facts.CPUModel),
 		}, nil
@@ -113,7 +118,9 @@ func Resolve(envID string, facts Facts) (Result, error) {
 	return Derive(facts)
 }
 
-// Derive hashes normalized GPU or CPU facts into an opaque device id.
+// Derive evaluates the frozen legacy v1 algorithm on normalized GPU/CPU facts.
+// It is used only when no persistent identity exists yet (or to describe the
+// current environment), never to replace an existing stored id.
 func Derive(facts Facts) (Result, error) {
 	host := HostUUID{
 		Value:  NormalizeUUID(facts.Host.Value),
@@ -172,6 +179,7 @@ func Derive(facts Facts) (Result, error) {
 	return Result{
 		DeviceID: IDPrefix + hex.EncodeToString(sum[:16]),
 		Source:   "derived",
+		Origin:   OriginLegacyV1,
 		Kind:     kind,
 		Host:     host,
 		GPUModel: gpuModel,

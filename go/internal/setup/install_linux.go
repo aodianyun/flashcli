@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/autostart"
+	"github.com/aodianyun/flashcli/go/internal/device"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 )
 
@@ -50,6 +51,22 @@ func lookupUserIDs(username string) (int, int, error) {
 		return 0, 0, fmt.Errorf("invalid uid/gid for %q", username)
 	}
 	return uid, gid, nil
+}
+
+func chownDeviceIdentity(path, username string) error {
+	if path == "" || username == "" || username == "root" {
+		return nil
+	}
+	uid, gid, err := lookupUserIDs(username)
+	if err != nil {
+		return err
+	}
+	for _, target := range []string{filepath.Dir(path), path} {
+		if err := os.Chown(target, uid, gid); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("chown %s to %s: %w", target, username, err)
+		}
+	}
+	return nil
 }
 
 func chownHome(home, username string) error {
@@ -107,6 +124,26 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		if opts.AgentControlFileGroup != "" {
 			i.printf("note: users in group %s can control the runtime; log in again after a group change\n",
 				opts.AgentControlFileGroup)
+		}
+	}
+	// Capture the exact id held by a running old daemon before stopping it;
+	// environment changes must not rotate an existing identity during an
+	// upgrade.
+	oldID := ""
+	if !opts.DryRun {
+		oldID = queryRunningDeviceID(ctx, opts.ConfigPath, opts.Addr, opts.Token)
+		storePath := device.StorePathInHome(opts.Home)
+		if _, err := device.EnsureIdentity(ctx, device.EnsureOptions{
+			Path:            storePath,
+			EnvID:           os.Getenv("FLASHCLI_DEVICE_ID"),
+			Facts:           device.HostFacts(ctx),
+			PreferredID:     oldID,
+			PreferredSource: device.OriginMigratedOldDaemon,
+		}); err != nil {
+			return fmt.Errorf("initialize device identity: %w", err)
+		}
+		if err := chownDeviceIdentity(storePath, opts.User); err != nil {
+			return err
 		}
 	}
 	// On upgrade the previously installed prerm may not have stopped the old
@@ -242,6 +279,39 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		}
 		return err
 	}
+	return nil
+}
+
+func resetLinuxDeviceID(ctx context.Context, env Env, opts Options, out io.Writer) error {
+	if geteuid() != 0 {
+		return fmt.Errorf("device identity reset requires root; rerun with sudo")
+	}
+	// Prefer the service home recorded by the installed config so the reset
+	// command finds the same store even when --home was supplied at install time.
+	home := strings.TrimSpace(opts.Home)
+	if data, err := os.ReadFile(opts.ConfigPath); err == nil {
+		if configured := configServerHome(data); configured != "" && strings.HasPrefix(configured, "/") {
+			home = configured
+		}
+	}
+	storePath := device.StorePathInHome(home)
+	if _, err := device.ResetIdentity(ctx, storePath); err != nil {
+		return fmt.Errorf("reset device identity: %w", err)
+	}
+	if err := chownDeviceIdentity(storePath, opts.User); err != nil {
+		return err
+	}
+	removeAliasCacheFile(home)
+	if opts.AgentManaged {
+		// The Agent restarts the systemd unit after setup returns.
+		fmt.Fprintln(out, "Device identity reset; flashserver restart deferred to Agent.")
+		return nil
+	}
+	i := installer{env: env, opts: opts, out: out}
+	if err := i.run(ctx, "systemctl", "restart", opts.ServiceName); err != nil {
+		return fmt.Errorf("restart flashserver: %w", err)
+	}
+	fmt.Fprintln(out, "Device identity reset; flashserver restarted.")
 	return nil
 }
 

@@ -11,27 +11,35 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/device"
 )
 
-// Real Windows host facts: the device id must be derived from the current
-// machine's host UUID/CPU facts and accept the explicit override.
-func TestWindowsDeviceIDMatchesHostFacts(t *testing.T) {
+// Real Windows host facts initialize the persistent Windows-side identity once;
+// later calls reuse the stored id and an explicit override still wins without
+// rewriting the store.
+func TestWindowsDeviceIDPersistsHostIdentity(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("FLASHCLI_DEVICE_ID", "")
 	ctx := context.Background()
-	host := device.ResolveHostUUID(ctx)
-	if host.Value == "" {
-		if id := windowsDeviceID(ctx, "amd64"); id != "" {
-			t.Fatalf("device id = %q without a host uuid", id)
-		}
-		return
+	id, err := ensureWindowsDeviceIdentity(ctx, "amd64", "", "")
+	if err != nil {
+		t.Fatalf("ensureWindowsDeviceIdentity: %v", err)
 	}
-	id := windowsDeviceID(ctx, "amd64")
-	if !device.ValidID(id) {
-		t.Fatalf("device id = %q (host source %s)", id, host.Source)
+	if !device.ValidID(id.DeviceID) || id.Source != device.SourcePersisted {
+		t.Fatalf("device identity = %+v", id)
 	}
-	if again := windowsDeviceID(ctx, "amd64"); again != id {
-		t.Fatalf("device id is not idempotent: %q != %q", again, id)
+	storePath := windowsDeviceStorePath()
+	rec, ok, err := device.ReadStore(storePath)
+	if err != nil || !ok || rec.DeviceID != id.DeviceID {
+		t.Fatalf("stored identity = %+v, ok=%v err=%v", rec, ok, err)
+	}
+	if again := windowsDeviceID(ctx, "amd64"); again != id.DeviceID {
+		t.Fatalf("device id is not stable: %q != %q", again, id.DeviceID)
 	}
 	t.Setenv("FLASHCLI_DEVICE_ID", "flc_custom_override")
 	if got := windowsDeviceID(ctx, "amd64"); got != "flc_custom_override" {
 		t.Fatalf("override device id = %q", got)
+	}
+	stored, _, err := device.ReadStore(storePath)
+	if err != nil || stored.DeviceID != id.DeviceID {
+		t.Fatalf("override rewrote persisted identity: %+v, %v", stored, err)
 	}
 }
 

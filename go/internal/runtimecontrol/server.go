@@ -29,6 +29,7 @@ var (
 	errInstallUnsupported   = errors.New("runtime install is not configured; install flashserver-setup next to flashserver-agent")
 	errIncompatible         = errors.New("runtime is below min_compatible; upgrade the runtime")
 	errAutostartUnsupported = errors.New("autostart is not supported by this service adapter")
+	errResetUnsupported     = errors.New("device identity reset is not configured; upgrade flashserver-agent/setup")
 )
 
 // Options configures the control-plane HTTP server.
@@ -111,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/runtime/start", s.auth(s.handleStart))
 	mux.HandleFunc("/v1/runtime/stop", s.auth(s.handleStop))
 	mux.HandleFunc("/v1/runtime/restart", s.auth(s.handleRestart))
+	mux.HandleFunc("/v1/runtime/reset-device-id", s.auth(s.handleResetDeviceID))
 	mux.HandleFunc("/v1/runtime/autostart", s.auth(s.handleAutostart))
 	mux.HandleFunc("/v1/runtime/logs", s.auth(s.handleLogs))
 	mux.HandleFunc("/v1/runtime/events", s.auth(s.handleEvents))
@@ -253,6 +255,22 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+// handleResetDeviceID explicitly rotates the persistent device identity.
+func (s *Server) handleResetDeviceID(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use POST")
+		return
+	}
+	ctx, cancel := s.operationContext()
+	defer cancel()
+	st, err := s.resetDeviceID(ctx)
+	if err != nil {
+		s.operationError(w, err, st)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
 // handleAutostart enables or disables boot auto-start without touching a
 // running service. The desktop uses it instead of calling systemctl through
 // pkexec, so a desktop without a polkit authentication agent can still toggle
@@ -313,6 +331,9 @@ func (s *Server) operationError(w http.ResponseWriter, err error, st Status) {
 		status = http.StatusNotImplemented
 	case errors.Is(err, errAutostartUnsupported):
 		code = "AUTOSTART_UNSUPPORTED"
+		status = http.StatusNotImplemented
+	case errors.Is(err, errResetUnsupported):
+		code = "RESET_UNSUPPORTED"
 		status = http.StatusNotImplemented
 	case errors.Is(err, errIncompatible):
 		code = "INCOMPATIBLE"
@@ -492,6 +513,41 @@ func (s *Server) restart(ctx context.Context) (Status, error) {
 	}
 	if !st.ServiceInstalled {
 		return st, errNotInstalled
+	}
+	if err := s.opts.Adapter.Restart(ctx); err != nil {
+		return s.fail(err)
+	}
+	return s.waitFor(ctx, func(st Status) bool { return st.State == StateReady })
+}
+
+// resetDeviceID explicitly rotates the persistent identity through the setup
+// operator, then restarts only the runtime adapter (no WSL distro restart).
+func (s *Server) resetDeviceID(ctx context.Context) (Status, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	release, err := s.acquire(ctx)
+	if err != nil {
+		st, _ := s.snapshot()
+		return st, err
+	}
+	defer release()
+
+	st, err := s.refresh(ctx)
+	if err != nil {
+		return st, err
+	}
+	if !st.ServiceInstalled {
+		return st, errNotInstalled
+	}
+	if st.State == StateIncompatible {
+		return st, errIncompatible
+	}
+	resetter, ok := s.opts.Operator.(DeviceIDResetter)
+	if !ok || resetter == nil {
+		return s.fail(errResetUnsupported)
+	}
+	if err := resetter.ResetDeviceID(ctx, s.reporter(StateStarting)); err != nil {
+		return s.fail(err)
 	}
 	if err := s.opts.Adapter.Restart(ctx); err != nil {
 		return s.fail(err)

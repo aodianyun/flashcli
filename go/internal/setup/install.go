@@ -64,7 +64,12 @@ type Options struct {
 	StartService           bool
 	EnableAutostart        bool
 	DisableAutostart       bool
-	PathEnv                string
+	// ResetDeviceID replaces the persistent device identity with a new random
+	// id and restarts only the target flashserver process/service. ConfirmReset
+	// must be set (CLI --yes) to confirm the destructive identity change.
+	ResetDeviceID bool
+	ConfirmReset  bool
+	PathEnv       string
 	// Agent installs the local control plane (flashserver-agent) alongside the
 	// runtime. Linux registers a systemd unit; Windows installs are handled by
 	// the Windows package layer.
@@ -86,8 +91,9 @@ type Options struct {
 	// when the Agent already holds the lock and invokes setup as a child.
 	LockPath string
 	NoLock   bool
-	// DeviceID is injected into the WSL service environment on Windows so the
-	// internal FlashHub identity survives WSL re-creation. Never persisted.
+	// DeviceID is an optional explicit WSL-injected identity. Normal setup
+	// resolves the persistent Windows-side store instead; an explicit value is
+	// used only when the store is missing and is then persisted.
 	DeviceID string
 	// HardwareVendor/Model/Serial are the Windows host's raw DMI facts. They
 	// are injected into the WSL service environment because WSL's own DMI is
@@ -141,7 +147,7 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	// the same cross-process runtime lock itself. Taking it here as well would
 	// deadlock the Agent's start/stop operation.
 	nativeAgentControl := env.OS == "windows" && backend == "native" &&
-		(opts.StopService || opts.StartService || opts.EnableAutostart || opts.DisableAutostart)
+		(opts.StopService || opts.StartService || opts.EnableAutostart || opts.DisableAutostart || opts.ResetDeviceID)
 	if !opts.NoLock && opts.LockPath != "" && !nativeAgentControl {
 		// A manual setup must not block forever behind a long Agent operation;
 		// report BUSY so the caller can retry.
@@ -173,6 +179,15 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	}
 	if opts.StartService {
 		return startService(ctx, env, opts, out)
+	}
+	if opts.ResetDeviceID {
+		if !opts.ConfirmReset {
+			return errors.New("reset-device-id requires --yes to confirm")
+		}
+		if err := cancellationErr(ctx, opts); err != nil {
+			return err
+		}
+		return resetDeviceID(ctx, env, opts, out)
 	}
 	if opts.Action == "install" {
 		if err := requireLocalAssets(env, opts); err != nil {

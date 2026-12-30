@@ -147,6 +147,9 @@ func removeWindowsUninstallArtifacts(ctx context.Context, i *installer, opts Opt
 	}
 	_ = exec.CommandContext(ctx, sysExe("netsh.exe"),
 		"advfirewall", "firewall", "delete", "rule", "name=FlashServer models").Run()
+	if opts.PurgeModels {
+		removeWindowsDeviceIdentityFile()
+	}
 	if opts.PurgeSettings {
 		purgeWindowsClientSettings(i)
 	}

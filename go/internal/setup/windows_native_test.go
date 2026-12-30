@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/device"
 )
 
 func writeNativePayload(t *testing.T) string {
@@ -193,6 +197,58 @@ func TestInstallWindowsNativeNoService(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "mirror.env")); err != nil {
 		t.Fatalf("mirror.env: %v", err)
+	}
+}
+
+func TestInstallWindowsNativeMigratesRunningDeviceID(t *testing.T) {
+	const oldID = "flc_0123456789abcdef0123456789abcdef"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/device-info" || r.Header.Get("X-Flashcli-Token") != "old-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"device_id":"` + oldID + `"}`))
+	}))
+	defer srv.Close()
+
+	local := t.TempDir()
+	home := filepath.Join(t.TempDir(), "home")
+	prefix := filepath.Join(t.TempDir(), "prefix")
+	payload := writeNativePayload(t)
+	t.Setenv("LOCALAPPDATA", local)
+	t.Setenv("FLASHCLI_HOME", home)
+	t.Setenv("FLASHCLI_DEVICE_ID", "")
+	oldReadFlavors := readInstalledWindowsFlavors
+	readInstalledWindowsFlavors = func() (windowsFlavorState, error) { return windowsFlavorState{}, nil }
+	t.Cleanup(func() { readInstalledWindowsFlavors = oldReadFlavors })
+	oldSelectAddr := selectAddr
+	selectAddr = func(addr string) (string, error) { return addr, nil }
+	t.Cleanup(func() { selectAddr = oldSelectAddr })
+	stateDir := filepath.Join(local, "flashcli-desktop")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldCfg, _ := json.Marshal(map[string]string{
+		"addr":  strings.TrimPrefix(srv.URL, "http://"),
+		"token": "old-token",
+	})
+	if err := os.WriteFile(filepath.Join(stateDir, "config.json"), oldCfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out := &bytes.Buffer{}
+	if err := Run(context.Background(), Env{OS: "windows", Arch: "amd64"}, Options{
+		Action: "install", Backend: "native", BinDir: payload,
+		Prefix: prefix, Home: home, NoService: true, Addr: "127.0.0.1:18790",
+	}, out); err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	rec, ok, err := device.ReadStore(filepath.Join(stateDir, "device-id"))
+	if err != nil || !ok {
+		t.Fatalf("read migrated identity: %+v %v %v", rec, ok, err)
+	}
+	if rec.DeviceID != oldID || rec.Source != device.OriginMigratedOldDaemon {
+		t.Fatalf("migrated identity = %+v, want %s migrated-old-daemon", rec, oldID)
 	}
 }
 

@@ -453,6 +453,117 @@ func TestEnsureInstallsWhenMissing(t *testing.T) {
 	}
 }
 
+type resetOperator struct {
+	fakeOperator
+	mu       sync.Mutex
+	resets   int
+	resetErr error
+	onReset  func()
+}
+
+func (r *resetOperator) ResetDeviceID(_ context.Context, report Reporter) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resets++
+	if report != nil {
+		report(Progress{Phase: PhaseStart, Percent: 50, Message: "resetting device identity"})
+	}
+	if r.resetErr != nil {
+		return r.resetErr
+	}
+	if r.onReset != nil {
+		r.onReset()
+	}
+	return nil
+}
+
+func TestResetDeviceIDEndpointInvokesOperatorAndRestartsAdapter(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &resetOperator{}
+	op.onReset = func() {
+		adapter.mu.Lock()
+		adapter.active = false
+		adapter.mu.Unlock()
+	}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+
+	resp, err := http.Post(ts.URL+"/v1/runtime/reset-device-id", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var st Status
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != StateReady {
+		t.Fatalf("state = %s, want ready", st.State)
+	}
+	if op.resets != 1 {
+		t.Fatalf("reset calls = %d, want 1", op.resets)
+	}
+	adapter.mu.Lock()
+	restarted := adapter.restarted
+	adapter.mu.Unlock()
+	if restarted != 1 {
+		t.Fatalf("adapter restarts = %d, want 1", restarted)
+	}
+}
+
+func TestResetDeviceIDEndpointReportsOperatorFailure(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &resetOperator{resetErr: errors.New("reset failed")}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+	resp, err := http.Post(ts.URL+"/v1/runtime/reset-device-id", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+	adapter.mu.Lock()
+	restarted := adapter.restarted
+	adapter.mu.Unlock()
+	if restarted != 0 {
+		t.Fatalf("failed reset restarted adapter %d times", restarted)
+	}
+	if op.resets != 1 {
+		t.Fatalf("reset calls = %d, want 1", op.resets)
+	}
+}
+
+func TestResetDeviceIDEndpointRejectsUnsupportedOperator(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	ts := newTestServerWithOperator(t, adapter, &fakeOperator{}, h)
+	resp, err := http.Post(ts.URL+"/v1/runtime/reset-device-id", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotImplemented {
+		t.Fatalf("status = %d, want 501", resp.StatusCode)
+	}
+	if adapter.restarted != 0 {
+		t.Fatalf("unsupported reset restarted adapter %d times", adapter.restarted)
+	}
+}
+
 type blockingStartAdapter struct {
 	fakeAdapter
 	startedCh chan struct{}

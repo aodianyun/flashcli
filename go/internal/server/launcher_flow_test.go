@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +23,15 @@ import (
 func TestMain(m *testing.M) {
 	if os.Getenv("FLASHSERVER_TEST_SERVE") == "1" {
 		os.Exit(fakeServeMain())
+	}
+	// Keep persistent device identity initialization inside the test session,
+	// never in the developer/CI user's real state directory.
+	if tmp, err := os.MkdirTemp("", "flashcli-server-test-"); err == nil {
+		_ = os.Setenv("LOCALAPPDATA", filepath.Join(tmp, "localappdata"))
+		_ = os.Setenv("FLASHCLI_HOME", filepath.Join(tmp, "home"))
+		code := m.Run()
+		_ = os.RemoveAll(tmp)
+		os.Exit(code)
 	}
 	os.Exit(m.Run())
 }

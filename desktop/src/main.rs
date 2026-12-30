@@ -588,6 +588,7 @@ enum Event {
     Mirror(Value),
     Settings(Value),
     DeviceInfo(Result<Value, String>),
+    DeviceReset(Result<Value, String>),
     SchedulerSaved(Result<Value, String>),
     LicenseLoaded(Result<String, String>),
     LicenseSaved {
@@ -836,6 +837,9 @@ struct DeviceInfoState {
     loading: bool,
     error: String,
     data: Option<Value>,
+    confirm_reset: bool,
+    reset_busy: bool,
+    note: String,
 }
 
 /// State of the License dialog opened from Settings → About.
@@ -1165,6 +1169,23 @@ impl App {
                             Ok(v) => {
                                 state.error.clear();
                                 state.data = Some(v);
+                            }
+                            Err(err) => state.error = err,
+                        }
+                    }
+                }
+                Event::DeviceReset(result) => {
+                    if let Some(state) = self.device_info.as_mut() {
+                        state.loading = false;
+                        state.reset_busy = false;
+                        state.confirm_reset = false;
+                        match result {
+                            Ok(v) => {
+                                state.error.clear();
+                                state.data = Some(v);
+                                state.note = "设备 ID 已重置并重新上报；旧模型缓存位于旧设备缓存中，可重新加载/同步或清理。".into();
+                                spawn_models_refresh(self.tx.clone(), ctx.clone());
+                                spawn_system_refresh(self.tx.clone(), ctx.clone());
                             }
                             Err(err) => state.error = err,
                         }
@@ -4996,6 +5017,7 @@ impl App {
                                 loading: true,
                                 error: String::new(),
                                 data: None,
+                                ..Default::default()
                             });
                             spawn_device_info(self.tx.clone(), ui.ctx().clone());
                         }
@@ -5447,6 +5469,9 @@ impl App {
         let dark = ctx.style().visuals.dark_mode;
         let mut close = false;
         let mut reload = false;
+        let mut reset_start = false;
+        let mut confirm_reset = false;
+        let mut cancel_reset = false;
         modal_backdrop(ctx, dark, &mut close);
         egui::Window::new("device_info_dialog")
             .title_bar(false)
@@ -5509,6 +5534,9 @@ impl App {
                             });
                             ui.end_row();
                             kv(ui, "来源", &text("device_id_source"));
+                            if !text("device_id_origin").is_empty() {
+                                kv(ui, "原始来源", &text("device_id_origin"));
+                            }
                             kv(ui, "类型", &text("device_kind"));
                             kv(ui, "gpu_model", &text("gpu_model"));
                             ui.end_row();
@@ -5592,6 +5620,31 @@ impl App {
                             kv(ui, "flashserver", &text("version"));
                         });
                 }
+                if state.reset_busy {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        busy_spinner(ui, 14.0);
+                        ui.label("正在重置设备 ID 并重启服务…");
+                    });
+                } else if state.confirm_reset {
+                    ui.add_space(8.0);
+                    ui.colored_label(
+                        red(ui),
+                        "重置会生成新的 FlashHub 设备身份，可能需要重新绑定 License；旧模型缓存会进入旧设备缓存，需重新加载/同步或清理。",
+                    );
+                    ui.horizontal(|ui| {
+                        if danger_button(ui, "确认重置设备 ID").clicked() {
+                            confirm_reset = true;
+                        }
+                        if button(ui, "取消").clicked() {
+                            cancel_reset = true;
+                        }
+                    });
+                }
+                if !state.note.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(&state.note).weak().small());
+                }
                 ui.add_space(12.0);
                 ui.separator();
                 ui.add_space(10.0);
@@ -5601,6 +5654,17 @@ impl App {
                     }
                     if button(ui, "关闭").clicked() {
                         close = true;
+                    }
+                    if state.data.is_some()
+                        && !state.reset_busy
+                        && ui
+                            .add_enabled_ui(!state.confirm_reset, |ui| {
+                                danger_button(ui, "重置设备 ID")
+                            })
+                            .inner
+                            .clicked()
+                    {
+                        reset_start = true;
                     }
                     if let Some(data) = &state.data {
                         let pretty = serde_json::to_string_pretty(data).unwrap_or_default();
@@ -5624,11 +5688,32 @@ impl App {
                     });
                 });
             });
+        if reset_start {
+            if let Some(state) = self.device_info.as_mut() {
+                state.confirm_reset = true;
+                state.note.clear();
+            }
+        }
+        if cancel_reset {
+            if let Some(state) = self.device_info.as_mut() {
+                state.confirm_reset = false;
+            }
+        }
+        if confirm_reset {
+            if let Some(state) = self.device_info.as_mut() {
+                state.confirm_reset = false;
+                state.reset_busy = true;
+                state.error.clear();
+                state.note.clear();
+            }
+            spawn_reset_device_id(self.tx.clone(), ctx.clone());
+        }
         if reload {
             self.device_info = Some(DeviceInfoState {
                 loading: true,
                 error: String::new(),
                 data: None,
+                ..Default::default()
             });
             spawn_device_info(self.tx.clone(), ctx.clone());
         }
@@ -10005,6 +10090,33 @@ fn spawn_device_info(tx: Sender<Event>, ctx: egui::Context) {
     });
 }
 
+fn spawn_reset_device_id(tx: Sender<Event>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let result = (|| -> Result<Value, String> {
+            agent_call(
+                "POST",
+                "/v1/runtime/reset-device-id",
+                Some(&serde_json::json!({})),
+                120,
+            )
+            .map_err(|err| format!("重置设备 ID 失败：{}", err.hint()))?;
+            let mut last = String::new();
+            for _ in 0..30 {
+                match fetch_device_info() {
+                    Ok(value) => return Ok(value),
+                    Err(err) => {
+                        last = err;
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                }
+            }
+            Err(format!("设备 ID 已重置，但读取新的设备信息失败：{last}"))
+        })();
+        let _ = tx.send(Event::DeviceReset(result));
+        ctx.request_repaint();
+    });
+}
+
 fn fetch_device_info() -> Result<Value, String> {
     let agent = agent_builder()
         .timeout(Duration::from_secs(10))
@@ -10633,7 +10745,9 @@ fn classify_agent_error(status: u16, body: &str) -> AgentError {
         "BUSY" => AgentError::Busy(message),
         "NOT_INSTALLED" => AgentError::NotInstalled(message),
         "INCOMPATIBLE" => AgentError::Incompatible(message),
-        "AUTOSTART_UNSUPPORTED" | "INSTALL_UNSUPPORTED" => AgentError::Unsupported,
+        "AUTOSTART_UNSUPPORTED" | "INSTALL_UNSUPPORTED" | "RESET_UNSUPPORTED" => {
+            AgentError::Unsupported
+        }
         "TIMEOUT" => AgentError::Timeout,
         _ if status == 401 => AgentError::Unauthorized,
         _ if status == 404 || status == 405 => AgentError::Unsupported,

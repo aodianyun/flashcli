@@ -2,7 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/device"
 )
 
 func TestReportModelUsesCpuRuntimeKey(t *testing.T) {
@@ -25,6 +31,78 @@ func TestReportModelUsesCpuRuntimeKey(t *testing.T) {
 	}
 	if got := reportModel(deviceIdentity{GPUModel: "unknown"}); got != "" {
 		t.Fatalf("unknown placeholder must be omitted from the report, got %q", got)
+	}
+}
+
+func TestDeviceIdentityPersistsAcrossEnvironmentChanges(t *testing.T) {
+	t.Setenv("FLASHCLI_DEVICE_ID", "")
+	storePath := filepath.Join(t.TempDir(), "device-id")
+	factsA := device.Facts{
+		Host:       device.HostUUID{Value: "00112233-4455-6677-8899-aabbccddeeff", Source: "smbios"},
+		CPUModel:   "Test CPU A",
+		GPUModel:   "xelp-ze-windows-x86_64",
+		Integrated: true,
+	}
+	want, err := device.Derive(factsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := factsA
+	oldFacts := hostDeviceFacts
+	hostDeviceFacts = func(context.Context) device.Facts { return current }
+	t.Cleanup(func() { hostDeviceFacts = oldFacts })
+
+	first := &Server{DeviceStorePath: storePath}
+	id1 := first.ensureDeviceIdentity(context.Background())
+	if id1.ID != want.DeviceID || id1.Source != device.SourcePersisted || id1.Origin != device.OriginLegacyV1 {
+		t.Fatalf("first identity = %+v, want id=%s persisted legacy-v1", id1, want.DeviceID)
+	}
+
+	// A later daemon start sees entirely different environment facts (for
+	// example a driver/runtime or GPU probe change) but must keep the same id
+	// while reporting the current gpu_model.
+	current = device.Facts{
+		Host:     device.HostUUID{Value: "different-host", Source: "smbios"},
+		CPUModel: "Test CPU B",
+		GPUModel: "sm120-cu130-windows-x86_64",
+		GPUUUIDs: []string{"gpu-new"},
+	}
+	second := &Server{DeviceStorePath: storePath}
+	id2 := second.ensureDeviceIdentity(context.Background())
+	if id2.ID != id1.ID {
+		t.Fatalf("persisted identity changed after environment change: %s -> %s", id1.ID, id2.ID)
+	}
+	if id2.Source != device.SourcePersisted || id2.Origin != device.OriginLegacyV1 {
+		t.Fatalf("second identity source = %+v", id2)
+	}
+	if id2.GPUModel != "sm120-cu130-windows-x86_64" {
+		t.Fatalf("reported gpu_model = %q, want current environment", id2.GPUModel)
+	}
+
+	// Loopback diagnostics expose the persisted source and origin.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/device-info", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	rec := httptest.NewRecorder()
+	second.deviceInfo(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("device-info status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["device_id"] != id1.ID || body["device_id_source"] != device.SourcePersisted || body["device_id_origin"] != device.OriginLegacyV1 {
+		t.Fatalf("device-info identity = %v", body)
+	}
+
+	// Only an explicit reset rotates the identity.
+	if _, err := device.ResetIdentity(context.Background(), storePath); err != nil {
+		t.Fatal(err)
+	}
+	third := &Server{DeviceStorePath: storePath}
+	id3 := third.ensureDeviceIdentity(context.Background())
+	if id3.ID == id1.ID || id3.Origin != device.OriginManualReset {
+		t.Fatalf("identity after reset = %+v, old=%s", id3, id1.ID)
 	}
 }
 

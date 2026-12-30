@@ -14,11 +14,14 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/version"
 )
 
-// deviceIdentity is resolved once per daemon and never persisted. The public
-// API does not expose device_id; it is only used for FlashHub outbound calls.
+// deviceIdentity is resolved once per daemon from the persistent store (or an
+// explicit override). The public API does not expose device_id except through
+// the loopback-only diagnostics endpoint; it is otherwise used for FlashHub
+// outbound calls.
 type deviceIdentity struct {
 	ID       string
 	Source   string
+	Origin   string
 	Kind     string
 	GPUModel string
 	CPUModel string
@@ -33,9 +36,18 @@ func (s *Server) ensureDeviceIdentity(ctx context.Context) deviceIdentity {
 		if s.DeviceID != "" {
 			s.deviceID = s.DeviceID
 			s.deviceIDSource = "configured"
+			s.deviceIDOrigin = "configured"
 			return
 		}
-		result, err := device.Resolve(os.Getenv("FLASHCLI_DEVICE_ID"), hostDeviceFacts(ctx))
+		storePath := s.DeviceStorePath
+		if storePath == "" {
+			storePath = device.DefaultStorePath()
+		}
+		result, err := device.EnsureIdentity(ctx, device.EnsureOptions{
+			Path:  storePath,
+			EnvID: os.Getenv("FLASHCLI_DEVICE_ID"),
+			Facts: hostDeviceFacts(ctx),
+		})
 		if err != nil {
 			s.deviceIDErr = err
 			log.Printf("device identity unavailable: %v", err)
@@ -43,14 +55,16 @@ func (s *Server) ensureDeviceIdentity(ctx context.Context) deviceIdentity {
 		}
 		s.deviceID = result.DeviceID
 		s.deviceIDSource = result.Source
+		s.deviceIDOrigin = result.Origin
 		s.deviceKind = result.Kind
 		s.deviceGPUModel = result.GPUModel
 		s.deviceCPUModel = result.CPUModel
-		log.Printf("device identity ready source=%s kind=%s gpu_model=%s", result.Source, result.Kind, result.GPUModel)
+		log.Printf("device identity ready source=%s origin=%s kind=%s gpu_model=%s", result.Source, result.Origin, result.Kind, result.GPUModel)
 	})
 	return deviceIdentity{
 		ID:       s.deviceID,
 		Source:   s.deviceIDSource,
+		Origin:   s.deviceIDOrigin,
 		Kind:     s.deviceKind,
 		GPUModel: s.deviceGPUModel,
 		CPUModel: s.deviceCPUModel,
@@ -62,11 +76,11 @@ func (s *Server) deviceQueryID(ctx context.Context) string {
 	return s.ensureDeviceIdentity(ctx).ID
 }
 
-// reportModel is the value sent as FlashHub's `gpu_model`. GPU hosts report
-// their runtime key (for example sm89-cu130-linux-x86_64); CPU-only hosts report
-// the CPU runtime key (cpu-linux-x86_64) instead of a CPU marketing name so
-// FlashHub can classify the device consistently. The device_id derivation still
-// uses the normalized CPU model, so this does not change an existing identity.
+// reportModel is the current value sent as FlashHub's `gpu_model`. GPU hosts
+// report their runtime key (for example sm89-cu130-linux-x86_64); CPU-only hosts
+// report the CPU runtime key (cpu-linux-x86_64) instead of a CPU marketing name
+// so FlashHub can classify the device consistently. The persistent device_id is
+// independent of this value and does not change when the reported facts change.
 func reportModel(identity deviceIdentity) string {
 	return reportModelFor(identity, runtime.GOOS, runtime.GOARCH)
 }

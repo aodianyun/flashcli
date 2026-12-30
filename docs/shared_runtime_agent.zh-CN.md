@@ -37,12 +37,13 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop           body 可选：{"close_wsl":true|false}
 POST /v1/runtime/restart
+POST /v1/runtime/reset-device-id    （显式轮换持久化 device_id）
 POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-`/health` 只返回 `{status, schema, version, pid}`，不调用 systemd；桌面端或 systemd watchdog 无需读取 token 即可发现卡死的 Agent。`autostart` 只切换开机启动，不启动或停止正在运行的服务；适配器无法报告时 `status.autostart` 会省略。
+`/health` 只返回 `{status, schema, version, pid}`，不调用 systemd；桌面端或 systemd watchdog 无需读取 token 即可发现卡死的 Agent。`autostart` 只切换开机启动，不启动或停止正在运行的服务；适配器无法报告时 `status.autostart` 会省略。`reset-device-id` 通过已安装的 setup 二进制执行显式身份轮换（`reset-device-id --yes`，agent-managed），然后只重启运行时适配器；Windows+WSL 下 setup 重写 unit 环境变量并 reload systemd，再由适配器重启 `flashserver.service`，不重启 WSL 发行版。
 
 Windows 上 `stop` 总是停止 systemd unit 并结束 `sleep infinity` keepalive；`{"close_wsl":true}` 会在确认服务已停止后额外终止 WSL 发行版（否则后续 systemctl 探测会把发行版重新拉起）。Linux 上 `close_wsl` 为空操作。
 
