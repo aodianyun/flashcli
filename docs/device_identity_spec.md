@@ -98,7 +98,7 @@ Use every physical GPU UUID:
 - sort by UUID, never by index
 - use parent GPU UUIDs, not MIG instance UUIDs
 
-Adding, removing, or replacing a GPU changes `device_id`. This is intentional: the identity is the GPU set of the host. For AMD, read `unique_id` from sysfs (`/sys/class/drm/card*/device/unique_id`); placeholder values such as `0x0` and `GPU-XX` (some drivers mask the id) are not stable UUIDs, so an APU without one uses the `gpu-integrated` derivation above.
+Adding, removing, or replacing a GPU changes `device_id`. This is intentional: the identity is the GPU set of the host. For AMD, read `unique_id` from sysfs (`/sys/class/drm/card*/device/unique_id`); placeholder values such as `0x0` and `GPU-XX` (some drivers mask the id) are not stable UUIDs, so an APU without one uses the `gpu-integrated` derivation above. Intel integrated GPUs have no stable per-GPU UUID: they use the `gpu-integrated` derivation, and their normalized `gpu_model` is the hardware/runtime environment key from [accelerator_runtime_standard.md](accelerator_runtime_standard.md) (for example `xelp-ze-windows-x86_64`).
 
 ## 5. CPU-only
 

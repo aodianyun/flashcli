@@ -19,21 +19,24 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
-// DeviceInfo is one schedulable device: an NVIDIA GPU, an AMD GPU, or the CPU.
+// DeviceInfo is one schedulable device: an NVIDIA GPU, an AMD GPU, an Intel
+// GPU, or the CPU.
 type DeviceInfo struct {
-	Kind             string `json:"kind"` // cuda | rocm | cpu
-	Vendor           string `json:"vendor,omitempty"`
-	ID               string `json:"id"`
-	Name             string `json:"name,omitempty"`
-	Accel            string `json:"accel,omitempty"` // gfx1151 for AMD
-	UnifiedMemory    bool   `json:"unified_memory,omitempty"`
-	MemoryTotalBytes int64  `json:"memory_total_bytes,omitempty"`
-	MemoryUsedBytes  int64  `json:"memory_used_bytes,omitempty"`
-	MemoryFreeBytes  int64  `json:"memory_free_bytes,omitempty"`
-	ComputeCap       string `json:"compute_cap,omitempty"`
-	DriverVersion    string `json:"driver_version,omitempty"`
-	Cores            int    `json:"cores,omitempty"`
-	Threads          int    `json:"threads,omitempty"`
+	Kind             string                  `json:"kind"` // cuda | rocm | ze | cpu
+	Vendor           string                  `json:"vendor,omitempty"`
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name,omitempty"`
+	Accel            string                  `json:"accel,omitempty"` // sm capability, gfx1151, or Intel arch token
+	FormFactor       string                  `json:"form_factor,omitempty"`
+	UnifiedMemory    bool                    `json:"unified_memory,omitempty"`
+	Runtimes         []gpu.RuntimeCapability `json:"runtimes,omitempty"`
+	MemoryTotalBytes int64                   `json:"memory_total_bytes,omitempty"`
+	MemoryUsedBytes  int64                   `json:"memory_used_bytes,omitempty"`
+	MemoryFreeBytes  int64                   `json:"memory_free_bytes,omitempty"`
+	ComputeCap       string                  `json:"compute_cap,omitempty"`
+	DriverVersion    string                  `json:"driver_version,omitempty"`
+	Cores            int                     `json:"cores,omitempty"`
+	Threads          int                     `json:"threads,omitempty"`
 }
 
 // DeviceInventory is the device and memory picture visible to the daemon.
@@ -42,20 +45,21 @@ type DeviceInventory struct {
 	// HostOS and HostArch are the platform facts used to resolve runtime cells.
 	// Empty values use the real host at the inventory boundary; tests inject
 	// explicit values so placement contracts run identically on every host.
-	HostOS                 string  `json:"-"`
-	HostArch               string  `json:"-"`
-	GPUError               string  `json:"gpu_error,omitempty"`
-	Vendor                 string  `json:"vendor,omitempty"`
-	Accel                  string  `json:"accel,omitempty"`
-	RuntimeTag             string  `json:"runtime_tag,omitempty"`
-	CUDATag                string  `json:"cuda_tag,omitempty"`
-	CPUModel               string  `json:"cpu_model,omitempty"`
-	MemoryTotalBytes       int64   `json:"memory_total_bytes,omitempty"`
-	MemoryFreeBytes        int64   `json:"memory_free_bytes,omitempty"`
-	MemoryUsedBytes        int64   `json:"memory_used_bytes,omitempty"`
-	CgroupMemoryLimitBytes int64   `json:"cgroup_memory_limit_bytes,omitempty"`
-	CgroupMemoryUsedBytes  int64   `json:"cgroup_memory_used_bytes,omitempty"`
-	CgroupCPUCores         float64 `json:"cgroup_cpu_cores,omitempty"`
+	HostOS                 string                  `json:"-"`
+	HostArch               string                  `json:"-"`
+	GPUError               string                  `json:"gpu_error,omitempty"`
+	Vendor                 string                  `json:"vendor,omitempty"`
+	Accel                  string                  `json:"accel,omitempty"`
+	RuntimeTag             string                  `json:"runtime_tag,omitempty"`
+	Runtimes               []gpu.RuntimeCapability `json:"runtimes,omitempty"`
+	CUDATag                string                  `json:"cuda_tag,omitempty"`
+	CPUModel               string                  `json:"cpu_model,omitempty"`
+	MemoryTotalBytes       int64                   `json:"memory_total_bytes,omitempty"`
+	MemoryFreeBytes        int64                   `json:"memory_free_bytes,omitempty"`
+	MemoryUsedBytes        int64                   `json:"memory_used_bytes,omitempty"`
+	CgroupMemoryLimitBytes int64                   `json:"cgroup_memory_limit_bytes,omitempty"`
+	CgroupMemoryUsedBytes  int64                   `json:"cgroup_memory_used_bytes,omitempty"`
+	CgroupCPUCores         float64                 `json:"cgroup_cpu_cores,omitempty"`
 	// GPUUUIDs is internal device-identity input. Do not expose it in the API.
 	GPUUUIDs []string `json:"-"`
 }
@@ -168,43 +172,42 @@ func (s *Server) inventory(ctx context.Context) DeviceInventory {
 		goarch = runtime.GOARCH
 	}
 	inv := inventoryFromFor(devices, gpuErr, goos, goarch)
-	amdDevice := false
-	for _, d := range devices {
-		if strings.EqualFold(d.Vendor, "amd") || strings.EqualFold(d.Kind, "rocm") {
-			amdDevice = true
-			inv.Vendor = "amd"
-			if d.Accel != "" {
-				inv.Accel = d.Accel
-			}
-			if d.RuntimeTag != "" {
-				inv.RuntimeTag = d.RuntimeTag
-			}
-			break
-		}
+	var info *preflight.GpuInfo
+	if len(devices) == 0 || hasNvidiaDevice(devices) {
+		// NVIDIA enrichment (CUDA tag/raw capability) comes from the shared
+		// static DetectGPU probe; empty inventories preserve older callers
+		// that only supply s.gpuStaticProbe.
+		info = s.gpuStaticInfo()
 	}
-	if amdDevice {
-		// The AMD probe already carries the runtime tag; avoid a second
-		// vendor probe pass on the scheduler hot path.
-		for i := range inv.Devices {
-			if inv.Devices[i].Kind == "rocm" && inv.Devices[i].Accel == "" {
-				inv.Devices[i].Accel = inv.Accel
-			}
-		}
-		return inv
+	if info == nil && len(devices) > 0 {
+		info = preflight.GPUInfoFromDevices(devices)
 	}
-	info := s.gpuStaticInfo()
 	if info != nil {
 		inv.Vendor = info.Vendor
 		inv.Accel = info.Accel
 		inv.RuntimeTag = info.RuntimeTag
+		inv.Runtimes = preflight.RuntimeCapabilities(info)
 		inv.CUDATag = info.CudaTag
 		for i := range inv.Devices {
-			if info.Vendor == "nvidia" && inv.Devices[i].Kind == "cuda" && inv.Devices[i].ComputeCap == "" && inv.Devices[i].ID == "0" {
+			if strings.EqualFold(info.Vendor, "nvidia") && inv.Devices[i].Kind == "cuda" && inv.Devices[i].ComputeCap == "" && inv.Devices[i].ID == "0" {
 				inv.Devices[i].ComputeCap = dotSM(info.SM)
 			}
 		}
 	}
 	return inv
+}
+
+// hasNvidiaDevice reports whether the inventory contains an NVIDIA/legacy
+// CUDA-compatible device (blank vendor/kind defaults to NVIDIA).
+func hasNvidiaDevice(devices []gpu.Device) bool {
+	for _, d := range devices {
+		vendor := strings.ToLower(strings.TrimSpace(d.Vendor))
+		kind := strings.ToLower(strings.TrimSpace(d.Kind))
+		if vendor == "nvidia" || kind == "cuda" || (vendor == "" && kind == "") {
+			return true
+		}
+	}
+	return false
 }
 
 func inventoryFrom(devices []gpu.Device, gpuErr string) DeviceInventory {
@@ -222,9 +225,12 @@ func inventoryFromFor(devices []gpu.Device, gpuErr, goos, goarch string) DeviceI
 		}
 		kind := strings.ToLower(strings.TrimSpace(d.Kind))
 		if kind == "" {
-			if vendor == "amd" {
+			switch vendor {
+			case "amd":
 				kind = "rocm"
-			} else {
+			case "intel":
+				kind = "ze"
+			default:
 				kind = "cuda"
 			}
 		}
@@ -234,7 +240,8 @@ func inventoryFromFor(devices []gpu.Device, gpuErr, goos, goarch string) DeviceI
 		}
 		inv.Devices = append(inv.Devices, DeviceInfo{
 			Kind: kind, Vendor: vendor, ID: strconv.Itoa(d.Index), Name: d.Name,
-			Accel: accel, UnifiedMemory: d.UnifiedMemory,
+			Accel: accel, FormFactor: d.FormFactor, UnifiedMemory: d.UnifiedMemory,
+			Runtimes:         append([]gpu.RuntimeCapability(nil), d.Runtimes...),
 			MemoryTotalBytes: d.MemoryTotal, MemoryUsedBytes: d.MemoryUsed, MemoryFreeBytes: d.MemoryFree,
 			ComputeCap: d.ComputeCap, DriverVersion: d.DriverVersion,
 		})
@@ -242,6 +249,7 @@ func inventoryFromFor(devices []gpu.Device, gpuErr, goos, goarch string) DeviceI
 			inv.GPUUUIDs = append(inv.GPUUUIDs, d.UUID)
 		}
 	}
+	inv.Runtimes = gpu.RuntimeCapabilities(devices)
 
 	cpu := cpustat.Static(context.Background())
 	model, threads, physical := cpu.Model, cpu.Threads, cpu.PhysicalCores
@@ -346,24 +354,30 @@ func runtimeCells(m *manifest.Manifest, inv DeviceInventory, cudaTag string) (de
 		goarch = runtime.GOARCH
 	}
 	for _, d := range inv.Devices {
-		var key string
-		if d.Vendor == "amd" || d.Kind == "rocm" {
-			if d.Accel == "" || inv.RuntimeTag == "" {
-				continue
-			}
-			key = preflight.HostEnvKeyForAccel("amd", d.Accel, inv.RuntimeTag, goos, goarch, abi)
-		} else {
-			if d.Kind != "cuda" || d.ComputeCap == "" {
-				continue
-			}
-			key = preflight.HostEnvKeyForOS(strings.ReplaceAll(d.ComputeCap, ".", ""), cudaTag, goos, goarch, abi)
-		}
-		resolved, err := m.ResolveEnvKey(key)
-		if err != nil || resolved == "" {
+		if d.Kind == "cpu" {
 			continue
 		}
-		cells = append(cells, resolved)
-		devices = append(devices, d)
+		runtimeCaps := append([]gpu.RuntimeCapability(nil), d.Runtimes...)
+		if len(runtimeCaps) == 0 {
+			runtimeCaps = append([]gpu.RuntimeCapability(nil), inv.Runtimes...)
+		}
+		runtimeTag := inv.RuntimeTag
+		if runtimeTag == "" && len(runtimeCaps) > 0 {
+			runtimeTag = runtimeCaps[0].Name
+		}
+		candidates := preflight.DeviceEnvKeys(d.Vendor, d.Accel, runtimeTag, d.ComputeCap, cudaTag, runtimeCaps, goos, goarch, abi)
+		if len(candidates) == 0 {
+			continue
+		}
+		for _, key := range candidates {
+			resolved, err := m.ResolveEnvKey(key, runtimeCaps...)
+			if err != nil || resolved == "" {
+				continue
+			}
+			cells = append(cells, resolved)
+			devices = append(devices, d)
+			break
+		}
 	}
 	cpuKey := preflight.HostEnvKeyForOS("", "", goos, goarch, abi)
 	resolvedCPU, cpuErr := m.ResolveEnvKey(cpuKey)

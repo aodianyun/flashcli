@@ -35,8 +35,10 @@ func (m *Manifest) RuntimeCudaTag(envKey string) string {
 }
 
 // ResolveEnvKey resolves an exact v4 environment first, then explicit fallback
-// match blocks. v3 keeps the legacy resolver.
-func (m *Manifest) ResolveEnvKey(hostKey string) (string, error) {
+// match blocks. v3 keeps the legacy resolver. Optional runtime capabilities
+// carry the host's full runtime set (for example Intel ze + sycl) so one host
+// can match more than the single runtime token embedded in hostKey.
+func (m *Manifest) ResolveEnvKey(hostKey string, runtimeCaps ...preflight.RuntimeCapability) (string, error) {
 	defaultKey, err := m.DefaultRuntimeKey()
 	if err != nil {
 		return "", err
@@ -58,6 +60,9 @@ func (m *Manifest) ResolveEnvKey(hostKey string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if len(runtimeCaps) > 0 {
+		host.Runtimes = append([]preflight.RuntimeCapability(nil), runtimeCaps...)
+	}
 	return preflight.ResolveEnvironmentWithDefault(m.EnvironmentKeys(), m.EnvironmentMatches(), host, os.Getenv("FLASHCLI_RUNTIME_ENV_KEY"), defaultKey)
 }
 
@@ -72,6 +77,7 @@ func validateEnvironmentFallbacks(envs map[string]map[string]any) error {
 		"os": true, "arch": true, "python_abi": true,
 		"vendor": true, "sm": true, "cuda": true,
 		"gfx": true, "rocm": true, "accel": true, "runtime": true,
+		"runtime_min": true,
 	}
 	for key, block := range envs {
 		raw, ok := block["match"]
@@ -88,6 +94,12 @@ func validateEnvironmentFallbacks(envs map[string]map[string]any) error {
 		for dim, value := range match {
 			if !allowed[strings.ToLower(strings.TrimSpace(dim))] {
 				return fmt.Errorf("environments.%s.match has unsupported dimension %q", key, dim)
+			}
+			if strings.EqualFold(strings.TrimSpace(dim), "runtime_min") {
+				if _, ok := value.(string); !ok || strings.TrimSpace(value.(string)) == "" {
+					return fmt.Errorf("environments.%s.match.runtime_min must be a non-empty version string", key)
+				}
+				continue
 			}
 			if !validMatchValue(value) {
 				return fmt.Errorf("environments.%s.match.%s must be a string or string list", key, dim)
@@ -154,6 +166,11 @@ func matchOverlap(a, b map[string]any) bool {
 }
 
 func valuesOverlap(dim string, a, b any) bool {
+	if strings.EqualFold(strings.TrimSpace(dim), "runtime_min") {
+		// Version ranges declared by two fallbacks with otherwise overlapping
+		// dimensions can both match a sufficiently new host.
+		return true
+	}
 	as := matchValues(a)
 	bs := matchValues(b)
 	if len(as) == 0 || len(bs) == 0 {

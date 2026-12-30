@@ -1008,6 +1008,9 @@ func TorchIndex(m *manifest.Manifest) string {
 		if strings.EqualFold(info.Vendor, "amd") {
 			return preflight.TorchIndexForRuntime("amd", info.RuntimeTag)
 		}
+		if strings.EqualFold(info.Vendor, "intel") {
+			return preflight.TorchIndexForRuntime("intel", info.RuntimeTag)
+		}
 		if strings.TrimSpace(info.CudaTag) != "" {
 			return torchIndexForTag(info.CudaTag)
 		}

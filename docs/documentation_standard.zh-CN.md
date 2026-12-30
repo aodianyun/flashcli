@@ -81,6 +81,7 @@
 | 日志事件、级别、关联 id 或字段 schema | `docs/logging_standard.md`（以及所属 spec 的可观测性章节） |
 | 桌面行为、偏好或启动参数 | `docs/flashserver_desktop.md`、`desktop/README.md` |
 | Bundle 协议、serve ABI、manifest 或分类行为 | `docs/bundle_serve_protocols.md`、`docs/bundle_publish_standard.md`、对应分类标准，以及 bundle `README`/`BUILD` |
+| 加速器/运行时 token、GPU 快照/显存语义、manifest 兼容匹配或设备可见性 | `docs/accelerator_runtime_standard.md`；相关契约变化时同步更新 `bundle_publish_standard.md`/调度 spec |
 | 设备身份、遥测或对外上报 | `docs/device_identity_spec.md` |
 | 安装/升级、端口、环境变量、安装包或发布资产 | `docs/installer_usage.md`、`docs/environment.md`、`docs/release_assets.md` |
 | 架构、共享模块或职责边界 | `docs/architecture.md`、`docs/module_layers.md` |

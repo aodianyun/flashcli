@@ -1873,7 +1873,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 系统 | `GET` | `/api/v1/gpu/history?seconds=300` | 近期 GPU 遥测（10–900 秒） |
 | 系统 | `GET` | `/api/v1/system/history?seconds=300` | GPU + CPU 遥测（`gpu/history` 别名） |
 | 系统 | `GET` | `/api/v1/resources` | 调度准入视图 |
-| 系统 | `GET` | `/api/v1/devices` | 可见设备（NVIDIA/AMD/CPU）、RAM、cgroup 限制 |
+| 系统 | `GET` | `/api/v1/devices` | 可见设备（NVIDIA/AMD/Intel/CPU）、RAM、runtime 能力、cgroup 限制 |
 | 系统 | `GET` | `/api/v1/device-info` | Loopback-only 设备身份与硬件诊断 |
 | 系统 | `GET` | `/api/v1/scheduler` | resident、槽位、队列、预留、placement 答案 |
 | 存储 | `GET` | `/api/v1/storage` | 磁盘占用（bundles/models/runtimes/cache，含 `stale_models` 与 `runtime_cache` 汇总） |
@@ -2101,11 +2101,11 @@ POST /api/v1/models/clean
 ### 7.8 系统、设备、调度与存储
 
 - `GET /api/v1/version`：守护进程 `{version}`。
-- `GET /api/v1/system`：`version`、协议/runtime ABI 版本、OS/arch、WSL 标记、auth/autostart、host/kernel/driver、NVIDIA CUDA/SM/torch index 或 AMD ROCm/gfx/runtime tag、启动时间、uptime、已加载数量、`gpu[]` 盘点，以及 CPU/RAM 计数。
+- `GET /api/v1/system`：`version`、协议/runtime ABI 版本、OS/arch、WSL 标记、auth/autostart、host/kernel/driver、NVIDIA CUDA/SM/torch index、AMD ROCm/gfx/runtime tag 或 Intel accel/runtime 能力、启动时间、uptime、已加载数量、`gpu[]` 盘点，以及 CPU/RAM 计数。
 - `GET /api/v1/gpu`：GPU 设备与 CUDA 进程。
 - `GET /api/v1/gpu/history?seconds=300` 与 `GET /api/v1/system/history?seconds=300`：近期遥测采样（`seconds` 10–900；`system/history` 是 GPU+CPU 别名）。
 - `GET /api/v1/resources`：调度准入视图（`gpu[]`、`loaded[]`、计数）。
-- `GET /api/v1/devices`：可见设备：NVIDIA GPU（`nvidia-smi`/NVML，含统一内存 SoC）、AMD GPU（native Linux 上的 `amd-smi`/`rocminfo`）、CPU、RAM、cgroup 限制与 `vram_headroom_mib`。设备 payload 带 `kind`（`cuda`/`rocm`/`cpu`）、`vendor`、`accel`、`unified_memory`。`unified_memory` 为 `true` 时（NVIDIA GB10/Grace 级、AMD APU 等集成 SoC/APU），设备的内存字段是共享宿主内存池（cgroup 裁剪后的 `MemTotal`/`MemAvailable`）的视图，不能与 CPU/RAM 行相加。AMD WSL 与原生 Windows 上的 AMD 设备不在范围。
+- `GET /api/v1/devices`：来自统一 GPU 快照的可见设备：NVIDIA GPU（`nvidia-smi`/NVML，含统一内存 SoC）、AMD GPU（原生 Linux 上的 `amd-smi`/`rocminfo`）、Intel GPU（原生 Windows 的 DXGI + Level Zero + WDDM 计数器）、CPU、RAM、cgroup 限制与 `vram_headroom_mib`。设备 payload 带 `kind`（`cuda`/`rocm`/`ze`/`cpu`）、`vendor`、`accel`、`form_factor`、`runtimes`（`{name, version?}`）与 `unified_memory`；inventory 同时暴露主 `runtime_tag` 与 `runtimes`。显存字段表示设备/运行时报告的 GPU 可用显存；Intel 核显 `unified_memory: true` 使用 WDDM 共享显存上限与占用，不是无条件的主机内存池视图，也不能与 CPU/RAM 行相加。token 与 runtime 规则见 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md)。AMD WSL 与原生 Windows 上的 AMD 设备不在范围；Windows+WSL 与原生 Linux Intel 探测为后续项。
 - `GET /api/v1/device-info`：loopback-only；返回设备身份（`device_id`、`gpu_model`、来源/类型）以及 flashserver 发给 FlashHub 的完整 device-report payload（含可选的 `license_code` 与 DMI 硬件 vendor/model/serial），供桌面 Settings → About 对话框使用。远程调用返回 `403`；推理请求和响应不会携带这些值。
 - `GET /api/v1/access/capabilities` 与 `POST /api/v1/access/check`：loopback-only，供桌面数据访问设置使用。`capabilities` 报告运行时服务账户以及 POSIX ACL 流程是否可用；`check` 报告该账户能否读写指定绝对路径且不会修改路径。路径不存在时返回 `200`，`readable: false` 并带原因。
 - `GET /api/v1/scheduler`：

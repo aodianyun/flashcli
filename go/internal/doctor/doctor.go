@@ -11,11 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aodianyun/flashcli/go/internal/gpu"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
-// Check is one host capability probe result.
+// Check is one applicable host capability probe result. Checks are emitted
+// only when they apply to the detected host configuration; unrelated vendor
+// tools are not listed as "not found".
 type Check struct {
 	Name     string `json:"name"`
 	OK       bool   `json:"ok"`
@@ -25,16 +28,40 @@ type Check struct {
 
 // Report is the machine-readable doctor output.
 type Report struct {
-	Checks     []Check `json:"checks"`
-	Vendor     string  `json:"vendor,omitempty"`
-	Accel      string  `json:"accel,omitempty"`
-	RuntimeTag string  `json:"runtime_tag,omitempty"`
-	EnvKey     string  `json:"env_key,omitempty"`
+	Version          string                  `json:"version,omitempty"`
+	OS               string                  `json:"os,omitempty"`
+	Arch             string                  `json:"arch,omitempty"`
+	Python           string                  `json:"python,omitempty"`
+	Checks           []Check                 `json:"checks"`
+	Vendor           string                  `json:"vendor,omitempty"`
+	Accel            string                  `json:"accel,omitempty"`
+	RuntimeTag       string                  `json:"runtime_tag,omitempty"`
+	Runtimes         []gpu.RuntimeCapability `json:"runtimes,omitempty"`
+	GPUName          string                  `json:"gpu_name,omitempty"`
+	Driver           string                  `json:"driver_version,omitempty"`
+	Unified          bool                    `json:"unified_memory,omitempty"`
+	MemoryTotalBytes int64                   `json:"memory_total_bytes,omitempty"`
+	MemoryUsedBytes  int64                   `json:"memory_used_bytes,omitempty"`
+	MemoryFreeBytes  int64                   `json:"memory_free_bytes,omitempty"`
+	EnvKey           string                  `json:"env_key,omitempty"`
 	// Home and FlashcliHome are full absolute display anchors. Human-facing
 	// CLI/desktop text abbreviates paths below Home with "~".
 	Home         string `json:"home,omitempty"`
 	FlashcliHome string `json:"flashcli_home,omitempty"`
+	// Details carries verbose probe metadata shown by --verbose; JSON callers
+	// always receive it.
+	Details  []Check  `json:"details,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
+
+// Test seams keep doctor contract tests deterministic and platform-neutral;
+// production uses the real GPU snapshot, Python probe, and tool checks.
+var (
+	probeSnapshot  = gpu.ProbeSnapshot
+	pythonDetailFn = pythonDetail
+	pythonABIFn    = pythonABI
+	runToolCheck   = check
+)
 
 // Run probes the host for the tools flashcli needs.
 func Run(goVersion string) []Check {
@@ -48,24 +75,35 @@ func ReportHost(goVersion string) Report {
 }
 
 // ReportHostWithPython is ReportHost with an explicit python_abi for the
-// env-key suffix (packaging a bundle whose target Python differs from the host).
+// env-key suffix (packaging a bundle whose target Python differs from the
+// host).
 func ReportHostWithPython(goVersion, pythonOverride string) Report {
-	info := preflight.DetectGPU()
+	ctx := context.Background()
+	snap, snapErr := probeSnapshot(ctx)
+	var devices []gpu.Device
+	if snapErr == nil {
+		devices = snap.Devices
+	}
+	info := preflight.GPUInfoFromDevices(devices)
 	abi := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(pythonOverride)), "py")
 	if abi == "" {
-		abi = pythonABI()
+		abi = pythonABIFn()
 	}
 
-	pythonDet := pythonDetail()
+	pythonDet := pythonDetailFn()
+	pythonCheck := Check{Name: "python3", OK: pythonDet != "not found", Detail: pythonDet}
+	if !pythonCheck.OK {
+		// The host provisions a managed Python on the first Python bundle run;
+		// a missing system python3 is not a host failure.
+		pythonCheck.Optional = true
+		pythonCheck.Detail = "not found (auto-provisioned on first Python bundle run)"
+	}
 	checks := []Check{
 		{Name: "flashcli-go", OK: true, Detail: goVersion},
-		{Name: "python3", OK: pythonDet != "not found", Detail: pythonDet},
-		optional("nvidia-smi", "-L"),
-		optional("nvcc", "--version"),
-		optional("amd-smi", "version"),
-		optional("rocminfo"),
-		{Name: "elf-inspector", OK: true, Detail: "built-in"},
+		pythonCheck,
 	}
+	checks = append(checks, vendorToolChecks(info)...)
+	checks = append(checks, Check{Name: "elf-inspector", OK: true, Detail: "built-in"})
 
 	vendor, accel, runtimeTag := "", "", ""
 	if info != nil {
@@ -84,7 +122,11 @@ func ReportHostWithPython(goVersion, pythonOverride string) Report {
 	envKey := preflight.HostEnvKey(info, abi)
 	checks = append(checks, Check{Name: "env-key", OK: true, Detail: envKey})
 
-	return Report{
+	report := Report{
+		Version:      goVersion,
+		OS:           strings.ToLower(runtime.GOOS),
+		Arch:         runtime.GOARCH,
+		Python:       pythonDet,
 		Checks:       checks,
 		Vendor:       vendor,
 		Accel:        accel,
@@ -92,6 +134,55 @@ func ReportHostWithPython(goVersion, pythonOverride string) Report {
 		EnvKey:       envKey,
 		Home:         absolutePath(paths.UserHome()),
 		FlashcliHome: absolutePath(paths.Home()),
+	}
+	if info != nil {
+		report.GPUName = info.GPUName
+		report.Driver = info.Driver
+		report.Unified = info.Unified
+		report.Runtimes = append([]gpu.RuntimeCapability(nil), info.Runtimes...)
+	}
+	if len(devices) > 0 {
+		report.MemoryTotalBytes = devices[0].MemoryTotal
+		report.MemoryUsedBytes = devices[0].MemoryUsed
+		report.MemoryFreeBytes = devices[0].MemoryFree
+	}
+	if snapErr == nil {
+		report.Details = append(report.Details, Check{
+			Name: "gpu-snapshot", OK: true,
+			Detail: fmt.Sprintf("%d device(s), %d runtime capability(ies)", len(snap.Devices), len(snap.Runtimes)),
+		})
+	} else {
+		report.Details = append(report.Details, Check{
+			Name: "gpu-snapshot", OK: false, Detail: snapErr.Error(),
+		})
+	}
+	for _, c := range checks {
+		if !c.OK && !c.Optional {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("%s: %s", c.Name, c.Detail))
+		}
+	}
+	return report
+}
+
+// vendorToolChecks probes tooling only for the detected accelerator vendor.
+// Unadapted systems (CPU/unknown) do not probe unrelated vendor CLIs.
+func vendorToolChecks(info *preflight.GpuInfo) []Check {
+	if info == nil {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(info.Vendor)) {
+	case "nvidia":
+		return []Check{
+			optional("nvidia-smi", "-L"),
+			optional("nvcc", "--version"),
+		}
+	case "amd":
+		return []Check{
+			optional("amd-smi", "version"),
+			optional("rocminfo"),
+		}
+	default:
+		return nil
 	}
 }
 
@@ -112,17 +203,30 @@ func acceleratorDetail(info *preflight.GpuInfo) string {
 	if info.Unified {
 		suffix = ", unified memory"
 	}
-	if strings.EqualFold(info.Vendor, "nvidia") {
+	switch strings.ToLower(strings.TrimSpace(info.Vendor)) {
+	case "nvidia":
 		return fmt.Sprintf("nvidia %s (CUDA %s%s)", info.GPUName, tag, suffix)
-	}
-	if strings.EqualFold(info.Vendor, "amd") {
+	case "amd":
 		return fmt.Sprintf("amd %s (ROCm %s%s)", info.Accel, tag, suffix)
+	case "intel":
+		name := strings.TrimSpace(info.GPUName)
+		if name == "" {
+			name = info.Accel
+		}
+		runtimeLabel := tag
+		if strings.EqualFold(runtimeLabel, "ze") {
+			runtimeLabel = "Level Zero"
+		}
+		if runtimeLabel == "" {
+			return fmt.Sprintf("intel %s (%s%s)", name, info.Accel, suffix)
+		}
+		return fmt.Sprintf("intel %s (%s, %s%s)", name, info.Accel, runtimeLabel, suffix)
 	}
 	return fmt.Sprintf("%s %s (%s%s)", info.Vendor, info.Accel, tag, suffix)
 }
 
 func optional(name string, args ...string) Check {
-	c := check(name, args...)
+	c := runToolCheck(name, args...)
 	c.Optional = true
 	return c
 }

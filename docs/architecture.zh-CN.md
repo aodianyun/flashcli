@@ -92,7 +92,7 @@ flashcli 是 FlashRT 的**分发与运行宿主**：解析 bundle ref、从 Flas
 - **Serve 子进程**的日志命名/尾部读取统一用 `modelrun.LogName`/`modelrun.TailLines`，就绪等待统一用 `modelrun.WaitHealthy`。日志目录固定为 `~/.flashcli/logs/serve`（配置 `log_dir` 可覆盖），daemon 的 `/api/v1/logs` 读取同一路径。
 - **应用安装/配置/状态判定**只在 `apps`（`Service.Manifest`、`Service.Installed`、`Service.Status`、`Registry`）实现，daemon 和桌面端不得各自推导。
 - **就绪由 pull 证明**：`host.ModelReady` 是唯一的本地缓存就绪判断，由 `host.Pull` 强制执行。应用安装/预加载只能调用 pull，不得另写就绪判断。
-- **GPU 遥测统一为一个 probe 服务**：scheduler placement、Manager 准入、设备/GPU 状态、系统快照、GPU 历史和 preflight 的 host 身份探测都走共享的 `gpu.Monitor`/`gpu.ProbeHost` 路径。统一内存 SoC（例如 NVIDIA GB10/Grace 级和 AMD APU）由同一探测按厂商内存能力识别（`[N/A]`/`Not Supported`/NVML 不支持内存时保留为 `unified_memory`），其内存预算使用 `gpu.HostMemory` 的 cgroup 裁剪共享宿主内存池（`MemTotal`/`MemAvailable`）；CPU/RAM 消费方读取同一快照。动态显存每次重新查询；只有慢变化的静态元数据由 GPU 模块内部缓存，并带刷新和设备变化失效机制。调用方不得再添加 GPU 缓存、另一套宿主内存探测，也不要在 `go/internal/server` 为不同端点另写 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用。
+- **GPU 遥测统一为一个 probe 服务**：scheduler placement、Manager 准入、设备/GPU 状态、系统快照、GPU 历史、doctor 和 preflight 的 host 身份探测都走共享的 `gpu.Monitor`/`gpu.ProbeHost`/`gpu.ProbeSnapshot` 路径及 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md) 定义的统一 `Device`/`Snapshot` 契约。统一内存设备（例如 NVIDIA GB10/Grace 级、AMD APU、Intel 核显）在适配器提供权威显存时保留设备/运行时报告的 GPU 可用显存（Intel 原生 Windows 使用 DXGI + Level Zero + WDDM 共享显存上限/占用）；否则沿用 `gpu.HostMemory` 的 cgroup 裁剪共享宿主内存池（`MemTotal`/`MemAvailable`）；CPU/RAM 消费方读取同一宿主内存快照。动态显存每次重新查询；只有慢变化的静态元数据由 GPU 模块内部缓存，并带刷新和设备变化失效机制。调用方不得再添加 GPU 缓存、另一套宿主内存探测，也不要在 `go/internal/server` 为不同端点另写 `nvidia-smi`/`amd-smi`/`rocm-smi`/`rocminfo` 调用。
 - **宿主 CPU 事实统一为一个 probe 服务**：设备身份（`device.HostFacts`）、inventory 的 CPU 行、CPU 型号、物理/逻辑核心数、标称 MHz、整机/每核心使用率、负载均值和容器 CPU 配额都读取 `cpustat`；`/proc` 与 Win32 调用只存在于其按平台构建的适配器中。Windows 通过 `GetLogicalProcessorInformationEx` 读取物理核心数、`NtQuerySystemInformation` 读取每核心计数器、CPU 注册表键读取标称 MHz，并用忙逻辑处理器数的 EWMA 报告与 Linux 同量纲的 1/5/15 分钟负载均值。原生 Windows 与 macOS 路径不依赖 Linux `/proc` 文件；调用方不得在 `go/internal/server` 或 `go/internal/device` 另写 CPU 探针。
 - **OS 元数据与自启动状态是共享契约**：内核版本/WSL 探测走 `hostinfo`（Linux 读 `/proc`，原生 Windows 稳定返回空/false，其他平台同一契约）；自启动标记的路径、读写与状态逻辑走 `autostart`，供 installer、runtime Agent 与 `/api/v1/system` 共用。前端不得再读取 `/proc/sys/kernel/osrelease`、`/proc/version`，也不得硬编码 `/etc/flashserver/autostart` 或原生标记路径。
 - **flashserver 是桌面的权威数据源**：桌面是纯 HTTP 客户端，应用/模型/安装/任务数据只在内存中用于展示，不得持久化自己的副本；只保存客户端连接/UI 偏好（`settings.json`、`api-url.txt`、`distro.txt`）。操作后和重连时从 `/api/v1/*` 刷新。
@@ -241,7 +241,7 @@ sequenceDiagram
 2. environment 上显式的 `match` 块（可以忽略 runtime tag）；
 3. 按分数兜底（`preflight.ScoreEnvKeyMatch`），只在 vendor/加速器/OS/arch/Python 一致的 cell 中选，并优先同一 runtime 大版本；不会跨厂商或跨 gfx/SM 架构。
 
-宿主 key 的 CUDA 以共享 GPU 探测接口（`gpu.ProbeHost`：NVML 优先，`nvidia-smi` 进程回退）提供的**驱动能力**优先，其次才是本机安装的 `nvcc`；AMD 在原生 Linux 通过同一 GPU 模块（`amd-smi`/`rocminfo`）检测（AMD WSL 走 `/dev/dxg` 而非 `/dev/kfd`，暂不检测/支持）。要求比驱动更新的 CUDA/ROCm 的 cell 会被直接拒绝（不会等到 `dlopen` 才失败）；架构不一致的 cell 永远不会被选中。
+宿主 key 的 CUDA 以共享 GPU 探测接口（`gpu.ProbeHost`：NVML 优先，`nvidia-smi` 进程回退）提供的**驱动能力**优先，其次才是本机安装的 `nvcc`；AMD 在原生 Linux 通过同一 GPU 模块（`amd-smi`/`rocminfo`）检测；原生 Windows 的 Intel 支持通过平台适配器（DXGI + Level Zero + WDDM 计数器）得到架构 token 与 Level Zero runtime 能力，原生 Linux / Windows+WSL 的 Intel 适配器为后续项且 OS 段保持 `linux`。要求比主机运行时更新的 cell 会被直接拒绝（不会等到 `dlopen` 才失败）；跨架构兼容必须在 manifest 显式声明，架构不一致的 cell 永远不会被选中。AMD WSL 走 `/dev/dxg` 而非 `/dev/kfd`，暂不检测/支持。
 
 ## 权重缓存：下载完整性 vs 就绪（离线保证）
 

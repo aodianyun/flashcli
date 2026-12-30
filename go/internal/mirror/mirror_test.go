@@ -90,6 +90,9 @@ func TestTorchIndexURL(t *testing.T) {
 	if got := TorchIndexURL("rocm10.2"); got != OfficialTorchBase+"/rocm10.2" {
 		t.Fatalf("rocm dotted index = %q", got)
 	}
+	if got := TorchIndexURL("xpu"); got != OfficialTorchBase+"/xpu" {
+		t.Fatalf("xpu index = %q", got)
+	}
 	if got := TorchIndexURL("https://example.test/whl/rocm10.2"); got != "https://example.test/whl/rocm10.2" {
 		t.Fatalf("full URL = %q", got)
 	}

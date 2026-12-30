@@ -10,6 +10,7 @@ func TestNormalizeGPUModel(t *testing.T) {
 		"sm89-cu130-linux-x86_64-py312":      "sm89-cu130-linux-x86_64",
 		" SM89-CU130-LINUX-X86_64-PY311 ":    "sm89-cu130-linux-x86_64",
 		"gfx1151-rocm102-linux-x86_64-py312": "gfx1151-rocm102-linux-x86_64",
+		"xelp-ze-windows-x86_64-py312":       "xelp-ze-windows-x86_64",
 		"cpu-linux-x86_64":                   "cpu-linux-x86_64",
 	}
 	for raw, want := range cases {
@@ -82,6 +83,15 @@ func TestDeriveIntegratedGPUWithoutUUID(t *testing.T) {
 		GPUModel:   "gfx1151-rocm102-linux-x86_64",
 		CPUModel:   "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
 		Integrated: true,
+	}
+	intelFacts := Facts{
+		Host:       HostUUID{Value: "host-a", Source: "smbios"},
+		GPUModel:   "xelp-ze-windows-x86_64",
+		CPUModel:   "Intel(R) Core(TM) i5-14400",
+		Integrated: true,
+	}
+	if intelResult, err := Derive(intelFacts); err != nil || intelResult.Kind != "gpu-integrated" || intelResult.GPUModel != "xelp-ze-windows-x86_64" {
+		t.Fatalf("intel integrated identity = %+v, err=%v", intelResult, err)
 	}
 	first, err := Derive(facts)
 	if err != nil {

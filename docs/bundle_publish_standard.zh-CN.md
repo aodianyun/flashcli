@@ -499,7 +499,7 @@ host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。`--accu
 | 子字段 | 必填 | 说明 |
 |--------|------|------|
 | `runtime` | 条件 | 共享 runtime 目录的相对路径；纯 Python/CPU 环境可省略，native entry 必填 |
-| `match` | 仅 fallback | 多维 fallback 选择器（`os`、`arch`、`python_abi`，可选 `vendor`、`sm`、`cuda`、`gfx`/`rocm`，或通用 `accel`/`runtime`） |
+| `match` | 仅 fallback | 多维 fallback 选择器（`os`、`arch`、`python_abi`，可选 `vendor`、`sm`、`cuda`、`gfx`/`rocm`、`accel`、`runtime`、`runtime_min`）；见 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md) |
 | `default` | 否 | 布尔值。精确键、显式 `match` 与兼容的宽松匹配都不可用时使用的唯一 environment。最多一个 environment 可为 `true`；现有 bundle 可保持 0 个 |
 | `entry` | 否 | 平台 entry 覆盖 |
 | `python_abi` | 否 | 平台 Python ABI 覆盖 |
@@ -540,6 +540,8 @@ host 提供的 `--checkpoint`、`--host`、`--port` 不在这里声明。`--accu
 - 只有没有精确 key 时才考虑 fallback。
 - fallback 必须包含 `os`、`arch`、`python_abi`。
 - 匹配维度越多优先级越高；没有 `priority` 字段。
+- 仅含 `os`/`arch`/`python_abi` 的宽泛 fallback 仍合法，作为显卡平台尚未适配时的最低优先级默认回退；校验不得仅因缺少 GPU 维度而拒绝。
+- Intel cell 使用 `vendor: intel`、`accel`（如 `xelp`、`xelpg`、`xe3`）与 `runtime`（`ze`、`sycl`），可选 `runtime_min`（如 `2026.2`）。跨架构兼容必须显式列出所有支持的 accel；不同 runtime family 不会互相匹配，要求更高版本的 runtime 不会在旧主机上命中。详见 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md)。
 - 同维度数且可能匹配同一 host 的两个 fallback 非法，必须在 `bundle validate`/`pack` 阶段失败。
 - 互斥 fallback（如 `vendor: nvidia` 与 `vendor: amd`）允许。
 - 可在唯一一个完整 environment 上设置最终回退 `"default": true`（例如 `"portable-linux-py312": {"runtime": "runtime/portable-linux-py312", "default": true}`）。只有精确匹配、显式 `match` 和兼容的宽松匹配都失败后才使用它；选中后会应用该 environment 的完整覆盖配置。`FLASHCLI_RUNTIME_ENV_KEY` 强制值必须是已声明的 environment，匹配出现歧义时仍报错，不会静默使用 default。0 个默认项合法；多于一个 `default: true` 或非布尔值必须在 `bundle validate`/`pack` 失败。
@@ -719,7 +721,7 @@ bundle 必须尽量缩短加载/启动时间，并**不得**在每次加载时�
 
 | 段 | 含义 | 示例 |
 |----|------|------|
-| `platform_tail` | 不透明平台/运行时标识 | `sm120-cu130` |
+| `platform_tail` | 平台/运行时标识；加速器/runtime token 语法见 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md) | `sm120-cu130`、`xelp-ze`、`xelpg-ze` |
 | `os` | OS | `linux` / `windows`（精确键的规范 OS 段） |
 | `arch` | CPU 架构 | `x86_64` |
 | `PY` | Python ABI | `312` |

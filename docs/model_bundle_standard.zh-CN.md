@@ -39,7 +39,7 @@ flashcli pull bundles/pi05_libero
 
 ## 环境选择
 
-host 先匹配精确 `environments.<env>` key；没有精确匹配时，再按 fallback 的 `match` 维度（`os`、`arch`、`python_abi`，可选 `vendor`、`sm`、`cuda`）选择，匹配维度越多越优先。环境键的 OS 段应统一使用 `windows`；`win32` 仅作为 fallback `match.os` 别名接受。多个 environment 可共享同一 runtime 目录；没有 runtime 的 environment 是纯 Python/CPU fallback。
+host 先匹配精确 `environments.<env>` key；没有精确匹配时，再按显式 `match` 维度（`os`、`arch`、`python_abi`，可选 `vendor`、`sm`、`cuda`、`gfx`/`rocm`、`accel`、`runtime`、`runtime_min`）选择，匹配维度越多越优先。仅含 `os`/`arch`/`python_abi` 的宽泛 fallback 仍保留，作为尚未适配平台的默认最低优先级回退。环境键的 OS 段应统一使用 `windows`；`win32` 仅作为 fallback `match.os` 别名接受。多个 environment 可共享同一 runtime 目录；没有 runtime 的 environment 是纯 Python/CPU fallback。token 与兼容规则见 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md)。
 
 
 ## sync 后目录

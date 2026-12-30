@@ -788,7 +788,7 @@ paths:
               schema: { $ref: '#/components/schemas/Resources' }
   /api/v1/devices:
     get:
-      summary: Device inventory (NVIDIA/AMD GPUs, CPU, RAM, cgroup limits)
+      summary: Device inventory (NVIDIA/AMD/Intel GPUs, CPU, RAM, cgroup limits)
       responses:
         '200':
           description: Raw inventory plus the configured VRAM headroom
@@ -801,9 +801,12 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Device' }
                   gpu_error: { type: string }
-                  vendor: { type: string, description: nvidia | amd }
-                  accel: { type: string, description: SM or gfx architecture }
-                  runtime_tag: { type: string, description: CUDA or ROCm tag }
+                  vendor: { type: string, description: nvidia | amd | intel }
+                  accel: { type: string, description: SM capability, gfx architecture, or Intel architecture token }
+                  runtime_tag: { type: string, description: Host primary runtime token (CUDA tag, ROCm tag, Intel runtime) }
+                  runtimes:
+                    type: array
+                    items: { $ref: '#/components/schemas/RuntimeCapability' }
                   cuda_tag: { type: string }
                   cpu_model: { type: string }
                   memory_total_bytes: { type: integer, format: int64 }
@@ -1920,15 +1923,25 @@ components:
               id: { type: integer }
               name: { type: string }
               name_cn: { type: string }
+    RuntimeCapability:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: Runtime family, for example cuda, rocm, ze, sycl }
+        version: { type: string, description: Optional runtime version (for example 130, 102, 2026.2) }
     GpuDevice:
       type: object
       required: [index, name, memory_total_bytes, memory_used_bytes, memory_free_bytes]
       properties:
         index: { type: integer }
         name: { type: string }
-        vendor: { type: string, description: nvidia | amd }
-        kind: { type: string, description: cuda | rocm }
-        accel: { type: string, description: SM or gfx architecture }
+        vendor: { type: string, description: nvidia | amd | intel }
+        kind: { type: string, description: cuda | rocm | ze }
+        accel: { type: string, description: SM capability, gfx architecture, or Intel architecture token }
+        form_factor: { type: string, description: integrated | discrete }
+        runtimes:
+          type: array
+          items: { $ref: '#/components/schemas/RuntimeCapability' }
         unified_memory: { type: boolean }
         memory_total_bytes: { type: integer, format: int64 }
         memory_used_bytes: { type: integer, format: int64 }
@@ -1981,9 +1994,12 @@ components:
         hostname: { type: string }
         kernel: { type: string }
         driver_version: { type: string }
-        vendor: { type: string, description: nvidia | amd }
-        accel: { type: string, description: SM or gfx architecture }
-        runtime_tag: { type: string, description: CUDA or ROCm tag }
+        vendor: { type: string, description: nvidia | amd | intel }
+        accel: { type: string, description: SM capability, gfx architecture, or Intel architecture token }
+        runtime_tag: { type: string, description: Host primary runtime token }
+        runtimes:
+          type: array
+          items: { $ref: '#/components/schemas/RuntimeCapability' }
         cuda_version: { type: string, example: '13.1' }
         cuda_tag: { type: string, example: 'cu130' }
         rocm_tag: { type: string, example: 'rocm102' }
@@ -2054,12 +2070,16 @@ components:
       type: object
       required: [kind, id]
       properties:
-        kind: { type: string, enum: [cuda, rocm, cpu] }
-        vendor: { type: string, description: nvidia | amd }
+        kind: { type: string, enum: [cuda, rocm, ze, cpu] }
+        vendor: { type: string, description: nvidia | amd | intel }
         id: { type: string }
         name: { type: string }
-        accel: { type: string, description: SM or gfx architecture }
-        unified_memory: { type: boolean, description: Integrated/unified-memory SoC device; memory fields are a view of the shared host pool, not additive with CPU RAM }
+        accel: { type: string, description: SM capability, gfx architecture, or Intel architecture token }
+        form_factor: { type: string, description: integrated | discrete }
+        runtimes:
+          type: array
+          items: { $ref: '#/components/schemas/RuntimeCapability' }
+        unified_memory: { type: boolean, description: Unified-memory device (integrated SoC/APU/iGPU); memory fields are the GPU-usable memory reported by the device/runtime and are not additive with CPU RAM }
         memory_total_bytes: { type: integer, format: int64 }
         memory_used_bytes: { type: integer, format: int64 }
         memory_free_bytes: { type: integer, format: int64 }

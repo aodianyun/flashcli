@@ -96,7 +96,7 @@ flashserver 在进程启动时解析一次 ID 并在该进程内缓存；硬件�
 - 按 UUID 排序，不按 index
 - 使用父 GPU UUID，不使用 MIG instance UUID
 
-增加、移除、更换 GPU 都会改变 `device_id`。这是有意设计：身份代表主机 GPU 集合。AMD 从 sysfs 读取 `unique_id`（`/sys/class/drm/card*/device/unique_id`）；`0x0`、`GPU-XX`（部分驱动会掩码）等占位值不是稳定 UUID，APU 没有稳定 UUID 时走上面的 `gpu-integrated` 派生。
+增加、移除、更换 GPU 都会改变 `device_id`。这是有意设计：身份代表主机 GPU 集合。AMD 从 sysfs 读取 `unique_id`（`/sys/class/drm/card*/device/unique_id`）；`0x0`、`GPU-XX`（部分驱动会掩码）等占位值不是稳定 UUID，APU 没有稳定 UUID 时走上面的 `gpu-integrated` 派生。Intel 核显没有稳定单卡 UUID，使用 `gpu-integrated` 派生，其规范化 `gpu_model` 为 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md) 定义的硬件/运行时环境 key（例如 `xelp-ze-windows-x86_64`）。
 
 ## 5. 仅 CPU
 

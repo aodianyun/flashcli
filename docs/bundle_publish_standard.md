@@ -499,7 +499,7 @@ Host-provided flags such as `--checkpoint`, `--host`, and `--port` are not decla
 | Subfield | Required | Description |
 |----------|----------|-------------|
 | `runtime` | conditional | Relative path to a shared runtime directory; optional for pure-Python/CPU environments and required for native entries |
-| `match` | fallback only | Multi-dimensional fallback selector (`os`, `arch`, `python_abi`, optional `vendor`, `sm`, `cuda`, `gfx`/`rocm`, or the generic `accel`/`runtime`) |
+| `match` | fallback only | Multi-dimensional fallback selector (`os`, `arch`, `python_abi`, optional `vendor`, `sm`, `cuda`, `gfx`/`rocm`, `accel`, `runtime`, `runtime_min`); see [accelerator_runtime_standard.md](accelerator_runtime_standard.md) |
 | `default` | no | Boolean. The single environment used when no exact key, explicit `match`, or compatible loose runtime matches. At most one environment may be `true`; zero is valid for existing bundles |
 | `entry` | no | Platform-specific entry override |
 | `python_abi` | no | Platform Python ABI override |
@@ -540,6 +540,8 @@ An entry without `match` is an exact env key. Multiple exact env keys may point 
 - Fallbacks are considered only when no exact key matches.
 - All fallbacks require `os`, `arch`, and `python_abi`.
 - More match dimensions = higher priority. No `priority` field.
+- A pure `os`/`arch`/`python_abi` fallback remains valid as the lowest-priority default fallback for accelerators whose platform is not adapted yet; validation MUST NOT reject it solely for lacking GPU dimensions.
+- Intel cells use `vendor: intel`, `accel` (for example `xelp`, `xelpg`, `xe3`), and `runtime` (`ze`, `sycl`) with optional `runtime_min` (for example `2026.2`). Cross-architecture compatibility must list every supported accel explicitly; runtime families never cross-match, and a newer required runtime fails on an older host. See [accelerator_runtime_standard.md](accelerator_runtime_standard.md).
 - Two fallbacks with the same specificity that can match the same host are invalid and MUST fail `bundle validate`/`pack`.
 - Mutually exclusive fallbacks (e.g. `vendor: nvidia` vs `vendor: amd`) are allowed.
 - A final fallback may set `"default": true` on one complete environment (for example `"portable-linux-py312": {"runtime": "runtime/portable-linux-py312", "default": true}`). It is used only after exact matching, explicit `match`, and the compatible loose match all fail; the selected default applies its full environment overlay. An `FLASHCLI_RUNTIME_ENV_KEY` override must name a declared environment, and an ambiguous match still fails rather than silently using the default. Zero defaults is valid; more than one `default: true`, or a non-boolean value, MUST fail `bundle validate`/`pack`.
@@ -719,7 +721,7 @@ Bundles MUST minimize load/startup time and MUST NOT repeat expensive determinis
 
 | Segment | Meaning | Example |
 |---------|---------|---------|
-| `platform_tail` | Opaque platform/runtime id | `sm120-cu130` |
+| `platform_tail` | Platform/runtime id; accelerator/runtime token grammar is owned by [accelerator_runtime_standard.md](accelerator_runtime_standard.md) | `sm120-cu130`, `xelp-ze`, `xelpg-ze` |
 | `os` | OS | `linux` / `windows` (canonical exact-key segment) |
 | `arch` | CPU arch | `x86_64` |
 | `PY` | Python ABI | `312` |

@@ -12,19 +12,29 @@ import (
 	"time"
 )
 
+// RuntimeCapability is one execution runtime available on a device. Name is
+// the canonical runtime family (cuda, rocm, ze, sycl, ...); Version is
+// optional and runtime-specific (for example "130", "102", "2026.2").
+type RuntimeCapability struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+}
+
 // Device is one accelerator visible to the host. Vendor/Kind/Accel are set by
 // vendor-specific probes; NVIDIA keeps "nvidia"/"cuda".
 type Device struct {
-	Index         int    `json:"index"`
-	Name          string `json:"name"`
-	Vendor        string `json:"vendor,omitempty"`
-	Kind          string `json:"kind,omitempty"`
-	Accel         string `json:"accel,omitempty"`
-	RuntimeTag    string `json:"-"`
-	UnifiedMemory bool   `json:"unified_memory,omitempty"`
-	MemoryTotal   int64  `json:"memory_total_bytes"`
-	MemoryUsed    int64  `json:"memory_used_bytes"`
-	MemoryFree    int64  `json:"memory_free_bytes"`
+	Index         int                 `json:"index"`
+	Name          string              `json:"name"`
+	Vendor        string              `json:"vendor,omitempty"`
+	Kind          string              `json:"kind,omitempty"`
+	Accel         string              `json:"accel,omitempty"`
+	RuntimeTag    string              `json:"-"`
+	FormFactor    string              `json:"form_factor,omitempty"` // integrated | discrete
+	UnifiedMemory bool                `json:"unified_memory,omitempty"`
+	Runtimes      []RuntimeCapability `json:"runtimes,omitempty"`
+	MemoryTotal   int64               `json:"memory_total_bytes"`
+	MemoryUsed    int64               `json:"memory_used_bytes"`
+	MemoryFree    int64               `json:"memory_free_bytes"`
 
 	UtilizationGPU    *int     `json:"utilization_gpu_pct,omitempty"`
 	UtilizationMemory *int     `json:"utilization_memory_pct,omitempty"`
@@ -47,6 +57,61 @@ type Device struct {
 	// nvmlHandle is the NVML device handle for the in-process fast path. It is
 	// invalidated whenever the static snapshot is refreshed.
 	nvmlHandle uintptr
+	// memoryAuthoritative marks devices whose memory fields come from the GPU
+	// runtime/driver itself (for example Intel WDDM shared-memory budget).
+	// Unified-memory host-pool filling must not overwrite them.
+	memoryAuthoritative bool
+}
+
+// RuntimeCapabilities returns the de-duplicated runtime capabilities across
+// devices, preserving discovery order.
+func RuntimeCapabilities(devices []Device) []RuntimeCapability {
+	seen := map[string]bool{}
+	var out []RuntimeCapability
+	add := func(c RuntimeCapability) {
+		if c.Name == "" {
+			return
+		}
+		key := strings.ToLower(c.Name) + "\x00" + c.Version
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, c)
+	}
+	for _, d := range devices {
+		if len(d.Runtimes) > 0 {
+			for _, c := range d.Runtimes {
+				add(c)
+			}
+			continue
+		}
+		switch {
+		case strings.EqualFold(d.Vendor, "nvidia") || strings.EqualFold(d.Kind, "cuda"):
+			add(RuntimeCapability{Name: "cuda", Version: strings.TrimSpace(d.RuntimeTag)})
+		case strings.EqualFold(d.Vendor, "amd") || strings.EqualFold(d.Kind, "rocm"):
+			add(RuntimeCapability{Name: "rocm", Version: strings.TrimSpace(d.RuntimeTag)})
+		case strings.EqualFold(d.Vendor, "intel"):
+			tag := strings.ToLower(strings.TrimSpace(d.RuntimeTag))
+			switch {
+			case tag == "" || tag == "ze" || (strings.HasPrefix(tag, "ze") && validRuntimeVersion(tag[2:])):
+				version := ""
+				if strings.HasPrefix(tag, "ze") && len(tag) > 2 {
+					version = tag[2:]
+				}
+				add(RuntimeCapability{Name: "ze", Version: version})
+			case tag == "sycl" || (strings.HasPrefix(tag, "sycl") && validRuntimeVersion(tag[4:])):
+				version := ""
+				if strings.HasPrefix(tag, "sycl") && len(tag) > 4 {
+					version = tag[4:]
+				}
+				add(RuntimeCapability{Name: "sycl", Version: version})
+			default:
+				add(RuntimeCapability{Name: tag})
+			}
+		}
+	}
+	return out
 }
 
 const queryFields = "index,name,memory.total,memory.used,memory.free,utilization.gpu,utilization.memory,temperature.gpu,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,driver_version,persistence_mode,compute_mode,compute_cap,uuid"
@@ -67,18 +132,12 @@ func Probe(ctx context.Context) ([]Device, error) {
 	return fillUnifiedMemory(devices), nil
 }
 
-// probeHostProcess probes through the nvidia-smi/AMD command-line tools. It is
-// the fallback when NVML is unavailable; callers normally use ProbeHost, which
-// caches static metadata and uses the in-process NVML fast path first.
+// probeHostProcess probes through the platform fallback path. Callers normally
+// use ProbeHost, which caches static metadata and uses the in-process NVML
+// fast path first; the fallback starts from OS-native adapter enumeration
+// where available and only probes detected vendors.
 func probeHostProcess(ctx context.Context) ([]Device, error) {
-	devices, err := Probe(ctx)
-	if err == nil {
-		return devices, nil
-	}
-	if devices, amdErr := ProbeAMD(ctx); amdErr == nil {
-		return devices, nil
-	}
-	return nil, err
+	return probeHostFallback(ctx)
 }
 
 // VisibilityEnv returns the vendor-specific device visibility environment used
@@ -89,6 +148,33 @@ func VisibilityEnv(vendor string, ids []string) []string {
 		return []string{"HIP_VISIBLE_DEVICES=" + joined, "ROCR_VISIBLE_DEVICES=" + joined}
 	}
 	return []string{"CUDA_VISIBLE_DEVICES=" + joined}
+}
+
+// VisibilityEnvForRuntime returns the runtime-owned device visibility
+// environment for an accelerator runtime token (for example ze, sycl20262).
+// The environment variable names belong to the runtime, not to the scheduler.
+func VisibilityEnvForRuntime(runtime string, ids []string) []string {
+	joined := strings.Join(ids, ",")
+	name := strings.ToLower(strings.TrimSpace(runtime))
+	switch {
+	case name == "ze" || (strings.HasPrefix(name, "ze") && validRuntimeVersion(name[2:])):
+		return []string{"ZE_AFFINITY_MASK=" + joined}
+	case name == "sycl" || (strings.HasPrefix(name, "sycl") && validRuntimeVersion(name[4:])):
+		return []string{"ONEAPI_DEVICE_SELECTOR=level_zero:" + joined}
+	}
+	return nil
+}
+
+func validRuntimeVersion(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, r := range v {
+		if (r < '0' || r > '9') && r != '.' {
+			return false
+		}
+	}
+	return !strings.HasPrefix(v, ".") && !strings.HasSuffix(v, ".") && !strings.Contains(v, "..")
 }
 
 // DriverVersion returns the installed NVIDIA driver version.
@@ -312,7 +398,7 @@ func fillUnifiedMemoryWith(devices []Device, mem MemorySnapshot) []Device {
 	out := make([]Device, len(devices))
 	copy(out, devices)
 	for i := range out {
-		if !out[i].UnifiedMemory {
+		if !out[i].UnifiedMemory || out[i].memoryAuthoritative {
 			continue
 		}
 		out[i].MemoryTotal = mem.Total

@@ -28,6 +28,7 @@ This directory holds the user, integrator, and maintainer docs. Start with the r
 | [environment.md](environment.md) | users | Environment variables the Go host reads, mirrors, cache paths |
 | [model_bundle_standard.md](model_bundle_standard.md) | integrators | Bundle ref syntax + end-user runtime flow |
 | [bundle_publish_standard.md](bundle_publish_standard.md) | bundle authors | **Authoritative** manifest, entry, `.so`, FlashHub layout |
+| [accelerator_runtime_standard.md](accelerator_runtime_standard.md) | bundle authors / contributors | **Authoritative** accelerator/runtime tokens, manifest compatibility, unified GPU snapshot, visibility contracts |
 | [app_manifest_standard.md](app_manifest_standard.md) | app authors / integrators | **Authoritative** FlashHub application manifest (v1): fields, install commands, default models (model ids) |
 | [bundle_execution_abi.md](bundle_execution_abi.md) | bundle authors | `entry.kind` backends, native process / `.so` contracts, conformance |
 | [bundle_serve_protocols.md](bundle_serve_protocols.md) | bundle authors | **Authoritative** OpenAI/Anthropic serve integration: capabilities, `ServeEngine`, endpoint I/O |
@@ -49,6 +50,7 @@ This directory holds the user, integrator, and maintainer docs. Start with the r
 | [architecture.md](architecture.md) | contributors | Runtime flow, local service stack, host vs bundle, caches, directory layout |
 | [module_layers.md](module_layers.md) | contributors | Host / infer / protocol ownership and the Go package map |
 | [plans/flashhub_download_reliability_plan.md](plans/flashhub_download_reliability_plan.md) | contributors | FlashHub Bundle validation, retries, temporary-file cleanup, and limitations |
+| [plans/intel_gpu_support_plan.md](plans/intel_gpu_support_plan.md) | contributors / maintainers | Native Windows Intel GPU support, unified GPU module and doctor restructuring |
 | [plans/windows_native_bundle_plan.md](plans/windows_native_bundle_plan.md) | contributors / bundle authors | Assessment and delivery plan for running Windows-native bundles with the Go CLI |
 | [bundle_builder_guide.md](bundle_builder_guide.md) | maintainers | Bundle build, multi-CUDA matrix release, FlashHub upload |
 | [runtime_matrix.md](runtime_matrix.md) | maintainers | SM × CUDA × Python release matrix |

@@ -36,7 +36,14 @@ type GpuInfo struct {
 	// Unified reports that this accelerator uses the host's shared memory pool
 	// instead of a dedicated VRAM segment (integrated SoCs/APUs).
 	Unified bool
+	// Runtimes are all execution runtime capabilities visible for this
+	// accelerator (for example Intel ze and sycl). It lets matching evaluate
+	// multiple runtimes on the same GPU instead of a single tag string.
+	Runtimes []gpu.RuntimeCapability
 }
+
+// RuntimeCapability is re-exported for callers matching manifest environments.
+type RuntimeCapability = gpu.RuntimeCapability
 
 // EnvKey is a parsed runtime environment key.
 type EnvKey struct {
@@ -51,6 +58,9 @@ type EnvKey struct {
 	// SM and CudaTag are kept for NVIDIA compatibility.
 	SM      string
 	CudaTag string
+	// Runtimes is the host capability set used by fallback matching. It is not
+	// part of the rendered environment key.
+	Runtimes []gpu.RuntimeCapability
 }
 
 // Name renders the catalog key.
@@ -103,6 +113,7 @@ func (e EnvKey) normalized() EnvKey {
 //	NVIDIA    sm{SM}-cu{CUDA}       e.g. sm120-cu130
 //	AMD       gfx{arch}-rocm{ver}   e.g. gfx1151-rocm102
 //	Iluvatar  ivcore{ver}-corex{ver}
+//	Intel     {arch}-{runtime}      e.g. xelp-ze, xelpg-ze, xe3-sycl20262
 //	CPU       cpu
 //
 // Unknown tokens stay empty so they never match an accelerator cell.
@@ -112,6 +123,20 @@ func parseAccelSegments(tail string) (vendor, accel, runtimeTag, sm, cuda string
 			continue
 		}
 		switch {
+		case gpu.IsIntelArchToken(part):
+			if vendor == "" {
+				vendor = "intel"
+			}
+			if accel == "" {
+				accel = part
+			}
+		case isIntelRuntimeToken(part):
+			if vendor == "" {
+				vendor = "intel"
+			}
+			if runtimeTag == "" {
+				runtimeTag = part
+			}
 		case strings.HasPrefix(part, "sm") && len(part) > 2:
 			sm = part[2:]
 			if vendor == "" {
@@ -173,11 +198,131 @@ func parseAccelSegments(tail string) (vendor, accel, runtimeTag, sm, cuda string
 			vendor = "nvidia"
 		case strings.Contains(lower, "amd") || strings.Contains(lower, "rocm") || strings.Contains(lower, "gfx"):
 			vendor = "amd"
+		case strings.Contains(lower, "intel") || strings.Contains(lower, "xel") || strings.Contains(lower, "sycl"):
+			vendor = "intel"
 		case strings.Contains(lower, "npu") || strings.Contains(lower, "ascend"):
 			vendor = "npu"
 		}
 	}
 	return vendor, accel, runtimeTag, sm, cuda
+}
+
+// isIntelRuntimeToken recognizes Intel runtime family tokens with an optional
+// version suffix: ze, ze1, sycl, sycl20262, sycl2026.2.
+func isIntelRuntimeToken(part string) bool {
+	if part == "ze" {
+		return true
+	}
+	if strings.HasPrefix(part, "ze") && len(part) > 2 && validVersionSuffix(part[2:]) {
+		return true
+	}
+	if part == "sycl" {
+		return true
+	}
+	if strings.HasPrefix(part, "sycl") && len(part) > 4 {
+		return validVersionSuffix(part[4:])
+	}
+	return false
+}
+
+func digitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func validVersionSuffix(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && r != '.' {
+			return false
+		}
+	}
+	if strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") || strings.Contains(s, "..") {
+		return false
+	}
+	return true
+}
+
+// normalizeRuntimeVersion turns dotted or compact version tags into
+// comparable components (for example "2026.2" and "20262" both become
+// [2026, 2] only when the format is unambiguous; dotted versions are split on
+// '.', compact numeric tags split at the first dotted component if longer).
+func compareVersions(have, want string) (int, bool) {
+	have = strings.TrimSpace(strings.ToLower(have))
+	want = strings.TrimSpace(strings.ToLower(want))
+	normalizePair := func(a, b string) (string, string) {
+		if strings.Contains(a, ".") && !strings.Contains(b, ".") && digitsOnly(b) {
+			first := a
+			if idx := strings.IndexByte(a, '.'); idx >= 0 {
+				first = a[:idx]
+			}
+			if len(b) > len(first) {
+				b = first + "." + b[len(first):]
+			}
+		} else if !strings.Contains(a, ".") && digitsOnly(a) && strings.Contains(b, ".") {
+			first := b
+			if idx := strings.IndexByte(b, '.'); idx >= 0 {
+				first = b[:idx]
+			}
+			if len(a) > len(first) {
+				a = first + "." + a[len(first):]
+			}
+		}
+		return a, b
+	}
+	have, want = normalizePair(have, want)
+	parse := func(v string) ([]int, bool) {
+		if v == "" {
+			return nil, false
+		}
+		parts := strings.Split(v, ".")
+		out := make([]int, 0, len(parts))
+		for _, p := range parts {
+			if p == "" || !digitsOnly(p) {
+				return nil, false
+			}
+			n, err := strconv.Atoi(p)
+			if err != nil {
+				return nil, false
+			}
+			out = append(out, n)
+		}
+		return out, true
+	}
+	a, okA := parse(have)
+	b, okB := parse(want)
+	if !okA || !okB {
+		return 0, false
+	}
+	max := len(a)
+	if len(b) > max {
+		max = len(b)
+	}
+	for i := 0; i < max; i++ {
+		var av, bv int
+		if i < len(a) {
+			av = a[i]
+		}
+		if i < len(b) {
+			bv = b[i]
+		}
+		if av < bv {
+			return -1, true
+		}
+		if av > bv {
+			return 1, true
+		}
+	}
+	return 0, true
 }
 
 var pySuffixRe = regexp.MustCompile(`^py(3\d{2})$`)
@@ -257,10 +402,105 @@ func gpuInfoFromDevices(ctx context.Context, devices []gpu.Device) *GpuInfo {
 				GPUName:    d.Name,
 				Driver:     d.DriverVersion,
 				Unified:    d.UnifiedMemory,
+				Runtimes:   runtimesForDevice(d, "rocm"),
+			}
+		}
+	}
+	for _, d := range devices {
+		vendor := strings.ToLower(strings.TrimSpace(d.Vendor))
+		kind := strings.ToLower(strings.TrimSpace(d.Kind))
+		if vendor == "intel" || kind == "ze" || kind == "xpu" {
+			caps := runtimesForDevice(d, "ze")
+			primary := primaryIntelRuntime(caps, d.RuntimeTag)
+			return &GpuInfo{
+				Vendor:     "intel",
+				Kind:       kindOr(kind, "ze"),
+				Accel:      strings.TrimSpace(d.Accel),
+				RuntimeTag: primary,
+				OSName:     strings.ToLower(runtime.GOOS),
+				Arch:       normalizeArch(runtime.GOARCH),
+				GPUName:    d.Name,
+				Driver:     d.DriverVersion,
+				Unified:    d.UnifiedMemory,
+				Runtimes:   caps,
 			}
 		}
 	}
 	return nil
+}
+
+func kindOr(kind, fallback string) string {
+	if strings.TrimSpace(kind) == "" {
+		return fallback
+	}
+	return kind
+}
+
+func runtimesForDevice(d gpu.Device, fallbackKind string) []RuntimeCapability {
+	if len(d.Runtimes) > 0 {
+		return append([]RuntimeCapability(nil), d.Runtimes...)
+	}
+	tag := strings.TrimSpace(d.RuntimeTag)
+	if tag == "" {
+		return nil
+	}
+	if fallbackKind == "ze" || strings.EqualFold(d.Vendor, "intel") {
+		name, version := splitIntelRuntimeToken(tag)
+		if name != "" {
+			return []RuntimeCapability{{Name: name, Version: version}}
+		}
+		return nil
+	}
+	return []RuntimeCapability{{Name: fallbackKind, Version: tag}}
+}
+
+func primaryIntelRuntime(caps []RuntimeCapability, fallback string) string {
+	for _, name := range []string{"ze", "sycl"} {
+		for _, c := range caps {
+			if strings.EqualFold(c.Name, name) {
+				return strings.ToLower(strings.TrimSpace(c.Name))
+			}
+		}
+	}
+	if len(caps) > 0 {
+		return strings.ToLower(strings.TrimSpace(caps[0].Name))
+	}
+	return strings.TrimSpace(fallback)
+}
+
+// RuntimeCapabilities returns the host runtime capability set for an
+// accelerator identity, or nil when none were detected.
+func RuntimeCapabilities(info *GpuInfo) []RuntimeCapability {
+	if info == nil {
+		return nil
+	}
+	if len(info.Runtimes) > 0 {
+		return append([]RuntimeCapability(nil), info.Runtimes...)
+	}
+	if info.RuntimeTag == "" {
+		return nil
+	}
+	vendor := strings.ToLower(strings.TrimSpace(info.Vendor))
+	if vendor == "intel" {
+		name, version := splitIntelRuntimeToken(info.RuntimeTag)
+		if name == "" {
+			return nil
+		}
+		return []RuntimeCapability{{Name: name, Version: version}}
+	}
+	kind := strings.ToLower(strings.TrimSpace(info.Kind))
+	if kind == "" {
+		switch vendor {
+		case "nvidia":
+			kind = "cuda"
+		case "amd":
+			kind = "rocm"
+		}
+	}
+	if kind == "" {
+		return nil
+	}
+	return []RuntimeCapability{{Name: kind, Version: strings.TrimSpace(info.RuntimeTag)}}
 }
 
 func nvidiaGpuInfo(ctx context.Context, d gpu.Device) *GpuInfo {
@@ -309,6 +549,7 @@ func nvidiaGpuInfo(ctx context.Context, d gpu.Device) *GpuInfo {
 		Driver:     strings.TrimSpace(d.DriverVersion),
 		GPUName:    strings.TrimSpace(d.Name),
 		Unified:    d.UnifiedMemory,
+		Runtimes:   []RuntimeCapability{{Name: "cuda", Version: cuda}},
 	}
 }
 
@@ -317,10 +558,7 @@ func VariantDirName(gpu *GpuInfo, pythonABI string) string {
 	if gpu == nil {
 		return HostEnvKey(nil, pythonABI)
 	}
-	if strings.EqualFold(gpu.Vendor, "amd") {
-		return HostEnvKeyForAccel("amd", gpu.Accel, gpu.RuntimeTag, gpu.OSName, gpu.Arch, pythonABI)
-	}
-	return HostEnvKeyForOS(gpu.SM, gpu.CudaTag, gpu.OSName, gpu.Arch, pythonABI)
+	return HostEnvKeyForInfoTarget(gpu, gpu.OSName, gpu.Arch, pythonABI)
 }
 
 // HostEnvKey builds the host env key, including a CPU key when no GPU is
@@ -388,6 +626,13 @@ func HostEnvKeyForAccel(vendor, accel, runtimeTag, osName, goarch, pythonABI str
 				tail += "-corex" + runtimeTag
 			}
 		}
+	case "intel":
+		if accel != "" {
+			tail = accel
+			if runtimeTag != "" {
+				tail += "-" + runtimeTag
+			}
+		}
 	}
 	if tail == "" {
 		vendor, accel, runtimeTag = "cpu", "", ""
@@ -410,10 +655,79 @@ func HostEnvKeyForInfo(info *GpuInfo, pythonABI string) string {
 	if info == nil {
 		return HostEnvKey(nil, pythonABI)
 	}
-	if strings.EqualFold(info.Vendor, "amd") {
-		return HostEnvKeyForAccel("amd", info.Accel, info.RuntimeTag, info.OSName, info.Arch, pythonABI)
+	return HostEnvKeyForInfoTarget(info, info.OSName, info.Arch, pythonABI)
+}
+
+// HostEnvKeyForInfoTarget renders the accelerator key for an explicit target
+// OS/arch (for example Windows supplying facts for its WSL Linux runtime).
+// Callers never switch on vendor to build environment keys themselves.
+func HostEnvKeyForInfoTarget(info *GpuInfo, osName, goarch, pythonABI string) string {
+	if info == nil {
+		return HostEnvKeyForOS("", "", osName, goarch, pythonABI)
 	}
-	return HostEnvKeyForOS(info.SM, info.CudaTag, info.OSName, info.Arch, pythonABI)
+	switch strings.ToLower(strings.TrimSpace(info.Vendor)) {
+	case "amd", "intel":
+		return HostEnvKeyForAccel(strings.ToLower(strings.TrimSpace(info.Vendor)), info.Accel, info.RuntimeTag, osName, goarch, pythonABI)
+	}
+	return HostEnvKeyForOS(info.SM, info.CudaTag, osName, goarch, pythonABI)
+}
+
+// DeviceEnvKeys returns candidate host environment keys for one device's
+// vendor-neutral fields and runtime capability set, in priority order. It is
+// the shared key-generation interface for server inventory and manifest
+// matching; callers do not need vendor-specific key branches.
+func DeviceEnvKeys(vendor, accel, runtimeTag, computeCap, cudaTag string, runtimes []RuntimeCapability, osName, goarch, pythonABI string) []string {
+	vendor = strings.ToLower(strings.TrimSpace(vendor))
+	accel = strings.TrimSpace(accel)
+	runtimeTag = strings.TrimSpace(runtimeTag)
+	switch vendor {
+	case "amd":
+		if accel == "" {
+			return nil
+		}
+		tag := runtimeTag
+		if tag == "" || strings.EqualFold(tag, "rocm") {
+			for _, cap := range runtimes {
+				if strings.EqualFold(strings.TrimSpace(cap.Name), "rocm") && strings.TrimSpace(cap.Version) != "" {
+					tag = strings.TrimSpace(cap.Version)
+					break
+				}
+			}
+		}
+		tag = strings.TrimPrefix(strings.TrimPrefix(tag, "rocm"), "ROCm")
+		if tag == "" {
+			return nil
+		}
+		return []string{HostEnvKeyForAccel("amd", accel, tag, osName, goarch, pythonABI)}
+	case "intel":
+		if accel == "" {
+			return nil
+		}
+		caps := runtimes
+		if len(caps) == 0 && runtimeTag != "" {
+			name, version := splitIntelRuntimeToken(runtimeTag)
+			if name != "" {
+				caps = []RuntimeCapability{{Name: name, Version: version}}
+			}
+		}
+		seen := map[string]bool{}
+		var keys []string
+		for _, cap := range caps {
+			token := strings.ToLower(strings.TrimSpace(cap.Name))
+			if token == "" || seen[token] {
+				continue
+			}
+			seen[token] = true
+			keys = append(keys, HostEnvKeyForAccel("intel", accel, token, osName, goarch, pythonABI))
+		}
+		return keys
+	default:
+		sm := strings.ReplaceAll(strings.TrimSpace(computeCap), ".", "")
+		if sm == "" {
+			return nil
+		}
+		return []string{HostEnvKeyForOS(sm, cudaTag, osName, goarch, pythonABI)}
+	}
 }
 
 // RuntimeCudaTag returns the CUDA tag for an environment key without manifest
@@ -609,7 +923,7 @@ func resolveEnvironmentLoose(keys []string, host EnvKey, defaultKey string) (str
 		if host.Vendor != "" && host.Vendor != "cpu" && artifact.Accel != host.Accel {
 			continue
 		}
-		if !runtimeCompatible(artifact.RuntimeTag, host.RuntimeTag) {
+		if !runtimeCompatibleFor(artifact.Vendor, artifact.RuntimeTag, host.RuntimeTag) {
 			tooNew = append(tooNew, key)
 			continue
 		}
@@ -636,8 +950,11 @@ func resolveEnvironmentLoose(keys []string, host EnvKey, defaultKey string) (str
 	if len(tooNew) > 0 {
 		sort.Strings(tooNew)
 		label, hostTag := "NVIDIA driver", host.RuntimeTag
-		if host.Vendor == "amd" {
+		switch host.Vendor {
+		case "amd":
 			label = "ROCm runtime"
+		case "intel":
+			label = "Intel runtime"
 		}
 		return "", fmt.Errorf(
 			"bundle runtime requires a newer %s (host %s %s, cells: %s)",
@@ -650,8 +967,30 @@ func resolveEnvironmentLoose(keys []string, host EnvKey, defaultKey string) (str
 // given runtime tag. Tags are "<major><minor>" (CUDA 124/128/130, ROCm 63/102),
 // so a numeric comparison works; newer cells need a newer runtime.
 func runtimeCompatible(cell, host string) bool {
+	return runtimeCompatibleFor("", cell, host)
+}
+
+func runtimeCompatibleFor(vendor, cell, host string) bool {
 	cell = strings.TrimSpace(cell)
 	host = strings.TrimSpace(host)
+	if strings.EqualFold(vendor, "intel") {
+		cellName, cellVer := splitIntelRuntimeToken(cell)
+		hostName, hostVer := splitIntelRuntimeToken(host)
+		if cellName == "" || hostName == "" {
+			return true
+		}
+		if cellName != hostName {
+			return false
+		}
+		if cellVer == "" {
+			return true
+		}
+		if hostVer == "" {
+			return false
+		}
+		cmp, ok := compareVersions(hostVer, cellVer)
+		return !ok || cmp >= 0
+	}
 	if cell == "" || host == "" {
 		return true
 	}
@@ -698,8 +1037,16 @@ func matchHost(match map[string]any, host EnvKey) bool {
 			if !matchString(raw, host.Accel) {
 				return false
 			}
-		case "rocm", "runtime":
+		case "rocm":
 			if !matchString(raw, host.RuntimeTag) {
+				return false
+			}
+		case "runtime":
+			if !matchRuntime(raw, host) {
+				return false
+			}
+		case "runtime_min":
+			if !matchRuntimeMin(raw, match, host) {
 				return false
 			}
 		default:
@@ -707,6 +1054,108 @@ func matchHost(match map[string]any, host EnvKey) bool {
 		}
 	}
 	return true
+}
+
+// hostRuntimeCapabilities returns the technical runtime capability set for
+// manifest matching. Intel hosts may expose multiple runtimes; legacy hosts
+// derive one capability from the key's vendor/runtime segment.
+func hostRuntimeCapabilities(host EnvKey) []RuntimeCapability {
+	if len(host.Runtimes) > 0 {
+		return host.Runtimes
+	}
+	vendor := strings.ToLower(strings.TrimSpace(host.Vendor))
+	tag := strings.TrimSpace(host.RuntimeTag)
+	if vendor == "intel" && tag != "" {
+		name, version := splitIntelRuntimeToken(tag)
+		return []RuntimeCapability{{Name: name, Version: version}}
+	}
+	if tag != "" {
+		switch vendor {
+		case "nvidia":
+			return []RuntimeCapability{{Name: "cuda", Version: tag}}
+		case "amd":
+			return []RuntimeCapability{{Name: "rocm", Version: tag}}
+		default:
+			return []RuntimeCapability{{Name: tag}}
+		}
+	}
+	return nil
+}
+
+func splitIntelRuntimeToken(tag string) (name, version string) {
+	lower := strings.ToLower(strings.TrimSpace(tag))
+	switch {
+	case lower == "ze":
+		return "ze", ""
+	case strings.HasPrefix(lower, "ze") && len(lower) > 2 && validVersionSuffix(lower[2:]):
+		return "ze", lower[2:]
+	case lower == "sycl":
+		return "sycl", ""
+	case strings.HasPrefix(lower, "sycl") && len(lower) > 4 && validVersionSuffix(lower[4:]):
+		return "sycl", lower[4:]
+	}
+	return lower, ""
+}
+
+func matchRuntime(raw any, host EnvKey) bool {
+	caps := hostRuntimeCapabilities(host)
+	for _, rawWant := range matchStringValues(raw) {
+		want := strings.ToLower(strings.TrimSpace(rawWant))
+		for _, cap := range caps {
+			name := strings.ToLower(strings.TrimSpace(cap.Name))
+			if want == name || want == name+strings.ToLower(strings.TrimSpace(cap.Version)) {
+				return true
+			}
+		}
+		if isIntelRuntimeToken(want) {
+			wantName, wantVer := splitIntelRuntimeToken(want)
+			for _, cap := range caps {
+				if !strings.EqualFold(strings.TrimSpace(cap.Name), wantName) {
+					continue
+				}
+				if wantVer == "" {
+					return true
+				}
+				if cmp, ok := compareVersions(cap.Version, wantVer); ok && cmp >= 0 {
+					return true
+				}
+			}
+		}
+		if want == strings.ToLower(strings.TrimSpace(host.RuntimeTag)) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchRuntimeMin(raw any, match map[string]any, host EnvKey) bool {
+	want, ok := raw.(string)
+	if !ok || strings.TrimSpace(want) == "" {
+		return false
+	}
+	allowed := map[string]bool{}
+	if runtimeRaw, ok := match["runtime"]; ok {
+		for _, value := range matchStringValues(runtimeRaw) {
+			name, _ := splitIntelRuntimeToken(value)
+			if name == "" {
+				name = strings.ToLower(strings.TrimSpace(value))
+			}
+			allowed[strings.ToLower(name)] = true
+		}
+	}
+	caps := hostRuntimeCapabilities(host)
+	for _, cap := range caps {
+		if len(allowed) > 0 && !allowed[strings.ToLower(strings.TrimSpace(cap.Name))] {
+			continue
+		}
+		if strings.TrimSpace(cap.Version) == "" {
+			continue
+		}
+		if cmp, ok := compareVersions(cap.Version, want); ok && cmp >= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func matchString(raw any, got string, aliases ...string) bool {
@@ -834,7 +1283,9 @@ func ScoreEnvKeyMatch(artifact, host EnvKey) int {
 		if artifact.RuntimeTag == host.RuntimeTag {
 			score += 5
 		} else if runtimeFamily(artifact.Vendor, artifact.RuntimeTag) == runtimeFamily(host.Vendor, host.RuntimeTag) {
-			score += 3
+			if runtimeCompatibleFor(artifact.Vendor, artifact.RuntimeTag, host.RuntimeTag) {
+				score += 3
+			}
 		}
 	}
 	return score
@@ -855,6 +1306,9 @@ func TorchIndexForTag(tag string) string {
 // a dotted index in python_dependencies instead; see docs/runtime_matrix.md.
 func TorchIndexForRuntime(vendor, tag string) string {
 	tag = strings.TrimSpace(tag)
+	if strings.EqualFold(vendor, "intel") {
+		return "xpu"
+	}
 	if strings.EqualFold(vendor, "amd") {
 		if tag == "" {
 			return ""
@@ -872,6 +1326,10 @@ func TorchIndexForRuntime(vendor, tag string) string {
 
 func runtimeFamily(vendor, tag string) string {
 	tag = strings.TrimSpace(tag)
+	if strings.EqualFold(vendor, "intel") {
+		name, _ := splitIntelRuntimeToken(tag)
+		return name
+	}
 	if strings.EqualFold(vendor, "amd") {
 		if strings.HasPrefix(tag, "10") {
 			return "10"

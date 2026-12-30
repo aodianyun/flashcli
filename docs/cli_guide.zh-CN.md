@@ -21,7 +21,7 @@
 | `flashcli models show [ref]` | 显示缓存 bundle、运行时环境、路径和运行时缓存统计；不带 ref 时列出缓存 bundle。 |
 | `flashcli cache clean` | 删除共享缓存（下载缓存、基础 Python、uv/m314dl）。模型数据用 `bundle clean`；其它设备的模型缓存由 flashserver/API 清理。`--yes`。 |
 | `flashcli cache prune` | 清理未使用的 uv 缓存项。 |
-| `flashcli doctor` | 探测主机能力与 accelerator env-key，并返回完整用户 home 和 FlashCLI 数据目录作为路径显示锚点。`--json`、`--python-abi`。 |
+| `flashcli doctor` | 探测主机能力与 accelerator env-key，按 host/accelerator/checks/warnings/tools/mirror 分组输出；只探测适用于当前主机厂商的检查项，并返回完整用户 home 和 FlashCLI 数据目录作为路径显示锚点。`--verbose` 展开探测细节，`--json` 输出结构化结果，`--python-abi` 覆盖 ABI 后缀。 |
 | `flashcli du` | 显示 bundles、models、runtimes、caches 的唯一磁盘占用，并显示信息性 `runtime_cache` 汇总（已包含在 `models` 中）。 |
 | `flashcli upgrade` | 用 release 二进制替换独立 CLI，同时替换自身安装目录中的 `flashcli_bundle-*.whl`；旧 release 没有 wheel 时回退二进制 + `install.env`。`--check`、`--version`、`--base-url`、`--url`、`--sha256`、`--target`、`--insecure`。 |
 | `flashcli uninstall` | 卸载独立 CLI（程序、wheel、安装标记、PATH 项/软链接），保留模型、bundle、runtime 等数据。默认交互确认；脚本用 `-y`/`--yes` 跳过。 |

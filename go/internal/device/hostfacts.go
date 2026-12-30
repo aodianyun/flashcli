@@ -28,13 +28,10 @@ func hostFacts(ctx context.Context, targetOS, targetArch string) Facts {
 	devices, err := gpu.ProbeHost(ctx)
 	if err == nil {
 		if info := preflight.GPUInfoFromDevices(devices); info != nil {
-			switch {
-			case targetOS == "" || targetArch == "":
+			if targetOS == "" || targetArch == "" {
 				facts.GPUModel = preflight.HostEnvKeyForInfo(info, "")
-			case strings.EqualFold(info.Vendor, "amd"):
-				facts.GPUModel = preflight.HostEnvKeyForAccel("amd", info.Accel, info.RuntimeTag, targetOS, targetArch, "")
-			default:
-				facts.GPUModel = preflight.HostEnvKeyForOS(info.SM, info.CudaTag, targetOS, targetArch, "")
+			} else {
+				facts.GPUModel = preflight.HostEnvKeyForInfoTarget(info, targetOS, targetArch, "")
 			}
 			if info.Vendor == "amd" || info.Unified {
 				facts.Integrated = true

@@ -89,51 +89,41 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 			out["gpu_error"] = err.Error()
 		}
 	}
-	amdDevice := false
-	for _, d := range devices {
-		if strings.EqualFold(d.Vendor, "amd") || strings.EqualFold(d.Kind, "rocm") {
-			amdDevice = true
-			out["vendor"] = "amd"
-			out["accel"] = d.Accel
-			out["runtime_tag"] = d.RuntimeTag
-			out["gfx"] = d.Accel
-			if d.RuntimeTag != "" {
-				out["rocm_tag"] = "rocm" + d.RuntimeTag
-			}
-			break
-		}
-	}
 	var info *preflight.GpuInfo
-	if !amdDevice {
+	if len(devices) == 0 || hasNvidiaDevice(devices) {
 		info = s.gpuStaticInfo()
-		if info != nil {
-			out["vendor"] = info.Vendor
-			out["accel"] = info.Accel
-			out["runtime_tag"] = info.RuntimeTag
-			if info.Vendor == "nvidia" {
-				out["sm"] = info.SM
-				out["cuda_tag"] = "cu" + info.CudaTag
-				if info.TorchIndex != "" {
-					out["torch_index"] = info.TorchIndex
-				}
-			}
-		}
 	}
-	if !amdDevice && (info == nil || info.Vendor == "nvidia") {
-		driver := ""
-		for _, d := range devices {
-			if strings.EqualFold(d.Vendor, "nvidia") && d.DriverVersion != "" {
-				driver = d.DriverVersion
-				break
+	if info == nil && len(devices) > 0 {
+		info = preflight.GPUInfoFromDevices(devices)
+	}
+	if info != nil {
+		out["vendor"] = info.Vendor
+		out["accel"] = info.Accel
+		out["runtime_tag"] = info.RuntimeTag
+		if len(info.Runtimes) > 0 {
+			out["runtimes"] = info.Runtimes
+		}
+		switch strings.ToLower(strings.TrimSpace(info.Vendor)) {
+		case "nvidia":
+			out["sm"] = info.SM
+			out["cuda_tag"] = "cu" + info.CudaTag
+			if info.TorchIndex != "" {
+				out["torch_index"] = info.TorchIndex
+			}
+		case "amd":
+			out["gfx"] = info.Accel
+			if info.RuntimeTag != "" {
+				out["rocm_tag"] = "rocm" + info.RuntimeTag
+			}
+		case "intel":
+			if info.TorchIndex != "" {
+				out["torch_index"] = info.TorchIndex
 			}
 		}
-		if driver == "" && info != nil {
-			driver = info.Driver
+		if info.Driver != "" {
+			out["driver_version"] = info.Driver
 		}
-		if driver != "" {
-			out["driver_version"] = driver
-		}
-		if info != nil && info.CUDARaw != "" {
+		if info.CUDARaw != "" {
 			out["cuda_version"] = info.CUDARaw
 		}
 	}

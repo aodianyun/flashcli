@@ -149,7 +149,7 @@ func modelsEnvBlock(out interface{ Write([]byte) (int, error) }, m *manifest.Man
 		}
 	}
 	keys := m.EnvironmentKeys()
-	match, _ := m.ResolveEnvKey(hostKey)
+	match, _ := m.ResolveEnvKey(hostKey, preflight.RuntimeCapabilities(gpu)...)
 	fmt.Fprintf(out, "  supported (%d):\n", len(keys))
 	for _, k := range keys {
 		mark := ""

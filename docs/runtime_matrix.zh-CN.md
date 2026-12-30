@@ -29,6 +29,10 @@ AMD cell 使用 `gfx{arch}-rocm{major}{minor}-{os}-{arch}-py{PY}` 格式（例�
 
 打包辅助：`flashcli doctor --json --python-abi <abi>` 会输出检测到的 `vendor`/`accel`/`runtime_tag` 和精确的 `env_key`（例如 `gfx1151-rocm102-linux-x86_64-py312`）。构建和运行时统一使用该字符串作为 runtime cell key。`pack_bundle.sh --env-key-from-host`（以及 `release_bundle.sh --env-key-from-host`）会用 bundle 的 `python_abi` 调用同一个命令；`flashcli` 不在 `PATH` 时设置 `FLASHCLI_BIN`。
 
+### Intel 单元
+
+Intel cell 遵循 [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md)：`<arch>-<runtime>-{os}-{arch}-py{PY}`，例如 `xelp-ze-windows-x86_64-py312`、`xelpg-ze-windows-x86_64-py312`、`xe3-sycl-linux-x86_64-py312`。架构与运行时 token 来自集中注册表（`xelp`、`xelpg`、`xehpg`、`xehpc`、`xe2lpg`、`xe2hpg`、`xe3`；`ze`、`sycl`）。第一版 GPU 探测仅支持 Windows 原生（DXGI + Level Zero + WDDM 计数器）；Windows+WSL 与原生 Linux 为后续项，OS 段仍为 `linux`。跨架构兼容必须通过 `match.accel` 列表显式声明，主机 runtime 能力集合驱动 `match.runtime`/`runtime_min`。
+
 ## 发布目录布局（`dist/`）
 
 构建完成后 `pack_bundle.sh` 产出：

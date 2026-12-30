@@ -85,6 +85,29 @@ func (m *Monitor) staticSnapshot(ctx context.Context) ([]Device, error) {
 	return next, nil
 }
 
+// Snapshot is the unified accelerator view consumed by preflight, doctor,
+// server inventory, and scheduler placement. Devices carry vendor/runtime
+// neutral fields plus optional telemetry; HostMemory is the host RAM view for
+// CPU placement. Runtimes is aggregated from device runtime capabilities.
+type Snapshot struct {
+	Devices    []Device
+	HostMemory MemorySnapshot
+	Runtimes   []RuntimeCapability
+}
+
+// Snapshot returns the unified accelerator snapshot.
+func (m *Monitor) Snapshot(ctx context.Context) (Snapshot, error) {
+	devices, err := m.Devices(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{
+		Devices:    devices,
+		HostMemory: HostMemory(),
+		Runtimes:   RuntimeCapabilities(devices),
+	}, nil
+}
+
 // Devices returns the accelerator inventory. Dynamic fields come from a fresh
 // query on every call; only static metadata is cached. Unified-memory devices
 // always reflect a fresh shared host memory snapshot.
@@ -126,7 +149,7 @@ func (m *Monitor) Devices(ctx context.Context) ([]Device, error) {
 
 func (m *Monitor) applySharedMemory(devices []Device) []Device {
 	for _, d := range devices {
-		if !d.UnifiedMemory {
+		if !d.UnifiedMemory || d.memoryAuthoritative {
 			continue
 		}
 		var mem MemorySnapshot
@@ -141,9 +164,14 @@ func (m *Monitor) applySharedMemory(devices []Device) []Device {
 }
 
 // ProbeHost probes the accelerator visible to the host. It prefers NVML for
-// NVIDIA, then the nvidia-smi process fallback, and AMD on native Linux.
+// NVIDIA, then the OS-native process fallbacks (nvidia-smi, AMD, Intel).
 func ProbeHost(ctx context.Context) ([]Device, error) {
 	return defaultMonitor.Devices(ctx)
+}
+
+// ProbeSnapshot returns the unified accelerator snapshot.
+func ProbeSnapshot(ctx context.Context) (Snapshot, error) {
+	return defaultMonitor.Snapshot(ctx)
 }
 
 var defaultMonitor = NewMonitor()
