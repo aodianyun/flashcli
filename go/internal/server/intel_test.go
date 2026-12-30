@@ -138,6 +138,30 @@ func TestPlanLockedIntelSyclVisibility(t *testing.T) {
 	}
 }
 
+func TestPlanLockedIntelWSLMultiRuntimeSycl(t *testing.T) {
+	envKey := preflight.HostEnvKeyForAccel("intel", "xelp", "sycl", "linux", "amd64", "312")
+	m := intelPlacementManifest(t, envKey, map[string]any{
+		"vendor": "intel", "accel": "xelp", "runtime": "sycl",
+		"os": "linux", "arch": "x86_64", "python_abi": "312",
+	}, map[string]any{"min_vram_mib": 4096})
+	inv := inventoryFromFor([]gpu.Device{{
+		Index: 0, Name: "Intel(R) UHD Graphics 730", Vendor: "intel", Kind: "ze",
+		Accel: "xelp", RuntimeTag: "ze", FormFactor: "integrated", UnifiedMemory: true,
+		Runtimes:    []gpu.RuntimeCapability{{Name: "ze"}, {Name: "sycl", Version: "2026.3.1"}},
+		MemoryTotal: 8 << 30, MemoryFree: 8 << 30,
+	}}, "", "linux", "amd64")
+	inv.Vendor, inv.Accel, inv.RuntimeTag = "intel", "xelp", "ze"
+	inv.Runtimes = []gpu.RuntimeCapability{{Name: "ze"}, {Name: "sycl", Version: "2026.3.1"}}
+	s := &Scheduler{opts: SchedulerOptions{VRAMHeadroomMiB: 512}}
+	plan, err := s.planLocked("intel/demo:1.0.0", BundleInfo{Manifest: m}, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Env) != 1 || plan.Env[0] != "ONEAPI_DEVICE_SELECTOR=level_zero:0" {
+		t.Fatalf("wsl intel sycl visibility = %v", plan.Env)
+	}
+}
+
 func TestDevicesEndpointIntel(t *testing.T) {
 	s := &Server{
 		HostOS: "windows", HostArch: "amd64",

@@ -18,10 +18,12 @@ The two flavors have separate installer identities and cannot coexist; the other
 The progress/WSL details below apply only when `flashcli-desktop-setup-windows-wsl-amd64.exe` (or `--backend wsl`) is used.
 
 ```text
-[1/8] check/enable WSL2  → [2/8] register the distro → [3/8] enable systemd
-[4/8] install Linux payload → [5/8] config + unit → [6/8] start service
-[7/8] logon task + firewall rule → [8/8] wait for /health
+[1/9] check/enable WSL2  → [2/9] register the distro → [3/9] enable systemd
+[4/9] install Linux payload → [5/9] configure Intel GPU runtime → [6/9] config + unit
+[7/9] start service → [8/9] logon task + firewall rule → [9/9] wait for /health
 ```
+
+When Windows exposes an Intel GPU, step 5 makes the FlashServer-owned WSL distribution ready for Intel execution: it verifies `/dev/dxg` and `/usr/lib/wsl/lib/libdxcore.so`, installs the Intel GPU compute runtime (`intel-gpu-compute`) and the oneAPI SYCL runtime/probe (`intel-oneapi-compiler-dpcpp-cpp-runtime` plus the matching `intel-oneapi-compiler-shared-common-<version>`) from Intel's Ubuntu repositories, and verifies `libze_loader.so.1` plus a `sycl-ls` Level Zero GPU before continuing. The step is idempotent on repair/upgrade, requires network access and an up-to-date Windows Intel graphics driver/WSL, and never modifies a WSL distribution not owned by FlashServer. Missing bridge or failed verification fails the install instead of leaving an incomplete environment.
 
 A ready WSL runtime is reused without installing or upgrading it. If WSL is not usable, Setup verifies that it is running as the interactive target user and checks the Microsoft App Installer package, the `winget.exe` signature, and the required WinGet options before installing the official WSL package from the Microsoft Store. If WinGet cannot be safely started, Setup rechecks WSL state before using the supported WSL CLI compatibility path. Once WinGet has started, a timeout, nonzero exit, or uncertain package/runtime check is saved as an unresolved install; Setup will not start a second installer until the Store operation and WSL state have been checked.
 
@@ -30,6 +32,7 @@ The interactive target-user check means Setup must run from that user's desktop 
 WSL2 Windows features are queried separately with bounded PowerShell commands, retries, and a read-only DISM fallback. Setup enables only features confirmed disabled. A pending change requires a Windows restart and another installer run; if feature state remains unknown, Setup stops without starting an installer.
 
 - Exit code **3** means Windows must restart; run the installer again afterwards. Re-running is idempotent and repairs the install without duplicating services.
+- If `[5/9] configure Intel GPU runtime` fails, check that the Windows Intel graphics driver and WSL are current (`/dev/dxg` and `/usr/lib/wsl/lib/libdxcore.so` must exist inside the dedicated distro), confirm the host can reach Intel's Ubuntu/oneAPI repositories, inspect `%LOCALAPPDATA%\flashcli-desktop\logs\setup.log`, and rerun Setup/repair; the step is idempotent and only targets the FlashServer-owned distribution. Provisioning is performed by Setup and is not controlled by `FLASHCLI_AUTO_INSTALL_SYSTEM`.
 - If Windows reserves `8790` (Hyper-V/WinNAT), setup picks the next free port and records the URL in `%LOCALAPPDATA%\flashcli-desktop\api-url.txt`; the client and installer read that file. The served `/docs` page uses its own static server URL.
 - New installs import the distro as `flashserver_ubuntu`. An existing legacy `Ubuntu` is reused only when the recorded FlashServer distro marker or the legacy keepalive task identifies it and its WSL2 Guest probe succeeds. Its actual registered BasePath is kept. The active name is recorded in `%LOCALAPPDATA%\flashcli-desktop\distro.txt`.
 - New installs enable domestic mirrors and add the `FlashServer models` firewall rule (Private/Domain, all TCP by default).
@@ -105,7 +108,7 @@ The desktop UI also needs a display server; use a desktop VM or `xvfb-run` for h
 | `--allow-global-wsl-shutdown` | Permit one global WSL shutdown only if a target-only move of a FlashServer-owned distro fails |
 | `--reset-wsl-recovery --confirm-store-idle` | Manual WSL package recovery after checking Store activity; verifies the target SID, stored transaction, installer processes, AppX registration, WSL runtime and distro registration before allowing another attempt |
 | `--distro-rootfs FILE` | Import a local rootfs tarball (offline) |
-| `--progress-file FILE` | Machine-readable `[n/8]` lines + `DONE <code>` (0 ready, 3 restart, 2 error) |
+| `--progress-file FILE` | Machine-readable `[n/9]` progress lines + `DONE <code>` (0 ready, 3 restart, 2 error); `--dry-run` prints the setup plan instead of executing steps |
 | `--no-service` | Binaries + config only (containers, no systemd) |
 | `--dry-run` | Print the plan, change nothing |
 | `--uninstall` / `--purge-*` | See [Uninstall](#uninstall) |

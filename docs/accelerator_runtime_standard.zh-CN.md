@@ -78,16 +78,23 @@ Intel 架构 token 统一来自 `go/internal/gpu/intel.go` 的 PCI device ID 映
 | 遥测字段（`UtilizationGPU`、`TemperatureC`、`PowerDrawW`、频率等） | 可选；平台不提供时省略 |
 | `UUID` | 仅稳定硬件 UUID；Intel 核显不填，走 `gpu-integrated` 身份 |
 
-显存语义：显存字段始终表示 GPU 真实可用的显存。Windows 原生 Intel 核显以 WDDM/DXGI 共享显存上限为 total，以 WDDM adapter shared usage 为 used，以剩余 GPU 可用预算并受当前主机可用内存约束后的值为 free。提供权威 GPU 显存数据的适配器不得再被旧的 unified host-pool 覆盖逻辑覆盖。HostMemory 只用于 CPU 行、`min_ram_mib` 以及 GPU API 无数据时的适配器内部降级。
+显存语义：显存字段始终表示 GPU 真实可用的显存。Windows 原生 Intel 核显以 WDDM/DXGI 共享显存上限为 total，以 WDDM adapter shared usage 为 used，以剩余 GPU 可用预算并受当前主机可用内存约束后的值为 free。Windows+WSL 下 Linux 适配器使用 DXCore 共享/独立适配器上限与 DXCore adapter memory-budget usage，并以 WSL 客户机当前可用内存（`gpu.HostMemory`）限制 free；客户机 RAM 上限仍然约束可分配内存。提供权威 GPU 显存数据的适配器不得再被旧的 unified host-pool 覆盖逻辑覆盖。HostMemory 只用于 CPU 行、`min_ram_mib` 以及 GPU API 无数据时的适配器内部降级。
 
-### 3.1 Windows 原生 Intel 适配器（第一版）
+### 3.1 Windows 原生 Intel 适配器
 
 - 静态枚举：一次 DXGI adapter 枚举；PCI vendor/device ID 通过集中映射表转换。
 - 运行时发现：Level Zero loader（`ze_loader.dll`）初始化并枚举到至少一个设备后，才宣告 `ze` 能力。
 - 动态显存：按 adapter LUID 读取 WDDM PDH 计数器（`GPU Adapter Memory`）；设备顺序按运行时枚举顺序。
 - 驱动版本来自与 adapter 描述匹配的 Windows 显示类注册表项。
 - 主机不使用 helper 进程或 PowerShell 探测。
-- 原生 Linux 与 Windows+WSL Intel 探测列为后续项；Windows+WSL 必须在 Linux 环境内直接通过 `/dev/dxg` + DXCore/D3DKMT 读取宿主 GPU，不引入 Windows helper。两者 OS 段仍为 `linux`。
+
+### 3.2 Windows+WSL Intel 适配器
+
+- Linux 进程通过 `/dev/dxg`、`/usr/lib/wsl/lib/libdxcore.so`（`DXCoreCreateAdapterFactory` / DXCore COM 与 D3DKMT）在进程内直接读取宿主 GPU，不调用 Windows helper、PowerShell 或 `wsl.exe`；OS 段仍为 `linux`。
+- 适配器枚举复用同一张集中式 Intel PCI vendor/device ID 映射表，上报 `DXCoreAdapterProperty::IsIntegrated`/显存上限与 `DXCoreAdapterState::AdapterMemoryBudget`，并从 DXCore 属性读取驱动版本；LUID 不作为硬件 UUID 暴露。
+- 两个运行时家族独立探测，只有实际可用时才上报：`ze` 要求客户机 Linux `libze_loader.so.1` 初始化并枚举到至少一个 GPU；`sycl` 要求客户机 `sycl-ls` 枚举到至少一个 Level Zero GPU。两者都成功时能力集合同时包含二者。存在 `ze` 时设备顺序以 Level Zero 枚举为准，使 `ZE_AFFINITY_MASK` 与 `ONEAPI_DEVICE_SELECTOR` 的序号与主机快照一致。
+- Windows+WSL 安装/修复/升级会在 FlashServer 专用 WSL 发行版内预置运行环境：安装器检测 Windows 是否存在 Intel GPU，验证 `/dev/dxg` + `libdxcore.so`，从 Intel Ubuntu 仓库安装客户机 Intel GPU compute runtime 与 oneAPI SYCL runtime/探针，并在无法验证客户机运行时时安装失败。预置流程幂等，且绝不操作用户自己的 WSL 发行版。
+- 原生 Linux Intel 探测（DRM sysfs + Level Zero 适配器）仍为后续工作，同样保持 `linux` OS 段。
 
 ## 4. Manifest 兼容性约束
 
@@ -131,7 +138,8 @@ Bundle 环境在 `environments.<key>.match` 中声明兼容约束。只有主机
 ## 6. Doctor 与探测
 
 - 默认 `flashcli doctor` 按 host、accelerator、checks、warnings、tools、mirror 分组输出；只输出适用于当前主机的检查项，不再列出无关厂商工具的 `not found`。
-- 原生 Windows 的 fallback 先做一次 DXGI 适配器枚举，再只探测实际存在的厂商（NVIDIA `0x10DE` 走现有 `nvidia-smi` 回退，Intel `0x8086` 走进程内 DXGI + Level Zero + WDDM 计数器）；软件适配器与 Microsoft Basic Render 被忽略。现有 Linux NVIDIA/AMD 路径保留兼容探测。
+- 原生 Windows 的 fallback 先做一次 DXGI 适配器枚举，再只探测实际存在的厂商（NVIDIA `0x10DE` 走现有 `nvidia-smi` 回退，Intel `0x8086` 走进程内 DXGI + Level Zero + WDDM 计数器）；软件适配器与 Microsoft Basic Render 被忽略。现有 Linux NVIDIA/AMD 路径保留兼容探测。Windows+WSL 发现 `/dev/dxg` 时将 Linux Intel 探测路由到 DXCore 适配器；`sycl-ls` 只作为客户机 SYCL 能力验证。
+- Intel WSL 的 doctor 检查在 accelerator 行之外报告 `wsl-gpu-bridge`（`/dev/dxg` + `libdxcore.so`）、`level-zero` 与 `sycl` 状态；缺失客户机运行时会给出明确警告。
 - 静态元数据缓存与失效由共享 GPU 模块负责（对区分静态/动态值的适配器使用 TTL 缓存）；动态显存/遥测每次探测刷新。原生 Windows Intel 探测使用进程内 DXGI/Level Zero 枚举与 WDDM 计数器，不启动外部 CLI 工具。
 - `flashcli doctor --verbose` 展示探测细节；`--json` 保持结构化，并保留 host/accelerator/env-key 字段。
 
@@ -139,4 +147,5 @@ Bundle 环境在 `environments.<key>.match` 中声明兼容约束。只有主机
 
 - 共享 contract 测试使用注入的 GPU 快照，不得按测试主机 OS 写平台分支。
 - Windows 原生 Intel 测试覆盖架构映射、显存计算、PDH LUID 解析、Level Zero 能力探测、manifest 兼容、placement、可见性环境与 doctor 输出。
+- Windows+WSL Intel 测试覆盖 DXCore 属性/驱动版本解析、受 WSL 客户机内存约束的共享 Intel 显存语义、Level Zero/SYCL 能力门控、运行时排序、manifest 兼容、doctor 检查，以及安装预置流程的幂等与验证；实机验证使用专用临时 WSL 发行版，结束后清理临时状态。
 - Intel Windows 实机验证在临时目录运行只读探测并清理临时产物，不安装常驻服务、不改动机器配置。

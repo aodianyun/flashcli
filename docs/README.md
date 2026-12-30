@@ -50,7 +50,7 @@ This directory holds the user, integrator, and maintainer docs. Start with the r
 | [architecture.md](architecture.md) | contributors | Runtime flow, local service stack, host vs bundle, caches, directory layout |
 | [module_layers.md](module_layers.md) | contributors | Host / infer / protocol ownership and the Go package map |
 | [plans/flashhub_download_reliability_plan.md](plans/flashhub_download_reliability_plan.md) | contributors | FlashHub Bundle validation, retries, temporary-file cleanup, and limitations |
-| [plans/intel_gpu_support_plan.md](plans/intel_gpu_support_plan.md) | contributors / maintainers | Native Windows Intel GPU support, unified GPU module and doctor restructuring |
+| [plans/intel_gpu_support_plan.md](plans/intel_gpu_support_plan.md) | contributors / maintainers | Native Windows and Windows+WSL Intel GPU support, unified GPU module and doctor restructuring |
 | [plans/windows_native_bundle_plan.md](plans/windows_native_bundle_plan.md) | contributors / bundle authors | Assessment and delivery plan for running Windows-native bundles with the Go CLI |
 | [bundle_builder_guide.md](bundle_builder_guide.md) | maintainers | Bundle build, multi-CUDA matrix release, FlashHub upload |
 | [runtime_matrix.md](runtime_matrix.md) | maintainers | SM × CUDA × Python release matrix |

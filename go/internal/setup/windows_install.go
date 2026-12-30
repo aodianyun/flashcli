@@ -324,9 +324,9 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	}
 	opts.User = "root"
 	binDir := path.Join(opts.Prefix, "bin")
-	total := 8
+	total := 9
 	if opts.DryRun {
-		total = 7
+		total = 8
 	}
 	if err := prepareWSLGuestForInstall(ctx, opts, &i, out, total); err != nil {
 		return err
@@ -382,6 +382,11 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	}); err != nil {
 		return err
 	}
+	if err := stepf(out, 5, total, "Configuring Intel GPU runtime", func() error {
+		return ensureWSLIntelRuntime(ctx, opts, &i)
+	}); err != nil {
+		return err
+	}
 	licenseCode := resolveLicenseCode(opts.LicenseCode, readWSLConfigLicenseCode(ctx, opts))
 	config := map[string]any{
 		"addr":        exposedAddr(opts.Addr),
@@ -396,7 +401,7 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	if err != nil {
 		return err
 	}
-	if err := stepf(out, 5, total, "Writing configuration", func() error {
+	if err := stepf(out, 6, total, "Writing configuration", func() error {
 		if err := writeToWSL(ctx, opts, opts.ConfigPath, append(cfg, '\n'), 0o600); err != nil {
 			return err
 		}
@@ -448,7 +453,7 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 		}
 		return nil
 	}
-	if err := stepf(out, 6, total, "Starting flashserver", func() error {
+	if err := stepf(out, 7, total, "Starting flashserver", func() error {
 		if err := wslRoot(ctx, opts, "systemctl", "enable", opts.ServiceName); err != nil {
 			return err
 		}
@@ -456,7 +461,7 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	}); err != nil {
 		return err
 	}
-	if err := stepf(out, 7, total, "Configuring auto-start", func() error {
+	if err := stepf(out, 8, total, "Configuring auto-start", func() error {
 		if err := createStartupTask(ctx, opts, &i, true); err != nil {
 			return err
 		}
@@ -476,7 +481,7 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	if opts.DryRun {
 		return nil
 	}
-	if err := stepf(out, 8, total, "Checking health", func() error { return waitHealth(ctx, opts.Addr, opts.Token) }); err != nil {
+	if err := stepf(out, 9, total, "Checking health", func() error { return waitHealth(ctx, opts.Addr, opts.Token) }); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "\nFlashServer is running: %s/health\n", clientAPIURL())
@@ -1438,6 +1443,24 @@ func wslRootOutput(ctx context.Context, opts Options, name string, args ...strin
 	out, err := cmd.Output()
 	if len(out) > 0 {
 		_, _ = diag.Write(normalizeDiagnostic(out))
+	}
+	return out, err
+}
+
+func wslRootCombinedOutputWithInstaller(ctx context.Context, opts Options, i *installer, name string, args ...string) ([]byte, error) {
+	base := []string{"-d", opts.Distro, "-u", "root", "--", name}
+	var out []byte
+	var err error
+	if i != nil && i.runner != nil {
+		out, err = i.runner(ctx, sysExe("wsl.exe"), append(base, args...)...)
+	} else {
+		cmd := exec.CommandContext(ctx, sysExe("wsl.exe"), append(base, args...)...)
+		hideConsole(cmd)
+		out, err = cmd.CombinedOutput()
+	}
+	out = normalizeDiagnostic(out)
+	if len(out) > 0 {
+		_, _ = diag.Write(out)
 	}
 	return out, err
 }

@@ -45,7 +45,7 @@ func TestPlanWindowsWSL(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := stepNames(steps)
-	for _, want := range []string{"check-wsl2", "ensure-distro", "install", "startup", "health"} {
+	for _, want := range []string{"check-wsl2", "ensure-distro", "install", "intel-runtime", "startup", "health"} {
 		if !strings.Contains(names, want) {
 			t.Fatalf("missing %s in %s", want, names)
 		}

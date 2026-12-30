@@ -11,7 +11,7 @@ This document defines the internal FlashHub device identity and the public model
 | `device_id` | internal; local desktop only | opaque, persistent `flc_...` installation identity sent to `/devices/{id}` and the model-catalog `device_id` query; returned only by the loopback-only `GET /api/v1/device-info` |
 | `device_uuid` | internal only | stable host identity material used only by first-time legacy v1 derivation and host facts; never sent to FlashHub |
 | `gpu_uuid` | internal only | physical GPU UUID set used only by first-time legacy v1 derivation; never sent to FlashHub |
-| `gpu_model` | reported | current normalized host GPU/runtime key, e.g. `sm89-cu130-linux-x86_64` (NVIDIA), `gfx1151-rocm102-linux-x86_64` (AMD), or `xelp-ze-windows-x86_64` (Intel) |
+| `gpu_model` | reported | current normalized host GPU/runtime key, e.g. `sm89-cu130-linux-x86_64` (NVIDIA), `gfx1151-rocm102-linux-x86_64` (AMD), `xelp-ze-windows-x86_64` (native Windows Intel), or `xelp-ze-linux-x86_64` (Windows+WSL Intel) |
 | `hardware` | reported; local desktop only | raw DMI vendor/model/serial sent to FlashHub; returned only by the loopback-only `GET /api/v1/device-info` diagnostics endpoint (normalized server-side, never sent in inference requests) |
 | `license_code` | reported; local desktop only | optional FlashHub License code configured on this host; returned only by the loopback-only diagnostics endpoint and never sent in inference requests |
 

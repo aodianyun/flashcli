@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package gpu
 
@@ -8,7 +8,7 @@ import (
 )
 
 // Native Linux Intel probing (DRM sysfs + Level Zero) is planned follow-up
-// work; WSL shares the linux key and will use its own internal adapter later.
+// work; Windows+WSL is implemented by the linux-specific DXCore adapter.
 func probeIntelHost(context.Context) ([]Device, error) {
 	return nil, errors.New("intel: probing is not implemented on this platform yet")
 }

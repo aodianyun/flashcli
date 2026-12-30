@@ -31,7 +31,7 @@ Packaging helper: `flashcli doctor --json --python-abi <abi>` prints the detecte
 
 ### Intel cells
 
-Intel cells follow [accelerator_runtime_standard.md](accelerator_runtime_standard.md): `<arch>-<runtime>-{os}-{arch}-py{PY}`, for example `xelp-ze-windows-x86_64-py312`, `xelpg-ze-windows-x86_64-py312`, or `xe3-sycl-linux-x86_64-py312`. Architecture and runtime tokens come from the central registry (`xelp`, `xelpg`, `xehpg`, `xehpc`, `xe2lpg`, `xe2hpg`, `xe3`; `ze`, `sycl`). First-version GPU probing is native Windows (DXGI + Level Zero + WDDM counters); Windows+WSL and native Linux are follow-up items and keep the `linux` OS segment. Cross-architecture compatibility is declared explicitly through `match.accel` lists, and the host runtime capability set drives `match.runtime`/`runtime_min`.
+Intel cells follow [accelerator_runtime_standard.md](accelerator_runtime_standard.md): `<arch>-<runtime>-{os}-{arch}-py{PY}`, for example `xelp-ze-windows-x86_64-py312`, `xelpg-ze-windows-x86_64-py312`, or `xe3-sycl-linux-x86_64-py312`. Architecture and runtime tokens come from the central registry (`xelp`, `xelpg`, `xehpg`, `xehpc`, `xe2lpg`, `xe2hpg`, `xe3`; `ze`, `sycl`). GPU probing supports native Windows (DXGI + Level Zero + WDDM counters) and Windows+WSL (Linux `/dev/dxg` + DXCore/D3DKMT + independently probed Level Zero and SYCL capabilities); both keep canonical OS segments, and Windows+WSL uses `linux`. Native Linux Intel remains a follow-up item and also keeps the `linux` OS segment. Cross-architecture compatibility is declared explicitly through `match.accel` lists, and the host runtime capability set drives `match.runtime`/`runtime_min`.
 
 ## Publish layout (`dist/`)
 

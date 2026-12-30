@@ -115,6 +115,29 @@ func TestGPUInfoFromDevicesIntel(t *testing.T) {
 	}
 }
 
+func TestGPUInfoFromDevicesWSLIntelRuntimes(t *testing.T) {
+	info := GPUInfoFromDevices([]gpu.Device{{
+		Index: 0, Name: "Intel(R) UHD Graphics 730", Vendor: "intel", Kind: "ze",
+		Accel: "xelp", RuntimeTag: "ze", FormFactor: "integrated", UnifiedMemory: true,
+		DriverVersion: "32.0.101.7088",
+		Runtimes:      []RuntimeCapability{{Name: "ze"}, {Name: "sycl", Version: "2026.3.1"}},
+	}})
+	if info == nil || info.Vendor != "intel" || info.Accel != "xelp" || info.RuntimeTag != "ze" {
+		t.Fatalf("wsl intel info = %+v", info)
+	}
+	if len(info.Runtimes) != 2 || info.Runtimes[0].Name != "ze" || info.Runtimes[1].Name != "sycl" ||
+		info.Runtimes[1].Version != "2026.3.1" {
+		t.Fatalf("wsl intel runtimes = %+v", info.Runtimes)
+	}
+	if got := HostEnvKeyForInfoTarget(info, "linux", "amd64", "312"); got != "xelp-ze-linux-x86_64-py312" {
+		t.Fatalf("wsl intel host key = %q", got)
+	}
+	keys := DeviceEnvKeys("intel", "xelp", "ze", "", "", info.Runtimes, "linux", "amd64", "312")
+	if len(keys) != 2 || keys[0] != "xelp-ze-linux-x86_64-py312" || keys[1] != "xelp-sycl-linux-x86_64-py312" {
+		t.Fatalf("wsl intel device keys = %v", keys)
+	}
+}
+
 func TestCompareVersions(t *testing.T) {
 	cases := []struct {
 		have, want string

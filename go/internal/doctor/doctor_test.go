@@ -12,14 +12,15 @@ import (
 
 func stubDoctor(t *testing.T, snap gpu.Snapshot, snapErr error) {
 	t.Helper()
-	oldSnap, oldPy, oldABI, oldCheck := probeSnapshot, pythonDetailFn, pythonABIFn, runToolCheck
+	oldSnap, oldPy, oldABI, oldCheck, oldIntelChecks := probeSnapshot, pythonDetailFn, pythonABIFn, runToolCheck, intelHostChecks
 	t.Cleanup(func() {
-		probeSnapshot, pythonDetailFn, pythonABIFn, runToolCheck = oldSnap, oldPy, oldABI, oldCheck
+		probeSnapshot, pythonDetailFn, pythonABIFn, runToolCheck, intelHostChecks = oldSnap, oldPy, oldABI, oldCheck, oldIntelChecks
 	})
 	probeSnapshot = func(context.Context) (gpu.Snapshot, error) { return snap, snapErr }
 	pythonDetailFn = func() string { return "Python 3.12.3" }
 	pythonABIFn = func() string { return "312" }
 	runToolCheck = func(name string, _ ...string) Check { return Check{Name: name, OK: true, Detail: "stub"} }
+	intelHostChecks = func(context.Context, []gpu.Device) []gpu.HostCheck { return nil }
 }
 
 func intelSnapshot() gpu.Snapshot {
@@ -204,6 +205,34 @@ func TestAcceleratorDetailUnified(t *testing.T) {
 	intel := &preflight.GpuInfo{Vendor: "intel", Accel: "xelp", GPUName: "Intel(R) UHD Graphics 730", RuntimeTag: "ze", Unified: true}
 	if got := acceleratorDetail(intel); got != "intel Intel(R) UHD Graphics 730 (xelp, Level Zero, unified memory)" {
 		t.Fatalf("intel detail = %q", got)
+	}
+	intel.Runtimes = []gpu.RuntimeCapability{{Name: "ze"}, {Name: "sycl", Version: "2026.3"}}
+	if got := acceleratorDetail(intel); got != "intel Intel(R) UHD Graphics 730 (xelp, Level Zero, SYCL, unified memory)" {
+		t.Fatalf("intel multi-runtime detail = %q", got)
+	}
+}
+
+func TestIntelHostChecksSurfaceWarnings(t *testing.T) {
+	stubDoctor(t, intelSnapshot(), nil)
+	intelHostChecks = func(context.Context, []gpu.Device) []gpu.HostCheck {
+		return []gpu.HostCheck{
+			{Name: "wsl-gpu-bridge", OK: true, Detail: "/dev/dxg + libdxcore.so"},
+			{Name: "level-zero", OK: true, Detail: "Level Zero initialized"},
+			{Name: "sycl", OK: false, Detail: "SYCL runtime unavailable"},
+		}
+	}
+	report := ReportHost("1.2.3")
+	names := map[string]Check{}
+	for _, c := range report.Checks {
+		names[c.Name] = c
+	}
+	for _, name := range []string{"wsl-gpu-bridge", "level-zero", "sycl"} {
+		if _, ok := names[name]; !ok {
+			t.Fatalf("missing intel check %q: %v", name, report.Checks)
+		}
+	}
+	if len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0], "sycl: SYCL runtime unavailable") {
+		t.Fatalf("warnings = %v", report.Warnings)
 	}
 }
 
