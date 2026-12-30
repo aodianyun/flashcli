@@ -37,13 +37,14 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop           body 可选：{"close_wsl":true|false}
 POST /v1/runtime/restart
-POST /v1/runtime/reset-device-id    （显式轮换持久化 device_id）
+GET  /v1/runtime/refresh-device-id   （预览：{"changed":bool}，只读）
+POST /v1/runtime/refresh-device-id   （应用派生 ID；未变化时跳过重启）
 POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-`/health` 只返回 `{status, schema, version, pid}`，不调用 systemd；桌面端或 systemd watchdog 无需读取 token 即可发现卡死的 Agent。`autostart` 只切换开机启动，不启动或停止正在运行的服务；适配器无法报告时 `status.autostart` 会省略。`reset-device-id` 通过已安装的 setup 二进制执行显式身份轮换（`reset-device-id --yes`，agent-managed），然后只重启运行时适配器；Windows+WSL 下 setup 重写 unit 环境变量并 reload systemd，再由适配器重启 `flashserver.service`，不重启 WSL 发行版。
+`/health` 只返回 `{status, schema, version, pid}`，不调用 systemd；桌面端或 systemd watchdog 无需读取 token 即可发现卡死的 Agent。`autostart` 只切换开机启动，不启动或停止正在运行的服务；适配器无法报告时 `status.autostart` 会省略。`GET /v1/runtime/refresh-device-id` 将只读预览委托给 setup（`refresh-device-id --preview`）并返回派生 ID 是否与当前不同。`POST /v1/runtime/refresh-device-id` 通过已安装的 setup 二进制执行显式刷新（`refresh-device-id --yes`，agent-managed）；setup 报告未变化时 Agent 跳过运行时重启，否则只重启运行时适配器。Windows+WSL 刷新发生变化时会重写 unit 环境变量并 reload systemd，再由适配器重启 `flashserver.service`，不重启 WSL 发行版。原 `/v1/runtime/reset-device-id` 路径已移除并返回 `404`。
 
 Windows 上 `stop` 总是停止 systemd unit 并结束 `sleep infinity` keepalive；`{"close_wsl":true}` 会在确认服务已停止后额外终止 WSL 发行版（否则后续 systemctl 探测会把发行版重新拉起）。Linux 上 `close_wsl` 为空操作。
 

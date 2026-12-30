@@ -36,14 +36,68 @@ func (o *SetupOperator) Install(ctx context.Context, report Reporter) error {
 	return o.run(ctx, append([]string{"install"}, o.BaseArgs...), report)
 }
 
-// ResetDeviceID delegates the explicit identity rotation to flashserver-setup.
+// PreviewRefreshDeviceID runs the read-only refresh preview in flashserver-setup
+// and returns whether the derived identity differs from the stored one.
+func (o *SetupOperator) PreviewRefreshDeviceID(ctx context.Context) (bool, error) {
+	changed, found, err := o.runRefresh(ctx, append([]string{"refresh-device-id", "--preview"}, o.BaseArgs...), nil)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, fmt.Errorf("%w: setup did not report the refresh preview result", errRefreshUnsupported)
+	}
+	return changed, nil
+}
+
+// RefreshDeviceID delegates the explicit identity refresh to flashserver-setup.
 // BaseArgs carries --agent-managed so setup writes the store/unit without
-// restarting the runtime; the Agent restarts the adapter after setup returns.
-func (o *SetupOperator) ResetDeviceID(ctx context.Context, report Reporter) error {
-	return o.run(ctx, append([]string{"reset-device-id", "--yes"}, o.BaseArgs...), report)
+// restarting the runtime; the Agent restarts the adapter only when setup
+// reports that the derived identity changed.
+func (o *SetupOperator) RefreshDeviceID(ctx context.Context, report Reporter) (bool, error) {
+	changed, found, err := o.runRefresh(ctx, append([]string{"refresh-device-id", "--yes"}, o.BaseArgs...), report)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, fmt.Errorf("%w: setup did not report the refresh result", errRefreshUnsupported)
+	}
+	return changed, nil
+}
+
+func (o *SetupOperator) runRefresh(ctx context.Context, args []string, report Reporter) (bool, bool, error) {
+	changed := false
+	found := false
+	err := o.runCaptured(ctx, args, report, func(line string) {
+		if value, ok := parseDeviceIDRefreshResult(line); ok {
+			changed = value
+			found = true
+		}
+	})
+	return changed, found, err
+}
+
+func parseDeviceIDRefreshResult(line string) (bool, bool) {
+	line = strings.TrimSpace(line)
+	const prefix = "DEVICE_ID_REFRESH changed="
+	if !strings.HasPrefix(line, prefix) {
+		return false, false
+	}
+	value := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+	switch value {
+	case "true", "1":
+		return true, true
+	case "false", "0":
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 func (o *SetupOperator) run(ctx context.Context, args []string, report Reporter) error {
+	return o.runCaptured(ctx, args, report, nil)
+}
+
+func (o *SetupOperator) runCaptured(ctx context.Context, args []string, report Reporter, capture func(string)) error {
 	if strings.TrimSpace(o.SetupPath) == "" {
 		return errInstallUnsupported
 	}
@@ -62,7 +116,7 @@ func (o *SetupOperator) run(ctx context.Context, args []string, report Reporter)
 	scanDone := make(chan struct{})
 	go func() {
 		defer close(scanDone)
-		o.scan(pr, report)
+		o.scan(pr, report, capture)
 	}()
 	err := cmd.Wait()
 	_ = pw.Close()
@@ -84,13 +138,16 @@ func (o *SetupOperator) run(ctx context.Context, args []string, report Reporter)
 	return nil
 }
 
-func (o *SetupOperator) scan(r io.Reader, report Reporter) {
+func (o *SetupOperator) scan(r io.Reader, report Reporter, capture func(string)) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if o.Log != nil {
 			fmt.Fprintln(o.Log, line)
+		}
+		if capture != nil {
+			capture(line)
 		}
 		p, ok := ParseSetupProgress(line)
 		if ok && report != nil {

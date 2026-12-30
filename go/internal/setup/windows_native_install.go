@@ -353,7 +353,7 @@ func installWindowsNative(ctx context.Context, env Env, opts Options, out io.Wri
 		if _, err := device.EnsureIdentity(ctx, device.EnsureOptions{
 			Path:            windowsDeviceStorePath(),
 			EnvID:           os.Getenv("FLASHCLI_DEVICE_ID"),
-			Facts:           device.HostFacts(ctx),
+			Facts:           deviceHostFacts(ctx),
 			PreferredID:     oldID,
 			PreferredSource: device.OriginMigratedOldDaemon,
 		}); err != nil {
@@ -672,21 +672,32 @@ var restartNativeRuntime = func(ctx context.Context, opts Options) error {
 	return nativeAgentCall(ctx, nativeStateAgentDir(opts), http.MethodPost, "/v1/runtime/restart")
 }
 
-func resetNativeWindowsDeviceID(ctx context.Context, _ Env, opts Options, out io.Writer) error {
+func refreshNativeWindowsDeviceID(ctx context.Context, _ Env, opts Options, out io.Writer) error {
 	storePath := windowsDeviceStorePath()
-	if _, err := device.ResetIdentity(ctx, storePath); err != nil {
-		return fmt.Errorf("reset device identity: %w", err)
+	facts := deviceHostFacts(ctx)
+	if opts.PreviewDeviceID {
+		return previewDeviceIDRefresh(storePath, facts, out)
+	}
+	_, changed, err := device.RefreshIdentity(ctx, storePath, facts)
+	if err != nil {
+		return fmt.Errorf("refresh device identity: %w", err)
+	}
+	if !changed {
+		fmt.Fprintln(out, "Device identity unchanged; refresh skipped.")
+		printDeviceIDRefreshResult(out, false)
+		return nil
 	}
 	removeAliasCacheFile(opts.Home)
+	printDeviceIDRefreshResult(out, true)
 	if opts.AgentManaged {
 		// The Agent restarts the native runtime after setup returns.
-		fmt.Fprintln(out, "Device identity reset.")
+		fmt.Fprintln(out, "Device identity refreshed.")
 		return nil
 	}
 	if err := restartNativeRuntime(ctx, opts); err != nil {
 		return fmt.Errorf("restart flashserver via Agent: %w", err)
 	}
-	fmt.Fprintln(out, "Device identity reset; flashserver restarted.")
+	fmt.Fprintln(out, "Device identity refreshed; flashserver restarted.")
 	return nil
 }
 

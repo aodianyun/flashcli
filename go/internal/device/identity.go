@@ -3,7 +3,9 @@
 //
 // device_uuid is internal host identity material and is never sent to FlashHub.
 // device_id is the opaque persistent identifier sent in /devices/{id} and
-// /models?device_id=; once stored it is never recomputed from host facts.
+// /models?device_id=; once stored it is never recomputed automatically from
+// host facts. An explicit refresh recomputes the derived value and changes the
+// store only when that value differs.
 package device
 
 import (
@@ -45,7 +47,7 @@ type Result struct {
 	DeviceID string
 	Source   string // env | persisted | derived
 	// Origin records how a persisted identity was initialized (legacy-v1,
-	// random-fallback, migrated-old-daemon, migrated-unit-env, manual-reset).
+	// random-fallback, migrated-old-daemon, migrated-unit-env, manual-refresh).
 	Origin   string
 	Kind     string // gpu | gpu-integrated | cpu | override | persisted
 	Host     HostUUID

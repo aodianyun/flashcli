@@ -588,7 +588,11 @@ enum Event {
     Mirror(Value),
     Settings(Value),
     DeviceInfo(Result<Value, String>),
-    DeviceReset(Result<Value, String>),
+    DeviceRefreshPreview(Result<bool, String>),
+    DeviceRefresh {
+        previous_id: String,
+        result: Result<Value, String>,
+    },
     SchedulerSaved(Result<Value, String>),
     LicenseLoaded(Result<String, String>),
     LicenseSaved {
@@ -650,7 +654,6 @@ enum Pending {
     Clean(Vec<String>),
     #[allow(dead_code)]
     ApplyWsl,
-    Quit,
 }
 
 struct DialogState {
@@ -837,8 +840,9 @@ struct DeviceInfoState {
     loading: bool,
     error: String,
     data: Option<Value>,
-    confirm_reset: bool,
-    reset_busy: bool,
+    refresh_checking: bool,
+    confirm_refresh: bool,
+    refresh_busy: bool,
     note: String,
 }
 
@@ -1174,18 +1178,46 @@ impl App {
                         }
                     }
                 }
-                Event::DeviceReset(result) => {
+                Event::DeviceRefreshPreview(result) => {
                     if let Some(state) = self.device_info.as_mut() {
-                        state.loading = false;
-                        state.reset_busy = false;
-                        state.confirm_reset = false;
+                        state.refresh_checking = false;
+                        match result {
+                            Ok(true) => {
+                                state.confirm_refresh = true;
+                                state.error.clear();
+                                state.note.clear();
+                            }
+                            Ok(false) => {
+                                state.confirm_refresh = false;
+                                state.error.clear();
+                                state.note = "当前环境与设备 ID 一致，无需刷新。".into();
+                            }
+                            Err(err) => {
+                                state.confirm_refresh = false;
+                                state.error = err;
+                            }
+                        }
+                    }
+                }
+                Event::DeviceRefresh {
+                    previous_id,
+                    result,
+                } => {
+                    if let Some(state) = self.device_info.as_mut() {
+                        state.refresh_busy = false;
+                        state.confirm_refresh = false;
                         match result {
                             Ok(v) => {
                                 state.error.clear();
+                                let changed = device_id_changed(&previous_id, &v);
                                 state.data = Some(v);
-                                state.note = "设备 ID 已重置并重新上报；旧模型缓存位于旧设备缓存中，可重新加载/同步或清理。".into();
-                                spawn_models_refresh(self.tx.clone(), ctx.clone());
-                                spawn_system_refresh(self.tx.clone(), ctx.clone());
+                                if changed {
+                                    state.note = "设备 ID 已刷新并重新上报；旧模型缓存位于旧设备缓存中，可重新加载/同步或清理。".into();
+                                    spawn_models_refresh(self.tx.clone(), ctx.clone());
+                                    spawn_system_refresh(self.tx.clone(), ctx.clone());
+                                } else {
+                                    state.note = "当前环境与设备 ID 一致，已跳过刷新。".into();
+                                }
                             }
                             Err(err) => state.error = err,
                         }
@@ -5034,14 +5066,6 @@ impl App {
                         if button(ui, "本地控制台").clicked() {
                             let _ = open_external(&format!("{}/", api_base().trim_end_matches('/')));
                         }
-                        ui.add_space(8.0);
-                        if danger_button(ui, "退出客户端").clicked() {
-                            self.dialog = Some(DialogState {
-                                title: "退出客户端".into(),
-                                message: "退出客户端不会停止 FlashServer 服务。\n确定退出？".into(),
-                                action: Pending::Quit,
-                            });
-                        }
                     });
                 });
             });
@@ -5469,9 +5493,9 @@ impl App {
         let dark = ctx.style().visuals.dark_mode;
         let mut close = false;
         let mut reload = false;
-        let mut reset_start = false;
-        let mut confirm_reset = false;
-        let mut cancel_reset = false;
+        let mut preview_start = false;
+        let mut confirm_refresh = false;
+        let mut cancel_refresh = false;
         modal_backdrop(ctx, dark, &mut close);
         egui::Window::new("device_info_dialog")
             .title_bar(false)
@@ -5620,24 +5644,30 @@ impl App {
                             kv(ui, "flashserver", &text("version"));
                         });
                 }
-                if state.reset_busy {
+                if state.refresh_busy {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         busy_spinner(ui, 14.0);
-                        ui.label("正在重置设备 ID 并重启服务…");
+                        ui.label("正在刷新设备 ID 并重启服务…");
                     });
-                } else if state.confirm_reset {
+                } else if state.refresh_checking {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        busy_spinner(ui, 14.0);
+                        ui.label("正在检查设备 ID 变化…");
+                    });
+                } else if state.confirm_refresh {
                     ui.add_space(8.0);
                     ui.colored_label(
                         red(ui),
-                        "重置会生成新的 FlashHub 设备身份，可能需要重新绑定 License；旧模型缓存会进入旧设备缓存，需重新加载/同步或清理。",
+                        "检测到当前环境与记录的设备 ID 不一致。刷新后会生成新的 FlashHub 设备身份：\n• 可能需要重新绑定 License；\n• 旧模型缓存会进入旧设备缓存，需重新加载/同步或清理；\n• FlashServer 服务会重启（仅重启目标服务，不重启 WSL 发行版）。\n确定刷新？",
                     );
                     ui.horizontal(|ui| {
-                        if danger_button(ui, "确认重置设备 ID").clicked() {
-                            confirm_reset = true;
+                        if danger_button(ui, "确认刷新设备 ID").clicked() {
+                            confirm_refresh = true;
                         }
                         if button(ui, "取消").clicked() {
-                            cancel_reset = true;
+                            cancel_refresh = true;
                         }
                     });
                 }
@@ -5656,15 +5686,16 @@ impl App {
                         close = true;
                     }
                     if state.data.is_some()
-                        && !state.reset_busy
+                        && !state.refresh_busy
+                        && !state.refresh_checking
                         && ui
-                            .add_enabled_ui(!state.confirm_reset, |ui| {
-                                danger_button(ui, "重置设备 ID")
+                            .add_enabled_ui(!state.confirm_refresh, |ui| {
+                                button(ui, "刷新设备 ID")
                             })
                             .inner
                             .clicked()
                     {
-                        reset_start = true;
+                        preview_start = true;
                     }
                     if let Some(data) = &state.data {
                         let pretty = serde_json::to_string_pretty(data).unwrap_or_default();
@@ -5688,25 +5719,36 @@ impl App {
                     });
                 });
             });
-        if reset_start {
+        if preview_start {
             if let Some(state) = self.device_info.as_mut() {
-                state.confirm_reset = true;
-                state.note.clear();
-            }
-        }
-        if cancel_reset {
-            if let Some(state) = self.device_info.as_mut() {
-                state.confirm_reset = false;
-            }
-        }
-        if confirm_reset {
-            if let Some(state) = self.device_info.as_mut() {
-                state.confirm_reset = false;
-                state.reset_busy = true;
+                state.refresh_checking = true;
+                state.confirm_refresh = false;
                 state.error.clear();
                 state.note.clear();
             }
-            spawn_reset_device_id(self.tx.clone(), ctx.clone());
+            spawn_preview_device_refresh(self.tx.clone(), ctx.clone());
+        }
+        if cancel_refresh {
+            if let Some(state) = self.device_info.as_mut() {
+                state.confirm_refresh = false;
+                state.note.clear();
+            }
+        }
+        if confirm_refresh {
+            let previous_id = self
+                .device_info
+                .as_ref()
+                .and_then(|state| state.data.as_ref())
+                .and_then(|data| data["device_id"].as_str())
+                .unwrap_or("")
+                .to_string();
+            if let Some(state) = self.device_info.as_mut() {
+                state.confirm_refresh = false;
+                state.refresh_busy = true;
+                state.error.clear();
+                state.note.clear();
+            }
+            spawn_refresh_device_id(self.tx.clone(), ctx.clone(), previous_id);
         }
         if reload {
             self.device_info = Some(DeviceInfoState {
@@ -6785,9 +6827,6 @@ impl App {
                         let ports = self.wsl_pending_ports.clone();
                         spawn_apply_wsl(self.tx.clone(), ctx.clone(), cfg, true, ports);
                     }
-                }
-                Pending::Quit => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
         }
@@ -10090,16 +10129,30 @@ fn spawn_device_info(tx: Sender<Event>, ctx: egui::Context) {
     });
 }
 
-fn spawn_reset_device_id(tx: Sender<Event>, ctx: egui::Context) {
+fn spawn_preview_device_refresh(tx: Sender<Event>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let result = (|| -> Result<bool, String> {
+            let value = agent_call("GET", "/v1/runtime/refresh-device-id", None, 120)
+                .map_err(|err| format!("检查设备 ID 变化失败：{}", err.hint()))?;
+            value["changed"]
+                .as_bool()
+                .ok_or_else(|| "控制代理返回了无效的设备 ID 刷新预览".to_string())
+        })();
+        let _ = tx.send(Event::DeviceRefreshPreview(result));
+        ctx.request_repaint();
+    });
+}
+
+fn spawn_refresh_device_id(tx: Sender<Event>, ctx: egui::Context, previous_id: String) {
     std::thread::spawn(move || {
         let result = (|| -> Result<Value, String> {
             agent_call(
                 "POST",
-                "/v1/runtime/reset-device-id",
+                "/v1/runtime/refresh-device-id",
                 Some(&serde_json::json!({})),
                 120,
             )
-            .map_err(|err| format!("重置设备 ID 失败：{}", err.hint()))?;
+            .map_err(|err| format!("刷新设备 ID 失败：{}", err.hint()))?;
             let mut last = String::new();
             for _ in 0..30 {
                 match fetch_device_info() {
@@ -10110,11 +10163,18 @@ fn spawn_reset_device_id(tx: Sender<Event>, ctx: egui::Context) {
                     }
                 }
             }
-            Err(format!("设备 ID 已重置，但读取新的设备信息失败：{last}"))
+            Err(format!("设备 ID 已刷新，但读取新的设备信息失败：{last}"))
         })();
-        let _ = tx.send(Event::DeviceReset(result));
+        let _ = tx.send(Event::DeviceRefresh {
+            previous_id,
+            result,
+        });
         ctx.request_repaint();
     });
+}
+
+fn device_id_changed(previous_id: &str, data: &Value) -> bool {
+    !previous_id.is_empty() && data["device_id"].as_str() != Some(previous_id)
 }
 
 fn fetch_device_info() -> Result<Value, String> {
@@ -10745,7 +10805,7 @@ fn classify_agent_error(status: u16, body: &str) -> AgentError {
         "BUSY" => AgentError::Busy(message),
         "NOT_INSTALLED" => AgentError::NotInstalled(message),
         "INCOMPATIBLE" => AgentError::Incompatible(message),
-        "AUTOSTART_UNSUPPORTED" | "INSTALL_UNSUPPORTED" | "RESET_UNSUPPORTED" => {
+        "AUTOSTART_UNSUPPORTED" | "INSTALL_UNSUPPORTED" | "REFRESH_UNSUPPORTED" => {
             AgentError::Unsupported
         }
         "TIMEOUT" => AgentError::Timeout,

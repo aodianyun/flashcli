@@ -13,7 +13,8 @@ import (
 // HostFacts collects this host's hardware/runtime facts. They describe the
 // current environment for reporting and initialize the persistent device id
 // once when no identity store exists; an existing identity is never replaced
-// when these facts change.
+// automatically when these facts change (only an explicit refresh evaluates
+// them against the stored id).
 func HostFacts(ctx context.Context) Facts { return hostFacts(ctx, "", "") }
 
 // HostFactsForTarget collects the same facts for a runtime on another target

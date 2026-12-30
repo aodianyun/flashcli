@@ -1350,7 +1350,7 @@ fn classify_agent_error_maps_structured_codes() {
         AgentError::Unsupported
     ));
     assert!(matches!(
-        classify_agent_error(501, r#"{"error":{"code":"RESET_UNSUPPORTED","message":"no"}}"#),
+        classify_agent_error(501, r#"{"error":{"code":"REFRESH_UNSUPPORTED","message":"no"}}"#),
         AgentError::Unsupported
     ));
     assert!(matches!(
@@ -1899,4 +1899,13 @@ fn hub_table_centers_version_block_and_action_group() {
             && long_block.bottom() <= row3_center + row3_height / 2.0 + 0.51,
         "elided version block {long_block:?} must fit the {row3_height}px row centered at {row3_center}"
     );
+}
+
+#[test]
+fn device_refresh_compares_previous_and_new_ids() {
+    let same = serde_json::json!({"device_id": "flc_abc"});
+    assert!(!device_id_changed("flc_abc", &same));
+    assert!(device_id_changed("flc_old", &same));
+    assert!(!device_id_changed("", &same));
+    assert!(device_id_changed("flc_abc", &serde_json::json!({})));
 }

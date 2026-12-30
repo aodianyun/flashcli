@@ -37,13 +37,14 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop           body optional: {"close_wsl":true|false}
 POST /v1/runtime/restart
-POST /v1/runtime/reset-device-id    (explicit persistent device_id rotation)
+GET  /v1/runtime/refresh-device-id   (preview: {"changed":bool}, read-only)
+POST /v1/runtime/refresh-device-id   (apply derived id; skip restart when unchanged)
 POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-`/health` returns only `{status, schema, version, pid}` and never touches systemd; it exists so a desktop or a systemd watchdog can detect a wedged Agent without holding the control token. `autostart` toggles boot auto-start without starting or stopping a running service; `status.autostart` is omitted when the adapter cannot report it. `reset-device-id` delegates the explicit identity rotation to the installed setup binary (`reset-device-id --yes`, agent-managed) and restarts only the runtime adapter; on Windows+WSL setup rewrites the unit env and reloads systemd, then the adapter restarts `flashserver.service` without restarting the WSL distro.
+`/health` returns only `{status, schema, version, pid}` and never touches systemd; it exists so a desktop or a systemd watchdog can detect a wedged Agent without holding the control token. `autostart` toggles boot auto-start without starting or stopping a running service; `status.autostart` is omitted when the adapter cannot report it. `GET /v1/runtime/refresh-device-id` delegates the read-only preview to setup (`refresh-device-id --preview`) and returns whether the derived id differs. `POST /v1/runtime/refresh-device-id` delegates the explicit refresh to the installed setup binary (`refresh-device-id --yes`, agent-managed); when setup reports no change the Agent skips the runtime restart, otherwise it restarts only the runtime adapter. On Windows+WSL a changed refresh rewrites the unit env and reloads systemd, then the adapter restarts `flashserver.service` without restarting the WSL distro. The former `/v1/runtime/reset-device-id` path has been removed and returns `404`.
 
 On Windows `stop` always stops the systemd unit and ends the `sleep infinity` keepalive; `{"close_wsl":true}` additionally terminates the WSL distribution after the stopped state is confirmed (a systemctl probe would otherwise start the distro again). On Linux `close_wsl` is a no-op.
 

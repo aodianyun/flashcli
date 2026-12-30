@@ -1465,28 +1465,37 @@ func wslRootCombinedOutputWithInstaller(ctx context.Context, opts Options, i *in
 	return out, err
 }
 
-var wslResetReadUnitFile = wslRootOutput
-var wslResetWriteUnitFile = func(ctx context.Context, opts Options, path string, data []byte) error {
+var wslRefreshReadUnitFile = wslRootOutput
+var wslRefreshWriteUnitFile = func(ctx context.Context, opts Options, path string, data []byte) error {
 	return writeToWSL(ctx, opts, path, data, 0o644)
 }
-var wslResetSystemctl = wslRoot
-var wslResetRemoveFile = func(ctx context.Context, opts Options, path string) error {
+var wslRefreshSystemctl = wslRoot
+var wslRefreshRemoveFile = func(ctx context.Context, opts Options, path string) error {
 	return wslRoot(ctx, opts, "rm", "-f", path)
 }
 
-func resetWSLDeviceID(ctx context.Context, _ Env, opts Options, out io.Writer) error {
+func refreshWSLDeviceID(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	storePath := windowsDeviceStorePath()
-	rec, err := device.ResetIdentity(ctx, storePath)
+	facts := deviceTargetFacts(ctx, "linux", env.Arch)
+	if opts.PreviewDeviceID {
+		return previewDeviceIDRefresh(storePath, facts, out)
+	}
+	rec, changed, err := device.RefreshIdentity(ctx, storePath, facts)
 	if err != nil {
-		return fmt.Errorf("reset device identity: %w", err)
+		return fmt.Errorf("refresh device identity: %w", err)
+	}
+	if !changed {
+		fmt.Fprintln(out, "Device identity unchanged; refresh skipped.")
+		printDeviceIDRefreshResult(out, false)
+		return nil
 	}
 	unitPath := "/etc/systemd/system/" + opts.ServiceName + ".service"
-	blob, err := wslResetReadUnitFile(ctx, opts, "cat", unitPath)
+	blob, err := wslRefreshReadUnitFile(ctx, opts, "cat", unitPath)
 	if err != nil {
 		return fmt.Errorf("read WSL service unit %s: %w", unitPath, err)
 	}
 	unit := replaceSystemdUnitDeviceID(string(blob), rec.DeviceID)
-	if err := wslResetWriteUnitFile(ctx, opts, unitPath, []byte(unit)); err != nil {
+	if err := wslRefreshWriteUnitFile(ctx, opts, unitPath, []byte(unit)); err != nil {
 		return fmt.Errorf("update WSL service unit %s: %w", unitPath, err)
 	}
 	home := strings.TrimSpace(opts.Home)
@@ -1496,23 +1505,24 @@ func resetWSLDeviceID(ctx context.Context, _ Env, opts Options, out io.Writer) e
 			home = defaultWSLServerHome
 		}
 	}
-	if err := wslResetRemoveFile(ctx, opts, path.Join(home, "flashserver", "model-aliases.json")); err != nil {
-		// Best effort: a missing alias cache must not fail the reset.
+	if err := wslRefreshRemoveFile(ctx, opts, path.Join(home, "flashserver", "model-aliases.json")); err != nil {
+		// Best effort: a missing alias cache must not fail the refresh.
 		_ = err
 	}
-	if err := wslResetSystemctl(ctx, opts, "daemon-reload"); err != nil {
+	if err := wslRefreshSystemctl(ctx, opts, "daemon-reload"); err != nil {
 		return fmt.Errorf("reload systemd units in WSL: %w", err)
 	}
+	printDeviceIDRefreshResult(out, true)
 	if opts.AgentManaged {
 		// The Windows Agent restarts the WSL service through its adapter after
 		// setup returns; the unit env and daemon-reload are already updated.
-		fmt.Fprintln(out, "Device identity reset; flashserver restart deferred to Agent.")
+		fmt.Fprintln(out, "Device identity refreshed; flashserver restart deferred to Agent.")
 		return nil
 	}
-	if err := wslResetSystemctl(ctx, opts, "restart", opts.ServiceName); err != nil {
+	if err := wslRefreshSystemctl(ctx, opts, "restart", opts.ServiceName); err != nil {
 		return fmt.Errorf("restart flashserver in WSL: %w", err)
 	}
-	fmt.Fprintln(out, "Device identity reset; flashserver restarted in WSL.")
+	fmt.Fprintln(out, "Device identity refreshed; flashserver restarted in WSL.")
 	return nil
 }
 

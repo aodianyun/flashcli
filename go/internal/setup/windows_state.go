@@ -74,7 +74,7 @@ func ensureWindowsDeviceIdentity(ctx context.Context, linuxArch, preferredID, pr
 	return device.EnsureIdentity(ctx, device.EnsureOptions{
 		Path:            windowsDeviceStorePath(),
 		EnvID:           os.Getenv("FLASHCLI_DEVICE_ID"),
-		Facts:           device.HostFactsForTarget(ctx, "linux", linuxArch),
+		Facts:           deviceTargetFacts(ctx, "linux", linuxArch),
 		PreferredID:     preferredID,
 		PreferredSource: preferredSource,
 	})
