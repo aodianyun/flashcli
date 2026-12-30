@@ -81,6 +81,7 @@ An observable behavior change is not complete until its authoritative documentat
 | Log event, level, correlation id, or field schema | `docs/logging_standard.md` (plus the owning spec's observability section) |
 | Desktop behavior, preferences, or startup parameters | `docs/flashserver_desktop.md`, `desktop/README.md` |
 | Bundle protocol, serve ABI, manifest, or category behavior | `docs/bundle_serve_protocols.md`, `docs/bundle_publish_standard.md`, the category standard, and bundle `README`/`BUILD` |
+| Accelerator/runtime tokens, GPU snapshot/memory semantics, manifest compatibility matching, or device visibility | `docs/accelerator_runtime_standard.md`; update `bundle_publish_standard.md`/scheduler spec when their contracts reference it |
 | Device identity, telemetry, or outbound reports | `docs/device_identity_spec.md` |
 | Install/upgrade, port, env var, package, or release asset | `docs/installer_usage.md`, `docs/environment.md`, `docs/release_assets.md` |
 | Architecture, shared modules, or ownership boundary | `docs/architecture.md`, `docs/module_layers.md` |

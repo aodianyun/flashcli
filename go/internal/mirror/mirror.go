@@ -195,6 +195,9 @@ func TorchIndexURL(index string) string {
 	if name == "cpu" {
 		return "https://download.pytorch.org/whl/cpu"
 	}
+	if name == "xpu" {
+		return OfficialTorchBase + "/xpu"
+	}
 	if strings.HasPrefix(name, "rocm") {
 		return OfficialTorchBase + "/" + normalizeROCmIndex(name)
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -60,6 +61,7 @@ func versionCmd() *cobra.Command {
 
 func doctorCmd() *cobra.Command {
 	var asJSON bool
+	var verbose bool
 	var pythonABI string
 	cmd := &cobra.Command{
 		Use:   "doctor",
@@ -70,12 +72,14 @@ func doctorCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(out).Encode(report)
 			}
-			failed := writeDoctorReport(out, report)
+			failed := writeDoctorReport(out, report, verbose)
+			fmt.Fprintln(out, "Mirror")
 			for _, line := range mirror.StatusLines() {
-				fmt.Fprintln(out, line)
+				fmt.Fprintln(out, "  "+line)
 			}
-			fmt.Fprintln(out, uvStatusLine())
-			fmt.Fprintln(out, m314dlStatusLine())
+			fmt.Fprintln(out, "Tools")
+			fmt.Fprintln(out, "  "+uvStatusLine())
+			fmt.Fprintln(out, "  "+m314dlStatusLine())
 			if failed {
 				return ErrFailed
 			}
@@ -83,14 +87,78 @@ func doctorCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit machine-readable JSON (vendor, accel, runtime_tag, env_key)")
+	cmd.Flags().BoolVar(&verbose, "verbose", false, "Show probe details in the human-readable report")
 	cmd.Flags().StringVar(&pythonABI, "python-abi", "", "Override the python_abi suffix for env_key (for example 310)")
 	return cmd
 }
 
-// writeDoctorReport renders the human-readable report. Structured callers use
-// doctor --json so they retain the absolute display anchors; human output uses
-// the same home abbreviation as the rest of the CLI.
-func writeDoctorReport(out interface{ Write([]byte) (int, error) }, report doctor.Report) bool {
+// writeDoctorReport renders the grouped human-readable report. Structured
+// callers use doctor --json so they retain the absolute display anchors; human
+// output uses the same home abbreviation as the rest of the CLI.
+func writeDoctorReport(out interface{ Write([]byte) (int, error) }, report doctor.Report, verbose bool) bool {
+	if report.Version != "" {
+		fmt.Fprintf(out, "flashcli doctor %s\n", report.Version)
+	}
+	fmt.Fprintln(out, "Host")
+	if report.OS != "" || report.Arch != "" {
+		fmt.Fprintf(out, "  system   %s/%s\n", report.OS, report.Arch)
+	}
+	if report.Python != "" {
+		fmt.Fprintf(out, "  python   %s\n", report.Python)
+	}
+	if report.Home != "" {
+		fmt.Fprintf(out, "  home     %s\n", paths.Display(report.Home))
+	}
+	if report.FlashcliHome != "" {
+		fmt.Fprintf(out, "  flashcli %s\n", paths.Display(report.FlashcliHome))
+	}
+
+	fmt.Fprintln(out, "Accelerator")
+	if report.Vendor == "" && report.EnvKey == "" {
+		fmt.Fprintln(out, "  device   none (CPU/generic fallback)")
+	} else {
+		label := strings.TrimSpace(report.Vendor)
+		if report.GPUName != "" {
+			label = strings.TrimSpace(label + " " + report.GPUName)
+		}
+		if report.Accel != "" {
+			label = strings.TrimSpace(label + " (" + report.Accel + ")")
+		}
+		if label != "" {
+			fmt.Fprintf(out, "  device   %s\n", label)
+		}
+		if report.Driver != "" {
+			fmt.Fprintf(out, "  driver   %s\n", report.Driver)
+		}
+		if len(report.Runtimes) > 0 {
+			parts := make([]string, 0, len(report.Runtimes))
+			for _, r := range report.Runtimes {
+				part := r.Name
+				if r.Version != "" {
+					part += " " + r.Version
+				}
+				parts = append(parts, part)
+			}
+			fmt.Fprintf(out, "  runtimes %s\n", strings.Join(parts, ", "))
+		} else if report.RuntimeTag != "" {
+			fmt.Fprintf(out, "  runtime  %s\n", report.RuntimeTag)
+		}
+		if report.MemoryTotalBytes > 0 {
+			suffix := ""
+			if report.Unified {
+				suffix = " · unified"
+			}
+			fmt.Fprintf(out, "  memory   %s free / %s total (%s used)%s\n",
+				formatGiB(report.MemoryFreeBytes), formatGiB(report.MemoryTotalBytes), formatGiB(report.MemoryUsedBytes), suffix)
+		} else if report.Unified {
+			fmt.Fprintln(out, "  memory   unified")
+		}
+	}
+	if report.EnvKey != "" {
+		fmt.Fprintf(out, "  env-key  %s\n", report.EnvKey)
+	}
+
+	fmt.Fprintln(out, "Checks")
 	failed := false
 	for _, c := range report.Checks {
 		mark := "[ok]"
@@ -100,15 +168,32 @@ func writeDoctorReport(out interface{ Write([]byte) (int, error) }, report docto
 				failed = true
 			}
 		}
-		fmt.Fprintf(out, "%s %-12s %s\n", mark, c.Name, c.Detail)
+		fmt.Fprintf(out, "  %s %-12s %s\n", mark, c.Name, c.Detail)
 	}
-	if report.Home != "" {
-		fmt.Fprintf(out, "[ok] %-12s %s\n", "home", paths.Display(report.Home))
+	if verbose {
+		for _, c := range report.Details {
+			mark := "[ok]"
+			if !c.OK {
+				mark = "[--]"
+			}
+			fmt.Fprintf(out, "  %s [detail] %-12s %s\n", mark, c.Name, c.Detail)
+		}
 	}
-	if report.FlashcliHome != "" {
-		fmt.Fprintf(out, "[ok] %-12s %s\n", "flashcli-home", paths.Display(report.FlashcliHome))
+	if len(report.Warnings) > 0 {
+		fmt.Fprintln(out, "Warnings")
+		for _, w := range report.Warnings {
+			fmt.Fprintf(out, "  - %s\n", w)
+		}
 	}
 	return failed
+}
+
+func formatGiB(bytes int64) string {
+	const gib = 1024 * 1024 * 1024
+	if bytes >= gib {
+		return fmt.Sprintf("%.1f GiB", float64(bytes)/float64(gib))
+	}
+	return fmt.Sprintf("%d MiB", bytes/(1024*1024))
 }
 
 type validateResult struct {

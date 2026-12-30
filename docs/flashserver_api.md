@@ -1867,7 +1867,7 @@ The management API handles cached models, disk preload/unload, jobs, application
 | System | `GET` | `/api/v1/gpu/history?seconds=300` | Recent GPU telemetry (10–900 s) |
 | System | `GET` | `/api/v1/system/history?seconds=300` | GPU + CPU telemetry (alias of `gpu/history`) |
 | System | `GET` | `/api/v1/resources` | Scheduler admission view |
-| System | `GET` | `/api/v1/devices` | Visible devices (NVIDIA/AMD/CPU), RAM, cgroup limits |
+| System | `GET` | `/api/v1/devices` | Visible devices (NVIDIA/AMD/Intel/CPU), RAM, runtime capabilities, cgroup limits |
 | System | `GET` | `/api/v1/device-info` | Loopback-only device identity and hardware diagnostics |
 | System | `GET` | `/api/v1/scheduler` | Residents, slots, queue, reservations, placement answers |
 | Storage | `GET` | `/api/v1/storage` | Disk usage (bundles/models/runtimes/cache, plus `stale_models` and `runtime_cache` rollups) |
@@ -2095,11 +2095,11 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 ### 7.8 System, devices, scheduling, and storage
 
 - `GET /api/v1/version`: `{version}` of the running daemon.
-- `GET /api/v1/system`: `version`, protocol/runtime ABI versions, OS/arch, WSL flag, auth/autostart, host/kernel/driver, NVIDIA CUDA/SM/torch index or AMD ROCm/gfx/runtime tag, start time, uptime, loaded count, `gpu[]` inventory, and CPU/RAM counters.
+- `GET /api/v1/system`: `version`, protocol/runtime ABI versions, OS/arch, WSL flag, auth/autostart, host/kernel/driver, NVIDIA CUDA/SM/torch index, AMD ROCm/gfx/runtime tag, or Intel accel/runtime capabilities, start time, uptime, loaded count, `gpu[]` inventory, and CPU/RAM counters.
 - `GET /api/v1/gpu`: GPU devices plus CUDA processes.
 - `GET /api/v1/gpu/history?seconds=300` and `GET /api/v1/system/history?seconds=300`: recent telemetry samples (`seconds` 10–900; `system/history` is the GPU+CPU alias).
 - `GET /api/v1/resources`: scheduler admission view (`gpu[]`, `loaded[]`, counts).
-- `GET /api/v1/devices`: visible inventory: NVIDIA GPUs (`nvidia-smi`/NVML, including unified-memory SoCs), AMD GPUs (`amd-smi`/`rocminfo` on native Linux), the CPU, RAM, cgroup limits, and `vram_headroom_mib`. Device payloads carry `kind` (`cuda`/`rocm`/`cpu`), `vendor`, `accel`, and `unified_memory`. When `unified_memory` is `true` (integrated SoCs/APUs such as NVIDIA GB10/Grace-class or AMD APUs), the device's memory fields are a view of the shared host memory pool (`MemTotal`/`MemAvailable`, cgroup-limited) and are not additive with the CPU/RAM row. AMD WSL and native-Windows AMD devices are out of scope.
+- `GET /api/v1/devices`: visible inventory from the unified GPU snapshot: NVIDIA GPUs (`nvidia-smi`/NVML, including unified-memory SoCs), AMD GPUs (`amd-smi`/`rocminfo` on native Linux), Intel GPUs (native Windows DXGI + Level Zero + WDDM counters), the CPU, RAM, cgroup limits, and `vram_headroom_mib`. Device payloads carry `kind` (`cuda`/`rocm`/`ze`/`cpu`), `vendor`, `accel`, `form_factor`, `runtimes` (`{name, version?}`), and `unified_memory`; the inventory also exposes the host primary `runtime_tag` and `runtimes`. Memory fields represent GPU-usable memory reported by the device/runtime; Intel integrated `unified_memory: true` devices use the WDDM shared-memory budget and usage, not an unconditional host-pool view, and are not additive with the CPU/RAM row. Token and runtime rules are owned by [accelerator_runtime_standard.md](accelerator_runtime_standard.md). AMD WSL and native-Windows AMD devices are out of scope; Windows+WSL and native Linux Intel probing are follow-up work.
 - `GET /api/v1/device-info`: loopback-only; returns the device identity (`device_id`, `gpu_model`, source/kind) plus the exact FlashHub device-report payload (including the optional `license_code` and DMI hardware vendor/model/serial) for the desktop Settings → About dialog. Remote callers get `403`; inference requests and responses never carry these values.
 - `GET /api/v1/access/capabilities` and `POST /api/v1/access/check`: loopback-only diagnostics for the desktop data-access setting. `capabilities` reports the runtime service account and whether the POSIX ACL workflow is available; `check` reports whether that account can read/write an absolute path without changing it. A missing path returns `200` with `readable: false` and a reason.
 - `GET /api/v1/scheduler`:

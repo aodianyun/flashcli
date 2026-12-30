@@ -28,6 +28,7 @@
 | [environment.zh-CN.md](environment.zh-CN.md) | 用户 | Go host 读取的环境变量、镜像、缓存路径 |
 | [model_bundle_standard.zh-CN.md](model_bundle_standard.zh-CN.md) | 集成方 | bundle ref 语法 + 终端用户运行时流程 |
 | [bundle_publish_standard.zh-CN.md](bundle_publish_standard.zh-CN.md) | bundle 作者 | **权威** manifest、entry、`.so`、FlashHub 布局 |
+| [accelerator_runtime_standard.zh-CN.md](accelerator_runtime_standard.zh-CN.md) | bundle 作者 / 贡献者 | **权威** 加速器/运行时 token、manifest 兼容约束、统一 GPU 快照、设备可见性契约 |
 | [app_manifest_standard.zh-CN.md](app_manifest_standard.zh-CN.md) | 应用作者 / 集成方 | **权威** FlashHub 应用 manifest（v1）：字段、安装命令、默认模型（model id） |
 | [bundle_execution_abi.zh-CN.md](bundle_execution_abi.zh-CN.md) | bundle 作者 | `entry.kind` 后端、原生进程/`.so` 契约、conformance |
 | [bundle_serve_protocols.zh-CN.md](bundle_serve_protocols.zh-CN.md) | bundle 作者 | **权威** OpenAI/Anthropic serve 对接：能力、`ServeEngine`、端点输入输出 |
@@ -49,6 +50,7 @@
 | [architecture.zh-CN.md](architecture.zh-CN.md) | 贡献者 | 运行时流程、本地服务栈、host 与 bundle、缓存、目录布局 |
 | [module_layers.zh-CN.md](module_layers.zh-CN.md) | 贡献者 | host / infer / protocol 归属与 Go 包地图 |
 | [plans/flashhub_download_reliability_plan.zh-CN.md](plans/flashhub_download_reliability_plan.zh-CN.md) | 贡献者 | FlashHub Bundle 校验、重试、临时文件清理及其限制 |
+| [plans/intel_gpu_support_plan.zh-CN.md](plans/intel_gpu_support_plan.zh-CN.md) | 贡献者 / 维护者 | Windows 原生 Intel GPU 支持、统一 GPU 模块与 doctor 重构 |
 | [plans/windows_native_bundle_plan.zh-CN.md](plans/windows_native_bundle_plan.zh-CN.md) | 贡献者 / bundle 作者 | 使用 Go CLI 运行 Windows 原生 bundle 的评估与交付方案 |
 | [bundle_builder_guide.zh-CN.md](bundle_builder_guide.zh-CN.md) | 维护者 | bundle 构建、多 CUDA 矩阵发布、FlashHub 上传 |
 | [runtime_matrix.zh-CN.md](runtime_matrix.zh-CN.md) | 维护者 | SM × CUDA × Python 发布矩阵 |

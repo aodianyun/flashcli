@@ -877,13 +877,19 @@ func (s *Scheduler) planLocked(refStr string, info BundleInfo, inv DeviceInvento
 	plan := placementPlan{Devices: req.GPUs}
 	if len(req.GPUs) > 0 {
 		vendor := "nvidia"
+		runtimeTag := ""
 		for _, cell := range req.GPUCells {
 			if parsed, err := preflight.ParseEnvKey(cell); err == nil && parsed.Vendor != "" {
 				vendor = parsed.Vendor
+				runtimeTag = parsed.RuntimeTag
 				break
 			}
 		}
-		plan.Env = append(plan.Env, gpu.VisibilityEnv(vendor, req.GPUs)...)
+		if vendor == "intel" {
+			plan.Env = append(plan.Env, gpu.VisibilityEnvForRuntime(runtimeTag, req.GPUs)...)
+		} else {
+			plan.Env = append(plan.Env, gpu.VisibilityEnv(vendor, req.GPUs)...)
+		}
 		plan.VRAMMiB = vramNeedMiB(info.Manifest.Resources().MinVRAMMiB, s.opts.VRAMHeadroomMiB)
 	}
 	return plan, nil

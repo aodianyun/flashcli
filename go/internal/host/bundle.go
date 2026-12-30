@@ -349,8 +349,9 @@ func (r *hostEnvResolver) hostGPU() *preflight.GpuInfo {
 // resolveEnvKey is ResolveEnvKey with the selection error preserved so callers
 // can report why a bundle cannot run here (wrong SM, driver too old, ...).
 func (r *hostEnvResolver) resolveEnvKey(m *manifest.Manifest) (string, error) {
-	hostKey := preflight.HostEnvKey(r.hostGPU(), m.PythonABIOrEmpty())
-	return m.ResolveEnvKey(hostKey)
+	info := r.hostGPU()
+	hostKey := preflight.HostEnvKey(info, m.PythonABIOrEmpty())
+	return m.ResolveEnvKey(hostKey, preflight.RuntimeCapabilities(info)...)
 }
 
 func (r *hostEnvResolver) applyEnv(m *manifest.Manifest) (*manifest.Manifest, error) {
@@ -386,10 +387,10 @@ func PreflightBundle(m *manifest.Manifest, root, venvPython string, quiet, autoI
 	}
 	info := preflight.DetectGPU()
 	hostKey := preflight.HostEnvKey(info, m.PythonABIOrEmpty())
-	envKey, err := m.ResolveEnvKey(hostKey)
+	envKey, err := m.ResolveEnvKey(hostKey, preflight.RuntimeCapabilities(info)...)
 	if err != nil || envKey == "" {
 		if info == nil {
-			return "", errs.Envf("No supported GPU detected (nvidia-smi/amd-smi unavailable). This bundle requires an accelerator runtime; host environment is %q.", hostKey)
+			return "", errs.Envf("No supported GPU detected (NVIDIA/AMD/Intel probes unavailable). This bundle requires an accelerator runtime; host environment is %q.", hostKey)
 		}
 		return "", errs.Envf("Bundle %q does not support this machine's runtime environment %q. Supported: %s", m.Name, hostKey, strings.Join(m.EnvironmentKeys(), ", "))
 	}

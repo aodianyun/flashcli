@@ -39,7 +39,7 @@ flashcli pull bundles/pi05_libero
 
 ## Environment selection
 
-The host first matches an exact `environments.<env>` key. If none matches, it evaluates fallback entries by their `match` dimensions (`os`, `arch`, `python_abi`, optional `vendor`, `sm`, `cuda`); more matching dimensions win. Use `windows` as the canonical env-key OS segment; `win32` is accepted only as a fallback `match.os` alias. A second environment may share the same runtime directory. A runtime-less environment is pure Python/CPU fallback.
+The host first matches an exact `environments.<env>` key. If none matches, it evaluates explicit `match` entries by their dimensions (`os`, `arch`, `python_abi`, optional `vendor`, `sm`, `cuda`, `gfx`/`rocm`, `accel`, `runtime`, `runtime_min`); more matching dimensions win. A pure `os`/`arch`/`python_abi` fallback remains allowed as the lowest-priority default for platforms that are not adapted yet. Use `windows` as the canonical env-key OS segment; `win32` is accepted only as a fallback `match.os` alias. A second environment may share the same runtime directory. A runtime-less environment is pure Python/CPU fallback. Token and compatibility rules are owned by [accelerator_runtime_standard.md](accelerator_runtime_standard.md).
 
 
 ## After sync

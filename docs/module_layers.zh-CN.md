@@ -102,7 +102,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `winjob` | Windows kill-on-close Job Object 封装，供原生 Agent daemon 与模型 serve 子进程使用 |
 | `winproc` | Windows PID 文件归属校验：复用或终止前检查进程可执行文件路径 |
 | `setup` | `flashserver-setup`：Linux systemd 单元；Windows 原生当前用户安装/Agent HKCU 登录项；Windows WSL 形态（`flashserver_ubuntu` 发行版 + `flashserver-wsl` 登录任务 + 防火墙规则）；安装/修复时强制 native/WSL 形态互斥（已安装产品登记、形态标记、磁盘安装状态）；卸载/清理 |
-| `serveopts`、`gpu`、`system`、`progress`、`mirror` | 已保存的每模型 serve 参数、共享算力资源探测（`gpu.Monitor`/`ProbeHost`，NVML + 进程回退，内部静态缓存 + 实时动态遥测，`gpu.HostMemory` 为 CPU 与统一内存 SoC 提供共享内存/cgroup 快照）、宿主能力探测、任务进度、镜像环境 |
+| `serveopts`、`gpu`、`system`、`progress`、`mirror` | 已保存的每模型 serve 参数、共享算力资源探测（`gpu.Monitor`/`ProbeHost`/`ProbeSnapshot`，统一 `Device`/`RuntimeCapability` 契约，NVML/AMD/Intel 适配器，内部静态缓存 + 实时动态遥测，`gpu.HostMemory` 提供宿主内存/cgroup 快照）、宿主能力探测、任务进度、镜像环境 |
 | `cpustat`、`hostinfo`、`autostart` | 共享平台适配器：宿主 CPU 事实（型号、物理/逻辑核心数、MHz、整机/每核心计数器、负载均值、cgroup 配额）、内核版本/WSL 事实，以及 installer、runtime Agent 与 server 共用的 autostart/start-once 标记路径与读写契约 |
 | `paths`、`runtime`、`selfupdate`、`postpull`、`version`、`errs` | 支撑 |
 

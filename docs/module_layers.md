@@ -100,7 +100,7 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | `winjob` | Windows kill-on-close Job Object wrapper used by the native Agent daemon and model serve children |
 | `winproc` | Windows executable-path verification for PID-file ownership before reuse or termination |
 | `setup` | `flashserver-setup`: Linux systemd unit; Windows native current-user install/Agent HKCU logon entry; Windows WSL flavor (`flashserver_ubuntu` distro + `flashserver-wsl` logon task + firewall rule); native/WSL flavor exclusion for install/repair (installed-product records, flavor marker, on-disk state); uninstall/purge |
-| `serveopts`, `gpu`, `system`, `progress`, `mirror` | Saved per-model serve options, shared compute-resource probe (`gpu.Monitor`/`ProbeHost`, NVML + process fallback, internal static cache, fresh dynamic telemetry, `gpu.HostMemory` shared memory/cgroup snapshot for CPU and unified-memory SoCs), host capability probes, job progress, mirror env |
+| `serveopts`, `gpu`, `system`, `progress`, `mirror` | Saved per-model serve options, shared compute-resource probe (`gpu.Monitor`/`ProbeHost`/`ProbeSnapshot`, unified `Device`/`RuntimeCapability` contract, NVML/AMD/Intel adapters, internal static cache, fresh dynamic telemetry, `gpu.HostMemory` host memory/cgroup snapshot), host capability probes, job progress, mirror env |
 | `cpustat`, `hostinfo`, `autostart` | Shared platform adapters for host CPU facts (model, physical/logical cores, MHz, aggregate/per-core counters, load averages, cgroup quota), kernel-release/WSL facts, and the autostart/start-once marker path and read/write contract used by installer, runtime Agent, and server |
 | `paths`, `runtime`, `selfupdate`, `postpull`, `version`, `errs` | Support |
 
