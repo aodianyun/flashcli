@@ -90,6 +90,20 @@ func TestSetupOperatorRebootRequired(t *testing.T) {
 	}
 }
 
+func TestSetupOperatorResetDeviceIDInvokesConfirmedSubcommand(t *testing.T) {
+	t.Setenv("GO_WANT_SETUP_HELPER", "1")
+	var log bytes.Buffer
+	op := helperOperator(&log)
+	op.BaseArgs = []string{"--agent-managed", "--no-lock", "--backend", "native"}
+	if err := op.ResetDeviceID(context.Background(), nil); err != nil {
+		t.Fatalf("ResetDeviceID: %v", err)
+	}
+	want := "ARGS reset-device-id --yes --agent-managed --no-lock --backend native"
+	if !strings.Contains(log.String(), want) {
+		t.Fatalf("setup args missing %q:\n%s", want, log.String())
+	}
+}
+
 func TestParseSetupProgress(t *testing.T) {
 	cases := []struct {
 		line    string

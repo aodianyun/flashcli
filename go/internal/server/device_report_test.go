@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -56,7 +58,7 @@ func TestReportDeviceWithCPUOnlyHostFacts(t *testing.T) {
 	t.Cleanup(func() { hostDeviceFacts = old })
 
 	catalog := &reportCaptureCatalog{}
-	s := &Server{Catalog: catalog}
+	s := &Server{Catalog: catalog, DeviceStorePath: filepath.Join(t.TempDir(), "device-id")}
 	s.setRuntimeLicenseCode("FH-RUNTIME-INTEL-0001")
 	s.reportDevice(context.Background())
 
@@ -187,16 +189,20 @@ func TestReportDeviceLogsSkipWithoutIdentity(t *testing.T) {
 	hostDeviceFacts = func(context.Context) device.Facts { return device.Facts{} }
 	t.Cleanup(func() { hostDeviceFacts = oldFacts })
 
+	storePath := filepath.Join(t.TempDir(), "device-id")
+	if err := os.WriteFile(storePath, []byte("not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	logs := captureReportLogs(t)
 	catalog := &reportCaptureCatalog{}
-	s := &Server{Catalog: catalog}
+	s := &Server{Catalog: catalog, DeviceStorePath: storePath}
 	s.reportDevice(context.Background())
 	s.reportDevice(context.Background())
 
 	if len(catalog.reports) != 0 {
 		t.Fatalf("reports sent without identity: %d", len(catalog.reports))
 	}
-	want := "device report skipped: device identity unavailable: no stable device identity is available"
+	want := "device report skipped: device identity unavailable: parse device identity store"
 	if got := strings.Count(logs.String(), want); got != 2 {
 		t.Fatalf("skip log count = %d, want 2; logs = %q", got, logs.String())
 	}

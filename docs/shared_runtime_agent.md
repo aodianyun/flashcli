@@ -37,12 +37,13 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop           body optional: {"close_wsl":true|false}
 POST /v1/runtime/restart
+POST /v1/runtime/reset-device-id    (explicit persistent device_id rotation)
 POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-`/health` returns only `{status, schema, version, pid}` and never touches systemd; it exists so a desktop or a systemd watchdog can detect a wedged Agent without holding the control token. `autostart` toggles boot auto-start without starting or stopping a running service; `status.autostart` is omitted when the adapter cannot report it.
+`/health` returns only `{status, schema, version, pid}` and never touches systemd; it exists so a desktop or a systemd watchdog can detect a wedged Agent without holding the control token. `autostart` toggles boot auto-start without starting or stopping a running service; `status.autostart` is omitted when the adapter cannot report it. `reset-device-id` delegates the explicit identity rotation to the installed setup binary (`reset-device-id --yes`, agent-managed) and restarts only the runtime adapter; on Windows+WSL setup rewrites the unit env and reloads systemd, then the adapter restarts `flashserver.service` without restarting the WSL distro.
 
 On Windows `stop` always stops the systemd unit and ends the `sleep infinity` keepalive; `{"close_wsl":true}` additionally terminates the WSL distribution after the stopped state is confirmed (a systemctl probe would otherwise start the distro again). On Linux `close_wsl` is a no-op.
 

@@ -75,17 +75,19 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
+POST /v1/runtime/reset-device-id    (explicit persistent device_id rotation)
 POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-Use the token from the control endpoint file. The endpoint binds loopback only. On Windows+WSL `POST /v1/runtime/stop` also accepts `{"close_wsl":true}` to terminate the WSL distribution after the service is confirmed stopped; the native Windows backend ignores it and never calls WSL.
+Use the token from the control endpoint file. The endpoint binds loopback only. `POST /v1/runtime/reset-device-id` rotates the persistent identity through the platform setup binary and restarts only the runtime (Windows+WSL rewrites the unit env and restarts `flashserver.service`, not the WSL distro); the desktop uses it after explicit confirmation. On Windows+WSL `POST /v1/runtime/stop` also accepts `{"close_wsl":true}` to terminate the WSL distribution after the service is confirmed stopped; the native Windows backend ignores it and never calls WSL.
 
 ## 5. Upgrade and uninstall
 
 - Update the runtime by installing the new release package/installer; fresh Windows installs keep data in `%LOCALAPPDATA%\Programs\flashcli-server`, and upgrades from older native builds inherit the previous home (usually `%USERPROFILE%\.flashcli`) without moving it. Linux data stays under `/var/lib/flashserver/.flashcli`.
 - Repair in place: `flashserver-setup repair` from the packaged payload (`--bin-dir`).
+- Device identity is persistent across upgrades/repairs: `%LOCALAPPDATA%\flashcli-desktop\device-id` on Windows (shared with Windows-managed WSL injection) and `$FLASHCLI_HOME/flashserver/device-id` on Linux. Hardware/driver/runtime changes do not rotate it. Reset explicitly with `flashserver-setup reset-device-id --yes` (Windows+WSL rewrites only the unit env and restarts `flashserver.service`; no WSL distro restart). A reset creates a new FlashHub device identity and makes old model caches stale until re-preloaded/resynced; model/data purge removes the store, non-purge uninstall keeps it.
 - The standalone CLI self-updates with `flashcli upgrade`, which also replaces the bundled `flashcli_bundle` wheel in its own installation directory. `flashserver-setup` has no `upgrade`/`upgrade-agent` commands and the Agent has no upgrade endpoint.
 - Linux: `apt remove` keeps models; `apt purge` deletes the configuration and `/var/lib/flashserver` (models and weights). Use `remove` to keep the shared cache; manual installs use `flashserver-setup --uninstall --purge-models` to delete data explicitly.
 - Windows: the uninstaller offers model cache and settings cleanup; the WSL flavor additionally offers distro cleanup. The installer-managed runtime no longer contains a CLI. The native flavor removes its `HKCU\...\Run` logon entry, Agent state, config, and local autostart marker while preserving setup/Agent logs and WSL ownership/recovery state. Keep the shared models when other applications may still use them.

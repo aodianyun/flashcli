@@ -22,6 +22,7 @@ func TestSplitAction(t *testing.T) {
 		{[]string{"install", "--agent"}, "install", []string{"--agent"}},
 		{[]string{"repair", "--prefix", "/usr"}, "repair", []string{"--prefix", "/usr"}},
 		{[]string{"uninstall", "--remove-cli"}, "uninstall", []string{"--remove-cli"}},
+		{[]string{"reset-device-id", "--yes"}, "reset-device-id", []string{"--yes"}},
 		{[]string{"bogus"}, "", []string{"bogus"}},
 	}
 	for _, tc := range cases {

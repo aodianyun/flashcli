@@ -127,17 +127,21 @@ type Server struct {
 	// Preload persists explicit disk-preload intent across restarts.
 	Preload *preloadStore
 
-	// DeviceID optionally overrides the derived internal FlashHub device id.
+	// DeviceID optionally overrides the persistent internal FlashHub device id.
 	// It is never exposed by the public API.
-	DeviceID       string
-	deviceOnce     sync.Once
-	deviceID       string
-	deviceIDErr    error
-	deviceIDSource string
-	deviceKind     string
-	deviceGPUModel string
-	deviceCPUModel string
-	deviceReportMu sync.Mutex
+	DeviceID string
+	// DeviceStorePath overrides the platform default persistent identity store
+	// path (tests and isolated deployments). Empty uses device.DefaultStorePath.
+	DeviceStorePath string
+	deviceOnce      sync.Once
+	deviceID        string
+	deviceIDErr     error
+	deviceIDSource  string
+	deviceIDOrigin  string
+	deviceKind      string
+	deviceGPUModel  string
+	deviceCPUModel  string
+	deviceReportMu  sync.Mutex
 
 	modelCacheMu       sync.Mutex
 	modelCache         *modelref.Cache

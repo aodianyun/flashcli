@@ -10,13 +10,15 @@ import (
 	"github.com/aodianyun/flashcli/go/internal/preflight"
 )
 
-// HostFacts collects the stable facts used to derive this host's device id.
-// flashserver and the Windows WSL installer call this assembly; platform
-// mechanics come from the device and cpustat adapters.
+// HostFacts collects this host's hardware/runtime facts. They describe the
+// current environment for reporting and initialize the persistent device id
+// once when no identity store exists; an existing identity is never replaced
+// when these facts change.
 func HostFacts(ctx context.Context) Facts { return hostFacts(ctx, "", "") }
 
 // HostFactsForTarget collects the same facts for a runtime on another target
-// OS/arch (for example Windows supplying an id to its WSL Linux service).
+// OS/arch (for example Windows initializing an identity for its WSL Linux
+// service when no Windows-side identity exists yet).
 func HostFactsForTarget(ctx context.Context, goos, goarch string) Facts {
 	return hostFacts(ctx, strings.TrimSpace(goos), strings.TrimSpace(goarch))
 }
@@ -52,10 +54,14 @@ func hostFacts(ctx context.Context, targetOS, targetArch string) Facts {
 	return facts
 }
 
-// HostID returns FLASHCLI_DEVICE_ID or the derived device id. An empty string
-// means identity is unavailable (the shared alias cache is then disabled).
+// HostID returns FLASHCLI_DEVICE_ID or the persistent device id initialized
+// from current host facts. An empty string means the store is unreadable or
+// unavailable (the shared alias cache is then disabled).
 func HostID(ctx context.Context) string {
-	result, err := Resolve(os.Getenv("FLASHCLI_DEVICE_ID"), HostFacts(ctx))
+	result, err := EnsureIdentity(ctx, EnsureOptions{
+		EnvID: os.Getenv("FLASHCLI_DEVICE_ID"),
+		Facts: HostFacts(ctx),
+	})
 	if err != nil {
 		return ""
 	}

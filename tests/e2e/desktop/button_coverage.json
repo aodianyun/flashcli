@@ -494,6 +494,21 @@
       "reason": "device-info error state requires a failing /api/v1/device-info endpoint; the acceptance daemon returns healthy device data."
     },
     {
+      "site": "show_device_info_dialog#重置设备 ID",
+      "scope": "not-reachable",
+      "reason": "Device identity reset is a destructive shared-daemon mutation that rotates the FlashHub device id and stale-marks model caches; it is covered by setup/Agent unit tests, not the shared desktop acceptance daemon."
+    },
+    {
+      "site": "show_device_info_dialog#确认重置设备 ID",
+      "scope": "not-reachable",
+      "reason": "Confirmation for device identity reset is only shown after opening the destructive reset flow, which the shared desktop acceptance daemon deliberately does not execute; setup/Agent reset paths are unit-tested."
+    },
+    {
+      "site": "show_device_info_dialog#取消",
+      "scope": "not-reachable",
+      "reason": "The device-reset cancel action is only shown after opening the destructive reset flow; the shared desktop acceptance daemon does not enter that flow."
+    },
+    {
       "site": "render_app_detail#<compact_button:install_label>",
       "scope": "ui",
       "covered_by": "tests/e2e/desktop/verify_desktop_ui.ps1",

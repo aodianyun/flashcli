@@ -1,10 +1,13 @@
 package setup
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/device"
 )
 
 // Windows keeps its per-user state (client settings, the WSL distro marker and
@@ -47,6 +50,34 @@ func WindowsStatePath(parts ...string) string {
 		return ""
 	}
 	return filepath.Join(append([]string{dir}, parts...)...)
+}
+
+// windowsDeviceStorePath is the shared Windows-side persistent identity file
+// used by native Windows and injected into Windows-managed WSL.
+func windowsDeviceStorePath() string {
+	if p := WindowsStatePath(device.StoreFileName); p != "" {
+		return p
+	}
+	return device.DefaultStorePath()
+}
+
+func removeWindowsDeviceIdentityFile() {
+	if p := windowsDeviceStorePath(); p != "" {
+		_ = os.Remove(p)
+	}
+}
+
+// ensureWindowsDeviceIdentity initializes/loads the shared Windows identity.
+// Windows-managed WSL uses the Linux target facts only when creating the store
+// for the first time; an existing store is never recomputed.
+func ensureWindowsDeviceIdentity(ctx context.Context, linuxArch, preferredID, preferredSource string) (device.Result, error) {
+	return device.EnsureIdentity(ctx, device.EnsureOptions{
+		Path:            windowsDeviceStorePath(),
+		EnvID:           os.Getenv("FLASHCLI_DEVICE_ID"),
+		Facts:           device.HostFactsForTarget(ctx, "linux", linuxArch),
+		PreferredID:     preferredID,
+		PreferredSource: preferredSource,
+	})
 }
 
 func defaultNativeWindowsHome() string {

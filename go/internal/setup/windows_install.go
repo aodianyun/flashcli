@@ -403,12 +403,20 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 		if err := writeToWSL(ctx, opts, path.Join(opts.Home, mirror.EnvFile), mirrorEnvContent(), 0o644); err != nil {
 			return err
 		}
-		if opts.DeviceID == "" {
-			opts.DeviceID = windowsDeviceID(ctx, linuxArch)
+		oldUnitID := ""
+		if !opts.DryRun {
+			oldUnitID = readWSLUnitDeviceID(ctx, opts)
 		}
-		if opts.DeviceID == "" {
-			i.printf("warn: could not derive a host device id; WSL will derive it locally\n")
+		preferredID := opts.DeviceID
+		if preferredID == "" {
+			preferredID = oldUnitID
 		}
+		preferredSource := device.OriginMigratedUnitEnv
+		identity, err := ensureWindowsDeviceIdentity(ctx, linuxArch, preferredID, preferredSource)
+		if err != nil {
+			return fmt.Errorf("initialize device identity: %w", err)
+		}
+		opts.DeviceID = identity.DeviceID
 		if opts.HardwareVendor == "" && opts.HardwareModel == "" && opts.HardwareSerial == "" {
 			hardware := device.HardwareInfo(ctx)
 			opts.HardwareVendor = hardware.Vendor
@@ -1422,6 +1430,75 @@ func writeToWSL(ctx context.Context, opts Options, dest string, data []byte, mod
 
 func wslRoot(ctx context.Context, opts Options, name string, args ...string) error {
 	return wslRootWithInstaller(ctx, opts, nil, name, args...)
+}
+
+func wslRootOutput(ctx context.Context, opts Options, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, sysExe("wsl.exe"), append([]string{"-d", opts.Distro, "-u", "root", "--", name}, args...)...)
+	hideConsole(cmd)
+	out, err := cmd.Output()
+	if len(out) > 0 {
+		_, _ = diag.Write(normalizeDiagnostic(out))
+	}
+	return out, err
+}
+
+var wslResetReadUnitFile = wslRootOutput
+var wslResetWriteUnitFile = func(ctx context.Context, opts Options, path string, data []byte) error {
+	return writeToWSL(ctx, opts, path, data, 0o644)
+}
+var wslResetSystemctl = wslRoot
+var wslResetRemoveFile = func(ctx context.Context, opts Options, path string) error {
+	return wslRoot(ctx, opts, "rm", "-f", path)
+}
+
+func resetWSLDeviceID(ctx context.Context, _ Env, opts Options, out io.Writer) error {
+	storePath := windowsDeviceStorePath()
+	rec, err := device.ResetIdentity(ctx, storePath)
+	if err != nil {
+		return fmt.Errorf("reset device identity: %w", err)
+	}
+	unitPath := "/etc/systemd/system/" + opts.ServiceName + ".service"
+	blob, err := wslResetReadUnitFile(ctx, opts, "cat", unitPath)
+	if err != nil {
+		return fmt.Errorf("read WSL service unit %s: %w", unitPath, err)
+	}
+	unit := replaceSystemdUnitDeviceID(string(blob), rec.DeviceID)
+	if err := wslResetWriteUnitFile(ctx, opts, unitPath, []byte(unit)); err != nil {
+		return fmt.Errorf("update WSL service unit %s: %w", unitPath, err)
+	}
+	home := strings.TrimSpace(opts.Home)
+	if home == "" || strings.ContainsAny(home, `:\`) {
+		home = readWSLServerHome(ctx, opts)
+		if !safeWSLDataPath(home) {
+			home = defaultWSLServerHome
+		}
+	}
+	if err := wslResetRemoveFile(ctx, opts, path.Join(home, "flashserver", "model-aliases.json")); err != nil {
+		// Best effort: a missing alias cache must not fail the reset.
+		_ = err
+	}
+	if err := wslResetSystemctl(ctx, opts, "daemon-reload"); err != nil {
+		return fmt.Errorf("reload systemd units in WSL: %w", err)
+	}
+	if opts.AgentManaged {
+		// The Windows Agent restarts the WSL service through its adapter after
+		// setup returns; the unit env and daemon-reload are already updated.
+		fmt.Fprintln(out, "Device identity reset; flashserver restart deferred to Agent.")
+		return nil
+	}
+	if err := wslResetSystemctl(ctx, opts, "restart", opts.ServiceName); err != nil {
+		return fmt.Errorf("restart flashserver in WSL: %w", err)
+	}
+	fmt.Fprintln(out, "Device identity reset; flashserver restarted in WSL.")
+	return nil
+}
+
+func readWSLUnitDeviceID(ctx context.Context, opts Options) string {
+	out, err := wslRootOutput(ctx, opts, "cat", "/etc/systemd/system/"+opts.ServiceName+".service")
+	if err != nil {
+		return ""
+	}
+	return systemdUnitDeviceID(string(out))
 }
 
 func wslRootWithInstaller(ctx context.Context, opts Options, i *installer, name string, args ...string) error {

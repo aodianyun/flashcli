@@ -90,6 +90,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `modelrun` | flashserver 的 serve 子进程监管：日志名、tail、就绪 |
 | `cli` | 面向用户的命令（`run`/`serve`/`pull`/`bundle`/`models`/`cache`/`doctor`/`du`/`upgrade`/`version`） |
 | `ref`、`modelref`、`flashhub` | ref 解析、FlashHub model id 解析 + 设备作用域 alias 缓存、FlashHub index + 树同步 |
+| `device` | 持久化 FlashHub 设备身份存储（schema/原子初始化/锁）、冻结的旧版 v1 首次派生 + 随机兜底、平台状态路径与显式重置 |
 | `deviceid` | alias 缓存与缓存清理共用的不可逆 device tag 哈希（不持久化原始 id） |
 | `weights` | HF/ModelScope 下载、缓存、`post_pull`、`extra_pull`；内置分片下载器与可选的 m314dl 加速/RPC 后端 |
 | `m314dl` | 解析/按需下载固定版本的 m314dl 加速器（按镜像开关决定 Gitee/GitHub 顺序，SHA-256 校验）及其本地 RPC 客户端 |
@@ -101,7 +102,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `runtimecontrol`、`runtimeclient`、`controlfile` | `flashserver-agent` loopback 控制面（状态/安装/升级/日志/SSE、跨进程锁、control 文件发现）及宿主侧 HTTP 客户端；Windows 原生适配器（每用户 daemon + Job Object，复用或终止 PID 前校验可执行文件归属）与 WSL 适配器 |
 | `winjob` | Windows kill-on-close Job Object 封装，供原生 Agent daemon 与模型 serve 子进程使用 |
 | `winproc` | Windows PID 文件归属校验：复用或终止前检查进程可执行文件路径 |
-| `setup` | `flashserver-setup`：Linux systemd 单元；Windows 原生当前用户安装/Agent HKCU 登录项；Windows WSL 形态（`flashserver_ubuntu` 发行版 + `flashserver-wsl` 登录任务 + 防火墙规则）；安装/修复时强制 native/WSL 形态互斥（已安装产品登记、形态标记、磁盘安装状态）；卸载/清理 |
+| `setup` | `flashserver-setup`：Linux systemd 单元；Windows 原生当前用户安装/Agent HKCU 登录项；Windows WSL 形态（`flashserver_ubuntu` 发行版 + `flashserver-wsl` 登录任务 + 防火墙规则）；安装/修复时强制 native/WSL 形态互斥（已安装产品登记、形态标记、磁盘安装状态）；设备身份迁移/重置；卸载/清理 |
 | `serveopts`、`gpu`、`system`、`progress`、`mirror` | 已保存的每模型 serve 参数、共享算力资源探测（`gpu.Monitor`/`ProbeHost`/`ProbeSnapshot`，统一 `Device`/`RuntimeCapability` 契约，NVML/AMD/Intel 适配器，内部静态缓存 + 实时动态遥测，`gpu.HostMemory` 提供宿主内存/cgroup 快照）、宿主能力探测、任务进度、镜像环境 |
 | `cpustat`、`hostinfo`、`autostart` | 共享平台适配器：宿主 CPU 事实（型号、物理/逻辑核心数、MHz、整机/每核心计数器、负载均值、cgroup 配额）、内核版本/WSL 事实，以及 installer、runtime Agent 与 server 共用的 autostart/start-once 标记路径与读写契约 |
 | `paths`、`runtime`、`selfupdate`、`postpull`、`version`、`errs` | 支撑 |

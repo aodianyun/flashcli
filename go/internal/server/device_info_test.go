@@ -24,8 +24,8 @@ func TestDeviceInfoLoopbackOnly(t *testing.T) {
 	if body["device_id"] != "flc_test" {
 		t.Fatalf("device_id = %v", body["device_id"])
 	}
-	if body["device_id_source"] != "configured" {
-		t.Fatalf("device_id_source = %v", body["device_id_source"])
+	if body["device_id_source"] != "configured" || body["device_id_origin"] != "configured" {
+		t.Fatalf("device_id source/origin = %v / %v", body["device_id_source"], body["device_id_origin"])
 	}
 	if body["gpu_model"] == "" || body["gpu_model"] == nil {
 		t.Fatalf("gpu_model = %v", body["gpu_model"])

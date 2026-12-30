@@ -47,8 +47,8 @@ type Service struct {
 	// to a FlashHub bundle ref. It must resolve; an unknown model is an error.
 	Resolve func(context.Context, string) (string, error)
 	// DeviceID supplies the device id that scopes the shared model alias cache.
-	// The daemon passes its derived id; standalone construction defaults to
-	// device.HostID (which honors FLASHCLI_DEVICE_ID).
+	// The daemon passes its persistent identity; standalone construction
+	// defaults to device.HostID (which uses the store or FLASHCLI_DEVICE_ID).
 	DeviceID func(context.Context) string
 	// GatewayBaseURL is what setup scripts receive as {base_url}. Apps call the
 	// flashserver OpenAI gateway; they never receive a model's child endpoint.
@@ -75,7 +75,7 @@ type Service struct {
 	deviceValue string
 }
 
-// hostDeviceID derives (once) the device id that scopes the shared alias cache.
+// hostDeviceID resolves (once) the persistent device id that scopes the shared alias cache.
 func (s *Service) hostDeviceID(ctx context.Context) string {
 	s.deviceOnce.Do(func() { s.deviceValue = device.HostID(ctx) })
 	return s.deviceValue

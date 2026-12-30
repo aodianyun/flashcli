@@ -27,6 +27,7 @@ func (s *Server) deviceInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"device_id":        identity.ID,
 		"device_id_source": identity.Source,
+		"device_id_origin": identity.Origin,
 		"device_kind":      identity.Kind,
 		"gpu_model":        reportModel(identity),
 		"hostname":         hostname,

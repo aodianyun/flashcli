@@ -821,11 +821,14 @@ paths:
       summary: Local device identity and hardware diagnostics
       description: |
         Loopback-only. This is the only endpoint that returns the internal
-        FlashHub `device_id` and the exact device-report payload the daemon
-        sends to FlashHub (including the optional license code and DMI hardware
-        vendor/model/serial); it exists for the desktop Settings → About →
-        设备信息 dialog. Remote callers receive `403`. Never send these values
-        in inference requests or to FlashHub clients.
+        persistent FlashHub `device_id` (plus its source/origin) and the exact
+        device-report payload the daemon sends to FlashHub (including the
+        optional license code and DMI hardware vendor/model/serial); it exists
+        for the desktop Settings → About → 设备信息 dialog. The id is a local
+        persistent identity; hardware/runtime changes update report fields
+        without rotating it, and only an explicit reset changes it. Remote
+        callers receive `403`. Never send these values in inference requests or
+        to FlashHub clients.
       responses:
         '200':
           description: Device identity plus the FlashHub report payload
@@ -834,9 +837,10 @@ paths:
               schema:
                 type: object
                 properties:
-                  device_id: { type: string, description: Internal FlashHub device id (local diagnostics only) }
-                  device_id_source: { type: string, description: configured | env | smbios | machine-id | derived | ... }
-                  device_kind: { type: string, description: gpu | gpu-integrated | cpu | override }
+                  device_id: { type: string, description: Internal persistent FlashHub device id (local diagnostics only) }
+                  device_id_source: { type: string, description: configured | env | persisted }
+                  device_id_origin: { type: string, description: Legacy/init origin of the persisted id (legacy-v1 | random-fallback | migrated-old-daemon | migrated-unit-env | manual-reset | configured | env) }
+                  device_kind: { type: string, description: gpu | gpu-integrated | cpu | override | persisted }
                   gpu_model: { type: string, description: Normalized runtime key reported to FlashHub }
                   hostname: { type: string }
                   os: { type: string }

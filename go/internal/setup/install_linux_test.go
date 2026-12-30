@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/device"
 )
 
 // withRoot fakes a root install and restores the real check afterwards.
@@ -152,6 +154,143 @@ func TestInstallLinuxNoService(t *testing.T) {
 	if !strings.Contains(string(env), "PIP_INDEX_URL=") || !strings.Contains(string(env), "FLASHCLI_USE_MIRROR=1") {
 		t.Fatalf("mirror.env = %s", env)
 	}
+	store := filepath.Join(li.home, "flashserver", "device-id")
+	rec, ok, err := device.ReadStore(store)
+	if err != nil || !ok || !device.ValidID(rec.DeviceID) {
+		t.Fatalf("persistent device identity = %+v, ok=%v, err=%v", rec, ok, err)
+	}
+	info, err = os.Stat(store)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("device identity mode = %v (%v)", info, err)
+	}
+}
+
+func TestResetLinuxDeviceIDRestartsOnlyService(t *testing.T) {
+	withRoot(t)
+	calls := fakeSystemctl(t)
+	li := prepareLinuxInstall(t)
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &bytes.Buffer{}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	store := filepath.Join(li.home, "flashserver", "device-id")
+	before, ok, err := device.ReadStore(store)
+	if err != nil || !ok {
+		t.Fatalf("read initial identity: %+v %v %v", before, ok, err)
+	}
+	alias := filepath.Join(li.home, "flashserver", "model-aliases.json")
+	if err := os.WriteFile(alias, []byte(`{"version":1,"models":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Clear the install log; reset must only restart the service.
+	if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	opts := li.opts
+	opts.Action = "reset-device-id"
+	opts.ResetDeviceID = true
+	opts.ConfirmReset = true
+	opts.NoService = false
+	// The installed config records the real server home; reset must use it
+	// rather than a caller default --home.
+	opts.Home = filepath.Join(t.TempDir(), "unrelated-home")
+	var out bytes.Buffer
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, opts, &out); err != nil {
+		t.Fatalf("reset: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(device.StorePathInHome(opts.Home)); !os.IsNotExist(err) {
+		t.Fatalf("reset wrote to the wrong home %s: %v", opts.Home, err)
+	}
+	after, ok, err := device.ReadStore(store)
+	if err != nil || !ok {
+		t.Fatalf("read reset identity: %+v %v %v", after, ok, err)
+	}
+	if after.DeviceID == before.DeviceID || after.Source != device.OriginManualReset {
+		t.Fatalf("reset identity = %+v, old=%s", after, before.DeviceID)
+	}
+	if _, err := os.Stat(alias); !os.IsNotExist(err) {
+		t.Fatalf("alias cache not removed after reset: %v", err)
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatalf("systemctl log: %v", err)
+	}
+	if !strings.Contains(string(log), "restart flashserver-unittest") {
+		t.Fatalf("reset did not restart only the service: %s", log)
+	}
+	if strings.Contains(string(log), "daemon-reload") || strings.Contains(string(log), "disable") {
+		t.Fatalf("reset must not reload or restart other services: %s", log)
+	}
+}
+
+func TestInstallLinuxMigratesRunningDeviceID(t *testing.T) {
+	const oldID = "flc_fedcba9876543210fedcba9876543210"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/device-info" || r.Header.Get("X-Flashcli-Token") != "old-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"device_id":"` + oldID + `"}`))
+	}))
+	defer srv.Close()
+	withRoot(t)
+	fakeSystemctl(t)
+	li := prepareLinuxInstall(t)
+	t.Setenv("FLASHCLI_DEVICE_ID", "")
+	if err := os.MkdirAll(filepath.Dir(li.config), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldCfg, _ := json.Marshal(map[string]string{
+		"addr":  strings.TrimPrefix(srv.URL, "http://"),
+		"token": "old-token",
+	})
+	if err := os.WriteFile(li.config, oldCfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &out); err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	rec, ok, err := device.ReadStore(filepath.Join(li.home, "flashserver", "device-id"))
+	if err != nil || !ok {
+		t.Fatalf("read migrated identity: %+v %v %v", rec, ok, err)
+	}
+	if rec.DeviceID != oldID || rec.Source != device.OriginMigratedOldDaemon {
+		t.Fatalf("migrated identity = %+v, want %s migrated-old-daemon", rec, oldID)
+	}
+}
+
+func TestResetLinuxDeviceIDAgentManagedDefersRestart(t *testing.T) {
+	withRoot(t)
+	calls := fakeSystemctl(t)
+	li := prepareLinuxInstall(t)
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &bytes.Buffer{}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	store := filepath.Join(li.home, "flashserver", "device-id")
+	before, ok, err := device.ReadStore(store)
+	if err != nil || !ok {
+		t.Fatalf("read initial identity: %+v %v %v", before, ok, err)
+	}
+	if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	opts := li.opts
+	opts.Action = "reset-device-id"
+	opts.ResetDeviceID = true
+	opts.ConfirmReset = true
+	opts.AgentManaged = true
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, opts, &bytes.Buffer{}); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if blob, err := os.ReadFile(calls); err == nil {
+		t.Fatalf("agent-managed reset invoked systemctl: %s", blob)
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("check systemctl log: %v", err)
+	}
+	after, ok, err := device.ReadStore(store)
+	if err != nil || !ok || after.DeviceID == before.DeviceID || after.Source != device.OriginManualReset {
+		t.Fatalf("reset identity = %+v, old=%s, err=%v", after, before.DeviceID, err)
+	}
 }
 
 func TestUninstallLinuxKeepsModelData(t *testing.T) {
@@ -179,12 +318,37 @@ func TestUninstallLinuxKeepsModelData(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(li.home, "mirror.env")); err != nil {
 		t.Fatalf("model data was not kept: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(li.home, "flashserver", "device-id")); err != nil {
+		t.Fatalf("device identity was not kept by non-purge uninstall: %v", err)
+	}
 	log, err := os.ReadFile(calls)
 	if err != nil {
 		t.Fatalf("systemctl log: %v", err)
 	}
 	if !strings.Contains(string(log), "disable --now flashserver-unittest") {
 		t.Fatalf("systemctl calls = %s", log)
+	}
+}
+
+func TestUninstallLinuxPurgeRemovesDeviceIdentity(t *testing.T) {
+	withRoot(t)
+	fakeSystemctl(t)
+	li := prepareLinuxInstall(t)
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &bytes.Buffer{}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	store := filepath.Join(li.home, "flashserver", "device-id")
+	if _, err := os.Stat(store); err != nil {
+		t.Fatalf("identity after install: %v", err)
+	}
+	opts := li.opts
+	opts.Uninstall = true
+	opts.PurgeModels = true
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, opts, &bytes.Buffer{}); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	if _, err := os.Stat(store); !os.IsNotExist(err) {
+		t.Fatalf("purge kept device identity: %v", err)
 	}
 }
 

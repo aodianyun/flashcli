@@ -1350,6 +1350,10 @@ fn classify_agent_error_maps_structured_codes() {
         AgentError::Unsupported
     ));
     assert!(matches!(
+        classify_agent_error(501, r#"{"error":{"code":"RESET_UNSUPPORTED","message":"no"}}"#),
+        AgentError::Unsupported
+    ));
+    assert!(matches!(
         classify_agent_error(504, r#"{"error":{"code":"TIMEOUT","message":"slow"}}"#),
         AgentError::Timeout
     ));

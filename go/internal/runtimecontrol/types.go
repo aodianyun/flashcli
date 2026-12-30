@@ -92,6 +92,12 @@ type Operator interface {
 	Install(ctx context.Context, report Reporter) error
 }
 
+// DeviceIDResetter is implemented by operators that can delegate the explicit
+// persistent device identity reset to the platform setup binary.
+type DeviceIDResetter interface {
+	ResetDeviceID(ctx context.Context, report Reporter) error
+}
+
 // ErrorResponse is the stable error envelope returned by the control API.
 type ErrorResponse struct {
 	Error APIError `json:"error"`

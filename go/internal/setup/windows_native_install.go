@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/autostart"
+	"github.com/aodianyun/flashcli/go/internal/device"
 	"github.com/aodianyun/flashcli/go/internal/mirror"
 	"github.com/aodianyun/flashcli/go/internal/winproc"
 )
@@ -344,6 +345,21 @@ func installWindowsNative(ctx context.Context, env Env, opts Options, out io.Wri
 	if err := cancellationErr(ctx, opts); err != nil {
 		return err
 	}
+	if !opts.DryRun {
+		// Capture the exact id held by a running old daemon before stopping it;
+		// environment changes must not rotate an existing identity during an
+		// upgrade.
+		oldID := queryRunningDeviceID(ctx, opts.ConfigPath, opts.Addr, opts.Token)
+		if _, err := device.EnsureIdentity(ctx, device.EnsureOptions{
+			Path:            windowsDeviceStorePath(),
+			EnvID:           os.Getenv("FLASHCLI_DEVICE_ID"),
+			Facts:           device.HostFacts(ctx),
+			PreferredID:     oldID,
+			PreferredSource: device.OriginMigratedOldDaemon,
+		}); err != nil {
+			return fmt.Errorf("initialize device identity: %w", err)
+		}
+	}
 	// Stop the existing daemon (and Agent when replacing it) before overwriting
 	// binaries that Windows keeps locked while running.
 	if !opts.DryRun {
@@ -538,6 +554,7 @@ func uninstallWindowsNative(ctx context.Context, env Env, opts Options, out io.W
 		} else {
 			i.printf("warn: refusing to purge unsafe path %q\n", opts.Home)
 		}
+		removeWindowsDeviceIdentityFile()
 		_ = os.Remove(WindowsStatePath("server-home.txt"))
 	}
 	if opts.PurgeSettings {
@@ -649,6 +666,28 @@ func removeNativeServerData(i *installer, home string) {
 			i.printf("warn: remove %s: %v\n", filepath.Join(home, name), err)
 		}
 	}
+}
+
+var restartNativeRuntime = func(ctx context.Context, opts Options) error {
+	return nativeAgentCall(ctx, nativeStateAgentDir(opts), http.MethodPost, "/v1/runtime/restart")
+}
+
+func resetNativeWindowsDeviceID(ctx context.Context, _ Env, opts Options, out io.Writer) error {
+	storePath := windowsDeviceStorePath()
+	if _, err := device.ResetIdentity(ctx, storePath); err != nil {
+		return fmt.Errorf("reset device identity: %w", err)
+	}
+	removeAliasCacheFile(opts.Home)
+	if opts.AgentManaged {
+		// The Agent restarts the native runtime after setup returns.
+		fmt.Fprintln(out, "Device identity reset.")
+		return nil
+	}
+	if err := restartNativeRuntime(ctx, opts); err != nil {
+		return fmt.Errorf("restart flashserver via Agent: %w", err)
+	}
+	fmt.Fprintln(out, "Device identity reset; flashserver restarted.")
+	return nil
 }
 
 func stopNativeService(ctx context.Context, opts Options, out io.Writer) error {

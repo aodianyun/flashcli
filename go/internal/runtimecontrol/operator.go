@@ -36,6 +36,13 @@ func (o *SetupOperator) Install(ctx context.Context, report Reporter) error {
 	return o.run(ctx, append([]string{"install"}, o.BaseArgs...), report)
 }
 
+// ResetDeviceID delegates the explicit identity rotation to flashserver-setup.
+// BaseArgs carries --agent-managed so setup writes the store/unit without
+// restarting the runtime; the Agent restarts the adapter after setup returns.
+func (o *SetupOperator) ResetDeviceID(ctx context.Context, report Reporter) error {
+	return o.run(ctx, append([]string{"reset-device-id", "--yes"}, o.BaseArgs...), report)
+}
+
 func (o *SetupOperator) run(ctx context.Context, args []string, report Reporter) error {
 	if strings.TrimSpace(o.SetupPath) == "" {
 		return errInstallUnsupported
