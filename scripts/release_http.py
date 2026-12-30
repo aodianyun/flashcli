@@ -124,6 +124,12 @@ def _retry(
     raise AssertionError("unreachable")
 
 
+def _retry_safe_method(method: str) -> bool:
+    # Mutating requests may have been committed before the response was lost;
+    # retrying them blindly can create duplicate releases or attachments.
+    return method.upper() in {"GET", "HEAD", "OPTIONS", "DELETE"}
+
+
 def request_bytes(
     url: str,
     *,
@@ -135,7 +141,10 @@ def request_bytes(
     backoff: float = 0.5,
     sleep: Callable[[float], None] = time.sleep,
 ) -> bytes:
+    if attempts < 1:
+        raise ValueError("attempts must be at least 1")
     description = f"{method} {display_url(url)}"
+    retry_safe = _retry_safe_method(method)
     return _retry(
         lambda: _read_response(
             url,
@@ -145,7 +154,7 @@ def request_bytes(
             timeout=timeout,
         ),
         description=description,
-        attempts=attempts,
+        attempts=attempts if retry_safe else 1,
         backoff=backoff,
         sleep=sleep,
     )
@@ -162,7 +171,10 @@ def request_json(
     backoff: float = 0.5,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Any:
+    if attempts < 1:
+        raise ValueError("attempts must be at least 1")
     description = f"{method} {display_url(url)}"
+    retry_safe = _retry_safe_method(method)
 
     def operation() -> Any:
         raw = _read_response(
@@ -180,10 +192,10 @@ def request_json(
         return _retry(
             operation,
             description=description,
-            attempts=attempts,
+            attempts=attempts if retry_safe else 1,
             backoff=backoff,
             sleep=sleep,
-            retry_value_errors=True,
+            retry_value_errors=retry_safe,
         )
     except ReleaseHTTPError:
         raise

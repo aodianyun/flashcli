@@ -48,6 +48,7 @@
 #   FLASHCLI_LINUX_PACKAGES      Colon-separated list; same as repeated --linux-package.
 #   FLASHCLI_LINUX_EVIDENCE      Same as --linux-evidence.
 #   FLASHCLI_ALLOW_NON_TARGET=1  Same as --allow-non-target.
+#   FLASHCLI_ALLOW_SINGLE_HOST=1 Same as --allow-single-host (debug only).
 #   FLASHCLI_SKIP_E2E_GATE=1     Skip the acceptance gate (tests only).
 #   PYTHON_BIN                   Python for JSON helpers (default python3/python).
 #
@@ -129,7 +130,7 @@ require_e2e_gate() {
 }
 
 usage() {
-  sed -n '2,63p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do

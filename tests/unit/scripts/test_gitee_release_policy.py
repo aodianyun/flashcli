@@ -172,6 +172,17 @@ def test_github_expectation_requires_exact_sizes_checksums_and_remote_digest() -
     assert not policy.release_is_complete(wrong_size, checksum, expected)
     bad_checksum = checksum.replace(digest.encode(), b"d" * 64)
     assert not policy.release_is_complete(good, bad_checksum, expected)
+    changed_manifest = checksum + b"\n"
+    assert hashlib.sha256(changed_manifest).hexdigest() != checksum_digest
+    blank_digests = policy.Release(
+        11,
+        "v1.2.11.20261231",
+        (
+            policy.Attachment(111, "payload.bin", 100),
+            policy.Attachment(112, "sha256sums.txt", len(changed_manifest)),
+        ),
+    )
+    assert not policy.release_is_complete(blank_digests, changed_manifest, expected)
 
 
 def test_content_verification_failure_is_deleted_as_incomplete() -> None:
@@ -187,7 +198,7 @@ def test_content_verification_failure_is_deleted_as_incomplete() -> None:
     )
     expected = {
         "payload.bin": (100, "0" * 64),
-        "sha256sums.txt": (len(checksum), "1" * 64),
+        "sha256sums.txt": (len(checksum), hashlib.sha256(checksum).hexdigest()),
     }
     plan = policy.plan_retention(
         [good, bad],
@@ -408,6 +419,57 @@ def test_apply_retention_deletes_releases_tags_and_orphans_through_tag_store(
     ]
 
 
+def test_apply_retention_checksum_download_failure_deletes_nothing(
+    tmp_path: Path,
+) -> None:
+    policy = _policy()
+    assets, files, releases, tags = _retention_fixture(policy, tmp_path)
+    client = _RetentionClient(policy, files, releases, tags)
+
+    def failing_download(_url: str) -> bytes:
+        raise policy.PolicyError("GET https://gitee.com/file: HTTP 503: temporary")
+
+    client.download = failing_download
+    tag_store = _FakeTagStore()
+    with pytest.raises(policy.PolicyError, match="HTTP 503"):
+        policy.apply_retention(
+            client,
+            current_tag="v1.2.7.20261226",
+            assets_dir=assets,
+            quota=10_000_000,
+            safety=0,
+            dry_run=False,
+            github_repo="",
+            verify_cache_path=tmp_path / "cache.json",
+            gitee_tags=tag_store,
+        )
+    assert client.deleted_releases == []
+    assert tag_store.deleted == []
+
+
+def test_verify_staged_attachments_rejects_duplicate_names(tmp_path: Path) -> None:
+    policy = _policy()
+    assets, files, _releases, _tags = _retention_fixture(policy, tmp_path)
+    release = policy.Release(
+        1,
+        "v1.2.7.20261226",
+        (
+            policy.Attachment(1, "payload.bin", len(files["payload.bin"])),
+            policy.Attachment(2, "payload.bin", len(files["payload.bin"])),
+            policy.Attachment(3, "sha256sums.txt", len(files["sha256sums.txt"])),
+        ),
+    )
+
+    class Client:
+        def download_digest(self, _release, attachment):
+            return hashlib.sha256(files[attachment.name]).hexdigest()
+
+    with pytest.raises(policy.PolicyError, match="duplicate attachment"):
+        policy._verify_staged_attachments(
+            Client(), release, assets, {}, tmp_path / "cache.json"
+        )
+
+
 def test_apply_retention_retry_removes_orphan_tag_after_partial_failure(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -580,6 +642,78 @@ def test_publish_release_resumes_partial_release_uploading_only_missing_asset(
     assert result["release_id"] == 88
     assert client.created is False
     assert client.uploaded == ["sha256sums.txt"]
+
+
+def test_apply_retention_rejects_duplicate_current_attachments_before_deletion(
+    tmp_path: Path,
+) -> None:
+    policy = _policy()
+    assets, files, releases, tags = _retention_fixture(policy, tmp_path)
+    duplicate = policy.Release(
+        1,
+        "v1.2.7.20261226",
+        (
+            policy.Attachment(11, "payload.bin", len(files["payload.bin"])),
+            policy.Attachment(12, "payload.bin", len(files["payload.bin"])),
+            policy.Attachment(13, "sha256sums.txt", len(files["sha256sums.txt"])),
+        ),
+    )
+    client = _RetentionClient(policy, files, [duplicate, *releases], tags)
+    tag_store = _FakeTagStore()
+    with pytest.raises(policy.PolicyError, match="duplicate attachment"):
+        policy.apply_retention(
+            client,
+            current_tag="v1.2.7.20261226",
+            assets_dir=assets,
+            quota=10_000_000,
+            safety=0,
+            dry_run=False,
+            github_repo="",
+            verify_cache_path=tmp_path / "cache.json",
+            gitee_tags=tag_store,
+        )
+    assert client.deleted_releases == []
+
+
+def test_publish_release_verifies_tag_before_destructive_retention(
+    tmp_path: Path, monkeypatch
+) -> None:
+    policy = _policy()
+    assets, files, _releases, _tags = _retention_fixture(policy, tmp_path)
+    client = _PublishClient(policy, files)
+    notes = "# flashcli 1.2.7.20261226\n\nnotes\n"
+
+    class FailingTagStore(_FakeTagStore):
+        def ensure_tag(self, tag: str, commit: str, message: str):
+            raise policy.TagError("remote tag differs from local annotated tag")
+
+    monkeypatch.setattr(policy, "GiteeTagStore", lambda *_args: FailingTagStore())
+    monkeypatch.setattr(
+        policy,
+        "apply_retention",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("retention must not run before tag verification")
+        ),
+    )
+    with pytest.raises(policy.TagError, match="tag differs"):
+        policy.publish_release(
+            client,
+            repo="aodiansoft/flashcli",
+            github_repo="aodianyun/flashcli",
+            github_token="github-token",
+            current_tag="v1.2.7.20261226",
+            version="1.2.7.20261226",
+            target="main",
+            commit="a" * 40,
+            assets_dir=assets,
+            notes=notes,
+            git_root=tmp_path,
+            gitee_remote="https://gitee.com/aodiansoft/flashcli.git",
+            token="gitee-token",
+            verify_cache_path=tmp_path / "cache.json",
+            quota=10_000_000,
+            safety=0,
+        )
 
 
 def test_publish_release_rejects_conflicting_release_metadata(

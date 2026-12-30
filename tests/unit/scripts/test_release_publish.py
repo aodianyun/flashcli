@@ -134,6 +134,47 @@ def test_publish_github_accepts_prefixed_digest_on_retry(tmp_path: Path, monkeyp
     assert all(args[:2] == ["release", "view"] for args in calls)
 
 
+def test_gh_release_state_fills_missing_digest_by_public_download(monkeypatch) -> None:
+    payload = {
+        "tagName": "v1.2.7.20261226",
+        "targetCommitish": "main",
+        "isDraft": False,
+        "isPrerelease": False,
+        "name": "flashcli 1.2.7.20261226",
+        "body": "release notes",
+        "assets": [
+            {
+                "name": "payload.bin",
+                "size": 12,
+                "digest": None,
+                "url": "https://example.invalid/payload.bin",
+            }
+        ],
+    }
+    downloads: list[tuple[str, dict]] = []
+
+    def fake_download(url: str, *, headers=None, **_kwargs):
+        downloads.append((url, dict(headers or {})))
+        return "a" * 64
+
+    monkeypatch.setattr(
+        release_publish,
+        "_gh_run",
+        lambda args, check=True: release_publish.subprocess.CompletedProcess(
+            args=["gh", *args],
+            returncode=0,
+            stdout=json.dumps(payload),
+            stderr="",
+        ),
+    )
+    monkeypatch.setattr(release_publish.release_http, "download_digest", fake_download)
+    state = release_publish._gh_release_state("owner/repo", "v1.2.7.20261226")
+    assert state["assets"]["payload.bin"].sha256 == "a" * 64
+    assert downloads == [
+        ("https://example.invalid/payload.bin", {"User-Agent": "flashcli-release"})
+    ]
+
+
 def test_publish_github_uploads_only_missing_assets(tmp_path: Path, monkeypatch) -> None:
     stage = _stage(tmp_path)
     expected = release_publish.staged_assets(stage)

@@ -267,8 +267,8 @@ gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用�
   bash scripts/release_go.sh --upload --no-build --auto-assets \
     --stage dist/release/v<version> --notes-file dist/release-notes.md
   ```
-- **通过条件：**脚本退出码 0；annotated tag `v<version>`（同一 tag 对象）在 GitHub 与 Gitee 都指向批准 commit；两端 notes 正文/标题相同且资产齐全；每个远端资产按名称、大小和实际 SHA-256 核验；release 为非 draft、非 prerelease。发布必须幂等：已有 release 在校验资产/notes/tag 状态后只补传缺失资产，冲突拒绝覆盖，瞬时 API/下载失败按有限退避重试。
-- **Gitee 保留：**创建或续传当前 Gitee Release 前，`release_go.sh` 读取 GitHub release 资产清单，并逐版验证 Gitee host 版本的名称、大小、checksum manifest 和实际附件哈希（按不可变附件身份缓存）。当前版本与最新两个完整历史版本受保护；不完整历史版本始终清理，不进入保护窗口；`tools-*` 镜像计入配额且永不删除。容量足够时保留额外完整版本；不足时从受保护窗口外最旧完整版本开始，连同 Gitee Release 和 tag 一起删除，直到当前版本可容纳。若受保护集合加当前资产与工具镜像超过配置的配额（默认 1 GiB，预留 32 MiB），在删除任何受保护版本或上传前失败。重试只在同名同大小附件哈希验证一致后跳过；任何冲突都停止，绝不覆盖。tag 删除使用 Git ref（Gitee API 不提供 tag 删除），清理可重入并移除受保护窗口之外的孤立 host tag。
+- **通过条件：**脚本退出码 0；annotated tag `v<version>`（同一 tag 对象）在 GitHub 与 Gitee 都指向批准 commit；两端 notes 正文/标题相同且资产齐全；每个远端资产按名称、大小和实际 SHA-256 核验；release 为非 draft、非 prerelease。发布必须幂等：已有 release 在校验资产/notes/tag 状态后只补传缺失资产，冲突拒绝覆盖；幂等读取/下载按有限 HTTP 退避重试，写请求失败通过重跑发布对账而不是盲目重复 POST。
+- **Gitee 保留：**创建或续传当前 Gitee Release 前，`release_go.sh` 读取 GitHub release 资产清单，并逐版验证 Gitee host 版本的名称、大小、checksum manifest 和实际附件哈希（按不可变附件身份缓存）。当前版本与最新两个完整历史版本受保护；不完整历史版本始终清理，不进入保护窗口；`tools-*` 镜像计入配额且永不删除。容量足够时保留额外完整版本；不足时从受保护窗口外最旧完整版本开始，连同 Gitee Release 和 tag 一起删除，直到当前版本可容纳。若受保护集合加当前资产与工具镜像超过配置的配额（默认 1 GiB，预留 32 MiB），在删除任何受保护版本或上传前失败。重试只在同名同大小附件哈希验证一致后跳过；任何冲突都停止，绝不覆盖。tag 删除使用 Git ref（Gitee API 不提供 tag 删除），清理可重入并移除受保护窗口之外的孤立 host tag。checksum 或附件校验失败会 fail closed：瞬时下载/API 错误会中止 retention 且不删除任何 release，重复附件名也会被拒绝。
 - **不通过时：**`--no-build` 解析并物化已批准的不可变快照，不重建 `dist/go` 或安装包。脚本校验完整 tree 绑定证据和干净 `main == origin/main`；校验失败停止；单主机失败时修复原因后幂等重试。重试会校验已有远端资产和 notes（规范化 provider 的 `sha256:` 等摘要前缀），仅在哈希验证后补传缺失资产，拒绝冲突覆盖，并基于实时状态完成 retention 与孤立 tag 清理。正式上传必须同时配置 GitHub（`gh` 或 `GITHUB_TOKEN`/`GH_TOKEN`）与 Gitee（`GITEE_TOKEN`）；缺任一方或任一 host 失败都返回非零。`--allow-single-host` 只作为显式调试覆盖。不要手改已发布资产/证据或重建已上传安装包；批准状态变化需重新确认。`FLASHCLI_RELEASE_TARGET` 只用于不同发布分支；`--allow-non-target` 仅用于测试。
 - **人工确认：**沿用步骤 13 的批准；发布状态变化需重新确认。
 
@@ -342,8 +342,8 @@ gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用�
 | 情况 | 处理 |
 |---|---|
 | 普通 PR 的开发检查未绿，或 review 要求修复 | 在该 PR 上修复根因并补测试/文档；普通 PR 合入不要求 release 验证。若发布候选已经冻结，停止该次发布，修复合入后重新选择候选。 |
-| 未变候选上的发布检查失败是瞬时问题 | 不带 `--fresh` 重跑同一独立命令；匹配的已通过阶段按 fingerprint 恢复。 |
-| 分支序列只是在修补本 PR 中更早的 commit，或重复修复同一类问题 | 不要合入。按步骤 6 把这些 commit 折叠进原始逻辑 commit（只有这个未合入的审查分支可用 `--force-with-lease` 重写），更新报告中的 SHA；如有必要重新请求审查，并在新 head 上重跑步骤 7。 |
+| 发布期在冻结候选上运行 `gate`/`install_smoke` 检查失败 | 通过普通 reviewed PR 修复跟踪的缺陷，重新选择新的 `origin/dev` tip，并重跑受影响检查；不要重写已合并的 `dev`。 |
+| 未合入的 PR 对同一根因包含重复自修正 | 在该 PR 自己的分支上用 `--force-with-lease` 将它们折叠进原始逻辑 commit；绝不重写 `dev` 或 `main`。 |
 | 发布 commit 上的验证未绿 | 停止。未变 commit 上的瞬时失败用同一命令重试；需要修复跟踪文件时按步骤 9 的发布阻断例外处理。不得打 tag 或发布。 |
 | 选定候选后，普通 PR 经 rebase-and-merge 合入使 SHA 改变 | 重新选择新的 `origin/dev` tip。若 `HEAD^{tree}`、工具链和环境身份相同，完整阶段复用并为新 commit 最终化证据；tree 变化则重跑失效工作。绝不手改 marker。 |
 | 最终发布的 SHA 与已有证据所指向的 SHA 相同 | 该证据指向发布 commit，只要发布校验通过就可以使用；不存在按“候选身份”拒绝的规则。阶段复用仍按该 SHA 的 fingerprint 正常判定。 |
@@ -355,10 +355,10 @@ gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用�
 | 提示 `profile has no <os> variant` | 在对应 OS 运行；或在 Windows 上传 `--with-wsl` 显式运行 Linux 变体；这不算原生 Windows 证据。 |
 | `dist/e2e-pass.json` 缺失/过期或缺少平台 | 在当前 HEAD 为缺失平台重跑所需门禁。 |
 | `main` 不干净或与 `origin/main` 不一致 | 先解决；HEAD 变化后必须重跑门禁。 |
+| 清理后仍遗留宿主状态、服务、任务或测试发行版 | 修复清理并移除过期环境，在干净一次性环境中用 `--fresh` 重跑；之前的结果不能作为有效证据。 |
 | GitHub 或 Gitee 上传失败，或任一 host 缺少凭据 | 正式上传要求两个凭据，缺任一方即非零失败。`--allow-single-host` 仅用于调试，不能作为发布证据。修复后重跑并核对两个 host；不要手工修改已发布资产。 |
 | Windows 安装包或 Linux 包已上传 | 不要重建；只能在上传前重建。 |
 | 发布了坏版本 | 用新版本/新 tag 向前修复；绝不重写或删除已发布历史。 |
-| 清理后仍遗留宿主状态、服务、任务或测试发行版 | 修复清理并移除过期环境，在干净一次性环境中用 `--fresh` 重跑；之前的结果不能作为有效证据。 |
 
 ## 8. 发布后检查清单
 
@@ -378,7 +378,7 @@ gate 必须从干净 checkout 按仓库内命令和 profile 原样运行。用�
 - [ ] Linux 包由发布 commit 上的 `install_smoke` Linux 变体在 Ubuntu 22.04 构建；`dist/linux-package.json` 和 `dist/linux-package-arm64.json` 的 SHA256 与之一致，并按需记录 `install_smoke`。
 - [ ] Windows 安装包（native 与 WSL）由发布 commit 上的 `install_smoke` Windows 变体生成；`dist/windows-package.json` 与 `dist/windows-wsl-package.json` 的 SHA256 与之一致，并记录 `install_smoke` 与 clean-VM checkpoint。
 - [ ] `install_smoke` 的独立 CLI 步骤在发布 commit 上通过：`dist/test-reports/cli-install-matrix-linux.xml` 与 `dist/test-reports/cli-install-matrix-windows.xml` 通过，且 `dist/cli-install-smoke-linux.json` 与 `dist/cli-install-smoke-windows.json` 的 `ok=true`，并记录安装、PATH 版本、卸载保留数据、purge 清理数据、`modelserve` 检查以及清理结果。
-- [ ] 发布验证在一次性/隔离环境中运行，大体积固定资源只从经过校验的缓存复用，且没有遗留安装包/服务、登录任务、监听端口、WSL 测试发行版/VM 或临时状态；只留下声明的 `dist/` 证据/输出和可复用缓存。
+- [ ] 发布验证使用了共享的已准备环境。瞬时测试进程/监听会正常停止；持久 WSL 环境仅通过显式准备/清理操作变更。
 - [ ] `verify_release.sh --version X` 通过（Gitee 加 `--mirror`）。
 - [ ] 两个平台的 release notes 符合 §5，包括 UTF-8 与内容相关性规则。
 - [ ] 本地 staging 由 `build_release.sh --collect-only`（或等价的 `release_go.sh` staging 调用）生成，未手工修改元数据或证据。

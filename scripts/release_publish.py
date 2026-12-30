@@ -175,6 +175,7 @@ def _gh_run(args: list[str], *, check: bool = True) -> subprocess.CompletedProce
         text=True,
         encoding="utf-8",
         errors="replace",
+        timeout=600.0,
     )
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()
@@ -212,7 +213,18 @@ def _gh_release_state(repo: str, tag: str) -> dict | None:
         if not isinstance(item, dict) or not item.get("name"):
             continue
         name = str(item["name"])
-        assets[name] = _asset_from_mapping(name, item.get("size"), item.get("digest"))
+        if name in assets:
+            raise PublishError(f"GitHub release {tag} has duplicate asset {name!r}")
+        digest = normalize_sha256(str(item.get("digest") or ""))
+        if not digest and item.get("url"):
+            try:
+                digest = release_http.download_digest(
+                    str(item["url"]),
+                    headers={"User-Agent": "flashcli-release"},
+                )
+            except release_http.ReleaseHTTPError as exc:
+                raise PublishError(f"cannot verify GitHub asset {name}: {exc}") from None
+        assets[name] = _asset_from_mapping(name, item.get("size"), digest)
     return {
         "id": data.get("databaseId"),
         "tag_name": str(data.get("tagName") or ""),
@@ -351,12 +363,16 @@ def _github_api_state(
         if not isinstance(item, dict) or not item.get("name"):
             continue
         name = str(item["name"])
+        if name in assets:
+            raise PublishError(f"GitHub release {tag} has duplicate asset {name!r}")
         digest = normalize_sha256(str(item.get("digest") or ""))
         if not digest and allow_download and item.get("browser_download_url"):
             try:
                 digest = release_http.download_digest(
                     str(item["browser_download_url"]),
-                    headers=headers,
+                    # Release asset downloads are public and redirect to a CDN;
+                    # never forward the API bearer token across that redirect.
+                    headers={"User-Agent": "flashcli-release"},
                 )
             except release_http.ReleaseHTTPError as exc:
                 raise PublishError(f"cannot verify GitHub asset {name}: {exc}") from None
