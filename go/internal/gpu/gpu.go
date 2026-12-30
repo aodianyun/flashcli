@@ -93,8 +93,13 @@ func RuntimeCapabilities(devices []Device) []RuntimeCapability {
 			add(RuntimeCapability{Name: "rocm", Version: strings.TrimSpace(d.RuntimeTag)})
 		case strings.EqualFold(d.Vendor, "intel"):
 			tag := strings.ToLower(strings.TrimSpace(d.RuntimeTag))
+			if tag == "" {
+				// No Intel runtime initialized: never advertise a fabricated
+				// runtime family from hardware presence alone.
+				break
+			}
 			switch {
-			case tag == "" || tag == "ze" || (strings.HasPrefix(tag, "ze") && validRuntimeVersion(tag[2:])):
+			case tag == "ze" || (strings.HasPrefix(tag, "ze") && validRuntimeVersion(tag[2:])):
 				version := ""
 				if strings.HasPrefix(tag, "ze") && len(tag) > 2 {
 					version = tag[2:]

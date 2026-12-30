@@ -66,6 +66,9 @@ func TestRuntimeCapabilitiesIntelFallbackTokens(t *testing.T) {
 	if len(caps) != 1 || caps[0].Name != "ze" || caps[0].Version != "" {
 		t.Fatalf("ze caps = %+v", caps)
 	}
+	if caps := RuntimeCapabilities([]Device{{Vendor: "intel", Kind: "ze"}}); len(caps) != 0 {
+		t.Fatalf("no-runtime Intel device must not fabricate capabilities: %+v", caps)
+	}
 	caps = RuntimeCapabilities([]Device{{Vendor: "intel", RuntimeTag: "sycl20262"}})
 	if len(caps) != 1 || caps[0].Name != "sycl" || caps[0].Version != "20262" {
 		t.Fatalf("sycl caps = %+v", caps)

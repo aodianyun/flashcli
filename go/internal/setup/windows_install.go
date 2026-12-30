@@ -325,9 +325,6 @@ func installWSL(ctx context.Context, env Env, opts Options, out io.Writer) error
 	opts.User = "root"
 	binDir := path.Join(opts.Prefix, "bin")
 	total := 9
-	if opts.DryRun {
-		total = 8
-	}
 	if err := prepareWSLGuestForInstall(ctx, opts, &i, out, total); err != nil {
 		return err
 	}

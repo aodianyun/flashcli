@@ -39,6 +39,28 @@ func vendorIDForName(vendor string) (uint32, bool) {
 	}
 }
 
+// HostShouldProvisionIntelWSL reports whether Windows should prepare the WSL
+// Intel compute/SYCL runtime. The WSL probe prefers NVIDIA then AMD before
+// Intel, so a hybrid host with a working discrete GPU never selects the Intel
+// adapter and must not fail install on Intel repository/package access.
+func HostShouldProvisionIntelWSL(ctx context.Context) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	adapters, err := enumerateDXGIAdapters()
+	if err != nil {
+		return false
+	}
+	return shouldProvisionIntelWSL(adapters)
+}
+
+func shouldProvisionIntelWSL(adapters []dxgiAdapterDesc1) bool {
+	if !dxgiHasVendor(adapters, 0x8086) {
+		return false
+	}
+	return !dxgiHasVendor(adapters, 0x10DE) && !dxgiHasVendor(adapters, 0x1002)
+}
+
 func dxgiHasVendor(adapters []dxgiAdapterDesc1, vendorID uint32) bool {
 	for _, a := range adapters {
 		if a.Flags&2 != 0 || a.VendorID == 0x1414 {
