@@ -1477,21 +1477,24 @@ func refreshWSLDeviceID(ctx context.Context, env Env, opts Options, out io.Write
 	if opts.PreviewDeviceID {
 		return previewDeviceIDRefresh(storePath, facts, out)
 	}
-	rec, changed, err := device.RefreshIdentity(ctx, storePath, facts)
+	preview, err := device.PreviewRefreshIdentity(storePath, facts)
 	if err != nil {
 		return fmt.Errorf("refresh device identity: %w", err)
 	}
-	if !changed {
+	if !preview.Changed {
 		fmt.Fprintln(out, "Device identity unchanged; refresh skipped.")
 		printDeviceIDRefreshResult(out, false)
 		return nil
 	}
+	// Validate/prepare the WSL unit before mutating the store or restarting.
+	// The store is written last so any earlier failure leaves Changed=true for
+	// a safe retry.
 	unitPath := "/etc/systemd/system/" + opts.ServiceName + ".service"
 	blob, err := wslRefreshReadUnitFile(ctx, opts, "cat", unitPath)
 	if err != nil {
 		return fmt.Errorf("read WSL service unit %s: %w", unitPath, err)
 	}
-	unit := replaceSystemdUnitDeviceID(string(blob), rec.DeviceID)
+	unit := replaceSystemdUnitDeviceID(string(blob), preview.DerivedID)
 	if err := wslRefreshWriteUnitFile(ctx, opts, unitPath, []byte(unit)); err != nil {
 		return fmt.Errorf("update WSL service unit %s: %w", unitPath, err)
 	}
@@ -1509,15 +1512,24 @@ func refreshWSLDeviceID(ctx context.Context, env Env, opts Options, out io.Write
 	if err := wslRefreshSystemctl(ctx, opts, "daemon-reload"); err != nil {
 		return fmt.Errorf("reload systemd units in WSL: %w", err)
 	}
+	if !opts.AgentManaged {
+		if err := wslRefreshSystemctl(ctx, opts, "restart", opts.ServiceName); err != nil {
+			return fmt.Errorf("restart flashserver in WSL: %w", err)
+		}
+	}
+	rec, _, err := device.RefreshIdentity(ctx, storePath, facts)
+	if err != nil {
+		return fmt.Errorf("refresh device identity: %w", err)
+	}
+	if rec.DeviceID != preview.DerivedID {
+		return fmt.Errorf("refresh device identity: derived id changed during refresh (%s != %s)", rec.DeviceID, preview.DerivedID)
+	}
 	printDeviceIDRefreshResult(out, true)
 	if opts.AgentManaged {
 		// The Windows Agent restarts the WSL service through its adapter after
 		// setup returns; the unit env and daemon-reload are already updated.
 		fmt.Fprintln(out, "Device identity refreshed; flashserver restart deferred to Agent.")
 		return nil
-	}
-	if err := wslRefreshSystemctl(ctx, opts, "restart", opts.ServiceName); err != nil {
-		return fmt.Errorf("restart flashserver in WSL: %w", err)
 	}
 	fmt.Fprintln(out, "Device identity refreshed; flashserver restarted in WSL.")
 	return nil

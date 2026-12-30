@@ -512,6 +512,25 @@ func TestResolveModelPrefersLocalCachedMarkerOverCatalog(t *testing.T) {
 	}
 }
 
+func TestResolveModelFailsClosedWhenDeviceIdentityUnavailable(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	const (
+		refStr    = "xym/minicpm_v47_1b_rtx:1.0.0"
+		modelName = "openbmb/MiniCPM-V-4.7-1B"
+		modelVer  = "1.0.0"
+	)
+	writeLocalCachedModel(t, "minicpm_v47_1b_rtx/1.0.0", refStr, modelName, modelVer, "dev-other")
+	storePath := filepath.Join(t.TempDir(), "device-id")
+	if err := os.WriteFile(storePath, []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Catalog: nil, DeviceStorePath: storePath}
+	got, fail := s.resolveModel(context.Background(), modelName+":"+modelVer, "", "")
+	if fail == nil || fail.Code != "catalog_unavailable" || got.Source == "cache" || got.Ref != "" {
+		t.Fatalf("unavailable identity resolved = %+v fail=%+v; want catalog_unavailable", got, fail)
+	}
+}
+
 func TestResolveModelMissingVersion(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
 	catalog := &resolverCatalog{detail: flashhub.Repository{Name: "qwen3"}}

@@ -195,7 +195,7 @@ manifest 刻意**不**定义：
 ## 兼容规则
 
 - 新增可选字段保持 `app_format_version: 1`
-- `model.bundles[].model` 是规范字段，接受模型 id（`namespace/name` 或 `namespace/name:version`）；旧 `bundle` 键作为同义别名继续可读。host 通过 FlashHub 模型接口解析所有模型 id（省略版本时取最新），无法解析即报错（不搜索、不猜测、不原样透传）
+- `model.bundles[].model` 是规范字段，接受模型 id（`namespace/name` 或 `namespace/name:version`）；旧 `bundle` 键作为同义别名继续可读。host 按本地优先解析模型 id（先查当前设备已缓存的 bundle marker，真正未命中或显式 resync 时才请求 FlashHub 模型接口；省略版本时取最新的缓存/已发布版本），无法解析即报错（不搜索、不猜测、不原样透传）
 - `app_format_version` 对这种新增字段保持 `1`。只设置 `model` 的 manifest 需要支持该标准的 host；在仍需兼容旧 host 时请同时保留 `bundle`
 - 删除字段或新增必填字段必须升到 `2`；host 拒绝更高版本而不是猜测
 - host 回显 manifest 时必须保留未知顶层字段与未知 `config[]` 条目
