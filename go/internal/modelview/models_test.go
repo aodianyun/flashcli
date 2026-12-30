@@ -383,6 +383,22 @@ func TestPickLocalModelVersionedAndVersionless(t *testing.T) {
 	}
 }
 
+func TestLocalModelRequiresScopedDeviceTag(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	dir := writeTestMarker(t, "one/1.0.1", "asr/one:1.0.1", "one/1.0.1")
+	writeUpgradeManifest(t, dir)
+	rewriteMarker(t, dir, map[string]any{"device_tag": "dev-other"})
+	if _, ok := LocalModel("asr/one:1.0.1", "dev-other"); !ok {
+		t.Fatal("own device tag should find cached marker")
+	}
+	if _, ok := LocalModel("asr/one:1.0.1", ""); ok {
+		t.Fatal("empty device tag must fail closed rather than reuse a tagged marker")
+	}
+	if models, err := ListModelsForDevice(""); err != nil || len(models) != 0 {
+		t.Fatalf("empty device tag list = %+v, %v; want no tagged markers", models, err)
+	}
+}
+
 // An upgraded host reuses a complete cache. A legacy marker with no
 // model_name/model_version is normalized from its recorded model_id/alias and
 // becomes visible without re-downloading the bundle.

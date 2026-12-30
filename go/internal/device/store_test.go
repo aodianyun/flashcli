@@ -384,6 +384,43 @@ func TestPreviewAndRefreshIdentityReportDerivationAndStoreErrors(t *testing.T) {
 	}
 }
 
+func TestRestoreIdentityRestoresExistingOrRemovesMissingStore(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "device-id")
+	factsA := testFacts()
+	first, err := EnsureIdentity(ctx, EnsureOptions{Path: path, Facts: factsA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, existed, err := ReadStore(path)
+	if err != nil || !existed {
+		t.Fatalf("ReadStore = %+v %v %v", previous, existed, err)
+	}
+	factsB := factsA
+	factsB.GPUModel = "sm120-cu130-linux-x86_64"
+	factsB.GPUUUIDs = []string{"gpu-b"}
+	if _, _, err := RefreshIdentity(ctx, path, factsB); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestoreIdentity(ctx, path, previous, true); err != nil {
+		t.Fatal(err)
+	}
+	restored, ok, err := ReadStore(path)
+	if err != nil || !ok || restored.DeviceID != first.DeviceID {
+		t.Fatalf("restored = %+v ok=%v err=%v, want %s", restored, ok, err, first.DeviceID)
+	}
+	missingPath := filepath.Join(t.TempDir(), "device-id")
+	if _, _, err := RefreshIdentity(ctx, missingPath, factsB); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestoreIdentity(ctx, missingPath, StoreRecord{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := ReadStore(missingPath); err != nil || ok {
+		t.Fatalf("removed store still present: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestStorePathInHome(t *testing.T) {
 	got := StorePathInHome(filepath.Join("tmp", "home"))
 	want := filepath.Join("tmp", "home", "flashserver", "device-id")

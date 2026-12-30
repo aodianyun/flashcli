@@ -10174,7 +10174,9 @@ fn spawn_refresh_device_id(tx: Sender<Event>, ctx: egui::Context, previous_id: S
 }
 
 fn device_id_changed(previous_id: &str, data: &Value) -> bool {
-    !previous_id.is_empty() && data["device_id"].as_str() != Some(previous_id)
+    data["device_id"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty() && id != previous_id)
 }
 
 fn fetch_device_info() -> Result<Value, String> {

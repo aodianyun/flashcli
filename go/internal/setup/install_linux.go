@@ -69,6 +69,36 @@ func chownDeviceIdentity(path, username string) error {
 	return nil
 }
 
+// ensureDeviceIdentityOwnership repairs ownership left behind by a partially
+// applied refresh without rewriting the store contents.
+func ensureDeviceIdentityOwnership(path, username string) error {
+	if path == "" || username == "" || username == "root" {
+		return nil
+	}
+	uid, gid, err := lookupUserIDs(username)
+	if err != nil {
+		return err
+	}
+	mismatch := false
+	for _, target := range []string{filepath.Dir(path), path} {
+		info, err := os.Stat(target)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("stat %s: %w", target, err)
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && (int(st.Uid) != uid || int(st.Gid) != gid) {
+			mismatch = true
+			break
+		}
+	}
+	if !mismatch {
+		return nil
+	}
+	return chownDeviceIdentity(path, username)
+}
+
 func chownHome(home, username string) error {
 	if home == "" || username == "" || username == "root" {
 		return nil
@@ -299,29 +329,44 @@ func refreshLinuxDeviceID(ctx context.Context, env Env, opts Options, out io.Wri
 	if opts.PreviewDeviceID {
 		return previewDeviceIDRefresh(storePath, facts, out)
 	}
+	previous, existed, err := device.ReadStore(storePath)
+	if err != nil {
+		return fmt.Errorf("read device identity: %w", err)
+	}
 	_, changed, err := device.RefreshIdentity(ctx, storePath, facts)
 	if err != nil {
 		return fmt.Errorf("refresh device identity: %w", err)
 	}
 	if !changed {
+		// Repair ownership left by an earlier partial apply before skipping.
+		if err := ensureDeviceIdentityOwnership(storePath, opts.User); err != nil {
+			return err
+		}
 		fmt.Fprintln(out, "Device identity unchanged; refresh skipped.")
 		printDeviceIDRefreshResult(out, false)
 		return nil
 	}
 	if err := chownDeviceIdentity(storePath, opts.User); err != nil {
+		if rollbackErr := rollbackDeviceIdentity(ctx, storePath, previous, existed); rollbackErr != nil {
+			return fmt.Errorf("%w (rollback device identity: %v)", err, rollbackErr)
+		}
 		return err
 	}
 	removeAliasCacheFile(home)
-	printDeviceIDRefreshResult(out, true)
 	if opts.AgentManaged {
 		// The Agent restarts the systemd unit after setup returns.
+		printDeviceIDRefreshResult(out, true)
 		fmt.Fprintln(out, "Device identity refreshed; flashserver restart deferred to Agent.")
 		return nil
 	}
 	i := installer{env: env, opts: opts, out: out}
 	if err := i.run(ctx, "systemctl", "restart", opts.ServiceName); err != nil {
+		if rollbackErr := rollbackDeviceIdentity(ctx, storePath, previous, existed); rollbackErr != nil {
+			return fmt.Errorf("restart flashserver: %w (rollback device identity: %v)", err, rollbackErr)
+		}
 		return fmt.Errorf("restart flashserver: %w", err)
 	}
+	printDeviceIDRefreshResult(out, true)
 	fmt.Fprintln(out, "Device identity refreshed; flashserver restarted.")
 	return nil
 }

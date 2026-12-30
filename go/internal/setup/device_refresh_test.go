@@ -3,6 +3,7 @@ package setup
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -277,6 +278,98 @@ func TestRefreshNativeWindowsDeviceIDUpdatesWhenChanged(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "DEVICE_ID_REFRESH changed=true") || !strings.Contains(out.String(), "Device identity refreshed") {
 		t.Fatalf("output = %q", out.String())
+	}
+}
+
+func TestRefreshNativeWindowsDeviceIDRollsBackWhenRestartFails(t *testing.T) {
+	local := t.TempDir()
+	home := filepath.Join(t.TempDir(), "home")
+	t.Setenv("LOCALAPPDATA", local)
+	t.Setenv("FLASHCLI_DEVICE_ID", "")
+	pinRefreshFacts(t, refreshFactsB(), refreshFactsB())
+	storePath := windowsDeviceStorePath()
+	oldRec, err := device.EnsureIdentity(context.Background(), device.EnsureOptions{
+		Path:  storePath,
+		Facts: refreshFactsA(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartErr := errors.New("agent restart failed")
+	restarted := 0
+	oldRestart := restartNativeRuntime
+	restartNativeRuntime = func(context.Context, Options) error {
+		restarted++
+		return restartErr
+	}
+	t.Cleanup(func() { restartNativeRuntime = oldRestart })
+	if err := refreshDeviceID(context.Background(), Env{OS: "windows", Arch: "amd64"}, Options{
+		Backend: "native", Home: home, ServiceName: "flashserver",
+	}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "restart flashserver") {
+		t.Fatalf("restart failure error = %v", err)
+	}
+	if restarted != 1 {
+		t.Fatalf("restart calls = %d, want 1", restarted)
+	}
+	rec, ok, err := device.ReadStore(storePath)
+	if err != nil || !ok || rec.DeviceID != oldRec.DeviceID || rec.Source != device.OriginLegacyV1 {
+		t.Fatalf("failed restart did not roll back store: %+v old=%+v err=%v", rec, oldRec, err)
+	}
+	restartErr = nil
+	if err := refreshDeviceID(context.Background(), Env{OS: "windows", Arch: "amd64"}, Options{
+		Backend: "native", Home: home, ServiceName: "flashserver",
+	}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("retry after rollback: %v", err)
+	}
+	rec, ok, err = device.ReadStore(storePath)
+	if err != nil || !ok || rec.DeviceID == oldRec.DeviceID {
+		t.Fatalf("retry did not apply refresh: %+v old=%+v err=%v", rec, oldRec, err)
+	}
+}
+
+func TestRefreshWSLDeviceIDReadFailureLeavesStoreForRetry(t *testing.T) {
+	local := t.TempDir()
+	t.Setenv("LOCALAPPDATA", local)
+	t.Setenv("FLASHCLI_DEVICE_ID", "")
+	pinRefreshFacts(t, refreshFactsA(), refreshFactsB())
+	storePath := windowsDeviceStorePath()
+	oldRec, err := device.EnsureIdentity(context.Background(), device.EnsureOptions{
+		Path:  storePath,
+		Facts: refreshFactsA(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRead := wslRefreshReadUnitFile
+	oldWrite := wslRefreshWriteUnitFile
+	oldSystemctl := wslRefreshSystemctl
+	oldRemove := wslRefreshRemoveFile
+	wslRefreshReadUnitFile = func(context.Context, Options, string, ...string) ([]byte, error) {
+		return nil, errors.New("wsl unavailable")
+	}
+	wslRefreshWriteUnitFile = func(context.Context, Options, string, []byte) error { return nil }
+	wslRefreshSystemctl = func(context.Context, Options, string, ...string) error { return nil }
+	wslRefreshRemoveFile = func(context.Context, Options, string) error { return nil }
+	t.Cleanup(func() {
+		wslRefreshReadUnitFile = oldRead
+		wslRefreshWriteUnitFile = oldWrite
+		wslRefreshSystemctl = oldSystemctl
+		wslRefreshRemoveFile = oldRemove
+	})
+	if err := refreshDeviceID(context.Background(), Env{OS: "windows", Arch: "amd64"}, Options{
+		Backend: "wsl", DistroExplicit: true, Distro: "flashserver_ubuntu",
+		ServiceName: "flashserver", Home: "/var/lib/flashserver/.flashcli",
+		ConfigPath: "/etc/flashserver/config.json",
+	}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "read WSL service unit") {
+		t.Fatalf("read failure error = %v", err)
+	}
+	rec, ok, err := device.ReadStore(storePath)
+	if err != nil || !ok || rec.DeviceID != oldRec.DeviceID || rec.Source != device.OriginLegacyV1 {
+		t.Fatalf("failed WSL refresh mutated store: %+v old=%+v err=%v", rec, oldRec, err)
+	}
+	preview, err := device.PreviewRefreshIdentity(storePath, refreshFactsB())
+	if err != nil || !preview.Changed {
+		t.Fatalf("retry preview = %+v err=%v, want still changed", preview, err)
 	}
 }
 

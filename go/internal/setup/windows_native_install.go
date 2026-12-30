@@ -678,6 +678,10 @@ func refreshNativeWindowsDeviceID(ctx context.Context, _ Env, opts Options, out 
 	if opts.PreviewDeviceID {
 		return previewDeviceIDRefresh(storePath, facts, out)
 	}
+	previous, existed, err := device.ReadStore(storePath)
+	if err != nil {
+		return fmt.Errorf("read device identity: %w", err)
+	}
 	_, changed, err := device.RefreshIdentity(ctx, storePath, facts)
 	if err != nil {
 		return fmt.Errorf("refresh device identity: %w", err)
@@ -688,15 +692,19 @@ func refreshNativeWindowsDeviceID(ctx context.Context, _ Env, opts Options, out 
 		return nil
 	}
 	removeAliasCacheFile(opts.Home)
-	printDeviceIDRefreshResult(out, true)
 	if opts.AgentManaged {
 		// The Agent restarts the native runtime after setup returns.
+		printDeviceIDRefreshResult(out, true)
 		fmt.Fprintln(out, "Device identity refreshed.")
 		return nil
 	}
 	if err := restartNativeRuntime(ctx, opts); err != nil {
+		if rollbackErr := rollbackDeviceIdentity(ctx, storePath, previous, existed); rollbackErr != nil {
+			return fmt.Errorf("restart flashserver via Agent: %w (rollback device identity: %v)", err, rollbackErr)
+		}
 		return fmt.Errorf("restart flashserver via Agent: %w", err)
 	}
+	printDeviceIDRefreshResult(out, true)
 	fmt.Fprintln(out, "Device identity refreshed; flashserver restarted.")
 	return nil
 }

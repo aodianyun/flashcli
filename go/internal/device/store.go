@@ -244,6 +244,43 @@ func RefreshIdentity(ctx context.Context, path string, facts Facts) (StoreRecord
 	return next, true, nil
 }
 
+// RestoreIdentity atomically restores a previously read store record (or
+// removes the store when it did not exist). Setup uses it to roll back a
+// partially applied refresh so a retry re-runs every dependent step.
+func RestoreIdentity(ctx context.Context, path string, previous StoreRecord, existed bool) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		path = DefaultStorePath()
+	}
+	if path == "" {
+		return errors.New("device identity store path is unavailable")
+	}
+	if existed {
+		if !ValidID(previous.DeviceID) {
+			return errors.New("previous device identity is invalid")
+		}
+		if strings.TrimSpace(previous.Source) == "" {
+			previous.Source = "unknown"
+		}
+		previous.Version = StoreVersion
+	}
+	mu := storePathLock(path)
+	mu.Lock()
+	defer mu.Unlock()
+	lock, err := lockfile.Acquire(ctx, path+".lock", time.Minute)
+	if err != nil {
+		return fmt.Errorf("lock device identity store: %w", err)
+	}
+	defer lock.Release()
+	if !existed {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove device identity store %s: %w", path, err)
+		}
+		return nil
+	}
+	return writeStoreAtomic(path, previous)
+}
+
 // ReadStore reads and validates a persisted identity. A missing file returns
 // ok=false and no error; a corrupt or unsupported file returns an error.
 func ReadStore(path string) (StoreRecord, bool, error) {

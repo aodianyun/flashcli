@@ -571,6 +571,54 @@ func TestRefreshDeviceIDEndpointInvokesOperatorAndRestartsAdapter(t *testing.T) 
 	}
 }
 
+func TestRefreshDeviceIDEndpointRetriesPendingRestartWhenStoreUnchanged(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true, restartErr: errors.New("restart failed")}
+	op := &refreshOperator{refreshValue: true}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+
+	resp, err := http.Post(ts.URL+"/v1/runtime/refresh-device-id", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("first status = %d, want 500", resp.StatusCode)
+	}
+	adapter.mu.Lock()
+	adapter.restartErr = nil
+	firstRestarts := adapter.restarted
+	adapter.mu.Unlock()
+	op.mu.Lock()
+	op.refreshValue = false
+	op.mu.Unlock()
+
+	resp, err = http.Post(ts.URL+"/v1/runtime/refresh-device-id", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("retry status = %d", resp.StatusCode)
+	}
+	var st Status
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != StateReady {
+		t.Fatalf("retry state = %s, want ready", st.State)
+	}
+	adapter.mu.Lock()
+	restarts := adapter.restarted
+	adapter.mu.Unlock()
+	if firstRestarts != 1 || restarts != 2 {
+		t.Fatalf("restarts = %d -> %d, want pending retry to restart again", firstRestarts, restarts)
+	}
+}
+
 func TestRefreshDeviceIDEndpointSkipsRestartWhenUnchanged(t *testing.T) {
 	var healthy atomic.Bool
 	healthy.Store(true)

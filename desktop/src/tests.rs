@@ -1906,6 +1906,7 @@ fn device_refresh_compares_previous_and_new_ids() {
     let same = serde_json::json!({"device_id": "flc_abc"});
     assert!(!device_id_changed("flc_abc", &same));
     assert!(device_id_changed("flc_old", &same));
-    assert!(!device_id_changed("", &same));
-    assert!(device_id_changed("flc_abc", &serde_json::json!({})));
+    assert!(device_id_changed("", &same));
+    assert!(!device_id_changed("flc_abc", &serde_json::json!({})));
+    assert!(!device_id_changed("flc_abc", &serde_json::json!({"device_id": ""})));
 }

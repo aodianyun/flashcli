@@ -67,6 +67,10 @@ type Server struct {
 	seq            uint64
 	progressSeq    uint64
 	rebootRequired bool
+	// refreshRestartPending survives a failed adapter restart after setup
+	// already persisted the new identity, so a retry still restarts the
+	// runtime even though the store reports unchanged.
+	refreshRestartPending bool
 }
 
 // New creates a control-plane server. The adapter, service name and API URL are
@@ -591,12 +595,21 @@ func (s *Server) refreshDeviceID(ctx context.Context) (Status, error) {
 	if err != nil {
 		return s.fail(err)
 	}
-	if !changed {
+	s.mu.Lock()
+	pendingRestart := s.refreshRestartPending
+	s.mu.Unlock()
+	if !changed && !pendingRestart {
 		return s.refresh(ctx)
 	}
 	if err := s.opts.Adapter.Restart(ctx); err != nil {
+		s.mu.Lock()
+		s.refreshRestartPending = true
+		s.mu.Unlock()
 		return s.fail(err)
 	}
+	s.mu.Lock()
+	s.refreshRestartPending = false
+	s.mu.Unlock()
 	return s.waitFor(ctx, func(st Status) bool { return st.State == StateReady })
 }
 

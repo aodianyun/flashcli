@@ -195,7 +195,7 @@ The manifest deliberately does **not** define:
 ## Compatibility
 
 - Adding optional fields keeps `app_format_version: 1`.
-- `model.bundles[].model` accepts model ids (`namespace/name` or `namespace/name:version`) and is the canonical field. The legacy `bundle` key remains readable as an alias with the same model-ref semantics. Hosts resolve every model id through the FlashHub model endpoint (latest when the version is omitted), and an unresolvable ref is an error (no search, guessing, or raw pass-through).
+- `model.bundles[].model` accepts model ids (`namespace/name` or `namespace/name:version`) and is the canonical field. The legacy `bundle` key remains readable as an alias with the same model-ref semantics. Hosts resolve model ids local-first (the current device's cached bundle markers first, then the FlashHub model endpoint on a real miss or explicit resync; a versionless id uses the latest cached/published version), and an unresolvable ref is an error (no search, guessing, or raw pass-through).
 - `app_format_version` stays `1` for this additive field. A manifest that only sets `model` requires a host that implements this standard; include `bundle` as well while older hosts must read the same manifest.
 - Removing a field or adding a required field requires `2`; hosts reject newer versions instead of guessing.
 - Hosts must keep unknown top-level fields and unknown `config[]` entries intact when echoing the manifest.

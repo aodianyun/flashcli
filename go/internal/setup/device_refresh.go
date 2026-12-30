@@ -77,3 +77,7 @@ func removeAliasCacheFile(home string) {
 	}
 	_ = os.Remove(filepath.Join(home, "flashserver", "model-aliases.json"))
 }
+
+func rollbackDeviceIdentity(ctx context.Context, storePath string, previous device.StoreRecord, existed bool) error {
+	return device.RestoreIdentity(ctx, storePath, previous, existed)
+}

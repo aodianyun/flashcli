@@ -77,22 +77,21 @@ func ListModels() ([]Model, error) {
 }
 
 // ListModelsForDevice is ListModels restricted to one device tag. Legacy markers
-// without a tag are accepted as the current device.
+// without a tag are accepted as the current device. An empty tag (unavailable
+// identity) never exposes another device's tagged markers.
 func ListModelsForDevice(deviceTag string) ([]Model, error) {
 	rows, err := host.ListBundleRows()
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(deviceTag) != "" {
-		filtered := make([]host.BundleRow, 0, len(rows))
-		for _, row := range rows {
-			if row.DeviceTag == "" || row.DeviceTag == deviceTag {
-				filtered = append(filtered, row)
-			}
+	tag := strings.TrimSpace(deviceTag)
+	filtered := make([]host.BundleRow, 0, len(rows))
+	for _, row := range rows {
+		if row.DeviceTag == "" || (tag != "" && row.DeviceTag == tag) {
+			filtered = append(filtered, row)
 		}
-		rows = filtered
 	}
-	return buildModels(modelRows(rows)), nil
+	return buildModels(modelRows(filtered)), nil
 }
 
 func modelRows(rows []host.BundleRow) []Model {
@@ -313,6 +312,11 @@ func PrimaryModelIDForRef(refStr string) string {
 // caller.
 func LocalModel(modelID, deviceTag string) (Model, bool) {
 	if _, _, ok := splitModelID(modelID); !ok {
+		return Model{}, false
+	}
+	// Without a scoped device identity, fail closed instead of serving a
+	// marker that may belong to another device.
+	if strings.TrimSpace(deviceTag) == "" {
 		return Model{}, false
 	}
 	models, err := ListModelsForDevice(deviceTag)
