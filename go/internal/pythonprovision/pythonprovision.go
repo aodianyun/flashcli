@@ -233,7 +233,10 @@ func FindAnyPython(envNames ...string) (string, bool) {
 		if path == "" {
 			return "", false
 		}
-		key := strings.ToLower(path)
+		key := path
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(path)
+		}
 		if seen[key] {
 			return "", false
 		}
