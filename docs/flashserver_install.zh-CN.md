@@ -100,7 +100,7 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 | `--agent-control-file-group` | Linux 上端点文件的属组；默认 `flashcli` |
 | `--bin-dir DIR` | 本地 payload 目录：`flashserver` 或 `flashserver-<os>-<arch>`；指定 `--agent` 时还需 `flashserver-agent-<os>-<arch>`，Linux 还需 `flashserver-setup-linux-<arch>`。安装包与 embed 包会自动传入 |
 | `--license-code CODE` | 可选：写入 flashserver 配置的 FlashHub License 码，用于设备绑定；省略或为空时保留已有配置值 |
-| `reset-device-id --yes` | 显式将持久化 `device_id` 更换为新的随机值，并只重启目标 flashserver 服务（Windows+WSL 只更新 unit 环境变量并 reload/重启该服务，不重启 WSL 发行版） |
+| `refresh-device-id [--preview\|--yes]` | 用冻结旧版派生按当前环境重新计算持久化 `device_id`。`--preview` 只报告是否变化；`--yes` 在派生值等于已存值时跳过全部修改/重启，否则替换文件/unit 并只重启目标 flashserver 服务（Windows+WSL 只更新 unit 环境变量并 reload/重启该服务，不重启 WSL 发行版） |
 | `--wsl-dir DIR` | 把新发行版放在 DIR；已有且经所有权核验的 `flashserver_ubuntu` 可以迁移。旧版或自定义发行版如位于其他路径，显式迁移请求会在安装 WSL 前失败，已有数据保持不变。若仅终止目标发行版后 VHDX 仍被占用，迁移需要 `--allow-global-wsl-shutdown` |
 | `--wsl-dir-default` | 仅供安装器使用：DIR 只是新发行版的建议路径，已有产品发行版按真实 BasePath 原位复用 |
 | `--distro NAME` | 要准备的发行版名称（默认 `flashserver_ubuntu`） |
@@ -213,7 +213,7 @@ Windows 卸载器提供模型缓存、设置清理（WSL 形态另提供发行�
 
 ## 存储与网络
 
-- **原生 Windows 磁盘位置**：全新安装的 bundle、权重、运行时和派生缓存位于程序目录 `%LOCALAPPDATA%\Programs\flashcli-server`（`FLASHCLI_HOME`）；旧版原生安装升级继承旧 home（通常是 `%USERPROFILE%\.flashcli`）。持久化设备身份位于 `%LOCALAPPDATA%\flashcli-desktop\device-id`，由原生 Windows 与 Windows 管理的 WSL 注入共用；只能显式执行 `flashserver-setup reset-device-id --yes` 重置，模型/数据 purge 会删除它。这些数据只属于 flashserver，不与独立 CLI 共享。Windows bundle venv 使用 `venv\Scripts\python.exe` 与 `.pyd` 扩展名，并显式注册 CUDA DLL 目录。
+- **原生 Windows 磁盘位置**：全新安装的 bundle、权重、运行时和派生缓存位于程序目录 `%LOCALAPPDATA%\Programs\flashcli-server`（`FLASHCLI_HOME`）；旧版原生安装升级继承旧 home（通常是 `%USERPROFILE%\.flashcli`）。持久化设备身份位于 `%LOCALAPPDATA%\flashcli-desktop\device-id`，由原生 Windows 与 Windows 管理的 WSL 注入共用；只有显式执行 `flashserver-setup refresh-device-id --yes` 且当前环境派生出不同 ID 时才会更新（可用 `--preview` 预览），模型/数据 purge 会删除它。这些数据只属于 flashserver，不与独立 CLI 共享。Windows bundle venv 使用 `venv\Scripts\python.exe` 与 `.pyd` 扩展名，并显式注册 CUDA DLL 目录。
 - **WSL 形态磁盘位置**：权重、运行时和派生运行时缓存在 WSL 的 `ext4.vhdx` 里，默认与安装目录同级（安装在 `Program Files` 下时为 `%LOCALAPPDATA%\flashcli-desktop-wsl`）。设备身份本身位于共享的 Windows 侧 `%LOCALAPPDATA%\flashcli-desktop\device-id` 并注入 unit；重跑 setup 或重建发行版保持同一 ID。删除数据不会自动缩小：请清理数据 home（全新安装在 `/var/lib/flashserver/.flashcli`，旧安装继承 `/root/.flashcli`），可用同一环境中的独立 `flashcli` 或删除缓存条目，再用 `wsl --manage <distro> --set-sparse true` 或 `diskpart` 压缩。
 - **Ubuntu 发行版下载**：默认的 `flashserver_ubuntu` 通过 `wsl --import` 导入官方 Ubuntu 24.04 rootfs，依次尝试清华、中科大镜像和 `cloud-images.ubuntu.com`；使用 `--distro-rootfs FILE` 可离线安装。自定义发行版名称会先运行 `wsl --install -d`，若失败或 90 秒无进度则回退到同一 rootfs 导入流程。
 - **端口**：守护进程默认只监听本机。局域网/公网访问需要镜像网络和防火墙端口，见 [flashserver_desktop.zh-CN.md](flashserver_desktop.zh-CN.md#启动参数与局域网访问)。

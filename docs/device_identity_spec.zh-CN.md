@@ -27,11 +27,11 @@
 {
   "version": 1,
   "device_id": "flc_...",
-  "source": "legacy-v1 | random-fallback | migrated-old-daemon | migrated-unit-env | manual-reset"
+  "source": "legacy-v1 | random-fallback | migrated-old-daemon | migrated-unit-env | manual-refresh"
 }
 ```
 
-文件权限为 `0600`，通过临时文件 + fsync + rename 原子写入，同一路径通过进程内互斥锁和跨进程锁只初始化一次；并发初始化时后到者重新读取已生成结果，不会产生第二个 ID。
+旧版本会把同样的显式刷新来源写成 `manual-reset`；它与其他来源一样按已存储的 source 读取。文件权限为 `0600`，通过临时文件 + fsync + rename 原子写入，同一路径通过进程内互斥锁和跨进程锁只初始化一次；并发初始化时后到者重新读取已生成结果，不会产生第二个 ID。
 
 路径（每个主机安装环境只有一份身份）：
 
@@ -58,18 +58,18 @@
    c. 密码学随机生成 flc_... 兜底
 ```
 
-`FLASHCLI_DEVICE_ID` 只覆盖最终 ID，不创建或改写持久化文件。该覆盖存在时拒绝手动重置。
+`FLASHCLI_DEVICE_ID` 只覆盖最终 ID，不创建或改写持久化文件。该覆盖存在时拒绝手动刷新。
 
 首次初始化优先捕获实际旧 ID，避免升级瞬间变化身份：
 
-- 原生 Windows/Linux setup 在停止旧 daemon 前调用 loopback `GET /api/v1/device-info`。旧进程内存中持有它启动时解析的 ID，即使之后环境变了也仍返回原值。
+- 原生 Windows/Linux setup 在存在既有配置时、停止旧 daemon 前调用 loopback `GET /api/v1/device-info`。旧进程内存中持有它启动时解析的 ID，即使之后环境变了也仍返回原值；全新安装（无配置）不会查询无关的 loopback 服务。
 - Windows 管理 WSL setup 在替换 unit 前读取现有 unit 的 `Environment=FLASHCLI_DEVICE_ID=...`，写入 Windows 侧持久化文件。
 - 无法取得旧 ID 时（例如旧 daemon 从未运行/已经停止且没有 unit 注入），才用冻结旧版 v1 算法按当前环境计算一次；失败则随机生成。全新安装在第 (a) 步无值后同样按 v1 → 随机兜底初始化。
-- 文件存在后，GPU/驱动/运行时/CPU/OS 变化、重启、升级和 WSL 重建都不会重算或替换 `device_id`；只有上报字段继续跟随当前环境。
+- 文件存在后，GPU/驱动/运行时/CPU/OS 变化、重启、升级和 WSL 重建都不会重算或替换 `device_id`；只有上报字段继续跟随当前环境。显式手动刷新（§7）会用同一冻结算法预计算候选值，仅在候选值与已存值不同时才替换文件。
 
-## 4. 旧版 v1 派生（仅初始化）
+## 4. 旧版 v1 派生（初始化与显式刷新）
 
-旧版 v1 material 为迁移和全新安装兼容而冻结；已有持久化文件时永不执行。
+旧版 v1 material 为迁移和全新安装兼容而冻结；已有持久化文件时不会自动执行。显式刷新会对当前环境计算同一派生并在确认后应用变化结果，预览阶段不写入。
 
 GPU 主机：
 
@@ -142,26 +142,28 @@ Windows installer/Agent
 - 注入的 `FLASHCLI_HARDWARE_*` 优先于 WSL 虚拟机自身的 `/sys/class/dmi/id/*`。
 - 没有 Windows setup 的直接 WSL 没有注入，使用 WSL 内本地 Linux 存储。
 
-## 7. 手动重置
+## 7. 手动刷新
 
-只有手动重置会更换 `device_id`：
+只有显式刷新可能更换 `device_id`，并且只有当前环境派生出的身份与已存储身份不同时才会更换：
 
 ```text
-flashserver-setup reset-device-id --yes
-# 也接受：flashserver-setup --reset-device-id --yes
+flashserver-setup refresh-device-id --preview
+flashserver-setup refresh-device-id --yes
+# 也接受：flashserver-setup --refresh-device-id --yes
 ```
 
-- `FLASHCLI_DEVICE_ID` 存在时拒绝执行，并要求显式确认（`--yes`）。
-- 生成新的随机 `flc_...`（绝不重新执行旧版 v1 派生），原子替换持久化文件并写 `source: "manual-reset"`，删除 alias 缓存，重启后触发重新上报。
+- 刷新使用与首次初始化相同的事实，对当前环境执行冻结的旧版 v1 派生（§4）：原生 Linux 与原生 Windows 使用本机 host facts；Windows 管理的 WSL 使用 Linux 目标 facts（`linux-<arch>` 对应的 `gpu_model` 加上 Windows host facts）。绝不生成随机替换 ID。
+- 预览只计算候选值，不写持久化文件、不修改 WSL unit、不删除 alias 缓存、不重启任何服务。应用时比较派生值与已存值：相同时全部跳过（不写文件/unit、不删 alias 缓存、不重启）并报告未变化；不同时必须显式确认（`--yes`），原子替换持久化文件并写派生值和 `source: "manual-refresh"`，删除 alias 缓存，重启后触发重新上报。派生或存储错误不会修改任何状态。
+- `FLASHCLI_DEVICE_ID` 存在时拒绝执行。
 - 原生 Windows：替换 Windows 文件，仅通过 Agent 重启 `flashserver.exe`。
 - Windows + WSL：替换 Windows 文件，重写 WSL unit 的 `FLASHCLI_DEVICE_ID`，在 WSL 内执行 `systemctl daemon-reload`，仅重启 `flashserver.service`；不重启或终止 WSL 发行版。
 - 原生 Linux：替换 `$FLASHCLI_HOME/flashserver/device-id`，保持服务账号属主，删除 alias 缓存，仅重启 `flashserver.service`；unit 未变化，无需 `daemon-reload`。
-- 桌面端设备信息对话框提供确认式重置操作，调用本地 Agent 的 `POST /v1/runtime/reset-device-id`；Agent 委托同一个 setup 重置路径并只重启运行时。
-- 重置后会产生新的 FlashHub 设备身份，license/运行时组绑定可能需要重新应用；已有模型缓存 marker 仍带旧 `device_tag`，会进入 `stale_models`，直到重新 preload/resync 或清理。
+- 本地 Agent 通过同一 setup 路径暴露预览（`GET /v1/runtime/refresh-device-id` -> `{"changed":bool}`）和应用（`POST /v1/runtime/refresh-device-id`）；setup 报告未变化时应用跳过适配器重启。桌面端设备信息对话框的 **刷新设备 ID** 操作先调用预览：未变化时直接完成并提示，发生变化时弹出注意事项并仅在用户确认后应用。Agent 刷新时绝不重启 WSL。
+- 发生变化的刷新会产生新的 FlashHub 设备身份，license/运行时组绑定可能需要重新应用；已有模型缓存 marker 仍带旧 `device_tag`，会进入 `stale_models`，直到重新 preload/resync 或清理。
 
 ## 8. 直接 WSL
 
-没有注入 `FLASHCLI_DEVICE_ID` 时，WSL 内的 Linux flashserver 在 `$FLASHCLI_HOME/flashserver/device-id` 创建并读取自己的持久化身份。它与原生 Linux 遵循相同的持久化和显式重置规则。
+没有注入 `FLASHCLI_DEVICE_ID` 时，WSL 内的 Linux flashserver 在 `$FLASHCLI_HOME/flashserver/device-id` 创建并读取自己的持久化身份。它与原生 Linux 遵循相同的持久化和显式刷新规则。
 
 ## 9. 出站行为
 
@@ -172,7 +174,7 @@ flashserver-setup reset-device-id --yes
 - 目录：`GET /api/v1/models/{namespace}/{model}?device_id=<id>`（可再加 `version`/`repo`）；无 ID 时不带该参数。FlashHub 返回设备未绑定（`organization_id: 0`）时模型列表为空，不回退到公共目录。
 - 上报是异步的；成功、跳过、重试、放弃和最终失败都会写日志，上报失败不阻塞网关。
 - 错误/日志里的 FlashHub URL 会脱敏内部 `device_id`（`device_id=redacted`、`/devices/redacted`）；推理响应永不返回。只有仅 loopback 可访问的 `GET /api/v1/device-info` 会返回 `device_id` 以及完整的 device-report 载荷；诊断响应还暴露 `device_id_source`（`configured | env | persisted`）和 `device_id_origin`（存储的 source、`configured` 或 `env`）。
-- 只有手动重置会改变 `device_id`；环境变化不会使 alias 缓存失效或隐藏模型缓存。
+- 只有派生值发生变化的显式刷新会改变 `device_id`；环境变化本身不会使 alias 缓存失效或隐藏模型缓存。
 
 ## 10. 模型映射
 
@@ -193,7 +195,7 @@ flashserver-setup reset-device-id --yes
 
 ## 11. 缓存
 
-网关与应用安装共用同一个解析器和 alias 缓存：`$FLASHCLI_HOME/flashserver/model-aliases.json`。只有 flashserver 解析 model id，因此只有 daemon 从持久化存储（或 `FLASHCLI_DEVICE_ID`）解析 `device_id` 并限定缓存作用域；拿不到身份时禁用缓存，而不是复用没有设备作用域的条目。CLI 基于 bundle ref、不解析 model id，也不读写该缓存。alias 缓存不是设备身份，可安全删除；它只存不可逆的 device tag，不存 device_id。缓存 key 为规范化 model name + version + device tag；repo hint 只用于诊断，不参与 key；只有手动重置 device_id 才会使其失效。没有 device tag 的旧 alias 文件会被接受一次，并在下次保存时写入当前 tag；不同且非空的 tag 仍会使其失效。别名会跨重启保留；`namespace/model` 会一直解析到已存储的 bundle ref，直到显式 `refresh=true`（桌面重新同步选项）、手动重置 device_id、删除别名文件，或卸载/清理对应缓存 ref（两者都会清掉指向被删 ref 的别名）。一个 model version 只有一个 active bundle ref；`GET /api/v1/models` 每个 `(model_name, version)` 返回一行规范化结果；clean 带版本只删该版本，不带版本删该 model 的所有版本；resync 可以替换同一身份的 ref。列表按当前 device tag 过滤；没有 tag 的旧 marker 视为当前设备，其他 device 的缓存会保留在磁盘上，直到按 model id 清理。
+网关与应用安装共用同一个解析器和 alias 缓存：`$FLASHCLI_HOME/flashserver/model-aliases.json`。只有 flashserver 解析 model id，因此只有 daemon 从持久化存储（或 `FLASHCLI_DEVICE_ID`）解析 `device_id` 并限定缓存作用域；拿不到身份时禁用缓存，而不是复用没有设备作用域的条目。CLI 基于 bundle ref、不解析 model id，也不读写该缓存。alias 缓存不是设备身份，可安全删除；它只存不可逆的 device tag，不存 device_id。缓存 key 为规范化 model name + version + device tag；repo hint 只用于诊断，不参与 key；只有发生变化的显式刷新 device_id 才会使其失效。没有 device tag 的旧 alias 文件会被接受一次，并在下次保存时写入当前 tag；不同且非空的 tag 仍会使其失效。别名会跨重启保留；`namespace/model` 会一直解析到已存储的 bundle ref，直到显式 `refresh=true`（桌面重新同步选项）、发生变化的显式刷新 device_id、删除别名文件，或卸载/清理对应缓存 ref（两者都会清掉指向被删 ref 的别名）。一个 model version 只有一个 active bundle ref；`GET /api/v1/models` 每个 `(model_name, version)` 返回一行规范化结果；clean 带版本只删该版本，不带版本删该 model 的所有版本；resync 可以替换同一身份的 ref。列表按当前 device tag 过滤；没有 tag 的旧 marker 视为当前设备，其他 device 的缓存会保留在磁盘上，直到按 model id 清理。
 
 ## 12. 从旧版本升级
 
@@ -203,6 +205,6 @@ flashcli/flashserver 升级不会重新下载或让现有缓存整体过期，�
 - 当前版本写入的 marker（`model_name`、`model_version`、`device_tag`）直接使用，离线也可用。
 - 缺少这些字段的旧 marker 会从记录的 `model_id`/`model_ids` 或 alias 缓存规范化，随后列出并复用，不触发网络下载；下一次成功 pull 会重写 marker。
 - 无法识别的旧 marker 不会伪装成模型行；它进入 `stale_models` 存储 rollup，并由 `cache clean`/`stale_models`、`flashcli bundle clean --all` 或 orphan 清理删除。
-- 其他 device tag 的缓存（例如手动重置 device_id 后）对当前设备隐藏，计入 `stale_models`，并由同一缓存清理目标删除；仍被当前设备引用的共享资产保留。派生运行时缓存（`models/derived/`）不会被共享缓存 clean 删除；它们可由模型 clean、定向 `bundle clean --runtime-cache` / API `parts: ["runtime_cache"]` 或 `bundle clean --all` 清理；`flashcli bundle clean --orphans` 也会在 marker 消失后清理它们。
+- 其他 device tag 的缓存（例如发生变化的显式刷新 device_id 后）对当前设备隐藏，计入 `stale_models`，并由同一缓存清理目标删除；仍被当前设备引用的共享资产保留。派生运行时缓存（`models/derived/`）不会被共享缓存 clean 删除；它们可由模型 clean、定向 `bundle clean --runtime-cache` / API `parts: ["runtime_cache"]` 或 `bundle clean --all` 清理；`flashcli bundle clean --orphans` 也会在 marker 消失后清理它们。
 
 只有显式 preload/run 未命中或 resync（`refresh=true`）才会向 FlashHub 请求新解析。满足 bundle readiness 的完整缓存在升级后仍可离线工作。

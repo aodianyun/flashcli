@@ -95,14 +95,15 @@ func TestDeviceIdentityPersistsAcrossEnvironmentChanges(t *testing.T) {
 		t.Fatalf("device-info identity = %v", body)
 	}
 
-	// Only an explicit reset rotates the identity.
-	if _, err := device.ResetIdentity(context.Background(), storePath); err != nil {
-		t.Fatal(err)
+	// Only an explicit refresh recomputes the identity from current facts, and
+	// only when those facts derive a different id.
+	if _, changed, err := device.RefreshIdentity(context.Background(), storePath, current); err != nil || !changed {
+		t.Fatalf("changed refresh = changed=%v err=%v", changed, err)
 	}
 	third := &Server{DeviceStorePath: storePath}
 	id3 := third.ensureDeviceIdentity(context.Background())
-	if id3.ID == id1.ID || id3.Origin != device.OriginManualReset {
-		t.Fatalf("identity after reset = %+v, old=%s", id3, id1.ID)
+	if id3.ID == id1.ID || id3.Origin != device.OriginManualRefresh {
+		t.Fatalf("identity after refresh = %+v, old=%s", id3, id1.ID)
 	}
 }
 

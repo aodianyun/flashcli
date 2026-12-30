@@ -49,9 +49,11 @@ func runningDaemonEndpoint(configPath, fallbackAddr, fallbackToken string) (stri
 }
 
 // queryRunningDeviceID reads the exact id held by a running old daemon through
-// its loopback diagnostics endpoint. Empty means no old daemon answered.
+// its loopback diagnostics endpoint. Only an existing config identifies an
+// installed daemon worth migrating; a fresh install (missing config) must not
+// query an unrelated loopback service. Empty means no old daemon answered.
 func queryRunningDeviceID(ctx context.Context, configPath, fallbackAddr, fallbackToken string) string {
-	if _, err := os.Stat(configPath); err != nil && !os.IsNotExist(err) {
+	if _, err := os.Stat(configPath); err != nil {
 		return ""
 	}
 	base, token := runningDaemonEndpoint(configPath, fallbackAddr, fallbackToken)

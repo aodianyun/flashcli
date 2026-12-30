@@ -240,41 +240,147 @@ func TestEnsureIdentityConcurrentInitialization(t *testing.T) {
 	}
 }
 
-func TestResetIdentityRotatesAndRepairs(t *testing.T) {
+func TestPreviewAndRefreshIdentityDeriveFromCurrentFacts(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "device-id")
-	first, err := EnsureIdentity(ctx, EnsureOptions{Path: path, Facts: testFacts()})
+	factsA := testFacts()
+	first, err := EnsureIdentity(ctx, EnsureOptions{Path: path, Facts: factsA})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, err := ResetIdentity(ctx, path)
+	// Unchanged environment yields the stored id, so both preview and apply are
+	// no-ops and the original origin is preserved.
+	preview, err := PreviewRefreshIdentity(path, factsA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.DeviceID == first.DeviceID || !ValidID(rec.DeviceID) || rec.Source != OriginManualReset {
-		t.Fatalf("reset record = %+v, old=%s", rec, first.DeviceID)
+	if preview.Changed || preview.CurrentID != first.DeviceID || preview.DerivedID != first.DeviceID {
+		t.Fatalf("unchanged preview = %+v", preview)
 	}
-	// A second reset rotates again and a corrupt store is repaired manually.
-	second, err := ResetIdentity(ctx, path)
+	rec, changed, err := RefreshIdentity(ctx, path, factsA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.DeviceID == rec.DeviceID {
-		t.Fatalf("reset did not rotate: %s", second.DeviceID)
+	if changed || rec.DeviceID != first.DeviceID || rec.Source != OriginLegacyV1 {
+		t.Fatalf("unchanged refresh = %+v changed=%v", rec, changed)
+	}
+
+	// A changed environment produces a deterministic new candidate; preview
+	// does not write and apply replaces the store once.
+	factsB := factsA
+	factsB.GPUModel = "sm120-cu130-linux-x86_64"
+	factsB.GPUUUIDs = []string{"gpu-b"}
+	wantB, err := Derive(factsB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err = PreviewRefreshIdentity(path, factsB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !preview.Changed || preview.CurrentID != first.DeviceID || preview.DerivedID != wantB.DeviceID {
+		t.Fatalf("changed preview = %+v", preview)
+	}
+	stored, ok, err := ReadStore(path)
+	if err != nil || !ok || stored.DeviceID != first.DeviceID {
+		t.Fatalf("preview mutated store: %+v ok=%v err=%v", stored, ok, err)
+	}
+	rec, changed, err = RefreshIdentity(ctx, path, factsB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || rec.DeviceID != wantB.DeviceID || rec.Source != OriginManualRefresh {
+		t.Fatalf("changed refresh = %+v changed=%v", rec, changed)
+	}
+	stored, ok, err = ReadStore(path)
+	if err != nil || !ok || stored.DeviceID != wantB.DeviceID || stored.Source != OriginManualRefresh {
+		t.Fatalf("stored refresh = %+v ok=%v err=%v", stored, ok, err)
+	}
+	// Repeating the same refresh is now a no-op and preserves the store.
+	rec, changed, err = RefreshIdentity(ctx, path, factsB)
+	if err != nil || changed || rec.DeviceID != wantB.DeviceID || rec.Source != OriginManualRefresh {
+		t.Fatalf("repeat refresh = %+v changed=%v err=%v", rec, changed, err)
+	}
+}
+
+func TestPreviewAndRefreshIdentityInitializeMissingStore(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "device-id")
+	facts := testFacts()
+	want, err := Derive(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := PreviewRefreshIdentity(path, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !preview.Changed || preview.CurrentID != "" || preview.DerivedID != want.DeviceID {
+		t.Fatalf("missing-store preview = %+v", preview)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("preview created a store: %v", err)
+	}
+	rec, changed, err := RefreshIdentity(ctx, path, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || rec.DeviceID != want.DeviceID || rec.Source != OriginManualRefresh {
+		t.Fatalf("missing-store refresh = %+v changed=%v", rec, changed)
+	}
+	stored, ok, err := ReadStore(path)
+	if err != nil || !ok || stored.DeviceID != want.DeviceID || stored.Source != OriginManualRefresh {
+		t.Fatalf("stored missing-store refresh = %+v ok=%v err=%v", stored, ok, err)
+	}
+}
+
+func TestRefreshIdentityPreservesLegacyManualResetOriginWhenUnchanged(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "device-id")
+	facts := testFacts()
+	want, err := Derive(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := []byte(`{"version":1,"device_id":"` + want.DeviceID + `","source":"manual-reset"}`)
+	if err := os.WriteFile(path, blob, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := PreviewRefreshIdentity(path, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Changed || preview.CurrentID != want.DeviceID || preview.DerivedID != want.DeviceID {
+		t.Fatalf("legacy origin preview = %+v", preview)
+	}
+	rec, changed, err := RefreshIdentity(ctx, path, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed || rec.DeviceID != want.DeviceID || rec.Source != OriginManualReset {
+		t.Fatalf("legacy origin refresh = %+v changed=%v", rec, changed)
+	}
+}
+
+func TestPreviewAndRefreshIdentityReportDerivationAndStoreErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "device-id")
+	if _, err := PreviewRefreshIdentity(path, Facts{}); err == nil {
+		t.Fatal("preview accepted facts with no stable identity")
+	}
+	if _, _, err := RefreshIdentity(context.Background(), path, Facts{}); err == nil {
+		t.Fatal("refresh accepted facts with no stable identity")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("failed refresh created a store: %v", err)
 	}
 	if err := os.WriteFile(path, []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	third, err := ResetIdentity(ctx, path)
-	if err != nil {
-		t.Fatalf("reset did not repair corrupt store: %v", err)
+	if _, err := PreviewRefreshIdentity(path, testFacts()); err == nil {
+		t.Fatal("preview accepted a corrupt store")
 	}
-	if third.DeviceID == second.DeviceID || !ValidID(third.DeviceID) {
-		t.Fatalf("repaired reset = %+v", third)
-	}
-	stored, ok, err := ReadStore(path)
-	if err != nil || !ok || stored.DeviceID != third.DeviceID {
-		t.Fatalf("stored reset = %+v, ok=%v err=%v", stored, ok, err)
+	if _, _, err := RefreshIdentity(context.Background(), path, testFacts()); err == nil {
+		t.Fatal("refresh accepted a corrupt store")
 	}
 }
 

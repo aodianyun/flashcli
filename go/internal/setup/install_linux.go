@@ -136,7 +136,7 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 		if _, err := device.EnsureIdentity(ctx, device.EnsureOptions{
 			Path:            storePath,
 			EnvID:           os.Getenv("FLASHCLI_DEVICE_ID"),
-			Facts:           device.HostFacts(ctx),
+			Facts:           deviceHostFacts(ctx),
 			PreferredID:     oldID,
 			PreferredSource: device.OriginMigratedOldDaemon,
 		}); err != nil {
@@ -282,11 +282,11 @@ func installLinux(ctx context.Context, env Env, opts Options, out io.Writer) err
 	return nil
 }
 
-func resetLinuxDeviceID(ctx context.Context, env Env, opts Options, out io.Writer) error {
+func refreshLinuxDeviceID(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	if geteuid() != 0 {
-		return fmt.Errorf("device identity reset requires root; rerun with sudo")
+		return fmt.Errorf("device identity refresh requires root; rerun with sudo")
 	}
-	// Prefer the service home recorded by the installed config so the reset
+	// Prefer the service home recorded by the installed config so the refresh
 	// command finds the same store even when --home was supplied at install time.
 	home := strings.TrimSpace(opts.Home)
 	if data, err := os.ReadFile(opts.ConfigPath); err == nil {
@@ -295,23 +295,34 @@ func resetLinuxDeviceID(ctx context.Context, env Env, opts Options, out io.Write
 		}
 	}
 	storePath := device.StorePathInHome(home)
-	if _, err := device.ResetIdentity(ctx, storePath); err != nil {
-		return fmt.Errorf("reset device identity: %w", err)
+	facts := deviceHostFacts(ctx)
+	if opts.PreviewDeviceID {
+		return previewDeviceIDRefresh(storePath, facts, out)
+	}
+	_, changed, err := device.RefreshIdentity(ctx, storePath, facts)
+	if err != nil {
+		return fmt.Errorf("refresh device identity: %w", err)
+	}
+	if !changed {
+		fmt.Fprintln(out, "Device identity unchanged; refresh skipped.")
+		printDeviceIDRefreshResult(out, false)
+		return nil
 	}
 	if err := chownDeviceIdentity(storePath, opts.User); err != nil {
 		return err
 	}
 	removeAliasCacheFile(home)
+	printDeviceIDRefreshResult(out, true)
 	if opts.AgentManaged {
 		// The Agent restarts the systemd unit after setup returns.
-		fmt.Fprintln(out, "Device identity reset; flashserver restart deferred to Agent.")
+		fmt.Fprintln(out, "Device identity refreshed; flashserver restart deferred to Agent.")
 		return nil
 	}
 	i := installer{env: env, opts: opts, out: out}
 	if err := i.run(ctx, "systemctl", "restart", opts.ServiceName); err != nil {
 		return fmt.Errorf("restart flashserver: %w", err)
 	}
-	fmt.Fprintln(out, "Device identity reset; flashserver restarted.")
+	fmt.Fprintln(out, "Device identity refreshed; flashserver restarted.")
 	return nil
 }
 

@@ -64,12 +64,14 @@ type Options struct {
 	StartService           bool
 	EnableAutostart        bool
 	DisableAutostart       bool
-	// ResetDeviceID replaces the persistent device identity with a new random
-	// id and restarts only the target flashserver process/service. ConfirmReset
-	// must be set (CLI --yes) to confirm the destructive identity change.
-	ResetDeviceID bool
-	ConfirmReset  bool
-	PathEnv       string
+	// RefreshDeviceID recomputes the persistent device identity from the
+	// current environment and updates only the target service when it differs.
+	// PreviewDeviceID reports whether it would change without mutating anything.
+	// ConfirmRefresh must be set (CLI --yes) to apply a change.
+	RefreshDeviceID bool
+	PreviewDeviceID bool
+	ConfirmRefresh  bool
+	PathEnv         string
 	// Agent installs the local control plane (flashserver-agent) alongside the
 	// runtime. Linux registers a systemd unit; Windows installs are handled by
 	// the Windows package layer.
@@ -136,6 +138,9 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 		// change (or wake) the host. The CLI prints the plan separately.
 		return nil
 	}
+	if opts.PreviewDeviceID && !opts.RefreshDeviceID {
+		return errors.New("--preview requires refresh-device-id")
+	}
 	backend := EffectiveBackend(env, opts.Backend)
 	if err := guardWindowsFlavorChoice(env, backend, opts); err != nil {
 		return err
@@ -147,7 +152,7 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	// the same cross-process runtime lock itself. Taking it here as well would
 	// deadlock the Agent's start/stop operation.
 	nativeAgentControl := env.OS == "windows" && backend == "native" &&
-		(opts.StopService || opts.StartService || opts.EnableAutostart || opts.DisableAutostart || opts.ResetDeviceID)
+		(opts.StopService || opts.StartService || opts.EnableAutostart || opts.DisableAutostart || opts.RefreshDeviceID)
 	if !opts.NoLock && opts.LockPath != "" && !nativeAgentControl {
 		// A manual setup must not block forever behind a long Agent operation;
 		// report BUSY so the caller can retry.
@@ -180,14 +185,14 @@ func Run(ctx context.Context, env Env, opts Options, out io.Writer) error {
 	if opts.StartService {
 		return startService(ctx, env, opts, out)
 	}
-	if opts.ResetDeviceID {
-		if !opts.ConfirmReset {
-			return errors.New("reset-device-id requires --yes to confirm")
+	if opts.RefreshDeviceID {
+		if !opts.PreviewDeviceID && !opts.ConfirmRefresh {
+			return errors.New("refresh-device-id requires --yes to confirm")
 		}
 		if err := cancellationErr(ctx, opts); err != nil {
 			return err
 		}
-		return resetDeviceID(ctx, env, opts, out)
+		return refreshDeviceID(ctx, env, opts, out)
 	}
 	if opts.Action == "install" {
 		if err := requireLocalAssets(env, opts); err != nil {

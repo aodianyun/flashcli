@@ -1430,7 +1430,7 @@ try {
     Click-Name $script:T.saveAs 5
     Check "logs save-as writes flashserver.log" (Wait-File -Path $serviceLogPath -TimeoutSec 20)
 
-    # Settings: presence of service controls, theme switch, cache dialog, quit dialog.
+    # Settings: presence of service controls, theme switch, cache dialog.
     Click-Tab $script:T.settings
     Check "settings page" (Wait-ForName $script:T.stopService 10)
     Check "settings idle stop control" (Wait-ForName $script:T.idleSave 10)
@@ -1501,15 +1501,7 @@ try {
     $consoleLink = if (Test-Path $linkLog) { (Get-Content $linkLog | Select-Object -Last 1) } else { "" }
     Check "settings local console opens the link" ($consoleLink.TrimEnd("/") -eq $ApiUrl.TrimEnd("/")) $consoleLink
 
-    Click-Name $script:T.quit 5
-    Check "quit confirmation dialog" (Wait-ForName $script:T.confirm 10)
-    if ($null -ne (Find-Name $script:T.confirm 2)) {
-        Click-Name $script:T.cancel 5
-        Start-Sleep -Milliseconds 400
-        Check "quit confirmation cancelled" ($null -ne (Find-Name $script:T.stopService 5))
-    } else {
-        Check "quit confirmation has a cancel path" $false
-    }
+    Check "settings has no quit client button" ($null -eq (Find-Name $script:T.quit 2))
 
     Click-Tab $script:T.overview
     Check "returned to overview" (Wait-ForName $script:T.compute 10)

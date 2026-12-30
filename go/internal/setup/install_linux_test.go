@@ -165,9 +165,90 @@ func TestInstallLinuxNoService(t *testing.T) {
 	}
 }
 
-func TestResetLinuxDeviceIDRestartsOnlyService(t *testing.T) {
+func TestRefreshLinuxDeviceIDRestartsOnlyService(t *testing.T) {
 	withRoot(t)
 	calls := fakeSystemctl(t)
+	t.Setenv("FLASHCLI_DEVICE_ID", "")
+	factsA := refreshFactsA()
+	factsB := refreshFactsB()
+	oldHost := deviceHostFacts
+	deviceHostFacts = func(context.Context) device.Facts { return factsA }
+	t.Cleanup(func() { deviceHostFacts = oldHost })
+	li := prepareLinuxInstall(t)
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &bytes.Buffer{}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	store := filepath.Join(li.home, "flashserver", "device-id")
+	before, ok, err := device.ReadStore(store)
+	if err != nil || !ok {
+		t.Fatalf("read initial identity: %+v %v %v", before, ok, err)
+	}
+	wantA, err := device.Derive(factsA)
+	if err != nil || before.DeviceID != wantA.DeviceID {
+		t.Fatalf("initial identity = %+v, want %s err=%v", before, wantA.DeviceID, err)
+	}
+	alias := filepath.Join(li.home, "flashserver", "model-aliases.json")
+	if err := os.WriteFile(alias, []byte(`{"version":1,"models":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Clear the install log; refresh must only restart the service.
+	if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	deviceHostFacts = func(context.Context) device.Facts { return factsB }
+	opts := li.opts
+	opts.Action = "refresh-device-id"
+	opts.RefreshDeviceID = true
+	opts.ConfirmRefresh = true
+	opts.NoService = false
+	// The installed config records the real server home; refresh must use it
+	// rather than a caller default --home.
+	opts.Home = filepath.Join(t.TempDir(), "unrelated-home")
+	var out bytes.Buffer
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, opts, &out); err != nil {
+		t.Fatalf("refresh: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(device.StorePathInHome(opts.Home)); !os.IsNotExist(err) {
+		t.Fatalf("refresh wrote to the wrong home %s: %v", opts.Home, err)
+	}
+	wantB, err := device.Derive(factsB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, ok, err := device.ReadStore(store)
+	if err != nil || !ok {
+		t.Fatalf("read refreshed identity: %+v %v %v", after, ok, err)
+	}
+	if after.DeviceID != wantB.DeviceID || after.Source != device.OriginManualRefresh {
+		t.Fatalf("refreshed identity = %+v, want %s manual-refresh", after, wantB.DeviceID)
+	}
+	if _, err := os.Stat(alias); !os.IsNotExist(err) {
+		t.Fatalf("alias cache not removed after refresh: %v", err)
+	}
+	if !strings.Contains(out.String(), "DEVICE_ID_REFRESH changed=true") {
+		t.Fatalf("refresh output = %q", out.String())
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatalf("systemctl log: %v", err)
+	}
+	if !strings.Contains(string(log), "restart flashserver-unittest") {
+		t.Fatalf("refresh did not restart only the service: %s", log)
+	}
+	if strings.Contains(string(log), "daemon-reload") || strings.Contains(string(log), "disable") {
+		t.Fatalf("refresh must not reload or restart other services: %s", log)
+	}
+}
+
+func TestRefreshLinuxDeviceIDUnchangedAndPreviewSkipMutation(t *testing.T) {
+	withRoot(t)
+	calls := fakeSystemctl(t)
+	t.Setenv("FLASHCLI_DEVICE_ID", "")
+	factsA := refreshFactsA()
+	factsB := refreshFactsB()
+	oldHost := deviceHostFacts
+	deviceHostFacts = func(context.Context) device.Facts { return factsA }
+	t.Cleanup(func() { deviceHostFacts = oldHost })
 	li := prepareLinuxInstall(t)
 	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &bytes.Buffer{}); err != nil {
 		t.Fatalf("install: %v", err)
@@ -181,44 +262,57 @@ func TestResetLinuxDeviceIDRestartsOnlyService(t *testing.T) {
 	if err := os.WriteFile(alias, []byte(`{"version":1,"models":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Clear the install log; reset must only restart the service.
 	if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
+	previewOpts := li.opts
+	previewOpts.Action = "refresh-device-id"
+	previewOpts.RefreshDeviceID = true
+	previewOpts.PreviewDeviceID = true
+	deviceHostFacts = func(context.Context) device.Facts { return factsB }
+	var previewOut bytes.Buffer
+	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, previewOpts, &previewOut); err != nil {
+		t.Fatalf("preview: %v\n%s", err, previewOut.String())
+	}
+	if !strings.Contains(previewOut.String(), "DEVICE_ID_REFRESH changed=true") {
+		t.Fatalf("preview output = %q", previewOut.String())
+	}
+	rec, ok, err := device.ReadStore(store)
+	if err != nil || !ok || rec.DeviceID != before.DeviceID || rec.Source != device.OriginLegacyV1 {
+		t.Fatalf("preview changed identity = %+v, ok=%v err=%v", rec, ok, err)
+	}
+	if _, err := os.Stat(alias); err != nil {
+		t.Fatalf("preview removed alias cache: %v", err)
+	}
+	if blob, err := os.ReadFile(calls); err == nil {
+		t.Fatalf("preview invoked systemctl: %s", blob)
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("check systemctl log: %v", err)
+	}
+
+	deviceHostFacts = func(context.Context) device.Facts { return factsA }
 	opts := li.opts
-	opts.Action = "reset-device-id"
-	opts.ResetDeviceID = true
-	opts.ConfirmReset = true
-	opts.NoService = false
-	// The installed config records the real server home; reset must use it
-	// rather than a caller default --home.
-	opts.Home = filepath.Join(t.TempDir(), "unrelated-home")
+	opts.Action = "refresh-device-id"
+	opts.RefreshDeviceID = true
+	opts.ConfirmRefresh = true
 	var out bytes.Buffer
 	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, opts, &out); err != nil {
-		t.Fatalf("reset: %v\n%s", err, out.String())
+		t.Fatalf("unchanged refresh: %v\n%s", err, out.String())
 	}
-	if _, err := os.Stat(device.StorePathInHome(opts.Home)); !os.IsNotExist(err) {
-		t.Fatalf("reset wrote to the wrong home %s: %v", opts.Home, err)
+	rec, ok, err = device.ReadStore(store)
+	if err != nil || !ok || rec.DeviceID != before.DeviceID || rec.Source != device.OriginLegacyV1 {
+		t.Fatalf("unchanged refresh changed identity = %+v, ok=%v err=%v", rec, ok, err)
 	}
-	after, ok, err := device.ReadStore(store)
-	if err != nil || !ok {
-		t.Fatalf("read reset identity: %+v %v %v", after, ok, err)
+	if _, err := os.Stat(alias); err != nil {
+		t.Fatalf("unchanged refresh removed alias cache: %v", err)
 	}
-	if after.DeviceID == before.DeviceID || after.Source != device.OriginManualReset {
-		t.Fatalf("reset identity = %+v, old=%s", after, before.DeviceID)
+	if blob, err := os.ReadFile(calls); err == nil {
+		t.Fatalf("unchanged refresh invoked systemctl: %s", blob)
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("check systemctl log: %v", err)
 	}
-	if _, err := os.Stat(alias); !os.IsNotExist(err) {
-		t.Fatalf("alias cache not removed after reset: %v", err)
-	}
-	log, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatalf("systemctl log: %v", err)
-	}
-	if !strings.Contains(string(log), "restart flashserver-unittest") {
-		t.Fatalf("reset did not restart only the service: %s", log)
-	}
-	if strings.Contains(string(log), "daemon-reload") || strings.Contains(string(log), "disable") {
-		t.Fatalf("reset must not reload or restart other services: %s", log)
+	if !strings.Contains(out.String(), "DEVICE_ID_REFRESH changed=false") {
+		t.Fatalf("unchanged output = %q", out.String())
 	}
 }
 
@@ -259,9 +353,15 @@ func TestInstallLinuxMigratesRunningDeviceID(t *testing.T) {
 	}
 }
 
-func TestResetLinuxDeviceIDAgentManagedDefersRestart(t *testing.T) {
+func TestRefreshLinuxDeviceIDAgentManagedDefersRestart(t *testing.T) {
 	withRoot(t)
 	calls := fakeSystemctl(t)
+	t.Setenv("FLASHCLI_DEVICE_ID", "")
+	factsA := refreshFactsA()
+	factsB := refreshFactsB()
+	oldHost := deviceHostFacts
+	deviceHostFacts = func(context.Context) device.Facts { return factsA }
+	t.Cleanup(func() { deviceHostFacts = oldHost })
 	li := prepareLinuxInstall(t)
 	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, li.opts, &bytes.Buffer{}); err != nil {
 		t.Fatalf("install: %v", err)
@@ -274,22 +374,27 @@ func TestResetLinuxDeviceIDAgentManagedDefersRestart(t *testing.T) {
 	if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
+	deviceHostFacts = func(context.Context) device.Facts { return factsB }
 	opts := li.opts
-	opts.Action = "reset-device-id"
-	opts.ResetDeviceID = true
-	opts.ConfirmReset = true
+	opts.Action = "refresh-device-id"
+	opts.RefreshDeviceID = true
+	opts.ConfirmRefresh = true
 	opts.AgentManaged = true
 	if err := Run(context.Background(), Env{OS: "linux", Arch: "amd64"}, opts, &bytes.Buffer{}); err != nil {
-		t.Fatalf("reset: %v", err)
+		t.Fatalf("refresh: %v", err)
 	}
 	if blob, err := os.ReadFile(calls); err == nil {
-		t.Fatalf("agent-managed reset invoked systemctl: %s", blob)
+		t.Fatalf("agent-managed refresh invoked systemctl: %s", blob)
 	} else if !os.IsNotExist(err) {
 		t.Fatalf("check systemctl log: %v", err)
 	}
+	wantB, err := device.Derive(factsB)
+	if err != nil {
+		t.Fatal(err)
+	}
 	after, ok, err := device.ReadStore(store)
-	if err != nil || !ok || after.DeviceID == before.DeviceID || after.Source != device.OriginManualReset {
-		t.Fatalf("reset identity = %+v, old=%s, err=%v", after, before.DeviceID, err)
+	if err != nil || !ok || after.DeviceID != wantB.DeviceID || after.Source != device.OriginManualRefresh {
+		t.Fatalf("refreshed identity = %+v, want %s manual-refresh, old=%s, err=%v", after, wantB.DeviceID, before.DeviceID, err)
 	}
 }
 

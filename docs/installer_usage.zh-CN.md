@@ -75,19 +75,20 @@ POST /v1/runtime/ensure
 POST /v1/runtime/start
 POST /v1/runtime/stop
 POST /v1/runtime/restart
-POST /v1/runtime/reset-device-id    （显式轮换持久化 device_id）
+GET  /v1/runtime/refresh-device-id   （预览：{"changed":bool}，只读）
+POST /v1/runtime/refresh-device-id   （应用派生 ID；未变化时全部跳过）
 POST /v1/runtime/autostart          {"enabled":true|false}
 GET  /v1/runtime/events
 GET  /v1/runtime/logs
 ```
 
-使用控制端点文件中的 token。端点只绑定 loopback。`POST /v1/runtime/reset-device-id` 通过平台 setup 程序轮换持久化身份并只重启运行时（Windows+WSL 重写 unit 环境变量并重启 `flashserver.service`，不重启 WSL 发行版）；桌面端在用户确认后调用它。Windows+WSL 形态的 `POST /v1/runtime/stop` 还接受 `{"close_wsl":true}`，在确认服务停止后终止 WSL 发行版；原生 Windows 后端忽略该参数，并且不会调用 WSL。
+使用控制端点文件中的 token。端点只绑定 loopback。`GET /v1/runtime/refresh-device-id` 预览按当前环境派生的 ID 是否与已存储 ID 不同且不修改状态；`POST /v1/runtime/refresh-device-id` 通过平台 setup 程序应用。派生值相同时应用跳过文件/unit 写入、alias 缓存清理和运行时重启；不同时只重启运行时（Windows+WSL 重写 unit 环境变量并重启 `flashserver.service`，不重启 WSL 发行版）。桌面端先预览，仅在 ID 将变化时显示注意事项，用户确认后再调用应用。原 `/v1/runtime/reset-device-id` 路径已移除并返回 `404`。Windows+WSL 形态的 `POST /v1/runtime/stop` 还接受 `{"close_wsl":true}`，在确认服务停止后终止 WSL 发行版；原生 Windows 后端忽略该参数，并且不会调用 WSL。
 
 ## 5. 升级与卸载
 
 - 更新运行时即安装新版本的安装包/安装器。Windows 全新安装的数据在 `%LOCALAPPDATA%\Programs\flashcli-server`，旧版升级继承原 home（通常是 `%USERPROFILE%\.flashcli`），不移动；Linux 数据保持在 `/var/lib/flashserver/.flashcli`。Windows+WSL 在安装/修复/升级且检测到 Intel GPU 时会重新执行幂等的客户机 Intel GPU 运行环境检查/预置。
 - 就地修复：用包内 payload 执行 `flashserver-setup repair`（`--bin-dir`）。
-- 设备身份跨升级/修复持久化：Windows 为 `%LOCALAPPDATA%\flashcli-desktop\device-id`（与 Windows 管理的 WSL 注入共用），Linux 为 `$FLASHCLI_HOME/flashserver/device-id`。硬件/驱动/运行时变化不会更换它。需要显式执行 `flashserver-setup reset-device-id --yes` 重置（Windows+WSL 只更新 unit 环境变量并重启 `flashserver.service`，不重启 WSL 发行版）。重置会产生新的 FlashHub 设备身份，旧模型缓存会进入旧设备缓存，需重新 preload/resync；purge 模型/数据会删除身份文件，普通卸载保留。
+- 设备身份跨升级/修复持久化：Windows 为 `%LOCALAPPDATA%\flashcli-desktop\device-id`（与 Windows 管理的 WSL 注入共用），Linux 为 `$FLASHCLI_HOME/flashserver/device-id`。硬件/驱动/运行时变化不会更换它。需要显式执行 `flashserver-setup refresh-device-id --yes` 刷新（`--preview` 只计算派生候选值、不修改任何状态）：当前环境派生的 ID 与已存储一致时跳过全部操作且不重启；不同时才更新文件/unit（Windows+WSL 只更新 unit 环境变量并重启 `flashserver.service`，不重启 WSL 发行版）并产生新的 FlashHub 设备身份，旧模型缓存会进入旧设备缓存，需重新 preload/resync。purge 模型/数据会删除身份文件，普通卸载保留。
 - 独立 CLI 通过 `flashcli upgrade` 自更新，同时替换自身安装目录中的 `flashcli_bundle` wheel。`flashserver-setup` 不再提供 `upgrade`/`upgrade-agent` 命令，Agent 也没有升级端点。
 - Linux：`apt remove` 保留模型；`apt purge` 会删除配置和 `/var/lib/flashserver`（模型与权重）。需要保留共享缓存时用 `remove`；手动安装用 `flashserver-setup --uninstall --purge-models` 明确删除数据。
 - Windows：卸载器提供模型缓存和设置清理选项；WSL 形态额外提供发行版清理。安装器管理的运行时不再包含 CLI。原生形态始终移除 `HKCU\...\Run` 登录项、Agent 状态、配置和本地开机启动标记，但保留 setup/Agent 日志以及 WSL 归属/恢复状态。其他应用可能仍在使用共享模型时请保留。

@@ -25,7 +25,7 @@ func runArgs(argv []string) int {
 	if action == "" {
 		// A mistyped subcommand must not fall through to an install (which
 		// would also drop any flags after it).
-		fmt.Fprintf(os.Stderr, "error: unknown command %q (use install, repair, uninstall, or reset-device-id)\n", args[0])
+		fmt.Fprintf(os.Stderr, "error: unknown command %q (use install, repair, uninstall, or refresh-device-id)\n", args[0])
 		return 2
 	}
 	var opts setup.Options
@@ -74,8 +74,9 @@ func runArgs(argv []string) int {
 	flag.BoolVar(&opts.StartService, "start-service", false, "enable auto-start and start the service")
 	flag.BoolVar(&opts.EnableAutostart, "enable-autostart", false, "enable auto-start without starting the service")
 	flag.BoolVar(&opts.DisableAutostart, "disable-autostart", false, "disable auto-start without stopping the service")
-	flag.BoolVar(&opts.ResetDeviceID, "reset-device-id", false, "generate a new persistent device id and restart flashserver (requires --yes)")
-	flag.BoolVar(&opts.ConfirmReset, "yes", false, "confirm --reset-device-id")
+	flag.BoolVar(&opts.RefreshDeviceID, "refresh-device-id", false, "recompute the persistent device id from the current environment and update flashserver only when it changes (requires --yes unless --preview)")
+	flag.BoolVar(&opts.PreviewDeviceID, "preview", false, "with refresh-device-id: report whether the derived device id differs without changing the host")
+	flag.BoolVar(&opts.ConfirmRefresh, "yes", false, "confirm --refresh-device-id")
 	progressPath := flag.String("progress-file", "", "write machine-readable setup progress to this file")
 	cancelPath := flag.String("cancel-file", "", "watch this file for a setup cancellation request")
 	showVersion := flag.Bool("version", false, "print version")
@@ -90,8 +91,8 @@ func runArgs(argv []string) int {
 		opts.Uninstall = true
 	case "repair":
 		opts.Repair = true
-	case "reset-device-id":
-		opts.ResetDeviceID = true
+	case "refresh-device-id":
+		opts.RefreshDeviceID = true
 	case "install":
 	}
 	switch {
@@ -99,8 +100,8 @@ func runArgs(argv []string) int {
 		opts.Action = "uninstall"
 	case opts.Repair:
 		opts.Action = "repair"
-	case opts.ResetDeviceID:
-		opts.Action = "reset-device-id"
+	case opts.RefreshDeviceID:
+		opts.Action = "refresh-device-id"
 	case opts.Action == "":
 		opts.Action = "install"
 	}
@@ -230,7 +231,7 @@ func splitAction(args []string) (string, []string) {
 		return "install", args
 	}
 	switch args[0] {
-	case "install", "repair", "uninstall", "reset-device-id":
+	case "install", "repair", "uninstall", "refresh-device-id":
 		return args[0], args[1:]
 	default:
 		return "", args

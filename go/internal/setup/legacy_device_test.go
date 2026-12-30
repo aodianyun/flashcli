@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -69,8 +70,12 @@ func TestQueryRunningDeviceIDFallsBackToConfiguredAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Missing config falls back to CLI/default address and token.
-	got := queryRunningDeviceID(context.Background(), filepath.Join(t.TempDir(), "missing.json"), u.Host, "fallback-token")
+	// An existing config without addr/token falls back to CLI/default values.
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := queryRunningDeviceID(context.Background(), configPath, u.Host, "fallback-token")
 	if got != wantID {
 		t.Fatalf("queryRunningDeviceID = %q, want %q", got, wantID)
 	}
@@ -80,8 +85,29 @@ func TestQueryRunningDeviceIDFallsBackToConfiguredAddress(t *testing.T) {
 	}
 	closedAddr := ln.Addr().String()
 	_ = ln.Close()
-	if got := queryRunningDeviceID(context.Background(), filepath.Join(t.TempDir(), "missing.json"), closedAddr, ""); got != "" {
+	if got := queryRunningDeviceID(context.Background(), configPath, closedAddr, ""); got != "" {
 		t.Fatalf("unreachable daemon returned id %q", got)
+	}
+}
+
+func TestQueryRunningDeviceIDIgnoresMissingConfig(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = fmt.Fprint(w, `{"device_id":"flc_1234567890abcdef1234567890abcdef"}`)
+	}))
+	defer srv.Close()
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A fresh install has no existing config and must not adopt an unrelated
+	// loopback daemon identity.
+	if got := queryRunningDeviceID(context.Background(), filepath.Join(t.TempDir(), "missing.json"), u.Host, "fallback-token"); got != "" {
+		t.Fatalf("missing config returned id %q", got)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("missing config queried loopback daemon %d times", got)
 	}
 }
 

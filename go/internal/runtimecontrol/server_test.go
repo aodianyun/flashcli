@@ -453,45 +453,99 @@ func TestEnsureInstallsWhenMissing(t *testing.T) {
 	}
 }
 
-type resetOperator struct {
+type refreshOperator struct {
 	fakeOperator
-	mu       sync.Mutex
-	resets   int
-	resetErr error
-	onReset  func()
+	mu           sync.Mutex
+	previews     int
+	refreshes    int
+	previewErr   error
+	refreshErr   error
+	previewValue bool
+	refreshValue bool
+	onRefresh    func()
 }
 
-func (r *resetOperator) ResetDeviceID(_ context.Context, report Reporter) error {
+func (r *refreshOperator) PreviewRefreshDeviceID(_ context.Context) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.resets++
-	if report != nil {
-		report(Progress{Phase: PhaseStart, Percent: 50, Message: "resetting device identity"})
+	r.previews++
+	if r.previewErr != nil {
+		return false, r.previewErr
 	}
-	if r.resetErr != nil {
-		return r.resetErr
-	}
-	if r.onReset != nil {
-		r.onReset()
-	}
-	return nil
+	return r.previewValue, nil
 }
 
-func TestResetDeviceIDEndpointInvokesOperatorAndRestartsAdapter(t *testing.T) {
+func (r *refreshOperator) RefreshDeviceID(_ context.Context, report Reporter) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refreshes++
+	if report != nil {
+		report(Progress{Phase: PhaseStart, Percent: 50, Message: "refreshing device identity"})
+	}
+	if r.refreshErr != nil {
+		return false, r.refreshErr
+	}
+	if r.onRefresh != nil {
+		r.onRefresh()
+	}
+	return r.refreshValue, nil
+}
+
+func TestRefreshDeviceIDPreviewDoesNotMutateOrRestart(t *testing.T) {
 	var healthy atomic.Bool
 	healthy.Store(true)
 	h := newHealthServer(&healthy)
 	defer h.Close()
 	adapter := &fakeAdapter{installed: true, active: true}
-	op := &resetOperator{}
-	op.onReset = func() {
+	op := &refreshOperator{previewValue: true}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+
+	resp, err := http.Get(ts.URL + "/v1/runtime/refresh-device-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var body struct {
+		Changed bool `json:"changed"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !body.Changed {
+		t.Fatal("preview changed = false, want true")
+	}
+	if op.previews != 1 || op.refreshes != 0 {
+		t.Fatalf("previews=%d refreshes=%d", op.previews, op.refreshes)
+	}
+	if st := getStatus(t, ts); st.State != StateReady {
+		t.Fatalf("status after preview = %s, want ready", st.State)
+	}
+	adapter.mu.Lock()
+	restarted := adapter.restarted
+	adapter.mu.Unlock()
+	if restarted != 0 {
+		t.Fatalf("preview restarted adapter %d times", restarted)
+	}
+}
+
+func TestRefreshDeviceIDEndpointInvokesOperatorAndRestartsAdapter(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &refreshOperator{refreshValue: true}
+	op.onRefresh = func() {
 		adapter.mu.Lock()
 		adapter.active = false
 		adapter.mu.Unlock()
 	}
 	ts := newTestServerWithOperator(t, adapter, op, h)
 
-	resp, err := http.Post(ts.URL+"/v1/runtime/reset-device-id", "application/json", nil)
+	resp, err := http.Post(ts.URL+"/v1/runtime/refresh-device-id", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,8 +560,8 @@ func TestResetDeviceIDEndpointInvokesOperatorAndRestartsAdapter(t *testing.T) {
 	if st.State != StateReady {
 		t.Fatalf("state = %s, want ready", st.State)
 	}
-	if op.resets != 1 {
-		t.Fatalf("reset calls = %d, want 1", op.resets)
+	if op.refreshes != 1 {
+		t.Fatalf("refresh calls = %d, want 1", op.refreshes)
 	}
 	adapter.mu.Lock()
 	restarted := adapter.restarted
@@ -517,15 +571,50 @@ func TestResetDeviceIDEndpointInvokesOperatorAndRestartsAdapter(t *testing.T) {
 	}
 }
 
-func TestResetDeviceIDEndpointReportsOperatorFailure(t *testing.T) {
+func TestRefreshDeviceIDEndpointSkipsRestartWhenUnchanged(t *testing.T) {
 	var healthy atomic.Bool
 	healthy.Store(true)
 	h := newHealthServer(&healthy)
 	defer h.Close()
 	adapter := &fakeAdapter{installed: true, active: true}
-	op := &resetOperator{resetErr: errors.New("reset failed")}
+	op := &refreshOperator{refreshValue: false}
 	ts := newTestServerWithOperator(t, adapter, op, h)
-	resp, err := http.Post(ts.URL+"/v1/runtime/reset-device-id", "application/json", nil)
+
+	resp, err := http.Post(ts.URL+"/v1/runtime/refresh-device-id", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var st Status
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != StateReady {
+		t.Fatalf("state = %s, want ready", st.State)
+	}
+	if op.refreshes != 1 {
+		t.Fatalf("refresh calls = %d, want 1", op.refreshes)
+	}
+	adapter.mu.Lock()
+	restarted := adapter.restarted
+	adapter.mu.Unlock()
+	if restarted != 0 {
+		t.Fatalf("unchanged refresh restarted adapter %d times", restarted)
+	}
+}
+
+func TestRefreshDeviceIDEndpointReportsOperatorFailure(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &refreshOperator{refreshErr: errors.New("refresh failed")}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+	resp, err := http.Post(ts.URL+"/v1/runtime/refresh-device-id", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,30 +626,137 @@ func TestResetDeviceIDEndpointReportsOperatorFailure(t *testing.T) {
 	restarted := adapter.restarted
 	adapter.mu.Unlock()
 	if restarted != 0 {
-		t.Fatalf("failed reset restarted adapter %d times", restarted)
+		t.Fatalf("failed refresh restarted adapter %d times", restarted)
 	}
-	if op.resets != 1 {
-		t.Fatalf("reset calls = %d, want 1", op.resets)
+	if op.refreshes != 1 {
+		t.Fatalf("refresh calls = %d, want 1", op.refreshes)
 	}
 }
 
-func TestResetDeviceIDEndpointRejectsUnsupportedOperator(t *testing.T) {
+func TestRefreshDeviceIDEndpointReportsPreviewFailureWithoutRestart(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	op := &refreshOperator{previewErr: errors.New("preview failed")}
+	ts := newTestServerWithOperator(t, adapter, op, h)
+	resp, err := http.Get(ts.URL + "/v1/runtime/refresh-device-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+	if op.previews != 1 || op.refreshes != 0 {
+		t.Fatalf("previews=%d refreshes=%d", op.previews, op.refreshes)
+	}
+	adapter.mu.Lock()
+	restarted := adapter.restarted
+	adapter.mu.Unlock()
+	if restarted != 0 {
+		t.Fatalf("failed preview restarted adapter %d times", restarted)
+	}
+}
+
+func TestRefreshDeviceIDEndpointRejectsUnsupportedOperator(t *testing.T) {
 	var healthy atomic.Bool
 	healthy.Store(true)
 	h := newHealthServer(&healthy)
 	defer h.Close()
 	adapter := &fakeAdapter{installed: true, active: true}
 	ts := newTestServerWithOperator(t, adapter, &fakeOperator{}, h)
-	resp, err := http.Post(ts.URL+"/v1/runtime/reset-device-id", "application/json", nil)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		req, err := http.NewRequest(method, ts.URL+"/v1/runtime/refresh-device-id", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusNotImplemented {
+			resp.Body.Close()
+			t.Fatalf("%s status = %d, want 501", method, resp.StatusCode)
+		}
+		var body struct {
+			Error APIError `json:"error"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			resp.Body.Close()
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if body.Error.Code != "REFRESH_UNSUPPORTED" {
+			t.Fatalf("%s code = %q", method, body.Error.Code)
+		}
+	}
+	adapter.mu.Lock()
+	restarted := adapter.restarted
+	adapter.mu.Unlock()
+	if restarted != 0 {
+		t.Fatalf("unsupported refresh restarted adapter %d times", restarted)
+	}
+}
+
+func TestRefreshDeviceIDEndpointRejectsUnsupportedMethod(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	ts := newTestServerWithOperator(t, adapter, &refreshOperator{}, h)
+	req, err := http.NewRequest(http.MethodPut, ts.URL+"/v1/runtime/refresh-device-id", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want 501", resp.StatusCode)
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", resp.StatusCode)
 	}
-	if adapter.restarted != 0 {
-		t.Fatalf("unsupported reset restarted adapter %d times", adapter.restarted)
+	var body struct {
+		Error APIError `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.Code != "METHOD_NOT_ALLOWED" {
+		t.Fatalf("code = %q", body.Error.Code)
+	}
+}
+
+func TestRemovedResetDeviceIDEndpointReturnsNotFound(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	h := newHealthServer(&healthy)
+	defer h.Close()
+	adapter := &fakeAdapter{installed: true, active: true}
+	ts := newTestServerWithOperator(t, adapter, &refreshOperator{}, h)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		req, err := http.NewRequest(method, ts.URL+"/v1/runtime/reset-device-id", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := resp.StatusCode
+		resp.Body.Close()
+		if status != http.StatusNotFound {
+			t.Fatalf("%s old endpoint status = %d, want 404", method, status)
+		}
+	}
+	adapter.mu.Lock()
+	restarted := adapter.restarted
+	adapter.mu.Unlock()
+	if restarted != 0 {
+		t.Fatalf("removed endpoint restarted adapter %d times", restarted)
 	}
 }
 

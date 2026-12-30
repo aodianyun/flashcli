@@ -34,7 +34,9 @@ const (
 	OriginRandomFallback    = "random-fallback"
 	OriginMigratedOldDaemon = "migrated-old-daemon"
 	OriginMigratedUnitEnv   = "migrated-unit-env"
-	OriginManualReset       = "manual-reset"
+	OriginManualRefresh     = "manual-refresh"
+	// OriginManualReset is the historical origin written by older builds.
+	OriginManualReset = "manual-reset"
 )
 
 // StoreRecord is the persisted device identity. Version is the store schema
@@ -93,7 +95,7 @@ func newRandomID() (string, error) {
 // EnsureIdentity returns the explicit env override, otherwise the persisted
 // identity, creating the store once when it is missing. Environment facts only
 // affect first-time initialization; an existing valid store is never replaced
-// automatically.
+// automatically. RefreshIdentity is the only path that updates it.
 func EnsureIdentity(ctx context.Context, opts EnsureOptions) (Result, error) {
 	if envID := strings.TrimSpace(opts.EnvID); envID != "" {
 		return Resolve(envID, opts.Facts)
@@ -165,34 +167,81 @@ func EnsureIdentity(ctx context.Context, opts EnsureOptions) (Result, error) {
 	return resultFromRecord(rec, opts.Facts), nil
 }
 
-// ResetIdentity replaces the persistent identity with a newly generated random
-// id. It is the only path that changes an existing identity.
-func ResetIdentity(ctx context.Context, path string) (StoreRecord, error) {
+// RefreshPreview describes the candidate identity derived from the current
+// environment without changing the persistent store.
+type RefreshPreview struct {
+	CurrentID string
+	DerivedID string
+	Changed   bool
+	Derived   Result
+}
+
+// PreviewRefreshIdentity evaluates the legacy v1 algorithm for the current
+// facts and compares it with the stored identity. It never writes state.
+func PreviewRefreshIdentity(path string, facts Facts) (RefreshPreview, error) {
+	derived, err := Derive(facts)
+	if err != nil {
+		return RefreshPreview{}, err
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		path = DefaultStorePath()
 	}
 	if path == "" {
-		return StoreRecord{}, errors.New("device identity store path is unavailable")
+		return RefreshPreview{}, errors.New("device identity store path is unavailable")
+	}
+	rec, ok, err := readStore(path)
+	if err != nil {
+		return RefreshPreview{}, err
+	}
+	current := ""
+	if ok {
+		current = rec.DeviceID
+	}
+	return RefreshPreview{
+		CurrentID: current,
+		DerivedID: derived.DeviceID,
+		Changed:   derived.DeviceID != current,
+		Derived:   derived,
+	}, nil
+}
+
+// RefreshIdentity recomputes the identity from the current facts and updates
+// the persistent store only when the derived id differs from the stored id. It
+// reports whether the store changed; an unchanged refresh is a no-op.
+func RefreshIdentity(ctx context.Context, path string, facts Facts) (StoreRecord, bool, error) {
+	derived, err := Derive(facts)
+	if err != nil {
+		return StoreRecord{}, false, err
+	}
+	path = strings.TrimSpace(path)
+	if path == "" {
+		path = DefaultStorePath()
+	}
+	if path == "" {
+		return StoreRecord{}, false, errors.New("device identity store path is unavailable")
 	}
 	mu := storePathLock(path)
 	mu.Lock()
 	defer mu.Unlock()
 	lock, err := lockfile.Acquire(ctx, path+".lock", time.Minute)
 	if err != nil {
-		return StoreRecord{}, fmt.Errorf("lock device identity store: %w", err)
+		return StoreRecord{}, false, fmt.Errorf("lock device identity store: %w", err)
 	}
 	defer lock.Release()
 
-	id, err := newRandomID()
+	rec, ok, err := readStore(path)
 	if err != nil {
-		return StoreRecord{}, err
+		return StoreRecord{}, false, err
 	}
-	rec := StoreRecord{Version: StoreVersion, DeviceID: id, Source: OriginManualReset}
-	if err := writeStoreAtomic(path, rec); err != nil {
-		return StoreRecord{}, err
+	if ok && rec.DeviceID == derived.DeviceID {
+		return rec, false, nil
 	}
-	return rec, nil
+	next := StoreRecord{Version: StoreVersion, DeviceID: derived.DeviceID, Source: OriginManualRefresh}
+	if err := writeStoreAtomic(path, next); err != nil {
+		return StoreRecord{}, false, err
+	}
+	return next, true, nil
 }
 
 // ReadStore reads and validates a persisted identity. A missing file returns

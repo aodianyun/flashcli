@@ -29,7 +29,7 @@ var (
 	errInstallUnsupported   = errors.New("runtime install is not configured; install flashserver-setup next to flashserver-agent")
 	errIncompatible         = errors.New("runtime is below min_compatible; upgrade the runtime")
 	errAutostartUnsupported = errors.New("autostart is not supported by this service adapter")
-	errResetUnsupported     = errors.New("device identity reset is not configured; upgrade flashserver-agent/setup")
+	errRefreshUnsupported   = errors.New("device identity refresh is not configured; upgrade flashserver-agent/setup")
 )
 
 // Options configures the control-plane HTTP server.
@@ -112,7 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/runtime/start", s.auth(s.handleStart))
 	mux.HandleFunc("/v1/runtime/stop", s.auth(s.handleStop))
 	mux.HandleFunc("/v1/runtime/restart", s.auth(s.handleRestart))
-	mux.HandleFunc("/v1/runtime/reset-device-id", s.auth(s.handleResetDeviceID))
+	mux.HandleFunc("/v1/runtime/refresh-device-id", s.auth(s.handleRefreshDeviceID))
 	mux.HandleFunc("/v1/runtime/autostart", s.auth(s.handleAutostart))
 	mux.HandleFunc("/v1/runtime/logs", s.auth(s.handleLogs))
 	mux.HandleFunc("/v1/runtime/events", s.auth(s.handleEvents))
@@ -255,20 +255,30 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-// handleResetDeviceID explicitly rotates the persistent device identity.
-func (s *Server) handleResetDeviceID(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use POST")
-		return
-	}
+// handleRefreshDeviceID previews (GET) or applies (POST) the derived persistent
+// device identity. Preview never mutates state; apply skips restart when the
+// derived identity is unchanged.
+func (s *Server) handleRefreshDeviceID(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := s.operationContext()
 	defer cancel()
-	st, err := s.resetDeviceID(ctx)
-	if err != nil {
-		s.operationError(w, err, st)
-		return
+	switch r.Method {
+	case http.MethodGet:
+		changed, st, err := s.previewRefreshDeviceID(ctx)
+		if err != nil {
+			s.operationError(w, err, st)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"changed": changed})
+	case http.MethodPost:
+		st, err := s.refreshDeviceID(ctx)
+		if err != nil {
+			s.operationError(w, err, st)
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use GET or POST")
 	}
-	writeJSON(w, http.StatusOK, st)
 }
 
 // handleAutostart enables or disables boot auto-start without touching a
@@ -332,8 +342,8 @@ func (s *Server) operationError(w http.ResponseWriter, err error, st Status) {
 	case errors.Is(err, errAutostartUnsupported):
 		code = "AUTOSTART_UNSUPPORTED"
 		status = http.StatusNotImplemented
-	case errors.Is(err, errResetUnsupported):
-		code = "RESET_UNSUPPORTED"
+	case errors.Is(err, errRefreshUnsupported):
+		code = "REFRESH_UNSUPPORTED"
 		status = http.StatusNotImplemented
 	case errors.Is(err, errIncompatible):
 		code = "INCOMPATIBLE"
@@ -520,9 +530,40 @@ func (s *Server) restart(ctx context.Context) (Status, error) {
 	return s.waitFor(ctx, func(st Status) bool { return st.State == StateReady })
 }
 
-// resetDeviceID explicitly rotates the persistent identity through the setup
-// operator, then restarts only the runtime adapter (no WSL distro restart).
-func (s *Server) resetDeviceID(ctx context.Context) (Status, error) {
+// previewRefreshDeviceID asks the setup operator whether the derived identity
+// differs from the stored one without mutating the host.
+func (s *Server) previewRefreshDeviceID(ctx context.Context) (bool, Status, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	release, err := s.acquire(ctx)
+	if err != nil {
+		st, _ := s.snapshot()
+		return false, st, err
+	}
+	defer release()
+
+	st, err := s.refresh(ctx)
+	if err != nil {
+		return false, st, err
+	}
+	if !st.ServiceInstalled {
+		return false, st, errNotInstalled
+	}
+	if st.State == StateIncompatible {
+		return false, st, errIncompatible
+	}
+	refresher, ok := s.opts.Operator.(DeviceIDRefresher)
+	if !ok || refresher == nil {
+		return false, st, errRefreshUnsupported
+	}
+	changed, err := refresher.PreviewRefreshDeviceID(ctx)
+	return changed, st, err
+}
+
+// refreshDeviceID explicitly recomputes the persistent identity through the
+// setup operator and restarts only the runtime adapter when it changed (no WSL
+// distro restart). An unchanged refresh skips the restart entirely.
+func (s *Server) refreshDeviceID(ctx context.Context) (Status, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	release, err := s.acquire(ctx)
@@ -542,12 +583,16 @@ func (s *Server) resetDeviceID(ctx context.Context) (Status, error) {
 	if st.State == StateIncompatible {
 		return st, errIncompatible
 	}
-	resetter, ok := s.opts.Operator.(DeviceIDResetter)
-	if !ok || resetter == nil {
-		return s.fail(errResetUnsupported)
+	refresher, ok := s.opts.Operator.(DeviceIDRefresher)
+	if !ok || refresher == nil {
+		return s.fail(errRefreshUnsupported)
 	}
-	if err := resetter.ResetDeviceID(ctx, s.reporter(StateStarting)); err != nil {
+	changed, err := refresher.RefreshDeviceID(ctx, s.reporter(StateStarting))
+	if err != nil {
 		return s.fail(err)
+	}
+	if !changed {
+		return s.refresh(ctx)
 	}
 	if err := s.opts.Adapter.Restart(ctx); err != nil {
 		return s.fail(err)
