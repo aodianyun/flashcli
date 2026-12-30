@@ -208,6 +208,62 @@ func pyLauncherPython(abi string) string {
 	return p
 }
 
+// UsablePython reports whether path launches a Python 3.9+ interpreter.
+// Windows Store shims (which exit with an error code instead of running
+// Python) and missing/broken paths return false.
+func UsablePython(path string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)")
+	return cmd.Run() == nil
+}
+
+// FindAnyPython returns the first usable Python 3.9+ interpreter among the
+// supplied environment variable names, the Windows py launcher (resolved to
+// its real executable), and PATH candidates. Non-working shims such as the
+// Windows Store alias are rejected.
+func FindAnyPython(envNames ...string) (string, bool) {
+	seen := map[string]bool{}
+	try := func(path string) (string, bool) {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			return "", false
+		}
+		key := strings.ToLower(path)
+		if seen[key] {
+			return "", false
+		}
+		seen[key] = true
+		if !UsablePython(path) {
+			return "", false
+		}
+		return path, true
+	}
+	for _, name := range envNames {
+		if name == "" {
+			continue
+		}
+		if path, ok := try(os.Getenv(name)); ok {
+			return path, true
+		}
+	}
+	if path, ok := try(platformLauncherPython()); ok {
+		return path, true
+	}
+	for _, name := range []string{"python3", "python"} {
+		if path, err := exec.LookPath(name); err == nil {
+			if resolved, ok := try(path); ok {
+				return resolved, true
+			}
+		}
+	}
+	return "", false
+}
+
 // Ensure resolves or (when allowed) installs the interpreter.
 func Ensure(ctx context.Context, abi string, autoInstall, quiet bool) (string, bool, error) {
 	if p, ok := Resolve(abi); ok {

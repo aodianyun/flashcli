@@ -5,7 +5,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/testutil"
 )
+
+func requireStaticPython(t *testing.T) {
+	t.Helper()
+	t.Setenv("FLASHCLI_PYTHON", testutil.RequirePython(t))
+	if _, _, ok := staticPython(); !ok {
+		t.Fatal("static Python analysis has no usable interpreter")
+	}
+}
 
 func staticTestManifest(t *testing.T, body string, caps []string, set bool) (*Manifest, string) {
 	t.Helper()
@@ -48,9 +58,7 @@ const staticAsyncAliases = staticBase + `    async def chat_async(self, request)
 `
 
 func TestValidateServeMethodsMissing(t *testing.T) {
-	if _, _, ok := staticPython(); !ok {
-		t.Fatal("dev/pr profile requires a python interpreter")
-	}
+	requireStaticPython(t)
 	m, _ := staticTestManifest(t, staticBase, []string{"openai.embeddings"}, true)
 	errs := ValidateServeMethods(m)
 	if len(errs) != 1 || !strings.Contains(errs[0], "embed") {
@@ -69,9 +77,7 @@ func TestValidateServeMethodsMissing(t *testing.T) {
 }
 
 func TestValidateServeMethodsSkipsInheritedAndImported(t *testing.T) {
-	if _, _, ok := staticPython(); !ok {
-		t.Fatal("dev/pr profile requires a python interpreter")
-	}
+	requireStaticPython(t)
 	inherited := "class Base: pass\n" + strings.ReplaceAll(staticBase, "class ServeEngine:", "class ServeEngine(Base):")
 	m, _ := staticTestManifest(t, inherited, []string{"openai.embeddings"}, true)
 	if errs := ValidateServeMethods(m); len(errs) != 0 {
@@ -90,9 +96,7 @@ func TestValidateServeMethodsSkipsInheritedAndImported(t *testing.T) {
 }
 
 func TestValidateServeMethodsExplicitEmptyAndLegacy(t *testing.T) {
-	if _, _, ok := staticPython(); !ok {
-		t.Fatal("dev/pr profile requires a python interpreter")
-	}
+	requireStaticPython(t)
 	m, _ := staticTestManifest(t, staticBase, []string{}, true)
 	if errs := ValidateServeMethods(m); len(errs) != 0 {
 		t.Fatalf("empty capabilities errors = %v", errs)
@@ -106,9 +110,7 @@ func TestValidateServeMethodsExplicitEmptyAndLegacy(t *testing.T) {
 }
 
 func TestValidateServeMethodsSyntaxError(t *testing.T) {
-	if _, _, ok := staticPython(); !ok {
-		t.Fatal("dev/pr profile requires a python interpreter")
-	}
+	requireStaticPython(t)
 	m, _ := staticTestManifest(t, "class ServeEngine(:\n", []string{}, true)
 	errs := ValidateServeMethods(m)
 	if len(errs) != 1 || !strings.Contains(errs[0], "line") {
@@ -117,9 +119,7 @@ func TestValidateServeMethodsSyntaxError(t *testing.T) {
 }
 
 func TestValidateServeMethodsConcurrency(t *testing.T) {
-	if _, _, ok := staticPython(); !ok {
-		t.Fatal("dev/pr profile requires a python interpreter")
-	}
+	requireStaticPython(t)
 	cases := []struct {
 		name    string
 		body    string

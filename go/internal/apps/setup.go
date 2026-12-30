@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/errs"
+	"github.com/aodianyun/flashcli/go/internal/pythonprovision"
 )
 
 // SetupOptions selects the setup scripts the user confirmed for this run.
@@ -202,14 +203,15 @@ func setupArgs(template []string, conn Connection) ([]string, error) {
 
 func setupPython() (string, error) {
 	if explicit := strings.TrimSpace(os.Getenv("FLASHCLI_SETUP_PYTHON")); explicit != "" {
+		if !pythonprovision.UsablePython(explicit) {
+			return "", fmt.Errorf("FLASHCLI_SETUP_PYTHON=%s is not a usable Python 3.9+ interpreter", explicit)
+		}
 		return explicit, nil
 	}
-	for _, name := range []string{"python3", "python"} {
-		if path, err := exec.LookPath(name); err == nil {
-			return path, nil
-		}
+	if path, ok := pythonprovision.FindAnyPython(); ok {
+		return path, nil
 	}
-	return "", fmt.Errorf("no python interpreter found (set FLASHCLI_SETUP_PYTHON)")
+	return "", fmt.Errorf("no usable Python 3.9+ interpreter found (set FLASHCLI_SETUP_PYTHON)")
 }
 
 // setupEnv maps the client OS home into the daemon's filesystem so a client-side

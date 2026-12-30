@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aodianyun/flashcli/go/internal/pythonprovision"
 )
 
 // serveStaticScript inspects one Python serve module without importing it or
@@ -223,18 +225,11 @@ func ValidateServeMethods(m *Manifest) []string {
 }
 
 func staticPython() (string, []string, bool) {
-	if value := strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON")); value != "" {
-		if path, err := exec.LookPath(value); err == nil {
-			return path, nil, true
-		}
+	if value := strings.TrimSpace(os.Getenv("FLASHCLI_PYTHON")); value != "" && pythonprovision.UsablePython(value) {
+		return value, nil, true
 	}
-	for _, name := range []string{"python3", "python"} {
-		if path, err := exec.LookPath(name); err == nil {
-			return path, nil, true
-		}
-	}
-	if path, err := exec.LookPath("py"); err == nil {
-		return path, []string{"-3"}, true
+	if path, ok := pythonprovision.FindAnyPython("FLASHCLI_PYTHON"); ok {
+		return path, nil, true
 	}
 	return "", nil, false
 }
