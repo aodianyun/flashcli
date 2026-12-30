@@ -178,7 +178,7 @@ Resolution order for a bundle's `python_abi`: `FLASHCLI_PY<abi>_BIN` → `$FLASH
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FLASHCLI_BIN` | unset (removed for FlashServer) | Legacy launcher override only. `flashserver` now starts model children by re-executing itself with the internal `modelserve` subcommand; it never locates a `flashcli` binary. |
-| `FLASHCLI_SETUP_PYTHON` | `python3` / `python` | Interpreter used to run application `setup.scripts`; set it when the daemon's default interpreter cannot run the script. |
+| `FLASHCLI_SETUP_PYTHON` | usable `python3` / `python` (or Windows `py -3`) | Interpreter (Python 3.9+) used to run application `setup.scripts`; explicit values are validated to execute, and non-working shims such as the Windows Store alias are skipped. Set it when the daemon's default interpreter cannot run the script. |
 
 ## Mirrors (China-friendly)
 

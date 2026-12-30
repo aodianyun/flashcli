@@ -178,7 +178,7 @@ bundle `python_abi` 的解析顺序：`FLASHCLI_PY<abi>_BIN` → `$FLASHCLI_HOME
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `FLASHCLI_BIN` | 未设置（FlashServer 已移除） | 仅遗留 launcher 覆盖项。`flashserver` 现在通过自身内部 `modelserve` 子命令重新执行来启动模型子进程，不再查找 `flashcli` 二进制。 |
-| `FLASHCLI_SETUP_PYTHON` | `python3` / `python` | 运行应用 `setup.scripts` 的解释器；默认解释器无法运行时设置。 |
+| `FLASHCLI_SETUP_PYTHON` | 可用的 `python3` / `python`（或 Windows `py -3`） | 运行应用 `setup.scripts` 的解释器（Python 3.9+）；显式值会验证可执行，Windows Store 别名等不可用占位解释器会被跳过。默认解释器无法运行时设置。 |
 
 ## 镜像（国内友好）
 

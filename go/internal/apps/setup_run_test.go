@@ -16,7 +16,28 @@ import (
 	"testing"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
+	"github.com/aodianyun/flashcli/go/internal/testutil"
 )
+
+func TestSetupPythonRejectsUnusableExplicit(t *testing.T) {
+	t.Setenv("FLASHCLI_SETUP_PYTHON", filepath.Join(t.TempDir(), "missing-python"))
+	if _, err := setupPython(); err == nil {
+		t.Fatal("unusable FLASHCLI_SETUP_PYTHON was accepted")
+	}
+}
+
+func requireSetupPython(t *testing.T) string {
+	t.Helper()
+	if python, err := setupPython(); err == nil {
+		return python
+	}
+	python := testutil.RequirePython(t)
+	t.Setenv("FLASHCLI_SETUP_PYTHON", python)
+	if _, err := setupPython(); err != nil {
+		t.Fatal(err)
+	}
+	return python
+}
 
 const setupScriptBody = `import json, os, sys
 out = {"args": sys.argv[1:], "home": os.environ.get("HOME")}
@@ -25,9 +46,7 @@ with open(os.path.join(os.environ["HOME"], "setup.json"), "w", encoding="utf-8")
 `
 
 func TestRunSetupScriptUsesExplicitArgs(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
 	}))
@@ -69,9 +88,7 @@ func TestRunSetupScriptUsesExplicitArgs(t *testing.T) {
 }
 
 func TestRunSetupScriptPrefersFullModelRef(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
 	}))
@@ -113,9 +130,7 @@ func TestRunSetupScriptPrefersFullModelRef(t *testing.T) {
 }
 
 func TestRunSetupScriptRejectsHashMismatch(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
 	}))
@@ -137,9 +152,7 @@ func TestRunSetupScriptRejectsHashMismatch(t *testing.T) {
 }
 
 func TestSetupRunsConfirmedSetupScripts(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
 	}))
@@ -210,9 +223,7 @@ sys.exit(3)
 `
 
 func TestSetupScriptsRunInOrderAndStopOnFailure(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	one := []byte(appendScriptBody)
 	two := []byte(appendScriptBody)
 	fail := []byte(failScriptBody)
@@ -264,9 +275,7 @@ func TestSetupScriptsRunInOrderAndStopOnFailure(t *testing.T) {
 }
 
 func TestInstallDoesNotRunSetupScripts(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
 	}))
@@ -309,9 +318,7 @@ func TestInstallDoesNotRunSetupScripts(t *testing.T) {
 // Activation with no explicit selection must replay the scripts the user
 // confirmed previously (pinned definitions, no manifest fetch).
 func TestSetupReplaysSavedSetupScripts(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(setupScriptBody))
 	}))
@@ -450,9 +457,7 @@ func TestExplicitEmptySetupSelectionClearsSavedPlan(t *testing.T) {
 }
 
 func TestSetupScriptUsesVerifiedCache(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	var mu sync.Mutex
 	body := []byte(setupScriptBody)
 	hits := 0
@@ -497,9 +502,7 @@ func TestSetupScriptUsesVerifiedCache(t *testing.T) {
 }
 
 func TestSetupScriptRetriesTransientMismatch(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	var mu sync.Mutex
 	hits := 0
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -533,9 +536,7 @@ func TestSetupScriptRetriesTransientMismatch(t *testing.T) {
 }
 
 func TestSetupScriptMismatchIsNotCached(t *testing.T) {
-	if _, err := setupPython(); err != nil {
-		t.Fatal(err)
-	}
+	requireSetupPython(t)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("unexpected body\n"))
 	}))

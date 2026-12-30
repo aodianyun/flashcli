@@ -3,9 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/aodianyun/flashcli/go/internal/testutil"
 )
 
 func writeServeValidateBundle(t *testing.T, root, serve string, caps []string, concurrency any) {
@@ -49,11 +50,7 @@ func writeServeValidateBundle(t *testing.T, root, serve string, caps []string, c
 }
 
 func TestBundleValidateServeMethods(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		if _, err := exec.LookPath("python"); err != nil {
-			t.Fatal("dev/pr profile requires a python interpreter")
-		}
-	}
+	t.Setenv("FLASHCLI_PYTHON", testutil.RequirePython(t))
 	cases := []struct {
 		name        string
 		serve       string
