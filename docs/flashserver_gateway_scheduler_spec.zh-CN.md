@@ -291,7 +291,7 @@ client -> /v1/<route> {model: namespace/model}
 
 规则：
 
-- 必须是 FlashHub `namespace/model`。所有请求都通过模型目录（含设备级别名缓存）解析，没有 bundle ref 直通；bundle ref 只在内部使用。对外标识和响应只使用 model id，不出现 `xym/...` 形式的 bundle 仓库。
+- 必须是 FlashHub `namespace/model`。解析为本地优先且没有 bundle ref 直通：先查设备级别名缓存，再查当前设备已缓存的 bundle marker（带版本精确匹配，不带版本取最新缓存版本），只有真正未命中或显式 resync 才请求 FlashHub 目录。设备上报失败、FlashHub 设备未绑定或目录不可用都不会阻塞本地已缓存模型；bundle ref 只在内部使用。对外标识和响应只使用 model id，不出现 `xym/...` 形式的 bundle 仓库。
 - body/form 和 query 同时出现时必须一致；不一致返回 `400 model_conflict`。
 - 转发前剥离 `model` query；path 和 body（包括 body/form 中原始的 `model` 值）原样转发。解析后的 ref 只用于缓存、调度、租约和诊断。
 - custom JSON body 可以是数组或标量；只有对象中的字符串 `model` 才作为选择器。

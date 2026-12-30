@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"io"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/aodianyun/flashcli/go/internal/host"
 	"github.com/aodianyun/flashcli/go/internal/manifest"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
 )
 
@@ -152,6 +154,45 @@ func TestGatewayChatProxyRewritesModelAndHidesEndpoint(t *testing.T) {
 	}
 	if launcher.callCount() != 1 {
 		t.Fatalf("launcher calls = %d", launcher.callCount())
+	}
+}
+
+// A local cached bundle must serve even when the device report failed and the
+// FlashHub catalog returns 404 for the device. Versioned and versionless model
+// ids resolve from the current device's marker without any catalog request.
+func TestGatewayServesLocalCachedModelWhenCatalogNotFound(t *testing.T) {
+	child := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"chatcmpl-local","object":"chat.completion","model":"child","choices":[]}`)
+	}))
+	defer child.Close()
+
+	const (
+		refStr    = "xym/minicpm_v47_1b_rtx:1.0.0"
+		modelName = "openbmb/MiniCPM-V-4.7-1B"
+		modelVer  = "1.0.0"
+		deviceID  = "flc_test"
+	)
+	source := &flipSource{ref: refStr, caps: []string{"openai.chat"}}
+	source.ready.Store(true)
+	s := gatewayTestServer(t, source, &gatewayLauncher{endpoint: child.URL}, gatewayInspect(source.caps, gpuManifest(t)))
+	s.DeviceID = deviceID
+	catalog := &resolverCatalog{err: errors.New("FlashHub https://flashhub.test: HTTP 404: not found")}
+	s.Catalog = catalog
+	writeLocalCachedModel(t, "minicpm_v47_1b_rtx/1.0.0", refStr, modelName, modelVer, modelref.DeviceTag(deviceID))
+
+	for _, requested := range []string{modelName + ":" + modelVer, modelName} {
+		rec, body := call(t, s.Handler(), http.MethodPost, "/v1/chat/completions",
+			`{"model":"`+requested+`","messages":[{"role":"user","content":"hi"}]}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s gateway status = %d: %s", requested, rec.Code, rec.Body.String())
+		}
+		if body["model"] != requested {
+			t.Fatalf("%s response model = %v", requested, body["model"])
+		}
+	}
+	if catalog.calls != 0 {
+		t.Fatalf("local cached requests called the catalog %d times", catalog.calls)
 	}
 }
 

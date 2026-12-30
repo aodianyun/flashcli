@@ -152,13 +152,14 @@ On the first request for a missing model, flashserver returns `503 model_prepari
 
 | Form | Example | Meaning |
 |---|---|---|
-| `namespace/model` | `thinkingmachines/Inkling-2-Mini` | Latest published version; resolved through the FlashHub catalog |
+| `namespace/model` | `thinkingmachines/Inkling-2-Mini` | Latest version; local cache first, otherwise resolved through the FlashHub catalog |
 | `namespace/model:version` | `Qwen/Qwen3-ASR-1.7B-with-Qwen3-ForcedAligner-0.6B:1.0.0` | Exact version |
 
 Rules:
 
 - **Not supported:** short names without a namespace, user-defined aliases, an explicit `latest`, and internal bundle refs (`flashcli-bundle/<name>:<version>` or a repository-style `owner/name:version`). Bundle refs are cache/routing keys and are rejected with `400 invalid_model`.
 - A versionless id means the latest version; a versioned id is exact. flashserver resolves the id to one concrete bundle ref internally; callers never provide or need it.
+- Resolution is local-first: the device-scoped alias cache and then the current device's cached bundle markers (versioned id exact, versionless id latest cached version) are checked before the FlashHub catalog; only a real miss or explicit resync asks FlashHub. Device-report failure, an unbound device, or a catalog outage does not block a locally cached model.
 - The only public surface for a resolved bundle ref is the `bundle_ref` display/diagnostics field on `GET /api/v1/models` and the `/api/v1/ws` `models` snapshot; it is never returned by the gateway.
 - A body/form `model` and a `?model=` query may both be present, but they **must match**, otherwise `400 model_conflict`.
 - The response `model` field echoes the requested value.
@@ -1931,7 +1932,7 @@ A `models[]` element from `GET /api/v1/models`:
 - `runtime_cache_bytes` / `runtime_cache_capacity_bytes` / `runtime_cache_over_capacity`: actual bytes under `models/derived` for this bundle ref, the runtime-cache budget declared by the environment overlay currently selected for the host (when declared), and whether actual usage exceeds it (warning/status only, never a rejection). The list uses the current host selection, not the `env_key` recorded when the bundle was cached.
 - `weights_key` / `weights_source` / `weights_repo` / `weights_revision`: the ready weights cache actually in use (a v4 manifest may declare an `alternates` hub; local cache is checked across all declared sources before choosing one to download).
 - `bundle_ref`: the resolved internal ref the daemon currently routes to (display/diagnostics only; requests never accept it). When the cache holds several publishes of one identity, only this ref is shown; the others stay internal.
-- `requested` / `version_pinned`: the external id as originally requested and whether it carries an explicit version. Resync uses them to keep a pinned version and re-resolve only a versionless id to the current default version.
+- `requested` / `version_pinned`: the external id as originally requested and whether it carries an explicit version. Resync uses them to keep a pinned version and re-resolve only a versionless id to the current default version. `model` and the underlying local bundle marker are always versioned; a versionless `requested` is only the display/resolution form recorded from the original request.
 - `repo` is not part of the identity or cache key. The list is scoped to the current device tag; legacy markers without a tag are accepted as current, caches from another device are hidden but stay on disk until cleaned.
 - `preload`: `absent` / `preloading` / `preloaded` / `unloading` (disk state).
 - `resident`: `stopped` / `starting` / `ready` / `busy` / `draining` / `stopping` (scheduler state).

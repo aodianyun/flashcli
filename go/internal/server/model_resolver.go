@@ -98,11 +98,48 @@ func (s *Server) resolveModel(ctx context.Context, requested, repo, version stri
 	return s.resolveModelWith(ctx, requested, repo, version, false)
 }
 
+// localModelIDForRequest pins the cached marker lookup to the requested id,
+// honoring an explicit version override when the request id is versionless.
+func localModelIDForRequest(requested, version string) string {
+	ns, name, refVersion, err := modelref.Split(requested)
+	if err != nil {
+		return requested
+	}
+	pin := strings.TrimSpace(version)
+	if pin == "" {
+		pin = refVersion
+	}
+	if pin == "" {
+		return ns + "/" + name
+	}
+	return ns + "/" + name + ":" + pin
+}
+
+func resolvedModelFromLocal(requested string, local modelview.Model) ResolvedModel {
+	owner, name, _, _ := modelref.Split(local.Ref)
+	repo := ""
+	if owner != "" && name != "" {
+		repo = owner + "/" + name
+	}
+	return ResolvedModel{
+		Requested: requested,
+		ModelName: local.ModelName,
+		Ref:       local.Ref,
+		Owner:     owner,
+		Name:      name,
+		Version:   local.ModelVersion,
+		Repo:      repo,
+		Source:    "cache",
+	}
+}
+
 // resolveModelWith is resolveModel with an alias-cache bypass. Aliases persist
 // until an explicit fresh resolution (the desktop resync option), a device
 // change, or removal of the alias file; a fresh resolution always asks
-// FlashHub so it sees the model's current default version. Only FlashHub model
-// ids are accepted; bundle refs are internal and have no pass-through.
+// FlashHub so it sees the model's current default version. Non-fresh
+// resolution is local-first: the current device's cached markers satisfy a
+// request before the catalog is queried. Only FlashHub model ids are accepted;
+// bundle refs are internal and have no pass-through.
 func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version string, fresh bool) (ResolvedModel, *gatewayFailure) {
 	requested = strings.TrimSpace(requested)
 	if requested == "" {
@@ -116,6 +153,7 @@ func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version 
 	// FlashHub for a repository that does not exist and reports a 404 instead
 	// of routing to the installed bundle.
 	deviceID := s.deviceQueryID(ctx)
+	deviceTag := modelref.DeviceTag(deviceID)
 	cache := s.aliasCache(deviceID)
 	cached, hasCache := cache.Get(requested, version)
 	if !fresh && hasCache {
@@ -127,6 +165,15 @@ func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version 
 	if _, _, _, err := modelref.Split(requested); err != nil {
 		return ResolvedModel{}, &gatewayFailure{Status: http.StatusBadRequest, Code: "invalid_model", Type: "invalid_request_error",
 			Message: "model must be a FlashHub namespace/model id", Ref: requested}
+	}
+	// Local-first: a cached bundle marker for the current device satisfies the
+	// request even when the alias cache was invalidated or missing and the
+	// FlashHub catalog is unreachable/unbound. Only a real cache miss (or an
+	// explicit resync with fresh=true) asks FlashHub.
+	if !fresh {
+		if local, ok := modelview.LocalModel(localModelIDForRequest(requested, version), deviceTag); ok {
+			return resolvedModelFromLocal(requested, local), nil
+		}
 	}
 	if s.Catalog == nil {
 		return ResolvedModel{}, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "catalog_unavailable", Type: "server_error",

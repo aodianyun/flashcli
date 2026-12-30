@@ -291,7 +291,7 @@ The gateway never infers a model from the route or from a single resident; it al
 
 Rules:
 
-- The value must be a FlashHub `namespace/model` id. Every request goes through the model catalog (with the device-scoped alias cache), never a bundle-ref pass-through; bundle refs are internal. Identifiers and responses use the model id, never `xym/...`-style bundle repositories.
+- The value must be a FlashHub `namespace/model` id. Resolution is local-first and never a bundle-ref pass-through: consult the device-scoped alias cache, then the current device's cached bundle markers (versioned id exact, versionless id latest cached version), and only a real miss or explicit resync asks the FlashHub catalog. Device-report failure, an unbound FlashHub device, or a catalog outage never blocks a locally cached model; bundle refs are internal. Identifiers and responses use the model id, never `xym/...`-style bundle repositories.
 - Body/form and query selectors may both be present only if they are identical; a mismatch returns `400 model_conflict`.
 - The `model` query is stripped before forwarding; the path and body are forwarded unchanged, including the original body/form `model` value. The resolved ref is used only for cache, scheduler, lease, and diagnostics.
 - A custom JSON body may be an array or scalar; only an object string `model` acts as a selector. If it is absent, the query selector is required.

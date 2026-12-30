@@ -587,10 +587,7 @@ func (s *Server) preloadModel(w http.ResponseWriter, r *http.Request) {
 	// the latest locally ready version. Only a miss (or refresh) asks FlashHub.
 	if !req.Refresh {
 		if local, ok := modelview.LocalModel(requested, deviceTag); ok {
-			resolved = ResolvedModel{
-				Requested: requested, ModelName: local.ModelName, Ref: local.Ref,
-				Version: local.ModelVersion, Source: "cache",
-			}
+			resolved = resolvedModelFromLocal(requested, local)
 		}
 	}
 	if resolved.Ref == "" {

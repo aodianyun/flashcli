@@ -13,8 +13,73 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/flashhub"
+	"github.com/aodianyun/flashcli/go/internal/modelref"
 	"github.com/aodianyun/flashcli/go/internal/paths"
 )
+
+func TestResolveManagementModelPrefersLocalCacheWhenCatalogUnavailable(t *testing.T) {
+	t.Setenv("FLASHCLI_HOME", t.TempDir())
+	const (
+		refStr    = "asr/qwen3_asr:1.0.3"
+		modelName = "Qwen/Qwen3-ASR-1.7B"
+		modelVer  = "1.0.3"
+		deviceID  = "flc_test"
+	)
+	writeLocalCachedModel(t, "asr__qwen3_asr/1.0.3", refStr, modelName, modelVer, modelref.DeviceTag(deviceID))
+	catalog := &resolverCatalog{err: errors.New("FlashHub https://x: dial tcp: timeout")}
+	s := &Server{Catalog: catalog, DeviceID: deviceID}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/clean", nil)
+	got, fail := s.resolveManagementModel(context.Background(), req, modelName)
+	if fail != nil || got.Ref != refStr || got.Source != "cache" {
+		t.Fatalf("local management resolve = %+v fail=%+v", got, fail)
+	}
+	if catalog.calls != 0 {
+		t.Fatalf("local management resolve called catalog %d times", catalog.calls)
+	}
+
+	// A model with no local marker is a real miss; a catalog 404 still fails.
+	catalog.err = errors.New("FlashHub https://x: HTTP 404")
+	if _, fail := s.resolveManagementModel(context.Background(), req, "Qwen/Unknown"); fail == nil {
+		t.Fatal("404 for an uncached model must not fall back")
+	}
+}
+
+func writeLocalCachedModel(t *testing.T, key, refStr, modelName, modelVersion, deviceTag string) string {
+	t.Helper()
+	root := filepath.Join(paths.Bundles(), filepath.FromSlash(key))
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestData := map[string]any{
+		"format": "flashcli-model-bundle", "format_version": 4, "protocol_version": 1,
+		"name":     "local-cache-test",
+		"defaults": map[string]any{"python_abi": "312"},
+		"environments": map[string]any{
+			"linux": map[string]any{"runtime": "runtime/linux"},
+		},
+	}
+	blob, err := json.Marshal(manifestData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "flashcli-bundle.json"), blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	modelID := modelName + ":" + modelVersion
+	marker, err := json.Marshal(map[string]any{
+		"ref": refStr, "cache_key": key, "bundle_root": root,
+		"weights_key": "store/test/" + key,
+		"model_id":    modelID, "model_ids": []string{modelID, modelName},
+		"model_name": modelName, "model_version": modelVersion, "device_tag": deviceTag,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, flashhub.MarkerName), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
 
 type resolverCatalog struct {
 	calls     int
@@ -386,31 +451,64 @@ func TestResolveManagementModelRefreshBypassesAliasCache(t *testing.T) {
 	}
 }
 
-func TestResolveManagementModelFallsBackToCachedRefWhenCatalogDown(t *testing.T) {
+func TestResolveModelPrefersLocalCachedMarkerOverCatalog(t *testing.T) {
 	t.Setenv("FLASHCLI_HOME", t.TempDir())
-	dir := filepath.Join(paths.Bundles(), "asr__qwen3_asr", "1.0.3")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
+	const (
+		refStr    = "xym/minicpm_v47_1b_rtx:1.0.0"
+		modelName = "openbmb/MiniCPM-V-4.7-1B"
+		modelVer  = "1.0.0"
+		deviceID  = "flc_test"
+		cacheKey  = "minicpm_v47_1b_rtx/1.0.0"
+	)
+	writeLocalCachedModel(t, cacheKey, refStr, modelName, modelVer, modelref.DeviceTag(deviceID))
+	catalog := &resolverCatalog{err: errors.New("FlashHub https://x: HTTP 404")}
+	s := &Server{Catalog: catalog, DeviceID: deviceID}
+
+	for _, tc := range []struct {
+		name, requested, version string
+	}{
+		{"pinned-id", modelName + ":" + modelVer, ""},
+		{"version-header", modelName, modelVer},
+		{"versionless", modelName, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, fail := s.resolveModelWith(context.Background(), tc.requested, "", tc.version, false)
+			if fail != nil {
+				t.Fatal(fail)
+			}
+			if got.Ref != refStr || got.ModelName != modelName || got.Version != modelVer || got.Source != "cache" {
+				t.Fatalf("resolved = %+v", got)
+			}
+		})
 	}
-	marker, _ := json.Marshal(map[string]any{
-		"ref": "asr/qwen3_asr:1.0.3", "model_id": "Qwen/Qwen3-ASR-1.7B",
-		"cache_key": "asr__qwen3_asr/1.0.3", "bundle_root": dir,
-	})
-	if err := os.WriteFile(filepath.Join(dir, flashhub.MarkerName), marker, 0o644); err != nil {
-		t.Fatal(err)
+	if catalog.calls != 0 {
+		t.Fatalf("local cache called catalog %d times", catalog.calls)
 	}
 
-	s := &Server{Catalog: &resolverCatalog{err: errors.New("FlashHub https://x: dial tcp: timeout")}, DeviceID: "flc_test"}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/models/clean", nil)
-	got, fail := s.resolveManagementModel(context.Background(), req, "Qwen/Qwen3-ASR-1.7B")
-	if fail != nil || got.Ref != "asr/qwen3_asr:1.0.3" || got.Source != "cache" {
-		t.Fatalf("cached fallback = %+v fail=%+v", got, fail)
+	// A different device tag does not reuse this device's cached marker.
+	other := &Server{Catalog: catalog, DeviceID: "flc_other"}
+	if _, fail := other.resolveModel(context.Background(), modelName+":"+modelVer, "", ""); fail == nil {
+		t.Fatal("other device reused local cached marker")
+	}
+	if catalog.calls != 1 {
+		t.Fatalf("other-device lookup calls = %d, want 1", catalog.calls)
 	}
 
-	// A 404 is an unknown model, not an outage: do not silently route it.
-	s.Catalog = &resolverCatalog{err: errors.New("FlashHub https://x: HTTP 404")}
-	if _, fail := s.resolveManagementModel(context.Background(), req, "Qwen/Qwen3-ASR-1.7B"); fail == nil {
-		t.Fatal("404 must not fall back to a cached ref")
+	// A version with no local marker is a real miss and asks FlashHub.
+	if _, fail := s.resolveModel(context.Background(), modelName+":1.0.1", "", ""); fail == nil {
+		t.Fatal("missing version did not ask FlashHub")
+	}
+	if catalog.calls != 2 {
+		t.Fatalf("missing-version lookup calls = %d, want 2", catalog.calls)
+	}
+
+	// An explicit resync (fresh=true) bypasses local caches and reports the
+	// catalog error instead.
+	if _, fail := s.resolveModelWith(context.Background(), modelName, "", "", true); fail == nil {
+		t.Fatal("fresh resolve used local cache")
+	}
+	if catalog.calls != 3 {
+		t.Fatalf("fresh lookup calls = %d, want 3", catalog.calls)
 	}
 }
 
