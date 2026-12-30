@@ -50,7 +50,7 @@ Intel 架构 token 统一来自 `go/internal/gpu/intel.go` 的 PCI device ID 映
 <accel>-<runtime>-<os>-<arch>-py<abi>
 ```
 
-示例：`sm120-cu130-windows-x86_64-py312`、`gfx1151-rocm102-linux-x86_64-py312`、`xelp-ze-windows-x86_64-py312`、`xe3-sycl20262-linux-x86_64-py312`、`cpu-windows-x86_64-py312`。
+示例：`sm120-cu130-windows-x86_64-py312`、`gfx1151-rocm102-linux-x86_64-py312`、`xelp-ze-windows-x86_64-py312`、`xe3-sycl-linux-x86_64-py312`、`cpu-windows-x86_64-py312`。
 
 规则：
 
@@ -76,7 +76,7 @@ Intel 架构 token 统一来自 `go/internal/gpu/intel.go` 的 PCI device ID 映
 | `MemoryTotalBytes`、`MemoryUsedBytes`、`MemoryFreeBytes` | 设备/运行时报告的 GPU 可用显存，不能无条件被主机内存覆盖 |
 | `DriverVersion` | 可用时的驱动版本 |
 | 遥测字段（`UtilizationGPU`、`TemperatureC`、`PowerDrawW`、频率等） | 可选；平台不提供时省略 |
-| `UUID` | 仅稳定硬件 UUID；Intel 核显不填，走 `gpu-integrated` 身份 |
+| `UUID` | 仅稳定硬件 UUID；Intel GPU 当前不填（Intel 核显走 `gpu-integrated` 身份；Intel 独显为后续项，当前回退到随机身份） |
 
 显存语义：显存字段始终表示 GPU 真实可用的显存。Windows 原生 Intel 核显以 WDDM/DXGI 共享显存上限为 total，以 WDDM adapter shared usage 为 used，以剩余 GPU 可用预算并受当前主机可用内存约束后的值为 free。Windows+WSL 下 Linux 适配器使用 DXCore 共享/独立适配器上限与 DXCore adapter memory-budget usage，并以 WSL 客户机当前可用内存（`gpu.HostMemory`）限制 free；客户机 RAM 上限仍然约束可分配内存。提供权威 GPU 显存数据的适配器不得再被旧的 unified host-pool 覆盖逻辑覆盖。HostMemory 只用于 CPU 行、`min_ram_mib` 以及 GPU API 无数据时的适配器内部降级。
 
@@ -137,15 +137,15 @@ Bundle 环境在 `environments.<key>.match` 中声明兼容约束。只有主机
 
 ## 6. Doctor 与探测
 
-- 默认 `flashcli doctor` 按 host、accelerator、checks、warnings、tools、mirror 分组输出；只输出适用于当前主机的检查项，不再列出无关厂商工具的 `not found`。
+- 默认 `flashcli doctor` 按 host、accelerator、checks、warnings（仅存在时）、mirror、tools 分组输出；只输出适用于当前主机的检查项，不再列出无关厂商工具的 `not found`。
 - 原生 Windows 的 fallback 先做一次 DXGI 适配器枚举，再只探测实际存在的厂商（NVIDIA `0x10DE` 走现有 `nvidia-smi` 回退，Intel `0x8086` 走进程内 DXGI + Level Zero + WDDM 计数器）；软件适配器与 Microsoft Basic Render 被忽略。现有 Linux NVIDIA/AMD 路径保留兼容探测。Windows+WSL 发现 `/dev/dxg` 时将 Linux Intel 探测路由到 DXCore 适配器；`sycl-ls` 只作为客户机 SYCL 能力验证。
-- Intel WSL 的 doctor 检查在 accelerator 行之外报告 `wsl-gpu-bridge`（`/dev/dxg` + `libdxcore.so`）、`level-zero` 与 `sycl` 状态；缺失客户机运行时会给出明确警告。
+- Intel WSL 的 doctor 检查在 accelerator 行之外报告 `wsl-gpu-bridge`（`/dev/dxg` + `libdxcore.so`）、`level-zero` 与 `sycl` 状态；缺失客户机运行时会给出明确警告。若 `/dev/dxg` 或 `libdxcore.so` 整体缺失，则检测不到 Intel 设备，doctor 报告无受支持加速器而不是 Intel accelerator 行。Windows+WSL setup 仅在 Intel 是选中的加速器（不存在 NVIDIA/AMD 适配器）时才预置 Intel 运行时。
 - 静态元数据缓存与失效由共享 GPU 模块负责（对区分静态/动态值的适配器使用 TTL 缓存）；动态显存/遥测每次探测刷新。原生 Windows Intel 探测使用进程内 DXGI/Level Zero 枚举与 WDDM 计数器，不启动外部 CLI 工具。
 - `flashcli doctor --verbose` 展示探测细节；`--json` 保持结构化，并保留 host/accelerator/env-key 字段。
 
 ## 7. 验证要求
 
 - 共享 contract 测试使用注入的 GPU 快照，不得按测试主机 OS 写平台分支。
-- Windows 原生 Intel 测试覆盖架构映射、显存计算、PDH LUID 解析、Level Zero 能力探测、manifest 兼容、placement、可见性环境与 doctor 输出。
-- Windows+WSL Intel 测试覆盖 DXCore 属性/驱动版本解析、受 WSL 客户机内存约束的共享 Intel 显存语义、Level Zero/SYCL 能力门控、运行时排序、manifest 兼容、doctor 检查，以及安装预置流程的幂等与验证；实机验证使用专用临时 WSL 发行版，结束后清理临时状态。
+- Windows 原生 Intel 测试覆盖架构映射、显存计算、PDH LUID 解析、适配器/运行时排序辅助、manifest 兼容、placement、可见性环境与 doctor 输出。
+- Windows+WSL Intel 测试覆盖 DXCore 属性/驱动版本解析、受 WSL 客户机内存约束的共享 Intel 显存语义、Level Zero/SYCL 能力门控、运行时排序、manifest 兼容、doctor 检查，以及安装预置脚本与 runner 行为；实机验证使用专用临时 WSL 发行版，结束后清理临时状态。
 - Intel Windows 实机验证在临时目录运行只读探测并清理临时产物，不安装常驻服务、不改动机器配置。

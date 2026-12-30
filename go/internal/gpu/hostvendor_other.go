@@ -22,3 +22,9 @@ func HostHasVendor(ctx context.Context, vendor string) bool {
 	}
 	return false
 }
+
+// HostShouldProvisionIntelWSL only applies to Windows hosts. The platform
+// adapter keeps the same signature so setup code compiles everywhere.
+func HostShouldProvisionIntelWSL(ctx context.Context) bool {
+	return HostHasVendor(ctx, "intel")
+}

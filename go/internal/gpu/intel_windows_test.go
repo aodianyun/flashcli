@@ -70,6 +70,41 @@ func TestProbeIntelFromAdaptersRejectsNonIntel(t *testing.T) {
 	}
 }
 
+func TestReorderDXGIAdaptersByZE(t *testing.T) {
+	first := dxgiAdapterDesc1{VendorID: 0x8086, DeviceID: 0x56A0}
+	second := dxgiAdapterDesc1{VendorID: 0x8086, DeviceID: 0x4682}
+	nv := dxgiAdapterDesc1{VendorID: 0x10DE, DeviceID: 0x2882}
+	ordered := reorderDXGIAdaptersByZE(
+		[]dxgiAdapterDesc1{first, nv, second},
+		[]zeDeviceIdentity{{Type: 1, VendorID: 0x8086, DeviceID: 0x4682}},
+	)
+	if len(ordered) != 3 || ordered[0].DeviceID != 0x4682 || ordered[1].DeviceID != 0x56A0 || ordered[2].DeviceID != 0x2882 {
+		t.Fatalf("ordered adapters = %+v", ordered)
+	}
+	unchanged := reorderDXGIAdaptersByZE([]dxgiAdapterDesc1{first, second}, nil)
+	if len(unchanged) != 2 || unchanged[0].DeviceID != 0x56A0 {
+		t.Fatalf("nil ZE order = %+v", unchanged)
+	}
+}
+
+func TestShouldProvisionIntelWSL(t *testing.T) {
+	igpu := dxgiAdapterDesc1{VendorID: 0x8086, DeviceID: 0x4682}
+	nv := dxgiAdapterDesc1{VendorID: 0x10DE, DeviceID: 0x2882}
+	amd := dxgiAdapterDesc1{VendorID: 0x1002, DeviceID: 0x73DF}
+	if !shouldProvisionIntelWSL([]dxgiAdapterDesc1{igpu}) {
+		t.Fatal("Intel-only host should provision the WSL Intel runtime")
+	}
+	if shouldProvisionIntelWSL([]dxgiAdapterDesc1{igpu, nv}) {
+		t.Fatal("hybrid Intel+NVIDIA host must not force Intel WSL provisioning")
+	}
+	if shouldProvisionIntelWSL([]dxgiAdapterDesc1{igpu, amd}) {
+		t.Fatal("hybrid Intel+AMD host must not force Intel WSL provisioning")
+	}
+	if shouldProvisionIntelWSL([]dxgiAdapterDesc1{nv}) {
+		t.Fatal("NVIDIA-only host must not provision the WSL Intel runtime")
+	}
+}
+
 func TestPDHLuidNameRoundTrip(t *testing.T) {
 	luid := dxgiLUID{LowPart: 0x0000CD8C, HighPart: 0}
 	name := pdhInstanceName(luid)

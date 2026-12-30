@@ -113,6 +113,9 @@ func TestGPUInfoFromDevicesIntel(t *testing.T) {
 	if got := TorchIndexForRuntime("intel", "ze"); got != "xpu" {
 		t.Fatalf("intel torch index = %q", got)
 	}
+	if info.TorchIndex != "xpu" {
+		t.Fatalf("intel info torch index = %q", info.TorchIndex)
+	}
 }
 
 func TestGPUInfoFromDevicesWSLIntelRuntimes(t *testing.T) {
@@ -260,6 +263,33 @@ func TestResolveEnvironmentIntelExplicitCompatibility(t *testing.T) {
 	got, err = ResolveEnvironment(onlyXelpg, broad, unadapted, "")
 	if err != nil || got != "xelpg-ze-windows-x86_64-py312" {
 		t.Fatalf("broad fallback = %q, %v", got, err)
+	}
+}
+
+func TestResolveEnvironmentLooseUsesIntelRuntimeCapabilities(t *testing.T) {
+	// A host with both ze and sycl capabilities can run a sycl-only cell even
+	// though the rendered host key uses the primary ze token.
+	host, _ := ParseEnvKey("xelp-ze-windows-x86_64-py312")
+	host.Runtimes = []RuntimeCapability{{Name: "ze"}, {Name: "sycl", Version: "2026.2"}}
+	keys := []string{"xelp-sycl-windows-x86_64-py312"}
+	got, err := ResolveEnvironment(keys, nil, host, "")
+	if err != nil || got != keys[0] {
+		t.Fatalf("secondary Intel runtime resolution = %q, %v", got, err)
+	}
+	// Versioned cells match the detected capability version, not the
+	// unversioned host-key token.
+	versionedHost, _ := ParseEnvKey("xe3-sycl-windows-x86_64-py312")
+	versionedHost.Runtimes = []RuntimeCapability{{Name: "sycl", Version: "2026.2"}}
+	versioned := []string{"xe3-sycl20262-windows-x86_64-py312"}
+	got, err = ResolveEnvironment(versioned, nil, versionedHost, "")
+	if err != nil || got != versioned[0] {
+		t.Fatalf("versioned Intel runtime resolution = %q, %v", got, err)
+	}
+	// An Intel GPU without any initialized runtime must not select a runtime
+	// cell from hardware presence alone.
+	noRuntime, _ := ParseEnvKey("xelp-windows-x86_64-py312")
+	if _, err := ResolveEnvironment([]string{"xelp-ze-windows-x86_64-py312"}, nil, noRuntime, ""); err == nil || !strings.Contains(err.Error(), "Intel runtime") {
+		t.Fatalf("no-runtime Intel host error = %v", err)
 	}
 }
 

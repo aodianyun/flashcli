@@ -23,7 +23,7 @@
 [7/9] 启动服务 → [8/9] 登录任务 + 防火墙规则 → [9/9] 等待 /health
 ```
 
-当 Windows 主机存在 Intel GPU 时，第 5 步会让 FlashServer 专用 WSL 发行版具备 Intel 执行环境：验证 `/dev/dxg` 与 `/usr/lib/wsl/lib/libdxcore.so`，从 Intel Ubuntu 仓库安装 Intel GPU compute runtime（`intel-gpu-compute`）与 oneAPI SYCL runtime/探针（`intel-oneapi-compiler-dpcpp-cpp-runtime` 及匹配的 `intel-oneapi-compiler-shared-common-<version>`），并在继续前验证 `libze_loader.so.1` 以及 `sycl-ls` 能枚举 Level Zero GPU。该步骤在修复/升级时幂等，需要网络与较新的 Windows Intel 显卡驱动/WSL，且绝不会修改非 FlashServer 拥有的 WSL 发行版。若桥接缺失或验证失败，安装会失败并保留诊断，而不是留下不完整的环境。
+当 Intel 是 Windows 上选中的加速器时（存在 Intel 适配器且没有 NVIDIA/AMD 适配器），第 5 步会让 FlashServer 专用 WSL 发行版具备 Intel 执行环境：验证 `/dev/dxg` 与 `/usr/lib/wsl/lib/libdxcore.so`，从 Intel Ubuntu 仓库安装 Intel GPU compute runtime（`intel-gpu-compute`）与 oneAPI SYCL runtime/探针（`intel-oneapi-compiler-dpcpp-cpp-runtime` 及匹配的 `intel-oneapi-compiler-shared-common-<version>`），并在继续前验证 `libze_loader.so.1` 以及 `sycl-ls` 能枚举 Level Zero GPU。该步骤在修复/升级时幂等，需要网络与较新的 Windows Intel 显卡驱动/WSL，且绝不会修改非 FlashServer 拥有的 WSL 发行版。若桥接缺失或验证失败，安装会失败并保留诊断，而不是留下不完整的环境。
 
 若 WSL Runtime 已可用，Setup 会直接复用，不会安装或升级它。若 WSL 不可用，Setup 会先确认当前进程与交互式目标用户一致，并检查 Microsoft App Installer 包、`winget.exe` 签名及所需 WinGet 参数，然后通过 Microsoft Store 安装官方 WSL 包。若无法安全启动 WinGet，Setup 会再次检查 WSL 状态，再走受支持的 WSL CLI 兼容流程。WinGet 启动后若超时、退出码非零或包/Runtime 状态无法确认，Setup 会保存未决状态；在检查 Store 操作和 WSL 状态前，不会启动第二个安装器。
 

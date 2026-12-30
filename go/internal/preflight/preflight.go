@@ -417,6 +417,7 @@ func gpuInfoFromDevices(ctx context.Context, devices []gpu.Device) *GpuInfo {
 				Kind:       kindOr(kind, "ze"),
 				Accel:      strings.TrimSpace(d.Accel),
 				RuntimeTag: primary,
+				TorchIndex: TorchIndexForRuntime("intel", primary),
 				OSName:     strings.ToLower(runtime.GOOS),
 				Arch:       normalizeArch(runtime.GOARCH),
 				GPUName:    d.Name,
@@ -923,7 +924,7 @@ func resolveEnvironmentLoose(keys []string, host EnvKey, defaultKey string) (str
 		if host.Vendor != "" && host.Vendor != "cpu" && artifact.Accel != host.Accel {
 			continue
 		}
-		if !runtimeCompatibleFor(artifact.Vendor, artifact.RuntimeTag, host.RuntimeTag) {
+		if !runtimeCompatibleForHost(artifact.Vendor, artifact.RuntimeTag, host) {
 			tooNew = append(tooNew, key)
 			continue
 		}
@@ -1003,6 +1004,34 @@ func runtimeCompatibleFor(vendor, cell, host string) bool {
 		return true
 	}
 	return c <= h
+}
+
+// runtimeCompatibleForHost evaluates a runtime cell against the full host
+// capability set. Intel hosts can expose both ze and sycl, and host keys use
+// the unversioned family token while the detected capability carries the
+// version, so loose resolution must not rely on the single RuntimeTag alone.
+func runtimeCompatibleForHost(vendor, cell string, host EnvKey) bool {
+	if !strings.EqualFold(vendor, "intel") {
+		return runtimeCompatibleFor(vendor, cell, host.RuntimeTag)
+	}
+	cellName, cellVer := splitIntelRuntimeToken(cell)
+	if cellName == "" {
+		return true
+	}
+	for _, cap := range hostRuntimeCapabilities(host) {
+		if !strings.EqualFold(strings.TrimSpace(cap.Name), cellName) {
+			continue
+		}
+		if cellVer == "" {
+			return true
+		}
+		if strings.TrimSpace(cap.Version) == "" {
+			return false
+		}
+		cmp, ok := compareVersions(cap.Version, cellVer)
+		return ok && cmp >= 0
+	}
+	return false
 }
 
 func matchHost(match map[string]any, host EnvKey) bool {
@@ -1279,11 +1308,12 @@ func ScoreEnvKeyMatch(artifact, host EnvKey) int {
 			score += 6
 		}
 	}
-	if artifact.RuntimeTag != "" && host.RuntimeTag != "" {
+	if artifact.RuntimeTag != "" && (host.RuntimeTag != "" || len(host.Runtimes) > 0) {
 		if artifact.RuntimeTag == host.RuntimeTag {
 			score += 5
-		} else if runtimeFamily(artifact.Vendor, artifact.RuntimeTag) == runtimeFamily(host.Vendor, host.RuntimeTag) {
-			if runtimeCompatibleFor(artifact.Vendor, artifact.RuntimeTag, host.RuntimeTag) {
+		} else if runtimeFamily(artifact.Vendor, artifact.RuntimeTag) == runtimeFamily(host.Vendor, host.RuntimeTag) ||
+			strings.EqualFold(artifact.Vendor, "intel") {
+			if runtimeCompatibleForHost(artifact.Vendor, artifact.RuntimeTag, host) {
 				score += 3
 			}
 		}

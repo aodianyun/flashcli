@@ -13,7 +13,7 @@ const wslIntelRuntimeOK = "FLASHCLI_INTEL_RUNTIME_OK"
 // wslHostHasIntelGPU is replaced in unit tests so Windows-only hardware
 // enumeration never runs on the Linux test profile.
 var wslHostHasIntelGPU = func(ctx context.Context) bool {
-	return gpu.HostHasVendor(ctx, "intel")
+	return gpu.HostShouldProvisionIntelWSL(ctx)
 }
 
 var wslIntelPackages = []string{
@@ -28,7 +28,7 @@ var wslIntelPackages = []string{
 func ensureWSLIntelRuntime(ctx context.Context, opts Options, i *installer) error {
 	if !wslHostHasIntelGPU(ctx) {
 		if i != nil {
-			i.printf("No Intel GPU detected on Windows; WSL Intel runtime not required\n")
+			i.printf("No Intel-selected Windows GPU detected; WSL Intel runtime not required\n")
 		}
 		return nil
 	}
@@ -73,6 +73,8 @@ func wslIntelProvisionScript() string {
 	var b strings.Builder
 	b.WriteString(`set -eu
 export DEBIAN_FRONTEND=noninteractive
+APT_TMP="$(mktemp)"
+trap 'rm -f "$APT_TMP"' EXIT
 if [ ! -e /dev/dxg ] || [ ! -e /usr/lib/wsl/lib/libdxcore.so ]; then
   echo "WSL GPU bridge is unavailable (/dev/dxg or /usr/lib/wsl/lib/libdxcore.so missing); update WSL and the Windows Intel graphics driver" >&2
   exit 1
@@ -127,15 +129,20 @@ apt-get update
 apt-get install -y ca-certificates curl gnupg
 install -d -m 0755 /etc/apt/keyrings /usr/share/keyrings
 if [ ! -s /etc/apt/keyrings/intel-graphics.gpg ]; then
-  curl -fsSL https://repositories.intel.com/gpu/intel-graphics.key | gpg --dearmor --yes -o /etc/apt/keyrings/intel-graphics.gpg
+  curl -fsSL https://repositories.intel.com/gpu/intel-graphics.key -o "$APT_TMP"
+  gpg --dearmor --yes -o /etc/apt/keyrings/intel-graphics.gpg "$APT_TMP"
 fi
 printf '%s\n' "deb [arch=amd64 signed-by=/etc/apt/keyrings/intel-graphics.gpg] https://repositories.intel.com/gpu/ubuntu ${CODENAME} client" > /etc/apt/sources.list.d/intel-graphics.list
 if [ ! -s /usr/share/keyrings/oneapi-archive-keyring.gpg ]; then
-  curl -fsSL https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor --yes -o /usr/share/keyrings/oneapi-archive-keyring.gpg
+  curl -fsSL https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB -o "$APT_TMP"
+  gpg --dearmor --yes -o /usr/share/keyrings/oneapi-archive-keyring.gpg "$APT_TMP"
 fi
 printf '%s\n' "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" > /etc/apt/sources.list.d/oneAPI.list
 apt-get update
-SHARED_COMMON_PKG="$(apt-cache pkgnames | grep -E '^intel-oneapi-compiler-shared-common-[0-9]' | sort -V | tail -n 1 || true)"
+SHARED_COMMON_PKG="$(apt-cache show intel-oneapi-compiler-dpcpp-cpp-runtime 2>/dev/null | tr ',' '\n' | sed -n 's/.*\(intel-oneapi-compiler-shared-common-[0-9][0-9.]*\).*/\1/p' | head -n 1 || true)"
+if [ -z "$SHARED_COMMON_PKG" ]; then
+  SHARED_COMMON_PKG="$(apt-cache pkgnames | grep -E '^intel-oneapi-compiler-shared-common-[0-9]' | sort -V | tail -n 1 || true)"
+fi
 if [ -z "$SHARED_COMMON_PKG" ]; then
   echo "Intel SYCL runtime probe package (intel-oneapi-compiler-shared-common) is unavailable from apt" >&2
   exit 1

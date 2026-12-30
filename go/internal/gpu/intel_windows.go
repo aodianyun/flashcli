@@ -4,6 +4,7 @@ package gpu
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"strings"
@@ -23,10 +24,11 @@ var (
 	pdhGetFormattedArrW = pdhDLL.NewProc("PdhGetFormattedCounterArrayW")
 	pdhCloseQuery       = pdhDLL.NewProc("PdhCloseQuery")
 
-	zeLoader    = syscall.NewLazyDLL("ze_loader.dll")
-	zeInit      = zeLoader.NewProc("zeInit")
-	zeDriverGet = zeLoader.NewProc("zeDriverGet")
-	zeDeviceGet = zeLoader.NewProc("zeDeviceGet")
+	zeLoader         = syscall.NewLazyDLL("ze_loader.dll")
+	zeInit           = zeLoader.NewProc("zeInit")
+	zeDriverGet      = zeLoader.NewProc("zeDriverGet")
+	zeDeviceGet      = zeLoader.NewProc("zeDeviceGet")
+	zeDeviceGetProps = zeLoader.NewProc("zeDeviceGetProperties")
 )
 
 type dxgiGUID struct {
@@ -176,34 +178,119 @@ func windowsDriverVersion(adapterName string) string {
 }
 
 // Level Zero probe: zeInit + zeDriverGet + zeDeviceGet verifies that the
-// Windows driver exposes a usable Level Zero runtime and at least one device.
-func probeLevelZero() (RuntimeCapability, bool) {
+// Windows driver exposes a usable Level Zero runtime and enumerates its GPU
+// devices so host ordering can align with the runtime-visible ordinals.
+func probeLevelZero() (RuntimeCapability, []zeDeviceIdentity, bool) {
 	if err := zeLoader.Load(); err != nil {
-		return RuntimeCapability{}, false
+		return RuntimeCapability{}, nil, false
 	}
 	hr, _, _ := zeInit.Call(0)
 	if int32(hr) != 0 {
-		return RuntimeCapability{}, false
+		return RuntimeCapability{}, nil, false
 	}
 	var driverCount uint32
 	hr, _, _ = zeDriverGet.Call(uintptr(unsafe.Pointer(&driverCount)), 0)
 	if int32(hr) != 0 || driverCount == 0 {
-		return RuntimeCapability{}, false
+		return RuntimeCapability{}, nil, false
+	}
+	if driverCount > 64 {
+		driverCount = 64
 	}
 	drivers := make([]uintptr, driverCount)
 	hr, _, _ = zeDriverGet.Call(
 		uintptr(unsafe.Pointer(&driverCount)),
 		uintptr(unsafe.Pointer(&drivers[0])),
 	)
-	if int32(hr) != 0 || driverCount == 0 || drivers[0] == 0 {
-		return RuntimeCapability{}, false
+	if int32(hr) != 0 || driverCount == 0 {
+		return RuntimeCapability{}, nil, false
 	}
-	var deviceCount uint32
-	hr, _, _ = zeDeviceGet.Call(drivers[0], uintptr(unsafe.Pointer(&deviceCount)), 0)
-	if int32(hr) != 0 || deviceCount == 0 {
-		return RuntimeCapability{}, false
+	var devices []zeDeviceIdentity
+	for _, driver := range drivers[:driverCount] {
+		if driver == 0 {
+			continue
+		}
+		var deviceCount uint32
+		hr, _, _ = zeDeviceGet.Call(driver, uintptr(unsafe.Pointer(&deviceCount)), 0)
+		if int32(hr) != 0 || deviceCount == 0 {
+			continue
+		}
+		if deviceCount > 64 {
+			deviceCount = 64
+		}
+		handles := make([]uintptr, deviceCount)
+		hr, _, _ = zeDeviceGet.Call(
+			driver,
+			uintptr(unsafe.Pointer(&deviceCount)),
+			uintptr(unsafe.Pointer(&handles[0])),
+		)
+		if int32(hr) != 0 || deviceCount == 0 {
+			continue
+		}
+		for _, handle := range handles[:deviceCount] {
+			if id, ok := readWindowsZEDevice(handle); ok {
+				devices = append(devices, id)
+			}
+		}
 	}
-	return RuntimeCapability{Name: "ze"}, true
+	if len(devices) == 0 {
+		return RuntimeCapability{}, nil, false
+	}
+	return RuntimeCapability{Name: "ze"}, devices, true
+}
+
+func readWindowsZEDevice(handle uintptr) (zeDeviceIdentity, bool) {
+	for _, stype := range []uint32{0x00020006, 0x3} {
+		buf := make([]byte, 512)
+		binary.LittleEndian.PutUint32(buf[0:4], stype)
+		hr, _, _ := zeDeviceGetProps.Call(
+			handle,
+			uintptr(unsafe.Pointer(&buf[0])),
+		)
+		if int32(hr) != 0 {
+			continue
+		}
+		id, ok := parseZEDeviceProperties(buf)
+		if !ok {
+			return zeDeviceIdentity{}, false
+		}
+		if id.Type != 0 && id.Type != 1 {
+			return zeDeviceIdentity{}, false
+		}
+		if id.VendorID == 0 {
+			id.VendorID = 0x8086
+		}
+		return id, true
+	}
+	return zeDeviceIdentity{}, false
+}
+
+// reorderDXGIAdaptersByZE aligns native Windows adapter order with the Level
+// Zero root-device order used by ZE_AFFINITY_MASK / ONEAPI_DEVICE_SELECTOR.
+func reorderDXGIAdaptersByZE(adapters []dxgiAdapterDesc1, zeDevices []zeDeviceIdentity) []dxgiAdapterDesc1 {
+	if len(adapters) == 0 || len(zeDevices) == 0 {
+		return append([]dxgiAdapterDesc1(nil), adapters...)
+	}
+	used := make([]bool, len(adapters))
+	out := make([]dxgiAdapterDesc1, 0, len(adapters))
+	for _, zd := range zeDevices {
+		if (zd.Type != 0 && zd.Type != 1) || (zd.VendorID != 0 && zd.VendorID != 0x8086) {
+			continue
+		}
+		for i, a := range adapters {
+			if used[i] || a.VendorID != 0x8086 || a.DeviceID != zd.DeviceID {
+				continue
+			}
+			used[i] = true
+			out = append(out, a)
+			break
+		}
+	}
+	for i, a := range adapters {
+		if !used[i] {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 const (
@@ -369,8 +456,9 @@ func probeIntelFromAdapters(ctx context.Context, adapters []dxgiAdapterDesc1) ([
 		return nil, errors.New("intel: no Intel GPU detected")
 	}
 	runtimeCaps := []RuntimeCapability{}
-	if cap, ok := probeLevelZero(); ok {
+	if cap, zeDevices, ok := probeLevelZero(); ok {
 		runtimeCaps = append(runtimeCaps, cap)
+		adapters = reorderDXGIAdaptersByZE(adapters, zeDevices)
 	}
 	usage, _ := probePDHAdapterMemory()
 	hostMem := HostMemory()

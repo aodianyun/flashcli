@@ -148,9 +148,20 @@ func ReportHostWithPython(goVersion, pythonOverride string) Report {
 		report.Runtimes = append([]gpu.RuntimeCapability(nil), info.Runtimes...)
 	}
 	if len(devices) > 0 {
-		report.MemoryTotalBytes = devices[0].MemoryTotal
-		report.MemoryUsedBytes = devices[0].MemoryUsed
-		report.MemoryFreeBytes = devices[0].MemoryFree
+		selected := devices[0]
+		if info != nil {
+			for _, d := range devices {
+				if strings.EqualFold(strings.TrimSpace(d.Vendor), info.Vendor) &&
+					strings.TrimSpace(d.Name) == strings.TrimSpace(info.GPUName) &&
+					strings.TrimSpace(d.DriverVersion) == strings.TrimSpace(info.Driver) {
+					selected = d
+					break
+				}
+			}
+		}
+		report.MemoryTotalBytes = selected.MemoryTotal
+		report.MemoryUsedBytes = selected.MemoryUsed
+		report.MemoryFreeBytes = selected.MemoryFree
 	}
 	if snapErr == nil {
 		report.Details = append(report.Details, Check{
