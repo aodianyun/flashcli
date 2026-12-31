@@ -29,6 +29,9 @@ func (s *Server) gatewayCustom(w http.ResponseWriter, r *http.Request) {
 		fail.write(w)
 		return
 	}
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.setModel(refStr)
+	}
 	resolved, fail := s.resolveRequestModel(r.Context(), r, refStr)
 	if fail != nil {
 		fail.write(w)
@@ -242,6 +245,9 @@ func (s *Server) serveQueryModel(w http.ResponseWriter, r *http.Request, capabil
 	if fail != nil {
 		fail.write(w)
 		return
+	}
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.setModel(requested)
 	}
 	resolved, fail := s.resolveRequestModel(r.Context(), r, requested)
 	if fail != nil {

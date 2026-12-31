@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aodianyun/flashcli/go/internal/autostart"
+	"github.com/aodianyun/flashcli/go/internal/diskfree"
 	"github.com/aodianyun/flashcli/go/internal/gpu"
 	"github.com/aodianyun/flashcli/go/internal/hostinfo"
 	"github.com/aodianyun/flashcli/go/internal/modelrun"
@@ -72,7 +73,7 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 		"started_at":            s.Started.UTC().Format(time.RFC3339),
 		"uptime_seconds":        int64(time.Since(s.Started).Seconds()),
 		"wsl":                   hostinfo.IsWSL(),
-		"auth":                  s.Token != "",
+		"auth":                  s.authEnabled(),
 	}
 	if host, err := os.Hostname(); err == nil {
 		out["hostname"] = host
@@ -134,11 +135,24 @@ func (s *Server) systemSnapshot(ctx context.Context) map[string]any {
 		out["autostart"] = status
 	}
 	out["cpu"] = s.cpuPayload()
+	if usage, err := diskfree.Usage(paths.Home()); err == nil {
+		usedPct := 0.0
+		if usage.Total > 0 {
+			usedPct = float64(usage.Used) / float64(usage.Total) * 100
+		}
+		out["disk"] = map[string]any{
+			"path":        paths.Home(),
+			"total_bytes": usage.Total,
+			"used_bytes":  usage.Used,
+			"free_bytes":  usage.Free,
+			"used_pct":    round3(usedPct),
+		}
+	}
 	if s.Manager != nil {
 		loaded, maxLoaded := s.Manager.Slots()
 		out["loaded_count"] = loaded
 		out["max_loaded"] = maxLoaded
-		out["loaded"] = s.loaded()
+		out["loaded"] = s.loadedWithStats(ctx)
 	}
 	return out
 }

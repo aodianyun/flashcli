@@ -14,13 +14,18 @@ var (
 )
 
 func free(path string) (int64, error) {
+	s, err := space(path)
+	return s.Free, err
+}
+
+func space(path string) (Space, error) {
 	volume := filepath.VolumeName(path)
 	if volume == "" {
 		volume = "C:"
 	}
 	root, err := syscall.UTF16PtrFromString(volume + `\`)
 	if err != nil {
-		return 0, err
+		return Space{}, err
 	}
 	var avail, total, totalFree uint64
 	ok, _, callErr := procGetDiskFreeSpaceExW.Call(
@@ -31,9 +36,13 @@ func free(path string) (int64, error) {
 	)
 	if ok == 0 {
 		if callErr != nil && callErr != syscall.Errno(0) {
-			return 0, callErr
+			return Space{}, callErr
 		}
-		return 0, syscall.EINVAL
+		return Space{}, syscall.EINVAL
 	}
-	return int64(avail), nil
+	used := int64(total) - int64(avail)
+	if used < 0 {
+		used = 0
+	}
+	return Space{Total: int64(total), Used: used, Free: int64(avail)}, nil
 }

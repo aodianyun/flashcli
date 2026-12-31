@@ -33,10 +33,20 @@ info:
     the loopback-only `GET /api/v1/device-info` returns it for the local desktop
     diagnostics dialog.
 
-    Authentication is disabled by default. When the configuration contains a
-    `token`, every endpoint except `/health`, `/`, `/docs`, `/ui/*`,
-    `/openapi.yaml` requires `X-Flashcli-Token: <token>` or
-    `Authorization: Bearer <token>`.
+    Management authentication is off by default. When the daemon runs with
+    `--management-auth` (config `management_auth: true`), every `/api/v1/*` route except
+    `POST /api/v1/auth/login` requires a session token sent as
+    `Authorization: Bearer <token>` or `X-Flashcli-Token: <token>`
+    (`/api/v1/ws` also accepts `?token=`). A missing, invalid, or expired
+    token returns `403` with `code` `auth_required` or `invalid_token`. There
+    is exactly one account, stored in `$FLASHCLI_HOME/flashserver/auth.db`
+    (SQLite); the first login is `admin` / `888888`. Clients always send
+    `md5(password)` as 32 hex characters; the server stores only a salted
+    PBKDF2-SHA256 hash of that digest. Tokens are valid for 24 hours. The
+    `/v1/*` AI gateway does not need a login session; when the daemon
+    configuration contains a static `token`, `/v1/*` requires it (otherwise
+    `401`) and it is also accepted on `/api/v1/*`. `/health`, `/`, `/docs`,
+    `/ui/*`, and `/openapi.yaml` stay unauthenticated.
 servers:
   - url: http://localhost:8790
 security:
@@ -96,6 +106,9 @@ paths:
                         capabilities:
                           type: array
                           items: { type: string }
+                        access: { $ref: '#/components/schemas/ModelAccess' }
+                        adaptation: { $ref: '#/components/schemas/ModelAdaptation' }
+                        availability: { $ref: '#/components/schemas/ModelAvailability' }
   /v1/models/{id}:
     get:
       summary: Model detail (gateway)
@@ -719,6 +732,7 @@ paths:
   /api/v1/system:
     get:
       summary: System and GPU inventory
+      description: Includes CPU load, host memory, GPU/VRAM telemetry, and disk usage of the flashcli home filesystem.
       responses:
         '200':
           description: System information
@@ -790,6 +804,185 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Resources' }
+  /api/v1/metrics/summary:
+    get:
+      summary: All-time token totals plus today's requests, speed, and TTFT
+      description: |
+        Returns token totals since first run (`total_input_tokens`,
+        `total_output_tokens`, `total_tokens`) and current local-day figures:
+        request/success/error counts, input/output/total tokens, average and
+        latest output speed (tokens/second), and average and latest TTFT.
+        Requests are attributed to an application by the `X-Flashcli-App`
+        header (falling back to the User-Agent product name, then `unknown`);
+        clients may override the inferred category with `X-Flashcli-Category`.
+      responses:
+        '200':
+          description: Usage summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UsageSummary' }
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/v1/metrics/timeseries:
+    get:
+      summary: Token usage trend over a time range
+      description: |
+        Returns zero-filled buckets from `from` to `to`. `interval` is
+        `minute`, `hour`, or `day`; omit it or send `auto` to pick minute
+        (range <= 2 h), hour (<= 48 h), or day. A range that produces more
+        than 5000 buckets returns `400`.
+      parameters:
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: interval
+          in: query
+          schema: { type: string, enum: [auto, minute, hour, day], default: auto }
+      responses:
+        '200':
+          description: Token usage trend (oldest bucket first)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrendResponse' }
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/v1/metrics/apps:
+    get:
+      summary: Token usage distribution by application
+      description: |
+        Groups requests by application (`X-Flashcli-App` header, else the
+        User-Agent product name, else `unknown`). `today_total_tokens` is
+        always the current local day's total token usage, independent of the
+        requested window.
+      parameters:
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Application usage distribution
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppUsageResponse' }
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/v1/metrics/categories:
+    get:
+      summary: Request category distribution (Q&A, coding, ASR, TTS, ...)
+      description: |
+        Groups requests by category: `qa`, `coding`, `asr`, `tts`,
+        `translation`, `embedding`, `image`, `video`, `audio`, `music`, `ocr`,
+        `moderation`, `realtime`, `other`. Categories are inferred from the
+        gateway route; chat-style requests become `coding` when the body looks
+        like code. `X-Flashcli-Category` overrides the inference. `tasks` is an
+        alias of `requests`; `request_share` and `token_share` are fractions
+        of the window total.
+      parameters:
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Category usage distribution
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CategoryUsageResponse' }
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/v1/metrics/outcomes:
+    get:
+      summary: Task results grouped by outcome
+      description: |
+        Groups inference requests in the requested time range by task result:
+        `success` (成功, downstream returned success), `rejected` (未采用,
+        submission failed before reaching a model), `no_response` (未回传,
+        submitted but no response came back), and `failed` (失败, downstream
+        returned a failure). Each bucket reports its task count, share of the
+        total, and average duration. `range` defaults to `today` (local
+        midnight to now); `from`/`to` override it.
+      parameters:
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Task outcome summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskOutcomeResponse' }
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/v1/requests:
+    get:
+      summary: Recent inference request records
+      description: |
+        Newest-first request records from the local SQLite analytics store.
+        Without `range`/`from`/`to` all retained records are searched. Filters:
+        `app`, `model`, `category`, and `status` (`success`, `error`, or an
+        HTTP status code). `limit` is 1-500 (default 50); `offset` is >= 0.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: app
+          in: query
+          schema: { type: string }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, description: success | error | HTTP status code }
+        - name: request_id
+          in: query
+          schema: { type: string, description: Correlate by gateway X-Request-Id }
+      responses:
+        '200':
+          description: Request records
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestList' }
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/v1/requests/{id}:
+    get:
+      summary: Request phase timing and detail by request_id
+      description: |
+        Returns one request record by its correlated `request_id` (the gateway
+        `X-Request-Id` response header value). Phase timings are wall-clock
+        measurements: `queue_ms` is scheduler admission/eviction wait,
+        `load_ms` is model start/cold-start wait, `prefill_ms` is time to first
+        output token and `decode_ms` is the remaining generation time. When a
+        phase did not occur or the attempt failed before it (the request was
+        rejected, the client closed, or no response came back), the
+        corresponding timing is `null`; `prefill_ms` and `decode_ms` are
+        mutually independent. Non-streaming requests report `prefill_ms` as
+        `ttft_ms` and `decode_ms` as the remaining duration. `queue_ms` and
+        `load_ms` can both be non-zero on a cold start with queueing, and a
+        model switch sets `model_switched=true` with a non-zero `load_ms`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Correlated request_id
+          schema: { type: string }
+      responses:
+        '200':
+          description: Request record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestRecord' }
+        '404':
+          $ref: '#/components/responses/Error'
   /api/v1/devices:
     get:
       summary: Device inventory (NVIDIA/AMD/Intel GPUs, CPU, RAM, cgroup limits)
@@ -965,6 +1158,8 @@ paths:
                         active_requests: { type: integer }
                         started_at: { type: string, format: date-time }
                         last_used: { type: string, format: date-time }
+                        vram_bytes: { type: integer, format: int64, description: Device memory of the resident process from the GPU process table (0 when unavailable) }
+                        output_tokens_per_second: { type: number, description: Recent output speed from request analytics }
                   active_leases: { type: integer }
                   waiters: { type: integer }
                   vram_headroom_mib: { type: integer }
@@ -1356,6 +1551,53 @@ paths:
                     items: { type: string }
         '400':
           $ref: '#/components/responses/Error'
+  /api/v1/jobs:
+    get:
+      summary: List jobs with state filters, pagination and retention
+      description: |
+        Returns recent jobs newest-first. Filters: `state` (or the alias
+        `status`) accepts `running`, `done`, `failed`, `canceled`; `type`
+        accepts `preload`, `app-install`, `app-prepare`, `app-setup`, `warm`;
+        `model` and `app` select jobs by external model id or app key.
+        `limit` is 1-200 (default 50), `offset` is >= 0. Finished jobs older
+        than `retention_seconds` (default 24 h) are pruned; running jobs are
+        never pruned. Job snapshots include structured progress, actual
+        download `source`, `retryable`/`error_code`, and lifecycle capability
+        flags. Unknown totals keep `total_bytes` and `percent` null instead of
+        inventing progress. Pause is not supported; resume/retry reuses
+        already downloaded partial files; shared cancel stops the job for all
+        SSE/WebSocket subscribers and retry never starts a duplicate download
+        for the same target.
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [running, done, failed, canceled] }
+        - name: status
+          in: query
+          schema: { type: string, description: Alias of state }
+        - name: type
+          in: query
+          schema: { type: string }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: app
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Filtered job list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobListResponse' }
+        '400':
+          $ref: '#/components/responses/Error'
   /api/v1/jobs/{id}:
     get:
       summary: Job state and events
@@ -1399,6 +1641,45 @@ paths:
       responses:
         '200':
           description: Cancellation requested
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job_id: { type: string }
+                  state: { type: string }
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/jobs/{id}/retry:
+    post:
+      summary: Retry a failed or canceled job without duplicating a download
+      description: |
+        A running or canceling job returns the same job id with `reused=true`;
+        a job that is not retryable returns `409 not_retryable`; a completed
+        job returns `200` with `complete=true`. Retrying a retryable job calls
+        the job's idempotent retry closure: if the same target already has a
+        running job, that job is returned instead of starting a duplicate.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Job already running/reused or already complete
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job_id: { type: string }
+                  state: { type: string }
+                  reused: { type: boolean }
+                  complete: { type: boolean }
+        '202':
+          description: Replacement job started
           content:
             application/json:
               schema:
@@ -1466,6 +1747,163 @@ paths:
                   model: { type: string }
                   state: { type: string, const: defaults }
         '400': { $ref: '#/components/responses/Error' }
+  /api/v1/models/policy:
+    get:
+      summary: Read warm/resident scheduling policy for one model version
+      description: |
+        Requires a full versioned id (`namespace/model:version`) via `model`.
+        Without `model`, returns all persisted policies and currently controlled
+        residents. Each view includes `policy` (`on_demand` or `resident`),
+        `policy_persisted` / `resident_persisted` (policies survive restart;
+        resident processes do not), current `state`, disk `preload`,
+        `active_requests`, `can_stop`/`stop_blocked_reason`, estimated
+        occupancy and `affected_models` (other controlled models).
+      parameters:
+        - name: model
+          in: query
+          description: Full versioned model id
+          schema: { type: string }
+      responses:
+        '200':
+          description: Single policy view (with model) or list of policy views (without model)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ModelPolicy'
+                  - $ref: '#/components/schemas/ModelPolicyResponse'
+        '400':
+          $ref: '#/components/responses/Error'
+    put:
+      summary: Set the warm/resident policy for one model version
+      description: |
+        Persists `on_demand` or `resident` per full model version in
+        `model-policies.json`. A `resident` policy protects the model's resident
+        process from idle/preemptive eviction but does not start it; call
+        `POST /api/v1/models/warm`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, policy]
+              properties:
+                model: { type: string, description: Full namespace/model:version id }
+                policy: { type: string, enum: [on_demand, resident] }
+      responses:
+        '200':
+          description: Updated policy view
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModelPolicy' }
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/v1/models/warm:
+    post:
+      summary: Warm a model to resident ready state
+      description: |
+        Starts a `warm` job (or starts synchronously when fast) and returns a
+        `job_id`; when the model becomes resident the job reaches `done` and
+        the model is ready (`resident=ready`). `200` with `warmed=true` when
+        already ready. If placement cannot be satisfied, returns `409` with
+        `code=no_placement`, a `reason` (`resource_exhausted` or
+        `no_compatible_runtime`) and `affected_models`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: { type: string, description: Full namespace/model:version id }
+      responses:
+        '200':
+          description: Already warmed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  model: { type: string }
+                  resident: { type: string }
+                  warmed: { type: boolean }
+        '202':
+          description: Warm job started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  model: { type: string }
+                  resident: { type: string }
+                  job_id: { type: string }
+                  state: { type: string }
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          description: No placement / model cannot be warmed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+                  code: { type: string }
+                  reason: { type: string }
+                  model: { type: string }
+                  affected_models:
+                    type: array
+                    items: { $ref: '#/components/schemas/PolicyImpact' }
+  /api/v1/models/release:
+    post:
+      summary: Stop a resident model safely while keeping files and policy
+      description: |
+        Stops the resident serve process without deleting cached bundle/weights/
+        runtime files or the saved policy. Returns `409 active_requests` while
+        active requests hold leases (`stop_blocked_reason`), and `409
+        background_busy` while serve-host background work is running. The model
+        state becomes `stopped` and can be warmed again; disk preload state is
+        unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: { type: string, description: Full namespace/model:version id }
+      responses:
+        '200':
+          description: Released (stopped) resident model
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  model: { type: string }
+                  released: { type: boolean, description: True when a resident process was stopped }
+                  resident: { type: string, const: stopped }
+                  preload: { type: string }
+                  files_retained: { type: boolean, description: Disk assets and saved policy are kept }
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          description: Active requests or background work prevent stopping
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+                  code: { type: string }
+                  model: { type: string }
+                  stop_blocked_reason: { type: string }
+                  affected_models:
+                    type: array
+                    items: { $ref: '#/components/schemas/PolicyImpact' }
   /api/v1/models/preload:
     post:
       summary: Preload a model's disk assets
@@ -1673,6 +2111,227 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /api/v1/auth/login:
+    post:
+      summary: Log in to the management API
+      description: |
+        Verifies the single built-in account and returns a session token valid
+        for 24 hours. `password` must be `md5(original password)` as 32 hex
+        characters (case-insensitive); plaintext is rejected with `400`. The
+        first login is `admin` / md5(`888888`) =
+        `21218cca77804d2ba1922c33e0151105`. Every attempt, successful or not,
+        is recorded with time, peer address, and user agent.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, example: admin }
+                password: { type: string, pattern: '^[0-9a-fA-F]{32}$', description: md5 hex of the original password }
+      responses:
+        '200':
+          description: Session token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSession' }
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke the current session token
+      responses:
+        '200':
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logged_out: { type: boolean }
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/account:
+    get:
+      summary: The single management account
+      description: Accounts cannot be created or deleted; only the password can change.
+      responses:
+        '200':
+          description: Account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthAccount' }
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/password:
+    put:
+      summary: Change the account password
+      description: |
+        Both values are md5 hex digests of the original passwords. On success
+        every other session is revoked; the caller's session stays valid. A
+        wrong old password returns `400 invalid_old_password`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [old_password, new_password]
+              properties:
+                old_password: { type: string, pattern: '^[0-9a-fA-F]{32}$' }
+                new_password: { type: string, pattern: '^[0-9a-fA-F]{32}$' }
+      responses:
+        '200':
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changed: { type: boolean }
+                  other_sessions_revoked: { type: boolean }
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/logins:
+    get:
+      summary: Login history (newest first)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Login records
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logins:
+                    type: array
+                    items: { $ref: '#/components/schemas/LoginRecord' }
+                  total: { type: integer }
+                  limit: { type: integer }
+                  offset: { type: integer }
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/diagnostics/events:
+    get:
+      summary: Structured diagnostic events filterable by request, job or model
+      description: |
+        Returns redacted structured server events newest-first. Filters:
+        `request_id` (gateway X-Request-Id), `job_id`, `model` (model version),
+        `kind` (`catalog`, `resource`, `inference`, `permission`, `job`,
+        `server`), `event` (for example `catalog_timeout`,
+        `resource_shortage`, `inference_failed`), `level`
+        (`debug`/`info`/`warning`/`error`), and `since` (unix seconds or
+        RFC3339). `limit` is 1-500 (default 100), `offset` is >= 0. Messages
+        and details never include credentials, conversation bodies, user/home
+        paths or device unique identifiers.
+      parameters:
+        - name: request_id
+          in: query
+          schema: { type: string }
+        - name: job_id
+          in: query
+          schema: { type: string }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: kind
+          in: query
+          schema: { type: string }
+        - name: event
+          in: query
+          schema: { type: string }
+        - name: level
+          in: query
+          schema: { type: string }
+        - name: since
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Filtered diagnostic events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items: { $ref: '#/components/schemas/DiagnosticEvent' }
+                  total: { type: integer }
+                  limit: { type: integer }
+                  offset: { type: integer }
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/v1/diagnostics/report:
+    get:
+      summary: Shareable redacted diagnostic report with permission explanation
+      description: |
+        Returns a bounded diagnostic bundle for sharing: server/version facts,
+        `permissions` explaining token auth, gateway vs management access and
+        loopback-only routes, event counts, filtered redacted `events`, recent
+        job summaries and the `redaction` policy. It accepts the same filters
+        as `/api/v1/diagnostics/events`; report results are capped at 200
+        events. Credentials/tokens, conversation/request/response bodies, user
+        and home paths, and device unique identifiers are excluded or redacted.
+        The report uses the same token policy as other `/api/v1/*` routes.
+      parameters:
+        - name: request_id
+          in: query
+          schema: { type: string }
+        - name: job_id
+          in: query
+          schema: { type: string }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: kind
+          in: query
+          schema: { type: string }
+        - name: event
+          in: query
+          schema: { type: string }
+        - name: level
+          in: query
+          schema: { type: string }
+        - name: since
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Redacted diagnostic report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiagnosticReport' }
+        '400':
+          $ref: '#/components/responses/Error'
   /api/v1/ws:
     get:
       summary: Live WebSocket stream (system snapshots + job progress)
@@ -1723,6 +2382,22 @@ paths:
             text/html:
               schema: { type: string }
 components:
+  parameters:
+    Range:
+      name: range
+      in: query
+      schema: { type: string, enum: [today, 1h, 6h, 24h, 7d, 30d, all], default: today }
+      description: Time window; `today` is local midnight to now.
+    From:
+      name: from
+      in: query
+      schema: { type: string }
+      description: Start time (RFC3339, YYYY-MM-DD, or unix seconds/milliseconds); overrides the range start.
+    To:
+      name: to
+      in: query
+      schema: { type: string }
+      description: End time (RFC3339, YYYY-MM-DD, or unix seconds/milliseconds); overrides the range end.
   securitySchemes:
     token:
       type: apiKey
@@ -2024,6 +2699,15 @@ components:
           items: { $ref: '#/components/schemas/GpuDevice' }
         gpu_error: { type: string }
         cpu: { $ref: '#/components/schemas/CpuInfo' }
+        disk:
+          type: object
+          description: Disk usage of the filesystem holding the flashcli home directory
+          properties:
+            path: { type: string }
+            total_bytes: { type: integer, format: int64 }
+            used_bytes: { type: integer, format: int64 }
+            free_bytes: { type: integer, format: int64 }
+            used_pct: { type: number }
     CpuInfo:
       type: object
       properties:
@@ -2055,6 +2739,153 @@ components:
           items: { $ref: '#/components/schemas/LoadedModel' }
         loaded_count: { type: integer }
         max_loaded: { type: integer }
+    UsageSummary:
+      type: object
+      properties:
+        total_input_tokens: { type: integer, format: int64, description: All-time input tokens since first run }
+        total_output_tokens: { type: integer, format: int64, description: All-time output tokens since first run }
+        total_tokens: { type: integer, format: int64, description: All-time total tokens since first run }
+        today_requests: { type: integer, format: int64 }
+        today_success_requests: { type: integer, format: int64 }
+        today_error_requests: { type: integer, format: int64 }
+        today_input_tokens: { type: integer, format: int64 }
+        today_output_tokens: { type: integer, format: int64 }
+        today_total_tokens: { type: integer, format: int64 }
+        today_avg_ttft_ms: { type: number }
+        today_latest_ttft_ms: { type: number }
+        today_avg_output_tokens_per_second: { type: number }
+        today_latest_output_tokens_per_second: { type: number }
+    TrendPoint:
+      type: object
+      properties:
+        time: { type: string, format: date-time }
+        requests: { type: integer, format: int64 }
+        input_tokens: { type: integer, format: int64 }
+        output_tokens: { type: integer, format: int64 }
+        total_tokens: { type: integer, format: int64 }
+        avg_ttft_ms: { type: number }
+        output_tokens_per_second: { type: number }
+    TrendResponse:
+      type: object
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        range: { type: string }
+        interval: { type: string, enum: [minute, hour, day] }
+        points:
+          type: array
+          items: { $ref: '#/components/schemas/TrendPoint' }
+    AppUsage:
+      type: object
+      properties:
+        app: { type: string }
+        requests: { type: integer, format: int64 }
+        input_tokens: { type: integer, format: int64 }
+        output_tokens: { type: integer, format: int64 }
+        total_tokens: { type: integer, format: int64 }
+        request_share: { type: number }
+        token_share: { type: number }
+        share: { type: number, description: token_share when tokens exist, else request_share }
+    AppUsageResponse:
+      type: object
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        range: { type: string }
+        today_total_tokens: { type: integer, format: int64 }
+        total_requests: { type: integer, format: int64 }
+        total_tokens: { type: integer, format: int64 }
+        apps:
+          type: array
+          items: { $ref: '#/components/schemas/AppUsage' }
+    CategoryUsage:
+      type: object
+      properties:
+        category: { type: string }
+        requests: { type: integer, format: int64 }
+        tasks: { type: integer, format: int64, description: Alias of requests }
+        input_tokens: { type: integer, format: int64 }
+        output_tokens: { type: integer, format: int64 }
+        total_tokens: { type: integer, format: int64 }
+        request_share: { type: number }
+        token_share: { type: number }
+        share: { type: number, description: Request share }
+    CategoryUsageResponse:
+      type: object
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        range: { type: string }
+        total_requests: { type: integer, format: int64 }
+        total_tokens: { type: integer, format: int64 }
+        categories:
+          type: array
+          items: { $ref: '#/components/schemas/CategoryUsage' }
+    TaskOutcomeItem:
+      type: object
+      properties:
+        outcome: { type: string, enum: [success, rejected, no_response, failed] }
+        label: { type: string, description: success 成功 | rejected 未采用 | no_response 未回传 | failed 失败 }
+        requests: { type: integer, format: int64 }
+        share: { type: number, description: Fraction of total_requests }
+        avg_duration_ms: { type: number }
+    TaskOutcomeResponse:
+      type: object
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        range: { type: string, description: today | 1h | 6h | 24h | 7d | 30d | all | custom }
+        total_requests: { type: integer, format: int64 }
+        avg_duration_ms: { type: number }
+        outcomes:
+          type: array
+          items: { $ref: '#/components/schemas/TaskOutcomeItem' }
+    RequestRecord:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        request_id: { type: string }
+        time: { type: string, format: date-time }
+        app: { type: string }
+        model: { type: string }
+        category: { type: string }
+        endpoint: { type: string }
+        method: { type: string }
+        status: { type: integer }
+        outcome: { type: string, enum: [success, rejected, no_response, failed] }
+        error: { type: string }
+        stream: { type: boolean }
+        input_tokens: { type: integer, format: int64 }
+        output_tokens: { type: integer, format: int64 }
+        total_tokens: { type: integer, format: int64 }
+        ttft_ms: { type: number }
+        duration_ms: { type: number }
+        output_tokens_per_second: { type: number }
+        queue_ms: { type: number, description: Scheduler admission/eviction wait before the request could run }
+        load_ms: { type: number, description: Model start/cold-start or model-switch wait }
+        prefill_ms:
+          type: [number, "null"]
+          description: Time to first output token; null when the attempt failed before prefill
+        decode_ms:
+          type: [number, "null"]
+          description: Generation time after the first token; null when the attempt failed before decode
+        cold_start: { type: boolean, description: The request started the model (no warm resident) }
+        model_switched: { type: boolean, description: The request evicted/switched away from another resident model }
+        device: { type: string, description: Runtime device that served the request }
+        end_reason:
+          type: string
+          description: completed | rejected | client_closed | upstream_error | upstream_timeout | no_response
+    RequestList:
+      type: object
+      properties:
+        total: { type: integer, format: int64 }
+        limit: { type: integer }
+        offset: { type: integer }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        requests:
+          type: array
+          items: { $ref: '#/components/schemas/RequestRecord' }
     GatewayRequest:
       type: object
       required: [model]
@@ -2158,6 +2989,95 @@ components:
           description: Resident lifecycle state owned by the scheduler
         active_requests: { type: integer }
         last_used: { type: string, format: date-time }
+        access: { $ref: '#/components/schemas/ModelAccess' }
+        adaptation: { $ref: '#/components/schemas/ModelAdaptation' }
+        availability: { $ref: '#/components/schemas/ModelAvailability' }
+    ModelAccess:
+      type: object
+      description: Who may invoke the model and which protocol methods are allowed.
+      properties:
+        source_type: { type: string, enum: [vendor, third_party] }
+        scope:
+          type: string
+          enum: [vendor_only, third_party]
+          description: vendor_only models reject all gateway calls with 403 model_restricted
+        allowed_methods:
+          type: array
+          items: { type: string }
+          description: Allowed capability/method names; a disallowed method returns 403 method_restricted
+        restriction_reason: { type: string }
+    ModelAdaptation:
+      type: object
+      description: Runtime/version/resource adaptation facts; `sources` tags each value as measured, declared, estimated or unknown.
+      properties:
+        runtime: { type: string }
+        runtime_keys:
+          type: array
+          items: { type: string }
+        min_version: { type: string }
+        download_bytes: { type: integer, format: int64 }
+        temp_space_bytes: { type: integer, format: int64 }
+        startup_peak_vram_bytes: { type: integer, format: int64 }
+        startup_peak_ram_bytes: { type: integer, format: int64 }
+        sources:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [measured, declared, estimated, unknown]
+    ModelAvailability:
+      type: object
+      description: Distinguishes compatible hosts, incompatible bundles/runtimes, temporary resource shortages and unknown metadata.
+      properties:
+        state: { type: string, enum: [compatible, incompatible, resource_unavailable, unknown] }
+        reason: { type: string }
+        message: { type: string }
+        devices:
+          type: array
+          items: { type: string }
+    ModelPolicy:
+      type: object
+      properties:
+        model: { type: string }
+        policy: { type: string, enum: [on_demand, resident] }
+        policy_persisted: { type: boolean, description: Policy survives daemon restart }
+        resident_persisted: { type: boolean, description: Resident process state does not survive restart; warm again }
+        policy_updated_at: { type: string, format: date-time }
+        state: { type: string, enum: [stopped, starting, ready, busy, draining, stopping] }
+        preload: { type: string }
+        devices:
+          type: array
+          items: { type: string }
+        active_requests: { type: integer }
+        can_stop: { type: boolean }
+        stop_blocked_reason: { type: string, enum: [active_requests, background_busy] }
+        estimated_occupancy: { $ref: '#/components/schemas/PolicyOccupancy' }
+        affected_models:
+          type: array
+          items: { $ref: '#/components/schemas/PolicyImpact' }
+    ModelPolicyResponse:
+      type: object
+      properties:
+        models:
+          type: array
+          items: { $ref: '#/components/schemas/ModelPolicy' }
+        policy_persisted: { type: boolean }
+    PolicyOccupancy:
+      type: object
+      properties:
+        gpu_count: { type: integer }
+        estimated_vram_bytes: { type: integer, format: int64 }
+        estimated_ram_bytes: { type: integer, format: int64 }
+        declared_min_vram_bytes: { type: integer, format: int64 }
+        declared_min_ram_bytes: { type: integer, format: int64 }
+        vram_headroom_mib: { type: integer }
+    PolicyImpact:
+      type: object
+      properties:
+        model: { type: string }
+        resident: { type: string }
+        policy: { type: string, enum: [on_demand, resident] }
+        active_requests: { type: integer }
+        protected: { type: boolean }
     LoadedModel:
       type: object
       properties:
@@ -2170,6 +3090,9 @@ components:
           type: [array, "null"]
           items: { type: string }
           description: Host-owned serve protocol capabilities; null for script/native serve
+        vram_bytes: { type: integer, format: int64, description: Device memory of the resident process from the GPU process table (0 when unavailable) }
+        output_tokens_per_second: { type: number, description: Recent output speed from request analytics (5-minute average, else latest sample within 24 hours) }
+        active_requests: { type: integer, description: Live scheduler lease count }
     ServeOption:
       type: object
       properties:
@@ -2293,14 +3216,55 @@ components:
       type: object
       properties:
         id: { type: string }
-        type: { type: string, enum: [preload, app-install, app-prepare, app-setup] }
+        type: { type: string, enum: [preload, app-install, app-prepare, app-setup, warm] }
         model: { type: string, description: External model id for model jobs }
         app: { type: string, description: Application key for app jobs }
         state: { type: string, enum: [running, done, failed, canceled] }
+        phase: { type: string }
         error: { type: string }
+        error_code:
+          type: string
+          enum: [canceled, timeout, resource_exhausted, incompatible, network_error, not_found, job_failed]
+        retryable: { type: boolean, description: "Whether POST /api/v1/jobs/{id}/retry may start a replacement" }
+        started_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        completed_bytes: { type: integer, format: int64 }
+        total_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: Expected total when known; null when unknown (never fabricated)
+        percent:
+          type: [number, "null"]
+          description: 0-100 completion; null when total_bytes is unknown
+        files_done: { type: integer }
+        files_total: { type: integer }
+        speed_bps: { type: number }
+        source: { type: string, description: Actual download source (for example modelscope or huggingface) }
+        pause_supported: { type: boolean, description: Local jobs do not support pause; false }
+        resume_supported: { type: boolean, description: Resume/retry reuses already downloaded partial files }
+        shared_cancel_supported: { type: boolean, description: One cancel stops the job for all SSE/WebSocket subscribers }
         events:
           type: array
           items: { $ref: '#/components/schemas/Event' }
+    JobCapabilities:
+      type: object
+      properties:
+        pause: { type: boolean }
+        resume: { type: boolean }
+        shared_cancel: { type: boolean }
+        retry: { type: boolean }
+    JobListResponse:
+      type: object
+      properties:
+        jobs:
+          type: array
+          items: { $ref: '#/components/schemas/Job' }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+        retention_seconds: { type: integer, format: int64 }
+        capabilities: { $ref: '#/components/schemas/JobCapabilities' }
     Event:
       type: object
       properties:
@@ -2309,3 +3273,101 @@ components:
         message:
           type: string
           description: Progress text (model id for model work; never an internal bundle ref)
+        completed_bytes: { type: integer, format: int64 }
+        total_bytes:
+          type: [integer, "null"]
+          format: int64
+        percent:
+          type: [number, "null"]
+        files_done: { type: integer }
+        files_total: { type: integer }
+        speed_bps: { type: number }
+        source: { type: string }
+    AuthSession:
+      type: object
+      properties:
+        token: { type: string, description: Opaque session token; send as Bearer or X-Flashcli-Token }
+        token_type: { type: string, const: Bearer }
+        expires_at: { type: string, format: date-time }
+        expires_in: { type: integer, description: Seconds until expiry (86400) }
+        username: { type: string }
+    AuthAccount:
+      type: object
+      properties:
+        username: { type: string }
+        created_at: { type: string, format: date-time }
+        password_changed_at: { type: string, format: date-time }
+        default_password: { type: boolean, description: True while the password is still the initial 888888 }
+    LoginRecord:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        time: { type: string, format: date-time }
+        username: { type: string }
+        success: { type: boolean }
+        reason: { type: string, enum: [invalid_credentials, invalid_password_format] }
+        remote_addr: { type: string }
+        user_agent: { type: string }
+        expires_at: { type: string, format: date-time, description: Expiry of the issued token (successful logins) }
+    DiagnosticEvent:
+      type: object
+      properties:
+        id: { type: string }
+        time: { type: string, format: date-time }
+        level: { type: string, enum: [debug, info, warning, error] }
+        kind: { type: string, enum: [server, catalog, resource, inference, permission, job] }
+        event: { type: string }
+        request_id: { type: string }
+        job_id: { type: string }
+        model: { type: string }
+        message: { type: string, description: Redacted message; never request/response bodies or credentials }
+        details:
+          type: object
+          additionalProperties: true
+          description: Redacted structured details (sensitive keys replaced with ***)
+    DiagnosticReport:
+      type: object
+      properties:
+        generated_at: { type: string, format: date-time }
+        server:
+          type: object
+          properties:
+            version: { type: string }
+            os: { type: string }
+            arch: { type: string }
+            auth_enabled: { type: boolean }
+            started_at: { type: string, format: date-time }
+            job_retention_s: { type: integer, format: int64 }
+        permissions:
+          type: object
+          properties:
+            auth_enabled: { type: boolean }
+            token_required: { type: boolean }
+            auth_headers:
+              type: array
+              items: { type: string }
+            gateway_access: { type: string }
+            management_access: { type: string }
+            loopback_only:
+              type: array
+              items: { type: string }
+            notes:
+              type: array
+              items: { type: string }
+        counts:
+          type: object
+          additionalProperties: { type: integer }
+        total_events: { type: integer }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/DiagnosticEvent' }
+        jobs:
+          type: array
+          items: { $ref: '#/components/schemas/Job' }
+        redaction:
+          type: object
+          properties:
+            applied: { type: boolean }
+            excluded:
+              type: array
+              items: { type: string }

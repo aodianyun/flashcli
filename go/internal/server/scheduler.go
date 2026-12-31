@@ -84,18 +84,23 @@ type SchedulerOptions struct {
 	Inventory    func(context.Context) DeviceInventory
 	Inspect      func(string) (BundleInfo, error)
 	Notify       func(event string, data map[string]any)
+	// Protected reports models whose policy pins them resident: idle release,
+	// eviction, and busy preemption must leave them alone.
+	Protected func(string) bool
 }
 
 // ResidentInfo is the scheduler's public view of one model. Ref is the
 // internal bundle ref and is never serialized.
 type ResidentInfo struct {
-	Model          string    `json:"model"`
-	Ref            string    `json:"-"`
-	State          string    `json:"state"`
-	Devices        []string  `json:"devices,omitempty"`
-	ActiveRequests int       `json:"active_requests"`
-	StartedAt      time.Time `json:"started_at,omitempty"`
-	LastUsed       time.Time `json:"last_used,omitempty"`
+	Model                 string    `json:"model"`
+	Ref                   string    `json:"-"`
+	State                 string    `json:"state"`
+	Devices               []string  `json:"devices,omitempty"`
+	ActiveRequests        int       `json:"active_requests"`
+	StartedAt             time.Time `json:"started_at,omitempty"`
+	LastUsed              time.Time `json:"last_used,omitempty"`
+	VRAMBytes             int64     `json:"vram_bytes"`
+	OutputTokensPerSecond float64   `json:"output_tokens_per_second"`
 }
 
 // SchedulerSnapshot is used by /api/v1/scheduler.
@@ -260,6 +265,17 @@ func (s *Scheduler) SetStartTimeout(d time.Duration) {
 	s.mu.Unlock()
 }
 
+// SetProtected installs the resident-policy protection predicate.
+func (s *Scheduler) SetProtected(fn func(string) bool) {
+	s.mu.Lock()
+	s.opts.Protected = fn
+	s.mu.Unlock()
+}
+
+func (s *Scheduler) protectedLocked(refStr string) bool {
+	return s.opts.Protected != nil && s.opts.Protected(refStr)
+}
+
 // MaxLoaded returns the current resident slot limit (0 = no limit).
 func (s *Scheduler) MaxLoaded() int {
 	s.mu.Lock()
@@ -350,22 +366,45 @@ func (s *Scheduler) ReadyResident(refStr string) bool {
 	return r != nil && (r.state == residentReady || r.state == residentBusy)
 }
 
+// AcquireTrace reports how a request reached its resident: placement queue
+// wait, cold-start/load wait, whether the model had to be started and whether
+// another resident was evicted or preempted to make room, plus the devices the
+// resident runs on.
+type AcquireTrace struct {
+	QueueMs       float64
+	LoadMs        float64
+	ColdStart     bool
+	ModelSwitched bool
+	Devices       []string
+}
+
 // Acquire ensures a resident and takes one lease. It waits for an in-flight
 // start, evicts idle residents when needed, and queues while placement is busy.
-func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, err error) {
+func (s *Scheduler) Acquire(ctx context.Context, refStr string) (*Lease, error) {
+	lease, _, err := s.AcquireContext(ctx, refStr)
+	return lease, err
+}
+
+// AcquireContext is Acquire plus the phase timing trace used by analytics.
+func (s *Scheduler) AcquireContext(ctx context.Context, refStr string) (lease *Lease, trace AcquireTrace, err error) {
 	id := schedulerRequestID(ctx)
 	started := time.Now()
-	defer func() { s.logAcquire(id, refStr, lease, err, started) }()
+	var queueAccum, loadAccum time.Duration
+	defer func() {
+		trace.QueueMs = float64(queueAccum.Microseconds()) / 1000.0
+		trace.LoadMs = float64(loadAccum.Microseconds()) / 1000.0
+		s.logAcquire(id, refStr, lease, err, started)
+	}()
 	defer s.clearPlacementWait(refStr, started)
 	if s.manager == nil {
-		return nil, errors.New("scheduler has no model manager")
+		return nil, trace, errors.New("scheduler has no model manager")
 	}
 	deadline := time.Now().Add(time.Duration(s.opts.QueueTimeoutSeconds) * time.Second)
 	var evictRetryUntil time.Time
 	evictBackoff := 20 * time.Millisecond
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, trace, err
 		}
 		// Ready residents take the hot path without manifest inspection or GPU
 		// inventory probes. Those are only needed when placement/start work is
@@ -376,8 +415,9 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 			r.leases++
 			r.state = residentBusy
 			r.lastUsed = time.Now().UTC()
+			trace.Devices = append([]string(nil), r.devices...)
 			s.mu.Unlock()
-			return &Lease{Ref: refStr, sched: s, res: r}, nil
+			return &Lease{Ref: refStr, sched: s, res: r}, trace, nil
 		}
 		s.mu.Unlock()
 
@@ -385,7 +425,7 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 		// network or block on device telemetry.
 		info, err := s.opts.Inspect(refStr)
 		if err != nil {
-			return nil, err
+			return nil, trace, err
 		}
 		inv := s.opts.Inventory(ctx)
 
@@ -397,8 +437,9 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 				r.leases++
 				r.state = residentBusy
 				r.lastUsed = time.Now().UTC()
+				trace.Devices = append([]string(nil), r.devices...)
 				s.mu.Unlock()
-				return &Lease{Ref: refStr, sched: s, res: r}, nil
+				return &Lease{Ref: refStr, sched: s, res: r}, trace, nil
 			case residentStarting, residentStopping, residentDraining:
 				calls := s.starting
 				if r.state == residentStopping || r.state == residentDraining {
@@ -417,27 +458,43 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 						s.drainWaiters[refStr]--
 						s.mu.Unlock()
 					}
+					waitStart := time.Now()
 					time.Sleep(10 * time.Millisecond)
+					queueAccum += time.Since(waitStart)
 					continue
 				}
+				if r.state == residentStarting {
+					trace.ColdStart = true
+				}
+				waitStart := time.Now()
 				select {
 				case <-call.done:
+					if r.state == residentStarting {
+						loadAccum += time.Since(waitStart)
+					} else {
+						queueAccum += time.Since(waitStart)
+					}
 					if draining {
 						s.mu.Lock()
 						s.drainWaiters[refStr]--
 						s.mu.Unlock()
 					}
 					if call.err != nil {
-						return nil, call.err
+						return nil, trace, call.err
 					}
 					continue
 				case <-ctx.Done():
+					if r.state == residentStarting {
+						loadAccum += time.Since(waitStart)
+					} else {
+						queueAccum += time.Since(waitStart)
+					}
 					if draining {
 						s.mu.Lock()
 						s.drainWaiters[refStr]--
 						s.mu.Unlock()
 					}
-					return nil, ctx.Err()
+					return nil, trace, ctx.Err()
 				}
 			}
 		}
@@ -446,13 +503,17 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 		if errors.Is(err, errNeedEviction) {
 			s.mu.Unlock()
 			if s.opts.QueueTimeoutSeconds > 0 && time.Now().After(deadline) {
-				return nil, &PlacementError{Code: "no_placement", Reason: reasonResourceExhausted, Ref: refStr}
+				return nil, trace, &PlacementError{Code: "no_placement", Reason: reasonResourceExhausted, Ref: refStr}
 			}
 			s.notePlacementWait(id, refStr)
+			waitStart := time.Now()
 			if !s.evictIdle(refStr) {
-				s.maybePreemptBusy(refStr)
+				if s.maybePreemptBusy(refStr) {
+					trace.ModelSwitched = true
+				}
 				time.Sleep(50 * time.Millisecond)
 			} else {
+				trace.ModelSwitched = true
 				// Do not sleep for a fixed driver grace period: re-probe the
 				// fresh inventory immediately and admit as soon as the freed
 				// VRAM is visible. If the driver still reports the old value,
@@ -461,6 +522,7 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 				evictRetryUntil = time.Now().Add(evictRetryBudget)
 				evictBackoff = 20 * time.Millisecond
 			}
+			queueAccum += time.Since(waitStart)
 			continue
 		}
 		if err != nil {
@@ -471,13 +533,16 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 				if remaining := time.Until(evictRetryUntil); wait > remaining {
 					wait = remaining
 				}
+				waitStart := time.Now()
 				timer := time.NewTimer(wait)
 				select {
 				case <-timer.C:
 				case <-ctx.Done():
 					timer.Stop()
-					return nil, ctx.Err()
+					queueAccum += time.Since(waitStart)
+					return nil, trace, ctx.Err()
 				}
+				queueAccum += time.Since(waitStart)
 				if evictBackoff < 100*time.Millisecond {
 					evictBackoff *= 2
 				}
@@ -489,14 +554,14 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 				s.hasActiveLocked() && s.opts.QueueTimeoutSeconds > 0
 			if !canQueue {
 				s.mu.Unlock()
-				return nil, err
+				return nil, trace, err
 			}
 			first := s.waiting[refStr] == 0
 			notify, qerr := s.enqueueLocked(refStr)
 			waitersAfter := s.waiters
 			s.mu.Unlock()
 			if qerr != nil {
-				return nil, qerr
+				return nil, trace, qerr
 			}
 			if first {
 				serverLogf("sched queue id=%s model=%s waiters=%d queue_max=%d reason=resource_exhausted",
@@ -509,8 +574,9 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 			wait := time.Until(deadline)
 			if wait <= 0 {
 				s.leaveQueue(refStr)
-				return nil, pe
+				return nil, trace, pe
 			}
+			waitStart := time.Now()
 			timer := time.NewTimer(wait)
 			ticker := time.NewTicker(preemptCheckInterval)
 			select {
@@ -518,18 +584,23 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 				timer.Stop()
 				ticker.Stop()
 			case <-ticker.C:
-				s.maybePreemptBusy(refStr)
+				if s.maybePreemptBusy(refStr) {
+					trace.ModelSwitched = true
+				}
 			case <-timer.C:
 				ticker.Stop()
+				queueAccum += time.Since(waitStart)
 				s.leaveQueue(refStr)
-				return nil, pe
+				return nil, trace, pe
 			case <-ctx.Done():
 				timer.Stop()
 				ticker.Stop()
+				queueAccum += time.Since(waitStart)
 				s.leaveQueue(refStr)
-				return nil, ctx.Err()
+				return nil, trace, ctx.Err()
 			}
 			ticker.Stop()
+			queueAccum += time.Since(waitStart)
 			s.leaveQueue(refStr)
 			continue
 		}
@@ -550,15 +621,19 @@ func (s *Scheduler) Acquire(ctx context.Context, refStr string) (lease *Lease, e
 
 		// Start in the background so the caller's deadline returns
 		// model_starting while the resident continues to load.
+		trace.ColdStart = true
 		go s.startResident(startCtx, refStr, plan, call)
+		waitStart := time.Now()
 		select {
 		case <-call.done:
+			loadAccum += time.Since(waitStart)
 			if call.err != nil {
-				return nil, call.err
+				return nil, trace, call.err
 			}
 			continue
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			loadAccum += time.Since(waitStart)
+			return nil, trace, ctx.Err()
 		}
 	}
 }
@@ -597,14 +672,14 @@ func (s *Scheduler) clearPlacementWait(refStr string, started time.Time) {
 // maybePreemptBusy lets a waiting model evict a busy resident after the
 // starvation threshold. The in-flight request is not interrupted: the victim is
 // marked draining (new requests wait), its leases finish, then it is stopped.
-func (s *Scheduler) maybePreemptBusy(exclude string) {
+func (s *Scheduler) maybePreemptBusy(exclude string) bool {
 	now := time.Now()
 	s.mu.Lock()
 	id := s.waitIDs[exclude]
 	since, waiting := s.waitSince[exclude]
 	if !waiting || now.Sub(since) < time.Duration(s.opts.StarvationSeconds)*time.Second {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	blocked := ""
 	if !s.lastSwitch.IsZero() && now.Sub(s.lastSwitch) < time.Duration(s.opts.SwitchCooldownSeconds)*time.Second {
@@ -614,7 +689,7 @@ func (s *Scheduler) maybePreemptBusy(exclude string) {
 		var victimLast time.Time
 		sawYoung := false
 		for refStr, r := range s.residents {
-			if refStr == exclude || (r.state != residentReady && r.state != residentBusy) {
+			if refStr == exclude || s.protectedLocked(refStr) || (r.state != residentReady && r.state != residentBusy) {
 				continue
 			}
 			readyAt := r.readyAt
@@ -648,7 +723,7 @@ func (s *Scheduler) maybePreemptBusy(exclude string) {
 			serverLogf("sched preempt id=%s model=%s victim=%s waited_s=%.1f resident_s=%.1f",
 				logID(id), modelIDForRef(exclude), modelIDForRef(victim), now.Sub(since).Seconds(), residentFor.Seconds())
 			go s.drainAndStop(victim, drainReasonPreempt)
-			return
+			return true
 		}
 	}
 	if s.preemptLogged[exclude] != blocked {
@@ -656,9 +731,10 @@ func (s *Scheduler) maybePreemptBusy(exclude string) {
 		s.mu.Unlock()
 		serverLogf("sched preempt defer id=%s model=%s reason=%s waited_s=%.1f",
 			logID(id), modelIDForRef(exclude), blocked, now.Sub(since).Seconds())
-		return
+		return false
 	}
 	s.mu.Unlock()
+	return false
 }
 
 // beginStop marks a resident draining before its child is asked to drain.
@@ -917,12 +993,21 @@ func (s *Scheduler) hasActiveLocked() bool {
 }
 
 func (s *Scheduler) hasIdleLocked() bool {
-	for _, r := range s.residents {
-		if r.leases == 0 && r.state == residentReady {
+	for ref, r := range s.residents {
+		if r.leases == 0 && r.state == residentReady && !s.protectedLocked(ref) {
 			return true
 		}
 	}
 	return false
+}
+
+// HasEvictable reports whether any idle, unprotected resident can be evicted
+// to make room for another model.
+func (s *Scheduler) HasEvictable(exclude string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.lruIdleLocked(exclude)
+	return ok
 }
 
 // lruIdleLocked returns the least-recently-used idle resident, excluding ref.
@@ -930,7 +1015,7 @@ func (s *Scheduler) lruIdleLocked(exclude string) (string, bool) {
 	best := ""
 	var bestTime time.Time
 	for ref, r := range s.residents {
-		if ref == exclude || r.leases != 0 || r.state != residentReady {
+		if ref == exclude || r.leases != 0 || r.state != residentReady || s.protectedLocked(ref) {
 			continue
 		}
 		if best == "" || r.lastUsed.Before(bestTime) {
@@ -1074,6 +1159,46 @@ func (s *Scheduler) release(refStr string, res *resident) {
 	}
 	s.broadcastLocked()
 	s.mu.Unlock()
+}
+
+// ErrActiveRequests is returned by ReleaseResident when a resident still has
+// in-flight inference leases.
+var ErrActiveRequests = errors.New("model has active requests")
+
+// ErrBackgroundBusy is returned when the serve host still has background work.
+var ErrBackgroundBusy = errors.New("model has background work in progress")
+
+// Warm ensures a resident is started and ready without holding a lease. It is
+// used by the explicit warm action; the model remains resident until idle
+// release (unless its policy is resident).
+func (s *Scheduler) Warm(ctx context.Context, refStr string) error {
+	lease, err := s.Acquire(ctx, refStr)
+	if err != nil {
+		return err
+	}
+	lease.Release()
+	return nil
+}
+
+// ReleaseResident safely stops a resident process, leaving cached files intact.
+// It refuses while any request lease or serve-host background work remains.
+func (s *Scheduler) ReleaseResident(refStr string) error {
+	s.mu.Lock()
+	r := s.residents[refStr]
+	if r == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	if r.leases > 0 {
+		s.mu.Unlock()
+		return ErrActiveRequests
+	}
+	s.mu.Unlock()
+	if s.manager != nil && s.manager.InferenceBusy(refStr) {
+		return ErrBackgroundBusy
+	}
+	s.stopResidentFor("release", refStr)
+	return nil
 }
 
 // Stop stops a resident (used by force unload). Active requests lose their
@@ -1243,6 +1368,9 @@ func (s *Scheduler) reap() {
 	s.reconcileLocked()
 	var refs []string
 	for ref, r := range s.residents {
+		if s.protectedLocked(ref) {
+			continue
+		}
 		if r.leases == 0 && r.state == residentReady && !r.lastUsed.IsZero() && r.lastUsed.Before(cutoff) {
 			refs = append(refs, ref)
 		}

@@ -1,10 +1,18 @@
 package host
 
-// PullEvent describes a pull phase for CLI/server progress sinks.
+// PullEvent describes a pull phase for CLI/server progress sinks. The
+// byte/file fields mirror progress.Update; TotalBytes is 0 when the expected
+// size is unknown (callers must not invent a percentage in that case).
 type PullEvent struct {
-	Phase   string `json:"phase"`
-	Message string `json:"message,omitempty"`
-	Ref     string `json:"ref"`
+	Phase          string  `json:"phase"`
+	Message        string  `json:"message,omitempty"`
+	Ref            string  `json:"ref"`
+	CompletedBytes int64   `json:"completed_bytes,omitempty"`
+	TotalBytes     int64   `json:"total_bytes,omitempty"`
+	FilesDone      int     `json:"files_done,omitempty"`
+	FilesTotal     int     `json:"files_total,omitempty"`
+	SpeedBPS       float64 `json:"speed_bps,omitempty"`
+	Source         string  `json:"source,omitempty"`
 }
 
 // PullOptions controls a pull operation.

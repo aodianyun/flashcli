@@ -45,7 +45,7 @@ func newFlowServer(t *testing.T, l Launcher) *Server {
 		Inventory:       func(context.Context) DeviceInventory { return testInventoryFrom(nil, "") },
 		IdleStopSeconds: 3600,
 	})
-	return &Server{
+	srv := &Server{
 		Source:        fakeSource{},
 		Catalog:       identityCatalog{},
 		Puller:        fakePuller{},
@@ -58,6 +58,8 @@ func newFlowServer(t *testing.T, l Launcher) *Server {
 		ServeSettings: store,
 		Preload:       newPreloadStore(filepath.Join(t.TempDir(), "preload.json")),
 	}
+	t.Cleanup(srv.closeAnalytics)
+	return srv
 }
 
 func call(t *testing.T, h http.Handler, method, path, body string) (*httptest.ResponseRecorder, map[string]any) {

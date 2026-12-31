@@ -25,11 +25,14 @@ import (
 
 // OpenAIModel is one entry in an OpenAI `GET /v1/models` response.
 type OpenAIModel struct {
-	ID           string   `json:"id"`
-	Object       string   `json:"object"`
-	Created      int64    `json:"created"`
-	OwnedBy      string   `json:"owned_by"`
-	Capabilities []string `json:"capabilities,omitempty"`
+	ID           string            `json:"id"`
+	Object       string            `json:"object"`
+	Created      int64             `json:"created"`
+	OwnedBy      string            `json:"owned_by"`
+	Capabilities []string          `json:"capabilities,omitempty"`
+	Access       ModelAccess       `json:"access"`
+	Adaptation   ModelAdaptation   `json:"adaptation"`
+	Availability ModelAvailability `json:"availability"`
 }
 
 // modelOwner is the OpenAI `owned_by` value for models served by this host.
@@ -136,8 +139,10 @@ func (s *Server) gatewayModel(w http.ResponseWriter, r *http.Request) {
 	// A valid model id may not be in the cached list yet. Resolve it through the
 	// catalog; the resolver accepts model ids only, so a raw bundle ref that has
 	// no catalog entry still ends as 404.
-	if _, fail := s.resolveModel(r.Context(), id, r.Header.Get("X-Flashcli-Repo"), r.Header.Get("X-Flashcli-Version")); fail == nil {
+	if resolved, fail := s.resolveModel(r.Context(), id, r.Header.Get("X-Flashcli-Repo"), r.Header.Get("X-Flashcli-Version")); fail == nil {
 		m := OpenAIModel{ID: id, Object: "model", Created: time.Now().Unix(), OwnedBy: modelOwner}
+		inv := s.placementInventory(r.Context())
+		m.Access, m.Adaptation, m.Availability = s.modelMetadata(r.Context(), resolved.Ref, modelview.Model{}, false, nil, inv)
 		if r.Header.Get("anthropic-version") != "" {
 			writeJSON(w, http.StatusOK, anthropicModel(m))
 			return
@@ -161,8 +166,21 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 	now := time.Now().Unix()
 	seen := map[string]bool{}
 	data := make([]OpenAIModel, 0)
-	add := func(id string, created int64, capabilities []string) {
-		if id == "" || seen[id] {
+	refByID := map[string]string{}
+	modelByID := map[string]modelview.Model{}
+	haveModel := map[string]bool{}
+	add := func(id string, created int64, capabilities []string, ref string, m modelview.Model, have bool) {
+		if id == "" {
+			return
+		}
+		if ref != "" {
+			refByID[id] = ref
+		}
+		if have {
+			modelByID[id] = m
+			haveModel[id] = true
+		}
+		if seen[id] {
 			return
 		}
 		seen[id] = true
@@ -177,33 +195,51 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 
 	if s.Manager != nil {
 		for _, inst := range s.Manager.List() {
-			add(inst.Model, inst.LoadedAt.Unix(), inst.Capabilities)
+			add(inst.Model, inst.LoadedAt.Unix(), inst.Capabilities, inst.Ref, modelview.Model{}, false)
+		}
+	}
+	var sourceModels []modelview.Model
+	if s.Source != nil {
+		if models, err := s.Source.Models(ctx); err == nil {
+			sourceModels = models
+		}
+	}
+	sourceByID := map[string]modelview.Model{}
+	sourceRefByID := map[string]string{}
+	for _, m := range sourceModels {
+		id := modelview.PublicModelID(m)
+		if id != "" {
+			if _, ok := sourceByID[id]; !ok {
+				sourceByID[id] = m
+				sourceRefByID[id] = m.Ref
+			}
 		}
 	}
 	states := s.preloads().snapshot()
-	if s.Source != nil {
-		if models, err := s.Source.Models(ctx); err == nil {
-			for _, m := range models {
-				state := ""
-				if e, ok := states[m.Ref]; ok {
-					state = e.State
-				}
-				if !preloadedAssets(m) && state != preloadReady {
-					continue
-				}
-				add(modelview.PublicModelID(m), 0, m.Capabilities)
-			}
+	for _, m := range sourceModels {
+		state := ""
+		if e, ok := states[m.Ref]; ok {
+			state = e.State
 		}
+		if !preloadedAssets(m) && state != preloadReady {
+			continue
+		}
+		id := modelview.PublicModelID(m)
+		add(id, 0, m.Capabilities, m.Ref, m, true)
 	}
 	// An explicit preload can succeed before the cache walker sees the marker
 	// (and tests use a fake puller); report the recorded intent too.
 	for refStr, e := range states {
-		if e.State == preloadReady {
+		if e.State == preloadReady || e.State == preloadLoading || e.State == preloadUnloading {
 			modelID := e.Model
 			if modelID == "" {
 				modelID = modelview.PublicModelID(modelview.Model{Ref: refStr})
 			}
-			add(modelID, 0, nil)
+			if m, ok := sourceByID[modelID]; ok {
+				add(modelID, 0, m.Capabilities, refStr, m, true)
+			} else {
+				add(modelID, 0, nil, refStr, modelview.Model{}, false)
+			}
 		}
 	}
 	if s.Catalog != nil {
@@ -218,7 +254,7 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 				if id == "" && model.Organization.Name != "" && model.Name != "" {
 					id = model.Organization.Name + "/" + model.Name
 				}
-				add(id, 0, nil)
+				add(id, 0, nil, refByID[id], modelByID[id], haveModel[id])
 			}
 			if len(models) < 100 || page*100 >= total {
 				break
@@ -226,6 +262,16 @@ func (s *Server) gatewayModelEntries(ctx context.Context) []OpenAIModel {
 		}
 	}
 	sort.Slice(data, func(i, j int) bool { return data[i].ID < data[j].ID })
+	var inv DeviceInventory
+	if len(data) > 0 {
+		inv = s.placementInventory(ctx)
+	}
+	for i := range data {
+		ref := refByID[data[i].ID]
+		m := modelByID[data[i].ID]
+		data[i].Access, data[i].Adaptation, data[i].Availability =
+			s.modelMetadata(ctx, ref, m, haveModel[data[i].ID], data[i].Capabilities, inv)
+	}
 	return data
 }
 
@@ -237,6 +283,7 @@ func anthropicModel(m OpenAIModel) map[string]any {
 	return map[string]any{
 		"type": "model", "id": m.ID, "display_name": m.ID,
 		"created_at": time.Unix(created, 0).UTC().Format(time.RFC3339),
+		"access":     m.Access, "adaptation": m.Adaptation, "availability": m.Availability,
 	}
 }
 
@@ -335,7 +382,8 @@ func (s *Server) serveGateway(w http.ResponseWriter, r *http.Request, capability
 		return
 	}
 	var parsed struct {
-		Model string `json:"model"`
+		Model  string `json:"model"`
+		Stream bool   `json:"stream"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		// OpenAI returns code/param null for a body it cannot parse; an invented
@@ -343,13 +391,20 @@ func (s *Server) serveGateway(w http.ResponseWriter, r *http.Request, capability
 		writeGatewayError(w, http.StatusBadRequest, nil, "invalid_request_error", "request body must be valid JSON", "", "", 0)
 		return
 	}
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.setModel(parsed.Model)
+		tracker.setStream(parsed.Stream)
+		tracker.refineCategoryFromBody(body)
+	}
 	requested, fail := selectGatewayModel(parsed.Model, "")
 	if fail != nil {
+		s.recordGatewayDiagnostic(r, parsed.Model, capability, fail)
 		fail.write(w)
 		return
 	}
 	resolved, fail := s.resolveRequestModel(r.Context(), r, requested)
 	if fail != nil {
+		s.recordGatewayDiagnostic(r, requested, capability, fail)
 		fail.write(w)
 		return
 	}
@@ -371,6 +426,10 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 	if reqID == "" {
 		reqID = newGatewayRequestID()
 	}
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.setModel(modelID)
+		tracker.setRequestID(reqID)
+	}
 	r = r.WithContext(withSchedulerRequestID(r.Context(), reqID))
 	if r.Header.Get("X-Request-Id") == "" {
 		r.Header.Set("X-Request-Id", reqID)
@@ -378,17 +437,26 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 	_, fail := s.prepareGatewayInfo(r.Context(), refStr, modelID, capability)
 	if fail != nil {
 		serverLogf("sched admit id=%s model=%s outcome=error status=%d code=%v", reqID, modelID, fail.Status, fail.Code)
+		s.recordGatewayDiagnostic(r, modelID, capability, fail)
 		fail.write(w)
 		return
 	}
 	if fail := s.fastFailInferenceQueue(w, r, refStr, modelID); fail != nil {
 		serverLogf("sched admit id=%s model=%s outcome=error status=%d code=%v", reqID, modelID, fail.Status, fail.Code)
+		s.recordGatewayDiagnostic(r, modelID, capability, fail)
 		fail.write(w)
 		return
 	}
-	lease, gerr := s.acquireForRequest(r.Context(), refStr, modelID)
+	lease, trace, gerr := s.acquireForRequestTrace(r.Context(), refStr, modelID)
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.setAcquireTrace(trace)
+	}
 	if gerr != nil {
+		if tracker := analyticsTrackerFrom(r); tracker != nil {
+			tracker.setEndReason("rejected")
+		}
 		serverLogf("sched admit id=%s model=%s outcome=error status=%d code=%v", reqID, modelID, gerr.Status, gerr.Code)
+		s.recordGatewayDiagnostic(r, modelID, capability, gerr)
 		gerr.write(w)
 		return
 	}
@@ -397,6 +465,11 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 	endpoint, ok := s.Manager.Endpoint(refStr)
 	if !ok {
 		serverLogf("sched admit id=%s model=%s outcome=error status=503 code=model_starting", reqID, modelID)
+		s.recordDiagnostic(DiagnosticEvent{
+			Level: "warning", Kind: "resource", Event: "inference_deferred",
+			RequestID: reqID, Model: modelID, Message: "model endpoint is not ready",
+			Details: map[string]any{"http_status": http.StatusServiceUnavailable, "code": "model_starting", "capability": capability},
+		})
 		writeGatewayError(w, http.StatusServiceUnavailable, "model_starting", "server_busy",
 			"model endpoint is not ready", modelID, "", 2)
 		return
@@ -405,6 +478,9 @@ func (s *Server) serveModelRequest(w http.ResponseWriter, r *http.Request, capab
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		r = r.WithContext(ctx)
+	}
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.markSubmitted()
 	}
 	s.proxyGateway(w, r, endpoint, r.Method, upstreamPath, rawQuery, refStr, modelID, body, contentLength)
 }
@@ -485,6 +561,19 @@ func (s *Server) validateServingInfo(info BundleInfo, modelID, capability string
 		return &gatewayFailure{Status: http.StatusBadRequest, Code: "unsupported_capability", Type: "invalid_request_error",
 			Message: fmt.Sprintf("model does not declare %s", capability), Ref: modelID}
 	}
+	access := normalizeAccess(ModelAccess{}, info, info.Capabilities)
+	if access.Scope == accessScopeVendorOnly {
+		msg := "model is restricted to vendor-only use"
+		if access.RestrictionReason != "" {
+			msg += ": " + access.RestrictionReason
+		}
+		return &gatewayFailure{Status: http.StatusForbidden, Code: "model_restricted", Type: "permission_error",
+			Message: msg, Ref: modelID}
+	}
+	if !accessAllowsMethod(access, capability) {
+		return &gatewayFailure{Status: http.StatusForbidden, Code: "method_restricted", Type: "permission_error",
+			Message: fmt.Sprintf("model does not allow capability %s", capability), Ref: modelID}
+	}
 	if s.Scheduler == nil {
 		return &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
 			Message: "scheduler is not configured", Ref: modelID}
@@ -555,6 +644,12 @@ func (e *gatewayFailure) write(w http.ResponseWriter) {
 // acquireForRequest waits for a resident according to resident_start_wait and
 // the placement timeout, then maps scheduler failures to OpenAI-style errors.
 func (s *Server) acquireForRequest(ctx context.Context, refStr, modelID string) (*Lease, *gatewayFailure) {
+	lease, _, fail := s.acquireForRequestTrace(ctx, refStr, modelID)
+	return lease, fail
+}
+
+// acquireForRequestTrace is acquireForRequest plus the scheduler phase trace.
+func (s *Server) acquireForRequestTrace(ctx context.Context, refStr, modelID string) (*Lease, AcquireTrace, *gatewayFailure) {
 	if modelID == "" {
 		modelID = modelIDForRef(refStr)
 	}
@@ -575,18 +670,18 @@ func (s *Server) acquireForRequest(ctx context.Context, refStr, modelID string) 
 	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 
-	lease, err := s.Scheduler.Acquire(waitCtx, refStr)
+	lease, trace, err := s.Scheduler.AcquireContext(waitCtx, refStr)
 	if err == nil {
-		return lease, nil
+		return lease, trace, nil
 	}
 	if ctx.Err() != nil {
-		return nil, &gatewayFailure{Status: 499, Code: "client_closed", Type: "invalid_request_error", Message: "client closed the request"}
+		return nil, trace, &gatewayFailure{Status: 499, Code: "client_closed", Type: "invalid_request_error", Message: "client closed the request"}
 	}
 	var pe *PlacementError
 	if errors.As(err, &pe) {
 		switch pe.Code {
 		case "queue_full":
-			return nil, &gatewayFailure{Status: http.StatusTooManyRequests, Code: "queue_full", Type: "server_busy",
+			return nil, trace, &gatewayFailure{Status: http.StatusTooManyRequests, Code: "queue_full", Type: "server_busy",
 				Message: "the model queue is full", Ref: modelID, Retry: 5}
 		default:
 			retry := 0
@@ -597,7 +692,7 @@ func (s *Server) acquireForRequest(ctx context.Context, refStr, modelID string) 
 			if pe.Reason != "" {
 				msg += ": " + pe.Reason
 			}
-			return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
+			return nil, trace, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
 				Message: msg, Ref: modelID, Retry: retry}
 		}
 	}
@@ -609,13 +704,13 @@ func (s *Server) acquireForRequest(ctx context.Context, refStr, modelID string) 
 			if retry <= 0 {
 				retry = 2
 			}
-			return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_starting", Type: "server_busy",
+			return nil, trace, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "model_starting", Type: "server_busy",
 				Message: "model is starting", Ref: modelID, Retry: retry}
 		}
-		return nil, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
+		return nil, trace, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "no_placement", Type: "server_error",
 			Message: "model is waiting for resources", Ref: modelID, Retry: 5}
 	}
-	return nil, &gatewayFailure{Status: http.StatusBadGateway, Code: "model_start_failed", Type: "server_error",
+	return nil, trace, &gatewayFailure{Status: http.StatusBadGateway, Code: "model_start_failed", Type: "server_error",
 		Message: err.Error(), Ref: modelID}
 }
 
@@ -633,8 +728,14 @@ func (s *Server) proxyGateway(w http.ResponseWriter, r *http.Request, endpoint, 
 	// path panics if CloseNotify is called after ServeHTTP returns.
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	reqID := schedulerRequestID(r.Context())
 	up, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
+		s.recordDiagnostic(DiagnosticEvent{
+			Level: "error", Kind: "inference", Event: "inference_failed",
+			RequestID: reqID, Model: responseModel, Message: err.Error(),
+			Details: map[string]any{"phase": "request_build", "route": method + " " + upstreamPath},
+		})
 		writeGatewayError(w, http.StatusInternalServerError, "proxy_error", "server_error", err.Error(), responseModel, "", 0)
 		return
 	}
@@ -645,20 +746,63 @@ func (s *Server) proxyGateway(w http.ResponseWriter, r *http.Request, endpoint, 
 	client := &http.Client{}
 	resp, err := client.Do(up)
 	if err != nil {
+		if tracker := analyticsTrackerFrom(r); tracker != nil {
+			tracker.setOutcome(outcomeNoResponse)
+		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if tracker := analyticsTrackerFrom(r); tracker != nil {
+				tracker.setEndReason("upstream_timeout")
+			}
 			serverLogf("sched nongated id=%s model=%s route=%s outcome=timeout",
 				logID(schedulerRequestID(r.Context())), responseModel, method+" "+upstreamPath)
+			s.recordDiagnostic(DiagnosticEvent{
+				Level: "error", Kind: "inference", Event: "inference_timeout",
+				RequestID: reqID, Model: responseModel, Message: "the non-gated request exceeded its timeout",
+				Details: map[string]any{"phase": "upstream_connect", "route": method + " " + upstreamPath},
+			})
 			writeGatewayError(w, http.StatusGatewayTimeout, "request_timeout", "server_error",
 				"the non-gated request exceeded its timeout", responseModel, "", 0)
 			return
 		}
 		if r.Context().Err() != nil {
+			if tracker := analyticsTrackerFrom(r); tracker != nil {
+				tracker.setEndReason("client_closed")
+			}
+			s.recordDiagnostic(DiagnosticEvent{
+				Level: "info", Kind: "inference", Event: "client_closed",
+				RequestID: reqID, Model: responseModel, Message: "client closed the request",
+				Details: map[string]any{"phase": "upstream_connect", "route": method + " " + upstreamPath},
+			})
 			return
 		}
+		if tracker := analyticsTrackerFrom(r); tracker != nil {
+			tracker.setEndReason("no_response")
+		}
+		s.recordDiagnostic(DiagnosticEvent{
+			Level: "error", Kind: "inference", Event: "inference_failed",
+			RequestID: reqID, Model: responseModel, Message: err.Error(),
+			Details: map[string]any{"phase": "upstream_connect", "route": method + " " + upstreamPath},
+		})
 		writeGatewayError(w, http.StatusBadGateway, "proxy_error", "server_error", err.Error(), responseModel, "", 0)
 		return
 	}
 	defer resp.Body.Close()
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		if resp.StatusCode >= http.StatusBadRequest {
+			tracker.setOutcome(outcomeFailed)
+			tracker.setEndReason("upstream_error")
+		} else {
+			tracker.setOutcome(outcomeSuccess)
+			tracker.setEndReason("completed")
+		}
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		s.recordDiagnostic(DiagnosticEvent{
+			Level: "error", Kind: "inference", Event: "inference_failed",
+			RequestID: reqID, Model: responseModel, Message: "model endpoint returned an error",
+			Details: map[string]any{"phase": "upstream_response", "route": method + " " + upstreamPath, "upstream_status": resp.StatusCode},
+		})
+	}
 	if s.Manager != nil {
 		s.Manager.RecordHealthHeaders(refStr, resp.Header)
 	}
@@ -812,8 +956,9 @@ func copyGatewayHeaders(dst, src http.Header) {
 		case "connection", "transfer-encoding", "content-length", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade":
 			continue
 		}
-		// Internal admission headers belong to the host↔child hop.
-		if strings.HasPrefix(lower, "x-flashcli-") {
+		// Internal admission headers belong to the host↔child hop. X-Request-Id
+		// is host-owned: the gateway already set the request correlation header.
+		if strings.HasPrefix(lower, "x-flashcli-") || lower == "x-request-id" {
 			continue
 		}
 		for _, v := range values {
@@ -934,6 +1079,9 @@ func (s *Server) serveMultipart(w http.ResponseWriter, r *http.Request, capabili
 		fail.write(w)
 		return
 	}
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.setModel(requested)
+	}
 	requested, fail = selectGatewayModel(requested, "")
 	if fail != nil {
 		fail.write(w)
@@ -1004,6 +1152,11 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 	if reqID == "" {
 		reqID = newGatewayRequestID()
 	}
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.setModel(requested)
+		tracker.setRequestID(reqID)
+		tracker.setStream(true)
+	}
 	r = r.WithContext(withSchedulerRequestID(r.Context(), reqID))
 	if r.Header.Get("X-Request-Id") == "" {
 		r.Header.Set("X-Request-Id", reqID)
@@ -1020,17 +1173,27 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 	}
 	_, fail = s.prepareGatewayInfo(r.Context(), refStr, modelID, "openai.realtime")
 	if fail != nil {
+		s.recordGatewayDiagnostic(r, modelID, "openai.realtime", fail)
 		fail.write(w)
 		return
 	}
-	lease, gerr := s.acquireForRequest(r.Context(), refStr, modelID)
+	lease, trace, gerr := s.acquireForRequestTrace(r.Context(), refStr, modelID)
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.setAcquireTrace(trace)
+	}
 	if gerr != nil {
+		s.recordGatewayDiagnostic(r, modelID, "openai.realtime", gerr)
 		gerr.write(w)
 		return
 	}
 	defer lease.Release()
 	endpoint, ok := s.Manager.Endpoint(refStr)
 	if !ok {
+		s.recordDiagnostic(DiagnosticEvent{
+			Level: "warning", Kind: "resource", Event: "inference_deferred",
+			RequestID: reqID, Model: modelID, Message: "model endpoint is not ready",
+			Details: map[string]any{"http_status": http.StatusServiceUnavailable, "code": "model_starting", "capability": "openai.realtime"},
+		})
 		writeGatewayError(w, http.StatusServiceUnavailable, "model_starting", "server_busy",
 			"model endpoint is not ready", modelID, "", 2)
 		return
@@ -1041,8 +1204,19 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
 		wsURL += "?" + r.URL.RawQuery
 	}
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.markSubmitted()
+	}
 	target, _, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
+		if tracker := analyticsTrackerFrom(r); tracker != nil {
+			tracker.setOutcome(outcomeNoResponse)
+		}
+		s.recordDiagnostic(DiagnosticEvent{
+			Level: "error", Kind: "inference", Event: "inference_failed",
+			RequestID: reqID, Model: modelID, Message: "cannot reach the model realtime endpoint",
+			Details: map[string]any{"phase": "realtime_connect", "route": "GET /v1/realtime"},
+		})
 		writeGatewayError(w, http.StatusBadGateway, "proxy_error", "server_error",
 			"cannot reach the model realtime endpoint", modelID, "", 0)
 		return
@@ -1050,7 +1224,13 @@ func (s *Server) serveRealtime(w http.ResponseWriter, r *http.Request) {
 	defer target.Close(websocket.StatusNormalClosure, "")
 	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
+		if tracker := analyticsTrackerFrom(r); tracker != nil {
+			tracker.setOutcome(outcomeNoResponse)
+		}
 		return
+	}
+	if tracker := analyticsTrackerFrom(r); tracker != nil {
+		tracker.setOutcome(outcomeSuccess)
 	}
 	defer client.Close(websocket.StatusNormalClosure, "")
 

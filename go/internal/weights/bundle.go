@@ -202,6 +202,25 @@ func DownloadBundle(ctx context.Context, m *manifest.Manifest, version, variant 
 	return checkpoint, nil
 }
 
+// ActiveSource reports the source that DownloadBundle will use for the main
+// weights: a locally cached candidate wins, otherwise the preferred source.
+// It lets hosts surface the actual download source in job progress before the
+// transfer starts.
+func ActiveSource(m *manifest.Manifest, version, variant string) (string, error) {
+	main, rel, _, err := ManifestSpecs(m, variant)
+	if err != nil {
+		return "", err
+	}
+	if !main.HasSource() {
+		return "", nil
+	}
+	chosen, _, err := resolveMainCache(m, version, rel, main)
+	if err != nil {
+		return "", err
+	}
+	return chosen.Source, nil
+}
+
 // resolveMainCache returns the candidate spec and its source-specific cache
 // directory: a locally cached candidate wins (offline guarantee); otherwise
 // the preferred source is selected for a fresh download.

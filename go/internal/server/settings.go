@@ -96,7 +96,7 @@ func (s *Server) settingsPayload() map[string]any {
 		},
 		"server": map[string]any{
 			"addr":         s.Addr,
-			"auth_enabled": s.Token != "",
+			"auth_enabled": s.authEnabled(),
 			"version":      version.Version,
 		},
 		"paths": map[string]any{

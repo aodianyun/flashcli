@@ -156,6 +156,7 @@ FLASHCLI_HOME=/var/lib/flashserver/.flashcli /usr/bin/flashserver \
 - `resident_start_timeout_seconds`（默认 120）约束一次模型启动（拉起进程 + 就绪）。需要更久的慢模型会以 `resident_start_failed` 上报，并附带已耗时和子进程最后一行日志，此时调大该值；`resident_start_wait_seconds`（默认 10）只是单个请求自己等待多久后收到 `503 model_starting`，其 `Retry-After` 跟随预计就绪剩余时间（不超过剩余启动预算）。
 - WSL 默认：`addr=0.0.0.0:8790`、`public_host=localhost`。`serve_host` 为遗留字段，已忽略：child serve 始终绑定 loopback，只由网关访问。Windows 通过 localhost 转发访问服务。
 - `token` 可选。设置后除 `/health`、`/`、`/docs`、`/ui/*`、`/openapi.yaml` 外的所有路径都需要 `Authorization: Bearer <token>` 或 `X-Flashcli-Token`。网关转发前会移除客户端 token。
+- `management_auth`（默认 false，参数 `--management-auth`）要求 `/api/v1/*` 使用登录会话，见 [flashserver_api.zh-CN.md](flashserver_api.zh-CN.md#11-鉴权)。Setup 在安装、修复和升级时会重写该文件，只保留 `license_code`（Linux 和原生 Windows 还保留 `addr`），之后需要重新设置 `management_auth`。
 - `license_code` 可选。在配置中设置它（或给 setup/flashserver 传 `--license-code`），会随设备身份上报，并将本设备绑定到该 License 所属运行时分组。配置为空时回退到 `FLASHCLI_LICENSE_CODE`；repair/升级会保留配置中已有的值。也可在桌面设置中运行时设置，或调用 `PATCH /api/v1/settings`（`flashhub.license_code`），会持久化覆盖值并立即重新上报。该码只保存在权限 0600 的配置中，仅由 loopback 的设备信息诊断载荷返回；flashserver 不记录它，也不会在推理请求中发送。
 - 镜像：`PATCH /api/v1/settings {"mirror":{"enabled":true}}`（或桌面开关）会写 `~/.flashcli/mirror.env`（阿里云 pip、hf-mirror、gh-proxy、Gitee、SJTU torch），对新下载立即生效，不需要重启服务。
 

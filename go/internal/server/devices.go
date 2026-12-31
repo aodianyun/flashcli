@@ -454,9 +454,20 @@ func (s *Server) scheduler(w http.ResponseWriter, r *http.Request) {
 		queue = append(queue, modelIDForRef(refStr))
 	}
 	sort.Strings(queue)
+	loaded := s.loadedWithStats(r.Context())
+	byModel := make(map[string]InstanceInfo, len(loaded))
+	for _, inst := range loaded {
+		byModel[inst.Model] = inst
+	}
+	for i := range snap.Reservations {
+		if inst, ok := byModel[snap.Reservations[i].Model]; ok {
+			snap.Reservations[i].VRAMBytes = inst.VRAMBytes
+			snap.Reservations[i].OutputTokensPerSecond = inst.OutputTokensPerSecond
+		}
+	}
 	writeJSON(w, http.StatusOK, schedulerResponse{
 		Slots:           map[string]int{"used": used, "max": maxLoaded},
-		Resident:        s.loaded(),
+		Resident:        loaded,
 		Queue:           queue,
 		Reservations:    snap.Reservations,
 		ActiveLeases:    snap.ActiveLeases,
