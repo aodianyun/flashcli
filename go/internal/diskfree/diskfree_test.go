@@ -22,3 +22,16 @@ func TestFreeResolvesMissingPath(t *testing.T) {
 		t.Fatalf("free = %d", free)
 	}
 }
+
+func TestUsageReportsSpace(t *testing.T) {
+	space, err := Usage(t.TempDir())
+	if err != nil {
+		t.Fatalf("Usage: %v", err)
+	}
+	if space.Total <= 0 || space.Free <= 0 {
+		t.Fatalf("Usage = %+v, want positive total and free", space)
+	}
+	if space.Used < 0 || space.Used > space.Total {
+		t.Fatalf("Usage used = %d, total = %d", space.Used, space.Total)
+	}
+}

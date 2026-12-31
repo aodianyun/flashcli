@@ -15,3 +15,15 @@ func TestMergeConfigLicenseCode(t *testing.T) {
 		t.Fatalf("--license-code override = %q", got.LicenseCode)
 	}
 }
+
+func TestMergeConfigManagementAuth(t *testing.T) {
+	if mergeConfig(server.Config{}, server.Config{}).ManagementAuth {
+		t.Fatal("management auth must stay off by default")
+	}
+	if !mergeConfig(server.Config{ManagementAuth: true}, server.Config{}).ManagementAuth {
+		t.Fatal("absent flag must keep management_auth from the config")
+	}
+	if !mergeConfig(server.Config{}, server.Config{ManagementAuth: true}).ManagementAuth {
+		t.Fatal("--management-auth must enable login sessions")
+	}
+}

@@ -420,6 +420,13 @@ type InstanceInfo struct {
 	PID          int       `json:"pid"`
 	LoadedAt     time.Time `json:"loaded_at"`
 	Capabilities []string  `json:"capabilities"`
+	// VRAMBytes is the resident process's device memory from the GPU process
+	// table (0 when the probe is unavailable).
+	VRAMBytes int64 `json:"vram_bytes"`
+	// OutputTokensPerSecond is the recent output speed from request analytics.
+	OutputTokensPerSecond float64 `json:"output_tokens_per_second"`
+	// ActiveRequests is the scheduler's live lease count for this model.
+	ActiveRequests int `json:"active_requests"`
 }
 
 func infoFor(inst *instance) InstanceInfo {

@@ -96,7 +96,7 @@ Command tree, FlashHub sync, weight download, preflight, venv, and backend dispa
 | `venv`, `pythonprovision`, `bundlewheel` | Bundle venv creation, base Python provisioning, and packaged `flashcli-bundle` wheel selection/validation shared by the installer and CLI |
 | `inferexec`, `nativeexec`, `nativeabi` | Execution backends (`entry.kind`) |
 | `manifest` | Manifest parse + validation |
-| `server` | `flashserver` HTTP API (`go/internal/server/openapi.yaml`) + `/api/v1/ws` state stream, model lifecycle/jobs, embedded console (`go/internal/server/web`) |
+| `server` | `flashserver` HTTP API (`go/internal/server/openapi.yaml`) + `/api/v1/ws` state stream, model lifecycle/jobs, embedded console (`go/internal/server/web`, `go/internal/server/console`) |
 | `runtimecontrol`, `runtimeclient`, `controlfile` | `flashserver-agent` loopback control plane (status/install/upgrade/logs/SSE, cross-process lock, control-file discovery) and its host-side HTTP client; Windows native adapter (per-user daemon + Job Object, PID ownership verified against the expected executable) and WSL adapter |
 | `winjob` | Windows kill-on-close Job Object wrapper used by the native Agent daemon and model serve children |
 | `winproc` | Windows executable-path verification for PID-file ownership before reuse or termination |

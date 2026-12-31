@@ -502,10 +502,15 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (res PullResult,
 	defer func() {
 		err = redactPullRef(err, refStr, label)
 	}()
-	emit := func(phase, message string) {
+	var source string
+	emitEvent := func(ev PullEvent) {
+		ev.Ref = label
 		if opts.Progress != nil {
-			opts.Progress(PullEvent{Phase: phase, Message: message, Ref: label})
+			opts.Progress(ev)
 		}
+	}
+	emit := func(phase, message string) {
+		emitEvent(PullEvent{Phase: phase, Message: message})
 	}
 	emit("resolve", "resolving "+label)
 	sink := func(u progress.Update) {
@@ -523,7 +528,16 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (res PullResult,
 			phase = "runtime"
 		}
 		if msg := formatPullUpdate(u); msg != "" {
-			emit(phase, msg)
+			emitEvent(PullEvent{
+				Phase:          phase,
+				Message:        msg,
+				CompletedBytes: u.Written,
+				TotalBytes:     u.Total,
+				FilesDone:      u.FilesDone,
+				FilesTotal:     u.FilesTotal,
+				SpeedBPS:       u.SpeedBPS,
+				Source:         source,
+			})
 		}
 	}
 	ctx = progress.WithSink(ctx, sink)
@@ -565,10 +579,16 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (res PullResult,
 		return PullResult{}, fmt.Errorf("prepare runtime for %s: %w", label, err)
 	}
 	emit("runtime", "runtime ready")
-	emit("weights", "downloading weights")
+	if actual, srcErr := weights.ActiveSource(m, ver, variant); srcErr == nil {
+		source = actual
+	}
+	emitEvent(PullEvent{Phase: "weights", Message: "downloading weights", Source: source})
 	checkpoint, _, err := weights.PrepareBundle(ctx, m, ver, variant, opts.Quiet, opts.VerifyWeights)
 	if err != nil {
 		return PullResult{}, fmt.Errorf("download weights for %s: %w", label, err)
+	}
+	if actual, srcErr := weights.ActiveSource(m, ver, variant); srcErr == nil && actual != "" {
+		source = actual
 	}
 	// Pull guarantees the model is visible in the local cache used by
 	// /api/v1/models. Local bundle paths do not use the shared marker layout;
@@ -584,7 +604,7 @@ func Pull(ctx context.Context, refStr string, opts PullOptions) (res PullResult,
 		}
 		_, _ = RemoveCachedRef(old)
 	}
-	emit("done", "ready: "+checkpoint)
+	emitEvent(PullEvent{Phase: "done", Message: "ready: " + checkpoint, Source: source})
 	return PullResult{BundleRoot: bundleRoot, Version: ver, Variant: variant, Checkpoint: checkpoint}, nil
 }
 

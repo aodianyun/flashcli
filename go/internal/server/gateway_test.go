@@ -96,6 +96,7 @@ func gatewayTestServer(t *testing.T, source Source, launcher Launcher, inspect f
 		QueueTimeoutSeconds:      0,
 		AutoPull:                 true,
 	}
+	t.Cleanup(srv.closeAnalytics)
 	// Preload jobs run in the background and persist intent under the test's
 	// temp home. Wait for them before t.TempDir cleanup removes the directory.
 	t.Cleanup(func() {

@@ -62,17 +62,41 @@ Key boundaries:
 
 ### 1.1 Authentication
 
-Authentication is disabled by default. With a token configured, every request requires:
+Authentication is off by default: without `--management-auth` or a static `token`, anyone who can reach `addr` can call every API. When `addr` is bound to `0.0.0.0`, that includes other devices on the LAN.
 
-```http
-Authorization: Bearer <token>
-```
+**Management API (`/api/v1/*`)** requires a login session when the daemon runs with `--management-auth` (config `management_auth: true`). The desktop client does not log in yet, so it cannot use a daemon with this option on. There is exactly one account, stored in SQLite at `$FLASHCLI_HOME/flashserver/auth.db`; the first login is `admin` / `888888`. Accounts cannot be added or deleted; only the password can change.
 
-or:
+1. Log in with `POST /api/v1/auth/login`, sending `md5(password)` as 32 hex characters (never the plaintext):
 
-```http
-X-Flashcli-Token: <token>
-```
+   ```bash
+   curl -X POST http://127.0.0.1:8790/api/v1/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"username":"admin","password":"21218cca77804d2ba1922c33e0151105"}'
+   # {"token":"<token>","token_type":"Bearer","expires_at":"...","expires_in":86400,"username":"admin"}
+   ```
+
+2. Send the token on every other `/api/v1/*` call:
+
+   ```http
+   Authorization: Bearer <token>
+   ```
+
+or `X-Flashcli-Token: <token>`. Browsers may pass `?token=<token>` on the `/api/v1/ws` WebSocket handshake only.
+
+- Tokens are valid for 24 hours. A missing token returns `403 auth_required`; an invalid, revoked, or expired token returns `403 invalid_token`. This applies to every caller, local loopback included.
+- The server stores the password as PBKDF2-SHA256 of the client md5 digest with a random per-account salt, and stores only SHA-256 hashes of session tokens.
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/api/v1/auth/login` | `{username, password: md5hex}` → `{token, token_type, expires_at, expires_in, username}`; `400 invalid_password_format`, `401 invalid_credentials` |
+| `POST` | `/api/v1/auth/logout` | Revoke the current token |
+| `GET` | `/api/v1/auth/account` | `{username, created_at, password_changed_at?, default_password}` |
+| `PUT` | `/api/v1/auth/password` | `{old_password: md5hex, new_password: md5hex}`; revokes all other sessions; wrong old password → `400 invalid_old_password` |
+| `GET` | `/api/v1/auth/logins?limit=50&offset=0` | Login history newest first: `{id, time, username, success, reason?, remote_addr, user_agent, expires_at?}` |
+
+Every login attempt (success or failure) is recorded with its time, peer address, and user agent.
+
+**AI gateway (`/v1/*`)** does not need a login session. If the daemon configuration sets a static `token`, `/v1/*` requires it as `Authorization: Bearer <token>` or `X-Flashcli-Token` (otherwise `401`); the static token is also accepted on `/api/v1/*`.
 
 Exempt paths:
 
@@ -81,12 +105,10 @@ Exempt paths:
 /
 /docs
 /ui/*
+/console/*
 /openapi.yaml
+POST /api/v1/auth/login
 ```
-
-For the management WebSocket `/api/v1/ws`, browsers that cannot set handshake headers may pass `?token=<token>`.
-
-When `addr` is bound to `0.0.0.0`, other devices on the LAN can reach the API without a token unless one is configured.
 
 ---
 
@@ -184,7 +206,7 @@ Rules:
 
 | Header | Direction | Meaning |
 |---|---|---|
-| `Authorization: Bearer <token>` | request | Gateway/management authentication |
+| `Authorization: Bearer <token>` | request | Management session token, or the static gateway token |
 | `X-Flashcli-Token: <token>` | request | Alternative token form |
 | `X-Flashcli-Repo: <owner/name>` | request | Pin the repository when `namespace/model` has multiple publishes |
 | `X-Flashcli-Version: <version>` | request | Pin the version |
@@ -1845,7 +1867,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 
 ## 7. Management API `/api/v1`
 
-The management API handles cached models, disk preload/unload, jobs, applications, telemetry, logs, and settings. **Do not use it for inference.**
+The management API handles cached models, disk preload/unload, jobs, applications, telemetry, logs, and settings. **Do not use it for inference.** With `--management-auth`, every route except `POST /api/v1/auth/login` needs a session token (§1.1); without one it returns `403`.
 
 ### 7.1 Route index
 
@@ -1853,16 +1875,27 @@ The management API handles cached models, disk preload/unload, jobs, application
 |---|---|---|---|
 | Health/version | `GET` | `/health` | Liveness probe; `{status:"ok", version:"..."}`; unauthenticated |
 | Health/version | `GET` | `/api/v1/version` | Daemon version |
+| Auth | `POST` | `/api/v1/auth/login` | Log in with md5 password; returns a 24-hour token (no token required) |
+| Auth | `POST` | `/api/v1/auth/logout` | Revoke the current token |
+| Auth | `GET` | `/api/v1/auth/account` | The single account |
+| Auth | `PUT` | `/api/v1/auth/password` | Change the password (md5 old/new) |
+| Auth | `GET` | `/api/v1/auth/logins` | Login history |
 | Models | `GET` | `/api/v1/models` | Cached models and resident instances; `{models:[...], loaded:[...]}` |
 | Models | `POST` | `/api/v1/models/preload` | Async download bundle/weights, prepare runtime and derived runtime-cache directory; `200` when already preloaded, `202` with a job |
 | Models | `POST` | `/api/v1/models/unload` | Stop resident and delete disk assets; synchronous |
 | Models | `POST` | `/api/v1/models/clean` | Multi-model cleanup incl. derived runtime cache (`parts`); resident/preloading/busy models are skipped |
+| Model policy | `GET` | `/api/v1/models/policy?model=...` | Warm/resident policy, resident state, estimated occupancy, and affected models (full version required) |
+| Model policy | `PUT` | `/api/v1/models/policy` | Persist `on_demand`/`resident` policy per full model version |
+| Model policy | `POST` | `/api/v1/models/warm` | Warm a model to resident ready (`202` + `job_id`, or `200` when ready); `409` with reason/affected models on shortage |
+| Model policy | `POST` | `/api/v1/models/release` | Safely stop a resident model, keeping files and policy; `409` while active requests or background work |
 | Model options | `GET` | `/api/v1/models/options?model=...` | Read `serve_options` and saved host/port |
 | Model options | `PUT` | `/api/v1/models/options` | Save startup parameters |
 | Model options | `DELETE` | `/api/v1/models/options?model=...` | Reset to bundle/server defaults |
-| Jobs | `GET` | `/api/v1/jobs/{id}` | Job state and events |
+| Jobs | `GET` | `/api/v1/jobs` | List jobs with `state`/`type`/`model`/`app` filters, pagination and retention |
+| Jobs | `GET` | `/api/v1/jobs/{id}` | Job state, structured progress, and events |
 | Jobs | `GET` | `/api/v1/jobs/{id}/events` | Job progress SSE |
-| Jobs | `POST` | `/api/v1/jobs/{id}/cancel` | Cancel a job |
+| Jobs | `POST` | `/api/v1/jobs/{id}/cancel` | Cancel a job (shared across all subscribers) |
+| Jobs | `POST` | `/api/v1/jobs/{id}/retry` | Retry a failed/canceled job without duplicating an in-flight download |
 | System | `GET` | `/api/v1/system` | System and GPU inventory |
 | System | `GET` | `/api/v1/gpu` | GPU devices and CUDA processes |
 | System | `GET` | `/api/v1/gpu/history?seconds=300` | Recent GPU telemetry (10–900 s) |
@@ -1891,7 +1924,16 @@ The management API handles cached models, disk preload/unload, jobs, application
 | Logs | `GET` | `/api/v1/logs?kind=server&lines=200` | Tail logs |
 | Logs | `GET` | `/api/v1/logs/download` | Download the full log |
 | Live | `GET` | `/api/v1/ws` | System snapshots + job progress WebSocket |
-| Docs | `GET` | `/`, `/docs`, `/openapi.yaml` | Embedded console, Swagger UI, contract |
+| Metrics | `GET` | `/api/v1/metrics/summary` | All-time token totals plus today's requests, output speed, and TTFT |
+| Metrics | `GET` | `/api/v1/metrics/timeseries` | Zero-filled token/request trend buckets (`minute`/`hour`/`day`) |
+| Metrics | `GET` | `/api/v1/metrics/apps` | Token usage by app plus `today_total_tokens` |
+| Metrics | `GET` | `/api/v1/metrics/categories` | Request category distribution (QA/coding/ASR/TTS/...) |
+| Metrics | `GET` | `/api/v1/metrics/outcomes` | Task results by outcome (success/rejected/no-response/failed), counts, shares, average duration |
+| Requests | `GET` | `/api/v1/requests` | Recent request records with filters and pagination |
+| Requests | `GET` | `/api/v1/requests/{id}` | Request phase timing and detail by correlated `request_id` |
+| Diagnostics | `GET` | `/api/v1/diagnostics/events` | Structured redacted events filterable by `request_id`/`job_id`/`model`/`kind`/`event`/`level` |
+| Diagnostics | `GET` | `/api/v1/diagnostics/report` | Shareable redacted report plus permission explanation |
+| Docs | `GET` | `/`, `/console/`, `/docs`, `/openapi.yaml` | Embedded console, model console, Swagger UI, contract |
 
 ### 7.2 Model object
 
@@ -1937,7 +1979,10 @@ A `models[]` element from `GET /api/v1/models`:
 - `preload`: `absent` / `preloading` / `preloaded` / `unloading` (disk state).
 - `resident`: `stopped` / `starting` / `ready` / `busy` / `draining` / `stopping` (scheduler state).
 - `capabilities`: effective host-owned routes for the runtime cell currently selected for the host. `null` means script/native or unknown; `[]` explicitly disables host inference routes.
-- `loaded[]` lists resident instances (`model`, `state`, `endpoint`, `pid`, `loaded_at`, `capabilities`); `GET /api/v1/ws` uses the same enriched view.
+- `loaded[]` lists resident instances (`model`, `state`, `endpoint`, `pid`, `loaded_at`, `capabilities`, `vram_bytes`, `output_tokens_per_second`, `active_requests`); `GET /api/v1/ws` uses the same enriched view.
+- `access`: `{source_type, scope, allowed_methods[], restriction_reason?}`. `source_type` is `vendor` or `third_party`; `scope` is `vendor_only` or `third_party`; `allowed_methods` lists callable capabilities. A vendor-only model rejects gateway calls even when the caller knows its id (`403 model_restricted`), and a disallowed capability returns `403 method_restricted`. Both `GET /api/v1/models` and gateway `/v1/models` expose this metadata.
+- `adaptation`: `{runtime, runtime_keys[]?, min_version, download_bytes, temp_space_bytes, startup_peak_vram_bytes, startup_peak_ram_bytes, sources{}}`. `sources` tags each value as `measured`, `declared`, `estimated`, or `unknown`; unknown values stay zero instead of being invented. `download_bytes` is measured from cached bundle/weights/runtime bytes, declarations come from the manifest `adaptation` block, and staging space falls back to an estimate of the download size.
+- `availability`: `{state, reason?, message?, devices[]?}` where `state` is `compatible`, `incompatible` (no matching runtime or not servable), `resource_unavailable` (temporarily insufficient GPU/RAM), or `unknown` (not cached or metadata unavailable). The same `model` key carries per-version metadata, so `namespace/model:1.0.0` and `:2.0.0` appear as separate rows with their own access/adaptation/availability.
 
 ### 7.3 preload
 
@@ -2031,22 +2076,43 @@ POST /api/v1/models/clean
 
 Model startup parameters use the same `model` key: `GET /api/v1/models/options?model=...` returns `{model, host, default_host, public_host, port, restart_required, options[]}`; `PUT /api/v1/models/options` takes `{model, host?, port?, options{}}` and returns the saved document; `DELETE /api/v1/models/options?model=...` resets to the bundle/server defaults. Saving while the model is resident does not change the running process; unload and start it again.
 
-### 7.6 Jobs
+### 7.6 Model policy, warm, and release
+
+Policy and lifecycle operations require a **full versioned id** (`namespace/model:version`); a versionless id returns `400`.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/v1/models/policy?model=<id>` | Read one version's policy view; without `model`, list all persisted policies and controlled residents |
+| `PUT` | `/api/v1/models/policy` | `{"model":"<full id>","policy":"on_demand"|"resident"}`; persists per full version |
+| `POST` | `/api/v1/models/warm` | `{"model":"<full id>"}`; returns `202` + `job_id` while warming, `200` when already ready |
+| `POST` | `/api/v1/models/release` | `{"model":"<full id>"}`; stops the resident process, keeping cached files and policy |
+
+- Policy views include `policy`, `policy_persisted` (true: policies survive a daemon restart), `resident_persisted` (false: resident processes do not survive a restart; call `warm` again), `state`, `preload`, `devices`, `active_requests`, `can_stop`/`stop_blocked_reason`, `estimated_occupancy` (`gpu_count`, estimated/declared VRAM and RAM, `vram_headroom_mib`), and `affected_models[]` (other controlled models with their resident state/policy/requests/protected flag).
+- `resident` policy protects the model from idle/preemptive eviction; it does not start the process. `on_demand` is the default.
+- `warm` starts a `warm` job. When the job reaches `done`, the model is resident and ready (`resident=ready`). If placement cannot be satisfied the request returns `409` with `code=no_placement`, `reason` (`resource_exhausted` or `no_compatible_runtime`), `model`, and `affected_models[]` so callers can see what occupies the host.
+- `release` refuses while requests hold leases (`409 active_requests`) or serve-host background work is running (`409 background_busy`); otherwise it stops the process and returns `{model, released, resident, preload, files_retained}`, leaving disk assets, preload state, and saved policy untouched.
+- Policy actions that start work return a job id; long operations are always observable through `/api/v1/jobs/{id}` and `/api/v1/jobs/{id}/events`.
+
+### 7.7 Jobs
 
 Job handles from `POST .../preload`, app install/prepare/setup:
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/v1/jobs/{id}` | `{id, type, model?, app?, state, error?, started_at?, events[]}` |
+| `GET` | `/api/v1/jobs?state=&type=&model=&app=&limit=50&offset=0` | Filtered, paginated job list with `total`, `retention_seconds`, and `capabilities` |
+| `GET` | `/api/v1/jobs/{id}` | Full job snapshot with progress and events |
 | `GET` | `/api/v1/jobs/{id}/events` | SSE, `event: progress` + JSON payload, then `event: done` + `{}` |
 | `POST` | `/api/v1/jobs/{id}/cancel` | Cancel; returns `{job_id, state}`; `409` when it cannot be cancelled |
+| `POST` | `/api/v1/jobs/{id}/retry` | `202` with a replacement job, or `200` with `reused=true`/`complete=true` |
 
-- `type`: `preload` / `app-install` / `app-prepare` / `app-setup`.
+- `type`: `preload` / `app-install` / `app-prepare` / `app-setup` / `warm`.
 - `model` is present on model jobs (the external model id); `app` is present on app jobs.
 - `state`: `running` / `done` / `failed` / `canceled`.
-- Each `events[]` item is `{time, phase, message}`; progress text names the model id (never an internal bundle ref) and also streams over `/api/v1/ws`.
+- Job fields: `phase`, `error_code` (`canceled`, `timeout`, `resource_exhausted`, `incompatible`, `network_error`, `not_found`, `job_failed`), `retryable`, `started_at`/`updated_at`/`finished_at`, `completed_bytes`, `total_bytes`/`percent` (both `null` when the expected size is unknown—progress is never invented), `files_done`/`files_total`, `speed_bps`, `source` (the actual download source), and capability flags `pause_supported` (false), `resume_supported` (true; resume/retry reuses the downloaded partial files), `shared_cancel_supported` (true; one cancel stops the job for all SSE/WebSocket subscribers).
+- Each `events[]` item is `{time, phase, message?, completed_bytes, total_bytes?, percent?, files_done?, files_total?, speed_bps?, source?}`; progress text names the model id (never an internal bundle ref) and also streams over `/api/v1/ws`.
+- Finished jobs remain listed for `retention_seconds` (default 24 h); running jobs are never pruned. Reloading the browser or reconnecting a job stream finds the job through `GET /api/v1/jobs`; a disconnect or restart can retry a failed/canceled job through `/retry`, which returns the already-running job for the same target instead of duplicating a download.
 
-### 7.7 Settings
+### 7.8 Settings
 
 `GET /api/v1/settings` returns the single typed settings document:
 
@@ -2093,10 +2159,10 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 - `flashhub.license_code`: persists a runtime License override in `$FLASHCLI_HOME/flashserver/settings.json` (mode 0600) and immediately re-reports the device to FlashHub asynchronously; the PATCH does not wait for the upload, and a failed report is retried up to 3 times with exponential backoff (see `device_identity_spec.md`). It takes precedence over the daemon config and `FLASHCLI_LICENSE_CODE`; an empty string clears the report code and shadows those fallback values. `GET /api/v1/settings` returns only `flashhub.license_code_set` and `flashhub.license_code_masked`; the full code is available only through the loopback-only `GET /api/v1/device-info` diagnostics payload.
 - Other scheduler/server fields are read-only and require editing the daemon config plus a restart. Unknown sections or non-writable fields return `400`.
 
-### 7.8 System, devices, scheduling, and storage
+### 7.9 System, devices, scheduling, and storage
 
 - `GET /api/v1/version`: `{version}` of the running daemon.
-- `GET /api/v1/system`: `version`, protocol/runtime ABI versions, OS/arch, WSL flag, auth/autostart, host/kernel/driver, NVIDIA CUDA/SM/torch index, AMD ROCm/gfx/runtime tag, or Intel accel/runtime capabilities, start time, uptime, loaded count, `gpu[]` inventory, and CPU/RAM counters.
+- `GET /api/v1/system`: `version`, protocol/runtime ABI versions, OS/arch, WSL flag, auth/autostart, host/kernel/driver, NVIDIA CUDA/SM/torch index, AMD ROCm/gfx/runtime tag, or Intel accel/runtime capabilities, start time, uptime, loaded count, `gpu[]` inventory, CPU/RAM counters, and `disk` (`path`, `total_bytes`, `used_bytes`, `free_bytes`, `used_pct`) for the data-home filesystem.
 - `GET /api/v1/gpu`: GPU devices plus CUDA processes.
 - `GET /api/v1/gpu/history?seconds=300` and `GET /api/v1/system/history?seconds=300`: recent telemetry samples (`seconds` 10–900; `system/history` is the GPU+CPU alias).
 - `GET /api/v1/resources`: scheduler admission view (`gpu[]`, `loaded[]`, counts).
@@ -2111,7 +2177,7 @@ Job handles from `POST .../preload`, app install/prepare/setup:
   "resident": [],
   "queue": [],
   "reservations": [
-    {"model": "...", "state": "ready", "devices": ["cuda:0"], "active_requests": 0, "started_at": "...", "last_used": "..."}
+    {"model": "...", "state": "ready", "devices": ["cuda:0"], "active_requests": 0, "vram_bytes": 1073741824, "output_tokens_per_second": 42.5, "started_at": "...", "last_used": "..."}
   ],
   "active_leases": 0,
   "waiters": 0,
@@ -2126,13 +2192,13 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 - `GET /api/v1/storage`: `areas[]`, each `{name, path, bytes, rollup}`; areas are `bundles`, `models`, `runtimes`, `cache`. `stale_models` and `runtime_cache` are informational rollups (`rollup: true`) whose bytes are already inside the other areas (`runtime_cache` is part of `models`), so do not add them to the total.
 - `POST /api/v1/storage/clean`: `{"targets":["cache"]}` (or `{"targets":["stale_models"]}`); returns `{freed_bytes, targets}`. `cache` removes the download cache, base Python, uv tools, and cached model data from another device or unidentifiable legacy markers; `stale_models` removes only that model data. Assets still referenced by the current device are kept; derived runtime caches are never removed by shared cache clean. `runtimes`/`all` are rejected with `400`: remove current model bundles/weights/runtimes/runtime caches per model id via `/api/v1/models/clean` (CLI: `flashcli bundle clean`). The CLI `flashcli cache clean` removes only `cache`/`python`/`tools` and deliberately leaves `stale_models` to the daemon/API.
 
-### 7.9 Logs and WebSocket
+### 7.10 Logs and WebSocket
 
 - `GET /api/v1/logs?kind=server|model&model=<model>&lines=200&since=<unix>`: returns `{kind, model?, lines[]}`, oldest first; `kind` defaults to `server`, `model` is required when `kind=model`, and `lines` is 1–2000.
 - `GET /api/v1/logs/download?kind=server|model&model=<model>`: plain-text attachment.
 - `GET /api/v1/ws`: WebSocket; sends `hello`, then a `system` snapshot about every 2 seconds, model snapshots about every 2 seconds (cached), storage snapshots about every 60 seconds, `job` progress messages, mirror state, and streamed log lines. The `models` snapshot uses the same enriched view as `GET /api/v1/models`. With a token, pass `?token=`.
 
-### 7.10 Catalog and apps
+### 7.11 Catalog and apps
 
 - `GET /api/v1/catalog?q=&tag=&sort=updated|downloads&page=1&page_size=20`: `{repos[], total, page, page_size, organization_id}`. flashserver applies its internal device filter; an unbound device gets an empty list (no public fallback).
 - `GET /api/v1/catalog/tags`: `{tags:[{id,name,name_cn}]}`.
@@ -2145,7 +2211,32 @@ Job handles from `POST .../preload`, app install/prepare/setup:
 - `DELETE /api/v1/apps/{name}[?purge_models=1]` uninstalls the app state; model caches are kept unless `purge_models=1`.
 - Application detail/status `local` payloads expose `models[].model` only; the registry-stored bundle ref is internal. The catalog list's `model_bundles` entries are FlashHub hints (bundle refs), not executable model ids. Inference always goes through `/v1`; there is no app-level model start/stop.
 
-### 7.11 Management examples
+### 7.12 Metrics and request analytics
+
+flashserver records every gateway request (`/v1/*`) in a local SQLite database at `$FLASHCLI_HOME/flashserver/analytics.db`. Recording happens after the response completes and never blocks or fails inference; if the store cannot be opened, analytics are disabled for the process and the gateway keeps serving. Each record stores app, model, category, endpoint, method, status, error, stream flag, input/output/total tokens, TTFT, duration, output tokens/sec, and request phase timing (`queue_ms`, `load_ms`, `prefill_ms`, `decode_ms`, `cold_start`, `model_switched`, `device`, `end_reason`). Token counts come from the response `usage` object (OpenAI, Anthropic, Responses, and bundle-reported `prompt_tokens`/`completion_tokens`) when present; otherwise output tokens are estimated from the returned content. TTFT is the time to the first response byte (JSON body or first streamed SSE event). Streaming responses are parsed incrementally without buffering the whole stream; non-streaming JSON bodies are buffered up to 4 MiB for usage extraction.
+
+- Attribution: the `X-Flashcli-App` request header names the app; when absent the User-Agent product token is used, else `unknown`.
+- Category: inferred from the route (chat→`qa`, embeddings→`embedding`, speech synthesis→`tts`, transcriptions→`asr`, images→`image`, video→`video`, OCR→`ocr`, translation→`translation`, music→`music`, moderation→`moderation`, realtime→`realtime`, others→`other`); chat requests whose prompt contains code markers are `coding`. `X-Flashcli-Category: <category>` overrides it.
+- Time range (timeseries/apps/categories/requests): `range=today` (default; local midnight to now) or `1h`/`6h`/`24h`/`7d`/`30d`/`all`; or explicit `from`/`to` in RFC3339, `YYYY-MM-DD`/`YYYY-MM-DDTHH:MM[:SS]`, or unix seconds/milliseconds. Invalid ranges and `to < from` return `400`.
+- `GET /api/v1/metrics/summary`: `{total_input_tokens,total_output_tokens, total_tokens,today_requests,today_success_requests,today_error_requests, today_input_tokens,today_output_tokens,today_total_tokens,today_avg_ttft_ms, today_latest_ttft_ms,today_avg_output_tokens_per_second, today_latest_output_tokens_per_second}`. `total_*` covers all records since first run; `today_*` covers the current local day, where `latest` is the most recent request with a non-zero value.
+- `GET /api/v1/metrics/timeseries?range=|from=&to=&interval=`: `{from,to,range, interval,points:[{time,requests,input_tokens,output_tokens,total_tokens, avg_ttft_ms,output_tokens_per_second}]}`. `interval` is `minute`, `hour`, or `day` (auto-selected when omitted); buckets are aligned in local time, zero-filled, and capped at 5000.
+- `GET /api/v1/metrics/apps?range=|from=&to=`: `{from,to,range, today_total_tokens,total_requests,total_tokens,apps:[{app,requests, input_tokens,output_tokens,total_tokens,request_share,token_share,share}]}`.
+- `GET /api/v1/metrics/categories?range=|from=&to=`: `{from,to,range, total_requests,total_tokens,categories:[{category,requests,tasks, input_tokens,output_tokens,total_tokens,request_share,token_share,share}]}` (`tasks` is an alias of `requests`).
+- `GET /api/v1/metrics/outcomes?range=|from=&to=`: `{from,to,range,total_requests, avg_duration_ms,outcomes:[{outcome,label,requests,share,avg_duration_ms}]}`. Outcomes are always returned in the order `success` (成功), `rejected` (未采用, submission failed before reaching a model), `no_response` (未回传, submitted but no response came back), `failed` (失败, downstream returned a failure). `range` defaults to `today`.
+- `GET /api/v1/requests?range=|from=&to=&app=&model=&category=&status=&request_id=&limit=50&offset=0`: `{total,limit,offset,from?,to?,requests:[{id,request_id,time,app,model, category,endpoint,method,status,outcome,error,stream,input_tokens, output_tokens,total_tokens,ttft_ms,duration_ms,output_tokens_per_second, queue_ms,load_ms,prefill_ms,decode_ms,cold_start,model_switched,device, end_reason}]}`, newest first. `limit` is 1–500; `status` is `success`, `error`, or an HTTP status code; `request_id` correlates with the gateway `X-Request-Id` response header.
+- `GET /api/v1/requests/{id}` returns one record by correlated `request_id` (`404` when unknown). Phase timings: `queue_ms` is scheduler admission/eviction wait (`0` when admitted immediately); `load_ms` is cold-start/model-switch startup wait (`0` on a warm resident); `prefill_ms` is the time to the first output token and `decode_ms` is generation time after it. Overlap is possible (`queue_ms + load_ms` both occur on a cold start that waited for placement); both `prefill_ms` and `decode_ms` are `null` when the attempt ended before the phase (rejected, client closed, no response, upstream failure), and `0` is a real measurement rather than missing data. `end_reason` is `completed`, `rejected`, `client_closed`, `upstream_error`, `upstream_timeout`, or `no_response`; `device` is the runtime device (for example `cuda:0`).
+- Running-model fields: `GET /api/v1/models` (`loaded[]`), `GET /api/v1/scheduler` (`resident[]`, `reservations[]`), and the WebSocket `models` snapshot include `vram_bytes` (per-PID sum from the GPU process table, cached ~2 s), `output_tokens_per_second` (recent analytics average), and `active_requests`.
+
+### 7.13 Diagnostics and logs
+
+Structured diagnostics are a bounded in-memory ring (newest first) written by the gateway, catalog resolver, scheduler/policy actions, and job lifecycle.
+
+- `GET /api/v1/diagnostics/events?request_id=&job_id=&model=&kind=&event=&level=&since=&limit=100&offset=0`: `{events:[{id,time,level,kind,event,request_id?,job_id?,model?,message,details?}], total, limit, offset}`. `kind` is `catalog`, `resource`, `inference`, `permission`, `job`, or `server`; `level` is `debug`/`info`/`warning`/`error`; `since` accepts unix seconds or RFC3339. `limit` is 1–500; invalid filters return `400`.
+- Traced failure categories include catalog lookup failures/timeouts (`catalog_timeout`, `catalog_unavailable`), resource shortages (`resource_shortage` with reason/model), inference failures/timeouts (`inference_failed`, `inference_timeout`, with upstream status and phase), permission denials (`permission_denied` for `model_restricted` / `method_restricted`), and job failures (`job_failed`, `job_canceled`, `job_done`).
+- `GET /api/v1/diagnostics/report` accepts the same filters (capped at 200 events) and returns `{generated_at, server, permissions, counts, total_events, events, jobs, redaction}`. `permissions` explains whether token authentication is enabled, which headers are accepted, gateway vs management access, and the loopback-only routes; `redaction` states that credentials, conversation/request/response bodies, user/home paths, and device unique identifiers are excluded or redacted.
+- Both endpoints are redacted at write time: `Authorization`/`Bearer`, tokens, API keys, cookies, device ids/UUIDs and serials, conversation body fields (`content`, `prompt`, `messages`, `input`, `output`, `body`, ...) are replaced with `***`, and user paths become `<path>`. The report never includes raw server logs, so sharing it does not leak conversation text. Both endpoints follow the same token policy as other `/api/v1/*` routes; event filtering by `request_id` uses the gateway `X-Request-Id` header.
+
+### 7.14 Management examples
 
 ```bash
 # preload
@@ -2183,6 +2274,8 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 400 | `model_not_servable` | Bundle has no serve entry or its serve mode is not a Python engine |
 | 400 | `null` | Unparsable body (`param` is also `null`; no code is invented) |
 | 400 | `invalid_multipart` | Invalid multipart body |
+| 403 | `model_restricted` | Model is restricted to vendor-only use (`permission_error`) |
+| 403 | `method_restricted` | Capability/method is not allowed for this model (`permission_error`) |
 | 404 | `model_not_found` | Model unavailable |
 | 404 | `not_found` | Unknown reserved path |
 | 405 | `method_not_allowed` | Wrong method on a standard path |

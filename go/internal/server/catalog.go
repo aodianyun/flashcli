@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ func (s *Server) catalogRepos(w http.ResponseWriter, r *http.Request) {
 	repos, total, orgID, err := s.Catalog.ListModels(r.Context(), s.deviceQueryID(r.Context()),
 		q.Get("q"), tagID, q.Get("sort"), page, pageSize)
 	if err != nil {
+		s.recordCatalogDiagnostic(r, "list_models", "", err)
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
@@ -59,6 +61,7 @@ func (s *Server) catalogTags(w http.ResponseWriter, r *http.Request) {
 	}
 	tags, err := s.Catalog.ListTags(r.Context())
 	if err != nil {
+		s.recordCatalogDiagnostic(r, "list_tags", "", err)
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
@@ -82,6 +85,7 @@ func (s *Server) catalogModel(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	repo, err := s.Catalog.GetModel(r.Context(), namespace, model, q.Get("version"), q.Get("repo"), s.deviceQueryID(r.Context()))
 	if err != nil {
+		s.recordCatalogDiagnostic(r, "get_model", namespace+"/"+model, err)
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
@@ -96,5 +100,34 @@ func (s *Server) catalogModel(w http.ResponseWriter, r *http.Request) {
 		"repo":     repo,
 		"versions": versions,
 		"total":    len(versions),
+	})
+}
+
+func catalogTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline")
+}
+
+func (s *Server) recordCatalogDiagnostic(r *http.Request, operation, model string, err error) {
+	event := "catalog_error"
+	message := ""
+	if err != nil {
+		message = err.Error()
+		if catalogTimeout(err) {
+			event = "catalog_timeout"
+		} else if strings.Contains(strings.ToLower(message), "http 404") {
+			event = "model_not_found"
+		}
+	}
+	s.recordDiagnostic(DiagnosticEvent{
+		Level: "error", Kind: "catalog", Event: event,
+		RequestID: requestIDFromHeader(r), Model: model, Message: message,
+		Details: map[string]any{"operation": operation},
 	})
 }

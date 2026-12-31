@@ -169,7 +169,7 @@ func (s *Server) cachedModelsSnapshot(ctx context.Context) (map[string]any, time
 	if err != nil {
 		return nil, time.Time{}
 	}
-	data := map[string]any{"models": s.modelViews(ctx, models), "loaded": s.loaded()}
+	data := map[string]any{"models": s.modelViews(ctx, models), "loaded": s.loadedWithStats(ctx)}
 	c.models = data
 	c.modelsAt = time.Now()
 	return data, c.modelsAt

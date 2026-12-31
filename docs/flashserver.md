@@ -21,10 +21,10 @@ flowchart LR
 
 - **One service, many models** — loads and unloads cached bundles on demand; admission is bounded by free accelerator memory (dedicated VRAM or the shared host pool on unified-memory SoCs) and an optional slot limit.
 - **OpenAI/Anthropic gateway** — standard routes are capability-gated; bundles can also expose custom `/v1/*` routes through `register_routes`.
-- **Local console + HTTP API** — embedded UI at `http://localhost:8790/`(overview, models, scheduler, chat test, logs, about), a Swagger UI API reference at `/docs` rendered from `/openapi.yaml`, live state over `/api/v1/ws`.
+- **Local console + HTTP API** — embedded UI at `http://localhost:8790/`(overview, models, scheduler, chat test, logs, about), the model console at `/console/`, a Swagger UI API reference at `/docs` rendered from `/openapi.yaml`, live state over `/api/v1/ws`.
 - **Desktop client** — Windows and Linux packages with overview, model management, logs, and settings.
 - **Linux and Windows** — a systemd unit and shared control agent on Linux; native Windows processes (current-user Agent + HKCU logon wrapper) or the optional Windows + WSL flavor with a `flashserver_ubuntu` distro, Agent, and `flashserver-wsl` logon task.
-- **Local-first** — no remote mode; authentication is off by default and can be enabled with `--token`.
+- **Local-first** — no remote mode; authentication is off by default and can be enabled with `--token` (static token) or `--management-auth` (login sessions on `/api/v1/*`).
 
 ## Quick start
 

@@ -176,6 +176,12 @@ func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version 
 		}
 	}
 	if s.Catalog == nil {
+		s.recordDiagnostic(DiagnosticEvent{
+			Level: "error", Kind: "catalog", Event: "catalog_unavailable",
+			RequestID: schedulerRequestID(ctx), Model: requested,
+			Message: "FlashHub catalog is not configured",
+			Details: map[string]any{"operation": "resolve_model"},
+		})
 		return ResolvedModel{}, &gatewayFailure{Status: http.StatusServiceUnavailable, Code: "catalog_unavailable", Type: "server_error",
 			Message: "FlashHub catalog is not configured", Ref: requested, Retry: 5}
 	}
@@ -208,10 +214,20 @@ func (s *Server) resolveModelWith(ctx context.Context, requested, repo, version 
 		}
 		status := http.StatusServiceUnavailable
 		code := "catalog_unavailable"
+		event := "catalog_unavailable"
 		if strings.Contains(err.Error(), "HTTP 404") {
 			status = http.StatusNotFound
 			code = "model_not_found"
+			event = "model_not_found"
+		} else if catalogTimeout(err) {
+			event = "catalog_timeout"
 		}
+		s.recordDiagnostic(DiagnosticEvent{
+			Level: "error", Kind: "catalog", Event: event,
+			RequestID: schedulerRequestID(ctx), Model: requested,
+			Message: err.Error(),
+			Details: map[string]any{"operation": "resolve_model", "http_status": status, "code": code},
+		})
 		return ResolvedModel{}, &gatewayFailure{Status: status, Code: code, Type: "invalid_request_error",
 			Message: err.Error(), Ref: requested, Retry: 5}
 	}

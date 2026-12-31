@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/aodianyun/flashcli/go/internal/modelview"
 	"log"
 	"net"
 	"net/http"
@@ -16,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/aodianyun/flashcli/go/internal/modelview"
 
 	"github.com/aodianyun/flashcli/go/internal/apps"
 	"github.com/aodianyun/flashcli/go/internal/cpustat"
@@ -60,6 +61,15 @@ func (d defaultSource) Storage(ctx context.Context) ([]host.Area, error) {
 type Server struct {
 	Addr  string
 	Token string
+	// ManagementAuth requires a login session token (POST /api/v1/auth/login)
+	// on every /api/v1/* route except login. It is off by default and enabled
+	// by --management-auth / management_auth; a missing or invalid token then
+	// returns 403. The /v1/* AI gateway is not affected.
+	ManagementAuth bool
+	// AuthPath overrides the account database (default
+	// $FLASHCLI_HOME/flashserver/auth.db).
+	AuthPath  string
+	authState authState
 	// LicenseCode is the optional FlashHub license code sent with the device
 	// report. It binds this device to the license's runtime group. Empty falls
 	// back to FLASHCLI_LICENSE_CODE. The full value is only exposed by the
@@ -127,6 +137,14 @@ type Server struct {
 	// Preload persists explicit disk-preload intent across restarts.
 	Preload *preloadStore
 
+	// Policies persists per-version warm/resident scheduling policy.
+	policyMu sync.Mutex
+	Policies *modelPolicyStore
+
+	// Diagnostics is the in-memory structured event ring for /api/v1/diagnostics.
+	diagMu    sync.Mutex
+	diagStore *diagnosticStore
+
 	// DeviceID optionally overrides the persistent internal FlashHub device id.
 	// It is never exposed by the public API.
 	DeviceID string
@@ -165,6 +183,19 @@ type Server struct {
 	wsMu      sync.Mutex
 	wsClients map[*wsClient]struct{}
 	wsSnap    wsSnapshotCache
+
+	// Request/token analytics (single-machine SQLite store).
+	AnalyticsPath     string
+	analyticsMu       sync.Mutex
+	analyticsDB       *analyticsStore
+	analyticsDisabled bool
+	analyticsErrOnce  sync.Once
+
+	// GPUProcesses optionally overrides the GPU process probe (tests).
+	GPUProcesses func(context.Context) ([]gpu.Process, error)
+	procMu       sync.Mutex
+	procAt       time.Time
+	procCache    []gpu.Process
 }
 
 // New creates a server with the default local configuration.
@@ -273,6 +304,7 @@ func (s *Server) buildScheduler() {
 		Inventory:             s.inventory,
 		Inspect:               s.inspectBundleCached,
 		Notify:                s.residentEvent,
+		Protected:             s.policies().isProtectedRef,
 	})
 	if s.idleStopOverride {
 		// NewScheduler maps the zero value to the 600 s default; a stored 0
@@ -286,6 +318,25 @@ func (s *Server) residentEvent(event string, data map[string]any) {
 		return
 	}
 	serverLogf("resident %s %v", event, data)
+	level := "info"
+	kind := "scheduler"
+	switch event {
+	case "resident_start_failed", "resident_start_timeout", "resident_cycle_timeout", "resident_stop_timeout":
+		level, kind = "error", "resource"
+	case "resident_stopped":
+		level, kind = "info", "scheduler"
+	}
+	model := ""
+	if data != nil {
+		if m, ok := data["model"].(string); ok {
+			model = m
+		}
+	}
+	s.recordDiagnostic(DiagnosticEvent{
+		Level: level, Kind: kind, Event: event, Model: model,
+		Message: "scheduler event: " + event,
+		Details: map[string]any{"data": data},
+	})
 	s.invalidateWSSnapshots()
 	s.broadcastWS(map[string]any{"type": "resident", "event": event, "data": data})
 }
@@ -300,6 +351,8 @@ func (s *Server) startTimeout() time.Duration {
 }
 
 func (s *Server) Handler() http.Handler {
+	s.bindPolicyProtection()
+	s.bindJobDiagnostics()
 	mux := http.NewServeMux()
 	// Unauthenticated service endpoints.
 	mux.HandleFunc("GET /health", s.health)
@@ -311,12 +364,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/models", s.gatewayModels)
 	mux.HandleFunc("GET /v1/models/{id...}", s.gatewayModel)
 	for path, route := range gatewayJSONRoutes {
-		mux.HandleFunc("POST "+path, s.gatewayJSONHandler(route.Capability, route.Upstream))
+		mux.HandleFunc("POST "+path, s.withAnalytics(s.gatewayJSONHandler(route.Capability, route.Upstream)))
 	}
 	for path, route := range gatewayMultipartRoutes {
-		mux.HandleFunc("POST "+path, s.gatewayMultipartHandler(route.Capability, route.Upstream))
+		mux.HandleFunc("POST "+path, s.withAnalytics(s.gatewayMultipartHandler(route.Capability, route.Upstream)))
 	}
-	mux.HandleFunc("GET /v1/realtime", s.serveRealtime)
+	mux.HandleFunc("GET /v1/realtime", s.withAnalytics(s.serveRealtime))
 	// Standard response job routes, selected with ?model= like video jobs.
 	mux.HandleFunc("GET /v1/responses/{id}", s.gatewayResponse)
 	mux.HandleFunc("DELETE /v1/responses/{id}", s.gatewayResponse)
@@ -331,7 +384,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	// Custom bundle-owned routes. ServeMux prefers the more specific host
 	// routes above; only undefined /v1/* paths reach this handler.
-	mux.HandleFunc("/v1/", s.gatewayCustom)
+	mux.HandleFunc("/v1/", s.withAnalytics(s.gatewayCustom))
 
 	// Control plane: management API. Resident start/stop stays internal; these
 	// routes configure disk state, applications, telemetry, and jobs.
@@ -339,6 +392,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/system", s.system)
 	mux.HandleFunc("GET /api/v1/logs", s.logs)
 	mux.HandleFunc("GET /api/v1/logs/download", s.downloadLogs)
+	mux.HandleFunc("POST /api/v1/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/v1/auth/logout", s.authLogout)
+	mux.HandleFunc("GET /api/v1/auth/account", s.authAccount)
+	mux.HandleFunc("PUT /api/v1/auth/password", s.authChangePassword)
+	mux.HandleFunc("GET /api/v1/auth/logins", s.authLogins)
+	mux.HandleFunc("GET /api/v1/diagnostics/events", s.diagnosticEvents)
+	mux.HandleFunc("GET /api/v1/diagnostics/report", s.diagnosticReport)
 	mux.HandleFunc("GET /api/v1/models", s.models)
 	mux.HandleFunc("GET /api/v1/catalog", s.catalogRepos)
 	mux.HandleFunc("GET /api/v1/catalog/tags", s.catalogTags)
@@ -355,12 +415,25 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/gpu", s.gpuStatus)
 	mux.HandleFunc("GET /api/v1/gpu/history", s.gpuHistory)
 	mux.HandleFunc("GET /api/v1/system/history", s.gpuHistory)
+	mux.HandleFunc("GET /api/v1/metrics/summary", s.metricsSummary)
+	mux.HandleFunc("GET /api/v1/metrics/timeseries", s.metricsTimeseries)
+	mux.HandleFunc("GET /api/v1/metrics/apps", s.metricsApps)
+	mux.HandleFunc("GET /api/v1/metrics/categories", s.metricsCategories)
+	mux.HandleFunc("GET /api/v1/metrics/outcomes", s.metricsOutcomes)
+	mux.HandleFunc("GET /api/v1/requests", s.requestRecords)
+	mux.HandleFunc("GET /api/v1/requests/{id}", s.requestDetail)
 	mux.HandleFunc("GET /api/v1/ws", s.ws)
+	mux.HandleFunc("GET /api/v1/jobs", s.jobList)
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.job)
 	mux.HandleFunc("GET /api/v1/jobs/{id}/events", s.jobEvents)
 	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.cancelJob)
+	mux.HandleFunc("POST /api/v1/jobs/{id}/retry", s.retryJob)
 	mux.HandleFunc("POST /api/v1/models/preload", s.preloadModel)
 	mux.HandleFunc("POST /api/v1/models/unload", s.unloadModel)
+	mux.HandleFunc("GET /api/v1/models/policy", s.modelPolicy)
+	mux.HandleFunc("PUT /api/v1/models/policy", s.setModelPolicy)
+	mux.HandleFunc("POST /api/v1/models/warm", s.warmModel)
+	mux.HandleFunc("POST /api/v1/models/release", s.releaseModel)
 	mux.HandleFunc("GET /api/v1/models/options", s.getModelOptions)
 	mux.HandleFunc("PUT /api/v1/models/options", s.putModelOptions)
 	mux.HandleFunc("DELETE /api/v1/models/options", s.deleteModelOptions)
@@ -377,18 +450,28 @@ func (s *Server) Handler() http.Handler {
 
 	// Local console assets.
 	mux.HandleFunc("GET /ui/", s.ui)
+	mux.HandleFunc("GET /console/", s.console)
 	// Exact root only: a bare "GET /" is a subtree pattern and would swallow
 	// unknown paths (turning POST typos into 405 instead of 404).
 	mux.HandleFunc("GET /{$}", s.ui)
 	return s.logRequests(s.authorize(mux))
 }
 
+// authEnabled reports whether any API authentication (static token or login
+// sessions) is active.
+func (s *Server) authEnabled() bool {
+	return strings.TrimSpace(s.Token) != "" || s.ManagementAuth
+}
+
 func (s *Server) authorize(next http.Handler) http.Handler {
+	if s.ManagementAuth {
+		return s.authorizeSessions(next)
+	}
 	if s.Token == "" {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" || r.URL.Path == "/" || r.URL.Path == "/docs" || r.URL.Path == "/openapi.yaml" || strings.HasPrefix(r.URL.Path, "/ui/") {
+		if r.URL.Path == "/health" || r.URL.Path == "/" || r.URL.Path == "/docs" || r.URL.Path == "/openapi.yaml" || isUIAsset(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -403,6 +486,30 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+	})
+}
+
+// authorizeSessions enforces login sessions on the management API. /v1/* AI
+// routes keep the optional static --token check (401); service pages and
+// assets stay open.
+func (s *Server) authorizeSessions(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		switch {
+		case path == "/api/v1" || strings.HasPrefix(path, "/api/v1/"):
+			if !managementAuthExempt(r) && !s.checkManagementAuth(w, r) {
+				return
+			}
+		case path == "/v1" || strings.HasPrefix(path, "/v1/"):
+			if s.Token != "" {
+				token := r.Header.Get("Authorization")
+				if token != "Bearer "+s.Token && r.Header.Get("X-Flashcli-Token") != s.Token {
+					writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -518,6 +625,8 @@ func (s *Server) stop(ctx context.Context, srv *http.Server) {
 		log.Printf("shutdown: %d model process(es) stopped, %d failed, in %s",
 			stopped, failed, time.Since(t).Round(time.Millisecond))
 	}
+	s.closeAnalytics()
+	s.closeAuth()
 	log.Printf("shutdown: complete in %s", time.Since(started).Round(time.Millisecond))
 }
 
@@ -550,7 +659,7 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"models": s.modelViews(r.Context(), models),
-		"loaded": s.loaded(),
+		"loaded": s.loadedWithStats(r.Context()),
 	})
 }
 
@@ -562,7 +671,7 @@ func (s *Server) loaded() []InstanceInfo {
 }
 
 func (s *Server) resources(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"gpu": []any{}, "loaded": s.loaded()}
+	out := map[string]any{"gpu": []any{}, "loaded": s.loadedWithStats(r.Context())}
 	if s.Manager != nil {
 		loadedCount, maxLoaded := s.Manager.Slots()
 		out["loaded_count"] = loadedCount
@@ -589,7 +698,7 @@ func (s *Server) gpuStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"devices": devices, "processes": gpuProcesses(r.Context())})
+	writeJSON(w, http.StatusOK, map[string]any{"devices": devices, "processes": s.gpuProcesses(r.Context())})
 }
 
 func (s *Server) storage(w http.ResponseWriter, r *http.Request) {

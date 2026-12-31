@@ -62,17 +62,41 @@ http://127.0.0.1:8790/v1
 
 ### 1.1 鉴权
 
-默认关闭鉴权。配置 token 后，除以下路径外的所有请求都需要令牌：
+默认关闭鉴权：未启用 `--management-auth` 且未配置静态 `token` 时，能访问 `addr` 的任何人都可以调用全部 API；`addr` 绑定 `0.0.0.0` 时也包括局域网内的其他设备。
 
-```http
-Authorization: Bearer <token>
-```
+守护进程以 `--management-auth`（配置项 `management_auth: true`）启动时，**管理 API（`/api/v1/*`）** 需要登录会话。桌面客户端尚不支持登录，因此无法使用开启该选项的服务。系统只有一个账号，保存在 SQLite `$FLASHCLI_HOME/flashserver/auth.db` 中；首次登录为 `admin` / `888888`。不能新增或删除账号，只能修改密码。
 
-或：
+1. 调用 `POST /api/v1/auth/login` 登录，密码字段传 `md5(密码)` 的 32 位十六进制字符串（不传明文）：
 
-```http
-X-Flashcli-Token: <token>
-```
+   ```bash
+   curl -X POST http://127.0.0.1:8790/api/v1/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"username":"admin","password":"21218cca77804d2ba1922c33e0151105"}'
+   # {"token":"<token>","token_type":"Bearer","expires_at":"...","expires_in":86400,"username":"admin"}
+   ```
+
+2. 其他 `/api/v1/*` 调用都携带该令牌：
+
+   ```http
+   Authorization: Bearer <token>
+   ```
+
+或 `X-Flashcli-Token: <token>`。仅 `/api/v1/ws` WebSocket 握手允许浏览器使用 `?token=<token>`。
+
+- 令牌有效期 24 小时。缺少令牌返回 `403 auth_required`；令牌无效、已注销或已过期返回 `403 invalid_token`。本地 loopback 调用方同样适用。
+- 服务端保存的是客户端 md5 摘要加随机盐后的 PBKDF2-SHA256 哈希，会话令牌只保存 SHA-256 哈希。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/api/v1/auth/login` | `{username, password: md5hex}` → `{token, token_type, expires_at, expires_in, username}`；`400 invalid_password_format`、`401 invalid_credentials` |
+| `POST` | `/api/v1/auth/logout` | 注销当前令牌 |
+| `GET` | `/api/v1/auth/account` | `{username, created_at, password_changed_at?, default_password}` |
+| `PUT` | `/api/v1/auth/password` | `{old_password: md5hex, new_password: md5hex}`；注销其他所有会话；旧密码错误返回 `400 invalid_old_password` |
+| `GET` | `/api/v1/auth/logins?limit=50&offset=0` | 登录记录（最新优先）：`{id, time, username, success, reason?, remote_addr, user_agent, expires_at?}` |
+
+每次登录尝试（成功或失败）都会记录时间、对端地址和 User-Agent。
+
+**AI 网关（`/v1/*`）** 不需要登录会话。如果守护进程配置了静态 `token`，`/v1/*` 需要以 `Authorization: Bearer <token>` 或 `X-Flashcli-Token` 携带它（否则 `401`）；该静态 token 在 `/api/v1/*` 上同样有效。
 
 免鉴权路径：
 
@@ -81,12 +105,10 @@ X-Flashcli-Token: <token>
 /
 /docs
 /ui/*
+/console/*
 /openapi.yaml
+POST /api/v1/auth/login
 ```
-
-管理 WebSocket `/api/v1/ws` 在浏览器无法设置请求头时，可用 `?token=<token>`。
-
-当 `addr` 绑定到 `0.0.0.0` 时，局域网内其他设备可以访问 API；除非配置了 token，否则无需鉴权。
 
 ---
 
@@ -184,7 +206,7 @@ curl 'http://127.0.0.1:8790/v1/video/erase?model=zibojia/minimax-remover' \
 
 | 请求头 | 方向 | 说明 |
 |---|---|---|
-| `Authorization: Bearer <token>` | 请求 | 网关/管理 API 鉴权 |
+| `Authorization: Bearer <token>` | 请求 | 管理 API 会话令牌，或网关静态 token |
 | `X-Flashcli-Token: <token>` | 请求 | 另一种令牌写法 |
 | `X-Flashcli-Repo: <owner/name>` | 请求 | 当 `namespace/model` 有多个发布时固定仓库 |
 | `X-Flashcli-Version: <version>` | 请求 | 固定版本 |
@@ -1851,7 +1873,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 
 ## 7. 管理 API `/api/v1`
 
-管理 API 用于缓存模型、磁盘 preload/unload、任务、应用、遥测、日志和设置。推理**不要**走这里。
+管理 API 用于缓存模型、磁盘 preload/unload、任务、应用、遥测、日志和设置。推理**不要**走这里。启用 `--management-auth` 后，除 `POST /api/v1/auth/login` 外，所有路由都需要会话令牌（见 §1.1），否则返回 `403`。
 
 ### 7.1 路由总表
 
@@ -1859,16 +1881,27 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 |---|---|---|---|
 | 健康/版本 | `GET` | `/health` | 存活探针；返回 `{status:"ok", version:"..."}`；免鉴权 |
 | 健康/版本 | `GET` | `/api/v1/version` | 守护进程版本 |
+| 鉴权 | `POST` | `/api/v1/auth/login` | 以 md5 密码登录，返回 24 小时令牌（无需令牌） |
+| 鉴权 | `POST` | `/api/v1/auth/logout` | 注销当前令牌 |
+| 鉴权 | `GET` | `/api/v1/auth/account` | 唯一账号信息 |
+| 鉴权 | `PUT` | `/api/v1/auth/password` | 修改密码（md5 旧/新密码） |
+| 鉴权 | `GET` | `/api/v1/auth/logins` | 登录记录 |
 | 模型 | `GET` | `/api/v1/models` | 缓存模型与 resident 实例；返回 `{models:[...], loaded:[...]}` |
 | 模型 | `POST` | `/api/v1/models/preload` | 异步下载 bundle/权重，准备运行时和派生运行时缓存目录；已 preloaded 返回 `200`，否则返回 `202` + job |
 | 模型 | `POST` | `/api/v1/models/unload` | 停止 resident 并删除磁盘资产；同步返回 |
 | 模型 | `POST` | `/api/v1/models/clean` | 多模型清理（含派生运行时缓存 `parts`）；resident/preloading/busy 跳过 |
+| 模型策略 | `GET` | `/api/v1/models/policy?model=...` | 预热/resident 策略、resident 状态、预估占用与受影响模型（需完整版本） |
+| 模型策略 | `PUT` | `/api/v1/models/policy` | 按完整模型版本持久化 `on_demand`/`resident` 策略 |
+| 模型策略 | `POST` | `/api/v1/models/warm` | 预热模型到 resident ready（`202` + `job_id`，已就绪返回 `200`）；资源不足返回 `409` + 原因/受影响模型 |
+| 模型策略 | `POST` | `/api/v1/models/release` | 安全停止 resident 模型，保留文件与策略；有活跃请求或后台任务时 `409` |
 | 模型参数 | `GET` | `/api/v1/models/options?model=...` | 读取 `serve_options` 与已保存 host/port |
 | 模型参数 | `PUT` | `/api/v1/models/options` | 保存启动参数 |
 | 模型参数 | `DELETE` | `/api/v1/models/options?model=...` | 重置为 bundle/server 默认 |
-| 任务 | `GET` | `/api/v1/jobs/{id}` | 任务状态与事件 |
+| 任务 | `GET` | `/api/v1/jobs` | 任务列表，支持 `state`/`type`/`model`/`app` 过滤、分页与保留时间 |
+| 任务 | `GET` | `/api/v1/jobs/{id}` | 任务状态、结构化进度与事件 |
 | 任务 | `GET` | `/api/v1/jobs/{id}/events` | 任务进度 SSE |
-| 任务 | `POST` | `/api/v1/jobs/{id}/cancel` | 取消任务 |
+| 任务 | `POST` | `/api/v1/jobs/{id}/cancel` | 取消任务（对所有订阅者共享生效） |
+| 任务 | `POST` | `/api/v1/jobs/{id}/retry` | 重试失败/已取消任务，不重复启动同一目标下载 |
 | 系统 | `GET` | `/api/v1/system` | 系统与 GPU 盘点 |
 | 系统 | `GET` | `/api/v1/gpu` | GPU 设备与 CUDA 进程 |
 | 系统 | `GET` | `/api/v1/gpu/history?seconds=300` | 近期 GPU 遥测（10–900 秒） |
@@ -1897,7 +1930,16 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 日志 | `GET` | `/api/v1/logs?kind=server&lines=200` | 尾部日志 |
 | 日志 | `GET` | `/api/v1/logs/download` | 下载完整日志 |
 | 实时 | `GET` | `/api/v1/ws` | 系统快照 + 任务进度 WebSocket |
-| 文档 | `GET` | `/`、`/docs`、`/openapi.yaml` | 内置控制台、Swagger UI、契约 |
+| 指标 | `GET` | `/api/v1/metrics/summary` | 从首次运行至今的 Token 总量，以及当天请求数、输出速度与 TTFT |
+| 指标 | `GET` | `/api/v1/metrics/timeseries` | 补零的 Token/请求趋势桶（`minute`/`hour`/`day`） |
+| 指标 | `GET` | `/api/v1/metrics/apps` | 按应用统计 Token 用量及 `today_total_tokens` |
+| 指标 | `GET` | `/api/v1/metrics/categories` | 请求分类分布（问答/编码/ASR/TTS 等） |
+| 指标 | `GET` | `/api/v1/metrics/outcomes` | 按任务结果（成功/未采用/未回传/失败）统计任务数、占比与平均耗时 |
+| 请求 | `GET` | `/api/v1/requests` | 最近请求记录，支持过滤与分页 |
+| 请求 | `GET` | `/api/v1/requests/{id}` | 按关联 `request_id` 查询请求阶段耗时与详情 |
+| 诊断 | `GET` | `/api/v1/diagnostics/events` | 结构化脱敏事件，可按 `request_id`/`job_id`/`model`/`kind`/`event`/`level` 过滤 |
+| 诊断 | `GET` | `/api/v1/diagnostics/report` | 可分享的脱敏诊断报告与权限说明 |
+| 文档 | `GET` | `/`、`/console/`、`/docs`、`/openapi.yaml` | 内置控制台、模型控制台、Swagger UI、契约 |
 
 ### 7.2 模型对象
 
@@ -1943,7 +1985,10 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 - `preload`：`absent` / `preloading` / `preloaded` / `unloading`（磁盘状态）。
 - `resident`：`stopped` / `starting` / `ready` / `busy` / `draining` / `stopping`（调度器状态）。
 - `capabilities`：当前主机所选 runtime cell 生效的 host 推理路由。`null` 表示 script/native 或未知；`[]` 表示显式关闭 host 推理路由。
-- `loaded[]` 列出 resident 实例（`model`、`state`、`endpoint`、`pid`、`loaded_at`、`capabilities`）；`GET /api/v1/ws` 使用同一份增强视图。
+- `loaded[]` 列出 resident 实例（`model`、`state`、`endpoint`、`pid`、`loaded_at`、`capabilities`、`vram_bytes`、`output_tokens_per_second`、`active_requests`）；`GET /api/v1/ws` 使用同一份增强视图。
+- `access`：`{source_type, scope, allowed_methods[], restriction_reason?}`。`source_type` 为 `vendor` 或 `third_party`；`scope` 为 `vendor_only` 或 `third_party`；`allowed_methods` 列出允许调用的能力。vendor-only 模型即使调用方知道其 id 也会被网关拒绝（`403 model_restricted`），不允许的方法返回 `403 method_restricted`。`GET /api/v1/models` 与网关 `/v1/models` 都会返回这些元数据。
+- `adaptation`：`{runtime, runtime_keys[]?, min_version, download_bytes, temp_space_bytes, startup_peak_vram_bytes, startup_peak_ram_bytes, sources{}}`。`sources` 把每个值标注为 `measured`、`declared`、`estimated` 或 `unknown`；未知值保持 0，不编造。`download_bytes` 优先使用已缓存 bundle/权重/运行时字节数，声明值来自 manifest 的 `adaptation` 块，临时 staging 空间缺失时按下载大小估算。
+- `availability`：`{state, reason?, message?, devices[]?}`，`state` 为 `compatible`、`incompatible`（无匹配运行时或不可 serve）、`resource_unavailable`（GPU/RAM 暂时不足）或 `unknown`（未缓存或元数据不可用）。同一个 `model` 键按版本分别返回元数据，因此 `namespace/model:1.0.0` 与 `:2.0.0` 会各自拥有独立的 access/adaptation/availability。
 
 ### 7.3 preload
 
@@ -2037,22 +2082,43 @@ POST /api/v1/models/clean
 
 模型启动参数使用同一个 `model` 键：`GET /api/v1/models/options?model=...` 返回 `{model, host, default_host, public_host, port, restart_required, options[]}`；`PUT /api/v1/models/options` 接受 `{model, host?, port?, options{}}` 并返回保存后的文档；`DELETE /api/v1/models/options?model=...` 重置为 bundle/server 默认。resident 时保存不会改变正在运行的进程，需 unload 后重新启动。
 
-### 7.6 任务
+### 7.6 模型策略、预热与释放
+
+策略与生命周期操作要求 **完整版本 id**（`namespace/model:version`）；不带版本返回 `400`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/api/v1/models/policy?model=<id>` | 读取单个版本的策略视图；不带 `model` 时列出所有持久化策略及受控 resident |
+| `PUT` | `/api/v1/models/policy` | `{"model":"<完整 id>","policy":"on_demand"|"resident"}`；按完整版本持久化 |
+| `POST` | `/api/v1/models/warm` | `{"model":"<完整 id>"}`；预热期间返回 `202` + `job_id`，已就绪返回 `200` |
+| `POST` | `/api/v1/models/release` | `{"model":"<完整 id>"}`；停止 resident 进程，保留缓存文件与策略 |
+
+- 策略视图包含 `policy`、`policy_persisted`（true：策略跨守护进程重启保留）、`resident_persisted`（false：resident 进程不跨重启保留，需重新 `warm`）、`state`、`preload`、`devices`、`active_requests`、`can_stop`/`stop_blocked_reason`、`estimated_occupancy`（`gpu_count`、预估/声明的 VRAM 与 RAM、`vram_headroom_mib`）以及 `affected_models[]`（其他受控模型及其 resident 状态/策略/活跃请求/protected 标记）。
+- `resident` 策略保护模型不被空闲回收或抢占驱逐，但不会启动进程；默认策略为 `on_demand`。
+- `warm` 启动 `warm` 任务；任务 `done` 时模型已 resident ready（`resident=ready`）。无法满足 placement 时返回 `409`，包含 `code=no_placement`、`reason`（`resource_exhausted` 或 `no_compatible_runtime`）、`model` 与 `affected_models[]`，便于调用方查看当前占用主机的模型。
+- 有请求持有租约时 `release` 拒绝执行（`409 active_requests`），serve host 后台任务运行时返回 `409 background_busy`；否则停止进程并返回 `{model, released, resident, preload, files_retained}`，磁盘资产、preload 状态与已保存策略保持不变。
+- 会启动工作的策略操作会返回 job id；长任务始终可通过 `/api/v1/jobs/{id}` 与 `/api/v1/jobs/{id}/events` 观测。
+
+### 7.7 任务
 
 `POST .../preload`、应用 install/prepare/setup 返回的任务句柄：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/v1/jobs/{id}` | `{id, type, model?, app?, state, error?, started_at?, events[]}` |
+| `GET` | `/api/v1/jobs?state=&type=&model=&app=&limit=50&offset=0` | 过滤/分页任务列表，含 `total`、`retention_seconds` 与 `capabilities` |
+| `GET` | `/api/v1/jobs/{id}` | 完整任务快照（含进度与事件） |
 | `GET` | `/api/v1/jobs/{id}/events` | SSE，`event: progress` + JSON payload，最后 `event: done` + `{}` |
 | `POST` | `/api/v1/jobs/{id}/cancel` | 取消；返回 `{job_id, state}`；无法取消时 `409` |
+| `POST` | `/api/v1/jobs/{id}/retry` | `202` 启动替代任务，或 `200` 返回 `reused=true`/`complete=true` |
 
-- `type`：`preload` / `app-install` / `app-prepare` / `app-setup`。
+- `type`：`preload` / `app-install` / `app-prepare` / `app-setup` / `warm`。
 - 模型任务带 `model`（对外模型 id）；应用任务带 `app`。
 - `state`：`running` / `done` / `failed` / `canceled`。
-- `events[]` 每项为 `{time, phase, message}`；进度文本使用模型 id（绝不使用内部 bundle ref），同时通过 `/api/v1/ws` 推送。
+- 任务字段：`phase`、`error_code`（`canceled`、`timeout`、`resource_exhausted`、`incompatible`、`network_error`、`not_found`、`job_failed`）、`retryable`、`started_at`/`updated_at`/`finished_at`、`completed_bytes`、`total_bytes`/`percent`（总大小未知时两者均为 `null`，不伪造进度）、`files_done`/`files_total`、`speed_bps`、`source`（实际下载来源）以及能力标记 `pause_supported`（false）、`resume_supported`（true；恢复/重试复用已下载的临时文件）、`shared_cancel_supported`（true；一次取消会对所有 SSE/WebSocket 订阅者生效）。
+- `events[]` 每项为 `{time, phase, message?, completed_bytes, total_bytes?, percent?, files_done?, files_total?, speed_bps?, source?}`；进度文本使用模型 id（绝不使用内部 bundle ref），同时通过 `/api/v1/ws` 推送。
+- 已完成任务保留 `retention_seconds`（默认 24 小时）；运行中任务永不清理。刷新浏览器或重连任务流后可通过 `GET /api/v1/jobs` 找回任务；断线或重启后可通过 `/retry` 重试失败/已取消任务；如果同一目标已有运行中任务，直接返回该任务，不会重复下载。
 
-### 7.7 设置
+### 7.8 设置
 
 `GET /api/v1/settings` 返回唯一的类型化设置文档：
 
@@ -2099,10 +2165,10 @@ POST /api/v1/models/clean
 - `flashhub.license_code`：把运行时 License 覆盖值保存到 `$FLASHCLI_HOME/flashserver/settings.json`（权限 0600），并立即异步重新上报设备信息；PATCH 不等待上传完成，上报失败最多重试 3 次并采用指数退避（见 `device_identity_spec.zh-CN.md`）。它优先于 daemon 配置和 `FLASHCLI_LICENSE_CODE`；空字符串清除上报码并遮蔽这些回退值。`GET /api/v1/settings` 只返回 `flashhub.license_code_set` 和 `flashhub.license_code_masked`；完整 License 只能通过仅 loopback 可访问的 `GET /api/v1/device-info` 诊断载荷读取。
 - 其他 scheduler/server 字段只读，需修改 daemon 配置并重启。未知 section 或非可写字段返回 `400`。
 
-### 7.8 系统、设备、调度与存储
+### 7.9 系统、设备、调度与存储
 
 - `GET /api/v1/version`：守护进程 `{version}`。
-- `GET /api/v1/system`：`version`、协议/runtime ABI 版本、OS/arch、WSL 标记、auth/autostart、host/kernel/driver、NVIDIA CUDA/SM/torch index、AMD ROCm/gfx/runtime tag 或 Intel accel/runtime 能力、启动时间、uptime、已加载数量、`gpu[]` 盘点，以及 CPU/RAM 计数。
+- `GET /api/v1/system`：`version`、协议/runtime ABI 版本、OS/arch、WSL 标记、auth/autostart、host/kernel/driver、NVIDIA CUDA/SM/torch index、AMD ROCm/gfx/runtime tag 或 Intel accel/runtime 能力、启动时间、uptime、已加载数量、`gpu[]` 盘点、CPU/RAM 计数，以及数据主目录文件系统的 `disk`（`path`、`total_bytes`、`used_bytes`、`free_bytes`、`used_pct`）。
 - `GET /api/v1/gpu`：GPU 设备与 CUDA 进程。
 - `GET /api/v1/gpu/history?seconds=300` 与 `GET /api/v1/system/history?seconds=300`：近期遥测采样（`seconds` 10–900；`system/history` 是 GPU+CPU 别名）。
 - `GET /api/v1/resources`：调度准入视图（`gpu[]`、`loaded[]`、计数）。
@@ -2117,7 +2183,7 @@ POST /api/v1/models/clean
   "resident": [],
   "queue": [],
   "reservations": [
-    {"model": "...", "state": "ready", "devices": ["cuda:0"], "active_requests": 0, "started_at": "...", "last_used": "..."}
+    {"model": "...", "state": "ready", "devices": ["cuda:0"], "active_requests": 0, "vram_bytes": 1073741824, "output_tokens_per_second": 42.5, "started_at": "...", "last_used": "..."}
   ],
   "active_leases": 0,
   "waiters": 0,
@@ -2132,13 +2198,13 @@ POST /api/v1/models/clean
 - `GET /api/v1/storage`：`areas[]`，每项 `{name, path, bytes, rollup}`；区域为 `bundles`、`models`、`runtimes`、`cache`。`stale_models` 与 `runtime_cache` 是信息性汇总（`rollup: true`），其字节已包含在其他区域中（`runtime_cache` 属于 `models`），不要重复累加。
 - `POST /api/v1/storage/clean`：`{"targets":["cache"]}`（或 `{"targets":["stale_models"]}`）；返回 `{freed_bytes, targets}`。`cache` 删除下载缓存、base Python、uv 工具，以及其他设备或无法识别 legacy 标记的缓存模型数据；`stale_models` 只删除这部分模型数据。当前设备仍引用的资产会保留；共享缓存 clean 绝不删除派生运行时缓存。`runtimes`/`all` 返回 `400`：当前模型的 bundle/权重/runtime/运行时缓存通过 `/api/v1/models/clean` 按模型 id 清理（CLI：`flashcli bundle clean`）。CLI `flashcli cache clean` 只删除 `cache`/`python`/`tools`，刻意把 `stale_models` 留给 daemon/API。
 
-### 7.9 日志与 WebSocket
+### 7.10 日志与 WebSocket
 
 - `GET /api/v1/logs?kind=server|model&model=<model>&lines=200&since=<unix>`：返回 `{kind, model?, lines[]}`，oldest first；`kind` 默认 `server`，`kind=model` 时 `model` 必填，`lines` 为 1–2000。
 - `GET /api/v1/logs/download?kind=server|model&model=<model>`：纯文本附件。
 - `GET /api/v1/ws`：WebSocket，先发 `hello`，随后约每 2 秒发 `system` 快照、约每 2 秒发模型快照（缓存）、约每 60 秒发存储快照，并推送 `job` 进度、mirror 状态和日志行。`models` 快照使用与 `GET /api/v1/models` 相同的增强视图。配置 token 时用 `?token=`。
 
-### 7.10 目录与应用
+### 7.11 目录与应用
 
 - `GET /api/v1/catalog?q=&tag=&sort=updated|downloads&page=1&page_size=20`：返回 `{repos[], total, page, page_size, organization_id}`。flashserver 应用内部设备过滤；未绑定设备得到空列表（不回退公共目录）。
 - `GET /api/v1/catalog/tags`：`{tags:[{id,name,name_cn}]}`。
@@ -2151,7 +2217,32 @@ POST /api/v1/models/clean
 - `DELETE /api/v1/apps/{name}[?purge_models=1]` 卸载应用状态；除非 `purge_models=1`，模型缓存保留。
 - 应用 detail/status 的 `local` payload 只暴露 `models[].model`；注册表保存的 bundle ref 保持内部。catalog 列表的 `model_bundles` 是 FlashHub hint（bundle ref），不是可执行 model id。推理始终走 `/v1`；没有应用级模型启停。
 
-### 7.11 管理 API 示例
+### 7.12 指标与请求分析
+
+flashserver 将每条网关请求（`/v1/*`）记录在本地 SQLite 数据库 `$FLASHCLI_HOME/flashserver/analytics.db` 中。记录在响应完成后写入，不会阻塞或导致推理失败；若数据库无法打开，当前进程会禁用分析功能，网关继续正常服务。每条记录包含应用、模型、分类、endpoint、method、状态、错误、流式标记、输入/输出/总 Token、TTFT、耗时和输出 Token 速度，以及请求阶段耗时（`queue_ms`、`load_ms`、`prefill_ms`、`decode_ms`、`cold_start`、`model_switched`、`device`、`end_reason`）。响应中存在 `usage`（OpenAI、Anthropic、Responses 以及 bundle 上报的 `prompt_tokens`/`completion_tokens`）时使用其数值；否则根据返回内容估算输出 Token。TTFT 为首个响应字节（JSON 响应体或首个 SSE 事件）的时间。流式响应增量解析，不缓存完整流；非流式 JSON 响应最多缓存 4 MiB 用于提取 usage。
+
+- 应用归属：请求头 `X-Flashcli-App` 指定应用；缺省时取 User-Agent 产品名，否则为 `unknown`。
+- 分类：按路由推断（chat→`qa`、embeddings→`embedding`、语音合成→`tts`、转写→`asr`、图像→`image`、视频→`video`、OCR→`ocr`、翻译→`translation`、音乐→`music`、审核→`moderation`、实时→`realtime`，其他→`other`）；chat 请求 prompt 含代码特征时记为 `coding`。`X-Flashcli-Category: <category>` 可覆盖。
+- 时间范围（timeseries/apps/categories/requests）：`range=today`（默认，本地时间今日 0 点至当前）或 `1h`/`6h`/`24h`/`7d`/`30d`/`all`；或显式 `from`/`to`，支持 RFC3339、`YYYY-MM-DD`/`YYYY-MM-DDTHH:MM[:SS]` 或 Unix 秒/毫秒。非法范围以及 `to < from` 返回 `400`。
+- `GET /api/v1/metrics/summary`：`{total_input_tokens,total_output_tokens, total_tokens,today_requests,today_success_requests,today_error_requests, today_input_tokens,today_output_tokens,today_total_tokens,today_avg_ttft_ms, today_latest_ttft_ms,today_avg_output_tokens_per_second, today_latest_output_tokens_per_second}`。`total_*` 为首次运行至今的全部记录；`today_*` 为当前本地日，`latest` 取最近一条非零值请求。
+- `GET /api/v1/metrics/timeseries?range=|from=&to=&interval=`：`{from,to,range, interval,points:[{time,requests,input_tokens,output_tokens,total_tokens, avg_ttft_ms,output_tokens_per_second}]}`。`interval` 为 `minute`、`hour` 或 `day`（省略时自动选择）；桶按本地时间对齐、补零，最多 5000 个。
+- `GET /api/v1/metrics/apps?range=|from=&to=`：`{from,to,range, today_total_tokens,total_requests,total_tokens,apps:[{app,requests, input_tokens,output_tokens,total_tokens,request_share,token_share,share}]}`。
+- `GET /api/v1/metrics/categories?range=|from=&to=`：`{from,to,range, total_requests,total_tokens,categories:[{category,requests,tasks, input_tokens,output_tokens,total_tokens,request_share,token_share,share}]}`（`tasks` 是 `requests` 的别名）。
+- `GET /api/v1/metrics/outcomes?range=|from=&to=`：`{from,to,range,total_requests, avg_duration_ms,outcomes:[{outcome,label,requests,share,avg_duration_ms}]}`。结果固定按 `success`（成功）、`rejected`（未采用，提交到模型前失败）、`no_response`（未回传，已提交但下游没有返回）、`failed`（失败，下游返回失败）顺序返回；`range` 默认 `today`。
+- `GET /api/v1/requests?range=|from=&to=&app=&model=&category=&status=&request_id=&limit=50&offset=0`：`{total,limit,offset,from?,to?,requests:[{id,request_id,time,app,model, category,endpoint,method,status,outcome,error,stream,input_tokens, output_tokens,total_tokens,ttft_ms,duration_ms,output_tokens_per_second, queue_ms,load_ms,prefill_ms,decode_ms,cold_start,model_switched,device, end_reason}]}`，按最新优先。`limit` 为 1–500；`status` 为 `success`、`error` 或 HTTP 状态码；`request_id` 与网关 `X-Request-Id` 响应头关联。
+- `GET /api/v1/requests/{id}` 按关联 `request_id` 返回单条记录（未知返回 `404`）。阶段耗时规则：`queue_ms` 是调度准入/驱逐等待（立即准入为 `0`）；`load_ms` 是冷启动/模型切换的启动等待（热 resident 为 `0`）；`prefill_ms` 是到首个输出 Token 的时间，`decode_ms` 是此后生成时间。阶段可以重叠（冷启动先排队再加载时 `queue_ms + load_ms` 都可能非零）；若请求在进入该阶段前就结束（被拒绝、客户端断开、无回传、上游失败），`prefill_ms` 与 `decode_ms` 均为 `null`；`0` 表示真实测量值而非缺失。`end_reason` 为 `completed`、`rejected`、`client_closed`、`upstream_error`、`upstream_timeout` 或 `no_response`；`device` 为运行时设备（例如 `cuda:0`）。
+- 运行中模型字段：`GET /api/v1/models`（`loaded[]`）、`GET /api/v1/scheduler`（`resident[]`、`reservations[]`）以及 WebSocket `models` 快照包含 `vram_bytes`（按 PID 汇总 GPU 进程表，缓存约 2 秒）、`output_tokens_per_second`（近期分析平均值）和 `active_requests`。
+
+### 7.13 诊断与日志
+
+结构化诊断保存在有界内存环中（最新优先），由网关、catalog 解析器、调度/策略操作和任务生命周期写入。
+
+- `GET /api/v1/diagnostics/events?request_id=&job_id=&model=&kind=&event=&level=&since=&limit=100&offset=0`：`{events:[{id,time,level,kind,event,request_id?,job_id?,model?,message,details?}], total, limit, offset}`。`kind` 为 `catalog`、`resource`、`inference`、`permission`、`job` 或 `server`；`level` 为 `debug`/`info`/`warning`/`error`；`since` 接受 Unix 秒或 RFC3339。`limit` 为 1–500；非法过滤参数返回 `400`。
+- 可追踪的失败类别包括 catalog 查询失败/超时（`catalog_timeout`、`catalog_unavailable`）、资源不足（`resource_shortage`，带原因/模型）、推理失败/超时（`inference_failed`、`inference_timeout`，带上游状态与阶段）、权限拒绝（`model_restricted` / `method_restricted` 对应 `permission_denied`）以及任务失败（`job_failed`、`job_canceled`、`job_done`）。
+- `GET /api/v1/diagnostics/report` 接受相同过滤参数（最多 200 条事件），返回 `{generated_at, server, permissions, counts, total_events, events, jobs, redaction}`。`permissions` 说明是否启用 token 鉴权、接受的认证头、网关与管理 API 访问边界以及仅 loopback 路由；`redaction` 说明凭据、对话/请求/响应正文、用户/主目录路径和设备唯一标识均被排除或脱敏。
+- 两个端点都在写入时脱敏：`Authorization`/`Bearer`、token、API key、cookie、device id/UUID/serial、对话正文字段（`content`、`prompt`、`messages`、`input`、`output`、`body` 等）替换为 `***`，用户路径替换为 `<path>`。报告不包含原始服务日志，因此分享报告不会泄露对话内容。两个端点遵循与其他 `/api/v1/*` 相同的 token 策略；按 `request_id` 过滤使用网关 `X-Request-Id` 头。
+
+### 7.14 管理 API 示例
 
 ```bash
 # preload
@@ -2189,6 +2280,8 @@ curl -X PATCH http://127.0.0.1:8790/api/v1/settings \
 | 400 | `model_not_servable` | bundle 无 serve entry，或 serve 模式不是 Python engine |
 | 400 | `null` | 请求体无法解析（`param` 同样为 `null`，不发明错误码） |
 | 400 | `invalid_multipart` | multipart 格式非法 |
+| 403 | `model_restricted` | 模型仅限厂商内部使用（`permission_error`） |
+| 403 | `method_restricted` | 该模型不允许此能力/方法（`permission_error`） |
 | 404 | `model_not_found` | 模型不可用 |
 | 404 | `not_found` | 保留路径不存在 |
 | 405 | `method_not_allowed` | 标准路径方法不匹配 |

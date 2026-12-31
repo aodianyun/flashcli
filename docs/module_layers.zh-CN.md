@@ -98,7 +98,7 @@ Go 主机**不** import Python infer 包；它以子进程启动（或驱动原�
 | `venv`、`pythonprovision`、`bundlewheel` | bundle venv 创建、基础 Python 供应，以及安装器与 CLI 共享的预构建 `flashcli-bundle` wheel 选择/校验 |
 | `inferexec`、`nativeexec`、`nativeabi` | 执行后端（`entry.kind`） |
 | `manifest` | manifest 解析 + 校验 |
-| `server` | `flashserver` HTTP API（`go/internal/server/openapi.yaml`）+ `/api/v1/ws` 状态流、模型生命周期/任务、内嵌控制台（`go/internal/server/web`） |
+| `server` | `flashserver` HTTP API（`go/internal/server/openapi.yaml`）+ `/api/v1/ws` 状态流、模型生命周期/任务、内嵌控制台（`go/internal/server/web`、`go/internal/server/console`） |
 | `runtimecontrol`、`runtimeclient`、`controlfile` | `flashserver-agent` loopback 控制面（状态/安装/升级/日志/SSE、跨进程锁、control 文件发现）及宿主侧 HTTP 客户端；Windows 原生适配器（每用户 daemon + Job Object，复用或终止 PID 前校验可执行文件归属）与 WSL 适配器 |
 | `winjob` | Windows kill-on-close Job Object 封装，供原生 Agent daemon 与模型 serve 子进程使用 |
 | `winproc` | Windows PID 文件归属校验：复用或终止前检查进程可执行文件路径 |

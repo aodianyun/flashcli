@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"time"
-
-	"github.com/aodianyun/flashcli/go/internal/gpu"
 )
 
 // GpuSampleDevice is one device in a telemetry sample.
@@ -102,13 +100,4 @@ func (s *Server) gpuHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	s.histMu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"samples": samples})
-}
-
-// gpuProcesses is a thin wrapper so handlers can tolerate probe failures.
-func gpuProcesses(ctx context.Context) []gpu.Process {
-	procs, err := gpu.Processes(ctx)
-	if err != nil || procs == nil {
-		return []gpu.Process{}
-	}
-	return procs
 }

@@ -253,11 +253,14 @@ func (s *Server) reconcilePreloads(ctx context.Context) {
 // internal bundle ref for display, host cache facts, and disk/resident state.
 type modelStatus struct {
 	modelview.Model
-	Preload        string     `json:"preload"`
-	Resident       string     `json:"resident"`
-	ActiveRequests int        `json:"active_requests"`
-	LastUsed       *time.Time `json:"last_used,omitempty"`
-	OwnedBy        string     `json:"owned_by"`
+	Preload        string            `json:"preload"`
+	Resident       string            `json:"resident"`
+	ActiveRequests int               `json:"active_requests"`
+	LastUsed       *time.Time        `json:"last_used,omitempty"`
+	OwnedBy        string            `json:"owned_by"`
+	Access         ModelAccess       `json:"access"`
+	Adaptation     ModelAdaptation   `json:"adaptation"`
+	Availability   ModelAvailability `json:"availability"`
 }
 
 // modelIDForRef maps an internal bundle ref to the external model id using the
@@ -358,6 +361,18 @@ func (s *Server) modelViews(ctx context.Context, models []modelview.Model) []mod
 		seen[refStr] = true
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Model.ModelID < out[j].Model.ModelID })
+	if len(out) > 0 {
+		inv := s.placementInventory(ctx)
+		for i := range out {
+			ref := out[i].Ref
+			if ref == "" {
+				ref = out[i].BundleRef
+			}
+			haveModel := ref != ""
+			out[i].Access, out[i].Adaptation, out[i].Availability =
+				s.modelMetadata(ctx, ref, out[i].Model, haveModel, out[i].Capabilities, inv)
+		}
+	}
 	return out
 }
 
@@ -457,7 +472,17 @@ func (s *Server) ensurePreloadProgress(ctx context.Context, modelID, refStr, mod
 	if replace {
 		oldRefs = modelview.ModelRefsFor(modelName, modelVersion, deviceTag)
 	}
-	job := s.Jobs.Start(context.Background(), "preload", modelID, func(ctx context.Context, emit func(string, string)) error {
+	retry := func() (string, error) {
+		ready, retryJobID, err := s.ensurePreloadProgress(context.Background(), modelID, refStr, modelName, modelVersion, deviceTag, replace, force, onEvent)
+		if err != nil {
+			return "", err
+		}
+		if ready {
+			return "", nil
+		}
+		return retryJobID, nil
+	}
+	job := s.Jobs.StartProgressWithRetry(context.Background(), "preload", modelID, func(ctx context.Context, emit func(JobProgress)) error {
 		_, pullErr := puller.Pull(ctx, refStr, host.PullOptions{
 			VerifyWeights: true,
 			Force:         force,
@@ -469,7 +494,16 @@ func (s *Server) ensurePreloadProgress(ctx context.Context, modelID, refStr, mod
 			OldRefs:       oldRefs,
 			Busy:          s.modelBusyOrPreloading,
 			Progress: func(ev host.PullEvent) {
-				emit(ev.Phase, ev.Message)
+				emit(JobProgress{
+					Phase:          ev.Phase,
+					Message:        ev.Message,
+					CompletedBytes: ev.CompletedBytes,
+					TotalBytes:     ev.TotalBytes,
+					FilesDone:      ev.FilesDone,
+					FilesTotal:     ev.FilesTotal,
+					SpeedBPS:       ev.SpeedBPS,
+					Source:         ev.Source,
+				})
 				if onEvent != nil {
 					onEvent(ev)
 				}
@@ -490,7 +524,7 @@ func (s *Server) ensurePreloadProgress(ctx context.Context, modelID, refStr, mod
 		store.models[refStr] = &preloadEntry{Model: modelID, State: preloadReady, UpdatedAt: time.Now().UTC()}
 		store.saveLocked()
 		return nil
-	})
+	}, retry)
 	if e := store.models[refStr]; e != nil {
 		e.JobID = job.ID
 		store.saveLocked()
