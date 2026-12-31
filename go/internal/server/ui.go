@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -26,6 +27,9 @@ import (
 
 //go:embed web
 var webFS embed.FS
+
+//go:embed console
+var consoleFS embed.FS
 
 //go:embed openapi.yaml
 var openapiDoc []byte
@@ -321,30 +325,79 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		switch {
-		case strings.HasSuffix(name, ".css"):
-			w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		case strings.HasSuffix(name, ".js"):
-			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-		case strings.HasSuffix(name, ".svg"):
-			w.Header().Set("Content-Type", "image/svg+xml")
-		default:
-			w.Header().Set("Content-Type", "application/octet-stream")
-		}
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(blob)
+		writeAsset(w, name, blob)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
+// console serves the embedded model console under /console/. Its pages use
+// relative asset URLs, so the trailing slash matters; the mux redirects
+// /console to /console/.
+func (s *Server) console(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/console/")
+	if name == "" {
+		name = "index.html"
+	}
+	if strings.Contains(name, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	blob, err := readConsole(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	writeAsset(w, name, blob)
+}
+
+// writeAsset sends one UI asset. Types are explicit because the host MIME
+// table (for example the Windows registry) may map .js to a type browsers
+// reject for ES modules.
+func writeAsset(w http.ResponseWriter, name string, blob []byte) {
+	contentType := "application/octet-stream"
+	switch strings.ToLower(path.Ext(name)) {
+	case ".html":
+		contentType = "text/html; charset=utf-8"
+	case ".css":
+		contentType = "text/css; charset=utf-8"
+	case ".js":
+		contentType = "application/javascript; charset=utf-8"
+	case ".svg":
+		contentType = "image/svg+xml"
+	case ".png":
+		contentType = "image/png"
+	case ".webp":
+		contentType = "image/webp"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(blob)
+}
+
+// isUIAsset reports whether path belongs to the embedded web pages, which stay
+// unauthenticated and out of the request log.
+func isUIAsset(path string) bool {
+	return path == "/console" || strings.HasPrefix(path, "/console/") || strings.HasPrefix(path, "/ui/")
+}
+
 // readWeb serves UI assets from FLASHCLI_WEB_DIR when set (development /
 // customization) and from the embedded copy otherwise.
 func readWeb(name string) ([]byte, error) {
+	return readAsset(webFS, "web", "", name)
+}
+
+// readConsole is readWeb for the /console/ page; its override lives in the
+// console subdirectory of FLASHCLI_WEB_DIR.
+func readConsole(name string) ([]byte, error) {
+	return readAsset(consoleFS, "console", "console", name)
+}
+
+func readAsset(embedded embed.FS, root, overrideSub, name string) ([]byte, error) {
 	if dir := strings.TrimSpace(os.Getenv("FLASHCLI_WEB_DIR")); dir != "" {
-		if blob, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+		if blob, err := os.ReadFile(filepath.Join(dir, overrideSub, name)); err == nil {
 			return blob, nil
 		}
 	}
-	return webFS.ReadFile("web/" + name)
+	return embedded.ReadFile(root + "/" + name)
 }

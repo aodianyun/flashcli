@@ -105,6 +105,7 @@ Exempt paths:
 /
 /docs
 /ui/*
+/console/*
 /openapi.yaml
 POST /api/v1/auth/login
 ```
@@ -1932,7 +1933,7 @@ The management API handles cached models, disk preload/unload, jobs, application
 | Requests | `GET` | `/api/v1/requests/{id}` | Request phase timing and detail by correlated `request_id` |
 | Diagnostics | `GET` | `/api/v1/diagnostics/events` | Structured redacted events filterable by `request_id`/`job_id`/`model`/`kind`/`event`/`level` |
 | Diagnostics | `GET` | `/api/v1/diagnostics/report` | Shareable redacted report plus permission explanation |
-| Docs | `GET` | `/`, `/docs`, `/openapi.yaml` | Embedded console, Swagger UI, contract |
+| Docs | `GET` | `/`, `/console/`, `/docs`, `/openapi.yaml` | Embedded console, model console, Swagger UI, contract |
 
 ### 7.2 Model object
 

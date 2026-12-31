@@ -46,7 +46,7 @@ info:
     `/v1/*` AI gateway does not need a login session; when the daemon
     configuration contains a static `token`, `/v1/*` requires it (otherwise
     `401`) and it is also accepted on `/api/v1/*`. `/health`, `/`, `/docs`,
-    `/ui/*`, and `/openapi.yaml` stay unauthenticated.
+    `/ui/*`, `/console/*`, and `/openapi.yaml` stay unauthenticated.
 servers:
   - url: http://localhost:8790
 security:
@@ -2374,6 +2374,17 @@ paths:
   /:
     get:
       summary: Embedded local web console
+      security: []
+      responses:
+        '200':
+          description: HTML console
+          content:
+            text/html:
+              schema: { type: string }
+  /console/:
+    get:
+      summary: Embedded model console
+      description: Static single-page console; its assets are served below the same prefix. `/console` redirects here.
       security: []
       responses:
         '200':

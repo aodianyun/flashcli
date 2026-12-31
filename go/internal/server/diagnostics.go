@@ -408,7 +408,7 @@ func (s *Server) diagnosticPermissionInfo() diagnosticPermissions {
 			"POST /api/v1/access/check",
 		},
 		Notes: []string{
-			"With login auth, every /api/v1/* route except POST /api/v1/auth/login needs a session token (403 otherwise); /v1/* AI routes only need the static --token when one is configured; /health, /docs, /openapi.yaml and /ui/* stay unauthenticated.",
+			"With login auth, every /api/v1/* route except POST /api/v1/auth/login needs a session token (403 otherwise); /v1/* AI routes only need the static --token when one is configured; /health, /docs, /openapi.yaml, /ui/* and /console/* stay unauthenticated.",
 			"/api/v1/ws accepts ?token= for browser WebSocket clients when token auth is enabled.",
 			"The loopback-only routes reject non-loopback peers even when token auth is enabled.",
 			"This diagnostic report follows the same token policy as /api/v1/* and redacts credentials, conversation bodies, user paths and device unique identifiers.",

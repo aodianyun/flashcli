@@ -52,7 +52,7 @@ Desktop 测试目标变量：`FLASHCLI_DESKTOP_WSL_DISTRO`（专用一次性 dae
 | `FLASHCLI_SKIP_CUDA_USERLAND` | `0` | 跳过 `libcublas`/`libcudart` 探测/安装。 |
 | `FLASHCLI_SKIP_NATIVE_HOST_ABI` | `0` | 跳过针对所选 ELF `.so` 的 glibc/libstdc++（`GLIBC_`/`GLIBCXX_`）门禁；Windows 跳过 ELF 检查，`.pyd` 不是 ELF。 |
 | `FLASHCLI_SKIP_PREFLIGHT` | `0` | 跳过 env key + native cell + host ABI + CUDA/ROCm 预检（仅调试）。 |
-| `FLASHCLI_WEB_DIR` | 未设置 | `flashserver` 控制台从该目录读取静态资源，替代内嵌副本（开发/定制）。 |
+| `FLASHCLI_WEB_DIR` | 未设置 | `flashserver` 控制台从该目录读取静态资源，替代内嵌副本（开发/定制）；`/console/` 的资源从其 `console/` 子目录读取。 |
 | `FLASHCLI_AUTO_INSTALL_SYSTEM` | `auto` | 仅 root 下安装 bundle 声明的系统能力（`c-compiler`、`cxx-compiler`、`python-headers`）；`never` 禁用。 |
 
 `run`/`serve`/`pull`/`bundle sync` 会把本机加速器与 manifest `runtime` 匹配、校验所选 cell 的原生扩展文件（Unix 为 `.so`，Windows 为 `.pyd`）、在 Unix 上检查 host glibc/libstdc++，并确保 CUDA userland（Unix 为 `libcublas`/`libcudart`；Windows 则从 runtime cell、`torch/lib`、`nvidia/*/bin`（含 `nvidia/cu13/bin/x86_64` 等架构子目录）或 `CUDA_PATH\bin` 查找并注册 `cudart64_*`/`cublas64_*` DLL）。AMD 只在原生 Linux 上通过 `amd-smi`/`rocminfo` 检测；AMD WSL 与 Windows AMD 暂不支持。Windows+WSL 下 Intel GPU 在客户机内通过 `/dev/dxg` + DXCore/D3DKMT 读取；FlashServer 专用 WSL 的安装/修复/升级会从 Intel Ubuntu 仓库预置并验证 Intel GPU compute 与 SYCL 运行时，`doctor` 报告桥接/Level Zero/SYCL 健康状态。`doctor --json` 会输出检测到的 `vendor`/`accel`/`runtime_tag` 和最终的 `env_key`，Windows 上还会解析 `py -3.x`。Windows `native-abi`/`native-exec` 暂缓并 fail closed。

@@ -450,6 +450,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Local console assets.
 	mux.HandleFunc("GET /ui/", s.ui)
+	mux.HandleFunc("GET /console/", s.console)
 	// Exact root only: a bare "GET /" is a subtree pattern and would swallow
 	// unknown paths (turning POST typos into 405 instead of 404).
 	mux.HandleFunc("GET /{$}", s.ui)
@@ -470,7 +471,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" || r.URL.Path == "/" || r.URL.Path == "/docs" || r.URL.Path == "/openapi.yaml" || strings.HasPrefix(r.URL.Path, "/ui/") {
+		if r.URL.Path == "/health" || r.URL.Path == "/" || r.URL.Path == "/docs" || r.URL.Path == "/openapi.yaml" || isUIAsset(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

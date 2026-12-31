@@ -20,7 +20,7 @@ flowchart LR
 
 - **一个服务，多个模型** —— 按需加载/卸载本地缓存的 bundle；准入受空闲加速器内存（独立显存或统一内存 SoC 的共享宿主内存池）和可选槽位上限约束。
 - **OpenAI/Anthropic 网关** —— 标准路由按 capability 开放；bundle 也可以通过 `register_routes` 暴露 custom `/v1/*` 路由。
-- **本地控制台 + HTTP API** —— 内置页面 `http://localhost:8790/`（概览、模型、调度、对话测试、日志、关于），`/docs` 用 Swagger UI 渲染 `/openapi.yaml`，实时状态走 `/api/v1/ws`。
+- **本地控制台 + HTTP API** —— 内置页面 `http://localhost:8790/`（概览、模型、调度、对话测试、日志、关于），模型控制台 `/console/`，`/docs` 用 Swagger UI 渲染 `/openapi.yaml`，实时状态走 `/api/v1/ws`。
 - **桌面客户端** —— Windows 和 Linux 安装包提供概览、模型管理、日志和设置。
 - **Linux 与 Windows** —— Linux 用 systemd 单元和共享控制 Agent；Windows 默认使用原生 Windows 进程（当前用户 Agent + HKCU 登录项包装脚本），也可选择 Windows + WSL 形态（`flashserver_ubuntu` 发行版、控制 Agent + `flashserver-wsl` 登录任务）。
 - **本地优先** —— 不提供 remote 模式；默认关闭鉴权，可用 `--token`（静态 token）或 `--management-auth`（`/api/v1/*` 登录会话）开启。

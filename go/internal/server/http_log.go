@@ -133,7 +133,7 @@ func skipRequestLog(path string) bool {
 	case "/health", "/api/v1/ws", "/", "/docs", "/openapi.yaml":
 		return true
 	}
-	return strings.HasPrefix(path, "/ui/")
+	return isUIAsset(path)
 }
 
 func redactQuery(raw string) string {

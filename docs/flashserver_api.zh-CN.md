@@ -105,6 +105,7 @@ http://127.0.0.1:8790/v1
 /
 /docs
 /ui/*
+/console/*
 /openapi.yaml
 POST /api/v1/auth/login
 ```
@@ -1938,7 +1939,7 @@ print(r.model_extra["ocr"]["images"][0]["lines"])
 | 请求 | `GET` | `/api/v1/requests/{id}` | 按关联 `request_id` 查询请求阶段耗时与详情 |
 | 诊断 | `GET` | `/api/v1/diagnostics/events` | 结构化脱敏事件，可按 `request_id`/`job_id`/`model`/`kind`/`event`/`level` 过滤 |
 | 诊断 | `GET` | `/api/v1/diagnostics/report` | 可分享的脱敏诊断报告与权限说明 |
-| 文档 | `GET` | `/`、`/docs`、`/openapi.yaml` | 内置控制台、Swagger UI、契约 |
+| 文档 | `GET` | `/`、`/console/`、`/docs`、`/openapi.yaml` | 内置控制台、模型控制台、Swagger UI、契约 |
 
 ### 7.2 模型对象
 
